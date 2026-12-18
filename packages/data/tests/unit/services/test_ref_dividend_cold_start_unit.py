@@ -1,4 +1,4 @@
-"""Stock dividend cold start and the daily ex-date window (local-201 S1A, local-207)."""
+"""Stock dividend cold start and daily imp_ann_date window (local-208 D4(a), PR-2)."""
 
 from __future__ import annotations
 
@@ -22,11 +22,16 @@ from ditto_data.services._lake_v2_fetchers import (
 )
 from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.state.control_store import (
+    IngestionRunInput,
+    InstrumentMasterRow,
+    StateControlStore,
+)
 
 _PENDING = {
     "ts_code": ["000001.SZ"],
     "ann_date": ["20261217"],
+    "imp_ann_date": [None],
     "ex_date": [None],
     "record_date": [None],
     "pay_date": [None],
@@ -34,7 +39,8 @@ _PENDING = {
 }
 _IMPLEMENTED = {
     "ts_code": ["000001.SZ"],
-    "ann_date": ["20261217"],
+    "ann_date": ["20261110"],
+    "imp_ann_date": ["20261217"],
     "ex_date": ["20261225"],
     "record_date": ["20261224"],
     "pay_date": ["20261226"],
@@ -136,6 +142,24 @@ def _seed_watermark(store: StateControlStore, *, latest: date) -> None:
         )
 
 
+def _seed_success_run(
+    store: StateControlStore, *, run_id: str, target_date: date
+) -> None:
+    store.record_ingestion_run(
+        IngestionRunInput(
+            run_id=run_id,
+            wave="wave2",
+            dataset_key="ref_dividend",
+            source="tushare",
+            target_date=target_date,
+            status="success",
+            rows_fetched=0,
+            rows_written=0,
+            duration_ms=10.0,
+        )
+    )
+
+
 def test_history_walks_ex_dates_and_keeps_only_dated_events(
     tmp_path: Path,
 ) -> None:
@@ -158,8 +182,6 @@ def test_history_walks_ex_dates_and_keeps_only_dated_events(
         end_date=date(2026, 12, 31),
     )
 
-    # Tushare ``dividend`` answers one ``ex_date`` per call: open days only, far
-    # fewer calls than one per stock.
     assert [call["ex_date"] for call in client.calls] == [
         "20261221",
         "20261222",
@@ -175,11 +197,11 @@ def test_history_walks_ex_dates_and_keeps_only_dated_events(
     assert out["ts_code"].to_list() == ["000001.SZ"]
     assert out["instrument_id"].to_list() == [1]
     assert out["ex_date"].to_list() == [date(2026, 12, 25)]
+    assert out["imp_ann_date"].to_list() == [date(2026, 12, 17)]
     assert out["cash_div_tax"].to_list() == [1.5]
 
 
 def test_history_without_a_calendar_raises_before_any_call(tmp_path: Path) -> None:
-    # An empty answer would read as a window without dividends.
     client = _RecordingClient(lambda _params: pl.DataFrame(_IMPLEMENTED))
     with pytest.raises(LookupError, match="no open day"):
         fetch_ref_dividend_history(
@@ -217,13 +239,15 @@ def test_single_day_drops_announcements_without_ex_date(tmp_path: Path) -> None:
         control_store=_store(tmp_path),
         target_date=date(2026, 12, 17),
     )
-    # The lake key is (instrument_id, ann_date, ex_date): pending rows must not
-    # reach the L1 gate.
     assert out.is_empty()
 
 
-class TestDailyWindow:
-    def test_reads_the_open_ex_dates_since_the_watermark(self, tmp_path: Path) -> None:
+class TestDailyImpAnnWindow:
+    """PR-2 D4(a): daily Wave 2 queries by ``imp_ann_date`` across natural days."""
+
+    def test_reads_every_natural_imp_ann_date_including_weekends(
+        self, tmp_path: Path
+    ) -> None:
         store = _store(tmp_path)
         _seed_calendar(store)
         client = _RecordingClient(lambda _params: pl.DataFrame())
@@ -233,73 +257,42 @@ class TestDailyWindow:
             target_date=date(2026, 12, 14),
             since=date(2026, 12, 12),
         )
-        # Only the implementation row carries an ex-date and it keeps the
-        # proposal's ann_date, so the ex-date is what is asked for. Saturday
-        # and Sunday hold no ex-date, and no session ahead is read: an ex-date
-        # that upstream moves later would stay behind as a phantom dividend.
-        assert [call["ex_date"] for call in client.calls] == ["20261214"]
+        # Implementation announcements can publish on Saturday/Sunday so D4(a)
+        # walks natural calendar days on ``imp_ann_date`` (never ``ex_date``).
+        assert [call["imp_ann_date"] for call in client.calls] == [
+            "20261212",
+            "20261213",
+            "20261214",
+        ]
         assert "ts_code" not in client.calls[0]
-        assert "imp_ann_date" not in client.calls[0]
+        assert "ex_date" not in client.calls[0]
 
-    def test_a_dividend_announced_before_the_cold_start_handover_is_read_on_its_ex_date(
+    def test_captures_upcoming_ex_date_on_its_imp_ann_date_for_alerts_and_calendar(
         self, tmp_path: Path
     ) -> None:
-        """The cold start saw ex-dates up to Friday; the ex-date wave reads the rest."""
+        """D4(a) captures ex_date=12-25 immediately on imp_ann_date=12-17."""
         store = _store(tmp_path)
         _seed_calendar(store)
 
         def handler(params: dict[str, Any]) -> pl.DataFrame:
-            if params.get("ex_date") != "20261225":
+            if params.get("imp_ann_date") != "20261217":
                 return pl.DataFrame()
             return pl.DataFrame(_IMPLEMENTED)
 
         out = fetch_ref_dividend_range(
             client=cast(TushareClient, _RecordingClient(handler)),
             control_store=store,
-            target_date=date(2026, 12, 25),
-            since=date(2026, 12, 23),
+            target_date=date(2026, 12, 18),
+            since=date(2026, 12, 16),
         )
+        assert out["imp_ann_date"].to_list() == [date(2026, 12, 17)]
         assert out["ex_date"].to_list() == [date(2026, 12, 25)]
-
-    def test_fails_closed_when_the_calendar_ends_before_the_target(
-        self, tmp_path: Path
-    ) -> None:
-        # A calendar that stops early cannot say which days since then were
-        # open; the window must not be committed as a success.
-        store = _store(tmp_path)
-        _seed_calendar(store)  # covers 2025-12-01..2026-12-31
-        client = _RecordingClient(lambda _params: pl.DataFrame())
-        with pytest.raises(LookupError, match="Trading calendar ends"):
-            fetch_ref_dividend_range(
-                client=cast(TushareClient, client),
-                control_store=store,
-                target_date=date(2027, 1, 4),
-            )
-        assert client.calls == []
-
-    def test_without_a_calendar_the_window_is_read_day_by_day(
-        self, tmp_path: Path
-    ) -> None:
-        client = _RecordingClient(lambda _params: pl.DataFrame())
-        fetch_ref_dividend_range(
-            client=cast(TushareClient, client),
-            control_store=_store(tmp_path),
-            target_date=date(2026, 12, 14),
-            since=date(2026, 12, 12),
-        )
-        # Nothing says which days are open, so every natural day is asked and
-        # there is no forward look.
-        assert [call["ex_date"] for call in client.calls] == [
-            "20261212",
-            "20261213",
-            "20261214",
-        ]
 
     def test_a_failed_day_raises_instead_of_committing_partial_coverage(
         self, tmp_path: Path
     ) -> None:
         def handler(params: dict[str, Any]) -> pl.DataFrame:
-            if params.get("ex_date") == "20261214":
+            if params.get("imp_ann_date") == "20261214":
                 raise SourceFetchError("upstream dropped the request", source="tushare")
             return pl.DataFrame(_IMPLEMENTED)
 
@@ -314,78 +307,46 @@ class TestDailyWindow:
             )
 
 
-def test_window_starts_the_natural_day_after_the_last_success(
+def test_window_decoupled_from_stale_watermark_uses_30d_rolling_floor(
     tmp_path: Path,
 ) -> None:
+    """PR-2 probe fix: off-season stale watermark does NOT trigger 100-day re-scan."""
     store = _store(tmp_path)
-    _seed_watermark(store, latest=date(2026, 12, 11))
-    # Friday succeeded, Monday runs: Saturday and Sunday announcements count.
-    assert ref_dividend_window_start(store, date(2026, 12, 14)) == date(2026, 12, 12)
+    # Last actual dividend was 4 months ago (watermark stuck on 2026-08-10),
+    # while Wave 2 succeeded yesterday (2026-12-13) with 0 new dividends.
+    _seed_watermark(store, latest=date(2026, 8, 10))
+    _seed_success_run(store, run_id="run-prev", target_date=date(2026, 12, 13))
+
+    # Window uses 30-day rolling floor (target - 29 days) instead of Aug 11!
+    assert ref_dividend_window_start(store, date(2026, 12, 14)) == date(2026, 11, 15)
 
 
-def test_window_rereads_the_previous_sessions_not_the_previous_natural_days(
-    tmp_path: Path,
-) -> None:
-    """Friday's late announcements are still re-read on Monday and after holidays."""
-    cur = date(2026, 11, 30)
-    days: list[tuple[date, bool]] = []
-    while cur <= date(2026, 12, 31):
-        days.append((cur, cur.weekday() < 5))
-        cur += timedelta(days=1)
+def test_window_recovers_long_outage_from_last_successful_run(tmp_path: Path) -> None:
+    """When offline > 30 days, cursor still catches up from last successful run."""
     store = _store(tmp_path)
-    store.upsert_trading_calendar("SSE", days)
-    # Friday evening stored Friday's announcements: Monday still goes back to
-    # the two sessions before it, Thursday and Friday, not just to Saturday.
-    _seed_watermark(store, latest=date(2026, 12, 11))
-    assert ref_dividend_window_start(store, date(2026, 12, 14)) == date(2026, 12, 10)
-    # A same-day rerun on Wednesday still starts on Monday.
-    _seed_watermark(store, latest=date(2026, 12, 16))
-    assert ref_dividend_window_start(store, date(2026, 12, 16)) == date(2026, 12, 14)
-
-    holiday_store = _store(tmp_path / "holiday")
-    holiday_store.upsert_trading_calendar(
-        "SSE", [(day, is_open and day != date(2026, 12, 11)) for day, is_open in days]
-    )
-    # Friday 12-11 closed: the sessions before Monday are Wednesday and Thursday.
-    _seed_watermark(holiday_store, latest=date(2026, 12, 10))
-    assert ref_dividend_window_start(holiday_store, date(2026, 12, 14)) == date(
-        2026, 12, 9
-    )
+    _seed_success_run(store, run_id="run-old", target_date=date(2026, 10, 1))
+    assert ref_dividend_window_start(store, date(2026, 12, 14)) == date(2026, 10, 2)
 
 
-def test_window_without_watermark_looks_back_one_week(tmp_path: Path) -> None:
+def test_window_without_prior_run_uses_30_day_rolling_window(tmp_path: Path) -> None:
     assert ref_dividend_window_start(_store(tmp_path), date(2026, 12, 14)) == date(
-        2026, 12, 8
+        2026, 11, 15
     )
 
 
-def test_window_is_unbounded_for_reruns_and_stale_watermarks(
-    tmp_path: Path,
-) -> None:
-    store = _store(tmp_path)
-    _seed_watermark(store, latest=date(2026, 12, 14))
-    # A same-day rerun re-reads the last three natural days.
-    assert ref_dividend_window_start(store, date(2026, 12, 14)) == date(2026, 12, 12)
-    # A workstation idle for months still recovers every missed announcement.
-    _seed_watermark(store, latest=date(2026, 1, 5))
-    assert ref_dividend_window_start(store, date(2026, 12, 14)) == date(2026, 1, 6)
-
-
-def test_window_rereads_days_whose_announcements_arrive_after_the_fetch(
+def test_window_after_partition_write_tracks_imp_ann_date_watermark(
     tmp_path: Path,
 ) -> None:
     store = _store(tmp_path)
     writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
-    # Monday evening stored one announcement dated Monday. The watermark is the
-    # newest stored ann_date, so it moves to Monday even though announcements
-    # published later that night are still missing; Tuesday must re-read Monday.
     writer.write_partition(
         "ref_dividend",
         pl.DataFrame(
             {
                 "instrument_id": [1],
                 "ts_code": ["000001.SZ"],
-                "ann_date": [date(2026, 12, 14)],
+                "ann_date": [date(2026, 11, 10)],
+                "imp_ann_date": [date(2026, 12, 14)],
                 "ex_date": [date(2026, 12, 25)],
                 "record_date": [date(2026, 12, 24)],
                 "pay_date": [date(2026, 12, 26)],
@@ -396,18 +357,16 @@ def test_window_rereads_days_whose_announcements_arrive_after_the_fetch(
         ),
         partition_key="all",
     )
-
     watermark = store.get_watermark("ref_dividend")
     assert watermark is not None
+    # D3: watermark date_column is imp_ann_date, not proposal ann_date.
     assert watermark.latest_business_date == date(2026, 12, 14)
-    assert ref_dividend_window_start(store, date(2026, 12, 15)) == date(2026, 12, 13)
 
 
 def test_cold_start_dispatch_fetches_full_history(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[dict[str, Any]] = []
-    # The window ends today; pin the Shanghai wall clock the runtime reads.
     monkeypatch.setattr(lake_v2_runtime, "_today", lambda: date(2026, 12, 18))
     monkeypatch.setattr(lake_v2_runtime, "TushareClient", _NullClient)
     monkeypatch.setattr(
@@ -423,17 +382,16 @@ def test_cold_start_dispatch_fetches_full_history(
         end_year=2026,
     )
     fetchers.yearly_dataset_fetcher("ref_dividend", 2026)
-    # The cold start walks the ex-dates of the bootstrap window.
     assert set(seen[0]) == {"client", "control_store", "start_date", "end_date"}
     assert seen[0]["start_date"] == date(2026, 1, 1)
     assert seen[0]["end_date"] == date(2026, 12, 18)
 
 
-def test_daily_wave_passes_the_window_start(
+def test_daily_wave_passes_window_start_and_sets_replace_window(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store = _store(tmp_path)
-    _seed_watermark(store, latest=date(2026, 12, 11))
+    _seed_success_run(store, run_id="run-prev", target_date=date(2026, 12, 11))
     seen: list[dict[str, Any]] = []
     monkeypatch.setattr(lake_v2_runtime, "TushareClient", _NullClient)
     monkeypatch.setattr(
@@ -446,6 +404,11 @@ def test_daily_wave_passes_the_window_start(
         cn_bond_provider=cast(CnBondYieldProvider, object()),
         source_settings=DataSourceSettings(tushare_token="tok"),
     )
-    handlers["ref_dividend"](date(2026, 12, 14))
+    batch = handlers["ref_dividend"](date(2026, 12, 14))
     assert seen[0]["target_date"] == date(2026, 12, 14)
-    assert seen[0]["since"] == date(2026, 12, 12)
+    assert seen[0]["since"] == date(2026, 11, 15)
+    assert batch.replace_window == (
+        "imp_ann_date",
+        date(2026, 11, 15),
+        date(2026, 12, 14),
+    )

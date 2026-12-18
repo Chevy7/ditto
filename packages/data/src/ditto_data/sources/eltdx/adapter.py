@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, time
 from typing import Final, cast
 
@@ -28,12 +29,26 @@ from ditto_data.sources.eltdx.guards import (
     to_eltdx_symbol,
 )
 
-__all__ = ["EldtxIntradayAdapter"]
+__all__ = ["EldtxCapitalChangeRecord", "EldtxIntradayAdapter"]
 
 _ELTDX_SOURCE: Final = "eltdx"
 _MAX_KLINE_PAGE: Final = 800
 _LOTS_TO_SHARES: Final = 100.0
 _AUCTION_FREEZE_TIME: Final = time(9, 30, 0)
+_CAPITAL_CHANGE_BATCH_SIZE: Final = 75
+_CAPITAL_CHANGE_DIVIDEND_CATEGORY: Final = 1
+
+
+@dataclass(frozen=True, slots=True)
+class EldtxCapitalChangeRecord:
+    """One category-1 (除权除息) capital change record from TDX quote servers."""
+
+    ts_code: str
+    ex_date: date
+    cash_per_10_shares: float
+    rights_price: float = 0.0
+    stock_per_10_shares: float = 0.0
+    rights_per_10_shares: float = 0.0
 
 
 def _default_cst_now() -> datetime:
@@ -474,6 +489,82 @@ class EldtxIntradayAdapter:
             lambda client: _call_sub_api(client, "helpers", "latest_st")
         )
         return _extract_canonical_codes(rows)
+
+    def fetch_capital_changes(
+        self,
+        symbols: Sequence[str],
+        *,
+        batch_size: int = _CAPITAL_CHANGE_BATCH_SIZE,
+    ) -> tuple[EldtxCapitalChangeRecord, ...]:
+        """
+        Fetch category-1 (除权除息) capital changes via ``corporate.capital_changes``.
+
+        Approved by ``local-208`` D6 for weekly cross-source dividend reconciliation
+        against Tushare ``ref_dividend`` without consuming Tushare rate limits.
+        """
+        if not symbols:
+            return ()
+        step = max(1, batch_size)
+        tdx_codes = sorted({to_eltdx_symbol(sym) for sym in symbols if sym.strip()})
+        records: list[EldtxCapitalChangeRecord] = []
+        for idx in range(0, len(tdx_codes), step):
+            batch = tdx_codes[idx : idx + step]
+            result = self._pool.execute(
+                lambda client, b=batch: _call_sub_api(
+                    client, "corporate", "capital_changes", b
+                )
+            )
+            for block in _iter_objects(getattr(result, "blocks", ())):
+                raw_code = str(getattr(block, "full_code", "") or "")
+                if not raw_code.strip():
+                    continue
+                canonical = from_eltdx_symbol(raw_code)
+                for rec in _iter_objects(getattr(block, "records", ())):
+                    cat = getattr(rec, "category_raw", getattr(rec, "category", None))
+                    if cat != _CAPITAL_CHANGE_DIVIDEND_CATEGORY:
+                        continue
+                    raw_date = getattr(rec, "date", None)
+                    ex_d = _parse_capital_change_date(raw_date)
+                    if ex_d is None:
+                        continue
+                    records.append(
+                        EldtxCapitalChangeRecord(
+                            ts_code=canonical,
+                            ex_date=ex_d,
+                            cash_per_10_shares=_as_float(getattr(rec, "c1_value", 0.0)),
+                            rights_price=_as_float(getattr(rec, "c2_value", 0.0)),
+                            stock_per_10_shares=_as_float(
+                                getattr(rec, "c3_value", 0.0)
+                            ),
+                            rights_per_10_shares=_as_float(
+                                getattr(rec, "c4_value", 0.0)
+                            ),
+                        )
+                    )
+        return tuple(records)
+
+
+_ISO_DATE_STR_LEN: Final[int] = 10
+_COMPACT_DATE_STR_LEN: Final[int] = 8
+
+
+def _parse_capital_change_date(raw: object) -> date | None:
+    if isinstance(raw, datetime):
+        return raw.date()
+    if isinstance(raw, date):
+        return raw
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    parsed: date | None = None
+    if len(text) >= _ISO_DATE_STR_LEN:
+        try:
+            parsed = date.fromisoformat(text[:_ISO_DATE_STR_LEN])
+        except ValueError:
+            parsed = None
+    elif len(text) == _COMPACT_DATE_STR_LEN and text.isdigit():
+        parsed = date(int(text[:4]), int(text[4:6]), int(text[6:8]))
+    return parsed
 
 
 def _collect_auction_sample_prices(

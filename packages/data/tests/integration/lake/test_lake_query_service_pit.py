@@ -812,6 +812,7 @@ def test_pit_remaining_lake_tables_future_sentinel_pairs(tmp_path: Path) -> None
                     "instrument_id": [1, 2],
                     "ts_code": ["000001.SZ", "000002.SZ"],
                     "ann_date": [fri, sat],
+                    "imp_ann_date": [fri, sat],
                     "ex_date": [mon, date(2026, 6, 10)],
                     "record_date": [fri, mon],
                     "pay_date": [date(2026, 6, 12), date(2026, 6, 15)],

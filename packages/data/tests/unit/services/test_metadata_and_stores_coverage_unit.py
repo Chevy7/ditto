@@ -155,6 +155,7 @@ class TestFundamentalStoreCoverage:
                 "instrument_id": [1],
                 "ts_code": ["000001.SZ"],
                 "ann_date": [date(2025, 4, 10)],
+                "imp_ann_date": [date(2025, 4, 10)],
                 "ex_date": [date(2025, 5, 10)],
                 "record_date": [date(2025, 5, 9)],
                 "pay_date": [date(2025, 5, 11)],

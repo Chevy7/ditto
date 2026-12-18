@@ -14,7 +14,11 @@ from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.services.lake_v2_runtime import (
     WaveFetchBatch,
+    build_lake_v2_wave3_handlers,
+    build_lake_v2_wave4_handlers,
     build_lake_v2_wave_handlers,
+    build_weekly_dividend_reconciler,
+    refresh_instrument_master_and_aliases,
 )
 from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 from ditto_data.state.control_store import (
@@ -81,12 +85,17 @@ from ditto_application.processes.execution.wave2_signal_automation import (
     default_wave2_kill_switch_policy,
 )
 from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
+from ditto_application.processes.ingestion.signal_gate import (
+    extract_strategy_dsl_datasets,
+)
 from ditto_application.processes.ingestion.system_v2_actions import (
     SystemV2OperatorActions,
 )
 from ditto_application.processes.ingestion.wave_catchup import WaveCatchupProbe
 from ditto_application.processes.ingestion.wave_scheduler import (
+    CapitalChangeFetcherPort,
     DataLakeWaveScheduler,
+    WaveSchedulerHooks,
     WaveTaskPayload,
 )
 from ditto_application.processes.markets.calendar_workspace import (
@@ -150,6 +159,17 @@ class WaveSchedulerSources:
     cn_bond_provider: CnBondYieldProvider
     source_settings: DataSourceSettings
     fallback_guard: FuyaoEmergencyFallbackGuard
+    capital_change_fetcher: CapitalChangeFetcherPort | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class WaveSchedulerSignalContext:
+    """Signal automation, strategy/signal stores, and alert service bundle."""
+
+    eod_signal_automation: Wave2EodSignalAutomation
+    strategy_store: SQLiteStrategySpecV3Store
+    signal_store: SQLiteEodSignalV3Store
+    alert_service: TieredAlertService | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,6 +205,7 @@ def _adapt_wave_handler(
             source=batch.source,
             degraded_reason=batch.degraded_reason,
             optional_skip=batch.optional_skip,
+            replace_window=batch.replace_window,
         )
 
     return _wrapped
@@ -335,17 +356,42 @@ class AppLakeV2Provider(Provider):
         )
 
     @provide
+    def optional_capital_change_fetcher(
+        self,
+    ) -> CapitalChangeFetcherPort | None:
+        """Default optional capital-change fetcher (overridden in composition)."""
+        return None
+
+    @provide
     def wave_scheduler_sources(
         self,
         cn_bond_provider: CnBondYieldProvider,
         source_settings: DataSourceSettings,
         fallback_guard: FuyaoEmergencyFallbackGuard,
+        capital_change_fetcher: CapitalChangeFetcherPort | None = None,
     ) -> WaveSchedulerSources:
         """Bundle upstream providers and emergency fallback guard for wave handlers."""
         return WaveSchedulerSources(
             cn_bond_provider=cn_bond_provider,
             source_settings=source_settings,
             fallback_guard=fallback_guard,
+            capital_change_fetcher=capital_change_fetcher,
+        )
+
+    @provide
+    def wave_scheduler_signal_context(
+        self,
+        eod_signal_automation: Wave2EodSignalAutomation,
+        strategy_store: SQLiteStrategySpecV3Store,
+        signal_store: SQLiteEodSignalV3Store,
+        alert_service: TieredAlertService | None = None,
+    ) -> WaveSchedulerSignalContext:
+        """Bundle signal automation, strategy/signal stores, and alert service."""
+        return WaveSchedulerSignalContext(
+            eod_signal_automation=eod_signal_automation,
+            strategy_store=strategy_store,
+            signal_store=signal_store,
+            alert_service=alert_service,
         )
 
     @provide
@@ -356,9 +402,9 @@ class AppLakeV2Provider(Provider):
         lake_reader: LakePartitionReader,
         backup: WorkstationBackupService,
         wave_sources: WaveSchedulerSources,
-        eod_signal_automation: Wave2EodSignalAutomation,
+        signal_context: WaveSchedulerSignalContext,
     ) -> DataLakeWaveScheduler:
-        """Provide decoupled 4-wave Data Layer v2 scheduler with Wave 2 signal hook."""
+        """Provide decoupled 4-wave Data Layer v2 scheduler with Tier 1/2 gate."""
         raw_handlers = build_lake_v2_wave_handlers(
             control_store=store,
             cn_bond_provider=wave_sources.cn_bond_provider,
@@ -367,8 +413,72 @@ class AppLakeV2Provider(Provider):
             fallback_guard=wave_sources.fallback_guard,
         )
 
-        def _on_eod_signal_ready(target_date: date) -> None:
-            eod_signal_automation.on_eod_signal_ready(target_date)
+        def _on_eod_signal_ready(
+            target_date: date,
+            *,
+            degraded_datasets: tuple[str, ...] = (),
+        ) -> None:
+            signal_context.eod_signal_automation.on_eod_signal_ready(
+                target_date,
+                degraded_datasets=degraded_datasets,
+            )
+
+        def _active_strategy_datasets() -> frozenset[str]:
+            return extract_strategy_dsl_datasets(
+                signal_context.strategy_store.list_active()
+            )
+
+        def _is_signal_emitted(target_date: date) -> bool:
+            emitted_ids = {
+                pkg.strategy_id
+                for pkg in signal_context.signal_store.list_by_date(target_date)
+            }
+            active_specs = signal_context.strategy_store.list_active()
+            if active_specs:
+                return all(spec.strategy_id in emitted_ids for spec in active_specs)
+            return len(emitted_ids) > 0
+
+        def _on_tier2_degraded_alert(
+            target_date: date, degraded_datasets: tuple[str, ...]
+        ) -> None:
+            alert_svc = signal_context.alert_service
+            if alert_svc is None or not degraded_datasets:
+                return
+            alert_svc.notify_dq_severe(
+                target_date=target_date.isoformat(),
+                count=len(degraded_datasets),
+                detail=(
+                    "EOD signal emitted with degraded Tier 2 datasets: "
+                    + ", ".join(degraded_datasets)
+                ),
+                wave="eod_signal_tier2_degraded",
+            )
+
+        on_refresh_master = (
+            (
+                lambda _d: refresh_instrument_master_and_aliases(
+                    control_store=store,
+                    source_settings=wave_sources.source_settings,
+                )
+            )
+            if wave_sources.source_settings.tushare_token
+            else None
+        )
+        weekly_reconciler = build_weekly_dividend_reconciler(
+            lake_reader=lake_reader,
+            control_store=store,
+            capital_change_fetcher=wave_sources.capital_change_fetcher,
+        )
+        raw_wave3_handlers = build_lake_v2_wave3_handlers(
+            cn_bond_provider=wave_sources.cn_bond_provider,
+            source_settings=wave_sources.source_settings,
+            lake_reader=lake_reader,
+        )
+        raw_wave4_handlers = build_lake_v2_wave4_handlers(
+            control_store=store,
+            source_settings=wave_sources.source_settings,
+            lake_reader=lake_reader,
+        )
 
         return DataLakeWaveScheduler(
             control_store=store,
@@ -379,6 +489,24 @@ class AppLakeV2Provider(Provider):
                 key: _adapt_wave_handler(fn) for key, fn in raw_handlers.items()
             },
             on_eod_signal_ready=_on_eod_signal_ready,
+        ).with_hooks(
+            WaveSchedulerHooks(
+                wave_dataset_handlers={
+                    **{
+                        ("wave3", key): _adapt_wave_handler(fn)
+                        for key, fn in raw_wave3_handlers.items()
+                    },
+                    **{
+                        ("wave4", key): _adapt_wave_handler(fn)
+                        for key, fn in raw_wave4_handlers.items()
+                    },
+                },
+                on_refresh_master=on_refresh_master,
+                on_weekly_dividend_reconcile=weekly_reconciler,
+                active_strategy_datasets_resolver=_active_strategy_datasets,
+                is_eod_signal_emitted=_is_signal_emitted,
+                on_tier2_degraded_alert=_on_tier2_degraded_alert,
+            )
         )
 
     @provide

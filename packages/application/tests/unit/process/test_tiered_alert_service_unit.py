@@ -562,6 +562,7 @@ def test_upcoming_corporate_events_3d_evaluator_respects_trading_days_and_pit(
                 "instrument_id": [1001],
                 "ts_code": ["600519.SH"],
                 "ann_date": [date(2026, 6, 10)],
+                "imp_ann_date": [date(2026, 6, 10)],
                 "ex_date": [date(2026, 6, 15)],
                 "record_date": [date(2026, 6, 12)],
                 "pay_date": [date(2026, 6, 16)],

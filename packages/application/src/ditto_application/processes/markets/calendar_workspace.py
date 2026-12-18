@@ -10,6 +10,7 @@ from typing import Literal
 from uuid import uuid4
 
 import polars as pl
+from ditto_data.lake.dividends import resolve_implemented_dividends
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.reference.macro_calendar import list_macro_calendar_events
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
@@ -438,17 +439,18 @@ class MarketsCalendarService:
     def _collect_dividend_events(
         self, ctx: _LakeCalendarContext
     ) -> list[CalendarEventItemView]:
-        div_df = self._safe_query_lake("ref_dividend", clock=ctx.clock)
+        raw_div_df = self._safe_query_lake("ref_dividend", clock=ctx.clock)
+        div_df = resolve_implemented_dividends(
+            raw_div_df,
+            clock=ctx.clock,
+            control_store=self._control,
+        ).frame
         if div_df.is_empty():
             return []
         ref_date = ctx.clock.as_of_date
         out: list[CalendarEventItemView] = []
         for row in div_df.to_dicts():
-            ev_date = (
-                _parse_date(row.get("ex_date"))
-                or _parse_date(row.get("pay_date"))
-                or _parse_date(row.get("ann_date"))
-            )
+            ev_date = _parse_date(row.get("ex_date"))
             if ev_date is None or not (ctx.start_date <= ev_date <= ctx.end_date):
                 continue
             iid = int(row["instrument_id"])
@@ -485,7 +487,8 @@ class MarketsCalendarService:
                     instrument_id=iid,
                     ts_code=ts_code,
                     instrument_name=name,
-                    ann_date=_parse_date(row.get("ann_date")),
+                    ann_date=_parse_date(row.get("imp_ann_date"))
+                    or _parse_date(row.get("ann_date")),
                     holding_alert_status=status,
                     holding_alert_active=alert_active,
                     current_shares=shares,

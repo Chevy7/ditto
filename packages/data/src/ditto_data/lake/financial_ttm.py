@@ -193,6 +193,7 @@ _REPORT_TYPE_RANK: Final[dict[int, int]] = {
     5: 2,  # Pre-adjusted consolidated statement
     11: 1,  # Legacy adjusted consolidated statement
 }
+_CONSOLIDATED_REPORT_TYPES: Final[frozenset[int]] = frozenset(_REPORT_TYPE_RANK)
 
 
 def _report_type_rank(report_type: int | None) -> int:
@@ -305,6 +306,16 @@ def _record_erased_dq(
     )
 
 
+def _filter_consolidated_rows(raw_df: pl.DataFrame) -> pl.DataFrame:
+    """Drop non-consolidated statements (e.g. parent-company or single-quarter)."""
+    if "report_type" not in raw_df.columns:
+        return raw_df
+    parsed = pl.col("report_type").cast(pl.Int64, strict=False)
+    return raw_df.filter(
+        parsed.is_null() | parsed.is_in(sorted(_CONSOLIDATED_REPORT_TYPES))
+    )
+
+
 def deduplicate_financial_disclosures(
     raw_df: pl.DataFrame,
     *,
@@ -325,6 +336,7 @@ def deduplicate_financial_disclosures(
     non-null value (``coalesce(new, previous_non_null)``), preventing a late
     partial receipt from erasing previously reported fields (``local-162``).
     """
+    raw_df = _filter_consolidated_rows(raw_df)
     if raw_df.is_empty():
         return FinancialDedupResult(
             frame=raw_df,

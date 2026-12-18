@@ -719,6 +719,24 @@ def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
             source="tushare",
         )
 
+    def _cn_macro_handler(day: date) -> WaveTaskPayload:
+        frame = pl.DataFrame(
+            {
+                "indicator_code": ["CN_YIELD_10Y"],
+                "obs_date": [day],
+                "period_end": [day],
+                "available_date": [day],
+                "value": [2.15],
+                "frequency": ["D"],
+                "source": ["chinabond"],
+            }
+        )
+        return WaveTaskPayload(
+            frame=frame,
+            partition_key="all",
+            source="chinabond",
+        )
+
     backup_svc = WorkstationBackupService(
         ws_root,
         disk_usage_fn=lambda _: _FakeDiskUsage(10**12, 10**11, 50 * 1024**3),
@@ -728,7 +746,7 @@ def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
         lake_writer=writer,
         lake_reader=reader,
         backup_service=lambda: (_ for _ in ()).throw(RuntimeError("disk offline")),
-        task_handlers={"etf_daily": _etf_handler},
+        task_handlers={"etf_daily": _etf_handler, "macro_cn_macro": _cn_macro_handler},
     )
     probe = WaveCatchupProbe(store, state_root=ws_root)
 
@@ -749,7 +767,7 @@ def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
         lake_writer=writer,
         lake_reader=reader,
         backup_service=lambda: backup_svc.backup(profile="core"),
-        task_handlers={"etf_daily": _etf_handler},
+        task_handlers={"etf_daily": _etf_handler, "macro_cn_macro": _cn_macro_handler},
     )
     ok_report = ok_scheduler.run_wave("wave3", target_date=target)
     assert ok_report.failed_datasets == ()

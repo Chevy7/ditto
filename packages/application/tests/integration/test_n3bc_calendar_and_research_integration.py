@@ -157,6 +157,11 @@ def _seed_workspace(tmp_path: Path):
                     date(2026, 12, 14),
                     date(2026, 12, 18),
                 ],
+                "imp_ann_date": [
+                    date(2026, 12, 14),
+                    date(2026, 12, 14),
+                    date(2026, 12, 18),
+                ],
                 "ex_date": [date(2026, 12, 18), date(2026, 12, 21), date(2026, 12, 22)],
                 "record_date": [
                     date(2026, 12, 17),

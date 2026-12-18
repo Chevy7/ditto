@@ -15,6 +15,7 @@ from datetime import date
 import polars as pl
 from ditto_kernel.query_clock import QueryClock
 
+from ditto_data.lake.dividends import annotate_raw_dividends
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.state.control_store import StateControlStore
 
@@ -136,10 +137,19 @@ class FundamentalStore:
         start: date | str | None = None,
         end: date | str | None = None,
         etf: bool = False,
+        include_raw_stages: bool = False,
     ) -> pl.DataFrame:
         """Query PIT stock or ETF dividends (``ref_dividend`` / ``etf_dividend``)."""
         dataset_key = "etf_dividend" if etf else "ref_dividend"
         resolved = self._resolve_clock(dataset_key, clock, end)
+        if not etf and include_raw_stages:
+            raw = self._lake.query_raw_dividends(
+                clock=resolved,
+                start_date=_parse_date_opt(start),
+                end_date=_parse_date_opt(end),
+                instrument_ids=instrument_ids,
+            )
+            return annotate_raw_dividends(raw)
         return self._lake.query(
             dataset_key,
             clock=resolved,

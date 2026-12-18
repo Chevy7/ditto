@@ -939,6 +939,11 @@ def _attach_ref_dividend_columns(df: pl.DataFrame) -> pl.DataFrame:
         exprs.append(
             pl.col("div_proc").cast(pl.String).fill_null("实施").alias("div_proc")
         )
+    if "imp_ann_date" not in df.columns:
+        if "implementation_date" in df.columns:
+            exprs.append(pl.col("implementation_date").alias("imp_ann_date"))
+        elif "ann_date" in df.columns:
+            exprs.append(pl.col("ann_date").alias("imp_ann_date"))
     return df.with_columns(exprs) if exprs else df
 
 
@@ -961,7 +966,16 @@ def _normalize_dividend(
             df = df.with_columns(pl.col(old).alias(new))
     if target == "ref_dividend":
         df = _attach_ref_dividend_columns(df)
-    for col in ("ann_date", "ex_date", "record_date", "pay_date", "share_listing_date"):
+    for col in (
+        "ann_date",
+        "imp_ann_date",
+        "ex_date",
+        "end_date",
+        "base_date",
+        "record_date",
+        "pay_date",
+        "share_listing_date",
+    ):
         df = _ensure_date_col(df, col)
     return df
 

@@ -61,6 +61,7 @@ class LakeWriteOptions:
     target_date: date | None = None
     duration_ms: float = 0.0
     wave: str | None = None
+    replace_window: tuple[str, date, date] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,7 +206,9 @@ class LakePartitionWriter:
         opts = options or LakeWriteOptions()
         eff_source = source if source is not None else opts.source
         eff_merge = (
-            merge_existing if merge_existing is not None else opts.merge_existing
+            merge_existing
+            if merge_existing is not None
+            else (opts.merge_existing or opts.replace_window is not None)
         )
         spec = get_lake_dataset_spec(dataset_key)
         validated_incoming = validate_and_align_frame(dataset_key, frame)
@@ -216,9 +219,28 @@ class LakePartitionWriter:
             existing: pl.DataFrame | None = (
                 pl.read_parquet(target_path) if target_path.is_file() else None
             )
-            if eff_merge and existing is not None and existing.height > 0:
+            existing_aligned: pl.DataFrame | None = (
+                validate_and_align_frame(dataset_key, existing)
+                if existing is not None and existing.height > 0
+                else existing
+            )
+            if (
+                eff_merge
+                and existing_aligned is not None
+                and existing_aligned.height > 0
+            ):
                 pk_cols = list(spec.primary_key_columns)
-                kept_existing = existing.join(
+                merged_existing = existing_aligned
+                if opts.replace_window is not None:
+                    win_col, win_start, win_end = opts.replace_window
+                    if win_col in merged_existing.columns:
+                        merged_existing = merged_existing.filter(
+                            ~(
+                                pl.col(win_col).is_not_null()
+                                & pl.col(win_col).is_between(win_start, win_end)
+                            )
+                        )
+                kept_existing = merged_existing.join(
                     validated_incoming.select(pk_cols),
                     on=pk_cols,
                     how="anti",
@@ -230,7 +252,7 @@ class LakePartitionWriter:
                 final_frame = validated_incoming
 
             added, removed, modified, date_range, sample_keys = _compute_drift(
-                spec, existing, final_frame
+                spec, existing_aligned, final_frame
             )
 
             fd, tmp_name = tempfile.mkstemp(

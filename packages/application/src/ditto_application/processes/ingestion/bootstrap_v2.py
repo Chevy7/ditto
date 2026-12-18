@@ -53,6 +53,7 @@ class BootstrapSources:
     yearly_dataset_fetcher: Callable[[str, int], pl.DataFrame]
     dataset_keys: Sequence[str]
     exchange: str = "SSE"
+    alias_syncer: Callable[[], int] | None = None
 
 
 class DataLakeBootstrapV2:
@@ -73,6 +74,7 @@ class DataLakeBootstrapV2:
         self._dq_gate = dq_gate
         self._calendar_fetcher = sources.calendar_fetcher
         self._instrument_fetcher = sources.instrument_fetcher
+        self._alias_syncer = sources.alias_syncer
         self._yearly_fetcher = sources.yearly_dataset_fetcher
         self._dataset_keys = tuple(sources.dataset_keys)
         self._exchange = sources.exchange
@@ -137,6 +139,8 @@ class DataLakeBootstrapV2:
 
         skipped = 0
         for year in range(start_year, end_year + 1):
+            if spec.available_from is not None and year < spec.available_from.year:
+                continue
             token = f"{dataset_key}:{year}"
             if token in completed:
                 skipped += 1
@@ -172,8 +176,10 @@ class DataLakeBootstrapV2:
         cal_count = self._store.upsert_trading_calendar(
             self._exchange, self._calendar_fetcher()
         )
-        # Phase 2: Instrument master
+        # Phase 2: Instrument master & BSE code aliases
         inst_count = self._store.upsert_instruments(self._instrument_fetcher())
+        if self._alias_syncer is not None:
+            self._alias_syncer()
 
         # Phase 3: Resumable yearly backfill (only checkpoint non-empty writes)
         skipped_count = 0

@@ -502,15 +502,14 @@ def test_bootstrap_instrument_ids_do_not_collide_and_all_26_tables_registered(
                         "list_status": ["L", "L"],
                     }
                 )
-            if api_name == "fund_basic" and params.get("status") == "D":
+            if api_name == "etf_basic" and params.get("list_status") == "D":
                 return pl.DataFrame(
                     {
                         "ts_code": ["510999.SH"],
-                        "name": ["已退市ETF"],
-                        "market": ["E"],
+                        "csname": ["已退市ETF"],
+                        "exchange": ["SSE"],
                         "list_date": ["20160101"],
-                        "delist_date": ["20230101"],
-                        "status": ["D"],
+                        "list_status": ["D"],
                     }
                 )
             return pl.DataFrame()

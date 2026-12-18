@@ -479,7 +479,9 @@ def _seed_lake(
             {
                 "instrument_id": [MAOTAI_ID],
                 "ts_code": ["600519.SH"],
+                "end_date": [date(2025, 12, 31)],
                 "ann_date": [date(2026, 6, 1)],
+                "imp_ann_date": [date(2026, 6, 1)],
                 "ex_date": [date(2026, 6, 18)],
                 "record_date": [date(2026, 6, 17)],
                 "pay_date": [date(2026, 6, 18)],

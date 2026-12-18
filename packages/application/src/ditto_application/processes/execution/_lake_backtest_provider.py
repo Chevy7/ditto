@@ -16,6 +16,7 @@ from typing import Literal, cast
 
 import orjson
 import polars as pl
+from ditto_data.lake.dividends import resolve_implemented_dividends
 from ditto_data.provider import BarQuery, InstrumentQuery
 from ditto_data.services.market_adjustment import apply_lake_adjustment
 from ditto_data.services.market_status import effective_list_bound
@@ -1278,7 +1279,9 @@ def _build_distribution_from_row(
     start, end = window
     ex_date = _coerce_optional_date(row.get("ex_date"))
     record_date = _coerce_optional_date(row.get("record_date"))
-    ann_date = _coerce_optional_date(row.get("ann_date"))
+    ann_date = _coerce_optional_date(row.get("imp_ann_date")) or _coerce_optional_date(
+        row.get("ann_date")
+    )
     pay_date = _coerce_optional_date(row.get("pay_date"))
     if (
         ex_date is None
@@ -1341,25 +1344,40 @@ def load_lake_cash_dividends(
         clock=clock,
         instrument_ids=instrument_ids,
     )
-    if frame.is_empty():
-        return ()
-    if "div_proc" in frame.columns:
-        frame = frame.filter(
-            pl.col("div_proc").cast(pl.String).str.strip_chars() == "实施"
+    if asset_class == "stock":
+        resolved = resolve_implemented_dividends(
+            frame,
+            clock=clock,
+            control_store=lake_market.control_store,
+            instrument_ids=instrument_ids,
         )
-    frame = frame.filter(
-        pl.col("ex_date").is_not_null()
-        & pl.col("record_date").is_not_null()
-        & pl.col("ann_date").is_not_null()
-        & pl.col("ex_date").is_between(start, end)
-    )
+        frame = resolved.frame
+        if frame.is_empty():
+            return ()
+        frame = frame.filter(
+            pl.col("ex_date").is_not_null()
+            & pl.col("record_date").is_not_null()
+            & pl.coalesce(["imp_ann_date", "ann_date"]).is_not_null()
+            & pl.col("ex_date").is_between(start, end)
+        ).sort(["instrument_id", "ex_date"])
+    else:
+        if frame.is_empty():
+            return ()
+        frame = frame.filter(
+            pl.col("ex_date").is_not_null()
+            & pl.col("record_date").is_not_null()
+            & pl.col("ann_date").is_not_null()
+            & pl.col("ex_date").is_between(start, end)
+        )
+        if frame.is_empty():
+            return ()
+        frame = (
+            frame.sort(["instrument_id", "ex_date", "ann_date"])
+            .unique(subset=["instrument_id", "ex_date"], keep="last")
+            .sort(["instrument_id", "ex_date"])
+        )
     if frame.is_empty():
         return ()
-    frame = (
-        frame.sort(["instrument_id", "ex_date", "ann_date"])
-        .unique(subset=["instrument_id", "ex_date"], keep="last")
-        .sort(["instrument_id", "ex_date"])
-    )
     version_id = lake_market.version_id(dataset_key)
     distributions: list[Distribution] = []
     for row in frame.to_dicts():

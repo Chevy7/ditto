@@ -32,9 +32,15 @@ __all__ = [
     "MAX_CARRY_FORWARD_TRADING_DAYS",
     "CnBondYieldFetchResult",
     "CnBondYieldProvider",
+    "EmptyLakeBondCurveUnavailableError",
     "FredCrossCheckResult",
     "cross_check_with_fred_monthly",
 ]
+
+
+class EmptyLakeBondCurveUnavailableError(RuntimeError):
+    """Raised when CN bond yield is unavailable and no prior_frame exists."""
+
 
 type BondYieldProviderMode = Literal["auto", "eastmoney", "chinabond", "tushare_yc_cb"]
 
@@ -638,7 +644,7 @@ class CnBondYieldProvider:
                 "CN bond yield unavailable and no prior_frame to carry forward: "
                 f"{reason}"
             )
-            raise RuntimeError(msg)
+            raise EmptyLakeBondCurveUnavailableError(msg)
 
         allowed_codes = list(only_codes or CN_BOND_YIELD_CODES)
         eligible = prior_frame.filter(

@@ -17,6 +17,9 @@ from ditto_application.processes.alerts import (
     evaluate_upcoming_corporate_events_3d,
     summarize_wave2_signals,
 )
+from ditto_application.processes.ingestion.wave_scheduler import (
+    CapitalChangeFetcherPort,
+)
 from ditto_application.processes.intraday_cache_maintenance import (
     PruneIntradayCacheHandler,
 )
@@ -534,6 +537,14 @@ class IntradayCompositionProvider(Provider):
     ) -> IntradayOpsQueryService | None:
         """Expose IntradayOpsQueryService under its optional DI type for routes."""
         return ops
+
+    @provide(override=True)
+    def optional_capital_change_fetcher(
+        self,
+        adapter: EldtxIntradayAdapter,
+    ) -> CapitalChangeFetcherPort | None:
+        """Bind weekly dividend reconciliation capital-change port to eltdx adapter."""
+        return adapter
 
     @provide(override=True)
     def intraday_tca_loader(

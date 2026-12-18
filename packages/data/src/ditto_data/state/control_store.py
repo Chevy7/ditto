@@ -1304,6 +1304,22 @@ class StateControlStore:
                 ),
             )
 
+    def list_alias_map(self, *, source: str = "tushare") -> dict[str, str]:
+        """Return ``{alias_code: canonical_ts_code}`` for ``source``."""
+        with self._connect_reference(readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT a.alias_code, m.ts_code
+                FROM instrument_alias AS a
+                INNER JOIN instrument_master AS m
+                    ON m.instrument_id = a.instrument_id
+                WHERE a.source = ?
+                ORDER BY a.effective_from ASC
+                """,
+                (source,),
+            ).fetchall()
+        return {str(row["alias_code"]): str(row["ts_code"]) for row in rows}
+
     def resolve_instrument_id(
         self,
         code: str,

@@ -539,8 +539,14 @@ class Wave2EodSignalAutomation:
             regime_note=merged_note,
         )
 
-    def on_eod_signal_ready(self, target_date: date) -> Wave2SignalRunReceipt:
-        """Wave 2 post-close hook: settle Paper orders and emit tomorrow's signals."""
+    def on_eod_signal_ready(
+        self,
+        target_date: date,
+        *,
+        degraded_datasets: Sequence[str] = (),
+    ) -> Wave2SignalRunReceipt:
+        """Wave 2/3 post-close hook: settle Paper orders and emit tomorrow's signals."""
+        normalized_degraded = tuple(sorted({str(ds) for ds in degraded_datasets if ds}))
         paper_receipts: list[PaperAutoFollowRunReceipt] = []
         for binding in self._paper_store.list_auto_follow_bindings(enabled_only=True):
             paper_receipts.append(
@@ -555,6 +561,9 @@ class Wave2EodSignalAutomation:
         pkg_by_strategy: dict[str, EodSignalPackageV3] = {}
         for spec in self._strategy_store.list_active():
             pkg = self.generate_signal_package(spec, signal_date=target_date)
+            if normalized_degraded and pkg.degraded_datasets != normalized_degraded:
+                pkg = replace(pkg, degraded_datasets=normalized_degraded)
+                pkg = self._signal_store.save_package(pkg)
             current_dd = self._compute_strategy_drawdown(
                 spec.strategy_id,
                 as_of_date=target_date,
@@ -577,6 +586,8 @@ class Wave2EodSignalAutomation:
                     precheck.kill_switch_decision.reason,
                 )
                 pkg = self._apply_kill_switch_to_package(pkg, precheck)
+                if normalized_degraded and pkg.degraded_datasets != normalized_degraded:
+                    pkg = replace(pkg, degraded_datasets=normalized_degraded)
                 pkg = self._signal_store.save_package(pkg)
             packages.append(pkg)
             pkg_by_strategy[spec.strategy_id] = pkg
@@ -584,6 +595,7 @@ class Wave2EodSignalAutomation:
         netted_packages = self._generate_active_portfolio_packages(
             target_date=target_date,
             pkg_by_strategy=pkg_by_strategy,
+            degraded_datasets=normalized_degraded,
         )
         return Wave2SignalRunReceipt(
             signal_date=target_date,
@@ -598,6 +610,7 @@ class Wave2EodSignalAutomation:
         *,
         target_date: date,
         pkg_by_strategy: dict[str, EodSignalPackageV3],
+        degraded_datasets: tuple[str, ...] = (),
     ) -> tuple[EodSignalPackageV3, ...]:
         if self._portfolio_store is None:
             return ()
@@ -655,6 +668,8 @@ class Wave2EodSignalAutomation:
                     total_capital_cny=total_capital_cny,
                 )
             )
+            if degraded_datasets and netted_pkg.degraded_datasets != degraded_datasets:
+                netted_pkg = replace(netted_pkg, degraded_datasets=degraded_datasets)
             netted_packages.append(self._signal_store.save_package(netted_pkg))
         return tuple(netted_packages)
 
