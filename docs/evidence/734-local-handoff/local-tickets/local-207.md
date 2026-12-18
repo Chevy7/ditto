@@ -25,6 +25,7 @@ Lake v2 的取数代码（`_lake_v2_fetchers.py`、`_lake_v2_extended_fetchers.p
 | `margin_detail` 融资融券 | wave4 用当天日期取 | 每天 8:30 左右更新上一日数据 | **P1-4**：当天日期永远取不到，数据集一直是空的 |
 | `pledge_stat` 质押比例 | 每个交易日都查一次 | 文档没写频率，样例每 7 天一期 | P2-1：约八成请求必然为空 |
 | `fund_div` ETF 分红 | 按 `ann_date` 逐自然日 | `ann_date` / `ex_date` / `pay_date` / `ts_code` 四选一 | P2-2：可按交易日 `ex_date` 取，少三分之一 |
+| `fund_nav` / `fund_share` ETF 净值与份额 | 冷启动按日取，`fund_nav` 不带 `market` | 净值在「公募基金」栏；ETF 专题有 `etf_share_size`（每日份额、规模、净值） | **P1-5**：2026 年回填这一步约 2 小时；已裁改走 `etf_share_size` |
 | `cyq_perf` 筹码 | 按 `trade_date` 取全市场 | 文档把 `ts_code` 标成必选，示例只有逐股 | P3-1：代理支持按日取，与文档不符，需知情 |
 | `stk_limit` / `daily_basic` / `moneyflow` / `suspend_d` / `cyq_perf` | 请求页宽 10000 | 单次上限分别是 5800 / 6000 / 6000 / 5000 / 6000 | P3-2：页宽表高于官方上限，靠客户端续探兜底 |
 | `forecast_vip` / `express_vip` 业绩预告快报 | 只带起止日期 | `forecast` 写「代码与公告日二选一」，VIP「参数一样」 | P3-3：代理接受，与文档不符 |
@@ -59,6 +60,19 @@ Lake v2 的取数代码（`_lake_v2_fetchers.py`、`_lake_v2_extended_fetchers.p
 
 - `margin_detail` 每天 8:30 左右更新上一日数据。`smart_pledge_margin` 的归属波次是 wave4，调度器对归属 wave4 的数据集不前移日期，于是 08:45 用 `trade_date=当天` 去取。
 - 实测：`trade_date=20261218` 0 行，`trade_date=20261217` 4493 行。台账里 12-18 08:45 这次记的是 `success`、取回 0 行。
+
+### P1-5. `etf_daily` 回填：净值按日取的是全市场公募基金，2026 年这一步约 2 小时
+
+- **现象**：2026-12-18 的 2026 回填里 `etf_daily` 从 15:45 跑到 17:45 以后，4,300 多次 HTTP，仍是这一步。实测每分钟 38 次 HTTP，两路并发，单次 1.3–3 秒。
+- **原因**：`fetch_etf_daily_dates`（`_lake_v2_fetchers.py:778`）对 233 个交易日跑四遍逐日取数——`fund_daily`、`fund_adj`、`fund_nav`（按 `nav_date`）、`fund_share`；每个逻辑请求至少两次 HTTP（取页加续探）。其中 `fund_nav` 只传了 `nav_date`，取回的是全市场公募基金净值（含场外开放式基金），历史日期每天上万行、要翻好几页；产品只需要主档里的 2,330 只场内基金。按每天 8 次 HTTP 估，233 天是 1,860 次，实际多出一倍多，多出来的是净值的翻页（翻页页数是推断，待探针确认）。今天波次里单日的 `etf_daily` 只要 8–22 秒，是因为「当天」场外基金还没发布净值，不能拿来推历史日期。
+- **官方文档（2026-12-18 抓原文）**：文档有「ETF专题」一栏。`fund_daily`（doc_id=127）的标题就是「ETF日线行情」，`fund_adj`（doc_id=199）是「ETF复权因子」，这两样本来就是 ETF 接口。`fund_nav`（doc_id=119）在「公募基金」栏，输入参数有 `market`（E 场内、O 场外）和起止日期。`etf_share_size`（doc_id=408，「ETF份额规模」）：沪深 ETF 每日份额与规模，一次最多 5000 行，可按 `trade_date`（可带 `exchange`）或按代码加区间取；输出 `total_share`（万份）、`total_size`（万元）、`nav`（基金份额净值）、`close`；交易所次日 8:30 左右更新上一交易日，QDII 更晚；8000 积分；没有累计净值。`etf_basic`（doc_id=385）：沪深交易所披露的国内 ETF 基础信息，含 QDII，`etflof` 区分 ETF 与 LOF，带 `index_code`，可按上市状态取，5000 积分。`fund_share`（doc_id=207）在「公募基金」栏。
+- **社区**：waditu/tushare 的 issue 里没人提过 `etf_share_size`、`etf_basic`（接口较新）。`fund_nav` 的老问题 #1428「参数太单一」、#999「只能返回部分数据」；`fund_daily` 有 #1965（2026-11，513630、159645 收盘价错误，可复现）；份额有 #1618「基金份额数据错误」。业界做法（通识，没有另行取证）：ETF 的份额和净值以交易所每日公布的文件为准，两者同源同时出。
+- **裁决（2026-12-18，维护者指示「ETF 的数据最好都走 Tushare 的 ETF 相关接口，没有的再走 fund」）**：
+  1. 行情与复权因子不变。**份额与单位净值改从 `etf_share_size` 取**；它没有的（主档在市 ETF 里有 5 只 LOF，16 开头的代码）回落到 `fund_nav` 加 `market="E"` 与 `fund_share`。**累计净值不再取**——仓里只有 `queries/etf_nav.py` 原样透传，没有计算在用。
+  2. 代价知情：单位净值的发布时刻从当天 20:30（`fund_nav`）变成次日 8:30，当晚 wave3 之后才用得上当天净值的用途会推迟到次日 wave4。
+  3. **主档的 ETF 清单改用 `etf_basic`**，现有分类规则不动；并入 [local-209](local-209.md) D3（每日刷新主档，与它改同一段播种代码），随那张票开工。
+- **实施顺序**：2026 回填结束后先做只读探针——代理是否支持 `etf_share_size`、按日不带 `exchange` 是否一次返回全部、对主档在市 ETF 的覆盖率、`nav` 与 `fund_nav` 抽样是否一致、`etf_basic` 各上市状态的清单与主档的差异；探针通过后改 `fetch_etf_daily_dates`，走三轴评审开 PR，赶在 2014–2025 回补之前。预计每天从约 19 次 HTTP 降到 6 次左右：2026 年这一步约 40 分钟，十年回补约 7 小时。
+- **没有动的提速空间**：每个逻辑请求多一次续探、只有两路并发。改它们要碰分页正确性和代理频次，这次不议。
 
 ## P2
 

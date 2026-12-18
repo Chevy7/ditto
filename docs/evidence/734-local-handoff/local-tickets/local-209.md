@@ -70,6 +70,7 @@ Lake v2 的取数整形一律拿 `ts_code` 与主档 `instrument_master` 做 inn
 - **(b) 只在冷启动时播种**（现状）：新上市股票的数据一直丢到下次冷启动。
 - **推荐 (a)**。主数据每天跟着交易所的上市文件更新是通行做法（通识，没有另行取证）。
 - **裁决（2026-12-18）：(a) 每个交易日刷新主档**，ZCode 实施。查码确认：`_BootstrapIdAllocator` 对已有的 `ts_code` 返回原来的 `instrument_id`，`upsert_instruments` 按主键 upsert，重跑播种不会改动已有股票的身份。
+- **追加裁决（2026-12-18）：主档的 ETF 清单改用 `etf_basic`**（Tushare「ETF专题」的 ETF基本信息，沪深交易所披露、含 QDII、带上市状态与跟踪指数），现有 `classify_etf_rules` 分类规则不动；与 D3 改同一段播种代码，并入本项一起做。实施前先用探针对比 `etf_basic` 各上市状态的清单与现行主档（2,330 只、在市 1,864 只）的差异。来历见 [local-207](local-207.md) P1-5。
 
 ## 退场门
 
