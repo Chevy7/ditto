@@ -104,6 +104,10 @@ AUXILIARY_PERMISSION_DATASETS: Final[frozenset[str]] = frozenset(
 _FINANCIAL_WAVE_LOOKBACK_DAYS: Final[int] = 14
 _ETF_DIVIDEND_LOOKBACK_DAYS: Final[int] = 14
 _EVENT_WAVE_LOOKBACK_DAYS: Final[int] = 7
+# margin_detail publishes the previous session at 08:30, sometimes after 08:45,
+# and an empty answer is stored as a finished session: three sessions are re-read
+# so that a late answer is not final.
+_MARGIN_REREAD_SESSIONS: Final[int] = 3
 _INDEX_WEIGHTS_LOOKBACK_DAYS: Final[int] = 35
 _CN_MACRO_WAVE_LOOKBACK_DAYS: Final[int] = 95
 _FRED_WAVE_LOOKBACK_DAYS: Final[int] = 35
@@ -414,7 +418,9 @@ def _build_tushare_wave_handlers(
                 control_store=control_store,
                 # margin_detail publishes the previous session at 08:30; the
                 # calendar decides which day that was, holidays included.
-                trade_dates=(control_store.prev_trading_day(d),),
+                trade_dates=_previous_sessions(
+                    control_store, d, _MARGIN_REREAD_SESSIONS
+                ),
             ),
             partition_key=str(d.year),
         ),
@@ -629,6 +635,18 @@ class LakeV2BootstrapFetchers:
 
 _COMPACT_DATE_LEN = 8
 _ISO_DATE_LEN = 10
+
+
+def _previous_sessions(
+    control_store: StateControlStore, day: date, count: int
+) -> tuple[date, ...]:
+    """The ``count`` open sessions before ``day``; raises without a calendar."""
+    previous = control_store.prev_trading_day(day)
+    return tuple(
+        control_store.list_trading_days(
+            control_store.offset_trading_days(previous, 1 - count), previous
+        )
+    )
 
 
 def _parse_yyyymmdd(value: object) -> date | None:

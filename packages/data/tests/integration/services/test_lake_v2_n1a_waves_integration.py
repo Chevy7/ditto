@@ -1536,3 +1536,46 @@ def test_fuyao_only_handlers_fail_closed_while_guard_is_standby(
     assert fuyao_called is True
     assert eq_batch.source == "fuyao_fallback"
     assert idx_batch.source == "fuyao_fallback"
+
+
+@pytest.mark.integration
+def test_wave4_rereads_a_previous_session_whose_margin_was_published_late(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """margin_detail can publish after 08:45: one empty answer is not final."""
+    store = _seed_store(tmp_path)
+    asked: list[str] = []
+
+    def _handler(api_name: str, params: dict[str, Any]) -> pl.DataFrame:
+        if api_name == "pledge_stat":
+            return pl.DataFrame()
+        day = str(params["trade_date"])
+        asked.append(day)
+        if day == "20260108" and asked.count(day) == 1:
+            # Thursday's detail is still unpublished when Friday's wave asks.
+            return pl.DataFrame()
+        return pl.DataFrame(
+            {"ts_code": ["000001.SZ"], "trade_date": [day], "rzye": [1.0]}
+        )
+
+    monkeypatch.setattr(
+        "ditto_data.services.lake_v2_runtime.TushareClient",
+        lambda **_kw: _DispatchTushareClient(_handler),
+    )
+    handler = build_lake_v2_wave_handlers(
+        control_store=store,
+        cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
+        source_settings=DataSourceSettings(tushare_token="tok"),
+    )["smart_pledge_margin"]
+
+    def margin_days(day: date) -> set[date]:
+        return set(
+            handler(day)
+            .frame.filter(pl.col("record_type") == "margin")["trade_date"]
+            .to_list()
+        )
+
+    # Friday asks for Tuesday to Thursday; Thursday answers empty.
+    assert margin_days(date(2026, 1, 9)) == {date(2026, 1, 6), date(2026, 1, 7)}
+    # Monday asks for Thursday again, and the late answer lands.
+    assert date(2026, 1, 8) in margin_days(date(2026, 1, 12))

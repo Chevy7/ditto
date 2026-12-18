@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, replace
 from queue import SimpleQueue
 from threading import BoundedSemaphore
@@ -807,14 +807,21 @@ class TushareClient:
         """
         ``query_one`` once per item, in order, on short-lived lane clients.
 
-        A single item runs inline. A lane never shares ``self``: the rate limiter
-        counts per instance, while the in-flight gate is process wide and binds
-        every lane. A failure propagates after the queued items have run and
-        nothing partial is returned.
+        A single item runs inline. A lane never shares ``self``: the in-flight
+        gate is process wide and binds every lane, and each item runs under a
+        copy of the caller's context. A failure propagates once the running
+        items finish; the queued ones are cancelled and nothing partial is
+        returned.
+
+        shortcut: lanes do not share the caller's rate limiter or daily budget,
+        so a backfill sends up to twice a single client's requests; upgrade to a
+        shared limiter when Ditto runs on an ``official_*`` tier with a daily
+        quota.
         """
         lanes = min(_FETCH_LANES, len(items))
         if lanes <= 1:
             return [query_one(self, item) for item in items]
+        caller_context = copy_context()
         with ExitStack() as stack:
             idle: SimpleQueue[TushareClient] = SimpleQueue()
             for _ in range(lanes):
@@ -823,7 +830,7 @@ class TushareClient:
             def run(item: T) -> pl.DataFrame:
                 worker = idle.get()
                 try:
-                    return query_one(worker, item)
+                    return caller_context.copy().run(query_one, worker, item)
                 finally:
                     idle.put(worker)
 

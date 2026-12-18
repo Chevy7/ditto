@@ -224,9 +224,10 @@ def test_wave4_margin_is_fetched_for_the_previous_session(
         source_settings=DataSourceSettings(tushare_token="tok"),
     )
     handlers["smart_pledge_margin"](date(2026, 12, 14))
-    # margin_detail publishes the previous session at 08:30: Monday 12-14 asks
-    # for Thursday 12-10, the last open day before the 12-11 holiday.
-    assert seen == [(date(2026, 12, 10),)]
+    # margin_detail publishes the previous session at 08:30, sometimes after
+    # 08:45: Monday 12-14 re-reads the last three sessions, so a session that
+    # answered empty on one wave is asked again. Friday 12-11 is closed.
+    assert seen == [(date(2026, 12, 8), date(2026, 12, 9), date(2026, 12, 10))]
 
     # Without a calendar nothing can say which session was the previous one.
     handlers = lake_v2_runtime.build_lake_v2_wave_handlers(
@@ -236,4 +237,4 @@ def test_wave4_margin_is_fetched_for_the_previous_session(
     )
     with pytest.raises(LookupError):
         handlers["smart_pledge_margin"](date(2026, 12, 14))
-    assert seen == [(date(2026, 12, 10),)]
+    assert seen == [(date(2026, 12, 8), date(2026, 12, 9), date(2026, 12, 10))]

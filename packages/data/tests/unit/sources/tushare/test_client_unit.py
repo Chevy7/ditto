@@ -1,5 +1,6 @@
 """Tests for TushareClient."""
 
+import contextvars
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -199,6 +200,43 @@ def test_query_each_closes_its_lanes_after_a_failure(respx_mock) -> None:
         # The lanes are closed while the caller stays open for its next call.
         assert all(worker._client.is_closed for worker in workers)
         assert not client._client.is_closed
+
+
+def test_query_each_runs_items_under_the_callers_context(respx_mock) -> None:
+    """Observation identity travels in contextvars; a thread starts with none."""
+    respx_mock.post("http://api.tushare.pro").mock(side_effect=_dated_response)
+    marker = contextvars.ContextVar("marker", default="unset")
+    marker.set("set-by-caller")
+    seen: list[str] = []
+
+    def query_one(client: TushareClient, day: str):
+        seen.append(marker.get())
+        return client.query("dividend", "ts_code", ex_date=day)
+
+    with TushareClient(settings=_settings()) as client:
+        out = client.query_each(["20261214", "20261215", "20261216"], query_one)
+    assert seen == ["set-by-caller"] * 3
+    assert len(out) == 3
+
+
+def test_query_each_cancels_queued_items_after_a_failure(respx_mock) -> None:
+    respx_mock.post("http://api.tushare.pro").mock(side_effect=_dated_response)
+    ran: list[str] = []
+
+    def query_one(client: TushareClient, day: str):
+        ran.append(day)
+        if day == "20261214":
+            raise SourceFetchError("upstream dropped the request", source="tushare")
+        return client.query("dividend", "ts_code", ex_date=day)
+
+    days = [f"202612{index:02d}" for index in range(1, 29)]
+    with (
+        TushareClient(settings=_settings()) as client,
+        pytest.raises(SourceFetchError, match="upstream dropped the request"),
+    ):
+        client.query_each(["20261214", *days], query_one)
+    # Only the items already picked up by a lane run; the queue is cancelled.
+    assert len(ran) <= _FETCH_LANES + 1
 
 
 @pytest.mark.slow

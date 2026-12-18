@@ -1837,11 +1837,6 @@ _DIVIDEND_LOOKBACK_DAYS: Final[int] = 7
 # re-read, counted on the calendar so a Monday goes back to Thursday and
 # Friday rather than to the weekend.
 _DIVIDEND_REREAD_DAYS: Final[int] = 3
-# An implementation is usually published a few sessions before the ex-date, and
-# a cold start only saw ex-dates that had passed: the daily window also reads
-# the sessions ahead, so an announced dividend is known before it goes ex.
-_DIVIDEND_FORWARD_SESSIONS: Final[int] = 10
-_DIVIDEND_FORWARD_DAYS: Final[int] = 28
 
 
 def _shape_ref_dividend(raw: pl.DataFrame, inst_df: pl.DataFrame) -> pl.DataFrame:
@@ -1905,17 +1900,17 @@ def fetch_ref_dividend_range(
     since: date | None = None,
 ) -> pl.DataFrame:
     """
-    Fetch every dividend that goes ex around ``target_date``.
+    Fetch every dividend that went ex since the last successful day.
 
     Only the implementation row carries an ``ex_date`` and it keeps the
     proposal's or the shareholder meeting's ``ann_date``, so asking by
     announcement day misses most implementations; the ex-date is asked instead.
-    Tushare ``dividend`` answers one ``ex_date`` per call, so the open days
-    are walked:
-    the sessions since the watermark, plus the sessions ahead so a dividend
-    announced now is stored before it goes ex — a cold start only saw ex-dates
-    that had already passed. Any failed day raises: a skipped day would advance
-    the watermark past dividends that never come back.
+    Tushare ``dividend`` answers one ``ex_date`` per call, so the open days of
+    the window are walked. Sessions ahead are not read: an ex-date that upstream
+    moves after its row is stored would stay in the lake as a phantom dividend,
+    and retracting it needs an event identity the lake does not have yet.
+    Any failed day raises: a skipped day would advance the watermark past
+    dividends that never come back.
     """
     inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
         "ts_code", "instrument_id"
@@ -1923,14 +1918,14 @@ def fetch_ref_dividend_range(
     if inst_df.is_empty():
         return empty_lake_frame("ref_dividend")
     window_start = target_date if since is None else min(since, target_date)
-    open_days = control_store.list_trading_days(
-        window_start, target_date + timedelta(days=_DIVIDEND_FORWARD_DAYS)
-    )
-    days = [day for day in open_days if day <= target_date]
-    days += [day for day in open_days if day > target_date][:_DIVIDEND_FORWARD_SESSIONS]
+    _, calendar_end = control_store.calendar_bounds()
+    if calendar_end is not None and calendar_end < target_date:
+        # The calendar stops before ``target_date``: it cannot say which days
+        # since then were open.
+        raise LookupError(f"Trading calendar ends {calendar_end}, before {target_date}")
+    days = control_store.list_trading_days(window_start, target_date)
     if not days:
-        # Nothing says which days are open: the window is read day by day,
-        # without the sessions ahead.
+        # Nothing says which days are open: the window is read day by day.
         days = [
             window_start + timedelta(days=offset)
             for offset in range((target_date - window_start).days + 1)
