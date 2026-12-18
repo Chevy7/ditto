@@ -6,7 +6,7 @@
 - 负责人：zcode
 - 父票：无（做 [local-208](local-208.md) 跨源对账时查出）
 - 关联：[local-208](local-208.md) · [local-207](local-207.md) · 证据 [local-208-dividend-variants](../../local-208-dividend-variants/README.md)
-- Blocked by：D3 裁决（D1、D2 已裁 2026-12-18）；实施等维护者指示开工，D2 的 Tushare `stock_basic` 那一步等 2026 回填结束
+- Blocked by：无未裁决项（D1–D3 已裁 2026-12-18）；实施等维护者指示开工，D2 的 Tushare `stock_basic` 那一步等 2026 回填结束
 - 创建：2026-12-18 · 更新：2026-12-18
 - GitHub 同步：无
 
@@ -69,8 +69,9 @@ Lake v2 的取数整形一律拿 `ts_code` 与主档 `instrument_master` 做 inn
 - **(a) 每个交易日刷新主档**——ZCode 实施：波次里加一步，用 `stock_basic` 的三段做 upsert（3 次请求）；已有的代码保持原来的 `instrument_id`，新上市的当晚就有身份，退市的同步标成不在市。代价：每天 3 次请求，一处主档写入。
 - **(b) 只在冷启动时播种**（现状）：新上市股票的数据一直丢到下次冷启动。
 - **推荐 (a)**。主数据每天跟着交易所的上市文件更新是通行做法（通识，没有另行取证）。
+- **裁决（2026-12-18）：(a) 每个交易日刷新主档**，ZCode 实施。查码确认：`_BootstrapIdAllocator` 对已有的 `ts_code` 返回原来的 `instrument_id`，`upsert_instruments` 按主键 upsert，重跑播种不会改动已有股票的身份。
 
 ## 退场门
 
-- D1、D2 有裁决并记在本票 ✓（2026-12-18）。
+- D1–D3 有裁决并记在本票 ✓（2026-12-18）；实施等维护者指示开工。
 - 实施后的验收：回补一段含北交所老代码分红的年份（例如 2018），湖里北交所的分红事件数与按 TDX 桥梁法并好的事件数一致；归并缺失计数为 0，或有明确清单。
