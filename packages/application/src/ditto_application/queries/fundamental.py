@@ -141,6 +141,7 @@ class FundamentalQueryFacade:
             clock=effective_clock,
             instrument_ids=[instrument_id],
             end=as_of_date,
+            include_raw_stages=True,
         )
         return None if df.is_empty() else df
 
@@ -169,6 +170,7 @@ class FundamentalQueryFacade:
             instrument_ids=[instrument_id],
             start=start_date,
             end=end_date,
+            include_raw_stages=True,
         )
 
     def get_fina_indicator(

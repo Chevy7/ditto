@@ -373,6 +373,55 @@ class LakeQueryService:
             return frame.head(0)
         return non_null.filter(pl.col(date_col).is_in(visible_days))
 
+    def query_raw_dividends(
+        self,
+        *,
+        clock: QueryClock,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        instrument_ids: Sequence[int] | None = None,
+    ) -> pl.DataFrame:
+        """
+        Read raw ``ref_dividend`` rows (including stage rows) visible at ``clock``.
+
+        Per ``local-208`` D3/D7: implemented rows use ``imp_ann_date`` as their
+        knowledge date while stage rows (which carry no ``imp_ann_date``) use
+        ``ann_date`` so human-facing inspection endpoints can display raw stage
+        and duplicate rows without leaking future implementation dates.
+        """
+        validated_clock = _require_clock(clock)
+        frame = self._cache.get_dataset("ref_dividend")
+        if frame.is_empty():
+            return frame
+        if instrument_ids is not None and "instrument_id" in frame.columns:
+            frame = _filter_instrument_ids(frame, instrument_ids)
+            if frame.is_empty():
+                return frame
+        if "imp_ann_date" in frame.columns:
+            know_expr = pl.coalesce(["imp_ann_date", "ann_date"])
+        else:
+            know_expr = pl.col("ann_date")
+        with_know = frame.with_columns(know_expr.alias("_know_date")).filter(
+            pl.col("_know_date").is_not_null()
+        )
+        if with_know.is_empty():
+            return frame.head(0)
+        unique_days = with_know.get_column("_know_date").unique().to_list()
+        visible_days = [
+            day
+            for day in unique_days
+            if isinstance(day, date)
+            and self._is_announcement_visible(day, validated_clock)
+        ]
+        if not visible_days:
+            return frame.head(0)
+        visible = with_know.filter(pl.col("_know_date").is_in(visible_days))
+        if start_date is not None:
+            visible = visible.filter(pl.col("_know_date") >= start_date)
+        if end_date is not None:
+            visible = visible.filter(pl.col("_know_date") <= end_date)
+        return visible.drop("_know_date")
+
     def _apply_index_daily_visibility(
         self,
         frame: pl.DataFrame,

@@ -65,6 +65,7 @@ def _adapt_wave_handler(
             source=batch.source,
             degraded_reason=batch.degraded_reason,
             optional_skip=batch.optional_skip,
+            replace_window=batch.replace_window,
         )
 
     return _wrapped
@@ -252,6 +253,7 @@ def run_v2_cli_bootstrap(
             instrument_fetcher=fetchers.instrument_fetcher,
             yearly_dataset_fetcher=fetchers.yearly_dataset_fetcher,
             dataset_keys=fetchers.dataset_keys,
+            alias_syncer=fetchers.alias_syncer,
         ),
     )
     report = bootstrap.run(start_year=start_year, end_year=end_year)

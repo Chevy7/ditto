@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import inspect
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Final, Literal, Self
+from typing import Final, Literal, Protocol, Self
 
 import polars as pl
 from ditto_data.ingestion.guards import (
@@ -18,6 +19,7 @@ from ditto_data.ingestion.guards import (
 )
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.schemas import LAKE_SCHEMAS
 from ditto_data.lake.writer import (
     LakePartitionWriter,
     LakeWriteOptions,
@@ -36,13 +38,50 @@ from ditto_platform.foundation.storage.workstation_backup import (
 )
 
 from ditto_application.data_lake_waves import WAVE_DEFINITIONS, WaveName
+from ditto_application.processes.ingestion.signal_gate import (
+    evaluate_cross_wave_signal_gate,
+)
 
 __all__ = [
+    "CapitalChangeFetcherPort",
+    "CapitalChangeRecordPort",
     "DataLakeWaveScheduler",
     "WaveRunReport",
+    "WaveSchedulerHooks",
     "WaveTaskOutcome",
     "WaveTaskPayload",
 ]
+
+
+class CapitalChangeRecordPort(Protocol):
+    """Application-layer structural port for one category-1 dividend record."""
+
+    @property
+    def ts_code(self) -> str:
+        """Canonical Tushare symbol code."""
+        ...
+
+    @property
+    def ex_date(self) -> date:
+        """Ex-dividend date."""
+        ...
+
+    @property
+    def cash_per_10_shares(self) -> float:
+        """Cash dividend per 10 shares (pre-tax)."""
+        ...
+
+
+class CapitalChangeFetcherPort(Protocol):
+    """Application-layer port for weekly cross-source dividend reconciliation."""
+
+    def fetch_capital_changes(
+        self,
+        symbols: Sequence[str],
+    ) -> Sequence[CapitalChangeRecordPort]:
+        """Fetch category-1 capital change records for ``symbols``."""
+        ...
+
 
 type TaskOutcomeStatus = Literal[
     "success", "degraded", "empty_suspect", "failed", "skipped"
@@ -52,6 +91,25 @@ _WEEKDAY_SATURDAY: Final[int] = 5
 _DEFAULT_EMPTY_SUSPECT_MAX_ATTEMPTS: Final[int] = 3
 _DEFAULT_EMPTY_SUSPECT_BACKOFF_SECONDS: Final[float] = 1.0
 _BASELINE_RUN_SCAN_LIMIT: Final[int] = 20
+
+# local-206 B20: daily-published datasets that must never record 0 rows as
+# ``success`` on an open trading day.
+_DAILY_NON_EMPTY_DATASETS: Final[frozenset[str]] = frozenset(
+    {
+        "equity_daily",
+        "equity_daily_basic",
+        "equity_moneyflow",
+        "equity_cyq_perf",
+        "etf_daily",
+        "index_daily",
+        "index_valuation",
+        "index_futures_basis",
+        "smart_limit_list",
+        "smart_top_list_inst",
+        "smart_industry_flow",
+        "smart_pledge_margin",
+    }
+)
 
 
 class _OptionalSkipSignal(Exception):
@@ -71,6 +129,7 @@ class WaveTaskPayload:
     source: str = "tushare"
     degraded_reason: str | None = None
     optional_skip: bool = False
+    replace_window: tuple[str, date, date] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,10 +158,26 @@ class WaveRunReport:
     failed_datasets: tuple[str, ...]
     skipped_datasets: tuple[str, ...]
     triggered_downstream_signal: bool = False
+    degraded_signal_datasets: tuple[str, ...] = ()
+    blocked_tier1_datasets: tuple[str, ...] = ()
     backup_created: bool = False
     backup_path: str | None = None
     backup_status: str | None = None
     backup_error: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class WaveSchedulerHooks:
+    """Optional PR-2 lifecycle hooks & signal-gate callbacks for the wave scheduler."""
+
+    wave_dataset_handlers: (
+        Mapping[tuple[str, str], Callable[[date], WaveTaskPayload]] | None
+    ) = None
+    on_refresh_master: Callable[[date], tuple[int, int]] | None = None
+    on_weekly_dividend_reconcile: Callable[[date], object] | None = None
+    active_strategy_datasets_resolver: Callable[[], frozenset[str]] | None = None
+    is_eod_signal_emitted: Callable[[date], bool] | None = None
+    on_tier2_degraded_alert: Callable[[date, tuple[str, ...]], None] | None = None
 
 
 class DataLakeWaveScheduler:
@@ -118,18 +193,43 @@ class DataLakeWaveScheduler:
         backup_service: WorkstationBackupService
         | Callable[[], WorkstationBackupReceipt]
         | None = None,
-        on_eod_signal_ready: Callable[[date], None] | None = None,
+        on_eod_signal_ready: Callable[..., object] | None = None,
         dq_gate: LakeDQGateService | None = None,
     ) -> None:
         self._store = control_store
         self._writer = lake_writer
         self._reader = lake_reader
         self._handlers = dict(task_handlers)
+        self._wave_dataset_handlers: dict[
+            tuple[str, str], Callable[[date], WaveTaskPayload]
+        ] = {}
         self._backup = backup_service
         self._on_eod_signal_ready = on_eod_signal_ready
         self._dq_gate = dq_gate or LakeDQGateService(control_store=control_store)
+        self._on_refresh_master: Callable[[date], tuple[int, int]] | None = None
+        self._on_weekly_dividend_reconcile: Callable[[date], object] | None = None
+        self._active_strategy_datasets_resolver: Callable[[], frozenset[str]] | None = (
+            None
+        )
+        self._is_eod_signal_emitted: Callable[[date], bool] | None = None
+        self._on_tier2_degraded_alert: (
+            Callable[[date, tuple[str, ...]], None] | None
+        ) = None
+        self._emitted_signal_dates: set[date] = set()
         self._empty_suspect_max_attempts = _DEFAULT_EMPTY_SUSPECT_MAX_ATTEMPTS
         self._empty_suspect_backoff_seconds = _DEFAULT_EMPTY_SUSPECT_BACKOFF_SECONDS
+
+    def with_hooks(self, hooks: WaveSchedulerHooks) -> Self:
+        """Attach optional master-refresh, wave-override, reconcile, and gate hooks."""
+        self._wave_dataset_handlers = dict(hooks.wave_dataset_handlers or {})
+        self._on_refresh_master = hooks.on_refresh_master
+        self._on_weekly_dividend_reconcile = hooks.on_weekly_dividend_reconcile
+        self._active_strategy_datasets_resolver = (
+            hooks.active_strategy_datasets_resolver
+        )
+        self._is_eod_signal_emitted = hooks.is_eod_signal_emitted
+        self._on_tier2_degraded_alert = hooks.on_tier2_degraded_alert
+        return self
 
     def with_empty_suspect_policy(
         self,
@@ -176,6 +276,89 @@ class DataLakeWaveScheduler:
             return prev_day, True
         return target_date, is_pre_open_post_close_refresh
 
+    def _invoke_wave4_etf_reread(
+        self,
+        *,
+        handler: Callable[[date], WaveTaskPayload],
+        target_date: date,
+    ) -> WaveTaskPayload:
+        """Re-read the previous 3 trading days for ``etf_daily`` in Wave 4."""
+        if ("wave4", "etf_daily") in self._wave_dataset_handlers:
+            return self._wave_dataset_handlers[("wave4", "etf_daily")](target_date)
+        try:
+            prev_day = self._store.prev_trading_day(target_date)
+            start_day = self._store.offset_trading_days(prev_day, -2)
+            sessions = self._store.list_trading_days(start_day, prev_day)
+        except LookupError:
+            try:
+                sessions = [self._store.prev_trading_day(target_date)]
+            except LookupError:
+                sessions = [target_date]
+        if not sessions:
+            sessions = [target_date]
+        payloads = [handler(day) for day in sessions]
+        non_empty = [p.frame for p in payloads if not p.frame.is_empty()]
+        last = payloads[-1]
+        if not non_empty:
+            return WaveTaskPayload(
+                frame=last.frame,
+                partition_key=last.partition_key,
+                source=last.source,
+                degraded_reason=None,
+                optional_skip=True,
+            )
+        combined = (
+            non_empty[0]
+            if len(non_empty) == 1
+            else pl.concat(non_empty, how="diagonal_relaxed").unique(
+                subset=["instrument_id", "trade_date"], keep="last"
+            )
+        )
+        return WaveTaskPayload(
+            frame=combined,
+            partition_key=str(sessions[-1].year),
+            source=last.source,
+            degraded_reason=last.degraded_reason,
+            optional_skip=False,
+        )
+
+    def _enforce_empty_result_guard(
+        self,
+        dataset_key: str,
+        *,
+        payload: WaveTaskPayload,
+        target_date: date,
+        is_pre_open_refresh: bool,
+    ) -> None:
+        """Fail closed on empty fetches when master is empty or open-day daily table."""
+        if not payload.frame.is_empty() or payload.optional_skip:
+            return
+        spec = LAKE_DATASET_SPECS[dataset_key]
+        schema = LAKE_SCHEMAS.get(dataset_key, {})
+        if "instrument_id" in schema and not self._store.list_instruments():
+            raise EmptySuspectError(
+                dataset_key=dataset_key,
+                target_date=target_date,
+                row_count=0,
+                baseline_row_count=None,
+                reason="empty_instrument_master",
+                source=payload.source,
+            )
+        if (
+            not spec.high_cardinality_daily
+            and not is_pre_open_refresh
+            and dataset_key in _DAILY_NON_EMPTY_DATASETS
+            and self._is_open_trading_day(target_date)
+        ):
+            raise EmptySuspectError(
+                dataset_key=dataset_key,
+                target_date=target_date,
+                row_count=0,
+                baseline_row_count=self._single_day_baseline_rows(dataset_key),
+                reason="zero_rows_not_published_on_open_trading_day",
+                source=payload.source,
+            )
+
     def _invoke_handler_guarded(
         self,
         dataset_key: str,
@@ -185,6 +368,19 @@ class DataLakeWaveScheduler:
         effective_wave: str,
     ) -> WaveTaskPayload:
         spec = LAKE_DATASET_SPECS[dataset_key]
+        if effective_wave == "wave4" and dataset_key == "etf_daily":
+            first = self._invoke_wave4_etf_reread(
+                handler=handler, target_date=target_date
+            )
+            if first.frame.is_empty():
+                return WaveTaskPayload(
+                    frame=first.frame,
+                    partition_key=first.partition_key,
+                    source=first.source,
+                    degraded_reason=None,
+                    optional_skip=True,
+                )
+            return first
         fetch_date, is_pre_open_refresh = self._resolve_fetch_date(
             dataset_key, target_date=target_date, effective_wave=effective_wave
         )
@@ -202,6 +398,12 @@ class DataLakeWaveScheduler:
             or first.optional_skip
             or is_pre_open_refresh
         ):
+            self._enforce_empty_result_guard(
+                dataset_key,
+                payload=first,
+                target_date=target_date,
+                is_pre_open_refresh=is_pre_open_refresh,
+            )
             return first
 
         last_payload: list[WaveTaskPayload] = [first]
@@ -439,15 +641,60 @@ class DataLakeWaveScheduler:
                     target_datasets.append(wm.dataset_key)
         return target_datasets
 
-    def _trigger_eod_signal(self, target_date: date) -> bool:
+    def _has_eod_signal_been_emitted(self, target_date: date) -> bool:
+        if target_date in self._emitted_signal_dates:
+            return True
+        if self._is_eod_signal_emitted is not None:
+            try:
+                return bool(self._is_eod_signal_emitted(target_date))
+            except Exception:
+                return False
+        return False
+
+    def _trigger_eod_signal(
+        self,
+        target_date: date,
+        *,
+        degraded_datasets: tuple[str, ...] = (),
+    ) -> bool:
         if self._on_eod_signal_ready is None:
             return False
         try:
-            self._on_eod_signal_ready(target_date)
+            sig = inspect.signature(self._on_eod_signal_ready)
+            if "degraded_datasets" in sig.parameters:
+                self._on_eod_signal_ready(
+                    target_date, degraded_datasets=degraded_datasets
+                )
+            else:
+                self._on_eod_signal_ready(target_date)
+            self._emitted_signal_dates.add(target_date)
+            if degraded_datasets:
+                self._store.record_dq_anomaly(
+                    DQAnomalyInput(
+                        dataset_key="eod_signal",
+                        trade_date=target_date,
+                        severity="L3_DEGRADE_WITH_BADGE",
+                        rule_code="EOD_SIGNAL_TIER2_DEGRADED",
+                        reason=(
+                            "EOD signal emitted with degraded Tier 2 datasets: "
+                            + ", ".join(degraded_datasets)
+                        ),
+                        disposition="open",
+                    )
+                )
+                if self._on_tier2_degraded_alert is not None:
+                    try:
+                        self._on_tier2_degraded_alert(target_date, degraded_datasets)
+                    except Exception as alert_exc:
+                        logger.warning(
+                            "Tier 2 degraded signal alert dispatch failed",
+                            event="eod_signal_tier2_alert_error",
+                            error=str(alert_exc),
+                        )
             return True
         except Exception as exc:
             logger.warning(
-                "Wave2 EOD signal callback failed",
+                "Wave2/3 EOD signal callback failed",
                 event="wave2_eod_signal_error",
                 error=str(exc),
             )
@@ -479,6 +726,124 @@ class DataLakeWaveScheduler:
             )
             return False, None, "failed", str(exc)
 
+    def _maybe_refresh_master(
+        self,
+        *,
+        wave: WaveName,
+        target_date: date,
+        only_datasets: tuple[str, ...] | None,
+    ) -> bool:
+        """Run daily Wave 1 master/alias refresh; return False on empty-master abort."""
+        if (
+            wave != "wave1"
+            or only_datasets is not None
+            or self._on_refresh_master is None
+        ):
+            return True
+        try:
+            self._on_refresh_master(target_date)
+        except Exception as exc:
+            detail = f"{type(exc).__name__}: {exc}"
+            logger.warning(
+                "Wave1 daily master & alias refresh failed",
+                event="wave1_master_refresh_failed",
+                target_date=target_date.isoformat(),
+                error=detail,
+            )
+            self._store.record_dq_anomaly(
+                DQAnomalyInput(
+                    dataset_key="instrument_master",
+                    trade_date=target_date,
+                    severity="L3_DEGRADE_WITH_BADGE",
+                    rule_code="MASTER_REFRESH_FAILED",
+                    reason=detail,
+                    disposition="open",
+                )
+            )
+            if not self._store.list_instruments():
+                return False
+        return True
+
+    def _evaluate_and_dispatch_eod_signal(
+        self,
+        *,
+        wave: WaveName,
+        target_date: date,
+        outcomes: list[WaveTaskOutcome],
+    ) -> tuple[bool, tuple[str, ...], tuple[str, ...]]:
+        """Evaluate cross-wave Tier 1/2 gate and dispatch Wave 2 or Wave 3 recovery."""
+        spec = WAVE_DEFINITIONS[wave]
+        if not (spec.triggers_eod_signal or spec.can_recover_eod_signal):
+            return False, (), ()
+        active_strategy_deps = (
+            self._active_strategy_datasets_resolver()
+            if self._active_strategy_datasets_resolver is not None
+            else frozenset()
+        )
+        gate = evaluate_cross_wave_signal_gate(
+            target_date=target_date,
+            control_store=self._store,
+            registered_datasets=frozenset(self._handlers),
+            current_wave_statuses={item.dataset_key: item.status for item in outcomes},
+            active_strategy_datasets=active_strategy_deps,
+        )
+        triggered_signal = False
+        if spec.triggers_eod_signal:
+            if gate.can_trigger:
+                triggered_signal = self._trigger_eod_signal(
+                    target_date, degraded_datasets=gate.degraded_tier2_datasets
+                )
+            else:
+                logger.warning(
+                    "Wave2 EOD signal blocked by Tier 1 datasets",
+                    event="wave2_eod_signal_blocked_tier1",
+                    target_date=target_date.isoformat(),
+                    blocked_tier1=list(gate.blocked_tier1_datasets),
+                )
+        elif (
+            spec.can_recover_eod_signal
+            and gate.can_trigger
+            and not self._has_eod_signal_been_emitted(target_date)
+        ):
+            triggered_signal = self._trigger_eod_signal(
+                target_date, degraded_datasets=gate.degraded_tier2_datasets
+            )
+            if triggered_signal:
+                logger.info(
+                    "Wave3 recovered blocked EOD signal idempotently",
+                    event="wave3_eod_signal_recovered",
+                    target_date=target_date.isoformat(),
+                    degraded_tier2=list(gate.degraded_tier2_datasets),
+                )
+        return (
+            triggered_signal,
+            gate.degraded_tier2_datasets,
+            gate.blocked_tier1_datasets,
+        )
+
+    def _maybe_run_weekly_reconcile(
+        self,
+        *,
+        wave: WaveName,
+        target_date: date,
+        only_datasets: tuple[str, ...] | None,
+    ) -> None:
+        if (
+            wave != "weekly"
+            or only_datasets is not None
+            or self._on_weekly_dividend_reconcile is None
+        ):
+            return
+        try:
+            self._on_weekly_dividend_reconcile(target_date)
+        except Exception as exc:
+            logger.warning(
+                "Weekly eltdx dividend reconciliation failed (isolated)",
+                event="weekly_dividend_reconcile_error",
+                target_date=target_date.isoformat(),
+                error=f"{type(exc).__name__}: {exc}",
+            )
+
     def run_wave(
         self,
         wave: WaveName,
@@ -492,10 +857,24 @@ class DataLakeWaveScheduler:
         started = time.monotonic()
 
         target_datasets = self._resolve_wave_datasets(wave, only_datasets)
+        if not self._maybe_refresh_master(
+            wave=wave, target_date=target_date, only_datasets=only_datasets
+        ):
+            return WaveRunReport(
+                wave=wave,
+                target_date=target_date,
+                started_at=started_iso,
+                finished_at=datetime.now(UTC).isoformat(),
+                duration_ms=(time.monotonic() - started) * 1000.0,
+                outcomes=(),
+                failed_datasets=("instrument_master",),
+                skipped_datasets=tuple(target_datasets),
+                triggered_downstream_signal=False,
+            )
+
         outcomes: list[WaveTaskOutcome] = []
         failed: list[str] = []
         skipped: list[str] = []
-
         for dataset_key in target_datasets:
             outcome = self.run_single_dataset(
                 dataset_key,
@@ -508,15 +887,20 @@ class DataLakeWaveScheduler:
             elif outcome.status == "skipped":
                 skipped.append(dataset_key)
 
-        triggered_signal = (
-            self._trigger_eod_signal(target_date)
-            if spec.triggers_eod_signal and not failed
-            else False
+        (
+            triggered_signal,
+            degraded_signal_datasets,
+            blocked_tier1_datasets,
+        ) = self._evaluate_and_dispatch_eod_signal(
+            wave=wave, target_date=target_date, outcomes=outcomes
         )
         backup_created, backup_path, backup_status, backup_error = (
             self._run_wave_backup()
             if spec.runs_sqlite_backup
             else (False, None, None, None)
+        )
+        self._maybe_run_weekly_reconcile(
+            wave=wave, target_date=target_date, only_datasets=only_datasets
         )
 
         return WaveRunReport(
@@ -529,6 +913,8 @@ class DataLakeWaveScheduler:
             failed_datasets=tuple(failed),
             skipped_datasets=tuple(skipped),
             triggered_downstream_signal=triggered_signal,
+            degraded_signal_datasets=degraded_signal_datasets,
+            blocked_tier1_datasets=blocked_tier1_datasets,
             backup_created=backup_created,
             backup_path=backup_path,
             backup_status=backup_status,
@@ -608,6 +994,7 @@ class DataLakeWaveScheduler:
                         target_date=target_date,
                         duration_ms=(time.monotonic() - started) * 1000.0,
                         wave=effective_wave,
+                        replace_window=payload.replace_window,
                     ),
                 )
                 outcome = WaveTaskOutcome(

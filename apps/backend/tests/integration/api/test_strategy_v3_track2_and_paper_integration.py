@@ -195,6 +195,7 @@ def _seed_track2_lake(
                 "instrument_id": 4,
                 "ts_code": "600004.SH",
                 "ann_date": days[8],
+                "imp_ann_date": days[8],
                 "record_date": days[15],
                 "ex_date": days[16],
                 "pay_date": days[18],

@@ -296,6 +296,7 @@ def fetch_equity_financial_raw_window(
         + "total_revenue,operate_profit,n_income_attr_p,basic_eps",
         start_date=start_date,
         end_date=end_date,
+        extra_params={"report_type": "1"},
     )
     if not inc.is_empty():
         raw_parts.append(
@@ -317,6 +318,7 @@ def fetch_equity_financial_raw_window(
         + "total_assets,total_liab,total_hldr_eqy_exc_min_int",
         start_date=start_date,
         end_date=end_date,
+        extra_params={"report_type": "1"},
     )
     if not bs.is_empty():
         raw_parts.append(
@@ -337,6 +339,7 @@ def fetch_equity_financial_raw_window(
         + "n_cashflow_act",
         start_date=start_date,
         end_date=end_date,
+        extra_params={"report_type": "1"},
     )
     if not cf.is_empty():
         raw_parts.append(

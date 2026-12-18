@@ -1,0 +1,613 @@
+"""PR-2 integration tests: Cross-Wave Tier 1/2 Signal Gate, B20, Hooks, and D7."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import polars as pl
+import pytest
+from ditto_application.data_lake_waves import WAVE_DEFINITIONS
+from ditto_application.lake_market import LakeMarketReader
+from ditto_application.processes.alerts.evaluators import (
+    evaluate_upcoming_corporate_events_3d,
+)
+from ditto_application.processes.execution._lake_backtest_provider import (
+    load_lake_cash_dividends,
+)
+from ditto_application.processes.ingestion.signal_gate import (
+    extract_strategy_dsl_datasets,
+)
+from ditto_application.processes.ingestion.wave_scheduler import (
+    DataLakeWaveScheduler,
+    WaveSchedulerHooks,
+    WaveTaskPayload,
+)
+from ditto_application.processes.markets.calendar_workspace import (
+    MarketsCalendarService,
+)
+from ditto_application.queries.fundamental import FundamentalQueryFacade
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.layout import LAKE_DATASET_SPECS
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.services.fundamental_store import FundamentalStore
+from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_execution.di.storage import initialize_execution_storage
+from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
+from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
+from ditto_kernel import InstrumentId
+from ditto_kernel.query_clock import QueryClock
+from ditto_platform.foundation.db.sqlite_pool import SQLitePool
+from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
+from ditto_portfolio.account_ledger import (
+    AccountDefinition,
+    AccountEventDraft,
+    AccountEventSource,
+    AccountEventType,
+    AccountKind,
+    FlowPosition,
+    create_account_event,
+)
+from ditto_strategy.spec_v3.models import (
+    AlphaFactorTerm,
+    AlphaRankingBlock,
+    StrategySpecV3,
+    UniverseMaskBlock,
+)
+from ditto_strategy.spec_v3.store import (
+    EodSignalItemV3,
+    EodSignalPackageV3,
+    SQLiteEodSignalV3Store,
+)
+
+
+def _seed_calendar(store: StateControlStore, start: date, end: date) -> None:
+    days: list[tuple[date, bool]] = []
+    cur = start
+    while cur <= end:
+        days.append((cur, cur.weekday() < 5))
+        cur += timedelta(days=1)
+    store.upsert_trading_calendar("SSE", days)
+
+
+def _seed_stock(store: StateControlStore, iid: int, ts_code: str) -> None:
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=iid,
+                ts_code=ts_code,
+                ticker=ts_code.split(".", maxsplit=1)[0],
+                name=f"Stock-{iid}",
+                asset_class="stock",
+                exchange="SSE" if ts_code.endswith(".SH") else "SZSE",
+                board="main",
+                is_active=True,
+            )
+        ]
+    )
+
+
+def _equity_daily_frame(day: date) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "instrument_id": [1],
+            "ts_code": ["000001.SZ"],
+            "trade_date": [day],
+            "board": ["main"],
+            "open": [10.0],
+            "high": [10.5],
+            "low": [9.8],
+            "close": [10.2],
+            "pre_close": [10.0],
+            "volume": [1000.0],
+            "amount": [10200.0],
+            "adj_factor": [1.0],
+            "up_limit": [11.0],
+            "down_limit": [9.0],
+            "limit_rule": ["main_10pct"],
+            "is_suspended": [False],
+            "is_st": [False],
+            "is_limit_up": [False],
+            "is_limit_down": [False],
+            "is_one_word_limit": [False],
+            "adj_status": ["OK"],
+            "source": ["tushare"],
+        }
+    )
+
+
+def _limit_list_frame(day: date) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "instrument_id": [1],
+            "ts_code": ["000001.SZ"],
+            "trade_date": [day],
+            "limit_type": ["U"],
+            "close": [11.0],
+            "pct_change": [10.0],
+            "amount": [100000.0],
+            "limit_amount": [50000.0],
+            "open_times": [0],
+            "limit_times": [1],
+        }
+    )
+
+
+def _etf_daily_frame(day: date) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "instrument_id": [2],
+            "ts_code": ["510300.SH"],
+            "trade_date": [day],
+            "etf_category": ["broad_index"],
+            "open": [4.0],
+            "high": [4.1],
+            "low": [3.95],
+            "close": [4.05],
+            "pre_close": [4.0],
+            "volume": [10000.0],
+            "amount": [40500.0],
+            "fund_adj": [1.0],
+            "adj_status": ["normal"],
+            "unit_nav": [4.04],
+            "accum_nav": [4.04],
+            "nav_as_of_date": [day],
+            "nav_available_date": [day],
+            "nav_premium_rate": [0.002],
+            "lagged_premium_rate": [0.001],
+            "fund_share": [1_000_000.0],
+            "share_as_of_date": [day],
+            "share_change_1d": [0.0],
+            "est_net_flow_cny": [0.0],
+            "settlement_cycle": [1],
+            "limit_pct": [0.1],
+            "source": ["tushare"],
+        }
+    )
+
+
+@pytest.mark.integration
+def test_b20_empty_master_and_open_day_zero_rows_never_succeed(
+    tmp_path: Path,
+) -> None:
+    """B20: empty master or 0-row open-day daily table becomes empty_suspect."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_calendar(store, date(2026, 6, 1), date(2026, 6, 30))
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    reader = LakePartitionReader(lake_root=tmp_path / "lake")
+
+    empty_limit = pl.DataFrame(
+        schema={
+            "instrument_id": pl.Int64,
+            "ts_code": pl.String,
+            "trade_date": pl.Date,
+        }
+    )
+    scheduler = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        lake_reader=reader,
+        task_handlers={
+            "smart_limit_list": lambda d: WaveTaskPayload(
+                frame=empty_limit, partition_key=str(d.year), source="tushare"
+            ),
+            "smart_pledge_margin": lambda d: WaveTaskPayload(
+                frame=empty_limit, partition_key=str(d.year), source="tushare"
+            ),
+        },
+    ).with_empty_suspect_policy(max_attempts=1, backoff_seconds=0.0)
+
+    # 1. Empty instrument_master -> empty_suspect (empty_instrument_master)
+    r1 = scheduler.run_single_dataset(
+        "smart_limit_list", target_date=date(2026, 6, 5), wave="wave2"
+    )
+    assert r1.status == "empty_suspect"
+    assert r1.error_message is not None
+    assert "empty_instrument_master" in r1.error_message
+
+    # 2. Seed instrument_master -> still empty_suspect on open trading day!
+    _seed_stock(store, 1, "000001.SZ")
+    r2 = scheduler.run_single_dataset(
+        "smart_pledge_margin", target_date=date(2026, 6, 5), wave="wave4"
+    )
+    assert r2.status == "empty_suspect"
+    assert r2.error_message is not None
+    assert "zero_rows_not_published_on_open_trading_day" in r2.error_message
+
+
+@pytest.mark.integration
+def test_cross_wave_tier1_blocks_tier2_degrades_wave3_recovers_wave4_never_triggers(
+    tmp_path: Path,
+) -> None:
+    """PR-2 A1: Tier 1 blocks, Tier 2 degrades+alerts, W3 recovers, W4 never."""
+    # Verify smart_limit_list is not permission-degradable & wave flags match.
+    assert (
+        LAKE_DATASET_SPECS["smart_limit_list"].auxiliary_permission_degradable is False
+    )
+    assert WAVE_DEFINITIONS["wave2"].triggers_eod_signal is True
+    assert WAVE_DEFINITIONS["wave3"].can_recover_eod_signal is True
+    assert WAVE_DEFINITIONS["wave4"].triggers_eod_signal is False
+    assert WAVE_DEFINITIONS["wave4"].can_recover_eod_signal is False
+
+    store = StateControlStore(tmp_path / "state")
+    _seed_calendar(store, date(2026, 6, 1), date(2026, 6, 30))
+    _seed_stock(store, 1, "000001.SZ")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=2,
+                ts_code="510300.SH",
+                ticker="510300",
+                name="沪深300ETF",
+                asset_class="etf",
+                exchange="SSE",
+                etf_category="broad_index",
+                is_active=True,
+            )
+        ]
+    )
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    reader = LakePartitionReader(lake_root=tmp_path / "lake")
+
+    target = date(2026, 6, 5)
+    etf_should_fail = {"flag": True}
+    ref_div_should_fail = {"flag": True}
+    signals_emitted: list[tuple[date, tuple[str, ...]]] = []
+    tier2_alerts: list[tuple[date, tuple[str, ...]]] = []
+
+    def _etf_handler(d: date) -> WaveTaskPayload:
+        if etf_should_fail["flag"]:
+            raise RuntimeError("etf_daily upstream timeout")
+        return WaveTaskPayload(
+            frame=_etf_daily_frame(d), partition_key=str(d.year), source="tushare"
+        )
+
+    def _ref_div_handler(_d: date) -> WaveTaskPayload:
+        if ref_div_should_fail["flag"]:
+            raise RuntimeError("ref_dividend transient outage")
+        return WaveTaskPayload(frame=pl.DataFrame(), partition_key="all")
+
+    scheduler = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        lake_reader=reader,
+        task_handlers={
+            "equity_daily": lambda d: WaveTaskPayload(
+                frame=_equity_daily_frame(d),
+                partition_key=str(d.year),
+                source="tushare",
+            ),
+            "etf_daily": _etf_handler,
+            "smart_limit_list": lambda d: WaveTaskPayload(
+                frame=_limit_list_frame(d),
+                partition_key=str(d.year),
+                source="tushare",
+            ),
+            "ref_dividend": _ref_div_handler,
+        },
+        on_eod_signal_ready=lambda d, *, degraded_datasets=(): signals_emitted.append(
+            (d, degraded_datasets)
+        ),
+    ).with_hooks(
+        WaveSchedulerHooks(
+            on_tier2_degraded_alert=lambda d, ds: tier2_alerts.append((d, ds)),
+        )
+    )
+
+    # 1. Wave 1: equity_daily succeeds, etf_daily (Tier 1) FAILS.
+    w1 = scheduler.run_wave("wave1", target_date=target)
+    assert "etf_daily" in w1.failed_datasets
+
+    # 2. Wave 2: smart_limit_list succeeds, ref_dividend (Tier 2) fails.
+    # Because Wave 1 Tier 1 etf_daily failed, Wave 2 MUST block EOD signal!
+    w2 = scheduler.run_wave("wave2", target_date=target)
+    assert w2.triggered_downstream_signal is False
+    assert "etf_daily" in w2.blocked_tier1_datasets
+    assert signals_emitted == []
+
+    # 3. Wave 3: etf_daily recovers! Tier 1 is now all ready, while Tier 2 ref_dividend
+    # is still failed -> Wave 3 recovers EOD signal ONCE with degraded_datasets!
+    etf_should_fail["flag"] = False
+    w3 = scheduler.run_wave("wave3", target_date=target)
+    assert w3.triggered_downstream_signal is True
+    assert w3.blocked_tier1_datasets == ()
+    assert "ref_dividend" in w3.degraded_signal_datasets
+    assert len(signals_emitted) == 1
+    assert signals_emitted[0][0] == target
+    assert "ref_dividend" in signals_emitted[0][1]
+    assert len(tier2_alerts) == 1
+    assert "ref_dividend" in tier2_alerts[0][1]
+    anomalies = store.list_dq_anomalies(dataset_key="eod_signal", limit=10)
+    assert any(a.rule_code == "EOD_SIGNAL_TIER2_DEGRADED" for a in anomalies)
+
+    # 4. Re-running Wave 3 on the same date MUST NOT re-trigger EOD signal (idempotent)!
+    w3_again = scheduler.run_wave("wave3", target_date=target)
+    assert w3_again.triggered_downstream_signal is False
+    assert len(signals_emitted) == 1
+
+    # 5. Wave 4 on next day NEVER triggers EOD signal even if all handlers succeed.
+    next_day = date(2026, 6, 8)
+    w4 = scheduler.run_wave("wave4", target_date=next_day)
+    assert w4.triggered_downstream_signal is False
+    assert len(signals_emitted) == 1
+
+
+@pytest.mark.integration
+def test_active_strategy_dsl_dependency_promotes_dataset_to_tier1_and_persists_degraded(
+    tmp_path: Path,
+) -> None:
+    """Active strategy DSL expressions dynamically promote datasets to Tier 1."""
+    now = datetime(2026, 6, 1, 9, 0, tzinfo=UTC)
+    spec = StrategySpecV3(
+        strategy_id="strat-flow",
+        version=1,
+        name="Moneyflow + Margin",
+        universe=UniverseMaskBlock(exclude_st=True),
+        alpha=AlphaRankingBlock(
+            factors=(
+                AlphaFactorTerm(
+                    name="flow",
+                    expression="rank(moneyflow_net_inflow)",
+                    weight=0.5,
+                ),
+                AlphaFactorTerm(
+                    name="margin",
+                    expression="zscore(pledge_ratio)",
+                    weight=0.5,
+                ),
+            ),
+            top_k=5,
+        ),
+        created_at=now,
+        updated_at=now,
+    )
+    deps = extract_strategy_dsl_datasets([spec])
+    assert {"equity_moneyflow", "smart_pledge_margin"}.issubset(deps)
+
+    # Verify EodSignalPackageV3 persists and round-trips degraded_datasets in SQLite.
+    pool = SQLitePool(str(tmp_path / "workstation.sqlite"))
+    sig_store = SQLiteEodSignalV3Store(pool)
+    sig_store.init_schema()
+    pkg = EodSignalPackageV3(
+        package_id="pkg-1",
+        strategy_id="strat-flow",
+        strategy_version=1,
+        strategy_name="Moneyflow + Margin",
+        signal_date=date(2026, 6, 5),
+        intended_trade_date=date(2026, 6, 8),
+        spec_hash="hash-1",
+        created_at=now,
+        items=(
+            EodSignalItemV3(
+                signal_id="sig-1",
+                instrument_id=1,
+                ts_code="000001.SZ",
+                name="Stock-1",
+                direction="buy",
+                target_weight=0.2,
+                score=1.0,
+                rank=1,
+                reference_price=10.2,
+            ),
+        ),
+        degraded_datasets=("ref_dividend",),
+    )
+    sig_store.save_package(pkg)
+    loaded = sig_store.list_by_date(date(2026, 6, 5))
+    assert len(loaded) == 1
+    assert loaded[0].degraded_datasets == ("ref_dividend",)
+
+
+@pytest.mark.integration
+def test_wave1_master_refresh_hook_and_weekly_reconcile_isolation(
+    tmp_path: Path,
+) -> None:
+    """Wave 1 refreshes master/aliases (fail-closed if empty); weekly isolated."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_calendar(store, date(2026, 6, 1), date(2026, 6, 30))
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    reader = LakePartitionReader(lake_root=tmp_path / "lake")
+
+    # 1. Empty master + failing refresh -> aborts Wave 1 fail-closed!
+    abort_sched = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        lake_reader=reader,
+        task_handlers={
+            "equity_daily": lambda d: WaveTaskPayload(
+                frame=_equity_daily_frame(d), partition_key=str(d.year)
+            )
+        },
+    ).with_hooks(
+        WaveSchedulerHooks(
+            on_refresh_master=lambda _d: (_ for _ in ()).throw(
+                RuntimeError("tushare stock_basic 503")
+            ),
+        )
+    )
+    aborted = abort_sched.run_wave("wave1", target_date=date(2026, 6, 5))
+    assert aborted.failed_datasets == ("instrument_master",)
+    assert aborted.outcomes == ()
+
+    # 2. Seed master -> failing refresh records DQ anomaly and continues Wave 1!
+    _seed_stock(store, 1, "000001.SZ")
+    cont = abort_sched.run_wave("wave1", target_date=date(2026, 6, 5))
+    assert "equity_daily" not in cont.failed_datasets
+    anomalies = store.list_dq_anomalies(dataset_key="instrument_master", limit=10)
+    assert any(a.rule_code == "MASTER_REFRESH_FAILED" for a in anomalies)
+
+    # 3. Weekly reconcile exception is isolated and never crashes weekly wave.
+    reconcile_called: list[date] = []
+
+    def _boom_reconcile(d: date) -> object:
+        reconcile_called.append(d)
+        raise RuntimeError("eltdx offline")
+
+    weekly_sched = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        lake_reader=reader,
+        task_handlers={},
+    ).with_hooks(WaveSchedulerHooks(on_weekly_dividend_reconcile=_boom_reconcile))
+    w_rep = weekly_sched.run_wave("weekly", target_date=date(2026, 6, 6))
+    assert reconcile_called == [date(2026, 6, 6)]
+    assert w_rep.failed_datasets == ()
+
+
+@pytest.mark.integration
+def test_d7_unified_dividend_consumers_and_raw_annotated_inspection(
+    tmp_path: Path,
+) -> None:
+    """D7: Backtest, Alerts, Calendar all resolve Shenhua [0.46,2.51,2.97] -> 2.97."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_calendar(store, date(2017, 3, 1), date(2017, 7, 31))
+    _seed_stock(store, 601088, "601088.SH")
+
+    lake_root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+    lake_query = LakeQueryService(
+        cache=LakeHotCache(reader=reader, control_store=store),
+        control_store=store,
+    )
+    lake_market = LakeMarketReader(lake_query=lake_query, control_store=store)
+
+    # Seed stage row + China Shenhua 2017-07-10 component+total (0.46, 2.51, 2.97).
+    writer.write_partition(
+        "ref_dividend",
+        pl.DataFrame(
+            {
+                "instrument_id": [601088] * 4,
+                "ts_code": ["601088.SH"] * 4,
+                "ann_date": [
+                    date(2017, 3, 18),
+                    date(2017, 7, 3),
+                    date(2017, 7, 3),
+                    date(2017, 7, 3),
+                ],
+                "imp_ann_date": [
+                    None,
+                    date(2017, 7, 3),
+                    date(2017, 7, 3),
+                    date(2017, 7, 3),
+                ],
+                "ex_date": [date(2017, 7, 10)] * 4,
+                "end_date": [date(2016, 12, 31)] * 4,
+                "record_date": [date(2017, 7, 7)] * 4,
+                "pay_date": [date(2017, 7, 10)] * 4,
+                "cash_div_tax": [0.46, 0.46, 2.51, 2.97],
+                "stk_div": [0.0] * 4,
+                "div_proc": ["预案", "实施", "实施", "实施"],
+            }
+        ),
+        partition_key="all",
+    )
+
+    # 1. Backtest consumer -> 1 distribution of 2.97
+    dists = load_lake_cash_dividends(
+        lake_market,
+        asset_class="stock",
+        clock=QueryClock.post_close(date(2017, 7, 12)),
+        start=date(2017, 7, 1),
+        end=date(2017, 7, 12),
+        instrument_ids=[601088],
+    )
+    assert len(dists) == 1
+    assert dists[0].gross_per_share == pytest.approx(2.97)
+
+    # 2. Alerts 3-day corporate event evaluator -> 1 event for 2.97 (holding 601088)
+    trading_pool = SQLitePool(str(tmp_path / "trading.sqlite"))
+    initialize_execution_storage(trading_pool)
+    journal = SqliteAccountEventJournal(SQLiteClient(trading_pool))
+    acct = journal.create_account(
+        AccountDefinition(
+            account_id="manual-1",
+            kind=AccountKind.MANUAL,
+            name="Manual",
+            opened_at=datetime(2017, 6, 1, 0, 0, tzinfo=UTC),
+            currency="CNY",
+        )
+    )
+    dep_ev = create_account_event(
+        account=acct,
+        draft=AccountEventDraft(
+            event_id="dep-1",
+            event_type=AccountEventType.DEPOSIT,
+            trade_date="2017-06-01",
+            settlement_date="2017-06-01",
+            recorded_at=datetime(2017, 6, 1, 9, 0, tzinfo=UTC),
+            idempotency_key="dep-1",
+            actor="user",
+            source=AccountEventSource.MANUAL_ENTRY,
+            gross_amount=Decimal("100000"),
+            net_cash=Decimal("100000"),
+            flow_position=FlowPosition.START_OF_DAY,
+        ),
+    )
+    journal.append(dep_ev)
+    buy_ev = create_account_event(
+        account=acct,
+        draft=AccountEventDraft(
+            event_id="buy-1",
+            event_type=AccountEventType.BUY,
+            trade_date="2017-06-05",
+            settlement_date="2017-06-06",
+            recorded_at=datetime(2017, 6, 5, 10, 0, tzinfo=UTC),
+            idempotency_key="buy-1",
+            actor="user",
+            source=AccountEventSource.MANUAL_ENTRY,
+            instrument_id=InstrumentId(601088),
+            quantity=Decimal("1000"),
+            price=Decimal("20.0"),
+            gross_amount=Decimal("20000"),
+            net_cash=Decimal("-20000"),
+        ),
+    )
+    journal.append(buy_ev)
+    alert_events = evaluate_upcoming_corporate_events_3d(
+        control_store=store,
+        lake_query=lake_query,
+        account_journal=journal,
+        trade_date=date(2017, 7, 6),
+    )
+    div_alerts = [e for e in alert_events if e.event_type == "dividend_ex_date"]
+    assert len(div_alerts) == 1
+    assert "2.97" in div_alerts[0].detail
+
+    # 3. Markets Calendar -> 1 dividend event with unique event_id and 2.97
+    trading_client = SQLiteClient(trading_pool)
+    cal_svc = MarketsCalendarService(
+        lake_query=lake_query,
+        control_store=store,
+        account_journal=journal,
+        plan_store=SqliteSignalExecutionPlanStore(trading_client, ensure_schema=False),
+        market_store=SqliteMarketWorkspaceStore(trading_client, ensure_schema=False),
+    )
+    cal = cal_svc.get_calendar(
+        start_date=date(2017, 7, 1),
+        end_date=date(2017, 7, 31),
+        clock=QueryClock.post_close(date(2017, 7, 5)),
+    )
+    cal_divs = [e for e in cal.events if e.category == "dividend"]
+    assert len(cal_divs) == 1
+    assert cal_divs[0].cash_div_per_share == pytest.approx(2.97)
+    assert cal_divs[0].estimated_dividend_payout == pytest.approx(2970.0)
+
+    # 4. FundamentalQueryFacade raw human inspection -> all 4 rows with annotations
+    fund_store = FundamentalStore(lake_query=lake_query, control_store=store)
+    facade = FundamentalQueryFacade(fund_store)
+    raw_view = facade.get_dividend(
+        instrument_id=601088,
+        as_of_date=date(2017, 7, 10),
+        allow_experimental_data=True,
+        clock=QueryClock.post_close(date(2017, 7, 10)),
+    )
+    assert raw_view is not None
+    assert raw_view.height == 4
+    assert "is_stage_row" in raw_view.columns
+    assert "is_duplicate_ex_date" in raw_view.columns
+    assert raw_view.filter(pl.col("is_stage_row")).height == 1

@@ -8,6 +8,7 @@ level 3 compression, row-group sizing, and wave/visibility metadata.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Final, Literal
 
@@ -63,6 +64,7 @@ class LakeDatasetSpec:
     high_cardinality_daily: bool = False
     quarantine_column: str | None = None
     auxiliary_permission_degradable: bool = False
+    available_from: date | None = None
 
     def partition_path(self, lake_root: Path, partition_key: str = "all") -> Path:
         """Resolve absolute physical Parquet path for ``partition_key``."""
@@ -123,6 +125,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         visibility_rule="post_close_trade_date",
         high_cardinality_daily=True,
         auxiliary_permission_degradable=True,
+        available_from=date(2010, 1, 4),
     ),
     LakeDatasetSpec(
         dataset_key="equity_cyq_perf",
@@ -136,6 +139,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         visibility_rule="post_close_trade_date",
         high_cardinality_daily=True,
         auxiliary_permission_degradable=True,
+        available_from=date(2018, 1, 2),
     ),
     LakeDatasetSpec(
         dataset_key="equity_financial_raw",
@@ -187,7 +191,8 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         primary_key_columns=("instrument_id", "trade_date", "limit_type"),
         wave="wave2",
         visibility_rule="post_close_trade_date",
-        auxiliary_permission_degradable=True,
+        auxiliary_permission_degradable=False,
+        available_from=date(2020, 1, 2),
     ),
     LakeDatasetSpec(
         dataset_key="smart_top_list_inst",
@@ -206,6 +211,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         wave="wave2",
         visibility_rule="post_close_trade_date",
         auxiliary_permission_degradable=True,
+        available_from=date(2005, 1, 4),
     ),
     LakeDatasetSpec(
         dataset_key="smart_industry_flow",
@@ -218,6 +224,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         wave="wave2",
         visibility_rule="post_close_trade_date",
         auxiliary_permission_degradable=True,
+        available_from=date(2024, 9, 11),
     ),
     LakeDatasetSpec(
         dataset_key="smart_pledge_margin",
@@ -230,6 +237,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         wave="wave4",
         visibility_rule="pledge_margin_composite",
         auxiliary_permission_degradable=True,
+        available_from=date(2010, 3, 31),
     ),
     LakeDatasetSpec(
         dataset_key="smart_share_float",
@@ -351,6 +359,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         wave="wave1",
         visibility_rule="post_close_trade_date",
         auxiliary_permission_degradable=True,
+        available_from=date(2010, 4, 16),
     ),
     # --- Macro (3 physical paths, 3 families) ---
     LakeDatasetSpec(
@@ -393,9 +402,20 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         family="reference_corporate",
         relative_template="reference/dividend.parquet",
         partitioned_by_year=False,
-        date_column="ann_date",
-        sort_columns=("ann_date", "instrument_id"),
-        primary_key_columns=("instrument_id", "ann_date", "ex_date"),
+        date_column="imp_ann_date",
+        sort_columns=("imp_ann_date", "ex_date", "instrument_id"),
+        primary_key_columns=(
+            "instrument_id",
+            "ann_date",
+            "imp_ann_date",
+            "ex_date",
+            "end_date",
+            "base_date",
+            "div_proc",
+            "cash_div_tax",
+            "stk_div",
+            "base_share",
+        ),
         wave="wave2",
         visibility_rule="event_ann_date",
         auxiliary_permission_degradable=True,

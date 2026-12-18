@@ -373,15 +373,20 @@ LAKE_SCHEMAS: Final[dict[str, SchemaMap]] = {
         "instrument_id": pl.Int64,
         "ts_code": pl.String,
         "ann_date": pl.Date,
+        "imp_ann_date": pl.Date,
         "ex_date": pl.Date,
+        "end_date": pl.Date,
+        "base_date": pl.Date,
         "record_date": pl.Date,
         "pay_date": pl.Date,
         "cash_div_tax": pl.Float64,
         "stk_div": pl.Float64,
         "stk_bo_rate": pl.Float64,
         "stk_co_rate": pl.Float64,
+        "base_share": pl.Float64,
         "share_listing_date": pl.Date,
         "div_proc": pl.String,
+        "update_flag": pl.String,
     },
     "ref_industry_member": {
         "instrument_id": pl.Int64,
@@ -412,7 +417,18 @@ def empty_lake_frame(dataset_key: str) -> pl.DataFrame:
 # callers and are filled with typed nulls during L1 schema alignment.
 _OPTIONAL_LAKE_COLUMNS: Final[dict[str, frozenset[str]]] = {
     "equity_financial_raw": frozenset({"operate_profit", "basic_eps"}),
-    "ref_dividend": frozenset({"stk_bo_rate", "stk_co_rate", "share_listing_date"}),
+    "ref_dividend": frozenset(
+        {
+            "imp_ann_date",
+            "end_date",
+            "base_date",
+            "base_share",
+            "update_flag",
+            "stk_bo_rate",
+            "stk_co_rate",
+            "share_listing_date",
+        }
+    ),
     "equity_financial_ttm": frozenset(
         {
             "op_profit_q",
@@ -482,13 +498,26 @@ def validate_and_align_frame(
         pk_cols = list(spec.primary_key_columns)
         if not allow_null_pk:
             # Allow nullable f_ann_date on financial tables (dropped at read time
-            # if both dates are null).
+            # if both dates are null) and nullable optional identity attributes on
+            # ref_dividend's 10-column full-retention PK (local-208 D1).
+            _ref_div_nullable_pk = frozenset(
+                {
+                    "imp_ann_date",
+                    "end_date",
+                    "base_date",
+                    "div_proc",
+                    "cash_div_tax",
+                    "stk_div",
+                    "base_share",
+                }
+            )
             strict_pk = [
                 col
                 for col in pk_cols
                 if not (
                     dataset_key.startswith("equity_financial") and col == "f_ann_date"
                 )
+                and not (dataset_key == "ref_dividend" and col in _ref_div_nullable_pk)
             ]
             for col in strict_pk:
                 if aligned.get_column(col).null_count() > 0:

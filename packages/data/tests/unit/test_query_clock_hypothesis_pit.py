@@ -806,11 +806,15 @@ def _seed_financial_and_event_datasets(
             "instrument_id": iids,
             "ts_code": codes,
             "ann_date": list(_EVENT_DATES),
+            "imp_ann_date": list(_EVENT_DATES),
             "ex_date": [date(2026, 8, 10)] * m,
+            "end_date": [date(2025, 12, 31)] * m,
+            "base_date": [date(2025, 12, 31)] * m,
             "record_date": [date(2026, 8, 7)] * m,
             "pay_date": [date(2026, 8, 15)] * m,
             "cash_div_tax": [0.5] * m,
             "stk_div": [0.0] * m,
+            "base_share": [1000.0] * m,
             "div_proc": ["实施"] * m,
         }
     )

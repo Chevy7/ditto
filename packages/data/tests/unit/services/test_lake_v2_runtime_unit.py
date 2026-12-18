@@ -82,14 +82,24 @@ class _StubTushareClient:
                     "list_status": ["L", "L"],
                 }
             ),
-            "fund_basic": pl.DataFrame(
+            "etf_basic": pl.DataFrame(
                 {
                     "ts_code": ["510300.SH", "163406.SZ"],
-                    "name": ["华泰柏瑞沪深300ETF", "兴全合润LOF"],
-                    "market": ["E", "E"],
+                    "csname": ["华泰柏瑞沪深300ETF", "兴全合润LOF"],
+                    "index_code": ["000300.SH", None],
+                    "index_name": ["沪深300", None],
+                    "exchange": ["SSE", "SZSE"],
                     "list_date": ["20120528", "20100422"],
-                    "delist_date": [None, None],
-                    "status": ["L", "L"],
+                    "list_status": ["L", "L"],
+                    "etf_type": ["境内", "境内"],
+                }
+            ),
+            "bse_mapping": pl.DataFrame(
+                {
+                    "name": ["示例北交所"],
+                    "o_code": ["430001.BJ"],
+                    "n_code": ["920001.BJ"],
+                    "list_date": ["20211115"],
                 }
             ),
             "moneyflow_ind_ths": pl.DataFrame(
@@ -707,15 +717,25 @@ def test_fetch_equity_daily_pit_namechange_st_and_missing_adj_quarantine(
 
         def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
             del fields
-            if api_name == "namechange":
-                return pl.DataFrame(
-                    {
-                        "ts_code": ["000001.SZ", "000001.SZ"],
-                        "name": ["样例股份", "*ST样例"],
-                        "start_date": ["20200101", "20240501"],
-                        "end_date": ["20240430", None],
-                    }
-                )
+            if api_name == "stock_st":
+                td = str(params["trade_date"])
+                if td == "20240429":
+                    return pl.DataFrame(
+                        {
+                            "ts_code": ["000099.SZ"],
+                            "trade_date": [td],
+                            "name": ["*ST其他"],
+                        }
+                    )
+                if td == "20240506":
+                    return pl.DataFrame(
+                        {
+                            "ts_code": ["000001.SZ"],
+                            "trade_date": [td],
+                            "name": ["*ST样例"],
+                        }
+                    )
+                return pl.DataFrame()
             if api_name == "daily":
                 td = str(params["trade_date"])
                 return pl.DataFrame(

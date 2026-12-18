@@ -191,9 +191,9 @@ class TestLakeV2RuntimeCoverage:
         monkeypatch.setattr(
             "ditto_data.services.lake_v2_runtime.TushareClient", _PartialFailClient
         )
-        rows = _fetch_bootstrap_instruments(store, settings)
-        stock_codes = [r.ts_code for r in rows if r.asset_class == "stock"]
-        assert stock_codes == ["000001.SZ"]
+        # B22: any stock_basic/etf_basic segment failure fails closed (no swallow).
+        with pytest.raises(RuntimeError, match="transient upstream failure"):
+            _fetch_bootstrap_instruments(store, settings)
 
     def test_resolve_bootstrap_lake_reader_and_fred_without_key(
         self, tmp_path: Path

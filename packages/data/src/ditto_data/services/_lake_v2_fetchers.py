@@ -10,6 +10,7 @@ All physical outputs conform strictly to ``ditto_data.lake.schemas.LAKE_SCHEMAS`
 
 from __future__ import annotations
 
+import logging
 from bisect import bisect_right
 from calendar import FRIDAY
 from collections.abc import Callable, Iterable, Sequence
@@ -45,7 +46,13 @@ from ditto_data.sources.tushare.adapters.smart_money_v2 import (
 )
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.state.control_store import (
+    DQAnomalyInput,
+    InstrumentMasterRow,
+    StateControlStore,
+)
+
+_LOGGER: Final = logging.getLogger(__name__)
 
 __all__ = [
     "CORE_CN_INDICES",
@@ -65,6 +72,7 @@ __all__ = [
     "fetch_ref_dividend_range",
     "fetch_ref_industry_member",
     "fetch_smart_holder_window",
+    "fetch_smart_industry_flow_dates",
     "fetch_smart_industry_flow_day",
     "fetch_smart_limit_list_dates",
     "fetch_smart_pledge_margin_dates",
@@ -155,6 +163,83 @@ def _instrument_lookup_df(
         },
         schema=schema,
     )
+
+
+def _is_b_share_ts_code(ts_code: str) -> bool:
+    """Return True for Shanghai/Shenzhen B-shares outside the A-share master."""
+    return (ts_code.startswith("900") and ts_code.endswith(".SH")) or (
+        ts_code.startswith("200") and ts_code.endswith(".SZ")
+    )
+
+
+def _normalize_ts_codes_with_aliases(
+    frame: pl.DataFrame,
+    *,
+    control_store: StateControlStore,
+    inst_df: pl.DataFrame,
+    dataset_key: str,
+) -> tuple[pl.DataFrame, int]:
+    """
+    Resolve old ticker aliases (e.g. BSE 43/83/87 -> 920) before master join.
+
+    Per ``local-209`` D1:
+    - Codes already in ``instrument_master`` keep their direct identity
+      (transfer and delist-then-relist instruments stay distinct).
+    - Codes missing from ``instrument_master`` are rewritten using
+      ``instrument_alias`` (populated from ``bse_mapping``).
+    - Any remaining non-B-share unmapped codes are counted, logged, and
+      recorded as an L3 DQ anomaly rather than silently dropped.
+    """
+    if frame.is_empty() or "ts_code" not in frame.columns:
+        return frame, 0
+    master_codes = set(inst_df.get_column("ts_code").to_list())
+    alias_map = control_store.list_alias_map(source="tushare")
+    # Only apply alias mapping to codes not directly registered in master.
+    effective_alias_map = {
+        old: new
+        for old, new in alias_map.items()
+        if old not in master_codes and new in master_codes
+    }
+    normalized = frame.with_columns(
+        pl.col("ts_code").cast(pl.String).str.strip_chars().str.to_uppercase()
+    )
+    if effective_alias_map:
+        normalized = normalized.with_columns(
+            pl.col("ts_code").replace(effective_alias_map).alias("ts_code")
+        )
+    unmapped_df = normalized.filter(~pl.col("ts_code").is_in(list(master_codes)))
+    unmapped_rows = unmapped_df.height
+    if unmapped_rows > 0:
+        unmapped_codes = sorted(
+            set(unmapped_df.get_column("ts_code").drop_nulls().to_list())
+        )
+        non_b_codes = [c for c in unmapped_codes if not _is_b_share_ts_code(c)]
+        if non_b_codes:
+            non_b_rows = unmapped_df.filter(pl.col("ts_code").is_in(non_b_codes)).height
+            sample = ", ".join(non_b_codes[:10])
+            _LOGGER.warning(
+                "Unmapped %s ts_code rows dropped after alias normalization: "
+                "%d rows across %d non-B-share codes (sample: %s)",
+                dataset_key,
+                non_b_rows,
+                len(non_b_codes),
+                sample,
+            )
+            control_store.record_dq_anomaly(
+                DQAnomalyInput(
+                    dataset_key=dataset_key,
+                    severity="L3_DEGRADE_WITH_BADGE",
+                    rule_code="UNMAPPED_TS_CODE_DROPPED",
+                    reason=(
+                        f"{non_b_rows} row(s) across {len(non_b_codes)} unmapped "
+                        f"code(s) not in instrument_master/instrument_alias "
+                        f"(sample: {sample})"
+                    ),
+                    disposition="open",
+                )
+            )
+            return normalized, non_b_rows
+    return normalized, 0
 
 
 def _safe_query(
@@ -371,6 +456,70 @@ def _attach_pit_names(
     )
 
 
+def _fetch_stock_st_keys(
+    client: TushareClient,
+    trade_dates: Sequence[date],
+) -> tuple[pl.DataFrame, set[date]]:
+    """Query Tushare ``stock_st`` per trade date instead of full ``namechange``."""
+    empty = pl.DataFrame(
+        schema={
+            "ts_code": pl.String,
+            "trade_date": pl.Date,
+            "_is_st_listed": pl.Boolean,
+        }
+    )
+    raw = _collect_daily_parts(
+        client,
+        "stock_st",
+        "ts_code,trade_date,name",
+        trade_dates,
+    )
+    if raw.is_empty() or not {"ts_code", "trade_date"}.issubset(raw.columns):
+        return empty, set()
+    cleaned = (
+        raw.select(
+            pl.col("ts_code").cast(pl.String).alias("ts_code"),
+            _date_expr("trade_date").alias("trade_date"),
+        )
+        .drop_nulls(subset=["ts_code", "trade_date"])
+        .unique(subset=["ts_code", "trade_date"])
+        .with_columns(pl.lit(True, dtype=pl.Boolean).alias("_is_st_listed"))
+    )
+    if cleaned.is_empty():
+        return empty, set()
+    covered_dates = {
+        d
+        for d in cleaned.get_column("trade_date").drop_nulls().unique().to_list()
+        if isinstance(d, date)
+    }
+    return cleaned, covered_dates
+
+
+def _attach_stock_st_flags(
+    joined: pl.DataFrame,
+    st_keys: pl.DataFrame,
+    covered_dates: set[date],
+) -> pl.DataFrame:
+    """Attach authoritative ``_is_st_flag`` from ``stock_st`` with name fallback."""
+    name_is_st = (
+        pl.col("name")
+        .cast(pl.String)
+        .fill_null("")
+        .str.to_uppercase()
+        .str.contains("ST")
+    )
+    if st_keys.is_empty() or not covered_dates:
+        return joined.with_columns(name_is_st.alias("_is_st_flag"))
+    merged = joined.join(st_keys, on=["ts_code", "trade_date"], how="left")
+    in_covered = pl.col("trade_date").is_in(list(covered_dates))
+    return merged.with_columns(
+        pl.when(in_covered)
+        .then(pl.col("_is_st_listed").fill_null(False))
+        .otherwise(name_is_st)
+        .alias("_is_st_flag")
+    ).drop("_is_st_listed")
+
+
 def _fetch_suspended_keys(
     client: TushareClient,
     trade_dates: Sequence[date],
@@ -529,12 +678,11 @@ def fetch_equity_daily_dates(
     if joined.is_empty():
         return empty_lake_frame("equity_daily")
 
-    namechange_raw = (
-        namechange
-        if namechange is not None
-        else _safe_query(client, "namechange", "ts_code,name,start_date,end_date")
-    )
-    joined = _attach_pit_names(joined, namechange_raw)
+    if namechange is not None:
+        joined = _attach_pit_names(joined, namechange)
+    else:
+        st_keys, st_covered_dates = _fetch_stock_st_keys(client, trade_dates)
+        joined = _attach_stock_st_flags(joined, st_keys, st_covered_dates)
     normalized = _normalize_equity_daily(joined)
 
     def _refetch_adj(ts_code: str) -> pl.DataFrame:
@@ -566,14 +714,17 @@ def _normalize_equity_daily(joined: pl.DataFrame) -> pl.DataFrame:
     down_col = _opt_float(joined, "down_limit")
     vol_shares = _opt_float(joined, "vol", 100.0)
     amt_yuan = _opt_float(joined, "amount", 1000.0)
-    name_col = "_pit_name" if "_pit_name" in joined.columns else "name"
-    is_st_expr = (
-        pl.col(name_col)
-        .cast(pl.String)
-        .fill_null("")
-        .str.to_uppercase()
-        .str.contains("ST")
-    )
+    if "_is_st_flag" in joined.columns:
+        is_st_expr = pl.col("_is_st_flag").cast(pl.Boolean).fill_null(False)
+    else:
+        name_col = "_pit_name" if "_pit_name" in joined.columns else "name"
+        is_st_expr = (
+            pl.col(name_col)
+            .cast(pl.String)
+            .fill_null("")
+            .str.to_uppercase()
+            .str.contains("ST")
+        )
     is_lim_up = (
         up_col.is_not_null()
         & close_col.is_not_null()
@@ -1584,6 +1735,7 @@ def fetch_equity_financial_raw_year(
             "ts_code,ann_date,f_ann_date,end_date,report_type,update_flag,"
             + "total_revenue,operate_profit,n_income_attr_p,basic_eps",
             period=period,
+            report_type="1",
         )
         if not inc.is_empty():
             raw_parts.append(
@@ -1604,6 +1756,7 @@ def fetch_equity_financial_raw_year(
             "ts_code,ann_date,f_ann_date,end_date,report_type,update_flag,"
             + "total_assets,total_liab,total_hldr_eqy_exc_min_int",
             period=period,
+            report_type="1",
         )
         if not bs.is_empty():
             raw_parts.append(
@@ -1623,6 +1776,7 @@ def fetch_equity_financial_raw_year(
             "ts_code,ann_date,f_ann_date,end_date,report_type,update_flag,"
             + "n_cashflow_act",
             period=period,
+            report_type="1",
         )
         if not cf.is_empty():
             raw_parts.append(
@@ -1852,20 +2006,16 @@ def _fetch_pledge_stat_rows(
     """Best-effort fetch of weekly ``pledge_stat`` disclosures for requested window."""
     if not trade_dates:
         return empty_lake_frame("smart_pledge_margin")
-    parts: list[pl.DataFrame] = []
-    for td in sorted(set(trade_dates)):
-        raw = _safe_query(
-            client,
-            "pledge_stat",
-            "ts_code,end_date,pledge_ratio,total_share",
-            propagate_permission=False,
-            end_date=td.strftime("%Y%m%d"),
-        )
-        if not raw.is_empty():
-            parts.append(raw)
-    if not parts:
+    raw_all = _collect_daily_parts(
+        client,
+        "pledge_stat",
+        "ts_code,end_date,pledge_ratio,total_share",
+        sorted(set(trade_dates)),
+        date_param="end_date",
+        propagate_permission=False,
+    )
+    if raw_all.is_empty():
         return empty_lake_frame("smart_pledge_margin")
-    raw_all = pl.concat(parts, how="diagonal_relaxed")
     if not {"ts_code", "end_date"}.issubset(raw_all.columns):
         return empty_lake_frame("smart_pledge_margin")
     merged = (
@@ -1957,14 +2107,17 @@ def fetch_smart_share_float_range(
     control_store: StateControlStore,
     start_date: date,
     end_date: date,
+    by_ann_date: bool = False,
 ) -> pl.DataFrame:
     """
-    Fetch unlock events by float date over ``[start_date, end_date]``.
+    Fetch unlock events over ``[start_date, end_date]`` (one natural day per call).
 
-    One natural day per call: a whole-year range made the proxy echo an earlier
-    page instead of advancing (local-207), while single days page correctly
-    even past 2000 rows. A day that fails raises, so the window is never
-    checkpointed with days missing.
+    - Historical backfill (``by_ann_date=False``) walks unlock dates
+      (``start_date=day, end_date=day``) to stay below the proxy pagination echo
+      threshold (``local-207``).
+    - Daily Wave 2 incremental fetch (``by_ann_date=True``) walks announcement
+      dates (``ann_date=day``) so newly announced future unlocks become visible
+      immediately on their PIT announcement date.
     """
     inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
         "ts_code", "instrument_id"
@@ -1975,17 +2128,27 @@ def fetch_smart_share_float_range(
         start_date + timedelta(days=offset)
         for offset in range(max((end_date - start_date).days + 1, 0))
     ]
+    fields = (
+        "ts_code,ann_date,float_date,float_share,float_ratio,holder_name,share_type"
+    )
     parts = _query_each(
         client,
         days,
-        lambda worker, day: worker.query(
-            api_name="share_float",
-            fields=(
-                "ts_code,ann_date,float_date,float_share,float_ratio,"
-                "holder_name,share_type"
-            ),
-            start_date=day.strftime("%Y%m%d"),
-            end_date=day.strftime("%Y%m%d"),
+        (
+            lambda worker, day: worker.query(
+                api_name="share_float",
+                fields=fields,
+                ann_date=day.strftime("%Y%m%d"),
+            )
+        )
+        if by_ann_date
+        else (
+            lambda worker, day: worker.query(
+                api_name="share_float",
+                fields=fields,
+                start_date=day.strftime("%Y%m%d"),
+                end_date=day.strftime("%Y%m%d"),
+            )
         ),
     )
     raw = pl.concat(parts, how="diagonal_relaxed") if parts else pl.DataFrame()
@@ -2064,70 +2227,130 @@ def fetch_smart_repurchase_range(
 
 
 _REF_DIVIDEND_FIELDS: Final[str] = (
-    "ts_code,ann_date,ex_date,record_date,pay_date,cash_div_tax,stk_div,div_proc"
+    "ts_code,end_date,ann_date,div_proc,stk_div,stk_bo_rate,stk_co_rate,"
+    "cash_div_tax,record_date,ex_date,pay_date,div_listdate,"
+    "imp_ann_date,base_date,base_share,update_flag"
 )
-# Waves only run on trading days, so announcements published on weekends and
-# holidays are caught up from the last successful day, however far back it is:
-# a skipped day is a permanently missed announcement.
-_DIVIDEND_LOOKBACK_DAYS: Final[int] = 7
-# The watermark is the newest ann_date already stored, and announcements for a
-# day keep reaching upstream after the evening fetch: the last sessions are
-# re-read, counted on the calendar so a Monday goes back to Thursday and
-# Friday rather than to the weekend.
+# local-208 D4(a): daily incremental fetch reads a rolling natural-day window
+# of implementation announcement dates (imp_ann_date) so upcoming ex-dividend
+# events enter the lake before ex_date and rescheduled events are replaced.
+_DIVIDEND_IMP_LOOKBACK_DAYS: Final[int] = 30
+# Kept for compatibility with callers inspecting historical window defaults.
+_DIVIDEND_LOOKBACK_DAYS: Final[int] = _DIVIDEND_IMP_LOOKBACK_DAYS
 _DIVIDEND_REREAD_DAYS: Final[int] = 3
 
 
-def _shape_ref_dividend(raw: pl.DataFrame, inst_df: pl.DataFrame) -> pl.DataFrame:
+def _shape_ref_dividend(
+    raw: pl.DataFrame,
+    inst_df: pl.DataFrame,
+    *,
+    control_store: StateControlStore | None = None,
+) -> pl.DataFrame:
     """
-    Align raw ``dividend`` rows to the lake schema.
+    Align raw ``dividend`` rows to the 17-column / 10-PK lake schema (local-208 D1).
 
-    Proposal-stage announcements carry no ``ex_date`` while the lake key is
-    ``(instrument_id, ann_date, ex_date)``; they are dropped here and return with
-    the implementation announcement that sets the date.
+    - Normalizes legacy BSE codes (43/83/87 -> 920) via ``instrument_alias``
+      before joining ``instrument_master`` (``local-209`` D1).
+    - Retains all distinct upstream rows including stage rows (``div_proc`` as-is)
+      and only drops rows missing core dates ``(ts_code, ann_date, ex_date)`` or
+      exact 10-column PK duplicates.
     """
     if raw.is_empty():
         return empty_lake_frame("ref_dividend")
-    merged = (
-        raw.with_columns(
-            pl.col("ts_code").cast(pl.String),
-            _date_expr("ann_date").alias("ann_date"),
-            _date_expr("ex_date").alias("ex_date"),
-            _date_expr("record_date").alias("record_date"),
-            _date_expr("pay_date").alias("pay_date"),
+    working = raw
+    if control_store is not None:
+        working, _ = _normalize_ts_codes_with_aliases(
+            working,
+            control_store=control_store,
+            inst_df=inst_df,
+            dataset_key="ref_dividend",
         )
+    opt_date_cols = (
+        ("imp_ann_date", "imp_ann_date"),
+        ("end_date", "end_date"),
+        ("base_date", "base_date"),
+        ("record_date", "record_date"),
+        ("pay_date", "pay_date"),
+        ("share_listing_date", "div_listdate"),
+    )
+    date_exprs: list[pl.Expr] = [
+        pl.col("ts_code").cast(pl.String),
+        _date_expr("ann_date").alias("ann_date"),
+        _date_expr("ex_date").alias("ex_date"),
+    ]
+    for dst_col, src_col in opt_date_cols:
+        if src_col in working.columns:
+            date_exprs.append(_date_expr(src_col).alias(dst_col))
+        elif dst_col in working.columns:
+            date_exprs.append(_date_expr(dst_col).alias(dst_col))
+        else:
+            date_exprs.append(pl.lit(None, dtype=pl.Date).alias(dst_col))
+    merged = (
+        working.with_columns(date_exprs)
         .drop_nulls(subset=["ts_code", "ann_date", "ex_date"])
         .join(inst_df, on="ts_code", how="inner")
     )
     if merged.is_empty():
         return empty_lake_frame("ref_dividend")
-    return merged.select(
+    shaped = merged.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("ts_code").cast(pl.String),
         pl.col("ann_date").cast(pl.Date),
+        pl.col("imp_ann_date").cast(pl.Date),
         pl.col("ex_date").cast(pl.Date),
+        pl.col("end_date").cast(pl.Date),
+        pl.col("base_date").cast(pl.Date),
         pl.col("record_date").cast(pl.Date),
         pl.col("pay_date").cast(pl.Date),
         _opt_float(merged, "cash_div_tax").alias("cash_div_tax"),
         _opt_float(merged, "stk_div").alias("stk_div"),
+        _opt_float(merged, "stk_bo_rate").alias("stk_bo_rate"),
+        _opt_float(merged, "stk_co_rate").alias("stk_co_rate"),
+        _opt_float(merged, "base_share").alias("base_share"),
+        pl.col("share_listing_date").cast(pl.Date),
         _opt_str(merged, "div_proc", "").alias("div_proc"),
-    ).unique(subset=["instrument_id", "ann_date", "ex_date"], keep="last")
+        _opt_str(merged, "update_flag").alias("update_flag"),
+    )
+    return shaped.unique(
+        subset=[
+            "instrument_id",
+            "ann_date",
+            "imp_ann_date",
+            "ex_date",
+            "end_date",
+            "base_date",
+            "div_proc",
+            "cash_div_tax",
+            "stk_div",
+            "base_share",
+        ],
+        keep="last",
+        maintain_order=True,
+    )
 
 
 def ref_dividend_window_start(
     control_store: StateControlStore, target_date: date
 ) -> date:
-    """First natural day the daily dividend fetch must read for ``target_date``."""
-    watermark = control_store.get_watermark("ref_dividend")
-    latest = watermark.latest_business_date if watermark is not None else None
-    if latest is None:
-        return target_date - timedelta(days=_DIVIDEND_LOOKBACK_DAYS - 1)
-    try:
-        recheck_from = control_store.offset_trading_days(
-            target_date, 1 - _DIVIDEND_REREAD_DAYS
-        )
-    except LookupError:
-        recheck_from = target_date - timedelta(days=_DIVIDEND_REREAD_DAYS - 1)
-    return min(latest + timedelta(days=1), recheck_from)
+    """
+    First natural ``imp_ann_date`` the daily dividend fetch reads for ``target_date``.
+
+    Decoupled from ``dataset_watermarks.latest_business_date`` (which lags during
+    off-season months with zero dividends and caused runaway full-history rescans):
+    anchors on a 30-day rolling natural window for reschedule coverage and extends
+    further back only when the latest successful ``ingestion_runs.target_date``
+    predates that rolling window.
+    """
+    rolling_start = target_date - timedelta(days=_DIVIDEND_IMP_LOOKBACK_DAYS - 1)
+    last_success_target: date | None = None
+    for run in control_store.list_ingestion_runs(dataset_key="ref_dividend", limit=50):
+        if run.status in {"success", "degraded"} and run.target_date is not None:
+            last_success_target = run.target_date
+            break
+    if last_success_target is not None:
+        catchup_start = last_success_target + timedelta(days=1)
+        return min(rolling_start, catchup_start)
+    return rolling_start
 
 
 def fetch_ref_dividend_range(
@@ -2138,45 +2361,37 @@ def fetch_ref_dividend_range(
     since: date | None = None,
 ) -> pl.DataFrame:
     """
-    Fetch every dividend that went ex since the last successful day.
+    Fetch stock dividends announced for implementation in ``[since, target_date]``.
 
-    Only the implementation row carries an ``ex_date`` and it keeps the
-    proposal's or the shareholder meeting's ``ann_date``, so asking by
-    announcement day misses most implementations; the ex-date is asked instead.
-    Tushare ``dividend`` answers one ``ex_date`` per call, so the open days of
-    the window are walked. Sessions ahead are not read: an ex-date that upstream
-    moves after its row is stored would stay in the lake as a phantom dividend,
-    and retracting it needs an event identity the lake does not have yet.
-    Any failed day raises: a skipped day would advance the watermark past
-    dividends that never come back.
+    Per ``local-208`` D4(a), daily incremental fetches query Tushare ``dividend``
+    by ``imp_ann_date`` over natural days so upcoming ex-dividend events enter
+    the lake before ``ex_date`` (powering 3-day ex-dividend alerts and Markets
+    Calendar) while the partition writer replaces the fetched ``imp_ann_date``
+    window to prevent rescheduled ghost rows.
     """
     inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
         return empty_lake_frame("ref_dividend")
-    window_start = target_date if since is None else min(since, target_date)
-    _, calendar_end = control_store.calendar_bounds()
-    if calendar_end is not None and calendar_end < target_date:
-        # The calendar stops before ``target_date``: it cannot say which days
-        # since then were open.
-        raise LookupError(f"Trading calendar ends {calendar_end}, before {target_date}")
-    days = control_store.list_trading_days(window_start, target_date)
-    if not days:
-        # Nothing says which days are open: the window is read day by day.
-        days = [
-            window_start + timedelta(days=offset)
-            for offset in range((target_date - window_start).days + 1)
-        ]
+    window_start = (
+        target_date - timedelta(days=_DIVIDEND_IMP_LOOKBACK_DAYS - 1)
+        if since is None
+        else min(since, target_date)
+    )
+    days = [
+        window_start + timedelta(days=offset)
+        for offset in range((target_date - window_start).days + 1)
+    ]
     raw = _collect_daily_parts(
         client,
         "dividend",
         _REF_DIVIDEND_FIELDS,
         days,
-        date_param="ex_date",
+        date_param="imp_ann_date",
         fail_closed=True,
     )
-    return _shape_ref_dividend(raw, inst_df)
+    return _shape_ref_dividend(raw, inst_df, control_store=control_store)
 
 
 def fetch_ref_dividend_history(
@@ -2213,7 +2428,7 @@ def fetch_ref_dividend_history(
         date_param="ex_date",
         fail_closed=True,
     )
-    return _shape_ref_dividend(raw, inst_df)
+    return _shape_ref_dividend(raw, inst_df, control_store=control_store)
 
 
 def _query_index_member_paginated(
@@ -2294,6 +2509,33 @@ def fetch_smart_industry_flow_day(
     """Fetch daily THS industry capital flow."""
     adapter = SmartMoneyV2TushareAdapter(settings=settings, _client=client)
     return adapter.fetch_industry_flow_ths(trade_date=target_date.strftime("%Y%m%d"))
+
+
+def fetch_smart_industry_flow_dates(
+    *,
+    settings: DataSourceSettings,
+    client: TushareClient,
+    trade_dates: Sequence[date],
+) -> pl.DataFrame:
+    """Fetch THS industry capital flow across ``trade_dates`` via 2-way fan-out."""
+    if not trade_dates:
+        return empty_lake_frame("smart_industry_flow")
+    parts = [
+        part
+        for part in _query_each(
+            client,
+            list(trade_dates),
+            lambda worker, day: fetch_smart_industry_flow_day(
+                settings=settings, client=worker, target_date=day
+            ),
+        )
+        if not part.is_empty()
+    ]
+    if not parts:
+        return empty_lake_frame("smart_industry_flow")
+    return pl.concat(parts, how="diagonal_relaxed").unique(
+        subset=["ts_code", "trade_date"], keep="last"
+    )
 
 
 def fetch_smart_holder_window(

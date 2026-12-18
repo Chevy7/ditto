@@ -896,6 +896,7 @@ def test_dividends_transfer_only_etf_zero_and_invalid_rows(tmp_path: Path) -> No
                 "instrument_id": [100001, 100001, 100001],
                 "ts_code": ["601899.SH"] * 3,
                 "ann_date": [date(2026, 5, 1), date(2026, 5, 2), date(2026, 5, 20)],
+                "imp_ann_date": [date(2026, 5, 1), date(2026, 5, 2), date(2026, 5, 20)],
                 "record_date": [date(2026, 5, 5), date(2026, 5, 10), date(2026, 5, 19)],
                 "ex_date": [date(2026, 5, 6), date(2026, 5, 11), date(2026, 5, 21)],
                 "pay_date": [date(2026, 5, 7), date(2026, 5, 12), date(2026, 5, 22)],

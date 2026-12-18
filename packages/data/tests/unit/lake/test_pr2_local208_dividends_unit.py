@@ -1,0 +1,523 @@
+"""PR-2 tests for local-208 D1-D8 dividend schema, resolution, PIT, D4(a), and D6."""
+
+from __future__ import annotations
+
+import csv
+from dataclasses import dataclass
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any, cast
+
+import polars as pl
+import pytest
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.dividends import (
+    DIVIDEND_RULINGS,
+    annotate_raw_dividends,
+    resolve_implemented_dividends,
+)
+from ditto_data.lake.layout import LAKE_DATASET_SPECS
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
+from ditto_data.quality.dividend_reconciliation import (
+    KNOWN_DIFFERENTIAL_DIVIDEND_EXEMPTIONS,
+    reconcile_dividends_with_eltdx,
+)
+from ditto_data.sources.eltdx.adapter import (
+    EldtxCapitalChangeRecord,
+    EldtxIntradayAdapter,
+)
+from ditto_data.sources.eltdx.client_pool import EldtxClientPool
+from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_kernel.query_clock import QueryClock
+
+_REPO_ROOT = Path(__file__).resolve().parents[5]
+_TAXONOMY_CSV = (
+    _REPO_ROOT
+    / "docs"
+    / "evidence"
+    / "local-208-dividend-variants"
+    / "dividend_dup_taxonomy.csv"
+)
+
+
+def _seed_calendar(store: StateControlStore, start: date, end: date) -> None:
+    days: list[tuple[date, bool]] = []
+    cur = start
+    while cur <= end:
+        days.append((cur, cur.weekday() < 5))
+        cur += timedelta(days=1)
+    store.upsert_trading_calendar("SSE", days)
+
+
+def _seed_stock(store: StateControlStore, iid: int, ts_code: str) -> None:
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=iid,
+                ts_code=ts_code,
+                ticker=ts_code.split(".", maxsplit=1)[0],
+                name=f"Stock-{iid}",
+                asset_class="stock",
+                exchange="SSE" if ts_code.endswith(".SH") else "SZSE",
+                board="main",
+                is_active=True,
+            )
+        ]
+    )
+
+
+@pytest.mark.unit
+def test_d1_10_column_pk_preserves_stage_and_multi_row_same_ex_date_events(
+    tmp_path: Path,
+) -> None:
+    """D1: 10-col PK keeps stage rows + multi-row same-(ann_date, ex_date) intact."""
+    spec = LAKE_DATASET_SPECS["ref_dividend"]
+    assert spec.date_column == "imp_ann_date"
+    assert len(spec.primary_key_columns) == 10
+
+    store = StateControlStore(tmp_path / "state")
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    reader = LakePartitionReader(lake_root=tmp_path / "lake")
+
+    df = pl.DataFrame(
+        {
+            "instrument_id": [1, 1, 1, 1],
+            "ts_code": ["601088.SH"] * 4,
+            "ann_date": [
+                date(2017, 3, 18),
+                date(2017, 7, 3),
+                date(2017, 7, 3),
+                date(2017, 7, 3),
+            ],
+            "imp_ann_date": [
+                None,
+                date(2017, 7, 3),
+                date(2017, 7, 3),
+                date(2017, 7, 3),
+            ],
+            "ex_date": [date(2017, 7, 7)] * 4,
+            "end_date": [
+                date(2016, 12, 31),
+                date(2016, 12, 31),
+                date(2016, 12, 31),
+                date(2016, 12, 31),
+            ],
+            "base_date": [date(2016, 12, 31)] * 4,
+            "record_date": [date(2017, 7, 6)] * 4,
+            "pay_date": [date(2017, 7, 7)] * 4,
+            "cash_div_tax": [0.46, 0.46, 2.51, 2.97],
+            "stk_div": [0.0, 0.0, 0.0, 0.0],
+            "div_proc": ["预案", "实施", "实施", "实施"],
+        }
+    )
+    receipt = writer.write_partition("ref_dividend", df, partition_key="all")
+    assert receipt.row_count == 4
+    stored = reader.read_partition("ref_dividend", "all")
+    assert stored.height == 4
+    assert sorted(stored["cash_div_tax"].to_list()) == [0.46, 0.46, 2.51, 2.97]
+
+
+@pytest.mark.unit
+def test_d2_resolution_covers_all_19_non_t1_taxonomy_cases_and_upstream_errors(
+    tmp_path: Path,
+) -> None:
+    """D2: All 19 non-T1 taxonomy groups + 3 upstream errors resolve cleanly."""
+    assert _TAXONOMY_CSV.exists(), f"Missing evidence CSV: {_TAXONOMY_CSV}"
+    with _TAXONOMY_CSV.open(encoding="utf-8") as fh:
+        taxonomy_rows = list(csv.DictReader(fh))
+    non_t1 = [r for r in taxonomy_rows if not r["kind"].startswith("T1")]
+    assert len(non_t1) == 19
+
+    # Expected ruled / resolved cash_div_tax per (ts_code, ex_date)
+    # (None means excluded fail-closed pending ruling or non-dividend).
+    expected_cash: dict[tuple[str, date], float | None] = {
+        ("601088.SH", date(2017, 7, 10)): 2.97,
+        ("601601.SH", date(2021, 6, 30)): 1.30,
+        ("600188.SH", date(2022, 7, 14)): 2.00,
+        ("600188.SH", date(2023, 7, 17)): 4.30,
+        ("002352.SZ", date(2024, 11, 7)): 1.40,
+        ("600803.SH", date(2025, 7, 22)): 1.03,
+        ("603259.SH", date(2025, 5, 21)): 1.33169,
+        ("600989.SH", date(2024, 7, 24)): 0.3158,
+        ("600317.SH", date(2014, 6, 16)): 0.529,
+        ("300325.SZ", date(2016, 6, 16)): None,  # exclude_unruled
+        ("000615.SZ", date(2025, 12, 29)): 0.0,
+    }
+
+    # Parse every non-T1 group directly from the CSV ``rows`` column.
+    def _parse_d8(tok: str) -> date | None:
+        if tok == "None" or len(tok) != 8:
+            return None
+        return date(int(tok[:4]), int(tok[4:6]), int(tok[6:8]))
+
+    rows: list[dict[str, object]] = []
+    for idx, rec in enumerate(non_t1, start=1):
+        ts_code = rec["ts_code"].strip().upper()
+        ex_d = _parse_d8(rec["ex_date"].strip())
+        assert ex_d is not None
+        for part in rec["rows"].split(" | "):
+            tokens = part.strip().split()
+            kv = dict(zip(tokens[0::2], tokens[1::2], strict=True))
+            rows.append(
+                {
+                    "instrument_id": idx,
+                    "ts_code": ts_code,
+                    "ann_date": _parse_d8(kv["ann"]) or (ex_d - timedelta(days=10)),
+                    "imp_ann_date": _parse_d8(kv["imp"]) or (ex_d - timedelta(days=5)),
+                    "ex_date": ex_d,
+                    "end_date": _parse_d8(kv["end"]),
+                    "record_date": ex_d - timedelta(days=1),
+                    "pay_date": ex_d,
+                    "cash_div_tax": float(kv["cash"]),
+                    "stk_div": float(kv["stk"]),
+                    "div_proc": "实施",
+                }
+            )
+
+    res = resolve_implemented_dividends(pl.DataFrame(rows))
+    by_key = {(row["ts_code"], row["ex_date"]): row for row in res.frame.to_dicts()}
+    conflict_keys = {(c.ts_code, c.ex_date) for c in res.unresolved_conflicts}
+
+    # Every one of the 19 groups is either cleanly resolved (1 row) or explicitly
+    # recorded as excluded_unruled (300325.SZ).
+    assert conflict_keys == {("300325.SZ", date(2016, 6, 16))}
+    assert len(by_key) == 18
+
+    for key, exp_val in expected_cash.items():
+        if exp_val is None:
+            assert key not in by_key
+            assert key in conflict_keys
+        else:
+            assert key in by_key, f"Missing resolved event for {key}"
+            assert by_key[key]["cash_div_tax"] == pytest.approx(exp_val, abs=1e-4)
+
+    # Verify the 3 upstream errors: Ninebot CDR (4 dates / 10), Baofeng 2021-05-20,
+    # and DeRUCCI 001323.SZ 2025-06-09 (inject_missing with PIT cutoff).
+    ninebot_expected = [
+        (date(2024, 5, 24), 2.835, 0.2835),
+        (date(2025, 6, 13), 11.31, 1.131),
+        (date(2025, 10, 31), 4.2073, 0.42073),
+        (date(2026, 8, 7), 12.3852, 1.23852),
+    ]
+    ninebot_df = pl.DataFrame(
+        [
+            {
+                "instrument_id": 9001,
+                "ts_code": "689009.SH",
+                "ann_date": ex_d - timedelta(days=5),
+                "imp_ann_date": ex_d - timedelta(days=5),
+                "ex_date": ex_d,
+                "cash_div_tax": raw_val,
+                "stk_div": 0.0,
+                "div_proc": "实施",
+            }
+            for ex_d, raw_val, _ in ninebot_expected
+        ]
+        + [
+            {
+                "instrument_id": 9002,
+                "ts_code": "600989.SH",
+                "ann_date": date(2021, 5, 13),
+                "imp_ann_date": date(2021, 5, 13),
+                "ex_date": date(2021, 5, 20),
+                "cash_div_tax": 0.32091,
+                "stk_div": 0.0,
+                "div_proc": "实施",
+            }
+        ]
+    )
+    nb_res = resolve_implemented_dividends(ninebot_df)
+    nb_map = {
+        (r["ts_code"], r["ex_date"]): r["cash_div_tax"] for r in nb_res.frame.to_dicts()
+    }
+    for ex_d, _, exp_cdr in ninebot_expected:
+        assert nb_map[("689009.SH", ex_d)] == pytest.approx(exp_cdr, abs=1e-6)
+    assert nb_map[("600989.SH", date(2021, 5, 20))] == pytest.approx(0.32091, abs=1e-6)
+
+    # DeRUCCI 001323.SZ 2025-06-09 inject_missing obeys PIT QueryClock!
+    store = StateControlStore(tmp_path / "derucci_state")
+    _seed_calendar(store, date(2025, 5, 1), date(2025, 6, 30))
+    _seed_stock(store, 1323, "001323.SZ")
+    before_ann = resolve_implemented_dividends(
+        pl.DataFrame(),
+        clock=QueryClock.post_close(date(2025, 6, 2)),
+        control_store=store,
+        instrument_ids=[1323],
+    )
+    assert before_ann.frame.is_empty()
+    after_ann = resolve_implemented_dividends(
+        pl.DataFrame(),
+        clock=QueryClock.post_close(date(2025, 6, 3)),
+        control_store=store,
+        instrument_ids=[1323],
+    )
+    assert after_ann.frame.height == 1
+    assert after_ann.frame["cash_div_tax"].to_list() == [pytest.approx(1.0)]
+    assert after_ann.frame["resolution_source"].to_list() == ["ruling_injected"]
+
+
+@pytest.mark.unit
+def test_d8_21_stk_div_rulings_and_unruled_conflict_fail_closed() -> None:
+    """D8: All 21 stk_div discrepancies are ruled (14 override + 7 exclude_unruled)."""
+    d8_override = [
+        r
+        for r in DIVIDEND_RULINGS.values()
+        if "D8" in r.basis and r.action == "override"
+    ]
+    d8_exclude = [
+        r
+        for r in DIVIDEND_RULINGS.values()
+        if "D8" in r.basis and r.action == "exclude_unruled"
+    ]
+    assert len(d8_override) == 14
+    assert len(d8_exclude) == 7
+
+    # Unruled ambiguous same-end_date different-amount rows MUST fail closed (Rule 4).
+    ambiguous = pl.DataFrame(
+        {
+            "instrument_id": [55, 55],
+            "ts_code": ["600999.SH", "600999.SH"],
+            "ann_date": [date(2026, 6, 1), date(2026, 6, 1)],
+            "imp_ann_date": [date(2026, 6, 2), date(2026, 6, 2)],
+            "ex_date": [date(2026, 6, 10), date(2026, 6, 10)],
+            "end_date": [date(2025, 12, 31), date(2025, 12, 31)],
+            "cash_div_tax": [0.50, 0.80],
+            "stk_div": [0.0, 0.0],
+            "div_proc": ["实施", "实施"],
+        }
+    )
+    res = resolve_implemented_dividends(ambiguous)
+    assert res.frame.is_empty()
+    assert len(res.unresolved_conflicts) == 1
+    assert res.unresolved_conflicts[0].ts_code == "600999.SH"
+
+    # Unruled distinct non-null end_date rows (e.g. annual + Q1) sum cleanly (Rule 3).
+    distinct_periods = ambiguous.with_columns(
+        pl.Series("end_date", [date(2025, 12, 31), date(2026, 3, 31)])
+    )
+    summed = resolve_implemented_dividends(distinct_periods)
+    assert summed.frame.height == 1
+    assert summed.frame["cash_div_tax"].to_list() == [pytest.approx(1.30)]
+    assert summed.frame["resolution_source"].to_list() == ["sum_distinct_periods"]
+
+
+@pytest.mark.unit
+def test_d3_pit_uses_imp_ann_date_not_proposal_ann_date_and_hides_stage_rows(
+    tmp_path: Path,
+) -> None:
+    """D3 future-sentinel: ref_dividend is invisible until imp_ann_date."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_calendar(store, date(2026, 3, 1), date(2026, 6, 30))
+    _seed_stock(store, 1, "600519.SH")
+
+    lake_root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+    query_svc = LakeQueryService(
+        cache=LakeHotCache(reader=reader, control_store=store),
+        control_store=store,
+    )
+
+    writer.write_partition(
+        "ref_dividend",
+        pl.DataFrame(
+            {
+                "instrument_id": [1, 1],
+                "ts_code": ["600519.SH", "600519.SH"],
+                "ann_date": [date(2026, 4, 1), date(2026, 4, 1)],
+                "imp_ann_date": [None, date(2026, 5, 11)],
+                "ex_date": [date(2026, 5, 20), date(2026, 5, 20)],
+                "record_date": [date(2026, 5, 19), date(2026, 5, 19)],
+                "pay_date": [date(2026, 5, 20), date(2026, 5, 20)],
+                "cash_div_tax": [10.0, 10.0],
+                "stk_div": [0.0, 0.0],
+                "div_proc": ["预案", "实施"],
+            }
+        ),
+        partition_key="all",
+    )
+
+    # After proposal ann_date (Apr 1) but BEFORE imp_ann_date (May 11): ZERO rows!
+    assert query_svc.query(
+        "ref_dividend", clock=QueryClock.post_close(date(2026, 4, 15))
+    ).is_empty()
+    assert query_svc.query(
+        "ref_dividend", clock=QueryClock.pre_open(date(2026, 5, 11))
+    ).is_empty()
+
+    # On POST_CLOSE(imp_ann_date = May 11): only implemented row visible!
+    vis = query_svc.query(
+        "ref_dividend", clock=QueryClock.post_close(date(2026, 5, 11))
+    )
+    assert vis.height == 1
+    assert vis["div_proc"].to_list() == ["实施"]
+
+    # Raw inspection query preserves stage rows and annotates them for UI/human view.
+    raw = annotate_raw_dividends(
+        query_svc.query_raw_dividends(clock=QueryClock.post_close(date(2026, 5, 11)))
+    )
+    assert raw.height == 2
+    assert sorted(raw["is_stage_row"].to_list()) == [False, True]
+    assert raw["is_duplicate_ex_date"].to_list() == [True, True]
+
+
+@pytest.mark.unit
+def test_d4a_replace_window_eliminates_rescheduled_ghost_dividend(
+    tmp_path: Path,
+) -> None:
+    """D4(a): replace_window removes rescheduled/retracted ghost rows cleanly."""
+    store = StateControlStore(tmp_path / "state")
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    reader = LakePartitionReader(lake_root=tmp_path / "lake")
+
+    # Seed historical 2025 row + initial 2026 row with ex_date=2026-05-20.
+    initial = pl.DataFrame(
+        {
+            "instrument_id": [1, 1],
+            "ts_code": ["000001.SZ", "000001.SZ"],
+            "ann_date": [date(2025, 4, 1), date(2026, 4, 1)],
+            "imp_ann_date": [date(2025, 5, 10), date(2026, 5, 12)],
+            "ex_date": [date(2025, 5, 20), date(2026, 5, 20)],
+            "record_date": [date(2025, 5, 19), date(2026, 5, 19)],
+            "pay_date": [date(2025, 5, 20), date(2026, 5, 20)],
+            "cash_div_tax": [0.5, 0.8],
+            "stk_div": [0.0, 0.0],
+            "div_proc": ["实施", "实施"],
+        }
+    )
+    writer.write_partition("ref_dividend", initial, partition_key="all")
+
+    # Upstream reschedules ex_date from 2026-05-20 to 2026-05-25 inside rolling window.
+    rescheduled = pl.DataFrame(
+        {
+            "instrument_id": [1],
+            "ts_code": ["000001.SZ"],
+            "ann_date": [date(2026, 4, 1)],
+            "imp_ann_date": [date(2026, 5, 12)],
+            "ex_date": [date(2026, 5, 25)],
+            "record_date": [date(2026, 5, 24)],
+            "pay_date": [date(2026, 5, 25)],
+            "cash_div_tax": [0.8],
+            "stk_div": [0.0],
+            "div_proc": ["实施"],
+        }
+    )
+    writer.write_partition(
+        "ref_dividend",
+        rescheduled,
+        partition_key="all",
+        options=LakeWriteOptions(
+            replace_window=("imp_ann_date", date(2026, 4, 20), date(2026, 5, 19))
+        ),
+    )
+
+    stored = reader.read_partition("ref_dividend", "all").sort("ex_date")
+    # 2025 historical row preserved; old 2026-05-20 ghost removed; 2026-05-25 stored!
+    assert stored["ex_date"].to_list() == [date(2025, 5, 20), date(2026, 5, 25)]
+
+
+@pytest.mark.unit
+def test_d6_eltdx_fetch_capital_changes_and_reconciliation_dq_anomalies(
+    tmp_path: Path,
+) -> None:
+    """D6: EldtxIntradayAdapter chunks by 75 and reconciler flags unexempt diffs."""
+
+    @dataclass
+    class _FakeRec:
+        category_raw: int
+        date: str
+        c1_value: float
+        c2_value: float = 0.0
+        c3_value: float = 0.0
+        c4_value: float = 0.0
+
+    @dataclass
+    class _FakeBlock:
+        full_code: str
+        records: list[_FakeRec]
+
+    @dataclass
+    class _FakeResp:
+        blocks: list[_FakeBlock]
+
+    batches_seen: list[list[str]] = []
+
+    class _FakeCorporate:
+        def capital_changes(self, codes: list[str]) -> _FakeResp:
+            batches_seen.append(list(codes))
+            return _FakeResp(
+                blocks=[
+                    _FakeBlock(
+                        full_code="sh600519",
+                        records=[
+                            _FakeRec(category_raw=1, date="2026-06-20", c1_value=250.0),
+                            _FakeRec(category_raw=5, date="2026-06-21", c1_value=999.0),
+                        ],
+                    )
+                ]
+            )
+
+    class _FakePool:
+        def execute(self, fn: Any) -> Any:
+            return fn(type("_Client", (), {"corporate": _FakeCorporate()})())
+
+    adapter = EldtxIntradayAdapter(pool=cast(EldtxClientPool, _FakePool()))
+    symbols = [f"{600000 + i}.SH" for i in range(80)]
+    recs = adapter.fetch_capital_changes(symbols)
+    assert [len(b) for b in batches_seen] == [75, 5]
+    # Only category_raw == 1 is retained (category 5 filtered out).
+    assert all(r.ts_code == "600519.SH" and r.cash_per_10_shares == 250.0 for r in recs)
+
+    # Reconcile: 1 matched, 1 exempted, 1 cash mismatch, 1 missing in Tushare.
+    exempt_code, exempt_date = next(
+        iter(sorted(KNOWN_DIFFERENTIAL_DIVIDEND_EXEMPTIONS))
+    )
+    primary = pl.DataFrame(
+        {
+            "ts_code": ["600519.SH", exempt_code, "000001.SZ"],
+            "ex_date": [date(2026, 6, 20), exempt_date, date(2026, 6, 20)],
+            "cash_div_tax": [25.0, 0.50, 0.50],
+            "div_proc": ["实施", "实施", "实施"],
+        }
+    )
+    tdx_records = (
+        EldtxCapitalChangeRecord(
+            ts_code="600519.SH",
+            ex_date=date(2026, 6, 20),
+            cash_per_10_shares=250.0,
+        ),
+        EldtxCapitalChangeRecord(
+            ts_code=exempt_code,
+            ex_date=exempt_date,
+            cash_per_10_shares=4.85,  # differs, but exempted
+        ),
+        EldtxCapitalChangeRecord(
+            ts_code="000001.SZ",
+            ex_date=date(2026, 6, 20),
+            cash_per_10_shares=8.0,  # unexempt mismatch vs 5.0/10sh!
+        ),
+        EldtxCapitalChangeRecord(
+            ts_code="000002.SZ",
+            ex_date=date(2026, 6, 20),
+            cash_per_10_shares=3.5,  # missing in Tushare!
+        ),
+    )
+    store = StateControlStore(tmp_path / "reconcile_state")
+    report = reconcile_dividends_with_eltdx(
+        primary_frame=primary,
+        eltdx_records=tdx_records,
+        control_store=store,
+    )
+    assert report.passed is False
+    assert report.matched_count == 1
+    assert report.exempted_count == 1
+    kinds = {(d.ts_code, d.kind) for d in report.discrepancies}
+    assert kinds == {
+        ("000001.SZ", "cash_mismatch"),
+        ("000002.SZ", "missing_in_tushare"),
+    }
+    anomalies = store.list_dq_anomalies(dataset_key="ref_dividend", limit=20)
+    assert len(anomalies) == 2
+    assert {a.rule_code for a in anomalies} == {"DIVIDEND_ELTDX_RECONCILE_DIFF"}

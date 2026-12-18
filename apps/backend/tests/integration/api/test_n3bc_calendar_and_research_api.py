@@ -347,6 +347,7 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
                 "instrument_id": [603501],
                 "ts_code": ["603501.SH"],
                 "ann_date": [date(2026, 12, 14)],
+                "imp_ann_date": [date(2026, 12, 14)],
                 "ex_date": [date(2026, 12, 18)],
                 "record_date": [date(2026, 12, 17)],
                 "pay_date": [date(2026, 12, 18)],

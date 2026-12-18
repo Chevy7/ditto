@@ -25,6 +25,11 @@ from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import empty_lake_frame
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.quality.dividend_reconciliation import (
+    CapitalChangeFetcherProtocol,
+    DividendReconciliationReport,
+    reconcile_dividends_with_eltdx,
+)
 from ditto_data.services._lake_v2_extended_fetchers import (
     fetch_cn_macro_series_range,
     fetch_equity_cyq_perf_dates,
@@ -54,6 +59,7 @@ from ditto_data.services._lake_v2_fetchers import (
     fetch_ref_dividend_range,
     fetch_ref_industry_member,
     fetch_smart_holder_window,
+    fetch_smart_industry_flow_dates,
     fetch_smart_industry_flow_day,
     fetch_smart_limit_list_dates,
     fetch_smart_pledge_margin_dates,
@@ -89,8 +95,12 @@ __all__ = [
     "WaveFetchBatch",
     "build_lake_v2_bootstrap_fetchers",
     "build_lake_v2_runtime",
+    "build_lake_v2_wave4_handlers",
     "build_lake_v2_wave_handlers",
+    "build_weekly_dividend_reconciler",
+    "refresh_instrument_master_and_aliases",
     "run_readonly_proxy_probe",
+    "sync_bse_code_aliases",
 ]
 
 _LOGGER: Final = logging.getLogger(__name__)
@@ -108,6 +118,7 @@ _EVENT_WAVE_LOOKBACK_DAYS: Final[int] = 7
 # and an empty answer is stored as a finished session: three sessions are re-read
 # so that a late answer is not final.
 _MARGIN_REREAD_SESSIONS: Final[int] = 3
+_ETF_WAVE4_REREAD_SESSIONS: Final[int] = 3
 _INDEX_WEIGHTS_LOOKBACK_DAYS: Final[int] = 35
 _CN_MACRO_WAVE_LOOKBACK_DAYS: Final[int] = 95
 _FRED_WAVE_LOOKBACK_DAYS: Final[int] = 35
@@ -122,6 +133,7 @@ class WaveFetchBatch:
     source: str = "tushare"
     degraded_reason: str | None = None
     optional_skip: bool = False
+    replace_window: tuple[str, date, date] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,6 +216,34 @@ def _fetch_fuyao_batch(
     )
 
 
+def _run_tushare_wave_batch(
+    *,
+    ts_settings: DataSourceSettings,
+    dataset_key: str,
+    fn: Callable[[TushareClient], pl.DataFrame],
+    partition_key: str,
+    source: str = "tushare",
+) -> WaveFetchBatch:
+    try:
+        with TushareClient(
+            settings=ts_settings, token=ts_settings.tushare_token
+        ) as client:
+            frame = fn(client)
+    except Exception as exc:
+        if dataset_key in AUXILIARY_PERMISSION_DATASETS and is_permission_denied_error(
+            exc
+        ):
+            return WaveFetchBatch(
+                frame=empty_lake_frame(dataset_key),
+                partition_key=partition_key,
+                source=source,
+                degraded_reason=f"tushare_permission_denied: {exc}",
+                optional_skip=True,
+            )
+        raise
+    return WaveFetchBatch(frame=frame, partition_key=partition_key, source=source)
+
+
 def _build_tushare_wave_handlers(
     *,
     control_store: StateControlStore,
@@ -218,25 +258,13 @@ def _build_tushare_wave_handlers(
         partition_key: str,
         source: str = "tushare",
     ) -> WaveFetchBatch:
-        try:
-            with TushareClient(
-                settings=ts_settings, token=ts_settings.tushare_token
-            ) as client:
-                frame = fn(client)
-        except Exception as exc:
-            if (
-                dataset_key in AUXILIARY_PERMISSION_DATASETS
-                and is_permission_denied_error(exc)
-            ):
-                return WaveFetchBatch(
-                    frame=empty_lake_frame(dataset_key),
-                    partition_key=partition_key,
-                    source=source,
-                    degraded_reason=f"tushare_permission_denied: {exc}",
-                    optional_skip=True,
-                )
-            raise
-        return WaveFetchBatch(frame=frame, partition_key=partition_key, source=source)
+        return _run_tushare_wave_batch(
+            ts_settings=ts_settings,
+            dataset_key=dataset_key,
+            fn=fn,
+            partition_key=partition_key,
+            source=source,
+        )
 
     def _equity_daily_batch(target_date: date) -> WaveFetchBatch:
         if fallback_guard is not None and fallback_guard.is_enabled():
@@ -294,6 +322,29 @@ def _build_tushare_wave_handlers(
             )
 
         return _run_batch("index_futures_basis", _fetch, partition_key="all")
+
+    def _ref_dividend_batch(target_date: date) -> WaveFetchBatch:
+        win_start = ref_dividend_window_start(control_store, target_date)
+        batch = _run_batch(
+            "ref_dividend",
+            lambda c: fetch_ref_dividend_range(
+                client=c,
+                control_store=control_store,
+                target_date=target_date,
+                since=win_start,
+            ),
+            partition_key="all",
+        )
+        if batch.optional_skip:
+            return batch
+        return WaveFetchBatch(
+            frame=batch.frame,
+            partition_key=batch.partition_key,
+            source=batch.source,
+            degraded_reason=batch.degraded_reason,
+            optional_skip=False,
+            replace_window=("imp_ann_date", win_start, target_date),
+        )
 
     return {
         "equity_daily": _equity_daily_batch,
@@ -431,6 +482,7 @@ def _build_tushare_wave_handlers(
                 control_store=control_store,
                 start_date=d - timedelta(days=_EVENT_WAVE_LOOKBACK_DAYS),
                 end_date=d,
+                by_ann_date=True,
             ),
             partition_key="all",
         ),
@@ -474,16 +526,7 @@ def _build_tushare_wave_handlers(
             ),
             partition_key="all",
         ),
-        "ref_dividend": lambda d: _run_batch(
-            "ref_dividend",
-            lambda c: fetch_ref_dividend_range(
-                client=c,
-                control_store=control_store,
-                target_date=d,
-                since=ref_dividend_window_start(control_store, d),
-            ),
-            partition_key="all",
-        ),
+        "ref_dividend": _ref_dividend_batch,
         "ref_industry_member": lambda _d: _run_batch(
             "ref_industry_member",
             lambda c: fetch_ref_industry_member(client=c, control_store=control_store),
@@ -505,6 +548,125 @@ def _combine_cn_macro_frames(
     )
 
 
+def _load_cn_macro_prior_frame(
+    lake_reader: LakePartitionReader | None,
+) -> pl.DataFrame | None:
+    if lake_reader is None or "all" not in lake_reader.list_partitions(
+        "macro_cn_macro"
+    ):
+        return None
+    loaded = lake_reader.read_partition("macro_cn_macro", "all")
+    return None if loaded.is_empty() else loaded
+
+
+def _attach_tushare_cn_macro_series(
+    *,
+    frame: pl.DataFrame,
+    degraded_reason: str | None,
+    target_date: date,
+    source_settings: DataSourceSettings | None,
+) -> tuple[pl.DataFrame, str | None]:
+    if source_settings is None or not source_settings.tushare_token:
+        return frame, degraded_reason
+    try:
+        with TushareClient(
+            settings=source_settings, token=source_settings.tushare_token
+        ) as client:
+            lookback_start = target_date - timedelta(days=_CN_MACRO_WAVE_LOOKBACK_DAYS)
+            cn_series = fetch_cn_macro_series_range(
+                client=client,
+                start_date=lookback_start,
+                end_date=target_date,
+            )
+        return _combine_cn_macro_frames(frame, cn_series), degraded_reason
+    except Exception as exc:
+        _LOGGER.warning(
+            "CN macro Tushare fetch failed on %s; keeping bond yields: %s",
+            target_date,
+            exc,
+        )
+        tushare_reason = f"cn_macro_tushare_degraded:{type(exc).__name__}"
+        merged_reason = (
+            f"{degraded_reason};{tushare_reason}" if degraded_reason else tushare_reason
+        )
+        return frame, merged_reason
+
+
+def _build_cn_macro_wave_handler(
+    *,
+    cn_bond_provider: CnBondYieldProvider,
+    source_settings: DataSourceSettings | None,
+    lake_reader: LakePartitionReader | None,
+) -> Callable[[date], WaveFetchBatch]:
+    def _fetch_cn_macro_day(target_date: date) -> WaveFetchBatch:
+        prior_frame = _load_cn_macro_prior_frame(lake_reader)
+        try:
+            if prior_frame is not None:
+                result = cn_bond_provider.fetch(
+                    start_date=target_date,
+                    end_date=target_date,
+                    prior_frame=prior_frame,
+                )
+            else:
+                result = cn_bond_provider.fetch(
+                    start_date=target_date,
+                    end_date=target_date,
+                )
+        except RuntimeError as exc:
+            # local-206 B24: empty lake first evening before ChinaBond curve
+            # publishes degrades to optional_skip; Wave 3 (22:15) catches up.
+            if prior_frame is None and "no prior_frame" in str(exc):
+                _LOGGER.debug(
+                    "CN bond curve unavailable on empty lake (%s); degrading "
+                    "macro_cn_macro to optional_skip for Wave 3 catch-up: %s",
+                    target_date,
+                    exc,
+                )
+                return WaveFetchBatch(
+                    frame=empty_lake_frame("macro_cn_macro"),
+                    partition_key="all",
+                    source="chinabond",
+                    degraded_reason="macro_cn_macro_empty_lake_curve_not_published",
+                    optional_skip=True,
+                )
+            raise
+        frame, degraded_reason = _attach_tushare_cn_macro_series(
+            frame=result.frame,
+            degraded_reason=result.degraded_reason,
+            target_date=target_date,
+            source_settings=source_settings,
+        )
+        return WaveFetchBatch(
+            frame=frame,
+            partition_key="all",
+            source=result.provider_used,
+            degraded_reason=degraded_reason,
+        )
+
+    return _fetch_cn_macro_day
+
+
+def _build_fred_wave_handler(fred_key: str) -> Callable[[date], WaveFetchBatch]:
+    def _fetch_us_fred(target_date: date) -> WaveFetchBatch:
+        window_start = (
+            target_date - timedelta(days=_FRED_WAVE_LOOKBACK_DAYS)
+        ).isoformat()
+        adapter = MacroFredAdapter(api_key=fred_key)
+        with adapter:
+            frame = adapter.fetch_alfred_vintages(
+                list(FRED_INDICATORS),
+                start_date=window_start,
+                end_date=target_date.isoformat(),
+            )
+        return WaveFetchBatch(
+            frame=frame,
+            partition_key="all",
+            source="fred_alfred",
+        )
+
+    return _fetch_us_fred
+
+
 def build_lake_v2_wave_handlers(
     *,
     control_store: StateControlStore,
@@ -514,70 +676,19 @@ def build_lake_v2_wave_handlers(
     fallback_guard: FuyaoEmergencyFallbackGuard | None = None,
 ) -> dict[str, Callable[[date], WaveFetchBatch]]:
     """Build Data Layer v2 dataset fetch handlers from configured upstream sources."""
-
-    def _fetch_cn_macro_day(target_date: date) -> WaveFetchBatch:
-        result = cn_bond_provider.fetch(start_date=target_date, end_date=target_date)
-        frame = result.frame
-        degraded_reason = result.degraded_reason
-        if source_settings is not None and source_settings.tushare_token:
-            try:
-                with TushareClient(
-                    settings=source_settings, token=source_settings.tushare_token
-                ) as client:
-                    lookback_start = target_date - timedelta(
-                        days=_CN_MACRO_WAVE_LOOKBACK_DAYS
-                    )
-                    cn_series = fetch_cn_macro_series_range(
-                        client=client,
-                        start_date=lookback_start,
-                        end_date=target_date,
-                    )
-                frame = _combine_cn_macro_frames(frame, cn_series)
-            except Exception as exc:
-                _LOGGER.warning(
-                    "CN macro Tushare fetch failed on %s; keeping bond yields: %s",
-                    target_date,
-                    exc,
-                )
-                tushare_reason = f"cn_macro_tushare_degraded:{type(exc).__name__}"
-                degraded_reason = (
-                    f"{degraded_reason};{tushare_reason}"
-                    if degraded_reason
-                    else tushare_reason
-                )
-        return WaveFetchBatch(
-            frame=frame,
-            partition_key="all",
-            source=result.provider_used,
-            degraded_reason=degraded_reason,
-        )
-
     handlers: dict[str, Callable[[date], WaveFetchBatch]] = {
-        "macro_cn_macro": _fetch_cn_macro_day,
+        "macro_cn_macro": _build_cn_macro_wave_handler(
+            cn_bond_provider=cn_bond_provider,
+            source_settings=source_settings,
+            lake_reader=lake_reader,
+        ),
     }
 
     if source_settings is not None:
         if source_settings.fred_api_key:
-            fred_key = source_settings.fred_api_key
-
-            def _fetch_us_fred(target_date: date) -> WaveFetchBatch:
-                window_start = (
-                    target_date - timedelta(days=_FRED_WAVE_LOOKBACK_DAYS)
-                ).isoformat()
-                adapter = MacroFredAdapter(api_key=fred_key)
-                with adapter:
-                    frame = adapter.fetch_alfred_vintages(
-                        list(FRED_INDICATORS),
-                        start_date=window_start,
-                        end_date=target_date.isoformat(),
-                    )
-                return WaveFetchBatch(
-                    frame=frame,
-                    partition_key="all",
-                    source="fred_alfred",
-                )
-
-            handlers["macro_us_fred"] = _fetch_us_fred
+            handlers["macro_us_fred"] = _build_fred_wave_handler(
+                source_settings.fred_api_key
+            )
         elif source_settings.tushare_token:
             handlers["macro_us_fred"] = lambda _d: WaveFetchBatch(
                 frame=empty_lake_frame("macro_us_fred"),
@@ -623,6 +734,39 @@ def build_lake_v2_wave_handlers(
     return handlers
 
 
+def build_lake_v2_wave4_handlers(
+    *,
+    control_store: StateControlStore,
+    source_settings: DataSourceSettings | None = None,
+    lake_reader: LakePartitionReader | None = None,
+) -> dict[str, Callable[[date], WaveFetchBatch]]:
+    """Build Wave 4 pre-open multi-session re-read overrides (e.g. ``etf_daily`` 3d)."""
+    if source_settings is None or not source_settings.tushare_token:
+        return {}
+
+    def _etf_daily_wave4_batch(target_date: date) -> WaveFetchBatch:
+        sessions = _previous_sessions(
+            control_store, target_date, _ETF_WAVE4_REREAD_SESSIONS
+        )
+        with TushareClient(
+            settings=source_settings, token=source_settings.tushare_token
+        ) as client:
+            frame = fetch_etf_daily_dates(
+                client=client,
+                control_store=control_store,
+                trade_dates=sessions,
+                lake_reader=lake_reader,
+            )
+        partition_year = str(sessions[-1].year) if sessions else str(target_date.year)
+        return WaveFetchBatch(
+            frame=frame,
+            partition_key=partition_year,
+            source="tushare",
+        )
+
+    return {"etf_daily": _etf_daily_wave4_batch}
+
+
 @dataclass(frozen=True, slots=True)
 class LakeV2BootstrapFetchers:
     """Data-layer fetcher callbacks powering live Data Layer v2 cold-start bootstrap."""
@@ -631,6 +775,7 @@ class LakeV2BootstrapFetchers:
     instrument_fetcher: Callable[[], Iterable[InstrumentMasterRow]]
     yearly_dataset_fetcher: Callable[[str, int], pl.DataFrame]
     dataset_keys: tuple[str, ...]
+    alias_syncer: Callable[[], int] | None = None
 
 
 _COMPACT_DATE_LEN = 8
@@ -722,40 +867,84 @@ def _next_range_id(
     )
 
 
+def _normalize_etf_basic_frame(raw: pl.DataFrame) -> pl.DataFrame:
+    """Normalize ``etf_basic`` columns to ``classify_etf_rules`` expectations."""
+    if raw.is_empty():
+        return raw
+    cols = set(raw.columns)
+    name_candidates = [
+        pl.col(c).cast(pl.String)
+        for c in ("csname", "extname", "name", "cname")
+        if c in cols
+    ]
+    name_expr = (
+        pl.coalesce(name_candidates)
+        if name_candidates
+        else pl.col("ts_code").cast(pl.String)
+    )
+    status_candidates = [
+        pl.col(c).cast(pl.String) for c in ("list_status", "status") if c in cols
+    ]
+    status_expr = (
+        pl.coalesce(status_candidates).fill_null("L")
+        if status_candidates
+        else pl.lit("L", dtype=pl.String)
+    )
+    extra_exprs: list[pl.Expr] = [
+        pl.col("ts_code").cast(pl.String).alias("ts_code"),
+        name_expr.alias("name"),
+        status_expr.alias("status"),
+    ]
+    for opt_col in ("index_name", "index_code", "exchange", "list_date", "delist_date"):
+        if opt_col in cols:
+            extra_exprs.append(pl.col(opt_col).cast(pl.String).alias(opt_col))
+        else:
+            extra_exprs.append(pl.lit(None, dtype=pl.String).alias(opt_col))
+    return raw.select(extra_exprs)
+
+
 def _query_bootstrap_catalog_frames(
     source_settings: DataSourceSettings,
+    *,
+    client: TushareClient | None = None,
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """
+    Query ``stock_basic`` (L/D/P) and ``etf_basic`` (L/D/P) fail-closed.
+
+    Per ``local-206`` B22 and ``local-209`` D3, any segment fetch error raises
+    immediately rather than silently seeding an empty or partial master.
+    """
     stock_frames: list[pl.DataFrame] = []
-    fund_frames: list[pl.DataFrame] = []
-    with TushareClient(
-        settings=source_settings, token=source_settings.tushare_token
-    ) as client:
+    etf_frames: list[pl.DataFrame] = []
+
+    def _run_queries(active_client: TushareClient) -> None:
         for list_status in ("L", "D", "P"):
-            try:
-                part = client.query(
-                    "stock_basic",
-                    "ts_code,symbol,name,exchange,market,"
-                    + "list_date,delist_date,list_status",
-                    list_status=list_status,
-                )
-            except Exception:
-                part = pl.DataFrame()
+            part = active_client.query(
+                "stock_basic",
+                "ts_code,symbol,name,exchange,market,"
+                + "list_date,delist_date,list_status",
+                list_status=list_status,
+            )
             if not part.is_empty():
                 stock_frames.append(part)
-        for fund_status in (None, "D"):
-            try:
-                f_params: dict[str, object] = {"market": "E"}
-                if fund_status is not None:
-                    f_params["status"] = fund_status
-                f_part = client.query(
-                    "fund_basic",
-                    "ts_code,name,market,list_date,delist_date,status",
-                    **f_params,
-                )
-            except Exception:
-                f_part = pl.DataFrame()
-            if not f_part.is_empty():
-                fund_frames.append(f_part)
+        for etf_status in ("L", "D", "P"):
+            e_part = active_client.query(
+                "etf_basic",
+                "ts_code,csname,index_code,index_name,exchange,"
+                + "list_date,list_status,etf_type",
+                list_status=etf_status,
+            )
+            if not e_part.is_empty():
+                etf_frames.append(_normalize_etf_basic_frame(e_part))
+
+    if client is not None:
+        _run_queries(client)
+    else:
+        with TushareClient(
+            settings=source_settings, token=source_settings.tushare_token
+        ) as owned_client:
+            _run_queries(owned_client)
+
     stocks = (
         pl.concat(stock_frames, how="diagonal_relaxed").unique(
             subset=["ts_code"], keep="first"
@@ -763,22 +952,24 @@ def _query_bootstrap_catalog_frames(
         if stock_frames
         else pl.DataFrame()
     )
-    funds = (
-        pl.concat(fund_frames, how="diagonal_relaxed").unique(
+    etfs = (
+        pl.concat(etf_frames, how="diagonal_relaxed").unique(
             subset=["ts_code"], keep="first"
         )
-        if fund_frames
+        if etf_frames
         else pl.DataFrame()
     )
-    return stocks, funds
+    return stocks, etfs
 
 
 def _fetch_bootstrap_instruments(
     control_store: StateControlStore,
     source_settings: DataSourceSettings,
+    *,
+    client: TushareClient | None = None,
 ) -> list[InstrumentMasterRow]:
     rows: list[InstrumentMasterRow] = []
-    stocks, funds = _query_bootstrap_catalog_frames(source_settings)
+    stocks, funds = _query_bootstrap_catalog_frames(source_settings, client=client)
     allocator = _BootstrapIdAllocator(control_store.list_instruments())
 
     for row in stocks.iter_rows(named=True):
@@ -808,7 +999,7 @@ def _fetch_bootstrap_instruments(
                 ticker=ts_code.split(".", maxsplit=1)[0],
                 name=str(row.get("name") or ts_code),
                 asset_class="etf",
-                exchange=_exchange_from_ts_code(ts_code),
+                exchange=str(row.get("exchange") or _exchange_from_ts_code(ts_code)),
                 list_date=_parse_yyyymmdd(row.get("list_date")),
                 delist_date=_parse_yyyymmdd(row.get("delist_date")),
                 is_active=str(row.get("status") or "L") == "L",
@@ -832,6 +1023,111 @@ def _fetch_bootstrap_instruments(
             )
         )
     return rows
+
+
+_BSE_ALIAS_FALLBACK_START: Final[date] = date(1990, 1, 1)
+
+
+def sync_bse_code_aliases(
+    *,
+    control_store: StateControlStore,
+    client: TushareClient,
+) -> int:
+    """
+    Sync Tushare ``bse_mapping`` (old 43/83/87 -> 920) into ``instrument_alias``.
+
+    Per ``local-209`` D1, only old codes whose canonical ``n_code`` exists in
+    ``instrument_master`` (and where ``o_code`` itself is not already registered
+    as a separate transfer/relisted instrument) are persisted as aliases.
+    """
+    raw = client.query(
+        api_name="bse_mapping",
+        fields="name,o_code,n_code,list_date",
+    )
+    if raw.is_empty() or not {"o_code", "n_code"}.issubset(raw.columns):
+        return 0
+    master_by_code = {
+        row.ts_code: row.instrument_id
+        for row in control_store.list_instruments(asset_class="stock")
+    }
+    synced = 0
+    for row in raw.iter_rows(named=True):
+        old_code = str(row.get("o_code") or "").strip().upper()
+        new_code = str(row.get("n_code") or "").strip().upper()
+        if not old_code or not new_code or old_code == new_code:
+            continue
+        # Keep separate transfer / relisted instruments intact if already in master.
+        if old_code in master_by_code:
+            continue
+        target_iid = master_by_code.get(new_code)
+        if target_iid is None:
+            continue
+        eff_from = _parse_yyyymmdd(row.get("list_date")) or _BSE_ALIAS_FALLBACK_START
+        control_store.upsert_alias(
+            instrument_id=target_iid,
+            source="tushare",
+            alias_code=old_code,
+            effective_from=eff_from,
+            effective_to=None,
+        )
+        synced += 1
+    return synced
+
+
+def refresh_instrument_master_and_aliases(
+    *,
+    control_store: StateControlStore,
+    source_settings: DataSourceSettings,
+) -> tuple[int, int]:
+    """
+    Refresh security master and BSE code aliases without deleting existing rows.
+
+    Daily trading-day upsert of ``stock_basic``, ``etf_basic``, and
+    ``bse_mapping`` (``local-209`` D1/D3).
+    """
+    if not source_settings.tushare_token:
+        return 0, 0
+    with TushareClient(
+        settings=source_settings, token=source_settings.tushare_token
+    ) as client:
+        rows = _fetch_bootstrap_instruments(
+            control_store, source_settings, client=client
+        )
+        inst_count = control_store.upsert_instruments(rows) if rows else 0
+        alias_count = sync_bse_code_aliases(control_store=control_store, client=client)
+    return inst_count, alias_count
+
+
+def build_weekly_dividend_reconciler(
+    *,
+    lake_reader: LakePartitionReader,
+    control_store: StateControlStore,
+    capital_change_fetcher: CapitalChangeFetcherProtocol | None,
+) -> Callable[[date], DividendReconciliationReport | None] | None:
+    """Build isolated weekly ``eltdx`` dividend reconciler callback (local-208 D6)."""
+    if capital_change_fetcher is None:
+        return None
+
+    def _reconcile(target_date: date) -> DividendReconciliationReport | None:
+        primary = lake_reader.read_dataset("ref_dividend")
+        if primary.is_empty():
+            return None
+        stock_codes = [
+            row.ts_code
+            for row in control_store.list_instruments(asset_class="stock")
+            if row.ts_code
+        ]
+        if not stock_codes:
+            return None
+        records = capital_change_fetcher.fetch_capital_changes(stock_codes)
+        return reconcile_dividends_with_eltdx(
+            primary_frame=primary,
+            eltdx_records=records,
+            control_store=control_store,
+            max_ex_date=target_date,
+        )
+
+    return _reconcile
 
 
 _DEFAULT_BOOTSTRAP_DATASETS: tuple[str, ...] = (
@@ -1009,6 +1305,31 @@ def _concat_or_empty(dataset_key: str, frames: list[pl.DataFrame]) -> pl.DataFra
     return pl.concat(frames, how="diagonal_relaxed")
 
 
+def _open_days_for_bootstrap_year(
+    control_store: StateControlStore,
+    year: int,
+    *,
+    dataset_key: str | None = None,
+) -> list[date]:
+    y_start = date(year, 1, 1)
+    y_end = min(date(year, 12, 31), _today())
+    if dataset_key is not None:
+        avail = LAKE_DATASET_SPECS[dataset_key].available_from
+        if avail is not None:
+            y_start = max(y_start, avail)
+    return control_store.list_trading_days(y_start, y_end) if y_start <= y_end else []
+
+
+def _clamped_bootstrap_range(
+    dataset_key: str,
+    start: date,
+    end: date,
+) -> tuple[date, date] | None:
+    avail = LAKE_DATASET_SPECS[dataset_key].available_from
+    eff_start = max(start, avail) if avail is not None else start
+    return None if eff_start > end else (eff_start, end)
+
+
 def _build_bootstrap_dispatch(
     *,
     control_store: StateControlStore,
@@ -1030,12 +1351,15 @@ def _build_bootstrap_dispatch(
     def _reader() -> LakePartitionReader | None:
         return _resolve_bootstrap_lake_reader(control_store, lake_reader)
 
-    def _open_days(year: int) -> list[date]:
-        y_start = date(year, 1, 1)
-        y_end = min(date(year, 12, 31), _today())
-        return (
-            control_store.list_trading_days(y_start, y_end) if y_start <= y_end else []
+    def _open_days(year: int, *, dataset_key: str | None = None) -> list[date]:
+        return _open_days_for_bootstrap_year(
+            control_store, year, dataset_key=dataset_key
         )
+
+    def _clamped_range(
+        dataset_key: str, start: date, end: date
+    ) -> tuple[date, date] | None:
+        return _clamped_bootstrap_range(dataset_key, start, end)
 
     def _ts(fn: Callable[[TushareClient], pl.DataFrame]) -> pl.DataFrame:
         with TushareClient(
@@ -1088,14 +1412,19 @@ def _build_bootstrap_dispatch(
                 client=c, start_date=full_start, end_date=full_end
             )
         ),
-        "index_futures_basis": lambda _y: _fetch_basis_bootstrap(
-            source_settings=source_settings,
-            acc_index_by_year=acc_index_by_year,
-            fetched_index_years=fetched_index_years,
-            expected_years=expected_years,
-            lake_reader=_reader(),
-            full_start=full_start,
-            full_end=full_end,
+        "index_futures_basis": lambda _y: (
+            _fetch_basis_bootstrap(
+                source_settings=source_settings,
+                acc_index_by_year=acc_index_by_year,
+                fetched_index_years=fetched_index_years,
+                expected_years=expected_years,
+                lake_reader=_reader(),
+                full_start=bounds[0],
+                full_end=bounds[1],
+            )
+            if (bounds := _clamped_range("index_futures_basis", full_start, full_end))
+            is not None
+            else empty_lake_frame("index_futures_basis")
         ),
         "ref_industry_member": lambda _y: _ts(
             lambda c: fetch_ref_industry_member(client=c, control_store=control_store)
@@ -1130,7 +1459,9 @@ def _build_bootstrap_dispatch(
         ),
         "equity_moneyflow": lambda y: _ts(
             lambda c: fetch_equity_moneyflow_dates(
-                client=c, control_store=control_store, trade_dates=_open_days(y)
+                client=c,
+                control_store=control_store,
+                trade_dates=_open_days(y, dataset_key="equity_moneyflow"),
             )
         ),
         "etf_daily": lambda y: _ts(
@@ -1143,7 +1474,9 @@ def _build_bootstrap_dispatch(
         ),
         "equity_cyq_perf": lambda y: _ts(
             lambda c: fetch_equity_cyq_perf_dates(
-                client=c, control_store=control_store, trade_dates=_open_days(y)
+                client=c,
+                control_store=control_store,
+                trade_dates=_open_days(y, dataset_key="equity_cyq_perf"),
             )
         ),
         "ref_dividend": lambda _y: _ts(
@@ -1177,21 +1510,16 @@ def _build_bootstrap_dispatch(
         ),
         "smart_top_list_inst": lambda y: _ts(
             lambda c: fetch_smart_top_list_inst_dates(
-                client=c, control_store=control_store, trade_dates=_open_days(y)
+                client=c,
+                control_store=control_store,
+                trade_dates=_open_days(y, dataset_key="smart_top_list_inst"),
             )
         ),
         "smart_industry_flow": lambda y: _ts(
-            lambda c: _concat_or_empty(
-                "smart_industry_flow",
-                [
-                    df
-                    for d in _open_days(y)
-                    if not (
-                        df := fetch_smart_industry_flow_day(
-                            settings=source_settings, client=c, target_date=d
-                        )
-                    ).is_empty()
-                ],
+            lambda c: fetch_smart_industry_flow_dates(
+                settings=source_settings,
+                client=c,
+                trade_dates=_open_days(y, dataset_key="smart_industry_flow"),
             )
         ),
         "smart_holder_number": lambda _y: _ts(
@@ -1216,12 +1544,16 @@ def _build_bootstrap_dispatch(
         ),
         "smart_limit_list": lambda y: _ts(
             lambda c: fetch_smart_limit_list_dates(
-                client=c, control_store=control_store, trade_dates=_open_days(y)
+                client=c,
+                control_store=control_store,
+                trade_dates=_open_days(y, dataset_key="smart_limit_list"),
             )
         ),
         "smart_pledge_margin": lambda y: _ts(
             lambda c: fetch_smart_pledge_margin_dates(
-                client=c, control_store=control_store, trade_dates=_open_days(y)
+                client=c,
+                control_store=control_store,
+                trade_dates=_open_days(y, dataset_key="smart_pledge_margin"),
             )
         ),
         "smart_share_float": lambda _y: _ts(
@@ -1297,6 +1629,12 @@ def build_lake_v2_bootstrap_fetchers(
         fetcher = dispatch.get(dataset_key)
         return fetcher(year) if fetcher is not None else pl.DataFrame()
 
+    def _sync_aliases() -> int:
+        with TushareClient(
+            settings=source_settings, token=source_settings.tushare_token
+        ) as client:
+            return sync_bse_code_aliases(control_store=control_store, client=client)
+
     return LakeV2BootstrapFetchers(
         calendar_fetcher=_fetch_calendar,
         instrument_fetcher=lambda: _fetch_bootstrap_instruments(
@@ -1304,6 +1642,7 @@ def build_lake_v2_bootstrap_fetchers(
         ),
         yearly_dataset_fetcher=_fetch_dataset,
         dataset_keys=tuple(selected_keys),
+        alias_syncer=_sync_aliases,
     )
 
 

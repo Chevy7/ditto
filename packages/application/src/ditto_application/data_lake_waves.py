@@ -24,6 +24,7 @@ class WaveSpec:
     cron: str
     datasets: tuple[str, ...]
     triggers_eod_signal: bool = False
+    can_recover_eod_signal: bool = False
     runs_sqlite_backup: bool = False
     retries_failed_daily: bool = False
 
@@ -85,7 +86,8 @@ WAVE_DEFINITIONS: Final[dict[WaveName, WaveSpec]] = {
         label="夜间稽核、补拉与 SQLite 热备波",
         schedule_time_shanghai="22:15",
         cron="15 22 * * 1-5",
-        datasets=("etf_daily",),
+        datasets=("etf_daily", "macro_cn_macro"),
+        can_recover_eod_signal=True,
         runs_sqlite_backup=True,
         retries_failed_daily=True,
     ),
