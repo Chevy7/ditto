@@ -834,11 +834,6 @@ async def test_subprocess_executor_config_validation_submit_and_shutdown(
             executor.submit(_add_with_kw, 1, b=2)
         assert executor._pool is None
         monkeypatch.undo()
-
-        # submit() done callback on cancelled & BrokenProcessPool future.
-        fut_broken = executor.submit(_crash_subprocess_worker)
-        with pytest.raises(BrokenProcessPool):
-            fut_broken.result(timeout=15)
     finally:
         executor.shutdown(wait=True)
 
@@ -846,6 +841,17 @@ async def test_subprocess_executor_config_validation_submit_and_shutdown(
     shared = se_mod.get_subprocess_executor()
     assert shared is se_mod.get_subprocess_executor()
     se_mod.shutdown_subprocess_executor(wait=True)
+
+
+def test_subprocess_executor_submit_recycles_on_worker_crash() -> None:
+    """submit() done callback recycles pool when a subprocess worker crashes."""
+    executor = BoundedSubprocessExecutor(max_workers=1)
+    try:
+        fut_broken = executor.submit(_crash_subprocess_worker)
+        with pytest.raises(BrokenProcessPool):
+            fut_broken.result(timeout=15)
+    finally:
+        executor.shutdown(wait=True)
 
 
 def test_wave_catchup_probe_backup_receipt_and_failure_edges(
@@ -1536,10 +1542,12 @@ def test_execute_wave_in_subprocess_uses_real_container_with_override_state_root
     assert os.environ.get("DITTO_STATE_ROOT") == expected_env
 
 
-def test_subprocess_executor_graceful_shutdown_timeout(tmp_path: Path) -> None:
-    """shutdown(wait=True, timeout=...) waits briefly then terminates stuck workers."""
-    # 1. Fast job completes cleanly within timeout (wait for worker spawn first so
-    # cold Python interpreter import under xdist -n4 + coverage does not eat timeout)
+def test_subprocess_executor_graceful_shutdown_waits_for_fast_job(
+    tmp_path: Path,
+) -> None:
+    """shutdown(wait=True, timeout=...) lets a fast job finish cleanly."""
+    # Wait for worker spawn first so cold Python interpreter import under xdist
+    # + coverage does not eat the shutdown timeout budget.
     fast_ready = tmp_path / "fast-worker.ready"
     fast_exec = BoundedSubprocessExecutor(max_workers=1)
     fast_fut = fast_exec.submit(_sleep_worker, 0.15, str(fast_ready))
@@ -1553,7 +1561,9 @@ def test_subprocess_executor_graceful_shutdown_timeout(tmp_path: Path) -> None:
     assert fast_fut.done()
     assert fast_fut.result(timeout=1.0) == "slept"
 
-    # 2. Slow job exceeding timeout is forcibly terminated promptly
+
+def test_subprocess_executor_graceful_shutdown_timeout(tmp_path: Path) -> None:
+    """shutdown(wait=True, timeout=...) forcibly terminates a stuck worker promptly."""
     ready_file = tmp_path / "slow-worker.ready"
     slow_exec = BoundedSubprocessExecutor(max_workers=1)
     slow_exec.submit(_sleep_worker, 10.0, str(ready_file))
