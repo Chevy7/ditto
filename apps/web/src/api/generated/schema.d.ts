@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 004ee16c357b41dc824bb7bc5ad2e1feb1fc1f4659d439e5e63d15408650833a
+ * Schema SHA-256: 5974bb80461cdff450f51cb13c779b87116df41358b2de31789d7d163d31b832
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -1894,7 +1894,7 @@ export interface paths {
         };
         /**
          * List Instrument Observations
-         * @description List independent instrument observations persisted in trading.sqlite.
+         * @description List independent instrument observations persisted in workstation.sqlite.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -2017,7 +2017,7 @@ export interface paths {
         get?: never;
         /**
          * Upsert Watchlist Item
-         * @description Insert or update one watchlist item in trading.sqlite.
+         * @description Insert or update one watchlist item in workstation.sqlite.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -2025,7 +2025,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Watchlist Item
-         * @description Delete one watchlist item from trading.sqlite.
+         * @description Delete one watchlist item from workstation.sqlite.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -2068,7 +2068,7 @@ export interface paths {
         put?: never;
         /**
          * Create Calendar Custom Event
-         * @description Create a user-authored personal calendar event persisted in trading.sqlite.
+         * @description Create a user-authored personal calendar event in workstation.sqlite.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -2889,7 +2889,7 @@ export interface paths {
         put?: never;
         /**
          * Save Order Draft Batch
-         * @description Persist one non-ledger order draft batch snapshot in ``trading.sqlite``.
+         * @description Persist one non-ledger order draft batch snapshot in ``workstation.sqlite``.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -3659,7 +3659,7 @@ export interface paths {
         };
         /**
          * List Custom Factors
-         * @description List persistent custom factors stored in ditto.sqlite.
+         * @description List persistent custom factors stored in workstation.sqlite.
          *
          *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
          */
@@ -3667,7 +3667,7 @@ export interface paths {
         put?: never;
         /**
          * Upsert Custom Factor
-         * @description Validate and persist a custom factor expression into ditto.sqlite.
+         * @description Validate and persist a custom factor expression into workstation.sqlite.
          *
          *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
          */
@@ -3709,7 +3709,7 @@ export interface paths {
         };
         /**
          * List External Signals
-         * @description List PIT-validated external alpha signal tables registered in ditto.sqlite.
+         * @description List PIT-validated external alpha signals registered in workstation.sqlite.
          *
          *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
          */
@@ -3998,7 +3998,7 @@ export interface paths {
         put?: never;
         /**
          * Create Falsified Hypothesis
-         * @description Archive a falsified factor hypothesis in trading.sqlite.
+         * @description Archive a falsified factor hypothesis in workstation.sqlite.
          *
          *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
          */
@@ -4154,7 +4154,7 @@ export interface paths {
         put?: never;
         /**
          * Create Study Draft
-         * @description Create a research study draft persisted in trading.sqlite.
+         * @description Create a research study draft persisted in workstation.sqlite.
          *
          *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
          */
@@ -4911,7 +4911,7 @@ export interface paths {
         get: operations["system_get_alert_preferences"];
         /**
          * Update Alert Preferences
-         * @description Persist per-rule macOS/email toggle and cooldown overrides in ditto.sqlite.
+         * @description Persist per-rule macOS/email toggles and cooldowns in workstation.sqlite.
          *
          *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
          */
@@ -12594,7 +12594,7 @@ export interface components {
         };
         /**
          * CustomFactorLibraryItemResponse
-         * @description Persisted custom factor entry stored in ditto.sqlite.
+         * @description Persisted custom factor entry stored in workstation.sqlite.
          */
         CustomFactorLibraryItemResponse: {
             asset_class: components["schemas"]["AssetClassParam"];
@@ -12621,7 +12621,7 @@ export interface components {
         };
         /**
          * CustomFactorUpsertRequestBody
-         * @description Create or update a persistent custom factor expression in ditto.sqlite.
+         * @description Create or update a persistent custom factor expression in workstation.sqlite.
          */
         CustomFactorUpsertRequestBody: {
             /** @default stock */
@@ -22824,7 +22824,7 @@ export interface components {
         };
         /**
          * SaveOrderDraftBatchBody
-         * @description Persist one non-ledger batch draft receipt in ``trading.sqlite``.
+         * @description Persist one non-ledger batch draft receipt in ``workstation.sqlite``.
          */
         SaveOrderDraftBatchBody: {
             /** Account Id */

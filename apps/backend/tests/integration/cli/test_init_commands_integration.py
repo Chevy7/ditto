@@ -34,7 +34,7 @@ def test_init_config_with_data_root(tmp_path: Path):
     assert result.exit_code == 0
     assert (tmp_path / "features" / "technical" / "price").is_dir()
     assert (tmp_path / "factors" / "factors_narrow").is_dir()
-    assert (tmp_path / "metadata" / "metadata.sqlite").is_file()
+    assert (tmp_path / "workstation" / "workstation.sqlite").is_file()
 
 
 def test_init_config_with_force(tmp_path: Path):
@@ -52,9 +52,9 @@ def test_init_db_command(tmp_path: Path):
         app,
         ["--data-root", str(tmp_path), "init", "db"],
     )
-    # 命令应该成功执行并实际报告 metadata_db
+    # 命令应该成功执行并实际报告 workstation_db
     assert result.exit_code == 0
-    assert "metadata_db" in result.stdout
+    assert "workstation_db" in result.stdout
 
 
 def test_init_db_with_force(tmp_path: Path):

@@ -133,7 +133,7 @@ async def create_calendar_custom_event(
     body: CreateCalendarCustomEventBody,
     service: Annotated[MarketsCalendarService, FromComponent()],
 ) -> APIResponse[CalendarCustomEventResponse]:
-    """Create a user-authored personal calendar event persisted in trading.sqlite."""
+    """Create a user-authored personal calendar event in workstation.sqlite."""
     try:
         saved = await asyncio.to_thread(
             service.create_custom_event,

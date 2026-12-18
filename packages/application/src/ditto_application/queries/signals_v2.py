@@ -8,7 +8,12 @@ from decimal import Decimal
 from typing import Literal
 
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import SignalVetoRow, StateControlStore
+from ditto_data.state.control_store import (
+    SignalVetoRow,
+    StateControlStore,
+    WorkstationResearchStatePort,
+    workstation_research_state_for_root,
+)
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 from ditto_portfolio.account_projection import AccountLedgerRebuilder
 from ditto_portfolio.position_sizing import (
@@ -104,10 +109,16 @@ class SignalsV2QueryService:
         control_store: StateControlStore,
         account_journal: AccountEventJournalPort,
         lake_query: LakeQueryService,
+        workstation_state: WorkstationResearchStatePort | None = None,
     ) -> None:
         self._strategy_store = strategy_store
         self._signal_store = signal_store
         self._control_store = control_store
+        self._workstation_state: WorkstationResearchStatePort = (
+            workstation_state
+            if workstation_state is not None
+            else workstation_research_state_for_root(control_store.state_root)
+        )
         self._journal = account_journal
         self._lake_query = lake_query
         self._rebuilder = AccountLedgerRebuilder()
@@ -126,7 +137,7 @@ class SignalsV2QueryService:
             signal_date,
             strategy_id=strategy_id,
         )
-        vetoes = self._control_store.list_signal_vetoes(
+        vetoes = self._workstation_state.list_signal_vetoes(
             start_date=signal_date,
             end_date=signal_date,
             strategy_id=strategy_id,
@@ -257,7 +268,7 @@ class SignalsV2QueryService:
     ) -> tuple[SignalVetoRow, ...]:
         """List persisted PA/ICT/Wyckoff signal vetoes."""
         return tuple(
-            self._control_store.list_signal_vetoes(
+            self._workstation_state.list_signal_vetoes(
                 start_date=start_date,
                 end_date=end_date,
                 strategy_id=strategy_id,

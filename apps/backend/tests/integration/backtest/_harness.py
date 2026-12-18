@@ -150,8 +150,9 @@ class BacktestAsgiEnv:
             "DITTO_STATE_ROOT": str(self.state),
             "DITTO_CACHE_ROOT": str(self.cache),
             "DITTO_LOG_DIR": str(self.logs),
-            "SQLITE_PATH": str(self.state / "metadata/metadata.sqlite"),
-            "DITTO_TRADING_SQLITE_PATH": str(self.state / "trading/trading.sqlite"),
+            "DITTO_WORKSTATION_SQLITE_PATH": str(
+                self.state / "workstation/workstation.sqlite"
+            ),
             "DITTO_GIT_SHA": fake_sha,
             "DITTO_RESEARCH_CODE_VERSION": fake_sha,
             "DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH": hashlib.sha256(
@@ -162,6 +163,8 @@ class BacktestAsgiEnv:
         }
         for key, value in env_values.items():
             monkeypatch.setenv(key, value)
+        monkeypatch.delenv("SQLITE_PATH", raising=False)
+        monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
 
         create_fresh_runtime(self.state)
         self._seed_base_historical_runtime()
@@ -328,7 +331,7 @@ class BacktestAsgiEnv:
         *,
         description: str = "",
     ) -> None:
-        pool = SQLitePool(str(self.state / "metadata/metadata.sqlite"))
+        pool = SQLitePool(str(self.state / "workstation/workstation.sqlite"))
         client = SQLiteClient(pool)
         try:
             writer = UniverseWriter(client, DataCache())
@@ -404,7 +407,7 @@ class BacktestAsgiEnv:
         if not (start_d <= trading_d <= end_d):
             raise ValueError("preparation requires start <= trading_from <= end")
 
-        store = StateControlStore(self.state / "state")
+        store = StateControlStore(self.state)
         members = self._resolve_prepared_members(store, prep, start_d, end_d)
         open_days = store.list_trading_days(start_d, end_d)
         trading_days = [day for day in open_days if day >= trading_d]
@@ -468,7 +471,7 @@ class BacktestAsgiEnv:
         end_d: date,
     ) -> list[_PreparedMember]:
         intervals_by_id: dict[int, list[tuple[date, date | None]]] = {}
-        pool = SQLitePool(str(self.state / "metadata/metadata.sqlite"))
+        pool = SQLitePool(str(self.state / "workstation/workstation.sqlite"))
         client = SQLiteClient(pool)
         try:
             history = UniverseReader(client, DataCache()).get_constituent_history(

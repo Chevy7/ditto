@@ -84,11 +84,11 @@ def test_trading_sqlite_v1_to_v2_upgrade_preserves_existing_rows(
     pool = SQLitePool(str(db_path))
     try:
         initialize_execution_storage(pool)
-        assert pool.user_version() == 4
+        assert pool.user_version() == 5
 
         # Re-running migration is idempotent.
         initialize_execution_storage(pool)
-        assert pool.user_version() == 4
+        assert pool.user_version() == 5
 
         conn = pool.get_connection()
         tables = {
@@ -167,11 +167,11 @@ def test_sqlite_signal_plan_store_round_trip_and_tier1_core_backup_restore(
 ) -> None:
     """Persist plans, legs, and draft batches; verify Tier-1 core backup & restore."""
     monkeypatch.delenv("DITTO_BACKUP_ENABLED_DBS", raising=False)
-    state_root = tmp_path / "workstation"
-    trading_db = state_root / "trading" / "trading.sqlite"
-    trading_db.parent.mkdir(parents=True, exist_ok=True)
+    state_root = tmp_path / "workstation_root"
+    ws_db = state_root / "workstation" / "workstation.sqlite"
+    ws_db.parent.mkdir(parents=True, exist_ok=True)
 
-    pool = SQLitePool(str(trading_db))
+    pool = SQLitePool(str(ws_db))
     try:
         initialize_execution_storage(pool)
         store = SqliteSignalExecutionPlanStore(SQLiteClient(pool))
@@ -267,14 +267,14 @@ def test_sqlite_signal_plan_store_round_trip_and_tier1_core_backup_restore(
             account_id="manual-1", signal_date="2026-12-14"
         ) == (batch,)
 
-        # Perform Tier-1 core backup (trading.sqlite only!).
+        # Perform Tier-1 core backup (workstation.sqlite).
         backup_svc = WorkstationBackupService(
             state_root,
             disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
         )
-        receipt = backup_svc.backup(profile="core")
+        receipt = backup_svc.backup(profile="core", dbs=("workstation",))
         assert receipt.status == "completed"
-        assert receipt.included_dbs == ("trading",)
+        assert receipt.included_dbs == ("workstation",)
         assert receipt.archive_path is not None
     finally:
         pool.close_all()
@@ -287,11 +287,11 @@ def test_sqlite_signal_plan_store_round_trip_and_tier1_core_backup_restore(
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     restore_receipt = restore_svc.restore(receipt.archive_path)
-    assert restore_receipt.restored_dbs == ("trading",)
+    assert restore_receipt.restored_dbs == ("workstation",)
 
-    restored_pool = SQLitePool(str(sandbox_root / "trading" / "trading.sqlite"))
+    restored_pool = SQLitePool(str(sandbox_root / "workstation" / "workstation.sqlite"))
     try:
-        assert restored_pool.user_version() == 4
+        assert restored_pool.user_version() == 5
         restored_store = SqliteSignalExecutionPlanStore(SQLiteClient(restored_pool))
         assert restored_store.get_plan("plan-will-700") == plan
         assert restored_store.get_draft_batch("batch-20261215-01") == batch

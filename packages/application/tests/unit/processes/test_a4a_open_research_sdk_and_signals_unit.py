@@ -21,6 +21,7 @@ from ditto_data.state.control_store import (
     CustomFactorInput,
     InstrumentMasterRow,
     StateControlStore,
+    workstation_research_state_for_root,
 )
 from ditto_kernel.query_clock import QueryClock
 
@@ -28,8 +29,7 @@ from ditto_kernel.query_clock import QueryClock
 def _seed_minimal_lake(root: Path) -> list[date]:
     """Create a tiny valid Lake v2 equity dataset for zero-DI SDK & PIT tests."""
     lake_root = root / "lake"
-    state_root = root / "state"
-    store = StateControlStore(state_root)
+    store = StateControlStore(root)
     start = date(2025, 1, 2)
     days: list[date] = []
     cur = start
@@ -122,7 +122,7 @@ def test_external_signal_protocol_enforces_schema_and_pit_fail_closed(
 ) -> None:
     days = _seed_minimal_lake(tmp_path)
     ws = open_research_workspace(tmp_path)
-    assert ws.control_store.user_version() == 3
+    assert ws.control_store.user_version() == 1
 
     # 1) Invalid schema / missing columns fail closed
     bad_csv = tmp_path / "bad.csv"
@@ -238,7 +238,7 @@ def test_sqlite_v3_custom_factor_library_and_sdk_factor_eval(tmp_path: Path) -> 
         )
 
     # Delete custom factor
-    assert ws.control_store.delete_custom_factor(saved.factor_id) is True
+    assert ws.workstation_state.delete_custom_factor(saved.factor_id) is True
     assert ws.list_custom_factors() == ()
 
     # Evaluate external signal directly through Factor Lab SDK
@@ -264,7 +264,7 @@ def test_sqlite_v3_custom_factor_library_and_sdk_factor_eval(tmp_path: Path) -> 
 @pytest.mark.pit
 def test_external_signal_pre_open_strictly_excludes_same_day_d(tmp_path: Path) -> None:
     """PRE_OPEN(D) must exclude trade_date == D and available_at == D signals."""
-    store = StateControlStore(tmp_path / "state")
+    store = workstation_research_state_for_root(tmp_path)
     svc = ExternalSignalRegistryService(store)
     sig_path = tmp_path / "ext_preopen.parquet"
     pl.DataFrame(

@@ -13,6 +13,7 @@ from ditto_data.state.control_store import (
     CustomFactorInput,
     CustomFactorRow,
     ExternalAlphaSignalRow,
+    WorkstationResearchStatePort,
 )
 from ditto_features.derived_types import (
     DerivedRole,
@@ -326,17 +327,22 @@ class FactorLabService:
         *,
         panel_builder: FactorPanelBuilder,
         compiler: ExpressionCompiler | None = None,
+        workstation_state: WorkstationResearchStatePort | None = None,
     ) -> None:
         self._panel_builder = panel_builder
         self._compiler = compiler if compiler is not None else ExpressionCompiler()
+        self._workstation_state: WorkstationResearchStatePort = (
+            workstation_state
+            if workstation_state is not None
+            else panel_builder.workstation_state
+        )
 
     def get_schema_dictionary(
         self,
     ) -> tuple[tuple[SchemaFieldDoc, ...], tuple[OperatorDoc, ...]]:
         """Return field dictionary (including registered ext.* signals) and ops."""
         base_fields = list(build_schema_dictionary())
-        store = self._panel_builder.control_store
-        for sig in store.list_external_signals():
+        for sig in self._workstation_state.list_external_signals():
             base_fields.append(
                 SchemaFieldDoc(
                     name=f"ext.{sig.signal_name}",
@@ -356,25 +362,23 @@ class FactorLabService:
         """Return built-in cold-start Factor Lab presets."""
         return build_factor_lab_presets()
 
-    # ── Persistent Custom Factor Library (ditto.sqlite v3) ───────────
+    # ── Persistent Custom Factor Library (workstation.sqlite v5) ─────
 
     def list_custom_factors(
         self,
         *,
         asset_class: AssetClass | None = None,
     ) -> tuple[CustomFactorRow, ...]:
-        """List persisted custom factors from ditto.sqlite."""
+        """List persisted custom factors from workstation.sqlite."""
         return tuple(
-            self._panel_builder.control_store.list_custom_factors(
-                asset_class=asset_class
-            )
+            self._workstation_state.list_custom_factors(asset_class=asset_class)
         )
 
     def upsert_custom_factor(
         self,
         entry: CustomFactorUpsertCommand | CustomFactorInput,
     ) -> CustomFactorRow:
-        """Validate expression syntax and persist a custom factor to ditto.sqlite."""
+        """Validate expression syntax and persist a factor to workstation.sqlite."""
         spec = DerivedSpec(
             id="factor.custom.validate",
             version=1,
@@ -401,20 +405,18 @@ class FactorLabService:
                 factor_id=entry.factor_id,
             )
         )
-        return self._panel_builder.control_store.upsert_custom_factor(data_input)
+        return self._workstation_state.upsert_custom_factor(data_input)
 
     def delete_custom_factor(self, factor_id: str) -> bool:
-        """Delete a persisted custom factor from ditto.sqlite."""
-        return self._panel_builder.control_store.delete_custom_factor(factor_id)
+        """Delete a persisted custom factor from workstation.sqlite."""
+        return self._workstation_state.delete_custom_factor(factor_id)
 
-    # ── External Alpha Signal Table Registry (ditto.sqlite v3) ───────
+    # ── External Alpha Signal Table Registry (workstation.sqlite v5) ─
 
     def list_external_signals(self) -> tuple[ExternalAlphaSignalRow, ...]:
         """List registered PIT-validated external alpha signals."""
         return tuple(
-            ExternalSignalRegistryService(
-                self._panel_builder.control_store
-            ).list_signals()
+            ExternalSignalRegistryService(self._workstation_state).list_signals()
         )
 
     def register_external_signal_file(
@@ -426,9 +428,7 @@ class FactorLabService:
         description: str = "",
     ) -> ExternalAlphaSignalRow:
         """Validate and register an external Parquet/CSV alpha signal file."""
-        return ExternalSignalRegistryService(
-            self._panel_builder.control_store
-        ).register_file(
+        return ExternalSignalRegistryService(self._workstation_state).register_file(
             signal_name=signal_name,
             file_path=file_path,
             asset_class=asset_class,
@@ -437,9 +437,9 @@ class FactorLabService:
 
     def delete_external_signal(self, signal_name: str) -> bool:
         """Unregister an external alpha signal without deleting disk files."""
-        return ExternalSignalRegistryService(
-            self._panel_builder.control_store
-        ).delete_signal(signal_name)
+        return ExternalSignalRegistryService(self._workstation_state).delete_signal(
+            signal_name
+        )
 
     def evaluate(self, request: FactorEvaluationRequest) -> FactorEvaluationOutput:
         """Compile, mask, preprocess, and evaluate one factor expression in memory."""

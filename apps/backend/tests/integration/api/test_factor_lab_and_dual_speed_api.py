@@ -46,7 +46,11 @@ from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.state.control_store import (
+    InstrumentMasterRow,
+    StateControlStore,
+    workstation_research_state_for_root,
+)
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
@@ -62,9 +66,8 @@ from fastapi.testclient import TestClient
 
 def _seed_synthetic_lake(root: Path) -> tuple[LakeQueryService, StateControlStore]:
     """Create a real temporary Lake v2 Parquet + SQLite StateControlStore."""
-    state_dir = root / "state"
     lake_dir = root / "lake"
-    store = StateControlStore(state_dir)
+    store = StateControlStore(root)
     writer = LakePartitionWriter(lake_root=lake_dir, control_store=store)
     reader = LakePartitionReader(lake_root=lake_dir)
     cache = LakeHotCache(reader=reader, control_store=store)
@@ -582,7 +585,9 @@ def test_dual_speed_wf_overlap_and_config_sweep_axes(tmp_path: Path) -> None:
             assert len(wf_data["folds"]) >= 3
             # Deduplicated OOS observations cannot exceed unique window sessions
             assert wf_data["dsr"]["n_observations"] <= 60
-            counter = store.get_strategy_trial_counter("wf_overlap_family")
+            counter = workstation_research_state_for_root(
+                store.state_root
+            ).get_strategy_trial_counter("wf_overlap_family")
             assert counter is not None
             assert counter.trial_count >= len(wf_data["folds"]) * 2
 
@@ -637,7 +642,12 @@ def test_walk_forward_zero_fold_honesty_and_dsr_trial_dedup(tmp_path: Path) -> N
             assert wf_short["required_min_days"] == 304
             assert wf_short["observed_days"] is not None
             assert 0 < wf_short["observed_days"] < 304
-            assert store.get_strategy_trial_counter("wf_short_family") is None
+            assert (
+                workstation_research_state_for_root(
+                    store.state_root
+                ).get_strategy_trial_counter("wf_short_family")
+                is None
+            )
 
             # 2. Identical fast-screen re-run does not spuriously inflate N
             payload = {

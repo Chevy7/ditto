@@ -275,11 +275,10 @@ def _load_reference_observations(
 ) -> pl.DataFrame | None:
     if lake_market is None:
         return None
-    path = (
-        lake_market.control_store.state_root.parent
-        / "fixture_meta"
-        / "etf_reference.parquet"
-    )
+    root = lake_market.control_store.state_root
+    path = root / "fixture_meta" / "etf_reference.parquet"
+    if not path.is_file():
+        path = root.parent / "fixture_meta" / "etf_reference.parquet"
     if not path.is_file():
         return None
     try:

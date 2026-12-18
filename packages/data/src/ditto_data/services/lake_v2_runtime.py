@@ -156,7 +156,7 @@ def build_lake_v2_runtime(
     cache = LakeHotCache(reader=reader, control_store=store)
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
     query_svc = LakeQueryService(cache=cache, control_store=store)
-    fallback = FuyaoEmergencyFallbackGuard(state_root=validated_state)
+    fallback = FuyaoEmergencyFallbackGuard(state_root=validated_state / "runtime")
     bond = CnBondYieldProvider(provider_mode="auto")
     return LakeV2RuntimeBundle(
         data_root=validated_data,
@@ -880,8 +880,12 @@ def _resolve_bootstrap_lake_reader(
 ) -> LakePartitionReader | None:
     if lake_reader is not None:
         return lake_reader
-    state_parent = control_store.state_root.parent
-    for candidate in (state_parent / "lake", state_parent / "data" / "lake"):
+    root = control_store.state_root
+    for candidate in (
+        root / "lake",
+        root.parent / "lake",
+        root.parent / "data" / "lake",
+    ):
         if candidate.is_dir():
             return LakePartitionReader(lake_root=candidate)
     return None

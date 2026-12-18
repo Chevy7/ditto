@@ -22,6 +22,7 @@ from ditto_data.state.control_store import (
     InstrumentMasterRow,
     LakeCommitRecord,
     StateControlStore,
+    workstation_research_state_for_root,
 )
 from ditto_platform.foundation import (
     Environment,
@@ -53,9 +54,8 @@ def _write_yearly_partitions(
 def _seed_n4cd_lake(
     state_root: Path,
 ) -> tuple[list[date], StateControlStore, LakePartitionWriter]:
-    state_dir = state_root / "state"
     lake_dir = state_root / "lake"
-    store = StateControlStore(state_dir)
+    store = StateControlStore(state_root)
     writer = LakePartitionWriter(lake_root=lake_dir, control_store=store)
 
     # 75 trading days spanning late 2024 into early 2025
@@ -228,9 +228,11 @@ def n4cd_env(
     monkeypatch.setenv("DITTO_CONFIG_ROOT", str(config_root))
     monkeypatch.setenv("DITTO_CACHE_ROOT", str(cache_root))
     monkeypatch.setenv("DITTO_LOG_DIR", str(logs_root))
-    monkeypatch.setenv("SQLITE_PATH", str(state_root / "metadata" / "metadata.sqlite"))
+    monkeypatch.delenv("SQLITE_PATH", raising=False)
+    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     monkeypatch.setenv(
-        "DITTO_TRADING_SQLITE_PATH", str(state_root / "trading" / "trading.sqlite")
+        "DITTO_WORKSTATION_SQLITE_PATH",
+        str(state_root / "workstation" / "workstation.sqlite"),
     )
     monkeypatch.setenv("TUSHARE_HTTP_BASE_URL", "http://127.0.0.1:9/disabled")
     monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
@@ -812,8 +814,8 @@ def test_n4c_live_backtest_drift_and_markdown_export_end_to_end(
         create_account_event,
     )
 
-    trading_db = store.state_root.parent / "trading" / "trading.sqlite"
-    with SqliteAccountEventJournal(str(trading_db)) as journal:
+    workstation_db = store.state_root / "workstation" / "workstation.sqlite"
+    with SqliteAccountEventJournal(str(workstation_db)) as journal:
         paper_acct = journal.get_account("paper-n4c-drift")
         assert paper_acct is not None
         now = datetime(2025, 1, 20, 9, 0, tzinfo=UTC)
@@ -855,7 +857,8 @@ def test_n4c_live_backtest_drift_and_markdown_export_end_to_end(
     )
 
     # Snapshot trial counter before calling drift endpoint (prove strict isolation!)
-    trial_before = store.get_strategy_trial_counter("strat-n4c-drift")
+    ws_state = workstation_research_state_for_root(store.state_root)
+    trial_before = ws_state.get_strategy_trial_counter("strat-n4c-drift")
     runs_before = client.get("/api/v1/backtests/runs").json()["data"]
 
     drift_res = client.get(
@@ -880,7 +883,7 @@ def test_n4c_live_backtest_drift_and_markdown_export_end_to_end(
     assert any(pt["has_data_revision"] for pt in rep["daily_points"])
 
     # Verify strict isolation: ZERO trial counter or persisted run mutations
-    assert store.get_strategy_trial_counter("strat-n4c-drift") == trial_before
+    assert ws_state.get_strategy_trial_counter("strat-n4c-drift") == trial_before
     runs_after = client.get("/api/v1/backtests/runs").json()["data"]
     assert len(runs_after) == len(runs_before)
 

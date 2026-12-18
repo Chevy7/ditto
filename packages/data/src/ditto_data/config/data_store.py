@@ -267,15 +267,24 @@ class PathGroups:
         return self._utility
 
     def all_directories(self) -> list[str]:
-        """聚合所有子域的相对目录（含 metadata / locks 等非路径组条目）."""
+        """聚合所有子域相对目录 (含 ADR 0024 五域，不含已退役的 metadata/ 与 state/)."""
         dirs: list[str] = []
         dirs.extend(self._market.directories())
         dirs.extend(self._capital.directories())
         dirs.extend(self._fundamental.directories())
         dirs.extend(self._macro.directories())
         dirs.extend(self._utility.directories())
-        dirs.append("metadata")
-        dirs.append("locks")
+        dirs.extend(
+            (
+                "workstation",
+                "workstation/attachments",
+                "reference",
+                "catalog",
+                "lake",
+                "runtime",
+                "locks",
+            )
+        )
         return dirs
 
 
@@ -307,9 +316,16 @@ class DataStoreSettings(BaseModel):
     data_root: Path = Field(default=Path("data"), description="数据根目录")
 
     # ========== 数据库路径（可选覆盖）==========
-    sqlite_path: Path | None = Field(default=None, description="SQLite 路径覆盖")
+    workstation_sqlite_path: Path | None = Field(
+        default=None, description="Workstation RPO=0 SQLite 路径覆盖"
+    )
+    sqlite_path: Path | None = Field(
+        default=None,
+        description="遗留 SQLite 路径覆盖 (别名, 指向 workstation.sqlite)",
+    )
     trading_sqlite_path: Path | None = Field(
-        default=None, description="Trading ledger SQLite 路径覆盖"
+        default=None,
+        description="遗留 Trading SQLite 路径覆盖 (别名, 指向 workstation.sqlite)",
     )
 
     # ========== 其他路径覆盖 (Docker 部署用) ==========
@@ -324,23 +340,47 @@ class DataStoreSettings(BaseModel):
         """按子域分组的路径集合."""
         return PathGroups(self.data_root, self.logs_path_override)
 
-    # ========== 解析后的数据库路径（唯一真源）==========
+    # ========== 解析后的数据库路径（ADR 0024 三纯净 SQLite + 五域唯一真源）==========
+
+    @property
+    def resolved_workstation_sqlite_path(self) -> Path:
+        """解析后的 Workstation RPO=0 SQLite 路径（唯一真源）。"""
+        override = (
+            self.workstation_sqlite_path or self.trading_sqlite_path or self.sqlite_path
+        )
+        if override is not None:
+            return override.expanduser()
+        return (self.data_root / "workstation" / "workstation.sqlite").expanduser()
+
+    @property
+    def resolved_reference_sqlite_path(self) -> Path:
+        """解析后的 Reference RPO=0 主数据与交易日历 SQLite 路径。"""
+        return (self.data_root / "reference" / "reference.sqlite").expanduser()
+
+    @property
+    def resolved_catalog_sqlite_path(self) -> Path:
+        """解析后的可重建数据湖编目 SQLite 路径。"""
+        return (self.data_root / "catalog" / "lake_catalog.sqlite").expanduser()
+
+    @property
+    def resolved_runtime_dir(self) -> Path:
+        """解析后的纯临时运行态目录（锁文件与调度防抖态）。"""
+        return (self.data_root / "runtime").expanduser()
+
+    @property
+    def resolved_workstation_attachments_dir(self) -> Path:
+        """解析后的手工账户轻量附件目录。"""
+        return (self.data_root / "workstation" / "attachments").expanduser()
 
     @property
     def resolved_sqlite_path(self) -> Path:
-        """解析后的 SQLite 路径（唯一真源）。"""
-        return self.sqlite_path or self.data_root / "metadata" / "metadata.sqlite"
+        """解析后的主业务 SQLite 路径 (ADR 0024 统一指向 workstation.sqlite)."""
+        return self.resolved_workstation_sqlite_path
 
     @property
     def resolved_trading_sqlite_path(self) -> Path:
-        """解析后的 Trading SQLite 账本路径（唯一真源）。"""
-        if self.trading_sqlite_path is not None:
-            return self.trading_sqlite_path.expanduser().resolve(strict=False)
-        return (
-            (self.data_root / "trading" / "trading.sqlite")
-            .expanduser()
-            .resolve(strict=False)
-        )
+        """兼容别名：指向 ``resolved_workstation_sqlite_path``。"""
+        return self.resolved_workstation_sqlite_path.resolve(strict=False)
 
     # ========== 路径访问说明 ==========
 

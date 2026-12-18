@@ -38,8 +38,8 @@ from ditto_platform.services import NotificationSettings
 from ditto_apps.config import RuntimePaths, load_env_file, load_runtime_paths
 from ditto_apps.config.runtime import RuntimeConfigurationError
 from ditto_apps.registry.infra.init_providers import (
-    MetadataDbInitProvider,
     R4RiskSchemaInitProvider,
+    WorkstationDbInitProvider,
 )
 
 __all__ = [
@@ -51,7 +51,18 @@ __all__ = [
     "load_data_store_settings",
     "preload_runtime_secrets",
     "resolve_runtime_secret",
+    "resolve_workstation_sqlite_override_from_env",
 ]
+
+
+def resolve_workstation_sqlite_override_from_env() -> Path | None:
+    """Resolve workstation.sqlite env override with DataStoreSettings precedence."""
+    raw = (
+        os.getenv("DITTO_WORKSTATION_SQLITE_PATH", "").strip()
+        or os.getenv("DITTO_TRADING_SQLITE_PATH", "").strip()
+        or os.getenv("SQLITE_PATH", "").strip()
+    )
+    return Path(raw).expanduser() if raw else None
 
 
 def data_store_settings_type() -> type[_DataStoreSettings]:
@@ -73,10 +84,12 @@ def load_data_store_settings(
     values: dict[str, Any] = load_env_file(loader, "data_store")
 
     values["data_root"] = paths.state_root
-    if override := os.getenv("SQLITE_PATH"):
-        values["sqlite_path"] = override
+    if override := os.getenv("DITTO_WORKSTATION_SQLITE_PATH", "").strip():
+        values["workstation_sqlite_path"] = override
     if override := os.getenv("DITTO_TRADING_SQLITE_PATH", "").strip():
         values["trading_sqlite_path"] = override
+    if override := os.getenv("SQLITE_PATH", "").strip():
+        values["sqlite_path"] = override
     if override := os.getenv("DITTO_LOG_DIR") or os.getenv("LOG_DIR"):
         values["logs_path_override"] = override
 
@@ -348,8 +361,9 @@ class ConfigProvider(Provider):
                 environment=environment,
             )
         )
-        coordinator.register(MetadataDbInitProvider())
-        coordinator.register(R4RiskSchemaInitProvider())
+        workstation_db_path = data_store_settings.resolved_workstation_sqlite_path
+        coordinator.register(WorkstationDbInitProvider(db_path=workstation_db_path))
+        coordinator.register(R4RiskSchemaInitProvider(db_path=workstation_db_path))
         return coordinator
 
     @provide

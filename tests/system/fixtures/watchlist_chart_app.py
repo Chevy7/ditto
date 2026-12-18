@@ -45,7 +45,7 @@ _state = _root / "state"
 os.environ.update(
     {
         "DITTO_STATE_ROOT": str(_state),
-        "SQLITE_PATH": str(_state / "metadata/metadata.sqlite"),
+        "DITTO_WORKSTATION_SQLITE_PATH": str(_state / "workstation/workstation.sqlite"),
         "ENVIRONMENT": "testing",
     }
 )
@@ -281,7 +281,7 @@ def _seed_watchlist_catalog(state: Path) -> None:
 def _seed(root: Path) -> None:
     state = root / "state"
     create_fresh_runtime(state)
-    pool = SQLitePool(str(state / "metadata/metadata.sqlite"))
+    pool = SQLitePool(str(state / "workstation/workstation.sqlite"))
     client = SQLiteClient(pool)
     try:
         register_fixture_instrument(

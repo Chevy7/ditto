@@ -11,20 +11,18 @@ from pathlib import Path
 import orjson
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.state.control_store import StateControlStore
-from ditto_execution.di import initialize_execution_storage
 from ditto_platform.foundation import (
     ConfigInitCoordinator,
     DataRootInitProvider,
     InitScope,
-    SQLitePool,
 )
 
 from ditto_apps.registry.infra.config import (
     data_root_init_directories_from_data_store,
 )
 from ditto_apps.registry.infra.init_providers import (
-    MetadataDbInitProvider,
     R4RiskSchemaInitProvider,
+    WorkstationDbInitProvider,
 )
 
 
@@ -110,26 +108,19 @@ def create_fresh_runtime(data_root: Path) -> FreshRuntimeManifest:
     coordinator.register(
         DataRootInitProvider(data_root_init_directories_from_data_store(settings))
     )
-    coordinator.register(MetadataDbInitProvider())
-    coordinator.register(R4RiskSchemaInitProvider())
+    workstation_db_path = settings.resolved_workstation_sqlite_path
+    coordinator.register(WorkstationDbInitProvider(db_path=workstation_db_path))
+    coordinator.register(R4RiskSchemaInitProvider(db_path=workstation_db_path))
     coordinator.initialize(scope=InitScope.STARTUP, data_root=root)
 
-    trading_database = root / "trading" / "trading.sqlite"
-    trading_database.parent.mkdir(parents=True, exist_ok=True)
-    trading_pool = SQLitePool(str(trading_database))
-    try:
-        initialize_execution_storage(trading_pool)
-    finally:
-        trading_pool.close_all()
-
-    StateControlStore(root / "state")
+    StateControlStore(root)
 
     schemas = tuple(
         _schema_record(root, relative_path)
         for relative_path in (
-            "metadata/metadata.sqlite",
-            "state/ditto.sqlite",
-            "trading/trading.sqlite",
+            "workstation/workstation.sqlite",
+            "reference/reference.sqlite",
+            "catalog/lake_catalog.sqlite",
         )
     )
     return FreshRuntimeManifest(

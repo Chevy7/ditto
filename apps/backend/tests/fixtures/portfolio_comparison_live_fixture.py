@@ -315,12 +315,9 @@ def _accounts(
 
 def seed(root: Path) -> dict[str, object]:
     """Write the isolated fixture and return exact browser/API identities."""
-    database = root / "metadata" / "metadata.sqlite"
+    database = root / "workstation" / "workstation.sqlite"
     database.parent.mkdir(parents=True, exist_ok=True)
     pool = SQLitePool(str(database))
-    trading_database = root / "trading" / "trading.sqlite"
-    trading_database.parent.mkdir(parents=True, exist_ok=True)
-    trading_pool = SQLitePool(str(trading_database))
     try:
         snapshot_id, data_version = _publish_prices(root)
         artifact_writer = SQLiteStrategyArtifactWriter(pool)
@@ -330,9 +327,9 @@ def seed(root: Path) -> dict[str, object]:
             writer=artifact_writer,
         )
         artifact = _signal_package(artifacts, snapshot_id, data_version)
-        trading_client = SQLiteClient(trading_pool)
-        journal = SqliteAccountEventJournal(trading_client)
-        sessions = SqlitePaperSessionStore(trading_client)
+        ws_client = SQLiteClient(pool)
+        journal = SqliteAccountEventJournal(ws_client)
+        sessions = SqlitePaperSessionStore(ws_client)
         _accounts(journal, sessions)
         request = PortfolioComparisonRequest(
             strategy_id=STRATEGY_ID,
@@ -396,8 +393,7 @@ def seed(root: Path) -> dict[str, object]:
             "frontend_path": f"/portfolio/?{urlencode(query_params)}",
         }
     finally:
-        trading_pool.close_all()
-        pool.close()
+        pool.close_all()
 
 
 def main() -> None:

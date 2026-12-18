@@ -1,9 +1,12 @@
 """
-Tier 2 lightweight SQLite control store (data/state/ditto.sqlite).
+ADR 0024 Data Layer v2 SQLite state stores.
 
-Maintains the 8 operational control tables in WAL mode (<50 MB budget) and
-commits Parquet partition generation increments and dataset watermarks inside
-a single atomic SQLite transaction.
+- RPO=0 Security Master & Calendar: ``data/reference/reference.sqlite`` (3 tables)
+- Rebuildable Lake Catalog & Ops: ``data/catalog/lake_catalog.sqlite`` (6 tables)
+- Workstation RPO=0 User Research & Alert State ports/stores bound to
+  ``data/workstation/workstation.sqlite`` (``alert_preferences``,
+  ``strategy_trial_counter``, ``signal_vetoes``, ``custom_factors``,
+  ``external_alpha_signals``).
 """
 
 from __future__ import annotations
@@ -37,9 +40,12 @@ from ditto_platform.foundation.storage.sqlite_client import (
 )
 
 __all__ = [
+    "CATALOG_TABLE_NAMES",
     "CONTROL_TABLE_NAMES",
     "DEFAULT_ALERT_PREFERENCES",
     "DEFAULT_STATE_SQLITE_BUDGET_BYTES",
+    "REFERENCE_TABLE_NAMES",
+    "WORKSTATION_RESEARCH_STATE_TABLE_NAMES",
     "AlertDispatchLogInput",
     "AlertDispatchLogRow",
     "AlertPreferenceInput",
@@ -61,27 +67,43 @@ __all__ = [
     "LakeCommitRecord",
     "LakeGenerationRow",
     "SQLiteAlertPreferencesStore",
+    "SQLiteDbHandle",
     "SQLiteSizeBudgetStatus",
+    "SQLiteWorkstationResearchStateStore",
     "SignalVetoInput",
     "SignalVetoRow",
     "StateControlStore",
     "StrategyTrialCounterRow",
-    "state_control_migrations",
+    "WorkstationResearchStatePort",
+    "alert_preferences_for_root",
+    "lake_catalog_migrations",
+    "reference_store_migrations",
+    "workstation_research_state_for_root",
 ]
 
-CONTROL_TABLE_NAMES: Final[tuple[str, ...]] = (
+REFERENCE_TABLE_NAMES: Final[tuple[str, ...]] = (
     "instrument_master",
     "instrument_alias",
     "trading_calendar",
+)
+
+CATALOG_TABLE_NAMES: Final[tuple[str, ...]] = (
     "lake_generations",
     "dataset_watermarks",
     "ingestion_runs",
     "dq_anomalies",
     "historical_drift_log",
+    "alert_dispatch_log",
+)
+
+CONTROL_TABLE_NAMES: Final[tuple[str, ...]] = (
+    *REFERENCE_TABLE_NAMES,
+    *CATALOG_TABLE_NAMES,
+)
+
+WORKSTATION_RESEARCH_STATE_TABLE_NAMES: Final[tuple[str, ...]] = (
     "strategy_trial_counter",
     "signal_vetoes",
-    "alert_preferences",
-    "alert_dispatch_log",
     "custom_factors",
     "external_alpha_signals",
 )
@@ -522,38 +544,36 @@ DEFAULT_ALERT_PREFERENCES: Final[dict[str, AlertPreferenceInput]] = {
     ),
 }
 
-_V2_ALERTS_SCHEMA_SQL: Final[str] = """
-CREATE TABLE IF NOT EXISTS alert_preferences (
-    rule_key TEXT PRIMARY KEY,
-    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
-    macos_enabled INTEGER NOT NULL CHECK (macos_enabled IN (0, 1)),
-    email_enabled INTEGER NOT NULL CHECK (email_enabled IN (0, 1)),
-    cooldown_minutes INTEGER NOT NULL CHECK (cooldown_minutes >= 0),
+_WORKSTATION_RESEARCH_STATE_DDL: Final[str] = """
+CREATE TABLE IF NOT EXISTS strategy_trial_counter (
+    strategy_family TEXT PRIMARY KEY,
+    trial_count INTEGER NOT NULL DEFAULT 0 CHECK (trial_count >= 0),
+    sharpe_samples_json TEXT NOT NULL DEFAULT '[]',
+    best_sharpe REAL,
     updated_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS alert_dispatch_log (
-    dispatch_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    rule_key TEXT NOT NULL,
-    subject_key TEXT NOT NULL,
-    trade_date TEXT NOT NULL,
-    channel TEXT NOT NULL,
-    severity TEXT NOT NULL,
-    status TEXT NOT NULL,
-    title TEXT NOT NULL,
-    body TEXT NOT NULL,
-    dispatched_at TEXT NOT NULL
+CREATE TABLE IF NOT EXISTS signal_vetoes (
+    veto_id TEXT PRIMARY KEY,
+    signal_id TEXT NOT NULL,
+    strategy_id TEXT NOT NULL,
+    signal_date TEXT NOT NULL,
+    instrument_id INTEGER NOT NULL,
+    ts_code TEXT NOT NULL DEFAULT '',
+    direction TEXT NOT NULL CHECK (direction IN ('buy', 'sell')),
+    signal_weight REAL NOT NULL CHECK (signal_weight >= 0.0),
+    reference_price REAL NOT NULL CHECK (reference_price > 0.0),
+    veto_reason_code TEXT NOT NULL,
+    veto_tags_json TEXT NOT NULL DEFAULT '[]',
+    note TEXT NOT NULL DEFAULT '',
+    account_id TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (signal_id, instrument_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_alert_dispatch_log_dedup
-    ON alert_dispatch_log (rule_key, subject_key, trade_date, channel);
+CREATE INDEX IF NOT EXISTS idx_signal_vetoes_date
+    ON signal_vetoes (signal_date DESC, strategy_id);
 
-CREATE INDEX IF NOT EXISTS idx_alert_dispatch_log_dispatched_at
-    ON alert_dispatch_log (dispatched_at DESC);
-"""
-
-
-_V3_RESEARCH_LIBRARY_SCHEMA_SQL: Final[str] = """
 CREATE TABLE IF NOT EXISTS custom_factors (
     factor_id TEXT PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
@@ -599,44 +619,164 @@ def _parse_optional_date(raw: object) -> date | None:
     return date.fromisoformat(str(raw))
 
 
-def _load_schema_sql() -> str:
-    return (
-        files("ditto_data.state").joinpath("schema_v2.sql").read_text(encoding="utf-8")
-    )
+def _load_sql_resource(filename: str) -> str:
+    return files("ditto_data.state").joinpath(filename).read_text(encoding="utf-8")
 
 
-def state_control_migrations() -> tuple[SQLiteMigration, ...]:
-    """Return ordered PRAGMA user_version migrations for ``ditto.sqlite``."""
+def reference_store_migrations() -> tuple[SQLiteMigration, ...]:
+    """Return ordered PRAGMA user_version migrations for ``reference.sqlite``."""
     return (
         SQLiteMigration(
             version=1,
-            name="initial_control_store_v2",
-            sql=_load_schema_sql(),
-        ),
-        SQLiteMigration(
-            version=2,
-            name="add_tiered_alert_tables",
-            sql=_V2_ALERTS_SCHEMA_SQL,
-        ),
-        SQLiteMigration(
-            version=3,
-            name="add_research_custom_factors_and_external_signals",
-            sql=_V3_RESEARCH_LIBRARY_SCHEMA_SQL,
+            name="initial_reference_master_v1",
+            sql=_load_sql_resource("reference_schema.sql"),
         ),
     )
 
 
-class StateControlStore:
-    """WAL-mode SQLite control store for the 8 Data Layer v2 state tables."""
+def lake_catalog_migrations() -> tuple[SQLiteMigration, ...]:
+    """Return ordered PRAGMA user_version migrations for ``lake_catalog.sqlite``."""
+    return (
+        SQLiteMigration(
+            version=1,
+            name="initial_lake_catalog_v1",
+            sql=_load_sql_resource("catalog_schema.sql"),
+        ),
+    )
 
-    def __init__(self, state_root: Path, *, db_filename: str = "ditto.sqlite") -> None:
+
+@contextmanager
+def _open_sqlite_path(
+    db_path: Path, *, readonly: bool = False
+) -> Generator[sqlite3.Connection]:
+    if readonly:
+        uri = f"{db_path.expanduser().resolve(strict=False).as_uri()}?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=30.0)
+    else:
+        conn = sqlite3.connect(db_path, timeout=30.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA busy_timeout = 15000")
+        if not readonly:
+            conn.execute("PRAGMA foreign_keys = ON")
+        yield conn
+    finally:
+        conn.close()
+
+
+def _sqlite_sidecar_bytes(db_path: Path) -> int:
+    total = 0
+    for suffix in ("", "-wal", "-shm"):
+        candidate = Path(f"{db_path}{suffix}")
+        if candidate.exists():
+            total += candidate.stat().st_size
+    return total
+
+
+class SQLiteDbHandle:
+    """Lightweight read-only probe handle for one ADR 0024 SQLite database."""
+
+    def __init__(self, db_path: Path) -> None:
+        self._db_path = db_path.expanduser()
+
+    @property
+    def db_path(self) -> Path:
+        """Return filesystem path of this SQLite database."""
+        return self._db_path
+
+    def ping(self) -> bool:
+        """Return whether the database is reachable and responds to ``SELECT 1``."""
+        try:
+            with _open_sqlite_path(self._db_path, readonly=True) as conn:
+                conn.execute("SELECT 1")
+            return True
+        except (OSError, sqlite3.Error):
+            return False
+
+    def user_version(self) -> int:
+        """Return active ``PRAGMA user_version``."""
+        with _open_sqlite_path(self._db_path, readonly=True) as conn:
+            return read_sqlite_user_version(conn)
+
+    def journal_mode(self) -> str:
+        """Return active SQLite journal mode."""
+        with _open_sqlite_path(self._db_path, readonly=True) as conn:
+            row = conn.execute("PRAGMA journal_mode").fetchone()
+            return str(row[0]) if row is not None else ""
+
+    def table_names(self) -> frozenset[str]:
+        """Return user table names present in this SQLite database."""
+        with _open_sqlite_path(self._db_path, readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT name FROM sqlite_master
+                WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+                """
+            ).fetchall()
+            return frozenset(str(row["name"]) for row in rows)
+
+    def integrity_check(self) -> str:
+        """Execute read-only SQLite ``PRAGMA integrity_check``."""
+        with _open_sqlite_path(self._db_path, readonly=True) as conn:
+            rows = conn.execute("PRAGMA integrity_check").fetchall()
+            messages = [str(row[0]) for row in rows]
+            return "ok" if messages == ["ok"] else "; ".join(messages)
+
+    def check_size_budget(
+        self,
+        *,
+        budget_bytes: int = DEFAULT_STATE_SQLITE_BUDGET_BYTES,
+    ) -> SQLiteSizeBudgetStatus:
+        """Verify this SQLite file + WAL/SHM sidecars stay under ``budget_bytes``."""
+        total = _sqlite_sidecar_bytes(self._db_path)
+        return SQLiteSizeBudgetStatus(
+            total_bytes=total,
+            budget_bytes=budget_bytes,
+            within_budget=total < budget_bytes,
+        )
+
+
+class StateControlStore:
+    """
+    ADR 0024 Data Layer v2 coordinating facade over two focused SQLite databases:
+
+    - ``<state_root>/reference/reference.sqlite``: RPO=0 security master & calendar
+      (``instrument_master``, ``instrument_alias``, ``trading_calendar``).
+    - ``<state_root>/catalog/lake_catalog.sqlite``: rebuildable lake catalog & ops
+      metadata (``lake_generations``, ``dataset_watermarks``, ``ingestion_runs``,
+      ``dq_anomalies``, ``historical_drift_log``, ``alert_dispatch_log``).
+    """
+
+    def __init__(
+        self,
+        state_root: Path,
+        *,
+        reference_db_path: Path | None = None,
+        catalog_db_path: Path | None = None,
+    ) -> None:
         resolved = state_root.expanduser()
         if not resolved.is_absolute():
             msg = f"state_root must be an absolute path, got {state_root!r}"
             raise ValueError(msg)
         self._state_root = resolved
         self._state_root.mkdir(parents=True, exist_ok=True)
-        self._db_path = self._state_root / db_filename
+        self._reference_db_path = (
+            reference_db_path.expanduser()
+            if reference_db_path is not None
+            else self._state_root / "reference" / "reference.sqlite"
+        )
+        self._catalog_db_path = (
+            catalog_db_path.expanduser()
+            if catalog_db_path is not None
+            else self._state_root / "catalog" / "lake_catalog.sqlite"
+        )
+        self._reference_db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._catalog_db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._checkpoint_path = (
+            self._catalog_db_path.parent / _BOOTSTRAP_CHECKPOINT_FILENAME
+        )
+        self._reference_db = SQLiteDbHandle(self._reference_db_path)
+        self._catalog_db = SQLiteDbHandle(self._catalog_db_path)
         self._calendar_lock = threading.Lock()
         self._calendar_local_writes = 0
         self._calendar_cache_sig: (
@@ -648,85 +788,101 @@ class StateControlStore:
 
     @property
     def state_root(self) -> Path:
-        """Return the explicit Tier 2 state directory."""
+        """Return the workstation root directory (``DITTO_STATE_ROOT``)."""
         return self._state_root
 
     @property
+    def reference_db_path(self) -> Path:
+        """Return the RPO=0 ``reference/reference.sqlite`` path."""
+        return self._reference_db_path
+
+    @property
+    def catalog_db_path(self) -> Path:
+        """Return the rebuildable ``catalog/lake_catalog.sqlite`` path."""
+        return self._catalog_db_path
+
+    @property
+    def checkpoint_path(self) -> Path:
+        """Return the resumable ``catalog/bootstrap_v2_checkpoint.json`` path."""
+        return self._checkpoint_path
+
+    @property
+    def reference_db(self) -> SQLiteDbHandle:
+        """Return read-only probe handle for ``reference.sqlite``."""
+        return self._reference_db
+
+    @property
+    def catalog_db(self) -> SQLiteDbHandle:
+        """Return read-only probe handle for ``lake_catalog.sqlite``."""
+        return self._catalog_db
+
+    @property
     def db_path(self) -> Path:
-        """Return the ``ditto.sqlite`` path."""
-        return self._db_path
+        """Return the ``catalog/lake_catalog.sqlite`` path."""
+        return self._catalog_db_path
 
     @contextmanager
-    def _connect(self, *, readonly: bool = False) -> Generator[sqlite3.Connection]:
-        if readonly:
-            uri = f"{self._db_path.expanduser().resolve(strict=False).as_uri()}?mode=ro"
-            conn = sqlite3.connect(uri, uri=True, timeout=30.0)
-        else:
-            conn = sqlite3.connect(self._db_path, timeout=30.0)
-        conn.row_factory = sqlite3.Row
-        try:
-            conn.execute("PRAGMA busy_timeout = 15000")
-            if not readonly:
-                conn.execute("PRAGMA foreign_keys = ON")
+    def _connect_reference(
+        self, *, readonly: bool = False
+    ) -> Generator[sqlite3.Connection]:
+        with _open_sqlite_path(self._reference_db_path, readonly=readonly) as conn:
             yield conn
-        finally:
-            conn.close()
+
+    @contextmanager
+    def _connect_catalog(
+        self, *, readonly: bool = False
+    ) -> Generator[sqlite3.Connection]:
+        with _open_sqlite_path(self._catalog_db_path, readonly=readonly) as conn:
+            yield conn
 
     def _ensure_initialized(self) -> None:
-        with self._connect() as conn:
+        with self._connect_reference() as conn:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.execute("PRAGMA synchronous = NORMAL")
-            run_sqlite_migrations(conn, state_control_migrations())
+            run_sqlite_migrations(conn, reference_store_migrations())
+        with self._connect_catalog() as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            run_sqlite_migrations(conn, lake_catalog_migrations())
 
     def ping(self) -> bool:
-        """Return whether ``ditto.sqlite`` is reachable and responds to ``SELECT 1``."""
-        try:
-            with self._connect(readonly=True) as conn:
-                conn.execute("SELECT 1")
-            return True
-        except (OSError, sqlite3.Error):
-            return False
+        """Return whether both ``reference.sqlite`` and ``lake_catalog.sqlite`` live."""
+        return self._reference_db.ping() and self._catalog_db.ping()
 
     def user_version(self) -> int:
-        """Return active ``PRAGMA user_version`` of ``ditto.sqlite``."""
-        with self._connect(readonly=True) as conn:
-            return read_sqlite_user_version(conn)
+        """Return active ``PRAGMA user_version`` of ``lake_catalog.sqlite``."""
+        return self._catalog_db.user_version()
 
     def journal_mode(self) -> str:
-        """Return active SQLite journal mode."""
-        with self._connect(readonly=True) as conn:
-            row = conn.execute("PRAGMA journal_mode").fetchone()
-            return str(row[0]) if row is not None else ""
+        """Return active SQLite journal mode of ``lake_catalog.sqlite``."""
+        return self._catalog_db.journal_mode()
 
     def table_names(self) -> frozenset[str]:
-        """Return user table names present in ``ditto.sqlite``."""
-        with self._connect(readonly=True) as conn:
-            rows = conn.execute(
-                """
-                SELECT name FROM sqlite_master
-                WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
-                """
-            ).fetchall()
-            return frozenset(str(row["name"]) for row in rows)
+        """Return union of user table names across reference and catalog DBs."""
+        return self._reference_db.table_names() | self._catalog_db.table_names()
 
     def integrity_check(self) -> str:
-        """Execute read-only SQLite ``PRAGMA integrity_check``."""
-        with self._connect(readonly=True) as conn:
-            rows = conn.execute("PRAGMA integrity_check").fetchall()
-            messages = [str(row[0]) for row in rows]
-            return "ok" if messages == ["ok"] else "; ".join(messages)
+        """Execute read-only SQLite ``PRAGMA integrity_check`` across both stores."""
+        ref_status = self._reference_db.integrity_check()
+        cat_status = self._catalog_db.integrity_check()
+        if ref_status == "ok" and cat_status == "ok":
+            return "ok"
+        parts: list[str] = []
+        if ref_status != "ok":
+            parts.append(f"reference.sqlite: {ref_status}")
+        if cat_status != "ok":
+            parts.append(f"lake_catalog.sqlite: {cat_status}")
+        return "; ".join(parts)
 
     def check_size_budget(
         self,
         *,
         budget_bytes: int = DEFAULT_STATE_SQLITE_BUDGET_BYTES,
     ) -> SQLiteSizeBudgetStatus:
-        """Verify ``ditto.sqlite`` + WAL/SHM sidecars stay under the 50 MB budget."""
-        total = 0
-        for suffix in ("", "-wal", "-shm"):
-            candidate = Path(f"{self._db_path}{suffix}")
-            if candidate.exists():
-                total += candidate.stat().st_size
+        """Verify reference + catalog SQLite + WAL/SHM stay under 50 MB."""
+        total = _sqlite_sidecar_bytes(self._reference_db_path) + _sqlite_sidecar_bytes(
+            self._catalog_db_path
+        )
         return SQLiteSizeBudgetStatus(
             total_bytes=total,
             budget_bytes=budget_bytes,
@@ -746,7 +902,7 @@ class StateControlStore:
         incoming = {day.isoformat(): 1 if is_open else 0 for day, is_open in days}
         if not incoming:
             return 0
-        with self._connect() as conn:
+        with self._connect_reference() as conn:
             existing = {
                 str(row["trade_date"]): int(row["is_open"])
                 for row in conn.execute(
@@ -808,11 +964,11 @@ class StateControlStore:
     ) -> tuple[tuple[int, int] | None, tuple[int, int] | None]:
         """Return lightweight ``(mtime_ns, size)`` signature for DB + WAL files."""
         try:
-            db_st = self._db_path.stat()
+            db_st = self._reference_db_path.stat()
             db_sig: tuple[int, int] | None = (db_st.st_mtime_ns, db_st.st_size)
         except OSError:
             db_sig = None
-        wal_path = Path(f"{self._db_path}-wal")
+        wal_path = Path(f"{self._reference_db_path}-wal")
         try:
             wal_st = wal_path.stat()
             # A 0-byte WAL created when opening a readonly connection holds zero
@@ -843,7 +999,7 @@ class StateControlStore:
                     self._calendar_all_by_exchange,
                     self._calendar_open_by_exchange,
                 )
-            with self._connect(readonly=True) as conn:
+            with self._connect_reference(readonly=True) as conn:
                 rows = conn.execute(
                     """
                     SELECT exchange, trade_date, is_open
@@ -1038,7 +1194,7 @@ class StateControlStore:
         """Return all calendar rows (open & closed) in ``[start, end]``."""
         start_s = start.isoformat() if isinstance(start, date) else str(start)
         end_s = end.isoformat() if isinstance(end, date) else str(end)
-        with self._connect(readonly=True) as conn:
+        with self._connect_reference(readonly=True) as conn:
             effective_exchange = self._resolve_calendar_exchange(conn, exchange)
             rows = conn.execute(
                 """
@@ -1091,7 +1247,7 @@ class StateControlStore:
         ]
         if not items:
             return 0
-        with self._connect() as conn, conn:
+        with self._connect_reference() as conn, conn:
             conn.executemany(
                 """
                 INSERT INTO instrument_master (
@@ -1129,7 +1285,7 @@ class StateControlStore:
         effective_to: date | None = None,
     ) -> None:
         """Record a half-open ``[effective_from, effective_to)`` ticker alias."""
-        with self._connect() as conn, conn:
+        with self._connect_reference() as conn, conn:
             conn.execute(
                 """
                 INSERT INTO instrument_alias (
@@ -1156,7 +1312,7 @@ class StateControlStore:
         source: str = "tushare",
     ) -> int | None:
         """Resolve canonical ``ts_code`` or PIT alias to stable ``instrument_id``."""
-        with self._connect(readonly=True) as conn:
+        with self._connect_reference(readonly=True) as conn:
             if as_of_date is not None:
                 day_str = as_of_date.isoformat()
                 alias_row = conn.execute(
@@ -1200,7 +1356,7 @@ class StateControlStore:
         """Return server-side aggregated instrument counts grouped by exchange."""
         active_flag = None if is_active is None else (1 if is_active else 0)
         like_val = f"%{search}%" if search else None
-        with self._connect(readonly=True) as conn:
+        with self._connect_reference(readonly=True) as conn:
             rows = conn.execute(
                 """
                 SELECT exchange, COUNT(*) AS cnt
@@ -1236,7 +1392,7 @@ class StateControlStore:
         iid = int(instrument_id)
         if not is_sqlite_int64(iid):
             return None
-        with self._connect(readonly=True) as conn:
+        with self._connect_reference(readonly=True) as conn:
             row = conn.execute(
                 "SELECT * FROM instrument_master WHERE instrument_id = ?",
                 (iid,),
@@ -1311,7 +1467,7 @@ class StateControlStore:
             limit_val,
             offset_val,
         )
-        with self._connect(readonly=True) as conn:
+        with self._connect_reference(readonly=True) as conn:
             rows = conn.execute(sql, params).fetchall()
         return [self._row_to_instrument(row) for row in rows]
 
@@ -1325,7 +1481,7 @@ class StateControlStore:
         if not id_list:
             return {}
         ids_json = json.dumps(id_list)
-        with self._connect(readonly=True) as conn:
+        with self._connect_reference(readonly=True) as conn:
             rows = conn.execute(
                 """
                 SELECT instrument_id, ts_code
@@ -1350,7 +1506,7 @@ class StateControlStore:
         limit_val = int(limit)
         if not is_sqlite_int64(iid) or not is_sqlite_int64(limit_val):
             return []
-        with self._connect(readonly=True) as conn:
+        with self._connect_catalog(readonly=True) as conn:
             rows = conn.execute(
                 """
                 SELECT anomaly_id, dataset_key, trade_date, instrument_id, ts_code,
@@ -1414,7 +1570,7 @@ class StateControlStore:
     def commit_lake_write(self, record: LakeCommitRecord) -> int:
         """Atomically record a Parquet commit: increment generation + watermark."""
         now = _now_iso()
-        with self._connect() as conn, conn:
+        with self._connect_catalog() as conn, conn:
             cursor = conn.execute(
                 """
                 INSERT INTO lake_generations (
@@ -1584,7 +1740,7 @@ class StateControlStore:
         """Record an ingestion run without advancing business watermark."""
         resolved_run_id = record.run_id or uuid.uuid4().hex
         now = _now_iso()
-        with self._connect() as conn, conn:
+        with self._connect_catalog() as conn, conn:
             conn.execute(
                 """
                 INSERT INTO ingestion_runs (
@@ -1670,7 +1826,7 @@ class StateControlStore:
         partition_key: str | None = None,
     ) -> int:
         """Return latest ``lake_generation_id`` globally, per dataset, or partition."""
-        with self._connect(readonly=True) as conn:
+        with self._connect_catalog(readonly=True) as conn:
             row = conn.execute(
                 """
                 SELECT COALESCE(MAX(lake_generation_id), 0) AS max_gen
@@ -1684,7 +1840,7 @@ class StateControlStore:
 
     def partition_generations(self, dataset_key: str) -> dict[str, int]:
         """Return ``{partition_key: max_lake_generation_id}`` for cache refresh."""
-        with self._connect(readonly=True) as conn:
+        with self._connect_catalog(readonly=True) as conn:
             rows = conn.execute(
                 """
                 SELECT partition_key, MAX(lake_generation_id) AS max_gen
@@ -1698,7 +1854,7 @@ class StateControlStore:
 
     def latest_partition_checksums(self, dataset_key: str) -> dict[str, str]:
         """Return latest committed SHA-256 checksum per partition for a dataset."""
-        with self._connect(readonly=True) as conn:
+        with self._connect_catalog(readonly=True) as conn:
             rows = conn.execute(
                 """
                 SELECT g.partition_key, g.checksum_sha256
@@ -1718,8 +1874,8 @@ class StateControlStore:
         return {str(row["partition_key"]): str(row["checksum_sha256"]) for row in rows}
 
     def load_bootstrap_checkpoint(self) -> set[str]:
-        """Load persisted completed bootstrap partition tokens from ``state_root``."""
-        checkpoint_path = self._state_root / _BOOTSTRAP_CHECKPOINT_FILENAME
+        """Load persisted completed bootstrap partition tokens from ``catalog/``."""
+        checkpoint_path = self._checkpoint_path
         if not checkpoint_path.exists():
             return set()
         raw_obj: object = orjson.loads(checkpoint_path.read_bytes())
@@ -1732,11 +1888,12 @@ class StateControlStore:
         return {str(item) for item in cast(list[object], items)}
 
     def save_bootstrap_checkpoint(self, completed: Iterable[str]) -> None:
-        """Atomically persist completed bootstrap partition tokens in ``state_root``."""
-        checkpoint_path = self._state_root / _BOOTSTRAP_CHECKPOINT_FILENAME
+        """Atomically persist completed bootstrap partition tokens in ``catalog/``."""
+        checkpoint_path = self._checkpoint_path
+        checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
         payload = orjson.dumps({"completed": sorted(set(completed))})
         fd, tmp_name = tempfile.mkstemp(
-            dir=self._state_root,
+            dir=checkpoint_path.parent,
             prefix=f".{_BOOTSTRAP_CHECKPOINT_FILENAME}.",
             suffix=".tmp",
         )
@@ -1750,12 +1907,11 @@ class StateControlStore:
 
     def clear_bootstrap_checkpoint(self) -> None:
         """Delete the bootstrap checkpoint file if present."""
-        checkpoint_path = self._state_root / _BOOTSTRAP_CHECKPOINT_FILENAME
-        checkpoint_path.unlink(missing_ok=True)
+        self._checkpoint_path.unlink(missing_ok=True)
 
     def get_watermark(self, dataset_key: str) -> DatasetWatermarkRow | None:
         """Read one dataset watermark row."""
-        with self._connect(readonly=True) as conn:
+        with self._connect_catalog(readonly=True) as conn:
             row = conn.execute(
                 "SELECT * FROM dataset_watermarks WHERE dataset_key = ?",
                 (dataset_key,),
@@ -1766,7 +1922,7 @@ class StateControlStore:
 
     def list_watermarks(self) -> list[DatasetWatermarkRow]:
         """Return all dataset watermarks ordered by wave and dataset key."""
-        with self._connect(readonly=True) as conn:
+        with self._connect_catalog(readonly=True) as conn:
             rows = conn.execute(
                 "SELECT * FROM dataset_watermarks ORDER BY wave ASC, dataset_key ASC"
             ).fetchall()
@@ -1795,7 +1951,7 @@ class StateControlStore:
         limit: int = 50,
     ) -> list[IngestionRunRow]:
         """List recent ingestion runs ordered newest first."""
-        with self._connect(readonly=True) as conn:
+        with self._connect_catalog(readonly=True) as conn:
             rows = conn.execute(
                 """
                 SELECT * FROM ingestion_runs
@@ -1831,7 +1987,7 @@ class StateControlStore:
     def record_dq_anomaly(self, record: DQAnomalyInput) -> int:
         """Insert a structured DQ anomaly into ``dq_anomalies``."""
         now = _now_iso()
-        with self._connect() as conn, conn:
+        with self._connect_catalog() as conn, conn:
             cursor = conn.execute(
                 """
                 INSERT INTO dq_anomalies (
@@ -1861,7 +2017,7 @@ class StateControlStore:
         limit: int = 200,
     ) -> list[DQAnomalyRow]:
         """List DQ anomalies ordered newest first."""
-        with self._connect(readonly=True) as conn:
+        with self._connect_catalog(readonly=True) as conn:
             rows = conn.execute(
                 """
                 SELECT * FROM dq_anomalies
@@ -1900,7 +2056,7 @@ class StateControlStore:
         limit: int = 100,
     ) -> list[HistoricalDriftRow]:
         """List historical drift log records ordered newest first."""
-        with self._connect(readonly=True) as conn:
+        with self._connect_catalog(readonly=True) as conn:
             rows = conn.execute(
                 """
                 SELECT * FROM historical_drift_log
@@ -1930,8 +2086,322 @@ class StateControlStore:
         return result
 
     # ------------------------------------------------------------------
-    # Strategy trial counter (DSR cumulative trial tracking)
+    # Alert Dispatch Deduplication Log (lake_catalog.sqlite)
     # ------------------------------------------------------------------
+
+    def has_alert_dispatched_for_day(
+        self,
+        *,
+        rule_key: str,
+        subject_key: str,
+        trade_date: str,
+        channel: str | None = None,
+        statuses: Sequence[str] = _DELIVERED_ALERT_STATUSES,
+    ) -> bool:
+        """Return whether an alert was already sent for ``(rule, subject, day)``."""
+        if not statuses:
+            return False
+        statuses_json = json.dumps(list(statuses))
+        with self._connect_catalog(readonly=True) as conn:
+            row = conn.execute(
+                """
+                SELECT 1
+                FROM alert_dispatch_log
+                WHERE rule_key = ?
+                  AND subject_key = ?
+                  AND trade_date = ?
+                  AND (? IS NULL OR channel = ?)
+                  AND status IN (SELECT value FROM json_each(?))
+                LIMIT 1
+                """,
+                (rule_key, subject_key, trade_date, channel, channel, statuses_json),
+            ).fetchone()
+        return row is not None
+
+    def is_alert_in_cooldown(
+        self,
+        *,
+        rule_key: str,
+        subject_key: str,
+        channel: str,
+        cooldown_minutes: int,
+        now: datetime | None = None,
+        statuses: Sequence[str] = _DELIVERED_ALERT_STATUSES,
+    ) -> bool:
+        """Return whether ``(rule, subject, channel)`` is inside its cooldown."""
+        if cooldown_minutes <= 0 or not statuses:
+            return False
+        reference_now = (now or datetime.now(UTC)).astimezone(UTC)
+        statuses_json = json.dumps(list(statuses))
+        with self._connect_catalog(readonly=True) as conn:
+            row = conn.execute(
+                """
+                SELECT dispatched_at
+                FROM alert_dispatch_log
+                WHERE rule_key = ?
+                  AND subject_key = ?
+                  AND channel = ?
+                  AND status IN (SELECT value FROM json_each(?))
+                ORDER BY dispatch_id DESC
+                LIMIT 1
+                """,
+                (rule_key, subject_key, channel, statuses_json),
+            ).fetchone()
+        if row is None:
+            return False
+        raw_ts = str(row["dispatched_at"])
+        try:
+            last_dt = datetime.fromisoformat(raw_ts)
+        except ValueError:
+            return False
+        if last_dt.tzinfo is None:
+            last_dt = last_dt.replace(tzinfo=UTC)
+        elapsed = reference_now - last_dt.astimezone(UTC)
+        return elapsed < timedelta(minutes=cooldown_minutes)
+
+    def record_alert_dispatch(
+        self,
+        entry: AlertDispatchLogInput,
+    ) -> AlertDispatchLogRow:
+        """Append one alert dispatch log entry and return the persisted row."""
+        rule_key = entry.rule_key.strip()
+        subject_key = entry.subject_key.strip()
+        trade_date = entry.trade_date.strip()
+        channel = entry.channel.strip()
+        if not rule_key or not subject_key or not trade_date or not channel:
+            msg = "rule_key, subject_key, trade_date, and channel must be non-empty"
+            raise ValueError(msg)
+        dispatched_at = (entry.dispatched_at or _now_iso()).strip()
+        with self._connect_catalog() as conn, conn:
+            cur = conn.execute(
+                """
+                INSERT INTO alert_dispatch_log (
+                    rule_key, subject_key, trade_date, channel,
+                    severity, status, title, body, dispatched_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    rule_key,
+                    subject_key,
+                    trade_date,
+                    channel,
+                    entry.severity.strip() or "info",
+                    entry.status.strip() or "unknown",
+                    entry.title,
+                    entry.body,
+                    dispatched_at,
+                ),
+            )
+            dispatch_id = int(cur.lastrowid or 0)
+        return AlertDispatchLogRow(
+            dispatch_id=dispatch_id,
+            rule_key=rule_key,
+            subject_key=subject_key,
+            trade_date=trade_date,
+            channel=channel,
+            severity=entry.severity.strip() or "info",
+            status=entry.status.strip() or "unknown",
+            title=entry.title,
+            body=entry.body,
+            dispatched_at=dispatched_at,
+        )
+
+    def list_alert_dispatch_log(
+        self,
+        *,
+        rule_key: str | None = None,
+        subject_key: str | None = None,
+        trade_date: str | None = None,
+        channel: str | None = None,
+        limit: int = 100,
+    ) -> list[AlertDispatchLogRow]:
+        """Return recent alert dispatch history ordered newest-first."""
+        with self._connect_catalog(readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT dispatch_id, rule_key, subject_key, trade_date, channel,
+                       severity, status, title, body, dispatched_at
+                FROM alert_dispatch_log
+                WHERE (? IS NULL OR rule_key = ?)
+                  AND (? IS NULL OR subject_key = ?)
+                  AND (? IS NULL OR trade_date = ?)
+                  AND (? IS NULL OR channel = ?)
+                ORDER BY dispatch_id DESC
+                LIMIT ?
+                """,
+                (
+                    rule_key,
+                    rule_key,
+                    subject_key,
+                    subject_key,
+                    trade_date,
+                    trade_date,
+                    channel,
+                    channel,
+                    max(1, int(limit)),
+                ),
+            ).fetchall()
+        return [_row_to_alert_dispatch_log(row) for row in rows]
+
+
+class WorkstationResearchStatePort(Protocol):
+    """Port for RPO=0 user-authored research/veto tables in workstation.sqlite."""
+
+    def record_strategy_trials(
+        self,
+        strategy_family: str,
+        sharpes: Sequence[float],
+        *,
+        increment_count: int | None = None,
+    ) -> StrategyTrialCounterRow:
+        """Atomically increment cumulative trial count and append Sharpe samples."""
+        ...
+
+    def get_strategy_trial_counter(
+        self,
+        strategy_family: str,
+    ) -> StrategyTrialCounterRow | None:
+        """Return persisted trial counter for ``strategy_family`` if present."""
+        ...
+
+    def list_strategy_trial_counters(
+        self,
+        *,
+        limit: int = 100,
+    ) -> list[StrategyTrialCounterRow]:
+        """List strategy trial counters ordered by most recently updated."""
+        ...
+
+    def record_signal_veto(self, veto: SignalVetoInput) -> SignalVetoRow:
+        """Persist or update one user signal veto with PA/ICT/Wyckoff reason."""
+        ...
+
+    def list_signal_vetoes(
+        self,
+        *,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        strategy_id: str | None = None,
+        account_id: str | None = None,
+        include_unscoped: bool = False,
+        limit: int = 200,
+    ) -> list[SignalVetoRow]:
+        """List persisted signal vetoes filtered by optional date/strategy/account."""
+        ...
+
+    def delete_signal_vetoes(
+        self,
+        *,
+        signal_date: date,
+        instrument_id: int,
+        account_id: str | None = None,
+    ) -> int:
+        """Delete recorded signal vetoes matching date, instrument, and account."""
+        ...
+
+    def upsert_custom_factor(self, entry: CustomFactorInput) -> CustomFactorRow:
+        """Create or update a persistent custom factor expression."""
+        ...
+
+    def get_custom_factor(self, factor_id: str) -> CustomFactorRow | None:
+        """Fetch one persisted custom factor by id."""
+        ...
+
+    def list_custom_factors(
+        self,
+        *,
+        asset_class: Literal["stock", "etf"] | None = None,
+    ) -> list[CustomFactorRow]:
+        """List persistent custom factors ordered newest-first."""
+        ...
+
+    def delete_custom_factor(self, factor_id: str) -> bool:
+        """Delete one persisted custom factor by id."""
+        ...
+
+    def upsert_external_signal(
+        self,
+        entry: ExternalAlphaSignalInput,
+    ) -> ExternalAlphaSignalRow:
+        """Register or update a PIT-validated external alpha signal table."""
+        ...
+
+    def get_external_signal(self, signal_name: str) -> ExternalAlphaSignalRow | None:
+        """Fetch one registered external alpha signal by name."""
+        ...
+
+    def list_external_signals(self) -> list[ExternalAlphaSignalRow]:
+        """List all registered external alpha signals ordered by name."""
+        ...
+
+    def delete_external_signal(self, signal_name: str) -> bool:
+        """Unregister an external alpha signal without deleting user files on disk."""
+        ...
+
+
+class SQLiteWorkstationResearchStateStore:
+    """
+    RPO=0 SQLite store for user-authored research/veto tables in workstation.sqlite.
+
+    Covers ``strategy_trial_counter``, ``signal_vetoes``, ``custom_factors``,
+    and ``external_alpha_signals``.
+    """
+
+    def __init__(self, target: SQLitePool | Path) -> None:
+        if isinstance(target, Path):
+            self._pool: SQLitePool | None = None
+            self._db_path: Path | None = target.expanduser()
+            self._db_path.parent.mkdir(parents=True, exist_ok=True)
+            self.init_schema()
+        else:
+            self._pool = target
+            self._db_path = None
+
+    @contextmanager
+    def _connection(self, *, readonly: bool = False) -> Generator[sqlite3.Connection]:
+        if self._pool is not None:
+            conn = self._pool.get_connection()
+            yield conn
+            return
+        if self._db_path is None:
+            msg = "SQLiteWorkstationResearchStateStore missing pool and db_path"
+            raise RuntimeError(msg)
+        with _open_sqlite_path(self._db_path, readonly=readonly) as conn:
+            yield conn
+
+    @contextmanager
+    def _write_transaction(self) -> Generator[sqlite3.Connection]:
+        """Acquire an immediate SQLite write lock and always roll back on error."""
+        with self._connection(readonly=False) as conn:
+            started = False
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+                started = True
+            try:
+                yield conn
+            except BaseException:
+                if started and conn.in_transaction:
+                    conn.rollback()
+                raise
+            else:
+                if started and conn.in_transaction:
+                    conn.commit()
+
+    def init_schema(self) -> None:
+        """Ensure the 4 user-authored tables exist on the bound workstation DB."""
+        if self._pool is not None:
+            client = SQLiteClient(self._pool)
+            client.executescript(_WORKSTATION_RESEARCH_STATE_DDL)
+            client.commit()
+            return
+        if self._db_path is None:
+            msg = "SQLiteWorkstationResearchStateStore missing pool and db_path"
+            raise RuntimeError(msg)
+        with _open_sqlite_path(self._db_path) as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.executescript(_WORKSTATION_RESEARCH_STATE_DDL)
+            conn.commit()
 
     def record_strategy_trials(
         self,
@@ -1958,8 +2428,7 @@ class StateControlStore:
         )
         now = datetime.now(UTC).isoformat()
 
-        with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._write_transaction() as conn:
             row = conn.execute(
                 """
                 SELECT trial_count, sharpe_samples_json, best_sharpe
@@ -2005,7 +2474,6 @@ class StateControlStore:
                 """,
                 (family, new_count, samples_json, new_best, now),
             )
-            conn.commit()
 
         return StrategyTrialCounterRow(
             strategy_family=family,
@@ -2020,7 +2488,7 @@ class StateControlStore:
         strategy_family: str,
     ) -> StrategyTrialCounterRow | None:
         """Return persisted trial counter for ``strategy_family`` if present."""
-        with self._connect(readonly=True) as conn:
+        with self._connection(readonly=True) as conn:
             row = conn.execute(
                 """
                 SELECT strategy_family, trial_count, sharpe_samples_json,
@@ -2049,7 +2517,7 @@ class StateControlStore:
         limit: int = 100,
     ) -> list[StrategyTrialCounterRow]:
         """List strategy trial counters ordered by most recently updated."""
-        with self._connect(readonly=True) as conn:
+        with self._connection(readonly=True) as conn:
             rows = conn.execute(
                 """
                 SELECT strategy_family, trial_count, sharpe_samples_json,
@@ -2078,10 +2546,6 @@ class StateControlStore:
             )
         return out
 
-    # ------------------------------------------------------------------
-    # Signal Vetoes (PA/ICT/Wyckoff manual veto evidence for Veto Alpha)
-    # ------------------------------------------------------------------
-
     def record_signal_veto(self, veto: SignalVetoInput) -> SignalVetoRow:
         """Persist or update one user signal veto with PA/ICT/Wyckoff reason."""
         signal_id = veto.signal_id.strip()
@@ -2105,7 +2569,7 @@ class StateControlStore:
         )
         now = _now_iso()
         tags_json = orjson.dumps(list(clean_tags)).decode("utf-8")
-        with self._connect() as conn, conn:
+        with self._write_transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO signal_vetoes (
@@ -2170,7 +2634,7 @@ class StateControlStore:
         start_s = start_date.isoformat() if start_date is not None else None
         end_s = end_date.isoformat() if end_date is not None else None
         unscoped_flag = 1 if include_unscoped else 0
-        with self._connect(readonly=True) as conn:
+        with self._connection(readonly=True) as conn:
             rows = conn.execute(
                 """
                 SELECT veto_id, signal_id, strategy_id, signal_date, instrument_id,
@@ -2212,7 +2676,7 @@ class StateControlStore:
     ) -> int:
         """Delete recorded signal vetoes matching date, instrument, and account."""
         day_s = signal_date.isoformat()
-        with self._connect() as conn, conn:
+        with self._write_transaction() as conn:
             if account_id is not None:
                 cur = conn.execute(
                     """
@@ -2233,286 +2697,6 @@ class StateControlStore:
                 )
             return int(cur.rowcount)
 
-    # ------------------------------------------------------------------
-    # Tiered Alert Preferences & Dispatch Deduplication Log (v2 tables)
-    # ------------------------------------------------------------------
-
-    def get_alert_preference(self, rule_key: str) -> AlertPreferenceRow | None:
-        """Return effective alert preference (persisted override or Q11 default)."""
-        cleaned_key = rule_key.strip()
-        if not cleaned_key:
-            return None
-        with self._connect(readonly=True) as conn:
-            row = conn.execute(
-                """
-                SELECT rule_key, enabled, macos_enabled, email_enabled,
-                       cooldown_minutes, updated_at
-                FROM alert_preferences
-                WHERE rule_key = ?
-                """,
-                (cleaned_key,),
-            ).fetchone()
-        if row is not None:
-            return _row_to_alert_preference(row)
-        default = DEFAULT_ALERT_PREFERENCES.get(cleaned_key)
-        if default is None:
-            return None
-        return AlertPreferenceRow(
-            rule_key=default.rule_key,
-            enabled=default.enabled,
-            macos_enabled=default.macos_enabled,
-            email_enabled=default.email_enabled,
-            cooldown_minutes=default.cooldown_minutes,
-            updated_at=None,
-        )
-
-    def list_alert_preferences(self) -> list[AlertPreferenceRow]:
-        """Return all alert preferences overlaying persisted rows onto Q11 defaults."""
-        with self._connect(readonly=True) as conn:
-            rows = conn.execute(
-                """
-                SELECT rule_key, enabled, macos_enabled, email_enabled,
-                       cooldown_minutes, updated_at
-                FROM alert_preferences
-                ORDER BY rule_key ASC
-                """
-            ).fetchall()
-        persisted = {str(r["rule_key"]): _row_to_alert_preference(r) for r in rows}
-        ordered: list[AlertPreferenceRow] = []
-        for key, default in DEFAULT_ALERT_PREFERENCES.items():
-            if key in persisted:
-                ordered.append(persisted.pop(key))
-            else:
-                ordered.append(
-                    AlertPreferenceRow(
-                        rule_key=default.rule_key,
-                        enabled=default.enabled,
-                        macos_enabled=default.macos_enabled,
-                        email_enabled=default.email_enabled,
-                        cooldown_minutes=default.cooldown_minutes,
-                        updated_at=None,
-                    )
-                )
-        for extra_key in sorted(persisted):
-            ordered.append(persisted[extra_key])
-        return ordered
-
-    def upsert_alert_preferences(
-        self,
-        items: Sequence[AlertPreferenceInput],
-    ) -> list[AlertPreferenceRow]:
-        """Atomically persist one or more alert rule preferences."""
-        if not items:
-            return []
-        now = _now_iso()
-        validated: list[tuple[str, int, int, int, int, str]] = []
-        keys_in_order: list[str] = []
-        for item in items:
-            key = item.rule_key.strip()
-            if not key:
-                msg = "alert preference rule_key must be non-empty"
-                raise ValueError(msg)
-            if item.cooldown_minutes < 0:
-                msg = (
-                    f"cooldown_minutes must be >= 0 for {key!r}, "
-                    f"got {item.cooldown_minutes}"
-                )
-                raise ValueError(msg)
-            keys_in_order.append(key)
-            validated.append(
-                (
-                    key,
-                    1 if item.enabled else 0,
-                    1 if item.macos_enabled else 0,
-                    1 if item.email_enabled else 0,
-                    int(item.cooldown_minutes),
-                    now,
-                )
-            )
-        with self._connect() as conn, conn:
-            conn.executemany(
-                """
-                INSERT INTO alert_preferences (
-                    rule_key, enabled, macos_enabled, email_enabled,
-                    cooldown_minutes, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(rule_key) DO UPDATE SET
-                    enabled = excluded.enabled,
-                    macos_enabled = excluded.macos_enabled,
-                    email_enabled = excluded.email_enabled,
-                    cooldown_minutes = excluded.cooldown_minutes,
-                    updated_at = excluded.updated_at
-                """,
-                validated,
-            )
-            fetched = conn.execute(
-                """
-                SELECT rule_key, enabled, macos_enabled, email_enabled,
-                       cooldown_minutes, updated_at
-                FROM alert_preferences
-                WHERE rule_key IN (SELECT value FROM json_each(?))
-                """,
-                (json.dumps(list(dict.fromkeys(keys_in_order))),),
-            ).fetchall()
-        by_key = {str(r["rule_key"]): _row_to_alert_preference(r) for r in fetched}
-        return [by_key[key] for key in dict.fromkeys(keys_in_order) if key in by_key]
-
-    def has_alert_dispatched_for_day(
-        self,
-        *,
-        rule_key: str,
-        subject_key: str,
-        trade_date: str,
-        channel: str | None = None,
-        statuses: Sequence[str] = _DELIVERED_ALERT_STATUSES,
-    ) -> bool:
-        """Return whether an alert was already sent for ``(rule, subject, day)``."""
-        if not statuses:
-            return False
-        statuses_json = json.dumps(list(statuses))
-        with self._connect(readonly=True) as conn:
-            row = conn.execute(
-                """
-                SELECT 1
-                FROM alert_dispatch_log
-                WHERE rule_key = ?
-                  AND subject_key = ?
-                  AND trade_date = ?
-                  AND (? IS NULL OR channel = ?)
-                  AND status IN (SELECT value FROM json_each(?))
-                LIMIT 1
-                """,
-                (rule_key, subject_key, trade_date, channel, channel, statuses_json),
-            ).fetchone()
-        return row is not None
-
-    def is_alert_in_cooldown(
-        self,
-        *,
-        rule_key: str,
-        subject_key: str,
-        channel: str,
-        cooldown_minutes: int,
-        now: datetime | None = None,
-        statuses: Sequence[str] = _DELIVERED_ALERT_STATUSES,
-    ) -> bool:
-        """Return whether ``(rule, subject, channel)`` is inside its cooldown."""
-        if cooldown_minutes <= 0 or not statuses:
-            return False
-        reference_now = (now or datetime.now(UTC)).astimezone(UTC)
-        statuses_json = json.dumps(list(statuses))
-        with self._connect(readonly=True) as conn:
-            row = conn.execute(
-                """
-                SELECT dispatched_at
-                FROM alert_dispatch_log
-                WHERE rule_key = ?
-                  AND subject_key = ?
-                  AND channel = ?
-                  AND status IN (SELECT value FROM json_each(?))
-                ORDER BY dispatch_id DESC
-                LIMIT 1
-                """,
-                (rule_key, subject_key, channel, statuses_json),
-            ).fetchone()
-        if row is None:
-            return False
-        raw_ts = str(row["dispatched_at"])
-        try:
-            last_dt = datetime.fromisoformat(raw_ts)
-        except ValueError:
-            return False
-        if last_dt.tzinfo is None:
-            last_dt = last_dt.replace(tzinfo=UTC)
-        elapsed = reference_now - last_dt.astimezone(UTC)
-        return elapsed < timedelta(minutes=cooldown_minutes)
-
-    def record_alert_dispatch(
-        self,
-        entry: AlertDispatchLogInput,
-    ) -> AlertDispatchLogRow:
-        """Append one alert dispatch log entry and return the persisted row."""
-        rule_key = entry.rule_key.strip()
-        subject_key = entry.subject_key.strip()
-        trade_date = entry.trade_date.strip()
-        channel = entry.channel.strip()
-        if not rule_key or not subject_key or not trade_date or not channel:
-            msg = "rule_key, subject_key, trade_date, and channel must be non-empty"
-            raise ValueError(msg)
-        dispatched_at = (entry.dispatched_at or _now_iso()).strip()
-        with self._connect() as conn, conn:
-            cur = conn.execute(
-                """
-                INSERT INTO alert_dispatch_log (
-                    rule_key, subject_key, trade_date, channel,
-                    severity, status, title, body, dispatched_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    rule_key,
-                    subject_key,
-                    trade_date,
-                    channel,
-                    entry.severity.strip() or "info",
-                    entry.status.strip() or "unknown",
-                    entry.title,
-                    entry.body,
-                    dispatched_at,
-                ),
-            )
-            dispatch_id = int(cur.lastrowid or 0)
-        return AlertDispatchLogRow(
-            dispatch_id=dispatch_id,
-            rule_key=rule_key,
-            subject_key=subject_key,
-            trade_date=trade_date,
-            channel=channel,
-            severity=entry.severity.strip() or "info",
-            status=entry.status.strip() or "unknown",
-            title=entry.title,
-            body=entry.body,
-            dispatched_at=dispatched_at,
-        )
-
-    def list_alert_dispatch_log(
-        self,
-        *,
-        rule_key: str | None = None,
-        subject_key: str | None = None,
-        trade_date: str | None = None,
-        channel: str | None = None,
-        limit: int = 100,
-    ) -> list[AlertDispatchLogRow]:
-        """Return recent alert dispatch history ordered newest-first."""
-        with self._connect(readonly=True) as conn:
-            rows = conn.execute(
-                """
-                SELECT dispatch_id, rule_key, subject_key, trade_date, channel,
-                       severity, status, title, body, dispatched_at
-                FROM alert_dispatch_log
-                WHERE (? IS NULL OR rule_key = ?)
-                  AND (? IS NULL OR subject_key = ?)
-                  AND (? IS NULL OR trade_date = ?)
-                  AND (? IS NULL OR channel = ?)
-                ORDER BY dispatch_id DESC
-                LIMIT ?
-                """,
-                (
-                    rule_key,
-                    rule_key,
-                    subject_key,
-                    subject_key,
-                    trade_date,
-                    trade_date,
-                    channel,
-                    channel,
-                    max(1, int(limit)),
-                ),
-            ).fetchall()
-        return [_row_to_alert_dispatch_log(row) for row in rows]
-
-    # ── Custom Factor Library (ditto.sqlite v3) ──────────────────────
-
     def upsert_custom_factor(self, entry: CustomFactorInput) -> CustomFactorRow:
         """Create or update a persistent custom factor expression."""
         cleaned_name = entry.name.strip()
@@ -2528,7 +2712,7 @@ class StateControlStore:
             else f"cf_{uuid.uuid4().hex[:12]}"
         )
         tags_json = json.dumps([t.strip() for t in entry.tags if t.strip()])
-        with self._connect() as conn:
+        with self._write_transaction() as conn:
             has_explicit_id = bool(entry.factor_id and entry.factor_id.strip())
             if has_explicit_id:
                 existing = conn.execute(
@@ -2595,7 +2779,6 @@ class StateControlStore:
                     now,
                 ),
             )
-            conn.commit()
             row = conn.execute(
                 """
                 SELECT factor_id, name, expression, asset_class, category,
@@ -2612,7 +2795,7 @@ class StateControlStore:
 
     def get_custom_factor(self, factor_id: str) -> CustomFactorRow | None:
         """Fetch one persisted custom factor by id."""
-        with self._connect(readonly=True) as conn:
+        with self._connection(readonly=True) as conn:
             row = conn.execute(
                 """
                 SELECT factor_id, name, expression, asset_class, category,
@@ -2631,7 +2814,7 @@ class StateControlStore:
         asset_class: Literal["stock", "etf"] | None = None,
     ) -> list[CustomFactorRow]:
         """List persistent custom factors ordered newest-first."""
-        with self._connect(readonly=True) as conn:
+        with self._connection(readonly=True) as conn:
             rows = conn.execute(
                 """
                 SELECT factor_id, name, expression, asset_class, category,
@@ -2647,15 +2830,12 @@ class StateControlStore:
 
     def delete_custom_factor(self, factor_id: str) -> bool:
         """Delete one persisted custom factor by id."""
-        with self._connect() as conn:
+        with self._write_transaction() as conn:
             cursor = conn.execute(
                 "DELETE FROM custom_factors WHERE factor_id = ?",
                 (factor_id.strip(),),
             )
-            conn.commit()
             return cursor.rowcount > 0
-
-    # ── External Alpha Signal Registry (ditto.sqlite v3) ─────────────
 
     def upsert_external_signal(
         self,
@@ -2669,7 +2849,7 @@ class StateControlStore:
         if not cleaned_path:
             raise ValueError("external storage_path must be non-empty")
         now = _now_iso()
-        with self._connect() as conn:
+        with self._write_transaction() as conn:
             existing = conn.execute(
                 """
                 SELECT registered_at
@@ -2721,7 +2901,6 @@ class StateControlStore:
                     now,
                 ),
             )
-            conn.commit()
             row = conn.execute(
                 """
                 SELECT signal_name, storage_path, file_format, asset_class, description,
@@ -2740,7 +2919,7 @@ class StateControlStore:
 
     def get_external_signal(self, signal_name: str) -> ExternalAlphaSignalRow | None:
         """Fetch one registered external alpha signal by name."""
-        with self._connect(readonly=True) as conn:
+        with self._connection(readonly=True) as conn:
             row = conn.execute(
                 """
                 SELECT signal_name, storage_path, file_format, asset_class, description,
@@ -2755,7 +2934,7 @@ class StateControlStore:
 
     def list_external_signals(self) -> list[ExternalAlphaSignalRow]:
         """List all registered external alpha signals ordered by name."""
-        with self._connect(readonly=True) as conn:
+        with self._connection(readonly=True) as conn:
             rows = conn.execute(
                 """
                 SELECT signal_name, storage_path, file_format, asset_class, description,
@@ -2769,13 +2948,21 @@ class StateControlStore:
 
     def delete_external_signal(self, signal_name: str) -> bool:
         """Unregister an external alpha signal without deleting user files on disk."""
-        with self._connect() as conn:
+        with self._write_transaction() as conn:
             cursor = conn.execute(
                 "DELETE FROM external_alpha_signals WHERE signal_name = ?",
                 (signal_name.strip(),),
             )
-            conn.commit()
             return cursor.rowcount > 0
+
+
+def workstation_research_state_for_root(
+    state_root: Path,
+) -> SQLiteWorkstationResearchStateStore:
+    """Open the RPO=0 research/veto store under ``workstation/workstation.sqlite``."""
+    return SQLiteWorkstationResearchStateStore(
+        state_root.expanduser() / "workstation" / "workstation.sqlite"
+    )
 
 
 class AlertPreferencesStorePort(Protocol):
@@ -2798,7 +2985,7 @@ class AlertPreferencesStorePort(Protocol):
 
 
 class SQLiteAlertPreferencesStore:
-    """SQLitePool-backed alert preferences store bound to ``trading.sqlite``."""
+    """SQLitePool- or Path-backed alert preferences store on workstation.sqlite."""
 
     _DDL: Final[str] = """
     CREATE TABLE IF NOT EXISTS alert_preferences (
@@ -2811,29 +2998,76 @@ class SQLiteAlertPreferencesStore:
     );
     """
 
-    def __init__(self, pool: SQLitePool) -> None:
-        self._pool = pool
-        self._client = SQLiteClient(pool)
+    def __init__(self, target: SQLitePool | Path) -> None:
+        if isinstance(target, Path):
+            self._pool: SQLitePool | None = None
+            self._db_path: Path | None = target.expanduser()
+            self._db_path.parent.mkdir(parents=True, exist_ok=True)
+            self.init_schema()
+        else:
+            self._pool = target
+            self._db_path = None
+
+    @contextmanager
+    def _connection(self, *, readonly: bool = False) -> Generator[sqlite3.Connection]:
+        if self._pool is not None:
+            yield self._pool.get_connection()
+            return
+        if self._db_path is None:
+            msg = "SQLiteAlertPreferencesStore missing pool and db_path"
+            raise RuntimeError(msg)
+        with _open_sqlite_path(self._db_path, readonly=readonly) as conn:
+            yield conn
+
+    @contextmanager
+    def _write_transaction(self) -> Generator[sqlite3.Connection]:
+        """Acquire an immediate SQLite write lock and always roll back on error."""
+        with self._connection(readonly=False) as conn:
+            started = False
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+                started = True
+            try:
+                yield conn
+            except BaseException:
+                if started and conn.in_transaction:
+                    conn.rollback()
+                raise
+            else:
+                if started and conn.in_transaction:
+                    conn.commit()
 
     def init_schema(self) -> None:
-        """Ensure ``alert_preferences`` table exists on the bound pool."""
-        self._client.executescript(self._DDL)
-        self._client.commit()
+        """Ensure ``alert_preferences`` table exists on the bound workstation DB."""
+        if self._pool is not None:
+            client = SQLiteClient(self._pool)
+            client.executescript(self._DDL)
+            client.commit()
+            return
+        if self._db_path is None:
+            msg = "SQLiteAlertPreferencesStore missing pool and db_path"
+            raise RuntimeError(msg)
+        with _open_sqlite_path(self._db_path) as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.executescript(self._DDL)
+            conn.commit()
 
     def get_alert_preference(self, rule_key: str) -> AlertPreferenceRow | None:
         """Return effective alert preference (persisted override or Q11 default)."""
         cleaned_key = rule_key.strip()
         if not cleaned_key:
             return None
-        row = self._client.fetchone(
-            """
-            SELECT rule_key, enabled, macos_enabled, email_enabled,
-                   cooldown_minutes, updated_at
-            FROM alert_preferences
-            WHERE rule_key = ?
-            """,
-            (cleaned_key,),
-        )
+        with self._connection(readonly=True) as conn:
+            row = conn.execute(
+                """
+                SELECT rule_key, enabled, macos_enabled, email_enabled,
+                       cooldown_minutes, updated_at
+                FROM alert_preferences
+                WHERE rule_key = ?
+                """,
+                (cleaned_key,),
+            ).fetchone()
         if row is not None:
             return _row_to_alert_preference(row)
         default = DEFAULT_ALERT_PREFERENCES.get(cleaned_key)
@@ -2850,14 +3084,15 @@ class SQLiteAlertPreferencesStore:
 
     def list_alert_preferences(self) -> list[AlertPreferenceRow]:
         """Return all alert preferences overlaying persisted rows onto Q11 defaults."""
-        rows = self._client.fetchall(
-            """
-            SELECT rule_key, enabled, macos_enabled, email_enabled,
-                   cooldown_minutes, updated_at
-            FROM alert_preferences
-            ORDER BY rule_key ASC
-            """
-        )
+        with self._connection(readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT rule_key, enabled, macos_enabled, email_enabled,
+                       cooldown_minutes, updated_at
+                FROM alert_preferences
+                ORDER BY rule_key ASC
+                """
+            ).fetchall()
         persisted = {str(r["rule_key"]): _row_to_alert_preference(r) for r in rows}
         ordered: list[AlertPreferenceRow] = []
         for key, default in DEFAULT_ALERT_PREFERENCES.items():
@@ -2910,8 +3145,7 @@ class SQLiteAlertPreferencesStore:
                     now,
                 )
             )
-        conn = self._pool.get_connection()
-        with conn:
+        with self._write_transaction() as conn:
             conn.executemany(
                 """
                 INSERT INTO alert_preferences (
@@ -2938,6 +3172,13 @@ class SQLiteAlertPreferencesStore:
             ).fetchall()
         by_key = {str(r["rule_key"]): _row_to_alert_preference(r) for r in fetched}
         return [by_key[key] for key in dict.fromkeys(keys_in_order) if key in by_key]
+
+
+def alert_preferences_for_root(state_root: Path) -> SQLiteAlertPreferencesStore:
+    """Open the RPO=0 alert preferences store under ``workstation.sqlite``."""
+    return SQLiteAlertPreferencesStore(
+        state_root.expanduser() / "workstation" / "workstation.sqlite"
+    )
 
 
 def _row_to_alert_preference(

@@ -84,7 +84,7 @@ def _infer_board(ts_code: str, asset_class: str, explicit: str | None) -> str | 
 
 
 def _store(state_root: Path) -> StateControlStore:
-    return StateControlStore(state_root / "state")
+    return StateControlStore(state_root)
 
 
 def _writer(state_root: Path, store: StateControlStore) -> LakePartitionWriter:

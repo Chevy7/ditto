@@ -35,9 +35,8 @@ _NOW = datetime(2025, 3, 1, 16, 0, tzinfo=UTC)
 
 
 def _seed_n1b_lake(state_root: Path) -> list[date]:
-    state_dir = state_root / "state"
     lake_dir = state_root / "lake"
-    store = StateControlStore(state_dir)
+    store = StateControlStore(state_root)
     writer = LakePartitionWriter(lake_root=lake_dir, control_store=store)
 
     days: list[date] = []
@@ -182,9 +181,11 @@ def n1b_client(
     monkeypatch.setenv("DITTO_STATE_ROOT", str(state))
     monkeypatch.setenv("DITTO_CACHE_ROOT", str(cache))
     monkeypatch.setenv("DITTO_LOG_DIR", str(logs))
-    monkeypatch.setenv("SQLITE_PATH", str(state / "metadata" / "metadata.sqlite"))
+    monkeypatch.delenv("SQLITE_PATH", raising=False)
+    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     monkeypatch.setenv(
-        "DITTO_TRADING_SQLITE_PATH", str(state / "trading" / "trading.sqlite")
+        "DITTO_WORKSTATION_SQLITE_PATH",
+        str(state / "workstation" / "workstation.sqlite"),
     )
     monkeypatch.setenv("TUSHARE_HTTP_BASE_URL", "http://127.0.0.1:9/disabled")
     monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
@@ -311,7 +312,7 @@ def _seed_n1b_accounts_strategy_and_signals(
     )
     assert r_act.status_code == 200, r_act.text
 
-    pool = SQLitePool(str(state_root / "metadata" / "metadata.sqlite"))
+    pool = SQLitePool(str(state_root / "workstation" / "workstation.sqlite"))
     try:
         sig_store = SQLiteEodSignalV3Store(pool)
         sig_store.init_schema()

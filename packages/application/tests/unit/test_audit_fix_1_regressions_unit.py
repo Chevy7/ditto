@@ -80,6 +80,7 @@ from ditto_data.state.control_store import (
     InstrumentMasterRow,
     SignalVetoInput,
     StateControlStore,
+    workstation_research_state_for_root,
 )
 from ditto_execution.contracts import SignalExecutionPlanRecord
 from ditto_execution.di import initialize_execution_storage
@@ -410,7 +411,8 @@ def test_n3_signal_plan_book_with_executed_at_and_unveto_clears_control_veto(
 ) -> None:
     """N3-4 & N3-5: book accepts edited executed_at; unveto deletes signal_vetoes."""
     pool = _make_trading_pool(tmp_path)
-    control_store = StateControlStore(tmp_path / "state")
+    control_store = StateControlStore(tmp_path)
+    workstation_state = workstation_research_state_for_root(control_store.state_root)
     try:
         client = SQLiteClient(pool)
         plan_store = SqliteSignalExecutionPlanStore(client, ensure_schema=False)
@@ -444,6 +446,7 @@ def test_n3_signal_plan_book_with_executed_at_and_unveto_clears_control_veto(
                 journal=journal,
             ),
             control_store=control_store,
+            workstation_state=workstation_state,
             clock=lambda: now,
         )
         plan = SignalExecutionPlanRecord(
@@ -508,7 +511,7 @@ def test_n3_signal_plan_book_with_executed_at_and_unveto_clears_control_veto(
         )
         plan_store.save_plan(plan2)
         svc.veto_plan("plan-n3-veto")
-        control_store.record_signal_veto(
+        workstation_state.record_signal_veto(
             SignalVetoInput(
                 signal_id="sig-1",
                 strategy_id="strat-1",
@@ -524,10 +527,10 @@ def test_n3_signal_plan_book_with_executed_at_and_unveto_clears_control_veto(
                 account_id="manual-n3",
             )
         )
-        assert len(control_store.list_signal_vetoes()) == 1
+        assert len(workstation_state.list_signal_vetoes()) == 1
         restored = svc.unveto_plan("plan-n3-veto")
         assert restored.plan.status == "pending"
-        assert control_store.list_signal_vetoes() == []
+        assert workstation_state.list_signal_vetoes() == []
     finally:
         pool.close_all()
 
@@ -537,7 +540,7 @@ def test_n3_calendar_aliases_skip_vetoed_plans_and_blind_replay_draft_step(
 ) -> None:
     """N3-3 & N3-7: Calendar group aliases & skipping vetoed plans; draft_step_index."""
     pool = _make_trading_pool(tmp_path)
-    control_store = StateControlStore(tmp_path / "state")
+    control_store = StateControlStore(tmp_path)
     try:
         client = SQLiteClient(pool)
         market_store = SqliteMarketWorkspaceStore(client, ensure_schema=False)
@@ -1624,15 +1627,19 @@ def test_wave2_rebalance_sync_capital_and_peak_close_helpers(
         pool.close_all()
 
 
-def test_providers_lake_v2_track1_member_returns_loader() -> None:
+def test_providers_lake_v2_track1_member_returns_loader(tmp_path: Path) -> None:
     """Cover AppLakeV2Provider track-1 member returns loader paths."""
     from types import SimpleNamespace
 
     from ditto_application.providers_lake_v2 import AppLakeV2Provider
+    from ditto_data.state.control_store import SQLiteAlertPreferencesStore
 
     provider = AppLakeV2Provider()
-    default_store = MagicMock()
-    assert provider.alert_preferences_store(default_store) is default_store
+    default_store = StateControlStore(tmp_path)
+    assert isinstance(
+        provider.alert_preferences_store(default_store),
+        SQLiteAlertPreferencesStore,
+    )
     strategy_store = MagicMock()
     strategy_store.get_active.return_value = SimpleNamespace(version=2)
     stores = Wave2AutomationStores(

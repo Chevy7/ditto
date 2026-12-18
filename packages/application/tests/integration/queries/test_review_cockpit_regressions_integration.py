@@ -102,6 +102,7 @@ from ditto_data.state.control_store import (
     InstrumentMasterRow,
     SignalVetoInput,
     StateControlStore,
+    workstation_research_state_for_root,
 )
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
@@ -1014,7 +1015,7 @@ def _seed_cockpit_ledger_and_metadata(
             ),
         )
     )
-    control.record_signal_veto(
+    workstation_research_state_for_root(control.state_root).record_signal_veto(
         SignalVetoInput(
             signal_id="sig-unscoped",
             strategy_id="s1",
@@ -1585,7 +1586,7 @@ def test_all_manual_isolates_fifo_handles_transfer_out_and_expands_metadata(
             created_at=_NOW,
             evidence_ids=(f"manual-history:sha256:{'a' * 64}",),
         )
-        control.record_signal_veto(
+        workstation_research_state_for_root(control.state_root).record_signal_veto(
             SignalVetoInput(
                 signal_id="sig-ma-1",
                 strategy_id="strat-1",

@@ -413,7 +413,7 @@ async def test_scheduler_state_interleaving_future_date_prior_dq_and_heartbeat(
 
         # Both wave3 completion and updated DQ cursor survive in state file.
         persisted = json.loads(
-            (tmp_path / "state" / "scheduler_state.json").read_text(encoding="utf-8")
+            (tmp_path / "runtime" / "scheduler_state.json").read_text(encoding="utf-8")
         )
         assert "wave3::2026-06-12" in persisted["completed_waves"]
         assert persisted["last_dq_anomaly_id"] >= 1
@@ -425,7 +425,7 @@ async def test_scheduler_state_interleaving_future_date_prior_dq_and_heartbeat(
         # 2. Manual trigger with a FAR-FUTURE target_date must NOT prune today's state!
         await scheduler.trigger_wave("wave1", target_date=date(2026, 8, 1))
         persisted_after = json.loads(
-            (tmp_path / "state" / "scheduler_state.json").read_text(encoding="utf-8")
+            (tmp_path / "runtime" / "scheduler_state.json").read_text(encoding="utf-8")
         )
         assert "wave3::2026-06-12" in persisted_after["completed_waves"]
     finally:
@@ -591,11 +591,11 @@ async def test_scheduler_state_file_lifecycle_and_dispatch_edges(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Cover naive clock, auto_catchup, cron skip, & DQ overflow alerts."""
-    state_file = tmp_path / "state" / "scheduler_state.json"
+    state_file = tmp_path / "runtime" / "scheduler_state.json"
     state_file.parent.mkdir(parents=True, exist_ok=True)
 
     # Seed pre-existing last_alert + historical DQ anomaly before scheduler.start().
-    store = StateControlStore(tmp_path / "state")
+    store = StateControlStore(tmp_path)
     store.record_dq_anomaly(
         DQAnomalyInput(
             dataset_key="etf_daily",
@@ -1529,7 +1529,8 @@ def test_execute_wave_in_subprocess_uses_real_container_with_override_state_root
     assert outcome.status == "success", outcome.error_message
     assert observed["data_root"] == override_root.resolve()
     assert (
-        observed["store_db_path"] == override_root.resolve() / "state" / "ditto.sqlite"
+        observed["store_db_path"]
+        == override_root.resolve() / "catalog" / "lake_catalog.sqlite"
     )
     assert observed["env_during_run"] == expected_env
     assert os.environ.get("DITTO_STATE_ROOT") == expected_env

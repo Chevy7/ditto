@@ -1,58 +1,8 @@
--- Ditto Data Layer v2 Tier 2 Control Database Schema (data/state/ditto.sqlite)
--- Strictly 10 lightweight control tables (<50 MB WAL budget).
--- Market quotes, financial time-series, and large binary blobs are forbidden here.
+-- Ditto ADR 0024 Rebuildable Data Lake Catalog & Ops Database (data/catalog/lake_catalog.sqlite)
+-- Strictly 6 operational lake catalog tables. Excluded from daily --profile core hot backup
+-- so restoring core backups never rewinds watermarks out of sync with on-disk Parquet partitions.
 
 PRAGMA foreign_keys = ON;
-
-CREATE TABLE IF NOT EXISTS instrument_master (
-    instrument_id INTEGER PRIMARY KEY,
-    ts_code TEXT NOT NULL UNIQUE,
-    ticker TEXT NOT NULL,
-    name TEXT NOT NULL,
-    asset_class TEXT NOT NULL CHECK (asset_class IN ('stock', 'etf', 'index', 'futures')),
-    exchange TEXT NOT NULL,
-    board TEXT,
-    list_date TEXT,
-    delist_date TEXT,
-    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
-    etf_category TEXT,
-    settlement_cycle INTEGER,
-    limit_pct REAL,
-    nav_lag_days INTEGER,
-    updated_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_instrument_master_asset_exchange
-    ON instrument_master (asset_class, exchange, is_active);
-
-CREATE INDEX IF NOT EXISTS idx_instrument_master_ticker
-    ON instrument_master (ticker);
-
-CREATE TABLE IF NOT EXISTS instrument_alias (
-    alias_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    instrument_id INTEGER NOT NULL REFERENCES instrument_master(instrument_id),
-    source TEXT NOT NULL,
-    alias_code TEXT NOT NULL,
-    effective_from TEXT NOT NULL,
-    effective_to TEXT,
-    UNIQUE (source, alias_code, effective_from)
-);
-
-CREATE INDEX IF NOT EXISTS idx_instrument_alias_lookup
-    ON instrument_alias (alias_code, source, effective_from, effective_to);
-
-CREATE TABLE IF NOT EXISTS trading_calendar (
-    exchange TEXT NOT NULL,
-    trade_date TEXT NOT NULL,
-    is_open INTEGER NOT NULL CHECK (is_open IN (0, 1)),
-    session_ordinal INTEGER,
-    prev_open_date TEXT,
-    next_open_date TEXT,
-    PRIMARY KEY (exchange, trade_date)
-);
-
-CREATE INDEX IF NOT EXISTS idx_trading_calendar_open
-    ON trading_calendar (exchange, is_open, trade_date);
 
 CREATE TABLE IF NOT EXISTS lake_generations (
     lake_generation_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -142,31 +92,21 @@ CREATE TABLE IF NOT EXISTS historical_drift_log (
 CREATE INDEX IF NOT EXISTS idx_historical_drift_dataset
     ON historical_drift_log (dataset_key, recorded_at DESC);
 
-CREATE TABLE IF NOT EXISTS strategy_trial_counter (
-    strategy_family TEXT PRIMARY KEY,
-    trial_count INTEGER NOT NULL DEFAULT 0 CHECK (trial_count >= 0),
-    sharpe_samples_json TEXT NOT NULL DEFAULT '[]',
-    best_sharpe REAL,
-    updated_at TEXT NOT NULL
+CREATE TABLE IF NOT EXISTS alert_dispatch_log (
+    dispatch_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rule_key TEXT NOT NULL,
+    subject_key TEXT NOT NULL,
+    trade_date TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    status TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    dispatched_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS signal_vetoes (
-    veto_id TEXT PRIMARY KEY,
-    signal_id TEXT NOT NULL,
-    strategy_id TEXT NOT NULL,
-    signal_date TEXT NOT NULL,
-    instrument_id INTEGER NOT NULL,
-    ts_code TEXT NOT NULL DEFAULT '',
-    direction TEXT NOT NULL CHECK (direction IN ('buy', 'sell')),
-    signal_weight REAL NOT NULL CHECK (signal_weight >= 0.0),
-    reference_price REAL NOT NULL CHECK (reference_price > 0.0),
-    veto_reason_code TEXT NOT NULL,
-    veto_tags_json TEXT NOT NULL DEFAULT '[]',
-    note TEXT NOT NULL DEFAULT '',
-    account_id TEXT,
-    created_at TEXT NOT NULL,
-    UNIQUE (signal_id, instrument_id)
-);
+CREATE INDEX IF NOT EXISTS idx_alert_dispatch_log_dedup
+    ON alert_dispatch_log (rule_key, subject_key, trade_date, channel);
 
-CREATE INDEX IF NOT EXISTS idx_signal_vetoes_date
-    ON signal_vetoes (signal_date DESC, strategy_id);
+CREATE INDEX IF NOT EXISTS idx_alert_dispatch_log_dispatched_at
+    ON alert_dispatch_log (dispatched_at DESC);

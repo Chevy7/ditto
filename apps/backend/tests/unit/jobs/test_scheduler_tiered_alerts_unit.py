@@ -350,10 +350,14 @@ async def test_blind_intraday_quotes_fire_a_p0_alert_instead_of_a_quiet_empty_ru
     )
 
     # An empty result would read as "nothing breached" while nobody could see.
-    assert await scheduler._run_scheduled_intraday_alert_check() == ()
+    with patch.object(email_module.smtplib, "SMTP") as smtp:
+        server = smtp.return_value.__enter__.return_value
+        server.send_message.return_value = {}
+        assert await scheduler._run_scheduled_intraday_alert_check() == ()
     assert any(
         "盘中行情不可用: intraday_stop" in " ".join(call) for call in macos_calls
     )
+    assert server.send_message.call_count == 1
 
 
 @pytest.mark.asyncio

@@ -236,7 +236,8 @@ def test_strategy_v3_delete_draft_and_screener_delete_watched_guards() -> None:
 @pytest.mark.unit
 def test_dual_speed_backtest_trial_dedup_persistence(tmp_path: Path) -> None:
     """Verify trial dedup keys survive restart and handle corrupt/non-list files."""
-    dedup_file = tmp_path / "trial_dedup_keys.json"
+    dedup_file = tmp_path / "workstation" / "trial_dedup_keys.json"
+    dedup_file.parent.mkdir(parents=True, exist_ok=True)
     control_store = SimpleNamespace(state_root=tmp_path)
 
     dedup_file.write_text("{corrupt json", encoding="utf-8")

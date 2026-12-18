@@ -77,19 +77,27 @@ def test_workstation_cli_env_overrides_and_alert_dispatch(
     """Cover default state-root/DB overrides and CLI alert dispatch paths."""
     from ditto_apps.cli.commands import ops as ops_mod
 
-    state_root = tmp_path / "workstation"
-    trading_db = state_root / "trading" / "trading.sqlite"
-    trading_db.parent.mkdir(parents=True, exist_ok=True)
-    _seed_database(trading_db)
+    state_root = tmp_path / "workstation_root"
+    workstation_db = state_root / "workstation" / "workstation.sqlite"
+    workstation_db.parent.mkdir(parents=True, exist_ok=True)
+    _seed_database(workstation_db)
 
     monkeypatch.setenv("DITTO_STATE_ROOT", str(state_root))
-    monkeypatch.setenv("DITTO_TRADING_SQLITE_PATH", str(trading_db))
-    monkeypatch.setenv("SQLITE_PATH", str(state_root / "metadata" / "metadata.sqlite"))
+    monkeypatch.setenv("DITTO_WORKSTATION_SQLITE_PATH", str(workstation_db))
+    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
+    monkeypatch.delenv("SQLITE_PATH", raising=False)
     assert ops_mod._resolve_workstation_state_root(None) == state_root.resolve()
     overrides = ops_mod._resolve_workstation_db_overrides(None)
     assert overrides is not None
-    assert overrides["trading"] == trading_db
-    assert overrides["metadata"] == state_root / "metadata" / "metadata.sqlite"
+    assert overrides["workstation"] == workstation_db
+
+    # Legacy DITTO_TRADING_SQLITE_PATH fallback still resolves to workstation.
+    legacy_trading_db = state_root / "legacy" / "trading.sqlite"
+    monkeypatch.delenv("DITTO_WORKSTATION_SQLITE_PATH", raising=False)
+    monkeypatch.setenv("DITTO_TRADING_SQLITE_PATH", str(legacy_trading_db))
+    legacy_overrides = ops_mod._resolve_workstation_db_overrides(None)
+    assert legacy_overrides is not None
+    assert legacy_overrides["workstation"] == legacy_trading_db
 
     sent: list[tuple[str, dict[str, object]]] = []
 
@@ -145,12 +153,14 @@ def test_workstation_cli_backup_restore_and_error_paths(
         WorkstationBackupService,
     )
 
-    state_root = tmp_path / "workstation"
-    trading_db = state_root / "trading" / "trading.sqlite"
-    trading_db.parent.mkdir(parents=True, exist_ok=True)
-    _seed_database(trading_db)
+    state_root = tmp_path / "workstation_root"
+    for rel in ("workstation/workstation.sqlite", "reference/reference.sqlite"):
+        db_file = state_root / rel
+        db_file.parent.mkdir(parents=True, exist_ok=True)
+        _seed_database(db_file)
     monkeypatch.setenv("DITTO_STATE_ROOT", str(state_root))
     monkeypatch.delenv("SQLITE_PATH", raising=False)
+    monkeypatch.delenv("DITTO_WORKSTATION_SQLITE_PATH", raising=False)
     monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
 
     runner = CliRunner()
@@ -205,3 +215,56 @@ def test_workstation_cli_backup_restore_and_error_paths(
         app, ["restore-workstation", "--archive", str(archive_path)]
     )
     assert ok_restore.exit_code == 0, ok_restore.stdout
+
+
+def test_cli_backup_commands_honor_sqlite_path_override_without_decoy_db(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    """F6: Both ops and data backup CLIs back up SQLITE_PATH override, not a decoy."""
+    import tarfile
+
+    from ditto_apps.cli.commands.data import app as data_cli_app
+    from ditto_platform.foundation.storage.workstation_backup import (
+        WorkstationBackupService,
+    )
+
+    state_root = tmp_path / "override_root"
+    ref_db = state_root / "reference" / "reference.sqlite"
+    ref_db.parent.mkdir(parents=True, exist_ok=True)
+    _seed_database(ref_db)
+
+    custom_ws = tmp_path / "live_override_workstation.sqlite"
+    with sqlite3.connect(custom_ws) as conn:
+        conn.execute("CREATE TABLE live_marker (tag TEXT PRIMARY KEY)")
+        conn.execute("INSERT INTO live_marker VALUES ('from-sqlite-path-override')")
+        conn.commit()
+
+    monkeypatch.setenv("DITTO_STATE_ROOT", str(state_root))
+    monkeypatch.delenv("DITTO_WORKSTATION_SQLITE_PATH", raising=False)
+    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
+    monkeypatch.setenv("SQLITE_PATH", str(custom_ws))
+
+    runner = CliRunner()
+    ops_res = runner.invoke(app, ["backup-workstation", "--min-free-bytes", "0"])
+    assert ops_res.exit_code == 0, ops_res.stdout
+    assert not (state_root / "workstation" / "workstation.sqlite").exists()
+
+    archive_path = next(
+        WorkstationBackupService(state_root).backup_dir.glob("ditto-core-*.tar.gz")
+    )
+    extract_dir = tmp_path / "extracted_ops"
+    extract_dir.mkdir()
+    with tarfile.open(archive_path, "r:gz") as tf:
+        tf.extract("dbs/workstation.sqlite", path=extract_dir, filter="data")
+    with sqlite3.connect(extract_dir / "dbs" / "workstation.sqlite") as conn:
+        assert conn.execute("SELECT tag FROM live_marker").fetchone() == (
+            "from-sqlite-path-override",
+        )
+
+    data_res = runner.invoke(
+        data_cli_app,
+        ["backup", "--data-root", str(state_root), "--state-root", str(state_root)],
+    )
+    assert data_res.exit_code == 0, data_res.stdout
+    assert not (state_root / "workstation" / "workstation.sqlite").exists()

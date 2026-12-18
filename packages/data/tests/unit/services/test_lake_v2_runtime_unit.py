@@ -1158,6 +1158,96 @@ def test_fetch_etf_daily_propagates_etf_zone_permission_denied(tmp_path: Path) -
 
 
 @pytest.mark.unit
+def test_fetch_etf_daily_f7_null_nav_ann_date_off_date_and_pending_permission(
+    tmp_path: Path,
+) -> None:
+    """F7: Null NAV/shares omit PIT dates; ann_date orders ties; 403 propagates."""
+    from ditto_data.services._lake_v2_fetchers import fetch_etf_daily_dates
+    from ditto_data.sources.tushare.client import TushareClient
+
+    class _EdgeFallbackClient(_EtfZoneClient):
+        def _unpublished(self, api_name: str, day: str) -> pl.DataFrame:
+            if api_name == "fund_nav":
+                return pl.DataFrame(
+                    {
+                        "ts_code": [
+                            "510300.SH",  # null unit_nav -> no phantom PIT date
+                            "513100.SH",  # newer ann_date arrives first
+                            "513100.SH",  # older ann_date arrives second
+                            "510300.SH",  # off-date row trying to clobber 06-12 zone
+                        ],
+                        "nav_date": [day, day, day, "20260612"],
+                        "ann_date": [day, "20260616", "20260615", "20260616"],
+                        "unit_nav": [None, 1.35, 1.30, 9.99],
+                    },
+                    schema={
+                        "ts_code": pl.String,
+                        "nav_date": pl.String,
+                        "ann_date": pl.String,
+                        "unit_nav": pl.Float64,
+                    },
+                )
+            if api_name == "fund_share":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["510300.SH", "510300.SH"],
+                        "trade_date": [day, "20260612"],
+                        "fd_share": [None, 9999.0],
+                    },
+                    schema={
+                        "ts_code": pl.String,
+                        "trade_date": pl.String,
+                        "fd_share": pl.Float64,
+                    },
+                )
+            return self._bars_and_adj(api_name, day)
+
+    frame = fetch_etf_daily_dates(
+        client=cast(TushareClient, _EdgeFallbackClient()),
+        control_store=_etf_zone_store(tmp_path),
+        trade_dates=(date(2026, 6, 11), date(2026, 6, 12), date(2026, 6, 15)),
+    )
+    by_key = {(r["ts_code"], r["trade_date"]): r for r in frame.to_dicts()}
+
+    # 1. Null unit_nav / fd_share must NOT stamp phantom PIT as-of/available dates.
+    pending_plain = by_key[("510300.SH", date(2026, 6, 15))]
+    assert pending_plain["unit_nav"] is None
+    assert pending_plain["nav_as_of_date"] is None
+    assert pending_plain["nav_available_date"] is None
+    assert pending_plain["fund_share"] is None
+    assert pending_plain["share_as_of_date"] is None
+
+    # 2. Duplicate fund_nav rows deterministically select the latest ann_date.
+    pending_qdii = by_key[("513100.SH", date(2026, 6, 15))]
+    assert pending_qdii["unit_nav"] == pytest.approx(1.35)
+    assert pending_qdii["nav_as_of_date"] == date(2026, 6, 15)
+
+    # 3. Off-date pending rows must NEVER overwrite published zone values.
+    published_plain = by_key[("510300.SH", date(2026, 6, 12))]
+    assert published_plain["unit_nav"] == pytest.approx(4.0)
+    assert published_plain["fund_share"] == pytest.approx(1000 * 10_000.0)
+
+    # 4. Permission denial on pending-day fund_nav or fund_share must propagate.
+    class _DeniedPendingClient(_EtfZoneClient):
+        def __init__(self, target_api: str) -> None:
+            super().__init__()
+            self._target_api = target_api
+
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            if api_name == self._target_api and "ts_code" not in params:
+                raise RuntimeError("HTTP 403 Forbidden")
+            return super().query(api_name, fields, **params)
+
+    for blocked_api in ("fund_nav", "fund_share"):
+        with pytest.raises(RuntimeError, match="403"):
+            fetch_etf_daily_dates(
+                client=cast(TushareClient, _DeniedPendingClient(blocked_api)),
+                control_store=_etf_zone_store(tmp_path / blocked_api),
+                trade_dates=(date(2026, 6, 15),),
+            )
+
+
+@pytest.mark.unit
 def test_smart_share_float_units_and_empty_smart_holder_schema(
     tmp_path: Path,
 ) -> None:

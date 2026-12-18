@@ -22,7 +22,7 @@ from ditto_apps.registry.infra.config import (
     data_root_init_directories_from_data_store,
     load_data_store_settings,
 )
-from ditto_apps.registry.infra.init_providers import MetadataDbInitProvider
+from ditto_apps.registry.infra.init_providers import WorkstationDbInitProvider
 
 app = typer.Typer(help="配置初始化命令")
 
@@ -31,20 +31,30 @@ def _load_data_root() -> Path:
     return load_data_store_settings().data_root
 
 
-def _resolve_data_root(ctx: typer.Context, data_root: str | None) -> Path:
+def _resolve_data_root(ctx: typer.Context, data_root: str | None) -> tuple[Path, bool]:
     if data_root is None:
         data_root = ctx.obj.get("data_root") if ctx.obj else None
-    return Path(data_root) if data_root else _load_data_root()
+    if data_root:
+        return Path(data_root), True
+    return _load_data_root(), False
 
 
-def _make_coordinator() -> ConfigInitCoordinator:
+def _make_coordinator(*, explicit_data_root: bool = False) -> ConfigInitCoordinator:
     """创建并注册所有初始化提供者的协调器。"""
     coordinator = ConfigInitCoordinator()
     settings = load_data_store_settings()
     coordinator.register(
         DataRootInitProvider(data_root_init_directories_from_data_store(settings))
     )
-    coordinator.register(MetadataDbInitProvider())
+    coordinator.register(
+        WorkstationDbInitProvider(
+            db_path=(
+                None
+                if explicit_data_root
+                else settings.resolved_workstation_sqlite_path
+            )
+        )
+    )
     return coordinator
 
 
@@ -66,7 +76,7 @@ def fresh_bootstrap(
     ] = False,
 ) -> None:
     """只读生成 fresh bootstrap 计划；本命令不执行删除。"""
-    target = _resolve_data_root(ctx, data_root)
+    target, _ = _resolve_data_root(ctx, data_root)
     try:
         plan = build_fresh_bootstrap_plan(str(target))
     except FreshBootstrapTargetError as exc:
@@ -101,9 +111,9 @@ def config(
     force: bool = typer.Option(False, "--force", "-f", help="强制重新初始化"),
 ) -> None:
     """初始化全部配置资源。"""
-    data_root_path = _resolve_data_root(ctx, data_root)
+    data_root_path, explicit_data_root = _resolve_data_root(ctx, data_root)
 
-    coordinator = _make_coordinator()
+    coordinator = _make_coordinator(explicit_data_root=explicit_data_root)
     scope = _init_scope(force)
     results = coordinator.initialize(scope=scope, data_root=data_root_path, force=force)
 
@@ -129,9 +139,9 @@ def db(
     force: bool = typer.Option(False, "--force", "-f", help="强制重新初始化"),
 ) -> None:
     """仅初始化数据库相关配置资源。"""
-    data_root_path = _resolve_data_root(ctx, data_root)
+    data_root_path, explicit_data_root = _resolve_data_root(ctx, data_root)
 
-    coordinator = _make_coordinator()
+    coordinator = _make_coordinator(explicit_data_root=explicit_data_root)
     scope = _init_scope(force)
     results = coordinator.initialize(scope=scope, data_root=data_root_path, force=force)
 

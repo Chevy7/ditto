@@ -20,6 +20,9 @@ from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 from ditto_data.state.control_store import (
     AlertPreferencesStorePort,
     StateControlStore,
+    WorkstationResearchStatePort,
+    alert_preferences_for_root,
+    workstation_research_state_for_root,
 )
 from ditto_execution.contracts import (
     MarketWorkspaceStorePort,
@@ -156,6 +159,7 @@ class ReviewCockpitRuntimeDeps:
     journal: AccountEventJournalPort
     lake_query: LakeQueryService
     control_store: StateControlStore
+    workstation_state: WorkstationResearchStatePort
     strategy_store: SQLiteStrategySpecV3Store
     signal_store: SQLiteEodSignalV3Store
     factor_lab: FactorLabService
@@ -201,12 +205,39 @@ class AppLakeV2Provider(Provider):
         return LakeMarketReader(lake_query=lake_query, control_store=store)
 
     @provide
+    def operate_paper_session(
+        self,
+        paper_store: PaperSessionStorePort,
+        account_journal: AccountEventJournalPort,
+        store: StateControlStore,
+    ) -> OperatePaperSession:
+        """Override OperatePaperSession to embed immutable ``ts_code`` on new fills."""
+
+        def _lookup_ts_code(instrument_id: int) -> str | None:
+            record = store.get_instrument(instrument_id)
+            return record.ts_code if record is not None else None
+
+        return OperatePaperSession(
+            store=paper_store,
+            account_journal=account_journal,
+            ts_code_lookup=_lookup_ts_code,
+        )
+
+    @provide
     def alert_preferences_store(
         self,
         store: StateControlStore,
     ) -> AlertPreferencesStorePort:
-        """Default alert preferences binding (bound to trading.sqlite in app root)."""
-        return store
+        """Default alert preferences binding (pooled in workstation.sqlite at root)."""
+        return alert_preferences_for_root(store.state_root)
+
+    @provide
+    def workstation_research_state_store(
+        self,
+        store: StateControlStore,
+    ) -> WorkstationResearchStatePort:
+        """Default repatriated research/veto store (pooled in app composition root)."""
+        return workstation_research_state_for_root(store.state_root)
 
     @provide
     def tiered_alert_service(
@@ -268,9 +299,9 @@ class AppLakeV2Provider(Provider):
         return WorkstationBackupService(
             state_root=data_store_settings.data_root,
             db_paths={
-                "trading": data_store_settings.resolved_trading_sqlite_path,
-                "ditto": store.db_path,
-                "metadata": data_store_settings.resolved_sqlite_path,
+                "workstation": data_store_settings.resolved_workstation_sqlite_path,
+                "reference": store.reference_db_path,
+                "lake_catalog": store.catalog_db_path,
             },
             on_failure_alert=(
                 alert_service.on_backup_failure if alert_service is not None else None
@@ -444,17 +475,26 @@ class AppLakeV2Provider(Provider):
         self,
         lake_query: LakeQueryService,
         store: StateControlStore,
+        workstation_state: WorkstationResearchStatePort,
     ) -> FactorPanelBuilder:
         """Provide PIT-safe in-memory Lake v2 factor panel builder."""
-        return FactorPanelBuilder(lake_query=lake_query, control_store=store)
+        return FactorPanelBuilder(
+            lake_query=lake_query,
+            control_store=store,
+            workstation_state=workstation_state,
+        )
 
     @provide
     def factor_lab_service(
         self,
         panel_builder: FactorPanelBuilder,
+        workstation_state: WorkstationResearchStatePort,
     ) -> FactorLabService:
         """Provide in-memory Factor Lab evaluation & correlation service."""
-        return FactorLabService(panel_builder=panel_builder)
+        return FactorLabService(
+            panel_builder=panel_builder,
+            workstation_state=workstation_state,
+        )
 
     @provide
     def factor_combiner_service(
@@ -469,12 +509,14 @@ class AppLakeV2Provider(Provider):
         self,
         panel_builder: FactorPanelBuilder,
         store: StateControlStore,
+        workstation_state: WorkstationResearchStatePort,
         validation: ValidationToolsPort,
     ) -> DualSpeedBacktestService:
         """Provide Track 1 screening, 2D sweep, walk-forward, capacity & DSR service."""
         return DualSpeedBacktestService(
             panel_builder=panel_builder,
             control_store=store,
+            workstation_state=workstation_state,
             validation=validation,
         )
 
@@ -640,6 +682,7 @@ class AppLakeV2Provider(Provider):
         strategy_store: SQLiteStrategySpecV3Store,
         signal_store: SQLiteEodSignalV3Store,
         store: StateControlStore,
+        workstation_state: WorkstationResearchStatePort,
         account_journal: AccountEventJournalPort,
         lake_query: LakeQueryService,
     ) -> SignalsV2QueryService:
@@ -648,6 +691,7 @@ class AppLakeV2Provider(Provider):
             strategy_store=strategy_store,
             signal_store=signal_store,
             control_store=store,
+            workstation_state=workstation_state,
             account_journal=account_journal,
             lake_query=lake_query,
         )
@@ -656,9 +700,13 @@ class AppLakeV2Provider(Provider):
     def signal_veto_command_handler(
         self,
         store: StateControlStore,
+        workstation_state: WorkstationResearchStatePort,
     ) -> SignalVetoCommandHandler:
         """Provide PA/ICT/Wyckoff signal veto persistence handler."""
-        return SignalVetoCommandHandler(control_store=store)
+        return SignalVetoCommandHandler(
+            control_store=store,
+            workstation_state=workstation_state,
+        )
 
     @provide
     def manual_ledger_mutation_port(
@@ -678,6 +726,7 @@ class AppLakeV2Provider(Provider):
         account_journal: AccountEventJournalPort,
         lake_query: LakeQueryService,
         store: StateControlStore,
+        workstation_state: WorkstationResearchStatePort,
         strategy_store: SQLiteStrategySpecV3Store,
         signal_store: SQLiteEodSignalV3Store,
         factor_lab: FactorLabService,
@@ -687,6 +736,7 @@ class AppLakeV2Provider(Provider):
             journal=account_journal,
             lake_query=lake_query,
             control_store=store,
+            workstation_state=workstation_state,
             strategy_store=strategy_store,
             signal_store=signal_store,
             factor_lab=factor_lab,
@@ -738,6 +788,7 @@ class AppLakeV2Provider(Provider):
         store: SignalExecutionPlanStorePort,
         manual_ledger: ManualLedgerMutationPort,
         control_store: StateControlStore,
+        workstation_state: WorkstationResearchStatePort,
     ) -> SignalExecutionPlanService:
         """Provide multi-fill signal execution plan orchestrator."""
         return SignalExecutionPlanService(
@@ -745,6 +796,7 @@ class AppLakeV2Provider(Provider):
             manual_ledger=manual_ledger,
             clock=lambda: datetime.now(UTC),
             control_store=control_store,
+            workstation_state=workstation_state,
         )
 
     @provide

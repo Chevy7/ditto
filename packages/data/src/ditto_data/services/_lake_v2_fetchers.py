@@ -807,13 +807,21 @@ def _shape_fund_nav_rows(raw: pl.DataFrame) -> pl.DataFrame:
     """Shape ``fund_nav``-like rows; the NAV's own ``nav_date`` is its as-of date."""
     if raw.is_empty():
         return _empty_nav_rows()
+    ann_expr = (
+        _date_expr("ann_date").alias("_ann_date")
+        if "ann_date" in raw.columns
+        else pl.lit(None, dtype=pl.Date).alias("_ann_date")
+    )
     return (
         raw.select(
             pl.col("ts_code").cast(pl.String),
             _date_expr("nav_date").alias("trade_date"),
+            ann_expr,
             pl.col("unit_nav").cast(pl.Float64, strict=False),
         )
-        .drop_nulls(subset=_ETF_KEYS)
+        .drop_nulls(subset=[*_ETF_KEYS, "unit_nav"])
+        .sort(["ts_code", "trade_date", "_ann_date"], nulls_last=False)
+        .unique(subset=_ETF_KEYS, keep="last", maintain_order=True)
         .select(
             "ts_code",
             "trade_date",
@@ -835,7 +843,8 @@ def _shape_fund_share_rows(raw: pl.DataFrame) -> pl.DataFrame:
                 "fund_share"
             ),
         )
-        .drop_nulls(subset=["ts_code", "_day"])
+        .drop_nulls(subset=["ts_code", "_day", "fund_share"])
+        .unique(subset=["ts_code", "_day"], keep="last", maintain_order=True)
         .select(
             "ts_code",
             pl.col("_day").alias("trade_date"),
@@ -862,7 +871,7 @@ def _shape_etf_zone_rows(zone: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame
             _date_expr("trade_date").alias("_day"),
         )
         .drop_nulls(subset=["ts_code", "_day"])
-        .unique(subset=["ts_code", "_day"], keep="last")
+        .unique(subset=["ts_code", "_day"], keep="last", maintain_order=True)
     )
     nav_rows = _shape_fund_nav_rows(
         dated.filter(pl.col("nav").is_not_null()).select(
@@ -995,19 +1004,41 @@ def _collect_etf_nav_and_shares(
             .join(zone_share, on=_ETF_KEYS, how="anti")
         )
     if pending:
+        on_pending = pl.col("trade_date").is_in(pending)
         nav_parts.append(
             _shape_fund_nav_rows(
                 _collect_daily_parts(
-                    client, "fund_nav", _FUND_NAV_FIELDS, pending, date_param="nav_date"
+                    client,
+                    "fund_nav",
+                    _FUND_NAV_FIELDS,
+                    pending,
+                    date_param="nav_date",
+                    propagate_permission=True,
                 )
             )
+            .filter(on_pending)
+            .join(zone_nav, on=_ETF_KEYS, how="anti")
         )
         share_parts.append(
             _shape_fund_share_rows(
-                _collect_daily_parts(client, "fund_share", _FUND_SHARE_FIELDS, pending)
+                _collect_daily_parts(
+                    client,
+                    "fund_share",
+                    _FUND_SHARE_FIELDS,
+                    pending,
+                    propagate_permission=True,
+                )
             )
+            .filter(on_pending)
+            .join(zone_share, on=_ETF_KEYS, how="anti")
         )
-    return pl.concat(nav_parts), pl.concat(share_parts)
+    nav_all = pl.concat(nav_parts).unique(
+        subset=_ETF_KEYS, keep="first", maintain_order=True
+    )
+    share_all = pl.concat(share_parts).unique(
+        subset=_ETF_KEYS, keep="first", maintain_order=True
+    )
+    return nav_all, share_all
 
 
 def fetch_etf_daily_dates(
@@ -1179,7 +1210,11 @@ def _normalize_etf_daily(
             pl.col("limit_pct").cast(pl.Float64).fill_null(0.10),
             pl.lit("tushare", dtype=pl.String).alias("source"),
         )
-        .unique(subset=["instrument_id", "trade_date"], keep="last")
+        .unique(
+            subset=["instrument_id", "trade_date"],
+            keep="last",
+            maintain_order=True,
+        )
         .sort(["instrument_id", "trade_date"])
     )
     # Causal QDII lagged_premium_rate: join only NAVs whose

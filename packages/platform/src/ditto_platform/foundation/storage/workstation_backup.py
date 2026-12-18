@@ -1,14 +1,14 @@
 """
 Tiered storage-budget workstation hot backup & fail-closed restore service.
 
-Implements ADR 0022 / local-184 T3.4 & local-197 A1D:
-- ``core`` profile (default): backs up the ``trading.sqlite`` ledger alone
-  (mandatory, fail-closed), as ADR 0022 rules to keep the daily backup inside a
-  small disk budget. ``ditto`` and ``metadata`` are opt-in through ``--dbs`` or
-  ``DITTO_BACKUP_ENABLED_DBS``; once selected they are required, fail-closed.
+Implements ADR 0022 & ADR 0024 / local-211:
+- ``core`` profile (default): backs up both RPO=0 databases (``workstation.sqlite``
+  and ``reference.sqlite``) fail-closed to guarantee self-contained recovery
+  within a small disk budget. ``lake_catalog`` is rebuildable and opt-in through
+  ``--dbs`` or ``DITTO_BACKUP_ENABLED_DBS``; once selected it is required, fail-closed.
 - ``full`` profile (manual on-demand): backs up all 3 active SQLite DBs +
-  ``state/attachments/`` + optional ``--include-artifacts`` (``strategy-artifacts/``),
-  and supports ``--dest <external_path>``.
+  ``workstation/attachments/`` + optional ``--include-artifacts``
+  (``strategy-artifacts/``), and supports ``--dest <external_path>``.
 - Online consistency via SQLite Online Backup API + ``PRAGMA integrity_check`` +
   logical content SHA-256 + stdlib ``tarfile`` + ``gzip`` (100% restorable inside
   shell-less distroless containers).
@@ -79,14 +79,14 @@ __all__ = [
 ]
 
 type BackupProfile = Literal["core", "full"]
-type WorkstationDbName = Literal["trading", "ditto", "metadata"]
+type WorkstationDbName = Literal["workstation", "reference", "lake_catalog"]
 
 ALL_WORKSTATION_DBS: Final[tuple[WorkstationDbName, ...]] = (
-    "trading",
-    "ditto",
-    "metadata",
+    "workstation",
+    "reference",
+    "lake_catalog",
 )
-DEFAULT_CORE_DBS: Final[tuple[WorkstationDbName, ...]] = ("trading",)
+DEFAULT_CORE_DBS: Final[tuple[WorkstationDbName, ...]] = ("workstation", "reference")
 DEFAULT_GFS_DAILY_KEEP: Final[int] = 7
 DEFAULT_GFS_WEEKLY_KEEP: Final[int] = 4
 DEFAULT_MAX_DIR_BYTES: Final[int] = 500 * 1024 * 1024  # 500 MiB
@@ -100,11 +100,11 @@ _ARCHIVE_RE = re.compile(
 )
 
 _DB_RELATIVE_PATHS: Final[dict[WorkstationDbName, Path]] = {
-    "trading": Path("trading/trading.sqlite"),
-    "ditto": Path("state/ditto.sqlite"),
-    "metadata": Path("metadata/metadata.sqlite"),
+    "workstation": Path("workstation/workstation.sqlite"),
+    "reference": Path("reference/reference.sqlite"),
+    "lake_catalog": Path("catalog/lake_catalog.sqlite"),
 }
-SERVER_RUNTIME_LOCK_RELPATH: Final[Path] = Path("state/.server.lock")
+SERVER_RUNTIME_LOCK_RELPATH: Final[Path] = Path("runtime/.server.lock")
 
 
 class WorkstationBackupError(RuntimeError):
@@ -135,12 +135,12 @@ class WorkstationBackupPolicy:
 
 
 def _as_workstation_db_name(name: str) -> WorkstationDbName:
-    if name == "trading":
-        return "trading"
-    if name == "ditto":
-        return "ditto"
-    if name == "metadata":
-        return "metadata"
+    if name == "workstation":
+        return "workstation"
+    if name == "reference":
+        return "reference"
+    if name == "lake_catalog":
+        return "lake_catalog"
     raise WorkstationBackupError(f"Unknown DB in manifest: {name!r}")
 
 
@@ -243,6 +243,7 @@ class WorkstationRestoreReceipt:
     artifacts_restored: int
     duration_ms: float
     restored_at: str
+    untouched_dbs: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         """Serialize restore receipt into a JSON-compatible dictionary."""
@@ -252,6 +253,7 @@ class WorkstationRestoreReceipt:
             "archive_path": str(self.archive_path),
             "state_root": str(self.state_root),
             "restored_dbs": list(self.restored_dbs),
+            "untouched_dbs": list(self.untouched_dbs),
             "logical_hashes": dict(self.logical_hashes),
             "attachments_restored": self.attachments_restored,
             "artifacts_restored": self.artifacts_restored,
@@ -455,11 +457,19 @@ class WorkstationBackupService:
 
     def core_backup_outlook(self) -> tuple[int, int, int]:
         """Size, required free space and free space of a ``core`` backup now."""
-        sources = [
-            (name, path)
-            for name in resolve_enabled_dbs("core")
-            if (path := self._db_paths[name]).is_file()
-        ]
+        selected = resolve_enabled_dbs("core")
+        sources: list[tuple[WorkstationDbName, Path]] = []
+        missing: list[str] = []
+        for name in selected:
+            path = self._db_paths[name]
+            if path.is_file():
+                sources.append((name, path))
+            else:
+                missing.append(f"{name} ({path})")
+        if missing:
+            raise WorkstationBackupError(
+                "Missing required core backup database(s): " + ", ".join(missing)
+            )
         estimated = self._estimate_source_bytes(
             db_sources=sources, profile="core", include_artifacts=False
         )
@@ -556,7 +566,12 @@ class WorkstationBackupService:
             self._min_free_bytes if min_free_bytes is None else min_free_bytes
         )
 
-        selected_dbs = resolve_enabled_dbs(profile, dbs=dbs)
+        selected_dbs = self._resolve_selected_dbs_or_fail(
+            profile=profile,
+            dbs=dbs,
+            target_dir=target_dir,
+            now_iso=now_iso,
+        )
         ws_backup_lock = self._state_root / "backups" / "workstation_backup.lock"
         with ExitStack() as lock_stack:
             # Shared non-blocking flock allows concurrent backups to serialize on
@@ -581,8 +596,9 @@ class WorkstationBackupService:
                 FileLockManager(target_dir).acquire(target_lock_name, timeout=30.0)
             )
 
-            explicit_db_selection = dbs is not None or bool(
-                os.getenv("DITTO_BACKUP_ENABLED_DBS", "").strip()
+            explicit_db_selection = dbs is not None or (
+                profile == "core"
+                and bool(os.getenv("DITTO_BACKUP_ENABLED_DBS", "").strip())
             )
             db_sources, missing_dbs = self._resolve_source_dbs(
                 profile=profile,
@@ -785,7 +801,7 @@ class WorkstationBackupService:
                     attachments_restored = (
                         _restore_extra_tree(
                             staging,
-                            self._state_root / "state" / "attachments",
+                            self._state_root / "workstation" / "attachments",
                             plan.manifest_attachments,
                             rollback_dir=rollback_dir / "attachments",
                             replaced_files=replaced_extras,
@@ -851,18 +867,43 @@ class WorkstationBackupService:
             state_root=str(self._state_root),
             restored_dbs=restored_names,
         )
+        restored_set = set(restored_names)
+        untouched_dbs = tuple(
+            db for db in ALL_WORKSTATION_DBS if db not in restored_set
+        )
         return WorkstationRestoreReceipt(
             status="completed",
             profile=plan.profile,
             archive_path=resolved_archive,
             state_root=self._state_root,
             restored_dbs=tuple(restored_names),
+            untouched_dbs=untouched_dbs,
             logical_hashes=logical_hashes,
             attachments_restored=attachments_restored,
             artifacts_restored=artifacts_restored,
             duration_ms=(time.perf_counter() - started) * 1000.0,
             restored_at=restored_at,
         )
+
+    def _resolve_selected_dbs_or_fail(
+        self,
+        *,
+        profile: BackupProfile,
+        dbs: Sequence[str] | None,
+        target_dir: Path,
+        now_iso: str,
+    ) -> tuple[WorkstationDbName, ...]:
+        try:
+            return resolve_enabled_dbs(profile, dbs=dbs)
+        except WorkstationBackupError as exc:
+            self._record_failure(
+                target_dir=target_dir,
+                profile=profile,
+                selected_dbs=(),
+                now_iso=now_iso,
+                error=str(exc),
+            )
+            raise
 
     def _resolve_source_dbs(
         self,
@@ -886,7 +927,9 @@ class WorkstationBackupService:
             missing_dbs
             if explicit_dbs
             else [
-                name for name in missing_dbs if profile == "core" and name == "trading"
+                name
+                for name in missing_dbs
+                if profile == "core" and name in DEFAULT_CORE_DBS
             ]
         )
         if required_missing:
@@ -931,7 +974,7 @@ class WorkstationBackupService:
                 except OSError:
                     continue
         if profile == "full":
-            total += _tree_total_bytes(self._state_root / "state" / "attachments")
+            total += _tree_total_bytes(self._state_root / "workstation" / "attachments")
         if include_artifacts:
             total += _tree_total_bytes(self._state_root / "strategy-artifacts")
         return total
@@ -957,7 +1000,7 @@ class WorkstationBackupService:
         att_files: list[tuple[str, Path]] = []
         if profile == "full":
             att_entries, att_files, att_bytes = _collect_extra_tree(
-                self._state_root / "state" / "attachments",
+                self._state_root / "workstation" / "attachments",
                 member_prefix="attachments",
                 stage_root=stage_root,
             )

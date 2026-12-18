@@ -126,7 +126,12 @@ class ShareConversionsSourceMeta:
 
 def _state_root_for_lake(lake_market: LakeMarketReader) -> Path:
     """Resolve the workstation state root from ``StateControlStore``."""
-    return lake_market.control_store.state_root.parent
+    root = lake_market.control_store.state_root
+    if (root / "fixture_meta").is_dir():
+        return root
+    if (root.parent / "fixture_meta").is_dir():
+        return root.parent
+    return root
 
 
 def _read_fixture_meta(lake_market: LakeMarketReader, name: str) -> pl.DataFrame | None:

@@ -15,6 +15,7 @@ from ditto_data.state.control_store import (
     AlertPreferenceInput,
     AlertPreferencesStorePort,
     StateControlStore,
+    alert_preferences_for_root,
 )
 from ditto_platform.services.notification import (
     AlertManager,
@@ -352,7 +353,9 @@ class TieredAlertService:
     ) -> None:
         self._store = control_store
         self._preferences: AlertPreferencesStorePort = (
-            preferences_store if preferences_store is not None else control_store
+            preferences_store
+            if preferences_store is not None
+            else alert_preferences_for_root(control_store.state_root)
         )
         self._transport = transport
         self._clock = clock or (lambda: datetime.now(UTC))

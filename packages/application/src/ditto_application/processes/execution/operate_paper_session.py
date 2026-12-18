@@ -126,12 +126,14 @@ class OperatePaperSession:
         reality: ASharePaperReality | None = None,
         rebuilder: AccountLedgerRebuilder | None = None,
         after_execution_persisted: Callable[[], None] | None = None,
+        ts_code_lookup: Callable[[int], str | None] | None = None,
     ) -> None:
         self._store = store
         self._account_journal = account_journal
         self._reality = reality or ASharePaperReality()
         self._rebuilder = rebuilder or AccountLedgerRebuilder()
         self._after_execution_persisted = after_execution_persisted
+        self._ts_code_lookup = ts_code_lookup
 
     def execute(self, command: OperatePaperOrderCommand) -> OperatePaperReceipt:
         """Execute once or recover the exact persisted execution."""
@@ -376,6 +378,13 @@ class OperatePaperSession:
             record.account_id,
             idempotency_key,
         )
+        resolved_ts_code: str | None = None
+        if existing is not None and existing.instrument_id == fill.instrument_id:
+            resolved_ts_code = existing.ts_code
+        elif self._ts_code_lookup is not None:
+            raw_code = self._ts_code_lookup(int(fill.instrument_id))
+            if raw_code is not None and raw_code.strip():
+                resolved_ts_code = raw_code.strip().upper()
         event = _account_event(
             record=record,
             account=account,
@@ -385,6 +394,7 @@ class OperatePaperSession:
                 else _ledger_event_id(record.execution_id)
             ),
             idempotency_key=idempotency_key,
+            ts_code=resolved_ts_code,
         )
         if existing is not None:
             if existing.event_hash != event.event_hash:
@@ -622,6 +632,7 @@ def _account_event(
     account: AccountDefinition,
     event_id: str,
     idempotency_key: str,
+    ts_code: str | None = None,
 ) -> AccountEvent:
     fill = record.result.fill
     if fill is None:
@@ -641,6 +652,7 @@ def _account_event(
             actor=paper_session_actor(record.session_id),
             source=AccountEventSource.PAPER_ENGINE,
             instrument_id=fill.instrument_id,
+            ts_code=ts_code,
             quantity=Decimal(str(fill.quantity)),
             price=Decimal(str(fill.fill_price)),
             fees=Decimal(str(fill.commission + fill.transfer_fee)),

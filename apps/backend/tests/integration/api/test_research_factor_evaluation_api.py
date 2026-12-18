@@ -142,7 +142,7 @@ def evaluation_runtime(
     monkeypatch.setenv("ENVIRONMENT", "testing")
     root = tmp_path / "state"
     create_fresh_runtime(root)
-    sqlite_path = root / "metadata" / "metadata.sqlite"
+    sqlite_path = root / "workstation" / "workstation.sqlite"
     pool = SQLitePool(str(sqlite_path))
     client = SQLiteClient(pool)
     catalog = DerivedCatalogService(

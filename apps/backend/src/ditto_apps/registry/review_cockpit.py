@@ -784,6 +784,7 @@ class ReviewCockpitCompositionProvider(Provider):
             readers=ReviewCockpitReaders(
                 plan_reader=plan_reader,
                 review_reader=review_reader,
+                workstation_state=deps.workstation_state,
             ),
             math_port=math_port,
         )

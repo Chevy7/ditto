@@ -379,7 +379,7 @@ def test_runtime_provider_upgrades_legacy_v0_metadata_db_with_old_strategy_table
         conn.commit()
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
 
-    settings = DataStoreSettings(data_root=tmp_path)
+    settings = DataStoreSettings(data_root=tmp_path, sqlite_path=db_path)
     provider = RuntimeProvider()
     gen = provider.sqlite_pool(settings)
     pool = next(gen)
@@ -540,7 +540,7 @@ def test_runtime_provider_rebuilds_legacy_universe_constituent_fk_preserving_chi
         conn.commit()
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
 
-    settings = DataStoreSettings(data_root=tmp_path)
+    settings = DataStoreSettings(data_root=tmp_path, sqlite_path=db_path)
     provider = RuntimeProvider()
     gen = provider.sqlite_pool(settings)
     pool = next(gen)
@@ -739,7 +739,7 @@ def test_runtime_provider_migrates_already_v1_legacy_universe_constituent_fk(
         )
         conn.commit()
 
-    settings = DataStoreSettings(data_root=tmp_path)
+    settings = DataStoreSettings(data_root=tmp_path, sqlite_path=db_path)
     provider = RuntimeProvider()
     gen = provider.sqlite_pool(settings)
     pool = next(gen)
@@ -830,7 +830,7 @@ def test_runtime_provider_rejects_non_fk_universe_constituent_drift_on_v0(
         conn.commit()
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
 
-    settings = DataStoreSettings(data_root=tmp_path)
+    settings = DataStoreSettings(data_root=tmp_path, sqlite_path=db_path)
     provider = RuntimeProvider()
     gen = provider.sqlite_pool(settings)
     with pytest.raises(ValueError, match="Database schema drift detected"):
@@ -864,7 +864,7 @@ def test_runtime_provider_upgrades_v2_to_v3_strategy_portfolios(
         conn.execute("PRAGMA user_version = 2")
         conn.commit()
 
-    settings = DataStoreSettings(data_root=tmp_path)
+    settings = DataStoreSettings(data_root=tmp_path, sqlite_path=db_path)
     provider = RuntimeProvider()
     gen = provider.sqlite_pool(settings)
     pool = next(gen)

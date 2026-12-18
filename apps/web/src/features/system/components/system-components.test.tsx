@@ -41,8 +41,8 @@ describe("SystemPage v2", () => {
 		expect(screen.getByTestId("system-waves-timeline")).toHaveTextContent("Wave 1 · 盘后行情");
 		expect(screen.getByTestId("system-wave-wave4")).toHaveTextContent("08:45");
 		expect(screen.getByTestId("system-scheduler-card")).toHaveTextContent("Asia/Shanghai");
-		expect(screen.getByTestId("system-backup-card")).toHaveTextContent("trading");
-		expect(screen.getByTestId("system-databases-card")).toHaveTextContent("trading.sqlite (v1)");
+		expect(screen.getByTestId("system-backup-card")).toHaveTextContent("workstation, reference");
+		expect(screen.getByTestId("system-databases-card")).toHaveTextContent("workstation.sqlite (v5)");
 		expect(screen.getByTestId("system-watermarks-table")).toHaveTextContent("equity_daily");
 		expect(screen.getByTestId("system-anomalies-table")).toHaveTextContent("ADJ_SUSPECT_JUMP");
 		expect(screen.getByTestId("system-drift-panel")).toHaveTextContent("macro_fred_alfred");
@@ -195,18 +195,18 @@ describe("SystemPage v2", () => {
 						upstream_sources: [],
 						databases: [
 							{
-								name: "ditto",
+								name: "workstation",
 								ok: true,
-								user_version: 3,
+								user_version: 5,
 								size_bytes: 1_048_576,
-								detail: "ok (v3)",
+								detail: "ok (v5)",
 							},
 							{
-								name: "metadata",
+								name: "reference",
 								ok: true,
-								user_version: 3,
-								size_bytes: 1_047_527_424,
-								detail: "ok (v3)",
+								user_version: 1,
+								size_bytes: 1_572_864,
+								detail: "ok (v1)",
 							},
 						],
 						core_backup_estimated_bytes: 1_048_576_000,
@@ -253,7 +253,7 @@ describe("SystemPage v2", () => {
 		expect(screen.getByTestId("system-affected-banner")).toHaveTextContent("service:alive");
 		expect(screen.getByTestId("system-recommended-action")).toHaveTextContent("ditto data bootstrap");
 		expect(screen.getByTestId("system-use-market_watch")).toHaveTextContent("not_initialized");
-		expect(screen.getByText("控制库 ditto.sqlite 1.0 MiB / 50.0 MiB")).toBeInTheDocument();
+		expect(screen.getByText("主数据与编目 SQLite 1.0 MiB / 50.0 MiB")).toBeInTheDocument();
 		const backupOutlook = screen.getByTestId("system-core-backup-outlook");
 		expect(backupOutlook).toHaveTextContent("核心热备预估 1000.0 MiB · 需空闲 2000.0 MiB · 磁盘可用 1500.0 MiB");
 		expect(backupOutlook).toHaveClass("text-(--color-risk-critical-fg)");

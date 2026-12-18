@@ -10,10 +10,12 @@ from ditto_data.state.control_store import (
     SignalVetoInput,
     SignalVetoRow,
     StateControlStore,
+    WorkstationResearchStatePort,
+    workstation_research_state_for_root,
 )
 from ditto_portfolio.account_projection import is_consolidated_manual_account_id
 
-from ditto_application.exceptions import AppCommandError
+from ditto_application.exceptions import AppCommandError, AppValidationError
 
 __all__ = [
     "RecordSignalVetoCommand",
@@ -40,10 +42,21 @@ class RecordSignalVetoCommand:
 
 
 class SignalVetoCommandHandler:
-    """Persist user PA/ICT/Wyckoff signal vetoes into Tier 2 StateControlStore."""
+    """Persist user PA/ICT/Wyckoff signal vetoes into RPO=0 ``workstation.sqlite``."""
 
-    def __init__(self, *, control_store: StateControlStore) -> None:
-        self._store = control_store
+    def __init__(
+        self,
+        *,
+        control_store: StateControlStore | None = None,
+        workstation_state: WorkstationResearchStatePort | None = None,
+    ) -> None:
+        if workstation_state is not None:
+            self._store: WorkstationResearchStatePort = workstation_state
+        elif control_store is not None:
+            self._store = workstation_research_state_for_root(control_store.state_root)
+        else:
+            msg = "SignalVetoCommandHandler requires workstation_state or control_store"
+            raise AppValidationError(msg)
 
     def record(self, command: RecordSignalVetoCommand) -> SignalVetoRow:
         """Validate and persist one signal veto."""

@@ -25,7 +25,11 @@ from ditto_data.intraday_cache.protocols import (
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import CustomFactorInput, StateControlStore
+from ditto_data.state.control_store import (
+    CustomFactorInput,
+    StateControlStore,
+    workstation_research_state_for_root,
+)
 from ditto_platform.foundation.db.sqlite_pool import SQLitePool
 from ditto_platform.foundation.storage.sqlite_backup import backup_database
 from ditto_platform.foundation.storage.workstation_backup import (
@@ -202,7 +206,7 @@ def test_state_control_store_caches_trading_calendar_and_invalidates_on_write(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    store = StateControlStore(tmp_path / "state")
+    store = StateControlStore(tmp_path)
     store.upsert_trading_calendar(
         "SSE",
         [
@@ -214,14 +218,14 @@ def test_state_control_store_caches_trading_calendar_and_invalidates_on_write(
     )
 
     connect_count = 0
-    orig_connect = store._connect
+    orig_connect = store._connect_reference
 
     def _counting_connect(*, readonly: bool = False):
         nonlocal connect_count
         connect_count += 1
         return orig_connect(readonly=readonly)
 
-    monkeypatch.setattr(store, "_connect", _counting_connect)
+    monkeypatch.setattr(store, "_connect_reference", _counting_connect)
 
     # First read populates the in-memory snapshot (1 SQLite connect).
     for _ in range(50):
@@ -247,7 +251,7 @@ def test_state_control_store_caches_trading_calendar_and_invalidates_on_write(
     assert store.calendar_bounds() == (date(2026, 6, 1), date(2026, 6, 5))
 
     # External SQLite WAL write from another connection also invalidates cache.
-    with sqlite3.connect(store.db_path) as ext:
+    with sqlite3.connect(store.reference_db_path) as ext:
         ext.execute(
             """
             INSERT INTO trading_calendar (
@@ -325,11 +329,11 @@ def test_workstation_backup_core_defaults_to_the_ledger_and_requires_trading(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert DEFAULT_CORE_DBS == ("trading",)
+    assert DEFAULT_CORE_DBS == ("workstation", "reference")
     monkeypatch.delenv("DITTO_BACKUP_ENABLED_DBS", raising=False)
 
-    # ditto.sqlite is present but not opted in: core backs up the ledger alone.
-    for rel in ("trading/trading.sqlite", "state/ditto.sqlite"):
+    # core backs up RPO=0 workstation + reference; lake_catalog is rebuildable.
+    for rel in ("workstation/workstation.sqlite", "reference/reference.sqlite"):
         p = tmp_path / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         with sqlite3.connect(p) as conn:
@@ -342,15 +346,15 @@ def test_workstation_backup_core_defaults_to_the_ledger_and_requires_trading(
     )
     receipt = svc.backup(profile="core")
     assert receipt.status == "completed"
-    assert receipt.included_dbs == ("trading",)
+    assert receipt.included_dbs == ("workstation", "reference")
 
-    # Explicitly requesting missing metadata must fail closed.
-    with pytest.raises(WorkstationBackupError, match="metadata"):
-        svc.backup(profile="core", dbs=["trading", "metadata"])
+    # Explicitly requesting missing lake_catalog must fail closed.
+    with pytest.raises(WorkstationBackupError, match="lake_catalog"):
+        svc.backup(profile="core", dbs=["workstation", "lake_catalog"])
 
-    # Removing trading.sqlite must fail closed even on default core profile.
-    (tmp_path / "trading" / "trading.sqlite").unlink()
-    with pytest.raises(WorkstationBackupError, match="trading"):
+    # Removing workstation.sqlite must fail closed even on default core profile.
+    (tmp_path / "workstation" / "workstation.sqlite").unlink()
+    with pytest.raises(WorkstationBackupError, match="workstation"):
         svc.backup(profile="core")
 
 
@@ -359,9 +363,9 @@ def test_calendar_cache_does_not_stamp_stale_snapshot_on_concurrent_wal_write(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Concurrent external WAL commit during snapshot load must not be stamped stale."""
-    store = StateControlStore(tmp_path / "state")
+    store = StateControlStore(tmp_path)
     store.upsert_trading_calendar("SSE", [(date(2026, 6, 1), True)])
-    orig_connect = store._connect
+    orig_connect = store._connect_reference
     injected = False
 
     class _InjectOnExit:
@@ -376,7 +380,7 @@ def test_calendar_cache_does_not_stamp_stale_snapshot_on_concurrent_wal_write(
             res = self._cm.__exit__(exc_type, exc, tb)
             if not injected:
                 injected = True
-                with sqlite3.connect(store.db_path) as ext:
+                with sqlite3.connect(store.reference_db_path) as ext:
                     ext.execute(
                         """
                         INSERT INTO trading_calendar (
@@ -391,7 +395,7 @@ def test_calendar_cache_does_not_stamp_stale_snapshot_on_concurrent_wal_write(
     def _racy_connect(*, readonly: bool = False):
         return _InjectOnExit(orig_connect(readonly=readonly))
 
-    monkeypatch.setattr(store, "_connect", _racy_connect)
+    monkeypatch.setattr(store, "_connect_reference", _racy_connect)
 
     # First read returns pre-commit snapshot, detects sig_after != sig_before,
     # and leaves _calendar_cache_sig invalidated so the next read reloads.
@@ -404,7 +408,7 @@ def test_upsert_custom_factor_explicit_id_and_sibling_name_conflict_raises(
     tmp_path: Path,
 ) -> None:
     """Explicit factor_id updates in place and rejects colliding with sibling name."""
-    store = StateControlStore(tmp_path / "state")
+    store = workstation_research_state_for_root(tmp_path)
     fa = store.upsert_custom_factor(
         CustomFactorInput(
             name="alpha_a",

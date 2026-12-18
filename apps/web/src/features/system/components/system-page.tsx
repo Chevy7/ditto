@@ -628,7 +628,7 @@ export function SystemPage() {
 									QueryClock {health.current_clock.as_of_date} {health.current_clock.phase}
 								</span>
 								<span className="font-data text-(--color-foreground-secondary)">
-									控制库 ditto.sqlite {formatMiB(health.sqlite_size_bytes)} / {formatMiB(health.sqlite_budget_bytes)}
+									主数据与编目 SQLite {formatMiB(health.sqlite_size_bytes)} / {formatMiB(health.sqlite_budget_bytes)}
 								</span>
 							</>
 						)}

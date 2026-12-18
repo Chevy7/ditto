@@ -33,6 +33,7 @@ from ditto_data.state.control_store import (
     InstrumentMasterRow,
     SignalVetoInput,
     StateControlStore,
+    workstation_research_state_for_root,
 )
 from ditto_execution.paper.session import (
     PaperAutoFollowBinding,
@@ -93,7 +94,7 @@ _state = _root / "state"
 os.environ.update(
     {
         "DITTO_STATE_ROOT": str(_state),
-        "SQLITE_PATH": str(_state / "metadata/metadata.sqlite"),
+        "DITTO_WORKSTATION_SQLITE_PATH": str(_state / "workstation/workstation.sqlite"),
         "ENVIRONMENT": "testing",
     }
 )
@@ -374,8 +375,9 @@ def _seed_lake(
 def _seed_strategies_screeners_and_signals(
     state_root: Path, store: StateControlStore
 ) -> None:
-    meta_db = state_root / "metadata/metadata.sqlite"
-    pool = SQLitePool(str(meta_db))
+    del store
+    workstation_db = state_root / "workstation/workstation.sqlite"
+    pool = SQLitePool(str(workstation_db))
     client = SQLiteClient(pool)
     try:
         strategy_store = SQLiteStrategySpecV3Store(pool)
@@ -746,7 +748,7 @@ def _seed_strategies_screeners_and_signals(
         )
 
         # Persisted signal veto so the 4-leg waterfall has an explicit Veto leg
-        store.record_signal_veto(
+        workstation_research_state_for_root(state_root).record_signal_veto(
             SignalVetoInput(
                 veto_id="veto-2026-06-02-100004",
                 signal_id="sig-2026-06-01-100004",
@@ -879,9 +881,9 @@ def _make_event(
 
 
 def _seed_accounts(state_root: Path) -> None:
-    trading_db = state_root / "trading/trading.sqlite"
-    trading_db.parent.mkdir(parents=True, exist_ok=True)
-    with SqliteAccountEventJournal(str(trading_db)) as journal:
+    workstation_db = state_root / "workstation/workstation.sqlite"
+    workstation_db.parent.mkdir(parents=True, exist_ok=True)
+    with SqliteAccountEventJournal(str(workstation_db)) as journal:
         # 1. manual-review: exact 240,000 + 10,000 - 2,000 = 248,000 cash identity
         #    for 2026-06-01 ~ 2026-06-05, plus an open 500-share position on D_END
         #    for real /portfolio/risk exposures.
@@ -1069,7 +1071,7 @@ def _seed_accounts(state_root: Path) -> None:
         ):
             journal.append(ev)
 
-    with SqlitePaperSessionStore(str(trading_db)) as paper_store:
+    with SqlitePaperSessionStore(str(workstation_db)) as paper_store:
         now = datetime(2026, 5, 29, 9, 0, tzinfo=UTC)
         paper_session = PaperSession(
             session_id="paper-session-review",
@@ -1106,7 +1108,7 @@ def _seed_accounts(state_root: Path) -> None:
 def _seed(root: Path) -> None:
     state = root / "state"
     create_fresh_runtime(state)
-    store = StateControlStore(state / "state")
+    store = StateControlStore(state)
     writer = LakePartitionWriter(lake_root=state / "lake", control_store=store)
     open_days = _seed_calendar(store)
     _seed_lake(store, writer, open_days)

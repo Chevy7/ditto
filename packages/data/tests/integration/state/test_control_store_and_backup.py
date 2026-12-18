@@ -9,15 +9,20 @@ from pathlib import Path
 
 import pytest
 from ditto_data.state.control_store import (
+    CATALOG_TABLE_NAMES,
     CONTROL_TABLE_NAMES,
     DEFAULT_ALERT_PREFERENCES,
+    REFERENCE_TABLE_NAMES,
     AlertDispatchLogInput,
     AlertPreferenceInput,
     DQAnomalyInput,
     InstrumentMasterRow,
     LakeCommitRecord,
     StateControlStore,
-    state_control_migrations,
+    alert_preferences_for_root,
+    lake_catalog_migrations,
+    reference_store_migrations,
+    workstation_research_state_for_root,
 )
 from ditto_platform.foundation.db.sqlite_migrator import (
     read_sqlite_user_version,
@@ -33,13 +38,14 @@ from ditto_platform.foundation.storage.workstation_backup import (
 def test_control_store_creates_eight_wal_tables_and_calendar_precomputation(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "state")
+    store = StateControlStore(tmp_path)
 
-    assert store.db_path == tmp_path / "state" / "ditto.sqlite"
+    assert store.reference_db_path == tmp_path / "reference" / "reference.sqlite"
+    assert store.catalog_db_path == tmp_path / "catalog" / "lake_catalog.sqlite"
     assert store.journal_mode().lower() == "wal"
     assert store.table_names() == frozenset(CONTROL_TABLE_NAMES)
-    assert len(CONTROL_TABLE_NAMES) == 14
-    assert store.user_version() == 3
+    assert len(CONTROL_TABLE_NAMES) == 9
+    assert store.user_version() == 1
     assert store.integrity_check() == "ok"
     assert store.check_size_budget().within_budget is True
 
@@ -64,7 +70,7 @@ def test_control_store_creates_eight_wal_tables_and_calendar_precomputation(
     assert store.prev_trading_day(date(2026, 6, 8)) == date(2026, 6, 5)
     assert store.offset_trading_days(date(2026, 6, 4), 2) == date(2026, 6, 8)
 
-    with sqlite3.connect(store.db_path) as conn:
+    with sqlite3.connect(store.reference_db_path) as conn:
         row = conn.execute(
             "SELECT session_ordinal, prev_open_date, next_open_date "
             + "FROM trading_calendar WHERE exchange='SSE' AND trade_date='2026-06-05'"
@@ -76,7 +82,7 @@ def test_control_store_creates_eight_wal_tables_and_calendar_precomputation(
 def test_control_store_instruments_aliases_watermarks_and_atomic_generations(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "state")
+    store = StateControlStore(tmp_path)
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -179,14 +185,14 @@ def test_control_store_instruments_aliases_watermarks_and_atomic_generations(
 
 @pytest.mark.integration
 def test_sqlite_online_backup_verify_restore_and_retention(tmp_path: Path) -> None:
-    store = StateControlStore(tmp_path / "state")
+    store = StateControlStore(tmp_path)
     store.upsert_trading_calendar("SSE", [(date(2026, 6, 5), True)])
 
     service = WorkstationBackupService(
         tmp_path,
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
-    receipt = service.backup(profile="core", dbs=("ditto",))
+    receipt = service.backup(profile="core", dbs=("reference",))
 
     assert receipt.status == "completed"
     assert receipt.archive_path is not None
@@ -200,7 +206,7 @@ def test_sqlite_online_backup_verify_restore_and_retention(tmp_path: Path) -> No
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
     restored_svc.restore(receipt.archive_path)
-    restored_store = StateControlStore(restored_root / "state")
+    restored_store = StateControlStore(restored_root)
     assert restored_store.is_trading_day(date(2026, 6, 5)) is True
 
 
@@ -209,7 +215,7 @@ def test_control_store_aggregates_multi_partition_rows_and_pit_recycled_alias(
     tmp_path: Path,
 ) -> None:
     """Multi-year commits aggregate row counts; PIT alias overrides current master."""
-    store = StateControlStore(tmp_path / "state")
+    store = StateControlStore(tmp_path)
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -292,20 +298,20 @@ def test_control_store_aggregates_multi_partition_rows_and_pit_recycled_alias(
 @pytest.mark.integration
 def test_sqlite_restore_cleans_stale_wal_sidecars_on_live_db(tmp_path: Path) -> None:
     """Restoring over an active WAL database must unlink stale -wal/-shm sidecars."""
-    store = StateControlStore(tmp_path / "state")
+    store = StateControlStore(tmp_path)
     store.upsert_trading_calendar("SSE", [(date(2026, 6, 5), True)])
 
     service = WorkstationBackupService(
         tmp_path,
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
-    receipt = service.backup(profile="core", dbs=("ditto",))
+    receipt = service.backup(profile="core", dbs=("reference",))
     assert receipt.archive_path is not None
 
     # Write uncheckpointed post-backup data into WAL mode, capture stale -wal bytes
     # simulating an unclean shutdown, then close the handle cleanly before restore.
-    wal_path = Path(f"{store.db_path}-wal")
-    with closing(sqlite3.connect(store.db_path)) as wal_conn:
+    wal_path = Path(f"{store.reference_db_path}-wal")
+    with closing(sqlite3.connect(store.reference_db_path)) as wal_conn:
         wal_conn.execute("PRAGMA wal_autocheckpoint=0")
         wal_conn.execute(
             "INSERT INTO trading_calendar ("
@@ -324,7 +330,7 @@ def test_sqlite_restore_cleans_stale_wal_sidecars_on_live_db(tmp_path: Path) -> 
     service.restore(receipt.archive_path)
     assert not wal_path.exists()
 
-    reopened = StateControlStore(tmp_path / "state")
+    reopened = StateControlStore(tmp_path)
     assert reopened.integrity_check() == "ok"
     assert reopened.is_trading_day(date(2026, 6, 5)) is True
     with pytest.raises(LookupError):
@@ -357,7 +363,7 @@ def test_control_store_szse_bse_calendar_fallback_to_sse_still_fails_closed(
     tmp_path: Path,
 ) -> None:
     """Correctness #26: SZSE/BSE fall back to SSE when unseeded, still fail closed."""
-    store = StateControlStore(tmp_path / "state")
+    store = StateControlStore(tmp_path)
     store.upsert_trading_calendar(
         exchange="SSE",
         days=[
@@ -418,22 +424,22 @@ def test_control_store_szse_bse_calendar_fallback_to_sse_still_fails_closed(
 def test_control_store_strategy_trial_counter_accumulates_for_dsr(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "state")
-    assert store.get_strategy_trial_counter("etf_momentum") is None
+    research_state = workstation_research_state_for_root(tmp_path)
+    assert research_state.get_strategy_trial_counter("etf_momentum") is None
 
-    first = store.record_strategy_trials("etf_momentum", [0.8, 1.1, 1.4])
+    first = research_state.record_strategy_trials("etf_momentum", [0.8, 1.1, 1.4])
     assert first.trial_count == 3
     assert first.best_sharpe == pytest.approx(1.4)
     assert len(first.sharpe_samples) == 3
 
-    second = store.record_strategy_trials("etf_momentum", [0.9, 1.8])
+    second = research_state.record_strategy_trials("etf_momentum", [0.9, 1.8])
     assert second.trial_count == 5
     assert second.best_sharpe == pytest.approx(1.8)
     assert len(second.sharpe_samples) == 5
 
-    loaded = store.get_strategy_trial_counter("etf_momentum")
+    loaded = research_state.get_strategy_trial_counter("etf_momentum")
     assert loaded == second
-    listed = store.list_strategy_trial_counters()
+    listed = research_state.list_strategy_trial_counters()
     assert len(listed) == 1
     assert listed[0].strategy_family == "etf_momentum"
 
@@ -444,7 +450,7 @@ def test_control_store_readonly_uri_handles_hash_and_question_paths(
 ) -> None:
     """Paths with '#' or '?' use encoded file URI and never create empty files."""
     tricky_parent = tmp_path / "work#1?v=2"
-    store = StateControlStore(tricky_parent / "state")
+    store = StateControlStore(tricky_parent)
     store.upsert_trading_calendar("SSE", [(date(2026, 6, 5), True)])
 
     assert store.ping() is True
@@ -458,17 +464,15 @@ def test_control_store_readonly_uri_handles_hash_and_question_paths(
 def test_control_store_upgrades_real_v1_sqlite_to_v2_preserving_prior_rows(
     tmp_path: Path,
 ) -> None:
-    """Real v1 ditto.sqlite upgrades atomically to v2 with alert tables & index."""
-    state_dir = tmp_path / "state"
-    state_dir.mkdir(parents=True, exist_ok=True)
-    db_path = state_dir / "ditto.sqlite"
+    """Split reference/catalog v1 migrations preserve rows & seed workstation prefs."""
+    ref_path = tmp_path / "reference" / "reference.sqlite"
+    cat_path = tmp_path / "catalog" / "lake_catalog.sqlite"
+    ref_path.parent.mkdir(parents=True, exist_ok=True)
+    cat_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Seed a genuine v1 database using ONLY migration #1.
-    v1_migrations = state_control_migrations()[:1]
-    assert len(v1_migrations) == 1
-    with closing(sqlite3.connect(db_path)) as conn:
+    with closing(sqlite3.connect(ref_path)) as conn:
         conn.execute("PRAGMA journal_mode = WAL")
-        run_sqlite_migrations(conn, v1_migrations)
+        run_sqlite_migrations(conn, reference_store_migrations())
         assert read_sqlite_user_version(conn) == 1
         conn.execute(
             """
@@ -479,30 +483,22 @@ def test_control_store_upgrades_real_v1_sqlite_to_v2_preserving_prior_rows(
             """
         )
         conn.commit()
-        v1_tables = {
-            str(r[0])
-            for r in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' "
-                "AND name NOT LIKE 'sqlite_%'"
-            ).fetchall()
-        }
-        assert "alert_preferences" not in v1_tables
-        assert "alert_dispatch_log" not in v1_tables
 
-    # Opening StateControlStore upgrades v1 -> v3 preserving existing data.
-    store = StateControlStore(state_dir)
-    assert store.user_version() == 3
+    with closing(sqlite3.connect(cat_path)) as conn:
+        conn.execute("PRAGMA journal_mode = WAL")
+        run_sqlite_migrations(conn, lake_catalog_migrations())
+        assert read_sqlite_user_version(conn) == 1
+
+    # Re-opening StateControlStore is idempotent and preserves existing data.
+    store = StateControlStore(tmp_path)
+    assert store.user_version() == 1
     assert store.integrity_check() == "ok"
     assert store.table_names() == frozenset(CONTROL_TABLE_NAMES)
-    assert {
-        "alert_preferences",
-        "alert_dispatch_log",
-        "custom_factors",
-        "external_alpha_signals",
-    }.issubset(store.table_names())
+    assert frozenset(REFERENCE_TABLE_NAMES).issubset(store.table_names())
+    assert frozenset(CATALOG_TABLE_NAMES).issubset(store.table_names())
     assert store.is_trading_day(date(2026, 6, 12)) is True
 
-    with closing(sqlite3.connect(db_path)) as conn:
+    with closing(sqlite3.connect(cat_path)) as conn:
         indexes = [
             str(row[0])
             for row in conn.execute(
@@ -512,7 +508,8 @@ def test_control_store_upgrades_real_v1_sqlite_to_v2_preserving_prior_rows(
         ]
         assert any("dedup" in idx for idx in indexes)
 
-    prefs = {p.rule_key: p for p in store.list_alert_preferences()}
+    prefs_store = alert_preferences_for_root(tmp_path)
+    prefs = {p.rule_key: p for p in prefs_store.list_alert_preferences()}
     assert set(prefs) == set(DEFAULT_ALERT_PREFERENCES)
     assert len(prefs) == 10
     assert prefs["ops_wave_failure"].macos_enabled is True
@@ -527,9 +524,10 @@ def test_control_store_upgrades_real_v1_sqlite_to_v2_preserving_prior_rows(
 def test_control_store_alert_preferences_dedup_cooldown_and_backup_roundtrip(
     tmp_path: Path,
 ) -> None:
-    """Alert preferences, dedup/cooldown logs, and v2 backup/restore stay intact."""
-    store = StateControlStore(tmp_path / "state")
-    updated = store.upsert_alert_preferences(
+    """Alert preferences, dedup/cooldown logs, and ADR 0024 backup/restore work."""
+    store = StateControlStore(tmp_path)
+    prefs_store = alert_preferences_for_root(tmp_path)
+    updated = prefs_store.upsert_alert_preferences(
         [
             AlertPreferenceInput(
                 rule_key="decision_wave2_signals_ready",
@@ -548,10 +546,10 @@ def test_control_store_alert_preferences_dedup_cooldown_and_backup_roundtrip(
         ]
     )
     assert len(updated) == 2
-    wave2_pref = store.get_alert_preference("decision_wave2_signals_ready")
+    wave2_pref = prefs_store.get_alert_preference("decision_wave2_signals_ready")
     assert wave2_pref is not None
     assert wave2_pref.email_enabled is True
-    ops_pref = store.get_alert_preference("ops_wave_failure")
+    ops_pref = prefs_store.get_alert_preference("ops_wave_failure")
     assert ops_pref is not None
     assert ops_pref.cooldown_minutes == 30
 
@@ -664,7 +662,7 @@ def test_control_store_alert_preferences_dedup_cooldown_and_backup_roundtrip(
         tmp_path,
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
-    receipt = backup_svc.backup(profile="core", dbs=("ditto",))
+    receipt = backup_svc.backup(profile="core", dbs=("workstation", "lake_catalog"))
     assert receipt.status == "completed"
     assert receipt.archive_path is not None
 
@@ -674,9 +672,10 @@ def test_control_store_alert_preferences_dedup_cooldown_and_backup_roundtrip(
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
     restored_svc.restore(receipt.archive_path)
-    restored_store = StateControlStore(restored_root / "state")
-    assert restored_store.user_version() == 3
-    restored_pref = restored_store.get_alert_preference("decision_wave2_signals_ready")
+    restored_store = StateControlStore(restored_root)
+    restored_prefs = alert_preferences_for_root(restored_root)
+    assert restored_store.user_version() == 1
+    restored_pref = restored_prefs.get_alert_preference("decision_wave2_signals_ready")
     assert restored_pref is not None
     assert restored_pref.email_enabled is True
     assert len(restored_store.list_alert_dispatch_log(limit=10)) == 3

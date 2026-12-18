@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime
-import os
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
@@ -16,9 +15,6 @@ from ditto_application.commands.quality_reconciliation import (
     ReconcileSourcesHandler,
 )
 from ditto_application.config import get_all_datasets
-from ditto_application.processes.ingestion.legacy_metadata_tables import (
-    RETIRED_V1_TABLES,
-)
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
 )
@@ -50,12 +46,6 @@ from ditto_platform.foundation.storage.sqlite_backup import (
     inspect_database,
     restore_database,
 )
-from ditto_platform.foundation.storage.sqlite_table_compaction import (
-    SqliteTableCompactionError,
-    SqliteTableCompactionLockError,
-    compact_tables,
-    inventory_tables,
-)
 from ditto_platform.foundation.storage.workstation_backup import (
     BackupProfile,
     WorkstationBackupError,
@@ -71,6 +61,17 @@ from ditto_apps.cli.utils.output import output_json_dict, output_json_dicts
 from ditto_apps.cli.utils.validation import shanghai_today
 from ditto_apps.config import load_runtime_paths
 from ditto_apps.registry.container import Container, make_app_container
+from ditto_apps.registry.infra.config import (
+    load_data_store_settings,
+    resolve_workstation_sqlite_override_from_env,
+)
+from ditto_apps.registry.storage_migration_v2 import (
+    StorageMigrationError,
+    StorageMigrationLockError,
+    StorageMigrationTargetExistsError,
+    dry_run_storage_migration_v2,
+    execute_storage_migration_v2,
+)
 
 app = typer.Typer(help="运维命令")
 
@@ -115,12 +116,16 @@ def _resolve_workstation_db_overrides(
     """Apply active runtime DB path overrides when targeting default state root."""
     if state_root is not None:
         return None
-    overrides: dict[WorkstationDbName, Path] = {}
-    if trading_override := os.getenv("DITTO_TRADING_SQLITE_PATH", "").strip():
-        overrides["trading"] = Path(trading_override).expanduser()
-    if metadata_override := os.getenv("SQLITE_PATH", "").strip():
-        overrides["metadata"] = Path(metadata_override).expanduser()
-    return overrides or None
+    ws_override = resolve_workstation_sqlite_override_from_env()
+    if ws_override is not None:
+        return {"workstation": ws_override}
+    settings = load_data_store_settings()
+    default_ws = (
+        settings.data_root / "workstation" / "workstation.sqlite"
+    ).expanduser()
+    if settings.resolved_workstation_sqlite_path != default_ws:
+        return {"workstation": settings.resolved_workstation_sqlite_path}
+    return None
 
 
 def _dispatch_cli_backup_alert(summary: str, detail: str) -> None:
@@ -161,12 +166,15 @@ def backup_workstation(  # noqa: PLR0913 — CLI 命令回调，参数由 Typer 
     profile: str = typer.Option(
         "core",
         "--profile",
-        help="备份档位: core (默认仅 trading.sqlite) 或 full (全 3 库 + 附件)",
+        help=(
+            "备份档位: core (默认 workstation + reference 双 RPO=0 库) "
+            "或 full (全 3 库 + 附件)"
+        ),
     ),
     dbs: list[str] | None = typer.Option(
         None,
         "--dbs",
-        help="显式指定备份库 (逗号分隔或重复传入: trading,ditto,metadata)",
+        help="显式指定备份库 (逗号分隔或重复传入: workstation,reference,lake_catalog)",
     ),
     dest: Path | None = typer.Option(
         None,
@@ -267,12 +275,12 @@ def restore_workstation(
     dbs: list[str] | None = typer.Option(
         None,
         "--dbs",
-        help="可选仅恢复指定库 (trading,ditto,metadata)",
+        help="可选仅恢复指定库 (workstation,reference,lake_catalog)",
     ),
     include_attachments: bool = typer.Option(
         True,
         "--include-attachments/--no-include-attachments",
-        help="是否同时恢复归档中的 state/attachments/",
+        help="是否同时恢复归档中的 workstation/attachments/",
     ),
     include_artifacts: bool = typer.Option(
         True,
@@ -364,53 +372,45 @@ def restore_sqlite(
     output_json_dict({"status": "completed", **asdict(report)})
 
 
-@app.command("compact-legacy-metadata")
-def compact_legacy_metadata_cmd(
+@app.command("migrate-storage-v2")
+def migrate_storage_v2_cmd(
     state_root: Path | None = typer.Option(
         None,
         "--state-root",
         help="工作站状态根目录 (默认取 DITTO_STATE_ROOT / RuntimePaths)",
     ),
-    archive_dir: Path | None = typer.Option(
-        None,
-        "--archive-dir",
-        help="归档包输出目录 (默认 <state-root>/backups/legacy-metadata)",
-    ),
     dry_run: bool = typer.Option(
-        False, "--dry-run", help="只读盘点退役表与可释放空间, 不归档不删表"
+        False,
+        "--dry-run",
+        help="只读盘点旧三库与待迁移表行数及将跳过的 v1 退役表, 不写入目标库",
     ),
     yes: bool = typer.Option(
-        False, "--yes", help="确认执行: 先归档并校验 SHA-256, 再删退役表并 VACUUM"
+        False,
+        "--yes",
+        help=("确认执行停机迁移 (迁入 ADR 0024 五域三纯净 SQLite, 保留旧目录只读回滚)"),
     ),
 ) -> None:
-    """归档并剥离退役 v1 行情/财务表, 压缩 metadata.sqlite (服务须已停止)."""
+    """停机迁移旧三库至 ADR 0024 五域三纯净 SQLite (workstation/reference/catalog)."""
     resolved_root = _resolve_workstation_state_root(state_root)
-    database = WorkstationBackupService(
-        resolved_root, db_paths=_resolve_workstation_db_overrides(state_root)
-    ).db_path("metadata")
     try:
         if dry_run:
-            report = inventory_tables(database, RETIRED_V1_TABLES)
-        else:
-            inventory = inventory_tables(database, RETIRED_V1_TABLES).to_dict()
-            if not yes:
-                output_json_dict({**inventory, "status": "confirmation_required"})
-                raise typer.Exit(2)
-            report = compact_tables(
-                database,
-                RETIRED_V1_TABLES,
-                archive_dir=archive_dir
-                or resolved_root / "backups" / "legacy-metadata",
-                state_root=resolved_root,
-            )
-    except (SqliteTableCompactionError, SQLiteBackupError) as exc:
-        # A workstation without ``metadata.sqlite`` surfaces as ``SQLiteBackupError``.
-        _output_sqlite_failure(
-            "LEGACY_METADATA_ACTIVE_LOCK"
-            if isinstance(exc, SqliteTableCompactionLockError)
-            else "LEGACY_METADATA_COMPACTION_FAILED",
-            exc,
-        )
+            report = dry_run_storage_migration_v2(resolved_root)
+            output_json_dict({"status": "dry_run", **report.to_dict()})
+            return
+        if not yes:
+            inventory = dry_run_storage_migration_v2(resolved_root).to_dict()
+            output_json_dict({**inventory, "status": "confirmation_required"})
+            raise typer.Exit(2)
+        report = execute_storage_migration_v2(resolved_root)
+    except StorageMigrationLockError as exc:
+        _output_sqlite_failure("STORAGE_MIGRATION_ACTIVE_LOCK", exc)
+        return
+    except StorageMigrationTargetExistsError as exc:
+        _output_sqlite_failure("STORAGE_MIGRATION_TARGET_EXISTS", exc)
+        return
+    except (StorageMigrationError, OSError) as exc:
+        _output_sqlite_failure("STORAGE_MIGRATION_FAILED", exc)
+        return
     output_json_dict({"status": "completed", **report.to_dict()})
 
 

@@ -32,9 +32,8 @@ _PNG_B64 = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32).decode("ascii")
 
 def _seed_lake(state_root: Path) -> list[date]:
     """Seed a small deterministic Lake v2 Parquet + SQLite runtime."""
-    state_dir = state_root / "state"
     lake_dir = state_root / "lake"
-    store = StateControlStore(state_dir)
+    store = StateControlStore(state_root)
     writer = LakePartitionWriter(lake_root=lake_dir, control_store=store)
 
     days: list[date] = []
@@ -143,9 +142,11 @@ def phase3_client(
     monkeypatch.setenv("DITTO_STATE_ROOT", str(state))
     monkeypatch.setenv("DITTO_CACHE_ROOT", str(cache))
     monkeypatch.setenv("DITTO_LOG_DIR", str(logs))
-    monkeypatch.setenv("SQLITE_PATH", str(state / "metadata" / "metadata.sqlite"))
+    monkeypatch.delenv("SQLITE_PATH", raising=False)
+    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     monkeypatch.setenv(
-        "DITTO_TRADING_SQLITE_PATH", str(state / "trading" / "trading.sqlite")
+        "DITTO_WORKSTATION_SQLITE_PATH",
+        str(state / "workstation" / "workstation.sqlite"),
     )
     monkeypatch.setenv("TUSHARE_HTTP_BASE_URL", "http://127.0.0.1:9/disabled")
     monkeypatch.setenv("OTEL_SDK_DISABLED", "true")

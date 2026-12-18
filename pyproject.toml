@@ -410,6 +410,7 @@ markers = [
     "pit: Mark test as Point-in-Time validation (no future data leak)",
     "sandbox_live: Physical OCI sandbox acceptance requiring the approved runtime",
     "cli_test: CLI tests that disable observability auto-reset",
+    "allow_network: Opt a test out of the offline socket/proxy isolation guard",
 ]
 
 log_cli = true

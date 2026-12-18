@@ -231,6 +231,7 @@ class AccountEventDraft:
     actor: str
     source: AccountEventSource
     instrument_id: InstrumentId | None = None
+    ts_code: str | None = None
     currency: str = "CNY"
     quantity: Decimal = _ZERO
     price: Decimal = _ZERO
@@ -269,6 +270,7 @@ class AccountEvent:
     actor: str
     source: AccountEventSource
     instrument_id: InstrumentId | None
+    ts_code: str | None = None
     currency: str
     quantity: Decimal
     price: Decimal
@@ -480,6 +482,10 @@ def create_account_event(
         "corrects_event_id": draft.corrects_event_id,
         "replacement_event_type": draft.replacement_event_type,
     }
+    normalized_ts_code = _normalize_optional_ts_code(draft.ts_code)
+    if normalized_ts_code is not None:
+        # Absent-when-unset keeps pre-ADR-0024 event hashes byte-stable.
+        values["ts_code"] = normalized_ts_code
     if draft.flow_position is not None:
         # Absent-when-unset keeps pre-#260 event hashes byte-stable.
         values["flow_position"] = draft.flow_position
@@ -507,6 +513,7 @@ def create_account_event(
         actor=draft.actor,
         source=draft.source,
         instrument_id=draft.instrument_id,
+        ts_code=normalized_ts_code,
         currency=draft.currency,
         quantity=normalized_quantity,
         price=normalized_price,
@@ -585,6 +592,7 @@ def _validate_reversal(values: Mapping[str, object]) -> None:
     if values["corrects_event_id"] or replacement_type is not None:
         raise AccountLedgerError("reversal cannot carry correction fields")
     for field_name in (
+        "ts_code",
         "planned_entry",
         "planned_stop",
         "planned_target",
@@ -635,6 +643,20 @@ def _validate_business_fields(
         raise AccountLedgerError(
             "quantity, price, gross_amount, fees, and tax must be non-negative"
         )
+    _validate_instrument_requirement(event_type, values)
+    _validate_positive_business_amounts(
+        event_type, quantity=quantity, price=price, gross=gross
+    )
+    for field_name in ("planned_entry", "planned_stop", "planned_target", "risk_1r"):
+        raw = values.get(field_name)
+        if raw is not None and _as_decimal(raw, field_name) <= _ZERO:
+            raise AccountLedgerError(f"{field_name} must be positive when set")
+
+
+def _validate_instrument_requirement(
+    event_type: AccountEventType,
+    values: Mapping[str, object],
+) -> None:
     requires_instrument = (
         event_type
         in (
@@ -647,6 +669,17 @@ def _validate_business_fields(
     )
     if requires_instrument and values["instrument_id"] is None:
         raise AccountLedgerError(f"{event_type.value} requires instrument_id")
+    if values.get("ts_code") is not None and values["instrument_id"] is None:
+        raise AccountLedgerError("ts_code requires instrument_id")
+
+
+def _validate_positive_business_amounts(
+    event_type: AccountEventType,
+    *,
+    quantity: Decimal,
+    price: Decimal,
+    gross: Decimal,
+) -> None:
     if event_type in _TRADE_TYPES | _POSITION_IN_TYPES | _POSITION_OUT_TYPES:
         if quantity <= _ZERO:
             raise AccountLedgerError(f"{event_type.value} quantity must be positive")
@@ -656,10 +689,6 @@ def _validate_business_fields(
         raise AccountLedgerError(f"{event_type.value} gross_amount must be positive")
     if event_type in _CORPORATE_ACTION_TYPES and quantity <= _ZERO:
         raise AccountLedgerError(f"{event_type.value} quantity must be positive")
-    for field_name in ("planned_entry", "planned_stop", "planned_target", "risk_1r"):
-        raw = values.get(field_name)
-        if raw is not None and _as_decimal(raw, field_name) <= _ZERO:
-            raise AccountLedgerError(f"{field_name} must be positive when set")
 
 
 def _require_zero_business_fields(values: Mapping[str, object]) -> None:
@@ -723,6 +752,8 @@ def _event_values(event: AccountEvent) -> dict[str, object]:
         "corrects_event_id": event.corrects_event_id,
         "replacement_event_type": event.replacement_event_type,
     }
+    if event.ts_code is not None:
+        values["ts_code"] = event.ts_code
     if event.flow_position is not None:
         values["flow_position"] = event.flow_position
     if event.planned_entry is not None:
@@ -841,6 +872,15 @@ def _normalize_tags(raw: Iterable[str]) -> tuple[str, ...]:
 
 
 _EXECUTED_AT_RE: Final = re.compile(r"^\d{2}:\d{2}:\d{2}$")
+
+
+def _normalize_optional_ts_code(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip().upper()
+    if not cleaned:
+        raise AccountLedgerError("ts_code must be non-empty when set")
+    return cleaned
 
 
 def _normalize_optional_id(value: str | None, field_name: str) -> str | None:

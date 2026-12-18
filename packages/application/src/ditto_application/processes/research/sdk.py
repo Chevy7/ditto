@@ -35,6 +35,8 @@ from ditto_data.state.control_store import (
     CustomFactorRow,
     ExternalAlphaSignalRow,
     StateControlStore,
+    WorkstationResearchStatePort,
+    workstation_research_state_for_root,
 )
 from ditto_kernel.query_clock import QueryClock
 from ditto_strategy.spec_v3.models import StrategySpecV3
@@ -166,9 +168,12 @@ class ResearchWorkspace:
         resolved = Path(data_root).expanduser().resolve(strict=False)
         self._data_root = resolved
         self._lake_root = resolved / "lake"
-        self._state_root = resolved / "state"
+        self._state_root = resolved
         self._external_signals_dir = resolved / "external_signals"
         self._control_store = StateControlStore(self._state_root)
+        self._workstation_state: WorkstationResearchStatePort = (
+            workstation_research_state_for_root(self._state_root)
+        )
         self._reader = LakePartitionReader(self._lake_root)
         self._cache = LakeHotCache(
             reader=self._reader,
@@ -181,9 +186,13 @@ class ResearchWorkspace:
         self._panel_builder = FactorPanelBuilder(
             lake_query=self._lake_query,
             control_store=self._control_store,
+            workstation_state=self._workstation_state,
         )
-        self._factor_lab = FactorLabService(panel_builder=self._panel_builder)
-        self._external_signals = ExternalSignalRegistryService(self._control_store)
+        self._factor_lab = FactorLabService(
+            panel_builder=self._panel_builder,
+            workstation_state=self._workstation_state,
+        )
+        self._external_signals = ExternalSignalRegistryService(self._workstation_state)
         self._lake_market = LakeMarketReader(
             lake_query=self._lake_query,
             control_store=self._control_store,
@@ -196,8 +205,13 @@ class ResearchWorkspace:
 
     @property
     def control_store(self) -> StateControlStore:
-        """Return the underlying Tier 2 SQLite control store."""
+        """Return the underlying reference + lake_catalog SQLite facade."""
         return self._control_store
+
+    @property
+    def workstation_state(self) -> WorkstationResearchStatePort:
+        """Return the RPO=0 ``workstation.sqlite`` research state store."""
+        return self._workstation_state
 
     def load_panel(
         self,
@@ -279,6 +293,7 @@ class ResearchWorkspace:
         dual_speed = DualSpeedBacktestService(
             panel_builder=self._panel_builder,
             control_store=self._control_store,
+            workstation_state=self._workstation_state,
             validation=_IsolatedValidationStub(),
         )
         return run_strategy_v3_track2_isolated(
@@ -328,7 +343,7 @@ class ResearchWorkspace:
         return self._factor_lab.list_external_signals()
 
     def save_custom_factor(self, entry: CustomFactorInput) -> CustomFactorRow:
-        """Persist a validated custom factor expression into ditto.sqlite."""
+        """Persist a validated custom factor expression into workstation.sqlite."""
         return self._factor_lab.upsert_custom_factor(entry)
 
     def list_custom_factors(
@@ -336,7 +351,7 @@ class ResearchWorkspace:
         *,
         asset_class: AssetClass | None = None,
     ) -> tuple[CustomFactorRow, ...]:
-        """List saved custom factors from ditto.sqlite."""
+        """List saved custom factors from workstation.sqlite."""
         return self._factor_lab.list_custom_factors(asset_class=asset_class)
 
     def simulate_joint_portfolio(

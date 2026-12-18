@@ -41,10 +41,11 @@ def test_portfolio_comparison_live_fixture_uses_production_read_paths(
             "DITTO_CONFIG_ROOT": root / "config",
             "DITTO_CACHE_ROOT": root / "cache",
             "DITTO_LOG_DIR": root / "logs",
-            "SQLITE_PATH": root / "metadata/metadata.sqlite",
-            "DITTO_TRADING_SQLITE_PATH": root / "trading/trading.sqlite",
+            "DITTO_WORKSTATION_SQLITE_PATH": root / "workstation/workstation.sqlite",
         }.items():
             monkeypatch.setenv(name, str(path))
+        monkeypatch.delenv("SQLITE_PATH", raising=False)
+        monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
         monkeypatch.setenv("ENVIRONMENT", "testing")
         params = parse_qs(urlsplit(str(evidence["frontend_path"])).query)
         container = make_app_container()
