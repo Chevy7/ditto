@@ -793,6 +793,21 @@ class TushareClient:
         """退出上下文时关闭 HTTP 客户端."""
         self.close()
 
+    @contextmanager
+    def sibling(self) -> Generator[TushareClient]:
+        """
+        A client of the same identity for another thread.
+
+        The rate limiter counts per instance and is not synchronised, so
+        concurrent lanes never share ``self``; the in-flight gate is process wide.
+        """
+        with TushareClient(
+            settings=self._settings,
+            token=self._token,
+            rate_config=_rate_limit_config(self._settings),
+        ) as other:
+            yield other
+
     def __del__(self) -> None:
         """清理 HTTP 客户端."""
         if hasattr(self, "_client"):

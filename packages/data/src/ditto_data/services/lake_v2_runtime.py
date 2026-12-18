@@ -410,7 +410,11 @@ def _build_tushare_wave_handlers(
         "smart_pledge_margin": lambda d: _run_batch(
             "smart_pledge_margin",
             lambda c: fetch_smart_pledge_margin_dates(
-                client=c, control_store=control_store, trade_dates=(d,)
+                client=c,
+                control_store=control_store,
+                # margin_detail publishes the previous session at 08:30 and a
+                # dataset native to wave4 keeps the wave's own date.
+                trade_dates=(_previous_open_day(control_store, d),),
             ),
             partition_key=str(d.year),
         ),
@@ -625,6 +629,14 @@ class LakeV2BootstrapFetchers:
 
 _COMPACT_DATE_LEN = 8
 _ISO_DATE_LEN = 10
+
+
+def _previous_open_day(control_store: StateControlStore, day: date) -> date:
+    """The session before ``day``, or ``day`` itself when no calendar says so."""
+    try:
+        return control_store.prev_trading_day(day)
+    except LookupError:
+        return day
 
 
 def _parse_yyyymmdd(value: object) -> date | None:
@@ -1121,7 +1133,12 @@ def _build_bootstrap_dispatch(
             )
         ),
         "ref_dividend": lambda _y: _ts(
-            lambda c: fetch_ref_dividend_history(client=c, control_store=control_store)
+            lambda c: fetch_ref_dividend_history(
+                client=c,
+                control_store=control_store,
+                start_date=full_start,
+                end_date=full_end,
+            )
         ),
         "etf_dividend": lambda _y: _ts(
             lambda c: fetch_etf_dividend_range(

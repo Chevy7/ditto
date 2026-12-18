@@ -112,6 +112,15 @@ def _store(tmp_path: Path) -> StateControlStore:
     return store
 
 
+def _seed_calendar(store: StateControlStore) -> None:
+    days: list[tuple[date, bool]] = []
+    cur = date(2025, 12, 1)
+    while cur <= date(2026, 12, 31):
+        days.append((cur, cur.weekday() < 5))
+        cur += timedelta(days=1)
+    store.upsert_trading_calendar("SSE", days)
+
+
 def _seed_watermark(store: StateControlStore, *, latest: date) -> None:
     with sqlite3.connect(store.db_path) as con:
         con.execute(
@@ -122,11 +131,14 @@ def _seed_watermark(store: StateControlStore, *, latest: date) -> None:
         )
 
 
-def test_history_walks_every_stock_once_and_keeps_only_dated_events(
+def test_history_walks_ex_dates_and_keeps_only_dated_events(
     tmp_path: Path,
 ) -> None:
+    store = _store(tmp_path)
+    _seed_calendar(store)
+
     def handler(params: dict[str, Any]) -> pl.DataFrame:
-        if params.get("ts_code") != "000001.SZ":
+        if params.get("ex_date") != "20261225":
             return pl.DataFrame()
         return pl.concat(
             [pl.DataFrame(_PENDING), pl.DataFrame(_IMPLEMENTED)],
@@ -135,16 +147,77 @@ def test_history_walks_every_stock_once_and_keeps_only_dated_events(
 
     client = _RecordingClient(handler)
     out = fetch_ref_dividend_history(
-        client=cast(TushareClient, client), control_store=_store(tmp_path)
+        client=cast(TushareClient, client),
+        control_store=store,
+        start_date=date(2026, 12, 21),
+        end_date=date(2026, 12, 31),
     )
 
-    # Tushare ``dividend`` has no date range: one call per stock, ETFs excluded.
-    assert [call["ts_code"] for call in client.calls] == ["000001.SZ", "000002.SZ"]
-    assert "ann_date" not in client.calls[0]
+    # Tushare ``dividend`` answers one ``ex_date`` per call: open days only, far
+    # fewer calls than one per stock.
+    assert [call["ex_date"] for call in client.calls] == [
+        "20261221",
+        "20261222",
+        "20261223",
+        "20261224",
+        "20261225",
+        "20261228",
+        "20261229",
+        "20261230",
+        "20261231",
+    ]
+    assert "ts_code" not in client.calls[0]
     assert out["ts_code"].to_list() == ["000001.SZ"]
     assert out["instrument_id"].to_list() == [1]
     assert out["ex_date"].to_list() == [date(2026, 12, 25)]
     assert out["cash_div_tax"].to_list() == [1.5]
+
+
+def test_history_without_a_calendar_makes_no_calls(tmp_path: Path) -> None:
+    client = _RecordingClient(lambda _params: pl.DataFrame(_IMPLEMENTED))
+    out = fetch_ref_dividend_history(
+        client=cast(TushareClient, client),
+        control_store=_store(tmp_path),
+        start_date=date(2026, 12, 21),
+        end_date=date(2026, 12, 31),
+    )
+    assert client.calls == []
+    assert out.is_empty()
+
+
+def test_knowledge_date_is_the_later_of_proposal_and_implementation(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path)
+    _seed_calendar(store)
+
+    def handler(params: dict[str, Any]) -> pl.DataFrame:
+        if params.get("ex_date") != "20260626":
+            return pl.DataFrame()
+        return pl.DataFrame(
+            {
+                "ts_code": ["000001.SZ", "000002.SZ"],
+                "ann_date": ["20260616", "20260616"],
+                "imp_ann_date": ["20260622", None],
+                "ex_date": ["20260626", "20260626"],
+                "record_date": [None, None],
+                "pay_date": [None, None],
+                "div_proc": ["实施", "实施"],
+            }
+        )
+
+    out = fetch_ref_dividend_history(
+        client=cast(TushareClient, _RecordingClient(handler)),
+        control_store=store,
+        start_date=date(2026, 6, 26),
+        end_date=date(2026, 6, 26),
+    )
+    # The ex-date only became knowable at the implementation announcement; a
+    # row without one keeps its own announcement day.
+    assert out.sort("instrument_id")["ann_date"].to_list() == [
+        date(2026, 6, 22),
+        date(2026, 6, 16),
+    ]
 
 
 def test_single_day_drops_announcements_without_ex_date(tmp_path: Path) -> None:
@@ -159,7 +232,9 @@ def test_single_day_drops_announcements_without_ex_date(tmp_path: Path) -> None:
     assert out.is_empty()
 
 
-def test_single_day_with_since_queries_every_natural_day(tmp_path: Path) -> None:
+def test_single_day_queries_the_implementation_announcement_day(
+    tmp_path: Path,
+) -> None:
     client = _RecordingClient(lambda _params: pl.DataFrame())
     fetch_ref_dividend_range(
         client=cast(TushareClient, client),
@@ -167,11 +242,14 @@ def test_single_day_with_since_queries_every_natural_day(tmp_path: Path) -> None
         target_date=date(2026, 12, 14),
         since=date(2026, 12, 12),
     )
-    assert [call["ann_date"] for call in client.calls] == [
+    # Only the implementation row carries an ex-date and it is published on
+    # ``imp_ann_date``; its ``ann_date`` is the proposal weeks earlier.
+    assert [call["imp_ann_date"] for call in client.calls] == [
         "20261212",
         "20261213",
         "20261214",
     ]
+    assert "ann_date" not in client.calls[0]
 
 
 def test_window_starts_the_natural_day_after_the_last_success(
@@ -267,16 +345,23 @@ def test_failed_stock_or_day_raises_instead_of_committing_partial_coverage(
     tmp_path: Path,
 ) -> None:
     def handler(params: dict[str, Any]) -> pl.DataFrame:
-        # One stock and one announcement day are unavailable upstream.
-        if params.get("ts_code") == "000002.SZ" or params.get("ann_date") == "20261213":
+        # One ex-date and one announcement day are unavailable upstream.
+        if (
+            params.get("ex_date") == "20261223"
+            or params.get("imp_ann_date") == "20261213"
+        ):
             raise SourceFetchError("upstream dropped the request", source="tushare")
         return pl.DataFrame(_IMPLEMENTED)
 
     client = _RecordingClient(handler)
     store = _store(tmp_path)
+    _seed_calendar(store)
     with pytest.raises(SourceFetchError, match="upstream dropped the request"):
         fetch_ref_dividend_history(
-            client=cast(TushareClient, client), control_store=store
+            client=cast(TushareClient, client),
+            control_store=store,
+            start_date=date(2026, 12, 21),
+            end_date=date(2026, 12, 31),
         )
     with pytest.raises(SourceFetchError, match="upstream dropped the request"):
         fetch_ref_dividend_range(
@@ -305,7 +390,10 @@ def test_cold_start_dispatch_fetches_full_history(
         end_year=2026,
     )
     fetchers.yearly_dataset_fetcher("ref_dividend", 2026)
-    assert set(seen[0]) == {"client", "control_store"}
+    # The cold start walks the ex-dates of the bootstrap window.
+    assert set(seen[0]) == {"client", "control_store", "start_date", "end_date"}
+    assert seen[0]["start_date"] == date(2026, 1, 1)
+    assert date(2026, 12, 18) <= seen[0]["end_date"] <= date(2026, 12, 31)
 
 
 def test_daily_wave_passes_the_window_start(tmp_path: Path, monkeypatch: Any) -> None:

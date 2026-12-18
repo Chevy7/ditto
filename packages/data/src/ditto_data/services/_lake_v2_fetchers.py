@@ -10,8 +10,13 @@ All physical outputs conform strictly to ``ditto_data.lake.schemas.LAKE_SCHEMAS`
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from bisect import bisect_right
+from calendar import FRIDAY
+from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import date, timedelta
+from queue import SimpleQueue
 from typing import Final
 
 import polars as pl
@@ -207,6 +212,40 @@ def _query_range_with_bisection(
     )
 
 
+# The proxy admits 10 concurrent requests and a wave in the service process
+# holds up to 8: two lanes never cross the cap even while a wave is running.
+_FETCH_LANES: Final[int] = 2
+
+
+def _query_each[T](
+    client: TushareClient,
+    items: Sequence[T],
+    query_one: Callable[[TushareClient, T], pl.DataFrame],
+) -> list[pl.DataFrame]:
+    """
+    ``query_one`` once per item, in order; on two lanes for a real client.
+
+    A stub without ``sibling`` answers inline. A failed item raises after the
+    other lanes have drained, so a closed fetch never commits partial coverage.
+    """
+    if len(items) <= 1 or not hasattr(client, "sibling"):
+        return [query_one(client, item) for item in items]
+    with ExitStack() as stack:
+        idle: SimpleQueue[TushareClient] = SimpleQueue()
+        for _ in range(min(_FETCH_LANES, len(items))):
+            idle.put(stack.enter_context(client.sibling()))
+
+        def run(item: T) -> pl.DataFrame:
+            worker = idle.get()
+            try:
+                return query_one(worker, item)
+            finally:
+                idle.put(worker)
+
+        with ThreadPoolExecutor(max_workers=min(_FETCH_LANES, len(items))) as pool:
+            return list(pool.map(run, items))
+
+
 def _collect_daily_parts(
     client: TushareClient,
     api_name: str,
@@ -217,24 +256,23 @@ def _collect_daily_parts(
     propagate_permission: bool = False,
     fail_closed: bool = False,
 ) -> pl.DataFrame:
-    parts: list[pl.DataFrame] = []
-    for td in trade_dates:
+    def query_one(worker: TushareClient, day: date) -> pl.DataFrame:
+        params = {date_param: day.strftime("%Y%m%d")}
         if fail_closed:
-            raw = client.query(
-                api_name=api_name,
-                fields=fields,
-                **{date_param: td.strftime("%Y%m%d")},
-            )
-        else:
-            raw = _safe_query(
-                client,
-                api_name,
-                fields,
-                propagate_permission=propagate_permission,
-                **{date_param: td.strftime("%Y%m%d")},
-            )
-        if not raw.is_empty():
-            parts.append(raw)
+            return worker.query(api_name=api_name, fields=fields, **params)
+        return _safe_query(
+            worker,
+            api_name,
+            fields,
+            propagate_permission=propagate_permission,
+            **params,
+        )
+
+    parts = [
+        part
+        for part in _query_each(client, list(trade_dates), query_one)
+        if not part.is_empty()
+    ]
     if not parts:
         return pl.DataFrame()
     return pl.concat(parts, how="diagonal_relaxed")
@@ -371,20 +409,24 @@ def _fetch_suspended_keys(
             "_is_suspend_announced": pl.Boolean,
         }
     )
-    parts: list[pl.DataFrame] = []
-    for td in trade_dates:
-        raw = _safe_query(
+    parts = [
+        part
+        for part in _query_each(
             client,
-            "suspend_d",
-            "ts_code,trade_date,suspend_type,suspend_timing",
-            trade_date=td.strftime("%Y%m%d"),
-            suspend_type="S",
+            list(trade_dates),
+            lambda worker, day: _safe_query(
+                worker,
+                "suspend_d",
+                "ts_code,trade_date,suspend_type,suspend_timing",
+                trade_date=day.strftime("%Y%m%d"),
+                suspend_type="S",
+            ),
         )
-        if not raw.is_empty():
-            parts.append(raw)
-    if not parts:
+        if not part.is_empty()
+    ]
+    combined = pl.concat(parts, how="diagonal_relaxed") if parts else empty
+    if combined.is_empty():
         return empty
-    combined = pl.concat(parts, how="diagonal_relaxed")
     if "ts_code" not in combined.columns or "trade_date" not in combined.columns:
         return empty
     if "suspend_type" in combined.columns:
@@ -1560,6 +1602,33 @@ def fetch_smart_limit_list_dates(
     ).unique(subset=["instrument_id", "trade_date", "limit_type"], keep="last")
 
 
+def _weekly_snapshot_dates(
+    control_store: StateControlStore, trade_dates: Sequence[date]
+) -> list[date]:
+    """
+    Days ``pledge_stat`` may hold a snapshot for.
+
+    Fridays, plus the last open day of a week whose Friday is a holiday.
+    """
+    days = sorted(set(trade_dates))
+    open_days = control_store.list_trading_days(days[0], days[-1] + timedelta(days=7))
+    if not open_days:
+        return days
+    keep: list[date] = []
+    for day in days:
+        if day.weekday() == FRIDAY:
+            keep.append(day)
+            continue
+        index = bisect_right(open_days, day)
+        closes_the_week = day in open_days and (
+            index == len(open_days)
+            or open_days[index].isocalendar()[:2] != day.isocalendar()[:2]
+        )
+        if closes_the_week:
+            keep.append(day)
+    return keep
+
+
 def _fetch_pledge_stat_rows(
     *,
     client: TushareClient,
@@ -1655,7 +1724,9 @@ def fetch_smart_pledge_margin_dates(
                 )
             )
     pledge_rows = _fetch_pledge_stat_rows(
-        client=client, inst_df=inst_df, trade_dates=trade_dates
+        client=client,
+        inst_df=inst_df,
+        trade_dates=_weekly_snapshot_dates(control_store, trade_dates),
     )
     if not pledge_rows.is_empty():
         frames.append(pledge_rows)
@@ -1673,20 +1744,35 @@ def fetch_smart_share_float_range(
     start_date: date,
     end_date: date,
 ) -> pl.DataFrame:
-    """Fetch structured share unlock events (share_float)."""
+    """
+    Fetch unlock events by float date over ``[start_date, end_date]``.
+
+    Once a ``share_float`` answer passes 2000 rows the proxy echoes the first
+    page instead of paging, so no call may span more than one natural day.
+    """
     inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
         return empty_lake_frame("smart_share_float")
-    raw = _query_range_with_bisection(
+    days = [
+        start_date + timedelta(days=offset)
+        for offset in range(max((end_date - start_date).days + 1, 0))
+    ]
+    parts = _query_each(
         client,
-        "share_float",
-        "ts_code,ann_date,float_date,float_share,float_ratio,holder_name,share_type",
-        start_date=start_date,
-        end_date=end_date,
-        propagate_permission=True,
+        days,
+        lambda worker, day: worker.query(
+            api_name="share_float",
+            fields=(
+                "ts_code,ann_date,float_date,float_share,float_ratio,"
+                "holder_name,share_type"
+            ),
+            start_date=day.strftime("%Y%m%d"),
+            end_date=day.strftime("%Y%m%d"),
+        ),
     )
+    raw = pl.concat(parts, how="diagonal_relaxed") if parts else pl.DataFrame()
     if raw.is_empty():
         return empty_lake_frame("smart_share_float")
     merged = (
@@ -1762,7 +1848,8 @@ def fetch_smart_repurchase_range(
 
 
 _REF_DIVIDEND_FIELDS: Final[str] = (
-    "ts_code,ann_date,ex_date,record_date,pay_date,cash_div_tax,stk_div,div_proc"
+    "ts_code,ann_date,imp_ann_date,ex_date,record_date,pay_date,cash_div_tax,"
+    "stk_div,div_proc"
 )
 # Waves only run on trading days, so announcements published on weekends and
 # holidays are caught up from the last successful day, however far back it is:
@@ -1788,7 +1875,14 @@ def _shape_ref_dividend(raw: pl.DataFrame, inst_df: pl.DataFrame) -> pl.DataFram
     merged = (
         raw.with_columns(
             pl.col("ts_code").cast(pl.String),
-            _date_expr("ann_date").alias("ann_date"),
+            # An implementation row keeps the proposal's ann_date although its
+            # ex-date only became knowable at the implementation announcement.
+            pl.max_horizontal(
+                _date_expr("ann_date"),
+                _date_expr("imp_ann_date")
+                if "imp_ann_date" in raw.columns
+                else pl.lit(None, dtype=pl.Date),
+            ).alias("ann_date"),
             _date_expr("ex_date").alias("ex_date"),
             _date_expr("record_date").alias("record_date"),
             _date_expr("pay_date").alias("pay_date"),
@@ -1836,11 +1930,14 @@ def fetch_ref_dividend_range(
     since: date | None = None,
 ) -> pl.DataFrame:
     """
-    Fetch dividend events announced on each natural day of ``[since, target_date]``.
+    Fetch dividends whose implementation was announced by ``target_date``.
 
-    Tushare ``dividend`` answers one ``ann_date`` per call, so the gap left by
-    non-trading days is walked day by day. Any failed day raises: a skipped day
-    would advance the watermark past announcements that never come back.
+    Only the implementation row carries an ``ex_date`` and it is published on
+    ``imp_ann_date``; its ``ann_date`` is the proposal or the shareholder
+    meeting weeks earlier, which is why ``ann_date`` is never asked for. Tushare
+    ``dividend`` answers one day per call, so the gap left by non-trading days
+    is walked day by day. Any failed day raises: a skipped day would advance the
+    watermark past announcements that never come back.
     """
     inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
         "ts_code", "instrument_id"
@@ -1857,20 +1954,25 @@ def fetch_ref_dividend_range(
         "dividend",
         _REF_DIVIDEND_FIELDS,
         days,
-        date_param="ann_date",
+        date_param="imp_ann_date",
         fail_closed=True,
     )
     return _shape_ref_dividend(raw, inst_df)
 
 
 def fetch_ref_dividend_history(
-    *, client: TushareClient, control_store: StateControlStore
+    *,
+    client: TushareClient,
+    control_store: StateControlStore,
+    start_date: date,
+    end_date: date,
 ) -> pl.DataFrame:
     """
-    Fetch every stock's full dividend history for cold start.
+    Fetch every dividend that went ex in ``[start_date, end_date]``.
 
-    Tushare ``dividend`` ignores date ranges, so the whole window is only
-    reachable with one call per stock. A failed stock raises instead of being
+    Tushare ``dividend`` answers one ``ex_date`` per call, so the window is
+    walked open day by open day: far fewer calls than one per stock, and every
+    returned row is a dated event. A failed day raises instead of being
     dropped, so the dataset never checkpoints with partial coverage.
     """
     inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
@@ -1878,14 +1980,16 @@ def fetch_ref_dividend_history(
     )
     if inst_df.is_empty():
         return empty_lake_frame("ref_dividend")
-    parts = [
-        client.query(
+    days = control_store.list_trading_days(start_date, end_date)
+    parts = _query_each(
+        client,
+        days,
+        lambda worker, day: worker.query(
             api_name="dividend",
             fields=_REF_DIVIDEND_FIELDS,
-            ts_code=ts_code,
-        )
-        for ts_code in sorted(inst_df["ts_code"].to_list())
-    ]
+            ex_date=day.strftime("%Y%m%d"),
+        ),
+    )
     parts = [part for part in parts if not part.is_empty()]
     if not parts:
         return empty_lake_frame("ref_dividend")
