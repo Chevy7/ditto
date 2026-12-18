@@ -775,6 +775,178 @@ def _load_prior_etf_shares(
     )
 
 
+_ETF_FALLBACK_CODES_PER_CALL: Final[int] = 100
+
+
+def _fund_nav_rows(raw: pl.DataFrame) -> pl.DataFrame:
+    """Shape ``fund_nav`` rows; the NAV's own ``nav_date`` is its as-of date."""
+    if raw.is_empty():
+        return pl.DataFrame(
+            schema={
+                "ts_code": pl.String,
+                "trade_date": pl.Date,
+                "nav_as_of_date": pl.Date,
+                "unit_nav": pl.Float64,
+                "accum_nav": pl.Float64,
+            }
+        )
+    return raw.select(
+        pl.col("ts_code").cast(pl.String),
+        _date_expr("nav_date").alias("trade_date"),
+        _date_expr("nav_date").alias("nav_as_of_date"),
+        pl.col("unit_nav").cast(pl.Float64, strict=False),
+        pl.col("accum_nav").cast(pl.Float64, strict=False),
+    )
+
+
+def _fund_share_rows(raw: pl.DataFrame) -> pl.DataFrame:
+    """Shape ``fund_share`` rows; ``fd_share`` is 万份, the lake holds 份."""
+    if raw.is_empty():
+        return pl.DataFrame(
+            schema={
+                "ts_code": pl.String,
+                "trade_date": pl.Date,
+                "fund_share": pl.Float64,
+                "share_as_of_date": pl.Date,
+            }
+        )
+    return raw.select(
+        pl.col("ts_code").cast(pl.String),
+        _date_expr("trade_date").alias("trade_date"),
+        (pl.col("fd_share").cast(pl.Float64, strict=False) * 10_000.0).alias(
+            "fund_share"
+        ),
+        _date_expr("trade_date").alias("share_as_of_date"),
+    )
+
+
+def _collect_etf_nav_and_shares(
+    client: TushareClient,
+    *,
+    bars: pl.DataFrame,
+    trade_dates: Sequence[date],
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """
+    NAV and shares from the ETF zone; the generic fund interfaces fill the gaps.
+
+    Exchanges publish a session's ``etf_share_size`` rows the next morning, so a
+    session with no rows yet (the evening wave fetching today) keeps the by-date
+    ``fund_nav``/``fund_share`` path. On published sessions, instruments the zone
+    never covers (REITs, LOF feeders) or whose ``nav`` stays null (cross-border
+    ETFs) are filled per code over the batch's date range. Later rows win in the
+    join, so the fallback NAV (non-null) follows the zone's and the zone's share
+    follows the fallback's.
+    """
+    zone = _collect_daily_parts(
+        client, "etf_share_size", "trade_date,ts_code,total_share,nav", trade_dates
+    )
+    nav_parts: list[pl.DataFrame] = []
+    share_parts: list[pl.DataFrame] = []
+    pending = list(trade_dates)
+    if zone.height:
+        dated = (
+            zone.with_columns(
+                pl.col("ts_code").cast(pl.String),
+                _date_expr("trade_date").alias("trade_date"),
+            )
+            .drop_nulls(subset=["ts_code", "trade_date"])
+            .unique(subset=["ts_code", "trade_date"], keep="last")
+        )
+        published = sorted(set(dated["trade_date"].to_list()))
+        pending = [day for day in trade_dates if day not in published]
+        nav_parts.append(
+            dated.select(
+                "ts_code",
+                "trade_date",
+                pl.col("trade_date").alias("nav_as_of_date"),
+                pl.col("nav").cast(pl.Float64, strict=False).alias("unit_nav"),
+                pl.lit(None, dtype=pl.Float64).alias("accum_nav"),
+            )
+        )
+        gaps = (
+            bars.select("ts_code", "trade_date")
+            .join(
+                dated.select(
+                    "ts_code",
+                    "trade_date",
+                    pl.col("nav").is_not_null().alias("_has_nav"),
+                ),
+                on=["ts_code", "trade_date"],
+                how="left",
+            )
+            .filter(
+                pl.col("trade_date").is_in(published)
+                & ~pl.col("_has_nav").fill_null(False)
+            )
+        )
+        gap_codes = sorted(set(gaps["ts_code"].to_list()))
+        if gap_codes:
+            start = min(trade_dates).strftime("%Y%m%d")
+            end = max(trade_dates).strftime("%Y%m%d")
+            for index in range(0, len(gap_codes), _ETF_FALLBACK_CODES_PER_CALL):
+                codes = ",".join(
+                    gap_codes[index : index + _ETF_FALLBACK_CODES_PER_CALL]
+                )
+                nav_parts.append(
+                    _fund_nav_rows(
+                        _safe_query(
+                            client,
+                            "fund_nav",
+                            "ts_code,nav_date,ann_date,unit_nav,accum_nav",
+                            ts_code=codes,
+                            start_date=start,
+                            end_date=end,
+                        )
+                    ).filter(pl.col("trade_date").is_in(published))
+                )
+                share_parts.append(
+                    _fund_share_rows(
+                        _safe_query(
+                            client,
+                            "fund_share",
+                            "ts_code,trade_date,fd_share",
+                            ts_code=codes,
+                            start_date=start,
+                            end_date=end,
+                        )
+                    ).filter(pl.col("trade_date").is_in(published))
+                )
+        share_parts.append(
+            dated.select(
+                "ts_code",
+                "trade_date",
+                (pl.col("total_share").cast(pl.Float64, strict=False) * 10_000.0).alias(
+                    "fund_share"
+                ),
+                pl.col("trade_date").alias("share_as_of_date"),
+            )
+        )
+    if pending:
+        nav_parts.append(
+            _fund_nav_rows(
+                _collect_daily_parts(
+                    client,
+                    "fund_nav",
+                    "ts_code,nav_date,ann_date,unit_nav,accum_nav",
+                    pending,
+                    date_param="nav_date",
+                )
+            )
+        )
+        share_parts.append(
+            _fund_share_rows(
+                _collect_daily_parts(
+                    client, "fund_share", "ts_code,trade_date,fd_share", pending
+                )
+            )
+        )
+    empty = pl.DataFrame()
+    return (
+        pl.concat(nav_parts) if nav_parts else _fund_nav_rows(empty),
+        pl.concat(share_parts) if share_parts else _fund_share_rows(empty),
+    )
+
+
 def fetch_etf_daily_dates(
     *,
     client: TushareClient,
@@ -825,21 +997,20 @@ def fetch_etf_daily_dates(
         ),
         fallback_exprs=(pl.lit(None, dtype=pl.Float64).alias("fund_adj"),),
     )
+    nav_rows, share_rows = _collect_etf_nav_and_shares(
+        client,
+        bars=bars_all.join(inst_df.select("ts_code"), on="ts_code", how="semi"),
+        trade_dates=trade_dates,
+    )
     bars_all = _left_join_ts_date(
         bars_all,
-        _collect_daily_parts(
-            client,
-            "fund_nav",
-            "ts_code,nav_date,ann_date,unit_nav,accum_nav",
-            trade_dates,
-            date_param="nav_date",
-        ),
+        nav_rows,
         select_exprs=(
             pl.col("ts_code").cast(pl.String),
-            _date_expr("nav_date").alias("trade_date"),
-            _date_expr("nav_date").alias("nav_as_of_date"),
-            pl.col("unit_nav").cast(pl.Float64, strict=False),
-            pl.col("accum_nav").cast(pl.Float64, strict=False),
+            pl.col("trade_date"),
+            pl.col("nav_as_of_date"),
+            pl.col("unit_nav"),
+            pl.col("accum_nav"),
         ),
         fallback_exprs=(
             pl.lit(None, dtype=pl.Date).alias("nav_as_of_date"),
@@ -849,16 +1020,12 @@ def fetch_etf_daily_dates(
     )
     bars_all = _left_join_ts_date(
         bars_all,
-        _collect_daily_parts(
-            client, "fund_share", "ts_code,trade_date,fd_share", trade_dates
-        ),
+        share_rows,
         select_exprs=(
             pl.col("ts_code").cast(pl.String),
-            _date_expr("trade_date").alias("trade_date"),
-            (pl.col("fd_share").cast(pl.Float64, strict=False) * 10_000.0).alias(
-                "fund_share"
-            ),
-            _date_expr("trade_date").alias("share_as_of_date"),
+            pl.col("trade_date"),
+            pl.col("fund_share"),
+            pl.col("share_as_of_date"),
         ),
         fallback_exprs=(
             pl.lit(None, dtype=pl.Float64).alias("fund_share"),
