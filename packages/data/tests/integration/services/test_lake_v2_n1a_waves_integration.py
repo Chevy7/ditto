@@ -70,6 +70,11 @@ class _DispatchTushareClient:
         self.calls.append((api_name, dict(params)))
         return self._handler(api_name, params)
 
+    def query_each(
+        self, items: list[Any], query_one: Callable[[Any, Any], pl.DataFrame]
+    ) -> list[pl.DataFrame]:
+        return [query_one(self, item) for item in items]
+
 
 def _seed_store(tmp_path: Path) -> StateControlStore:
     store = StateControlStore(tmp_path / "state")

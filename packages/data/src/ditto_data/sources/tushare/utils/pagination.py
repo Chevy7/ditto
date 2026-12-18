@@ -21,6 +21,11 @@ fut_basic=10000），不存在统一页宽。只有请求页宽不超过服务�
 所有已消费端点均支持 pro HTTP 通用 ``limit/offset`` 参数；若未来接入不支持
 offset 的端点，须在本模块注明并让调用方按官方窗口参数分片，不得走自动
 翻页。client 的重复行守卫会在运行时拦截服务端忽略 offset 的情况。
+
+``share_float``（doc_id=160，单次最大 10000）走默认页宽 2000：专页写的是
+ts_code 与 ann_date 必填一项，实测只给 start_date/end_date 也返回。整年区间曾在
+代理上触发重复行守卫（local-207），所以调用方按自然日分窗，多页只留给个别
+大日（2026-12-09 一天两万余行，逐页取回正常）。
 """
 
 from __future__ import annotations

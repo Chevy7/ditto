@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
-from contextlib import contextmanager
+from collections.abc import Callable, Generator, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from queue import SimpleQueue
 from threading import BoundedSemaphore
 
 import httpx
@@ -166,6 +168,10 @@ def _get_tushare_token(token: str | None) -> str:
 # 的设计，直连下 8 并发也远超取数需要。
 _MAX_INFLIGHT_REQUESTS = 8
 _inflight_requests = BoundedSemaphore(_MAX_INFLIGHT_REQUESTS)
+# The service process holds the 8 in-flight slots of its own while a wave runs;
+# two lanes keep a backfill under the proxy's cap of 10 concurrent requests.
+# Each lane is a separate client whose per-minute limiter counts alone.
+_FETCH_LANES = 2
 
 
 def _rate_limit_config(settings: DataSourceSettings) -> TushareRateLimitConfig:
@@ -249,8 +255,8 @@ class TushareClient:
         self._token = _get_tushare_token(token_to_use if token_to_use else None)
 
         # 配置限流器(默认免费账户)
-        config = rate_config or _rate_limit_config(settings)
-        self._limiter = TushareRateLimiter(config)
+        self._rate_config = rate_config or _rate_limit_config(settings)
+        self._limiter = TushareRateLimiter(self._rate_config)
 
         # Initialize HTTP client with settings
         self._client = httpx.Client(
@@ -264,7 +270,7 @@ class TushareClient:
             event="tushare_client_init",
             base_url=self._settings.http_base_url,
             timeout=self._settings.http_timeout,
-            rate_config=config,
+            rate_config=self._rate_config,
         )
 
     def _get_api_group(self, api_name: str) -> TushareAPIGroup:
@@ -793,20 +799,45 @@ class TushareClient:
         """退出上下文时关闭 HTTP 客户端."""
         self.close()
 
-    @contextmanager
-    def sibling(self) -> Generator[TushareClient]:
+    def query_each[T](
+        self,
+        items: Sequence[T],
+        query_one: Callable[[TushareClient, T], pl.DataFrame],
+    ) -> list[pl.DataFrame]:
         """
-        A client of the same identity for another thread.
+        ``query_one`` once per item, in order, on short-lived lane clients.
 
-        The rate limiter counts per instance and is not synchronised, so
-        concurrent lanes never share ``self``; the in-flight gate is process wide.
+        A single item runs inline. A lane never shares ``self``: the rate limiter
+        counts per instance, while the in-flight gate is process wide and binds
+        every lane. A failure propagates after the queued items have run and
+        nothing partial is returned.
         """
+        lanes = min(_FETCH_LANES, len(items))
+        if lanes <= 1:
+            return [query_one(self, item) for item in items]
+        with ExitStack() as stack:
+            idle: SimpleQueue[TushareClient] = SimpleQueue()
+            for _ in range(lanes):
+                idle.put(stack.enter_context(self._lane()))
+
+            def run(item: T) -> pl.DataFrame:
+                worker = idle.get()
+                try:
+                    return query_one(worker, item)
+                finally:
+                    idle.put(worker)
+
+            with ThreadPoolExecutor(max_workers=lanes) as pool:
+                return list(pool.map(run, items))
+
+    @contextmanager
+    def _lane(self) -> Generator[TushareClient]:
         with TushareClient(
             settings=self._settings,
             token=self._token,
-            rate_config=_rate_limit_config(self._settings),
-        ) as other:
-            yield other
+            rate_config=self._rate_config,
+        ) as lane:
+            yield lane
 
     def __del__(self) -> None:
         """清理 HTTP 客户端."""

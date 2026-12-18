@@ -1,11 +1,8 @@
-"""Per-day fetch windows, weekly snapshots and the two-lane fan-out (local-207)."""
+"""Per-day fetch windows and weekly snapshots (local-207)."""
 
 from __future__ import annotations
 
-import threading
-import time
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from collections.abc import Callable
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -13,7 +10,6 @@ from typing import Any, cast
 import polars as pl
 import pytest
 from ditto_data.config import DataSourceSettings
-from ditto_data.errors import SourceFetchError
 from ditto_data.lake.schemas import empty_lake_frame
 from ditto_data.services import _lake_v2_fetchers as fx
 from ditto_data.services import lake_v2_runtime
@@ -35,29 +31,10 @@ class _RecordingClient:
         self.calls.append({"api": api_name, **params})
         return self._handler(api_name, params)
 
-
-class _LanedClient(_RecordingClient):
-    """Real-client shape: each lane borrows a sibling and the calls overlap."""
-
-    def __init__(self, handler: _Handler) -> None:
-        super().__init__(handler)
-        self._lock = threading.Lock()
-        self.active = 0
-        self.peak = 0
-
-    def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
-        with self._lock:
-            self.active += 1
-            self.peak = max(self.peak, self.active)
-            self.calls.append({"api": api_name, **params})
-        time.sleep(0.02)
-        with self._lock:
-            self.active -= 1
-        return self._handler(api_name, params)
-
-    @contextmanager
-    def sibling(self) -> Generator[_LanedClient]:
-        yield self
+    def query_each[T](
+        self, items: list[T], query_one: Callable[[Any, T], pl.DataFrame]
+    ) -> list[pl.DataFrame]:
+        return [query_one(self, item) for item in items]
 
 
 def _as_client(stub: Any) -> TushareClient:
@@ -101,7 +78,7 @@ def _store(
 
 
 def _december() -> list[tuple[date, bool]]:
-    """Weekdays from 2026-12-07 open, except Friday 2026-12-11."""
+    """Weekdays from 2026-11-30 open, except Friday 2026-12-11."""
     days: list[tuple[date, bool]] = []
     cur = date(2026, 11, 30)
     while cur <= date(2026, 12, 31):
@@ -112,8 +89,8 @@ def _december() -> list[tuple[date, bool]]:
 
 class TestShareFloat:
     def test_walks_one_natural_day_per_call(self, tmp_path: Path) -> None:
-        # Above 2000 rows the proxy echoes the first page, so no call may span
-        # more than a day.
+        # A whole-year range made the proxy echo an earlier page instead of
+        # advancing, so no call may span more than a day.
         client = _RecordingClient(lambda _api, _params: pl.DataFrame())
         fx.fetch_smart_share_float_range(
             client=_as_client(client),
@@ -215,56 +192,6 @@ class TestPledgeMargin:
         ]
 
 
-class TestFanOut:
-    def test_per_day_queries_run_on_two_lanes_in_order(self, tmp_path: Path) -> None:
-        days = [date(2026, 12, 14) + timedelta(days=offset) for offset in range(6)]
-
-        def handler(_api: str, params: dict[str, Any]) -> pl.DataFrame:
-            return pl.DataFrame({"trade_date": [params["trade_date"]]})
-
-        client = _LanedClient(handler)
-        out = fx._collect_daily_parts(_as_client(client), "daily", "trade_date", days)
-        assert client.peak == 2
-        assert out["trade_date"].to_list() == [day.strftime("%Y%m%d") for day in days]
-
-    def test_a_failed_day_fails_the_whole_fetch_when_closed(self) -> None:
-        def handler(_api: str, params: dict[str, Any]) -> pl.DataFrame:
-            if params["trade_date"] == "20261215":
-                raise SourceFetchError("upstream dropped the request", source="tushare")
-            return pl.DataFrame({"trade_date": [params["trade_date"]]})
-
-        client = _LanedClient(handler)
-        days = [date(2026, 12, 14) + timedelta(days=offset) for offset in range(3)]
-        with pytest.raises(SourceFetchError, match="upstream dropped the request"):
-            fx._collect_daily_parts(
-                _as_client(client), "daily", "trade_date", days, fail_closed=True
-            )
-        # Tolerant callers keep the days that answered.
-        out = fx._collect_daily_parts(_as_client(client), "daily", "trade_date", days)
-        assert out.height == 2
-
-    def test_a_client_without_siblings_stays_sequential(self) -> None:
-        client = _RecordingClient(
-            lambda _api, params: pl.DataFrame({"trade_date": [params["trade_date"]]})
-        )
-        out = fx._collect_daily_parts(
-            _as_client(client),
-            "daily",
-            "trade_date",
-            [date(2026, 12, 15), date(2026, 12, 16)],
-        )
-        assert out.height == 2
-
-    def test_sibling_shares_the_token_and_closes_its_own_connection(self) -> None:
-        with TushareClient(settings=DataSourceSettings(tushare_token="tok")) as client:
-            with client.sibling() as other:
-                assert other is not client
-                assert other._token == client._token
-                assert not other._client.is_closed
-            assert other._client.is_closed
-        assert client._client.is_closed
-
-
 class _NullClient:
     """Stand-in for the TushareClient context the wave wrappers open."""
 
@@ -301,11 +228,12 @@ def test_wave4_margin_is_fetched_for_the_previous_session(
     # for Thursday 12-10, the last open day before the 12-11 holiday.
     assert seen == [(date(2026, 12, 10),)]
 
-    seen.clear()
+    # Without a calendar nothing can say which session was the previous one.
     handlers = lake_v2_runtime.build_lake_v2_wave_handlers(
         control_store=_store(tmp_path / "nocal"),
         cn_bond_provider=cast(Any, object()),
         source_settings=DataSourceSettings(tushare_token="tok"),
     )
-    handlers["smart_pledge_margin"](date(2026, 12, 14))
-    assert seen == [(date(2026, 12, 14),)]
+    with pytest.raises(LookupError):
+        handlers["smart_pledge_margin"](date(2026, 12, 14))
+    assert seen == [(date(2026, 12, 10),)]

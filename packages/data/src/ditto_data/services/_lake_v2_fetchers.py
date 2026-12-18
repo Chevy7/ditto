@@ -13,10 +13,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from calendar import FRIDAY
 from collections.abc import Callable, Iterable, Sequence
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
 from datetime import date, timedelta
-from queue import SimpleQueue
 from typing import Final
 
 import polars as pl
@@ -212,38 +209,15 @@ def _query_range_with_bisection(
     )
 
 
-# The proxy admits 10 concurrent requests and a wave in the service process
-# holds up to 8: two lanes never cross the cap even while a wave is running.
-_FETCH_LANES: Final[int] = 2
-
-
 def _query_each[T](
     client: TushareClient,
     items: Sequence[T],
     query_one: Callable[[TushareClient, T], pl.DataFrame],
 ) -> list[pl.DataFrame]:
-    """
-    ``query_one`` once per item, in order; on two lanes for a real client.
-
-    A stub without ``sibling`` answers inline. A failed item raises after the
-    other lanes have drained, so a closed fetch never commits partial coverage.
-    """
-    if len(items) <= 1 or not hasattr(client, "sibling"):
+    """``query_one`` once per item; the client spreads several items over lanes."""
+    if len(items) <= 1:
         return [query_one(client, item) for item in items]
-    with ExitStack() as stack:
-        idle: SimpleQueue[TushareClient] = SimpleQueue()
-        for _ in range(min(_FETCH_LANES, len(items))):
-            idle.put(stack.enter_context(client.sibling()))
-
-        def run(item: T) -> pl.DataFrame:
-            worker = idle.get()
-            try:
-                return query_one(worker, item)
-            finally:
-                idle.put(worker)
-
-        with ThreadPoolExecutor(max_workers=min(_FETCH_LANES, len(items))) as pool:
-            return list(pool.map(run, items))
+    return client.query_each(items, query_one)
 
 
 def _collect_daily_parts(
@@ -1608,7 +1582,9 @@ def _weekly_snapshot_dates(
     """
     Days ``pledge_stat`` may hold a snapshot for.
 
-    Fridays, plus the last open day of a week whose Friday is a holiday.
+    Fridays, plus the last open day of a week whose Friday is a holiday: the
+    snapshot before Spring Festival 2025 is dated Monday 2025-01-27, the last
+    open day, so ``pledge_report_date`` and its Friday rule would miss it.
     """
     days = sorted(set(trade_dates))
     open_days = control_store.list_trading_days(days[0], days[-1] + timedelta(days=7))
@@ -1747,8 +1723,10 @@ def fetch_smart_share_float_range(
     """
     Fetch unlock events by float date over ``[start_date, end_date]``.
 
-    Once a ``share_float`` answer passes 2000 rows the proxy echoes the first
-    page instead of paging, so no call may span more than one natural day.
+    One natural day per call: a whole-year range made the proxy echo an earlier
+    page instead of advancing (local-207), while single days page correctly
+    even past 2000 rows. A day that fails raises, so the window is never
+    checkpointed with days missing.
     """
     inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
         "ts_code", "instrument_id"
@@ -1848,8 +1826,7 @@ def fetch_smart_repurchase_range(
 
 
 _REF_DIVIDEND_FIELDS: Final[str] = (
-    "ts_code,ann_date,imp_ann_date,ex_date,record_date,pay_date,cash_div_tax,"
-    "stk_div,div_proc"
+    "ts_code,ann_date,ex_date,record_date,pay_date,cash_div_tax,stk_div,div_proc"
 )
 # Waves only run on trading days, so announcements published on weekends and
 # holidays are caught up from the last successful day, however far back it is:
@@ -1860,6 +1837,11 @@ _DIVIDEND_LOOKBACK_DAYS: Final[int] = 7
 # re-read, counted on the calendar so a Monday goes back to Thursday and
 # Friday rather than to the weekend.
 _DIVIDEND_REREAD_DAYS: Final[int] = 3
+# An implementation is usually published a few sessions before the ex-date, and
+# a cold start only saw ex-dates that had passed: the daily window also reads
+# the sessions ahead, so an announced dividend is known before it goes ex.
+_DIVIDEND_FORWARD_SESSIONS: Final[int] = 10
+_DIVIDEND_FORWARD_DAYS: Final[int] = 28
 
 
 def _shape_ref_dividend(raw: pl.DataFrame, inst_df: pl.DataFrame) -> pl.DataFrame:
@@ -1875,14 +1857,7 @@ def _shape_ref_dividend(raw: pl.DataFrame, inst_df: pl.DataFrame) -> pl.DataFram
     merged = (
         raw.with_columns(
             pl.col("ts_code").cast(pl.String),
-            # An implementation row keeps the proposal's ann_date although its
-            # ex-date only became knowable at the implementation announcement.
-            pl.max_horizontal(
-                _date_expr("ann_date"),
-                _date_expr("imp_ann_date")
-                if "imp_ann_date" in raw.columns
-                else pl.lit(None, dtype=pl.Date),
-            ).alias("ann_date"),
+            _date_expr("ann_date").alias("ann_date"),
             _date_expr("ex_date").alias("ex_date"),
             _date_expr("record_date").alias("record_date"),
             _date_expr("pay_date").alias("pay_date"),
@@ -1930,31 +1905,42 @@ def fetch_ref_dividend_range(
     since: date | None = None,
 ) -> pl.DataFrame:
     """
-    Fetch dividends whose implementation was announced by ``target_date``.
+    Fetch every dividend that goes ex around ``target_date``.
 
-    Only the implementation row carries an ``ex_date`` and it is published on
-    ``imp_ann_date``; its ``ann_date`` is the proposal or the shareholder
-    meeting weeks earlier, which is why ``ann_date`` is never asked for. Tushare
-    ``dividend`` answers one day per call, so the gap left by non-trading days
-    is walked day by day. Any failed day raises: a skipped day would advance the
-    watermark past announcements that never come back.
+    Only the implementation row carries an ``ex_date`` and it keeps the
+    proposal's or the shareholder meeting's ``ann_date``, so asking by
+    announcement day misses most implementations; the ex-date is asked instead.
+    Tushare ``dividend`` answers one ``ex_date`` per call, so the open days
+    are walked:
+    the sessions since the watermark, plus the sessions ahead so a dividend
+    announced now is stored before it goes ex — a cold start only saw ex-dates
+    that had already passed. Any failed day raises: a skipped day would advance
+    the watermark past dividends that never come back.
     """
     inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
         return empty_lake_frame("ref_dividend")
-    days: list[date] = []
-    cur = target_date if since is None else min(since, target_date)
-    while cur <= target_date:
-        days.append(cur)
-        cur += timedelta(days=1)
+    window_start = target_date if since is None else min(since, target_date)
+    open_days = control_store.list_trading_days(
+        window_start, target_date + timedelta(days=_DIVIDEND_FORWARD_DAYS)
+    )
+    days = [day for day in open_days if day <= target_date]
+    days += [day for day in open_days if day > target_date][:_DIVIDEND_FORWARD_SESSIONS]
+    if not days:
+        # Nothing says which days are open: the window is read day by day,
+        # without the sessions ahead.
+        days = [
+            window_start + timedelta(days=offset)
+            for offset in range((target_date - window_start).days + 1)
+        ]
     raw = _collect_daily_parts(
         client,
         "dividend",
         _REF_DIVIDEND_FIELDS,
         days,
-        date_param="imp_ann_date",
+        date_param="ex_date",
         fail_closed=True,
     )
     return _shape_ref_dividend(raw, inst_df)
@@ -1971,9 +1957,10 @@ def fetch_ref_dividend_history(
     Fetch every dividend that went ex in ``[start_date, end_date]``.
 
     Tushare ``dividend`` answers one ``ex_date`` per call, so the window is
-    walked open day by open day: far fewer calls than one per stock, and every
-    returned row is a dated event. A failed day raises instead of being
-    dropped, so the dataset never checkpoints with partial coverage.
+    walked open day by open day: one call per session against one per stock,
+    and every returned row is a dated event. Without a calendar the window
+    would read as having no dividends, so it raises, and so does a failed day:
+    the dataset never checkpoints with partial coverage.
     """
     inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
         "ts_code", "instrument_id"
@@ -1981,19 +1968,19 @@ def fetch_ref_dividend_history(
     if inst_df.is_empty():
         return empty_lake_frame("ref_dividend")
     days = control_store.list_trading_days(start_date, end_date)
-    parts = _query_each(
+    if not days:
+        raise LookupError(
+            f"Trading calendar has no open day in [{start_date}, {end_date}]"
+        )
+    raw = _collect_daily_parts(
         client,
+        "dividend",
+        _REF_DIVIDEND_FIELDS,
         days,
-        lambda worker, day: worker.query(
-            api_name="dividend",
-            fields=_REF_DIVIDEND_FIELDS,
-            ex_date=day.strftime("%Y%m%d"),
-        ),
+        date_param="ex_date",
+        fail_closed=True,
     )
-    parts = [part for part in parts if not part.is_empty()]
-    if not parts:
-        return empty_lake_frame("ref_dividend")
-    return _shape_ref_dividend(pl.concat(parts, how="diagonal_relaxed"), inst_df)
+    return _shape_ref_dividend(raw, inst_df)
 
 
 def _query_index_member_paginated(
