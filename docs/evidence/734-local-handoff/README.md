@@ -15,7 +15,7 @@
 | [local-203 · Stage S3：V15 其余 11 页全覆盖收口与真实视觉像素门禁](local-tickets/local-203.md) | Stage S3 · Blocked by local-202 | `ready-for-agent` · 等待 `local-202`（`S3A → S3B → S3C`） |
 | [local-204 · Stage S4：真多资产（28 表数据湖）、策略同源核心与冷启动架构终局闭环](local-tickets/local-204.md) | Stage S4 · Blocked by local-201 | `ready-for-agent` · `local-201` 已收官，可与 `S2/S3` 并行（`S4A → S4B → S4C`） |
 | [local-205 · P0：Lake v2 主表播种不延续遗留 instrument_id，历史账本持仓被静默错配](local-tickets/local-205.md) | 独立 P0 · 实施 `local-201` S1A-4 时发现 · Blocked by 无 | `done` · 2026-12-18 停服窗口内已清空遗留 Paper 账本（不改代码、不重播种） |
-| [local-206 · local-201 评审留档收口：待裁决项与未修工程项](local-tickets/local-206.md) | `local-201` S1A/S1B/S1C 三轴评审的留档 · Blocked by A1 裁决 | `ready-for-human` · A2 已执行（10.37 GB → 0.82 GB）；A3、A4 已落地；A1 已给说明与推荐、待裁决；B1–B18 未排期 |
+| [local-206 · local-201 评审留档收口：待裁决项与未修工程项](local-tickets/local-206.md) | `local-201` S1A/S1B/S1C 三轴评审的留档 · Blocked by A1 裁决 | `ready-for-human` · A2 已执行（10.37 GB → 0.82 GB）；A3、A4 已落地；A1 已给说明与推荐、待裁决；B1–B19 未排期 |
 
 ### 2026-12-17 冲刺个人量化业界顶尖主线（Apex SOTA Closure · `local-197..200`）
 
