@@ -24,7 +24,7 @@ local-201 的 S1A、S1B、S1C 都走完三轴评审（两轴 + 对抗性正确�
 - 待裁决：分红数据不完整时信号应当 (a) 照常跑（恢复放行，接受 Track 2 当晚缺分红），(b) 继续阻断并把 Wave 3/4 的成功重试补接到信号触发，还是 (c) 只对窗口内的旧日期放行、当天阻断。
 - 现在按 (b) 的前半截运行：阻断，不补发。
 - 2026-12-18 维护者要求先给出说明、推荐与业界做法再裁决；结论见本票末尾「A1 说明与推荐」。
-- **裁决（2026-12-18）：(b) 的完整版**——分红补拉失败继续阻断当晚信号，把 Wave 3 / Wave 4 重试成功的结果接回信号触发，并与权限类失败统一成同一条规则（必需数据集缺失一律阻断；分红公告失败即阻断加补发）。ZCode 实施。
+- **裁决（2026-12-18 修订，以 [local-211](local-211.md) 整合决策为准）**：升级为**跨波次 Tier 1 / Tier 2 分级信号门**——Wave 1 核心行情（`equity_daily`/`equity_daily_basic`/`etf_daily`/`index_daily`）+ Wave 2 `smart_limit_list` + 活跃策略 DSL 依赖数据集归 Tier 1（权限与瞬时错误均硬阻断），且仅由 Wave 3（22:15）在 Tier 1 恢复后幂等补发 EOD 信号，Wave 4（08:45 盘前）永不静默触发 Paper 自动跟跑；非核心辅助表归 Tier 2（不阻断信号，但显式将 `degraded_datasets` 写入 `EodSignalPackageV3` 并告警，Wave 3 重试）。随 PR-2 实施（含 B20）。
 
 ### A2. 是否对正式库执行 `ditto ops compact-legacy-metadata`
 
@@ -35,7 +35,7 @@ local-201 的 S1A、S1B、S1C 都走完三轴评审（两轴 + 对抗性正确�
 ### A3. `core` 热备档位
 
 - 沿自 local-201：`core` 是否回到 ADR 0022（只备 `trading` 与 `ditto`），还是维持三库。瘦身后 `metadata.sqlite` 约 1 GiB，热备熔断要求空闲不低于其 2 倍。定下来后同步 `docs/runbooks/backup-restore.md`。
-- 2026-12-18 追问是否把控制库加回 core 热备（`DITTO_BACKUP_ENABLED_DBS=trading,ditto`）：理由是 `instrument_id` 按资产类别顺序分配、不从代码推导，只恢复 `trading` 而控制库重新播种时账本可能指错标的。**裁决：维持只备 `trading`**，plist 不加该变量。恢复手册没写「只恢复 `trading` 时账本的 `instrument_id` 依赖当时的主档」，记在 B21。
+- **2026-12-18 修订（[ADR 0024](../../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) / [local-211](local-211.md)）**：`ditto.sqlite` 拆分为 `reference.sqlite`（RPO=0 主档 ~1.5 MB）与 `lake_catalog.sqlite`（可重建编目），`trading.sqlite` 迁为 `workstation.sqlite`，`metadata.sqlite` 彻底退役；日常 `core` 热备默认更新为 `("workstation", "reference")`，本项与 B21 同步关闭。
 
 ### A4. Web 覆盖率阈值是否提高
 
@@ -58,10 +58,9 @@ local-201 的 S1A、S1B、S1C 都走完三轴评审（两轴 + 对抗性正确�
 
 ## B. 已定位、未排期
 
-### B1. 瘦身工具的两条 info
+### B1. 瘦身工具的两条 info（已随 ADR 0024 下线关闭）
 
-- 压缩后校验失败（表已删、`VACUUM` 已做）再重跑时，因空闲页为 0 直接返回 `nothing_to_compact`，不再跑 `integrity_check`，也不给出上一次失败的归档位置。位置：`sqlite_table_compaction.py` 的 `_finish_vacuum`。
-- 中断（归档之后、加锁之前）会留下整份归档与 `.sha256`，`SIGKILL` 会留下 `.partial`；重跑既不复用也不清理，却按「再归档一份」预检空间。`--archive-dir` 在另一个卷时，预检不查数据库所在卷，而 `VACUUM` 会让 WAL 涨到约等于瘦身后库的大小。
+- 2026-12-18 随 `metadata.sqlite` 彻底退役，一并下线 `compact-legacy-metadata` 与 `sqlite_table_compaction.py`，本项关闭（见 [local-211](local-211.md)）。
 
 ### B2. Paper 账本不入账公司行为，回撤扫描只能近似
 
@@ -80,9 +79,9 @@ local-201 的 S1A、S1B、S1C 都走完三轴评审（两轴 + 对抗性正确�
 
 - `degraded_source` 与 `degraded_reason` 成对出现在两个 finding 和两个告警候选 dataclass 上；`fallback_quote_source=None` 的默认值等于静默关闭兜底（生产装配始终注入）。两轴评审记为基线味道、判断项，本票未重构：`processes` 不能依赖 `queries` 的类型，共享类型要落到根模块，留到下次动这片代码时一并做。
 
-### B6. 瘦身工具的引用扫描会误认同名列
+### B6. 瘦身工具的引用扫描会误认同名列（已随 ADR 0024 下线关闭）
 
-- `sqlite_table_compaction._retained_references` 用词边界正则在保留的视图与触发器 SQL 里找被删表名，SQL 里出现同名的**列**（如 `dividend`、`pledge_ratio`、`index_weight`）也会被报成悬空引用，瘦身随之被挡住。方向是 fail-closed，只会挡、不会误删；正式库上是否真有这种视图/触发器未核对（A2 执行前盘点时会暴露）。修法：按 `FROM`/`JOIN`/`UPDATE`/`INTO` 后的表名匹配，或改成解析后的引用集合。来源：[local-201](local-201.md) S1B 第三轴提示。
+- 2026-12-18 随 `metadata.sqlite` 彻底退役，一并下线 `compact-legacy-metadata` 与 `sqlite_table_compaction.py`，本项关闭（见 [local-211](local-211.md)）。
 
 ### B7. 页面直接渲染后端英文报错
 
@@ -115,9 +114,9 @@ local-201 的 S1A、S1B、S1C 都走完三轴评审（两轴 + 对抗性正确�
 
 - `risk-page.tsx`、`signals-page.tsx`、`review-cockpit-page.tsx` 用 `(clockLiveDate ?? shanghaiTodayIso())` 作日期输入框的默认值。这些是用户可改的查询日期（默认落在最新可得数据日），不是固定查询时钟，已核对不属于日历那一类问题；记在这里备查。来源：[local-201](local-201.md) 新增 delta 复评的标准轴（需核实项，核实后不改）。
 
-### B15. v1 孤儿表与只被 v1 脚本引用的三张表
+### B15. v1 孤儿表与只被 v1 脚本引用的三张表（已随 ADR 0024 退役关闭）
 
-- `metadata.sqlite` 里生产源码零 SQL 引用的 v1 孤儿表（`ingestion_cursor`、`ingestion_partition_events`、`provider_snapshot_*` 三张、`quarantine_failed_data`、`price_limit_config`、`industry_rotation_snapshot`、`research_case`、`selection_policy_snapshot`、`selection_run`、`strategy_activation_event`、`strategy_decision_event`、`strategy_version`、`instrument_etf` / `instrument_index` / `instrument_stock` / `instrument_mapping` / `instrument_name_history`），以及只被 `apps/backend/src/ditto_apps/scripts/data_live_gate.py` 引用的 `ingestion_log`、`ingestion_partition_checkpoints`、`provider_snapshots`。A2 按 16 张白名单执行时不扩入；等 v1 脚本一并退役时再清（名单与体积见 [local-201](local-201.md) S1A 实施记录）。
+- 2026-12-18 裁决彻底退役 `metadata.sqlite`，仅将活跃运行表迁入 `workstation.sqlite`，所有 v1 孤儿表与遗留表不再迁移也不再建表，本项关闭（见 [local-211](local-211.md)）。
 
 ### B16. 热备的四处既有缺口（A3 复评的提示级发现）
 
@@ -136,12 +135,9 @@ local-201 的 S1A、S1B、S1C 都走完三轴评审（两轴 + 对抗性正确�
 - **证据**：单独重跑该文件 2 通过；第二次全量（带 `PYTHONTRACEMALLOC=15`，慢约 20 倍）没有复现、零条 `ResourceWarning`，另有 8 个超时类失败（子进程超时、Hypothesis 生成过慢、worker 没就绪），正常速度下抽查的 `test_config_data_unit.py` 20 通过；Linux CI 全绿。
 - **没查到的**：是哪个测试漏关连接（没复现，tracemalloc 没抓到分配点）。线索是本机 shell 有代理环境变量，而单测里有测试真的往外网发了请求，这本身是测试隔离问题。排查方向：在清掉代理变量的环境里跑全量，看哪个测试变慢或失败；或给 `httpx` 客户端加统一关闭的夹具。
 
-### B18. 瘦身归档的校验对大库过慢
+### B18. 瘦身归档的校验对大库过慢（已随 ADR 0024 退役关闭）
 
-- **原因**：`sqlite_backup.py` 的 `_copy_database` 拷贝后对目标副本跑 `_integrity_and_row_counts` 和 `_logical_sha256`。后者对每张表 `SELECT * … ORDER BY <全部列>`，没有可用索引，SQLite 走外部排序，2,491 万行的 `valuation_metrics` 这类大表被整表排序落盘。
-- **实测**：10.37 GB 的库，归档拷贝 09:32–09:41，校验到 10:02（约 20 分钟）；加上源库与目标库各一轮完整性核对，整个瘦身 51 分钟（见上文 A2 执行记录）。
-- **影响**：只在热备与瘦身工具里。日常热备的两个库很小（账本 72 MB、控制库几 MB），感觉不到；对 GB 级库做手工 `full` 导出或再次瘦身时会很明显。
-- **修法方向（未做）**：逻辑哈希不排序（按主键或 `rowid` 顺序流式读取），或把全列排序限定在没有 `rowid` 的表；或把逻辑哈希限定在小库。动手前先量基线。
+- 2026-12-18 随 `metadata.sqlite` 彻底退役与 `compact-legacy-metadata` 下线，日常热备对象仅剩轻量 `workstation.sqlite` + `reference.sqlite`，不再有 GB 级 SQLite 瘦身场景，本项关闭（见 [local-211](local-211.md)）。
 
 ### B19. 冷启动的分红数据集逐股串行取数，约 5 小时（已修）
 
@@ -158,11 +154,9 @@ local-201 的 S1A、S1B、S1C 都走完三轴评审（两轴 + 对抗性正确�
 - **与 A1 的关系**：A1 管的是「失败时挡不挡信号」，B20 管的是「空结果算不算失败」，两条要一起定口径：标的主表为空、或请求的日期数据尚未发布，不应记 `success`。
 - **B 组怎么过（2026-12-18 裁决）**：另起一轮逐项过，先出清单（问题、影响、建议处置是修、并进哪张实施票还是不修）；B20 并入 A1 的实施一起定口径，B22 并入 [local-209](local-209.md) D3。
 
-### B21. 恢复手册没写账本 id 依赖主档
+### B21. 恢复手册没写账本 id 依赖主档（已由 ADR 0024 根治关闭）
 
-- **现象**：`docs/runbooks/backup-restore.md` 写了 `DITTO_BACKUP_ENABLED_DBS=trading,ditto` 的开法，但没写只恢复 `trading.sqlite` 时的前提：账本行的 `instrument_id` 是按资产类别顺序分配的号，解析它的 `instrument_master` 在 `ditto.sqlite`；控制库若重新播种，同一个号可能分给别的股票。
-- **来源**：2026-12-18 追问 A3 时发现；当天裁决维持只备 `trading`，所以这个前提要写进手册的恢复步骤。
-- **未排期**：文档改动，一处段落。
+- 2026-12-18 按 [ADR 0024](../../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) 将 `reference.sqlite` 与 `workstation.sqlite` 一同纳入每日默认 `core` 热备并在账本事件中固化不可变 `ts_code`，同时更新 `docs/runbooks/backup-restore.md`，本项关闭（见 [local-211](local-211.md)）。
 
 ### B22. 冷启动播种主档时吞掉取数错误
 
@@ -176,13 +170,13 @@ local-201 的 S1A、S1B、S1C 都走完三轴评审（两轴 + 对抗性正确�
 - **留档三项**：
   1. 敏感信息扫描（gitleaks v8.30.1）对 `docs/research/workstation-ux-2026-12-15/ditto-evidence.json` 第 4 行（`apiContractSha256`）和 `docs/design/2026-12-15-ditto-workstation-final/index.html` 第 1325 行（`storageKey`）报 `generic-api-key`，看着是误报；没有改 `.gitleaksignore`，两个文件留在仓库外。要不要按「逐条指纹」的方式加进白名单，等维护者定。
   2. 主检出里仍有这些文字文件的未跟踪原件（其中 `views-portfolio.js` 与已提交的格式化版本差一行）；文档 PR 合并后、拉取 main 之前要先删，否则会和新入库的文件冲突。
-  3. 被 V15 取代的 V9–V14 没有删，同样挪到了仓库外；删不删等维护者定。
+- **2026-12-18 裁决收口（[local-211](local-211.md)）**：仓库内仅保留现行 **V15 交互稿** + 12 月计划 + UX 评审报告，已废弃的 V9–V14 原型与 `2026-12-15-ditto-visual-directions/` 从 git 移除（完整归档已留存维护者本机 `~/.local/share/ditto/design/`）。
 
 ### B24. 空湖的第一晚 `macro_cn_macro` 在 wave1 必然失败
 
 - **现象**：2026-12-18 的 wave1（17:30）及两次有界重试（17:35、17:43）都因 `macro_cn_macro` 失败而整体标失败，数据健康变成 `critical`，建议动作是 `refetch:macro_cn_macro`。报错是「CN bond yield unavailable and no prior_frame to carry forward: Provider 'chinabond' returned zero rows」。12-16、12-17 的 wave1 也是同一项失败。
 - **原因（2026-12-18 17:55 核对）**：不是外部源故障——17:55 从本机直接探，东财与中债都有数据，中债 2026-12-18 的曲线 19 行齐全。是时点问题：wave1 在 17:30 跑，中债当天的曲线还没出；取数器在「当天取不到」时用湖里的上一帧顶替，而湖里还没有宏观历史（2026 回填的宏观表排在最后），没有可顶替的帧就抛错。22:15 的 wave3 也在跑这张表，那时曲线已出。
-- **处置**：不改代码。回填走到宏观表之后，wave1 这一项有上一帧可顶替，不再红；今晚 wave3 会把 12-18 的宏观行取进来。若要让空湖第一晚就不红，可以把 wave1 里 `macro_cn_macro` 的「无上一帧」降级为 `optional_skip`，等维护者定，未排期。
+- **2026-12-18 裁决（[local-211](local-211.md) PR-2 队列）**：将 Wave 1 中 `macro_cn_macro` 无 `prior_frame` 时的首次冷启动降级为 `optional_skip`（22:15 Wave 3 补齐当日中债曲线），避免空湖首晚报假红。
 
 ## 退场门
 
