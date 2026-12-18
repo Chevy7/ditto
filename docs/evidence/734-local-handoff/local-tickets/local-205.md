@@ -91,3 +91,9 @@ local-201 第 4 项把问题写成「未映射至 Lake v2 主表的历史持仓�
 - 删除：`paper_reconciliations` 1 行、`paper_executions` 10 行、`paper_session_mutations` 3 行、`paper_sessions` 1 行、`account_journal_events` 10 行、`account_journal_accounts` 1 行。这六张表只装过这一个账户，清后整表为 0；`PRAGMA integrity_check` 为 `ok`。
 - 恢复副本（`trading.sqlite` 72.5 MB）在新版本启动核对通过后于 10:17 删除。启动后 `GET /api/v1/paper/accounts` 返回空列表。
 - 没有动：`execution_audit` 的 138,594 行与 `backtest_audit_batch` 的 9 行（未授权，见上）。
+
+### 追加执行：旧回测审计行（2026-12-18 17:05）
+
+- 维护者 2026-12-18 裁决「清掉，ZCode 实施」，不另留备份：这些行的 `instrument_id` 在现行主档里一个都对不上，已无法解读。
+- 执行：避开波次，服务不停；一个事务里先核对（`execution_audit` 共 138,594 行、全部创建于 2026-12-17 之前、之后没有新行；`backtest_audit_batch` 9 行；两表没有外键），再按 `created_at < '2026-12-17'` 删除，删后两表为 0 才提交；随后 `VACUUM`。表保留，回测审计服务仍在用。
+- 结果：`trading.sqlite` 从 72,523,776 字节降到 466,944 字节；`PRAGMA integrity_check` 为 `ok`，`user_version` 仍是 4，日志模式仍是 WAL；`/readyz` 200，数据健康里 `trading` 为 `ok (v4)`，core 热备预估降到约 0.6 MB。

@@ -1,0 +1,890 @@
+<!doctype html>
+<html lang="zh-CN" data-tone="mist">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Ditto V15 · 设计复验</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #e9ecf0;
+      --sheet: #fbfbfc;
+      --ink: #14171c;
+      --mute: #555f6f;
+      --rule: #cfd4dd;
+      --accent: #215783;
+      --pale: #e0ebf5;
+      --focus: #006fb2;
+    }
+    :root[data-tone="carbon"] {
+      color-scheme: dark;
+      --bg: #0d0e10;
+      --sheet: #17181c;
+      --ink: #f1f2f5;
+      --mute: #adb1be;
+      --rule: #33353d;
+      --accent: #9ccaf2;
+      --pale: #243342;
+      --focus: #addaff;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: var(--ink);
+      font:
+        14px/1.5 -apple-system,
+        BlinkMacSystemFont,
+        "PingFang SC",
+        "Microsoft YaHei",
+        sans-serif;
+      background: var(--bg);
+      font-variant-numeric: tabular-nums;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    header,
+    footer,
+    .tools,
+    .pair,
+    .actions,
+    header strong,
+    nav,
+    .heading {
+      display: flex;
+      align-items: center;
+    }
+    header {
+      height: 56px;
+      border-bottom: 1px solid var(--rule);
+      padding: 0 22px;
+      gap: 24px;
+      background: var(--sheet);
+    }
+    header strong {
+      font-size: 16px;
+      letter-spacing: 0.01em;
+      gap: 10px;
+      white-space: nowrap;
+    }
+    .logo {
+      display: inline-grid;
+      place-items: center;
+      width: 30px;
+      height: 30px;
+      border-radius: 3px;
+      color: var(--sheet);
+      background: var(--ink);
+      font-weight: 800;
+    }
+    nav {
+      height: 100%;
+      gap: 18px;
+    }
+    nav button {
+      font-size: 14px;
+      border-radius: 0;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      height: 100%;
+      padding: 2px 3px 0;
+      color: var(--mute);
+    }
+    nav button[aria-pressed="true"] {
+      border-color: var(--ink);
+      font-weight: 650;
+      color: var(--ink);
+    }
+    a {
+      color: var(--accent);
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    header a {
+      font-size: 13px;
+    }
+    a:hover {
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+    button,
+    select {
+      border: 1px solid var(--rule);
+      border-radius: 3px;
+      font: inherit;
+      font-size: 13px;
+      color: inherit;
+      padding: 5px 10px;
+      background: transparent;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    button:disabled {
+      cursor: default;
+      opacity: 0.4;
+    }
+    button:not(:disabled):hover,
+    select:hover {
+      background: var(--pale);
+    }
+    :focus-visible {
+      outline: 2px solid var(--focus);
+      outline-offset: 2px;
+    }
+    .actions {
+      gap: 18px;
+      margin-left: auto;
+    }
+    .open {
+      background: var(--ink);
+      color: var(--sheet);
+      padding: 7px 14px;
+      border-radius: 3px;
+      font-weight: 600;
+    }
+    .open:hover {
+      text-decoration: none;
+      opacity: 0.86;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 202px minmax(0, 1fr);
+      height: calc(100dvh - 56px);
+    }
+    aside {
+      background: var(--sheet);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      border-right: 1px solid var(--rule);
+    }
+    #list {
+      overflow: auto;
+      padding: 2px 10px 16px;
+      scrollbar-width: thin;
+    }
+    #list h2 {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--mute);
+      margin: 19px 9px 6px;
+    }
+    #list button {
+      border: none;
+      text-align: left;
+      padding: 8px 9px;
+      width: 100%;
+      display: flex;
+      gap: 9px;
+      line-height: 1.45;
+      font-size: 13.5px;
+    }
+    #list button[aria-current="true"] {
+      background: var(--pale);
+      color: var(--accent);
+      font-weight: 650;
+    }
+    #list small {
+      width: 22px;
+      color: var(--mute);
+      font-size: 12px;
+      padding-top: 1px;
+    }
+    #list button[aria-current="true"] small {
+      color: var(--accent);
+    }
+    .help {
+      margin-top: auto;
+      color: var(--mute);
+      font-size: 12px;
+      line-height: 1.95;
+      padding: 12px 18px;
+      border-top: 1px solid var(--rule);
+    }
+    article {
+      min-width: 0;
+      min-height: 0;
+      padding: 0 clamp(15px, 1.5vw, 32px);
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr) auto;
+    }
+    .tools {
+      min-height: 58px;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 9px 0;
+    }
+    h1 {
+      font-size: 18px;
+      line-height: 1.4;
+      margin: 0;
+    }
+    .heading {
+      flex: 1;
+      gap: 12px;
+    }
+    .heading b {
+      font-size: 13px;
+      color: var(--accent);
+    }
+    .pair {
+      background: var(--sheet);
+      border: 1px solid var(--rule);
+      border-radius: 4px;
+      padding: 2px;
+    }
+    .pair button {
+      border: none;
+      padding: 4px 10px;
+      color: var(--mute);
+    }
+    .pair button[aria-pressed="true"] {
+      color: var(--sheet);
+      background: var(--ink);
+    }
+    #gray[aria-pressed="true"] {
+      background: var(--ink);
+      color: var(--sheet);
+    }
+    #try {
+      padding-left: 4px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    #stage {
+      min-height: 0;
+      display: grid;
+      place-items: center;
+    }
+    #stage button {
+      width: 100%;
+      height: 100%;
+      padding: 0;
+      min-height: 0;
+      min-width: 0;
+      display: grid;
+      place-items: center;
+      cursor: zoom-in;
+      border: none;
+      background: none;
+    }
+    #stage button:hover {
+      background: none;
+    }
+    img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      object-fit: contain;
+    }
+    #stage.board {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .gray img {
+      filter: grayscale(1);
+    }
+    footer {
+      gap: 24px;
+      min-height: 79px;
+      padding: 10px 0 14px;
+    }
+    footer p {
+      margin: 3px 0 0;
+      font-size: 14px;
+    }
+    footer b {
+      color: var(--mute);
+      display: block;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    footer .actions {
+      gap: 9px;
+    }
+    footer span {
+      min-width: 54px;
+      text-align: center;
+      font-size: 13px;
+    }
+    dialog {
+      max-width: 100vw;
+      max-height: 100dvh;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      border: none;
+      background: var(--bg);
+      color: var(--ink);
+    }
+    dialog[open] {
+      display: grid;
+      grid-template-rows: 49px minmax(0, 1fr);
+    }
+    dialog header {
+      height: 49px;
+      gap: 12px;
+    }
+    dialog strong {
+      margin-right: auto;
+    }
+    #zoom {
+      overflow: auto;
+    }
+    #zoom img {
+      cursor: zoom-in;
+    }
+    #zoom.actual img {
+      width: auto;
+      height: auto;
+      min-width: 100%;
+      margin: auto;
+      cursor: zoom-out;
+    }
+    #picker {
+      display: none;
+    }
+    @media (max-width: 1180px) {
+      .tools {
+        gap: 6px;
+      }
+      .pair button {
+        padding-inline: 7px;
+      }
+      header {
+        gap: 15px;
+      }
+      .actions {
+        gap: 10px;
+      }
+      h1 {
+        font-size: 16px;
+      }
+      main {
+        grid-template-columns: 182px minmax(0, 1fr);
+      }
+      .help {
+        padding: 10px;
+      }
+      #list {
+        padding-inline: 5px;
+      }
+      #list button {
+        padding-left: 7px;
+        gap: 5px;
+      }
+    }
+    @media (max-width: 1020px), (max-height: 650px) {
+      header {
+        height: auto;
+        flex-wrap: wrap;
+        padding: 10px 14px;
+        gap: 10px 18px;
+      }
+      header nav {
+        height: 32px;
+      }
+      main {
+        display: block;
+        height: auto;
+      }
+      aside {
+        display: none;
+      }
+      #picker {
+        display: block;
+        max-width: 100%;
+      }
+      .heading {
+        display: none;
+      }
+      article {
+        display: block;
+        padding-inline: 12px;
+      }
+      .tools {
+        flex-wrap: wrap;
+      }
+      #stage {
+        height: auto;
+        gap: 6px;
+      }
+      #stage img {
+        height: auto;
+      }
+      footer {
+        flex-wrap: wrap;
+        gap: 12px;
+      }
+      #stage.board {
+        gap: 6px;
+      }
+      header .actions {
+        flex-wrap: wrap;
+        margin-left: 0;
+      }
+      dialog header strong {
+        font-size: 13px;
+      }
+      dialog header {
+        flex-wrap: nowrap;
+        overflow: auto;
+      }
+      dialog header button {
+        font-size: 12px;
+        padding: 2px 5px;
+      }
+    }
+  </style>
+  <header>
+    <strong><span class="logo">D</span>Ditto V15</strong>
+    <nav aria-label="画面分组">
+      <button>三条路径</button><button>返回与反例</button><button>17 个视图</button><button>遮标对照</button>
+    </nav>
+    <div class="actions">
+      <a href="first-look.html" target="_blank" rel="noopener">首见试看 ↗</a
+      ><a href="acceptance.html#s08" target="_blank" rel="noopener">验收记录 ↗</a
+      ><a class="open" target="_blank" rel="noopener" href="index.html">打开工作站 ↗</a>
+    </div>
+  </header>
+  <main>
+    <aside>
+      <div id="list"></div>
+      <div class="help">
+        ← →　切换画面<br />空格　对看 V14 与 V15<br />T　主题　 G　去色<br />点图放大　 Esc　返回
+      </div>
+    </aside>
+    <article>
+      <div class="tools">
+        <div class="heading">
+          <b id="code"></b>
+          <h1></h1>
+        </div>
+        <select aria-label="选择画面" id="picker"></select>
+        <div class="pair" role="group" aria-label="版本" id="versions">
+          <button data-v="14">V14</button><button data-v="15">V15</button>
+        </div>
+        <div class="pair" role="group" aria-label="桌面尺寸">
+          <button data-w="1366">1366 × 768</button><button data-w="1536">1536 × 920</button>
+        </div>
+        <div class="pair" role="group" aria-label="主题">
+          <button data-t="mist">银雾</button><button data-t="carbon">纯炭</button>
+        </div>
+        <button id="gray">去色</button
+        ><a id="try" href="index.html" target="_blank" rel="noopener">试用此任务 ↗</a>
+      </div>
+      <div id="stage"></div>
+      <footer>
+        <div aria-live="polite">
+          <b id="context"></b>
+          <p id="caption"></p>
+        </div>
+        <div class="actions">
+          <button id="prev">← 上一张</button><span id="pos"></span><button id="next">下一张 →</button>
+        </div>
+      </footer>
+    </article>
+  </main>
+  <dialog aria-label="放大画面">
+    <header>
+      <strong id="dt"></strong><button id="real">原尺寸</button><button id="back">上一张</button
+      ><button id="forward">下一张</button><button id="close">关闭　Esc</button>
+    </header>
+    <div id="zoom"></div>
+  </dialog>
+  <script>
+    const $ = (q) => document.querySelector(q),
+      all = (q) => [...document.querySelectorAll(q)];
+    const sets = [
+      [
+        [
+          "A　分笔退出",
+          [
+            [
+              "A1",
+              "核对量价",
+              "leg",
+              "韦尔计划退出 700 股，本笔拟登记 300 股。现在仍可移除全部 700 股。",
+              "价格由样例带入，无法就地核对更正。",
+            ],
+            [
+              "A2",
+              "确认 300 股",
+              "filled",
+              "已确认 300 股，尚未登记。一次 Tab 到时刻，再一次到登记。",
+              "对照量价、时刻与撤回入口。",
+            ],
+            [
+              "A3",
+              "两种现金情景",
+              "impact",
+              "同一起点 ¥253,038。本笔回笼 ¥32,070，整笔回笼 ¥74,830，两行择一。",
+              "从 300 股进入，风险页只显示整笔 700 股。",
+            ],
+            [
+              "A4",
+              "只比较余量",
+              "fixed",
+              "已确认 300 股固定。暂不计入余下 400 股，可用现金从 ¥72,520 降至 ¥29,760。",
+              "已确认 300 股后，旧稿将整行 700 股标为已确认。",
+            ],
+          ],
+        ],
+        [
+          "B　候选与计划",
+          [
+            [
+              "B1",
+              "选股器来源",
+              "screener",
+              "中芯从第 14 名升至第 1 名。12-16 候选仍待收盘，同股已有 12-15 计划。",
+              "选中同一标的，对照原有观察日与操作入口。",
+            ],
+            [
+              "B2",
+              "观察明日候选",
+              "candidate",
+              "当前任务为 12-16 候选，保存观察。另有查看 12-15 已有计划的入口。",
+              "从新增候选进入看图后，旧稿直接给出当日计划入口。",
+            ],
+            [
+              "B3",
+              "核对今日计划",
+              "existing",
+              "切换到依据 12-14 收盘的 12-15 计划。观察位置和 15 分钟周期保持不变。",
+            ],
+            [
+              "B4",
+              "回到新增原行",
+              "screener",
+              "退出核对先回原图，再退出回到新增列表的中芯行。再次进入仍从候选开始。",
+            ],
+          ],
+        ],
+        [
+          "C　研究验证",
+          [
+            [
+              "C1",
+              "定位失效月",
+              "crash",
+              "18 个月均保留，高亮 3 个急跌月。焦点在 2026-03，按 → 继续读 4 月。",
+              "对照环境范围、原始序列和月度 IC 图的焦点。",
+            ],
+            [
+              "C2",
+              "观察九月正例",
+              "positive",
+              "9 月读数 +0.10。移动观察月份不会改变纳入范围。",
+              "同一条序列、同一个月。检查从哪儿能读出样本范围。",
+            ],
+            [
+              "C3",
+              "核对全部 3 个月",
+              "all-months",
+              "3 / 3 含正例，三个过滤后读数均待对照。",
+              "9 月虽有读数，旧稿缺少显式的纳入选择。",
+            ],
+            [
+              "C4",
+              "只核对 2 个失效月",
+              "failures",
+              "2 / 3 只含失效月。9 月留在原位，原始读数为正，本次未纳入。",
+            ],
+          ],
+        ],
+      ],
+      [
+        [
+          "数量与现金",
+          [
+            ["unconfirmed", "未确认 700 股", "compare", "只是拟填 300 股。移除全部 700 股后仍缺 ¥2,310。"],
+            ["all-fixed", "全部确认", "all-fixed", "没有可移除的数量，入口只允许核对记录。"],
+            ["booked", "已计入起点", "partial", "已登记回笼进入起点，后续比较不会再次计入。"],
+            [
+              "limits",
+              "单票与行业",
+              "signals",
+              "缩量至 1,400 股，单票 0.96% 在预算内，电子仍超出 9.1 个百分点。",
+            ],
+            ["undo", "撤销第二笔", "partial", "在第二条 200 股记录旁预告撤销后累计 400 股。"],
+            ["corrected", "恢复待核量价", "partial", "保留第一笔与第二笔更正价。再次确认后可复核原时刻。"],
+            ["future", "未来时刻拦截", "filled", "当前时钟 10:35，11:10 不能作为当日已发生的成交登记。"],
+            ["reprice", "改价跨过预算", "signals", "中芯 1,400 股改为 97 元，单笔风险 1.02%，超出 ¥272。"],
+            ["reprice-risk", "改价进入风险", "signals", "当前价格、现金和最高单笔风险共用同一笔试算。"],
+            ["ledger-time", "手动登记时刻", "accounts", "当日登记受样例时钟约束，先前日期可单独补录。"],
+            ["edge", "接近风险上限", "signals", "中芯改为 95.64 元后，实际 1.0012% 超过 1.00%，超额 ¥16。"],
+            ["fixed-detail", "展开电子构成", "fixed", "滚动核对电子构成，保留所选三笔和固定成交的来源。"],
+            ["fixed-buy", "已确认买入", "confirmed", "只勾黄金 ETF 仍需核对已确认中芯的电子占比。"],
+            ["fixed-sell", "已确认卖出", "fixed", "取消剩余卖出量，三笔买入之外仍计入已确认的 300 股。"],
+            ["ledger", "账本核对", "partial", "已登记 400 股的量、价、时刻与最新一笔撤销入口。"],
+            ["progress", "今日接续", "partial", "切到今日，首要任务承接已登记数量与余量。"],
+            ["exited", "全部退出", "partial", "补登最后 300 股后，持仓计数为 7，已退出标的不再显示距止损。"],
+            ["calendar", "事件日历", "partial", "保留解禁事件与处理记录，移除已退出持仓的警示。"],
+          ],
+        ],
+        [
+          "任务与时间",
+          [
+            ["return-chart", "从核对回看图", "existing", "仍在原来的计划、15 分钟周期和十字线位置。"],
+            ["single", "只有候选", "candidate-only", "无对应计划时不出现切换入口。"],
+            ["eod", "收盘后", "tomorrow", "图头、盘口与速切栏同步到收盘，候选依据改为 12-15 收盘。"],
+            ["halt", "停牌优先", "halt", "保留原计划与昨收，停用无报价操作。"],
+            ["snapshot", "三种日期", "snapshot", "05-20 快照、末样本 05-06、当前读数 03-02 分开呈现。"],
+            ["window", "市场同窗", "snapshot", "阶段条与主图共用历史窗口，铜金比 0.148 单列。"],
+            ["note", "历史手记", "snapshot", "私人回看手记保留关联的快照与游标日期。"],
+            ["saved", "保存比较证据", "backtests", "就地回执可重读 v3.4 成本单与 09-18 读数。"],
+          ],
+        ],
+        [
+          "范围与返回",
+          [
+            ["library", "两份研究草稿", "positive", "同一研究问题下保留 3 / 3、2 / 3 两个验证范围。"],
+            ["search", "按月查找", "positive", "搜索 2026-09，显示两个范围，方向键选择要打开的研究。"],
+            ["search-return", "返回原样本", "failures", "从 2 / 3 搜到 3 / 3 后按 Esc，恢复只核对失效月。"],
+            ["empty-search", "没有匹配", "crash", "回车不会误开对象。Esc 后方向键继续读月。"],
+            [
+              "attribution",
+              "复盘归因",
+              "review",
+              "聚焦瀑布图后按 ←，右栏列出三笔主动否决，合计 +1.12 个百分点。",
+            ],
+          ],
+        ],
+        [
+          "可读性",
+          [
+            ["compact", "紧凑预览", "settings", "用缺口、固定量和停牌核对紧凑密度。"],
+            ["relaxed", "舒展预览", "settings", "切换密度不改变数量或限制的含义。"],
+            ["formula", "长公式", "factors", "改变研究对象时，主动作与 IC 图不跳行。"],
+            ["view-inversion", "倒挂局部图", "inversion", "用相同纵轴和差额标记复核 Q4 与 Q5。"],
+            ...["fixed", "filled", "candidate", "failures"].map((s, i) => [
+              "larger-" + s,
+              ["余量", "登记", "任务日", "验证范围"][i] + "放大",
+              s,
+              "关键读数字号放大至 120%，画面亮度过滤至 70%。仅作模拟读图检查。",
+            ]),
+          ],
+        ],
+      ],
+      [
+        [
+          "17 个主视图",
+          "today markets screener watchlist chart calendar factors strategies studio backtests signals accounts risk review system settings tokens"
+            .split(" ")
+            .map((v, i) => {
+              const title =
+                "今日 市场全景 选股器 混合自选 标的看图 事件日历 因子实验室 策略库 策略工作室 回测记录 次日信号 三账户账本 组合风险 深度复盘 数据与调度 偏好设置 设计系统规范".split(
+                  " ",
+                )[i];
+              const notes =
+                "任务和持仓承接分笔进度，研究可定位到反例月。|阶段带只使用同窗信息，单点保留原始量纲。|同一把排名尺标出第 30 和第 10 名，跨线行显示起止位置。|同股复用日期与计划进度。|默认任务跟随来源，切换保留十字线。|事件与模拟账本当前持有量联动。|环境、观察月、剔除条件分开操作。|重开时区分研究范围。|正例留在原行，未纳入原因就地可读。|重合与分歧独立，保存对象可回查。|核对本笔后，比较剩余量。|逐笔复核成交数量、价格和时刻。|按同一起点核对本笔与整笔。|瀑布与证据用键盘联动。|核对计划依据日和数据状态。|在实际易误读的状态中预览密度和主题。|将状态对照与键盘返回放进规范。".split(
+                  "|",
+                )[i];
+              return ["view-" + v, title, v, notes, "V14 原稿 · " + title + "。按空格切回 V15。"];
+            }),
+        ],
+      ],
+      [
+        [
+          "同一套表达",
+          [["board", "四幅代表画面", "fixed", "看得出原来怎样、变了多少、在哪里核实吗？点图逐幅检查。"]],
+        ],
+      ],
+    ];
+    const groups = sets.map((s) => s.flatMap((g) => g[1]));
+    const ids = ["cash", "inversion", "review", "screener"];
+    const $dlg = $("dialog");
+    let section = 0,
+      at = 3,
+      tone = "mist",
+      width = 1366,
+      version = 15,
+      gray = false,
+      detail = 0;
+    const active = () => groups[section][at],
+      board = () => section === 3;
+    function pick(s, n = 0) {
+      if (section !== s) version = 15;
+      section = s;
+      at = n;
+      paint();
+    }
+    function step(d) {
+      if (board() && $dlg.open) {
+        detail = (detail + d + 4) % 4;
+        zoom();
+        return;
+      }
+      pick(section, (at + d + groups[section].length) % groups[section].length);
+    }
+    function loadHash() {
+      const [id, t, w, v] = location.hash.slice(1).split("/");
+      for (let i = 0; i < groups.length; i++) {
+        const n = groups[i].findIndex((r) => r[0] === id);
+        if (n >= 0) {
+          section = i;
+          at = n;
+        }
+      }
+      tone = t === "carbon" ? "carbon" : "mist";
+      width = +w === 1536 ? 1536 : 1366;
+      version = +v === 14 ? 14 : 15;
+      paint();
+    }
+    function paint() {
+      const [id, title, scene, note, old] = active();
+      if (!old || (section === 0 && width === 1536)) version = 15;
+      const w = section === 0 ? width : 1366;
+      const label = section === 0 ? id : String(at + 1).padStart(2, "0");
+      const src = (key) => "screens/" + w + "-" + tone + "-" + (version === 14 ? "v14-" : "") + key + ".png";
+      history.replaceState(null, "", "#" + [id, tone, w, version].join("/"));
+      document.documentElement.dataset.tone = tone;
+      document.body.classList.toggle("gray", gray);
+      all("nav button").forEach((b, i) => b.setAttribute("aria-pressed", i === section));
+      for (const [selector, k, value] of [
+        ["[data-t]", "t", tone],
+        ["[data-w]", "w", w],
+        ["[data-v]", "v", version],
+      ]) {
+        all(selector).forEach((b) => b.setAttribute("aria-pressed", b.dataset[k] == value));
+      }
+      $("[data-w='1536']").disabled = section !== 0;
+      $("[data-v='14']").disabled = !old || w !== 1366;
+      $("#gray").setAttribute("aria-pressed", gray);
+      $("#try").href =
+        version === 14
+          ? "../2026-12-16-ditto-workstation-v14/index.html#" +
+            (section === 2 ? scene : { A: "sell", B: "screener", C: "crash" }[id[0]]) +
+            "/" +
+            tone
+          : "index.html#" + scene + "/" + tone;
+      $("#try").textContent = version === 14 ? "试用原稿 ↗" : "试用此任务 ↗";
+      $("#try").hidden = board();
+      $("#code").textContent = board() ? "04" : label;
+      $("h1").textContent = title;
+      if ($("#list").dataset.group != section) {
+        $("#list").dataset.group = section;
+        $("#list").innerHTML = sets[section]
+          .map(
+            ([name, rows]) =>
+              "<h2>" +
+              name +
+              "</h2>" +
+              rows
+                .map((row) => {
+                  const n = groups[section].indexOf(row);
+                  return `<button data-id="${n}"><small>${section === 0 ? row[0] : String(n + 1).padStart(2, "0")}</small>${row[1]}</button>`;
+                })
+                .join(""),
+          )
+          .join("");
+        $("#picker").innerHTML = groups[section].map((row) => `<option>${row[1]}</option>`).join("");
+      }
+      $("#picker").selectedIndex = at;
+      all("#list button").forEach((b, i) => b.setAttribute("aria-current", at === i));
+      const chosen = $("#list [aria-current=true]");
+      if (chosen && chosen.offsetWidth) chosen.scrollIntoView({ block: "nearest" });
+      const names = board() ? ids.map((k) => "blind-" + k) : [id];
+      $("#stage").className = board() ? "board" : "";
+      $("#stage").innerHTML = names
+        .map(
+          (key, i) =>
+            `<button aria-label="放大${board() ? "画面 " + (i + 1) : title}"><img alt="${board() ? "画面 " + (i + 1) : title}" src="${src(key)}"></button>`,
+        )
+        .join("");
+      $("#context").textContent = board()
+        ? "遮标检验　·　同尺寸实屏"
+        : "V" +
+          version +
+          "　·　" +
+          w +
+          " × " +
+          (w === 1366 ? 768 : 920) +
+          "　·　" +
+          (tone === "carbon" ? "纯炭" : "银雾") +
+          "　·　" +
+          (old && w === 1366 ? "空格对照原稿" : "V15 复验");
+      $("#caption").textContent = version === 14 ? old : note;
+      $("#pos").textContent = at + 1 + " / " + groups[section].length;
+      $("footer .actions").hidden = board();
+      if ($dlg.open) zoom();
+    }
+    function zoom() {
+      const img = all("#stage img")[board() ? detail : 0];
+      $("#dt").textContent = board() ? "画面 " + (detail + 1) + " / 4" : "V" + version + "　" + active()[1];
+      $("#zoom").replaceChildren(img.cloneNode());
+      if (!$dlg.open) $dlg.showModal();
+    }
+    function actual() {
+      $("#real").textContent = $("#zoom").classList.toggle("actual") ? "适应窗口" : "原尺寸";
+    }
+    function flip() {
+      if (!$("[data-v='14']").disabled) {
+        version = version === 15 ? 14 : 15;
+        paint();
+      }
+    }
+    all("nav button").forEach((b, i) => (b.onclick = () => pick(i)));
+    $("#list").onclick = (e) => {
+      const b = e.target.closest("button");
+      if (b) pick(section, +b.dataset.id);
+    };
+    $("#picker").onchange = (e) => pick(section, e.target.selectedIndex);
+    all("[data-v]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          version = +b.dataset.v;
+          paint();
+        }),
+    );
+    all("[data-w]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          width = +b.dataset.w;
+          paint();
+        }),
+    );
+    all("[data-t]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          tone = b.dataset.t;
+          paint();
+        }),
+    );
+    $("#gray").onclick = () => {
+      gray = !gray;
+      paint();
+    };
+    $("#stage").onclick = (e) => {
+      const b = e.target.closest("button");
+      if (b) {
+        detail = all("#stage button").indexOf(b);
+        zoom();
+      }
+    };
+    $("#zoom").onclick = $("#real").onclick = actual;
+    $("#close").onclick = () => $dlg.close();
+    $("#prev").onclick = $("#back").onclick = () => step(-1);
+    $("#next").onclick = $("#forward").onclick = () => step(1);
+    window.onkeydown = (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.target.matches("select")) return;
+      if (e.key === "ArrowLeft") step(-1);
+      else if (e.key === "ArrowRight") step(1);
+      else if (e.key === " " && !e.target.matches("button:focus-visible,a:focus-visible")) flip();
+      else if (e.key.toLowerCase() === "t") {
+        tone = tone === "mist" ? "carbon" : "mist";
+        paint();
+      } else if (e.key.toLowerCase() === "g") $("#gray").click();
+      else return;
+      e.preventDefault();
+    };
+    window.onhashchange = loadHash;
+    loadHash();
+  </script>
+</html>

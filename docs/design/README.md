@@ -3,6 +3,8 @@
 当前已实施架构以各包 `AGENTS.md`、机器边界和[架构文档](../architecture/README.md)为准。
 目标设计不等于实现完成；任务状态在[本地记录](../evidence/734-local-handoff/README.md)，旧架构材料在 `archive/`。
 
+交互稿的截图、录像和字体不入库（合计约 73 MB），2026-12-18 起放在维护者本机 `~/.local/share/ditto/design/` 下与仓库同名的相对路径里；仓库里的 `review.html`、`first-look.html` 等对照页引用的 `screens/` 目录因此只在本机存在。交互稿的源文件和文字说明在仓库里；`2026-12-15-ditto-workstation-final/` 整个目录，以及调研目录的 `ditto-review.html`、`ditto-evidence.json` 也只在本机（敏感信息扫描对后两个文件报了 `generic-api-key` 误报，没有入库）。
+
 ## 评审与探索（未定稿）
 
 - [Ditto V15 工作站交互稿](2026-12-16-ditto-workstation-v15/index.html) · [V14 与 V15 实屏对照](2026-12-16-ditto-workstation-v15/review.html) · [复验记录](2026-12-16-ditto-workstation-v15/README.md) · [最终修改计划](2026-12-16-ditto-workstation-v15-design-plan.md)　可演练分笔退出、候选与已有计划、急跌样本切换。桌面模拟稿，待五人首见和负责人确认。
