@@ -1,12 +1,12 @@
 # local-205 · P0：Lake v2 主表播种不延续遗留 instrument_id，历史账本持仓被静默错配
 
 - 本地 ID：`local-205`
-- 状态：`ready-for-human`
-- 标签：`ready-for-human`
+- 状态：`done`
+- 标签：`done`
 - 负责人：zcode
 - 父票：无（实施 [local-201](local-201.md) S1A-4 时只读核对发现）
 - 关联：[local-201](local-201.md) · [ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)
-- Blocked by：无（已裁决；清空动作随 PR #69 发布切换的停服窗口执行）
+- Blocked by：无（2026-12-18 已执行，见文末「执行结果」）
 - 创建：2026-12-17 · 更新：2026-12-18
 - GitHub 同步：无
 
@@ -84,4 +84,10 @@ local-201 第 4 项把问题写成「未映射至 Lake v2 主表的历史持仓�
 3. 不在本次范围内、留给维护者知情：`execution_audit` 的 138,594 行旧回测盘前决策审计（`trade_date` 2014-02-07 至 2026-12-01，1,431 个遗留 `instrument_id`）与 `backtest_audit_batch` 的 9 行。审计页只显示裸 id、不经主表解析，不会被误标；它们是旧回测的遗留数据，要清的话另行授权。
 4. local-201 的 S1A-4 后半（「未映射持仓的名称回退」）撤回：故障从来不是查不到，清空遗留后也没有对象。
 
-执行结果另记（随发布切换后的票面回写）。
+### 执行结果（2026-12-18）
+
+- 09:16 停服（`launchctl bootout`，确认 8100 无监听、无进程持有两库），09:17 只读预演，09:18 执行；10:15 随新发布 `2f6b55ece` 启动。
+- 工具是一次性脚本（标准库 `sqlite3`，放在仓库忽略的 `.cache/ops/` 下，不入库）：服务在跑、账本被别的进程打开、或账本里不止这一个账户时都拒绝执行；先写恢复副本，再按上面的顺序在一个事务里删除，删掉的行数与预演不一致就回滚。
+- 删除：`paper_reconciliations` 1 行、`paper_executions` 10 行、`paper_session_mutations` 3 行、`paper_sessions` 1 行、`account_journal_events` 10 行、`account_journal_accounts` 1 行。这六张表只装过这一个账户，清后整表为 0；`PRAGMA integrity_check` 为 `ok`。
+- 恢复副本（`trading.sqlite` 72.5 MB）在新版本启动核对通过后于 10:17 删除。启动后 `GET /api/v1/paper/accounts` 返回空列表。
+- 没有动：`execution_audit` 的 138,594 行与 `backtest_audit_batch` 的 9 行（未授权，见上）。

@@ -1,14 +1,14 @@
 # local-201 · Stage S1：实盘信任 P0 封洞、PIT/数学一致性与旧库 9.7 GiB 瘦身止血
 
 - 本地 ID：`local-201`
-- 状态：`ready-for-human`
-- 标签：`ready-for-human`
+- 状态：`done`
+- 标签：`done`
 - 负责人：zcode
 - 父票：无（全量清零总纲 Stage S1，见 [总纲蓝图](../../../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）
 - 关联：[local-197](local-197.md) · [local-202](local-202.md) · [local-204](local-204.md) · [local-205](local-205.md) · [local-206](local-206.md) · [ADR 0020](../../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)
-- Blocked by：无（PR #69 待 CI 转绿后由维护者授权合并；A1 待裁决）
+- Blocked by：无（PR #69 已于 2026-12-18 合并，正式环境已切到 `2f6b55ece`；A1 裁决与留档在 [local-206](local-206.md)）
 - 创建：2026-12-17 · 更新：2026-12-18
-- GitHub 同步：PR #69（CI 首轮因热备测试缺陷转红；修复、A3 / A4 裁决与两轮复评修复已追加，等 CI 转绿后由维护者授权合并）
+- GitHub 同步：[PR #69](https://github.com/Chevy7/ditto/pull/69) 已 squash 合并（`main` = `2f6b55ece`，32 项检查 29 成功 3 按条件跳过）
 
 ## Problem Statement
 
@@ -326,8 +326,8 @@
 | CI `backend-shards (1)` 红 | 测试缺陷：热备预估用例两次读真实磁盘空闲做精确相等，CI 机器在此期间被写了 4 KB | 改为注入磁盘用量；默认与 opted-in 两条路径都断言 | 本次`2311e2257` `0cc5f902f`|
 | local-206 A3 | `core` 只热备份 `trading`（ADR 0022 与 runbook 原口径） | `DEFAULT_CORE_DBS = ("trading",)`；5 处按三库写的测试改为只备账本；`full` 档不变 | 本次`2311e2257` `0cc5f902f`|
 | local-206 A4 | 覆盖率阈值按棘轮提高 | 语句 90 / 分支 80 / 函数 88 / 行 92（略低于实测） | 本次`2311e2257`|
-| [local-205](local-205.md) | 遗留 Paper 账本不再使用，可以清空；不做 id 连续、不重播种 | 裁决与清空范围记在 local-205；S1A-4 后半撤回 | 票面 |
-| local-206 A2 | 不需要兼容、未上线，按最省事的方式处理 | 发布切换的停服窗口内用已发布命令按 16 张白名单执行一次，归档只作临时恢复点 | 待执行 |
+| [local-205](local-205.md) | 遗留 Paper 账本不再使用，可以清空；不做 id 连续、不重播种 | 裁决与清空范围记在 local-205；S1A-4 后半撤回 | 票面；2026-12-18 停服窗口内已清空 |
+| local-206 A2 | 不需要兼容、未上线，按最省事的方式处理 | 发布切换的停服窗口内用已发布命令按 16 张白名单执行一次，归档只作临时恢复点 | 2026-12-18 已执行，`metadata.sqlite` 10.37 GB → 0.82 GB（记录在 local-206） |
 | local-206 A1 | 先要说明、推荐与业界做法 | 结论写在 local-206「A1 说明与推荐」，等裁决 | 票面 |
 
 **S1A-4 后半撤回**：票面第 4 项的「历史未映射持仓只读回退解析名称」与用户故事 5 的对应半句不实施。实测故障是 id 碰撞导致的静默错配而不是查不到，名称回退既不会触发也修不了错位；遗留账本清空后没有对象。S1C-3 的「标的不在主表时给单块恢复引导」保留，那是另一件事。
@@ -345,3 +345,13 @@
 | 第三轴·提示 F3–F6：预估与执行不一致、环境变量拼错不走失败回执、只备账本的归档恢复只报 completed、`full` 档继承环境变量严格性 | 既有行为，记入 [local-206](local-206.md) B16 |
 
 需要维护者知情：`ditto.sqlite` 并非「可重建」——除控制面外还有 `instrument_master`（账本 id 靠它解析）和用户自写的自定义因子、外部信号。只备 `trading` 时这些不在每日热备里；要覆盖就在环境里设 `DITTO_BACKUP_ENABLED_DBS=trading,ditto`（runbook 已写，A3 之后 CLI 入口会保证账本不被挤掉）。
+
+### 2026-12-18 合并、发布切换与遗留处置
+
+- **合并**：三个未推送的提交（A3 / A4 批次、复评修复、票面）推送后 CI 32 项检查 29 成功、3 按条件跳过，`mergeStateStatus` 为 `CLEAN`；按维护者当次授权 squash 合并为 `main@2f6b55ece`。合并前本地全量后端 10623 通过、9 跳过、1 error，那 1 个是与本票无关的不可抛异常抖动，定性记在 [local-206](local-206.md) B17。
+- **主检出**：清掉并入前的旧票面副本（逐一比对：要么逐字相同，要么是更早的版本）后把本地 `main` 快进到 `2f6b55ece`；设计稿、研究稿与 12-11~14 的 plan 仍是未跟踪文件，照旧留在主检出。
+- **发布检出**：`~/.local/share/ditto/releases/2f6b55ece`（detached worktree，`.venv` 493 MB + `apps/web/dist` 3.3 MB，构建用的 node_modules 已删）。plist 不从模板重渲染（正式环境带着模板没有的键），用脚本就地改 6 个值：两个代码版本键、契约 SHA-256（`004ee16c…833a`）、`ditto` 可执行路径、两处 `web-dist` 路径；锁哈希不变（`5834801a…cfce`）。
+- **停服窗口（09:16–10:15，避开波次）**：清空遗留 Paper 账户（[local-205](local-205.md)）→ A2 瘦身（[local-206](local-206.md) 执行记录，10.37 GB → 0.82 GB）→ 装新 plist、`launchctl bootstrap`。
+- **启动核对**：`/readyz` ready；`/api/v1/status` 的 `git_sha` 与契约哈希都是新值，调度器存活、无在跑波次；标的主表 8268 行；Paper 账户空列表；Web 首页 200。10:16 用已发布代码实跑核心热备成功（只备 `trading`，72.5 MB → 7.8 MB）。系统页的整体状态仍是 `degraded`：湖没有冷启动完成（26 个数据集 `idle 0/26`），要等 2026 回填补齐。
+- **清理**：瘦身归档与边车（10.37 GB）、账本恢复副本、旧发布检出 `c2f957582` 都已删除，磁盘空闲 31 GiB。
+- **2026 回填**：10:18 用已发布代码从断点续跑 `ditto data bootstrap --start-year 2026 --end-year 2026`（同一启动器，改为跟随已安装 plist 指向的发布检出），服务在线、不与波次并行；断点此前只有 5 张指数表，续跑先补参考类数据集。结果在下一条记录。
