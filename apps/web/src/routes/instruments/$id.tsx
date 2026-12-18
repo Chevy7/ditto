@@ -79,5 +79,4 @@ function InstrumentRoute() {
 export const Route = createFileRoute("/instruments/$id")({
 	validateSearch: parseInstrumentSearch,
 	component: InstrumentRoute,
-	staticData: { title: "标的详情" },
 });

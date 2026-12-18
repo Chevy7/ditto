@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -114,14 +114,150 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 		useQueryClockStore.getState().setLiveBoundary("2026-10-15", "POST_CLOSE");
 		useQueryClockStore.getState().enterHistorical("2026-10-10", "POST_CLOSE");
 
-		render(<MarketsCalendarPage initialMonth="2026-10" />, { wrapper: createWrapper() });
-		const list = screen.getByRole("region", { name: "即将到来事件倒计时清单" });
-		expect(await screen.findByTestId("calendar-historical-notice")).toHaveTextContent("独立时段 · 账本与计划只读");
-		expect(screen.getByTestId("calendar-personal-submit")).toBeDisabled();
+		const calendarQueries: string[] = [];
+		const onRequest = ({ request }: { request: Request }) => {
+			if (new URL(request.url).pathname === "/api/v1/markets/calendar") {
+				calendarQueries.push(new URL(request.url).search);
+			}
+		};
+		server.events.on("request:start", onRequest);
+		try {
+			render(<MarketsCalendarPage initialMonth="2026-10" />, { wrapper: createWrapper() });
+			const list = screen.getByRole("region", { name: "即将到来事件倒计时清单" });
+			expect(await screen.findByTestId("calendar-historical-notice")).toHaveTextContent("独立时段 · 账本与计划只读");
+			expect(screen.getByTestId("calendar-personal-submit")).toBeDisabled();
 
-		fireEvent.click(screen.getByRole("button", { name: "宏观" }));
-		await waitFor(() => expect(within(list).queryByText("贵州茅台 现金分红除权除息")).not.toBeInTheDocument());
-		expect(within(list).getByText("美联储 FOMC 利率决议")).toBeInTheDocument();
+			fireEvent.click(screen.getByRole("button", { name: "宏观" }));
+			await waitFor(() => expect(within(list).queryByText("贵州茅台 现金分红除权除息")).not.toBeInTheDocument());
+			expect(within(list).getByText("美联储 FOMC 利率决议")).toBeInTheDocument();
+
+			// A snapshot pins its clock, as a pair; live mode sends none (the test above).
+			const query = new URLSearchParams(calendarQueries.at(-1));
+			expect(query.get("as_of_date")).toBe("2026-10-10");
+			expect(query.get("phase")).toBe("POST_CLOSE");
+		} finally {
+			server.events.removeListener("request:start", onRequest);
+		}
+	});
+
+	it("re-keys on the live boundary so today follows a rollover without a reload", async () => {
+		let serverToday = "2026-10-15";
+		useQueryClockStore.getState().setLiveBoundary(serverToday, "POST_CLOSE");
+		let requests = 0;
+		server.use(
+			http.get("/api/v1/markets/calendar", ({ request }) => {
+				requests += 1;
+				const params = new URL(request.url).searchParams;
+				return HttpResponse.json({
+					data: {
+						start_date: params.get("start_date"),
+						end_date: params.get("end_date"),
+						clock: { as_of_date: serverToday, phase: "POST_CLOSE" },
+						events: [],
+						active_holding_alert_count: 0,
+						exited_holding_event_count: 0,
+					},
+				});
+			}),
+		);
+		render(<MarketsCalendarPage initialMonth="2026-10" />, { wrapper: createWrapper() });
+		await waitFor(() =>
+			expect(screen.getByTestId(`calendar-grid-day-${serverToday}`)).toHaveAttribute("aria-current", "date"),
+		);
+		expect(requests).toBe(1);
+
+		// The health poll moves the boundary (midnight, the close): "today" follows.
+		serverToday = "2026-10-16";
+		act(() => {
+			useQueryClockStore.getState().setLiveBoundary(serverToday, "POST_CLOSE");
+		});
+		await waitFor(() =>
+			expect(screen.getByTestId("calendar-grid-day-2026-10-16")).toHaveAttribute("aria-current", "date"),
+		);
+		expect(screen.getByTestId("calendar-grid-day-2026-10-15")).not.toHaveAttribute("aria-current");
+		expect(requests).toBe(2);
+	});
+
+	it.each([
+		{ label: "a stale live boundary", boundary: ["2026-10-13", "PRE_OPEN"] as const },
+		{ label: "no live boundary", boundary: null },
+	])("lets the server anchor the live calendar when the store has $label", async ({ boundary }) => {
+		if (boundary) {
+			useQueryClockStore.getState().setLiveBoundary(boundary[0], boundary[1]);
+		} else {
+			useQueryClockStore.getState().reset();
+		}
+		const serverToday = "2026-10-15";
+		const calendarQueries: string[] = [];
+		const onRequest = ({ request }: { request: Request }) => {
+			const url = new URL(request.url);
+			if (url.pathname === "/api/v1/markets/calendar") calendarQueries.push(url.search);
+		};
+		server.events.on("request:start", onRequest);
+		server.use(
+			http.get("/api/v1/markets/calendar", ({ request }) => {
+				const params = new URL(request.url).searchParams;
+				const asOfDate = params.get("as_of_date") ?? serverToday;
+				const row = (eventId: string, category: string, eventDate: string, title: string): Record<string, unknown> => ({
+					event_id: eventId,
+					source: category === "share_unlock" ? "lake_corporate" : "macro_calendar",
+					category,
+					event_date: eventDate,
+					days_remaining: Math.round(
+						(Date.parse(`${eventDate}T00:00:00Z`) - Date.parse(`${asOfDate}T00:00:00Z`)) / 86_400_000,
+					),
+					title,
+					summary: title,
+					importance: "medium",
+					holding_alert_active: false,
+					holding_alert_status: "none",
+					current_shares: 0,
+					editable: false,
+					notes: "",
+				});
+				return HttpResponse.json({
+					data: {
+						start_date: params.get("start_date"),
+						end_date: params.get("end_date"),
+						clock: { as_of_date: asOfDate, phase: params.get("phase") ?? "POST_CLOSE" },
+						events: [
+							row("past-fomc", "fomc", "2026-10-12", "美联储 10 月议息"),
+							row("today-lpr", "lpr", "2026-10-15", "中国 10 月 LPR 报价"),
+							row("soon-cpi", "cpi_ppi", "2026-10-19", "中国 9 月 CPI / PPI"),
+							row("far-pmi", "pmi", "2026-10-31", "中国 10 月官方 PMI"),
+							row("unlock", "share_unlock", "2026-10-20", "宁德时代 限售股解禁"),
+						],
+						active_holding_alert_count: 0,
+						exited_holding_event_count: 0,
+					},
+				});
+			}),
+		);
+		try {
+			render(<MarketsCalendarPage initialMonth="2026-10" />, { wrapper: createWrapper() });
+			const list = screen.getByRole("region", { name: "即将到来事件倒计时清单" });
+			await within(list).findAllByText("中国 10 月 LPR 报价");
+
+			// Live mode sends no clock pair; the server's clock decides which day is "today".
+			const query = new URLSearchParams(calendarQueries.at(-1));
+			expect(query.has("as_of_date")).toBe(false);
+			expect(query.has("phase")).toBe(false);
+
+			expect(within(list).getByText("3 天前")).toBeInTheDocument();
+			expect(within(list).getByText("今天")).toBeInTheDocument();
+			expect(within(list).getByText("T-4 天")).toBeInTheDocument();
+			for (const label of ["美联储议息", "LPR 报价", "通胀 CPI/PPI", "PMI", "限售解禁"]) {
+				expect(within(list).getByText(label)).toBeInTheDocument();
+			}
+			expect(list).not.toHaveTextContent(/\b(fomc|lpr|cpi_ppi|pmi|share_unlock)\b/);
+
+			const today = screen.getByTestId("calendar-grid-day-2026-10-15");
+			expect(today).toHaveAttribute("aria-current", "date");
+			expect(today).toHaveTextContent("今天");
+			expect(screen.getByTestId("calendar-grid-day-2026-10-16")).not.toHaveAttribute("aria-current");
+		} finally {
+			server.events.removeListener("request:start", onRequest);
+		}
 	});
 
 	it("shows role=alert with retry on calendar query error and recovers on retry (V-07)", async () => {
@@ -137,6 +273,7 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 						month: "2026-10",
 						start_date: "2026-10-01",
 						end_date: "2026-10-31",
+						clock: { as_of_date: "2026-10-15", phase: "POST_CLOSE" },
 						active_holding_alert_count: 0,
 						exited_holding_event_count: 0,
 						events: [],

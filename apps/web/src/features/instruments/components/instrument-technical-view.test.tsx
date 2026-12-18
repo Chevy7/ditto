@@ -242,7 +242,7 @@ describe("InstrumentTechnicalView", () => {
 
 		render(<InstrumentTechnicalView id="600519" observeDate={OBSERVE_DATE} />, { wrapper: wrapper() });
 
-		await expect(screen.findByText("MISSING INPUTS")).resolves.toBeInTheDocument();
+		await expect(screen.findByText("缺失输入")).resolves.toBeInTheDocument();
 		expect(screen.getByText("daily:relative_return_benchmark:missing_reference_series")).toBeInTheDocument();
 	});
 });

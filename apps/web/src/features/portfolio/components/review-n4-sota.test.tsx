@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { server } from "@/mocks/server";
 import { ReviewCockpitPage } from "./review-cockpit-page";
 
@@ -90,32 +91,189 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 			{ wrapper: createWrapper() },
 		);
 
-		// Bind Paper account comparator -> triggers Live/Paper vs Backtest Drift query
+		// Bind Paper account comparator: a Paper session's historical strategy is never assumed,
+		// so the comparison waits for an explicit choice before any drift request is made.
 		await screen.findByTestId("review-cash-identity");
-		fireEvent.change(screen.getByLabelText("对照 Paper 账户"), { target: { value: "paper-1" } });
+		const driftRequests: string[] = [];
+		const onRequest = ({ request }: { request: Request }) => {
+			if (new URL(request.url).pathname === "/api/v1/portfolio/review/live-backtest-drift") {
+				driftRequests.push(new URL(request.url).searchParams.get("strategy_id") ?? "");
+			}
+		};
+		server.events.on("request:start", onRequest);
+		try {
+			fireEvent.change(screen.getByLabelText("对照 Paper 账户"), { target: { value: "paper-1" } });
+			// The cockpit reloads for the new comparator; the drift request would start on that same render.
+			expect(await screen.findByTestId("review-drift-needs-strategy")).toHaveTextContent("没有绑定可用的对照策略");
+			expect(driftRequests).toEqual([]);
 
-		const driftPanel = await screen.findByTestId("review-live-backtest-drift-panel");
-		expect(driftPanel).toBeInTheDocument();
-		expect(driftPanel).toHaveTextContent("隔离重跑 Track 2");
-		expect(driftPanel).toHaveTextContent("成交价差");
+			fireEvent.change(screen.getByLabelText("对照 Model 策略"), { target: { value: "strat-v3-1" } });
+			const driftPanel = await screen.findByTestId("review-live-backtest-drift-panel");
+			expect(driftRequests).toEqual(["strat-v3-1"]);
+			expect(driftPanel).toBeInTheDocument();
+			expect(driftPanel).toHaveTextContent("隔离重跑 Track 2");
+			expect(driftPanel).toHaveTextContent("成交价差");
 
-		// Dual NAV comparison SVG chart
-		const svgChart = within(driftPanel).getByTestId("review-drift-nav-chart");
-		expect(svgChart.querySelectorAll("polyline").length).toBeGreaterThanOrEqual(2);
+			// Dual NAV comparison SVG chart
+			const svgChart = within(driftPanel).getByTestId("review-drift-nav-chart");
+			expect(svgChart.querySelectorAll("polyline").length).toBeGreaterThanOrEqual(2);
 
-		// 3-way drift decomposition: data revision, fill price spread, missed fill halt/limit
-		const decomp = within(driftPanel).getByTestId("review-drift-decomposition");
-		expect(decomp).toHaveTextContent("上游数据修订");
-		expect(decomp).toHaveTextContent("−0.15%");
-		expect(decomp).toHaveTextContent("成交价差");
-		expect(decomp).toHaveTextContent("−0.28%");
-		expect(decomp).toHaveTextContent("停牌 / 涨跌停漏单");
-		expect(decomp).toHaveTextContent("−0.14%");
+			// 3-way drift decomposition: data revision, fill price spread, missed fill halt/limit
+			const decomp = within(driftPanel).getByTestId("review-drift-decomposition");
+			expect(decomp).toHaveTextContent("上游数据修订");
+			expect(decomp).toHaveTextContent("−0.15%");
+			expect(decomp).toHaveTextContent("成交价差");
+			expect(decomp).toHaveTextContent("−0.28%");
+			expect(decomp).toHaveTextContent("停牌 / 涨跌停漏单");
+			expect(decomp).toHaveTextContent("−0.14%");
 
-		// Trade mismatch & data revision evidence details
-		expect(driftPanel).toHaveTextContent("600519.SH");
-		expect(driftPanel).toHaveTextContent("000001.SZ");
-		expect(driftPanel).toHaveTextContent("equity_daily");
+			// Trade mismatch & data revision evidence details
+			expect(driftPanel).toHaveTextContent("600519.SH");
+			expect(driftPanel).toHaveTextContent("000001.SZ");
+			expect(driftPanel).toHaveTextContent("equity_daily");
+		} finally {
+			server.events.removeListener("request:start", onRequest);
+		}
+	});
+
+	it("skips a Paper account whose bound strategy is gone from the catalog and follows one still listed", async () => {
+		server.use(
+			http.get("/api/v1/paper/accounts", () =>
+				HttpResponse.json({
+					data: {
+						accounts: [
+							{
+								account_id: "paper-stale",
+								account_kind: "paper",
+								account_name: "旧策略模拟盘",
+								currency: "CNY",
+								opened_at: "2026-08-01T00:00:00Z",
+								bound_strategy_id: "stock-core",
+								bound_strategy_name: "核心策略",
+							},
+							{
+								account_id: "paper-bound",
+								account_kind: "paper",
+								account_name: "已绑定模拟盘",
+								currency: "CNY",
+								opened_at: "2026-08-01T00:00:00Z",
+								bound_strategy_id: "strat-v3-1",
+								bound_strategy_name: "趋势动量 v3",
+							},
+						],
+					},
+				}),
+			),
+		);
+
+		// While the strategy catalog is still loading, "not in the catalog" is not a conclusion yet.
+		const pendingCatalog = render(
+			<ReviewCockpitPage
+				initialAccountId="manual-a"
+				initialStartDate="2026-10-01"
+				initialEndDate="2026-10-15"
+				strategyOptions={undefined}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		await pendingCatalog.findByTestId("review-cash-identity");
+		fireEvent.change(pendingCatalog.getByLabelText("对照 Paper 账户"), { target: { value: "paper-stale" } });
+		// The drift area only renders once the cockpit has loaded, so absence needs a bounded wait.
+		await expect(pendingCatalog.findByTestId("review-drift-needs-strategy", {}, { timeout: 800 })).rejects.toThrow(
+			"Unable to find",
+		);
+		pendingCatalog.unmount();
+
+		render(
+			<ReviewCockpitPage
+				initialAccountId="manual-a"
+				initialStartDate="2026-10-01"
+				initialEndDate="2026-10-15"
+				strategyOptions={[{ strategyId: "strat-v3-1", name: "趋势动量 v3" }]}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+
+		const driftRequests: string[] = [];
+		const onRequest = ({ request }: { request: Request }) => {
+			const url = new URL(request.url);
+			if (url.pathname === "/api/v1/portfolio/review/live-backtest-drift") {
+				driftRequests.push(`${url.searchParams.get("paper_account_id")}:${url.searchParams.get("strategy_id")}`);
+			}
+		};
+		server.events.on("request:start", onRequest);
+		try {
+			await screen.findByTestId("review-cash-identity");
+			const comparator = screen.getByLabelText("对照 Paper 账户");
+
+			fireEvent.change(comparator, { target: { value: "paper-stale" } });
+			expect(await screen.findByTestId("review-drift-needs-strategy")).toHaveTextContent(
+				"绑定的策略「核心策略」已不在策略目录中",
+			);
+			expect(driftRequests).toEqual([]);
+
+			fireEvent.change(comparator, { target: { value: "paper-bound" } });
+			expect(await screen.findByTestId("review-live-backtest-drift-panel")).toBeInTheDocument();
+			expect(driftRequests).toEqual(["paper-bound:strat-v3-1"]);
+		} finally {
+			server.events.removeListener("request:start", onRequest);
+		}
+	});
+
+	it("keeps reconciling a Paper account bound to an archived strategy without offering it as a comparator", async () => {
+		server.use(
+			http.get("/api/v1/paper/accounts", () =>
+				HttpResponse.json({
+					data: {
+						accounts: [
+							{
+								account_id: "paper-archived",
+								account_kind: "paper",
+								account_name: "归档策略模拟盘",
+								currency: "CNY",
+								opened_at: "2026-08-01T00:00:00Z",
+								bound_strategy_id: "strat-old",
+								bound_strategy_name: "旧版动量",
+							},
+						],
+					},
+				}),
+			),
+		);
+		render(
+			<ReviewCockpitPage
+				initialAccountId="manual-a"
+				initialStartDate="2026-10-01"
+				initialEndDate="2026-10-15"
+				strategyOptions={[
+					{ strategyId: "strat-v3-1", name: "趋势动量 v3" },
+					{ strategyId: "strat-old", name: "旧版动量", archived: true },
+				]}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+
+		const driftRequests: string[] = [];
+		const onRequest = ({ request }: { request: Request }) => {
+			const url = new URL(request.url);
+			if (url.pathname === "/api/v1/portfolio/review/live-backtest-drift") {
+				driftRequests.push(`${url.searchParams.get("paper_account_id")}:${url.searchParams.get("strategy_id")}`);
+			}
+		};
+		server.events.on("request:start", onRequest);
+		try {
+			await screen.findByTestId("review-cash-identity");
+			// Archived is still in the catalog: the bound strategy reconciles and is not a dead selection.
+			fireEvent.change(screen.getByLabelText("对照 Paper 账户"), { target: { value: "paper-archived" } });
+			expect(await screen.findByTestId("review-live-backtest-drift-panel")).toBeInTheDocument();
+			expect(driftRequests).toEqual(["paper-archived:strat-old"]);
+			expect(screen.queryByTestId("review-drift-needs-strategy")).toBeNull();
+			const modelSelect = screen.getByLabelText("对照 Model 策略");
+			expect(within(modelSelect).queryByRole("option", { name: /旧版动量/ })).toBeNull();
+			expect(within(modelSelect).getByRole("option", { name: /趋势动量 v3/ })).toBeInTheDocument();
+		} finally {
+			server.events.removeListener("request:start", onRequest);
+		}
 	});
 
 	it("fetches GET /api/v1/portfolio/review/report-markdown on click, opens preview modal with copy-to-clipboard and .md download", async () => {
@@ -181,10 +339,143 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 				HttpResponse.json({ detail: "markdown export unavailable" }, { status: 500 }),
 			),
 		);
-		fireEvent.click(screen.getByTestId("review-export-report-markdown"));
-		const errModal = await screen.findByTestId("review-markdown-report-modal");
-		expect(await within(errModal).findByRole("alert")).toHaveTextContent("Markdown 复盘报告生成失败");
-		fireEvent.keyDown(window, { key: "Escape" });
-		await waitFor(() => expect(screen.queryByTestId("review-markdown-report-modal")).not.toBeInTheDocument());
+		// Escape unwinds the modal alone: a default-priority handler behind it does not run with it.
+		const behindModal = vi.fn(() => true);
+		const detachBehind = attachGlobalShortcuts({ onEscape: behindModal });
+		try {
+			fireEvent.click(screen.getByTestId("review-export-report-markdown"));
+			const errModal = await screen.findByTestId("review-markdown-report-modal");
+			expect(await within(errModal).findByRole("alert")).toHaveTextContent("Markdown 复盘报告生成失败");
+			fireEvent.keyDown(window, { key: "Escape" });
+			await waitFor(() => expect(screen.queryByTestId("review-markdown-report-modal")).not.toBeInTheDocument());
+			expect(behindModal).not.toHaveBeenCalled();
+		} finally {
+			detachBehind();
+		}
+	});
+
+	it("unwinds the trade replay drawer on Escape without popping the trail", async () => {
+		const fallbackTrailPop = vi.fn(() => true);
+		const detachFallback = attachGlobalShortcuts({ priority: "fallback", onEscape: fallbackTrailPop });
+		try {
+			render(
+				<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-10-01" initialEndDate="2026-10-15" />,
+				{ wrapper: createWrapper() },
+			);
+			fireEvent.click(await screen.findByTestId("review-replay-btn-trd-1"));
+			expect(await screen.findByTestId("review-trade-replay-drawer")).toBeInTheDocument();
+
+			fireEvent.keyDown(window, { key: "Escape" });
+			await waitFor(() => expect(screen.queryByTestId("review-trade-replay-drawer")).not.toBeInTheDocument());
+			expect(fallbackTrailPop).not.toHaveBeenCalled();
+		} finally {
+			detachFallback();
+		}
+	});
+
+	const unboundPaperAccounts = () =>
+		http.get("/api/v1/paper/accounts", () =>
+			HttpResponse.json({
+				data: {
+					accounts: [
+						{
+							account_id: "paper-1",
+							account_kind: "paper",
+							account_name: "自动跟跑模拟盘",
+							currency: "CNY",
+							opened_at: "2026-08-01T00:00:00Z",
+						},
+					],
+				},
+			}),
+		);
+
+	it("drops a comparator that was archived while the page stayed open", async () => {
+		server.use(unboundPaperAccounts());
+		const strategyRequests: string[] = [];
+		const onRequest = ({ request }: { request: Request }) => {
+			const url = new URL(request.url);
+			if (url.pathname.startsWith("/api/v1/portfolio/review/")) {
+				strategyRequests.push(`${url.pathname.split("/").at(-1)}:${url.searchParams.get("strategy_id") ?? "-"}`);
+			}
+		};
+		server.events.on("request:start", onRequest);
+		const listed = { strategyId: "strat-x", name: "旧版动量" };
+		try {
+			const { rerender } = render(
+				<ReviewCockpitPage
+					initialAccountId="manual-a"
+					initialStartDate="2026-10-01"
+					initialEndDate="2026-10-15"
+					strategyOptions={[{ strategyId: "strat-v3-1", name: "趋势动量 v3" }, listed]}
+				/>,
+				{ wrapper: createWrapper() },
+			);
+			const paperSelect = screen.getByLabelText("对照 Paper 账户");
+			await within(paperSelect).findByRole("option", { name: /自动跟跑模拟盘/ });
+			fireEvent.change(paperSelect, { target: { value: "paper-1" } });
+			fireEvent.change(screen.getByLabelText("对照 Model 策略"), { target: { value: "strat-x" } });
+			expect(await screen.findByTestId("review-live-backtest-drift-panel")).toBeInTheDocument();
+			expect(strategyRequests.filter((entry) => entry.endsWith(":strat-x"))).toHaveLength(2);
+
+			// The catalog reloads with the comparator archived: it is cleared, not kept as a hidden selection.
+			rerender(
+				<ReviewCockpitPage
+					initialAccountId="manual-a"
+					initialStartDate="2026-10-01"
+					initialEndDate="2026-10-15"
+					strategyOptions={[
+						{ strategyId: "strat-v3-1", name: "趋势动量 v3" },
+						{ ...listed, archived: true },
+					]}
+				/>,
+			);
+			expect(await screen.findByTestId("review-drift-needs-strategy")).toHaveTextContent("没有绑定可用的对照策略");
+			expect(screen.getByLabelText("对照 Model 策略")).toHaveValue("");
+			expect(screen.queryByTestId("review-live-backtest-drift-panel")).toBeNull();
+			expect(strategyRequests.filter((entry) => entry.endsWith(":strat-x"))).toHaveLength(2);
+		} finally {
+			server.events.removeListener("request:start", onRequest);
+		}
+	});
+
+	it("says nothing about a bound strategy until the Paper account list has loaded, and offers a retry when it fails", async () => {
+		const page = (strategyOptions?: readonly { strategyId: string; name: string }[]) => (
+			<ReviewCockpitPage
+				initialAccountId="paper-1"
+				initialAccountKind="paper"
+				initialStartDate="2026-10-01"
+				initialEndDate="2026-10-15"
+				strategyOptions={strategyOptions}
+			/>
+		);
+		// Pending: "no bound strategy" is not a conclusion yet.
+		server.use(http.get("/api/v1/paper/accounts", () => new Promise(() => {})));
+		const pending = render(page([{ strategyId: "strat-v3-1", name: "趋势动量 v3" }]), { wrapper: createWrapper() });
+		await pending.findByTestId("review-cash-identity");
+		await expect(pending.findByTestId("review-drift-needs-strategy", {}, { timeout: 800 })).rejects.toThrow(
+			"Unable to find",
+		);
+		expect(pending.queryByRole("alert")).toBeNull();
+		pending.unmount();
+
+		// Failed: the page says so and can retry, instead of silently showing no drift panel.
+		let failAccounts = true;
+		server.resetHandlers();
+		server.use(
+			http.get("/api/v1/paper/accounts", () =>
+				failAccounts ? HttpResponse.json({ detail: "accounts unavailable" }, { status: 500 }) : undefined,
+			),
+			unboundPaperAccounts(),
+		);
+		render(page([{ strategyId: "strat-v3-1", name: "趋势动量 v3" }]), { wrapper: createWrapper() });
+		const alert = await screen.findByRole("alert");
+		expect(alert).toHaveTextContent("Paper 账户列表读取失败");
+		expect(screen.queryByTestId("review-drift-needs-strategy")).toBeNull();
+
+		failAccounts = false;
+		fireEvent.click(within(alert).getByRole("button", { name: "重试" }));
+		expect(await screen.findByTestId("review-drift-needs-strategy")).toHaveTextContent("没有绑定可用的对照策略");
+		expect(screen.queryByRole("alert")).toBeNull();
 	});
 });

@@ -9,14 +9,10 @@ export { Panel, PanelBody, PanelHeader } from "./components/panel";
 export { ShellHeaderExtension } from "./components/shell-header-extension";
 export { SidebarToggle } from "./components/sidebar-toggle";
 export { StatusBar } from "./components/status-bar";
-export { ThemeSwitcher } from "./components/theme-switcher";
-export { ViewPreferencesMenu } from "./components/view-preferences-menu";
 export { WorkspaceShell } from "./components/workspace-shell";
 export {
-	type AccountScopeMode,
 	type Density,
 	type MarketRegion,
-	normalizeAccountScope,
 	normalizeDensity,
 	normalizeMarketRegion,
 	normalizeTheme,

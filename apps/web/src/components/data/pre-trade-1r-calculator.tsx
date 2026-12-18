@@ -300,9 +300,9 @@ export function PreTrade1RCalculator({
 		>
 			<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--color-border-subtle) pb-2">
 				<div>
-					<h3 id={headingId} className="text-sm font-semibold text-(--color-foreground)">
+					<h2 id={headingId} className="text-sm font-semibold text-(--color-foreground)">
 						事前 1R 仓位与风险试算器
-					</h3>
+					</h2>
 					<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
 						{instrumentCode ? `${instrumentCode} ${instrumentName} · ` : ""}
 						{local.isStarBoard ? "科创板 200 股向下取整" : "主板 / 创业板 / ETF 100 股向下取整"}

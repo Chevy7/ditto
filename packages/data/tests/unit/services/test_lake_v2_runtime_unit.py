@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime, tzinfo
 from pathlib import Path
 from typing import Any, cast
 
 import polars as pl
 import pytest
 from ditto_data.config import DataSourceSettings
+from ditto_data.services import lake_v2_runtime
 from ditto_data.services.lake_v2_runtime import (
     build_lake_v2_bootstrap_fetchers,
     build_lake_v2_runtime,
@@ -921,3 +922,19 @@ def test_smart_share_float_units_and_empty_smart_holder_schema(
         # Must pass L1 validation without missing instrument_id error!
         aligned = validate_and_align_frame(ds_key, empty)
         assert aligned.is_empty()
+
+
+@pytest.mark.unit
+def test_today_follows_shanghai_wall_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Wave targets use the Shanghai calendar day, not the host timezone."""
+    frozen = datetime(2026, 12, 17, 17, 30, tzinfo=UTC)  # 12-18 01:30 in Shanghai
+
+    class _FrozenClock:
+        @staticmethod
+        def now(tz: tzinfo | None = None) -> datetime:
+            return (
+                frozen.astimezone(tz) if tz is not None else frozen.replace(tzinfo=None)
+            )
+
+    monkeypatch.setattr(lake_v2_runtime, "datetime", _FrozenClock)
+    assert lake_v2_runtime._today() == date(2026, 12, 18)

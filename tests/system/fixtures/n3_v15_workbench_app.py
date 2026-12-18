@@ -77,6 +77,12 @@ from ditto_strategy.storage.sqlite.strategy_artifact_store import (
 )
 from ditto_strategy.storage.sqlite.strategy_run_store import SQLiteStrategyRunWriter
 
+from tests.system.fixtures.intraday_stub_provider import (
+    SHANGHAI_TZ,
+    StubIntradaySource,
+    install_fixture_intraday_provider,
+)
+
 if os.environ.get("DITTO_ENVIRONMENT") != "testing":
     raise RuntimeError("n3_v15_workbench fixture requires testing mode")
 _root = Path(os.environ["DITTO_ACCEPTANCE_DATA_ROOT"]).resolve()
@@ -1227,3 +1233,14 @@ def _seed(root: Path) -> None:
 _seed(_root)
 
 app = importlib.import_module("ditto_apps.main").app
+# Offline intraday data at the lake's own price scale: the lake prices these stocks
+# synthetically, so the real upstream's scale fails the L1 calibration guard (TCA 422).
+_intraday_now = datetime(2026, 6, 5, 15, 0, 0, tzinfo=SHANGHAI_TZ)
+install_fixture_intraday_provider(
+    app,
+    stub=StubIntradaySource(
+        now_cst=_intraday_now,
+        default_price_by_symbol={row[1]: row[8] for row in _STOCKS},
+    ),
+    now_cst=_intraday_now,
+)

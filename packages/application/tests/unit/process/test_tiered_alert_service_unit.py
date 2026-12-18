@@ -15,6 +15,7 @@ import pytest
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.alerts import (
     ALERT_RULE_CATALOG,
+    AlertDispatchOutcome,
     AlertManagerTransport,
     AlertPreferenceUpdateItem,
     IntradayStopBreachCandidate,
@@ -113,7 +114,7 @@ def test_p0_ops_rules_default_to_dual_channel_with_cooldown_anti_storm(
     clock = [datetime(2026, 6, 12, 9, 0, tzinfo=UTC)]
     service, _store, macos_calls, _ = _make_service(tmp_path, clock_box=clock)
 
-    assert len(ALERT_RULE_CATALOG) == 9
+    assert len(ALERT_RULE_CATALOG) == 10
 
     with patch.object(email_module.smtplib, "SMTP") as smtp:
         server = smtp.return_value.__enter__.return_value
@@ -258,6 +259,107 @@ def test_p1_decision_rules_default_macos_only_and_honor_preference_overrides(
                 )
             ]
         )
+
+
+def test_intraday_alerts_mark_quotes_served_by_the_fallback(tmp_path: Path) -> None:
+    service, _store, macos_calls, _ = _make_service(tmp_path)
+
+    stop = service.notify_intraday_1r_stop_breach(
+        date(2026, 12, 18),
+        IntradayStopBreachCandidate(
+            ts_code="600519.SH",
+            name="贵州茅台",
+            last_price=1495.0,
+            stop_price=1500.0,
+            degraded_source="degraded_tencent_fallback",
+            degraded_reason="circuit open",
+        ),
+    )
+    breakout = service.notify_watchlist_entry_breakout(
+        date(2026, 12, 18),
+        WatchlistBreakoutCandidate(
+            ts_code="000001.SZ",
+            name="平安银行",
+            last_price=11.0,
+            entry_price=10.8,
+            degraded_source="degraded_tencent_fallback",
+            degraded_reason="circuit open",
+        ),
+    )
+    plain = service.notify_watchlist_entry_breakout(
+        date(2026, 12, 18),
+        WatchlistBreakoutCandidate(
+            ts_code="000002.SZ",
+            name="万科A",
+            last_price=11.0,
+            entry_price=10.8,
+        ),
+    )
+    preopen = service.notify_preopen_auction_anomalies(
+        date(2026, 12, 18),
+        (
+            PreopenAuctionAnomaly(
+                ts_code="600519.SH",
+                name="贵州茅台",
+                is_one_word_limit=True,
+                degraded_source="degraded_tencent_fallback",
+                degraded_reason="circuit open",
+            ),
+        ),
+    )
+
+    assert stop is not None
+    assert stop.dispatched is True
+    assert breakout is not None
+    assert breakout.dispatched is True
+    assert plain is not None
+    assert plain.dispatched is True
+    assert preopen is not None
+    assert preopen.dispatched is True
+    assert len(macos_calls) == 4
+    degraded_text = " ".join(macos_calls[0]) + " ".join(macos_calls[1])
+    assert degraded_text.count("降级行情(腾讯兜底)") == 2
+    assert degraded_text.count("价格来自腾讯 HTTP 兜底, 请复核 (circuit open)。") == 2
+    assert "降级" not in " ".join(macos_calls[2])
+    preopen_text = " ".join(macos_calls[3])
+    assert "降级行情(腾讯兜底)" in preopen_text
+    assert "价格来自腾讯 HTTP 兜底, 请复核 (circuit open)。" in preopen_text
+
+
+def test_blind_intraday_check_raises_a_p0_alert_per_check_under_cooldown(
+    tmp_path: Path,
+) -> None:
+    clock = [datetime(2026, 12, 18, 10, 0, tzinfo=UTC)]
+    service, _store, macos_calls, _ = _make_service(tmp_path, clock_box=clock)
+
+    def notify(check: str) -> AlertDispatchOutcome:
+        return service.notify_intraday_quotes_unavailable(
+            check=check,
+            detail="eltdx circuit open; fallback timeout",
+            target_date="2026-12-18",
+        )
+
+    with patch.object(email_module.smtplib, "SMTP") as smtp:
+        server = smtp.return_value.__enter__.return_value
+        server.send_message.return_value = {}
+
+        first = notify("intraday_stop")
+        # The 5-minute tick would otherwise repeat the same alert twelve times
+        # an hour, while another blind check still gets its own alert.
+        again = notify("intraday_stop")
+        other = notify("watchlist_breakout")
+
+        assert first.tier == "P0"
+        assert first.dispatched is True
+        assert again.dispatched is False
+        assert again.suppressed_reason == "cooldown_active"
+        assert other.dispatched is True
+        assert server.send_message.call_count == 2
+
+    assert any(
+        "盘中行情不可用: intraday_stop (2026-12-18)" in " ".join(call)
+        for call in macos_calls
+    )
 
 
 def test_intraday_1r_stop_breach_and_watchlist_dedup_once_per_symbol_per_trade_date(

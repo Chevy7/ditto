@@ -319,10 +319,13 @@ def _append_adjusted_dataset_rows(
         px = float(raw_close)
         if not math.isfinite(px) or px <= 0.0:
             continue
-        if adj_col is not None and row[adj_col] is not None:
-            adj = float(row[adj_col])
-            if math.isfinite(adj) and adj > 0.0:
-                px *= adj
+        if adj_col is not None:
+            adj = row[adj_col]
+            # A raw price inside an adjusted series would fabricate a jump, so a
+            # bar without a usable factor (a suspended valuation) is left out.
+            if adj is None or not math.isfinite(adj) or adj <= 0.0:
+                continue
+            px *= float(adj)
         raw_d = row["trade_date"]
         parsed_d = raw_d if isinstance(raw_d, date) else date.fromisoformat(str(raw_d))
         out.setdefault(int(row["instrument_id"]), []).append((parsed_d, px))

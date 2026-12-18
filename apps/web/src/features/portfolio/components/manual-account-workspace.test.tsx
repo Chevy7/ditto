@@ -560,12 +560,9 @@ describe("ManualAccountWorkspace", () => {
 		);
 
 		render(<ManualAccountWorkspace asOf="2026-08-31" onAccountSelected={selected} />, { wrapper: createWrapper() });
-		// 正常路径不出现手填内部 ID 的输入；系统身份只读展示（票 769）。
+		// 正常路径既不让人手填内部 ID，也不把系统生成的 UUID 摆到表单上（票 769）。
 		expect(screen.queryByLabelText("账户 ID")).not.toBeInTheDocument();
-		const identity = screen.getByLabelText("系统身份（自动生成，无需填写）") as HTMLInputElement;
-		expect(identity.value).toMatch(/^manual-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u);
-		expect(identity.value).toMatch(/^manual-/u);
-		expect(identity).toHaveAttribute("readonly");
+		expect(screen.queryByLabelText("系统身份（自动生成，无需填写）")).not.toBeInTheDocument();
 
 		await user.type(screen.getByLabelText("账户名称"), "我的实盘记录");
 		await user.clear(screen.getByLabelText("开户日期"));
@@ -577,7 +574,7 @@ describe("ManualAccountWorkspace", () => {
 			expect(createdBodies).toHaveLength(2);
 			return (createdBodies[0] as { account_id: string }).account_id;
 		});
-		expect(generatedId).toMatch(/^manual-/u);
+		expect(generatedId).toMatch(/^manual-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u);
 		expect(createdBodies[1]).toMatchObject({
 			event_type: "opening_cash",
 			gross_amount: "100000",

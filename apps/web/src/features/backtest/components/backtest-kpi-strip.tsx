@@ -1,7 +1,7 @@
-import { ApiError } from "@/api/errors";
 import { Metric } from "@/components/data/metric";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
+import { describeApiError } from "@/lib/api-error-text";
 import { useBacktestReport } from "../hooks";
 
 const LOADING_METRIC_IDS = [
@@ -33,11 +33,7 @@ export function BacktestKpiStrip({ jobId }: BacktestKpiStripProps) {
 	const trades = query.data?.tradeStats;
 
 	if (query.error || !alpha) {
-		const message = query.error
-			? query.error instanceof ApiError
-				? `${query.error.status} ${query.error.errorCode ?? "BACKTEST_REPORT_ERROR"}: ${query.error.message}`
-				: query.error.message
-			: "绩效统计尚未发布";
+		const message = query.error ? describeApiError(query.error) : "绩效统计尚未发布";
 		return (
 			<div className="flex h-14 items-center gap-3 border-b border-(--color-border-subtle) px-4">
 				<div>

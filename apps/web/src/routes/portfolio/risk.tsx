@@ -25,7 +25,6 @@ export const Route = createFileRoute("/portfolio/risk")({
 		price: parseOptionalNumber(search["price"]),
 	}),
 	component: PortfolioRiskRoute,
-	staticData: { title: "实盘风险中心" },
 });
 
 function PortfolioRiskRoute() {

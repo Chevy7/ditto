@@ -321,14 +321,14 @@ def test_backup_database_succeeds_without_toctou_under_concurrent_wal_writer(
     assert not errors
 
 
-def test_workstation_backup_core_defaults_to_three_dbs_and_requires_trading(
+def test_workstation_backup_core_defaults_to_the_ledger_and_requires_trading(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert DEFAULT_CORE_DBS == ("trading", "ditto", "metadata")
+    assert DEFAULT_CORE_DBS == ("trading",)
     monkeypatch.delenv("DITTO_BACKUP_ENABLED_DBS", raising=False)
 
-    # Create trading + ditto (no metadata.sqlite): core backs up present DBs.
+    # ditto.sqlite is present but not opted in: core backs up the ledger alone.
     for rel in ("trading/trading.sqlite", "state/ditto.sqlite"):
         p = tmp_path / rel
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -342,7 +342,7 @@ def test_workstation_backup_core_defaults_to_three_dbs_and_requires_trading(
     )
     receipt = svc.backup(profile="core")
     assert receipt.status == "completed"
-    assert receipt.included_dbs == ("trading", "ditto")
+    assert receipt.included_dbs == ("trading",)
 
     # Explicitly requesting missing metadata must fail closed.
     with pytest.raises(WorkstationBackupError, match="metadata"):

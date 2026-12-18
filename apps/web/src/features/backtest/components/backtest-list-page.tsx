@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError } from "@/api/errors";
 import {
 	DittoTable,
 	type DittoTableColumn,
@@ -13,6 +12,7 @@ import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { CatalogLayout, Panel, PanelBody, PanelHeader, useQueryClockStore } from "@/features/shell";
+import { describeApiError } from "@/lib/api-error-text";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { buildBacktestCompareHref } from "@/lib/recent-research";
@@ -42,10 +42,7 @@ function statusVariant(status: string): "healthy" | "warning" | "critical" | "id
 }
 
 function errorText(error: Error | null): string | null {
-	if (!error) return null;
-	return error instanceof ApiError
-		? `${error.status} ${error.errorCode ?? "BACKTEST_RUNS_ERROR"}: ${error.message}`
-		: error.message;
+	return error ? describeApiError(error) : null;
 }
 
 function RunSummary({ run }: { readonly run: BacktestRun }) {
@@ -353,7 +350,7 @@ export function BacktestListPage({
 					/* Responsive wrapping prevents 390px viewport clipping on 新建回测 / 极速初筛 */
 					<div className="flex min-h-12 flex-wrap items-center gap-2 border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2">
 						<div className="min-w-0">
-							<p className="text-sm font-medium text-(--color-foreground)">回测与对比台</p>
+							<h1 className="text-sm font-medium text-(--color-foreground)">回测与对比台</h1>
 							<p className="hidden text-xs text-(--color-foreground-secondary) 2xl:block">
 								Track 1 极速初筛 · Track 2 写实终验 · 12-03 多运行对比
 							</p>
@@ -622,7 +619,7 @@ export function BacktestListPage({
 						className="h-full border-l border-(--color-border-subtle) bg-(--color-surface-1) max-[899px]:hidden"
 					>
 						<div className="flex h-10 items-center justify-between border-b border-(--color-border-subtle) px-4">
-							<p className="text-xs font-medium text-(--color-foreground)">Run Detail</p>
+							<p className="text-xs font-medium text-(--color-foreground)">运行详情</p>
 						</div>
 						<div className="h-[calc(100%-2.5rem)] overflow-y-auto p-(--density-panel-padding)">
 							{selected ? (

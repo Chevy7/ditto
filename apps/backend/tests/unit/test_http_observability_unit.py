@@ -270,6 +270,51 @@ async def test_unhandled_failure_returns_correlated_500_and_closes_scope(
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+async def test_requests_keep_a_trace_id_when_no_span_is_recorded() -> None:
+    """The production no-op tracer must not drop the per-request correlation id."""
+    # Outside pytest-in-memory recording ``configure_tracing`` stays on the no-op path.
+    init(
+        ObservabilityConfig(
+            environment=Environment.TESTING,
+            pytest_running=False,
+            assertions_enabled=False,
+            verbose_logging=False,
+            tracing_enabled=True,
+            metrics_enabled=False,
+        ),
+        force=True,
+    )
+    test_app = _make_test_app()
+    test_app.add_middleware(HTTPObservabilityMiddleware)
+
+    @test_app.get("/ok")
+    async def _ok() -> dict[str, bool]:
+        logger.info("route log without a span", event="route_log_without_span")
+        return {"ok": True}
+
+    records: list[dict[str, object]] = []
+    sink_id = logger.add(lambda message: records.append(dict(message.record["extra"])))
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=test_app),
+            base_url="http://testserver",
+        ) as client:
+            first = await client.get("/ok")
+            second = await client.get("/ok")
+    finally:
+        logger.remove(sink_id)
+
+    UUID(first.headers["X-Trace-ID"])
+    assert first.headers["X-Trace-ID"] != second.headers["X-Trace-ID"]
+    route_log = next(
+        record for record in records if record.get("event") == "route_log_without_span"
+    )
+    assert route_log["trace_id"] == first.headers["X-Trace-ID"]
+    assert get_recorded_spans() == []
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 async def test_cancellation_propagates_after_closing_observability_scope(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

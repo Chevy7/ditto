@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import date, datetime
+from typing import Final
+from zoneinfo import ZoneInfo
 
 import typer
 
 DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_SHANGHAI_TZ: Final = ZoneInfo("Asia/Shanghai")
+
+
+def shanghai_today() -> date:
+    """``today`` on the Shanghai wall clock: the host timezone shifts CLI defaults."""
+    return datetime.now(_SHANGHAI_TZ).date()
 
 
 def parse_date(value: str) -> datetime:

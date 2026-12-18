@@ -214,6 +214,17 @@ class SystemDataHealthResponse(BaseModel):
     latest_backup: WorkstationBackupSummaryResponse | None = None
     databases: list[DatabaseHealthSummaryResponse] = Field(default_factory=list)
     intraday: IntradaySystemHealthResponse | None = None
+    core_backup_estimated_bytes: int | None = Field(
+        default=None,
+        description="Pre-compression size of the databases in a core hot backup now",
+    )
+    core_backup_required_free_bytes: int | None = Field(
+        default=None,
+        description="Free disk space the core hot backup's circuit breaker requires",
+    )
+    disk_free_bytes: int | None = Field(
+        default=None, description="Free disk space on the state root volume"
+    )
 
 
 class TriggerWaveActionRequest(BaseModel):

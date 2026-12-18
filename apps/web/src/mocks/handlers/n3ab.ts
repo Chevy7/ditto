@@ -571,7 +571,7 @@ export const n3abMarketsHandlers: RequestHandler[] = [
 			{
 				event_id: "macro-fomc-2026-10-28",
 				source: "macro_calendar",
-				category: "macro",
+				category: "fomc",
 				event_date: "2026-10-28",
 				days_remaining: 13,
 				title: "美联储 FOMC 利率决议",
@@ -628,7 +628,7 @@ export const n3abMarketsHandlers: RequestHandler[] = [
 			{
 				event_id: "unlock-1000002-2026-10-24",
 				source: "lake_corporate",
-				category: "unlock",
+				category: "share_unlock",
 				event_date: "2026-10-24",
 				days_remaining: 9,
 				title: "宁德时代 限售股解禁",
@@ -685,8 +685,16 @@ export const n3abMarketsHandlers: RequestHandler[] = [
 			notes: ev.notes,
 		}));
 
+		// Same aliases as the backend: "macro" is every macro source row, "personal" every custom row.
+		const matchesCategory = (ev: CalendarEventItemResponse): boolean => {
+			if (!categoryFilter) return true;
+			if (categoryFilter === "macro") return ev.source === "macro_calendar";
+			if (categoryFilter === "personal") return ev.source === "custom";
+			if (categoryFilter === "unlock") return ev.category === "share_unlock";
+			return ev.category === categoryFilter;
+		};
 		const allEvents = [...baseEvents, ...customEvents].filter((ev) => {
-			if (categoryFilter && ev.category !== categoryFilter) return false;
+			if (!matchesCategory(ev)) return false;
 			if (holdingsOnly && !ev.holding_alert_active && ev.holding_alert_status !== "exited") return false;
 			return true;
 		});

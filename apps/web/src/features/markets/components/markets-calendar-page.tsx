@@ -6,10 +6,11 @@ import { InstrumentAutocomplete, type InstrumentAutocompleteOption, ShareConserv
 import { HistoricalIndependentBanner } from "@/components/domain";
 import { Button } from "@/components/ui/button";
 import { useNavigationTrailStore } from "@/features/navigation";
-import { useQueryClockStore } from "@/features/shell";
+import { toQueryClockParams, useQueryClockStore } from "@/features/shell";
 import { useInstrumentSearchOptions } from "@/hooks/use-instrument-search";
 import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { shanghaiTodayIso } from "@/lib/format-market";
+import { instrumentFallbackLabels } from "@/lib/instrument-label";
 import {
 	type CalendarEventItemResponse,
 	createCalendarCustomEvent,
@@ -35,17 +36,15 @@ const CATEGORY_TABS: readonly { readonly id: CategoryFilter; readonly label: str
 	{ id: "personal", label: "个人备忘" },
 ];
 
+// Keys are the categories the backend emits; an unmapped one would surface as a bare enum.
 const CATEGORY_LABELS: Readonly<Record<string, string>> = {
-	macro: "宏观日程",
-	macro_holiday: "休市日程",
-	macro_lpr: "LPR 公布",
-	macro_cpi_ppi: "CPI/PPI",
-	macro_pmi: "PMI 公布",
-	macro_fomc: "FOMC 议息",
+	fomc: "美联储议息",
+	lpr: "LPR 报价",
+	cpi_ppi: "通胀 CPI/PPI",
+	pmi: "PMI",
 	dividend: "现金分红",
-	unlock: "限售解禁",
 	share_unlock: "限售解禁",
-	earnings: "业绩窗",
+	earnings: "业绩",
 	repurchase: "股份回购",
 	holder_trade: "大股东增减持",
 	personal: "个人备忘",
@@ -103,9 +102,9 @@ function formatCnyCompact(value: number): string {
 }
 
 function countdownLabel(daysRemaining: number): string {
-	if (daysRemaining === 0) return "今日";
+	if (daysRemaining === 0) return "今天";
 	if (daysRemaining > 0) return `T-${daysRemaining} 天`;
-	return `已过 ${Math.abs(daysRemaining)} 天`;
+	return `${Math.abs(daysRemaining)} 天前`;
 }
 
 /**
@@ -119,9 +118,13 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const clockPhase = useQueryClockStore((s) => s.phase);
 	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
+	const clockLivePhase = useQueryClockStore((s) => s.livePhase);
 	const isHistorical = clockMode === "historical";
+	// Live mode sends no clock: the server's live clock is the anchor, so a stale
+	// or unknown client boundary can never decide which day is "today".
+	const snapshotClock = toQueryClockParams({ mode: clockMode, asOfDate: clockAsOfDate, phase: clockPhase });
 
-	const anchorDate = isHistorical && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? shanghaiTodayIso());
+	const anchorDate = (isHistorical && clockAsOfDate) || shanghaiTodayIso();
 	const [monthIso, setMonthIso] = useState<string>(() => initialMonth ?? anchorDate.slice(0, 7));
 	const [category, setCategory] = useState<CategoryFilter>("all");
 	const [holdingsOnly, setHoldingsOnly] = useState(false);
@@ -142,19 +145,32 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 		() => ({
 			startDate: bounds.startDate,
 			endDate: bounds.endDate,
-			asOfDate: isHistorical && clockAsOfDate ? clockAsOfDate : undefined,
-			phase: isHistorical && clockAsOfDate ? clockPhase : undefined,
+			asOfDate: snapshotClock?.as_of_date,
+			phase: snapshotClock?.phase,
 			accountId,
 			category: category === "all" ? undefined : category,
 			holdingsOnly,
 		}),
-		[accountId, bounds.endDate, bounds.startDate, category, clockAsOfDate, clockPhase, holdingsOnly, isHistorical],
+		[
+			accountId,
+			bounds.endDate,
+			bounds.startDate,
+			category,
+			holdingsOnly,
+			snapshotClock?.as_of_date,
+			snapshotClock?.phase,
+		],
 	);
 
+	// Live mode sends no clock, so the key carries the store's live boundary instead: when the
+	// health poll moves it (midnight, the close) "today" is recomputed, not served from cache.
+	const liveBoundaryKey = snapshotClock || !clockLiveDate ? null : `${clockLiveDate}|${clockLivePhase}`;
 	const calendarQuery = useQuery({
-		queryKey: marketsCalendarKeys.range(calendarParams),
+		queryKey: [...marketsCalendarKeys.range(calendarParams), liveBoundaryKey],
 		queryFn: () => fetchMarketsCalendar(calendarParams),
 	});
+	// The server's anchor is the single "today" of this page, echoed back from the response.
+	const todayIso = isHistorical ? null : (calendarQuery.data?.clock.as_of_date ?? null);
 
 	// Live 7-view sync with signal execution plans cache
 	const plansProgress = useSignalPlansProgress({
@@ -261,12 +277,13 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 		setFormDate(ev.event_date);
 		setFormTitle(ev.title);
 		setFormCategory(ev.category || "personal");
+		const labels = ev.instrument_id ? instrumentFallbackLabels(ev.instrument_id, ev.ts_code) : null;
 		setFormInstrument(
-			ev.instrument_id
+			ev.instrument_id && labels
 				? {
 						instrumentId: ev.instrument_id,
-						tsCode: ev.ts_code ?? `#${ev.instrument_id}`,
-						name: ev.instrument_name ?? `标的 #${ev.instrument_id}`,
+						tsCode: labels.tsCode,
+						name: ev.instrument_name ?? labels.name,
 					}
 				: null,
 		);
@@ -549,7 +566,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 						className="rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) p-3 text-xs space-y-2.5"
 					>
 						<h2 className="text-sm font-semibold text-(--text-primary)">
-							{editingEventId ? "编辑个人备忘事件" : "添加个人备忘事件（入库 SQLite 热备）"}
+							{editingEventId ? "编辑个人备忘事件" : "添加个人备忘事件（保存在本机）"}
 						</h2>
 						<div className="grid gap-2 sm:grid-cols-2">
 							<label className="grid gap-1 text-(--text-secondary)">
@@ -660,22 +677,33 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 								const dayEvents = eventsByDate.get(cell.iso) ?? [];
 								const hasAlert = dayEvents.some((ev) => ev.holding_alert_active);
 								const selected = activeSelectedDate === cell.iso;
+								const isToday = cell.iso === todayIso;
 								return (
 									<button
 										key={cell.key}
 										type="button"
 										data-testid={`calendar-grid-day-${cell.iso}`}
 										aria-pressed={selected}
+										aria-current={isToday ? "date" : undefined}
 										onClick={() => setSelectedDate(cell.iso)}
 										className={`flex min-h-16 flex-col items-start justify-between rounded-(--radius-3) border p-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
 											selected
 												? "border-(--brand-accent) bg-(--interaction-selected-bg)"
 												: hasAlert
 													? "border-(--border-warning) bg-(--status-warn-bg)/60 hover:bg-(--surface-hover)"
-													: "border-(--border-subtle) bg-(--surface-canvas) hover:bg-(--surface-hover)"
+													: isToday
+														? "border-(--brand-accent) bg-(--surface-canvas) hover:bg-(--surface-hover)"
+														: "border-(--border-subtle) bg-(--surface-canvas) hover:bg-(--surface-hover)"
 										}`}
 									>
-										<span className="font-data text-xs font-medium text-(--text-primary)">{cell.dayNum}</span>
+										<span className="flex w-full items-center justify-between gap-1">
+											<span className="font-data text-xs font-medium text-(--text-primary)">{cell.dayNum}</span>
+											{isToday && (
+												<span className="rounded-(--radius-2) bg-(--brand-accent-subtle) px-1 text-xs font-semibold text-(--brand-accent-stamp-fg)">
+													今天
+												</span>
+											)}
+										</span>
 										{dayEvents.length > 0 && (
 											<div className="w-full space-y-0.5">
 												{dayEvents.slice(0, 2).map((ev) => (

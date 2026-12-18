@@ -5,9 +5,10 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Final
+from zoneinfo import ZoneInfo
 
 import polars as pl
 
@@ -49,6 +50,7 @@ from ditto_data.services._lake_v2_fetchers import (
     fetch_index_daily_range,
     fetch_index_futures_basis_range,
     fetch_index_valuation_range,
+    fetch_ref_dividend_history,
     fetch_ref_dividend_range,
     fetch_ref_industry_member,
     fetch_smart_holder_window,
@@ -57,6 +59,7 @@ from ditto_data.services._lake_v2_fetchers import (
     fetch_smart_pledge_margin_dates,
     fetch_smart_repurchase_range,
     fetch_smart_share_float_range,
+    ref_dividend_window_start,
 )
 from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 from ditto_data.sources.fred.adapters.macro import MacroFredAdapter
@@ -70,6 +73,14 @@ from ditto_data.sources.tushare.proxy_probe import (
     is_permission_denied_error,
 )
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+
+_SHANGHAI_TZ: Final = ZoneInfo("Asia/Shanghai")
+
+
+def _today() -> date:
+    """Business ``today`` on the Shanghai wall clock, not the host timezone."""
+    return datetime.now(_SHANGHAI_TZ).date()
+
 
 __all__ = [
     "AUXILIARY_PERMISSION_DATASETS",
@@ -456,7 +467,10 @@ def _build_tushare_wave_handlers(
         "ref_dividend": lambda d: _run_batch(
             "ref_dividend",
             lambda c: fetch_ref_dividend_range(
-                client=c, control_store=control_store, target_date=d
+                client=c,
+                control_store=control_store,
+                target_date=d,
+                since=ref_dividend_window_start(control_store, d),
             ),
             partition_key="all",
         ),
@@ -876,7 +890,7 @@ def _load_bootstrap_index_spot(
                 spot_frames.append(part)
                 continue
         uncovered_years.append(year)
-    today = date.today()
+    today = _today()
     for year in uncovered_years:
         y_start = date(year, 1, 1)
         y_end = min(date(year, 12, 31), today)
@@ -979,7 +993,7 @@ def _build_bootstrap_dispatch(
     lake_reader: LakePartitionReader | None = None,
 ) -> dict[str, Callable[[int], pl.DataFrame]]:
     full_start = date(start_year, 1, 1)
-    full_end = min(date(end_year, 12, 31), date.today())
+    full_end = min(date(end_year, 12, 31), _today())
     expected_years = tuple(range(start_year, end_year + 1))
     acc_index_by_year: dict[int, pl.DataFrame] = {}
     fetched_index_years: set[int] = set()
@@ -992,7 +1006,7 @@ def _build_bootstrap_dispatch(
 
     def _open_days(year: int) -> list[date]:
         y_start = date(year, 1, 1)
-        y_end = min(date(year, 12, 31), date.today())
+        y_end = min(date(year, 12, 31), _today())
         return (
             control_store.list_trading_days(y_start, y_end) if y_start <= y_end else []
         )
@@ -1005,7 +1019,7 @@ def _build_bootstrap_dispatch(
 
     def _fetch_idx_year(year: int) -> pl.DataFrame:
         y_start = date(year, 1, 1)
-        y_end = min(date(year, 12, 31), date.today())
+        y_end = min(date(year, 12, 31), _today())
         frame = _ts(
             lambda c: fetch_index_daily_range(
                 client=c, start_date=y_start, end_date=y_end
@@ -1107,9 +1121,7 @@ def _build_bootstrap_dispatch(
             )
         ),
         "ref_dividend": lambda _y: _ts(
-            lambda c: fetch_ref_dividend_range(
-                client=c, control_store=control_store, target_date=full_end
-            )
+            lambda c: fetch_ref_dividend_history(client=c, control_store=control_store)
         ),
         "etf_dividend": lambda _y: _ts(
             lambda c: fetch_etf_dividend_range(
@@ -1281,7 +1293,5 @@ def run_readonly_proxy_probe(
             base_url=base_url,
             redact_secrets=(token,),
         )
-        report: ProxyProbeReport = probe.run(
-            probe_trade_date=probe_date or date.today()
-        )
+        report: ProxyProbeReport = probe.run(probe_trade_date=probe_date or _today())
     return report.to_dict()

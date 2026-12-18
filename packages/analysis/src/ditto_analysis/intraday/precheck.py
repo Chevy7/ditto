@@ -230,6 +230,9 @@ def compute_order_book_metrics(
     planned = _positive_finite(planned_order_cny)
     order_to_depth: float | None = None
     warnings: list[str] = []
+    if not buys and not sells:
+        # A quote without a book (HTTP fallback) is no proof of liquidity.
+        warnings.append("5-level depth unavailable; liquidity cannot be assessed")
     if planned is not None:
         if exec_depth > 0.0:
             order_to_depth = planned / exec_depth
@@ -417,6 +420,10 @@ def evaluate_pre_open_and_liquidity(
         verdict: PrecheckVerdict = "halted_or_limit_blocked"
     elif is_chase:
         verdict = "chase_warning"
+    elif resolved_open is None:
+        # Without any live price a green light would be a blind guess.
+        reasons.append("Live quote unavailable; liquidity not assessed")
+        verdict = "tight_liquidity"
     elif book.liquidity_warning:
         verdict = "tight_liquidity"
     else:

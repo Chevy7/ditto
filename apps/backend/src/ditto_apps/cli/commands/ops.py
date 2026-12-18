@@ -16,6 +16,9 @@ from ditto_application.commands.quality_reconciliation import (
     ReconcileSourcesHandler,
 )
 from ditto_application.config import get_all_datasets
+from ditto_application.processes.ingestion.legacy_metadata_tables import (
+    RETIRED_V1_TABLES,
+)
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
 )
@@ -47,6 +50,12 @@ from ditto_platform.foundation.storage.sqlite_backup import (
     inspect_database,
     restore_database,
 )
+from ditto_platform.foundation.storage.sqlite_table_compaction import (
+    SqliteTableCompactionError,
+    SqliteTableCompactionLockError,
+    compact_tables,
+    inventory_tables,
+)
 from ditto_platform.foundation.storage.workstation_backup import (
     BackupProfile,
     WorkstationBackupError,
@@ -59,6 +68,7 @@ from ditto_platform.foundation.storage.workstation_backup import (
 from ditto_platform.services import AlertManager, NotificationLevel
 
 from ditto_apps.cli.utils.output import output_json_dict, output_json_dicts
+from ditto_apps.cli.utils.validation import shanghai_today
 from ditto_apps.config import load_runtime_paths
 from ditto_apps.registry.container import Container, make_app_container
 
@@ -82,7 +92,7 @@ _COL_STATUS = 10
 _COL_RECORDS = 10
 
 
-def _output_sqlite_failure(reason: str, error: SQLiteBackupError) -> None:
+def _output_sqlite_failure(reason: str, error: Exception) -> None:
     output_json_dict(
         {
             "status": "failed",
@@ -354,6 +364,56 @@ def restore_sqlite(
     output_json_dict({"status": "completed", **asdict(report)})
 
 
+@app.command("compact-legacy-metadata")
+def compact_legacy_metadata_cmd(
+    state_root: Path | None = typer.Option(
+        None,
+        "--state-root",
+        help="工作站状态根目录 (默认取 DITTO_STATE_ROOT / RuntimePaths)",
+    ),
+    archive_dir: Path | None = typer.Option(
+        None,
+        "--archive-dir",
+        help="归档包输出目录 (默认 <state-root>/backups/legacy-metadata)",
+    ),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="只读盘点退役表与可释放空间, 不归档不删表"
+    ),
+    yes: bool = typer.Option(
+        False, "--yes", help="确认执行: 先归档并校验 SHA-256, 再删退役表并 VACUUM"
+    ),
+) -> None:
+    """归档并剥离退役 v1 行情/财务表, 压缩 metadata.sqlite (服务须已停止)."""
+    resolved_root = _resolve_workstation_state_root(state_root)
+    database = WorkstationBackupService(
+        resolved_root, db_paths=_resolve_workstation_db_overrides(state_root)
+    ).db_path("metadata")
+    try:
+        if dry_run:
+            report = inventory_tables(database, RETIRED_V1_TABLES)
+        else:
+            inventory = inventory_tables(database, RETIRED_V1_TABLES).to_dict()
+            if not yes:
+                output_json_dict({**inventory, "status": "confirmation_required"})
+                raise typer.Exit(2)
+            report = compact_tables(
+                database,
+                RETIRED_V1_TABLES,
+                archive_dir=archive_dir
+                or resolved_root / "backups" / "legacy-metadata",
+                state_root=resolved_root,
+            )
+    except (SqliteTableCompactionError, SQLiteBackupError) as exc:
+        # A workstation without ``metadata.sqlite`` surfaces as ``SQLiteBackupError``.
+        _output_sqlite_failure(
+            "LEGACY_METADATA_ACTIVE_LOCK"
+            if isinstance(exc, SqliteTableCompactionLockError)
+            else "LEGACY_METADATA_COMPACTION_FAILED",
+            exc,
+        )
+    output_json_dict({"status": "completed", **report.to_dict()})
+
+
 @app.command("verify-publications")
 def verify_publications(
     trade_date: str = typer.Option(..., "--date", help="核验交易日 YYYY-MM-DD"),
@@ -428,9 +488,7 @@ def _reconcile_primary(
         # as-of 取当日与辅源同基线；DATE 参数仅作报告标签）
         financial_context = container.get(FinancialReconcileContextProtocol)
         return (
-            financial_context.latest_statements(
-                dataset, datetime.date.today().isoformat()
-            ),
+            financial_context.latest_statements(dataset, shanghai_today().isoformat()),
             data_root,
         )
     market_query = container.get(MarketQueryFacade)

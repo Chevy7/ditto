@@ -514,7 +514,7 @@ def test_control_store_upgrades_real_v1_sqlite_to_v2_preserving_prior_rows(
 
     prefs = {p.rule_key: p for p in store.list_alert_preferences()}
     assert set(prefs) == set(DEFAULT_ALERT_PREFERENCES)
-    assert len(prefs) == 9
+    assert len(prefs) == 10
     assert prefs["ops_wave_failure"].macos_enabled is True
     assert prefs["ops_wave_failure"].email_enabled is True
     assert prefs["ops_wave_failure"].cooldown_minutes == 60

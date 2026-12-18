@@ -107,7 +107,7 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 		const user = userEvent.setup();
 
 		renderWithQuery(
-			<WorkspaceShell clockPill={<div data-testid="shell-clock-pill">CLOCK</div>}>
+			<WorkspaceShell statusSlot={<div data-testid="shell-clock-pill">CLOCK</div>}>
 				<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-09-01" initialEndDate="2026-09-18" />
 			</WorkspaceShell>,
 		);

@@ -439,5 +439,5 @@ def _validate_disclosure_window(
     """倒置窗口/未来 as_of fail-closed(fundamental corporate-actions 先例)."""
     if start is not None and end is not None and start > end:
         raise DateRangeError(start_date=start.isoformat(), end_date=end.isoformat())
-    if as_of is not None and as_of > date.today():
+    if as_of is not None and as_of > datetime.now(_SHANGHAI_TZ).date():
         raise FutureDateError(field_name="as_of_date", date_value=as_of.isoformat())

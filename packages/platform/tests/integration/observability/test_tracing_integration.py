@@ -278,7 +278,9 @@ class TestConfigureTracing:
         )
 
         tracer = configure_tracing(config)
-        assert tracer is not None
+        # OTLP is gone (ADR 0022): with no exporter, tracing stays a no-op.
+        assert isinstance(tracer, otel_trace.NoOpTracer)
+        assert get_trace_id() == ""
 
     def test_configure_tracing_production_mode(self) -> None:
         """测试生产模式配置."""
@@ -293,7 +295,8 @@ class TestConfigureTracing:
         )
 
         tracer = configure_tracing(config)
-        assert tracer is not None
+        assert isinstance(tracer, otel_trace.NoOpTracer)
+        assert get_trace_id() == ""
 
 
 @pytest.mark.integration

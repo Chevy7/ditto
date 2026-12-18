@@ -17,6 +17,7 @@ import type {
 	TriggerWaveActionRequest,
 	WaveHealthSummary,
 } from "../api/system-v2";
+import { readDataHealthOutlook } from "../api/system-v2";
 import {
 	usePruneIntradayCacheMutation,
 	useSystemBackupSqliteMutation,
@@ -137,7 +138,7 @@ function buildBusinessStatusHero(health: SystemDataHealth): {
 	const intradayOpen = health.intraday?.primary_source.circuit_open === true;
 	const planDate = health.latest_available_date ?? health.current_clock.as_of_date;
 
-	if (health.overall_status === "healthy" && !intradayOpen) {
+	if (readDataHealthOutlook(health).tone === "healthy") {
 		return {
 			headline: "看盘、选股、核对信号与深度复盘全链路就绪",
 			detail: `计划基准交易日 ${planDate} · 盘中源 ${health.intraday?.primary_source.provider ?? "待命"} 正常 · 收盘后 4 波次自动同步。`,
@@ -475,6 +476,16 @@ export function SystemPage() {
 	const [pendingFallbackConfirm, setPendingFallbackConfirm] = useState(false);
 
 	const health = healthQuery.data;
+	const backupOutlook =
+		health?.core_backup_estimated_bytes != null &&
+		health.core_backup_required_free_bytes != null &&
+		health.disk_free_bytes != null
+			? {
+					estimated: health.core_backup_estimated_bytes,
+					required: health.core_backup_required_free_bytes,
+					free: health.disk_free_bytes,
+				}
+			: null;
 	const fuyaoSource = health?.upstream_sources.find(
 		(source) => source.provider === "fuyao" || source.provider === "fuyao_fallback",
 	);
@@ -617,7 +628,7 @@ export function SystemPage() {
 									QueryClock {health.current_clock.as_of_date} {health.current_clock.phase}
 								</span>
 								<span className="font-data text-(--color-foreground-secondary)">
-									SQLite {formatMiB(health.sqlite_size_bytes)} / {formatMiB(health.sqlite_budget_bytes)}
+									控制库 ditto.sqlite {formatMiB(health.sqlite_size_bytes)} / {formatMiB(health.sqlite_budget_bytes)}
 								</span>
 							</>
 						)}
@@ -963,6 +974,19 @@ export function SystemPage() {
 													</li>
 												))}
 											</ul>
+											{backupOutlook && (
+												<p
+													data-testid="system-core-backup-outlook"
+													className={
+														backupOutlook.free < backupOutlook.required
+															? "mt-2 font-data text-(--color-risk-critical-fg)"
+															: "mt-2 font-data text-(--color-foreground-secondary)"
+													}
+												>
+													核心热备预估 {formatMiB(backupOutlook.estimated)} · 需空闲 {formatMiB(backupOutlook.required)}{" "}
+													· 磁盘可用 {formatMiB(backupOutlook.free)}
+												</p>
+											)}
 										</article>
 									)}
 								</section>

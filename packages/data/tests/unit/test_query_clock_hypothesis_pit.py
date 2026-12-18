@@ -43,7 +43,6 @@ _ETF_NAV_COLUMNS = (
     "nav_as_of_date",
     "nav_available_date",
     "nav_premium_rate",
-    "lagged_premium_rate",
 )
 
 # Fuzz query domain: 4 weeks in June 2026 including weekends + Fri Jun 19 holiday
@@ -1417,10 +1416,16 @@ def test_hypothesis_etf_daily_composite_column_masking_and_monotonicity(
         for col in (*_ETF_SHARE_COLUMNS, *_ETF_NAV_COLUMNS):
             if row1[col] is not None:
                 assert row2[col] == row1[col]
+        # The lagged premium is computed only from NAVs published by the bar's
+        # own day: it arrives with the bar, whatever the same-day NAV knows, and
+        # never changes afterwards.
+        assert row1["lagged_premium_rate"] is not None
+        assert row2["lagged_premium_rate"] == row1["lagged_premium_rate"]
 
     # Zero future leakage for bars, shares, and NAVs at both clocks
     for clock, row_map in ((c1, map1), (c2, map2)):
         for row in row_map.values():
+            assert row["lagged_premium_rate"] is not None
             assert QueryClock.post_close(row["trade_date"]) <= clock
             if row["fund_share"] is not None:
                 assert row["share_as_of_date"] is not None

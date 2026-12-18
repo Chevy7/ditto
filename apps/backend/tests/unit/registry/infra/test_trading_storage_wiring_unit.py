@@ -115,8 +115,7 @@ def test_app_container_workstation_backup_honors_custom_trading_path(
         # 1. /system operator action delegates to WorkstationBackupService (core)
         receipt = actions.backup_sqlite()
         assert receipt.status == "completed"
-        assert "trading" in receipt.included_dbs
-        assert "ditto" in receipt.included_dbs
+        assert receipt.included_dbs == ("trading",)
         assert receipt.archive_path is not None
         assert receipt.archive_path.is_file()
         assert latest_workstation_backup_receipt(state_root) is not None
@@ -178,6 +177,42 @@ def test_trading_storage_skips_duplicate_executescript_ddl_after_migration(
         assert scripts_called == []
     finally:
         container.close()
+
+
+def test_v2_cli_backup_keeps_the_ledger_when_the_env_adds_databases(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    """DITTO_BACKUP_ENABLED_DBS=ditto must not drop the ledger from the nightly set."""
+    import sqlite3
+    from collections import namedtuple
+
+    from ditto_application.processes.ingestion.v2_cli_facade import (
+        run_v2_cli_core_backup,
+    )
+    from ditto_platform.foundation.storage.workstation_backup import (
+        WorkstationBackupService,
+    )
+
+    state_root = tmp_path / "state"
+    for relative in ("trading/trading.sqlite", "state/ditto.sqlite"):
+        path = state_root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(path) as conn:
+            conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+            conn.commit()
+    monkeypatch.setenv("DITTO_BACKUP_ENABLED_DBS", "ditto")
+    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
+    usage = namedtuple("usage", "total used free")
+    svc = WorkstationBackupService(
+        state_root,
+        disk_usage_fn=lambda _: usage(total=1 << 40, used=0, free=50 * 1024**3),
+    )
+
+    receipt = run_v2_cli_core_backup(svc, enabled_dbs=("ditto",))
+
+    assert receipt.status == "completed"
+    assert receipt.included_dbs == ("trading", "ditto")
 
 
 def test_v2_cli_backup_fails_closed_when_explicit_trading_sqlite_path_missing(
@@ -398,7 +433,7 @@ def test_d1_user_authored_tables_live_in_trading_sqlite_and_survive_core_backup_
         _assert_d1_physical_sqlite_placement(state_root)
         receipt = container.get(WorkstationBackupService).backup(profile="core")
         assert receipt.status == "completed"
-        assert receipt.included_dbs == ("trading", "ditto", "metadata")
+        assert receipt.included_dbs == ("trading",)
         assert receipt.archive_path is not None
     finally:
         container.close()
@@ -408,7 +443,7 @@ def test_d1_user_authored_tables_live_in_trading_sqlite_and_survive_core_backup_
     restore_receipt = WorkstationBackupService(sandbox_root).restore(
         receipt.archive_path
     )
-    assert restore_receipt.restored_dbs == ("trading", "ditto", "metadata")
+    assert restore_receipt.restored_dbs == ("trading",)
     _assert_d1_restored_trading_db(sandbox_root / "trading" / "trading.sqlite")
 
 

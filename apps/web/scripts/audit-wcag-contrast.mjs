@@ -53,7 +53,7 @@ const TEXT_PATTERNS = [
 
 const TEXT_USAGE_TIERS = Object.freeze({
 	"text-disabled": "decorative",
-	"text-quaternary": "metadata",
+	"text-quaternary": "operational",
 	"text-data-stale": "operational",
 	"text-tertiary": "operational",
 	"text-secondary": "operational",

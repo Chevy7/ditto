@@ -14,6 +14,7 @@ import { useLiveQuotes, useTodayLivePulse } from "@/hooks/use-live-quotes";
 import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { ErrorState } from "@/lib/error-boundary";
 import { formatSignedPct, pctDirectionClass } from "@/lib/format-market";
+import { instrumentFallbackLabels } from "@/lib/instrument-label";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import type { RecentResearchSnapshot } from "@/lib/recent-research";
 import { type HomeAccountOption, resolveHomeAccountSelection, type WatchlistAlertResponse } from "../api/today-summary";
@@ -58,6 +59,8 @@ const ALERT_FLAG_LABELS: Readonly<Record<string, string>> = {
 	NO_QUOTE: "行情缺值",
 	DQ_ANOMALY: "DQ 异常",
 };
+
+const PAGE_TITLE = <h1 className="text-sm font-semibold text-(--color-foreground)">今日工作台</h1>;
 
 export function HomePage({
 	availableAccounts = [],
@@ -125,10 +128,11 @@ export function HomePage({
 		for (const item of summary.account_pnl?.contributions ?? []) {
 			if (seen.has(item.instrument_id)) continue;
 			seen.add(item.instrument_id);
+			const labels = instrumentFallbackLabels(item.instrument_id, item.ts_code);
 			list.push({
 				instrumentId: item.instrument_id,
-				ticker: item.ts_code ?? `#${item.instrument_id}`,
-				name: item.name ?? `#${item.instrument_id}`,
+				ticker: labels.tsCode,
+				name: item.name ?? labels.name,
 				observeDate: summary.account_pnl?.as_of ?? summary.market_breadth.trade_date ?? null,
 			});
 		}
@@ -217,13 +221,6 @@ export function HomePage({
 						: "grid min-h-0 flex-1 grid-cols-1 min-[900px]:grid-cols-[minmax(0,1fr)_clamp(244px,23vw,308px)]"
 				}
 			>
-				{/* Narrow (<900px) or QuickChart split active: collapse Continue rail to protect 1366px main canvas */}
-				{!quickChartOpen && (
-					<div className="order-1 min-[900px]:order-2">
-						<TodayContinueRail snapshot={recentResearch ?? null} studyDrafts={studyDraftsQuery.data?.drafts} />
-					</div>
-				)}
-
 				{/* Today A Continuous Canvas (.day-sheet) */}
 				<div
 					data-testid="today-canvas"
@@ -231,11 +228,14 @@ export function HomePage({
 				>
 					{summaryQuery.isLoading ? (
 						<div className="space-y-4 p-(--density-panel-padding)">
+							{/* Loading and failure keep the page title: every state has exactly one h1. */}
+							{PAGE_TITLE}
 							<LoadingSkeleton variant="panel" rows={4} />
 							<LoadingSkeleton variant="table" rows={5} />
 						</div>
 					) : summaryQuery.isError ? (
-						<div className="p-(--density-panel-padding)">
+						<div className="space-y-3 p-(--density-panel-padding)">
+							{PAGE_TITLE}
 							<ErrorState
 								title="今日驾驶舱数据加载失败"
 								description={summaryQuery.error instanceof Error ? summaryQuery.error.message : "未知错误"}
@@ -637,6 +637,14 @@ export function HomePage({
 						</>
 					) : null}
 				</div>
+
+				{/* After the canvas in the document so the page h1 stays the first heading. */}
+				{/* Narrow (<900px) or QuickChart split active: collapse Continue rail to protect 1366px main canvas. */}
+				{!quickChartOpen && (
+					<div className="order-1 min-[900px]:order-2">
+						<TodayContinueRail snapshot={recentResearch ?? null} studyDrafts={studyDraftsQuery.data?.drafts} />
+					</div>
+				)}
 			</div>
 		</div>
 	);

@@ -1,11 +1,12 @@
 import { useMutation } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { ApiError } from "@/api/errors";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { OverlayFactList, PageActionOverlay } from "@/components/domain/page-action-overlay";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { Button } from "@/components/ui/button";
+import { describeApiError } from "@/lib/api-error-text";
+import { instrumentDisplayLabel } from "@/lib/instrument-label";
 import { fetchAllBacktestTrades, fetchBacktestReport } from "../api/backtests";
 import { useBacktestAudit, useBacktestRun, useBacktestTrades } from "../hooks";
 import { downloadTextBlob } from "../lib/download";
@@ -18,12 +19,16 @@ export interface BacktestTradesProps {
 	readonly onOpenQuickChart?: (trade: BacktestTradeRecord) => void;
 }
 
-const SIDE_VARIANT: Record<string, "trade" | "risk"> = {
-	buy: "trade",
-	long: "trade",
-	sell: "risk",
-	short: "risk",
+const SIDE: Record<string, { readonly label: string; readonly variant: "trade" | "risk" }> = {
+	buy: { label: "买入", variant: "trade" },
+	long: { label: "做多", variant: "trade" },
+	sell: { label: "卖出", variant: "risk" },
+	short: { label: "做空", variant: "risk" },
 };
+
+function sideOf(direction: string): { readonly label: string; readonly variant: "trade" | "risk" | "default" } {
+	return SIDE[direction.toLowerCase()] ?? { label: direction, variant: "default" };
+}
 
 function tradeRowKey(trade: BacktestTradeRecord): string {
 	return `${trade.instrumentId}:${trade.tradeDate}:${trade.entryDate}:${trade.exitDate}:${trade.quantity}`;
@@ -64,14 +69,14 @@ export function BacktestTrades({ jobId, onOpenQuickChart }: BacktestTradesProps)
 		() => [
 			{
 				id: "instrument",
-				header: "Instrument",
+				header: "标的",
 				alwaysVisible: true,
 				sortable: true,
-				accessor: (t) => t.symbol ?? `Instrument #${t.instrumentId}`,
+				accessor: (t) => instrumentDisplayLabel(t.instrumentId, t.symbol),
 				render: (trade) => (
 					<div>
 						<p className="font-medium text-(--color-foreground)">
-							{trade.symbol ? `${trade.symbol} (#${trade.instrumentId})` : `Instrument #${trade.instrumentId}`}
+							{instrumentDisplayLabel(trade.instrumentId, trade.symbol)}
 						</p>
 						<p className="font-data text-xs text-(--color-foreground-secondary)">{trade.tradeDate}</p>
 					</div>
@@ -79,20 +84,16 @@ export function BacktestTrades({ jobId, onOpenQuickChart }: BacktestTradesProps)
 			},
 			{
 				id: "direction",
-				header: "Direction",
+				header: "方向",
 				sortable: true,
 				sortKey: "direction",
 				render: (trade) => (
-					<StatusBadge
-						variant={SIDE_VARIANT[trade.direction.toLowerCase()] ?? "default"}
-						label={trade.direction}
-						size="sm"
-					/>
+					<StatusBadge variant={sideOf(trade.direction).variant} label={sideOf(trade.direction).label} size="sm" />
 				),
 			},
 			{
 				id: "entryExit",
-				header: "Entry → Exit",
+				header: "入场 → 出场",
 				render: (trade) => (
 					<div className="font-data text-(--color-foreground-secondary) tabular-nums">
 						<p>
@@ -106,7 +107,7 @@ export function BacktestTrades({ jobId, onOpenQuickChart }: BacktestTradesProps)
 			},
 			{
 				id: "quantity",
-				header: "Quantity",
+				header: "数量",
 				numeric: true,
 				sortable: true,
 				sortKey: "quantity",
@@ -114,7 +115,7 @@ export function BacktestTrades({ jobId, onOpenQuickChart }: BacktestTradesProps)
 			},
 			{
 				id: "pnl",
-				header: "PnL",
+				header: "盈亏",
 				numeric: true,
 				alwaysVisible: true,
 				sortable: true,
@@ -187,10 +188,7 @@ export function BacktestTrades({ jobId, onOpenQuickChart }: BacktestTradesProps)
 	if (run?.reportState === "missing")
 		return <p className="p-4 text-xs text-(--color-foreground-secondary)">留存报告不可用，成交记录无法读取。</p>;
 	if (query.error) {
-		const message =
-			query.error instanceof ApiError
-				? `${query.error.status} ${query.error.errorCode ?? "BACKTEST_TRADES_ERROR"}: ${query.error.message}`
-				: query.error.message;
+		const message = describeApiError(query.error);
 		return (
 			<div className="rounded-(--radius-md) border border-(--color-led-danger) bg-(--color-surface-1) p-4 text-xs">
 				<p role="alert" className="text-(--color-led-danger)">
@@ -331,27 +329,28 @@ function TradeEvidenceDrawer({
 		>
 			<OverlayFactList
 				facts={[
-					["Instrument", `#${trade.instrumentId}`],
-					["Direction", trade.direction],
-					["Entry", `${trade.entryDate} @ ${trade.entryPrice.toFixed(4)}`],
-					["Exit", `${trade.exitDate} @ ${trade.exitPrice.toFixed(4)}`],
-					["Quantity", trade.quantity.toLocaleString("en-US")],
 					[
-						"PnL",
+						"标的",
+						trade.symbol ? `${trade.symbol}（#${trade.instrumentId}）` : instrumentDisplayLabel(trade.instrumentId),
+					],
+					["方向", sideOf(trade.direction).label],
+					["入场", `${trade.entryDate} @ ${trade.entryPrice.toFixed(4)}`],
+					["出场", `${trade.exitDate} @ ${trade.exitPrice.toFixed(4)}`],
+					["数量", trade.quantity.toLocaleString("en-US")],
+					[
+						"盈亏",
 						`${trade.pnl > 0 ? "+" : trade.pnl < 0 ? "−" : ""}${Math.abs(trade.pnl).toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 3 })}`,
 					],
-					["as_of", asOf || "未报告"],
+					["口径时点", asOf || "未报告"],
 				]}
 			/>
 			<section className="rounded-(--radius-md) border border-(--color-border-subtle) p-3">
-				<h4 className="text-xs font-semibold uppercase tracking-[0.06em] text-(--color-foreground-secondary)">
-					Pre-trade 审计证据
-				</h4>
+				<h3 className="text-xs font-semibold tracking-[0.06em] text-(--color-foreground-secondary)">事前审计证据</h3>
 				<p className="mt-1 text-xs text-(--color-foreground-secondary)">按标的 + 成交/进出场日期过滤运行审计记录。</p>
 				{evidenceLoading ? (
 					<p className="mt-2 text-xs text-(--color-foreground-secondary)">正在加载审计…</p>
 				) : evidenceRows.length === 0 ? (
-					<p className="mt-2 text-xs text-(--color-foreground-secondary)">该成交时点无 pre-trade 审计记录。</p>
+					<p className="mt-2 text-xs text-(--color-foreground-secondary)">该成交时点无事前审计记录。</p>
 				) : (
 					<ul className="mt-2 space-y-2" data-testid="trade-evidence-rows">
 						{evidenceRows.map((row) => (

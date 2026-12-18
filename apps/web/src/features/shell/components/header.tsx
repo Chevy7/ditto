@@ -1,38 +1,13 @@
-import { useMatches, useRouter } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { type DomainId, useNavigationTrailStore } from "@/features/navigation";
 import { DomainSubNav } from "./domain-sub-nav";
 import { HeaderUtilityBar } from "./header-utility-bar";
 import { SHELL_HEADER_EXTENSION_ID } from "./shell-header-extension";
 
-interface RouterWithStaticTitles {
-	readonly routesById?: Readonly<
-		Record<string, { readonly options?: { readonly staticData?: { readonly title?: string } } }>
-	>;
-	readonly routeTree?: {
-		readonly children?: readonly {
-			readonly id?: string;
-			readonly options?: { readonly staticData?: { readonly title?: string } };
-		}[];
-	};
-}
-
-function resolveTitle(matches: readonly { routeId?: string }[], router: RouterWithStaticTitles): string | undefined {
-	for (let i = matches.length - 1; i >= 0; i--) {
-		const routeId = matches[i]?.routeId;
-		if (!routeId) continue;
-		const route =
-			router.routesById?.[routeId] ?? router.routeTree?.children?.find((candidate) => candidate.id === routeId);
-		const title = route?.options?.staticData?.title;
-		if (title) return title;
-	}
-	return undefined;
-}
-
 interface ShellHeaderProps {
 	readonly activeDomain?: DomainId;
 	readonly onOpenCommand?: (() => void) | undefined;
-	readonly clockPill?: ReactNode;
+	readonly statusSlot?: ReactNode;
 	readonly onPopTrail?: (() => void) | undefined;
 }
 
@@ -41,10 +16,7 @@ interface ShellHeaderProps {
  * Merges domain sub-tabs (or Today label), optional trail back chip, route extension portal,
  * and right-side utility controls into one compact row saving 40px vertical space on 1366×768.
  */
-export function ShellHeader({ activeDomain = "home", onOpenCommand, clockPill, onPopTrail }: ShellHeaderProps) {
-	const matches = useMatches();
-	const router = useRouter() as unknown as RouterWithStaticTitles;
-	const title = resolveTitle(matches, router);
+export function ShellHeader({ activeDomain = "home", onOpenCommand, statusSlot, onPopTrail }: ShellHeaderProps) {
 	const topTrailFrame = useNavigationTrailStore((state) => state.frames.at(-1) ?? null);
 
 	return (
@@ -79,15 +51,9 @@ export function ShellHeader({ activeDomain = "home", onOpenCommand, clockPill, o
 				)}
 			</div>
 
-			{title && (
-				<h1 className="sr-only" data-slot="route-title">
-					{title}
-				</h1>
-			)}
-
 			<div id={SHELL_HEADER_EXTENSION_ID} className="flex min-w-0 flex-1 items-center justify-end gap-2" />
 
-			<HeaderUtilityBar onOpenCommand={onOpenCommand} clockPill={clockPill} />
+			<HeaderUtilityBar onOpenCommand={onOpenCommand} statusSlot={statusSlot} />
 		</header>
 	);
 }

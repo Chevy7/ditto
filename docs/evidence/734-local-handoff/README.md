@@ -4,6 +4,19 @@
 
 用户要求全部切换为本地记录，等待 GitHub 恢复。当前规则见[任务记录约定](../../agents/issue-tracker.md)；本目录继续承接本地票，历史远端编号保留作关联。本次切换仅涉及任务记录，不新增 commit/push/merge 或真实数据操作授权；下方旧交付 playbook 按其历史上下文阅读，执行权限仍以当前 AGENTS 为准。
 
+### 2026-12-17 全量问题清零主线：V15 真实视觉工艺重构与量化 SOTA 终局收口（`local-201..204`）
+
+基于 `main@c2f957582`（PR #68 合入后）三路独立深度审查（17 屏 1366×768 实时渲染对比 V15 原型 + Impeccable 确定性扫描/DOM 遥测 + 后端量化 SOTA 源码审计 + 本机 `metadata.sqlite` 9.7 GiB 实测），维护者确认全量清零全部后端 P0/P1、旧库膨胀、V15 空间建筑与排印 41 分断层及多资产终局缺口；完整规划与 12 批次执行拓扑见[V15 视觉工艺重构与量化 SOTA 终局收口总纲蓝图](../../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)：
+
+| 本地记录 | 阶段与依赖 | 标签与当前状态 |
+| --- | --- | --- |
+| [local-201 · Stage S1：实盘信任 P0 封洞、PIT/数学一致性与旧库 9.7 GiB 瘦身止血](local-tickets/local-201.md) | Stage S1 · Blocked by 无 | `ready-for-human` · PR #69 待合并（`S1A → S1B → S1C` 三轴评审已做完）；S1A-4 后半已撤回（[local-205](local-tickets/local-205.md) 裁决） |
+| [local-202 · Stage S2：V15 空间建筑与排印大重构 — 6 大高频核心工作台](local-tickets/local-202.md) | Stage S2 · Blocked by local-201 | `ready-for-agent` · 等待 `local-201`（`S2A → S2B → S2C`） |
+| [local-203 · Stage S3：V15 其余 11 页全覆盖收口与真实视觉像素门禁](local-tickets/local-203.md) | Stage S3 · Blocked by local-202 | `ready-for-agent` · 等待 `local-202`（`S3A → S3B → S3C`） |
+| [local-204 · Stage S4：真多资产（28 表数据湖）、策略同源核心与冷启动架构终局闭环](local-tickets/local-204.md) | Stage S4 · Blocked by local-201 | `ready-for-agent` · `local-201` 后可与 `S2/S3` 并行（`S4A → S4B → S4C`） |
+| [local-205 · P0：Lake v2 主表播种不延续遗留 instrument_id，历史账本持仓被静默错配](local-tickets/local-205.md) | 独立 P0 · 实施 `local-201` S1A-4 时发现 · Blocked by 无 | `ready-for-human` · 已裁决：遗留 Paper 账本清空，不改代码、不重播种；随发布切换的停服窗口执行 |
+| [local-206 · local-201 评审留档收口：待裁决项与未修工程项](local-tickets/local-206.md) | `local-201` S1A/S1B/S1C 三轴评审的留档 · Blocked by A1 裁决 | `ready-for-human` · A2 待停服窗口执行；A3、A4 已落地；A1 已给说明与推荐、待裁决；B1–B16 未排期 |
+
 ### 2026-12-17 冲刺个人量化业界顶尖主线（Apex SOTA Closure · `local-197..200`）
 
 基于 `origin/main@c5890a6aa` 四角色源码级严苛评审，维护者正式批准[冲刺个人量化业界顶尖总纲蓝图](../../plans/2026-12-17-ditto-apex-sota-closure-roadmap.md)，按四阶段 13 批原子提交清零全部残余 PIT/数学/运行时硬伤、填平 V15 原型→React 实装鸿沟、打通实盘最后一公里并开放 Python/外部信号与多资产纵深：

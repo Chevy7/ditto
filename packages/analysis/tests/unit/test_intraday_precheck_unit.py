@@ -63,6 +63,54 @@ def test_order_book_metrics_hand_calculated_spread_obi5_and_depth_ratio() -> Non
     assert metrics.liquidity_warning is False
 
 
+def test_quote_without_a_book_is_not_proof_of_liquidity() -> None:
+    # Prices without any depth (HTTP fallback) must not read as a green light.
+    depthless = OrderBookSnapshotInput(
+        last_price=10.01,
+        pre_close=10.00,
+        buy_levels=(),
+        sell_levels=(),
+    )
+    metrics = compute_order_book_metrics(depthless, side="buy")
+    assert metrics.spread_bps is None
+    assert metrics.obi_5 is None
+    assert metrics.liquidity_warning is True
+    assert metrics.warning_reasons == (
+        "5-level depth unavailable; liquidity cannot be assessed",
+    )
+
+    assessment = evaluate_pre_open_and_liquidity(
+        PreOpenEvaluationInput(
+            side="buy",
+            depth_quote=depthless,
+            prev_close=10.00,
+            atr_20=0.25,
+            adv_20_shares=2_000_000.0,
+            is_suspended=False,
+            is_st=False,
+        )
+    )
+    assert assessment.verdict == "tight_liquidity"
+
+
+def test_evaluation_without_any_live_price_is_never_executable() -> None:
+    # No quote and no auction is unknown liquidity, not a green light.
+    assessment = evaluate_pre_open_and_liquidity(
+        PreOpenEvaluationInput(
+            side="buy",
+            depth_quote=None,
+            prev_close=10.00,
+            atr_20=0.25,
+            adv_20_shares=2_000_000.0,
+            is_suspended=False,
+            is_st=False,
+        )
+    )
+
+    assert assessment.verdict == "tight_liquidity"
+    assert assessment.reasons == ("Live quote unavailable; liquidity not assessed",)
+
+
 def test_precheck_four_verdict_levels_and_0920_0925_trend() -> None:
     liquid_quote = OrderBookSnapshotInput(
         last_price=10.10,

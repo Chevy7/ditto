@@ -151,32 +151,52 @@ def generate_day_ticks(trade_date: date, *, base_price: float) -> pl.DataFrame:
     return make_ticks_frame(rows)
 
 
-def _default_full_quote(symbol: str, *, fetched_at: datetime) -> LiveFullQuote:
+_DEFAULT_BOOK_BUYS = (
+    (102.45, 5_000.0),
+    (102.40, 4_500.0),
+    (102.35, 4_000.0),
+    (102.30, 3_500.0),
+    (102.25, 3_000.0),
+)
+_DEFAULT_BOOK_SELLS = (
+    (102.55, 5_000.0),
+    (102.60, 4_500.0),
+    (102.65, 4_000.0),
+    (102.70, 3_500.0),
+    (102.75, 3_000.0),
+)
+
+
+def _default_full_quote(
+    symbol: str, *, fetched_at: datetime, base_price: float | None = None
+) -> LiveFullQuote:
+    """A +2.5% quote with a five-level book, at the scale of ``base_price``.
+
+    The scale follows the symbol's bar price, so a quote stays near its own bars.
+    """
+    scale = (100.0 if base_price is None else base_price) / 100.0
+
+    def level(price: float, volume: float) -> OrderBookLevel:
+        scaled = round(price * scale, 4)
+        return OrderBookLevel(
+            price=scaled, volume_shares=volume, amount_cny=scaled * volume
+        )
+
     return LiveFullQuote(
         symbol=symbol,
-        last_price=102.50,
-        pre_close=100.00,
-        open_price=100.20,
-        high_price=103.00,
-        low_price=99.80,
+        last_price=round(102.50 * scale, 4),
+        pre_close=round(100.00 * scale, 4),
+        open_price=round(100.20 * scale, 4),
+        high_price=round(103.00 * scale, 4),
+        low_price=round(99.80 * scale, 4),
         change_pct=2.50,
         volume_shares=500_000.0,
-        amount_cny=51_250_000.0,
+        amount_cny=round(51_250_000.0 * scale, 2),
         inside_dish_shares=200_000.0,
         outer_disc_shares=300_000.0,
-        buy_levels=(
-            OrderBookLevel(price=102.45, volume_shares=5_000.0, amount_cny=512_250.0),
-            OrderBookLevel(price=102.40, volume_shares=4_500.0, amount_cny=460_800.0),
-            OrderBookLevel(price=102.35, volume_shares=4_000.0, amount_cny=409_400.0),
-            OrderBookLevel(price=102.30, volume_shares=3_500.0, amount_cny=358_050.0),
-            OrderBookLevel(price=102.25, volume_shares=3_000.0, amount_cny=306_750.0),
-        ),
-        sell_levels=(
-            OrderBookLevel(price=102.55, volume_shares=5_000.0, amount_cny=512_750.0),
-            OrderBookLevel(price=102.60, volume_shares=4_500.0, amount_cny=461_700.0),
-            OrderBookLevel(price=102.65, volume_shares=4_000.0, amount_cny=410_600.0),
-            OrderBookLevel(price=102.70, volume_shares=3_500.0, amount_cny=359_450.0),
-            OrderBookLevel(price=102.75, volume_shares=3_000.0, amount_cny=308_250.0),
+        buy_levels=tuple(level(price, volume) for price, volume in _DEFAULT_BOOK_BUYS),
+        sell_levels=tuple(
+            level(price, volume) for price, volume in _DEFAULT_BOOK_SELLS
         ),
         fetched_at=fetched_at,
     )
@@ -201,7 +221,11 @@ class StubIntradaySource:
         key = symbol.strip().upper()
         if key in self.quotes_by_symbol:
             return self.quotes_by_symbol[key]
-        return _default_full_quote(key, fetched_at=self.now_cst)
+        return _default_full_quote(
+            key,
+            fetched_at=self.now_cst,
+            base_price=self.default_price_by_symbol.get(key),
+        )
 
     # ── IntradayBarSourcePort ──
     def fetch_5m_bars(

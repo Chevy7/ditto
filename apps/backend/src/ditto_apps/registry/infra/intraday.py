@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from datetime import date
 
 from dishka import Provider, Scope, provide
@@ -299,6 +300,14 @@ def _load_watchlist_targets(
     return tuple(targets)
 
 
+@dataclass(frozen=True, slots=True)
+class LiveQuoteAlertEvaluators:
+    """Quote-driven evaluators served by eltdx, else the Tencent fallback."""
+
+    stop_breaches: Callable[[date], tuple[IntradayStopBreachCandidate, ...]]
+    watchlist_breakouts: Callable[[date], tuple[WatchlistBreakoutCandidate, ...]]
+
+
 class IntradayProvider(Provider):
     """Manage lazy eltdx/Tencent lifecycles and standalone Tier-2.5/Tier-3 stores."""
 
@@ -481,12 +490,14 @@ class IntradayCompositionProvider(Provider):
         live_store: EphemeralLiveStore,
         control_store: StateControlStore,
         lake_query: LakeQueryService,
+        fallback: TencentIfzqFallbackSource,
     ) -> PreOpenCheckQueryService:
         """Provide isolated 4-level pre-open auction & 5-level depth precheck."""
         return PreOpenCheckQueryService(
             live_store=live_store,
             control_store=control_store,
             lake_query=lake_query,
+            fallback_quote_source=fallback,
         )
 
     @provide
@@ -604,37 +615,16 @@ class IntradayCompositionProvider(Provider):
         return _load_5m_bars
 
     @provide
-    def scheduler_alert_evaluators(
+    def live_quote_alert_evaluators(
         self,
-        signal_store: EodSignalV3StorePort,
-        control_store: StateControlStore,
-        lake_query: LakeQueryService,
         account_journal: AccountEventJournalPort,
+        control_store: StateControlStore,
         live_store: EphemeralLiveStore,
+        fallback: TencentIfzqFallbackSource,
         plan_reader: NextDayPlanReader,
         market_workspace: MarketWorkspaceService,
-    ) -> SchedulerAlertEvaluators:
-        """Wire live pre-open auction, 1R stop-loss, and watchlist alert evaluators."""
-
-        def _preopen(trade_date: date) -> tuple[PreopenAuctionAnomaly, ...]:
-            findings = evaluate_live_preopen_anomalies(
-                signal_store=signal_store,
-                control_store=control_store,
-                lake_query=lake_query,
-                live_store=live_store,
-                trade_date=trade_date,
-            )
-            return tuple(
-                PreopenAuctionAnomaly(
-                    ts_code=f.ts_code,
-                    name=f.name,
-                    is_one_word_limit=f.is_one_word_limit,
-                    is_suspended=f.is_suspended,
-                    gap_atr=f.gap_atr,
-                    reason=f.reason,
-                )
-                for f in findings
-            )
+    ) -> LiveQuoteAlertEvaluators:
+        """Wire the 1R stop-loss and watchlist evaluators behind the quote fallback."""
 
         def _stop_breaches(trade_date: date) -> tuple[IntradayStopBreachCandidate, ...]:
             findings = evaluate_live_intraday_stop_breaches(
@@ -642,6 +632,7 @@ class IntradayCompositionProvider(Provider):
                 control_store=control_store,
                 live_store=live_store,
                 trade_date=trade_date,
+                fallback_quote_source=fallback,
             )
             return tuple(
                 IntradayStopBreachCandidate(
@@ -650,6 +641,8 @@ class IntradayCompositionProvider(Provider):
                     last_price=f.last_price,
                     stop_price=f.stop_price,
                     account_id=f.account_id,
+                    degraded_source=f.degraded_source,
+                    degraded_reason=f.degraded_reason,
                 )
                 for f in findings
             )
@@ -664,6 +657,7 @@ class IntradayCompositionProvider(Provider):
             findings = evaluate_live_watchlist_breakouts(
                 live_store=live_store,
                 targets=targets,
+                fallback_quote_source=fallback,
             )
             return tuple(
                 WatchlistBreakoutCandidate(
@@ -672,6 +666,48 @@ class IntradayCompositionProvider(Provider):
                     last_price=f.last_price,
                     entry_price=f.entry_price,
                     direction=f.direction,
+                    degraded_source=f.degraded_source,
+                    degraded_reason=f.degraded_reason,
+                )
+                for f in findings
+            )
+
+        return LiveQuoteAlertEvaluators(
+            stop_breaches=_stop_breaches, watchlist_breakouts=_watchlist
+        )
+
+    @provide
+    def scheduler_alert_evaluators(
+        self,
+        signal_store: EodSignalV3StorePort,
+        control_store: StateControlStore,
+        lake_query: LakeQueryService,
+        account_journal: AccountEventJournalPort,
+        live_store: EphemeralLiveStore,
+        fallback: TencentIfzqFallbackSource,
+        quote_evaluators: LiveQuoteAlertEvaluators,
+    ) -> SchedulerAlertEvaluators:
+        """Wire the evaluators ``EmbeddedWaveScheduler`` runs."""
+
+        def _preopen(trade_date: date) -> tuple[PreopenAuctionAnomaly, ...]:
+            findings = evaluate_live_preopen_anomalies(
+                signal_store=signal_store,
+                control_store=control_store,
+                lake_query=lake_query,
+                live_store=live_store,
+                trade_date=trade_date,
+                fallback_quote_source=fallback,
+            )
+            return tuple(
+                PreopenAuctionAnomaly(
+                    ts_code=f.ts_code,
+                    name=f.name,
+                    is_one_word_limit=f.is_one_word_limit,
+                    is_suspended=f.is_suspended,
+                    gap_atr=f.gap_atr,
+                    reason=f.reason,
+                    degraded_source=f.degraded_source,
+                    degraded_reason=f.degraded_reason,
                 )
                 for f in findings
             )
@@ -688,6 +724,6 @@ class IntradayCompositionProvider(Provider):
                 account_journal=account_journal,
                 trade_date=d,
             ),
-            intraday_stop_breaches=_stop_breaches,
-            watchlist_breakouts=_watchlist,
+            intraday_stop_breaches=quote_evaluators.stop_breaches,
+            watchlist_breakouts=quote_evaluators.watchlist_breakouts,
         )

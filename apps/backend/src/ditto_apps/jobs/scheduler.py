@@ -26,6 +26,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from ditto_application.data_lake_waves import WAVE_DEFINITIONS, WaveName
+from ditto_application.exceptions import IntradayQuotesUnavailableError
 from ditto_application.processes.alerts import (
     AlertDispatchOutcome,
     SchedulerAlertEvaluators,
@@ -1092,6 +1093,11 @@ class EmbeddedWaveScheduler:
                 self._preopen_auction_evaluator,
                 today,
             )
+        except IntradayQuotesUnavailableError as exc:
+            await self._notify_quotes_unavailable(
+                check="preopen_auction", error=exc, today=today, now=now
+            )
+            return None
         except Exception as exc:
             logger.warning(
                 "Pre-open auction anomaly evaluator failed",
@@ -1144,6 +1150,31 @@ class EmbeddedWaveScheduler:
             now=now,
         )
 
+    async def _notify_quotes_unavailable(
+        self,
+        *,
+        check: str,
+        error: IntradayQuotesUnavailableError,
+        today: date,
+        now: datetime,
+    ) -> None:
+        """Both quote sources blind is a P0 event, not a quiet empty result."""
+        logger.warning(
+            "Intraday quotes unavailable",
+            event="scheduler_intraday_quotes_unavailable",
+            check=check,
+            target_date=today.isoformat(),
+            error=str(error),
+        )
+        if self._alert_service is not None:
+            await asyncio.to_thread(
+                self._alert_service.notify_intraday_quotes_unavailable,
+                check=check,
+                detail=str(error),
+                target_date=today.isoformat(),
+                now=now,
+            )
+
     async def _run_intraday_stop_checks(
         self,
         *,
@@ -1154,6 +1185,11 @@ class EmbeddedWaveScheduler:
             return []
         try:
             candidates = await asyncio.to_thread(self._intraday_stop_evaluator, today)
+        except IntradayQuotesUnavailableError as exc:
+            await self._notify_quotes_unavailable(
+                check="intraday_stop", error=exc, today=today, now=now
+            )
+            return []
         except Exception as exc:
             logger.warning(
                 "Intraday 1R stop evaluator failed",
@@ -1186,6 +1222,11 @@ class EmbeddedWaveScheduler:
             candidates = await asyncio.to_thread(
                 self._watchlist_breakout_evaluator, today
             )
+        except IntradayQuotesUnavailableError as exc:
+            await self._notify_quotes_unavailable(
+                check="watchlist_breakout", error=exc, today=today, now=now
+            )
+            return []
         except Exception as exc:
             logger.warning(
                 "Watchlist breakout evaluator failed",

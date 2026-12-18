@@ -1,5 +1,6 @@
 export type {
 	BackupSqliteReceipt,
+	DataHealthOutlook,
 	DatasetHealthEntry,
 	DoctorActionReceipt,
 	DoctorCheckItem,
@@ -17,6 +18,7 @@ export type {
 export {
 	backupSystemSqlite,
 	fetchSystemDataHealth,
+	readDataHealthOutlook,
 	runSystemDoctor,
 	toggleFallbackSource,
 	triggerSystemRefetch,

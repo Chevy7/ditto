@@ -1617,6 +1617,14 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 					<span className="font-data text-(--text-tertiary)">
 						口径：{preOpenResult.freshness_semantics} · 会话 {preOpenResult.market_session}
 					</span>
+					{preOpenResult.degraded_reason && (
+						<span data-testid="signals-pre-open-degraded" className="basis-full text-(--status-warn-fg)">
+							{preOpenResult.freshness_semantics === "degraded_tencent_fallback"
+								? "降级行情（腾讯兜底），缺五档不判为可执行："
+								: "部分实时数据不可用："}
+							{preOpenResult.degraded_reason}
+						</span>
+					)}
 				</section>
 			)}
 

@@ -16,8 +16,8 @@ Check lease status anytime with `task integrator-lease -- status`. PreToolUse ho
 | Artifact | Authoritative generator |
 | --- | --- |
 | `contracts/openapi/v1.json` | `uv run --no-sync python -m tooling.contracts.export_openapi --write` |
-| `apps/web/src/api/generated/schema.d.ts` | `pnpm --dir apps/web run gen:api -- --write` |
-| `apps/web/src/api/generated/operation-contracts.ts` | `pnpm --dir apps/web run gen:api -- --write` |
+| `apps/web/src/api/generated/schema.d.ts` | `pnpm --dir apps/web run gen:api --write` |
+| `apps/web/src/api/generated/operation-contracts.ts` | `pnpm --dir apps/web run gen:api --write` |
 | `apps/web/src/routeTree.gen.ts` | `pnpm --dir apps/web run routes:generate` |
 
 Note on `openapi-typescript`: Web uses TypeScript 7 (`tsgo`) for typechecking while `tooling/contracts/openapi-typescript-compat-loader.mjs` bridges `@typescript/typescript6` exclusively for `openapi-typescript` generation until upstream supports TS 7 natively. Always run `gen:api` rather than invoking `openapi-typescript` directly.

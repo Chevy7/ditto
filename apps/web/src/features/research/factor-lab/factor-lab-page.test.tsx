@@ -124,6 +124,8 @@ const MOCK_EVAL_RESULT: factorLabApi.FactorEvaluateResult = {
 	quantileNav: { Q1: [1, 0.99], Q5: [1, 1.03] },
 	longOnlyExcessNav: [1, 1.02],
 	longOnlyNetExcessNav: [1, 1.015],
+	holdingPeriod: 5,
+	decayHorizons: [1, 5, 10],
 	horizonDecay: [
 		{ horizon: 1, meanIc: 0.032, icIr: 0.45, longOnlyExcessAnnual: 0.08 },
 		{ horizon: 5, meanIc: 0.051, icIr: 0.71, longOnlyExcessAnnual: 0.125 },

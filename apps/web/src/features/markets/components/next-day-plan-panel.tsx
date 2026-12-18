@@ -232,7 +232,7 @@ function PlansList({
 }) {
 	return (
 		<section aria-label="已保存理由与次日计划" className="space-y-2">
-			<h4>已保存记录</h4>
+			<h2 className="text-sm font-semibold text-(--color-foreground)">已保存记录</h2>
 			{plansError && (
 				<button type="button" onClick={onRetry}>
 					记录读取失败，重试

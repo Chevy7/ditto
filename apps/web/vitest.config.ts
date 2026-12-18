@@ -71,10 +71,11 @@ export default defineConfig({
 			],
 			reporter: ["text", "json"],
 			thresholds: {
-				statements: 82,
+				// A ratchet just under the measured level, so coverage cannot regress unnoticed.
+				statements: 90,
 				branches: 80,
-				functions: 82,
-				lines: 85,
+				functions: 88,
+				lines: 92,
 				"src/api/**/*.{ts,tsx}": { branches: 90 },
 				"src/features/*/api.{ts,tsx}": { branches: 90 },
 				"src/features/*/api/**/*.{ts,tsx}": { branches: 90 },

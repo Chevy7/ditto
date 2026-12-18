@@ -1,11 +1,36 @@
 """参数验证工具单元测试."""
 
+from datetime import UTC, date, datetime, tzinfo
+
 import pytest
 import typer
+from ditto_apps.cli.utils import validation
 from ditto_apps.cli.utils.validation import (
+    shanghai_today,
     validate_date_format,
     validate_instrument_params,
 )
+
+
+class TestShanghaiToday:
+    """CLI 默认日期跟随上海墙钟."""
+
+    @pytest.mark.unit
+    def test_follows_shanghai_wall_clock(self, monkeypatch):
+        """测试 UTC 仍是 17 日 17:30 时, 上海已是 18 日"""
+        frozen = datetime(2026, 12, 17, 17, 30, tzinfo=UTC)
+
+        class _FrozenClock:
+            @staticmethod
+            def now(tz: tzinfo | None = None) -> datetime:
+                return (
+                    frozen.astimezone(tz)
+                    if tz is not None
+                    else frozen.replace(tzinfo=None)
+                )
+
+        monkeypatch.setattr(validation, "datetime", _FrozenClock)
+        assert shanghai_today() == date(2026, 12, 18)
 
 
 class TestValidateDateFormat:

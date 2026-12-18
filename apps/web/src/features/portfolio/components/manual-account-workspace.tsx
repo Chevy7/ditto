@@ -264,7 +264,7 @@ function ManualAccountSelector({
 			aria-label="选择 MANUAL 账户"
 			className="rounded-(--radius-lg) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-5"
 		>
-			<h1 className="text-sm font-semibold text-(--color-foreground)">选择我的 MANUAL 账户</h1>
+			<h2 className="text-sm font-semibold text-(--color-foreground)">选择我的 MANUAL 账户</h2>
 			<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
 				离开或刷新后从这里找回已有账户；账户事实始终从服务端账本重建。
 			</p>
@@ -409,7 +409,7 @@ function CreateAccountForm({
 
 	return (
 		<section className="rounded-(--radius-lg) border border-(--color-border-subtle) bg-(--color-surface-panel-base) p-5">
-			<p className="text-xs font-semibold tracking-[0.16em] text-(--color-status-healthy-fg)">MANUAL ACCOUNT</p>
+			<p className="text-xs font-semibold tracking-[0.16em] text-(--color-status-healthy-fg)">实盘账户</p>
 			<h2 className="mt-2 text-xl font-semibold text-(--color-foreground)">创建我的实际账户记录</h2>
 			<p className="mt-2 max-w-2xl text-sm leading-6 text-(--color-foreground-secondary)">
 				这里只保存你确认的实际账户事实。Ditto 不连接券商，不会把 Manual 记录当成 Paper 成交，也不会替你下单。
@@ -444,16 +444,6 @@ function CreateAccountForm({
 						className={INPUT_CLASS}
 						value={openingCash}
 						onChange={(event) => setOpeningCash(event.currentTarget.value)}
-					/>
-				</label>
-				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-					系统身份（自动生成，无需填写）
-					<input
-						aria-label="系统身份（自动生成，无需填写）"
-						readOnly
-						title={accountId}
-						className={`${INPUT_CLASS} text-ellipsis text-(--color-foreground-tertiary)`}
-						value={accountId}
 					/>
 				</label>
 			</div>

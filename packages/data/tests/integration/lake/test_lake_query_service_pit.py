@@ -253,12 +253,21 @@ def test_pit_margin_and_etf_shares_visible_only_at_pre_open_d_plus_1(
     # Domestic NAV visible at POST_CLOSE(Fri), QDII NAV masked until POST_CLOSE(Tue)
     assert rows_fri["510300.SH"]["unit_nav"] == 4.04
     assert rows_fri["513100.SH"]["unit_nav"] is None
+    assert rows_fri["513100.SH"]["nav_premium_rate"] is None
+    # The QDII lagged premium only uses NAVs published by Friday: visible with the bar
+    assert rows_fri["513100.SH"]["lagged_premium_rate"] == pytest.approx(0.0197)
+    # ...while the flow waits for the shares, and so does the domestic flow
+    assert rows_fri["513100.SH"]["est_net_flow_cny"] is None
+    assert rows_fri["510300.SH"]["est_net_flow_cny"] is None
 
     etf_mon_pre = service.query("etf_daily", clock=QueryClock.pre_open(mon))
     rows_mon = {r["ts_code"]: r for r in etf_mon_pre.to_dicts()}
     assert rows_mon["510300.SH"]["fund_share"] == 1e9
     assert rows_mon["513100.SH"]["fund_share"] == 2e8
     assert rows_mon["513100.SH"]["unit_nav"] is None  # Still waiting for Tue!
+    # Shares arrived; both flows use a NAV that was already known on Friday
+    assert rows_mon["513100.SH"]["est_net_flow_cny"] == pytest.approx(7.75e6)
+    assert rows_mon["510300.SH"]["est_net_flow_cny"] == pytest.approx(4.05e7)
 
     etf_tue_post = service.query("etf_daily", clock=QueryClock.post_close(tue))
     rows_tue = {r["ts_code"]: r for r in etf_tue_post.to_dicts()}

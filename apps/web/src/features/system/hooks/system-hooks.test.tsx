@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { systemHandlers } from "@/mocks/handlers/system";
 import { server } from "@/mocks/server";
 import { useSystemDataHealth } from "./use-system-data-health";
@@ -26,6 +27,36 @@ describe("useSystemDataHealth", () => {
 
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
 		expect(result.current.data?.waves).toHaveLength(4);
+	});
+
+	it("polls health so a flip is seen without a navigation", async () => {
+		let overallStatus = "healthy";
+		server.use(
+			http.get("/api/v1/system/data-health", () =>
+				HttpResponse.json({
+					data: {
+						overall_status: overallStatus,
+						current_clock: { as_of_date: "2026-10-16", phase: "POST_CLOSE" },
+					},
+				}),
+			),
+		);
+		vi.useFakeTimers();
+		try {
+			const { result } = renderHook(() => useSystemDataHealth(), { wrapper: createWrapper() });
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(0);
+			});
+			expect(result.current.data?.overall_status).toBe("healthy");
+
+			overallStatus = "critical";
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(61_000);
+			});
+			expect(result.current.data?.overall_status).toBe("critical");
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 

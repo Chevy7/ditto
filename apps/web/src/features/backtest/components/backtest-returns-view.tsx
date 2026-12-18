@@ -1,6 +1,6 @@
-import { ApiError } from "@/api/errors";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
+import { describeApiError } from "@/lib/api-error-text";
 import { useBacktestReport } from "../hooks";
 
 interface BacktestReturnsViewProps {
@@ -14,11 +14,7 @@ export function BacktestReturnsView({ jobId }: BacktestReturnsViewProps) {
 		return <LoadingSkeleton variant="table" rows={6} />;
 	}
 	if (query.error || !query.data) {
-		const message = query.error
-			? query.error instanceof ApiError
-				? `${query.error.status} ${query.error.errorCode ?? "BACKTEST_REPORT_ERROR"}: ${query.error.message}`
-				: query.error.message
-			: "报告尚未发布";
+		const message = query.error ? describeApiError(query.error) : "报告尚未发布";
 		return (
 			<div className="rounded-(--radius-md) border border-(--color-led-danger) bg-(--color-surface-1) p-4 text-xs">
 				<p role="alert" className="text-(--color-led-danger)">
@@ -41,7 +37,7 @@ export function BacktestReturnsView({ jobId }: BacktestReturnsViewProps) {
 	return (
 		<div className="grid min-w-0 gap-3 xl:grid-cols-[20rem_minmax(0,1fr)]">
 			<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-4">
-				<h3 className="text-sm font-semibold text-(--color-foreground)">Performance report</h3>
+				<h3 className="text-sm font-semibold text-(--color-foreground)">绩效报告</h3>
 				<p className="mt-1 text-xs text-(--color-foreground-tertiary)">报告元数据绑定当前 run，不推导月收益。</p>
 				<dl className="mt-4 grid grid-cols-[1fr_auto] gap-x-4 gap-y-3 text-xs">
 					<dt className="text-(--color-foreground-tertiary)">期间</dt>
@@ -59,7 +55,7 @@ export function BacktestReturnsView({ jobId }: BacktestReturnsViewProps) {
 			<div className="grid gap-3 lg:grid-cols-2">
 				<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-4">
 					<h3 className="text-xs font-semibold uppercase tracking-[0.06em] text-(--color-foreground-tertiary)">
-						Alpha statistics
+						Alpha 统计
 					</h3>
 					<dl className="mt-4 grid grid-cols-[1fr_auto] gap-x-4 gap-y-2.5 text-xs">
 						<dt>年化波动</dt>
@@ -78,7 +74,7 @@ export function BacktestReturnsView({ jobId }: BacktestReturnsViewProps) {
 				</section>
 				<section className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-4">
 					<h3 className="text-xs font-semibold uppercase tracking-[0.06em] text-(--color-foreground-tertiary)">
-						Trade statistics
+						成交统计
 					</h3>
 					<dl className="mt-4 grid grid-cols-[1fr_auto] gap-x-4 gap-y-2.5 text-xs">
 						<dt>总成交</dt>

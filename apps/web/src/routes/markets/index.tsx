@@ -28,5 +28,4 @@ function MarketsIndexRoute() {
 export const Route = createFileRoute("/markets/")({
 	validateSearch: parseMarketsSearch,
 	component: MarketsIndexRoute,
-	staticData: { title: "市场总览" },
 });

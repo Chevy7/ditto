@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { expectNoSeriousA11yBothThemes } from "./axe-helper";
+import { expectNoSeriousA11yBothThemes, expectReadablePlaceholdersBothThemes } from "./axe-helper";
 import { captureBrowserErrors, requiredEnvironment } from "./test-helpers";
 
 const webOrigin = requiredEnvironment("DITTO_SYSTEM_WEB_ORIGIN");
@@ -41,6 +41,13 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 	}) => {
 		test.setTimeout(120_000);
 		const browserErrors = captureBrowserErrors(page);
+		const httpFailures: string[] = [];
+		let measuredPlaceholders = 0;
+		page.on("response", (response) => {
+			if (response.status() >= 400) {
+				httpFailures.push(`${response.status()} ${new URL(response.url()).pathname}`);
+			}
+		});
 		await page.setViewportSize({ width: 1366, height: 820 });
 
 		expect(AUTHORITATIVE_17_ROUTES).toHaveLength(17);
@@ -48,8 +55,29 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			await page.goto(`${webOrigin}${route.path}`, { waitUntil: "networkidle" });
 			await expect(page.locator("#root"), `route ${route.id} rendered`).not.toBeEmpty();
 			await expect(page.getByText("Not Found"), `route ${route.id} is not 404`).toHaveCount(0);
+			// Every page owns exactly one visible h1 and never skips a heading level.
+			const headingAudit = await page.evaluate(() => {
+				const visible = (element: Element) => {
+					const box = element.getBoundingClientRect();
+					return box.width > 1 && box.height > 1;
+				};
+				const levels = [...document.querySelectorAll("h1,h2,h3,h4,h5,h6")]
+					.filter(visible)
+					.map((element) => Number(element.tagName[1]));
+				return {
+					h1s: levels.filter((level) => level === 1).length,
+					skipped: levels.some((level, index) => level > (levels[index - 1] ?? 0) + 1),
+					levels,
+				};
+			});
+			expect(headingAudit.h1s, `route ${route.id} visible h1 count`).toBe(1);
+			expect(headingAudit.skipped, `route ${route.id} heading levels ${headingAudit.levels.join(",")}`).toBe(false);
 			await expectNoSeriousA11yBothThemes(page);
+			measuredPlaceholders += await expectReadablePlaceholdersBothThemes(page);
 		}
+		// A scan that measured nothing proves nothing: the 17 routes carry placeholder fields.
+		expect(measuredPlaceholders, "placeholder fields measured across the 17 routes").toBeGreaterThanOrEqual(6);
+		expect(httpFailures, "no HTTP response >= 400 across the 17 routes").toEqual([]);
 
 		// Verify 17-route zero expansion: retired routes remain Not Found
 		for (const retired of ["/showcase", "/markets/a-shares", "/research/factors/fx-1", "/portfolio/manual"]) {
@@ -71,7 +99,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			document.documentElement.style.filter = "";
 		});
 
-		expect(browserErrors.filter((line) => !line.includes("status of 422"))).toEqual([]);
+		expect(browserErrors).toEqual([]);
 	});
 
 	test("2. Stage N3A (T01-T03 + T11): Multi-fill conservation & immutable reversal undo, 7-view sync, batch what-if leave-one-out, 3-mode veto preview, 4dp 1R 0px price input stability & Accounts 4 independent drafts", async ({

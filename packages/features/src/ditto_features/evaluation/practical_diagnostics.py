@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 import numpy as np
@@ -14,6 +14,7 @@ from ditto_features.errors import EvaluationError
 from ditto_features.evaluation.metrics._math import EvaluationColumns
 from ditto_features.evaluation.metrics.fama_macbeth import fama_macbeth
 from ditto_features.evaluation.metrics.orthogonalization import orthogonalize
+from ditto_features.evaluation.research_labels import priced_forward_return
 
 __all__ = [
     "TRADING_DAYS_PER_YEAR",
@@ -84,6 +85,30 @@ class PracticalDiagnosticsConfig:
     regime_dimension: str | None = None
     regime_fallback_reason: str | None = None
     entry_price_mode: Literal["next_open", "close"] = "next_open"
+
+
+def uses_open_entry(config: PracticalDiagnosticsConfig, *, has_open_col: bool) -> bool:
+    """True when entries are priced at the next session's open."""
+    return config.entry_price_mode == "next_open" and has_open_col
+
+
+def effective_holding_horizons(
+    config: PracticalDiagnosticsConfig, *, has_open_col: bool
+) -> tuple[int, tuple[int, ...]]:
+    """
+    Holding period and decay horizons after the T+1 clamp for open entries.
+
+    Shares bought at an open cannot be sold in the same session, so the shortest
+    legal holding is two sessions: under an open entry 1d means 2d everywhere
+    (exit session, annualisation, overlap-adjusted t-stat and the benchmark).
+    The one authority for the clamp; the caller loading a benchmark must use it too.
+    """
+    if not uses_open_entry(config, has_open_col=has_open_col):
+        return config.holding_period, tuple(config.decay_horizons)
+    return (
+        max(config.holding_period, 2),
+        tuple(dict.fromkeys(max(h, 2) for h in config.decay_horizons)),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +249,9 @@ class PracticalFactorDiagnostics:
     bottom_holdings: tuple[CrossSectionEntry, ...]
     industry_deviations: tuple[DeviationBarItem, ...]
     mcap_deviations: tuple[DeviationBarItem, ...]
+    # The horizons the numbers were actually computed over (after the T+1 clamp).
+    holding_period: int
+    decay_horizons: tuple[int, ...]
     fama_macbeth: FamaMacBethSummary | None = None
     annual_ic_matrix: tuple[AnnualICRow, ...] = ()
     regime_source: Literal["macro_quadrant", "return_20d_fallback"] = (
@@ -638,8 +666,7 @@ def _empty_practical_diagnostics(
     ind_devs: tuple[DeviationBarItem, ...],
     mcap_devs: tuple[DeviationBarItem, ...],
     *,
-    regime_dimension: str | None = None,
-    regime_fallback_reason: str | None = None,
+    cfg: PracticalDiagnosticsConfig,
 ) -> PracticalFactorDiagnostics:
     return PracticalFactorDiagnostics(
         n_dates=0,
@@ -671,11 +698,13 @@ def _empty_practical_diagnostics(
         bottom_holdings=bottom_holdings,
         industry_deviations=ind_devs,
         mcap_deviations=mcap_devs,
+        holding_period=cfg.holding_period,
+        decay_horizons=cfg.decay_horizons,
         fama_macbeth=None,
         annual_ic_matrix=(),
         regime_source="return_20d_fallback",
-        regime_dimension=regime_dimension,
-        regime_fallback_reason=regime_fallback_reason,
+        regime_dimension=cfg.regime_dimension,
+        regime_fallback_reason=cfg.regime_fallback_reason,
     )
 
 
@@ -934,6 +963,7 @@ def _select_narrow_panel(
         ("is_suspended", "_is_susp"),
         ("is_one_word_limit", "_is_ow"),
         ("is_limit_up", "_is_lu"),
+        ("is_open_at_limit_up", "_is_open_lu"),
     ):
         if flag_col in panel.columns:
             select_cols.append(
@@ -1000,8 +1030,11 @@ def _build_fused_enriched(
         sell_ok_expr = sell_ok_expr & (~pl.col("_is_susp"))
     if "_is_ow" in narrow.columns:
         buy_ok_expr = buy_ok_expr & (~pl.col("_is_ow"))
-    if "_is_lu" in narrow.columns:
-        buy_ok_expr = buy_ok_expr & (~pl.col("_is_lu"))
+    # A limit-up close is only known at 15:00: an entry at the open is judged by the
+    # open itself, otherwise the entry session's close leaks into the decision.
+    open_lu_col = "_is_open_lu" if use_next_open else "_is_lu"
+    if open_lu_col in narrow.columns:
+        buy_ok_expr = buy_ok_expr & (~pl.col(open_lu_col))
 
     entry_price_expr = (
         pl.when(buy_ok_expr & pl.col("_open_p").is_finite() & (pl.col("_open_p") > 0))
@@ -1077,13 +1110,8 @@ def _build_fused_enriched(
         with_fwd = (
             with_fwd.join(h_lookup, on=["instrument_id", "_sord"], how="left")
             .with_columns(
-                pl.when(
-                    pl.col("_ep").is_finite()
-                    & (pl.col("_ep") > 0)
-                    & pl.col(f"_xp_{h}").is_finite()
-                )
-                .then((pl.col(f"_xp_{h}") / pl.col("_ep") - 1.0).cast(work_dtype))
-                .otherwise(None)
+                priced_forward_return(pl.col("_ep"), pl.col(f"_xp_{h}"))
+                .cast(work_dtype)
                 .alias(f"_fwd_{h}")
             )
             .drop(f"_xp_{h}")
@@ -1099,6 +1127,7 @@ def _build_fused_enriched(
             "_is_susp",
             "_is_ow",
             "_is_lu",
+            "_is_open_lu",
             "_entry_src",
             "_exit_src",
             "_ep",
@@ -1233,19 +1262,29 @@ def _aggregate_fused_daily(
     )
 
     if benchmark_returns is not None and not benchmark_returns.is_empty():
+        missing_bench = [
+            h for h in extra_horizons if f"bench_{h}" not in benchmark_returns.columns
+        ]
+        if missing_bench:
+            # A horizon without its benchmark would silently switch
+            # to the universe base.
+            raise EvaluationError(
+                f"benchmark returns are missing horizons {missing_bench}",
+                field="benchmark_returns",
+            )
         bench_select: list[pl.Expr | str] = [
             "trade_date",
             pl.col("benchmark_return").cast(pl.Float64, strict=False).alias("_bench"),
+            *[
+                pl.col(f"bench_{h}").cast(pl.Float64, strict=False).alias(f"_bench_{h}")
+                for h in extra_horizons
+            ],
         ]
-        for h in extra_horizons:
-            h_bench = f"bench_{h}"
-            if h_bench in benchmark_returns.columns:
-                bench_select.append(
-                    pl.col(h_bench).cast(pl.Float64, strict=False).alias(f"_bench_{h}")
-                )
         bench = benchmark_returns.select(bench_select)
+        # A benchmark, once given, is the only base: a day without a benchmark value has
+        # no excess rather than an unnoticed universe one.
         daily_all = daily_all.join(bench, on="trade_date", how="left").with_columns(
-            pl.coalesce(pl.col("_bench"), pl.col("univ_ret")).alias("_base_ret")
+            pl.col("_bench").alias("_base_ret")
         )
     else:
         daily_all = daily_all.with_columns(pl.col("univ_ret").alias("_base_ret"))
@@ -1283,17 +1322,10 @@ def _extract_decay_and_autocorr(
         h_std = _safe_float(ic_vals.std(ddof=1)) if len(ic_vals) > 1 else 0.0
         h_eff = float(TRADING_DAYS_PER_YEAR) / float(max(1, h))
         h_ir = (h_ic / h_std) * math.sqrt(h_eff) if h_std > _ZERO_TOL else 0.0
-        h_bench_col = f"_bench_{h}"
-        base_col = (
-            h_bench_col
-            if has_bench and h_bench_col in daily_all.columns
-            else f"univ_{h}"
-        )
-        ex_s = sub.select(
-            (
-                pl.col(f"top_{h}") - pl.coalesce(pl.col(base_col), pl.col(f"univ_{h}"))
-            ).alias("_ex")
-        ).filter(pl.col("_ex").is_finite())["_ex"]
+        base_col = f"_bench_{h}" if has_bench else f"univ_{h}"
+        ex_s = sub.select((pl.col(f"top_{h}") - pl.col(base_col)).alias("_ex")).filter(
+            pl.col("_ex").is_finite()
+        )["_ex"]
         h_ex = _safe_float(ex_s.mean()) * h_eff if len(ex_s) > 0 else 0.0
         decay_pts.append(
             HorizonDecayPoint(
@@ -1556,20 +1588,34 @@ def compute_practical_factor_diagnostics(
     latest_date, top_holdings, bottom_holdings, ind_devs, mcap_devs = (
         _compute_latest_cross_section(panel, factor_col=factor_col, top_k=cfg.top_k)
     )
+    has_open_col = "adj_open" in panel.columns or "open" in panel.columns
     if panel.is_empty() or price_col not in panel.columns:
+        empty_h, empty_horizons = effective_holding_horizons(
+            cfg, has_open_col=has_open_col
+        )
         return _empty_practical_diagnostics(
             latest_date,
             top_holdings,
             bottom_holdings,
             ind_devs,
             mcap_devs,
-            regime_dimension=cfg.regime_dimension,
-            regime_fallback_reason=cfg.regime_fallback_reason,
+            cfg=replace(cfg, holding_period=empty_h, decay_horizons=empty_horizons),
         )
 
+    use_next_open = uses_open_entry(cfg, has_open_col=has_open_col)
+    if use_next_open and "is_open_at_limit_up" not in panel.columns:
+        # Without the open-at-limit flag no open can be rejected as unfillable, which
+        # would admit every one-limit-up entry: fail closed instead of silently ungated.
+        raise EvaluationError(
+            "next_open entry requires the is_open_at_limit_up panel column",
+            field="entry_price_mode",
+        )
+    # 1d means 2d everywhere under an open entry (T+1); see effective_holding_horizons.
+    holding_period, decay_horizons = effective_holding_horizons(
+        cfg, has_open_col=has_open_col
+    )
+    cfg = replace(cfg, holding_period=holding_period, decay_horizons=decay_horizons)
     all_horizons = sorted({cfg.holding_period, *cfg.decay_horizons})
-    has_open_col = "adj_open" in panel.columns or "open" in panel.columns
-    use_next_open = cfg.entry_price_mode == "next_open" and has_open_col
     enriched = _build_fused_enriched(
         panel,
         factor_col=factor_col,
@@ -1596,8 +1642,7 @@ def compute_practical_factor_diagnostics(
             bottom_holdings,
             ind_devs,
             mcap_devs,
-            regime_dimension=cfg.regime_dimension,
-            regime_fallback_reason=cfg.regime_fallback_reason,
+            cfg=cfg,
         )
 
     eff_periods = float(TRADING_DAYS_PER_YEAR) / float(cfg.holding_period)
@@ -1721,6 +1766,8 @@ def compute_practical_factor_diagnostics(
         bottom_holdings=bottom_holdings,
         industry_deviations=ind_devs,
         mcap_deviations=mcap_devs,
+        holding_period=cfg.holding_period,
+        decay_horizons=cfg.decay_horizons,
         fama_macbeth=fm_summary,
         annual_ic_matrix=annual_ic_matrix,
         regime_source=regime_source,

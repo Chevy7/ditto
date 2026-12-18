@@ -199,6 +199,8 @@ async def evaluate_factor_expression(
             mcap_deviations=tuple(
                 DeviationBarItemResponse.model_validate(b) for b in d.mcap_deviations
             ),
+            holding_period=d.holding_period,
+            decay_horizons=d.decay_horizons,
             fama_macbeth=(
                 FamaMacBethSummaryResponse.model_validate(d.fama_macbeth)
                 if d.fama_macbeth is not None

@@ -59,6 +59,16 @@ describe("DittoDslCodeMirror & lazy DittoDslEditor (Batch A2B)", () => {
 		expect(container.querySelector(".cm-ditto-diagnostic")).not.toBeNull();
 	});
 
+	it("decorates the ext. external-signal prefix as a field", () => {
+		const { container } = render(
+			<DittoDslCodeMirror value="a = ext.lgbm_alpha_v1 + eq.close" onChange={() => {}} ariaLabel="DSL" />,
+		);
+		expect(Array.from(container.querySelectorAll(".cm-dsl-field")).map((node) => node.textContent)).toEqual([
+			"ext.lgbm_alpha_v1",
+			"eq.close",
+		]);
+	});
+
 	it("lazy-loads CodeMirror 6 through DittoDslEditor without blocking initial render", async () => {
 		const onChange = vi.fn();
 		render(

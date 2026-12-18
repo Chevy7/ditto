@@ -4,8 +4,8 @@
 
 | Database | Default path under `DITTO_STATE_ROOT` | Role & recovery class |
 | --- | --- | --- |
-| `ditto.sqlite` | `state/ditto.sqlite` | Data Lake v2 control plane (`trading_calendar`, `dataset_watermarks`, `ingestion_runs`, `dq_anomalies`, `lake_generations`, `signal_vetoes`, `strategy_trial_counter`); included in default daily `--profile core` hot backup whenever present |
-| `metadata.sqlite` | `metadata/metadata.sqlite` | Backtest runs, factor evaluations, risk persistence, screener runs; included in default daily `--profile core` hot backup whenever present |
+| `ditto.sqlite` | `state/ditto.sqlite` | Data Lake v2 control plane (`trading_calendar`, `dataset_watermarks`, `ingestion_runs`, `dq_anomalies`, `lake_generations`, `signal_vetoes`, `strategy_trial_counter`, `instrument_master`, user-authored `custom_factors` / `external_alpha_signals`); **not** in the default daily `--profile core` hot backup — opt in with `DITTO_BACKUP_ENABLED_DBS=trading,ditto` when those must survive a disk loss |
+| `metadata.sqlite` | `metadata/metadata.sqlite` | Backtest runs, factor evaluations, risk persistence, screener runs; not in the default daily `--profile core` hot backup (opt-in) |
 | `trading.sqlite` | `trading/trading.sqlite` | Immutable `Manual` + `Paper` event-sourced ledger (`account_events`, `paper_sessions`, audit, user strategies/portfolios/watchlists); **irreplaceable — mandatory fail-closed in daily `--profile core` hot backup** |
 
 See [CONTEXT.md](../../../../CONTEXT.md) for domain definitions of `QueryClock`, Data Lake v2, `1R`, and 3-account facts, and [ADR 0022](../../../../docs/adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) for the single-process runtime architecture.
@@ -21,7 +21,7 @@ Catch-up checks `trading_calendar` + `dataset_watermarks` / `ingestion_runs` on 
 
 ## Tiered workstation backup & restore (`ditto ops`)
 
-- **Daily automated core profile**: `ditto ops backup-workstation --profile core` (defaults to `trading,ditto,metadata` with `trading` mandatory and `ditto`/`metadata` auto-included whenever present; override via `DITTO_BACKUP_ENABLED_DBS=trading` to subset).
+- **Daily automated core profile**: `ditto ops backup-workstation --profile core` (defaults to `trading` alone, mandatory and fail-closed; add `ditto` / `metadata` through `--dbs` or `DITTO_BACKUP_ENABLED_DBS`, and a selected database is then required).
 - **On-demand full export**: `ditto ops backup-workstation --profile full --dest <external-path> [--include-artifacts]` covers all 3 SQLite DBs + `state/attachments/` (+ optional `strategy-artifacts/`).
 - **Four mandatory storage guardrails**:
   1. Logical content SHA-256 skip-if-unchanged (zero incremental files on weekends/holidays/idle days).

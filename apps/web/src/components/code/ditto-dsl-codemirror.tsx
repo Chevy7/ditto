@@ -15,6 +15,7 @@ import {
 	type ViewUpdate,
 } from "@codemirror/view";
 import { type Ref, useEffect, useImperativeHandle, useRef } from "react";
+import { DSL_TOKEN_SOURCE, type DslTokenKind, dslTokenKind } from "@/lib/dsl-lexicon";
 import type { DittoDslCompletionOption, DittoDslDiagnostic, DittoDslEditorHandle } from "./ditto-dsl-types";
 
 export interface DittoDslCodeMirrorProps {
@@ -33,17 +34,17 @@ export interface DittoDslCodeMirrorProps {
 	readonly testId?: string | undefined;
 }
 
+const CM_CLASS: Record<DslTokenKind, string> = {
+	comment: "cm-dsl-comment",
+	field: "cm-dsl-field",
+	operator: "cm-dsl-operator",
+	number: "cm-dsl-number",
+	punct: "cm-dsl-punct",
+};
+
 const dslDecorator = new MatchDecorator({
-	regexp:
-		/#.*|\b(?:eq|fin|etf|macro)\.[A-Za-z_][A-Za-z0-9_]*|\b(?:ts|cs|group)_[A-Za-z0-9_]+|\b\d+(?:\.\d+)?\b|[=;,()+\-*/^]/g,
-	decoration: (match) => {
-		const token = match[0];
-		if (token.startsWith("#")) return Decoration.mark({ class: "cm-dsl-comment" });
-		if (/^(?:eq|fin|etf|macro)\./u.test(token)) return Decoration.mark({ class: "cm-dsl-field" });
-		if (/^(?:ts|cs|group)_/u.test(token)) return Decoration.mark({ class: "cm-dsl-operator" });
-		if (/^\d/u.test(token)) return Decoration.mark({ class: "cm-dsl-number" });
-		return Decoration.mark({ class: "cm-dsl-punct" });
-	},
+	regexp: new RegExp(`#.*|${DSL_TOKEN_SOURCE}`, "g"),
+	decoration: (match) => Decoration.mark({ class: CM_CLASS[dslTokenKind(match[0])] }),
 });
 
 const dittoDslHighlightPlugin = ViewPlugin.fromClass(

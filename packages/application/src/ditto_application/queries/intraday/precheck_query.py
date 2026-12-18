@@ -21,11 +21,13 @@ from ditto_data.intraday_cache import (
     EphemeralLiveStore,
     LiveAuctionData,
     LiveFullQuote,
+    LiveQuoteFallbackSourcePort,
 )
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.state.control_store import StateControlStore
 
 from ditto_application.exceptions import AppQueryError
+from ditto_application.queries.intraday.market_queries import fetch_live_full_quotes
 from ditto_application.queries.intraday.session import (
     ApiIntradayFreshness,
     ClockMode,
@@ -139,11 +141,13 @@ class PreOpenCheckQueryService:
         live_store: EphemeralLiveStore,
         control_store: StateControlStore,
         lake_query: LakeQueryService,
+        fallback_quote_source: LiveQuoteFallbackSourcePort | None = None,
         cst_clock: Callable[[], datetime] = default_cst_now,
     ) -> None:
         self._live_store = live_store
         self._store = control_store
         self._lake = lake_query
+        self._fallback_quote_source = fallback_quote_source
         self._cst_clock = cst_clock
 
     def _fetch_live_batch_context(
@@ -151,18 +155,23 @@ class PreOpenCheckQueryService:
         symbols: Sequence[str],
     ) -> tuple[
         dict[str, LiveFullQuote],
+        ApiIntradayFreshness,
+        str | None,
         frozenset[str],
         frozenset[str],
         list[str],
     ]:
+        """Quotes with their freshness, plus the suspended/ST sets and failure notes."""
         notes: list[str] = []
-        full_quotes: dict[str, LiveFullQuote] = {}
+        full_quotes, freshness, quote_degraded = fetch_live_full_quotes(
+            self._live_store, self._fallback_quote_source, symbols
+        )
+        if full_quotes is None:
+            full_quotes = {}
+        if quote_degraded is not None:
+            notes.append(f"full_quotes: {quote_degraded}")
         suspended_codes: frozenset[str] = frozenset()
         st_codes: frozenset[str] = frozenset()
-        try:
-            full_quotes = self._live_store.get_full_quotes(symbols)
-        except SourceFetchError as exc:
-            notes.append(f"full_quotes: {exc}")
         try:
             suspended_codes = self._live_store.get_suspended_codes()
         except SourceFetchError as exc:
@@ -171,7 +180,14 @@ class PreOpenCheckQueryService:
             st_codes = self._live_store.get_st_codes()
         except SourceFetchError as exc:
             notes.append(f"st: {exc}")
-        return full_quotes, suspended_codes, st_codes, notes
+        return (
+            full_quotes,
+            freshness,
+            quote_degraded,
+            suspended_codes,
+            st_codes,
+            notes,
+        )
 
     def run_pre_open_check(
         self,
@@ -242,9 +258,14 @@ class PreOpenCheckQueryService:
         symbols = list(
             dict.fromkeys(meta.ts_code.upper() for _, meta in resolved_pairs)
         )
-        full_quotes, suspended_codes, st_codes, degraded_notes = (
-            self._fetch_live_batch_context(symbols)
-        )
+        (
+            full_quotes,
+            quote_freshness,
+            quote_degraded,
+            suspended_codes,
+            st_codes,
+            degraded_notes,
+        ) = self._fetch_live_batch_context(symbols)
 
         results: list[PreOpenCheckItemView] = []
         for req_item, meta in resolved_pairs:
@@ -260,15 +281,18 @@ class PreOpenCheckQueryService:
                 quote.pre_close if quote is not None and quote.pre_close > 0.0 else None
             )
             auction: LiveAuctionData | None = None
-            try:
-                auction = self._live_store.get_auction_data(
-                    sym,
-                    trade_date=as_of_date,
-                    asset_class=meta.asset_class,
-                    ref_price=ref_price,
-                )
-            except (SourceFetchError, ValueError) as exc:
-                degraded_notes.append(f"auction({sym}): {exc}")
+            # Only eltdx serves the auction; asking a dead source once per symbol
+            # would only add one failure note per symbol.
+            if quote_degraded is None:
+                try:
+                    auction = self._live_store.get_auction_data(
+                        sym,
+                        trade_date=as_of_date,
+                        asset_class=meta.asset_class,
+                        ref_price=ref_price,
+                    )
+                except (SourceFetchError, ValueError) as exc:
+                    degraded_notes.append(f"auction({sym}): {exc}")
 
             assessment = evaluate_pre_open_and_liquidity(
                 PreOpenEvaluationInput(
@@ -312,9 +336,13 @@ class PreOpenCheckQueryService:
             1 for r in results if r.assessment.verdict == "halted_or_limit_blocked"
         )
         freshness: ApiIntradayFreshness = (
-            "degraded_daily_fallback"
-            if degraded_notes and not full_quotes
-            else "intraday_live_ephemeral"
+            quote_freshness
+            if full_quotes
+            else (
+                "degraded_daily_fallback"
+                if degraded_notes
+                else "intraday_live_ephemeral"
+            )
         )
         return PreOpenCheckView(
             as_of_date=as_of_date,

@@ -193,6 +193,25 @@ describe("SystemPage v2", () => {
 						sqlite_budget_bytes: 52_428_800,
 						sqlite_within_budget: true,
 						upstream_sources: [],
+						databases: [
+							{
+								name: "ditto",
+								ok: true,
+								user_version: 3,
+								size_bytes: 1_048_576,
+								detail: "ok (v3)",
+							},
+							{
+								name: "metadata",
+								ok: true,
+								user_version: 3,
+								size_bytes: 1_047_527_424,
+								detail: "ok (v3)",
+							},
+						],
+						core_backup_estimated_bytes: 1_048_576_000,
+						core_backup_required_free_bytes: 2_097_152_000,
+						disk_free_bytes: 1_572_864_000,
 					},
 				}),
 			),
@@ -234,6 +253,10 @@ describe("SystemPage v2", () => {
 		expect(screen.getByTestId("system-affected-banner")).toHaveTextContent("service:alive");
 		expect(screen.getByTestId("system-recommended-action")).toHaveTextContent("ditto data bootstrap");
 		expect(screen.getByTestId("system-use-market_watch")).toHaveTextContent("not_initialized");
+		expect(screen.getByText("控制库 ditto.sqlite 1.0 MiB / 50.0 MiB")).toBeInTheDocument();
+		const backupOutlook = screen.getByTestId("system-core-backup-outlook");
+		expect(backupOutlook).toHaveTextContent("核心热备预估 1000.0 MiB · 需空闲 2000.0 MiB · 磁盘可用 1500.0 MiB");
+		expect(backupOutlook).toHaveClass("text-(--color-risk-critical-fg)");
 
 		fireEvent.click(screen.getByTestId("system-recommended-action-btn"));
 		await waitFor(() => {

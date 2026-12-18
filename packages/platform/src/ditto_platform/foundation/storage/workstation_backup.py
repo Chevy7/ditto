@@ -2,11 +2,10 @@
 Tiered storage-budget workstation hot backup & fail-closed restore service.
 
 Implements ADR 0022 / local-184 T3.4 & local-197 A1D:
-- ``core`` profile (default): backs up all active workstation SQLite DBs
-  (``trading.sqlite``, ``ditto.sqlite``, and ``metadata.sqlite``) with
-  ``trading.sqlite`` mandatory fail-closed and ``ditto``/``metadata``
-  automatically included whenever present; subset overrides remain supported via
-  ``--dbs`` or ``DITTO_BACKUP_ENABLED_DBS``.
+- ``core`` profile (default): backs up the ``trading.sqlite`` ledger alone
+  (mandatory, fail-closed), as ADR 0022 rules to keep the daily backup inside a
+  small disk budget. ``ditto`` and ``metadata`` are opt-in through ``--dbs`` or
+  ``DITTO_BACKUP_ENABLED_DBS``; once selected they are required, fail-closed.
 - ``full`` profile (manual on-demand): backs up all 3 active SQLite DBs +
   ``state/attachments/`` + optional ``--include-artifacts`` (``strategy-artifacts/``),
   and supports ``--dest <external_path>``.
@@ -87,11 +86,7 @@ ALL_WORKSTATION_DBS: Final[tuple[WorkstationDbName, ...]] = (
     "ditto",
     "metadata",
 )
-DEFAULT_CORE_DBS: Final[tuple[WorkstationDbName, ...]] = (
-    "trading",
-    "ditto",
-    "metadata",
-)
+DEFAULT_CORE_DBS: Final[tuple[WorkstationDbName, ...]] = ("trading",)
 DEFAULT_GFS_DAILY_KEEP: Final[int] = 7
 DEFAULT_GFS_WEEKLY_KEEP: Final[int] = 4
 DEFAULT_MAX_DIR_BYTES: Final[int] = 500 * 1024 * 1024  # 500 MiB
@@ -343,6 +338,11 @@ def _default_backup_dir(state_root: Path) -> Path:
     return state_root / "backups" / "workstation"
 
 
+def _required_free_bytes(raw_bytes_total: int, min_free_bytes: int) -> int:
+    """Free space a backup needs: the policy floor or twice the raw size."""
+    return max(min_free_bytes, raw_bytes_total * 2)
+
+
 def server_runtime_lock_path(state_root: Path) -> Path:
     """Return the runtime lock file path marking an active Ditto API process."""
     return state_root.expanduser().resolve(strict=False) / SERVER_RUNTIME_LOCK_RELPATH
@@ -452,6 +452,25 @@ class WorkstationBackupService:
     def db_path(self, name: WorkstationDbName) -> Path:
         """Return resolved filesystem path for a managed workstation SQLite DB."""
         return self._db_paths[name]
+
+    def core_backup_outlook(self) -> tuple[int, int, int]:
+        """Size, required free space and free space of a ``core`` backup now."""
+        sources = [
+            (name, path)
+            for name in resolve_enabled_dbs("core")
+            if (path := self._db_paths[name]).is_file()
+        ]
+        estimated = self._estimate_source_bytes(
+            db_sources=sources, profile="core", include_artifacts=False
+        )
+        volume = self._default_backup_dir
+        if not volume.is_dir():
+            volume = self._state_root
+        return (
+            estimated,
+            _required_free_bytes(estimated, self._min_free_bytes),
+            int(self._disk_usage_fn(volume).free),
+        )
 
     def list_archives(
         self,
@@ -1032,7 +1051,7 @@ class WorkstationBackupService:
     ) -> int:
         current_free = int(self._disk_usage_fn(target_dir).free)
         effective_free = current_free + max(0, staged_bytes_on_target)
-        required_free = max(min_free_bytes, raw_bytes_total * 2)
+        required_free = _required_free_bytes(raw_bytes_total, min_free_bytes)
         if effective_free >= required_free:
             return effective_free
         detail = (
@@ -1287,6 +1306,8 @@ class WorkstationBackupService:
             weekly_keep=self._gfs_weekly_keep,
             min_keep=self._min_keep_archives,
         )
+        if len(keep) < len(archives):
+            _protect_uncovered_sets(archives, keep)
         pruned: list[str] = []
         for path in archives:
             if path not in keep:
@@ -1660,6 +1681,44 @@ def _select_gfs_archives(
             break
         keep.add(path)
     return keep
+
+
+def _archive_database_set(archive: Path) -> frozenset[str]:
+    """Database names recorded in an archive manifest; empty when unreadable."""
+    try:
+        with tarfile.open(archive, mode="r:gz") as tar:
+            member = tar.extractfile("manifest.json")
+            if member is None:
+                return frozenset()
+            manifest = json.loads(member.read().decode("utf-8"))
+    except (KeyError, OSError, tarfile.TarError, ValueError):
+        return frozenset()
+    return frozenset(str(item["name"]) for item in manifest.get("databases") or [])
+
+
+def _protect_uncovered_sets(archives: Sequence[Path], keep: set[Path]) -> None:
+    """
+    Keep every archive whose database set no kept archive covers.
+
+    GFS slots are per day and week, not per database set. With a ledger-only
+    nightly default, an opted-in archive made the same day would otherwise be
+    pruned as "the same day" and its wider set would be lost.
+    """
+    sets: dict[Path, frozenset[str]] = {}
+
+    def database_set(path: Path) -> frozenset[str]:
+        if path not in sets:
+            sets[path] = _archive_database_set(path)
+        return sets[path]
+
+    covered = [database_set(path) for path in keep]
+    for path in archives:  # newest first
+        if path in keep:
+            continue
+        candidate = database_set(path)
+        if candidate and not any(candidate <= other for other in covered):
+            keep.add(path)
+            covered.append(candidate)
 
 
 def _apply_dir_space_cap(

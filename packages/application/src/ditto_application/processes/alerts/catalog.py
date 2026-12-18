@@ -15,6 +15,7 @@ type AlertRuleKey = Literal[
     "ops_dq_severe",
     "ops_backup_failure",
     "ops_disk_low_circuit_breaker",
+    "ops_intraday_quotes_unavailable",
     "decision_wave2_signals_ready",
     "decision_preopen_auction_anomaly",
     "decision_intraday_1r_stop_breach",
@@ -99,6 +100,17 @@ ALERT_RULE_SPECS: Final[tuple[AlertRuleSpec, ...]] = (
         label="磁盘剩余空间 2 GiB 熔断",
         description=(
             "目标卷剩余空间低于 2 GiB 或 2x 预估归档体积触发热备熔断时双通道告警。"
+        ),
+    ),
+    _spec(
+        "ops_intraday_quotes_unavailable",
+        tier="P0",
+        dedup_mode="cooldown",
+        level=NotificationLevel.ERROR,
+        label="盘中行情双源不可用",
+        description=(
+            "eltdx 与腾讯兜底都取不到实时报价, 盘中止损/自选突破/盘前竞价检查失明时"
+            "双通道告警。"
         ),
     ),
     # P1 Decision/Risk (default macOS only, optional email, once-per-day dedup)

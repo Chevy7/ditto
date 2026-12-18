@@ -19,7 +19,6 @@ export const Route = createFileRoute("/portfolio/review")({
 		plan_id: typeof search["plan_id"] === "string" ? search["plan_id"] : undefined,
 	}),
 	component: PortfolioReviewRoute,
-	staticData: { title: "深度复盘驾驶舱" },
 });
 
 function PortfolioReviewRoute() {

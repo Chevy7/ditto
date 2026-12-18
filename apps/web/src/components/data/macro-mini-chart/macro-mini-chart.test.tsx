@@ -1,8 +1,54 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { MacroMiniChart } from "./index";
+import { spreadEndLabels } from "./macro-mini-chart";
 
 describe("MacroMiniChart", () => {
+	it("keeps the right-end labels at least 13px apart inside the plot when the line ends bunch up", () => {
+		render(
+			<MacroMiniChart
+				title="期指年化贴水率"
+				ariaLabel="中金所 IM、IC、IF、IH 期指年化贴水率走势图"
+				dates={["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05"]}
+				height={144}
+				zeroLine
+				series={[
+					{ id: "im", label: "IM", values: [-3.12, -3.1, -3.05, -3.02], color: "var(--chart-run-1)" },
+					{ id: "ic", label: "IC", values: [-2.9, -2.95, -3.0, -2.98], color: "var(--chart-run-2)" },
+					{ id: "if", label: "IF", values: [-1.1, -1.2, -1.15, -1.12], color: "var(--chart-run-3)" },
+					{ id: "ih", label: "IH", values: [-0.8, -0.9, -1.1, -1.08], color: "var(--chart-run-4)" },
+				]}
+			/>,
+		);
+
+		const ys = ["im", "ic", "if", "ih"]
+			.map((id) => Number(screen.getByTestId(`macro-mini-chart-end-label-${id}`).getAttribute("y")))
+			.sort((a, b) => a - b);
+		for (let k = 1; k < ys.length; k += 1) {
+			expect((ys[k] ?? 0) - (ys[k - 1] ?? 0)).toBeGreaterThanOrEqual(13);
+		}
+		// plot top + 10 .. plot bottom - 4 for a 144px chart
+		expect(ys[0]).toBeGreaterThanOrEqual(26);
+		expect(ys.at(-1)).toBeLessThanOrEqual(114);
+	});
+
+	it("spreadEndLabels leaves roomy labels alone, anchors a bottom pile-up and shares a too-short track", () => {
+		expect(spreadEndLabels([30, 80], 13, 26, 114)).toEqual([30, 80]);
+		expect(spreadEndLabels([110, 111, 112], 13, 26, 114)).toEqual([88, 101, 114]);
+		// Input order is preserved even when it is not sorted.
+		expect(spreadEndLabels([112, 110], 13, 26, 114)).toEqual([114, 101]);
+		// Nine labels need 104px but only 88px exist: evenly spaced, still inside the track.
+		const crowded = spreadEndLabels(
+			Array.from({ length: 9 }, () => 70),
+			13,
+			26,
+			114,
+		);
+		expect(crowded[0]).toBe(26);
+		expect(crowded.at(-1)).toBe(114);
+		expect(crowded[1]).toBeCloseTo(37);
+	});
+
 	it("renders multi-series SVG lines with solid/dashed/dotted styles, percentile band, and right-end labels", () => {
 		render(
 			<MacroMiniChart

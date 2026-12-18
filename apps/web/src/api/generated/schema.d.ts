@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: e69dafe0ae4ff42202de16af338dc40888e10b024999146c33bd9fc50f25ca4e
+ * Schema SHA-256: 004ee16c357b41dc824bb7bc5ad2e1feb1fc1f4659d439e5e63d15408650833a
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -14887,6 +14887,8 @@ export interface components {
             bottom_holdings: components["schemas"]["CrossSectionEntryResponse"][];
             /** Dates */
             dates: string[];
+            /** Decay Horizons */
+            decay_horizons: number[];
             /** Dependencies */
             dependencies: string[];
             /** Elapsed Ms */
@@ -14894,6 +14896,8 @@ export interface components {
             /** Expression */
             expression: string;
             fama_macbeth?: components["schemas"]["FamaMacBethSummaryResponse"] | null;
+            /** Holding Period */
+            holding_period: number;
             /** Horizon Decay */
             horizon_decay: components["schemas"]["HorizonDecayPointResponse"][];
             /** Ic Ir */
@@ -24418,11 +24422,26 @@ export interface components {
             affected_uses?: string[];
             /** Anomalies */
             anomalies: components["schemas"]["DQAnomalyResponse"][];
+            /**
+             * Core Backup Estimated Bytes
+             * @description Pre-compression size of the databases in a core hot backup now
+             */
+            core_backup_estimated_bytes?: number | null;
+            /**
+             * Core Backup Required Free Bytes
+             * @description Free disk space the core hot backup's circuit breaker requires
+             */
+            core_backup_required_free_bytes?: number | null;
             current_clock: components["schemas"]["QueryClockBoundaryResponse"];
             /** Databases */
             databases?: components["schemas"]["DatabaseHealthSummaryResponse"][];
             /** Datasets */
             datasets: components["schemas"]["DatasetHealthEntryResponse"][];
+            /**
+             * Disk Free Bytes
+             * @description Free disk space on the state root volume
+             */
+            disk_free_bytes?: number | null;
             /** Drift Logs */
             drift_logs: components["schemas"]["HistoricalDriftResponse"][];
             intraday?: components["schemas"]["IntradaySystemHealthResponse"] | null;

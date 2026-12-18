@@ -49,6 +49,10 @@ class AppValidationError(AppError):
         self.error_code = error_code
 
 
+class IntradayQuotesUnavailableError(AppQueryError):
+    """Neither eltdx nor the HTTP fallback can quote: the intraday checks are blind."""
+
+
 __all__ = [
     "AppBuilderError",
     "AppCommandError",
@@ -59,4 +63,5 @@ __all__ = [
     "AppProcessError",
     "AppQueryError",
     "AppValidationError",
+    "IntradayQuotesUnavailableError",
 ]

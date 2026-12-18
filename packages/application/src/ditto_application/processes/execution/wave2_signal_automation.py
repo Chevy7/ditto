@@ -17,6 +17,7 @@ import numpy as np
 import polars as pl
 from ditto_backtest.vectorized.models import TRADING_DAYS_PER_YEAR
 from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.services.market_types import AdjType
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_execution.paper.session import (
     PaperAutoFollowBinding,
@@ -91,6 +92,7 @@ from ditto_strategy.spec_v3.store import (
     StrategySpecV3StorePort,
 )
 
+from ditto_application.etf_price_limits import etf_price_limits
 from ditto_application.exceptions import AppConflictError, AppNotFoundError
 from ditto_application.factor_engine.panel_builder import (
     FactorPanelBuilder,
@@ -105,6 +107,7 @@ from ditto_application.factor_engine.tradable_mask import (
     TradableMaskConfig,
     apply_tradable_mask,
 )
+from ditto_application.lake_market import adjusted_closes
 from ditto_application.lake_market_lookup import (
     load_close_prices_on,
     load_industry_map,
@@ -208,6 +211,31 @@ class _ExecBar:
     is_suspended: bool = False
     limit_up: float | None = None
     limit_down: float | None = None
+
+
+def _limit_number(value: object) -> float | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return None
+
+
+def _bar_price_limits(
+    dataset: str, row: dict[str, object]
+) -> tuple[float | None, float | None]:
+    """
+    Exchange limit prices for one lake bar.
+
+    ``equity_daily`` stores ``up_limit``/``down_limit``. ``etf_daily`` only stores
+    ``pre_close`` and ``limit_pct``, so its limits come from the shared
+    ``etf_price_limits`` rule; a missing ratio falls back to the 10% main board
+    ETF default instead of switching interception off.
+    """
+    if dataset == "equity_daily":
+        return _limit_number(row.get("up_limit")), _limit_number(row.get("down_limit"))
+    pre_close = _limit_number(row.get("pre_close"))
+    if pre_close is None:
+        return None, None
+    return etf_price_limits(pre_close, row.get("limit_pct"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -1015,8 +1043,21 @@ class Wave2EodSignalAutomation:
                 end_date=as_of_date,
                 instrument_ids=all_iids,
             )
-            if not df.is_empty() and "close" in df.columns:
-                frames.append(df.select("trade_date", "instrument_id", "close"))
+            if df.is_empty() or "close" not in df.columns:
+                continue
+            # Raw closes read a split or dividend as a crash; adjusted ones do not.
+            adjusted, note = adjusted_closes(df, adj=AdjType.HFQ)
+            if adjusted is None:
+                _LOGGER.warning(
+                    "Wave 2 member proxy returns unavailable for %s: %s",
+                    dataset,
+                    note,
+                )
+                return None
+            if note:
+                # A skipped bar leaves a gap in its member's return series.
+                _LOGGER.warning("Wave 2 member proxy returns: %s %s", dataset, note)
+            frames.append(adjusted.select("trade_date", "instrument_id", "close"))
         if not frames:
             return None
         combined = pl.concat(frames, how="vertical").sort(
@@ -1809,6 +1850,7 @@ class Wave2EodSignalAutomation:
     ) -> dict[int, _ExecBar]:
         clock = QueryClock.post_close(trade_date)
         bars: dict[int, _ExecBar] = {}
+        without_limits: list[int] = []
         for dataset in ("equity_daily", "etf_daily"):
             df = self._lake_query.query(
                 dataset,
@@ -1825,8 +1867,9 @@ class Wave2EodSignalAutomation:
                 open_p = float(row.get("open") or close_p)
                 vol = float(row.get("volume") or 0.0)
                 amt = float(row.get("amount") or 0.0)
-                raw_lu = row.get("limit_up")
-                raw_ld = row.get("limit_down")
+                limit_up, limit_down = _bar_price_limits(dataset, row)
+                if limit_up is None or limit_down is None:
+                    without_limits.append(iid)
                 bars[iid] = _ExecBar(
                     open=open_p,
                     high=float(row.get("high") or max(open_p, close_p)),
@@ -1836,9 +1879,18 @@ class Wave2EodSignalAutomation:
                     volume=vol,
                     amount=amt,
                     is_suspended=bool(row.get("is_suspended", False)),
-                    limit_up=float(raw_lu) if raw_lu is not None else None,
-                    limit_down=float(raw_ld) if raw_ld is not None else None,
+                    limit_up=limit_up,
+                    limit_down=limit_down,
                 )
+        if without_limits:
+            # The matcher skips limit interception when a limit is unknown.
+            _LOGGER.warning(
+                "Wave 2 execution bars on %s carry no exchange price limits; "
+                "limit interception is off for %d instrument(s): %s",
+                trade_date.isoformat(),
+                len(without_limits),
+                without_limits[:20],
+            )
         return bars
 
 
@@ -1940,7 +1992,18 @@ def _load_daily_closes_by_date(
             continue
         if df.is_empty() or "close" not in df.columns:
             continue
-        for row in df.select("instrument_id", "trade_date", "close").iter_rows(
+        # The Paper ledger books no splits or dividends, so a raw close turns an
+        # ex-date into a loss of value; on the end-date price scale it does not.
+        # shortcut: positions held before an ex-date are scaled against cash,
+        # until the Paper ledger books corporate actions itself.
+        adjusted, note = adjusted_closes(df, adj=AdjType.QFQ, asof=end_date)
+        if adjusted is None:
+            _LOGGER.warning("Skipping %s close lookup in drawdown scan: %s", ds, note)
+            continue
+        if note:
+            # Those instruments keep their last mark on the skipped day.
+            _LOGGER.warning("Drawdown scan marks: %s %s", ds, note)
+        for row in adjusted.select("instrument_id", "trade_date", "close").iter_rows(
             named=True
         ):
             td_raw = row["trade_date"]

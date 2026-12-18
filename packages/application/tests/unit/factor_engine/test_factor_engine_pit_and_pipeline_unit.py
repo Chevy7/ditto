@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from pathlib import Path
+from typing import Any
 
 import polars as pl
 import pytest
@@ -27,6 +28,9 @@ from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_features.evaluation.practical_diagnostics import (
+    PracticalFactorDiagnostics,
+)
 from ditto_kernel.query_clock import QueryClock
 
 
@@ -477,12 +481,16 @@ def test_qdii_etf_nav_lookahead_and_etf_one_word_limit_mask(tmp_path: Path) -> N
     )
     row_d0 = panel.filter(pl.col("trade_date") == d0).row(0, named=True)
     row_d1 = panel.filter(pl.col("trade_date") == d1).row(0, named=True)
+    row_d2 = panel.filter(pl.col("trade_date") == d2).row(0, named=True)
     # Historical QDII NAV with nav_available_date > trade_date must be masked null
     assert row_d0["etf.nav_premium_rate"] is None
     assert row_d0["etf.unit_nav"] is None
     assert row_d0["etf.lagged_premium_rate"] == pytest.approx(0.01)
     # Trading one-word limit-up ETF (volume > 0) must be flagged True
     assert row_d1["is_one_word_limit"] is True
+    # d1 opens at its 1.10 limit price; d2 opens at 1.10 against a 1.21 limit.
+    assert row_d1["is_open_at_limit_up"] is True
+    assert row_d2["is_open_at_limit_up"] is False
 
 
 @pytest.mark.pit
@@ -911,4 +919,115 @@ def test_panel_builder_load_benchmark_returns_and_empty_panel(
     assert len(idx_bench) == 5
     assert idx_bench["benchmark_return"][0] == pytest.approx(
         3820.0 / 3800.0 - 1.0, rel=1e-9
+    )
+
+
+def _write_gapping_index(tmp_path: Path, store: StateControlStore) -> None:
+    """A +0.1%-a-close index whose every open gaps 1% above the previous close."""
+    days = [date(2025, 1, 2) + timedelta(days=i) for i in range(30)]
+    closes = [3800.0 * 1.001**t for t in range(30)]
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    writer.write_partition(
+        "index_daily",
+        pl.DataFrame(
+            {
+                "index_code": ["000300.SH"] * 30,
+                "trade_date": days,
+                "market": ["CN"] * 30,
+                "open": [closes[t - 1] * 1.01 if t else closes[0] for t in range(30)],
+                "high": [c * 1.01 for c in closes],
+                "low": [c * 0.99 for c in closes],
+                "close": closes,
+                "pre_close": [closes[t - 1] if t else closes[0] for t in range(30)],
+                "volume": [1e9] * 30,
+                "amount": [1e11] * 30,
+                "pct_change": [0.001] * 30,
+            }
+        ),
+        partition_key="2025",
+    )
+
+
+def test_benchmark_measures_an_open_entry_from_the_open(tmp_path: Path) -> None:
+    """An open-entry benchmark spans open[t+1] -> close[t+h], like the factor itself."""
+    lake, store = _seed_mini_lake(tmp_path / "bench_open_lake")
+    _write_gapping_index(tmp_path / "bench_open_lake", store)
+    lake._cache.invalidate()
+    builder = FactorPanelBuilder(lake_query=lake, control_store=store)
+    window: dict[str, Any] = {
+        "clock": QueryClock.post_close(date(2025, 1, 20)),
+        "benchmark_code": "000300.SH",
+        "start_date": date(2025, 1, 2),
+        "end_date": date(2025, 1, 20),
+        "holding_period": 1,
+        "horizons": (1,),
+    }
+    closes = [3800.0 * 1.001**t for t in range(20)]
+
+    from_close = builder.load_benchmark_returns(**window)
+    from_open = builder.load_benchmark_returns(**window, entry_at_next_open=True)
+
+    assert from_close["benchmark_return"][0] == pytest.approx(
+        closes[1] / closes[0] - 1.0
+    )
+    assert from_open["benchmark_return"][0] == pytest.approx(
+        closes[1] / (closes[0] * 1.01) - 1.0
+    )
+    # The last visible session has no next open yet: no return, never a stale one.
+    assert from_open["benchmark_return"][-1] is None
+    assert from_open["bench_1"][0] == pytest.approx(
+        closes[1] / (closes[0] * 1.01) - 1.0
+    )
+
+
+def test_one_day_open_entry_request_is_answered_as_two_sessions_with_its_benchmark(
+    tmp_path: Path,
+) -> None:
+    """1d and 2d open-entry requests are one computation, benchmark included."""
+    lake, store = _seed_mini_lake(tmp_path / "bench_effective_lake")
+    _write_gapping_index(tmp_path / "bench_effective_lake", store)
+    lake._cache.invalidate()
+    svc = FactorLabService(
+        panel_builder=FactorPanelBuilder(lake_query=lake, control_store=store)
+    )
+
+    def evaluate(
+        holding_period: int, *, with_benchmark: bool
+    ) -> PracticalFactorDiagnostics:
+        return svc.evaluate(
+            FactorEvaluationRequest(
+                expression="eq.close",
+                clock=QueryClock.post_close(date(2025, 1, 20)),
+                start_date=date(2025, 1, 2),
+                end_date=date(2025, 1, 20),
+                asset_class="stock",
+                holding_period=holding_period,
+                n_quantiles=2,
+                benchmark_code="000300.SH" if with_benchmark else None,
+            )
+        ).diagnostics
+
+    one_day = evaluate(1, with_benchmark=True)
+    two_day = evaluate(2, with_benchmark=True)
+
+    assert (one_day.holding_period, two_day.holding_period) == (2, 2)
+    assert one_day.decay_horizons == two_day.decay_horizons == (2, 5, 10, 20)
+    assert one_day.long_only_excess_annual == pytest.approx(
+        two_day.long_only_excess_annual
+    )
+    assert one_day.horizon_decay == two_day.horizon_decay
+    # Decay points are benchmark-relative: none equals its universe-relative twin.
+    universe = evaluate(1, with_benchmark=False)
+    assert [point.horizon for point in universe.horizon_decay] == [2, 5, 10, 20]
+    assert any(
+        point.long_only_excess_annual != pytest.approx(twin.long_only_excess_annual)
+        for point, twin in zip(
+            one_day.horizon_decay, universe.horizon_decay, strict=True
+        )
+    )
+    # The benchmark spans the same window as the factor: two closes of +0.1% measured
+    # from an open that gaps 1% above the first close, on every date alike.
+    open_entry_benchmark_return = 1.001**2 / 1.01 - 1.0
+    assert one_day.long_only_excess_annual == pytest.approx(
+        one_day.long_only_top_annual_return - open_entry_benchmark_return * 244 / 2
     )

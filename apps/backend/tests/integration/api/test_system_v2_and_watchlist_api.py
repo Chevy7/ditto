@@ -428,6 +428,10 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
             return health_service
 
         @provide
+        def backup(self) -> WorkstationBackupService:
+            return backup
+
+        @provide
         def optional_intraday_ops(self) -> IntradayOpsQueryService | None:
             return None
 
@@ -456,6 +460,13 @@ def _assert_system_v2_routes(client: TestClient) -> None:
     assert r_health.status_code == 200
     health_body = r_health.json()["data"]
     assert len(health_body["datasets"]) == 26
+    # The outlook mirrors the nightly core backup's own 2x-estimate breaker.
+    assert health_body["core_backup_estimated_bytes"] > 0
+    assert (
+        health_body["core_backup_required_free_bytes"]
+        == health_body["core_backup_estimated_bytes"] * 2
+    )
+    assert health_body["disk_free_bytes"] > 0
     assert health_body["sqlite_within_budget"] is True
     assert health_body["service_alive"] is True
     assert health_body["lake_initialized"] is False

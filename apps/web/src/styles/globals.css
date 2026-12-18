@@ -404,6 +404,12 @@ html {
 	color: var(--text-primary);
 }
 
+/* Preflight dims placeholders to 50% of the text colour (about 2.4:1 on Mist): keep them readable. */
+::placeholder {
+	color: var(--color-foreground-muted);
+	opacity: 1;
+}
+
 body {
 	height: 100%;
 	overflow: hidden;

@@ -24,19 +24,24 @@ __all__ = ["LakeQueryService"]
 
 _CN_INDEX_MARKETS: Final[tuple[str, ...]] = ("CN", "SSE", "SZSE", "BSE", "CSI", "SW")
 
+# Shares (and the flow they imply) arrive a day after the bar. ``est_net_flow_cny``
+# multiplies the share change by a NAV that was already known on the bar's day
+# (the day's own NAV for domestic ETFs, the latest published one for QDII), so
+# share visibility alone gates it. ``lagged_premium_rate`` likewise uses only
+# NAVs published by the bar's day and is visible with the bar itself.
 _ETF_SHARE_COLUMNS = (
     "fund_share",
     "share_as_of_date",
     "share_change_1d",
+    "est_net_flow_cny",
 )
-_ETF_SHARE_AND_NAV_COLUMNS = ("est_net_flow_cny",)
+# The day's own NAV and its premium wait for ``nav_available_date``.
 _ETF_NAV_COLUMNS = (
     "unit_nav",
     "accum_nav",
     "nav_as_of_date",
     "nav_available_date",
     "nav_premium_rate",
-    "lagged_premium_rate",
 )
 
 
@@ -279,11 +284,6 @@ class LakeQueryService:
             *[
                 pl.when(share_ok).then(pl.col(col)).otherwise(None).alias(col)
                 for col in _ETF_SHARE_COLUMNS
-                if col in visible.columns
-            ],
-            *[
-                pl.when(share_ok & nav_ok).then(pl.col(col)).otherwise(None).alias(col)
-                for col in _ETF_SHARE_AND_NAV_COLUMNS
                 if col in visible.columns
             ],
             *[

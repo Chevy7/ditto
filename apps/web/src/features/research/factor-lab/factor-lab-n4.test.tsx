@@ -88,6 +88,8 @@ function makeEvalResult(overrides: Partial<factorLabApi.FactorEvaluateResult> = 
 		quantileNav: { Q1: [1, 0.99], Q5: [1, 1.03] },
 		longOnlyExcessNav: [1, 1.02],
 		longOnlyNetExcessNav: [1, 1.015],
+		holdingPeriod: 5,
+		decayHorizons: [5],
 		horizonDecay: [{ horizon: 5, meanIc: 0.045, icIr: 0.66, longOnlyExcessAnnual: 0.122 }],
 		rankAutocorrelation: [{ lag: 1, autocorr: 0.9 }],
 		regimeIc: [

@@ -92,6 +92,7 @@ def test_factor_lab_overlapping_mtm_nav_and_causal_icir_no_future_leak() -> None
                         "f1": float(s),
                         "f2": float(n_stocks - s),
                         "is_suspended": False,
+                        "is_open_at_limit_up": False,
                     }
                 )
         return pl.DataFrame(rows)

@@ -68,6 +68,27 @@ uv run --no-sync ditto ops backup-sqlite \
   --destination /ABSOLUTE/PATH/trading-snapshot.sqlite
 ```
 
+### 3.4 旧版 `metadata.sqlite` 归档瘦身
+
+ADR 0021 之前升级而来的工作站，`metadata.sqlite` 里仍留着已迁到 Parquet 湖的 v1 行情/财务表（`valuation_metrics`、`margin_trading`、`etf_reference_observation`、`fund_report_evidence` 等 16 张，白名单见 `RETIRED_V1_TABLES`）。它们已没有任何读写方，只占磁盘体积（本机实测约 8.9 GiB）；把 `metadata` 加进每日热备时，还会把热备预估顶过熔断线。
+
+```bash
+# 1. 只读盘点（服务运行中也可执行）：列出命中的退役表、行数与可释放空间
+uv run --no-sync ditto ops compact-legacy-metadata \
+  --state-root "${DITTO_STATE_ROOT}" --dry-run
+
+# 2. 停止单进程服务后执行：先把整库归档到
+#    <state-root>/backups/legacy-metadata/ 并校验 SHA-256，
+#    再在独占锁内按白名单删表、VACUUM 并跑 PRAGMA integrity_check
+uv run --no-sync ditto ops compact-legacy-metadata \
+  --state-root "${DITTO_STATE_ROOT}" --yes
+```
+
+- 不带 `--dry-run` 也不带 `--yes` 时只打印盘点并以退出码 2 结束，不改动任何文件。
+- 空闲磁盘须同时容纳整库归档和随后的 `VACUUM`（约「整库体积 + 瘦身后余量」，正式库约 12 GB），不足时命令拒绝执行。归档包与 `.sha256` 校验文件在确认无误前不要删除；需要取回被剥离的表时用 `restore-sqlite --backup <归档> --destination <新路径>` 恢复到独立路径。
+- `VACUUM` 中途失败时退役表已删除、归档保留；重跑同一条命令会续做 `VACUUM`，不需要重新归档。
+- 白名单之外的表（策略、回测运行、风险快照、血缘、`instrument` 主表等）一律不动；若有保留表的外键指向退役表，命令拒绝执行并列出冲突。
+
 ## 4. 安全恢复流程（Fail-Closed 写锁门禁）
 
 `restore-workstation` 在修改任何目标文件前依次执行：
@@ -110,3 +131,5 @@ curl --fail http://127.0.0.1:8100/readyz
 - **`WORKSTATION_BACKUP_LOW_DISK_SPACE`**：目标卷剩余空间不足 2 GiB 或小于 2 倍预估包体。先释放磁盘空间或改用 `--dest` 指向外置盘后重试。
 - **`WORKSTATION_RESTORE_ACTIVE_LOCK`**：仍有服务或 CLI 持有目标 SQLite 写锁。彻底停止 Ditto 服务进程确认无写锁后重新执行 `restore-workstation`。
 - **`WORKSTATION_RESTORE_FAILED`（checksum / integrity mismatch）**：归档或 `.sha256` 已损坏，改选上一份有效归档恢复，保留损坏样本用于排查。
+- **`LEGACY_METADATA_ACTIVE_LOCK`**：Ditto 服务仍在运行，或有其他进程持有 `metadata.sqlite`。停止服务与占用进程后重跑；此时尚未改动数据库，也不会留下归档。
+- **`LEGACY_METADATA_COMPACTION_FAILED`**：磁盘不足以先归档、归档校验不符、归档期间数据库被写入或存在保留表外键冲突，按 `detail` 处理后重跑。若提示退役表已删除但压缩失败，归档包保留在原处可供恢复。

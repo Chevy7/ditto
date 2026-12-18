@@ -17,6 +17,7 @@ from ditto_application.queries.intraday import IntradayOpsQueryService
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupError,
+    WorkstationBackupService,
     WorkstationBackupSpaceError,
 )
 from fastapi import APIRouter, Request
@@ -140,6 +141,17 @@ async def _build_database_summaries(
     ]
 
 
+def _build_storage_outlook(
+    backup_service: WorkstationBackupService,
+) -> tuple[int | None, int | None, int | None]:
+    """Estimated core hot-backup size, the free space it needs, and what is free."""
+    try:
+        return backup_service.core_backup_outlook()
+    except (WorkstationBackupError, OSError):
+        # An unusable DITTO_BACKUP_ENABLED_DBS fails the nightly backup itself.
+        return None, None, None
+
+
 async def _build_intraday_health(
     ops: IntradayOpsQueryService | None,
 ) -> IntradaySystemHealthResponse | None:
@@ -196,6 +208,7 @@ async def get_system_data_health(
     request: Request,
     service: Annotated[SystemDataHealthQueryService, FromComponent()],
     intraday_ops: Annotated[IntradayOpsQueryService | None, FromComponent()],
+    backup_service: Annotated[WorkstationBackupService, FromComponent()],
 ) -> APIResponse[SystemDataHealthResponse]:
     """Read Data Layer v2 health: scheduler, 3 DBs, backup receipt, waves & DQ."""
     view = await asyncio.to_thread(service.get_data_health)
@@ -203,6 +216,9 @@ async def get_system_data_health(
     latest_backup = _build_latest_backup_summary(request)
     databases = await _build_database_summaries(request)
     intraday_health = await _build_intraday_health(intraday_ops)
+    estimated, required_free, disk_free = await asyncio.to_thread(
+        _build_storage_outlook, backup_service
+    )
 
     return APIResponse(
         data=SystemDataHealthResponse(
@@ -329,6 +345,9 @@ async def get_system_data_health(
             latest_backup=latest_backup,
             databases=databases,
             intraday=intraday_health,
+            core_backup_estimated_bytes=estimated,
+            core_backup_required_free_bytes=required_free,
+            disk_free_bytes=disk_free,
         )
     )
 

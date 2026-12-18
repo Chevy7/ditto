@@ -1,9 +1,8 @@
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ShortcutCheatsheetDialog } from "@/components/shell/shortcut-cheatsheet-dialog";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
-import { normalizeAccountScope, useUIPreferences } from "../hooks/use-ui-preferences";
+import { useUIPreferences } from "../hooks/use-ui-preferences";
 import { HeaderUtilityBar } from "./header-utility-bar";
 import { Panel } from "./panel";
 
@@ -13,28 +12,21 @@ describe("Batch A2A V15 Shell & Token Ergonomics", () => {
 			theme: "mist",
 			density: "standard",
 			marketRegion: "cn",
-			activeAccountScope: "all",
 			defaultHomeAccount: "",
 			sidebarCollapsed: false,
 		});
 	});
 
-	it("renders Global Active Account Switcher in HeaderUtilityBar and persists account scope", async () => {
-		const user = userEvent.setup();
-		render(<HeaderUtilityBar />);
+	it("keeps the top bar to search, the injected clock/alert slot and the theme pair", () => {
+		render(<HeaderUtilityBar statusSlot={<span data-testid="injected-pill" />} />);
 
-		expect(screen.getByTestId("shell-account-switcher")).toBeInTheDocument();
-		expect(screen.getByTestId("account-scope-all")).toHaveAttribute("aria-pressed", "true");
-
-		await user.click(screen.getByTestId("account-scope-manual"));
-		expect(useUIPreferences.getState().activeAccountScope).toBe("manual");
-		expect(screen.getByTestId("account-scope-manual")).toHaveAttribute("aria-pressed", "true");
-
-		await user.click(screen.getByTestId("account-scope-paper"));
-		expect(useUIPreferences.getState().activeAccountScope).toBe("paper");
-
-		expect(normalizeAccountScope("model")).toBe("model");
-		expect(normalizeAccountScope("invalid")).toBe("all");
+		expect(screen.getByRole("button", { name: "打开全局命令" })).toHaveAttribute("data-shell-utility", "command");
+		expect(screen.getByTestId("injected-pill")).toBeInTheDocument();
+		expect(screen.getByTestId("theme-pair-mist")).toBeInTheDocument();
+		expect(screen.getByTestId("theme-pair-carbon")).toBeInTheDocument();
+		// The account switcher had no consumer and the preferences menu duplicated /system/settings.
+		expect(screen.queryByTestId("shell-account-switcher")).toBeNull();
+		expect(screen.queryByRole("button", { name: "账户与视图偏好" })).toBeNull();
 	});
 
 	it("notifies onChordChange when G prefix enters and exits pending state", () => {

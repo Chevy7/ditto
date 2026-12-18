@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { InstrumentAutocomplete, type InstrumentAutocompleteOption } from "@/components/data";
 import { Button } from "@/components/ui/button";
+import { instrumentFallbackLabels } from "@/lib/instrument-label";
 import {
 	type AccountPositionSnapshot,
 	type ManualAccountEvent,
@@ -110,8 +111,7 @@ function emptyForm(
 		event?.instrument_id != null
 			? (instrumentOptions.find((opt) => opt.instrumentId === event.instrument_id) ?? {
 					instrumentId: event.instrument_id,
-					tsCode: `#${event.instrument_id}`,
-					name: `标的 ${event.instrument_id}`,
+					...instrumentFallbackLabels(event.instrument_id),
 				})
 			: null;
 	return {

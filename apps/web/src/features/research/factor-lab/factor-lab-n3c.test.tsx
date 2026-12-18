@@ -110,6 +110,8 @@ const N3C_EVAL_RESULT: factorLabApi.FactorEvaluateResult = {
 	},
 	longOnlyExcessNav: [1, 1.03, 1.02, 1.03, 1.07, 1.09, 1.112],
 	longOnlyNetExcessNav: [1, 1.025, 1.015, 1.02, 1.055, 1.075, 1.094],
+	holdingPeriod: 5,
+	decayHorizons: [1, 5, 10, 20],
 	horizonDecay: [
 		{ horizon: 1, meanIc: 0.021, icIr: 0.31, longOnlyExcessAnnual: 0.05 },
 		{ horizon: 5, meanIc: 0.036, icIr: 0.53, longOnlyExcessAnnual: 0.112 },
