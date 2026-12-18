@@ -70,7 +70,7 @@ uv run --no-sync ditto ops backup-sqlite \
 
 ### 3.4 旧版 `metadata.sqlite` 归档瘦身
 
-ADR 0021 之前升级而来的工作站，`metadata.sqlite` 里仍留着已迁到 Parquet 湖的 v1 行情/财务表（`valuation_metrics`、`margin_trading`、`etf_reference_observation`、`fund_report_evidence` 等 16 张，白名单见 `RETIRED_V1_TABLES`）。它们已没有任何读写方，却每晚都被核心热备计入体积并触发磁盘熔断。
+ADR 0021 之前升级而来的工作站，`metadata.sqlite` 里仍留着已迁到 Parquet 湖的 v1 行情/财务表（`valuation_metrics`、`margin_trading`、`etf_reference_observation`、`fund_report_evidence` 等 16 张，白名单见 `RETIRED_V1_TABLES`）。它们已没有任何读写方，只占磁盘体积（本机实测约 8.9 GiB）；把 `metadata` 加进每日热备时，还会把热备预估顶过熔断线。
 
 ```bash
 # 1. 只读盘点（服务运行中也可执行）：列出命中的退役表、行数与可释放空间

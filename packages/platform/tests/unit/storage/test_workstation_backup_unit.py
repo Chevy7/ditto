@@ -80,9 +80,12 @@ def test_core_backup_outlook_follows_enabled_dbs_and_the_space_breaker(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     dbs = _seed_workstation(tmp_path)
-    # Free space is injected: reading the real volume twice races other writers.
+    monkeypatch.delenv("DITTO_BACKUP_ENABLED_DBS", raising=False)
+    # Free space is injected (reading the real volume twice races other writers)
+    # and the floor is zero, so the 2x estimate is what the breaker compares.
     svc = WorkstationBackupService(
         tmp_path,
+        policy=WorkstationBackupPolicy(min_free_bytes=0),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
 
@@ -100,14 +103,14 @@ def test_core_backup_outlook_follows_enabled_dbs_and_the_space_breaker(
 
     estimated, required, free = svc.core_backup_outlook()
     assert estimated == family_bytes("trading")
-    assert required == wb_mod.DEFAULT_MIN_FREE_BYTES
+    assert required == estimated * 2
     assert free == 50 * 1024**3
 
-    # Opting the two large databases in is where the space breaker starts to bind.
+    # Opting the two large databases in doubles what the breaker demands.
     monkeypatch.setenv("DITTO_BACKUP_ENABLED_DBS", "trading,ditto,metadata")
     estimated, required, _ = svc.core_backup_outlook()
     assert estimated == family_bytes("trading", "ditto", "metadata")
-    assert required == max(wb_mod.DEFAULT_MIN_FREE_BYTES, estimated * 2)
+    assert required == estimated * 2
 
 
 def test_core_profile_defaults_to_the_ledger_under_an_active_reader_and_env_opts_in_dbs(
@@ -276,6 +279,48 @@ def test_gfs_7d_4w_rotation_and_max_dir_bytes_cap_keeping_at_least_two(
     assert len(capped.pruned_archives) >= 1
     assert capped.archive_path is not None
     assert capped.archive_path.is_file()
+
+
+def test_a_narrower_nightly_never_prunes_a_wider_archive_of_the_same_day(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dbs = _seed_workstation(tmp_path)
+    now = [datetime(2026, 6, 13, 22, 15, tzinfo=UTC)]
+    svc = WorkstationBackupService(
+        tmp_path,
+        disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
+        clock=lambda: now[0],
+    )
+
+    def touch(name: str, value: int) -> None:
+        with sqlite3.connect(dbs[name]) as conn:
+            conn.execute("UPDATE ledger SET val = ? WHERE id = 1", (value,))
+            conn.commit()
+
+    monkeypatch.delenv("DITTO_BACKUP_ENABLED_DBS", raising=False)
+    for day in (13, 14):
+        now[0] = datetime(2026, 6, day, 22, 15, tzinfo=UTC)
+        touch("trading", 100 + day)
+        assert svc.backup(profile="core").status == "completed"
+
+    # A wider opted-in run in the morning, then the ledger-only nightly on the same day.
+    now[0] = datetime(2026, 6, 15, 10, 0, tzinfo=UTC)
+    monkeypatch.setenv("DITTO_BACKUP_ENABLED_DBS", "trading,ditto,metadata")
+    touch("ditto", 200)
+    wide = svc.backup(profile="core")
+    assert wide.status == "completed"
+    assert wide.included_dbs == ("trading", "ditto", "metadata")
+
+    now[0] = datetime(2026, 6, 15, 22, 15, tzinfo=UTC)
+    monkeypatch.delenv("DITTO_BACKUP_ENABLED_DBS")
+    touch("trading", 300)
+    nightly = svc.backup(profile="core")
+    assert nightly.status == "completed"
+    assert nightly.included_dbs == ("trading",)
+    assert wide.archive_path is not None
+    assert wide.archive_path.is_file()
+    assert wide.archive_path.name not in nightly.pruned_archives
 
 
 def test_free_space_circuit_breaker_fails_closed_and_triggers_alert(

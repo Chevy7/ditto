@@ -315,7 +315,6 @@ class _Usage(NamedTuple):
 def test_core_hot_backup_passes_after_compaction(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("DITTO_BACKUP_ENABLED_DBS", raising=False)
     # metadata is not in the default core set; the breaker only sees it when opted in.
     monkeypatch.setenv("DITTO_BACKUP_ENABLED_DBS", "trading,ditto,metadata")
     state_root = tmp_path / "workstation"

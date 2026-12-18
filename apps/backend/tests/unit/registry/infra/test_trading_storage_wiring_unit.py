@@ -179,6 +179,42 @@ def test_trading_storage_skips_duplicate_executescript_ddl_after_migration(
         container.close()
 
 
+def test_v2_cli_backup_keeps_the_ledger_when_the_env_adds_databases(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    """DITTO_BACKUP_ENABLED_DBS=ditto must not drop the ledger from the nightly set."""
+    import sqlite3
+    from collections import namedtuple
+
+    from ditto_application.processes.ingestion.v2_cli_facade import (
+        run_v2_cli_core_backup,
+    )
+    from ditto_platform.foundation.storage.workstation_backup import (
+        WorkstationBackupService,
+    )
+
+    state_root = tmp_path / "state"
+    for relative in ("trading/trading.sqlite", "state/ditto.sqlite"):
+        path = state_root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(path) as conn:
+            conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+            conn.commit()
+    monkeypatch.setenv("DITTO_BACKUP_ENABLED_DBS", "ditto")
+    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
+    usage = namedtuple("usage", "total used free")
+    svc = WorkstationBackupService(
+        state_root,
+        disk_usage_fn=lambda _: usage(total=1 << 40, used=0, free=50 * 1024**3),
+    )
+
+    receipt = run_v2_cli_core_backup(svc, enabled_dbs=("ditto",))
+
+    assert receipt.status == "completed"
+    assert receipt.included_dbs == ("trading", "ditto")
+
+
 def test_v2_cli_backup_fails_closed_when_explicit_trading_sqlite_path_missing(
     monkeypatch,
     tmp_path: Path,

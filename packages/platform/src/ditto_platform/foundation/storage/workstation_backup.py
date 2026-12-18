@@ -2,10 +2,10 @@
 Tiered storage-budget workstation hot backup & fail-closed restore service.
 
 Implements ADR 0022 / local-184 T3.4 & local-197 A1D:
-- ``core`` profile (default): backs up the one database that cannot be
-  re-fetched, the ``trading.sqlite`` ledger (mandatory, fail-closed). The
-  re-buildable ``ditto`` and ``metadata`` databases are opt-in through ``--dbs``
-  or ``DITTO_BACKUP_ENABLED_DBS``; an explicit selection is required in full.
+- ``core`` profile (default): backs up the ``trading.sqlite`` ledger alone
+  (mandatory, fail-closed), as ADR 0022 rules to keep the daily backup inside a
+  small disk budget. ``ditto`` and ``metadata`` are opt-in through ``--dbs`` or
+  ``DITTO_BACKUP_ENABLED_DBS``; once selected they are required, fail-closed.
 - ``full`` profile (manual on-demand): backs up all 3 active SQLite DBs +
   ``state/attachments/`` + optional ``--include-artifacts`` (``strategy-artifacts/``),
   and supports ``--dest <external_path>``.
@@ -1306,6 +1306,8 @@ class WorkstationBackupService:
             weekly_keep=self._gfs_weekly_keep,
             min_keep=self._min_keep_archives,
         )
+        if len(keep) < len(archives):
+            _protect_uncovered_sets(archives, keep)
         pruned: list[str] = []
         for path in archives:
             if path not in keep:
@@ -1679,6 +1681,44 @@ def _select_gfs_archives(
             break
         keep.add(path)
     return keep
+
+
+def _archive_database_set(archive: Path) -> frozenset[str]:
+    """Database names recorded in an archive manifest; empty when unreadable."""
+    try:
+        with tarfile.open(archive, mode="r:gz") as tar:
+            member = tar.extractfile("manifest.json")
+            if member is None:
+                return frozenset()
+            manifest = json.loads(member.read().decode("utf-8"))
+    except (KeyError, OSError, tarfile.TarError, ValueError):
+        return frozenset()
+    return frozenset(str(item["name"]) for item in manifest.get("databases") or [])
+
+
+def _protect_uncovered_sets(archives: Sequence[Path], keep: set[Path]) -> None:
+    """
+    Keep every archive whose database set no kept archive covers.
+
+    GFS slots are per day and week, not per database set. With a ledger-only
+    nightly default, an opted-in archive made the same day would otherwise be
+    pruned as "the same day" and its wider set would be lost.
+    """
+    sets: dict[Path, frozenset[str]] = {}
+
+    def database_set(path: Path) -> frozenset[str]:
+        if path not in sets:
+            sets[path] = _archive_database_set(path)
+        return sets[path]
+
+    covered = [database_set(path) for path in keep]
+    for path in archives:  # newest first
+        if path in keep:
+            continue
+        candidate = database_set(path)
+        if candidate and not any(candidate <= other for other in covered):
+            keep.add(path)
+            covered.append(candidate)
 
 
 def _apply_dir_space_cap(

@@ -133,14 +133,15 @@ def run_v2_cli_core_backup(
     """
     Run core workstation backup via ``WorkstationBackupService`` for CLI commands.
 
-    Honors explicit ``enabled_dbs`` and ``trading.sqlite`` whenever configured
-    or present. Fails closed (``WorkstationBackupError``) when an explicit
-    trading DB path was configured but does not exist on disk; falls back to
-    ``dbs=("ditto",)`` only when neither ``enabled_dbs`` nor an explicit trading
-    path was set and default ``trading/trading.sqlite`` does not exist yet.
+    ``enabled_dbs`` adds databases to the nightly set; the ledger stays in it.
+    Fails closed (``WorkstationBackupError``) when an explicit trading DB path
+    was configured but does not exist on disk. Only a workstation that never
+    had a ledger (no ``enabled_dbs``, no explicit trading path, no default
+    ``trading/trading.sqlite``) falls back to ``dbs=("ditto",)``.
     """
     if enabled_dbs is not None:
-        return backup_service.backup(profile="core", dbs=enabled_dbs)
+        # The environment may add databases to the nightly set, never drop the ledger.
+        return backup_service.backup(profile="core", dbs=("trading", *enabled_dbs))
     if explicit_trading_path or backup_service.db_path("trading").is_file():
         return backup_service.backup(profile="core", dbs=("trading",))
     return backup_service.backup(profile="core", dbs=("ditto",))

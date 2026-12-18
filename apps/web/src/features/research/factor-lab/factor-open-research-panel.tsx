@@ -156,7 +156,9 @@ export function FactorOpenResearchPanel({
 				<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) pb-1.5">
 					<div>
 						<h2 className="text-xs font-semibold text-(--text-primary)">SQLite 持久化因子库</h2>
-						<p className="text-xs text-(--text-tertiary)">存储于 ditto.sqlite（随工作站热备持久化，跨设备不丢失）</p>
+						<p className="text-xs text-(--text-tertiary)">
+							存储于本机 ditto.sqlite；不在每日热备范围内，换机或重装前请先做完整导出
+						</p>
 					</div>
 					{legacyScratchpad.length > 0 && (
 						<Button
