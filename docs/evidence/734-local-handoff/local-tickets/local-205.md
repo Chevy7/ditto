@@ -1,13 +1,13 @@
 # local-205 · P0：Lake v2 主表播种不延续遗留 instrument_id，历史账本持仓被静默错配
 
 - 本地 ID：`local-205`
-- 状态：`needs-triage`
-- 标签：`needs-triage`
-- 负责人：未认领
+- 状态：`ready-for-human`
+- 标签：`ready-for-human`
+- 负责人：zcode
 - 父票：无（实施 [local-201](local-201.md) S1A-4 时只读核对发现）
 - 关联：[local-201](local-201.md) · [ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)
-- Blocked by：维护者裁决（修法、正式库处置授权、合入前的止血）
-- 创建：2026-12-17 · 更新：2026-12-17
+- Blocked by：无（已裁决；清空动作随 PR #69 发布切换的停服窗口执行）
+- 创建：2026-12-17 · 更新：2026-12-18
 - GitHub 同步：无
 
 ## Problem Statement
@@ -64,3 +64,24 @@ local-201 第 4 项把问题写成「未映射至 Lake v2 主表的历史持仓�
 2. 正式库处置：是否授权清空并重播种 `instrument_master`，以及是否等修复合入发布后再做。
 3. 合入前止血：上面 1–3 选哪项。
 4. local-201 S1A-4 后半（持仓回退）如何改写或撤回。
+
+## 维护者裁决（2026-12-18）
+
+「没在使用，遗留的可以清空。」不修 `_BootstrapIdAllocator`、不重播种主表、不做 id 连续：遗留 Paper 账本整体清空，v2 主表保持 2026-12-17 播种的原样。
+
+### 裁决前的只读复核（2026-12-18 08:20）
+
+- `trading.sqlite` 里只有一个账户：`stock-paper-live-20261021`（Paper，「#196 股票 Paper 首次真实走单」），账本事件 10 条（1 条期初现金 + 9 笔买入），引用 9 个 `instrument_id`，逐一核对全部错配（与上表一致）。
+- 它唯一的 Paper 会话 `stock-paper-live-20261021:s1` 自 2026-10-21 起是 `paused`（变更序列 create → start → pause）；`paper_auto_follow_bindings` 为 0 行。Wave 2 的 `run_paper_auto_follow` 先读绑定，没有绑定直接返回 `auto_follow_disabled`——**上一节「下一次 Wave 2 会触发自动跟单」不成立**，今晚不会按错配 id 下单。实际风险是这条账本在界面上被解析成别的证券，以及日后手工恢复会话。
+- 重跑 bootstrap 不会改动已有 id：`_BootstrapIdAllocator` 以现有 `instrument_master` 为种子，按 `ts_code` 沿用、新号从各类别现有最大 id 之后起。遗留清空后号段自洽且稳定。
+- v2 生产代码没有读 `metadata.sqlite` 的 `instrument` / `instrument_mapping` 的路径（全仓 SQL 检索零命中）；账本 id 只经 `instrument_master` 解析。
+- 用户自写的 v2 数据（`strategy_specs_v3`、自选、观察、日历事件、研究草稿、盲测）都在 `trading.sqlite`，目前均为 0 行；`metadata.sqlite` 里的 `strategy_spec` / `strategy_run` 等是 v1 遗留。
+
+### 处置
+
+1. 清空范围（精确目标）：`account_journal_accounts` / `account_journal_events` 中 `account_id = 'stock-paper-live-20261021'` 的行，以及 `paper_sessions` / `paper_session_mutations` / `paper_executions` / `paper_reconciliations` 中 `session_id = 'stock-paper-live-20261021:s1'` 的行。执行前留一个临时恢复点（`trading.sqlite` 约 70 MB），核对后删除。
+2. 时机：PR #69 合并、发布检出切换的停服窗口内，与新版本启动一起完成。
+3. 不在本次范围内、留给维护者知情：`execution_audit` 的 138,594 行旧回测盘前决策审计（`trade_date` 2014-02-07 至 2026-12-01，1,431 个遗留 `instrument_id`）与 `backtest_audit_batch` 的 9 行。审计页只显示裸 id、不经主表解析，不会被误标；它们是旧回测的遗留数据，要清的话另行授权。
+4. local-201 的 S1A-4 后半（「未映射持仓的名称回退」）撤回：故障从来不是查不到，清空遗留后也没有对象。
+
+执行结果另记（随发布切换后的票面回写）。

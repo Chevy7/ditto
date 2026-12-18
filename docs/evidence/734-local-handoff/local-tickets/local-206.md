@@ -1,18 +1,18 @@
 # local-206 · local-201 评审留档收口：待裁决项与未修工程项
 
 - 本地 ID：`local-206`
-- 状态：`needs-triage`
-- 标签：`needs-triage`
-- 负责人：未认领
+- 状态：`ready-for-human`
+- 标签：`ready-for-human`
+- 负责人：zcode
 - 父票：无（[local-201](local-201.md) S1A/S1B 三轴评审的留档，按「留档必须立票」单列）
 - 关联：[local-201](local-201.md) · [local-205](local-205.md)
-- Blocked by：A 组各项等维护者裁决；B 组可按项认领
+- Blocked by：A1 等维护者裁决（已给出说明与推荐）；A2 待发布切换的停服窗口执行；B 组可按项认领
 - 创建：2026-12-18 · 更新：2026-12-18
 - GitHub 同步：无
 
 ## 背景
 
-local-201 的 S1A 走完三轴评审（两轴 + 对抗性正确性），S1B 走完两轴、第三轴进行中。修掉的已提交；下面是没有在本票修的项。A 组是口径或授权问题，需要维护者裁决后才能动；B 组是已定位、未排期的工程项。
+local-201 的 S1A、S1B、S1C 都走完三轴评审（两轴 + 对抗性正确性，新增 delta 另有一轮复评）。修掉的已提交；下面是没有在本票修的项。A 组是口径或授权问题，需要维护者裁决后才能动；B 组是已定位、未排期的工程项。
 
 ## A. 待维护者裁决
 
@@ -23,6 +23,7 @@ local-201 的 S1A 走完三轴评审（两轴 + 对抗性正确性），S1B 走�
 - 位置：`packages/data/src/ditto_data/services/_lake_v2_fetchers.py` 的 `fetch_ref_dividend_range`（`fail_closed=True`），`packages/application/src/ditto_application/processes/ingestion/wave_scheduler.py` 的 `triggers_eod_signal and not failed`。
 - 待裁决：分红数据不完整时信号应当 (a) 照常跑（恢复放行，接受 Track 2 当晚缺分红），(b) 继续阻断并把 Wave 3/4 的成功重试补接到信号触发，还是 (c) 只对窗口内的旧日期放行、当天阻断。
 - 现在按 (b) 的前半截运行：阻断，不补发。
+- 2026-12-18 维护者要求先给出说明、推荐与业界做法再裁决；结论见本票末尾「A1 说明与推荐」。
 
 ### A2. 是否对正式库执行 `ditto ops compact-legacy-metadata`
 
@@ -37,6 +38,12 @@ local-201 的 S1A 走完三轴评审（两轴 + 对抗性正确性），S1B 走�
 ### A4. Web 覆盖率阈值是否提高
 
 - [local-201](local-201.md) 票面写 S1C 的退场门是「全 4 项 90% 覆盖率」，仓库 `apps/web/vitest.config.ts` 的阈值是语句 82%、分支 80%、函数 82%、行 85%；当前实测 90.31% / 80.54% / 88.74% / 92.18%。两条路：把阈值提到票面数字（要补约 10 个百分点的分支用例），或把票面改成仓库口径。默认按不动处理。
+
+## 2026-12-18 裁决（A2–A4）
+
+- **A2**：「也是不需要兼容的，没上线，你看怎么处理好。」处置＝不扩范围、不留兼容路径：PR #69 合并并切换发布检出后，在同一个停服窗口用已发布的 `ditto ops compact-legacy-metadata` 按 16 张白名单执行一次；归档只当临时恢复点，`integrity_check` 与启动核对通过后即删。孤儿表不扩入白名单（见 [B15](#b15-v1-孤儿表与只被-v1-脚本引用的三张表)）。执行结果另记。
+- **A3**：「之前规划过，只热备份 `trading`。」`core` 默认回到 ADR 0022 与 runbook 的口径：只备 `trading.sqlite`；`ditto` / `metadata` 经 `DITTO_BACKUP_ENABLED_DBS` 按需加入。同时修掉 CI 抓到的测试缺陷（热备预估用例两次读真实磁盘空闲做精确相等）。备查：`instrument_master` 在 `ditto.sqlite` 里，账本的 `instrument_id` 靠它解析；只备 `trading` 时若 `ditto.sqlite` 丢失而重新播种，账本会再次错配——要覆盖这一点，在环境里设 `DITTO_BACKUP_ENABLED_DBS=trading,ditto`（runbook 已写）。
+- **A4**：「按业界最佳实践来，可以提高。」按棘轮做法把阈值设在略低于实测值的位置，之后只升不降：语句 90%、分支 80%、函数 88%、行 92%（实测 90.32 / 80.58 / 88.74 / 92.18）。
 
 ## B. 已定位、未排期
 
@@ -97,7 +104,29 @@ local-201 的 S1A 走完三轴评审（两轴 + 对抗性正确性），S1B 走�
 
 - `risk-page.tsx`、`signals-page.tsx`、`review-cockpit-page.tsx` 用 `(clockLiveDate ?? shanghaiTodayIso())` 作日期输入框的默认值。这些是用户可改的查询日期（默认落在最新可得数据日），不是固定查询时钟，已核对不属于日历那一类问题；记在这里备查。来源：[local-201](local-201.md) 新增 delta 复评的标准轴（需核实项，核实后不改）。
 
+### B15. v1 孤儿表与只被 v1 脚本引用的三张表
+
+- `metadata.sqlite` 里生产源码零 SQL 引用的 v1 孤儿表（`ingestion_cursor`、`ingestion_partition_events`、`provider_snapshot_*` 三张、`quarantine_failed_data`、`price_limit_config`、`industry_rotation_snapshot`、`research_case`、`selection_policy_snapshot`、`selection_run`、`strategy_activation_event`、`strategy_decision_event`、`strategy_version`、`instrument_etf` / `instrument_index` / `instrument_stock` / `instrument_mapping` / `instrument_name_history`），以及只被 `apps/backend/src/ditto_apps/scripts/data_live_gate.py` 引用的 `ingestion_log`、`ingestion_partition_checkpoints`、`provider_snapshots`。A2 按 16 张白名单执行时不扩入；等 v1 脚本一并退役时再清（名单与体积见 [local-201](local-201.md) S1A 实施记录）。
+
+### B16. 热备的四处既有缺口（A3 复评的提示级发现）
+
+都是 ADR 0022 落地时就有的行为，A3 让其中两处更容易被走到；本票不修，各附应补的回归测试。
+
+- **预估与执行不一致**：`core_backup_outlook` 静默跳过不存在的库，`backup` 对显式选中的缺失库 fail-closed。环境设了 `trading,ditto` 而 `ditto.sqlite` 不存在时，系统页显示余量充足，每晚热备却都失败。测试：只建 `trading`、设环境变量，预估应报错或点名缺失的库。
+- **环境变量拼错不走失败回执**：`resolve_enabled_dbs` 在拿锁和所有 `_record_failure` 之前抛错，`trading,dito` 这种拼写错误不写失败回执、不触发告警回调，`doctor` 与系统页继续显示上一次成功。测试：拼错后断言最近回执为 failed 且有一次告警。
+- **只备账本的归档恢复后只报 completed**：没有字段说明哪些库未动或缺失，清单记 `missing_databases: []`。若增加字段，测试断言 `untouched_dbs == ("ditto", "metadata")`。
+- **`full` 档继承了环境变量的严格性**：环境设 `trading,ditto` 且没有 `metadata.sqlite` 时，`full` 抛错（方向是 fail-closed，但两库工作站的手工完整导出因此不可用）。测试：该配置下 `full` 应得到 `("trading", "ditto")`。
+- **无账本的数据根**：`run_v2_cli_core_backup` 在没有账本、没有显式交易库路径、也没有环境变量时退化为只备 `ditto`——这是 local-184 的设计（数据根每晚不必因缺账本而红），本票只记录，待确认是否保留。
+
 ## 退场门
 
 - A 组逐项有裁决并记在本票；A2 执行前仍需当次确认。
 - B 组各项或修掉、或由维护者裁定不做，并在本票记录。
+
+### A1 说明与推荐（2026-12-18，待裁决）
+
+- **问题是什么**：`ref_dividend` 补拉是 Wave 2 的一步。现在它 fail-closed——窗口内任一自然日取数抛错，这一步标失败；调度器规定「没有任何数据集失败」才触发 EOD 信号，于是当晚信号与 Paper 跟跑都不跑。Wave 3、Wave 4 会重试分红，但不会补发信号。
+- **分红数据对当晚信号到底多重要**（按代码核对）：Wave 2 的 EOD 信号自动化不读 `ref_dividend`，撮合柱与信号算术用 `adj_factor` 复权价；读 `ref_dividend` 的是回测取数（`_lake_backtest_provider`，公司行为现金流）、告警评估器、质量检查与日历事件。也就是说，缺一晚分红公告并不改变当晚选出来的信号，阻断它保护的是「同一条链路里会用分红的那部分」。这正说明一刀切的阻断范围过宽。
+- **真正的不一致**：权限类失败被归为 `optional_skip`，信号照常；瞬时网络错误却挡住全部信号。同一个数据集，两种失败一个放行一个阻断，而放行的那种反而更持久。
+- **业界做法**：把「上游失败」按输入对下游的必要性分级，而不是一刀切。编排器与测试框架都把它做成显式声明——Airflow 的默认规则是「所有上游成功才跑」，上游失败时下游进 `upstream_failed`；要让下游容忍某个上游失败，得单独给它一条触发规则（官方文档：[Tasks · Trigger Rules](https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/tasks.html)）。dbt 的数据测试逐条声明 `severity: error | warn`，`warn` 只记警告不阻断（官方文档：[severity, error_if, warn_if](https://docs.getdbt.com/reference/resource-configs/severity)）。共同的形状是：必需输入缺失就阻断下游并告警，非必需输入缺失则带标记继续、事后补数；「必需」必须逐项声明，下游要能看出自己用的是不完整数据。另一条共识是阻断之后要有补发路径，否则一次瞬时故障等于永久丢掉一晚的信号。（检索工具额度 12-30 才重置，这两处是直接抓官方文档页核对的；「共识」部分来自通用实践，没有另行取证。）
+- **推荐**：(b) 的完整版——分红补拉失败继续阻断当晚信号，但把 Wave 3 / Wave 4 里重试成功的结果接回信号触发（补发），并且和权限类失败统一成同一条规则：凡影响复权与可成交性的数据集（行情、复权因子、涨跌停、交易日历）缺失一律阻断；分红公告单独归一类，失败即阻断加补发，不允许静默放行。理由：现在没有「带标记继续」的下游表达——信号和回测看不出自己缺了分红；在没有这个标记之前放行，等于用不完整数据出信号而无人知道。等有了「输入不完整」的标记，再考虑把分红降级为非必需。(a) 不推荐，它回到基线的吞错放行；(c) 只对旧日期放行，判断成本高且仍缺补发。
