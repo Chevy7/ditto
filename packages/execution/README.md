@@ -1,25 +1,12 @@
-# Ditto Execution
+# `packages/execution`（`ditto_execution`）
 
-> 包级约束见 [AGENTS.md](AGENTS.md)；全局边界见 [架构快速参考](../../docs/architecture/agent-context-pack.md)。
+交易执行与账本持久化平面：负责目标差量执行计划（`ExecutionPlanner`）、`affordable_buy_quantity` 资金闸、A 股交易现实规则（T+1/涨跌停/分段费率）、Paper 模拟会话及 `workstation.sqlite` 单事件账本与交割单导入对账。
 
-**版本**: v0.1.0 | **日期**: 2026-06-04 | **状态**: 稳定
+本目录作为根单包 Python 工程（[`pyproject.toml`](../../pyproject.toml) `hatchling`）的逻辑能力平面之一，模块依赖方向与公开接口由根 [`tach.toml`](../../tach.toml) 机器强制。
 
-## 概要
+## 规范与验证
 
-交易执行 — 订单管理（OMS Lite）、券商网关抽象、执行现实模拟（费用/滑点/交收）、审计与对账。
-
-## 核心子域
-
-| 子域 | 职责 |
-|------|------|
-| orders | OMS Lite — FSM 状态机、Journal、双 ID 追踪 |
-| fills | 成交处理与匹配 |
-| broker | 券商网关 Protocol + PaperGateway 实现 |
-| reality | 费用/滑点模型，执行现实模拟 |
-| audit | 执行审计日志 |
-| storage | SQLite 持久化存储 |
-| reconciliation | 对账与差异检测 |
-
-## 相关文档
-
-- [AGENTS.md](AGENTS.md) — 详细架构规则与导入约束
+- 局部约束与不变量：[AGENTS.md](AGENTS.md)
+- 根包公共 API 清单：[public-api.md](../../docs/architecture/public-api.md)
+- 跨包放置与边界：[架构快速参考](../../docs/architecture/agent-context-pack.md)
+- 定向测试：`uv run --no-sync pytest packages/execution/tests` · 边界检查：`task arch-check`

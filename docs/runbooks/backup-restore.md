@@ -1,6 +1,6 @@
 # 工作站分级热备与恢复 Runbook
 
-> 适用范围：Ditto 单机工作站全部 3 套纯净 SQLite 数据库（`workstation.sqlite`、`reference.sqlite`、`lake_catalog.sqlite`）与附件/产物的在线热备、校验、迁移和安全恢复。详细策略与存储边界参见 [ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) 与 [工作站备份配方](../operations/workstation-backup-recipe.md)。
+> 适用范围：Ditto 单机工作站全部 3 套纯净 SQLite 数据库（`workstation.sqlite`、`reference.sqlite`、`lake_catalog.sqlite`）与附件/产物的在线热备、校验、迁移和安全恢复。详细策略与存储边界参见 [ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) 与 [运维总手册](ops-manual.md)。
 
 ## 1. 五域目录与恢复单元
 

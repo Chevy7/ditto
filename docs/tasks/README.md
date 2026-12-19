@@ -1,0 +1,68 @@
+# Ditto 开发任务台账（`docs/tasks/`）
+
+仓内轻量任务规格与执行队列唯一入口（规则见 [任务记录约定](../agents/issue-tracker.md)，状态标签见 [triage-labels.md](../agents/triage-labels.md)，横向设计标准见 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)）。
+
+- **当前队列收敛状态**：全仓共 **12 张活跃 `ready-for-agent` 票据**（`0` 张 `backlog`、`0` 张 `needs-triage`）。
+- **编号水位**：历史与现行编号已使用至 `local-219`；新建票面从 **`local-220`** 起递增，禁止复用已退役编号。
+- **历史票据回溯基线**：2026-12-19 全仓大清洗与架构/契约治理定稿（完成并关闭 `local-210`）已将全部已合入主干、已被 ADR 0021–0024 取代、已并入主线规格或按 `wontfix` 关闭的 208 份历史票据（原 `docs/evidence/734-local-handoff/`）退出当前工作树，历史原文可通过 `git show 782f3a22c:docs/evidence/734-local-handoff/local-tickets/local-<NNN>.md` 精确查阅。
+
+---
+
+## 一、主线一（Phase G1）：Data Lake v2 全表数据保证加固、双层懒下推与表/列英文规范化封板（5 票 · 当前最高优先级）
+
+权威规范见 [数据平台权威手册 v3.1](../../packages/data/docs/data-manual.md) 与 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)，实盘审计基线见 [2026-12-19 26 表核验与 SLA 矩阵](../evidence/2026-12-19-lake-v2-26-table-audit/README.md)。按 `local-213 → local-214 → local-215 → local-217` 严格串行推进（完成后即可在独立运行窗口一键启动 `--start-year 2010` 16 年全史回补）：
+
+| 票号 | 标题 | 标签 / 当前状态 | 依赖与排期说明 |
+| --- | --- | --- | --- |
+| [local-212](tickets/local-212.md) | Data Lake v2 全 26 表数据保证加固、Tushare 规范对齐与 `smart_holder_trade` 治理总纲规格 | `ready-for-agent` · 总纲父票 | 无阻塞；统领 Batch A/B/C 三批实施与 `2014–2015` 试回补终验 |
+| [local-213](tickets/local-213.md) | **Batch A（P0）**：`smart_holder_trade` 端到端闭环、实盘 P0 止血（含 `base_share×10000`、FRED `%×0.01`、`strict=True` L1）与 `PRE_OPEN` 可见性对齐 | `ready-for-agent` · **当前唯一主线 Frontier** | 无阻塞；合入后重刷本机 2026 全 26 表通过 SLA 矩阵 |
+| [local-214](tickets/local-214.md) | **Batch B（P1）**：ETF / 事件表 / 期指基差官方字段对齐、DQ YAML 全量重写、公共底座 fail-closed 与波次补跑/并发写锁加固（含 `local-206` B3） | `ready-for-agent` · 待认领 | Blocked by [local-213](tickets/local-213.md) |
+| [local-215](tickets/local-215.md) | **Batch C（P1/P2）**：财报修订 PIT / TTM 数学深化、15000 积分跨资产补齐、LEAN 双价模态 `raw_close`、ArcticDB/Polars `scan_parquet` 双层读取、双源核验与 `2014–2015` 试回补 | `ready-for-agent` · 待认领 | Blocked by [local-214](tickets/local-214.md) |
+| [local-217](tickets/local-217.md) | **Phase G1 封板**：全 27 表 `<domain>_<entity>_<grain>` 表名与全湖 50+ 字段金融英文规范化、`smart_pledge_margin` 拆表及 OpenBB 式 `LakeFieldContract` Arrow 血缘元数据 | `ready-for-agent` · 离线 `<5s` 零重拉切换 | Blocked by [local-215](tickets/local-215.md)；解锁 `2010–2026` 16 年全史回补与 [local-218](tickets/local-218.md) |
+
+---
+
+## 二、主线二（Phase G2–G3）：后端深模块/SQLite `v6` 净化与 Pre-`v0.1.0` `/api/v1` 契约一次性封板（2 票）
+
+卡在 `Stage S2/S3` 前端重写 17 条路由与 `v0.1.0` 首次打 Tag 之前，彻底消除跨库巨石、微观手数缺陷、僵尸表/僵尸端点、`*_pct` 100× 量纲炸弹与全栈 `v2`/`v3` 命名债：
+
+| 票号 | 标题 | 标签 / 当前状态 | 依赖与排期说明 |
+| --- | --- | --- | --- |
+| [local-218](tickets/local-218.md) | **Phase G2**：后端深模块归位、五域存储接缝正交拆分（拆 `StateControlStore`）、Nautilus 式 `InstrumentMicrostructure`（修科创 `200+1`/北交 `100+1`）与 `workstation.sqlite` `v6` `STRICT` 净化去版本化（`G2A → G2B → G2C`） | `ready-for-agent` · 待排期启动 | Blocked by [local-217](tickets/local-217.md) |
+| [local-219](tickets/local-219.md) | **Phase G3**：Pre-`v0.1.0` `/api/v1` 接口契约一次性净化 — 清退 44 个零消费端点与前端 2,590 行僵尸 `src/types`、Google AIP-140 量纲统一、正交 URL 资源树去版本化、统一 `QueryClock`/`Idempotency-Key` 与 RFC 9457 `422` 明细（`G3A → G3B → G3C`） | `ready-for-agent` · 待排期启动 | Blocked by [local-218](tickets/local-218.md)；完成后前端重构零契约返工 |
+
+---
+
+## 三、主线三（Phase G4 · Stage S2–S5）：V15 空间建筑重构、29 表多资产 SOTA 与个人实盘信任闭环（4 票）
+
+总纲见 [V15 视觉工艺重构与量化 SOTA 终局收口蓝图](../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)（Stage S1 `local-201` 已于 PR #69 合入收官）。在 `local-219` 契约封板后，`Stage S2 → S3`（前端主线）与 `Stage S4`（后端多资产主线）可并行或依序推进，最终汇合于 `Stage S5` 收官并打 `v0.1.0` Tag：
+
+| 票号 | 标题 | 标签 / 当前状态 | 依赖与排期说明 |
+| --- | --- | --- | --- |
+| [local-202](tickets/local-202.md) | **Stage S2**：V15 空间建筑与排印大重构 — 前端四大底座、FSD `src/entities/`、`queryOptions+select` ViewModel、去 `v2`/`v3` 化与 6 大高频核心工作台（`S2A → S2B → S2C`，含 `local-206` B8/B10/B11） | `ready-for-agent` · 待排期启动 | Blocked by [local-219](tickets/local-219.md) |
+| [local-203](tickets/local-203.md) | **Stage S3**：V15 其余 11 页全覆盖收口、`ChartCockpit` 5.3+ 升级、冲刺测试正名与全 17 路由视觉像素门禁（`S3A → S3B → S3C`，含 `local-206` B7/B9） | `ready-for-agent` · 待排期启动 | Blocked by [local-202](tickets/local-202.md) |
+| [local-204](tickets/local-204.md) | **Stage S4**：真多资产（`cb_bars_daily` + `rate_exchange_repo_daily` 29 表）、LEAN 五段式 `StrategyDecisionCore`、Beancount/PP 式 `PositionLot` 批次账与交割单行指纹去重及批量冷启动（`S4A → S4B → S4C`，含 `local-150`/`155`） | `ready-for-agent` · 待排期启动 | Blocked by [local-218](tickets/local-218.md)、[local-219](tickets/local-219.md) |
+| [local-216](tickets/local-216.md) | **Stage S5**：个人实盘决策信任闭环 — 分层数据可信度胶囊、`Manual`/`Paper` 派息与 `财税〔2015〕101号` FIFO 红利税、TWR+XIRR 双收益与 7 项资金守恒（含 `local-206` B2 原始价回撤重放）、`09:20` 竞价复核、整手诊断与代际重算 Diff | `ready-for-agent` · 终局收官票 | Blocked by [local-203](tickets/local-203.md)、[local-204](tickets/local-204.md) |
+
+---
+
+## 四、独立工程微修复（1 票 · 零主线耦合，可随时独立小 PR 收口）
+
+| 票号 | 标题 | 标签 / 当前状态 | 范围说明 |
+| --- | --- | --- | --- |
+| [local-169](tickets/local-169.md) | `task verify-push -- --full` 在零变更范围（如游离发布检出）上静默跳过而非执行完整阶梯 | `ready-for-agent` · 独立可随时认领 | `tooling/agent_harness/runner.py` `verify_paths()` 约 20 行改动 + 单测，与业务主线无任何代码冲突 |
+
+---
+
+## 五、2026-12-19 候选池并入与关闭裁决留档
+
+2026-12-19 大清洗复核出的剩余候选票据已按维护者裁决全部吸收进主线规格或正式关闭，不再保留碎片跟进票：
+
+- **`local-206`（`local-201` 评审残余 10 个 B 项，已拆分并入 + 关闭）**：
+  - `B3`（`wave2_signal_automation.py` 回撤行情查询异常静默吞错）→ 并入 [local-214](tickets/local-214.md) `D2` / `T2.2`；
+  - `B8`（三份末端标签防碰撞求解器合一）、`B10`（`useInstrumentSearchOptions` 种子 ID 主表名称解析）、`B11`（顶栏健康胶囊 `dataUpdatedAt` 与标的页身份陈旧提示）→ 并入 [local-202](tickets/local-202.md) `S2A`；
+  - `B7`（全站剩余 ~30 处 `error.message` 统一接入 `describeApiError` 中文兜底）、`B9`（三份 17 路由清单单源化）→ 并入 [local-203](tickets/local-203.md) `S3C`；
+  - `B2`（`Paper` 自动入账公司行为并将策略回撤扫描切回未复权收盘价 + 完整账本重放）→ 并入 [local-216](tickets/local-216.md) `D2` / `T2`；
+  - `B5`（内部降级字段 dataclass 轻微重复）、`B12`（`n3` 测试夹具双时钟无跨断言）、`B13`（中间件关联响应头在 [local-219](tickets/local-219.md) `G3C` 统一声明）→ 旧票关闭删除。
+- **`local-155`（T+0 隔夜未成交买单余量致清仓卖单被 `NoShortSellCheck` 误拒）** & **`local-150`（`target_diff.py` 最小调仓门槛、同日整手+零股合并单笔计佣与低现金碎单负现金守卫）** → 一并吸收进 [local-204](tickets/local-204.md) `S4A` 执行计划器边界收敛。
+- **`local-158`（通用日志脱敏正则 `\?[^\s'\"<>]+` 保守擦除紧贴半角问号后的报错后缀）** → 按安全优先原则 `wontfix` 关闭。

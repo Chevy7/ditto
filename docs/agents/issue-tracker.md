@@ -1,55 +1,31 @@
-# Issue tracker：本地记录（GitHub 恢复前）
+# 任务记录约定（`docs/tasks/` 仓内规格台账）
 
-## 当前模式（2026-11-17 用户指示）
+## 当前权威模式（2026-12-19 收敛定案）
 
-GitHub 恢复前，issue、spec、wayfinder 地图、决策、依赖与交接全部使用本地 Markdown。[本地记录入口](../evidence/734-local-handoff/README.md)是当前任务索引，票面沿用其 `local-tickets/` 目录与 `local-NNN` 编号。新票创建前读取现有编号，按最大编号递增；若只有历史提及而无票面，先核对，避免复用身份。
+项目采用仓库内轻量 Markdown 台账 [`docs/tasks/`](../tasks/README.md) 作为开发任务规格、执行顺序、依赖与交接的唯一事实源，与代码、契约及 ADR 同仓版本化演进：
 
-技能要求 publish/fetch/claim/resolve 时在本地完成，不反复重试 GitHub，不将远端不可用当成本地规划与规格工作的阻塞。旧 GitHub 编号保留为历史关联；没有本地正文的远端票注明未知，不推断其当前内容或状态。研究与设计正文仍放仓库所属文档目录，票只链接，不复制持续维护的知识正文。
+- **索引总表**：[`docs/tasks/README.md`](../tasks/README.md) 只保留当前活跃主线与待裁决候选池，不堆叠已完结历史地质层。
+- **票面目录**：`docs/tasks/tickets/local-NNN.md`。新建票面前核对当前编号水位（`local-001..219` 已被占用，新票从 **`local-220`** 起递增，禁止复用旧编号）。
+- **生命周期**：任务全部批次合入 `main` 并完成验收后，在总表核销并将已完结历史票面退出工作树（由 Git 提交历史永久留存可查），保持 `docs/tasks/` 极高信噪比。
+- **知识分离**：长期有效的设计规范、数据手册、运维手册与架构取舍分别写入 `docs/architecture/`、`docs/adr/`、`docs/design/`、`docs/runbooks/` 与包级文档；任务票只记录本批实施规格、验收判据与裁决，不复制长期维护的知识正文。
 
-每张新票记录标题、状态、标签、负责人、父票/关联票、阻塞依赖、创建与更新时间、GitHub 同步状态与 URL（未同步写“无”）。评论/裁决/交接按日期追加。`ready-for-agent` 表示规格可交接；状态与依赖另列，不能代表实现或验收完成。
+## 票面字段与标签约定
 
-本地 wayfinder 以 `wayfinder:map` 票为索引，研究/决策票保留对应 type 标签。用明确的父票与 `Blocked by` 表示关系，认领写入负责人；frontier 为开放、无开放 blocker、未认领的子票。已完成研究通过日期记录结论并链接报告。实施规格与研究地图区分，地图转规格后归档，不把实施结果标成已完成。
+每张票面顶部记录：
 
-GitHub 恢复后按以下顺序补同步：
+- 本地 ID（`local-NNN`）、状态、标签（映射见 [triage-labels.md](triage-labels.md)）、负责人
+- 父票/子票/关联文档、`Blocked by` 阻塞依赖、创建与更新日期
 
-1. 查询现有 issue 去重，核对权限与远端真实状态；以本地 ID、标题和关联身份匹配。
-2. 先建立/匹配地图、规格和子票，再建立原生父子与 blocking 关系；转录标签、负责人和裁决/交接记录。
-3. 将真实 URL 回填各本地票。逐项验证后记录同步时间；本地记录保留作追溯，不因一次创建成功就删除。
-4. 明确记录恢复后的权威 tracker 切换日期，随后在 GitHub 维护任务状态。同步不自动 commit、push、merge，也不把本地验证记成远端 CI 成功。
+关键语义：
 
-本次只切换记录方式，Git、CI、发布和真实数据操作仍按当前 AGENTS 与交付约定执行；历史本地交接 playbook 不能被视为新的合并授权。
+- `ready-for-agent` 表示规格与测试边界已定稿可交接实施，不代表已实现或已验收；
+- **Frontier** 为当前活跃主线中开放、无未决 `Blocked by`、未认领的首张实施票；
+- 同一任务跨会话交接时，在对应票面末尾按日期追加简短交接记录（当前分支、基线/HEAD SHA、PR 链接、已跑验证命令与未决阻塞），不另建平行进度文件。
 
-## GitHub 恢复后的操作参考
+## GitHub 协作分工
 
-目标仓库为 [Chevy7/ditto 的 GitHub Issues](https://github.com/Chevy7/ditto/issues)。以下 CLI 约定在恢复并完成 tracker 切换后适用。
+目标远端仓库为 [`Chevy7/ditto`](https://github.com/Chevy7/ditto)：
 
-### Conventions
-
-在此仓库的 worktree 内运行 `gh`，由 Git remote 确定目标仓库；在其他目录运行时显式指定 `--repo Chevy7/ditto`。
-
-- 创建：`gh issue create --title "..." --body-file <body.md>`。
-- 读取：`gh issue view <number> --json number,title,body,labels,comments`。
-- 列表：`gh issue list --state open --json number,title,body,labels,comments`，按需添加 `--label` 或调整 `--state`；完整扫描时处理分页或显式设置足够的 `--limit`。
-- 评论：`gh issue comment <number> --body-file <comment.md>`。
-- 添加或移除标签：`gh issue edit <number> --add-label "..."` / `--remove-label "..."`，标签映射见 [triage-labels.md](triage-labels.md)。
-- 关闭：`gh issue close <number>`；需要说明时先发布评论。
-- 多行正文先写入文件，再通过 `--body-file` 传入，保留实际换行。
-
-恢复并切换为 GitHub 后，skill 要求 “publish to the issue tracker” 时创建 GitHub issue；要求 “fetch the relevant ticket” 时读取该 issue 的正文、标签与评论。当前本地模式按上文处理。
-
-### Pull requests as a triage surface
-
-**PRs as a request surface: no.**
-
-GitHub 的 issue 与 PR 共用编号。引用只给出 `#number` 且类型不明时，先确认资源类型；PR 使用 `gh pr view <number> --comments` 和 `gh pr diff <number>` 读取。
-
-### Wayfinding operations
-
-供 `wayfinder` 使用：
-
-- **Map**：一个标记为 `wayfinder:map` 的 issue，正文包含 Notes、Decisions-so-far 与 Fog。
-- **Child ticket**：每个 ticket 单独建立 issue，标签为 `wayfinder:<type>`，type 为 `research`、`prototype`、`grilling` 或 `task`。用 `gh issue edit <child> --parent <map>` 关联为 GitHub sub-issue；不可用时在 map 中维护 task list，并在 child 正文顶部写 `Part of #<map>`。
-- **Blocking**：优先使用 GitHub 原生 issue dependencies。添加阻塞关系用 `gh issue edit <child> --add-blocked-by <blocker-number>`。不可用时在 child 正文顶部写 `Blocked by: #<n>, #<n>`。
-- **Frontier**：按 map 顺序遍历其开放 child，选第一个未分配且无开放 blocker 的 ticket；通过 `gh issue view <number> --json state,assignees,subIssues,blockedBy` 读取关系，逐一确认 blocker 已关闭；文本关系同样检查引用的 blocker。
-- **Claim**：开始工作前运行 `gh issue edit <number> --add-assignee @me`。
-- **Resolve**：评论记录结果，关闭 child，再用 `gh issue edit <map> --body-file <updated-map.md>` 更新 map 的 Decisions-so-far，保留原正文并追加摘要和链接。
+- **Pull Requests 与服务端门禁**：所有代码与文档交付均通过独立分支发起 GitHub PR，由服务端 `ditto-main` Ruleset 强制等待 `CI gate` 与适用 `Deep CI gate` 全绿及评审线程闭合后由维护者合并（详见 [交付约定](../engineering/development-workflow.md) 与 [Actions 治理](../../.github/workflows/README.md)）。
+- **PR 与任务关联**：PR 标题与正文显式注明对应 `local-NNN` 编号及逐项验证证据。PR 本身不替代任务规格（**PRs as a request surface: no**）。
+- **GitHub Issues（可选辅助）**：日常内部研发以 `docs/tasks/` 为权威入口；未来若需对外跟踪社区反馈或公开里程碑，可按需使用 `gh issue`（在仓库内运行自动绑定 `Chevy7/ditto`，标签同 [triage-labels.md](triage-labels.md)）。

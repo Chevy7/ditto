@@ -14,7 +14,7 @@ Ditto 将 CI、安全、分片时长维护与发布证据分成职责明确的�
   - PR 阶段与 `ci.yml` 并行触发；纯文档与纯技能/`AGENTS.md` PR 无适用深度车道，`deep-gate` 快速放行（不跳过、不悬挂），后端/Web/全栈 PR 按适用范围并行运行 `system-e2e` / `container-smoke` / `security-full`；
   - `platform-smoke`（仅 `macos-15`；仅在非纯文档/非纯技能的 `main` push、周度 schedule 或 `workflow_dispatch` 运行，纯文档/纯技能主干推送直接跳过 macOS 巡检；按 Playwright 版本钉死 WebKit 缓存，执行 `task platform-native-test` + `task platform-backend-unit` + `task platform-api-smoke` + macOS WebKit 烟测；已移除无消费者的废弃 `libomp` 安装步骤；Windows 一路已于 2026-12-10 移除）；
   - 共享 `deep-web-build`（单次构建 `apps/web/dist` 供 `system-e2e` 与 `container-smoke` 复用）；
-  - `system-e2e`（11 条全栈 Playwright 旅程，100% 覆盖 16 权威路由与 Dark/Light `@axe-core/playwright`；当 `needs-backend-capacity == 'true'` 时在同一 job 内运行 `@pytest.mark.capacity` 慢测试）；
+  - `system-e2e`（11 条全栈 Playwright 旅程，100% 覆盖 17 权威路由与银雾/纯炭 `@axe-core/playwright`；当 `needs-backend-capacity == 'true'` 时在同一 job 内运行 `@pytest.mark.capacity` 慢测试）；
   - `container-smoke`（`workspace: python`，消费 `deep-web-build` 工件并复用 `ditto-ci` BuildKit GHA 缓存，仅 `main` push 写回缓存、PR/定时/非主干 dispatch 走 `--buildx-cache-read-only`；经 `deploy/docker/Dockerfile` 离线构建单包 `ditto` wheel 与内嵌静态 Web 的 distroless 镜像，完成非 root Trivy `:ro` 扫描/SBOM/`/readyz` + 静态 Web 烟测）；
   - `security-full`（调用 `security.yml` 执行 CodeQL）。
   - 周度 schedule（周一 01:11 UTC）强制全量，深度层不会被路径选择永久跳过；`deep-gate` 权限为 `{}`，`timeout-minutes: 5`。
@@ -63,7 +63,7 @@ GitHub 服务端 `ditto-main` Ruleset（单人仓库硬约束，未启用 merge 
   - 深度层：`full-analysis=true, skip-quick=true` → CodeQL（Python、JavaScript/TypeScript、Actions matrix，本地分析+证据工件+Code Scanning 上传）；
   - 周度：`skip-quick=false` 全量强制（gitleaks `--all` 全史 + OSV），另含文档链接检查（`docs-links`）。
 
-## 构建与范围控制面（ADR-0021）
+## 构建与范围控制面（ADR 0022）
 
 根 `Taskfile.yml` + `uv`（单包 `hatchling` + 原生 `tach` 边界）+ `pnpm`（Node 24）+ `tooling/agent_harness/impact_scope.py`（原生 `tach` Python 影响图与 Web dependency-cruiser）构成唯一本地与 CI 控制面；路径分类与 fail-closed 验证范围升级由 `tooling/agent_harness` 单源承担；历史范围回放命令：
 

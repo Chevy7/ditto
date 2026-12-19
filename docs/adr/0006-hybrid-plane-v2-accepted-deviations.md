@@ -2,7 +2,7 @@
 
 > **[历史参考]** 本文档记录架构演进过程中的决策，包名引用可能已过时。当前包名请参考 AGENTS.md。
 
-**状态**: 已接受
+**状态**: Superseded by [ADR 0021](0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)
 **日期**: 2026-04-03
 **决策者**: 架构团队
 **相关 ADR**: [ADR 0002](0002-monorepo-structure.md), [ADR 0004](0004-domain-layer-subdomains.md)

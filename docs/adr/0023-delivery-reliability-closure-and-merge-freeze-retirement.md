@@ -75,6 +75,6 @@
 
 ## 相关决策与执行规格
 
-- 总纲执行规格：[local-187](../evidence/734-local-handoff/local-tickets/local-187.md)
-- 四批次细化子票：[local-188](../evidence/734-local-handoff/local-tickets/local-188.md)（收尾 1） · [local-189](../evidence/734-local-handoff/local-tickets/local-189.md)（收尾 2） · [local-190](../evidence/734-local-handoff/local-tickets/local-190.md)（收尾 3） · [local-191](../evidence/734-local-handoff/local-tickets/local-191.md)（收尾 4）
+- 总纲执行规格：`local-187`
+- 四批次细化子票：`local-188`（收尾 1） · `local-189`（收尾 2） · `local-190`（收尾 3） · `local-191`（收尾 4）
 - 前置架构决策：[ADR 0022](0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) · [ADR 0021](0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)

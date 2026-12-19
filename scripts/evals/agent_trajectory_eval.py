@@ -28,7 +28,7 @@ from typing import Any, NamedTuple
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MANIFEST = Path(__file__).with_name("tasks.json")
 _NODE_MODULES_REL_PATHS = ("node_modules", "apps/web/node_modules")
-_STRIP_EVAL_PATHS = ("scripts/evals", "docs/evidence/734-local-handoff")
+_STRIP_EVAL_PATHS = ("scripts/evals", "docs/evidence/734-local-handoff", "docs/tasks")
 _STATIC_RESTORE_FILES = frozenset(
     {
         "tach.toml",

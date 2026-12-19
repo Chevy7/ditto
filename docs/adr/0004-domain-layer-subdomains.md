@@ -1,6 +1,6 @@
 # ADR 0004: Domain Layer 子领域分层定位
 
-**状态**: 已接受
+**状态**: Superseded by [ADR 0021](0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)
 **日期**: 2026-01-17
 **决策者**: 架构团队
 **相关 ADR**: [ADR 0002](0002-monorepo-structure.md), [ADR 0003](0003-data-storage-strategy.md)
@@ -277,8 +277,8 @@ Foundation Layer (packages/platform/)
 ## 相关文档
 
 - [架构规范](../architecture/README.md)
-- [系统设计](../../docs/design/archive/01_system_design.md)
-- [引擎设计](../../docs/design/archive/03_engine_design.md)
+- 系统设计（历史归档 `01_system_design.md`）
+- 引擎设计（历史归档 `03_engine_design.md`）
 - [ADR 0002: Monorepo 结构](0002-monorepo-structure.md)
 - [ADR 0003: 数据存储策略](0003-data-storage-strategy.md)
 

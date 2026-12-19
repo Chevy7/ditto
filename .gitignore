@@ -1,63 +1,34 @@
 # ===================================================================
-#      通用 Python & 包管理 (Generic Python & Package Management)
+#      Python & 构建输出 (Python, uv & Build Artifacts)
 # ===================================================================
-
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
+*.egg-info/
+*.whl
 
 build/
-develop-eggs/
 dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-# lib/ 来自 Python 构建模板，会误伤已跟踪的 web 源码目录（apps/web/src/lib）
-!apps/web/src/**/lib/
-parts/
-sdist/
-var/
-wheels/
-share/python-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
-MANIFEST
 
-pip-log.txt
-pip-delete-this-directory.txt
-
-# 虚拟环境
-venv/
+# 虚拟环境与工具环境
 .venv/
-env/
-.env/
-ENV/
 .direnv/
-
-# 已退役工具链目录仍保留忽略：旧 worktree 更新后残留的 .pixi/ 不进入
-# untracked 变更集（check-changed 会枚举全部未忽略文件）
+# 已退役工具链残留防护：防止旧外部 worktree 残留进入 untracked 变更集
 .pixi/
 
 # ===================================================================
-#                    缓存目录 (Cache Directories)
+#      Web / Node / Playwright & 缓存目录 (Caches & Tooling)
 # ===================================================================
+node_modules/
+.cache/
 .pytest_cache/
 .ruff_cache/
 .hypothesis/
-.mypy_cache/
 .tach/
 .benchmarks/
-.cache/ditto-dev/
-.cache/ditto-system/
-/node_modules/
 
-# ===================================================================
-#                    测试报告 (Test Reports)
-# ===================================================================
+# 测试与覆盖率报告
 htmlcov/
 .coverage
 .coverage.*
@@ -66,95 +37,74 @@ report.xml
 coverage.xml
 coverage.json
 
-# ===================================================================
-#                    数据文件（混合策略）
-# ===================================================================
+# Playwright 系统与浏览器测试运行产物
+test-results/
+playwright-report/
+blob-report/
+.playwright-mcp/
 
-# 包内数据目录
+# ===================================================================
+#      五域数据与本地运行态 (Data Lake, SQLite & Runtime State)
+# ===================================================================
+/data/
+/datasets/
+/models/
 packages/*/data/
 
-# SQLite 数据库
+# SQLite 数据库与 WAL/SHM 边车
 *.sqlite
 *.sqlite-journal
 *.sqlite-wal
+*.sqlite-shm
 
-/data
-/datasets/
-/models/
-
-# Visual audit 运行输出（writer 默认写入归档树内，报告可按需 git add -f 提交）
-docs/archive/web/reviews/visual-audit/
-/.tmp/
-
-# Turborepo 本地缓存（#526 四条件之二）：默认缓存写共享 worktree 目录，
-# 一律以 --cache-dir/.turbo-local 显式隔离，两者不入库
-.turbo/
-.turbo-local/
-
-# 大型数据文件
+# 大体积列式与模型数据文件（显式豁免已入库的小体量金样测试夹具）
 *.parquet
+!apps/backend/tests/fixtures/model_fold_inputs/*.parquet
 *.h5
 *.hdf5
 *.pkl
 *.pickle
 *.dat
-# 真实数据金样例（#565 W4）：小体量提取提交入库，测试可复现性依赖 fixture 在库
-!apps/backend/tests/fixtures/model_fold_inputs/*.parquet
-
-# CSV/JSON 精确忽略
 /*.csv
-/*.json
-!/package.json
-# Turborepo 图事实源（#538）：根级 json 忽略规则的显式例外
-!turbo.json
+
+# 配置目录本地 JSON 保护（显式豁免版本化事实声明与示例）
 config/**/*.json
 !config/**/*.example.json
-# 维护者确认的 ETF 参考事实声明（#408）：版本化事实，非本地产物
-!config/default/etf_reference.json
-# 维护者确认的 ETF 份额折算声明（#762）：同上，公告为权威口径
 !config/default/etf_share_conversions.json
 
-# ===================================================================
-#                    Jupyter & IPython
-# ===================================================================
-.ipynb_checkpoints
-profile_default/
-ipython_config.py
-
-# ===================================================================
-#                    Web 框架 (Web Frameworks)
-# ===================================================================
+# 日志与本地临时目录
 logs/
 *.log
-instance/
-.webassets-cache
-
-# Django
-local_settings.py
-db.sqlite3
-db.sqlite3-journal
+/.tmp/
 
 # ===================================================================
-#                    开发工具 (Dev Tools & Editors)
+#      编辑器、宿主适配、Worktree 与操作系统 (IDE, Hosts & OS)
 # ===================================================================
 .idea/
 .vscode/
 *.code-workspace
+*.swp
+*.swo
 
-# 本地配置
+# 本地环境变量（敏感凭证严禁入库）
 .env
 .env.*
 !.env.template
-config.local.py
-local.settings.json
+!.env.example
 
-# Docker 部署环境变量(敏感信息)
-.env.local
-deploy/docker/.env.local
+# Agent 宿主配置（仅跟踪受管 hooks/config，忽略宿主本地会话状态）
+.codex/*
+!.codex/hooks.json
+.zcode/*
+!.zcode/config.json
+.zcodeignore
+.impeccable/
 
-# ===================================================================
-#                    操作系统 (Operating Systems)
-# ===================================================================
+# 本地并行工作树与合并备份
+.worktrees/
+.merge-backups/
+
+# macOS / Windows / Linux 系统元数据
 .DS_Store
 .DS_Store?
 ._*
@@ -163,17 +113,3 @@ deploy/docker/.env.local
 ehthumbs.db
 Thumbs.db
 desktop.ini
-.codex/*
-!.codex/hooks.json
-.zcode/*
-!.zcode/config.json
-.cache/ditto-agent-harness/
-.worktrees/
-.merge-backups/
-# Mutmut creates an importable shadow source tree per Python capability package.
-mutants/
-
-.cache/
-# New acceptance runs are local output. Existing tracked evidence stays tracked;
-# promoting a new evidence file requires an explicit, reviewed git add -f.
-/artifacts/

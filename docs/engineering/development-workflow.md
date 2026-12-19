@@ -2,23 +2,11 @@
 
 从[文档入口](../README.md)找到当前 owner；[根 AGENTS](../../AGENTS.md)路由局部约束、
 架构、契约与测试。小任务直接实现并按风险验证；复杂任务只补齐影响结果的规格、依赖
-与决定，复用 Issue 中已确认的测试边界和授权。GitHub 操作见[任务记录约定](../agents/issue-tracker.md)。
+与决定，复用票面中已确认的测试边界和授权。任务规格与追踪见[任务记录约定](../agents/issue-tracker.md)与[`docs/tasks/`](../tasks/README.md)。
 
-## 整改期间的临时交付策略（2026-10-03，已由 #538 及 ADR 0023 收束）
+## 远端双层门禁与服务端保护（ADR 0023）
 
-维护者明确要求：先暂停整个仓库远端 CI，完成本次整改和功能开发，之后统一重构 CI。
-该重构已先按 #538（`cosmos-arc/ditto#538`）恢复双层门禁，并于 2026-12-15 按
-[ADR 0023](../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) 正式退役全局 merge freeze、升级为“PR 并行等待 `CI gate` 与适用 `Deep CI gate` + GitHub 服务端 `ditto-main` Ruleset 硬门禁”，结构与治理记录见
-[Actions 治理](../../.github/workflows/README.md)。
-
-整改期间的有效约定（已随恢复失效，留档）：
-
-- 送审与交付只依赖本地 review 和按风险选取的适用验证，不等待远端检查变绿；
-  保留根 Task、`task verify-push`、本地 hooks、PIT/契约/账本等验证；不得将 CI 暂停
-  写成 CI 通过。实际结果仍绑定提交 SHA、命令和检查范围。
-- 仓库级开关同时暂停了 Actions 驱动的安全扫描与发布工作流；Dependabot 更新可绕过
-  Actions 禁用。
-- 配置前后快照见[CI 暂停记录](../evidence/ci-pause/20261003T050802Z/README.md)。
+仓库远端 CI 按 [ADR 0023](../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) 运行“PR 并行等待 `CI gate` 与适用 `Deep CI gate` + GitHub 服务端 `ditto-main` Ruleset 硬门禁”（早期临时 CI 暂停及全局 `DEEP_LAYER_MERGE_FREEZE` 均已正式退役），详细结构与治理见 [Actions 治理](../../.github/workflows/README.md)。
 
 ## 技能来源与宿主
 
@@ -81,24 +69,9 @@ diff -r /tmp/ditto-matt-skills/skills/engineering/implement /path/to/installed/i
 6. 维护者决定合并。分批任务等待前置 PR 合并再开始依赖批，全部验收成立后才关闭任务。
    本批待合并、整个任务完成是不同状态。
 
-### 覆盖判定变更的存量影响数（2026-11-23，local-095 T1）
+### 数据湖覆盖、非空率 SLA 与可见性变更影响核查
 
-任何修改覆盖判定（`completed_covering_snapshot` 及其各道门）或份额合格判定
-（`FundShareCoverage.qualifies`）的变更，合入前必须附一份**只读的存量影响数**：按数据集
-列出从「已覆盖」翻为「空洞」的日期数。大于零时须同时给出存量迁移或已接受缺口方案；
-没有影响数的变更不送审。夜链修补只枚举必需窗口，窗口外的历史日不会自动补上——
-2026-11-22 与 11-23 两轮收紧各让数千个已有存储行的历史日一夜成洞，逐日重取又必然失败。
-影响数由只读脚本对同一份元数据分别套用新旧两版判定得出，先例见
-[repair 积压根因](../research/data-final-review-2026-11-23/11-repair-backlog-rootcause.md)；
-使用 `ditto ops audit-repair-holes` 对同一只读基线和相同日期范围分别取得新旧结果。
-
-### 数据缺陷复发
-
-按[数据层缺陷家族附录](../research/data-final-review-2026-11-23/09-extensibility.md)
-登记违反的不变量、实际入口、影响范围和原件。首次按现有流程补根因和回归。同族第
-二次复发时开重构票，明确共享判定和退出条件。第三次复发时冻结该入口的局部补丁，
-先完成已立项的根因修复。C 族和 E 族的变更合入前附同一基线下的影响数，列明
-翻转的覆盖、收盘或读回结论及查询工作量。
+任何修改 Data Lake v2 数据集主键、可见性截止（`QueryClock` / `available_at`）、涨跌停与可交易掩码或核心列非空率 SLA（权威规范见 [数据手册 v3.0](../../packages/data/docs/data-manual.md) 与 [26 表 SLA 矩阵](../evidence/2026-12-19-lake-v2-26-table-audit/README.md)）的变更，合入前必须附**只读存量影响核对**：按受影响数据集列出覆盖天数、核心列非空率及 L1/L2 隔离行数的变化；大于零时须同时给出幂等重刷/迁移方案或已确认的合理边界。同类数据层缺陷连续复发时优先收敛至共享采集/DQ/PIT 底座，停止在单表抓手叠加局部启发式补丁。
 
 ### 姊妹票同分支并批 PR（2026-11-11 裁决）
 

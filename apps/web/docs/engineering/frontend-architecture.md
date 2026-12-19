@@ -1,6 +1,6 @@
 # Frontend Architecture
 
-本文件解释机器门禁背后的架构意图。当前源码和配置优先于历史审计；页面合同、`PRODUCT.md`、`DESIGN.md` 与 token 源分别承担产品、页面和视觉事实。
+本文件解释机器门禁背后的架构意图。当前源码和配置优先于历史文档；`PRODUCT.md`、`DESIGN.md` 与 `src/styles/design-tokens/*.css` 分别承担产品范围、界面架构和静态视觉令牌事实源。
 
 ## 依赖方向
 
@@ -18,16 +18,7 @@ workflow 都只消费 public index。
 的新边直接失败。该登记不是新增依赖的捷径：优先把跨域组合迁入 workflow，并在清除旧边时同步缩小
 allowlist。
 
-Strategy governance 是标准示例：`features/strategy` 拥有 governance controls、mutation 和显式
-`StrategyReviewEvidence` props；`features/research` 提供 review packet query；
-`workflows/strategy-governance` 组合两者并把 `ApiError` 归一化为结构化 evidence issue；route 只导入
-workflow public index。packet 缺失、读取失败、bundle hash 非法或 hard gate 阻断时，submit/approve
-必须 fail closed。
-
-Markets 与 Instrument 的跨 feature 页面由 workflows 组合，route 只导入 workflow public index。
-#390 已移除 Data Product 治理 feature；行情查询使用服务端解析的完成快照，
-Instrument 分析保留精确来源与 PIT 约束。Home 继续消费 Markets 的市场上下文 API。
-缺失快照时显示不可用，不回退到 latest 数据。
+跨域组合遵循同一模式：例如今日驾驶舱、市场全景、标的看图或三账户复盘需要串联多个业务 feature（如行情、自选计划、策略信号与账本回执）时，在 `src/workflows/*` 中组合各 feature public API 并统一做错误映射，route 只导入 workflow 或单一 feature 的 public index。查询严格携带全局 `QueryClock(as_of_date, phase)`，缺数或未就绪时显式呈现空态/降级原因，绝不静默回退至未授权数据。
 
 ## 状态与数据
 
@@ -63,9 +54,7 @@ Web 静态架构门禁由三层分工组成（自定义 TS-AST 网络扫描器�
   其余规则为 `generated-schema-imports-stay-in-transport-zones`、
   `generated-runtime-contracts-stay-in-core-api` 与 `legacy-api-client-is-forbidden`。
 - Biome（`pnpm run lint` / `task web-lint`）：`correctness/noUndeclaredDependencies` 禁止使用未在 `package.json` 声明的依赖，覆盖
-  `src` 与全部 `scripts`（遗留脚本豁免
-  formatting/organizeImports 等既有积压，声明检查不豁免；`scripts/agent_harness/**` 与关键门禁
-  脚本保持完整 lint）；`style/noRestrictedGlobals` 禁止 `fetch`/`EventSource`/
+  `src` 与全部 `scripts`；`style/noRestrictedGlobals` 禁止 `fetch`/`EventSource`/
   `XMLHttpRequest`/`WebSocket` 出现在 `src/api`、`src/mocks`、`src/test` 与测试模块之外——
   网络访问只属于传输层与测试。
 - `tooling/quality/frontend_gates.mjs` 正则门（`arch:check`）：`VITE_API_BASE_URL`（生产 API 路由必须来自

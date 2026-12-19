@@ -1,24 +1,12 @@
-# Ditto Features
+# `packages/features`（`ditto_features`）
 
-> 包级约束见 [AGENTS.md](AGENTS.md)；全局边界见 [架构快速参考](../../docs/architecture/agent-context-pack.md)。
+因子与特征计算平面：负责 Factor Lab v2 跨表 Polars 内存表达式 DSL（含 `ext.<name>` 外部信号协议）、可交易/排雷掩码、MAD/行业/CNE6-Lite 6 风格正交化及 IC/分组/衰减统计诊断。
 
-**版本**: v0.1.0 | **日期**: 2026-06-04 | **状态**: 稳定
+本目录作为根单包 Python 工程（[`pyproject.toml`](../../pyproject.toml) `hatchling`）的逻辑能力平面之一，模块依赖方向与公开接口由根 [`tach.toml`](../../tach.toml) 机器强制。
 
-## 概要
+## 规范与验证
 
-因子与表达式计算 — Pratt Parser DSL、因子库（15 类）、物化编排、因子评估（IC/Fama-MacBeth）。
-
-## 核心子域
-
-| 子域 | 职责 |
-|------|------|
-| expression | Expression DSL — lexer/parser/AST/codegen/compiler |
-| factors | 因子库（15 类因子定义） |
-| materialization | 物化计划与缓存管理 |
-| evaluation | 评估指标 — IC/ICIR/Fama-MacBeth/归因分析 |
-| services | 衍生数据服务与发布安全 |
-| storage | 存储适配层 |
-
-## 相关文档
-
-- [AGENTS.md](AGENTS.md) — 详细架构规则与导入约束
+- 局部约束与不变量：[AGENTS.md](AGENTS.md)
+- 根包公共 API 清单：[public-api.md](../../docs/architecture/public-api.md)
+- 跨包放置与边界：[架构快速参考](../../docs/architecture/agent-context-pack.md)
+- 定向测试：`uv run --no-sync pytest packages/features/tests` · `task pit` · 边界检查：`task arch-check`

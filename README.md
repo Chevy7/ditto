@@ -57,7 +57,9 @@ Python 以单一根 `pyproject.toml`（`name = "ditto"`，`hatchling` 后端）�
 | `.github/codecov.yml` | 覆盖率忽略同源配置（权威门禁在 `tooling/quality/coverage_gate.py`，Codecov SaaS 上传已退役） |
 | `tach.toml` / `.pre-commit-config.yaml` | Rust 依赖边界契约 / 提交前质量钩子（Ruff / `ty` / Biome / gitleaks） |
 | `.gitleaks.toml` + `.gitleaksignore` | 秘密扫描配置与已审计误报指纹 |
-| `.knowledge-policy.toml` / `.large-files.toml` / `.redocly.yaml` | 活跃文档哨兵 / 文件大小门 / OpenAPI lint |
+| `.knowledge-policy.toml` / `.redocly.yaml` | 机器输入位置哨兵 / OpenAPI lint |
+| `osv-scanner.toml` / `.trivyignore` | OSV 锁文件豁免与到期控制 / 容器漏洞扫描豁免 |
+| `NOTICE` | 第三方开源归属声明（TradingView Lightweight Charts™） |
 | `.python-version` / `.node-version` / `.task-version` | 解释器与工具版本钉死 |
 | `ty.tests.toml` | 测试代码独立 Astral `ty` 类型检查配置（19 个字面目录，零 baseline） |
 | `.agents` / `.codex` / `.zcode` | 技能源与 Codex/ZCode 宿主 hook 适配 |
@@ -107,7 +109,7 @@ macOS 常驻守护模板见 [deploy/macos/README.md](deploy/macos/README.md)；D
 | `task test-system` | production Web + 隔离真实 API 的 Playwright |
 | `task harness-check` | 根 Agent/Skill/hook 与工具回归 |
 | `task check` | 唯一跨栈快速门；四组静态检查并行，再跑 fast tests |
-| `task ci` | 覆盖率、PIT、prototype、E2E、安全与制品全门 |
+| `task ci` | 覆盖率、PIT、全栈 E2E、安全与双架构发布制品全门 |
 | `task check-changed` | Agent 本地反馈；按模块级影响范围选测试，未知路径 fail closed |
 | `task verify-push` | 送审前对提交范围显式验证；默认按影响范围，`--full` 跑完整阶梯 |
 
@@ -134,7 +136,7 @@ FastAPI 的 side-effect-free app factory 是 API 语义源，提交后的唯一�
 生产进程不依赖 Git checkout、`.git`、`Taskfile.yml` 或 `parents[n]` 推断路径：
 
 - `DITTO_CONFIG_ROOT`：显式配置；
-- `DITTO_STATE_ROOT`：SQLite、账本与运行状态；
+- `DITTO_STATE_ROOT`：五域状态与数据根（`workstation/` RPO=0 用户账本与研究态、`reference/` RPO=0 标的主档与日历、`catalog/` 数据湖编目、`lake/` Zstd Parquet 黄金湖、`runtime/` 瞬态锁与调度水位，详见 [ADR 0024](docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)）；
 - `DITTO_CACHE_ROOT`：可删除缓存。
 
 API 默认只监听 loopback，CORS 使用精确 allowlist。Web 正式制品通过无秘密的
@@ -159,7 +161,8 @@ API 默认只监听 loopback，CORS 使用精确 allowlist。Web 正式制品通
 - Agent 规则：[`AGENTS.md`](AGENTS.md)
 - 架构快速参考：[`docs/architecture/agent-context-pack.md`](docs/architecture/agent-context-pack.md)
 - 边界标准：[`docs/architecture/boundaries-and-abstraction-standards.md`](docs/architecture/boundaries-and-abstraction-standards.md)
-- Monorepo ADR：[`docs/adr/0010-polyglot-monorepo.md`](docs/adr/0010-polyglot-monorepo.md)
+- 关键架构 ADR：[`docs/adr/README.md`](docs/adr/README.md)（[ADR 0021](docs/adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) / [0022](docs/adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) / [0023](docs/adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) / [0024](docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)）
+- 任务台账：[`docs/tasks/README.md`](docs/tasks/README.md)
 - 测试指南：[`docs/engineering/testing.md`](docs/engineering/testing.md)
 - Harness：[`docs/engineering/agent-harness.md`](docs/engineering/agent-harness.md)
 

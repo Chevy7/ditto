@@ -1,6 +1,6 @@
 # 0010 - 联邦式双技术栈 Monorepo
 
-**状态**：Accepted
+**状态**：Amended by [ADR 0022](0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md)（Bun 与 12 子包 `pyproject.toml` 已收敛为 `Node 24 + pnpm 10` 与单一根 `pyproject.toml`）
 
 **日期**：2026-09-04
 

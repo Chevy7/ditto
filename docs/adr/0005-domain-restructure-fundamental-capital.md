@@ -1,6 +1,6 @@
 # ADR 0005: DataHub 域重构 - Fundamental 与 Capital 域拆分
 
-**状态**: 已接受
+**状态**: Superseded by [ADR 0021](0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)
 **日期**: 2026-01-30
 **决策者**: 架构团队
 **相关 ADR**: [ADR 0004](0004-domain-layer-subdomains.md)

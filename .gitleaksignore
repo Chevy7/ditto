@@ -23,16 +23,9 @@ e62366ff3ce3ff25cf78a2912a8920210dec2e9a:apps/web/src/mocks/fixtures/strategy-li
 e62366ff3ce3ff25cf78a2912a8920210dec2e9a:apps/web/src/mocks/fixtures/strategy-live.ts:generic-api-key:237
 e62366ff3ce3ff25cf78a2912a8920210dec2e9a:apps/web/src/mocks/fixtures/strategy-live.ts:generic-api-key:249
 #
-# Current-tree fingerprints (10 live findings from `gitleaks dir` / staged protect).
+# Current-tree fingerprints (3 live findings from `gitleaks dir` / staged protect).
 # These cover reviewed hashes and implementation identifiers while making any new
 # path/rule/line finding fail closed.
 apps/web/src/mocks/fixtures/strategy-live.ts:generic-api-key:158
 apps/web/src/mocks/fixtures/strategy-live.ts:generic-api-key:236
 apps/web/src/mocks/fixtures/strategy-live.ts:generic-api-key:248
-docs/design/archive/05_observability.md:generic-api-key:278
-docs/evidence/personal-workstation/validation/backend.json:generic-api-key:13
-docs/evidence/personal-workstation/validation/frontend.json:generic-api-key:13
-docs/evidence/r3/20260803T142442Z-live/manifest.json:generic-api-key:282
-docs/evidence/r3/20260803T142442Z-live/manifest.json:generic-api-key:296
-docs/evidence/r3/20260803T142442Z-live/manifest.json:generic-api-key:308
-docs/evidence/workstation-baseline-20260831.json:generic-api-key:48

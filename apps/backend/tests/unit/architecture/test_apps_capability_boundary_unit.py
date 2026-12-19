@@ -91,9 +91,6 @@ def test_tach_toml_enforces_exact_apps_host_and_registry_composition_boundaries(
     assert _capability_deps(deps["ditto_apps.registry.infra.risk_persistence"]) == {
         "ditto_risk.continuous_gate",
     }
-    assert _capability_deps(
-        deps["ditto_apps.registry.live.q4_live_account_acceptance_store"]
-    ) == {"ditto_execution.storage.sqlite.account_journal"}
 
 
 def test_repo_tach_check_passes_with_zero_violations_and_non_empty_scan() -> None:

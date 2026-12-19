@@ -1,34 +1,25 @@
-# Ditto Web
+# Ditto Web（`apps/web`）
 
-Ditto 的 React 单页应用。它是根 monorepo 的 pnpm workspace，由根 Task/uv 统一编排，
-通过提交的 OpenAPI 3.1 快照与本地 FastAPI API 协作。
+Ditto Workstation V15 的 React 单页应用。作为根 monorepo 的 pnpm workspace 成员，由根 `Taskfile.yml` 统一编排，通过提交入库的 OpenAPI 3.1 快照（`contracts/openapi/v1.json`）与本地 FastAPI 后端类型安全协作（亦可由 `ditto serve --web-dist apps/web/dist` 单进程同源托管）。
 
-## 技术边界
+## 技术栈与边界
 
-- React 19、TypeScript 7、Vite 8、Tailwind CSS v4。
-- TanStack Router/Query、Zustand、Vitest、Playwright、Biome。
-- `openapi-fetch` 绑定 `src/api/generated/schema.d.ts` 中的 `paths`，并用同一快照生成的
-  `src/api/generated/operation-contracts.ts` 在运行时核验 operation 状态码和响应媒体类型；feature adapter
-  将 HTTP DTO 转为 view model，组件不直接消费 generated 类型。
-- pnpm 10（运行于 Node 24）是唯一 JavaScript 包管理器；唯一锁文件位于仓库根 `pnpm-lock.yaml`，安装策略见 `pnpm-workspace.yaml`。
-- 正式静态制品从 `ditto-runtime-config.json` 读取无秘密运行配置，不以编译期
-  `VITE_API_BASE_URL` 固化生产 API，也不默认部署到任何公共云。
+- React 19、TypeScript 7 (`tsgo`)、Vite 8、Tailwind CSS v4、TradingView Lightweight Charts 5.x。
+- TanStack Router / TanStack Query、Zustand、Vitest、Playwright、Biome。
+- `openapi-fetch` 绑定 `src/api/generated/schema.d.ts` 中的 `paths`，结合 `src/api/generated/operation-contracts.ts` 在运行时核验状态码与响应媒体类型；feature adapter 将 HTTP DTO 映射为 view model，UI 组件不直接消费 generated DTO。
+- `Node 24 + pnpm 10` 是唯一前端运行时与包管理器；唯一锁文件位于仓库根 `pnpm-lock.yaml`（`onlyBuiltDependencies: []` 严格隔离）。
+- 正式构建产物通过无秘密的 `ditto-runtime-config.json` 获取 API origin，严禁编译期硬编码 `VITE_API_BASE_URL` 或在生产包启用 mock。
 
-依赖方向由根 `dependency-cruiser` 门禁执行：
+依赖方向由 `dependency-cruiser` 机器强制：
 
 ```text
-app/routes → workflows → feature public APIs → shared → ui/lib
-feature api adapters → typed src/api
+routes → workflows → feature public APIs → shared domain/chart components → components/ui + lib
+feature api adapters → typed src/api → contracts/openapi/v1.json
 ```
-
-feature 间不做 deep import；跨 feature 行为进入 `src/workflows`。
-例如，`workflows/market-context` 将 Data Product certification evidence 解析为 exact snapshot scope，
-再调用 Markets 的显式 scope API；`workflows/home-dashboard` 将该 loader 注入 Home，Markets 页面也只在
-workflow 层消费同一编排。`features/markets` 和 `features/home` 都不反向定位 workflow 实现。
 
 ## 开发与验证
 
-从仓库根执行：
+从仓库根目录执行跨栈权威入口：
 
 ```bash
 task bootstrap
@@ -38,32 +29,32 @@ task check-contract
 task test-system
 ```
 
-仅开发 Web 叶子任务时，可在本目录执行：
+仅调试前端叶子脚本时，可在本目录执行：
 
 ```bash
 pnpm run lint
 pnpm run type
+pnpm run arch:check
+pnpm run audit:routes
+pnpm run audit:tokens
 pnpm run test:unit
-pnpm run test:prototype-dom
+pnpm run test:scripts
 pnpm run build
 ```
 
-这些 pnpm scripts 不定义跨栈 DAG；跨栈完成标准始终以根 Task/uv 任务为准。
-
-## 目录
+## 目录结构
 
 ```text
 src/
-├── api/             # typed transport、运行配置、generated schema
+├── api/             # typed transport、runtime-config、generated OpenAPI schema/contracts
 ├── workflows/       # 跨 feature 用例编排
-├── features/        # feature public API、adapter、view 与局部状态
-├── routes/          # TanStack Router composition
-├── components/      # 共享 UI/data-viz primitives
-└── styles/          # OKLCH design tokens、主题和字体
-scripts/             # 受独立 tooling tsconfig 管理的生成/质量叶子工具
-public/              # runtime config 模板与静态资源
+├── features/        # feature public API、adapter、组件与局部状态
+├── routes/          # TanStack Router 17 条权威产品路由装配
+├── components/      # 共享 UI 原语、ChartCockpit 与数据可视化组件
+├── lib/             # 零业务依赖工具函数与 OKLCH 辅助
+└── styles/          # V15 Mist/Carbon 8 层 OKLCH 设计令牌与主题
+scripts/             # 路由树生成、依赖图选测、4 向对比度与包体预算校验脚本
+public/              # runtime-config 模板、MSW worker（仅开发态）与静态资源
 ```
 
-修改本目录前请阅读 [AGENTS.md](AGENTS.md)。跨 API 改动同时遵守
-[契约规则](../../contracts/AGENTS.md)；仓库总体入口见
-[根 README](../../README.md)。
+修改前请先阅读 [AGENTS.md](AGENTS.md)、[PRODUCT.md](PRODUCT.md) 与 [DESIGN.md](DESIGN.md)；跨栈契约变更同时遵守 [`contracts/AGENTS.md`](../../contracts/AGENTS.md)。

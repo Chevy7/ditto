@@ -133,20 +133,11 @@ exclude = [
     ".direnv",
     ".eggs",
     ".git",
-    ".hg",
-    ".nox",
-    ".pants.d",
     ".ruff_cache",
-    ".svn",
-    ".tox",
     ".venv",
-    "__pypackages__",
-    "_build",
     "build",
     "dist",
     "node_modules",
-    "venv",
-    "scripts/learning",
 ]
 
 cache-dir = ".ruff_cache"
@@ -234,7 +225,6 @@ unfixable = []
 "tooling/agent_harness/**/*.py" = ["T201", "S101", "S603", "S607", "D", "ANN"]
 "tooling/dev/*.py" = ["T201", "S603", "S607", "D", "ANN"]
 "tooling/quality/*.py" = ["T201"]
-"apps/backend/tests/scripts/**/*.py" = ["T201", "S101", "S603", "S607", "D", "ANN", "RUF001", "PLR0912", "PLR0915", "E501"]
 "**/cli/*.py" = ["T201"]
 "**/main.py" = ["T201"]
 

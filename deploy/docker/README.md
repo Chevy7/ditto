@@ -45,7 +45,7 @@ DITTO_IMAGE='ghcr.io/chevy7/ditto:v0.1.0@sha256:<digest>' \
 | 变量 | 容器路径 | 用途 |
 |---|---|---|
 | `DITTO_CONFIG_ROOT` | `/opt/ditto` | 包含 `config/<environment>` 的只读配置根 |
-| `DITTO_STATE_ROOT` | `/var/lib/ditto` | 业务数据湖、3 套 SQLite 库（`metadata/`、`trading/`、`state/ditto.sqlite`）与本地热备归档 |
+| `DITTO_STATE_ROOT` | `/var/lib/ditto` | 五域持久状态根：`workstation/`（RPO=0 用户账本与研究态）、`reference/`（RPO=0 证券主档与日历）、`catalog/`（数据湖编目）、`lake/`（Parquet 黄金湖）、`runtime/`（进程锁与调度水位）及本地热备归档（详见 [ADR 0024](../../docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)） |
 | `DITTO_CACHE_ROOT` | `/var/cache/ditto` | 可丢弃缓存 |
 | `DITTO_LOG_DIR` | `/var/log/ditto` | 应用日志 |
 | `DITTO_WEB_DIST_DIR` | `/opt/ditto/web` | 内嵌静态 Web 产物目录（支持 SPA 路由回退与同源 `ditto-runtime-config.json`） |
@@ -56,7 +56,7 @@ DITTO_IMAGE='ghcr.io/chevy7/ditto:v0.1.0@sha256:<digest>' \
 
 - `/` 与所有前端子路由由同进程直接提供静态 `index.html` 与 `/ditto-runtime-config.json`（`apiOrigin: ""`，同源零 CORS）。
 - `/healthz` 表示进程存活并报告真实 `scheduler` / `backup` 特性状态。
-- `/readyz` 真实校验启动完成、config/state/cache、3 套 SQLite 连通性（`metadata_db` / `trading_db` / `state_db`）、APScheduler 心跳与生产数据源凭证；文档占位值不会获得 production readiness。
+- `/readyz` 真实校验启动完成、config/state/cache、3 套 SQLite 连通性（`workstation_db` / `reference_db` / `lake_catalog_db`）、APScheduler 心跳与生产数据源凭证；文档占位值不会获得 production readiness。
 - 根文件系统只读；state、cache、logs 和 `/tmp` 是显式可写边界。
 - `no-new-privileges` 开启，镜像无 root 运行入口。
 

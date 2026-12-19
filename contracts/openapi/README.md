@@ -35,27 +35,27 @@ declare a change compatible; domain semantic changes still require review.
 
 ### Prelaunch workstation API changes
 
-On 2026-12-03 the maintainer approved in-place changes to `/api/v1` for
-[the workstation redesign](../../docs/evidence/734-local-handoff/local-tickets/local-058.md#页面定稿前的-api-变更规划)
-until the first product release. A batch may change, introduce, merge or
-remove operations and fields. Update all current consumers, including both UI
-layouts, in the same candidate. This scope requires neither an old-client
-adapter nor a deprecation window. The first released contract becomes the
-baseline for subsequent compatibility decisions.
+Prior to the first tagged external product release (`v0.1.0`), the maintainer
+approved in-place `/api/v1` contract evolution for Workstation v2 / V15
+features (tracked in [`docs/tasks/`](../../docs/tasks/README.md)). A single
+atomic batch may introduce, merge, refine, or remove operations and fields,
+provided all in-repo consumers (`apps/backend`, `contracts/openapi/v1.json`,
+generated `apps/web/src/api/generated/*`, typed transport, feature adapters,
+and UI views) are updated together in the same PR. No legacy client adapter or
+deprecation window is required before initial external release; the first
+tagged release establishes the external cohort compatibility baseline.
 
-Run the required checks below and match actual breaking findings in the
-registry. Web/API artifact identity, data provenance, authorization and the
-ability to reopen saved business records still apply.
+Run the required checks below and record any intentional breaking diff against
+`main` in `contracts/openapi/approved-breaks.yaml` within the same PR. Web/API
+artifact identity, PIT visibility, ledger conservation, and saved-record
+reopenability invariants always apply.
 
-### Approved break window (2026-10 data-layer reset, #390)
+### Historical reset note (`#390` & ADR 0021)
 
-The maintainer approved destructive contract changes for the data-layer
-simplification program (#390, sub-issues #391–#397): the project has never
-shipped, no old clients exist, and no deprecation window, dual read/write or
-legacy DTO adaptation is required. During this window `oasdiff breaking`
-against the merge base is expected to fail on those PRs; the failure list must
-be quoted in the PR description. The gate returns to fully green once the
-program lands and main carries the final contract.
+The October–December 2026 data-layer and full-stack simplification windows
+(`#390` and [ADR 0021](../../docs/adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md))
+have been completed and merged into `main`; `oasdiff breaking` runs fail-closed
+by default on every PR unless explicitly matched in the registry below.
 
 ### Approved versioned breaks registry
 
@@ -86,8 +86,10 @@ Rules of use:
 
 Compile-time OpenAPI types are insufficient when a malformed response could
 authorize or misrepresent an action. Validate discriminators and critical
-identity/hash/status fields at runtime for Agent SSE, approvals, order commands,
-risk decisions, ledger mutations, recovery receipts, and version negotiation.
+identity/hash/status fields at runtime (including generated
+`operation-contracts.ts` status/media-type checks) for order/session commands,
+risk decisions, ledger mutations, backup/recovery receipts, and cohort version
+negotiation.
 
 ## Required checks
 

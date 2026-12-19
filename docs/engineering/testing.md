@@ -11,31 +11,16 @@ Bug 先复现能解释问题的失败，再验证修复及回归；公共契约�
 审查判定、修复批次和复审范围以[交付约定](development-workflow.md#cr-判定与收敛)为准；
 验证明确未测范围和剩余风险，不要求固定 reviewer 数、主观评分或每个任务的完整评分表。
 
-## 阻断链验证的成本分层
+## 数据湖与量化验证的成本分层
 
-全量真跑（真实根+全窗冻结+构建，小时级）是「成员×窗」的函数，与多数修复无关；
-不得把每次修复的验证都落在它上面（2026-11-15 裁定，起因 local-034 后每修必跑
-~51 分钟）。按被测对象分层：
+针对 Data Lake v2（26+ 表 Parquet + 三套纯净 SQLite）与双速回测/因子的改动，按成本与判别力分层验证，不把每次局部修复都压在耗时整年/十年实盘重跑上：
 
-| 修的东西 | 验证手段 | 成本 |
+| 修改对象 | 首选验证手段 | 成本量级 |
 | --- | --- | --- |
-| 数据面（缺格/编码/覆盖） | 离线横扫探针：对冻结读取的同源数据复刻门条件（anti-join/覆盖网格） | 分钟级 |
-| 引擎/装配语义（持久化/幂等/身份） | 单测（真 provider 载荷入口仍按「修复与反馈顺序」） | 秒级 |
-| 全链推进+揭示未知下一阻断 | 全量真跑，一票收官一次；修完先探针复扫归零再上 | 小时级 |
-
-横扫探针往往比真跑揭示更全：真跑只撞当前宇宙内的格，探针扫全库（local-040
-实证：真跑 2 格 vs 横扫 3 格，多出的 `920162.BJ` 变体编码直接改变了裁决方向）。
-先例：local-013 dividend 覆盖网格、local-028 全池横扫、local-040 停牌估值门。
-旧冻结路径当前仍采用 scratch 随 run 释放、历史重建禁续跑。2026-11-17 的
-[local-050](../evidence/734-local-handoff/local-tickets/local-050.md) 已进入不可变规范版本发布与直接消费的实施；
-原“pin+重放不做”不再约束该规格，实施批须同步本节和实际测试合同。
-输入变化后禁续跑仍保留；版本复用和续跑不是同一语义，近似探针不能代替正式发布 QC 或全链验收。
-
-常查点（票 local-044）：**窗口起点/数据面/门语义任一变更后，先全轴复扫再上
-真跑**——工具化三轴探针 `query market preflight -s -e [--trading-from]`
-（unknown_status/invalid_limits/no_anchor；输入帧空=响亮失败防空洞绿）。
-local-043 实证两次事故：漏扫一轴=白烧一次真跑；探针复用错窗参数=空洞绿
-（unknown=0 假结论，真跑死在可预揭的层）。
+| 采集字段、主键、DQ 隔离与非空率 SLA | 针对合成边界帧 + 真实供应商留存样本的单测与 `LakeDQGateService` / `DataLakeDoctorV2` 离线横扫探针 | 秒～分钟级 |
+| 时间可见性（`QueryClock` / `PRE_OPEN` / 财报重述 PIT） | `@pytest.mark.pit` 未来哨兵测试（篡改截止后数据断言历史输出逐位不变，`task pit`） | 秒级（全套 ~33s） |
+| 账本守恒、权重裁剪、复盘归因恒等式 | Hypothesis 属性测试 + 确定性端到端集成测试 | 秒级 |
+| 跨波次实盘回补与全链回归 | 合入前/后针对目标年份或代表窗口运行一次完整冷启动/对账并核验 SLA 矩阵 | 分钟～十分钟级 |
 
 ## 修复与反馈顺序
 
@@ -99,7 +84,7 @@ runner 内的 xdist worker。各 integration 树处置：
 | `packages/application/tests/integration` | 零 session fixture/env 写/子进程/端口/网络（conftest 仅 docstring）；`_support` 模块纯不可变常量；非 tmp 文件为纯内存 mock 或只读模板渲染；capacity 子集已自带标记 | **已解除**（第二批 #359，2026-09） |
 | `packages/backtest/tests/integration` | 806 行 conftest 全 function 级 fixture，parquet 每例 `tmp_path` 再生，模块级仅不可变常量；全树 0.7s | **已解除**（第二批 #359，2026-09） |
 | `apps/backend/tests/integration` | 全局 observability init、env 覆盖、嵌入式 APScheduler 与实时 loopback 端口夹具（Prefect 已于 Batch 3 退役） | 保留串行；避免跨测试进程全局状态与端口竞争 |
-| `packages/platform/tests/integration`（observability 树） | 等待治理与状态恢复已收口（#348，2026-09）：每例快照/摘挂/恢复 OTel API 全局，外来 provider 不被 teardown 关闭；生产 OTLP 传输走本地真实 sink（`127.0.0.1:0` 临时端口，daemon 线程 fixture 拆除收敛）；`os.chdir` 两处均 `finally` 恢复；fixtures 全 function 级 | **已解除**（第三批 #363，2026-09） |
+| `packages/platform/tests/integration`（observability 树） | 等待治理与状态恢复已收口（#348）：每例快照/摘挂/恢复 OTel API 全局，外来 provider 不被 teardown 关闭；`os.chdir` 两处均 `finally` 恢复；fixtures 全 function 级（外部 OTLP HTTP exporter 已随 ADR 0022 卸载） | **已解除** |
 | `packages/analysis/tests/integration` | 无 conftest；全 `tmp_path`，`monkeypatch.setenv` 自动恢复，`importlib.resources` 与 fixtures 目录只读 | **已解除**（第三批 #363，2026-09） |
 | `packages/strategy/tests/integration`（alpha） | conftest 纯 helper/不可变常量（零 fixture 声明）；唯一 fixture 纯内存 polars 构造；parquet 每例 `tmp_path` 再生 | **已解除**（第三批 #363，2026-09） |
 | `packages/execution/tests/integration` | #347 试点新树：真实 SQLite 持久化（paper 会话库恢复/防篡改组）自 unit 迁入；每例独立 `:memory:` pool fixture，conftest 仅 sqlite fixtures（store 实现已核实零 observability 依赖），无文件/端口/线程/子进程/env 写 | **已解除**（随 #347 迁移登记，2026-09；证据同 #226 形态：配对×5/注入/车道） |
@@ -171,10 +156,7 @@ symbol-rules 与 assembly 两文件。
 （如 `InMemoryMetricReader.get_metrics_data()` 在读取点同步 `collect()`，无后台
 线程，读后即得）；仍需等待的行为用实际条件加有限超时表达，不扩大超时掩盖失败。
 等待治理收益只报实测墙钟（≥5 组配对对照的中位数），不得以声明 sleep 时长之和
-充当墙钟收益。生产 OTLP 路径不得指向真实端点：连接被拒会触发 OTLP HTTP
-exporter 内建指数退避重试（约 15s/次 shutdown），基线里该成本被"provider 泄漏到
-进程退出、从不 shutdown"掩盖——observability 树用本地 `_OtlpHttpSink`（真实
-POST 往返 + 200 应答）同时获得确定性与真实传输断言。
+充当墙钟收益。测试期网络/遥测导出严禁连向真实外部端点，避免失败退避拖慢 teardown。
 
 **observability 树状态恢复步骤（#348）**：conftest autouse fixture 在每例前后各
 执行一次 `reset_for_testing()`（只在测试前重置会把树内末例的脏状态泄漏给同进程
@@ -293,18 +275,3 @@ CI。选测规则改动后回放最近 30 个改了后端源码的已合并提�
 Web 侧全量阈值仍以 [vitest.config.ts](../../apps/web/vitest.config.ts) 为准；废弃的 Codecov 云端上传已从 CI 移除。覆盖率不是新增无意义断言的目标，优先证明正常路径、边界、失败恢复、PIT 隔离和关键状态转换。
 
 最终报告只列实际运行过的命令。平台、依赖或外部凭证使检查无法运行时，说明精确原因和剩余风险。
-
-## 可选历史质量比较
-
-普通审视报告事实、影响和建议。仅在明确要求历史可比评分时，显式选择 rubric 与范围并记录版本、基线提交和测量覆盖。
-旧口径定义固定为 [legacy-v1（688386be）](https://github.com/cosmos-arc/ditto/tree/688386be200af5fd8d92e138575f55f283b5dd05/.agents/skills/ditto-quality-eval)，包括分项表、权重、封顶规则及报告结构；它仅用于复现历史报告，不是当前 CI 或编码规则。
-按该口径 pass/warning/fail 分别取 100%/60%/0%，not_measured 从分母排除并披露缺口；仅在同口径、同范围下比较。每个基线命令采集一次，不把静态政策 fixture 当作模型行为证据。
-
-
-## local-050 发布与消费接缝
-
-规范数据改动优先通过真实临时 SQLite/Parquet 验证“显式发布 → 固定版本回测产生实际成交 → 重启读取”：比较版本、离散交易、持仓、现金和净值，不能用全现金结果替代。发布中断、当前指针切换、文件同大小替换/截断、撤销和未来修订各验证可见结果，不以内部调用次数作为验收。
-
-参与记录保持 Polars 表直到写入；请求详情只返回有界摘要。明细验证原运行文件身份、日期/状态过滤及稳定分页无漏重，实际读取的同一份字节必须完成校验。至少 17.8M 行固定产物的首读/重复读取、响应字节和进程 RSS 分开留证，OS 缓存与未测 HTTP/网络开销明确列出。
-
-发布 QC、整场性能、恢复演练与至少 5 个真实交易日的更新/复用观察分别记账；加速测试和测试通过不能替代连续运行证据。旧环境兼容、旧产物迁移/长期保留不再是本票目标；当前正确数据、在途固定输入和 PIT 时点证据仍不得省略。

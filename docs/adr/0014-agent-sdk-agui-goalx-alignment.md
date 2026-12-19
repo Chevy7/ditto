@@ -1,6 +1,6 @@
 # 0014 - 研究 Agent 沿用 OpenAI Agents SDK，以 AG-UI 对齐 GoalX 交互
 
-**状态**：Accepted（方向已批准，产品接线未实施）
+**状态**：Superseded by [ADR 0021](0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)（`packages/agent` 与 AG-UI 已整体退役移除）
 **日期**：2026-09-20
 **依据**：研究 Agent 产品边界决定（`cosmos-arc/ditto#247`）。维护者确认四项建议，并明确要求技术栈和前端交互与 GoalX 一致，使用 AG-UI 和 OpenAI Agents SDK。
 

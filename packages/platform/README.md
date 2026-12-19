@@ -1,56 +1,12 @@
-# ditto-platform
+# `packages/platform`（`ditto_platform`）
 
-> 包级约束见 [AGENTS.md](AGENTS.md)；全局边界见 [架构快速参考](../../docs/architecture/agent-context-pack.md)。
+横切技术基础设施平面：提供业务无关的分层环境配置加载器、SQLite 连接池与 `PRAGMA user_version` 顺序迁移器、文件/跨进程锁、Loguru 结构化观测与分级告警通知适配。
 
-**版本**: v0.2.0
-**最后更新**: 2026-04-27
-**状态**: 稳定
+本目录作为根单包 Python 工程（[`pyproject.toml`](../../pyproject.toml) `hatchling`）的逻辑能力平面之一，模块依赖方向与公开接口由根 [`tach.toml`](../../tach.toml) 机器强制。
 
-## 概要
+## 规范与验证
 
-基础设施层（Platform Layer）是 Ditto 量化系统的横切层，提供跨所有层的基础设施服务。
-
-## 架构定位
-
-```
-┌─────────────────────────────────────┐
-│         apps/backend               │
-│     (应用边界层)                     │
-├─────────────────────────────────────┤
-│      packages/application           │
-│     (应用编排层)                     │
-├─────────────────────────────────────┤
-│      packages/analysis              │
-│     (research control-plane)         │
-├─────────────────────────────────────┤
-│  packages/strategy/portfolio/risk/  │
-│  execution/backtest/features        │
-│     (领域能力平面)                   │
-├─────────────────────────────────────┤
-│      packages/data                  │
-│     (数据平台)                       │
-├─────────────────────────────────────┤
-│      packages/kernel                │
-│     (共享内核 — 零业务行为类型)       │
-├─────────────────────────────────────┤
-│      packages/platform (当前层)      │
-│     (基础设施层)                     │
-└─────────────────────────────────────┘
-```
-
-**依赖规则**: Platform 层零依赖其他层，可被所有层访问。
-
-目录结构、核心功能、导入规范详见 [AGENTS.md](AGENTS.md)。
-
-## 测试
-
-```bash
-uv run --no-sync pytest packages/platform/tests/
-```
-
-## 变更记录
-
-### v0.2.0 (2026-04-27)
-- 新增 config/providers/、notification/channels/ 子目录
-- 通知模板由 apps composition root 管理，platform 仅保留通用通知基础设施
-- 扩展 observability 细节（日志/追踪/指标/生命周期）
+- 局部约束与不变量：[AGENTS.md](AGENTS.md)
+- 根包公共 API 清单：[public-api.md](../../docs/architecture/public-api.md)
+- 跨包放置与边界：[架构快速参考](../../docs/architecture/agent-context-pack.md)
+- 定向测试：`uv run --no-sync pytest packages/platform/tests` · 边界检查：`task arch-check`

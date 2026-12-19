@@ -14,7 +14,11 @@
 | `README.md` | 项目门面：定位、仓库地图、快速开始 | 每周 lychee 链接扫描 |
 | `CHANGELOG.md` | 版本变更记录（发布历史） | GitHub 门面惯例，无机器引用 |
 | `SECURITY.md` | 安全策略与 agent 会话边界 | GitHub 门面惯例，无机器引用 |
+| `NOTICE` | 第三方开源归属声明（TradingView Lightweight Charts™ Apache 2.0） | Web 设置页归属引用 |
 | `LICENSE` | 许可证 | 法律必需 |
+| `conftest.py` | 仓库根 pytest 层级钩子入口（注册 `tooling/quality/pytest_layering.py`） | 全仓/分片 pytest 收集；`impact_scope.py` |
+| `osv-scanner.toml` | OSV 锁文件已知漏洞限时豁免配置（过期或闲置均 fail-closed） | `security-quick.yml` `osv` 作业 |
+| `.trivyignore` | 容器镜像 Trivy 限时漏洞豁免清单（每条须附未过期 `# exp: YYYY-MM-DD`） | `tooling/release/artifact_gate.py` |
 | `Taskfile.yml` | 唯一跨栈任务 DAG；所有 `task` 入口 | CI workflows 全量调用；hook `_is_harness` |
 | `pyproject.toml` | 单包 Python 工程根（`name = "ditto"`，`hatchling` 装配 12 个逻辑能力目录，`requires-python = ">=3.13,<3.14"`，锁 `Linux x86_64` + `Linux ARM64 (aarch64)` + `macOS ARM64`）+ Ruff / Astral `ty` / pytest 全家配置 | `task type/lint/test`；`tooling/release/tests/test_repository_policy.py` |
 | `mise.toml` | 本地多工具声明式版本清单（与 `.python-version`/`.node-version`/`.task-version`/`package.json` 及 `uv` 范围对齐，供 `mise install` 一键拉齐） | hook `_ROOT_GATE_PATHS`；Renovate `mise` manager |
@@ -48,15 +52,14 @@
 | `.codex/` | Codex 宿主薄适配：hooks 接共享 `tooling/agent_harness/interactive.py --host codex` | validator `_validate_host_configs` |
 | `.zcode/` | ZCode 宿主薄适配：hooks 嵌套 `hooks.events` 且要求 `enabled: true` | validator `_validate_host_configs` |
 | `packages/` | **11 个**逻辑能力目录（`kernel` 零依赖核心 → `platform`/`data`/`features`/`analysis`/`strategy`/`portfolio`/`risk`/`execution`/`backtest` → `application` 编排），由根 `pyproject.toml`（`hatchling`）统一装配，各含 `AGENTS.md` | `tach.toml` 契约；pytest testpaths；`test_repository_policy.py` |
-| `apps/` | `backend`（第 12 个 Python 逻辑能力目录，唯一 Python composition root，FastAPI/CLI/Jobs）与 `web`（React/TypeScript 7.0/Node 24 + pnpm 10 SPA，16 条权威产品路由，Graphite G 令牌体系） | Taskfile、release workflow、`audit:routes` |
+| `apps/` | `backend`（第 12 个 Python 逻辑能力目录，唯一 Python composition root，FastAPI/CLI/Jobs）与 `web`（React/TypeScript 7.0/Node 24 + pnpm 10 SPA，Workstation V15 银雾/纯炭 OKLCH 令牌体系，17 条权威产品路由） | Taskfile、release workflow、`audit:routes` |
 | `contracts/` | 跨栈契约：`openapi/v1.json` 快照、`approved-breaks.yaml`、`cohorts/` 兼容策略 | `task check-contract`；Web 构建内嵌 policy |
 | `tooling/` | 内部工具包：`agent_harness` / `ci` / `contracts` / `dev` / `quality`（含 `tach_check.py`、`package_hygiene.py`、`coverage_gate.py`、`test_shards.py`、`shard_durations_refresh.py`）/ `release` | Taskfile 全量；CI 各 job |
 | `scripts/` | 任务图辅助脚本（`type.py`、`test.py`、`analyze_slow_tests.py`、`architecture/`）、运维脚本（`ops/`）、本地轨迹 Eval（`evals/`）与手动基准（`benchmarks/`） | 见下节 |
 | `config/` | 运行时配置：`default/` DQ 规则与环境 `.env` 域文件 | platform config loader `config/{environment}/*.env` |
 | `deploy/` | `docker/`（单镜像双架构 `linux/amd64` + `linux/arm64` Debian 13 distroless，内嵌静态 Web + FastAPI + 嵌入式 APScheduler，单服务 `docker-compose.yml`）与 `macos/`（原生 `launchd` plist 模板与常驻指南） | `artifact_gate.py`；release workflow |
-| `tests/` | 精炼后的根级 Playwright 全栈系统 E2E（11 条旅程 + 6 个隔离夹具，100% 覆盖 16 权威路由与 Dark/Light `@axe-core/playwright`，含 macOS WebKit 烟测） | `task test-system`（`tooling/dev/system_tests.py`） |
-| `artifacts/` | tracked 历史验收证据（r2/r3/rc1 报告），不可当死数据删除 | gitleaks 指纹；pre-commit 排除 |
-| `docs/` | 文档域：`architecture` / `adr` / `design` / `engineering` / `agents` / `evidence` / `plans` + `archive` 历史区 | `.ignore` 隐藏 archive；每周 lychee |
+| `tests/` | 精炼后的根级 Playwright 全栈系统 E2E（11 条旅程 + 6 个隔离夹具，100% 覆盖 17 权威路由与银雾/纯炭 `@axe-core/playwright`，含 macOS WebKit 烟测） | `task test-system`（`tooling/dev/system_tests.py`） |
+| `docs/` | 精炼后的 11 个单一职责文档域：`tasks`（活跃任务台账）/ `architecture` / `adr` / `runbooks` / `engineering` / `agents` / `design` / `plans` / `evidence` / `research` + `data/coverage-contract.yaml`（历史废旧文档与根 `artifacts/` 已于 2026-12-19 退出工作树） | `task harness-validate`；每周 lychee |
 | `.github/` | workflows（`ci.yml` 6 分片、`deep-ci.yml`、`security-quick.yml`、`security.yml`、`release.yml`、`notify.yml`、`shard-durations-refresh.yml`）、composite actions、CODEOWNERS、renovate、codecov.yml | `uses: ./.github/actions/...`；`test_repository_policy.py` |
 
 ## `scripts/` 内的活跃与辅助工具

@@ -1,6 +1,6 @@
 # 0011 - 分层验证与 CI 证明范围
 
-**状态**：Accepted，2026-09-08 用户确认。补充 ADR 0010 的合并前完整验证取舍，不改变 Task/uv/Bun 所有权或 release cohort 合同。
+**状态**：Amended by [ADR 0022](0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) & [ADR 0023](0023-delivery-reliability-closure-and-merge-freeze-retirement.md)（工具链已切换 `Node 24 + pnpm 10`，远端升级为 PR 并行 `CI gate` + `Deep CI gate` 与 `ditto-main` Ruleset，停用 merge queue）。
 
 普通 PR 采用可解释的粗粒度检查范围：纯 Web 保留 Web、契约和真实双栈验收；普通后端保留全后端测试、契约、真实双栈和平台敏感行为。根工具链、锁、公共契约、安全/发布配置、高风险业务与未知范围运行全套。main、merge queue、定期与正式发布保留完整证明；普通 PR 10–15 分钟是测量目标，不能通过降低阈值或吞掉失败实现。
 

@@ -1,63 +1,12 @@
-# ditto-kernel
+# `packages/kernel`（`ditto_kernel`）
 
-> 包级约束见 [AGENTS.md](AGENTS.md)；全局边界见 [架构快速参考](../../docs/architecture/agent-context-pack.md)。
+共享领域核心原语平面（零第三方依赖、零 I/O）：提供跨能力包共享的不可变值对象（如 `QueryClock`、标识符、金额/数量类型）、抽象 `Protocol`、追踪钩子与基础异常层次。
 
-**版本**: v0.3.1 | **日期**: 2026-05-10 | **状态**: 稳定
+本目录作为根单包 Python 工程（[`pyproject.toml`](../../pyproject.toml) `hatchling`）的逻辑能力平面之一，模块依赖方向与公开接口由根 [`tach.toml`](../../tach.toml) 机器强制。
 
-## 概要
+## 规范与验证
 
-共享内核层（Shared Kernel）— Ditto 依赖图的最底层。提供跨层共享的领域原语：枚举、NewType、值对象、Protocol 和薄实现。零业务行为、零外部依赖、零 I/O。
-
-## 详细规范
-
-- 目录结构详见 [AGENTS.md](AGENTS.md)
-- 依赖规则详见 [AGENTS.md](AGENTS.md)
-- 类型清单详见 [AGENTS.md](AGENTS.md)
-- 架构规则和依赖约束详见 [AGENTS.md](AGENTS.md)
-- 导入规范详见 [AGENTS.md](AGENTS.md)
-
-## 三原则
-
-| 原则 | 说明 |
-|------|------|
-| 零业务行为 | 纯类型 / Protocol / 薄实现，不含领域逻辑 |
-| 零外部依赖 | 仅依赖 Python 标准库 |
-| 零 I/O | 不进行文件、网络、数据库操作 |
-
-## 测试
-
-```bash
-uv run --no-sync pytest packages/kernel/tests/
-```
-
-## 相关文档
-
-- [Kernel 层规范](AGENTS.md)
-
-## 变更记录
-
-### v0.3.1 (2026-05-10)
-- 迁移 `quality.py` → `ditto_data.quality.quality_types`（DQLevel / DQSeverity / DQIssue / DQResult）
-- 迁移 `research.py` → `ditto_analysis.research.domain`（4 frozen dataclass）
-- 迁移 `publication_safety.py` → `ditto_features.publication_safety_records`（6 frozen dataclass）
-
-### v0.3.0 (2026-04-27)
-- Phase 1 子域重组：`enums.py` / `specs.py` 拆分为 11 个子域文件
-- 新增 `quality.py`（DQLevel / DQSeverity / DQIssue / DQResult）
-- 新增 `research.py`（4 frozen dataclass）
-- 新增 `exceptions.py`（5 异常类）
-- 新增 `math.py`（pearson_correlation）
-- 新增 `DerivedSpec` / `ExecutionPolicy` / `ImpactModel` / `RiskScope`（DerivedSpec 已在 v0.3.1 迁出）
-- `RunStatus` 新增 `CANCELLED` 成员
-- `DerivedRole` 更新为 `FEATURE/FACTOR/SIGNAL/LABEL`（已在 v0.3.1 迁出）
-- `MaterializationProfile` 更新为 `SERIES/STATE/DERIVE/OFFLINE`（已在 v0.3.1 迁出）
-
-### v0.2.0 (2026-04-04)
-- 新增 clock.py（Clock Protocol + SimulatedClock + RealtimeClock）
-- 新增 events.py（DomainEvent + EventBus Protocol + SimpleEventBus）
-- 新增 specs.py（DerivedSpec / DerivedRole / MaterializationProfile / TimeSpec / ExecutionPolicy / CalendarId / GrainId）
-
-### v0.1.0 (2026-03-25)
-- 创建 ditto_kernel 包
-- 从 Data 迁入 AssetClass、Exchange、OrderSide、RunStatus
-- 新建 InstrumentId NewType
+- 局部约束与不变量：[AGENTS.md](AGENTS.md)
+- 根包公共 API 清单：[public-api.md](../../docs/architecture/public-api.md)
+- 跨包放置与边界：[架构快速参考](../../docs/architecture/agent-context-pack.md)
+- 定向测试：`uv run --no-sync pytest packages/kernel/tests` · 边界检查：`task arch-check`

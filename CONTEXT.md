@@ -6,21 +6,22 @@
 
 “数据保证”在票据与评审中默认指以下三分全体；单指某块时必须用全称，避免歧义。
 
-- **正确性保证**：时间语义的正确性——什么时点可知什么。载体为 PIT 约束（`QueryClock`、`knowledge_date`、publication cutoff 与 source snapshot 传播，fail-closed）。
-- **可用性保证**：存储的持久化、热备与恢复。定位约束见“重拉恢复”。
-- **质量保证**：对账、覆盖与水位核对、异常行隔离与历史漂移审计。
+- **正确性保证**：时间语义的正确性——什么时点可知什么。载体为 PIT 约束（`QueryClock(as_of_date, phase)` 业务时间可见性、半开版本区间与数据湖代际 `lake_generation_id` 传播，fail-closed）。
+- **可用性保证**：存储的持久化、分级热备（RPO=0 核心库 vs 可重拉数据湖）与恢复。定位约束见“重拉恢复”。
+- **质量保证**：对账、覆盖与核心列非空率 SLA 核对、异常行隔离与历史漂移审计。
 
 ## `QueryClock`（业务查询时钟）
 
 全站统一的业务时间锚点，由 `as_of_date` 与时相 `phase ∈ {PRE_OPEN, POST_CLOSE}` 组成。所有行情、宏观、选股、因子、回测与复盘查询都以 `QueryClock` 为严格可知上界（fail-closed）：`PRE_OPEN` 仅可见前一交易日收盘及此前已披露信息，`POST_CLOSE` 可见当日收盘后已完备数据。工作台支持将 `QueryClock` 拨回任意历史交易日进行“历史时间旅行（PIT Time-Travel）”，并与 K 线逐根推演（Bar Replay）联动截断未来数据。
 
-## 两层数据湖（Data Lake v2）
+## 五域存储与 Data Lake v2
 
-由 [ADR 0021](docs/adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) 确立的数据架构，取代历史四层物化与规范发布包：
+由 [ADR 0021](docs/adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) 与 [ADR 0024](docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) 确立的数据与状态架构，取代历史四层物化、规范发布包与巨型 `metadata.sqlite`：
 
-- **不可变列式数据湖层**：按数据集与时间维度存放 A 股/ETF 日线行情、复权因子、PIT 单季与 TTM 财务、ETF 品类规则与份额流、解禁/回购/停牌排雷，以及全球宏观与跨市场序列。
-- **轻量元数据控制面**：维护标的字典与别名、交易日历、数据湖代际快照、数据集水位、摄取运行记录、数据质量隔离异常、历史漂移审计记录、策略试验计数与信号否决记录。
-- **四波次盘前/盘后摄取**：按市场与数据源实际公布节奏划分四个每日业务波次（盘前外盘与排雷、盘后 A 股收盘与 ETF、资金流与份额/两融、财务与宏观对账）；异常行自动隔离而不静默污染读取。
+- **RPO=0 核心状态域（`workstation/` 与 `reference/`）**：`workstation/workstation.sqlite`（及 `attachments/`）承载唯一不可再生的用户资产（Paper/Manual 单事件账本、信号否决、次日计划、复盘判断、研究配方与告警配置）；`reference/reference.sqlite` 承载标的主档（`instrument_master`）、代码别名（`instrument_alias`）与交易日历（`trading_calendar`），保障账本身份永久可解。两域共同纳入每日默认 `core` 热备。
+- **不可变列式数据湖域（`lake/`）**：按数据集与年份存放 Zstd Parquet 黄金表，覆盖 A 股/ETF/指数/跨资产行情、物理涨跌停与复权因子、PIT 单季与 TTM 财务、公司事件与资金流、以及中美宏观序列（权威目录见 [数据手册 v3.0](packages/data/docs/data-manual.md)）。
+- **可重建数据湖控制域（`catalog/`）与瞬态运行域（`runtime/`）**：`catalog/lake_catalog.sqlite` 维护数据湖代际、数据集水位、摄取记录、DQ 隔离与历史漂移审计；`runtime/` 存放进程/波次锁与嵌入式调度器状态。
+- **四波次盘前/盘后摄取**：按市场与数据源实际公布节奏划分四个每日业务波次（`08:45` 盘前外盘与排雷、`17:30` 盘后核心行情、`20:15` 晚间增补与自动信号触发、`22:15` 财务宏观与对账补发）及周六周频/月初重扫；异常行按 L0/L1/L2 分级阻断或隔离，绝不静默污染读取。
 
 ## 重拉恢复
 

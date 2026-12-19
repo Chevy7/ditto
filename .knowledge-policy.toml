@@ -1,9 +1,10 @@
 schema_version = 1
 # Machine-input location sentinels, enforced by task harness-validate
 # (tooling/agent_harness/validate.py). Exact sentinels catch an accidentally
-# removed directory even when globs shrink. Active-document link linting moved
-# to the weekly lychee job in security.yml (2026-09-13, #154).
+# removed directory even when globs shrink. Active-document link linting runs
+# in the weekly lychee job in security-quick.yml.
 machine_inputs = [
   "contracts/openapi/v1.json",
-  "apps/web/design/specs/01_product_information_architecture.md",
+  "apps/web/PRODUCT.md",
+  "apps/web/DESIGN.md",
 ]

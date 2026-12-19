@@ -74,11 +74,10 @@ def e2e_data_validation() -> dict[str, bool]:
 
     validation_result["pit_snapshots"] = len(snapshot_files) >= 10
 
-    # 如果关键数据缺失，跳过需要这些数据的测试
+    # 如果本地快照夹具缺失，跳过需要这些数据的离线 E2E 测试
     if not validation_result["pit_snapshots"]:
         pytest.skip(
-            f"PIT 快照数据不完整: {len(snapshot_files)} 文件。"
-            "请运行: uv run --no-sync python tests/scripts/prepare_e2e_data.py --snapshots"
+            f"PIT 快照数据不存在 ({len(snapshot_files)} 文件): 跳过本地快照 E2E 测试。"
         )
 
     return validation_result

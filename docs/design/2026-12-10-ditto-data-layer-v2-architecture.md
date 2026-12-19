@@ -1,14 +1,14 @@
 # Ditto 数据层 v2 完整架构与运行规格
 
 > **日期**：2026-12-10（**2026-12-19 实盘审计与 ADR 0024 对齐修订**）
-> **状态**：Accepted（存储五域与三纯净 SQLite 裁决见 [ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)，业务时间 PIT 见 [ADR 0020](../adr/0020-point-in-time-by-business-time-only.md)，精益数据湖见 [ADR 0021](../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)；**Tushare 15000 积分接口选型、`<domain>_<entity>_<grain>` 表契约、双时相 PIT 矩阵与 `2010` 全史范围权威规范见 [数据平台权威手册 v3.0](../../packages/data/docs/data-manual.md)**，26 表加固批次见 [local-212..217](../evidence/734-local-handoff/local-tickets/local-212.md)）
-> **参考实测史**：[2026-12-19 全 26 表实盘核验证据](../evidence/2026-12-19-lake-v2-26-table-audit/README.md) · [Tushare 接口坑全清单](../data/tushare-interface-pitfalls.md) · [财报与 ETF 份额增量实跑](../research/2026-12-04-ditto-tushare-incremental-coverage.md)
+> **状态**：Accepted（存储五域与三纯净 SQLite 裁决见 [ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)，业务时间 PIT 见 [ADR 0020](../adr/0020-point-in-time-by-business-time-only.md)，精益数据湖见 [ADR 0021](../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)；**Tushare 15000 积分接口选型、`<domain>_<entity>_<grain>` 表契约、双时相 PIT 矩阵与 `2010` 全史范围权威规范见 [数据平台权威手册 v3.0](../../packages/data/docs/data-manual.md)**，26 表加固批次见 [local-212..217](../tasks/tickets/local-212.md)）
+> **参考实测史**：[2026-12-19 全 26 表实盘核验证据](../evidence/2026-12-19-lake-v2-26-table-audit/README.md) · [Tushare 接口坑全清单](../../packages/data/docs/data-manual.md) · 财报与 ETF 份额增量实跑（历史归档 `2026-12-04-ditto-tushare-incremental-coverage.md`）
 
 ---
 
 ## 1. 中国 10 年期国债收益率调研结论与接入设计
 
-1. **Tushare 现状核验**：Tushare Pro 的 `yc_cb`（中债国债收益率曲线，`doc_id=201`）属于脱离常规 15,000 积分体系的独立付费接口，项目历史实测（[Tushare 坑清单](../data/tushare-interface-pitfalls.md)与集成测试）已确认当前代理返回 `403`。
+1. **Tushare 现状核验**：Tushare Pro 的 `yc_cb`（中债国债收益率曲线，`doc_id=201`）属于脱离常规 15,000 积分体系的独立付费接口，项目历史实测（[Tushare 坑清单](../../packages/data/docs/data-manual.md)与集成测试）已确认当前代理返回 `403`。
 2. **统一可插拔接口 `CnBondYieldProvider`**（输出 `CN_BOND_YIELD_1Y / 2Y / 5Y / 10Y / 30Y`，单位小数与百分比口径归一）：
    - **主源（免费日频）**：中债登/中国货币网官方收盘收益率曲线（工作日约 17:30 发布）或东方财富中美国债收益率同源 JSON（~30 行纯 `httpx`，日频回溯至 2002 年，10 年 <200KB）；
    - **可配置切换源**：保留既有 `TushareBondYieldAdapter` (`yc_cb`)，未来若开通权限可单行配置切回；
@@ -64,7 +64,7 @@
 
 ### 3.2 五域存储与 Tier 1 Parquet 黄金湖布局（ADR 0024，合计 ~2.5–3.5GB）
 
-> **表名规范化说明**：物理路径正在由下表早期目录经 [local-217](../evidence/734-local-handoff/local-tickets/local-217.md) 统一标准化为 `<domain>_<entity>_<grain>` 三段式命名（并把异构合表 `pledge_margin` 拆分为 `eq_margin_daily` 与 `corp_equity_pledge_weekly`）；完整新旧对照表与 Non-Null SLA 见 [数据平台权威手册 v3.0 第 4 章](../../packages/data/docs/data-manual.md#4-全数据集目录domain_entity_grain-命名标准与主键非空率契约)。
+> **表名规范化说明**：物理路径正在由下表早期目录经 [local-217](../tasks/tickets/local-217.md) 统一标准化为 `<domain>_<entity>_<grain>` 三段式命名（并把异构合表 `pledge_margin` 拆分为 `eq_margin_daily` 与 `corp_equity_pledge_weekly`）；完整新旧对照表与 Non-Null SLA 见 [数据平台权威手册 v3.0 第 4 章](../../packages/data/docs/data-manual.md#4-全数据集目录domain_entity_grain-命名标准与主键非空率契约)。
 
 ```text
 ${DITTO_STATE_ROOT}/
