@@ -823,3 +823,94 @@ def test_risk_profile_and_today_summary_holder_trade_window_parity(
 
     assert "INSIDER_REDUCTION" not in p2.risk_flags
     assert 2 not in alert_ids
+
+    # Also verify FactorPanelBuilder._attach_holder_reduce_mask covers active plan,
+    # expired plan, non-reduction ("IN"), and degraded-mode unlock guard.
+    builder = FactorPanelBuilder(lake_query=query, control_store=store)
+    degraded: list[str] = []
+    panel = builder.build_panel(
+        PanelBuildRequest(
+            clock=clock,
+            start_date=as_of,
+            end_date=as_of,
+            mask_config=TradableMaskConfig(
+                exclude_recent_holder_reduce_30d=True,
+                exclude_recent_unlock_30d=True,
+            ),
+            degraded_datasets_out=degraded,
+        )
+    )
+    by_id = {r["instrument_id"]: r for r in panel.to_dicts()}
+    assert by_id[1]["has_recent_holder_reduce_30d"] is True
+    assert by_id[2]["has_recent_holder_reduce_30d"] is False
+    assert "smart_share_float" in degraded
+
+    # Non-reduction ("IN") only -> has_recent_holder_reduce_30d is False for all rows.
+    writer.write_partition(
+        "smart_holder_trade",
+        pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "ts_code": ["600519.SH"],
+                "ann_date": [date(2026, 5, 10)],
+                "holder_name": ["增持股东"],
+                "holder_type": ["C"],
+                "in_de": ["IN"],
+                "change_vol": [100_000.0],
+                "change_ratio": [0.002],
+                "after_share": [1_000_000.0],
+                "after_ratio": [0.02],
+                "avg_price": [100.0],
+                "total_share": [1_000_000_000.0],
+                "begin_date": [date(2026, 5, 1)],
+                "close_date": [date(2026, 5, 9)],
+                "trade_stage": ["actual"],
+            }
+        ),
+        partition_key="all",
+        merge_existing=False,
+    )
+    panel_in = builder.build_panel(
+        PanelBuildRequest(
+            clock=clock,
+            start_date=as_of,
+            end_date=as_of,
+            mask_config=TradableMaskConfig(exclude_recent_holder_reduce_30d=True),
+        )
+    )
+    assert panel_in["has_recent_holder_reduce_30d"].to_list() == [False, False]
+
+    # Expired reduction only -> hits empty -> has_recent_holder_reduce_30d is False.
+    writer.write_partition(
+        "smart_holder_trade",
+        pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "ts_code": ["600519.SH"],
+                "ann_date": [date(2026, 5, 5)],
+                "holder_name": ["过期计划"],
+                "holder_type": ["C"],
+                "in_de": ["DE"],
+                "change_vol": [100_000.0],
+                "change_ratio": [0.002],
+                "after_share": [None],
+                "after_ratio": [None],
+                "avg_price": [None],
+                "total_share": [1_000_000_000.0],
+                "begin_date": [date(2026, 5, 6)],
+                "close_date": [date(2026, 5, 10)],
+                "trade_stage": ["plan"],
+            }
+        ),
+        partition_key="all",
+        merge_existing=False,
+    )
+    panel_exp = builder.build_panel(
+        PanelBuildRequest(
+            clock=clock,
+            start_date=as_of,
+            end_date=as_of,
+            mask_config=TradableMaskConfig(exclude_recent_holder_reduce_30d=True),
+        )
+    )
+    assert panel_exp["has_recent_holder_reduce_30d"].to_list() == [False, False]

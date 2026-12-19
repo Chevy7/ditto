@@ -327,3 +327,45 @@ def test_filter_active_reduction_risk_rules() -> None:
     )
     active = filter_active_reduction_risk(frame, as_of_date=as_of, lookback_days=30)
     assert sorted(active["instrument_id"].to_list()) == [1, 4]
+
+    # Empty frames (with & without trade_stage) and summary after_share==0 edge cases
+    empty_no_stage = pl.DataFrame(
+        schema={"instrument_id": pl.Int64, "ann_date": pl.Date}
+    )
+    assert "trade_stage" in classify_holder_trade_stage(empty_no_stage).columns
+    empty_with_stage = pl.DataFrame(
+        schema={
+            "instrument_id": pl.Int64,
+            "ann_date": pl.Date,
+            "trade_stage": pl.String,
+        }
+    )
+    assert classify_holder_trade_stage(empty_with_stage).is_empty()
+    assert filter_active_reduction_risk(
+        empty_with_stage, as_of_date=as_of, lookback_days=30
+    ).is_empty()
+
+    zero_after_summary = pl.DataFrame(
+        {
+            "instrument_id": [1, 1, 1, 1],
+            "ann_date": [date(2026, 5, 10)] * 4,
+            "holder_name": ["S"] * 4,
+            "in_de": ["DE"] * 4,
+            "begin_date": [
+                date(2026, 4, 1),
+                date(2026, 4, 1),
+                date(2026, 5, 1),
+                None,
+            ],
+            "close_date": [
+                date(2026, 5, 8),
+                date(2026, 4, 5),
+                date(2026, 5, 8),
+                None,
+            ],
+            "after_share": [0.0, 500.0, 300.0, None],
+            "cur_stage": [None, None, None, None],
+        }
+    )
+    stages = classify_holder_trade_stage(zero_after_summary)["trade_stage"].to_list()
+    assert stages == ["plan_summary", "actual", "actual", "actual"]

@@ -9,9 +9,13 @@ from typing import Any, cast
 import polars as pl
 from ditto_data.config import DataSourceSettings
 from ditto_data.lake.price_limits import (
+    _is_unrestricted_sentinel,
+    _opt_finite_float,
     apply_etf_price_limits,
     apply_stock_price_limits,
     normalize_cn_equity_board,
+    resolve_etf_limit_rule,
+    resolve_stock_limit_rule,
 )
 from ditto_data.services._lake_v2_fetchers import (
     fetch_equity_daily_dates,
@@ -459,3 +463,69 @@ def test_ipo_open_dates_across_holiday_etf_sentinel_and_etf_limit_page_size() ->
     assert etf_row["limit_source"] == "exchange"
     assert etf_row["is_limit_up"] is False
     assert etf_row["is_limit_down"] is False
+
+    # Pre-2020 ChiNext, BSE, ETF 30%, sentinel w/o pre_close, NaN float, ex-date filter
+    assert resolve_stock_limit_rule(
+        board="chinext",
+        is_st=False,
+        trade_date=date(2019, 6, 1),
+        list_date=date(2019, 6, 1),
+    ) == ("ipo_44pct", 0.44)
+    assert resolve_stock_limit_rule(
+        board="chinext",
+        is_st=True,
+        trade_date=date(2019, 6, 10),
+        list_date=date(2018, 1, 1),
+    ) == ("st_5pct", 0.05)
+    assert resolve_stock_limit_rule(
+        board="chinext",
+        is_st=False,
+        trade_date=date(2019, 6, 10),
+        list_date=date(2018, 1, 1),
+    ) == ("chinext_10pct", 0.10)
+    assert resolve_stock_limit_rule(
+        board="bse",
+        is_st=False,
+        trade_date=date(2026, 5, 11),
+        list_date=date(2026, 5, 11),
+    ) == ("unrestricted", None)
+    assert resolve_stock_limit_rule(
+        board="bse",
+        is_st=False,
+        trade_date=date(2026, 5, 12),
+        list_date=date(2025, 1, 1),
+    ) == ("bse_30pct", 0.30)
+    assert resolve_etf_limit_rule(
+        ts_code="510300.SH",
+        trade_date=date(2026, 5, 12),
+        master_limit_pct=0.30,
+    ) == ("etf_30pct", 0.30)
+    assert _is_unrestricted_sentinel(99999.99, None) is True
+    assert _opt_finite_float(float("nan")) is None
+
+    # Ex-date suppresses false PRICE_LIMIT_RULE_DIVERGENCE on dividend day
+    div_stock = pl.DataFrame(
+        {
+            "instrument_id": [1],
+            "ts_code": ["600001.SH"],
+            "trade_date": [date(2026, 7, 9)],
+            "board": ["main"],
+            "list_date": [date(2020, 1, 1)],
+            "is_st": [False],
+            "open": [9.5],
+            "high": [10.0],
+            "low": [9.4],
+            "close": [9.8],
+            "pre_close": [10.0],
+            "up_limit": [10.45],
+            "down_limit": [8.55],
+        }
+    )
+    ex_df = pl.DataFrame({"instrument_id": [1], "ex_date": [date(2026, 7, 9)]})
+    _, divs_suppressed = apply_stock_price_limits(div_stock, dividend_ex_dates=ex_df)
+    assert divs_suppressed == []
+    # Malformed ex-date frame missing expected columns degrades safely to empty set
+    _, divs_missing_col = apply_stock_price_limits(
+        div_stock, dividend_ex_dates=pl.DataFrame({"foo": [1]})
+    )
+    assert len(divs_missing_col) == 1
