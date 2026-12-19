@@ -1,7 +1,7 @@
 # local-212 · Data Lake v2 全 26 表数据保证加固、Tushare 规范对齐与 `smart_holder_trade` 治理总纲规格
 
 - 本地 ID：`local-212`
-- 状态：进行中（Batch A `local-213` 已完成 T1.1–T1.11 全部验收并核销退出工作树；当前 Frontier 为 Batch B [local-214](local-214.md)）
+- 状态：进行中（Batch A `local-213` 已完成 T1.1–T1.11 全部验收并核销退出工作树；Batch B [local-214](local-214.md) T2.1–T2.4 代码/DQ/测试已合入，待本机 2026 复验签收）
 - 标签：`ready-for-agent`
 - 负责人：未认领
 - 父票：无（2026-12-19 全库 26 表实盘与 Tushare 规范审计总纲规格）

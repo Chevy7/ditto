@@ -2,7 +2,7 @@
 
 仓内轻量任务规格与执行队列唯一入口（规则见 [任务记录约定](../agents/issue-tracker.md)，状态标签见 [triage-labels.md](../agents/triage-labels.md)，横向设计标准见 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)）。
 
-- **当前队列收敛状态**：全仓共 **10 张活跃 `ready-for-agent` 票据**（Batch A `local-213` 已完成 T1.1–T1.11 全部实现、4 项实盘边界修复与本机 26/26 SLA 矩阵签收并核销退出工作树，当前 Frontier 为 [local-214](tickets/local-214.md)；`0` 张 `backlog`、`0` 张 `needs-triage`）。
+- **当前队列收敛状态**：全仓共 **10 张活跃 `ready-for-agent` 票据**（Batch A `local-213` 已完成 T1.1–T1.11 全部实现、4 项实盘边界修复与本机 26/26 SLA 矩阵签收并核销退出工作树；Batch B [local-214](tickets/local-214.md) 已完成 T2.1–T2.4 代码/DQ/测试合入，待执行合并后本机 2026 复验签收；`0` 张 `backlog`、`0` 张 `needs-triage`）。
 - **编号水位**：历史与现行编号已使用至 `local-219`；新建票面从 **`local-220`** 起递增，禁止复用已退役编号。
 - **历史票据回溯基线**：2026-12-19 全仓大清洗与架构/契约治理定稿（完成并关闭 `local-210`）已将全部已合入主干、已被 ADR 0021–0024 取代、已并入主线规格或按 `wontfix` 关闭的 208 份历史票据（原 `docs/evidence/734-local-handoff/`）退出当前工作树，历史原文可通过 `git show 782f3a22c:docs/evidence/734-local-handoff/local-tickets/local-<NNN>.md` 精确查阅。
 
@@ -14,8 +14,8 @@
 
 | 票号 | 标题 | 标签 / 当前状态 | 依赖与排期说明 |
 | --- | --- | --- | --- |
-| [local-212](tickets/local-212.md) | Data Lake v2 全 26 表数据保证加固、Tushare 规范对齐与 `smart_holder_trade` 治理总纲规格 | `ready-for-agent` · 总纲父票（Batch A 已收官，进入 Batch B） | 无阻塞；统领 Batch A/B/C 三批实施与 `2014–2015` 试回补终验 |
-| [local-214](tickets/local-214.md) | **Batch B（P1）**：ETF / 事件表 / 期指基差官方字段对齐、DQ YAML 全量重写、公共底座 fail-closed 与波次补跑/并发写锁加固（含 `local-206` B3） | `ready-for-agent` · **Frontier（当前可认领）** | 无阻塞（前置 Batch A `local-213` 已完成 T1.1–T1.11 验收核销） |
+| [local-212](tickets/local-212.md) | Data Lake v2 全 26 表数据保证加固、Tushare 规范对齐与 `smart_holder_trade` 治理总纲规格 | `ready-for-agent` · 总纲父票（Batch A 已核销，Batch B 代码已合入待本机复验） | 无阻塞；统领 Batch A/B/C 三批实施与 `2014–2015` 试回补终验 |
+| [local-214](tickets/local-214.md) | **Batch B（P1）**：ETF / 事件表 / 期指基差官方字段对齐、DQ YAML 全量重写、公共底座 fail-closed 与波次补跑/并发写锁加固（含 `local-206` B3） | `ready-for-agent` · **T2.1–T2.4 代码已合入，待本机 2026 复验签收** | 无阻塞（合入发布后重刷 2026 事件表/`etf_daily`/`index_futures_basis` 并复核 26 表 SLA） |
 | [local-215](tickets/local-215.md) | **Batch C（P1/P2）**：财报修订 PIT / TTM 数学深化、15000 积分跨资产补齐、LEAN 双价模态 `raw_close`、ArcticDB/Polars `scan_parquet` 双层读取、双源核验与 `2014–2015` 试回补 | `ready-for-agent` · 待认领 | Blocked by [local-214](tickets/local-214.md) |
 | [local-217](tickets/local-217.md) | **Phase G1 封板**：全 27 表 `<domain>_<entity>_<grain>` 表名与全湖 50+ 字段金融英文规范化、`smart_pledge_margin` 拆表及 OpenBB 式 `LakeFieldContract` Arrow 血缘元数据 | `ready-for-agent` · 离线 `<5s` 零重拉切换 | Blocked by [local-215](tickets/local-215.md)；解锁 `2010–2026` 16 年全史回补与 [local-218](tickets/local-218.md) |
 
