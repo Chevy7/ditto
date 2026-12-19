@@ -7,7 +7,7 @@
 
 ## 评审与探索（未定稿）
 
-- [Ditto V15 工作站交互稿](2026-12-16-ditto-workstation-v15/index.html) · [V14 与 V15 实屏对照](2026-12-16-ditto-workstation-v15/review.html) · [复验记录](2026-12-16-ditto-workstation-v15/README.md) · [最终修改计划](2026-12-16-ditto-workstation-v15-design-plan.md)　可演练分笔退出、候选与已有计划、急跌样本切换。桌面模拟稿，待五人首见和负责人确认。
+- [Ditto V15 工作站交互稿](2026-12-16-ditto-workstation-v15/index.html) · [V14 与 V15 实屏对照](2026-12-16-ditto-workstation-v15/review.html) · [复验记录](2026-12-16-ditto-workstation-v15/README.md) · [最终修改计划](2026-12-16-ditto-workstation-v15-design-plan.md) · [V15 真实视觉工艺重构、零切换成本前端选型与 SOTA 终局收口总纲](../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)　可演练分笔退出、候选与已有计划、急跌样本切换；正式 React 实装与前端技术栈升级规格以总纲蓝图及 [local-202](../evidence/734-local-handoff/local-tickets/local-202.md) / [local-203](../evidence/734-local-handoff/local-tickets/local-203.md) 为准。
 - [日用能力与界面设计评审](../research/workstation-ux-2026-12-15/README.md)　2026-12-15 的实屏、验证范围、49 项问题和建议，注明正式入口与隔离构建的差异。
 
 ## 当前设计

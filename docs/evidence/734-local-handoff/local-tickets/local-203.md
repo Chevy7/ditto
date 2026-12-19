@@ -7,7 +7,7 @@
 - 父票：无（全量清零总纲 Stage S3，见 [总纲蓝图](../../../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）
 - 关联：[local-198](local-198.md) · [local-202](local-202.md) · [DESIGN.md](../../../../apps/web/DESIGN.md) · [V15 原型说明](../../../design/2026-12-16-ditto-workstation-v15/README.md)
 - Blocked by：[local-202](local-202.md)；2026-12-18 排期裁决：随 local-202 暂不开工
-- 创建：2026-12-17 · 更新：2026-12-18
+- 创建：2026-12-17 · 更新：2026-12-19（增补 `ChartCockpit` LWC 5.3+ 直接操纵画布/双游标/`1+2` 多图布局、非时间轴容量图、URL `validateSearch` 深链与 `DESIGN.md` 终审刷新）
 - GitHub 同步：无
 
 ## Problem Statement
@@ -21,9 +21,9 @@
 
 ## Solution
 
-复用 `local-202` 建立的 V15 排印原语与 `WorkspaceSplitLayout` 基座，分 3 个原子批次（`S3A → S3B → S3C`）完成其余 11 个工作台路由的 V15 全覆盖对齐，并上线覆盖全部 17 路由的真实视觉工艺与 DOM 回归守护门，将整体 UI/UX 推升至 **90+ / 100（Nielsen 34+ / 40）**：
+复用 `local-202` 建立的四大前端底座（`@base-ui/react`、`@phosphor-icons/react` `<DittoIcon />`、`d3-scale` 统计几何层、`@tanstack/react-table`+`virtual`）、V15 光学排印原语与 `WorkspaceSplitLayout` 基座，分 3 个原子批次（`S3A → S3B → S3C`）完成其余 11 个工作台路由的 V15 全覆盖对齐、升级 `ChartCockpit`（Lightweight Charts `5.3+`）直接操纵与多图能力，并上线覆盖全部 17 路由的真实视觉工艺与 DOM 回归守护门，将整体 UI/UX 推升至 **96+ / 100（Nielsen 36+ / 40）**：
 
-1. **市场与看图域全对齐（`S3A`）**：重构 `/markets`、`/markets/watchlist`、`/instruments/$id`、`/markets/calendar`，接通 `ChartCockpit` 基准叠加曲线与画线本地持久化。
+1. **市场与看图域全对齐及 `ChartCockpit` 5.3+ 量化画布升级（`S3A`）**：重构 `/markets`、`/markets/watchlist`、`/instruments/$id`、`/markets/calendar`；升级 LWC `5.3+` 支持右侧决策留白槽、A 股分时休市接缝/停牌空槽/涨跌停临近线、图上拖拽 `◇` 试算止损/入场线、悬停 vs `Click` 双游标锚点区间测算、`1+2` 非对称主从多图布局与基准叠加/画线持久化。
 2. **研究与账本域全对齐（`S3B`）**：重构 `/research/backtests`、`/portfolio/accounts`、`/research/strategies` 及策略工作室，统一全站子导航标签顺序与命名。
 3. **系统运维、设置与 17 路由自动化视觉门（`S3C`）**：重构 `/system` 与 `/system/settings` 彻底消灭 7.83× 纵滚与双滚动条，上线覆盖全 17 路由的 Playwright + DOM + Impeccable 视觉工艺守护门。
 
@@ -51,12 +51,15 @@
 ### 1. 批次 `S3A` — 市场与看图域重构及图表能力完整接线
 - **市场全景 `/markets`**：重构默认总览为 V15 三段一体化无卡片布局（`100px` 结论+3 KPI 带 → 中部 58/42 跨资产归一走势与核心 ETF 轮动 → 底部申万一级 10 日动量热力图）；将原有宏观四象限深度图、申万树图与完整 ETF 筛选矩阵保留为同一页面内的轻量视角切换，既不丢失已建成的深度分析功能，又保证首屏呈现 V15 权威全景。
 - **混合自选 `/markets/watchlist`**：移除静态“保存与证据边界”文本栏，使用 `WorkspaceSplitLayout` 右侧 `340px` 渲染聚焦标的的 `PriceRuler`、关注依据、失效条件与操作按钮；计划编辑收进抽屉。
-- **标的看图 `/instruments/$id`**：将 5 层工具栏重构为 2 行紧凑栏（指标多选与复权/日期区间收入两个轻浮层，去除英文 `experimental` 字样）；在标的看图容器层接通 `ChartCockpit` 的 `comparisonSeries` 接口，支持选择沪深 300/中证 500/中证 1000 或自选标的叠加对比；画线标注按 `instrument_id` 持久化至本地存储（并支持一键清空）。
+- **标的看图 `/instruments/$id` 与 `ChartCockpit`（LWC 5.3+）量化交互进化**：
+  - 将 5 层工具栏重构为 2 行紧凑栏（指标多选与复权/日期区间收入 `@base-ui/react` 轻浮层，去除英文 `experimental` 字样，周期/视角/对比状态同步至 TanStack Router `validateSearch`）；
+  - 在标的看图容器层接通 `ChartCockpit` 的 `comparisonSeries` 接口，支持选择沪深 300/中证 500/中证 1000 或自选标的叠加对比；画线标注按 `instrument_id` 持久化至本地存储（并支持一键清空）；
+  - **四项画布级量化升级**：① 右侧 `17%–25%` 决策留白槽（Decision Margin）+ 折线引线接管默认杂乱 Y 轴 `lastValueVisible`；② A 股分时 `09:30/13:00` 休市接缝微虚线、个股停牌空槽（严禁跨停牌伪连线）与距涨跌停 `2.5%` 内自动浮现天花板/地板线；③ 图上直接拖拽 `◇` 试算止损/入场线（按 `quant-decimal.ts` 吸附 `0.01/0.001` 价位，60fps 联动 `1R` 股数与风险预算）；④ 悬停临时游标 vs `Click` 锁定锚点日 `📌 MM-DD`（固定右栏证据并实时显示悬停区间 `Δ` 收益/超额）；多图分屏增补实战高频 **`1+2` 非对称主从布局**（左 56% 日线结构+`VPOC`，右上 44% `15m/5m` `VWAP`，右下 44% 行业 ETF/基准）及 `[◉ 时间] [○ 标的] [○ 区间]` 显式同步胶囊。
 - **事件日历 `/markets/calendar`**：改用 100vh 双栏分屏，新建个人事件按钮弹出轻量抽屉；月历单元格使用紧凑中文短标签防截断。
 
 ### 2. 批次 `S3B` — 回测、账本与策略域重构
-- **回测记录 `/research/backtests`**：后端列表摘要契约如缺失核心绩效字段（年化、夏普、最大回撤、换手、引擎轨、可比区间）则以向后兼容增量补齐；前端全面中文化并取消 24 位哈希主展示，勾选 2 条及以上运行原地呈现双缩放净值对比与右侧首分歧归因。
-- **三账户账本 `/portfolio/accounts`**：取消居中 `max-w-5xl` 与 3 张巨型多行切换卡片，改为全幅极细线双栏：顶部 `34px` 账户权益 + 紧凑三态分段切户，初始化默认选择首个非空账户（无任何账户时才呈简洁内联开户引导）；右栏 `348px` `--surface-canvas` 固定承载 6 字段实盘登记单及快照对账/交割单导入入口。
+- **回测记录 `/research/backtests`**：后端列表摘要契约如缺失核心绩效字段（年化、夏普、最大回撤、换手、引擎轨、可比区间）则以向后兼容增量补齐；前端全面中文化并取消 24 位哈希主展示，勾选 2 条及以上运行（状态同步至 `validateSearch`）原地呈现双缩放净值对比（支持 `Click` 钉住分歧锚点日测算区间 `Δ`）与右侧首分歧归因；单运行详情采用 `d3-scale` 非时间轴原语准确绘制 AUM 资金容量衰减曲线。
+- **三账户账本 `/portfolio/accounts`**：取消居中 `max-w-5xl` 与 3 张巨型多行切换卡片，改为全幅极细线双栏：顶部 `34px` 账户权益 + 紧凑三态分段切户（账户类型与子 Tab 同步至 URL `validateSearch`），初始化默认选择首个非空账户（无任何账户时才呈简洁内联开户引导）；右栏 `348px` `--surface-canvas` 固定承载 6 字段实盘登记单（`Combobox` 标的 + `QuantNumberField` 整手数量/价格 + `quant-decimal.ts` 定点校验 + 按账户严格草稿隔离）及快照对账/交割单导入入口。
 - **策略库与工作室**：消除卡片套娃并统一域子导航标签文案、顺序与计数徽标，与 V15 信息架构保持完全一致（不增减 17 条生产路由总数）。
 
 ### 3. 批次 `S3C` — 系统、设置重构与 17 路由视觉回归门禁
@@ -67,7 +70,9 @@
   - 0 `<main>` 内嵌套圆角卡片、0 嵌套双垂直滚动条、0 水平溢出；
   - 每页有且仅有一个可见 `<h1>` 且无跳级/倒挂；
   - 占位符及弱文本对比度 ≥ 4.5:1（四向 Axe 0 serious/critical）；
-  - 核心工作台首屏高度比 `<= 1.25×`、主数字位计算字号 `>= 28px`、0 裸英文系统标题与常见后端枚举泄漏。
+  - UI 交互控件内 **0 裸 Unicode 箭头/几何符号**（统一走 `<DittoIcon />` 与 12 枚像素对齐专有 SVG）、**0 原生亮蓝复选框与美式日期框**；`QueryClock != latest` 时顶栏下沿 `2px` `--temporal-historical-rule` 琥珀视界线可见；`ultra-compact`（28px）刷新首帧 0 行高跳变；
+  - 核心工作台首屏高度比 `<= 1.25×`、主数字位计算字号 `>= 28px`、0 裸英文系统标题与常见后端枚举泄漏；
+  - 完结后同步刷新 `apps/web/DESIGN.md` 与 `apps/web/PRODUCT.md` 对齐终局技术栈与设计规范。
 
 ## Testing Decisions
 
@@ -89,8 +94,8 @@
 
 | 批次 | 核心执行步骤 | 量化退场门（Exit Criteria） |
 |---|---|---|
-| **`S3A`** | 1. **市场全景 `/markets`**（对照 `1366-mist-view-markets.png`）：默认一屏 V15 三段总览（100px 宽度结论+3 KPI 带 → 58/42 跨资产归一走势与核心 ETF 轮动 → 申万 10 日动量热力图），原四象限/树图/ETF 矩阵收作同域轻量视角切换<br>2. **混合自选 `/markets/watchlist`**（对照 `1366-mist-view-watchlist.png`）：删 300px 静态 SQLite 文档栏，换回 `340px` 右栏交互式 `PriceRuler` + 关注依据/失效条件；计划编辑移入抽屉<br>3. **标的看图 `/instruments/$id`**（对照 `1366-mist-view-chart.png`）：5 层工具栏（190px）压缩为 **2 行（≤ 80px）**；指标（9 项）与区间复权收进 2 个浮层；正式接入 `ChartCockpit.comparisonSeries` 基准叠加曲线与按标的持久化的画线<br>4. **事件日历 `/markets/calendar`**（对照 `1366-mist-view-calendar.png`）：62/38 全屏月历+右侧事件明细双栏，新增个人事件收进抽屉 | - 4 页 **0 嵌套圆角卡 · 0 底部截断 · 0 英文状态词**<br>- 看图页工具栏总高度 `<= 88px`，基准叠加曲线真实绘制，刷新后画线不丢失<br>- 自选页右栏真实渲染 `PriceRuler` 相对位置尺 |
+| **`S3A`** | 1. **市场全景 `/markets`**（对照 `1366-mist-view-markets.png`）：默认一屏 V15 三段总览（100px 宽度结论+3 KPI 带 → 58/42 跨资产归一走势与核心 ETF 轮动 → 申万 10 日动量热力图），原四象限/树图/ETF 矩阵收作同域轻量视角切换（接入 URL `validateSearch`）<br>2. **混合自选 `/markets/watchlist`**（对照 `1366-mist-view-watchlist.png`）：删 300px 静态 SQLite 文档栏，换回 `340px` 右栏交互式 `PriceRuler` + 关注依据/失效条件；计划编辑移入抽屉<br>3. **标的看图 `/instruments/$id` & `ChartCockpit` 5.3+**（对照 `1366-mist-view-chart.png`）：5 层工具栏（190px）压缩为 **2 行（≤ 80px）**；接入 `comparisonSeries` 基准叠加、画线持久化、右侧决策留白槽、分时休市接缝/停牌空槽/涨跌停临近线、图上拖拽 `◇` 试算线、双游标锚点 `Δ` 区间测算及 `1+2` 非对称多图布局<br>4. **事件日历 `/markets/calendar`**（对照 `1366-mist-view-calendar.png`）：62/38 全屏月历+右侧事件明细双栏，新增个人事件收进抽屉 | - 4 页 **0 嵌套圆角卡 · 0 底部截断 · 0 英文状态词**<br>- 看图页工具栏总高度 `<= 88px`，基准叠加、拖拽试算、双游标 `Δ`、`1+2` 布局与刷新保留画线在 `browser-ui` 及 E2E 全部通过<br>- 自选页右栏真实渲染 `PriceRuler` 相对位置尺 |
 | **`S3B`** | 1. **回测记录 `/research/backtests`**（对照 `1366-mist-view-backtests.png`）：`RunResponse` 增补可选中文名称与绩效摘要字段（年化/夏普/最大回撤/换手/成本/起止日）并跑通 OpenAPI→Web 契约流水线；前端全中文化重构为 62/38 双栏（左上绩效对比表 + 左下勾选双缩放净值对比 + 右栏详情/首分歧归因）<br>2. **三账户账本 `/portfolio/accounts`**（对照 `1366-mist-view-accounts.png`）：废居中 SaaS 卡、静态边界框与默认空 Manual 落位；改全幅 2 栏（顶部 `34px` 权益 + 紧凑 3 态分段切户 + 快照对账/交割单抽屉；左栏三轨 TWR 与持仓/流水；右栏 `348px` 灰底 6 字段实盘登记单）<br>3. **策略库、工作室与五域子导航**：清嵌套圆角卡；五域二级导航对齐 V15 命名与顺序（保持 17 路由不变） | - `task check-contract` 全绿<br>- 回测列表 0 英文表头、0 哈希截断、实显年化/夏普/回撤与双选净值对比<br>- 账户页默认落位首个有数账户、0 静态免责盒与 0 UUID 输入<br>- 五域二级导航与 V15 拓扑一致 |
-| **`S3C`** | 1. **数据与调度 `/system`**（对照 `1366-mist-view-system.png`）：顶部二级 Tab（`运行总览 / 28 表水位 / DQ 隔离 / 漂移日志`）；默认总览改为 58/42 单屏 2 栏（左：22px 业务就绪结论 + 5 用途单行条 + 4 波次水平时钟轴 + 4 行波次表；右：波次详情 + 三库真实体积与热备回执 + 日内缓存），彻底清零 15 行英文枚举、统一按钮文案<br>2. **偏好设置 `/system/settings`**（对照 `1366-mist-view-settings.png`）：50/50 左右分屏，左侧外观/密度/配色 + 可折叠告警规则矩阵，右侧常驻 `+¥8,530.00` 与 5 行实时密度表活体预览<br>3. **全 17 路由像素与结构自动化回归门**：升级 `v15-visual-craft.spec.ts` + 接入 `impeccable detect --json <url>` 验证脚本，覆盖全部 17 路由硬断言 | - `/system` 有效高度从 `6017px (7.83×)` 降至 `<= 1.15×`，**0 双滚动条 · 0 嵌套卡**<br>- `/system/settings` 切主题/密度右侧活体预览同屏即时响应，0 截断<br>- 全 17 路由 Playwright + 4 向 Axe + Impeccable URL 回归门 **0 真缺陷、0 4xx**<br>- 终审复评达到 **UI/UX ≥ 90 / 100 · Nielsen ≥ 34 / 40** |
+| **`S3C`** | 1. **数据与调度 `/system`**（对照 `1366-mist-view-system.png`）：顶部二级 Tab（`运行总览 / 28 表水位 / DQ 隔离 / 漂移日志`）；默认总览改为 58/42 单屏 2 栏（左：22px 业务就绪结论 + 5 用途单行条 + 4 波次水平时钟轴 + 4 行波次表；右：波次详情 + 三库真实体积与热备回执 + 日内缓存），彻底清零 15 行英文枚举、统一按钮文案<br>2. **偏好设置 `/system/settings`**（对照 `1366-mist-view-settings.png`）：50/50 左右分屏，左侧外观/密度/配色 + 可折叠告警规则矩阵，右侧常驻 `+¥8,530.00` 与 5 行实时密度表活体预览<br>3. **全 17 路由像素与结构自动化回归门 + 权威文档刷新**：升级 `v15-visual-craft.spec.ts` + 接入 `impeccable detect --json <url>` 验证脚本，覆盖全部 17 路由硬断言；同步刷新 `apps/web/DESIGN.md` 与 `apps/web/PRODUCT.md` | - `/system` 有效高度从 `6017px (7.83×)` 降至 `<= 1.15×`，**0 双滚动条 · 0 嵌套卡**<br>- `/system/settings` 切主题/密度右侧活体预览同屏即时响应，0 截断<br>- 全 17 路由 Playwright + Vitest `browser-ui` + 4 向 Axe + Impeccable URL 回归门 **0 真缺陷、0 4xx**<br>- 终审复评达到 **UI/UX ≥ 96 / 100 · Nielsen ≥ 36 / 40** |
 
 - **与 `local-204` 并行协同**：`S3B` 修改 `RunResponse` 契约时由单写者统一生成 OpenAPI 快照，与 `S4` 无代码耦合冲突。

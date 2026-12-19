@@ -1,12 +1,12 @@
 # Ditto 全量问题清零：V15 真实视觉工艺重构与量化 SOTA 终局收口总纲蓝图（详细执行手册）
 
-- **日期**：2026-12-17
-- **基线提交**：`main@c2f957582`（含 PR #63–#68、Data Lake v2、V15 令牌底座、`local-178`、Stage N1–N4 与 Apex SOTA Stage A1–A4）
+- **日期**：2026-12-17（2026-12-19 增补零切换成本前端技术栈升级与 V15 SOTA 量化 UI/UX 深化裁决）
+- **基线提交**：`main@c2f957582`（含 PR #63–#68、Data Lake v2、V15 令牌底座、`local-178`、Stage N1–N4 与 Apex SOTA Stage A1–A4；`Stage S1` 已由 PR #69 `2f6b55ece` 合入）
 - **状态**：`ready-for-agent`
 - **量化与视觉目标水位**：
   - 后端与量化平台：**79 / 100 → 93+ / 100**（2 P0 清零、10 P1 闭环、真 `StrategyDecisionCore`、真联合资金池 Track 2、28 表数据湖）
-  - UI/UX V15 六维还原度：**54.70 / 100 → 90+ / 100**（对照 V15 参照原型 **95.95**）
-  - UI/UX Nielsen 10 启发式：**17 / 40 → 34+ / 40**（核心页 0 嵌套圆角卡、0 双滚动条、0 低对比度占位、0 重复/跳级 `<h1>`、0 实时 4xx）
+  - UI/UX V15 六维还原度：**54.70 / 100 → 96+ / 100**（对齐并超越 V15 参照原型 **95.95**）
+  - UI/UX Nielsen 10 启发式：**17 / 40 → 36+ / 40**（核心页 0 嵌套圆角卡、0 双滚动条、0 低对比度占位、0 重复/跳级 `<h1>`、0 实时 4xx、0 裸 Unicode UI 控件图标）
 - **四阶段规格票据（本地 Tracker · `ready-for-agent`）**：
   - Stage S1：[local-201](../evidence/734-local-handoff/local-tickets/local-201.md)（`S1A → S1B → S1C` · **当前 Frontier**）
   - Stage S2：[local-202](../evidence/734-local-handoff/local-tickets/local-202.md)（`S2A → S2B → S2C` · Blocked by `local-201`）
@@ -18,19 +18,42 @@
 ## 0. 全局执行架构与 PR 切分原则
 
 ```text
-Stage S1 (local-201, PR #69) ───┬──▶ Stage S2 (local-202, PR #70) ──▶ Stage S3 (local-203, PR #71)
-  S1A 后端P0 + 9.7G旧库工具      │     S2A V15基座/字阶/纯炭/门禁      S3A 市场/自选/看图/日历
-  S1B PIT/数学/腾讯兜底          │     S2B 今日/信号/风险重构          S3B 回测/账本/策略重构
-  S1C 前端P0/顶栏/日历/404/AA    │     S2C 复盘/因子/选股重构          S3C 系统/设置 + 17路由像素门
-                                └──▶ Stage S4 (local-204, PR #72, 与 S2/S3 后端零冲突可并行)
-                                       S4A StrategyDecisionCore + 配股 + 真宏观滤网
-                                       S4B 真联合资金池Track2 + Web批量冷启动
-                                       S4C 28表(cb_daily+repo_gc001) + 转债交割单 + SDK安全
+Stage S1 (local-201, PR #69, 已合入) ─┬──▶ Stage S2 (local-202) ──────────────▶ Stage S3 (local-203)
+  S1A 后端P0 + 9.7G旧库工具           │     S2A 四大底座换装/光学字阶/几何门     S3A 市场/自选/LWC5.3+画布/日历
+  S1B PIT/数学/腾讯兜底               │     S2B 今日/信号/风险 + 三时相/定点试算  S3B 回测(含容量图)/账本/策略
+  S1C 前端P0/顶栏/日历/404/AA         │     S2C 复盘(含MAE散点)/因子/选股重构     S3C 系统/设置 + 17路由像素&几何门
+                                      └──▶ Stage S4 (local-204, 与 S2/S3 后端零冲突，排在数据治理队列后)
+                                             S4A StrategyDecisionCore + 配股 + 真宏观滤网
+                                             S4B 真联合资金池Track2 + Web批量冷启动
+                                             S4C 28表(cb_daily+repo_gc001) + 转债交割单 + SDK安全
 ```
 
 - **单写与契约纪律**：凡修改 FastAPI DTO / 路由（`S1A`、`S1C`、`S3B`、`S4B`、`S4C`），同一批次内必须完整走完 `FastAPI → OpenAPI snapshot → Redocly/oasdiff → Web generated types/contracts → typed transport → adapter → UI`，禁止手工编辑生成产物。
 - **零规避门禁**：每批提交均须保证 `backend-line >= 90%`、`backend-branch >= baseline`、`backend-critical >= 90%`、`backend-patch >= 90%`、`web-patch >= 90%`，以及 `CI gate` + `Deep CI gate` 全绿。
 - **视觉实屏强核验**：`S2B`、`S2C`、`S3A`、`S3B`、`S3C` 每完成一页，必须在 `1366×768`（Mist & Carbon）截取真实生产渲染屏，与 `docs/design/2026-12-16-ditto-workstation-v15/screens/1366-{mist,carbon}-view-*.png` 并排核验通过后方可收口。
+
+### 0.1 2026-12-19 零切换成本前端技术栈与 V15 SOTA 量化 UI/UX 升级裁决（并入 `S2` / `S3`）
+
+在 `S2` / `S3` 全面重构 17 条路由前，归零历史切换成本约束，一次性升级前端薄弱基础设施并植入 7 项顶尖量化工作站交互机制（授权生产依赖调整纳入 `local-202` `S2A` 单写者统一变更 `package.json` + `pnpm-lock.yaml`）：
+
+| 层次 | 现网状态与短板 | **终局选型与架构裁决（`S2` / `S3` 落地）** |
+|---|---|---|
+| **无头 UI 基础原语** | `radix-ui ^1.4.3`，`components/ui` 仅 6 个基础壳，缺 `Popover`/`Menu`/`Tooltip`/`NumberField`/`Combobox` | **切换至 `@base-ui/react`**：在 `S2A` 建齐 12 个 `2/3/4px` 精密控件（`Button`、`SegmentedControl`、`QuantNumberField` 整手/最小价位步进、`Combobox`、`Checkbox`、`Popover`、`Menu`、`Tooltip` 共享延迟组、`Dialog`、`Drawer`、`Accordion`、`Tabs`），利用独立 `Positioner` 彻底逃逸 `overflow: hidden` 分屏裁剪与 React 19 `Slot` 焦点逃逸 |
+| **图标与金融符号库** | 零图标库；~30 处手写 `<svg>`（含 `20→18px` 非整数缩放）+ 裸 Unicode `▾/↗/○/◇/●` 跨平台基线漂移 | **引入 `@phosphor-icons/react`（单一 `<DittoIcon />` 静态白名单导出 60–80 枚图标）+ 12 枚 `16×16`/`18×18` 整数像素对齐专有量化 SVG**：常规工具栏 `16px Regular`、`13–14px` 紧凑位 `Bold`、导轨激活/星标/锁轴切 `Fill`；三态决策符（`○/◇/●`）、涨跌双编码三角、`VWAP/VPOC/括弧/同步锁` 全部收敛为像素对齐 SVG，禁用裸 Unicode 充当 UI 控件图标；标题与普通表头严禁装饰图标 |
+| **行情时序画布** | `lightweight-charts ^5.1`（`ChartCockpit` 单引擎承担一切） | **升至 `lightweight-charts ^5.3` 并专职时间轴金融画布**：不引 Vela/KLineChart/ECharts；补齐 ① 右侧 17%–25% **决策留白槽（Decision Margin）** 接管默认杂乱 Y 轴叠签；② A 股日内 `09:30/13:00` 接缝微虚线及**停牌空槽 vs 休市折叠**双语义 `IPanePrimitive`；③ 距涨跌停 `2.5%` 内自动显影天花板/地板线；④ **图上拖拽 `◇` 试算止损/入场线（60fps 联动 `1R`）** 与 **Hover 临时游标 vs `Click` 锚定日期 `📌 MM-DD` 区间测算 `Δ`**；⑤ 多图分屏在 `单图 / 双屏 / 2×2` 外增补 **`1+2` 非对称主从布局** 与 `[◉ 时间] [○ 标的] [○ 区间]` 显式同步胶囊 |
+| **量化统计与非时序图** | 卸载 Recharts 后靠 25+ 手写裸 SVG 像素算术（引发命中错位与混轴，且 LWC 画不了非时间横轴） | **引入轻量纯函数几何微内核 `d3-scale` + `d3-shape` + `d3-array` + `d3-hierarchy`（`< 16 KiB` gz）驱动语义 `<svg>`/`<canvas>`**：统一坐标与键盘单点漫游焦点（`<rect>` 自身即命中与 `tabIndex` 目标），并补齐非时间横轴专业图表（**MAE/MFE 盘中偏移散点图**、**AUM 容量衰减曲线**、**120 日 Cornish-Fisher/CVaR 肥尾分布直方图**） |
+| **高密度数据表格** | `DittoTable` 手写 `540px` 定高二分虚拟滚动 | **保留 `<DittoTable>` 视觉与 `J/K + Space + Enter` 外壳，底层换装 `@tanstack/react-table` + `@tanstack/react-virtual`**：`ResizeObserver` 动态测高适配 `100vh` 弹性分屏与行内展开证据、强制 `nullsLast` 量化确定性多列排序、首列粘性冻结阴影与列宽拖拽持久化；标准化表格内 **4 大同列共尺度微原语**（`ZeroAxisContributionBar`、`RankTrajectoryCell` 修正 `○前 → ●今 │ 越右越前` 方向楔形与 `Top K1` 底纹、`StopDistanceBullet`、`ShareConservationBar`） |
+| **状态、路由与定点算术** | 局部视图态散落 `useState`/`sessionStorage`；JS 浮点试算；Query 统一 `60s` `staleTime` | **三层状态铁律 + 定点十进制工具**：① `@tanstack/react-router` `validateSearch` 托管可深链视图上下文（`tab/mode/account/tf/lens/compareIds/focusMonth`），保证刷新/`Esc`/双屏多开零串扰；② `TanStack Query` 分层 `staleTime`（历史 `QueryClock` 与收盘 PIT 查询长缓存 `5m+` 并随 `QueryClock`/波次水位/账本变更精确失效，盘中 ephemeral 仅交易时段轮询）；③ `Zustand` 仅管持久工作台偏好与 `QueryClock`；④ 新增零依赖 `src/lib/quant-decimal.ts`（整数分 / `0.0001` 价位 / 整手定点运算），杜绝前端 `◇ 试算` 与后端 Python `Decimal` 产生 `¥0.01` 或 `1 tick` 浮点误差 |
+| **构建、字体、水合与测试** | `index.html` 漏 `ultra-compact` 首屏水合；静态 3 份 Mono 字体；`Vitest` 仅 `jsdom`（`0×0` 无真实几何） | ① 修复 `index.html` 首屏同步注入 `data-density="ultra-compact"` 防跳动；② 数字排印光学分流：**大数字（`.ditto-figure`）与密集收益/金额列用 `Inter` / `Geist Sans` `tabular-nums lining-nums`（省 ~20% 横向列宽且小数点对齐）**，`@fontsource-variable/geist-mono`（单可变 WOFF2 替代 3 静态文件 + `index.html` 预加载核心 Latin WOFF2）专用于证券代码、时间戳、DSL 公式与整手输入；收窄 `design-system-compliance.test.ts` 负字距禁令，仅对 `>= 22px` `.ditto-figure`/`.ditto-verdict` 放行光学字距；③ 保持 Vite 8 纯 Oxc `@vitejs/plugin-react`（不回引 Babel），更新 Rolldown `codeSplitting.groups`（`vendor-ui`/`vendor-viz`/`vendor-tanstack`/`vendor-lwc`/`vendor-codemirror`）；④ 在 `vitest.config.ts` 增设基于现有 Playwright Chromium 的 **`browser-ui` 真实几何单测工程**（`< 3s` 实测 Canvas 图层、虚拟行高、SVG 避让与 `Positioner` 边缘翻转） |
+| **全局时空框线、大屏与时相** | `QueryClock` 仅右上角小胶囊；宽屏与 `1366` 共用二栏；快捷键作用域隐式 | ① **Temporal Framing**：`QueryClock != latest` 或盲测态下，在 `44px` 顶栏下沿拉通 `2px` `--temporal-historical-rule` 琥珀视界线 + 只读锁定横条（附 `⇧⌘0` 回最新）；② **跨分辨率编排**：`1366–1600px` 严守二栏（`Space` 快览原地 `55/45` 替换右检视栏），`>= 1800px / 4K` 支持一键钉住 **三栏主从台（`42% 表 │ 36% 联动 K 线 │ 22% 1R 核对单`）**；③ **三时相感知与三区焦点指示**：早盘 `09:15–09:25` 顶栏自动聚合竞价异常快捷过滤；获焦分屏顶部点亮 `1px` `--brand-accent` 线并在 `28px` 状态栏实时提示当前面板快捷键 |
+
+- **已批准 `apps/web/package.json` 精确依赖变更清单（`S2A` 单写者执行）**：
+  - **新增生产依赖（`dependencies`）**：`@base-ui/react`、`@phosphor-icons/react`、`@tanstack/react-table`、`@tanstack/react-virtual`、`d3-scale`、`d3-shape`、`d3-array`、`d3-hierarchy`、`@fontsource-variable/geist-mono`，并将 `lightweight-charts` 升级至 `^5.3.0`。
+  - **新增开发依赖（`devDependencies`）**：`@vitest/browser`（复用根 Playwright Chromium，零额外浏览器二进制）、`@types/d3-scale`、`@types/d3-shape`、`@types/d3-array`、`@types/d3-hierarchy`。
+  - **卸载替换（移除）**：`radix-ui`、`@fontsource/geist-mono`（3 份静态权重由单可变字体包替代）。
+  - **明确锁死不动与严禁引入边界**：
+    - **锁死现有前沿底座**：`Node 24` + `pnpm 10.34`（`onlyBuiltDependencies: []`）+ `Vite 8.3`（原生 Rust Rolldown/Oxc）+ `TypeScript 7.0.2` + `Tailwind CSS 4.2`（`@layer base` / `@theme inline` 零特异性冲突）+ `Biome 2.5` + `dependency-cruiser 18.9`（跨业务 feature 历史豁免保持 `0`）+ `openapi-typescript` / `openapi-fetch`。
+    - **严禁引入**：`@babel/core` / `babel-plugin-react-compiler`（在 Oxc 原生支持 React Compiler 前禁止回引 Babel 拖慢构建）、`react-hook-form` / `zod`（OpenAPI 强类型 + `QuantNumberField` + `quant-decimal.ts` 已闭合金融小票据，拒绝 55 KiB 冗余）、`@luxalgo/vela`、`klinecharts`、`echarts`、`ag-grid-*`、`@finos/perspective`、`lucide-react`。
 
 ---
 
@@ -106,29 +129,33 @@ Stage S1 (local-201, PR #69) ───┬──▶ Stage S2 (local-202, PR #70) 
 
 ## 2. Stage S2（`local-202`）逐批细化执行清单
 
-> **目标**：把 V15 参照原型（95.95 分）真正的灵魂——**0 卡片全幅 `100vh` 极细线双栏分屏 + `34px/22–28px` 瑞士字阶 + 渐进披露**——正式植入架构底层与 6 大高频核心工作台，把 UI/UX 评分从 **54.70 拉升至 82+ / 100**。
+> **目标**：完成前端无头 UI / 图标 / 统计几何 / 动态表格四大轻量底座换装，并把 V15 参照原型（95.95 分）真正的灵魂——**0 卡片全幅 `100vh` 极细线分屏 + `34px/22–28px` 瑞士光学数字字阶 + 渐进披露 + 全局时空框线**——正式植入架构底层与 6 大高频核心工作台，把 UI/UX 评分从 **54.70 拉升至 86+ / 100**。
 
-### Batch `S2A`：V15 排印原语、极细线分屏基座、Carbon 黑曜石精修与工艺守门
+### Batch `S2A`：前端四大轻量底座换装、V15 光学排印原语、极细线分屏基座与几何测试接缝
 
-1. **V15 排印系统重建（精准对齐 `v15/tokens.css` & `ui.css`）**
-   - 建立并统一启用以下 5 个语义排印类（严禁各页面散写 `text-sm`/`text-xs` 压扁层级）：
-     - `.ditto-figure`（主数字）：`font-family: var(--font-heading)`、`font-size: 34px`（`2.125rem`）、`font-weight: 600`、`line-height: 1.02`、`letter-spacing: -0.028em`（仅限 ≥22px 数字展示位）、`font-variant-numeric: tabular-nums lining-nums`；内部 `.num-currency` `0.54em` (`font-weight: 500`, `vertical-align: 0.12em`, `color: var(--text-tertiary)`)、`.num-decimal` `0.56em` (`font-weight: 400`, `color: var(--text-tertiary)`)。
+1. **前端核心组件底座一次性换装与构建分包更新**
+   - 依赖演进（单写者同步更新 `apps/web/package.json`、`pnpm-lock.yaml` 与 `vite.config.ts` Rolldown `codeSplitting.groups`）：
+     - 以 `@base-ui/react` 替换 `radix-ui`，在 `src/components/ui/` 建齐 12 个 V15 精密原语：`Button`、`SegmentedControl`、`QuantNumberField`（支持 `100` 股整手、股票 `0.01` / ETF `0.001` 步进、`Shift+↑/↓` 10 倍调节与越限琥珀态）、`Combobox`（承接 `⌘K` 与标的联想，确保活动项自动滚入视口与严格焦点环）、`DittoCheckbox`（`14×14px`、`2px` 圆角、`1px` `--border-strong`）、`DittoDateInput`（强制 `YYYY-MM-DD`）、`Popover`、`Menu`、`Tooltip`（共享延迟组，独立 `Positioner` 逃逸 `overflow: hidden`）、`Dialog`、`Drawer`、`Tabs`。
+     - 引入 `@phosphor-icons/react`，封装受控 `<DittoIcon />` 静态白名单（`16px Regular` 常规、`13–14px Bold` 紧凑防断线、`Fill` 激活态）+ 12 枚 `16×16` / `18×18` 整数 `viewBox` 专有量化 SVG（修复 `domain-icon.tsx` `20→18px` 亚像素缩放，全面替换 UI 控件内的裸 Unicode `▾/↗/←/→/○/◇/●`）。
+     - 引入 `d3-scale` + `d3-shape` + `d3-array` + `d3-hierarchy` 构建 `src/components/data/vis-primitives/`（统一比例尺、零轴对齐、端点碰撞求解与 `<rect>` 原生键盘漫游焦点），并新增零依赖 `src/lib/quant-decimal.ts` 定点十进制算术工具（消除前端 `◇ 试算` IEEE-754 浮点尾差）。
+     - 将 `<DittoTable>` 内部状态与定高 `540px` 虚拟化重构至 `@tanstack/react-table` + `@tanstack/react-virtual`（`ResizeObserver` 动态行高测量、强制 `nullsLast` 确定性多列排序、首列粘性阴影与列宽持久化，完整保留 `J/K + Space + Enter` 与 `sessionStorage` 原行恢复），并封装 **4 大同列共尺度表格微原语**（`ZeroAxisContributionBar`、`RankTrajectoryCell`、`StopDistanceBullet`、`ShareConservationBar`）。
+   - 修复 `apps/web/index.html` 首屏水合脚本遗漏 `ultra-compact`（`28px`）分支导致的首次绘制行高跳变；将 `@fontsource/geist-mono` 3 个静态权重收敛为单可变 `@fontsource-variable/geist-mono` 并在 `index.html` 预加载主 Latin WOFF2；升级 `QueryProvider` 分层 `staleTime`（历史 `QueryClock` 与收盘 PIT 查询长缓存 + 确定性失效，盘中 ephemeral 仅开盘轮询）。
+2. **V15 光学数字排印系统重建（精准对齐 `v15/tokens.css` & `ui.css`）**
+   - 建立并统一启用以下 5 个语义排印类（严禁各页面散写 `text-sm`/`text-xs` 压扁层级），并实施**数字字体光学分流**：
+     - `.ditto-figure`（主数字）：`font-family: var(--font-heading)`（Tabular Sans，非全宽等宽）、`font-size: 34px`（`2.125rem`）、`font-weight: 600`、`line-height: 1.02`、`letter-spacing: -0.028em`（仅限 ≥22px 数字展示位）、`font-variant-numeric: tabular-nums lining-nums`；内部 `.num-currency` `0.54em` (`font-weight: 500`, `vertical-align: 0.12em`, `color: var(--text-tertiary)`)、`.num-decimal` `0.56em` (`font-weight: 400`, `color: var(--text-tertiary)`)。
      - `.ditto-figure-md`（次级大数，如 `¥1,316,840.00` / `¥62,482`）：`24px–26px`、同退让比例。
      - `.ditto-verdict`（页面结论标题）：`22px–28px`、`font-weight: 600`、`line-height: 1.22`、`letter-spacing: -0.015em`。
-     - `.ditto-sec-title`（区块标题）：`14.5px`、`font-weight: 600`；正文表格 `13px–13.5px`；次级元数据 `12px`。
-   - 修正 Tailwind `@theme` 映射，不再把 `--text-2xl` 压扁到 `20px`。
-2. **全幅 `100vh` 极细线双栏分屏组件家族（彻底替代卡片套娃）**
-   - 抽离 4 个零圆角/零外边距结构原语：
-     - `WorkspaceSplitLayout`：`grid h-full min-h-0 overflow-hidden`，左主面 `bg-(--surface-panel-base) overflow-y-auto`，右副面 `bg-(--surface-canvas) border-l border-(--border-subtle) overflow-y-auto`，支持固定右宽（`300px`/`340px`/`348px`）或比例分屏（`48fr_52fr`、`58fr_42fr`、`50fr_50fr`、`62fr_38fr`）。
-     - `HairlineBand` & `HairlineBandCell`：无外框顶/底 `1px` 分隔指标带（`padding: 14px 20px`，格间 `border-r`，末格去线），支持 `2/3/4` 等列或自适应列。
-     - `AlertRibbon`：V15 决策横幅（默认暖琥珀底 `--status-warn-soft` + 左 `3px` `--status-warn-fg`；硬违约用 `--status-danger-soft` + `--status-danger-fg`），内含单句结论 + 唯一深色主按钮。
-     - `FilterDrawerTrigger`：带“当前激活条件计数”的紧凑胶囊触发器 + 右侧滑出/顶部折叠配置面板，供 Screener / Factor Lab / Risk / Calendar / Settings 复用。
-3. **Carbon 纯炭三阶黑曜石校准 & 定制表单控件**
-   - 校准 `[data-theme="carbon"]` 中性表面至更净的黑曜石梯级（参照 V15 `#0d0d0f / #121214 / #17171a`：`chrome L≈0.155 / canvas L≈0.180 / panel L≈0.205, C≤0.003`），保证左右分屏异面一眼可辨，同时运行 `pnpm run audit:tokens:contrast` 确保 1,020+ 四向 WCAG AA 0 失败。
-   - 封装 V15 极细线复选框组件 `DittoCheckbox`（`14×14px`、`2px` 圆角、`1px` `--border-strong`、选中实心 `--action-primary-bg` + 白色极细对勾，彻底消灭 macOS 原生亮蓝 checkbox）与 `DittoDateInput`（强制 `YYYY-MM-DD` 显示与键盘微调，彻底消灭美式 `mm/dd/yyyy`）。
-4. **前端工艺守护门升级**
-   - 更新 `apps/web/scripts/` 工艺检查脚本：新增静态扫描提醒 `nested-card-pattern`（在 `features/` 页面内禁止卡片嵌套圆角卡片与 `max-w-* mx-auto` 居中套盒），确保后续 S2B/S2C/S3 零回退。
-- **验收标准（`S2A`）**：`pnpm run build:tokens:check` + `audit:tokens` + `task web-ci` 全绿，新基座组件均有 Vitest 行为与无障碍测试。
+     - `.ditto-sec-title`（区块标题）：`14.5px`、`font-weight: 600`；密集表格金额/百分比列使用 `Inter`/`Geist Sans` `500` + `tabular-nums lining-nums`（节省 ~20% 横向列宽且小数点严格对齐，与 `400` 字重中文简称达成光学平衡）；`Geist Mono`（`tabular-nums slashed-zero`）专用于 6 位证券代码、时间戳、DSL 公式、快照哈希与整手输入；次级元数据 `12px`。
+   - 修正 Tailwind `@theme` 映射（不再把 `--text-2xl` 压扁到 `20px`），并精细调整 `design-system-compliance.test.ts` 负字距规则：仅允许 `globals.css` 内 `>= 22px` 的 `.ditto-figure`/`.ditto-figure-md`/`.ditto-verdict` 使用光学负字距，继续严禁 `< 20px` 正文与组件使用负字距。
+3. **全幅 `100vh` 极细线分屏组件家族、全局时空框线与大屏三栏适配**
+   - 抽离零圆角/零外边距结构原语：
+     - `WorkspaceSplitLayout`：`grid h-full min-h-0 overflow-hidden`，左主面 `bg-(--surface-panel-base) overflow-y-auto`，右副面 `bg-(--surface-canvas) border-l border-(--border-subtle) overflow-y-auto`；在 `1366–1600px` 严守二栏（`Space` 呼出联动 K 线时原地 `55/45` 替换右检视栏，零三栏挤压），在 `>= 1800px / 4K` 支持可选钉住**三栏主从台（`42% 主表 │ 36% 联动 K 线 │ 22% 检视核对单`）**；获焦分屏面板顶部点亮 `1px` `--brand-accent` 焦点域线并在 `28px` 状态栏实时提示当前面板可用快捷键。
+     - **全局历史视界物理框线（Temporal Framing）**：当 `QueryClock != latest` 或处于独立盲测态时，`44px` 顶栏下沿自动渲染 `2px` `--temporal-historical-rule` 琥珀视界线与紧凑只读锁定条（`⏱ 历史视界：YYYY-MM-DD 收盘可见 · 账本只读 [回到最新 ⇧⌘0]`）。
+     - `HairlineBand` & `HairlineBandCell`、`AlertRibbon`、`FilterDrawerTrigger`。
+4. **Carbon 纯炭三阶黑曜石校准、工艺守护门与 Vitest Browser 几何测试工程**
+   - 校准 `[data-theme="carbon"]` 中性表面至更净的黑曜石梯级（参照 V15 `#0d0d0f / #121214 / #17171a`：`chrome L≈0.155 / canvas L≈0.180 / panel L≈0.205, C≤0.003`），运行 `pnpm run audit:tokens:contrast` 确保 1,020+ 四向 WCAG AA 0 失败。
+   - 更新 `apps/web/scripts/` 工艺检查脚本：新增静态扫描阻断 `nested-card-pattern`（`features/` 页面内禁止卡片嵌套圆角卡片与 `max-w-* mx-auto` 居中套盒）与 UI 控件裸 Unicode 箭头扫描；在 `vitest.config.ts` 新增基于现有 Playwright Chromium 的 `browser-ui` 几何组件测试工程（实测虚拟滚动动态行高、`Positioner` 边界翻转与 SVG/Canvas 坐标命中）。
+- **验收标准（`S2A`）**：`pnpm run build:tokens:check` + `audit:tokens` + `task web-build`（首屏 JS `<= 300 KiB` gz、字体 `<= 300 KiB`）+ `task web-ci`（含 `browser-ui` 几何套件）全绿。
 
 ### Batch `S2B`：三大交易核心页 V15 像素级重构（`/` · `/portfolio/signals` · `/portfolio/risk`）
 
@@ -137,13 +164,13 @@ Stage S1 (local-201, PR #69) ───┬──▶ Stage S2 (local-202, PR #70) 
      - **左主工作面（`--surface-panel-base`）**：
        1. `HairlineBand`（`min-h-[102px]`，4 格：`1.25fr 1.15fr 1fr 0.7fr`）：格 1「今日估算浮动盈亏 · 口径/账户」+ `34px .ditto-figure` + 涨跌% 与基准对照；格 2「账户总权益」+ `26px .ditto-figure-md` + 可用现金与占比；格 3「组合 1R 止损敞口」+ `26px .ditto-figure-md` + 占净资产与最高行业占比；格 4 两个紧凑文字链接（`查看 N 条待办` → `/portfolio/signals`、`资金核对` → `/portfolio/accounts`）。
        2. 条件式 `AlertRibbon`（`min-h-[76px]`，仅当存在最高优先级退出/止损/超预算冲突时渲染）：`20px .ditto-verdict` 单句结论（如 `XX 跌出缓冲带，距止损 2.7%`）+ 副行持仓/事件要点 + 右侧唯一深色主按钮（`核对退出信号 →`）。
-       3. 持仓主表区：表头左侧 `实盘/模拟持仓 (N 只)`，右侧 3 态紧凑分段 `按风险优先 | 按盈亏贡献 | 快览 (Space)`；5 列数据（`标的 + 冲突徽标` | `现价 / 涨跌` | `今日盈亏贡献 + 零轴贡献条` | `市值 / 仓位%` | `距止损`），严格支持 `J/K` 上下切换、`Space` 呼出 45% 右侧快览、`Enter` 跳转看图；1366×768 内不发生底部截断。
+       3. 持仓主表区：表头左侧 `实盘/模拟持仓 (N 只)`，右侧 3 态紧凑分段 `按风险优先 | 按盈亏贡献 | 快览 (Space)`（排序与视图同步至 URL `validateSearch`）；5 列数据（`标的 + 冲突徽标` | `现价 / 涨跌` | `今日盈亏贡献 + ZeroAxisContributionBar 共用零轴贡献条` | `市值 / 仓位%` | `距止损 + StopDistanceBullet 子弹尺`），盘中实时参考价静默附 `盘中 HH:mm · 非PIT` 标签（早盘 `09:15–09:29` 自动提示竞价异动，休市与历史 `QueryClock` 零轮询），严格支持 `J/K` 上下切换、`Space` 原地 `55/45` 替换右栏快览（`>= 1800px` 可钉住三栏同屏）、`Enter` 跳转看图；1366×768 内不发生底部截断。
      - **右副栏（`300px`, `--surface-canvas`）**：顶部 3 个 `hair-b` 极细线分区——`风险提醒`（带 `核对 →`）· `待复查的研究`（恢复上次因子/策略观察月，带 `查看反证月份 →`）· `近期持仓事件`（未来 14 天分红/解禁/议息，带 `日历 →`）；底部 `mt-auto hair-t` 锚定波次状态条（`Wave X 已完 · 下次 HH:MM` + `运维` 链接）。
 2. **次日信号 `/portfolio/signals`（逐像素对照 `1366-mist-view-signals.png` & `1366-carbon-view-signals.png`）**
    - 彻底删除 `62/38 48/52 59/41` 按钮与冗余 4 零 KPI 卡行。
-   - 顶部紧凑标题栏（`h-[48px]` 极细线底边）：左侧 `次日信号`（`20px`）+ 单行计数摘要 `待复核 X · 已录 Y · 否决 Z` + 账户/日期/策略紧凑选择器；右侧 `浏览 | 核对 | 批量` 三态任务模式分段 + `导出指令篮子 ▾`（合并 QMT/PTrade/同花顺/东财导出）。
+   - 顶部紧凑标题栏（`h-[48px]` 极细线底边）：左侧 `次日信号`（`20px`）+ 单行计数摘要 `待复核 X · 已录 Y · 否决 Z` + 账户/日期/策略紧凑选择器（早盘 `09:15–09:29` 自动浮现 `竞价跳空/撤单异常 (N)` 快捷过滤胶囊，不改变页面骨架位置）；右侧 `浏览 | 核对 | 批量` 三态任务模式 `SegmentedControl`（接入 URL `validateSearch`）+ `导出指令篮子 ▾` `@base-ui/react` Menu（合并 QMT/PTrade/同花顺/东财导出）。
    - 主体区域：
-     - **有信号且 `核对` 模式**：`WorkspaceSplitLayout(left="48fr", right="52fr")`——左栏高密度信号表（选框 · `标的/实盘→目标` · `建议徽标` · `现价/跳空 ATR`）；右栏为聚焦标的完整核对单（`标的名 + 方向 + 看图 ↗` → 三栏对照表 `原计划 | 同价原量 | 当前试算 | 较原计划 | 本次调整` → 单行风控约束条 `单票 X% / 1% · 行业 Y% / 30%` → 唯一深色主 CTA `试算缩至 N 股` + `查看单笔对组合的影响 →` → 分笔成交输入/勾选确认/`否决计划 (V)`/`登记买入 N 股` → 默认折叠的 `竞价与盘口` 手风琴）。
+     - **有信号且 `核对` 模式**：`WorkspaceSplitLayout(left="48fr", right="52fr")`（`>= 1800px` 可钉住 `左队列 │ 中联动 K 线（支持拖拽 ◇ 试算线） │ 右核对单` 三栏）——左栏高密度信号表（`DittoCheckbox` · `标的/实盘→目标 + ShareConservationBar 股数守恒条` · `建议徽标` · `现价/跳空 ATR`）；右栏为聚焦标的完整核对单（`标的名 + 方向 + 看图` → 三栏对照表 `原计划 | 同价原量 | 当前试算 | 较原计划 | 本次调整`（全部试算经 `quant-decimal.ts` 定点十进制运算，零浮点尾差）→ 单行风控约束条 `单票 X% / 1% · 行业 Y% / 30%` → 唯一深色主 CTA `试算缩至 N 股` + `查看单笔对组合的影响` → `QuantNumberField` 分笔整手/价位输入 + `DittoCheckbox` 勾选确认/`否决计划 (V)`/`登记买入 N 股` → 默认折叠的 `竞价与盘口` 手风琴）。
      - **`浏览` 模式**：全幅宽表展示全列与 `J/K + Space` 速览。
      - **`批量` 模式**：左侧支持多选，右侧呈现批量组合试算与统一指令篮子导出。
      - **空队列态**：全幅居中空态提示 + 可选展开的独立 `1R` 试算器，绝不保留右侧 38% 空白断崖。
@@ -151,7 +178,7 @@ Stage S1 (local-201, PR #69) ───┬──▶ Stage S2 (local-202, PR #70) 
 3. **组合风险 `/portfolio/risk`（逐像素对照 `1366-mist-view-risk.png`）**
    - 彻底拆除 20 张嵌套卡片，重构为 `WorkspaceSplitLayout(left="62fr", right="38fr")`：
      - **左主栏（`--surface-panel-base`）**：
-       1. 顶部 `48px` 极细线头：`组合风险与增量约束`（`20px`）+ 情景分段切换（`当前实盘` | 已保存/待核对试算情景）+ `高级尾险与情景试算 ▾` 抽屉触发器（收纳原 7 字段按需协方差 VaR 重算表单与 120 日肥尾指标明细，默认收起不占首屏）。
+       1. 顶部 `48px` 极细线头：`组合风险与增量约束`（`20px`）+ 情景分段切换（`当前实盘` | 已保存/待核对试算情景，同步至 URL `validateSearch`）+ `高级尾险与情景试算 ▾` 抽屉触发器（收纳原 7 字段按需协方差 VaR 重算表单、**120 日 Cornish-Fisher / 99% CVaR 肥尾收益分布直方图**及尾险明细，默认收起不占首屏）。
        2. 4 行紧凑约束核对表（`申万一级最高行业暴露`、`可用现金储备`、`最高单笔风险`、`120 日情景 95% VaR / CVaR`：四列 `● 当前 | ◇ 情景 | 约束 | 结论`，样本为 0 时该行清晰显示 `样本不足 (0/120 日)` 而不铺 6 个空卡）。
        3. `行业暴露标尺 (0% – 50%)`：5–8 条水平标尺条（叠加原有占用、新增试算、超限琥珀段与 `30%` 垂直上限刻度线，右侧附百分比与 `10% ADV` 退清天数；支持点击展开某行业持仓构成）。
        4. 底部 3 格 `HairlineBand` 压力条（`压力 · 沪深300 −5%` | `压力 · 主仓行业 −10%` | `外盘跌 + 黄金 +3%`）。
@@ -165,20 +192,20 @@ Stage S1 (local-201, PR #69) ───┬──▶ Stage S2 (local-202, PR #70) 
    - 顶部结论头（极细线底边）：
      - 左侧：`28px .ditto-verdict` 结论大标题（有完整三轨对照时直出 `本期盈利 +X.XX%，领先/落后模型 Y.YY 个百分点`；无三轨时直出 `本期扣费后投资收益 ±X.XX%（±¥N）`）+ 1 行核心归因摘要 + 防折行（`whitespace-nowrap`）的 `日期区间 · 实盘收益 · 外部净入金（绩效中性）`。
      - 右侧：账户/周期/三轨对照紧凑选择器（唯一入口，删掉瀑布空态卡内重复下拉框）+ V15 4-Tab 分段 `三账户归因 | 日内成本 TCA | 纪律标签 | 独立盲测` + 唯一 `导出 ▾` 下拉菜单（整合周期复盘报告 MD / 原始 MD / CSV / PNG）。
-   - 主体采用 `WorkspaceSplitLayout(left="58fr", right="42fr")` 按 4-Tab 互斥呈现单屏内容（告别 2.63× 堆叠）：
-     - `三账户归因`：左栏 8 步闭合执行 Alpha 瀑布（底部单行算术对平公式 + Brinson/风格归因轻量切换）+ 核账恒等式折叠条；右栏选中归因柱的逐笔成交证据卡片（带 `回看 MM-DD ↗` 与 `下周复查` 提示 + `独立样本盲测 →` 按钮）。
-     - `日内成本 TCA`：左栏 5 时段执行质量与滑点/VWAP 对比表；右栏 T+0 5m MAE/MFE 分布与极端滑点个案证据。
+   - 主体采用 `WorkspaceSplitLayout(left="58fr", right="42fr")` 按 4-Tab（接入 URL `validateSearch`）互斥呈现单屏内容（告别 2.63× 堆叠）：
+     - `三账户归因`：左栏基于 `d3-scale` 几何层渲染的 **8 步闭合执行 Alpha 瀑布**（每个 `<rect>` 自身即为点击命中区与单一停靠点 `roving tabindex` 键盘 `←/→` 焦点，根治正负柱错选与中文轴重叠；底部单行算术对平公式 + Brinson/风格归因轻量切换）+ 核账恒等式折叠条；右栏选中归因柱的逐笔成交证据卡片（带 `ZeroAxisContributionBar`、`回看 MM-DD` 与 `下周复查` 提示 + `独立样本盲测` 按钮）。
+     - `日内成本 TCA`：左栏 5 时段执行质量与滑点/VWAP 对比表；右栏基于 `d3-scale` 非时间轴原语渲染的 **T+0 5m MAE/MFE 盘中偏移散点图**（横轴 `MAE %`、纵轴 `MFE %`、按 `1R` 着色）与极端滑点个案证据。
      - `纪律标签`：左栏 PA/ICT/威科夫行为标签胜率与 1R 期望矩阵；右栏按标签过滤的成交回放清单。
-     - `独立盲测`：直入反偷看盲测训练营列表与全画布入口。
+     - `独立盲测`：直入反偷看盲测训练营列表与全画布入口（自动点亮顶栏下沿 `2px` `--temporal-historical-rule` 琥珀视界线并隐藏实时时钟/告警）。
 2. **因子实验室 `/research/factors`（逐像素对照 `1366-mist-view-factors.png`）**
-   - 顶部紧凑 `56px` 公式与操作条（极细线底边）：左侧 `因子实验室` + 当前单行可展开表达式（点击/聚焦展开完整 CodeMirror 6 多行编辑器 + 经典配方速选）+ 资产池/区间摘要；右侧 3 个紧凑胶囊触发器——`字典与因子库 ▾`（合并原 `收起字段字典` + `因子库/外部信号` + `因子库浏览` 三个重复入口）、`掩码(N) · 预处理 ▾`（收纳原 18 个掩码与预处理芯片 + 次新/ADV 输入框）、`全部急跌月 X/Y` 验证范围标 + 唯一深色主按钮 `转为新策略草稿 →`。
-   - 下方 `WorkspaceSplitLayout(left="62fr", right="38fr")` 占满剩余 ≥ 85% 高度：
-     - **左主栏**：上方 `分组净值 · Q1 至 Q5`（带费后超额与等权基准）；下方 50/50 并排 `月度 Rank IC`（键盘 `←/→` 选月聚焦）与 `持有期衰减` 柱图。进入页面自动恢复上次已评估结果（或无记录时一键运行默认配方），告别空框。
+   - 顶部紧凑 `56px` 公式与操作条（极细线底边）：左侧 `因子实验室` + 当前单行可展开表达式胶囊（点击/聚焦展开完整懒加载 CodeMirror 6 多行编辑器，含字段 PIT `available_at` 补全徽标、`ext.*` 外部信号高亮与经典配方速选）+ 资产池/区间摘要；右侧 3 个 `@base-ui/react` Popover/Drawer 紧凑胶囊触发器——`字典与因子库`（合并原 `收起字段字典` + `因子库/外部信号` + `因子库浏览` 三个重复入口）、`掩码(N) · 预处理`（收纳原 18 个掩码与预处理芯片 + `QuantNumberField` 次新/ADV 输入）、`全部急跌月 X/Y` 验证范围标 + 唯一深色主按钮 `转为新策略草稿`。
+   - 下方 `WorkspaceSplitLayout(left="62fr", right="38fr")` 占满剩余 ≥ 85% 高度（观察月份与研究问题同步至 URL `validateSearch`，保证 `⌘K → Esc` 无损恢复原月焦点）：
+     - **左主栏**：上方 `分组净值 · Q1 至 Q5`（带费后超额与等权基准）；下方 50/50 并排基于 `d3-scale` 渲染的 `月度 Rank IC`（键盘 `←/→` 单停靠点选月聚焦）与 `持有期衰减` 柱图（含 Newey-West 误差线）。进入页面自动恢复上次已评估结果（或无记录时一键运行默认配方），告别空框。
      - **右副栏（`--surface-canvas`）**：`选择研究问题`（全期 / 急跌失效 / Q4-Q5 倒挂 / Top-2 收益集中度）· `环境高亮` 4 格（扩张/震荡/急跌/复苏月均 IC）· `已证伪假设归档`（防重复研究）。
 3. **选股器 `/markets/screener`（逐像素对照 `1366-mist-view-screener.png`）**
    - 顶部紧凑 `48px` 控制条：`选股器`（`20px`）+ `全部 | 新增 | 退出` 分段 + 方案选择器 + `编辑筛选条件 (N) ▾` 抽屉触发按钮 + `保存方案` / `另存为策略`。原 Block 1 + Block 2 表单完全移入按需打开的抽屉/面板（默认收起，全部复选框采用 `DittoCheckbox`）。
    - 下方 `WorkspaceSplitLayout(rightWidth="340px")`：
-     - **左主栏**：全幅高密度排名穿越表（`标的与行业 | 变化 | 排名变化 | 退出线 K2 / 买入线 K1 穿越图 | 主打分因子 | 决定性条件`），列预设切换（默认/动量/估值/流动性）收纳为紧凑分段，支持 `J/K` 移动与 `Space` 快览。
+     - **左主栏**：全幅高密度排名穿越表（`标的与行业 | 变化 | 排名变化 | 排名轨迹（○前 → ●今 │ 越右越前） | 主打分因子 | 决定性条件`——采用升级版 `RankTrajectoryCell`，右侧 `Top K1` 入选区铺 4% 钢蓝底纹、`○ → ●` 采用渐粗方向楔形线消除 V15 复评方向歧义），列预设切换（默认/动量/估值/流动性）收纳为紧凑分段并通过 TanStack Router `validateSearch` 同步筛选/模式状态，支持 `J/K` 移动与 `Space` 快览。
      - **右副栏（`340px`, `--surface-canvas`）**：聚焦标的详情检视器（名称/代码/行业/当前状态 + 历史排名轨迹 `#14 → #10 → #1` + 各过滤/打分条件逐项命中情况 + `保存观察` / `打开图表` 主副按钮）。
 - **验收标准（`S2C`）**：
   - 3 页在 `1366×768` Mist & Carbon 实屏满足：`nested_cards == 0`、`double_scroll == 0`、`scroll_ratio <= 1.20`；因子实验室首屏控件 `<= 32` 且首屏图表区占比 `>= 65%`；选股器表格首行 `y <= 145px` 且右检视栏实时随 `J/K` 联动；复盘页仅 1 个导出菜单且 4-Tab 互斥无长滚动。
@@ -187,7 +214,7 @@ Stage S1 (local-201, PR #69) ───┬──▶ Stage S2 (local-202, PR #70) 
 
 ## 3. Stage S3（`local-203`）逐批细化执行清单
 
-> **目标**：把剩余全部 11 个工作台路由统一升级到 V15 零卡片 100vh 工艺标准，补齐图表基准叠加与画线持久化，并建立覆盖全部 17 条路由的刚性视觉与 DOM 自动化回归门，使 UI/UX 站上 **90+ / 100（Nielsen 34+ / 40）**。
+> **目标**：把剩余全部 11 个工作台路由统一升级到 V15 零卡片 100vh 工艺标准，落地 `ChartCockpit`（Lightweight Charts `5.3+`）直接操纵画布/双游标/`1+2` 多图布局与非时间轴容量图，并建立覆盖全部 17 条路由的刚性视觉、真实几何与 DOM 自动化回归门，使 UI/UX 站上 **96+ / 100（Nielsen 36+ / 40）**。
 
 ### Batch `S3A`：市场与看图域全对齐（`/markets` · `/markets/watchlist` · `/instruments/$id` · `/markets/calendar`）
 
@@ -199,11 +226,12 @@ Stage S1 (local-201, PR #69) ───┬──▶ Stage S2 (local-202, PR #70) 
    - 保留原有 `宏观四象限深度`、`申万树图下钻`、`完整 ETF 矩阵` 作为顶栏右侧紧凑视图切换（`全景 | 四象限 | 行业树图 | ETF 矩阵`），全部状态标签 100% 中文。
 2. **混合自选 `/markets/watchlist`（对照 `1366-mist-view-watchlist.png`）**
    - 彻底删除右侧 300px 静态 SQLite 文档说明与底部常驻截断表单。
-   - 采用 `WorkspaceSplitLayout(rightWidth="340px")`：左栏为全幅混合自选表（支持最新日/共同交易日切换、QDII `T+1` 标记、计划进度微徽标、`+ 添加自选` 快捷搜索）；右栏为聚焦标的交互检视器——展示可视化 `PriceRuler`（止损—入场—现价—目标标尺）、关注依据、失效条件、`编辑次日计划` 抽屉触发钮与 `核对计划 | 看最新 5 分钟图` 入口。
-3. **标的看图 `/instruments/$id`（对照 `1366-mist-view-chart.png` + 清零 `B10` 基准叠加）**
-   - 将原 5 层工具栏（~190px / 31 控件）压缩为 **2 行紧凑栏（合计 ≤ 80px）**：
-     - 第 1 行（`44px`）：标的名 + 代码 + 现价/涨跌% + 候选/计划双时态切换胶囊（`12-16 候选 | 12-15 计划`）+ 轻量视图切换（`K 线 | 资金流 | 财务/事件`）+ 退出专注/返回栈。
+   - 采用 `WorkspaceSplitLayout(rightWidth="340px")`：左栏为全幅混合自选表（支持最新日/共同交易日切换、QDII `T+1` 标记、`StopDistanceBullet` 距止损尺、`ShareConservationBar` 计划进度条、`+ 添加自选` `Combobox` 快捷搜索）；右栏为聚焦标的交互检视器——展示可视化 `PriceRuler`（止损—入场—现价—目标标尺）、关注依据、失效条件、`编辑次日计划` 抽屉触发钮与 `核对计划 | 看最新 5 分钟图` 入口。
+3. **标的看图 `/instruments/$id`（对照 `1366-mist-view-chart.png` + 清零 `B10` 基准叠加 + `ChartCockpit` LWC 5.3+ 量化交互升级）**
+   - 将原 5 层工具栏（~190px / 31 控件）压缩为 **2 行紧凑栏（合计 ≤ 80px）**，周期/视角/对比状态接入 TanStack Router `validateSearch`：
+     - 第 1 行（`44px`）：标的名 + 代码 + 现价/涨跌% + 候选/计划双时态切换胶囊（`12-16 候选 | 12-15 计划`）+ 轻量视图切换（`K 线 | 资金流 | 财务/事件`）+ 多图布局切换（`单图 | 双屏 | 1+2 主从 | 2×2`，附显式 `[◉ 时间] [○ 标的] [○ 区间]` 同步胶囊）+ 退出专注/返回栈。
      - 第 2 行（`36px`）：5 周期分段（`周线 日线 60m 15m 5m`）| 核心三键（`计划线` · `VWAP` · `VPOC`）| `叠加基准 ▾`（真实接通 `ChartCockpit.comparisonSeries`，支持沪深 300 / 中证 500 / 中证 1000 / 任意对比标的归一叠加）| `指标 (N) ▾`（收纳 MA/DON/MACD/RSI/ATR/Swing/FVG/RVOL/主力净流 9 项）| `区间与复权 ▾`（收纳前/后/不复权 + 起止日期）| `画线 ▾`（趋势线/水平线/通道按 `instrument_id` 持久化至本地存储）| `专注 (F)`。
+   - **`ChartCockpit` 四项量化画布进化**：① 右侧 `17%–25%` **决策留白槽（Decision Margin）** 配合折线引线接管默认 Y 轴杂乱 `lastValueVisible`；② A 股分时 `09:30/13:00` 休市接缝微虚线、停牌空槽（禁伪连线）与距涨跌停 `2.5%` 内天花板/地板线；③ **图上直接拖拽 `◇` 试算止损/入场线**（吸附 `0.01/0.001` 价位，60fps 联动 `1R` 股数与风险占比）；④ **双游标机制**（鼠标悬停临时读数 vs `Click` 钉住锚点日期 `📌 MM-DD` 锁定右栏证据并实时测算悬停区间 `Δ` 收益/超额）。
    - 右侧保留紧凑 `280px` 盘口/计划/同列表速切栏，专注模式一键隐藏释放全幅画布。
 4. **事件日历 `/markets/calendar`（对照 `1366-mist-view-calendar.png`）**
    - 重构为 `WorkspaceSplitLayout(left="62fr", right="38fr")`：顶部 `44px` 栏（月份切换 · 分类筛选 `全部 | 持仓相关 | 宏观 | 分红 | 解禁 | 个人` · `+ 新增个人事件` 抽屉钮）；左栏完整月历网格（高亮今天 + 紧凑 2–4 字中文短事件胶囊）；右栏展示当前选中日或全部即将到来事件的明细清单与持仓退出联动进度，零截断。
@@ -213,11 +241,11 @@ Stage S1 (local-201, PR #69) ───┬──▶ Stage S2 (local-202, PR #70) 
 
 1. **回测记录 `/research/backtests`（对照 `1366-mist-view-backtests.png`）**
    - **后端轻量向后兼容契约扩展**：在 `RunResponse` 增补可选摘要字段 `strategy_name`、`start_date`、`end_date`、`annual_return_pct`、`sharpe_ratio`、`max_drawdown_pct`、`annual_turnover_pct`、`total_cost_bps`（由回测报告与策略目录投影填充），完整走完 OpenAPI 与 Web 生成类型管线。
-   - **前端重构**：全面中文化（告别 `Backtest Runs`/`Current step`），采用 `WorkspaceSplitLayout(left="62fr", right="38fr")`——左上为绩效对比表（选框 · `策略版本` · `引擎 Track1/2` · `可比区间` · `年化/夏普/最大回撤` · `换手/成本` · 紧凑状态），左下为勾选 2 条及以上运行时原地联动展示的**双缩放净值对比图（全期 + 局部窗口）**；右栏展示单选运行的中文核心摘要或双选运行的**首分歧日期 + 后 5 日归因 + 四项成本对照**。
+   - **前端重构**：全面中文化（告别 `Backtest Runs`/`Current step`），采用 `WorkspaceSplitLayout(left="62fr", right="38fr")`——左上为绩效对比表（选框 · `策略版本` · `引擎 Track1/2` · `可比区间` · `年化/夏普/最大回撤` · `换手/成本` · 紧凑状态），左下为勾选 2 条及以上运行时原地联动展示的**双缩放净值对比图（全期 + 局部窗口，支持 `Click` 锁定分歧锚点日测算区间 `Δ`）**，单运行详情内采用 `d3-scale` 非时间轴原语准确渲染 **AUM 资金容量衰减曲线**；右栏展示单选运行的中文核心摘要或双选运行的**首分歧日期 + 后 5 日归因 + 四项成本对照**。
 2. **三账户账本 `/portfolio/accounts`（对照 `1366-mist-view-accounts.png`）**
    - 废除 `max-w-5xl` 居中 SaaS 卡片、3 张巨型多行切换卡片、静态“边界确认”框与默认空 Manual 误落位。
    - 顶部紧凑头部（极细线底边）：左侧 `34px .ditto-figure` 当前账户总权益 + 近 1 年 TWR 与可用现金占比；右侧紧凑 3 态分段 `Model 目标 | Paper 模拟 | Manual 实盘`（+ `全部实盘汇总` 开关，初始化默认选中首个有数据的真实账户）+ `快照对账` / `导入交割单` 抽屉触发钮。
-   - 下方 `WorkspaceSplitLayout(rightWidth="348px")`：左主栏上方三账户锁色 TWR 曲线（Model 矿蓝 / Paper 灰紫 / Manual 暖铜），下方 `当前持仓 | 成交与现金流水 | 调仓记录` 紧凑 Tab 表；右副栏（`--surface-canvas`）常驻 V15 6 字段实盘登记单（方向/标的/数量/价格/时刻/费用 + 草稿隔离 + 提交回执）；无手工账户时在右栏提供简洁内联开户（零可见 UUID）。
+   - 下方 `WorkspaceSplitLayout(rightWidth="348px")`：左主栏上方三账户锁色 TWR 曲线（Model 矿蓝 / Paper 灰紫 / Manual 暖铜），下方 `当前持仓 | 成交与现金流水 | 调仓记录` 紧凑 Tab 表（账户类型与子 Tab 同步至 URL `validateSearch`）；右副栏（`--surface-canvas`）常驻 V15 6 字段实盘登记单（方向/标的 `Combobox` / `QuantNumberField` 整手数量 / `QuantNumberField` 价格 / 时刻 / 费用，经 `quant-decimal.ts` 定点校验 + 草稿按账户严格隔离 + 提交回执）；无手工账户时在右栏提供简洁内联开户（零可见 UUID）。
 3. **策略库、策略工作室与五域子导航对齐**
    - 清理 `/research/strategies` 及策略工作室（含多策略组合面板）内的嵌套圆角卡片，统一接入 `WorkspaceSplitLayout` 与 `.ditto-verdict` / `.ditto-figure-md` 字阶。
    - 对齐 `DOMAINS` 二级导航标签与顺序至 V15 规范（不改变 17 条生产路由总数）：
@@ -244,9 +272,9 @@ Stage S1 (local-201, PR #69) ───┬──▶ Stage S2 (local-202, PR #70) 
      - **运行态零容忍**：0 `console.error`、0 `pageerror`、0 HTTP ≥ 400。
      - **零卡片套娃与零双滚**：`<main>` 内嵌套圆角边框容器 `== 0`；嵌套双垂直滚动容器 `== 0`；水平溢出 `== 0`。
      - **排版与语义**：每页可见 `<h1>` 数量 `== 1`、无 `h1 → h4` 跳级、无 `h2 > h1` 字号倒挂；含主数字页面最大数字字号 `>= 28px`；核心 8 大高频工作台有效高度 `<= 1.25× 视口`。
-     - **对比度与语言卫生**：4 向 `@axe-core/playwright` 0 serious/critical；扫描可见文本禁止出现 `Backtest Runs`、`System Ops`、`System Settings`、`Scale 2 OKLCH`、`no_pit_visible_`、UUID 模式或重复 `#\d+ #\d+`。
+     - **对比度、控件与语言卫生**：4 向 `@axe-core/playwright` 0 serious/critical；UI 交互控件内 **0 裸 Unicode 箭头/几何符号**（统一 `<DittoIcon />` 与 12 枚像素对齐专有 SVG）、**0 原生亮蓝复选框与美式日期框**；`QueryClock != latest` 时顶栏下沿 `2px` `--temporal-historical-rule` 琥珀视界线可见；`ultra-compact`（28px）刷新首帧 0 行高跳变；扫描可见文本禁止出现 `Backtest Runs`、`System Ops`、`System Settings`、`Scale 2 OKLCH`、`no_pit_visible_`、UUID 模式或重复 `#\d+ #\d+`。
      - **可选本地 CI 脚本接入**：提供 `pnpm --dir apps/web run audit:v15:live` 复验脚本输出与 V15 原型同口径的 DOM 指标对照表。
-- **验收标准（`S3C`）**：`task web-ci` + `task test-system` 全通道绿灯；复跑 Impeccable 双路评估确认 UI/UX 六维达 **90+ / 100**、Nielsen **34+ / 40**、Impeccable URL 扫描真缺陷为 **0**。
+- **验收标准（`S3C`）**：`task web-ci`（含 `browser-ui` 真实几何组件测试）+ `task test-system` 全通道绿灯；同步刷新 `apps/web/DESIGN.md` 与 `apps/web/PRODUCT.md`（写入 `@base-ui/react`、`@phosphor-icons/react` `<DittoIcon />`、`@tanstack/react-table`+`virtual`、`d3-scale` 统计几何层、Tabular Sans/Geist Mono 光学分流及 `1+2` 多图规范）；复跑 Impeccable 双路评估确认 UI/UX 六维达 **96+ / 100**、Nielsen **36+ / 40**、Impeccable URL 扫描真缺陷为 **0**。
 
 ---
 
@@ -313,4 +341,7 @@ Stage S1 (local-201, PR #69) ───┬──▶ Stage S2 (local-202, PR #70) 
 | 排版字阶 & `<h1>` 语义 | 0 处 34px · 10 页双 `<h1>` | 主数字 `>= 28px` · **17 页唯一 `<h1>`** | 接缝 3 DOM 断言 |
 | 输入占位符 WCAG AA 对比度 | 6 路由 `3.3:1–3.5:1` | **全站 ≥ 4.5:1** · 4 向 Axe 0 严重违规 | 接缝 4 + 接缝 3 |
 | 6 大高频页首屏纵高与控件数 | 最高 `2.69×` / 79 控件 | 纵高 `<= 1.20×` · 因子 `<= 32` / 选股 `<= 30` | 接缝 3 1366×768 实测 |
-| 最终综合目标评分 | 后端 79 · UI 54.7 (17/40) | **后端 ≥ 93 · UI ≥ 90 (34+/40)** | 完结后全量双路复评 |
+| 前端四大底座、图标与定点精度 | 6 个残缺 UI 壳 · 零图标库 · 裸 SVG 算术 · JS 浮点试算 | `@base-ui/react` 12 原语 · `<DittoIcon />` **0 裸 Unicode UI 箭头** · `d3-scale` 非时间轴 3 图 · `TanStack Table/Virtual` `nullsLast` · `quant-decimal.ts` **0 浮点尾差** | 接缝 4 `unit` + 静态工艺门 |
+| 构建包体、可变字体与首屏水合 | 3 静态 Mono 字体 · `index.html` 漏 `ultra-compact` | 首屏 `JS <= 300 KiB` gz · 单 chunk `<= 500 KiB` · 字体 `<= 300 KiB` raw · `ultra-compact` 首帧 **0 跳变** | `task web-build` (`check-build-budget.mjs`) + E2E |
+| 真实像素几何与高级量化画布交互 | 仅 `jsdom` (`0×0`) · 被动只读 K 线 | Vitest **`browser-ui` Chromium 套件 100% 绿灯** · LWC `5.3+` 右留白槽/拖拽 `◇` 试算/双游标 `Δ`/`1+2` 多图 · `QueryClock` `2px` 琥珀视界线 | 接缝 4 `browser-ui` + 接缝 3 E2E |
+| 最终综合目标评分 | 后端 79 · UI 54.7 (17/40) | **后端 ≥ 93 · UI ≥ 96 (36+/40)** | 完结后全量双路复评 |
