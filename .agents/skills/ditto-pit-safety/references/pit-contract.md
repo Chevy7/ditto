@@ -8,18 +8,19 @@ Every PIT read requires an explicit `QueryClock(as_of_date: date, phase: Literal
 
 Wall-clock `date.today()` is never substituted for business time; missing or malformed clocks fail closed.
 
-All 18 Tier 1 Parquet lake families enforce their visibility boundary inside `LakeQueryService`:
+See [packages/data/docs/data-manual.md](../../../../packages/data/docs/data-manual.md) for the complete Data Lake v2 table catalog, Tushare 15,000-credit endpoint rules, and two-phase PIT matrix.
 
-- **A-share daily OHLC / adj_factor / limit / status / `daily_basic` / moneyflow / cyq_perf / limit_list / top_list_inst / industry_flow / ETF daily prices / CN & SW indices / CN bond curve / CFFEX futures basis**: visible at `POST_CLOSE(D)` (never at `PRE_OPEN(D)`).
-- **Margin trading (`smart_pledge_margin` `margin`) & ETF shares (`etf_daily` share columns)**: visible only at `PRE_OPEN(next_trading_day(D))` (`POST_CLOSE(D)` is strictly masked).
-- **ETF NAV (`etf_daily` NAV columns)**: domestic ETFs at `POST_CLOSE(D)`; cross-border QDII at `POST_CLOSE(D + nav_lag_days)` (default conservative `D+2`), preserving `nav_as_of_date` and `lagged_premium_rate`.
-- **Financial statements & single-quarter/TTM (`equity_financial_raw`, `equity_financial_ttm`)**: single business-time anchor `POST_CLOSE(f_ann_date)` (non-trading disclosure day rolls to `PRE_OPEN(next_trading_day(f_ann_date))`; empty `f_ann_date` falls back to `ann_date`; both null drops row). Late incomplete revisions coalesce field-by-field (`coalesce(new, previous_non_null)`) and log erasure warnings to `dq_anomalies`.
-- **Event disclosures (`equity_earnings_events`, `smart_share_float`, `smart_repurchase`, `smart_holder_number`, `smart_holder_trade`, `ref_dividend`, `etf_dividend`, pledge rows)**: `POST_CLOSE(ann_date)` (non-trading day rolls to `PRE_OPEN(next_trading_day(ann_date))`).
+All Tier 1 Parquet lake families enforce their visibility boundary inside `LakeQueryService` (aligned to live `20:15` Wave 2 availability so backtest visibility never precedes live availability):
+
+- **A-share daily OHLC / adj_factor / limit / status / `daily_basic` / moneyflow / cyq_perf / limit_list / top_list_inst / industry_flow / ETF daily prices / CN & SW L1-L3 indices / CN bond curve / CFFEX futures basis**: visible at `POST_CLOSE(D)` (never at `PRE_OPEN(D)`).
+- **Margin trading (`margin*`), ETF shares (`etf_daily` share columns), and weekly share pledge (`pledge_stat`)**: visible only at `PRE_OPEN(next_trading_day(D))` (`POST_CLOSE(D)` is strictly masked).
+- **ETF NAV (`etf_daily` `unit_nav`/`accum_nav`/`nav_premium_rate`) & broad index valuation (`index_valuation`)**: domestic ETFs and `index_valuation` at `PRE_OPEN(next_trading_day(D))` (since official `fund_nav` updates after `20:30`, past `20:15` Wave 2); cross-border QDII at `PRE_OPEN(next_trading_day(max(ann_date, offset_trading_days(nav_as_of_date, nav_lag_days))))`, preserving `nav_as_of_date` and causal `lagged_premium_rate`.
+- **Financial statements & single-quarter/TTM (`equity_financial_raw`, `equity_financial_ttm`)**: business-time anchor `eff_ann = coalesce(f_ann_date, ann_date)` visible at `PRE_OPEN(next_trading_day(eff_ann))` per [ADR 0020](../../../../docs/adr/0020-point-in-time-by-business-time-only.md). Late incomplete revisions coalesce field-by-field (`coalesce(new, previous_non_null)`) without filtering rows by `update_flag`.
+- **Event disclosures (`equity_earnings_events`, `smart_share_float`, `smart_repurchase`, `smart_holder_number`, `smart_holder_trade`, `ref_dividend`, `etf_dividend`)**: visible at `PRE_OPEN(next_trading_day(ann_date))` (using `imp_ann_date` for implemented dividends).
 - **Index weights (`index_weights`)**: `PRE_OPEN(next_trading_day(obs_date))` forward-filled.
 - **Industry membership (`ref_industry_member`)**: half-open `[effective_from, effective_to)`.
-- **Global indices & US FRED daily market series**: `PRE_OPEN(first_cn_trading_day > U)`.
-- **US FRED revised macro series (9 ALFRED vintage series)**: full revision history preserved with `realtime_start = R`, backward `join_asof` at `PRE_OPEN(first_cn_trading_day > R)`.
-- **China macro (`macro_cn_macro`)**: explicit empirical lag from `period_end` (`PMI +1d`, `CPI/PPI +12d`, `M2/TSF +15d`, `GDP +20d`, `LPR/SHIBOR +0d`).
+- **Global indices, FX/commodities & ALL US FRED series (both revised ALFRED series and daily/weekly series using true ALFRED `realtime_start = R`)**: `PRE_OPEN(first_cn_trading_day > R)`, deduplicated to the latest visible `realtime_start` per `(indicator_code, obs_date)`.
+- **China macro (`macro_cn_macro`)**: official `cn_schedule.publish_date` (`PRE_OPEN(next_trading_day(publish_date))`) when available, falling back to explicit empirical lag from `period_end` (`PMI +1d`, `CPI/PPI +12d`, `M1/M2/TSF +15d`, `GDP +20d`, `LPR/SHIBOR +0d`).
 
 Local receipt timestamps (`available_at`, `observed_at`, `published_at`) never gate historical visibility ([ADR 0020](../../../../docs/adr/0020-point-in-time-by-business-time-only.md)), and the legacy `released=True` / `released_daily_facts` exception has been retired: live evening display simply queries `QueryClock.post_close(latest_business_date)`, while pre-open decisions query `QueryClock.pre_open(decision_date)`.
 
