@@ -143,7 +143,7 @@ class LakeFieldContract:
 
 ## Out of Scope
 
-- 不更改任何上游取数窗口、复权/TTM 数学公式或 `QueryClock` 业务时间语义（均已在 [local-213](local-213.md)～[local-215](local-215.md) 闭合）。
+- 不更改任何上游取数窗口、复权/TTM 数学公式或 `QueryClock` 业务时间语义（均已在 `local-213`～[local-215](local-215.md) 闭合）。
 - 不在本票内拆分 `StateControlStore` 或执行 `workstation.sqlite` `v6` 表重构（归属紧随其后的 [local-218](local-218.md)）。
 - 不在本票内新增可转债与交易所逆回购表（归属 [local-204](local-204.md)，届时直接按 `cb_bars_daily` 与 `rate_exchange_repo_daily` 规范列创建）。
 

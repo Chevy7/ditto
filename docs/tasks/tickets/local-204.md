@@ -54,7 +54,7 @@ PR #68（Apex SOTA）奠定了 CNE6-Lite、CVXPY 优化、外部 Alpha 信号协
 ### 1. 批次 `S4A` — LEAN 五段式 `StrategyDecisionCore`、Beancount 式 `PositionLot` 配股与真宏观滤网
 - **对标 QuantConnect LEAN 五段式纯函数 `StrategyDecisionCore`**：在策略/组合核心领域包边界内定义纯函数式无 I/O 的 `StrategyDecisionCore`（`UniverseMask -> AlphaRanker -> PortfolioConstructor -> RiskClamp -> TargetDiffExecutionPlanner`，遵循 `tach` 显式公开接口约束并消费 [local-218](local-218.md) `InstrumentMicrostructure`），统一封装：
   - 目标权重求解后处理管线（单票上限裁剪 + 剩余合格标的可配置再分配 / 现金留存、`min_weight` 裁剪、申万一级行业上限裁剪、60 日滚动风险平价窗对齐）；
-  - 统一交易费用模型与规范小写板块映射（`"main" | "chinext" | "star" | "bse"` 及 ETF/可转债豁免印花税与历史分段费率，对齐 [local-213](local-213.md)）；
+  - 统一交易费用模型与规范小写板块映射（`"main" | "chinext" | "star" | "bse"` 及 ETF/可转债豁免印花税与历史分段费率，对齐 `local-213`）；
   - 由 Track 1、Track 2、Wave 2 及 Paper 自动跟跑四处统一消费，并新增跨三端一致性属性测试。
 - **执行计划器与盘前风控边界收敛（并入 `local-155` & `local-150`）**：
   - **T+0 隔夜买单余量与 `NoShortSellCheck` 一致化（`local-155`）**：`ExecutionPlanner` 对所有结算周期品种（含 `settlement_days == 0` 的 T+0 ETF 与可转债）统一按早盘已交收可用数量 `available_quantity` 限制当日计划卖出上限，将隔夜受参与率限制尚未成交的买单余量推迟至成交次日再规划卖出并写入显式执行诊断，彻底消除 `NoShortSellCheck` 盘前整笔误拒清仓单。
