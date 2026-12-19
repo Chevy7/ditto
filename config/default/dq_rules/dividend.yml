@@ -31,9 +31,14 @@ technical:
       dividend_yield: float
     message: "字段类型不匹配"
 
-# 业务类: 业务规则（写入时警告但不阻断）
+# 业务类: 业务规则（Lake v2: ref_dividend 真实列名，写入时警告但不阻断）
 business:
   - rule: range_check
-    column: dividend_per_share
-    min: 0
-    message: "每股股利不应为负数"
+    column: cash_div_tax
+    min: 0.0
+    message: "税前每股派息 cash_div_tax 不应为负数"
+
+  - rule: range_check
+    column: stk_div
+    min: 0.0
+    message: "每股送转比例 stk_div 不应为负数"

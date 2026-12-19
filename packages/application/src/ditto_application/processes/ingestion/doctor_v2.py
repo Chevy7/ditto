@@ -4,22 +4,27 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Literal
 
 import polars as pl
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
-from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.reader import LakePartitionReader, PartitionPhysicalStats
+from ditto_data.lake.writer import (
+    DEFAULT_WAVE_LOCK_TIMEOUT,
+    acquire_partition_write_lock,
+)
 from ditto_data.quality.lake_dq_gate import (
     EXPECTED_NON_NULL_SLAS,
     evaluate_non_null_slas,
 )
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.state.control_store import LakeCommitRecord, StateControlStore
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupService,
 )
 
 __all__ = [
+    "CatalogReconcileResult",
     "DataLakeDoctorV2",
     "DoctorCheckItem",
     "DoctorReport",
@@ -58,6 +63,16 @@ class DoctorReport:
     checks: tuple[DoctorCheckItem, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class CatalogReconcileResult:
+    """Summary of physical Parquet -> ``lake_catalog.sqlite`` reconciliation."""
+
+    scanned_partitions: int
+    repaired_partitions: int
+    repaired_datasets: tuple[str, ...]
+    errors: tuple[str, ...]
+
+
 class DataLakeDoctorV2:
     """Fast (<30s) Parquet + SQLite + Backup + Watermark health inspector."""
 
@@ -72,10 +87,188 @@ class DataLakeDoctorV2:
         self._store = control_store
         self._backup = backup_service
 
-    def run(self) -> DoctorReport:
+    def _scan_partition_locked(
+        self,
+        dataset_key: str,
+        part_key: str,
+    ) -> PartitionPhysicalStats:
+        with acquire_partition_write_lock(
+            self._store.state_root,
+            dataset_key=dataset_key,
+            partition_key=part_key,
+            timeout=DEFAULT_WAVE_LOCK_TIMEOUT,
+        ):
+            return self._reader.scan_partition_metadata(dataset_key, part_key)
+
+    def _reconcile_dataset(
+        self,
+        dataset_key: str,
+    ) -> tuple[int, int, bool, list[str]]:
+        """Scan one dataset's Parquet partitions and repair catalog drift."""
+        spec = LAKE_DATASET_SPECS[dataset_key]
+        partitions = self._reader.list_partitions(dataset_key)
+        if not partitions:
+            return 0, 0, False, []
+        expected_checksums = self._store.latest_partition_checksums(dataset_key)
+        watermark = self._store.get_watermark(dataset_key)
+        dataset_max_date: date | None = None
+        part_stats: list[PartitionPhysicalStats] = []
+        errors: list[str] = []
+
+        for part_key in partitions:
+            try:
+                stats = self._scan_partition_locked(dataset_key, part_key)
+            except (
+                OSError,
+                ValueError,
+                TimeoutError,
+                pl.exceptions.PolarsError,
+            ) as exc:
+                errors.append(f"{dataset_key}/{part_key}: {exc}")
+                continue
+            if stats.max_business_date is not None and (
+                dataset_max_date is None or stats.max_business_date > dataset_max_date
+            ):
+                dataset_max_date = stats.max_business_date
+            part_stats.append(stats)
+
+        if not part_stats:
+            return len(partitions), 0, False, errors
+
+        total_physical_rows = sum(item.row_count for item in part_stats)
+        wm_drifted = (
+            watermark is None
+            or watermark.row_count != total_physical_rows
+            or (
+                dataset_max_date is not None
+                and watermark.latest_business_date != dataset_max_date
+            )
+        )
+        repaired_parts = 0
+        for idx, stats in enumerate(part_stats):
+            is_last = idx == len(part_stats) - 1
+            if expected_checksums.get(
+                stats.partition_key
+            ) == stats.checksum_sha256 and not (is_last and wm_drifted):
+                continue
+            with acquire_partition_write_lock(
+                self._store.state_root,
+                dataset_key=dataset_key,
+                partition_key=stats.partition_key,
+                timeout=DEFAULT_WAVE_LOCK_TIMEOUT,
+            ):
+                fresh = self._reader.scan_partition_metadata(
+                    dataset_key, stats.partition_key
+                )
+                eff_max = dataset_max_date
+                if is_last and fresh.max_business_date is not None:
+                    eff_max = (
+                        fresh.max_business_date
+                        if eff_max is None or fresh.max_business_date > eff_max
+                        else eff_max
+                    )
+                self._store.commit_lake_write(
+                    LakeCommitRecord(
+                        dataset_key=dataset_key,
+                        partition_key=fresh.partition_key,
+                        wave=spec.wave,
+                        latest_business_date=(
+                            eff_max if is_last else fresh.max_business_date
+                        ),
+                        row_count=fresh.row_count,
+                        checksum_sha256=fresh.checksum_sha256,
+                        status="ready",
+                        source="doctor_reconcile",
+                    )
+                )
+            repaired_parts += 1
+        return len(partitions), repaired_parts, repaired_parts > 0, errors
+
+    def reconcile_catalog(self) -> CatalogReconcileResult:
+        """
+        Scan physical Parquet files & repair drifted ``lake_catalog.sqlite`` metadata.
+
+        Per ``local-214`` D2.5: computes SHA-256 checksums, physical row counts,
+        and latest business dates from Parquet files on disk, committing fresh
+        catalog generations/watermarks whenever a partition is missing from
+        ``lake_generations``, its checksum drifted, or its dataset watermark lags
+        behind the physical lake.
+        """
+        scanned = 0
+        repaired_parts = 0
+        repaired_datasets: list[str] = []
+        errors: list[str] = []
+
+        for dataset_key in LAKE_DATASET_SPECS:
+            ds_scanned, ds_repaired, any_repaired, ds_errors = self._reconcile_dataset(
+                dataset_key
+            )
+            scanned += ds_scanned
+            repaired_parts += ds_repaired
+            errors.extend(ds_errors)
+            if any_repaired:
+                repaired_datasets.append(dataset_key)
+
+        return CatalogReconcileResult(
+            scanned_partitions=scanned,
+            repaired_partitions=repaired_parts,
+            repaired_datasets=tuple(sorted(repaired_datasets)),
+            errors=tuple(errors),
+        )
+
+    def _run_reconcile_check(self) -> DoctorCheckItem:
+        t0 = time.monotonic()
+        reconcile_res = self.reconcile_catalog()
+        err_suffix = (
+            f"; errors={len(reconcile_res.errors)}" if reconcile_res.errors else ""
+        )
+        return DoctorCheckItem(
+            name="catalog_reconciliation",
+            status="fail" if reconcile_res.errors else "pass",
+            detail=(
+                f"Scanned {reconcile_res.scanned_partitions} partition(s); "
+                f"repaired {reconcile_res.repaired_partitions} across "
+                f"{len(reconcile_res.repaired_datasets)} dataset(s){err_suffix}"
+            ),
+            duration_ms=(time.monotonic() - t0) * 1000.0,
+        )
+
+    def _run_backup_check(self) -> tuple[bool | None, DoctorCheckItem | None]:
+        if self._backup is None:
+            return None, None
+        t0 = time.monotonic()
+        receipt = self._backup.latest_receipt()
+        archives = self._backup.list_archives()
+        if receipt is not None and receipt.get("status") == "failed":
+            err_msg = str(receipt.get("error") or "unknown error")
+            return False, DoctorCheckItem(
+                name="sqlite_latest_backup",
+                status="fail",
+                detail=f"Latest workstation hot backup failed: {err_msg}",
+                duration_ms=(time.monotonic() - t0) * 1000.0,
+            )
+        if archives:
+            latest_backup_valid = self._backup.verify_archive(archives[0])
+            return latest_backup_valid, DoctorCheckItem(
+                name="sqlite_latest_backup",
+                status="pass" if latest_backup_valid else "fail",
+                detail=f"Verified {archives[0].name}: valid={latest_backup_valid}",
+                duration_ms=(time.monotonic() - t0) * 1000.0,
+            )
+        return None, DoctorCheckItem(
+            name="sqlite_latest_backup",
+            status="warn",
+            detail="No workstation hot backups recorded yet",
+            duration_ms=(time.monotonic() - t0) * 1000.0,
+        )
+
+    def run(self, *, reconcile_catalog: bool = False) -> DoctorReport:
         """Execute all Tier 1 Parquet and Tier 2 SQLite integrity checks."""
         started = time.monotonic()
         checks: list[DoctorCheckItem] = []
+
+        if reconcile_catalog:
+            checks.append(self._run_reconcile_check())
 
         # 1. SQLite integrity_check
         t0 = time.monotonic()
@@ -105,43 +298,9 @@ class DataLakeDoctorV2:
         )
 
         # 3. Latest workstation hot backup archive & receipt verification
-        t0 = time.monotonic()
-        latest_backup_valid: bool | None = None
-        if self._backup is not None:
-            receipt = self._backup.latest_receipt()
-            archives = self._backup.list_archives()
-            if receipt is not None and receipt.get("status") == "failed":
-                latest_backup_valid = False
-                err_msg = str(receipt.get("error") or "unknown error")
-                checks.append(
-                    DoctorCheckItem(
-                        name="sqlite_latest_backup",
-                        status="fail",
-                        detail=f"Latest workstation hot backup failed: {err_msg}",
-                        duration_ms=(time.monotonic() - t0) * 1000.0,
-                    )
-                )
-            elif archives:
-                latest_backup_valid = self._backup.verify_archive(archives[0])
-                checks.append(
-                    DoctorCheckItem(
-                        name="sqlite_latest_backup",
-                        status="pass" if latest_backup_valid else "fail",
-                        detail=(
-                            f"Verified {archives[0].name}: valid={latest_backup_valid}"
-                        ),
-                        duration_ms=(time.monotonic() - t0) * 1000.0,
-                    )
-                )
-            else:
-                checks.append(
-                    DoctorCheckItem(
-                        name="sqlite_latest_backup",
-                        status="warn",
-                        detail="No workstation hot backups recorded yet",
-                        duration_ms=(time.monotonic() - t0) * 1000.0,
-                    )
-                )
+        latest_backup_valid, backup_check = self._run_backup_check()
+        if backup_check is not None:
+            checks.append(backup_check)
 
         # 4. Tier 1 Parquet readability, schema & committed checksum validation
         t0 = time.monotonic()

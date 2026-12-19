@@ -128,7 +128,9 @@ def test_local209_etf_basic_upsert_preserves_reits_and_b22_fails_closed(
     assert by_code["159915.SZ"].exchange == "SZSE"  # Correctness #6: SZ -> SZSE
     assert "508000.SH" in by_code  # REIT preserved!
     assert "163406.SZ" not in by_code  # LOF filtered out!
-    assert all(api != "fund_basic" for api, _ in client.calls)
+    # local-214 D1.3: fund_basic is queried strictly for delisted ETF backfill.
+    fund_basic_calls = [params for api, params in client.calls if api == "fund_basic"]
+    assert fund_basic_calls == [{"market": "E", "status": "D"}]
 
     # B22: upstream error in etf_basic must raise (never silently swallowed).
     def _failing(api: str, _params: dict[str, Any]) -> pl.DataFrame:

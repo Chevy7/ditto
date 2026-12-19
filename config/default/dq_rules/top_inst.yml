@@ -24,5 +24,14 @@ technical:
       seat_ordinal: uint
     message: "字段类型不匹配"
 
-# 业务类: 业务规则（写入时警告但不阻断）
-business: []
+# 业务类: 业务规则（Lake v2: smart_top_list_inst 真实列名，写入时警告但不阻断）
+business:
+  - rule: range_check
+    column: buy_amount
+    min: 0.0
+    message: "龙虎榜席位买入额不应为负数"
+
+  - rule: range_check
+    column: sell_amount
+    min: 0.0
+    message: "龙虎榜席位卖出额不应为负数"

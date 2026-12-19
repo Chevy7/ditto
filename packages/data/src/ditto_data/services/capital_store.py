@@ -160,7 +160,35 @@ class CapitalStore:
         )
         if df.is_empty():
             return df
-        filtered = df.filter(pl.col("record_type") != "margin")
+        filtered = df.filter(pl.col("record_type") == "pledge")
+        if filtered.is_empty():
+            return filtered
+        return filtered.sort(
+            ["trade_date", "instrument_id"],
+            descending=[True, False],
+            nulls_last=True,
+        )
+
+    def get_margin_eligible(
+        self,
+        *,
+        clock: QueryClock | None = None,
+        instrument_ids: Sequence[int] | None = None,
+        start: date | str | None = None,
+        end: date | str | None = None,
+    ) -> pl.DataFrame:
+        """Query pre-open margin-eligible pool records (``margin_secs``)."""
+        resolved = self._resolve_clock("smart_pledge_margin", clock, end)
+        df = self._lake.query(
+            "smart_pledge_margin",
+            clock=resolved,
+            start_date=_parse_date_opt(start),
+            end_date=_parse_date_opt(end),
+            instrument_ids=instrument_ids,
+        )
+        if df.is_empty():
+            return df
+        filtered = df.filter(pl.col("record_type") == "margin_eligible")
         if filtered.is_empty():
             return filtered
         return filtered.sort(

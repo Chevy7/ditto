@@ -119,6 +119,47 @@ _BROAD_KEYWORDS = (
     "央企",
 )
 _TWENTY_PCT_KEYWORDS = ("创业板", "科创", "双创")
+_TWENTY_PCT_INDEX_PREFIXES = (
+    "399006",
+    "399102",
+    "399673",
+    "399295",
+    "399296",
+    "000688",
+    "000680",
+    "000685",
+    "000698",
+    "931643",
+    "931695",
+    "931775",
+    "931782",
+)
+_OVERSEAS_INDEX_PUBLISHERS = (
+    "标普",
+    "S&P",
+    "纳斯达克",
+    "NASDAQ",
+    "MSCI",
+    "富时",
+    "FTSE",
+    "日经",
+    "NIKKEI",
+    "道琼斯",
+    "DOW",
+    "STOXX",
+    "DAX",
+    "东证",
+    "TOPIX",
+    "韩国",
+    "KRX",
+    "泛欧",
+    "EURONEXT",
+    "印度",
+    "NIFTY",
+    "沙特",
+)
+_HK_INDEX_PUBLISHERS = ("恒生", "HANG SENG", "HSI")
+_BOND_INDEX_PUBLISHERS = ("中债", "中央国债", "上清所", "CHINABOND", "SHCH")
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,7 +186,8 @@ def is_lof_instrument(
     if (
         upper_type
         and "ETF" not in upper_type
-        and upper_type not in {"股票型", "债券型", "商品型", "货币型", "QDII"}
+        and upper_type
+        not in {"股票型", "债券型", "商品型", "货币型", "QDII", "境内", "跨境"}
     ):
         return True
     return "ETF" not in upper_name and ts_code.startswith(("16", "50"))
@@ -156,11 +198,21 @@ def classify_etf_record(
     ts_code: str,
     name: str,
     index_name: str | None = None,
+    etf_type: str | None = None,
+    index_code: str | None = None,
+    index_publisher: str | None = None,
 ) -> ETFRuleClassification:
     """Derive category, T+0/T+1 settlement, limit_pct, and QDII NAV lag for one ETF."""
     combined = f"{name} {index_name or ''}".upper()
+    etf_type_upper = (etf_type or "").strip().upper()
+    pub_upper = (index_publisher or "").strip().upper()
+    idx_code_upper = (index_code or "").strip().upper()
 
-    if any(kw.upper() in combined for kw in _MONEY_MARKET_KEYWORDS):
+    if (
+        "货币" in etf_type_upper
+        or "MONEY" in etf_type_upper
+        or any(kw.upper() in combined for kw in _MONEY_MARKET_KEYWORDS)
+    ):
         return ETFRuleClassification(
             etf_category="money_market",
             settlement_cycle=0,
@@ -168,7 +220,12 @@ def classify_etf_record(
             nav_lag_days=0,
         )
 
-    if any(kw.upper() in combined for kw in _BOND_KEYWORDS):
+    if (
+        "债" in etf_type_upper
+        or "BOND" in etf_type_upper
+        or any(pub in pub_upper for pub in _BOND_INDEX_PUBLISHERS)
+        or any(kw.upper() in combined for kw in _BOND_KEYWORDS)
+    ):
         return ETFRuleClassification(
             etf_category="bond",
             settlement_cycle=0,
@@ -177,8 +234,13 @@ def classify_etf_record(
         )
 
     is_gold_equity = any(kw.upper() in combined for kw in _GOLD_EQUITY_EXCLUSIONS)
-    if not is_gold_equity and any(
-        kw.upper() in combined for kw in _GOLD_COMMODITY_KEYWORDS
+    if (
+        "商品" in etf_type_upper
+        or "COMMODITY" in etf_type_upper
+        or (
+            not is_gold_equity
+            and any(kw.upper() in combined for kw in _GOLD_COMMODITY_KEYWORDS)
+        )
     ):
         return ETFRuleClassification(
             etf_category="gold_commodity",
@@ -187,15 +249,12 @@ def classify_etf_record(
             nav_lag_days=0,
         )
 
-    if any(kw.upper() in combined for kw in _QDII_KEYWORDS):
-        return ETFRuleClassification(
-            etf_category="cross_border_qdii",
-            settlement_cycle=0,
-            limit_pct=0.10,
-            nav_lag_days=DEFAULT_QDII_NAV_LAG_DAYS,
-        )
-
-    if any(kw.upper() in combined for kw in _HK_KEYWORDS):
+    # HK Connect ETFs (often tagged etf_type="跨境" in Tushare etf_basic) share
+    # T+0 settlement with 0-day NAV lag and MUST take precedence over generic
+    # cross-border QDII matching.
+    if any(pub in pub_upper for pub in _HK_INDEX_PUBLISHERS) or any(
+        kw.upper() in combined for kw in _HK_KEYWORDS
+    ):
         return ETFRuleClassification(
             etf_category="hk_connect",
             settlement_cycle=0,
@@ -203,11 +262,35 @@ def classify_etf_record(
             nav_lag_days=0,
         )
 
+    # Domestic A-share ETFs explicitly tagged etf_type="境内" (e.g. MSCI中国A50 /
+    # 富时A50) trade T+1 with 0-day NAV lag and must NOT be classified as QDII
+    # merely because their index publisher is MSCI/FTSE.
+    is_explicit_domestic = "境内" in etf_type_upper and "跨境" not in etf_type_upper
+    is_qdii_meta = "QDII" in etf_type_upper or "跨境" in etf_type_upper
+    if not is_explicit_domestic:
+        is_qdii_meta = is_qdii_meta or any(
+            pub in pub_upper for pub in _OVERSEAS_INDEX_PUBLISHERS
+        )
+    if is_qdii_meta or (
+        not is_explicit_domestic
+        and any(kw.upper() in combined for kw in _QDII_KEYWORDS)
+    ):
+        return ETFRuleClassification(
+            etf_category="cross_border_qdii",
+            settlement_cycle=0,
+            limit_pct=0.10,
+            nav_lag_days=DEFAULT_QDII_NAV_LAG_DAYS,
+        )
+
     limit_pct = (
         0.20
         if (
             any(kw.upper() in combined for kw in _TWENTY_PCT_KEYWORDS)
             or ts_code.startswith("588")
+            or any(
+                idx_code_upper.startswith(prefix)
+                for prefix in _TWENTY_PCT_INDEX_PREFIXES
+            )
         )
         else 0.10
     )
@@ -237,8 +320,16 @@ def classify_etf_rules(etf_basic: pl.DataFrame) -> pl.DataFrame:
             pl.lit(None, dtype=pl.Int64).alias("nav_lag_days"),
         )
 
-    has_fund_type = "fund_type" in etf_basic.columns
-    has_index_name = "index_name" in etf_basic.columns
+    cols = set(etf_basic.columns)
+    has_fund_type = "fund_type" in cols
+    has_index_name = "index_name" in cols
+    has_etf_type = "etf_type" in cols
+    has_index_code = "index_code" in cols
+    pub_col = (
+        "index_publisher"
+        if "index_publisher" in cols
+        else ("pub_party_name" if "pub_party_name" in cols else None)
+    )
 
     keep_mask: list[bool] = []
     categories: list[str] = []
@@ -254,6 +345,15 @@ def classify_etf_rules(etf_basic: pl.DataFrame) -> pl.DataFrame:
         index_name = (
             str(row["index_name"]) if has_index_name and row.get("index_name") else None
         )
+        etf_type = (
+            str(row["etf_type"]) if has_etf_type and row.get("etf_type") else None
+        )
+        index_code = (
+            str(row["index_code"]) if has_index_code and row.get("index_code") else None
+        )
+        index_publisher = (
+            str(row[pub_col]) if pub_col is not None and row.get(pub_col) else None
+        )
         if is_lof_instrument(ts_code=ts_code, name=name, fund_type=fund_type):
             keep_mask.append(False)
             continue
@@ -261,6 +361,9 @@ def classify_etf_rules(etf_basic: pl.DataFrame) -> pl.DataFrame:
             ts_code=ts_code,
             name=name,
             index_name=index_name,
+            etf_type=etf_type,
+            index_code=index_code,
+            index_publisher=index_publisher,
         )
         keep_mask.append(True)
         categories.append(classified.etf_category)

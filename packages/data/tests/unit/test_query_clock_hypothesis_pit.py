@@ -798,6 +798,7 @@ def _seed_financial_and_event_datasets(
             "instrument_id": [10 + i for i in range(m)],
             "ts_code": [f"51030{i}.SH" for i in range(m)],
             "ann_date": list(_EVENT_DATES),
+            "div_proc": ["实施"] * m,
             "ex_date": [date(2026, 8, 10)] * m,
             "record_date": [date(2026, 8, 7)] * m,
             "pay_date": [date(2026, 8, 15)] * m,
@@ -807,22 +808,26 @@ def _seed_financial_and_event_datasets(
     writer.write_partition("etf_dividend", etf_div_df, partition_key="all")
     raw_frames["etf_dividend"] = etf_div_df
 
-    ref_div_df = pl.DataFrame(
-        {
-            "instrument_id": iids,
-            "ts_code": codes,
-            "ann_date": list(_EVENT_DATES),
-            "imp_ann_date": list(_EVENT_DATES),
-            "ex_date": [date(2026, 8, 10)] * m,
-            "end_date": [date(2025, 12, 31)] * m,
-            "base_date": [date(2025, 12, 31)] * m,
-            "record_date": [date(2026, 8, 7)] * m,
-            "pay_date": [date(2026, 8, 15)] * m,
-            "cash_div_tax": [0.5] * m,
-            "stk_div": [0.0] * m,
-            "base_share": [1000.0] * m,
-            "div_proc": ["实施"] * m,
-        }
+    from ditto_data.lake.schemas import attach_dividend_terms_hash
+
+    ref_div_df = attach_dividend_terms_hash(
+        pl.DataFrame(
+            {
+                "instrument_id": iids,
+                "ts_code": codes,
+                "ann_date": list(_EVENT_DATES),
+                "imp_ann_date": list(_EVENT_DATES),
+                "ex_date": [date(2026, 8, 10)] * m,
+                "end_date": [date(2025, 12, 31)] * m,
+                "base_date": [date(2025, 12, 31)] * m,
+                "record_date": [date(2026, 8, 7)] * m,
+                "pay_date": [date(2026, 8, 15)] * m,
+                "cash_div_tax": [0.5] * m,
+                "stk_div": [0.0] * m,
+                "base_share": [1000.0] * m,
+                "div_proc": ["实施"] * m,
+            }
+        )
     )
     writer.write_partition("ref_dividend", ref_div_df, partition_key="all")
     raw_frames["ref_dividend"] = ref_div_df
@@ -845,6 +850,14 @@ def _seed_industry_and_macro_datasets(
                 "600000.SH",
             ],
             "industry_code": [
+                "801780.SI",
+                "801790.SI",
+                "801010.SI",
+                "801050.SI",
+                "801999.SI",
+                "801888.SI",
+            ],
+            "l3_code": [
                 "801780.SI",
                 "801790.SI",
                 "801010.SI",
@@ -1144,11 +1157,13 @@ def _oracle_row_slot(
     elif rule in {"next_pre_open_trade_date", "index_weights_next_pre_open"}:
         slot = lake.next_pre_open_slot(row[spec.date_column])
     elif rule == "pledge_margin_composite":
-        slot = (
-            lake.next_pre_open_slot(row["trade_date"])
-            if row["record_type"] == "margin"
-            else lake.announcement_slot(row["trade_date"])
-        )
+        rec_type = row["record_type"]
+        if rec_type in {"margin", "pledge"}:
+            slot = lake.next_pre_open_slot(row["trade_date"])
+        elif rec_type == "margin_eligible":
+            slot = QueryClock.pre_open(row["trade_date"])
+        else:
+            slot = lake.announcement_slot(row["trade_date"])
     elif rule == "financial_ann_date":
         anchor = row["f_ann_date"] if row["f_ann_date"] is not None else row["ann_date"]
         slot = lake.announcement_slot(anchor) if anchor is not None else None

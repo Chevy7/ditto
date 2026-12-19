@@ -8,9 +8,11 @@ from datetime import date
 from pathlib import Path
 
 from ditto_data.config import DataSourceSettings
+from ditto_data.lake.writer import DEFAULT_BOOTSTRAP_LOCK_TIMEOUT
 from ditto_data.quality.lake_dq_gate import LakeDQGateService
 from ditto_data.services.lake_v2_runtime import (
     WaveFetchBatch,
+    build_equity_adj_refetcher_for_settings,
     build_lake_v2_bootstrap_fetchers,
     build_lake_v2_runtime,
     build_lake_v2_wave3_handlers,
@@ -71,6 +73,7 @@ def _adapt_wave_handler(
             optional_skip=batch.optional_skip,
             replace_window=batch.replace_window,
             merge_existing=batch.merge_existing,
+            coalesce_columns=batch.coalesce_columns,
         )
 
     return _wrapped
@@ -167,7 +170,11 @@ def build_v2_cli_services(
 ]:
     """Assemble Data Layer v2 CLI services via Application layer."""
     source_settings = _build_source_settings(credentials)
-    bundle = build_lake_v2_runtime(data_root=data_root, state_root=state_root)
+    bundle = build_lake_v2_runtime(
+        data_root=data_root,
+        state_root=state_root,
+        lock_timeout=DEFAULT_BOOTSTRAP_LOCK_TIMEOUT,
+    )
     resolved_ws_override = workstation_sqlite_path or trading_sqlite_path
     backup_service = _build_cli_workstation_backup(
         state_root=bundle.state_root,
@@ -221,6 +228,10 @@ def build_v2_cli_services(
         task_handlers={
             key: _adapt_wave_handler(fn) for key, fn in raw_handlers.items()
         },
+        dq_gate=LakeDQGateService(
+            control_store=bundle.control_store,
+            refetch_instrument=build_equity_adj_refetcher_for_settings(source_settings),
+        ),
     ).with_hooks(
         WaveSchedulerHooks(
             wave_dataset_handlers={
@@ -264,7 +275,11 @@ def run_v2_cli_bootstrap(
             "Live bootstrap requires TUSHARE_TOKEN (set env/keyring or pass --dry-run)"
         )
         raise AppProcessError(msg)
-    bundle = build_lake_v2_runtime(data_root=data_root, state_root=state_root)
+    bundle = build_lake_v2_runtime(
+        data_root=data_root,
+        state_root=state_root,
+        lock_timeout=DEFAULT_BOOTSTRAP_LOCK_TIMEOUT,
+    )
     backup_service = _build_cli_workstation_backup(
         state_root=bundle.state_root,
         reference_db_path=bundle.control_store.reference_db_path,
@@ -287,7 +302,10 @@ def run_v2_cli_bootstrap(
         control_store=bundle.control_store,
         lake_writer=bundle.partition_writer,
         doctor=doctor,
-        dq_gate=LakeDQGateService(control_store=bundle.control_store),
+        dq_gate=LakeDQGateService(
+            control_store=bundle.control_store,
+            refetch_instrument=build_equity_adj_refetcher_for_settings(source_settings),
+        ),
         sources=BootstrapSources(
             calendar_fetcher=fetchers.calendar_fetcher,
             instrument_fetcher=fetchers.instrument_fetcher,

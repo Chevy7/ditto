@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Final
 
@@ -17,9 +18,19 @@ from ditto_data.lake.layout import (
 )
 from ditto_data.lake.schemas import empty_lake_frame, get_lake_schema
 
-__all__ = ["LakeFileInspection", "LakePartitionReader"]
+__all__ = ["LakeFileInspection", "LakePartitionReader", "PartitionPhysicalStats"]
 
 _YEAR_PARTITION_LEN: Final[int] = 4
+
+
+@dataclass(frozen=True, slots=True)
+class PartitionPhysicalStats:
+    """Physical metadata computed from one Parquet partition on disk."""
+
+    partition_key: str
+    row_count: int
+    checksum_sha256: str
+    max_business_date: date | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +120,30 @@ class LakePartitionReader:
         if not non_empty:
             return frames[0]
         return non_empty[0] if len(non_empty) == 1 else pl.concat(non_empty)
+
+    def scan_partition_metadata(
+        self,
+        dataset_key: str,
+        partition_key: str,
+    ) -> PartitionPhysicalStats:
+        """Scan one Parquet partition for SHA-256, row count, and max business date."""
+        spec = get_lake_dataset_spec(dataset_key)
+        path = spec.partition_path(self._lake_root, partition_key)
+        sha = _sha256_file(path)
+        lf = pl.scan_parquet(path)
+        schema = lf.collect_schema()
+        row_count = int(lf.select(pl.len()).collect().item())
+        max_bdate: date | None = None
+        if row_count > 0 and spec.date_column in schema:
+            raw_max = lf.select(pl.col(spec.date_column).max()).collect().item()
+            if isinstance(raw_max, date):
+                max_bdate = raw_max
+        return PartitionPhysicalStats(
+            partition_key=partition_key,
+            row_count=row_count,
+            checksum_sha256=sha,
+            max_business_date=max_bdate,
+        )
 
     def inspect_lake_files(
         self,

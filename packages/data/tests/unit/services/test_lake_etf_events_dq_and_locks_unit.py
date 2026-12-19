@@ -1,0 +1,1728 @@
+"""Comprehensive unit, PIT, CI-gate, and multiprocess lock tests for local-214."""
+
+from __future__ import annotations
+
+import multiprocessing
+from collections.abc import Callable
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any, cast
+
+import polars as pl
+import pytest
+import yaml
+from ditto_data.config import DataSourceSettings
+from ditto_data.errors.network import SourceFetchError
+from ditto_data.ingestion.guards import EmptySuspectError
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.corporate_events import (
+    aggregate_share_float_by_unlock_date,
+    classify_and_dedup_repurchases,
+    filter_implemented_etf_dividends,
+)
+from ditto_data.lake.etf_rules import classify_etf_record
+from ditto_data.lake.layout import LAKE_DATASET_SPECS
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.schemas import (
+    LAKE_SCHEMAS,
+    compute_dividend_terms_hash,
+    empty_lake_frame,
+    validate_and_align_frame,
+)
+from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
+from ditto_data.quality.checkers.business import BusinessChecker, _SafeRuleExprParser
+from ditto_data.quality.lake_dq_gate import LAKE_DQ_RULE_FILES, LakeDQGateService
+from ditto_data.services import lake_v2_runtime
+from ditto_data.services._lake_v2_extended_fetchers import fetch_etf_dividend_range
+from ditto_data.services._lake_v2_fetchers import (
+    ETF_DAILY_COALESCE_COLUMNS,
+    assert_exchange_coverage,
+    fetch_equity_daily_dates,
+    fetch_etf_daily_dates,
+    fetch_index_futures_basis_range,
+    fetch_ref_industry_member,
+    fetch_smart_pledge_margin_dates,
+    fetch_smart_repurchase_range,
+    fetch_smart_share_float_range,
+)
+from ditto_data.services.capital_store import CapitalStore
+from ditto_data.sources.bond.cn_bond_yield import (
+    MAX_CARRY_FORWARD_TRADING_DAYS,
+    CnBondYieldProvider,
+)
+from ditto_data.sources.tushare.client import (
+    TushareClient,
+    observe_tushare_field_omissions,
+)
+from ditto_data.sources.tushare.utils.rate_limiter import TushareRateLimitConfig
+from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_kernel.query_clock import QueryClock
+
+
+def _seed_weekdays(store: StateControlStore, start: date, end: date) -> None:
+    days: list[tuple[date, bool]] = []
+    cur = start
+    while cur <= end:
+        days.append((cur, cur.weekday() < 5))
+        cur += timedelta(days=1)
+    store.upsert_trading_calendar("SSE", days)
+
+
+def _multiprocess_write_worker(
+    lake_root_str: str,
+    state_root_str: str,
+    instrument_id: int,
+    ts_code: str,
+    trade_date_iso: str,
+) -> int:
+    """Top-level spawnable worker for cross-process partition write lock tests."""
+    store = StateControlStore(Path(state_root_str))
+    writer = LakePartitionWriter(
+        lake_root=Path(lake_root_str),
+        control_store=store,
+        lock_timeout=30.0,
+    )
+    row = pl.DataFrame(
+        {
+            "instrument_id": [instrument_id],
+            "trade_date": [date.fromisoformat(trade_date_iso)],
+            "ts_code": [ts_code],
+            "board": ["main"],
+            "open": [10.0],
+            "high": [10.5],
+            "low": [9.8],
+            "close": [10.2],
+            "pre_close": [10.0],
+            "volume": [10000.0],
+            "amount": [102000.0],
+            "adj_factor": [1.0],
+            "up_limit": [11.0],
+            "down_limit": [9.0],
+            "limit_rule": ["main_10pct"],
+            "limit_source": ["exchange"],
+            "is_suspended": [False],
+            "is_st": [False],
+            "is_limit_up": [False],
+            "is_limit_down": [False],
+            "is_one_word_limit": [False],
+            "adj_status": ["OK"],
+            "source": ["tushare"],
+        }
+    )
+    receipt = writer.write_partition(
+        "equity_daily",
+        row,
+        partition_key="2026",
+        merge_existing=True,
+        options=LakeWriteOptions(lock_timeout=30.0),
+    )
+    return receipt.row_count
+
+
+# ---------------------------------------------------------------------------
+# T2.1: ETF Wave 4 coalesce, fund_adj fail-closed, gap share_change, metadata
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_t21_wave4_etf_coalesce_preserves_nav_and_shares_on_empty_zone(
+    tmp_path: Path,
+) -> None:
+    """Wave 4 empty/failing etf_share_size keeps prior 2d persisted NAV & shares."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_weekdays(store, date(2026, 6, 1), date(2026, 6, 30))
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=2001,
+                ts_code="510300.SH",
+                ticker="510300",
+                name="沪深300ETF",
+                asset_class="etf",
+                exchange="SSE",
+                etf_category="broad_index",
+                settlement_cycle=1,
+                limit_pct=0.10,
+                nav_lag_days=0,
+            )
+        ]
+    )
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    reader = LakePartitionReader(tmp_path / "lake")
+
+    # Seed 2 persisted sessions with valid unit_nav & fund_share from prior wave.
+    class _SeedClient:
+        def query_each(
+            self, items: list[Any], fn: Callable[..., pl.DataFrame]
+        ) -> list[pl.DataFrame]:
+            return [fn(self, item) for item in items]
+
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del fields
+            day = str(params.get("trade_date") or params.get("nav_date") or "")
+            if api_name == "fund_daily":
+                close = 4.0 if day == "20260609" else 4.1
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["510300.SH"],
+                        "trade_date": [day],
+                        "open": [close],
+                        "high": [close],
+                        "low": [close],
+                        "close": [close],
+                        "pre_close": [4.0],
+                        "vol": [1000.0],
+                        "amount": [4000.0],
+                    }
+                )
+            if api_name == "fund_adj":
+                return pl.DataFrame(
+                    {"ts_code": ["510300.SH"], "trade_date": [day], "adj_factor": [1.2]}
+                )
+            if api_name == "etf_share_size":
+                nav = 3.98 if day == "20260609" else 4.08
+                sh = 1000.0 if day == "20260609" else 1050.0
+                return pl.DataFrame(
+                    {
+                        "trade_date": [day],
+                        "ts_code": ["510300.SH"],
+                        "nav": [nav],
+                        "total_share": [sh],
+                    }
+                )
+            return pl.DataFrame()
+
+    seeded = fetch_etf_daily_dates(
+        client=cast(TushareClient, _SeedClient()),
+        control_store=store,
+        trade_dates=(date(2026, 6, 9), date(2026, 6, 10)),
+        lake_reader=reader,
+    )
+    writer.write_partition("etf_daily", seeded, partition_key="2026")
+
+    # Wave 4 re-reads 06-09 & 06-10 while etf_share_size fails and NAV/share empty!
+    class _EmptyAuxWave4Client(_SeedClient):
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            if api_name == "etf_share_size":
+                raise RuntimeError("transient proxy error")
+            if api_name in {"fund_nav", "fund_share"}:
+                return pl.DataFrame()
+            return super().query(api_name, fields, **params)
+
+    refetched = fetch_etf_daily_dates(
+        client=cast(TushareClient, _EmptyAuxWave4Client()),
+        control_store=store,
+        trade_dates=(date(2026, 6, 9), date(2026, 6, 10)),
+        lake_reader=reader,
+        coalesce_existing=True,
+    )
+    writer.write_partition(
+        "etf_daily",
+        refetched,
+        partition_key="2026",
+        merge_existing=True,
+        options=LakeWriteOptions(coalesce_columns=ETF_DAILY_COALESCE_COLUMNS),
+    )
+
+    stored = reader.read_partition("etf_daily", "2026").sort("trade_date")
+    rows = stored.to_dicts()
+    assert len(rows) == 2
+    assert rows[0]["unit_nav"] == pytest.approx(3.98)
+    assert rows[0]["fund_share"] == pytest.approx(10_000_000.0)
+    assert rows[1]["unit_nav"] == pytest.approx(4.08)
+    assert rows[1]["fund_share"] == pytest.approx(10_500_000.0)
+    # Derived columns recomputed cleanly from preserved NAV & shares.
+    assert rows[1]["share_change_1d"] == pytest.approx(500_000.0)
+    assert rows[1]["est_net_flow_cny"] == pytest.approx(500_000.0 * 4.08)
+    assert rows[1]["nav_premium_rate"] == pytest.approx((4.1 - 4.08) / 4.08)
+
+
+@pytest.mark.unit
+def test_t21_etf_fund_adj_failure_is_fail_closed_and_gap_nulls_share_change(
+    tmp_path: Path,
+) -> None:
+    """fund_adj errors fail closed; share_change_1d is None across a trading-day gap."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_weekdays(store, date(2026, 6, 1), date(2026, 6, 30))
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=2001,
+                ts_code="510300.SH",
+                ticker="510300",
+                name="沪深300ETF",
+                asset_class="etf",
+                exchange="SSE",
+                etf_category="broad_index",
+                settlement_cycle=1,
+                limit_pct=0.10,
+                nav_lag_days=0,
+            )
+        ]
+    )
+
+    class _BrokenAdjClient:
+        def query_each(
+            self, items: list[Any], fn: Callable[..., pl.DataFrame]
+        ) -> list[pl.DataFrame]:
+            return [fn(self, item) for item in items]
+
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del fields
+            day = str(params.get("trade_date") or "")
+            if api_name == "fund_daily":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["510300.SH"],
+                        "trade_date": [day],
+                        "open": [4.0],
+                        "high": [4.0],
+                        "low": [4.0],
+                        "close": [4.0],
+                        "pre_close": [4.0],
+                        "vol": [100.0],
+                        "amount": [400.0],
+                    }
+                )
+            if api_name == "fund_adj":
+                raise RuntimeError("fund_adj 502 Bad Gateway")
+            return pl.DataFrame()
+
+    with pytest.raises(RuntimeError, match="fund_adj 502"):
+        fetch_etf_daily_dates(
+            client=cast(TushareClient, _BrokenAdjClient()),
+            control_store=store,
+            trade_dates=(date(2026, 6, 10),),
+        )
+
+    # Gap test: seed 06-08, skip 06-09, fetch 06-10 -> share_change_1d must be None.
+    class _GapClient:
+        def query_each(
+            self, items: list[Any], fn: Callable[..., pl.DataFrame]
+        ) -> list[pl.DataFrame]:
+            return [fn(self, item) for item in items]
+
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del fields
+            day = str(params.get("trade_date") or "")
+            if api_name == "fund_daily":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["510300.SH"],
+                        "trade_date": [day],
+                        "open": [4.0],
+                        "high": [4.0],
+                        "low": [4.0],
+                        "close": [4.0],
+                        "pre_close": [4.0],
+                        "vol": [100.0],
+                        "amount": [400.0],
+                    }
+                )
+            if api_name == "fund_adj":
+                return pl.DataFrame(
+                    {"ts_code": ["510300.SH"], "trade_date": [day], "adj_factor": [1.0]}
+                )
+            if api_name == "etf_share_size":
+                sh = 1000.0 if day == "20260608" else 1200.0
+                return pl.DataFrame(
+                    {
+                        "trade_date": [day],
+                        "ts_code": ["510300.SH"],
+                        "nav": [4.0],
+                        "total_share": [sh],
+                    }
+                )
+            return pl.DataFrame()
+
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    reader = LakePartitionReader(tmp_path / "lake")
+    mon = fetch_etf_daily_dates(
+        client=cast(TushareClient, _GapClient()),
+        control_store=store,
+        trade_dates=(date(2026, 6, 8),),
+    )
+    writer.write_partition("etf_daily", mon, partition_key="2026")
+    wed = fetch_etf_daily_dates(
+        client=cast(TushareClient, _GapClient()),
+        control_store=store,
+        trade_dates=(date(2026, 6, 10),),
+        lake_reader=reader,
+    )
+    assert wed["share_change_1d"][0] is None
+    assert wed["est_net_flow_cny"][0] is None
+
+
+@pytest.mark.unit
+def test_t21_etf_three_table_master_backfills_delist_date_and_metadata(
+    tmp_path: Path,
+) -> None:
+    """etf_basic + fund_basic(market='E', status='D') + etf_index drive master rules."""
+    store = StateControlStore(tmp_path / "state")
+
+    class _MasterClient:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del fields
+            if api_name == "etf_basic" and params.get("list_status") == "L":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["513999.SH", "588999.SH"],
+                        "csname": ["某全球精选", "某创新领航"],
+                        "extname": ["某全球精选", "某创新领航"],
+                        "etf_type": ["QDII", "境内"],
+                        "index_code": ["NDX.GI", "000688.SH"],
+                        "exchange": ["SH", "SH"],
+                        "list_status": ["L", "L"],
+                        "list_date": ["20220101", "20220101"],
+                    }
+                )
+            if api_name == "etf_basic" and params.get("list_status") == "D":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["510888.SH"],
+                        "csname": ["已退市示例ETF"],
+                        "extname": ["已退市示例ETF"],
+                        "etf_type": ["境内"],
+                        "index_code": ["000300.SH"],
+                        "exchange": ["SH"],
+                        "list_status": ["D"],
+                        "list_date": ["20180101"],
+                    }
+                )
+            if api_name == "fund_basic" and params == {"market": "E", "status": "D"}:
+                return pl.DataFrame(
+                    {"ts_code": ["510888.SH"], "delist_date": ["20240515"]}
+                )
+            if api_name == "etf_index":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["NDX.GI", "000688.SH"],
+                        "indx_name": ["纳斯达克100指数", "上证科创板50成份指数"],
+                        "pub_party_name": ["NASDAQ", "中证指数有限公司"],
+                    }
+                )
+            return pl.DataFrame()
+
+    rows = lake_v2_runtime._fetch_bootstrap_instruments(
+        store,
+        DataSourceSettings(tushare_token="tok"),
+        client=cast(TushareClient, _MasterClient()),
+    )
+    by_code = {r.ts_code: r for r in rows}
+    # Delisted ETF gets its real delist_date from fund_basic(market="E", status="D").
+    assert by_code["510888.SH"].delist_date == date(2024, 5, 15)
+    assert by_code["510888.SH"].is_active is False
+    # Structured etf_type="QDII" + NASDAQ publisher classifies as T+0 QDII (lag=2)
+    # even without "纳斯达克"/"QDII" in the Chinese short name!
+    assert by_code["513999.SH"].etf_category == "cross_border_qdii"
+    assert by_code["513999.SH"].settlement_cycle == 0
+    assert by_code["513999.SH"].nav_lag_days == 2
+    # Structured index_code="000688.SH" sets 20% STAR limit_pct.
+    assert by_code["588999.SH"].limit_pct == pytest.approx(0.20)
+    # Direct unit test of classify_etf_record with HK publisher.
+    hk_rule = classify_etf_record(
+        ts_code="513888.SH", name="港味精选", index_publisher="恒生指数有限公司"
+    )
+    assert hk_rule.etf_category == "hk_connect"
+    assert hk_rule.settlement_cycle == 0
+
+
+# ---------------------------------------------------------------------------
+# T2.2: Exchange coverage gate, field omission, shared limiter, ChinaBond,
+#       margin_secs PIT, aligned business date, and multiprocess partition lock
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_t22_exchange_coverage_gate_detects_half_market_sync(tmp_path: Path) -> None:
+    """SSE 35/35 + SZSE 0/35 triggers EmptySuspectError('Half-market sync...')."""
+    store = StateControlStore(tmp_path / "state")
+    day = date(2026, 6, 12)
+    sse_rows = [
+        InstrumentMasterRow(
+            instrument_id=100 + i,
+            ts_code=f"60{i:04d}.SH",
+            ticker=f"60{i:04d}",
+            name=f"SSE-{i}",
+            asset_class="stock",
+            exchange="SSE",
+            board="main",
+            list_date=date(2020, 1, 1),
+        )
+        for i in range(35)
+    ]
+    szse_rows = [
+        InstrumentMasterRow(
+            instrument_id=200 + i,
+            ts_code=f"00{i:04d}.SZ",
+            ticker=f"00{i:04d}",
+            name=f"SZSE-{i}",
+            asset_class="stock",
+            exchange="SZSE",
+            board="main",
+            list_date=date(2020, 1, 1),
+        )
+        for i in range(35)
+    ]
+    store.upsert_instruments([*sse_rows, *szse_rows])
+
+    half_frame = pl.DataFrame(
+        {
+            "trade_date": [day] * 35,
+            "ts_code": [r.ts_code for r in sse_rows],
+        }
+    )
+    with pytest.raises(EmptySuspectError, match="Half-market sync detected on SZSE"):
+        assert_exchange_coverage(
+            half_frame,
+            dataset_key="equity_daily",
+            control_store=store,
+            asset_class="stock",
+        )
+
+
+@pytest.mark.unit
+def test_t22_single_date_guard_rejects_foreign_trade_date_echo(tmp_path: Path) -> None:
+    """_collect_daily_parts fails closed when upstream ignores trade_date filter."""
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+            )
+        ]
+    )
+
+    class _EchoClient:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del fields, params
+            if api_name == "daily":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["000001.SZ"],
+                        "trade_date": ["19990104"],  # Foreign date!
+                        "open": [10.0],
+                        "high": [10.5],
+                        "low": [9.8],
+                        "close": [10.2],
+                        "pre_close": [10.0],
+                        "vol": [100.0],
+                        "amount": [1000.0],
+                    }
+                )
+            return pl.DataFrame()
+
+    with pytest.raises(SourceFetchError, match="fall outside the requested trade date"):
+        fetch_equity_daily_dates(
+            client=cast(TushareClient, _EchoClient()),
+            control_store=store,
+            trade_dates=(date(2026, 6, 12),),
+        )
+
+
+@pytest.mark.unit
+def test_t22_upstream_field_omission_and_shared_query_each_limiter(
+    respx_mock: Any,
+    tmp_path: Path,
+) -> None:
+    """Omitted field emits UPSTREAM_FIELD_OMITTED; query_each shares one limiter."""
+    store = StateControlStore(tmp_path / "state")
+    settings = DataSourceSettings(
+        tushare_token="tok",
+        http_base_url="http://api.tushare.pro",
+    )
+    respx_mock.post("http://api.tushare.pro").respond(
+        200,
+        json={
+            "code": 0,
+            "data": {
+                # Requested ts_code,trade_date,fd_amount — proxy omits fd_amount!
+                "fields": ["ts_code", "trade_date"],
+                "items": [["000001.SZ", "20260612"]],
+            },
+        },
+    )
+    omitted_events: list[tuple[str, tuple[str, ...]]] = []
+
+    def _on_omitted(api_name: str, missing: tuple[str, ...]) -> None:
+        omitted_events.append((api_name, missing))
+        store.record_dq_anomaly(
+            lake_v2_runtime.DQAnomalyInput(
+                dataset_key="smart_limit_list",
+                severity="L3_DEGRADE_WITH_BADGE",
+                rule_code="UPSTREAM_FIELD_OMITTED",
+                reason=f"{api_name}:{','.join(missing)}",
+                disposition="open",
+            )
+        )
+
+    with (
+        observe_tushare_field_omissions(_on_omitted),
+        TushareClient(
+            settings=settings,
+            rate_config=TushareRateLimitConfig(
+                global_rate=500,
+                daily_rate=500,
+                derived_rate=500,
+                special_rate=500,
+                daily_quota=100,
+            ),
+        ) as client,
+    ):
+        client.query(
+            "limit_list_d",
+            "ts_code,trade_date,fd_amount",
+            trade_date="20260612",
+            limit=10,
+            offset=0,
+        )
+        lane_limiter_ids: set[int] = set()
+
+        def _capture_limiter(worker: TushareClient, item: str) -> pl.DataFrame:
+            lane_limiter_ids.add(id(worker._limiter))
+            return worker.query(
+                "limit_list_d",
+                "ts_code,trade_date",
+                trade_date=item,
+                limit=10,
+                offset=0,
+            )
+
+        client.query_each(["20260611", "20260612"], _capture_limiter)
+        assert lane_limiter_ids == {id(client._limiter)}
+        assert client._limiter.daily_quota_used == 3
+
+    assert omitted_events == [("limit_list_d", ("fd_amount",))]
+    anomalies = store.list_dq_anomalies(dataset_key="smart_limit_list")
+    assert any(a.rule_code == "UPSTREAM_FIELD_OMITTED" for a in anomalies)
+
+
+@pytest.mark.unit
+def test_t22_cn_bond_sixth_consecutive_carry_forward_fails_closed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """5 prior carried-forward CN_BOND_YIELD_10Y days trigger fail-closed on day 6."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_weekdays(store, date(2026, 6, 1), date(2026, 6, 30))
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    reader = LakePartitionReader(tmp_path / "lake")
+
+    base_days = [
+        date(2026, 6, 1),  # real
+        date(2026, 6, 2),  # carry 1
+        date(2026, 6, 3),  # carry 2
+        date(2026, 6, 4),  # carry 3
+        date(2026, 6, 5),  # carry 4
+        date(2026, 6, 8),  # carry 5
+    ]
+    sources = ["chinabond"] + [
+        "chinabond_carry_forward"
+    ] * MAX_CARRY_FORWARD_TRADING_DAYS
+    prior = pl.DataFrame(
+        {
+            "indicator_code": ["CN_BOND_YIELD_10Y"] * len(base_days),
+            "obs_date": base_days,
+            "period_end": base_days,
+            "available_date": base_days,
+            "value": [0.021] * len(base_days),
+            "frequency": ["daily"] * len(base_days),
+            "source": sources,
+        }
+    )
+    writer.write_partition("macro_cn_macro", prior, partition_key="all")
+
+    def _always_fail(
+        self: CnBondYieldProvider, start_date: date, end_date: date
+    ) -> pl.DataFrame:
+        del self, start_date, end_date
+        raise RuntimeError("upstream bond source down")
+
+    provider = CnBondYieldProvider()
+    monkeypatch.setattr(CnBondYieldProvider, "_fetch_eastmoney", _always_fail)
+    monkeypatch.setattr(CnBondYieldProvider, "_fetch_chinabond", _always_fail)
+    handler = lake_v2_runtime._build_cn_macro_wave_handler(
+        cn_bond_provider=provider,
+        source_settings=None,
+        lake_reader=reader,
+        control_store=store,
+        allow_empty_lake_skip=False,
+    )
+    with pytest.raises(RuntimeError, match="exceeded 5 trading days"):
+        handler(date(2026, 6, 9))
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_t22_margin_secs_pre_open_and_pledge_next_pre_open_pit(
+    tmp_path: Path,
+) -> None:
+    """margin_secs visible at PRE_OPEN(D); margin & pledge visible at PRE_OPEN(D+1)."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_weekdays(store, date(2026, 6, 1), date(2026, 6, 30))
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+            )
+        ]
+    )
+    fri = date(2026, 6, 12)
+    mon = date(2026, 6, 15)
+
+    class _MarginClient:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del fields
+            if api_name == "margin_detail":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["000001.SZ"],
+                        "trade_date": [params["trade_date"]],
+                        "rzye": [1e9],
+                        "rqye": [2e7],
+                        "rzmre": [5e7],
+                        "rqmcl": [1e5],
+                    }
+                )
+            if api_name == "pledge_stat":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["000001.SZ"],
+                        "end_date": [params["end_date"]],
+                        "pledge_ratio": [12.5],
+                        "total_share": [1000.0],
+                    }
+                )
+            if api_name == "margin_secs":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["000001.SZ"],
+                        "trade_date": [params["trade_date"]],
+                        "name": ["平安银行"],
+                        "exchange": ["SZSE"],
+                    }
+                )
+            return pl.DataFrame()
+
+    frame = fetch_smart_pledge_margin_dates(
+        client=cast(TushareClient, _MarginClient()),
+        control_store=store,
+        trade_dates=(fri,),
+        margin_secs_dates=(fri,),
+    )
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    writer.write_partition("smart_pledge_margin", frame, partition_key="2026")
+    lake_query = LakeQueryService(
+        cache=LakeHotCache(
+            reader=LakePartitionReader(tmp_path / "lake"), control_store=store
+        ),
+        control_store=store,
+    )
+    cap = CapitalStore(lake_query=lake_query, control_store=store)
+
+    # At PRE_OPEN(Fri): margin_secs IS visible, margin & pledge are NOT!
+    assert cap.get_margin_eligible(clock=QueryClock.pre_open(fri)).height == 1
+    assert cap.get_pledge_ratio(clock=QueryClock.pre_open(fri)).is_empty()
+    # At POST_CLOSE(Fri): pledge is STILL not visible (next trading day pre-open rule!).
+    assert cap.get_pledge_ratio(clock=QueryClock.post_close(fri)).is_empty()
+    # At PRE_OPEN(Mon): pledge & margin become visible cleanly!
+    pledge_mon = cap.get_pledge_ratio(clock=QueryClock.pre_open(mon))
+    assert pledge_mon.height == 1
+    assert pledge_mon["pledge_ratio"][0] == pytest.approx(0.125)
+
+
+@pytest.mark.unit
+def test_t22_aligned_business_date_and_multiprocess_partition_write_lock(
+    tmp_path: Path,
+) -> None:
+    """get_aligned_business_date returns min watermark; 2 spawn procs lose 0 rows."""
+    store = StateControlStore(tmp_path / "state")
+    lake_root = tmp_path / "lake"
+    assert store.get_aligned_business_date(["equity_daily", "etf_daily"]) is None
+
+    # Spawn two independent processes writing distinct stocks to 2026 partition.
+    ctx = multiprocessing.get_context("spawn")
+    with ctx.Pool(processes=2) as pool:
+        results = pool.starmap(
+            _multiprocess_write_worker,
+            [
+                (
+                    str(lake_root),
+                    str(tmp_path / "state"),
+                    101,
+                    "000001.SZ",
+                    "2026-06-11",
+                ),
+                (
+                    str(lake_root),
+                    str(tmp_path / "state"),
+                    102,
+                    "000002.SZ",
+                    "2026-06-12",
+                ),
+            ],
+        )
+    assert max(results) == 2
+    reader = LakePartitionReader(lake_root)
+    stored = reader.read_partition("equity_daily", "2026").sort("instrument_id")
+    assert stored["instrument_id"].to_list() == [101, 102]
+    # Lock file created under runtime/locks/
+    assert (
+        tmp_path / "state" / "runtime" / "locks" / "lake_write_equity_daily_2026.lock"
+    ).exists()
+
+    # Verify get_aligned_business_date returns min across datasets.
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    etf_row = empty_lake_frame("etf_daily").vstack(
+        pl.DataFrame(
+            {
+                "instrument_id": [2001],
+                "trade_date": [date(2026, 6, 10)],
+                "ts_code": ["510300.SH"],
+                "etf_category": ["broad_index"],
+                "open": [4.0],
+                "high": [4.0],
+                "low": [4.0],
+                "close": [4.0],
+                "pre_close": [4.0],
+                "volume": [100.0],
+                "amount": [400.0],
+                "fund_adj": [1.0],
+                "adj_status": ["OK"],
+                "unit_nav": [4.0],
+                "accum_nav": [4.0],
+                "nav_as_of_date": [date(2026, 6, 10)],
+                "nav_available_date": [date(2026, 6, 10)],
+                "nav_premium_rate": [0.0],
+                "lagged_premium_rate": [0.0],
+                "fund_share": [1000.0],
+                "share_as_of_date": [date(2026, 6, 10)],
+                "share_change_1d": [None],
+                "est_net_flow_cny": [None],
+                "settlement_cycle": [1],
+                "limit_pct": [0.10],
+                "up_limit": [4.4],
+                "down_limit": [3.6],
+                "limit_rule": ["etf_10pct"],
+                "limit_source": ["rule"],
+                "is_limit_up": [False],
+                "is_limit_down": [False],
+                "source": ["tushare"],
+            },
+            schema=LAKE_SCHEMAS["etf_daily"],
+        )
+    )
+    writer.write_partition("etf_daily", etf_row, partition_key="2026")
+    assert store.get_aligned_business_date(["equity_daily", "etf_daily"]) == date(
+        2026, 6, 10
+    )
+
+
+# ---------------------------------------------------------------------------
+# T2.3 & T2.4: DQ YAML CI hard gate, terms_hash, 7 event tables, futures basis
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_t23_ci_hard_gate_every_dq_rule_column_exists_in_lake_schema() -> None:
+    """CI hard gate: 100% of business rule columns in LAKE_DQ_RULE_FILES exist."""
+    repo_root = Path(__file__).resolve().parents[5]
+    rules_dir = repo_root / "config" / "default" / "dq_rules"
+    assert LAKE_DQ_RULE_FILES["smart_top_list_inst"] == "top_inst.yml"
+
+    checker = BusinessChecker()
+    gate = LakeDQGateService(rules_dir=rules_dir)
+
+    for dataset_key, filename in LAKE_DQ_RULE_FILES.items():
+        path = rules_dir / filename
+        assert path.is_file(), f"Missing DQ rule file for {dataset_key}: {path}"
+        parsed = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert isinstance(parsed, dict)
+        schema_cols = set(LAKE_SCHEMAS[dataset_key].keys())
+        rules = gate._load_default_business_rules(dataset_key)
+
+        for rule in rules:
+            rule_type = rule.get("rule")
+            if rule_type == "positive":
+                for col in rule.get("columns", []):
+                    assert col in schema_cols, (
+                        f"{dataset_key} ({filename}) positive unknown col {col!r}"
+                    )
+            elif rule_type in {"range_check", "no_zero_volume"}:
+                col = rule.get("column", "volume")
+                assert col in schema_cols, (
+                    f"{dataset_key} ({filename}) {rule_type} unknown col {col!r}"
+                )
+            elif rule_type == "expression":
+                expr = str(rule.get("expr") or "")
+                if expr.strip():
+                    parser = _SafeRuleExprParser(expr, schema_cols)
+                    parser.parse()
+                    assert not parser.missing_columns, (
+                        f"{dataset_key} ({filename}) expr {expr!r} references "
+                        f"unknown columns {sorted(parser.missing_columns)}"
+                    )
+            elif rule_type == "volume_amount_consistency":
+                assert {"volume", "amount"}.issubset(schema_cols)
+
+        # Executing BusinessChecker on canonical empty frame must NOT raise ValueError.
+        checker.check(empty_lake_frame(dataset_key), rules)
+
+
+@pytest.mark.unit
+def test_t23_ref_dividend_terms_hash_eliminates_float_pk_drift() -> None:
+    """ref_dividend PK uses deterministic terms_hash with zero Float64 columns."""
+    spec = LAKE_DATASET_SPECS["ref_dividend"]
+    schema = LAKE_SCHEMAS["ref_dividend"]
+    for pk_col in spec.primary_key_columns:
+        assert schema[pk_col] != pl.Float64, f"Float64 PK column left: {pk_col}"
+    assert "terms_hash" in spec.primary_key_columns
+    # IEEE-754 noise (0.1 + 0.2 == 0.30000000000000004) hashes identically to 0.3.
+    assert compute_dividend_terms_hash(0.1 + 0.2, 0.0, 1000.0) == (
+        compute_dividend_terms_hash(0.3, 0.0, 1000.0)
+    )
+
+
+@pytest.mark.unit
+def test_t23_share_float_bisection_6000_rows_and_consumer_aggregation(
+    tmp_path: Path,
+) -> None:
+    """6000-row share_float window auto-bisects to single days; consumer aggregates."""
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+            )
+        ]
+    )
+    windows_seen: list[tuple[str, str]] = []
+
+    class _CappedShareFloatClient:
+        def query_each(
+            self, items: list[Any], fn: Callable[..., pl.DataFrame]
+        ) -> list[pl.DataFrame]:
+            return [fn(self, item) for item in items]
+
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del api_name, fields
+            s = str(params["start_date"])
+            e = str(params["end_date"])
+            windows_seen.append((s, e))
+            if s < e:
+                # Multi-day window hits 6000 rows (>= 5500 cap) -> bisects!
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["000001.SZ"] * 6000,
+                        "ann_date": ["20260501"] * 6000,
+                        "float_date": [s] * 6000,
+                        "float_share": [1.0] * 6000,
+                        "float_ratio": [0.01] * 6000,
+                        "holder_name": [f"H{i}" for i in range(6000)],
+                        "share_type": ["首发原股东限售股份"] * 6000,
+                    }
+                )
+            # Single day returns 2 split rows for same holder + 1 second holder.
+            return pl.DataFrame(
+                {
+                    "ts_code": ["000001.SZ", "000001.SZ", "000001.SZ"],
+                    "ann_date": ["20260501", "20260501", "20260501"],
+                    "float_date": [s, s, s],
+                    "float_share": [
+                        10.0,
+                        5.0,
+                        20.0,
+                    ],  # 万股 -> 150k + 200k = 350k shares
+                    "float_ratio": [1.0, 0.5, 2.0],
+                    "holder_name": ["股东A", "股东A", "股东B"],
+                    "share_type": ["首发", "首发", "定增"],
+                }
+            )
+
+    out = fetch_smart_share_float_range(
+        client=cast(TushareClient, _CappedShareFloatClient()),
+        control_store=store,
+        start_date=date(2026, 6, 1),
+        end_date=date(2026, 6, 2),
+        chunk_days=2,
+    )
+    # Verified bisection happened: (0601, 0602) -> (0601, 0601) + (0602, 0602).
+    assert windows_seen == [
+        ("20260601", "20260602"),
+        ("20260601", "20260601"),
+        ("20260602", "20260602"),
+    ]
+    # Same-PK split rows for 股东A summed: (10+5)*10_000 = 150_000; 股东B = 200_000.
+    day1 = out.filter(pl.col("float_date") == date(2026, 6, 1)).sort("holder_name")
+    assert day1.height == 2
+    assert day1["float_share"].to_list() == pytest.approx([150_000.0, 200_000.0])
+
+    # Consumer aggregation collapses per (instrument_id, float_date) cleanly.
+    agg = aggregate_share_float_by_unlock_date(out).sort("float_date")
+    assert agg.height == 2
+    assert agg["float_share"][0] == pytest.approx(350_000.0)
+    assert agg["float_ratio"][0] == pytest.approx(0.035)
+
+
+@pytest.mark.unit
+def test_t23_repurchase_future_ann_date_quarantine_and_cumulative_dedup(
+    tmp_path: Path,
+) -> None:
+    """Future repurchase ann_date is quarantined; consumer dedups cumulative actuals."""
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+            )
+        ]
+    )
+
+    class _RepurchaseClient:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del api_name, fields, params
+            return pl.DataFrame(
+                {
+                    "ts_code": ["000001.SZ"] * 4,
+                    "ann_date": ["20260601", "20260605", "20260610", "20290101"],
+                    "end_date": ["20260601", "20260531", "20260609", "20290101"],
+                    "exp_date": ["20261231", "20261231", "20261231", "20291231"],
+                    "proc": ["预案", "实施", "实施", "实施"],
+                    "vol": [0.0, 100_000.0, 250_000.0, 999_999.0],
+                    "amount": [5e7, 1e7, 2.5e7, 9e9],
+                    "high_limit": [15.0, 15.0, 15.0, 15.0],
+                    "low_limit": [10.0, 10.0, 10.0, 10.0],
+                }
+            )
+
+    out = fetch_smart_repurchase_range(
+        client=cast(TushareClient, _RepurchaseClient()),
+        control_store=store,
+        start_date=date(2026, 6, 1),
+        end_date=date(2026, 6, 12),
+    )
+    # 20290101 future row is quarantined!
+    assert out.height == 3
+    assert all(d <= date(2026, 6, 12) for d in out["ann_date"].to_list())
+    assert out["high_limit"][0] == pytest.approx(15.0)
+    anomalies = store.list_dq_anomalies(dataset_key="smart_repurchase")
+    assert any(a.rule_code == "REPURCHASE_FUTURE_ANN_DATE" for a in anomalies)
+
+    # Consumer separates plan vs actual and deduplicates monthly cumulative actuals!
+    deduped = classify_and_dedup_repurchases(out)
+    plans = deduped.filter(pl.col("repurchase_stage") == "plan")
+    actuals = deduped.filter(pl.col("repurchase_stage") == "actual")
+    assert plans.height == 1
+    assert actuals.height == 1
+    assert actuals["amount"][0] == pytest.approx(2.5e7)  # Latest cumulative end_date!
+
+
+@pytest.mark.unit
+def test_t23_etf_dividend_official_fields_and_industry_member_l3_seamless(
+    tmp_path: Path,
+) -> None:
+    """etf_dividend keeps 16 official fields; ref_industry_member keeps L3/active."""
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+            ),
+            InstrumentMasterRow(
+                instrument_id=2001,
+                ts_code="510300.SH",
+                ticker="510300",
+                name="沪深300ETF",
+                asset_class="etf",
+                exchange="SSE",
+            ),
+        ]
+    )
+
+    class _EventClient:
+        def query_each(
+            self, items: list[Any], fn: Callable[..., pl.DataFrame]
+        ) -> list[pl.DataFrame]:
+            return [fn(self, item) for item in items]
+
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            if api_name == "fund_div":
+                assert "ex_base" not in fields
+                assert "baseline_year" not in fields
+                assert "base_year" in fields
+                assert "earpay_date" in fields
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["510300.SH", "510300.SH"],
+                        "ann_date": ["20260610", "20260610"],
+                        "imp_anndate": [None, "20260610"],
+                        "base_date": ["20260601", "20260601"],
+                        "div_proc": ["预案", "实施"],
+                        "record_date": [None, "20260615"],
+                        "ex_date": [None, "20260616"],
+                        "pay_date": [None, "20260618"],
+                        "earpay_date": [None, "20260618"],
+                        "net_ex_date": [None, "20260616"],
+                        "div_cash": [0.05, 0.05],
+                        "base_unit": [1.0, 1.0],
+                        "ear_distr": [1e6, 1e6],
+                        "ear_amount": [2e6, 2e6],
+                        "account_date": ["20260601", "20260601"],
+                        "base_year": ["2026", "2026"],
+                    }
+                )
+            if api_name == "index_member_all":
+                if params.get("is_new") == "Y":
+                    return pl.DataFrame(
+                        {
+                            "ts_code": ["000001.SZ"],
+                            "l1_code": ["801780.SI"],
+                            "l1_name": ["银行"],
+                            "l2_code": ["801783.SI"],
+                            "l2_name": ["股份制银行Ⅱ"],
+                            "l3_code": ["857831.SI"],
+                            "l3_name": ["股份制银行Ⅲ"],
+                            "in_date": ["20210101"],
+                            "out_date": [None],
+                            "is_new": ["Y"],
+                        }
+                    )
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["000001.SZ", "000001.SZ"],
+                        "l1_code": ["801790.SI", "801780.SI"],
+                        "l1_name": ["非银金融", "银行"],
+                        "l2_code": ["801791.SI", "801783.SI"],
+                        "l2_name": ["多元金融", "股份制银行Ⅱ"],
+                        "l3_code": ["857911.SI", "857831.SI"],
+                        "l3_name": ["多元金融Ⅲ", "股份制银行Ⅲ"],
+                        # Inclusive 2020-12-31 -> seamless half-open 2021-01-01.
+                        # Ended duplicate of 20210101 loses to active is_new=Y.
+                        "in_date": ["20180101", "20210101"],
+                        "out_date": ["20201231", "20250101"],
+                        "is_new": ["N", "N"],
+                    }
+                )
+            return pl.DataFrame()
+
+    etf_div = fetch_etf_dividend_range(
+        client=cast(TushareClient, _EventClient()),
+        control_store=store,
+        start_date=date(2026, 6, 10),
+        end_date=date(2026, 6, 10),
+    )
+    aligned_div = validate_and_align_frame("etf_dividend", etf_div)
+    assert aligned_div.height == 2
+    assert set(aligned_div["div_proc"].to_list()) == {"预案", "实施"}
+    assert aligned_div.filter(pl.col("div_proc") == "预案")["ex_date"][0] is None
+
+    ind = fetch_ref_industry_member(
+        client=cast(TushareClient, _EventClient()),
+        control_store=store,
+    )
+    aligned_ind = validate_and_align_frame("ref_industry_member", ind)
+    rows = aligned_ind.sort("effective_from").to_dicts()
+    assert len(rows) == 2
+    # 2020-12-31 + 1d == 2021-01-01 -> seamless half-open [2018-01-01, 2021-01-01)!
+    assert rows[0]["effective_to"] == date(2021, 1, 1)
+    assert rows[0]["l3_code"] == "857911.SI"
+    # Active (effective_to is None) wins over ended duplicate on same PK!
+    assert rows[1]["effective_from"] == date(2021, 1, 1)
+    assert rows[1]["effective_to"] is None
+    assert rows[1]["l3_code"] == "857831.SI"
+    assert rows[1]["is_new"] is True
+    assert rows[0]["is_new"] is False
+
+
+@pytest.mark.unit
+def test_t24_futures_basis_mapping_roll_and_delivery_day_zero_div_protection(
+    tmp_path: Path,
+) -> None:
+    """Delivery day days_to_expiry==0 sets annualized_basis_rate=None (zero crash)."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_weekdays(store, date(2026, 6, 1), date(2026, 7, 31))
+
+    class _BasisClient:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del fields
+            if api_name == "fut_basic":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["IF2606.CFX", "IF2607.CFX"],
+                        "delist_date": ["20260619", "20260717"],
+                    }
+                )
+            if api_name == "fut_mapping" and params.get("ts_code") == "IF.CFX":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["IF.CFX", "IF.CFX", "IF.CFX"],
+                        "trade_date": ["20260618", "20260619", "20260622"],
+                        # Mapped to IF2606 on delivery day 06-19; rolls on 06-22.
+                        "mapping_ts_code": ["IF2606.CFX", "IF2606.CFX", "IF2607.CFX"],
+                    }
+                )
+            if api_name == "fut_daily" and params.get("ts_code") == "IF.CFX":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["IF.CFX", "IF.CFX", "IF.CFX"],
+                        "trade_date": ["20260618", "20260619", "20260622"],
+                        "close": [3990.0, 4005.0, 3980.0],
+                        "settle": [
+                            3992.0,
+                            None,
+                            3982.0,
+                        ],  # null settle falls back to close
+                        "pre_settle": [3995.0, 3992.0, 4005.0],
+                        "vol": [50000.0, 40000.0, 60000.0],
+                        "oi": [80000.0, 70000.0, 90000.0],
+                    }
+                )
+            return pl.DataFrame()
+
+    spot = pl.DataFrame(
+        {
+            "index_code": ["000300.SH"] * 3,
+            "trade_date": [date(2026, 6, 18), date(2026, 6, 19), date(2026, 6, 22)],
+            "close": [4000.0, 4000.0, 4000.0],
+        }
+    )
+    out = fetch_index_futures_basis_range(
+        settings=DataSourceSettings(tushare_token="tok"),
+        client=cast(TushareClient, _BasisClient()),
+        control_store=store,
+        start_date=date(2026, 6, 18),
+        end_date=date(2026, 6, 22),
+        spot_index_daily=spot,
+    ).sort("trade_date")
+    rows = out.to_dicts()
+    assert len(rows) == 3
+
+    # Day 1 (06-18): 1 trading day to 06-19 expiry, not roll day.
+    assert rows[0]["dominant_contract"] == "IF2606.CFX"
+    assert rows[0]["days_to_expiry"] == 1
+    assert rows[0]["is_roll_day"] is False
+    assert rows[0]["pre_settle"] == pytest.approx(3995.0)
+    assert rows[0]["annualized_basis_rate"] == pytest.approx((-10.0 / 4000.0) * 252.0)
+
+    # Day 2 (06-19 delivery day): days_to_expiry == 0 -> annualized_basis_rate is None!
+    assert rows[1]["dominant_contract"] == "IF2606.CFX"
+    assert rows[1]["days_to_expiry"] == 0
+    assert rows[1]["annualized_basis_rate"] is None
+    assert rows[1]["futures_settle"] == pytest.approx(4005.0)  # fallback to close
+
+    # Day 3 (06-22): rolled to IF2607.CFX -> is_roll_day=True, exact days to 07-17.
+    assert rows[2]["dominant_contract"] == "IF2607.CFX"
+    assert rows[2]["is_roll_day"] is True
+    assert rows[2]["days_to_expiry"] == 19
+    assert rows[2]["annualized_basis_rate"] == pytest.approx(
+        (-20.0 / 4000.0) * (252.0 / 19.0)
+    )
+
+
+@pytest.mark.unit
+def test_review_regressions_etf_rules_repurchase_null_exp_and_etf_div_null_proc(
+    tmp_path: Path,
+) -> None:
+    """Correctness #3, #5, #6: ETF rule precedence, null-exp rounds, null div_proc."""
+    # #3a: Domestic MSCI A50 ETF with etf_type="境内" stays T+1 broad_equity!
+    msci_a50 = classify_etf_record(
+        ts_code="560050.SH",
+        name="MSCI中国A50ETF",
+        index_name="MSCI中国A50互联互通指数",
+        etf_type="境内",
+        index_code="746059.MI",
+        index_publisher="MSCI",
+    )
+    assert msci_a50.etf_category == "broad_equity"
+    assert msci_a50.settlement_cycle == 1
+    assert msci_a50.nav_lag_days == 0
+
+    # #3b: HK Connect ETF tagged etf_type="跨境" stays hk_connect (nav_lag_days=0)!
+    hstech = classify_etf_record(
+        ts_code="513180.SH",
+        name="恒生科技ETF",
+        index_name="恒生科技指数",
+        etf_type="跨境",
+        index_code="HSTECH.HI",
+        index_publisher="恒生指数有限公司",
+    )
+    assert hstech.etf_category == "hk_connect"
+    assert hstech.settlement_cycle == 0
+    assert hstech.nav_lag_days == 0
+
+    # #5: Distinct null-exp_date buyback rounds must NOT collapse into one row.
+    rep = pl.DataFrame(
+        {
+            "instrument_id": [101, 101, 101],
+            "ts_code": ["000001.SZ"] * 3,
+            "ann_date": [date(2025, 3, 1), date(2026, 5, 5), date(2026, 6, 5)],
+            "end_date": [date(2025, 2, 28), date(2026, 4, 30), date(2026, 5, 31)],
+            "proc": ["完成", "实施", "实施"],
+            "exp_date": [None, None, None],
+            "amount": [5e8, 1e8, 2e8],
+        },
+        schema={
+            "instrument_id": pl.Int64,
+            "ts_code": pl.String,
+            "ann_date": pl.Date,
+            "end_date": pl.Date,
+            "proc": pl.String,
+            "exp_date": pl.Date,
+            "amount": pl.Float64,
+        },
+    )
+    deduped = classify_and_dedup_repurchases(rep).sort("ann_date")
+    assert deduped.height == 2
+    assert deduped["ann_date"].to_list() == [date(2025, 3, 1), date(2026, 6, 5)]
+    assert deduped["amount"].to_list() == pytest.approx([5e8, 2e8])
+
+    # #6: fund_div with null div_proc stays None (not "") and legacy dedup keeps 1 row.
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=2001,
+                ts_code="510300.SH",
+                ticker="510300",
+                name="沪深300ETF",
+                asset_class="etf",
+                exchange="SSE",
+            )
+        ]
+    )
+
+    class _NullProcClient:
+        def query_each(
+            self, items: list[Any], fn: Callable[..., pl.DataFrame]
+        ) -> list[pl.DataFrame]:
+            return [fn(self, item) for item in items]
+
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del api_name, fields, params
+            return pl.DataFrame(
+                {
+                    "ts_code": ["510300.SH"],
+                    "ann_date": ["20260610"],
+                    "div_proc": [None],
+                    "ex_date": ["20260616"],
+                    "record_date": ["20260615"],
+                    "pay_date": ["20260618"],
+                    "div_cash": [0.05],
+                }
+            )
+
+    fetched = fetch_etf_dividend_range(
+        client=cast(TushareClient, _NullProcClient()),
+        control_store=store,
+        start_date=date(2026, 6, 10),
+        end_date=date(2026, 6, 10),
+    )
+    assert fetched["div_proc"][0] is None
+    combined = pl.concat(
+        [fetched, fetched.with_columns(pl.lit("实施").alias("div_proc"))]
+    )
+    impl_only = filter_implemented_etf_dividends(combined)
+    assert impl_only.height == 1
+    assert impl_only["div_proc"][0] == "实施"
+
+
+@pytest.mark.unit
+def test_review_regressions_basis_single_day_roll_fail_closed_and_weekly_index(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Correctness #4, #7, #11 & Spec: live roll parity, fail-closed, Sat index."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_weekdays(store, date(2026, 6, 1), date(2026, 7, 31))
+    lake_root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root)
+
+    # Seed prior day 06-18 with dominant_contract=IF2606.CFX.
+    writer.write_partition(
+        "index_futures_basis",
+        pl.DataFrame(
+            {
+                "product": ["IF"],
+                "trade_date": [date(2026, 6, 18)],
+                "ts_code": ["IF.CFX"],
+                "dominant_contract": ["IF2606.CFX"],
+                "spot_index_code": ["000300.SH"],
+                "futures_close": [3990.0],
+                "futures_settle": [3992.0],
+                "pre_settle": [3995.0],
+                "spot_close": [4000.0],
+                "basis": [-10.0],
+                "basis_rate": [-0.0025],
+                "annualized_basis_rate": [-0.63],
+                "days_to_expiry": [1],
+                "is_roll_day": [False],
+                "volume": [50000.0],
+                "open_interest": [120000.0],
+                "source": ["tushare"],
+            }
+        ),
+        partition_key="all",
+    )
+
+    class _RollClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            del args, kwargs
+
+        def __enter__(self) -> _RollClient:
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del fields
+            responses: dict[tuple[str, str | None], pl.DataFrame] = {
+                ("index_daily", "000300.SH"): pl.DataFrame(
+                    {
+                        "ts_code": ["000300.SH"],
+                        "trade_date": ["20260619"],
+                        "open": [4000.0],
+                        "high": [4010.0],
+                        "low": [3990.0],
+                        "close": [4000.0],
+                        "pre_close": [4000.0],
+                        "vol": [1e7],
+                        "amount": [1e10],
+                        "pct_chg": [0.0],
+                    }
+                ),
+                ("fut_basic", None): pl.DataFrame(
+                    {"ts_code": ["IF2607.CFX"], "delist_date": ["20260717"]}
+                ),
+                ("fut_mapping", "IF.CFX"): pl.DataFrame(
+                    {
+                        "ts_code": ["IF.CFX"],
+                        "trade_date": ["20260619"],
+                        "mapping_ts_code": ["IF2607.CFX"],
+                    }
+                ),
+                ("fut_daily", "IF.CFX"): pl.DataFrame(
+                    {
+                        "ts_code": ["IF.CFX"],
+                        "trade_date": ["20260619"],
+                        "close": [3985.0],
+                        "settle": [3986.0],
+                        "pre_settle": [3992.0],
+                        "vol": [45000.0],
+                        "oi": [110000.0],
+                    }
+                ),
+            }
+            ts_code = params.get("ts_code")
+            return responses.get(
+                (api_name, str(ts_code) if ts_code is not None else None),
+                pl.DataFrame(),
+            )
+
+    monkeypatch.setattr(lake_v2_runtime, "TushareClient", _RollClient)
+    ts_settings = DataSourceSettings(tushare_token="tok")
+    handlers = lake_v2_runtime.build_lake_v2_wave_handlers(
+        cn_bond_provider=CnBondYieldProvider(),
+        control_store=store,
+        source_settings=ts_settings,
+        lake_reader=reader,
+    )
+    basis_batch = handlers["index_futures_basis"](date(2026, 6, 19))
+    assert basis_batch.frame.height == 1
+    assert basis_batch.frame["dominant_contract"][0] == "IF2607.CFX"
+    assert basis_batch.frame["is_roll_day"][0] is True
+
+    # #7: Saturday weekly index_daily queries past 7 days (catching Fri 06-19)!
+    sat_batch = handlers["index_daily"](date(2026, 6, 20))
+    assert sat_batch.optional_skip is False
+    assert sat_batch.frame["trade_date"].to_list() == [date(2026, 6, 19)]
+    assert sat_batch.partition_key == "2026"
+
+    # Spec (c) #2: fut_mapping failure propagates fail-closed instead of swallowing!
+    class _BrokenMappingClient(_RollClient):
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            if api_name == "fut_mapping":
+                raise SourceFetchError("fut_mapping timeout", source="tushare")
+            return super().query(api_name, fields, **params)
+
+    spot = pl.DataFrame(
+        {
+            "index_code": ["000300.SH"],
+            "trade_date": [date(2026, 6, 19)],
+            "close": [4000.0],
+        }
+    )
+    with pytest.raises(SourceFetchError, match="fut_mapping"):
+        fetch_index_futures_basis_range(
+            settings=ts_settings,
+            client=cast(TushareClient, _BrokenMappingClient()),
+            control_store=store,
+            start_date=date(2026, 6, 19),
+            end_date=date(2026, 6, 19),
+            spot_index_daily=spot,
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_review_regression_qdii_lagged_premium_respects_trading_day_visibility(
+    tmp_path: Path,
+) -> None:
+    """Spec (a) #1: QDII lagged_premium_rate only uses NAVs visible by trade_date."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_weekdays(store, date(2026, 6, 1), date(2026, 6, 30))
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=2001,
+                ts_code="513100.SH",
+                ticker="513100",
+                name="纳指ETF",
+                asset_class="etf",
+                exchange="SSE",
+                etf_category="cross_border_qdii",
+                settlement_cycle=0,
+                limit_pct=0.10,
+                nav_lag_days=2,
+            )
+        ]
+    )
+
+    class _QdiiClient:
+        def query_each(
+            self, items: list[Any], fn: Callable[..., pl.DataFrame]
+        ) -> list[pl.DataFrame]:
+            return [fn(self, item) for item in items]
+
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del fields
+            td = str(params.get("trade_date") or params.get("nav_date") or "")
+            if api_name == "fund_daily":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["513100.SH"],
+                        "trade_date": [td],
+                        "open": [1.0],
+                        "high": [1.1],
+                        "low": [0.99],
+                        "close": [1.10 if td == "20260616" else 1.05],
+                        "pre_close": [1.0],
+                        "vol": [1000.0],
+                        "amount": [1050.0],
+                    }
+                )
+            if api_name == "fund_adj":
+                return pl.DataFrame(
+                    {"ts_code": ["513100.SH"], "trade_date": [td], "adj_factor": [1.0]}
+                )
+            if api_name == "etf_share_size":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["513100.SH"],
+                        "trade_date": [td],
+                        "total_share": [1000.0],
+                        "nav": [1.00 if td == "20260611" else 1.02],
+                    }
+                )
+            return pl.DataFrame()
+
+    # Thu 06-11 NAV (avail Mon 06-15 -> visible Tue 06-16 PRE_OPEN).
+    # On Fri 06-12 and Mon 06-15, Thu 06-11 NAV is NOT yet visible -> lagged is None!
+    # On Tue 06-16, Thu 06-11 NAV IS visible -> lagged = (1.10 - 1.00) / 1.00 = 0.10!
+    out = fetch_etf_daily_dates(
+        client=cast(TushareClient, _QdiiClient()),
+        control_store=store,
+        trade_dates=(date(2026, 6, 11), date(2026, 6, 12), date(2026, 6, 16)),
+    ).sort("trade_date")
+    by_day = {row["trade_date"]: row for row in out.to_dicts()}
+    assert by_day[date(2026, 6, 11)]["lagged_premium_rate"] is None
+    assert by_day[date(2026, 6, 12)]["lagged_premium_rate"] is None
+    assert by_day[date(2026, 6, 16)]["lagged_premium_rate"] == pytest.approx(0.10)
+
+
+@pytest.mark.unit
+def test_edge_branches_corporate_events_schemas_writer_and_fetchers(
+    tmp_path: Path,
+) -> None:
+    """Exercise empty/boundary/permission-degradation branches across Batch B."""
+    from ditto_data.lake.schemas import attach_dividend_terms_hash
+    from ditto_data.services._lake_v2_fetchers import (
+        _collect_daily_parts,
+        _DailyCollectOptions,
+        _load_dividend_ex_dates,
+        _normalize_exchange_code,
+        resolve_equity_instrument_ids,
+    )
+
+    # corporate_events empty & plan-only / proposal-only paths
+    assert aggregate_share_float_by_unlock_date(pl.DataFrame()).is_empty()
+    empty_rep = classify_and_dedup_repurchases(pl.DataFrame())
+    assert empty_rep.is_empty()
+    assert "repurchase_stage" in empty_rep.columns
+    plan_only = classify_and_dedup_repurchases(
+        pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "ann_date": [date(2026, 6, 1)],
+                "end_date": [None],
+                "exp_date": [None],
+                "proc": ["预案"],
+            }
+        )
+    )
+    assert plan_only["repurchase_stage"].to_list() == ["plan"]
+    assert filter_implemented_etf_dividends(pl.DataFrame()).is_empty()
+    proposal_only = filter_implemented_etf_dividends(
+        pl.DataFrame(
+            {
+                "instrument_id": [2001],
+                "ann_date": [date(2026, 6, 1)],
+                "ex_date": [None],
+                "div_proc": ["预案"],
+            }
+        )
+    )
+    assert proposal_only.is_empty()
+
+    # schemas terms_hash non-numeric/NaN & empty frame branches
+    assert compute_dividend_terms_hash("bad", float("nan"), None) == (
+        compute_dividend_terms_hash(None, None, None)
+    )
+    empty_no_hash = pl.DataFrame(schema={"cash_div_tax": pl.Float64})
+    assert "terms_hash" in attach_dividend_terms_hash(empty_no_hash).columns
+    empty_with_hash = pl.DataFrame(schema={"terms_hash": pl.Int64})
+    assert attach_dividend_terms_hash(empty_with_hash).schema["terms_hash"] == pl.String
+
+    # _normalize_exchange_code & resolve_equity_instrument_ids empty guard
+    assert _normalize_exchange_code("BJ") == "BSE"
+    assert _normalize_exchange_code("OTHER") == "OTHER"
+    store = StateControlStore(tmp_path / "state")
+    assert resolve_equity_instrument_ids(
+        pl.DataFrame(), control_store=store, inst_df=pl.DataFrame(), dataset_key="t"
+    ).is_empty()
+    assert_exchange_coverage(
+        pl.DataFrame(),
+        control_store=store,
+        dataset_key="equity_daily",
+        asset_class="stock",
+    )
+
+    # _collect_daily_parts auxiliary_permission_degradable records L3 & returns empty
+    class _PermDeniedClient:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del api_name, fields, params
+            raise SourceFetchError(
+                "抱歉\uff0c您没有接口访问权限",
+                source="tushare",
+                details={"status_code": 403},
+            )
+
+    degraded = _collect_daily_parts(
+        cast(TushareClient, _PermDeniedClient()),
+        "margin_secs",
+        "ts_code,trade_date",
+        (date(2026, 6, 12),),
+        options=_DailyCollectOptions(
+            auxiliary_permission_degradable=True,
+            control_store=store,
+            dataset_key="smart_pledge_margin",
+        ),
+    )
+    assert degraded.is_empty()
+    anomalies = store.list_dq_anomalies(dataset_key="smart_pledge_margin")
+    assert any(a.rule_code == "AUXILIARY_PERMISSION_DEGRADED" for a in anomalies)
+
+    # writer coalesce with non-overlapping PK + lock_timeout & _load_dividend_ex_dates
+    lake_root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root)
+    etf_div = pl.DataFrame(
+        {
+            "instrument_id": [2001],
+            "ts_code": ["510300.SH"],
+            "ann_date": [date(2026, 6, 5)],
+            "div_proc": ["实施"],
+            "ex_date": [date(2026, 6, 10)],
+            "record_date": [date(2026, 6, 9)],
+            "pay_date": [date(2026, 6, 12)],
+            "div_cash": [0.05],
+        }
+    )
+    writer.write_partition(
+        "etf_dividend",
+        etf_div,
+        partition_key="all",
+        options=LakeWriteOptions(lock_timeout=15.0),
+    )
+    # Write a disjoint row with coalesce_columns to exercise non-overlapping path
+    writer.write_partition(
+        "etf_dividend",
+        etf_div.with_columns(pl.lit(date(2026, 6, 12)).alias("ann_date")),
+        partition_key="all",
+        options=LakeWriteOptions(
+            merge_existing=True, coalesce_columns=("div_cash",), lock_timeout=15.0
+        ),
+    )
+    loaded_ex = _load_dividend_ex_dates(reader, "etf_dividend")
+    assert loaded_ex is not None
+    assert loaded_ex.height == 2
+
+    # query_service _apply_pledge_margin_visibility other_rows fallback branch
+    _seed_weekdays(store, date(2026, 6, 1), date(2026, 6, 30))
+    writer.write_partition(
+        "smart_pledge_margin",
+        pl.DataFrame(
+            {
+                "instrument_id": [101],
+                "trade_date": [date(2026, 6, 12)],
+                "ts_code": ["000001.SZ"],
+                "record_type": ["other_event"],
+                "margin_buy_balance": [None],
+                "short_sell_balance": [None],
+                "margin_buy_amount": [None],
+                "short_sell_volume": [None],
+                "pledge_ratio": [None],
+                "total_shares": [None],
+            }
+        ),
+        partition_key="2026",
+    )
+    qs = LakeQueryService(
+        cache=LakeHotCache(reader=reader, control_store=store), control_store=store
+    )
+    other_vis = qs.query(
+        "smart_pledge_margin", clock=QueryClock.pre_open(date(2026, 6, 15))
+    )
+    assert other_vis["record_type"].to_list() == ["other_event"]

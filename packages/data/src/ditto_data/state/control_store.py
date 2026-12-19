@@ -1613,7 +1613,13 @@ class StateControlStore:
                 (record.dataset_key,),
             ).fetchone()
             effective_latest: str | None
-            if record.latest_business_date is None:
+            if record.source == "doctor_reconcile":
+                effective_latest = (
+                    record.latest_business_date.isoformat()
+                    if record.latest_business_date is not None
+                    else None
+                )
+            elif record.latest_business_date is None:
                 effective_latest = (
                     str(existing_wm["latest_business_date"])
                     if existing_wm is not None and existing_wm["latest_business_date"]
@@ -1943,6 +1949,25 @@ class StateControlStore:
                 "SELECT * FROM dataset_watermarks ORDER BY wave ASC, dataset_key ASC"
             ).fetchall()
         return [self._row_to_watermark(row) for row in rows]
+
+    def get_aligned_business_date(self, dataset_keys: Sequence[str]) -> date | None:
+        """
+        Return the cross-table safe aligned business date ``min(latest_business_date)``.
+
+        Per ``local-214`` D2.5: returns ``None`` if ``dataset_keys`` is empty or
+        if any required dataset has no watermark or a null ``latest_business_date``.
+        """
+        unique_keys = tuple(dict.fromkeys(dataset_keys))
+        if not unique_keys:
+            return None
+        watermarks = {wm.dataset_key: wm for wm in self.list_watermarks()}
+        dates: list[date] = []
+        for key in unique_keys:
+            wm = watermarks.get(key)
+            if wm is None or wm.latest_business_date is None:
+                return None
+            dates.append(wm.latest_business_date)
+        return min(dates)
 
     @staticmethod
     def _row_to_watermark(row: sqlite3.Row) -> DatasetWatermarkRow:

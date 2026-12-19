@@ -1,7 +1,7 @@
 # local-214 · Batch B（P1）：ETF / 事件表 / 期指基差官方字段对齐、公共底座 fail-closed 与波次补跑/并发写锁加固
 
 - 本地 ID：`local-214`
-- 状态：`ready-for-agent`
+- 状态：进行中（T2.1–T2.4 代码、DQ YAML 与测试已实现待合入，待合并发布后执行本机 2026 事件表/`etf_daily`/`index_futures_basis` 重刷与 26 表 SLA 复验）
 - 标签：`ready-for-agent`
 - 负责人：未认领
 - 父票：[local-212](local-212.md)
@@ -84,21 +84,21 @@
 ## 细化执行任务与原子验收清单
 
 ### T2.1 · `etf_daily` Wave 4 非空 `coalesce`、QDII 交易日可见性与主档三表校准
-- [ ] 修改 `_lake_v2_fetchers.py`、`lake_v2_runtime.py` 与 `lake/writer.py`：落地 D1 Wave 4 列级非空 `coalesce`、`fund_adj` fail-closed、相邻交易日 `share_change_1d` 校验及 `LakeDQGateService` 单次跳变扫描。
-- [ ] 升级 QDII / 港股通 `nav_available_date` 为 `max(ann_date, offset_trading_days(nav_as_of_date, lag))` 并为 `lagged_premium_rate` 补读侧可见性门控。
-- [ ] 校准 `etf_basic(list_status="L"/"D"/"P")` + `fund_basic(market="E", status="D").delist_date` + `etf_index` 基准元数据接入 `classify_etf_rules`；`fund_nav` 回落补 `accum_nav,update_flag`。
+- [x] 修改 `_lake_v2_fetchers.py`、`lake_v2_runtime.py` 与 `lake/writer.py`：落地 D1 Wave 4 列级非空 `coalesce`、`fund_adj` fail-closed、相邻交易日 `share_change_1d` 校验及 `LakeDQGateService` 单次跳变扫描。
+- [x] 升级 QDII / 港股通 `nav_available_date` 为 `max(ann_date, offset_trading_days(nav_as_of_date, lag))` 并为 `lagged_premium_rate` 补读侧可见性门控。
+- [x] 校准 `etf_basic(list_status="L"/"D"/"P")` + `fund_basic(market="E", status="D").delist_date` + `etf_index` 基准元数据接入 `classify_etf_rules`；`fund_nav` 回落补 `accum_nav,update_flag`。
 - **完成判据**：模拟 Wave 4 `etf_share_size` 抛空/失败时，前两日已落盘 `fund_share` 与 `unit_nav` 100% 保留不置空；周五 QDII 净值不再于周一盘前提前泄露；退市 ETF `delist_date` 非空并被历史股票池准确剔除。
 
 ### T2.2 · 公共底座四道防线、`weekly`/`monthly` 唤醒补跑与跨进程分区写锁
-- [ ] `_collect_daily_parts` 默认切 `fail_closed=True` 并接入 `assert_single_trade_date`。
-- [ ] 实现 `SSE`/`SZSE`/`BSE` 分交易所覆盖率校验（`< 85%` 抛 `EmptySuspectError`）与 `TushareClient` 请求/响应字段差集 `UPSTREAM_FIELD_OMITTED` 告警。
-- [ ] 为 `TushareClient` 补瞬时 `SourceRateLimitError` `(5s, 15s, 30s)` 退避重试与共享 `TushareRateLimiter`；激活 `_fetch_cn_macro_day` 国债 5 日顺延熔断计数；17 路股票摄取统一接入 `resolve_equity_instrument_ids`；盘前接入 `margin_secs`。
-- [ ] 扩展 `WaveCatchupProbe` 支持 `weekly`（改至 `Sat 07:00` BJT 并纳入海外/FRED/外汇）与 `monthly` 唤醒补跑；`wave2` 开启选择性失败日表补拉与 `(5m, 15m, 30m)` 重试；修复 `wave2_signal_automation.py` `_load_daily_closes_by_date` 行情查询异常静默吞错返回 `0.0` 伪回撤（`local-206` B3）；实现 `runtime/locks/` 跨进程分区 `fcntl` 写锁、`StateControlStore.get_aligned_business_date` 与 `DataLakeDoctorV2 --reconcile-catalog`。
+- [x] `_collect_daily_parts` 默认切 `fail_closed=True` 并接入 `assert_single_trade_date`。
+- [x] 实现 `SSE`/`SZSE`/`BSE` 分交易所覆盖率校验（`< 85%` 抛 `EmptySuspectError`）与 `TushareClient` 请求/响应字段差集 `UPSTREAM_FIELD_OMITTED` 告警。
+- [x] 为 `TushareClient` 补瞬时 `SourceRateLimitError` `(5s, 15s, 30s)` 退避重试与共享 `TushareRateLimiter`；激活 `_fetch_cn_macro_day` 国债 5 日顺延熔断计数；17 路股票摄取统一接入 `resolve_equity_instrument_ids`；盘前接入 `margin_secs`。
+- [x] 扩展 `WaveCatchupProbe` 支持 `weekly`（改至 `Sat 07:00` BJT 并纳入海外/FRED/外汇）与 `monthly` 唤醒补跑；`wave2` 开启选择性失败日表补拉与 `(5m, 15m, 30m)` 重试；修复 `wave2_signal_automation.py` `_load_daily_closes_by_date` 行情查询异常静默吞错返回 `0.0` 伪回撤（`local-206` B3）；实现 `runtime/locks/` 跨进程分区 `fcntl` 写锁、`StateControlStore.get_aligned_business_date` 与 `DataLakeDoctorV2 --reconcile-catalog`。
 - **完成判据**：单测验证沪市有数而深市 0 行时触发 `EmptySuspectError`；代理少返 1 列触发 `UPSTREAM_FIELD_OMITTED`；连续第 6 交易日中债顺延触发 fail-closed 报错；周末休眠周一唤醒自动补跑 `weekly`；`lake_query.query` 抛错时回撤扫描 fail-closed 告警而非静默返回 `0.0`；双进程并发写同一年分区按锁有序排队零丢行。
 
 ### T2.3 & T2.4 · 7 张事件表与 `index_futures_basis` 官方字段、触顶二分与交割日保护
-- [ ] 按 D3 规格表逐项更新 `etf_dividend`、`smart_holder_number`、`smart_repurchase`、`smart_limit_list`、`smart_pledge_margin`、`ref_industry_member`、`smart_share_float` 的 Adapter、Schema、Layout 与消费聚合逻辑；将 `ref_dividend` 主键中的 3 个 `Float64` 列替换为确定性 `terms_hash`；重写 `config/default/dq_rules/*.yml` 对齐真实 Lake v2 列名并新增 DQ 列存在性 CI 门禁测试。
-- [ ] 重构 `futures_basis.py`：接入 `fut_mapping.mapping_ts_code` + `fut_basic.delist_date`、精确交易日 `days_to_expiry`、`days_to_expiry <= 0` 年化置空保护、`is_roll_day` 与 `pre_settle`。
+- [x] 按 D3 规格表逐项更新 `etf_dividend`、`smart_holder_number`、`smart_repurchase`、`smart_limit_list`、`smart_pledge_margin`、`ref_industry_member`、`smart_share_float` 的 Adapter、Schema、Layout 与消费聚合逻辑；将 `ref_dividend` 主键中的 3 个 `Float64` 列替换为确定性 `terms_hash`；重写 `config/default/dq_rules/*.yml` 对齐真实 Lake v2 列名并新增 DQ 列存在性 CI 门禁测试。
+- [x] 重构 `futures_basis.py`：接入 `fut_mapping.mapping_ts_code` + `fut_basic.delist_date`、精确交易日 `days_to_expiry`、`days_to_expiry <= 0` 年化置空保护、`is_roll_day` 与 `pre_settle`。
 - **完成判据**：`share_float` 单窗模拟返回 `6000` 行时自动二分拉全且消费侧按 `(instrument_id, float_date)` 聚合无重复；`repurchase` 未来错值 `ann_date` 被隔离；期指交割日 `days_to_expiry == 0` 零 `ZeroDivisionError` 且 `annualized_basis_rate is None`。
 
 ---
@@ -107,3 +107,14 @@
 
 - **授权说明**：纯代码、DQ 规则与测试加固，不新增生产第三方包；合并发布后在本机重刷 2026 事件表、`etf_daily` 与 `index_futures_basis` 复验。
 - **必过本地与远端门禁**：`task pit`、`task verify-push`、三轴独立审查零阻断、远端 `CI gate` + `Deep CI gate` 全绿合入 `main`、本机 26 表 SLA 矩阵复验全绿后解锁 [local-215](local-215.md)。
+
+---
+
+## 交接记录
+
+### 2026-12-19 · T2.1–T2.4 代码、DQ YAML 与测试交付完成（含 `local-206` B3）
+- **分支**：`codex/local-214-batch-b-lake-v2-p1`（基线 `main@98a035e5c`）
+- **已完成**：T2.1（Wave 3/4 `etf_daily` 列级 `coalesce`、QDII 交易日滞后可见性与 `QueryClock` 读侧门控、三表 ETF 主档校准、`LakeDQGateService` 复权跳变收口与生产回补接线）、T2.2（日频采集默认 fail-closed + 单日守卫、分交易所覆盖率门禁、`UPSTREAM_FIELD_OMITTED` 与共享限流重试、全量 18 路股票别名归一化、中债 5 日顺延熔断、`margin_secs` 盘前标的池、`weekly`/`monthly` 唤醒补跑与选择性重试、跨进程分区 `fcntl` 写锁、`--reconcile-catalog`、`get_aligned_business_date` 及 `local-206` B3 回撤 fail-closed）、T2.3 & T2.4（7 份 DQ YAML 重写 + `BusinessChecker` 未知列 fail-closed + CI 列存在性门禁、`ref_dividend` `terms_hash` 主键、7 张事件表官方字段/去重/二分聚合校准、`index_futures_basis` `fut_mapping`/`fut_basic` 精确到期天数与交割日零除保护）。
+- **三轴独立审查**：已完成独立 Standards / Spec / Correctness 三轴审查并在 `524529487` 批量修复全部 11 项 Correctness 发现及有效 Spec/Standards 发现（含对应回归测试）。
+- **本地验证**：`task lint`、`task type`、`task arch-check`、`task pit`（412 parallel + 21 serial）及 `task verify-push`（11,312 fast passed + PIT + harness + type-all + biome + OpenAPI/contract 门禁）全部通过。
+- **未决项**：PR 合并至 `main` 后，在本机执行发布切换并重刷 2026 事件表、`etf_daily` 与 `index_futures_basis`，复核 `ditto data doctor` 与 26 表 SLA 矩阵全绿后核销本票并解锁 [local-215](local-215.md)。

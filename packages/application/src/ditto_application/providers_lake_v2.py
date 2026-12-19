@@ -14,6 +14,7 @@ from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.services.lake_v2_runtime import (
     WaveFetchBatch,
+    build_equity_adj_refetcher_for_settings,
     build_lake_v2_wave3_handlers,
     build_lake_v2_wave4_handlers,
     build_lake_v2_wave_handlers,
@@ -207,6 +208,7 @@ def _adapt_wave_handler(
             optional_skip=batch.optional_skip,
             replace_window=batch.replace_window,
             merge_existing=batch.merge_existing,
+            coalesce_columns=batch.coalesce_columns,
         )
 
     return _wrapped
@@ -508,6 +510,9 @@ class AppLakeV2Provider(Provider):
                 active_strategy_datasets_resolver=_active_strategy_datasets,
                 is_eod_signal_emitted=_is_signal_emitted,
                 on_tier2_degraded_alert=_on_tier2_degraded_alert,
+                refetch_instrument=build_equity_adj_refetcher_for_settings(
+                    wave_sources.source_settings
+                ),
             )
         )
 

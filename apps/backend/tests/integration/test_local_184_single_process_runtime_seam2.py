@@ -359,15 +359,26 @@ async def test_seam2_part1_scheduler_catchup_holiday_skip_readyz_and_webhook_ale
         assert await scheduler.patrol_tick() == ()
         assert ran_waves == ["wave4", "wave1", "wave2"]
 
-        for retry_minute, expect_alert in ((20, False), (23, False), (29, True)):
-            clock_now[0] = datetime(2026, 6, 12, 22, retry_minute, tzinfo=SHANGHAI_TZ)
+        # local-214 D2.5: 3 auto-retries with (5m, 15m, 30m) backoff before alert.
+        for retry_dt, expect_alert in (
+            (datetime(2026, 6, 12, 22, 20, tzinfo=SHANGHAI_TZ), False),
+            (datetime(2026, 6, 12, 22, 26, tzinfo=SHANGHAI_TZ), False),
+            (datetime(2026, 6, 12, 22, 42, tzinfo=SHANGHAI_TZ), False),
+            (datetime(2026, 6, 12, 23, 13, tzinfo=SHANGHAI_TZ), True),
+        ):
+            clock_now[0] = retry_dt
             failed = await scheduler.patrol_tick()
             assert [o.wave for o in failed] == ["wave3"]
             has_alert = any(r["category"] == "backup_failure" for r in webhook_receipts)
             assert has_alert is expect_alert
 
-        # Friday post-close settled -> holiday & Saturday ticks skip cleanly.
+        # Monday holiday wakes up after missed Sat 07:00 weekly -> catches up once,
+        # then subsequent holiday & Saturday ticks skip cleanly (zero daily waves).
         clock_now[0] = datetime(2026, 6, 15, 21, 0, tzinfo=SHANGHAI_TZ)
+        weekly_catchup = await scheduler.patrol_tick()
+        assert [(o.wave, o.target_date) for o in weekly_catchup] == [
+            ("weekly", "2026-06-13")
+        ]
         assert await scheduler.patrol_tick() == ()
         clock_now[0] = datetime(2026, 6, 13, 21, 0, tzinfo=SHANGHAI_TZ)
         assert await scheduler.patrol_tick() == ()

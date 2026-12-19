@@ -198,8 +198,11 @@ async def test_scheduler_skips_weekends_and_a_share_holidays(tmp_path: Path) -> 
     )
     scheduler.start()
     try:
+        # Seed Friday 2026-06-12 post-close waves + Saturday 2026-06-13 weekly wave
+        # as settled so weekend/holiday checks focus strictly on skipping daily waves.
         for prior_wave in ("wave1", "wave2", "wave3"):
             await scheduler.trigger_wave(prior_wave, target_date=date(2026, 6, 12))
+        await scheduler.trigger_wave("weekly", target_date=date(2026, 6, 13))
         executed.clear()
 
         # Monday 2026-06-15 is marked holiday (is_open=False)
@@ -1253,12 +1256,13 @@ async def test_overnight_wakeup_catches_up_previous_closed_trading_day_post_clos
     )
     scheduler.start()
     try:
-        # Tue 09:00 catches up missed Fri wave1..wave3, then Tue wave4.
+        # Tue 09:00 catches up missed Fri wave1..wave3, Sat weekly, then Tue wave4.
         outcomes = await scheduler.patrol_tick()
         assert [(o.wave, o.target_date) for o in outcomes] == [
             ("wave1", "2026-06-12"),
             ("wave2", "2026-06-12"),
             ("wave3", "2026-06-12"),
+            ("weekly", "2026-06-13"),
             ("wave4", "2026-06-16"),
         ]
         # Repeat tick is idempotent.
@@ -1266,7 +1270,7 @@ async def test_overnight_wakeup_catches_up_previous_closed_trading_day_post_clos
     finally:
         scheduler.shutdown(wait=False)
 
-    # Saturday morning wakeup catches up Friday post-close waves (no Sat waves).
+    # Saturday 09:00 wakeup catches up Friday post-close waves + Saturday 07:00 weekly.
     sat_root = tmp_path / "sat_case"
     sat_store = StateControlStore(sat_root / "state")
     _seed_calendar(sat_store)
@@ -1286,6 +1290,7 @@ async def test_overnight_wakeup_catches_up_previous_closed_trading_day_post_clos
             ("wave1", "2026-06-12"),
             ("wave2", "2026-06-12"),
             ("wave3", "2026-06-12"),
+            ("weekly", "2026-06-13"),
         ]
         assert await sat_sched.patrol_tick() == ()
     finally:

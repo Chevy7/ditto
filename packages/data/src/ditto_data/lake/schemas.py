@@ -10,6 +10,8 @@ Physical unit invariants:
 
 from __future__ import annotations
 
+import hashlib
+from decimal import Decimal, InvalidOperation
 from typing import Final
 
 import polars as pl
@@ -20,10 +22,75 @@ __all__ = [
     "ENUM_ALLOWED_VALUES",
     "LAKE_SCHEMAS",
     "NULLABLE_PK_COLUMNS",
+    "attach_dividend_terms_hash",
+    "compute_dividend_terms_hash",
     "empty_lake_frame",
     "get_lake_schema",
     "validate_and_align_frame",
 ]
+
+
+_DIVIDEND_TERMS_QUANT: Final[Decimal] = Decimal("0.000001")
+
+
+def _canonical_decimal_token(value: object) -> str:
+    if value is None:
+        return "NULL"
+    try:
+        dec = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return "NULL"
+    if not dec.is_finite():
+        return "NULL"
+    return f"{dec.quantize(_DIVIDEND_TERMS_QUANT):.6f}"
+
+
+def compute_dividend_terms_hash(
+    cash_div_tax: object,
+    stk_div: object,
+    base_share: object,
+) -> str:
+    """
+    Deterministic fixed-decimal hash for ``ref_dividend`` monetary/share terms.
+
+    Replaces the 3 ``Float64`` columns in ``ref_dividend``'s composite PK
+    (``local-214`` D2.5) to eliminate IEEE-754 floating-point anti-join drift.
+    """
+    canonical = "|".join(
+        (
+            _canonical_decimal_token(cash_div_tax),
+            _canonical_decimal_token(stk_div),
+            _canonical_decimal_token(base_share),
+        )
+    )
+    return hashlib.sha256(canonical.encode("ascii")).hexdigest()[:16]
+
+
+def attach_dividend_terms_hash(frame: pl.DataFrame) -> pl.DataFrame:
+    """Populate deterministic ``terms_hash`` on ``ref_dividend`` frames."""
+    if frame.is_empty():
+        if "terms_hash" in frame.columns:
+            return frame.with_columns(pl.col("terms_hash").cast(pl.String))
+        return frame.with_columns(pl.lit(None, dtype=pl.String).alias("terms_hash"))
+    has_existing = "terms_hash" in frame.columns
+    hashes = [
+        str(row["terms_hash"])
+        if has_existing and row.get("terms_hash")
+        else compute_dividend_terms_hash(
+            row.get("cash_div_tax"),
+            row.get("stk_div"),
+            row.get("base_share"),
+        )
+        for row in frame.select(
+            [
+                col
+                for col in ("terms_hash", "cash_div_tax", "stk_div", "base_share")
+                if col in frame.columns
+            ]
+        ).iter_rows(named=True)
+    ]
+    return frame.with_columns(pl.Series("terms_hash", hashes, dtype=pl.String))
+
 
 type SchemaMap = dict[str, pl.DataType | type[pl.DataType]]
 
@@ -185,8 +252,13 @@ LAKE_SCHEMAS: Final[dict[str, SchemaMap]] = {
         "pct_change": pl.Float64,
         "amount": pl.Float64,
         "limit_amount": pl.Float64,
+        "fd_amount": pl.Float64,
+        "first_time": pl.String,
+        "last_time": pl.String,
         "open_times": pl.Int64,
+        "up_stat": pl.String,
         "limit_times": pl.Int64,
+        "turnover_ratio": pl.Float64,
     },
     "smart_top_list_inst": {
         "instrument_id": pl.Int64,
@@ -241,6 +313,8 @@ LAKE_SCHEMAS: Final[dict[str, SchemaMap]] = {
         "proc": pl.String,
         "vol": pl.Float64,
         "amount": pl.Float64,
+        "high_limit": pl.Float64,
+        "low_limit": pl.Float64,
     },
     "smart_holder_number": {
         "instrument_id": pl.Int64,
@@ -304,10 +378,20 @@ LAKE_SCHEMAS: Final[dict[str, SchemaMap]] = {
         "instrument_id": pl.Int64,
         "ts_code": pl.String,
         "ann_date": pl.Date,
+        "imp_ann_date": pl.Date,
+        "base_date": pl.Date,
+        "div_proc": pl.String,
         "ex_date": pl.Date,
         "record_date": pl.Date,
         "pay_date": pl.Date,
+        "earpay_date": pl.Date,
+        "net_ex_date": pl.Date,
         "div_cash": pl.Float64,
+        "base_unit": pl.Float64,
+        "ear_distr": pl.Float64,
+        "ear_amount": pl.Float64,
+        "account_date": pl.Date,
+        "base_year": pl.String,
     },
     "index_daily": {
         "index_code": pl.String,
@@ -343,13 +427,17 @@ LAKE_SCHEMAS: Final[dict[str, SchemaMap]] = {
         "trade_date": pl.Date,
         "product": pl.String,
         "ts_code": pl.String,
+        "dominant_contract": pl.String,
         "spot_index_code": pl.String,
         "futures_close": pl.Float64,
         "futures_settle": pl.Float64,
+        "pre_settle": pl.Float64,
         "spot_close": pl.Float64,
         "basis": pl.Float64,
         "basis_rate": pl.Float64,
         "annualized_basis_rate": pl.Float64,
+        "days_to_expiry": pl.Int32,
+        "is_roll_day": pl.Boolean,
         "volume": pl.Float64,
         "open_interest": pl.Float64,
     },
@@ -399,12 +487,20 @@ LAKE_SCHEMAS: Final[dict[str, SchemaMap]] = {
         "share_listing_date": pl.Date,
         "div_proc": pl.String,
         "update_flag": pl.String,
+        "terms_hash": pl.String,
     },
     "ref_industry_member": {
         "instrument_id": pl.Int64,
         "ts_code": pl.String,
         "industry_code": pl.String,
         "industry_name": pl.String,
+        "l1_code": pl.String,
+        "l1_name": pl.String,
+        "l2_code": pl.String,
+        "l2_name": pl.String,
+        "l3_code": pl.String,
+        "l3_name": pl.String,
+        "is_new": pl.Boolean,
         "effective_from": pl.Date,
         "effective_to": pl.Date,
     },
@@ -440,6 +536,30 @@ _OPTIONAL_LAKE_COLUMNS: Final[dict[str, frozenset[str]]] = {
         }
     ),
     "smart_holder_trade": frozenset({"begin_date", "cur_stage"}),
+    "smart_limit_list": frozenset(
+        {"fd_amount", "first_time", "last_time", "up_stat", "turnover_ratio"}
+    ),
+    "smart_repurchase": frozenset({"high_limit", "low_limit"}),
+    "etf_dividend": frozenset(
+        {
+            "imp_ann_date",
+            "base_date",
+            "div_proc",
+            "earpay_date",
+            "net_ex_date",
+            "base_unit",
+            "ear_distr",
+            "ear_amount",
+            "account_date",
+            "base_year",
+        }
+    ),
+    "index_futures_basis": frozenset(
+        {"dominant_contract", "pre_settle", "days_to_expiry", "is_roll_day"}
+    ),
+    "ref_industry_member": frozenset(
+        {"l1_code", "l1_name", "l2_code", "l2_name", "l3_code", "l3_name", "is_new"}
+    ),
     "equity_financial_raw": frozenset({"operate_profit", "basic_eps"}),
     "ref_dividend": frozenset(
         {
@@ -451,6 +571,7 @@ _OPTIONAL_LAKE_COLUMNS: Final[dict[str, frozenset[str]]] = {
             "stk_bo_rate",
             "stk_co_rate",
             "share_listing_date",
+            "terms_hash",
         }
     ),
     "equity_financial_ttm": frozenset(
@@ -492,18 +613,18 @@ _OPTIONAL_LAKE_COLUMNS: Final[dict[str, frozenset[str]]] = {
 NULLABLE_PK_COLUMNS: Final[dict[str, frozenset[str]]] = {
     "equity_financial_raw": frozenset({"f_ann_date"}),
     "equity_financial_ttm": frozenset({"f_ann_date"}),
+    "etf_dividend": frozenset({"ex_date", "div_proc"}),
     "ref_dividend": frozenset(
         {
             "imp_ann_date",
             "end_date",
             "base_date",
             "div_proc",
-            "cash_div_tax",
-            "stk_div",
-            "base_share",
         }
     ),
     "smart_holder_trade": frozenset({"begin_date"}),
+    "smart_repurchase": frozenset({"end_date", "exp_date"}),
+    "smart_share_float": frozenset({"holder_name", "share_type"}),
 }
 
 
@@ -605,6 +726,15 @@ def validate_and_align_frame(
         raise ValueError(msg) from exc
 
     if aligned.height > 0:
+        if dataset_key == "ref_dividend":
+            aligned = attach_dividend_terms_hash(aligned)
+        elif dataset_key == "ref_industry_member":
+            aligned = aligned.with_columns(
+                pl.coalesce("l1_code", "industry_code").alias("l1_code"),
+                pl.coalesce("l1_name", "industry_name").alias("l1_name"),
+                pl.coalesce("l3_code", "industry_code").alias("l3_code"),
+                pl.coalesce("l3_name", "industry_name").alias("l3_name"),
+            )
         _validate_enum_domains(dataset_key, aligned)
         pk_cols = list(spec.primary_key_columns)
         _validate_primary_keys(

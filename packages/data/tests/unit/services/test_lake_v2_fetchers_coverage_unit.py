@@ -623,6 +623,7 @@ class TestSmartMoneyAndReferenceFetchers:
                     {
                         "ts_code": ["000001.SZ"],
                         "trade_date": ["20250506"],
+                        "limit": ["Z"],
                         "close": [12.1],
                     }
                 )
@@ -631,8 +632,25 @@ class TestSmartMoneyAndReferenceFetchers:
         out_lim2 = fetch_smart_limit_list_dates(
             client=limit_no_optional, control_store=store, trade_dates=(d1,)
         )
+        assert out_lim2["limit_type"][0] == "Z"
         assert out_lim2["open_times"][0] is None
         assert out_lim2["limit_times"][0] is None
+
+        # local-214 D3: missing/invalid limit flag is dropped (never fabricated as 'U').
+        limit_missing_flag = _as_client(
+            _DispatchTushareClient(
+                lambda _a, _p: pl.DataFrame(
+                    {
+                        "ts_code": ["000001.SZ"],
+                        "trade_date": ["20250506"],
+                        "close": [12.1],
+                    }
+                )
+            )
+        )
+        assert fetch_smart_limit_list_dates(
+            client=limit_missing_flag, control_store=store, trade_dates=(d1,)
+        ).is_empty()
 
         # Valid margin_detail
         margin_client = _as_client(

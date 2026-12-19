@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from collections.abc import Callable, Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
@@ -14,9 +15,9 @@ import httpx
 import polars as pl
 from ditto_platform.foundation import logger
 from tenacity import (
+    RetryCallState,
     retry,
     retry_if_exception,
-    stop_after_attempt,
     wait_exponential,
 )
 
@@ -26,6 +27,7 @@ from ditto_data.sources.base import (
     PaginationCorruptionError,
     SourceConfigurationError,
     SourceFetchError,
+    SourceRateLimitError,
 )
 from ditto_data.sources.http_evidence import observe_provider_request
 from ditto_data.sources.tushare.utils.http_utils import (
@@ -39,6 +41,7 @@ from ditto_data.sources.tushare.utils.rate_limiter import (
     TushareAPIGroup,
     TushareRateLimitConfig,
     TushareRateLimiter,
+    get_shared_rate_limiter,
 )
 
 # 跨页重复换几何重试的页宽位移；下限 500 防止默认 2000 页宽端点被移到
@@ -82,6 +85,59 @@ class _PageDuplicateContext:
 
 
 _retain_row_identity = ContextVar("tushare_retain_row_identity", default=False)
+_field_omission_observer: ContextVar[Callable[[str, tuple[str, ...]], None] | None] = (
+    ContextVar("tushare_field_omission_observer", default=None)
+)
+
+# local-214 D2.3: Transient rate-limit retry schedule (seconds, plus small jitter).
+_RATE_LIMIT_BACKOFF_SECONDS: tuple[float, ...] = (5.0, 15.0, 30.0)
+_FETCH_ERROR_MAX_ATTEMPTS = 3
+_RATE_LIMIT_MAX_ATTEMPTS = 1 + len(_RATE_LIMIT_BACKOFF_SECONDS)
+_NON_RETRYABLE_RATE_LIMIT_MARKERS: tuple[str, ...] = (
+    "daily quota exhausted",
+    "每天最多访问",
+    "ip超限",
+)
+_NETWORK_BACKOFF_WAIT = wait_exponential(multiplier=1, min=1, max=10)
+
+
+def _is_transient_rate_limit_error(error: BaseException) -> bool:
+    """Return True for minute-frequency/concurrency rate limits (not daily quota/IP)."""
+    if not isinstance(error, SourceRateLimitError):
+        return False
+    if error.details.get("retryable") is False:
+        return False
+    lowered = str(error).lower()
+    return not any(marker in lowered for marker in _NON_RETRYABLE_RATE_LIMIT_MARKERS)
+
+
+def _should_retry_tushare_error(error: BaseException) -> bool:
+    if isinstance(error, SourceFetchError):
+        return error.details.get("retryable") is not False
+    return _is_transient_rate_limit_error(error)
+
+
+def _stop_after_tushare_attempt(retry_state: RetryCallState) -> bool:
+    exc = retry_state.outcome.exception() if retry_state.outcome is not None else None
+    max_attempts = (
+        _RATE_LIMIT_MAX_ATTEMPTS
+        if exc is not None and _is_transient_rate_limit_error(exc)
+        else _FETCH_ERROR_MAX_ATTEMPTS
+    )
+    return retry_state.attempt_number >= max_attempts
+
+
+def _wait_tushare_retry(retry_state: RetryCallState) -> float:
+    exc = retry_state.outcome.exception() if retry_state.outcome is not None else None
+    if exc is not None and _is_transient_rate_limit_error(exc):
+        idx = min(
+            max(0, retry_state.attempt_number - 1),
+            len(_RATE_LIMIT_BACKOFF_SECONDS) - 1,
+        )
+        base = _RATE_LIMIT_BACKOFF_SECONDS[idx]
+        # Positive jitter up to 10% to decorrelate concurrent workers.
+        return base + random.uniform(0.0, base * 0.1)  # noqa: S311
+    return float(_NETWORK_BACKOFF_WAIT(retry_state))
 
 
 @contextmanager
@@ -92,6 +148,18 @@ def retain_tushare_row_identity() -> Generator[None]:
         yield
     finally:
         _retain_row_identity.reset(token)
+
+
+@contextmanager
+def observe_tushare_field_omissions(
+    callback: Callable[[str, tuple[str, ...]], None],
+) -> Generator[None]:
+    """Register a context-scoped observer for ``UPSTREAM_FIELD_OMITTED`` warnings."""
+    token = _field_omission_observer.set(callback)
+    try:
+        yield
+    finally:
+        _field_omission_observer.reset(token)
 
 
 def _with_page_identity(
@@ -234,6 +302,9 @@ class TushareClient:
         settings: DataSourceSettings,
         token: str | None = None,
         rate_config: TushareRateLimitConfig | None = None,
+        limiter: TushareRateLimiter | None = None,
+        *,
+        share_limiter: bool = False,
     ) -> None:
         """
         Initialize Tushare client.
@@ -242,6 +313,8 @@ class TushareClient:
             settings: 数据源配置，包含 URL/timeout 等参数.
             token: API token（可选，优先于 settings 中的 token）。
             rate_config: 限流配置(默认免费账户).
+            limiter: 可选显式共享限流器（``query_each`` 通道默认共享调用方实例）.
+            share_limiter: 为 True 时复用同 ``rate_config`` 的进程级共享限流器.
 
         Raises:
             SourceConfigurationError: If token not found.
@@ -254,9 +327,14 @@ class TushareClient:
         token_to_use = token or self._settings.tushare_token or None
         self._token = _get_tushare_token(token_to_use if token_to_use else None)
 
-        # 配置限流器(默认免费账户)
+        # 配置限流器（local-214 D2.3: query_each 通道与 runtime 共享线程安全限流器）
         self._rate_config = rate_config or _rate_limit_config(settings)
-        self._limiter = TushareRateLimiter(self._rate_config)
+        if limiter is not None:
+            self._limiter = limiter
+        elif share_limiter:
+            self._limiter = get_shared_rate_limiter(self._rate_config)
+        else:
+            self._limiter = TushareRateLimiter(self._rate_config)
 
         # Initialize HTTP client with settings
         self._client = httpx.Client(
@@ -294,15 +372,10 @@ class TushareClient:
             return TushareAPIGroup.SPECIAL
 
     @retry(
-        stop=stop_after_attempt(3),
+        stop=_stop_after_tushare_attempt,
         reraise=True,
-        wait=wait_exponential(multiplier=1, min=1, max=10),
-        retry=retry_if_exception(
-            lambda error: (
-                isinstance(error, SourceFetchError)
-                and error.details.get("retryable") is not False
-            )
-        ),
+        wait=_wait_tushare_retry,
+        retry=retry_if_exception(_should_retry_tushare_error),
     )
     def _query(
         self,
@@ -337,6 +410,38 @@ class TushareClient:
             }
             error.details.update(api_name=api_name, request_scope=scope)
             raise
+
+    @staticmethod
+    def _check_omitted_fields(
+        *,
+        api_name: str,
+        requested_fields: str,
+        data: dict[str, object],
+    ) -> None:
+        """Warn & notify active ingestion context when proxy silently drops fields."""
+        requested = {
+            part.strip() for part in requested_fields.split(",") if part.strip()
+        }
+        if not requested:
+            return
+        raw_resp_fields = data.get("fields")
+        if not isinstance(raw_resp_fields, list) or not raw_resp_fields:
+            return
+        returned = {str(item).strip() for item in raw_resp_fields if str(item).strip()}
+        missing = tuple(sorted(requested - returned))
+        if not missing:
+            return
+        logger.warning(
+            "Tushare upstream omitted requested fields (UPSTREAM_FIELD_OMITTED)",
+            event="tushare_upstream_field_omitted",
+            api_name=api_name,
+            missing_fields=list(missing),
+            requested_count=len(requested),
+            returned_count=len(returned),
+        )
+        observer = _field_omission_observer.get()
+        if observer is not None:
+            observer(api_name, missing)
 
     def _request(
         self, api_name: str, fields: str, **params: str | int
@@ -374,6 +479,9 @@ class TushareClient:
             except ValueError:
                 raise invalid_response("响应无法解析为 JSON") from None
             data = validate_tushare_response(response_json, token=self._token)
+            self._check_omitted_fields(
+                api_name=api_name, requested_fields=fields, data=data
+            )
 
             logger.debug(
                 "Tushare HTTP request success",
@@ -843,6 +951,7 @@ class TushareClient:
             settings=self._settings,
             token=self._token,
             rate_config=self._rate_config,
+            limiter=self._limiter,
         ) as lane:
             yield lane
 

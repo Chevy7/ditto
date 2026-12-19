@@ -332,7 +332,11 @@ def test_fetch_equity_daily_infers_exchange_ex_dividend_and_catches_corrupt_jump
     tmp_path: Path,
 ) -> None:
     """Real ex-dividend pre_close passes without refetch; corrupt jump quarantines."""
-    from ditto_data.services._lake_v2_fetchers import fetch_equity_daily_dates
+    from ditto_data.quality.lake_dq_gate import LakeDQGateService
+    from ditto_data.services._lake_v2_fetchers import (
+        build_equity_adj_refetcher,
+        fetch_equity_daily_dates,
+    )
     from ditto_data.sources.tushare.client import TushareClient
 
     store = StateControlStore(tmp_path / "ditto.sqlite")
@@ -437,11 +441,22 @@ def test_fetch_equity_daily_infers_exchange_ex_dividend_and_catches_corrupt_jump
                 )
             return pl.DataFrame()
 
-    frame = fetch_equity_daily_dates(
-        client=cast(TushareClient, _AdjClient()),
+    adj_client = cast(TushareClient, _AdjClient())
+    raw_frame = fetch_equity_daily_dates(
+        client=adj_client,
         control_store=store,
         trade_dates=(date(2014, 6, 19), date(2014, 6, 20)),
     )
+    # local-214 D1.1: adj jump quarantine is converged at LakeDQGateService.
+    gate = LakeDQGateService(
+        control_store=store,
+        refetch_instrument=build_equity_adj_refetcher(
+            adj_client,
+            start_date=date(2014, 6, 19),
+            end_date=date(2014, 6, 20),
+        ),
+    )
+    frame = gate.evaluate("equity_daily", raw_frame).frame
     by_pair = {
         (row["ts_code"], row["trade_date"]): row["adj_status"]
         for row in frame.iter_rows(named=True)
@@ -707,6 +722,7 @@ def test_fetch_equity_daily_pit_namechange_st_and_missing_adj_quarantine(
     tmp_path: Path,
 ) -> None:
     """Correctness #9b & #12: PIT is_st/limit_rule from namechange; no adj=1.0 fill."""
+    from ditto_data.quality.lake_dq_gate import LakeDQGateService
     from ditto_data.services._lake_v2_fetchers import fetch_equity_daily_dates
     from ditto_data.sources.tushare.client import TushareClient
 
@@ -807,10 +823,13 @@ def test_fetch_equity_daily_pit_namechange_st_and_missing_adj_quarantine(
                 )
             return pl.DataFrame()
 
-    frame = fetch_equity_daily_dates(
+    raw_frame = fetch_equity_daily_dates(
         client=cast(TushareClient, _PitClient()),
         control_store=store,
         trade_dates=(date(2024, 4, 29), date(2024, 5, 6)),
+    )
+    frame = (
+        LakeDQGateService(control_store=store).evaluate("equity_daily", raw_frame).frame
     )
     by_key = {(row["ts_code"], row["trade_date"]): row for row in frame.to_dicts()}
     # PIT ST & limit_rule from namechange: NOT ST on Apr 29, ST on May 6
@@ -924,10 +943,15 @@ def test_fetch_etf_daily_computes_share_change_flow_and_quarantines_missing_adj(
                 )
             return pl.DataFrame()
 
-    frame = fetch_etf_daily_dates(
+    from ditto_data.quality.lake_dq_gate import LakeDQGateService
+
+    raw_frame = fetch_etf_daily_dates(
         client=cast(TushareClient, _EtfClient()),
         control_store=store,
         trade_dates=(date(2026, 6, 4), date(2026, 6, 5)),
+    )
+    frame = (
+        LakeDQGateService(control_store=store).evaluate("etf_daily", raw_frame).frame
     )
     by_key = {(r["ts_code"], r["trade_date"]): r for r in frame.to_dicts()}
     d1_row = by_key[("510300.SH", date(2026, 6, 4))]
@@ -1024,6 +1048,8 @@ class _EtfZoneClient:
                     "amount": [400.0] * 3,
                 }
             )
+        if api_name == "etf_limit":
+            return pl.DataFrame()
         assert api_name == "fund_adj", f"unexpected call {api_name}"
         return pl.DataFrame(
             {
@@ -1359,7 +1385,7 @@ def test_smart_share_float_units_and_empty_smart_holder_schema(
                         "ts_code": ["000001.SZ"],
                         "ann_date": ["20260601"],
                         "float_date": ["20260615"],
-                        "float_share": [500_000.0],  # already in shares!
+                        "float_share": [50.0],  # Tushare 万股 -> 500_000 shares
                         "float_ratio": [2.5],  # percent -> 0.025
                         "holder_name": ["股东甲"],
                         "share_type": ["首发原股东限售股份"],

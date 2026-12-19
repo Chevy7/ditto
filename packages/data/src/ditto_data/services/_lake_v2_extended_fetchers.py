@@ -24,6 +24,7 @@ from ditto_data.services._lake_v2_fetchers import (
     _FINA_INDICATOR_VIP_FIELDS,
     CORE_CN_INDICES,
     _collect_daily_parts,
+    _DailyCollectOptions,
     _date_expr,
     _instrument_lookup_df,
     _normalize_fina_indicator_parts,
@@ -32,6 +33,7 @@ from ditto_data.services._lake_v2_fetchers import (
     _price_limit_rule_expr,
     _query_range_with_bisection,
     _statement_frame,
+    resolve_equity_instrument_ids,
 )
 from ditto_data.sources.fuyao.source import FuyaoSource
 from ditto_data.sources.tushare.client import TushareClient
@@ -366,10 +368,13 @@ def fetch_equity_financial_raw_window(
         .then(pl.col("ann_date"))
         .otherwise(pl.coalesce("f_ann_date", "ann_date"))
     )
-    joined = (
-        raw_joined.drop_nulls(subset=["ts_code", "end_date", "f_ann_date"])
-        .filter(eff_ann <= end_date)
-        .join(inst_df, on="ts_code", how="inner")
+    joined = resolve_equity_instrument_ids(
+        raw_joined.drop_nulls(subset=["ts_code", "end_date", "f_ann_date"]).filter(
+            eff_ann <= end_date
+        ),
+        control_store=control_store,
+        inst_df=inst_df,
+        dataset_key="equity_financial_raw",
     )
     if joined.is_empty():
         return empty_lake_frame("equity_financial_raw")
@@ -427,6 +432,7 @@ def _load_existing_ttm_prior_ids(
 def _fetch_trailing_fina_indicator(
     *,
     client: TushareClient,
+    control_store: StateControlStore,
     inst_df: pl.DataFrame,
     target_date: date,
 ) -> pl.DataFrame:
@@ -443,7 +449,9 @@ def _fetch_trailing_fina_indicator(
         )
         if not raw.is_empty():
             parts.append(raw)
-    fina_df = _normalize_fina_indicator_parts(parts, inst_df)
+    fina_df = _normalize_fina_indicator_parts(
+        parts, inst_df, control_store=control_store
+    )
     if fina_df.is_empty():
         return fina_df
     return fina_df.filter(pl.col("ann_date") <= target_date)
@@ -509,6 +517,7 @@ def fetch_equity_financial_ttm_incremental(
     # build_financial_ttm needs prior FY/Q-1/same-quarter history for TTM flows.
     fina_df = _fetch_trailing_fina_indicator(
         client=client,
+        control_store=control_store,
         inst_df=inst_df,
         target_date=target_date,
     )
@@ -586,18 +595,18 @@ def fetch_smart_top_list_inst_dates(
         "top_inst",
         "trade_date,ts_code,exalter,side,buy,sell,net_buy,reason",
         trade_dates,
-        fail_closed=True,
     )
     if raw.is_empty():
         return empty_lake_frame("smart_top_list_inst")
 
-    merged = (
+    merged = resolve_equity_instrument_ids(
         raw.with_columns(
             pl.col("ts_code").cast(pl.String),
             _date_expr("trade_date").alias("trade_date"),
-        )
-        .drop_nulls(subset=["ts_code", "trade_date"])
-        .join(inst_df, on="ts_code", how="inner")
+        ).drop_nulls(subset=["ts_code", "trade_date"]),
+        control_store=control_store,
+        inst_df=inst_df,
+        dataset_key="smart_top_list_inst",
     )
     if merged.is_empty():
         return empty_lake_frame("smart_top_list_inst")
@@ -640,18 +649,18 @@ def fetch_equity_cyq_perf_dates(
         "ts_code,trade_date,his_low,his_high,cost_5pct,cost_15pct,"
         + "cost_50pct,cost_85pct,cost_95pct,weight_avg,winner_rate",
         trade_dates,
-        fail_closed=True,
     )
     if raw.is_empty():
         return empty_lake_frame("equity_cyq_perf")
 
-    merged = (
+    merged = resolve_equity_instrument_ids(
         raw.with_columns(
             pl.col("ts_code").cast(pl.String),
             _date_expr("trade_date").alias("trade_date"),
-        )
-        .drop_nulls(subset=["ts_code", "trade_date"])
-        .join(inst_df, on="ts_code", how="inner")
+        ).drop_nulls(subset=["ts_code", "trade_date"]),
+        control_store=control_store,
+        inst_df=inst_df,
+        dataset_key="equity_cyq_perf",
     )
     if merged.is_empty():
         return empty_lake_frame("equity_cyq_perf")
@@ -672,6 +681,13 @@ def fetch_equity_cyq_perf_dates(
     ).unique(subset=["instrument_id", "trade_date"], keep="last")
 
 
+_FUND_DIV_OFFICIAL_FIELDS: Final[str] = (
+    "ts_code,ann_date,imp_anndate,base_date,div_proc,record_date,ex_date,"
+    "pay_date,earpay_date,net_ex_date,div_cash,base_unit,ear_distr,"
+    "ear_amount,account_date,base_year"
+)
+
+
 def fetch_etf_dividend_range(
     *,
     client: TushareClient,
@@ -679,7 +695,15 @@ def fetch_etf_dividend_range(
     start_date: date,
     end_date: date,
 ) -> pl.DataFrame:
-    """Fetch ``fund_div`` announcements filtered to registered ETFs with ex_date."""
+    """
+    Fetch ``fund_div`` announcements aligned to Tushare's 16 official fields.
+
+    Per ``local-214`` D3:
+    - Explicitly requests official fields (no phantom ``ex_base``/``baseline_year``).
+    - Preserves proposal rows where ``ex_date`` may be null; consumers filter
+      strictly on ``div_proc == '实施'`` for ex-date/backtest payout logic.
+    - Deduplicates on ``(instrument_id, ann_date, ex_date, div_proc)``.
+    """
     inst_df = _instrument_lookup_df(control_store, asset_class="etf").select(
         "ts_code", "instrument_id"
     )
@@ -695,48 +719,77 @@ def fetch_etf_dividend_range(
     raw = _collect_daily_parts(
         client,
         "fund_div",
-        "ts_code,ann_date,imp_anndate,ex_date,record_date,pay_date,div_cash,div_proc",
+        _FUND_DIV_OFFICIAL_FIELDS,
         dates,
-        date_param="ann_date",
-        fail_closed=True,
+        options=_DailyCollectOptions(
+            date_param="ann_date",
+            check_single_date=False,
+        ),
     )
     if raw.is_empty():
         return empty_lake_frame("etf_dividend")
 
-    imp_expr = (
-        _date_expr("imp_anndate")
-        if "imp_anndate" in raw.columns
-        else pl.lit(None, dtype=pl.Date)
-    )
+    def _opt_date(col_name: str) -> pl.Expr:
+        return (
+            _date_expr(col_name)
+            if col_name in raw.columns
+            else pl.lit(None, dtype=pl.Date)
+        )
+
+    imp_expr = _opt_date("imp_anndate")
     merged = (
         raw.with_columns(
             pl.col("ts_code").cast(pl.String),
             pl.max_horizontal(_date_expr("ann_date"), imp_expr).alias("ann_date"),
-            _date_expr("ex_date").alias("ex_date"),
-            _date_expr("record_date").alias("record_date"),
-            _date_expr("pay_date").alias("pay_date"),
-            _opt_str(raw, "div_proc", "").alias("_div_proc"),
+            imp_expr.alias("imp_ann_date"),
+            _opt_date("base_date").alias("base_date"),
+            _opt_str(raw, "div_proc")
+            .str.strip_chars()
+            .replace("", None)
+            .alias("div_proc"),
+            _opt_date("ex_date").alias("ex_date"),
+            _opt_date("record_date").alias("record_date"),
+            _opt_date("pay_date").alias("pay_date"),
+            _opt_date("earpay_date").alias("earpay_date"),
+            _opt_date("net_ex_date").alias("net_ex_date"),
+            _opt_date("account_date").alias("account_date"),
         )
-        .drop_nulls(subset=["ts_code", "ann_date", "ex_date"])
+        .drop_nulls(subset=["ts_code", "ann_date"])
         .filter(pl.col("ann_date") <= end_date)
         .join(inst_df, on="ts_code", how="inner")
     )
     if merged.is_empty():
         return empty_lake_frame("etf_dividend")
 
-    prioritized = (
-        merged.with_columns((pl.col("_div_proc") == "实施").alias("_is_implemented"))
-        .sort("_is_implemented")
-        .unique(subset=["instrument_id", "ann_date", "ex_date"], keep="last")
+    prioritized = merged.sort(
+        ["net_ex_date", "base_unit"]
+        if {"net_ex_date", "base_unit"}.issubset(merged.columns)
+        else ["ann_date"],
+        descending=True,
+        nulls_last=True,
+    ).unique(
+        subset=["instrument_id", "ann_date", "ex_date", "div_proc"],
+        keep="first",
+        maintain_order=True,
     )
     return prioritized.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("ts_code").cast(pl.String),
         pl.col("ann_date").cast(pl.Date),
+        pl.col("imp_ann_date").cast(pl.Date),
+        pl.col("base_date").cast(pl.Date),
+        pl.col("div_proc").cast(pl.String),
         pl.col("ex_date").cast(pl.Date),
         pl.col("record_date").cast(pl.Date),
         pl.col("pay_date").cast(pl.Date),
+        pl.col("earpay_date").cast(pl.Date),
+        pl.col("net_ex_date").cast(pl.Date),
         _opt_float(prioritized, "div_cash").alias("div_cash"),
+        _opt_float(prioritized, "base_unit").alias("base_unit"),
+        _opt_float(prioritized, "ear_distr").alias("ear_distr"),
+        _opt_float(prioritized, "ear_amount").alias("ear_amount"),
+        pl.col("account_date").cast(pl.Date),
+        _opt_str(prioritized, "base_year").alias("base_year"),
     )
 
 
@@ -779,15 +832,16 @@ def fetch_index_weights_range(
     if "con_code" not in combined.columns or "trade_date" not in combined.columns:
         return empty_lake_frame("index_weights")
 
-    merged = (
+    merged = resolve_equity_instrument_ids(
         combined.select(
             pl.col("index_code").cast(pl.String),
             pl.col("con_code").cast(pl.String).alias("ts_code"),
             _date_expr("trade_date").alias("obs_date"),
             _opt_float(combined, "weight", _PCT_TO_DECIMAL).alias("weight"),
-        )
-        .drop_nulls(subset=["index_code", "ts_code", "obs_date"])
-        .join(inst_df, on="ts_code", how="inner")
+        ).drop_nulls(subset=["index_code", "ts_code", "obs_date"]),
+        control_store=control_store,
+        inst_df=inst_df,
+        dataset_key="index_weights",
     )
     if merged.is_empty():
         return empty_lake_frame("index_weights")
@@ -883,13 +937,14 @@ def fetch_equity_daily_fuyao(
         return empty_lake_frame("equity_daily")
 
     code_col = "source_ticker" if "source_ticker" in raw.columns else "ts_code"
-    joined = (
+    joined = resolve_equity_instrument_ids(
         raw.with_columns(
             pl.col(code_col).cast(pl.String).alias("ts_code"),
             pl.col("trade_date").cast(pl.Date),
-        )
-        .drop_nulls(subset=["ts_code", "trade_date"])
-        .join(inst_df, on="ts_code", how="inner")
+        ).drop_nulls(subset=["ts_code", "trade_date"]),
+        control_store=control_store,
+        inst_df=inst_df,
+        dataset_key="equity_daily",
     )
     if joined.is_empty():
         return empty_lake_frame("equity_daily")

@@ -41,6 +41,8 @@ class _RetainedClient:
             return _frame(self._payload[key])
         if api_name in {"fund_daily", "fund_adj", "etf_share_size"}:
             return _frame(self._payload[api_name])
+        if api_name == "etf_limit":
+            return pl.DataFrame()
         raise AssertionError(f"unexpected call {api_name} {params}")
 
 
@@ -94,7 +96,8 @@ def test_fetch_etf_daily_on_retained_real_payload(tmp_path: Path) -> None:
 
     hk = by_code["513010.SH"]
     assert hk["unit_nav"] == reference["513010.SH"] == pytest.approx(0.619)
-    assert hk["nav_available_date"] == date(2026, 6, 14)
+    # 2026-06-12 is Friday; +2 trading days (not calendar days) = Tue 2026-06-16.
+    assert hk["nav_available_date"] == date(2026, 6, 16)
 
     # Zone nav stays null for this cross-border ETF: fund_nav per code supplies it.
     us = by_code["159501.SZ"]

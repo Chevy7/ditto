@@ -75,7 +75,9 @@ def test_d1_10_column_pk_preserves_stage_and_multi_row_same_ex_date_events(
     """D1: 10-col PK keeps stage rows + multi-row same-(ann_date, ex_date) intact."""
     spec = LAKE_DATASET_SPECS["ref_dividend"]
     assert spec.date_column == "imp_ann_date"
-    assert len(spec.primary_key_columns) == 10
+    # local-214 D2.5: 3 Float64 PK columns replaced with deterministic terms_hash.
+    assert len(spec.primary_key_columns) == 8
+    assert "terms_hash" in spec.primary_key_columns
 
     store = StateControlStore(tmp_path / "state")
     writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)

@@ -117,6 +117,14 @@ def doctor_cmd(
     state_root: Path = typer.Option(
         ..., "--state-root", help="Explicit absolute state root"
     ),
+    reconcile_catalog: bool = typer.Option(
+        False,
+        "--reconcile-catalog",
+        help=(
+            "Scan physical Parquet files and repair drifted lake_catalog.sqlite "
+            "generations/watermarks."
+        ),
+    ),
 ) -> None:
     """Run fast (<30s) Tier 1 Parquet + Tier 2 SQLite + backup integrity checks."""
     d_root, s_root = _resolve_roots(data_root, state_root)
@@ -127,7 +135,7 @@ def doctor_cmd(
         workstation_sqlite_path=storage_env.workstation_sqlite_path,
         enabled_dbs=storage_env.enabled_dbs,
     )
-    report = doctor.run()
+    report = doctor.run(reconcile_catalog=reconcile_catalog)
     payload = {
         "ok": report.ok,
         "checked_at": report.checked_at,

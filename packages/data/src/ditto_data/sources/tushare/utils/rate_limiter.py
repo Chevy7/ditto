@@ -1,5 +1,6 @@
 """Tushare rate limiting using limits library."""
 
+import threading
 import time
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -162,6 +163,7 @@ class TushareRateLimiter:
         # 日配额计数（北京时间日历日重置；官方档位专用，#507 G1）
         self._daily_quota_count = 0
         self._daily_quota_date: date | None = None
+        self._lock = threading.Lock()
 
     def check_limit(self, group: TushareAPIGroup) -> bool:
         """
@@ -174,24 +176,19 @@ class TushareRateLimiter:
             True if under limit, False otherwise
 
         """
-        # 检查全局限流
-        if not self._limiter.hit(self._global_rate, "tushare", "global"):
-            return False
-
-        # 检查分组限流
         rate = {
             TushareAPIGroup.BASIC: self._global_rate,
             TushareAPIGroup.DAILY: self._daily_rate,
             TushareAPIGroup.DERIVED: self._derived_rate,
             TushareAPIGroup.SPECIAL: self._special_rate,
         }[group]
-
-        return self._limiter.hit(rate, "tushare", group.value)
+        with self._lock:
+            if not self._limiter.hit(self._global_rate, "tushare", "global"):
+                return False
+            return self._limiter.hit(rate, "tushare", group.value)
 
     def wait_if_needed(self, group: TushareAPIGroup) -> None:
-        """等待直到可以请求."""
-        self._consume_daily_quota()
-
+        """等待直到可以请求（线程安全，供多通道共享实例调用）."""
         rate = {
             TushareAPIGroup.BASIC: self._global_rate,
             TushareAPIGroup.DAILY: self._daily_rate,
@@ -199,28 +196,29 @@ class TushareRateLimiter:
             TushareAPIGroup.SPECIAL: self._special_rate,
         }[group]
 
-        # 使用 test() 检查但不消耗，等待直到可以请求
+        # 原子检查并消费令牌；未满足时释放锁短暂休眠，避免阻塞其他通道检查。
         while True:
-            # 同时检查全局限流和分组限流
-            global_ok = self._limiter.test(self._global_rate, "tushare", "global")
-            group_ok = self._limiter.test(rate, "tushare", group.value)
-
-            if global_ok and group_ok:
-                break
-
-            time.sleep(0.1)  # 短暂等待后重试
-
-        # 消费全局限流额度
-        self._limiter.hit(self._global_rate, "tushare", "global")
-        # 消费分组限流额度
-        self._limiter.hit(rate, "tushare", group.value)
+            with self._lock:
+                global_ok = self._limiter.test(self._global_rate, "tushare", "global")
+                group_ok = self._limiter.test(rate, "tushare", group.value)
+                if global_ok and group_ok:
+                    self._consume_daily_quota_unlocked()
+                    self._limiter.hit(self._global_rate, "tushare", "global")
+                    self._limiter.hit(rate, "tushare", group.value)
+                    return
+            time.sleep(0.1)
 
     @property
     def daily_quota_used(self) -> int:
         """当前日历日（北京时间）已消费的日配额请求数."""
-        return self._daily_quota_count
+        with self._lock:
+            return self._daily_quota_count
 
     def _consume_daily_quota(self) -> None:
+        with self._lock:
+            self._consume_daily_quota_unlocked()
+
+    def _consume_daily_quota_unlocked(self) -> None:
         """
         日配额预算计数（#507 G1，官方直连档位）.
 
@@ -245,3 +243,23 @@ class TushareRateLimiter:
                 source="tushare",
             )
         self._daily_quota_count += 1
+
+
+_SHARED_LIMITERS_LOCK = threading.Lock()
+_SHARED_LIMITERS: dict[TushareRateLimitConfig, TushareRateLimiter] = {}
+
+
+def get_shared_rate_limiter(config: TushareRateLimitConfig) -> TushareRateLimiter:
+    """Return a process-wide thread-safe ``TushareRateLimiter`` for ``config``."""
+    with _SHARED_LIMITERS_LOCK:
+        limiter = _SHARED_LIMITERS.get(config)
+        if limiter is None:
+            limiter = TushareRateLimiter(config)
+            _SHARED_LIMITERS[config] = limiter
+        return limiter
+
+
+def reset_shared_rate_limiters() -> None:
+    """Clear cached process-wide rate limiters (intended for unit tests)."""
+    with _SHARED_LIMITERS_LOCK:
+        _SHARED_LIMITERS.clear()

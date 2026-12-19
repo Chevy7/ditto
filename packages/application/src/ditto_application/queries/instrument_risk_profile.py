@@ -8,6 +8,10 @@ from datetime import date
 from typing import Final, Literal
 
 import polars as pl
+from ditto_data.lake.corporate_events import (
+    aggregate_share_float_by_unlock_date,
+    classify_and_dedup_repurchases,
+)
 from ditto_data.lake.etf_rules import classify_etf_record
 from ditto_data.lake.holder_trade import (
     HolderTradeStage,
@@ -564,6 +568,7 @@ class InstrumentRiskProfileQueryService:
                     latest_close=latest_close,
                     latest_trade_date=latest_td,
                     existing_lagged_premium=lagged_prem,
+                    clock=clock,
                 )
 
             return _BarRiskSnapshot(
@@ -599,6 +604,7 @@ class InstrumentRiskProfileQueryService:
         )
         if df.is_empty():
             return ()
+        df = aggregate_share_float_by_unlock_date(df)
         win_start = shift_date_clamped(clock.as_of_date, -window_days)
         win_end = shift_date_clamped(clock.as_of_date, window_days)
         filtered = df.filter(
@@ -709,6 +715,7 @@ class InstrumentRiskProfileQueryService:
         )
         if df.is_empty():
             return ()
+        df = classify_and_dedup_repurchases(df)
         events: list[RepurchaseEventView] = []
         for row in df.sort("ann_date", descending=True).to_dicts():
             ann_d = row.get("ann_date")

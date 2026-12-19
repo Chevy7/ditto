@@ -21,8 +21,13 @@ technical:
       winner_rate: float
     message: "字段类型不匹配"
 
-# 业务类: 业务规则（写入时警告但不阻断）
-business: []
+# 业务类: 业务规则（Lake v2: equity_cyq_perf 真实列名，写入时警告但不阻断）
+business:
+  - rule: range_check
+    column: winner_rate
+    min: 0.0
+    max: 1.0
+    message: "筹码胜率 winner_rate 必须在 [0, 1] 小数区间内"
 
 # 统计类: 批量统计检查（L3，交易日历完整性，#511 单标的维度）
 statistical:

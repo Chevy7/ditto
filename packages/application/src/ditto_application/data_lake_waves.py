@@ -6,12 +6,37 @@ from dataclasses import dataclass
 from typing import Final, Literal
 
 __all__ = [
+    "WAVE1_CORE_DATASETS",
     "WAVE_DEFINITIONS",
+    "WEEKLY_SCHEDULE_HOUR_SHANGHAI",
     "WaveName",
     "WaveSpec",
+    "wave1_failure_blocks_wave2",
 ]
 
 type WaveName = Literal["wave4", "wave1", "wave2", "wave3", "weekly", "monthly"]
+
+WEEKLY_SCHEDULE_HOUR_SHANGHAI: Final[int] = 7
+WAVE1_CORE_DATASETS: Final[frozenset[str]] = frozenset(
+    {"equity_daily", "equity_daily_basic"}
+)
+
+
+def wave1_failure_blocks_wave2(failed_datasets: object) -> bool:
+    """
+    Return whether a failed ``wave1`` blocks downstream ``wave2`` catch-up.
+
+    Per ``local-214`` D2.5: non-core single-table failures in ``wave1`` (e.g.
+    ``index_futures_basis`` or ``macro_cn_macro``) do NOT block ``wave2`` after
+    sleep wakeup; core price/valuation failures (``equity_daily`` /
+    ``equity_daily_basic``) or unknown/crashed runs still defer ``wave2``.
+    """
+    if not isinstance(failed_datasets, (list, tuple, set, frozenset)):
+        return True
+    normalized = {str(ds) for ds in failed_datasets if ds}
+    if not normalized:
+        return True
+    return bool(normalized & WAVE1_CORE_DATASETS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +105,7 @@ WAVE_DEFINITIONS: Final[dict[WaveName, WaveSpec]] = {
             "ref_dividend",
         ),
         triggers_eod_signal=True,
+        retries_failed_daily=True,
     ),
     "wave3": WaveSpec(
         wave="wave3",
@@ -93,13 +119,16 @@ WAVE_DEFINITIONS: Final[dict[WaveName, WaveSpec]] = {
     ),
     "weekly": WaveSpec(
         wave="weekly",
-        label="周末参考表与股东户数波",
-        schedule_time_shanghai="Sat 03:00",
-        cron="0 3 * * 6",
+        label="周末参考表、海外宏观与股东户数波",
+        schedule_time_shanghai=f"Sat {WEEKLY_SCHEDULE_HOUR_SHANGHAI:02d}:00",
+        cron=f"0 {WEEKLY_SCHEDULE_HOUR_SHANGHAI} * * 6",
         datasets=(
             "smart_holder_number",
             "smart_pledge_margin",
             "macro_cn_macro",
+            "macro_us_fred",
+            "macro_fx_commodity",
+            "index_daily",
         ),
     ),
     "monthly": WaveSpec(
