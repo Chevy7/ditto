@@ -13,7 +13,11 @@ from ditto_platform.foundation.storage.workstation_backup import (
     latest_workstation_backup_receipt,
 )
 
-from ditto_application.data_lake_waves import WAVE_DEFINITIONS, WaveName
+from ditto_application.data_lake_waves import (
+    WAVE_DEFINITIONS,
+    WEEKLY_SCHEDULE_HOUR_SHANGHAI,
+    WaveName,
+)
 
 __all__ = [
     "DAILY_WAVE_SCHEDULE",
@@ -36,7 +40,7 @@ DAILY_WAVE_SCHEDULE: Final[tuple[tuple[WaveName, int, int], ...]] = (
     ("wave3", 22, 15),
 )
 POST_CLOSE_WAVES: Final[tuple[WaveName, ...]] = ("wave1", "wave2", "wave3")
-_WEEKLY_CATCHUP_HOUR: Final[int] = 7
+_WEEKLY_CATCHUP_HOUR: Final[int] = WEEKLY_SCHEDULE_HOUR_SHANGHAI
 _MONTHLY_CATCHUP_HOUR: Final[int] = 4
 _SATURDAY_WEEKDAY: Final[int] = 5
 _PERIODIC_WAVES: Final[frozenset[WaveName]] = frozenset({"weekly", "monthly"})

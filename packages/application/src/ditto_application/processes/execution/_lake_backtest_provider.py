@@ -16,6 +16,7 @@ from typing import Literal, cast
 
 import orjson
 import polars as pl
+from ditto_data.lake.corporate_events import filter_implemented_etf_dividends
 from ditto_data.lake.dividends import resolve_implemented_dividends
 from ditto_data.provider import BarQuery, InstrumentQuery
 from ditto_data.services.market_adjustment import apply_lake_adjustment
@@ -1364,9 +1365,7 @@ def load_lake_cash_dividends(
         if frame.is_empty():
             return ()
         if "div_proc" in frame.columns:
-            frame = frame.filter(
-                pl.col("div_proc").is_null() | (pl.col("div_proc") == "实施")
-            )
+            frame = filter_implemented_etf_dividends(frame)
         if frame.is_empty():
             return ()
         frame = frame.filter(

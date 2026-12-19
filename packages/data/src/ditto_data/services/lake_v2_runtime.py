@@ -51,6 +51,7 @@ from ditto_data.services._lake_v2_extended_fetchers import (
 from ditto_data.services._lake_v2_fetchers import (
     CORE_CN_INDICES,
     ETF_DAILY_COALESCE_COLUMNS,
+    build_equity_adj_refetcher,
     fetch_equity_daily_basic_dates,
     fetch_equity_daily_dates,
     fetch_equity_earnings_events_range,
@@ -98,6 +99,7 @@ from ditto_data.state.control_store import (
 )
 
 _SHANGHAI_TZ: Final = ZoneInfo("Asia/Shanghai")
+_WEEKDAY_SATURDAY: Final[int] = 5
 
 
 def _today() -> date:
@@ -110,6 +112,7 @@ __all__ = [
     "LakeV2BootstrapFetchers",
     "LakeV2RuntimeBundle",
     "WaveFetchBatch",
+    "build_equity_adj_refetcher_for_settings",
     "build_lake_v2_bootstrap_fetchers",
     "build_lake_v2_runtime",
     "build_lake_v2_wave3_handlers",
@@ -312,6 +315,82 @@ def _run_tushare_wave_batch(
     return WaveFetchBatch(frame=frame, partition_key=partition_key, source=source)
 
 
+def build_equity_adj_refetcher_for_settings(
+    source_settings: DataSourceSettings | None,
+) -> Callable[[str], pl.DataFrame] | None:
+    """Build a lazy single-instrument ``adj_factor`` refetcher for DQ gate."""
+    if source_settings is None or not source_settings.tushare_token:
+        return None
+    ts_settings = source_settings
+
+    def _refetch(ts_code: str) -> pl.DataFrame:
+        with _make_tushare_client(ts_settings) as client:
+            return build_equity_adj_refetcher(client)(ts_code)
+
+    return _refetch
+
+
+def _load_prior_dominant_contracts(
+    lake_reader: LakePartitionReader | None,
+    *,
+    before_date: date,
+) -> dict[str, str]:
+    """Read latest persisted ``dominant_contract`` per product before cutoff."""
+    if lake_reader is None or "all" not in set(
+        lake_reader.list_partitions("index_futures_basis")
+    ):
+        return {}
+    existing = lake_reader.read_partition("index_futures_basis", "all")
+    if existing.is_empty() or not {
+        "product",
+        "trade_date",
+        "dominant_contract",
+    }.issubset(existing.columns):
+        return {}
+    prior = (
+        existing.filter(
+            pl.col("trade_date").is_not_null()
+            & (pl.col("trade_date") < before_date)
+            & pl.col("dominant_contract").is_not_null()
+        )
+        .sort(["product", "trade_date"])
+        .group_by("product")
+        .agg(pl.col("dominant_contract").last().alias("dominant_contract"))
+    )
+    return {
+        str(row["product"]): str(row["dominant_contract"])
+        for row in prior.iter_rows(named=True)
+        if row["product"] and row["dominant_contract"]
+    }
+
+
+def _is_cn_open_day(control_store: StateControlStore, target_date: date) -> bool:
+    try:
+        return control_store.is_trading_day(target_date)
+    except LookupError:
+        return target_date.weekday() < _WEEKDAY_SATURDAY
+
+
+def _finalize_non_trading_index_batch(batch: WaveFetchBatch) -> WaveFetchBatch:
+    if batch.frame.is_empty():
+        return WaveFetchBatch(
+            frame=batch.frame,
+            partition_key=batch.partition_key,
+            source=batch.source,
+            degraded_reason=batch.degraded_reason,
+            optional_skip=True,
+        )
+    max_td = batch.frame.get_column("trade_date").max()
+    part_key = str(max_td.year) if isinstance(max_td, date) else batch.partition_key
+    return WaveFetchBatch(
+        frame=batch.frame,
+        partition_key=part_key,
+        source=batch.source,
+        degraded_reason=batch.degraded_reason,
+        optional_skip=batch.optional_skip,
+    )
+
+
 def _call_fetch_index_futures_basis(
     *,
     settings: DataSourceSettings,
@@ -320,9 +399,12 @@ def _call_fetch_index_futures_basis(
     end_date: date,
     spot_index_daily: pl.DataFrame,
     control_store: StateControlStore | None = None,
+    prior_dominant_contracts: Mapping[str, str] | None = None,
 ) -> pl.DataFrame:
     params = inspect.signature(fetch_index_futures_basis_range).parameters
-    if control_store is not None and "control_store" in params:
+    has_store = control_store is not None and "control_store" in params
+    has_prior = bool(prior_dominant_contracts) and "prior_dominant_contracts" in params
+    if has_store and has_prior:
         return fetch_index_futures_basis_range(
             settings=settings,
             client=client,
@@ -330,6 +412,25 @@ def _call_fetch_index_futures_basis(
             end_date=end_date,
             spot_index_daily=spot_index_daily,
             control_store=control_store,
+            prior_dominant_contracts=prior_dominant_contracts,
+        )
+    if has_store:
+        return fetch_index_futures_basis_range(
+            settings=settings,
+            client=client,
+            start_date=start_date,
+            end_date=end_date,
+            spot_index_daily=spot_index_daily,
+            control_store=control_store,
+        )
+    if has_prior:
+        return fetch_index_futures_basis_range(
+            settings=settings,
+            client=client,
+            start_date=start_date,
+            end_date=end_date,
+            spot_index_daily=spot_index_daily,
+            prior_dominant_contracts=prior_dominant_contracts,
         )
     return fetch_index_futures_basis_range(
         settings=settings,
@@ -400,15 +501,20 @@ def _build_tushare_wave_handlers(
                     target_date=target_date,
                 ),
             )
-        return _run_batch(
+        is_open = _is_cn_open_day(control_store, target_date)
+        win_start = target_date if is_open else target_date - timedelta(days=7)
+        batch = _run_batch(
             "index_daily",
             lambda c: fetch_index_daily_range(
-                client=c, start_date=target_date, end_date=target_date
+                client=c, start_date=win_start, end_date=target_date
             ),
             partition_key=str(target_date.year),
         )
+        return batch if is_open else _finalize_non_trading_index_batch(batch)
 
     def _basis_batch(target_date: date) -> WaveFetchBatch:
+        prior_dom = _load_prior_dominant_contracts(lake_reader, before_date=target_date)
+
         def _fetch(client: TushareClient) -> pl.DataFrame:
             spot = fetch_index_daily_range(
                 client=client, start_date=target_date, end_date=target_date
@@ -420,6 +526,7 @@ def _build_tushare_wave_handlers(
                 end_date=target_date,
                 spot_index_daily=spot,
                 control_store=control_store,
+                prior_dominant_contracts=prior_dom,
             )
 
         return _run_batch("index_futures_basis", _fetch, partition_key="all")
@@ -851,9 +958,12 @@ def build_lake_v2_wave3_handlers(
             sessions = _recent_sessions_inclusive(
                 store, target_date, _ETF_WAVE4_REREAD_SESSIONS
             )
-            with TushareClient(
-                settings=ts_settings, token=ts_settings.tushare_token
-            ) as client:
+            with (
+                _field_omission_context(
+                    store, dataset_key="etf_daily", trade_date=target_date
+                ),
+                _make_tushare_client(ts_settings) as client,
+            ):
                 frame = fetch_etf_daily_dates(
                     client=client,
                     control_store=store,
@@ -1329,9 +1439,7 @@ def _query_bootstrap_catalog_frames(
     if client is not None:
         _run_queries(client)
     else:
-        with TushareClient(
-            settings=source_settings, token=source_settings.tushare_token
-        ) as owned_client:
+        with _make_tushare_client(source_settings) as owned_client:
             _run_queries(owned_client)
 
     stocks = (
@@ -1500,9 +1608,10 @@ def refresh_instrument_master_and_aliases(
     """
     if not source_settings.tushare_token:
         return 0, 0
-    with TushareClient(
-        settings=source_settings, token=source_settings.tushare_token
-    ) as client:
+    with (
+        _field_omission_context(control_store, dataset_key="index_futures_basis"),
+        _make_tushare_client(source_settings) as client,
+    ):
         rows = _fetch_bootstrap_instruments(
             control_store, source_settings, client=client
         )
@@ -1707,9 +1816,10 @@ def _fetch_basis_bootstrap(
     control_store: StateControlStore | None = None,
 ) -> pl.DataFrame:
     full_start, full_end = date_range
-    with TushareClient(
-        settings=source_settings, token=source_settings.tushare_token
-    ) as client:
+    with (
+        _field_omission_context(control_store, dataset_key="index_futures_basis"),
+        _make_tushare_client(source_settings) as client,
+    ):
         spot = _load_bootstrap_index_spot(
             client=client,
             acc_index_by_year=acc_index_by_year,
@@ -1871,9 +1981,10 @@ def _build_bootstrap_dispatch(
         return frame
 
     def _fetch_fin_raw(year: int) -> pl.DataFrame:
-        with TushareClient(
-            settings=source_settings, token=source_settings.tushare_token
-        ) as client:
+        with (
+            _field_omission_context(control_store, dataset_key="equity_financial_raw"),
+            _make_tushare_client(source_settings) as client,
+        ):
             raw_y, fina_y = fetch_equity_financial_raw_year(
                 client=client, control_store=control_store, year=year
             )

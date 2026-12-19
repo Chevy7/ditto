@@ -27,6 +27,8 @@ class _StubClient:
         key = f"{api_name}:{params.get('ts_code', '')}"
         if key in self._responses:
             return self._responses[key]
+        if api_name in {"fut_basic", "fut_mapping"} and api_name not in self._responses:
+            return pl.DataFrame()
         return self._responses[api_name]
 
 

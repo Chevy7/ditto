@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from bisect import bisect_right
 from calendar import FRIDAY
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Final
@@ -31,6 +31,7 @@ from ditto_data.ingestion.guards import (
     EmptySuspectError,
     fetch_with_bisection_guard,
 )
+from ditto_data.lake.corporate_events import filter_implemented_etf_dividends
 from ditto_data.lake.financial_ttm import (
     build_financial_ttm,
     deduplicate_financial_disclosures,
@@ -684,6 +685,8 @@ def _attach_pit_names(
 def _fetch_stock_st_keys(
     client: TushareClient,
     trade_dates: Sequence[date],
+    *,
+    control_store: StateControlStore | None = None,
 ) -> tuple[pl.DataFrame, set[date]]:
     """Query Tushare ``stock_st`` per trade date instead of full ``namechange``."""
     empty = pl.DataFrame(
@@ -700,6 +703,7 @@ def _fetch_stock_st_keys(
         trade_dates,
         options=_DailyCollectOptions(
             auxiliary_permission_degradable=True,
+            control_store=control_store,
             dataset_key="equity_daily",
         ),
     )
@@ -727,6 +731,8 @@ def _fetch_stock_st_keys(
 def _fetch_bak_basic_st_keys(
     client: TushareClient,
     trade_dates: Sequence[date],
+    *,
+    control_store: StateControlStore | None = None,
 ) -> tuple[pl.DataFrame, set[date]]:
     """Tier-2 ST fallback: query ``bak_basic(trade_date)`` and check snapshot name."""
     empty = pl.DataFrame(
@@ -745,6 +751,7 @@ def _fetch_bak_basic_st_keys(
         trade_dates,
         options=_DailyCollectOptions(
             auxiliary_permission_degradable=True,
+            control_store=control_store,
             dataset_key="equity_daily",
         ),
     )
@@ -840,7 +847,9 @@ def _apply_bak_basic_st_tier(
     missing_2016_plus = [d for d in uncovered_dates if d >= _STOCK_ST_AVAILABLE_FROM]
     if not missing_2016_plus or client is None:
         return eff_st_keys, eff_covered
-    bak_keys, bak_covered = _fetch_bak_basic_st_keys(client, missing_2016_plus)
+    bak_keys, bak_covered = _fetch_bak_basic_st_keys(
+        client, missing_2016_plus, control_store=control_store
+    )
     if not bak_covered:
         return eff_st_keys, eff_covered
     eff_covered |= bak_covered
@@ -1136,9 +1145,7 @@ def _load_dividend_ex_dates(
     if part.is_empty() or not {"instrument_id", "ex_date"}.issubset(part.columns):
         return None
     if "div_proc" in part.columns:
-        part = part.filter(
-            pl.col("div_proc").is_null() | (pl.col("div_proc") == "实施")
-        )
+        part = filter_implemented_etf_dividends(part)
     if part.is_empty():
         return None
     return part.select("instrument_id", "ex_date").drop_nulls()
@@ -1147,20 +1154,28 @@ def _load_dividend_ex_dates(
 def build_equity_adj_refetcher(
     client: TushareClient,
     *,
-    start_date: date,
-    end_date: date,
+    start_date: date | None = None,
+    end_date: date | None = None,
 ) -> Callable[[str], pl.DataFrame]:
     """Return a single-instrument ``adj_factor`` refetcher for ``LakeDQGateService``."""
 
     def _refetch(ts_code: str) -> pl.DataFrame:
-        refetched = _safe_query(
-            client,
-            "adj_factor",
-            "ts_code,trade_date,adj_factor",
-            ts_code=ts_code,
-            start_date=start_date.strftime("%Y%m%d"),
-            end_date=end_date.strftime("%Y%m%d"),
-        )
+        if start_date is not None and end_date is not None:
+            refetched = _safe_query(
+                client,
+                "adj_factor",
+                "ts_code,trade_date,adj_factor",
+                ts_code=ts_code,
+                start_date=start_date.strftime("%Y%m%d"),
+                end_date=end_date.strftime("%Y%m%d"),
+            )
+        else:
+            refetched = _safe_query(
+                client,
+                "adj_factor",
+                "ts_code,trade_date,adj_factor",
+                ts_code=ts_code,
+            )
         if refetched.is_empty():
             return refetched
         return refetched.select(
@@ -1252,7 +1267,7 @@ def fetch_equity_daily_dates(
     else:
         st_dates = [d for d in trade_dates if d >= _STOCK_ST_AVAILABLE_FROM]
         st_keys, st_covered_dates = (
-            _fetch_stock_st_keys(client, st_dates)
+            _fetch_stock_st_keys(client, st_dates, control_store=control_store)
             if st_dates
             else (
                 pl.DataFrame(
@@ -2673,21 +2688,22 @@ def fetch_index_futures_basis_range(
     end_date: date,
     spot_index_daily: pl.DataFrame,
     control_store: StateControlStore | None = None,
-    open_dates: Sequence[date] | None = None,
+    prior_dominant_contracts: Mapping[str, str] | None = None,
 ) -> pl.DataFrame:
     """Fetch CFFEX IF/IC/IM/IH continuous futures basis against spot index closes."""
-    resolved_open_dates = open_dates
-    if resolved_open_dates is None and control_store is not None:
-        resolved_open_dates = (
-            control_store.list_trading_days(start_date, end_date + timedelta(days=90))
-            or None
-        )
+    resolved_open_dates = (
+        control_store.list_trading_days(start_date, end_date + timedelta(days=90))
+        or None
+        if control_store is not None
+        else None
+    )
     adapter = FuturesBasisTushareAdapter(settings=settings, _client=client)
     raw = adapter.fetch_basis(
         start_date=start_date,
         end_date=end_date,
         spot_index_daily=spot_index_daily,
         open_dates=resolved_open_dates,
+        prior_dominant_contracts=prior_dominant_contracts,
     )
     if raw.is_empty():
         return empty_lake_frame("index_futures_basis")
@@ -3945,6 +3961,14 @@ def fetch_ref_industry_member(
         if "l3_name" in merged.columns
         else l1_name
     )
+    is_new_raw = _opt_str(merged, "is_new").str.strip_chars().str.to_uppercase()
+    is_new_bool = (
+        pl.when(is_new_raw == "Y")
+        .then(pl.lit(True, dtype=pl.Boolean))
+        .when(is_new_raw == "N")
+        .then(pl.lit(False, dtype=pl.Boolean))
+        .otherwise(pl.lit(None, dtype=pl.Boolean))
+    )
     shaped = merged.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("ts_code").cast(pl.String),
@@ -3956,7 +3980,7 @@ def fetch_ref_industry_member(
         l2_name.alias("l2_name"),
         l3_code.alias("l3_code"),
         l3_name.alias("l3_name"),
-        _opt_str(merged, "is_new").alias("is_new"),
+        is_new_bool.alias("is_new"),
         pl.col("effective_from").cast(pl.Date),
         pl.col("effective_to").cast(pl.Date),
     )

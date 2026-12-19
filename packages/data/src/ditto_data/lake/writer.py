@@ -48,6 +48,7 @@ __all__ = [
     "LakePartitionWriter",
     "LakeWriteOptions",
     "LakeWriteReceipt",
+    "acquire_partition_write_lock",
 ]
 
 DEFAULT_WAVE_LOCK_TIMEOUT: float = 30.0
@@ -209,6 +210,21 @@ def _compute_drift(
         date_bounds,
         sample_keys,
     )
+
+
+@contextmanager
+def acquire_partition_write_lock(
+    state_root: Path,
+    *,
+    dataset_key: str,
+    partition_key: str,
+    timeout: float = DEFAULT_WAVE_LOCK_TIMEOUT,
+) -> Generator[None]:
+    """Acquire the canonical cross-process partition write lock under ``state_root``."""
+    lock_dir = state_root / "runtime" / "locks"
+    lock_name = f"lake_write_{dataset_key}_{partition_key}"
+    with FileLockManager(lock_dir).acquire(lock_name, timeout=timeout):
+        yield
 
 
 class LakePartitionWriter:

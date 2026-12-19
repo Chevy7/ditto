@@ -15,6 +15,11 @@ from ditto_data.config import DataSourceSettings
 from ditto_data.errors.network import SourceFetchError
 from ditto_data.ingestion.guards import EmptySuspectError
 from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.corporate_events import (
+    aggregate_share_float_by_unlock_date,
+    classify_and_dedup_repurchases,
+    filter_implemented_etf_dividends,
+)
 from ditto_data.lake.etf_rules import classify_etf_record
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.query_service import LakeQueryService
@@ -41,11 +46,7 @@ from ditto_data.services._lake_v2_fetchers import (
     fetch_smart_repurchase_range,
     fetch_smart_share_float_range,
 )
-from ditto_data.services.capital_store import (
-    CapitalStore,
-    aggregate_share_float_by_unlock_date,
-    classify_and_dedup_repurchases,
-)
+from ditto_data.services.capital_store import CapitalStore
 from ditto_data.sources.bond.cn_bond_yield import (
     MAX_CARRY_FORWARD_TRADING_DAYS,
     CnBondYieldProvider,
@@ -1160,6 +1161,8 @@ def test_t23_etf_dividend_official_fields_and_industry_member_l3_seamless(
     assert rows[1]["effective_from"] == date(2021, 1, 1)
     assert rows[1]["effective_to"] is None
     assert rows[1]["l3_code"] == "857831.SI"
+    assert rows[1]["is_new"] is True
+    assert rows[0]["is_new"] is False
 
 
 @pytest.mark.unit
@@ -1245,3 +1248,325 @@ def test_t24_futures_basis_mapping_roll_and_delivery_day_zero_div_protection(
     assert rows[2]["annualized_basis_rate"] == pytest.approx(
         (-20.0 / 4000.0) * (252.0 / 19.0)
     )
+
+
+@pytest.mark.unit
+def test_review_regressions_etf_rules_repurchase_null_exp_and_etf_div_null_proc(
+    tmp_path: Path,
+) -> None:
+    """Correctness #3, #5, #6: ETF rule precedence, null-exp rounds, null div_proc."""
+    # #3a: Domestic MSCI A50 ETF with etf_type="境内" stays T+1 broad_equity!
+    msci_a50 = classify_etf_record(
+        ts_code="560050.SH",
+        name="MSCI中国A50ETF",
+        index_name="MSCI中国A50互联互通指数",
+        etf_type="境内",
+        index_code="746059.MI",
+        index_publisher="MSCI",
+    )
+    assert msci_a50.etf_category == "broad_equity"
+    assert msci_a50.settlement_cycle == 1
+    assert msci_a50.nav_lag_days == 0
+
+    # #3b: HK Connect ETF tagged etf_type="跨境" stays hk_connect (nav_lag_days=0)!
+    hstech = classify_etf_record(
+        ts_code="513180.SH",
+        name="恒生科技ETF",
+        index_name="恒生科技指数",
+        etf_type="跨境",
+        index_code="HSTECH.HI",
+        index_publisher="恒生指数有限公司",
+    )
+    assert hstech.etf_category == "hk_connect"
+    assert hstech.settlement_cycle == 0
+    assert hstech.nav_lag_days == 0
+
+    # #5: Distinct null-exp_date buyback rounds must NOT collapse into one row.
+    rep = pl.DataFrame(
+        {
+            "instrument_id": [101, 101, 101],
+            "ts_code": ["000001.SZ"] * 3,
+            "ann_date": [date(2025, 3, 1), date(2026, 5, 5), date(2026, 6, 5)],
+            "end_date": [date(2025, 2, 28), date(2026, 4, 30), date(2026, 5, 31)],
+            "proc": ["完成", "实施", "实施"],
+            "exp_date": [None, None, None],
+            "amount": [5e8, 1e8, 2e8],
+        },
+        schema={
+            "instrument_id": pl.Int64,
+            "ts_code": pl.String,
+            "ann_date": pl.Date,
+            "end_date": pl.Date,
+            "proc": pl.String,
+            "exp_date": pl.Date,
+            "amount": pl.Float64,
+        },
+    )
+    deduped = classify_and_dedup_repurchases(rep).sort("ann_date")
+    assert deduped.height == 2
+    assert deduped["ann_date"].to_list() == [date(2025, 3, 1), date(2026, 6, 5)]
+    assert deduped["amount"].to_list() == pytest.approx([5e8, 2e8])
+
+    # #6: fund_div with null div_proc stays None (not "") and legacy dedup keeps 1 row.
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=2001,
+                ts_code="510300.SH",
+                ticker="510300",
+                name="沪深300ETF",
+                asset_class="etf",
+                exchange="SSE",
+            )
+        ]
+    )
+
+    class _NullProcClient:
+        def query_each(
+            self, items: list[Any], fn: Callable[..., pl.DataFrame]
+        ) -> list[pl.DataFrame]:
+            return [fn(self, item) for item in items]
+
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del api_name, fields, params
+            return pl.DataFrame(
+                {
+                    "ts_code": ["510300.SH"],
+                    "ann_date": ["20260610"],
+                    "div_proc": [None],
+                    "ex_date": ["20260616"],
+                    "record_date": ["20260615"],
+                    "pay_date": ["20260618"],
+                    "div_cash": [0.05],
+                }
+            )
+
+    fetched = fetch_etf_dividend_range(
+        client=cast(TushareClient, _NullProcClient()),
+        control_store=store,
+        start_date=date(2026, 6, 10),
+        end_date=date(2026, 6, 10),
+    )
+    assert fetched["div_proc"][0] is None
+    combined = pl.concat(
+        [fetched, fetched.with_columns(pl.lit("实施").alias("div_proc"))]
+    )
+    impl_only = filter_implemented_etf_dividends(combined)
+    assert impl_only.height == 1
+    assert impl_only["div_proc"][0] == "实施"
+
+
+@pytest.mark.unit
+def test_review_regressions_basis_single_day_roll_fail_closed_and_weekly_index(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Correctness #4, #7, #11 & Spec: live roll parity, fail-closed, Sat index."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_weekdays(store, date(2026, 6, 1), date(2026, 7, 31))
+    lake_root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root)
+
+    # Seed prior day 06-18 with dominant_contract=IF2606.CFX.
+    writer.write_partition(
+        "index_futures_basis",
+        pl.DataFrame(
+            {
+                "product": ["IF"],
+                "trade_date": [date(2026, 6, 18)],
+                "ts_code": ["IF.CFX"],
+                "dominant_contract": ["IF2606.CFX"],
+                "spot_index_code": ["000300.SH"],
+                "futures_close": [3990.0],
+                "futures_settle": [3992.0],
+                "pre_settle": [3995.0],
+                "spot_close": [4000.0],
+                "basis": [-10.0],
+                "basis_rate": [-0.0025],
+                "annualized_basis_rate": [-0.63],
+                "days_to_expiry": [1],
+                "is_roll_day": [False],
+                "volume": [50000.0],
+                "open_interest": [120000.0],
+                "source": ["tushare"],
+            }
+        ),
+        partition_key="all",
+    )
+
+    class _RollClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            del args, kwargs
+
+        def __enter__(self) -> _RollClient:
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del fields
+            responses: dict[tuple[str, str | None], pl.DataFrame] = {
+                ("index_daily", "000300.SH"): pl.DataFrame(
+                    {
+                        "ts_code": ["000300.SH"],
+                        "trade_date": ["20260619"],
+                        "open": [4000.0],
+                        "high": [4010.0],
+                        "low": [3990.0],
+                        "close": [4000.0],
+                        "pre_close": [4000.0],
+                        "vol": [1e7],
+                        "amount": [1e10],
+                        "pct_chg": [0.0],
+                    }
+                ),
+                ("fut_basic", None): pl.DataFrame(
+                    {"ts_code": ["IF2607.CFX"], "delist_date": ["20260717"]}
+                ),
+                ("fut_mapping", "IF.CFX"): pl.DataFrame(
+                    {
+                        "ts_code": ["IF.CFX"],
+                        "trade_date": ["20260619"],
+                        "mapping_ts_code": ["IF2607.CFX"],
+                    }
+                ),
+                ("fut_daily", "IF.CFX"): pl.DataFrame(
+                    {
+                        "ts_code": ["IF.CFX"],
+                        "trade_date": ["20260619"],
+                        "close": [3985.0],
+                        "settle": [3986.0],
+                        "pre_settle": [3992.0],
+                        "vol": [45000.0],
+                        "oi": [110000.0],
+                    }
+                ),
+            }
+            ts_code = params.get("ts_code")
+            return responses.get(
+                (api_name, str(ts_code) if ts_code is not None else None),
+                pl.DataFrame(),
+            )
+
+    monkeypatch.setattr(lake_v2_runtime, "TushareClient", _RollClient)
+    ts_settings = DataSourceSettings(tushare_token="tok")
+    handlers = lake_v2_runtime.build_lake_v2_wave_handlers(
+        cn_bond_provider=CnBondYieldProvider(),
+        control_store=store,
+        source_settings=ts_settings,
+        lake_reader=reader,
+    )
+    basis_batch = handlers["index_futures_basis"](date(2026, 6, 19))
+    assert basis_batch.frame.height == 1
+    assert basis_batch.frame["dominant_contract"][0] == "IF2607.CFX"
+    assert basis_batch.frame["is_roll_day"][0] is True
+
+    # #7: Saturday weekly index_daily queries past 7 days (catching Fri 06-19)!
+    sat_batch = handlers["index_daily"](date(2026, 6, 20))
+    assert sat_batch.optional_skip is False
+    assert sat_batch.frame["trade_date"].to_list() == [date(2026, 6, 19)]
+    assert sat_batch.partition_key == "2026"
+
+    # Spec (c) #2: fut_mapping failure propagates fail-closed instead of swallowing!
+    class _BrokenMappingClient(_RollClient):
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            if api_name == "fut_mapping":
+                raise SourceFetchError("fut_mapping timeout", source="tushare")
+            return super().query(api_name, fields, **params)
+
+    spot = pl.DataFrame(
+        {
+            "index_code": ["000300.SH"],
+            "trade_date": [date(2026, 6, 19)],
+            "close": [4000.0],
+        }
+    )
+    with pytest.raises(SourceFetchError, match="fut_mapping"):
+        fetch_index_futures_basis_range(
+            settings=ts_settings,
+            client=cast(TushareClient, _BrokenMappingClient()),
+            control_store=store,
+            start_date=date(2026, 6, 19),
+            end_date=date(2026, 6, 19),
+            spot_index_daily=spot,
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_review_regression_qdii_lagged_premium_respects_trading_day_visibility(
+    tmp_path: Path,
+) -> None:
+    """Spec (a) #1: QDII lagged_premium_rate only uses NAVs visible by trade_date."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_weekdays(store, date(2026, 6, 1), date(2026, 6, 30))
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=2001,
+                ts_code="513100.SH",
+                ticker="513100",
+                name="纳指ETF",
+                asset_class="etf",
+                exchange="SSE",
+                etf_category="cross_border_qdii",
+                settlement_cycle=0,
+                limit_pct=0.10,
+                nav_lag_days=2,
+            )
+        ]
+    )
+
+    class _QdiiClient:
+        def query_each(
+            self, items: list[Any], fn: Callable[..., pl.DataFrame]
+        ) -> list[pl.DataFrame]:
+            return [fn(self, item) for item in items]
+
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del fields
+            td = str(params.get("trade_date") or params.get("nav_date") or "")
+            if api_name == "fund_daily":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["513100.SH"],
+                        "trade_date": [td],
+                        "open": [1.0],
+                        "high": [1.1],
+                        "low": [0.99],
+                        "close": [1.10 if td == "20260616" else 1.05],
+                        "pre_close": [1.0],
+                        "vol": [1000.0],
+                        "amount": [1050.0],
+                    }
+                )
+            if api_name == "fund_adj":
+                return pl.DataFrame(
+                    {"ts_code": ["513100.SH"], "trade_date": [td], "adj_factor": [1.0]}
+                )
+            if api_name == "etf_share_size":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["513100.SH"],
+                        "trade_date": [td],
+                        "total_share": [1000.0],
+                        "nav": [1.00 if td == "20260611" else 1.02],
+                    }
+                )
+            return pl.DataFrame()
+
+    # Thu 06-11 NAV (avail Mon 06-15 -> visible Tue 06-16 PRE_OPEN).
+    # On Fri 06-12 and Mon 06-15, Thu 06-11 NAV is NOT yet visible -> lagged is None!
+    # On Tue 06-16, Thu 06-11 NAV IS visible -> lagged = (1.10 - 1.00) / 1.00 = 0.10!
+    out = fetch_etf_daily_dates(
+        client=cast(TushareClient, _QdiiClient()),
+        control_store=store,
+        trade_dates=(date(2026, 6, 11), date(2026, 6, 12), date(2026, 6, 16)),
+    ).sort("trade_date")
+    by_day = {row["trade_date"]: row for row in out.to_dicts()}
+    assert by_day[date(2026, 6, 11)]["lagged_premium_rate"] is None
+    assert by_day[date(2026, 6, 12)]["lagged_premium_rate"] is None
+    assert by_day[date(2026, 6, 16)]["lagged_premium_rate"] == pytest.approx(0.10)

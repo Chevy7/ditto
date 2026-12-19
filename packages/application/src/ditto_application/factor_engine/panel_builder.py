@@ -907,7 +907,7 @@ class FactorPanelBuilder:
         # join strictly backward (trade_date > margin_trade_date) so historical
         # row D never sees D's unpublished margin balance.
         margin_rows = pm.filter(pl.col("record_type") == "margin")
-        pledge_rows = pm.filter(pl.col("record_type") != "margin")
+        pledge_rows = pm.filter(pl.col("record_type") == "pledge")
         out = panel.sort(["instrument_id", "trade_date"])
         if not margin_rows.is_empty():
             margin_cols = [

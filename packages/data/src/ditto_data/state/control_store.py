@@ -1613,7 +1613,13 @@ class StateControlStore:
                 (record.dataset_key,),
             ).fetchone()
             effective_latest: str | None
-            if record.latest_business_date is None:
+            if record.source == "doctor_reconcile":
+                effective_latest = (
+                    record.latest_business_date.isoformat()
+                    if record.latest_business_date is not None
+                    else None
+                )
+            elif record.latest_business_date is None:
                 effective_latest = (
                     str(existing_wm["latest_business_date"])
                     if existing_wm is not None and existing_wm["latest_business_date"]

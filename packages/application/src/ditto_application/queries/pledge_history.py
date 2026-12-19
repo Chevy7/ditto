@@ -19,7 +19,7 @@ def read_pledge_history(
     """
     Read PIT-visible pledge ratio records for one instrument at ``clock``.
 
-    Queries ``smart_pledge_margin`` (pledge rows, ``record_type != "margin"``).
+    Queries ``smart_pledge_margin`` (pledge rows, ``record_type == "pledge"``).
     ``LakeQueryService`` enforces business-time event announcement visibility.
     """
     try:
@@ -34,7 +34,7 @@ def read_pledge_history(
     if rows.is_empty():
         return rows
 
-    pledge_rows = rows.filter(pl.col("record_type") != "margin")
+    pledge_rows = rows.filter(pl.col("record_type") == "pledge")
     if pledge_rows.is_empty():
         return pledge_rows
 

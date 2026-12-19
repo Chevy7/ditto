@@ -500,7 +500,7 @@ LAKE_SCHEMAS: Final[dict[str, SchemaMap]] = {
         "l2_name": pl.String,
         "l3_code": pl.String,
         "l3_name": pl.String,
-        "is_new": pl.String,
+        "is_new": pl.Boolean,
         "effective_from": pl.Date,
         "effective_to": pl.Date,
     },

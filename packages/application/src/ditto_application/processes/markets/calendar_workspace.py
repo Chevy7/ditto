@@ -10,14 +10,14 @@ from typing import Literal
 from uuid import uuid4
 
 import polars as pl
+from ditto_data.lake.corporate_events import (
+    aggregate_share_float_by_unlock_date,
+    classify_and_dedup_repurchases,
+)
 from ditto_data.lake.dividends import resolve_implemented_dividends
 from ditto_data.lake.holder_trade import classify_holder_trade_stage
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.reference.macro_calendar import list_macro_calendar_events
-from ditto_data.services.capital_store import (
-    aggregate_share_float_by_unlock_date,
-    classify_and_dedup_repurchases,
-)
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_execution.contracts import (
     CalendarCustomEventRecord,

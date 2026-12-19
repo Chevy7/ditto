@@ -743,7 +743,10 @@ def fetch_etf_dividend_range(
             pl.max_horizontal(_date_expr("ann_date"), imp_expr).alias("ann_date"),
             imp_expr.alias("imp_ann_date"),
             _opt_date("base_date").alias("base_date"),
-            _opt_str(raw, "div_proc", "").alias("div_proc"),
+            _opt_str(raw, "div_proc")
+            .str.strip_chars()
+            .replace("", None)
+            .alias("div_proc"),
             _opt_date("ex_date").alias("ex_date"),
             _opt_date("record_date").alias("record_date"),
             _opt_date("pay_date").alias("pay_date"),

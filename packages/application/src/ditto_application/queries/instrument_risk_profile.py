@@ -8,6 +8,10 @@ from datetime import date
 from typing import Final, Literal
 
 import polars as pl
+from ditto_data.lake.corporate_events import (
+    aggregate_share_float_by_unlock_date,
+    classify_and_dedup_repurchases,
+)
 from ditto_data.lake.etf_rules import classify_etf_record
 from ditto_data.lake.holder_trade import (
     HolderTradeStage,
@@ -15,10 +19,6 @@ from ditto_data.lake.holder_trade import (
     filter_active_reduction_risk,
 )
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.services.capital_store import (
-    aggregate_share_float_by_unlock_date,
-    classify_and_dedup_repurchases,
-)
 from ditto_data.state.control_store import (
     DQAnomalyRow,
     InstrumentMasterRow,
@@ -568,6 +568,7 @@ class InstrumentRiskProfileQueryService:
                     latest_close=latest_close,
                     latest_trade_date=latest_td,
                     existing_lagged_premium=lagged_prem,
+                    clock=clock,
                 )
 
             return _BarRiskSnapshot(

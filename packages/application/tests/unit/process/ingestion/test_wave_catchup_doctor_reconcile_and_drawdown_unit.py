@@ -311,3 +311,136 @@ def test_t23_etf_dividend_backtest_loader_strictly_filters_implemented_only(
     assert dists[0].ex_date == date(2026, 6, 12)
     assert float(dists[0].gross_per_share) == pytest.approx(0.05)
     assert LAKE_SCHEMAS["etf_dividend"]["div_proc"] == pl.String
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_review_regressions_pledge_filter_etf_preopen_doctor_forward_and_alerts(
+    tmp_path: Path,
+) -> None:
+    """Correctness #1, #2, #8, #10 & Spec (a)#3: pledge filter, ETF PRE_OPEN, doctor."""
+    from ditto_application.processes.alerts.evaluators import _extract_share_float_rows
+    from ditto_application.queries._lake_v2_helpers import resolve_lagged_etf_premium
+    from ditto_application.queries.pledge_history import read_pledge_history
+
+    store = StateControlStore(tmp_path / "state")
+    _seed_calendar(store, date(2026, 6, 1), date(2026, 6, 30))
+    lake_root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root)
+
+    # #2: margin_eligible rows MUST NOT pollute read_pledge_history!
+    writer.write_partition(
+        "smart_pledge_margin",
+        pl.DataFrame(
+            {
+                "instrument_id": [101, 101, 101],
+                "trade_date": [
+                    date(2026, 6, 12),
+                    date(2026, 6, 12),
+                    date(2026, 6, 15),
+                ],
+                "ts_code": ["000001.SZ"] * 3,
+                "record_type": ["pledge", "margin_eligible", "margin_eligible"],
+                "margin_buy_balance": [None, None, None],
+                "short_sell_balance": [None, None, None],
+                "margin_buy_amount": [None, None, None],
+                "short_sell_volume": [None, None, None],
+                "pledge_ratio": [0.25, None, None],
+                "total_shares": [1e9, None, None],
+            }
+        ),
+        partition_key="2026",
+    )
+    lake_query = LakeQueryService(
+        cache=LakeHotCache(reader=reader, control_store=store),
+        control_store=store,
+    )
+    market = LakeMarketReader(lake_query=lake_query, control_store=store)
+    pledge_hist = read_pledge_history(
+        market, 101, QueryClock.pre_open(date(2026, 6, 16))
+    )
+    assert pledge_hist.height == 1
+    assert pledge_hist["report_date"][0] == date(2026, 6, 12)
+    assert pledge_hist["pledge_ratio"][0] == pytest.approx(0.25)
+
+    # #8: Domestic ETF queried at PRE_OPEN(06-16) keeps 06-15 visible NAV!
+    writer.write_partition(
+        "etf_daily",
+        pl.DataFrame(
+            {
+                "instrument_id": [2001, 2001],
+                "trade_date": [date(2026, 6, 12), date(2026, 6, 15)],
+                "ts_code": ["510300.SH", "510300.SH"],
+                "etf_category": ["broad_equity", "broad_equity"],
+                "open": [1.45, 1.50],
+                "high": [1.46, 1.52],
+                "low": [1.44, 1.49],
+                "close": [1.45, 1.515],
+                "pre_close": [1.44, 1.45],
+                "volume": [1000.0, 1000.0],
+                "amount": [1450.0, 1515.0],
+                "fund_adj": [1.0, 1.0],
+                "adj_status": ["OK", "OK"],
+                "unit_nav": [1.45, 1.50],
+                "accum_nav": [1.45, 1.50],
+                "nav_as_of_date": [date(2026, 6, 12), date(2026, 6, 15)],
+                "nav_available_date": [date(2026, 6, 12), date(2026, 6, 15)],
+                "nav_premium_rate": [0.0, 0.01],
+                "lagged_premium_rate": [None, None],
+                "fund_share": [1e7, 1e7],
+                "share_as_of_date": [date(2026, 6, 12), date(2026, 6, 15)],
+                "share_change_1d": [0.0, 0.0],
+                "est_net_flow_cny": [0.0, 0.0],
+                "settlement_cycle": [1, 1],
+                "limit_pct": [0.10, 0.10],
+                "source": ["tushare", "tushare"],
+            }
+        ),
+        partition_key="2026",
+    )
+    preopen_clock = QueryClock.pre_open(date(2026, 6, 16))
+    etf_rows = (
+        lake_query.query("etf_daily", clock=preopen_clock, instrument_ids=[2001])
+        .sort("trade_date")
+        .to_dicts()
+    )
+    nav_as_of, lagged_prem = resolve_lagged_etf_premium(
+        etf_rows,
+        latest_close=1.515,
+        latest_trade_date=date(2026, 6, 15),
+        existing_lagged_premium=None,
+        clock=preopen_clock,
+    )
+    assert nav_as_of == date(2026, 6, 15)
+    assert lagged_prem is None
+
+    # #10: Doctor reconcile repairs FORWARD-drifted watermark (06-15 -> 06-12).
+    part_path = lake_root / "etf" / "daily" / "2026.parquet"
+    pl.read_parquet(part_path).filter(
+        pl.col("trade_date") <= date(2026, 6, 12)
+    ).write_parquet(part_path)
+    doctor = DataLakeDoctorV2(lake_reader=reader, control_store=store)
+    reconcile_res = doctor.reconcile_catalog()
+    assert "etf_daily" in reconcile_res.repaired_datasets
+    wm = store.get_watermark("etf_daily")
+    assert wm is not None
+    assert wm.latest_business_date == date(2026, 6, 12)
+
+    # Spec (a) #3: share_float alerts aggregate multiple holders on same float_date.
+    unlock_rows = _extract_share_float_rows(
+        pl.DataFrame(
+            {
+                "instrument_id": [101, 101],
+                "ts_code": ["000001.SZ", "000001.SZ"],
+                "ann_date": [date(2026, 6, 1), date(2026, 6, 1)],
+                "float_date": [date(2026, 6, 18), date(2026, 6, 18)],
+                "float_share": [100000.0, 200000.0],
+                "float_ratio": [0.01, 0.02],
+                "holder_name": ["股东A", "股东B"],
+                "share_type": ["首发原股东限售股份", "定向增发机构配售股份"],
+            }
+        )
+    )
+    assert len(unlock_rows) == 1
+    assert "3.00%" in unlock_rows[0][3]

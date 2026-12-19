@@ -249,19 +249,9 @@ def classify_etf_record(
             nav_lag_days=0,
         )
 
-    is_qdii_meta = (
-        "QDII" in etf_type_upper
-        or "跨境" in etf_type_upper
-        or any(pub in pub_upper for pub in _OVERSEAS_INDEX_PUBLISHERS)
-    )
-    if is_qdii_meta or any(kw.upper() in combined for kw in _QDII_KEYWORDS):
-        return ETFRuleClassification(
-            etf_category="cross_border_qdii",
-            settlement_cycle=0,
-            limit_pct=0.10,
-            nav_lag_days=DEFAULT_QDII_NAV_LAG_DAYS,
-        )
-
+    # HK Connect ETFs (often tagged etf_type="跨境" in Tushare etf_basic) share
+    # T+0 settlement with 0-day NAV lag and MUST take precedence over generic
+    # cross-border QDII matching.
     if any(pub in pub_upper for pub in _HK_INDEX_PUBLISHERS) or any(
         kw.upper() in combined for kw in _HK_KEYWORDS
     ):
@@ -270,6 +260,26 @@ def classify_etf_record(
             settlement_cycle=0,
             limit_pct=0.10,
             nav_lag_days=0,
+        )
+
+    # Domestic A-share ETFs explicitly tagged etf_type="境内" (e.g. MSCI中国A50 /
+    # 富时A50) trade T+1 with 0-day NAV lag and must NOT be classified as QDII
+    # merely because their index publisher is MSCI/FTSE.
+    is_explicit_domestic = "境内" in etf_type_upper and "跨境" not in etf_type_upper
+    is_qdii_meta = "QDII" in etf_type_upper or "跨境" in etf_type_upper
+    if not is_explicit_domestic:
+        is_qdii_meta = is_qdii_meta or any(
+            pub in pub_upper for pub in _OVERSEAS_INDEX_PUBLISHERS
+        )
+    if is_qdii_meta or (
+        not is_explicit_domestic
+        and any(kw.upper() in combined for kw in _QDII_KEYWORDS)
+    ):
+        return ETFRuleClassification(
+            etf_category="cross_border_qdii",
+            settlement_cycle=0,
+            limit_pct=0.10,
+            nav_lag_days=DEFAULT_QDII_NAV_LAG_DAYS,
         )
 
     limit_pct = (

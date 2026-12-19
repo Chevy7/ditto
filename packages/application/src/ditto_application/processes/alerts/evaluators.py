@@ -8,6 +8,7 @@ from datetime import date, timedelta
 from typing import Literal
 
 import polars as pl
+from ditto_data.lake.corporate_events import aggregate_share_float_by_unlock_date
 from ditto_data.lake.dividends import resolve_implemented_dividends
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
@@ -199,8 +200,9 @@ def _extract_share_float_rows(
 ) -> list[tuple[int, _CorporateEventType, date, str]]:
     if frame.is_empty() or "float_date" not in frame.columns:
         return []
+    aggregated = aggregate_share_float_by_unlock_date(frame)
     out: list[tuple[int, _CorporateEventType, date, str]] = []
-    for row in frame.to_dicts():
+    for row in aggregated.to_dicts():
         ev_date = _parse_date_value(row.get("float_date"))
         if ev_date is None:
             continue

@@ -17,6 +17,7 @@ from ditto_data.ingestion.guards import (
     EmptySuspectRetryConfig,
     run_with_empty_suspect_retries,
 )
+from ditto_data.lake.corporate_events import filter_implemented_etf_dividends
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import LAKE_SCHEMAS
@@ -180,6 +181,7 @@ class WaveSchedulerHooks:
     active_strategy_datasets_resolver: Callable[[], frozenset[str]] | None = None
     is_eod_signal_emitted: Callable[[date], bool] | None = None
     on_tier2_degraded_alert: Callable[[date, tuple[str, ...]], None] | None = None
+    refetch_instrument: Callable[[str], pl.DataFrame] | None = None
 
 
 class DataLakeWaveScheduler:
@@ -207,6 +209,7 @@ class DataLakeWaveScheduler:
         ] = {}
         self._backup = backup_service
         self._on_eod_signal_ready = on_eod_signal_ready
+        self._custom_dq_gate = dq_gate is not None
         self._dq_gate = dq_gate or LakeDQGateService(control_store=control_store)
         self._on_refresh_master: Callable[[date], tuple[int, int]] | None = None
         self._on_weekly_dividend_reconcile: Callable[[date], object] | None = None
@@ -231,6 +234,11 @@ class DataLakeWaveScheduler:
         )
         self._is_eod_signal_emitted = hooks.is_eod_signal_emitted
         self._on_tier2_degraded_alert = hooks.on_tier2_degraded_alert
+        if hooks.refetch_instrument is not None and not self._custom_dq_gate:
+            self._dq_gate = LakeDQGateService(
+                control_store=self._store,
+                refetch_instrument=hooks.refetch_instrument,
+            )
         return self
 
     def with_empty_suspect_policy(
@@ -509,10 +517,7 @@ class DataLakeWaveScheduler:
         if part.is_empty() or not {"instrument_id", "ex_date"}.issubset(part.columns):
             return None
         if div_key == "etf_dividend" and "div_proc" in part.columns:
-            part = part.filter(
-                pl.col("div_proc").is_null()
-                | (pl.col("div_proc").cast(pl.String).str.strip_chars() == "实施")
-            )
+            part = filter_implemented_etf_dividends(part)
         return part.select("instrument_id", "ex_date").drop_nulls()
 
     def _commit_frame(
@@ -669,7 +674,6 @@ class DataLakeWaveScheduler:
                         target_date is None
                         or wm.latest_business_date is None
                         or wm.latest_business_date < target_date
-                        or wm.status in {"failed", "empty_suspect"}
                     )
                 ):
                     target_datasets.append(wm.dataset_key)

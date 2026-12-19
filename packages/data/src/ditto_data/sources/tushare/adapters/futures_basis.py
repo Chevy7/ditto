@@ -21,7 +21,7 @@ Per ``local-214`` D3 / T2.4:
 from __future__ import annotations
 
 from bisect import bisect_right
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Final
@@ -99,7 +99,7 @@ def _count_remaining_trading_days(
     trade_date: date,
     delist_date: date,
     *,
-    sorted_open_dates: list[date] | None,
+    sorted_open_dates: Sequence[date] | None,
 ) -> int:
     """Count open trading days strictly after ``trade_date`` up to ``delist_date``."""
     if delist_date <= trade_date:
@@ -120,19 +120,74 @@ def _count_remaining_trading_days(
     return count
 
 
+def _attach_roll_day_flag(
+    joined: pl.DataFrame,
+    prior_dominant_contracts: Mapping[str, str] | None,
+) -> pl.DataFrame:
+    """Attach boolean ``is_roll_day`` using batch shift and optional prior contract."""
+    prior_map = {
+        str(k).strip().upper(): str(v).strip().upper()
+        for k, v in (prior_dominant_contracts or {}).items()
+        if k and v
+    }
+    prev_in_batch = pl.col("dominant_contract").shift(1).over("product")
+    working = joined
+    if prior_map:
+        prior_series = pl.Series(
+            "_prior_dom",
+            [
+                prior_map.get(str(prod).strip().upper())
+                for prod in joined.get_column("product").to_list()
+            ],
+            dtype=pl.String,
+        )
+        working = working.with_columns(prior_series)
+        prev_contract = pl.coalesce(prev_in_batch, pl.col("_prior_dom"))
+    else:
+        prev_contract = prev_in_batch
+    is_roll_expr = (
+        prev_contract.is_not_null()
+        & pl.col("dominant_contract").is_not_null()
+        & (pl.col("dominant_contract") != prev_contract)
+    ).fill_null(False)
+    out = working.with_columns(is_roll_expr.cast(pl.Boolean).alias("is_roll_day"))
+    return out.drop("_prior_dom") if "_prior_dom" in out.columns else out
+
+
+def _compute_dte_series(
+    joined: pl.DataFrame,
+    *,
+    delist_by_contract: Mapping[str, date],
+    sorted_open_dates: Sequence[date] | None,
+    fallback_days: int,
+) -> pl.Series:
+    dte_values: list[int] = []
+    for row in joined.select("trade_date", "dominant_contract").iter_rows(named=True):
+        td = row["trade_date"]
+        contract = str(row["dominant_contract"] or "").strip().upper()
+        delist = delist_by_contract.get(contract)
+        if isinstance(td, date) and isinstance(delist, date):
+            dte_values.append(
+                _count_remaining_trading_days(
+                    td, delist, sorted_open_dates=sorted_open_dates
+                )
+            )
+        else:
+            dte_values.append(fallback_days)
+    return pl.Series("days_to_expiry", dte_values, dtype=pl.Int32)
+
+
 class FuturesBasisTushareAdapter(BaseTushareAdapter):
     """Fetch CFFEX IF/IC/IM/IH continuous contracts and derive annualized spot basis."""
 
     def _fetch_cffex_delist_dates(self) -> dict[str, date]:
         """Query ``fut_basic(exchange='CFFEX')`` for contract ``delist_date`` map."""
-        try:
+        with tushare_fetch_error_handler("futures_basis:delist", "fut_basic"):
             raw = self._client.query(
                 api_name="fut_basic",
                 fields="ts_code,delist_date",
                 exchange="CFFEX",
             )
-        except Exception:
-            return {}
         if raw.is_empty() or not {"ts_code", "delist_date"}.issubset(raw.columns):
             return {}
         parsed = raw.select(
@@ -156,7 +211,9 @@ class FuturesBasisTushareAdapter(BaseTushareAdapter):
         empty = pl.DataFrame(
             schema={"trade_date": pl.Date, "_mapping_contract": pl.String}
         )
-        try:
+        with tushare_fetch_error_handler(
+            f"futures_basis:{continuous_ts_code}", "fut_mapping"
+        ):
             raw = self._client.query(
                 api_name="fut_mapping",
                 fields="ts_code,trade_date,mapping_ts_code",
@@ -164,8 +221,6 @@ class FuturesBasisTushareAdapter(BaseTushareAdapter):
                 start_date=compact_start,
                 end_date=compact_end,
             )
-        except Exception:
-            return empty
         if raw.is_empty() or not {"trade_date", "mapping_ts_code"}.issubset(
             raw.columns
         ):
@@ -192,6 +247,7 @@ class FuturesBasisTushareAdapter(BaseTushareAdapter):
         spot_index_daily: pl.DataFrame,
         days_to_expiry: int = _DEFAULT_TRADING_DAYS_TO_EXPIRY,
         open_dates: Sequence[date] | None = None,
+        prior_dominant_contracts: Mapping[str, str] | None = None,
     ) -> pl.DataFrame:
         """Fetch dominant continuous futures quotes and join with spot index closes."""
         if days_to_expiry <= 0:
@@ -287,34 +343,17 @@ class FuturesBasisTushareAdapter(BaseTushareAdapter):
         if joined.is_empty():
             return pl.DataFrame(schema=_FUTURES_BASIS_SCHEMA)
 
-        # Compute exact days_to_expiry per row using fut_basic delist_date + calendar.
-        dte_values: list[int] = []
-        for row in joined.select("trade_date", "dominant_contract").iter_rows(
-            named=True
-        ):
-            td = row["trade_date"]
-            contract = str(row["dominant_contract"] or "").strip().upper()
-            delist = delist_by_contract.get(contract)
-            if isinstance(td, date) and isinstance(delist, date):
-                dte_values.append(
-                    _count_remaining_trading_days(
-                        td, delist, sorted_open_dates=sorted_open_dates
-                    )
-                )
-            else:
-                dte_values.append(days_to_expiry)
-
-        prev_contract = pl.col("dominant_contract").shift(1).over("product")
-        is_roll_expr = (
-            prev_contract.is_not_null()
-            & pl.col("dominant_contract").is_not_null()
-            & (pl.col("dominant_contract") != prev_contract)
-        ).fill_null(False)
+        dte_series = _compute_dte_series(
+            joined,
+            delist_by_contract=delist_by_contract,
+            sorted_open_dates=sorted_open_dates,
+            fallback_days=days_to_expiry,
+        )
+        with_roll = _attach_roll_day_flag(joined, prior_dominant_contracts)
 
         return (
-            joined.with_columns(
-                pl.Series("days_to_expiry", dte_values, dtype=pl.Int32),
-                is_roll_expr.cast(pl.Boolean).alias("is_roll_day"),
+            with_roll.with_columns(
+                dte_series,
                 (pl.col("futures_close") - pl.col("spot_close")).alias("basis"),
             )
             .with_columns(

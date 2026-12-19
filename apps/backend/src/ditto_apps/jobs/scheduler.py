@@ -25,7 +25,12 @@ from typing import Any, Final, Literal
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
-from ditto_application.data_lake_waves import WAVE_DEFINITIONS, WaveName
+from ditto_application.data_lake_waves import (
+    WAVE_DEFINITIONS,
+    WEEKLY_SCHEDULE_HOUR_SHANGHAI,
+    WaveName,
+    wave1_failure_blocks_wave2,
+)
 from ditto_application.exceptions import IntradayQuotesUnavailableError
 from ditto_application.processes.alerts import (
     AlertDispatchOutcome,
@@ -64,27 +69,6 @@ DEFAULT_DISK_MIN_FREE_BYTES: Final[int] = 2 * 1024 * 1024 * 1024  # 2 GiB
 DEFAULT_HEARTBEAT_MAX_AGE_SECONDS: Final[int] = 180
 DEFAULT_MAX_AUTO_RETRIES: Final[int] = 3
 DEFAULT_RETRY_BACKOFF_SECONDS: Final[tuple[float, ...]] = (300.0, 900.0, 1800.0)
-_WAVE1_CORE_DATASETS: Final[frozenset[str]] = frozenset(
-    {"equity_daily", "equity_daily_basic"}
-)
-
-
-def _wave1_failure_blocks_wave2(failed_datasets: object) -> bool:
-    """
-    Return whether a failed ``wave1`` blocks downstream ``wave2`` catch-up.
-
-    Per ``local-214`` D2.5: a non-core single-table failure in ``wave1`` (e.g.
-    ``index_futures_basis`` or ``macro_cn_macro``) does NOT block ``wave2``
-    after sleep wakeup; core price/valuation failures (``equity_daily`` /
-    ``equity_daily_basic``) or unknown/crashed wave1 runs (empty list) still
-    defer ``wave2``.
-    """
-    if not isinstance(failed_datasets, (list, tuple, set, frozenset)):
-        return True
-    normalized = {str(ds) for ds in failed_datasets if ds}
-    if not normalized:
-        return True
-    return bool(normalized & _WAVE1_CORE_DATASETS)
 
 
 _CLOCK_DRIFT_WAKEUP_SECONDS: Final[float] = 60.0
@@ -338,7 +322,7 @@ def _collect_blocked_wave2_dates(
             failed_ds = (
                 entry.get("failed_datasets") if isinstance(entry, dict) else None
             )
-            if _wave1_failure_blocks_wave2(failed_ds):
+            if wave1_failure_blocks_wave2(failed_ds):
                 blocked_dates.add(target_iso)
     return blocked_dates
 
@@ -488,7 +472,7 @@ class EmbeddedWaveScheduler:
             self._run_scheduled_wave,
             trigger=CronTrigger(
                 day_of_week="sat",
-                hour=7,
+                hour=WEEKLY_SCHEDULE_HOUR_SHANGHAI,
                 minute=0,
                 timezone=SHANGHAI_TZ,
             ),
@@ -788,7 +772,7 @@ class EmbeddedWaveScheduler:
                     outcomes.append(outcome)
                     caught_up.append(wave)
                     if wave == "wave1":
-                        if outcome.status == "failed" and _wave1_failure_blocks_wave2(
+                        if outcome.status == "failed" and wave1_failure_blocks_wave2(
                             outcome.failed_datasets
                         ):
                             blocked_wave2_dates.add(item_iso)

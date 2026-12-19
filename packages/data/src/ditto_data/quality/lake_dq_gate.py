@@ -21,6 +21,7 @@ from typing import Any, Final, cast
 import polars as pl
 import yaml
 
+from ditto_data.lake.corporate_events import filter_implemented_etf_dividends
 from ditto_data.lake.schemas import validate_and_align_frame
 from ditto_data.quality.adj_quarantine import (
     AdjJumpAnomaly,
@@ -240,11 +241,7 @@ EXPECTED_NON_NULL_SLAS: Final[dict[str, tuple[ColumnNonNullSla, ...]]] = {
         ColumnNonNullSla(
             "ex_date",
             0.95,
-            lambda df: (
-                df.filter(pl.col("div_proc").is_null() | (pl.col("div_proc") == "实施"))
-                if "div_proc" in df.columns
-                else df
-            ),
+            filter_implemented_etf_dividends,
             "implemented etf_dividend ex_date (proposals allow null ex_date)",
         ),
         ColumnNonNullSla("div_cash", 0.95),
@@ -359,11 +356,13 @@ class LakeDQGateService:
         business_checker: BusinessChecker | None = None,
         rules_dir: Path | None = None,
         refetch_instrument: Callable[[str], pl.DataFrame] | None = None,
+        etf_refetch_instrument: Callable[[str], pl.DataFrame] | None = None,
     ) -> None:
         self._store = control_store
         self._business = business_checker or BusinessChecker()
         self._rules_dir = rules_dir
         self._refetch_instrument = refetch_instrument
+        self._etf_refetch_instrument = etf_refetch_instrument
         self._default_rules_cache: dict[str, list[dict[str, Any]]] = {}
 
     def _load_default_business_rules(self, dataset_key: str) -> list[dict[str, Any]]:
@@ -478,13 +477,18 @@ class LakeDQGateService:
         )
         if dataset_key in {"equity_daily", "etf_daily"} and not is_fuyao_equity:
             adj_col = "adj_factor" if dataset_key == "equity_daily" else "fund_adj"
+            effective_refetch = (
+                self._refetch_instrument
+                if dataset_key == "equity_daily"
+                else self._etf_refetch_instrument
+            )
             q_result = quarantine_adj_factor_jumps(
                 aligned,
                 dataset_key=dataset_key,
                 prior_frame=prior_frame,
                 dividend_ex_dates=dividend_ex_dates,
                 adj_col=adj_col,
-                refetch_instrument=self._refetch_instrument,
+                refetch_instrument=effective_refetch,
                 control_store=self._store,
             )
             aligned = q_result.frame
