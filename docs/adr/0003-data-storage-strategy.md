@@ -1,6 +1,6 @@
 # 0003 - Data Storage Strategy
 
-Status: Accepted
+Status: Superseded by [ADR 0021](0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) & [ADR 0024](0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
 
 Date: 2024-01-01（2026-11-17 修订：local-050 规范数据发布；此前 #396 移除 DuckDB 查询轨）
 
@@ -48,7 +48,7 @@ We adopt a **hybrid storage approach**:
 
 ### 不可变规范发布（2026-11-17，local-050）
 
-源观察与规范消费版本承担不同职责。显式准备任务固定来源集合、身份映射、规则和代码/环境，完成业务检查后发布；运行固定已完成版本并直接读取 Parquet，不隐式重放来源。无满足范围的版本时返回“先准备数据”。生产迁移及验收状态以 [local-050](../evidence/734-local-handoff/local-tickets/local-050.md) 为准，不以本 ADR 表示全部消费者已切换。
+源观察与规范消费版本承担不同职责。显式准备任务固定来源集合、身份映射、规则和代码/环境，完成业务检查后发布；运行固定已完成版本并直接读取 Parquet，不隐式重放来源。无满足范围的版本时返回“先准备数据”。生产迁移及验收状态以 `local-050` 为准，不以本 ADR 表示全部消费者已切换。
 
 首版由一个构建/发布锁保护，分区文件和清单按实际内容寻址、不可覆盖；文件落盘并校验完成后，短 SQLite 事务登记版本并切换对应范围的当前指针。失败可以留下不可见孤儿，不能暴露半版本或破坏当前版本。更新重建完整受影响分区，内容未变的文件共享；不能证明局部等价时扩大重建。
 
@@ -116,4 +116,4 @@ state_root/canonical/
 ## References
 
 - Design docs: `docs/design/02_data_design.md`
-- [数据层精简审阅](../data/data-layer-review-2026-10.md)（D11：移除无消费者的 DuckDB 第三查询轨）
+- 数据层精简审阅（历史归档 `data-layer-review-2026-10.md`）（D11：移除无消费者的 DuckDB 第三查询轨）

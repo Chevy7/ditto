@@ -1,33 +1,31 @@
-# Python
+# Python & virtual environments
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
-.Python
 *.egg-info/
-.eggs/
-*.egg
-
-# Virtual environments
-.pixi/
-venv/
 .venv/
-env/
 
-# IDE
+# IDE & Editors
 .idea/
 .vscode/
 *.swp
 *.swo
 
-# Testing
+# Testing, caches & reports
+.cache/
 .pytest_cache/
+.ruff_cache/
+.hypothesis/
+.tach/
 .coverage
+.coverage.*
 coverage.json
 coverage.xml
 htmlcov/
-.tox/
-.nox/
+test-results/
+playwright-report/
+tests/
 **/tests/
 
 # Build artifacts
@@ -35,35 +33,27 @@ dist/
 build/
 *.whl
 
-# Documentation and non-runtime monorepo surfaces
+# Non-runtime monorepo surfaces (note: pre-built apps/web/dist/ IS included)
 docs/
+scripts/
+tooling/
+contracts/
+node_modules/
+apps/web/*
+!apps/web/dist/
 .agents/
 .codex/
 .zcode/
+.impeccable/
+.worktrees/
 .github/
-apps/web/*
-!apps/web/dist/
-artifacts/
-contracts/
-node_modules/
-tooling/
+.pre-commit-config.yaml
 
-# Local config (sensitive)
+# Local config, runtime data & secrets
 .env
-.env.local
+.env.*
 *.secret
 .secrets/
-
-# Git
-.git/
-.gitignore
-
-# Docker
-Dockerfile*
-docker-compose*.yml
-.docker/
-
-# Development files
 *.log
 *.tmp
 *.temp
@@ -71,11 +61,13 @@ logs/
 data/
 state/
 
+# Git & Dockerfiles
+.git/
+.gitignore
+Dockerfile*
+docker-compose*.yml
+.docker/
+
 # OS
 .DS_Store
 Thumbs.db
-
-# Pre-commit
-.pre-commit-config.yaml
-
-.cache/

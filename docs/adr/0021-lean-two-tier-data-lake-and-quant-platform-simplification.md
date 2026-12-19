@@ -1,6 +1,6 @@
 # 0021 - 极简两层数据湖、双时相业务时间 PIT 与个人量化平台四层瘦身架构
 
-**状态**：Accepted
+**状态**：Accepted（存储目录与工具链细节由 [ADR 0022](0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) 与 [ADR 0024](0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) 升级为五域三 SQLite + 单包原生 `tach`）
 
 **日期**：2026-12-10
 
@@ -103,4 +103,4 @@
 - 数据层 v2 完整架构与运行规格：[2026-12-10-ditto-data-layer-v2-architecture.md](../design/2026-12-10-ditto-data-layer-v2-architecture.md)
 - Workstation UI/UX v2 前后端融合蓝图：[2026-12-10-ditto-workstation-ui-v2-blueprint.md](../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md)
 - 工程底座、AI Coding Harness、CI/CD 与测试现代化蓝图：[2026-12-11-ditto-engineering-devops-blueprint.md](../design/2026-12-11-ditto-engineering-devops-blueprint.md)
-- 本地执行总纲规格与分期子票：[local-173](../evidence/734-local-handoff/local-tickets/local-173.md)（前置工程止血 [local-179](../evidence/734-local-handoff/local-tickets/local-179.md)、业务与工程切片 [local-174](../evidence/734-local-handoff/local-tickets/local-174.md)–[local-178](../evidence/734-local-handoff/local-tickets/local-178.md)、原生工具链跃迁 [local-180](../evidence/734-local-handoff/local-tickets/local-180.md)，已吸收合流原 [local-058](../evidence/734-local-handoff/local-tickets/local-058.md)）
+- 本地执行总纲规格与分期子票：`local-173`（前置工程止血 `local-179`、业务与工程切片 `local-174`–`local-178`、原生工具链跃迁 `local-180`，已吸收合流原 `local-058`）

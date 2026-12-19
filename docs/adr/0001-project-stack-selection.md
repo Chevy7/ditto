@@ -1,6 +1,6 @@
 # 0001 - Project Stack Selection
 
-Status: Accepted（工具链于 2026-09-06 按 #101 修订）
+Status: Superseded by [ADR 0022](0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md)（Prefect 已退役改用嵌入式 APScheduler 3.11，Python 升至 3.13）
 
 Date: 2024-01-01
 

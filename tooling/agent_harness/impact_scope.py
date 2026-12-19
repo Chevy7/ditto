@@ -16,7 +16,7 @@ from tach import extension as tach_ext
 SCAN_ROOTS = ("packages", "apps/backend", "tooling", "scripts", "tests")
 _EXCLUDES_S = (
     "**/__pycache__/**,.venv/**,build/**,dist/**,node_modules/**,.git/**,.cache/**,"
-    "data/**,state/**,apps/web/**,docs/**,artifacts/**,contracts/**,config/**,"
+    "data/**,state/**,apps/web/**,docs/**,contracts/**,config/**,"
     "deploy/**,logs/**,test-results/**,.pytest_cache/**,.ruff_cache/**,.hypothesis/**"
 )
 _DYNAMIC_CALLS = frozenset({"import_module", "__import__"})

@@ -1,9 +1,9 @@
 # Ditto 分层、模块化、命名与抽象层级规范
 
-> 日期：2026-05-04
+> 日期：2026-05-04（2026-12-19 同步 ADR 0021–0024 单包 `tach`、嵌入式调度与五域存储基线）
 > 状态：Accepted
 > 适用对象：后续 agent、个人开发者、架构审查者
-> 关联材料：`AGENTS.md`、各包 `AGENTS.md`、`tach.toml`、`docs/reviews/audit/2026-04-24-current-full-project-audit.md`
+> 关联材料：`AGENTS.md`、各包 `AGENTS.md`、`tach.toml`、`docs/adr/README.md`
 
 ## 1. 目的
 
@@ -67,9 +67,9 @@ analysis 当前实现 research dataset control-plane、validation（Walk-Forward
 | `risk` | 风险管理平面 | 盘前/盘后风控、约束、暴露度、回撤 | 策略决策、回测运行、数据存储 |
 | `execution` | 交易执行平面 | 订单、成交、券商网关、费用、审计 | 回测运行、数据源适配、HTTP/CLI |
 | `backtest` | 回测引擎平面 | 回测 runtime、step chain、绩效统计 | 数据源适配、HTTP/CLI、真实券商 |
-| `analysis` | 研究分析平面 | research dataset control-plane、validation（Walk-Forward/DSR/PBO）、research judgments/plans/reviews 与独立研究存储 | 被生产包导入、承担调度 |
+| `analysis` | 研究分析平面 | research dataset control-plane、validation（Walk-Forward/DSR/PBO）、review_cockpit（四腿归因/Brinson）与研究判断/计划/复盘 | 被生产包导入、承担调度 |
 | `application` | 用例编排与组合平面 | commands/queries/processes、对象装配、跨平面用例 | 核心领域规则、物理 I/O 细节、传输协议 |
-| `apps` | 传输适配平面 | FastAPI、CLI、Prefect job、请求响应模型、DI composition root | 业务计算、数据读写实现、引擎内部逻辑 |
+| `apps` | 传输适配平面 | FastAPI、CLI、嵌入式 APScheduler 作业、请求响应模型、DI composition root | 业务计算、数据读写实现、引擎内部逻辑 |
 
 ### 3.2 垂直调用与水平平面
 
@@ -185,8 +185,8 @@ contracts/models
 
 - `research` 负责研究数据集语义、不可变 artifact 服务与研究判断/次日计划/期间复盘持久化，不成为 Data catalog 的替代品。
 - `validation` 提供零 I/O 防过拟合统计原语（Walk-Forward 切分、DSR、CSCV PBO）；调度仍在 application。
-- 生产域包禁止依赖 analysis；application 仅 research query/facade/DI wiring 与双速回测编排可使用 analysis；apps 仅 research jobs/api/registry composition 入口可使用 analysis。
-- 研究存储使用独立 SQLite。
+- 生产域包禁止依赖 analysis；application 仅 research/review query/facade/DI wiring 与双速回测编排可使用 analysis；apps 仅 research jobs/api/registry composition 入口可使用 analysis。
+- 活跃研究判断、计划、复盘与配方状态按 ADR 0024 统一持久化于 RPO=0 的 `workstation/workstation.sqlite`（不散落独立 SQLite 文件）。
 
 ### 4.5 Capability Packages（Strategy/Portfolio/Risk/Execution/Backtest）
 
@@ -250,7 +250,7 @@ application 编排能力包；apps 暴露 application 并负责装配。
 
 - HTTP request/response DTO。
 - CLI 参数解析。
-- Prefect task/job 入口。
+- 嵌入式 APScheduler 定时波次与后台作业入口。
 - 调用 application facade/command。
 - 把领域错误映射成 HTTP/CLI/job 响应。
 
@@ -265,7 +265,7 @@ application 编排能力包；apps 暴露 application 并负责装配。
 组合根规则：
 
 - `apps.registry/**` 是 DI composition root，允许直接导入具体能力包实现来完成 provider 装配。
-- 普通 `api/`、`cli/`、`jobs/flows/`、`jobs/tasks/` 应调用 `application` facade、command 或 process，不直接导入能力包实现。
+- 普通 `api/`、`cli/`、`jobs/` 应调用 `application` facade、command 或 process，不直接导入能力包实现。
 - `jobs/context.py` 只保留 Data Quality 引擎查找所需的窄豁免；新增豁免必须同步更新架构 smell guard 和测试。
 - 非 registry 的能力包直连由 `check_apps_non_registry_capability_imports` 机器门禁守住。
 

@@ -139,7 +139,7 @@ Color is business language and must never mix across semantic domains (`tokens-d
 - `○` Original plan (`--brand-accent`) · `◇` Live calculation (`--status-warn-fg`) · `●` Executed fact (`--text-primary`).
 - Weekly Review plans distinguish `Confirmed deviation` (expanded first), `Waiting as planned` (neutral steady styling — never red/yellow alert), and `Unlinked record`.
 
-## V15 Desktop Shell Architecture & 16-Route Information Architecture
+## V15 Desktop Shell Architecture & 17-Route Information Architecture
 
 ```text
 ┌────┬───────────────────────────────────────────────────────────────────────┐
@@ -161,9 +161,9 @@ Color is business language and must never mix across semantic domains (`tokens-d
   - `⌘K`: command palette with lossless focus restore when closed via `Esc`.
   - `Esc`: layered unwind — closes topmost overlay/popover/quick-chart first, then pops `trail` (`shell-trail-back`) cleanly back to origin context.
   - `?`: shortcut cheatsheet (`G T/M/F/S/B/P/R`, `J/K`, `Space`, `W`, `P`, `[`/`]`, `⌘Enter`).
-- **16 Authoritative Product Routes** (enforced by `apps/web/scripts/audit-route-coverage.mjs`, zero orphan routes):
+- **17 Authoritative Product Routes** (enforced by `apps/web/scripts/audit-route-coverage.mjs`, zero orphan routes):
   - **Today (1)**: `/`
-  - **Markets (4)**: `/markets`, `/markets/screener`, `/markets/watchlist`, `/instruments/$id`
+  - **Markets (5)**: `/markets`, `/markets/screener`, `/markets/watchlist`, `/markets/calendar`, `/instruments/$id`
   - **Research (5)**: `/research/factors`, `/research/strategies`, `/research/strategies/$id`, `/research/backtests`, `/research/backtests/$id`
   - **Portfolio (4)**: `/portfolio/signals`, `/portfolio/accounts`, `/portfolio/review`, `/portfolio/risk`
   - **System (2)**: `/system`, `/system/settings`
@@ -198,6 +198,6 @@ Color is business language and must never mix across semantic domains (`tokens-d
 | Gate | Budget | Verification |
 |---|---|---|
 | Initial Production JS Bundle | ≤ `300 KiB` gzip (largest raw chunk ≤ `500 KiB`) | `task web-build` (`scripts/check-build-budget.mjs`) |
-| Static Contrast & Token Integrity | 1,020+ four-way OKLCH pairs PASS; 0 dead tokens; 16 authoritative routes | `task web-ci` |
+| Static Contrast & Token Integrity | 1,020+ four-way OKLCH pairs PASS; 0 dead tokens; 17 authoritative routes | `task web-ci` |
 | API & Feature Adapter Coverage | ≥ 90% branch coverage on `src/api/**` and `src/features/*/api*` | `task web-ci` (`vitest --coverage`) |
 | WCAG 2.2 AA & System E2E | 0 serious/critical `@axe-core/playwright` violations across Mist + Carbon (× CN/Intl) at `1366×768` & `1536×920` | `uv run --no-sync python -m tooling.dev.system_tests --project chromium` |

@@ -5,5 +5,5 @@
 		"lib": ["ES2023", "DOM"],
 		"types": ["node", "vitest/globals"]
 	},
-	"include": ["*.config.ts", "scripts/**/*.ts", "scripts/**/*.mts"]
+	"include": ["*.config.ts", "scripts/**/*.ts"]
 }

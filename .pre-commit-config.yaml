@@ -21,8 +21,7 @@ repos:
       - id: end-of-file-fixer
         # Evidence JSON is immutable/content-addressed; EOF changes invalidate
         # its recorded SHA-256 identity. Keep JSON validation and secret scans.
-        exclude: >-
-          ^(?:artifacts/acceptance/(?:r2-report(?:\.manifest)?|r2-live-evidence/[^/]+)\.json|docs/evidence/.*\.json)$
+        exclude: ^docs/evidence/.*\.json$
       - id: check-yaml
         args: [--unsafe]
       - id: check-toml

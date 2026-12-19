@@ -38,4 +38,4 @@ See [CONTEXT.md](../../../../CONTEXT.md) for domain definitions of `QueryClock`,
 - Never mutate or delete committed `account_journal_events`; apply corrections/reversals as new append-only events referencing the target event ID. New instrument-bearing events embed immutable `ts_code` alongside `instrument_id`.
 - Cash balance remains non-negative across valid replay streams; external deposits/withdrawals are strictly performance-neutral.
 - `1R` multiples (`mae_r`, `mfe_r`, `realized_r`) compute strictly over trades with `risk_1r > 0` — never blend un-sized trades into the denominator.
-- Runbooks: [backup-restore.md](../../../../docs/runbooks/backup-restore.md) and [r1-daily-operations.md](../../../../docs/runbooks/r1-daily-operations.md).
+- Runbooks: [backup-restore.md](../../../../docs/runbooks/backup-restore.md) and [daily-operations.md](../../../../docs/runbooks/daily-operations.md).

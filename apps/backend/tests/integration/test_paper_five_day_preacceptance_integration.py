@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import cast
 
-import orjson
 from apps.backend.tests.fixtures.paper_five_day_preacceptance import build_evidence
 
 
 def test_paper_five_day_preacceptance_passes_without_duplicates() -> None:
-    repository_root = Path(__file__).parents[4]
     evidence = build_evidence()
 
     assert evidence["result"] == "PASS"
@@ -36,22 +33,3 @@ def test_paper_five_day_preacceptance_passes_without_duplicates() -> None:
     assert evidence["evidence_hash"] == (
         "sha256:3dd6bcea9e27c8653b8295715b19e95f6dc59a18344b6998b8013bc8b8a71aa7"
     )
-
-    artifact_path = (
-        repository_root
-        / "docs"
-        / "evidence"
-        / "personal-workstation"
-        / "20260831-paper-five-day-preacceptance.json"
-    )
-    committed = cast(
-        "dict[str, object]",
-        orjson.loads(artifact_path.read_bytes()),
-    )
-    committed_deterministic = {
-        key: value for key, value in committed.items() if key != "generated_at"
-    }
-    generated_deterministic = {
-        key: value for key, value in evidence.items() if key != "generated_at"
-    }
-    assert committed_deterministic == generated_deterministic

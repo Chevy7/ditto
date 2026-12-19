@@ -73,6 +73,7 @@ def test_isolated_eval_repo_zero_leak_node_modules_isolation_and_disable_skills(
             "docs/evidence/734-local-handoff/local-tickets/local-191.md": (
                 "SECRET TICKET\n"
             ),
+            "docs/tasks/tickets/local-213.md": "SECRET ACTIVE TICKET\n",
         },
     )
     # Untracked host node_modules (must be CoW-cloned, NEVER symlinked)
@@ -108,6 +109,7 @@ def test_isolated_eval_repo_zero_leak_node_modules_isolation_and_disable_skills(
         # Gold patches and handoff evidence must be completely absent
         assert not (wt / "scripts" / "evals").exists()
         assert not (wt / "docs" / "evidence" / "734-local-handoff").exists()
+        assert not (wt / "docs" / "tasks").exists()
         tracked = set(
             git_output(wt, "ls-tree", "-r", "--name-only", "HEAD").splitlines()
         )
@@ -116,6 +118,8 @@ def test_isolated_eval_repo_zero_leak_node_modules_isolation_and_disable_skills(
             or p.startswith("scripts/evals/")
             or p == "docs/evidence/734-local-handoff"
             or p.startswith("docs/evidence/734-local-handoff/")
+            or p == "docs/tasks"
+            or p.startswith("docs/tasks/")
             for p in tracked
         )
         # Gold commit must not be reachable in the isolated repo

@@ -1,6 +1,6 @@
 # 0022 - A+ 个人量化工程封板：单包原生 tach、单运行时 pnpm 10、嵌入式调度与轻量同构交付
 
-**状态**：Accepted
+**状态**：Accepted（`tooling/ ≤15K` 硬卡线由 [ADR 0023](0023-delivery-reliability-closure-and-merge-freeze-retirement.md) 废除；SQLite 库划分与热备默认集由 [ADR 0024](0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) 升级为 `workstation` + `reference` + `lake_catalog`）
 
 **日期**：2026-12-14
 
@@ -80,6 +80,6 @@
 
 ## 相关决策与执行规格
 
-- 总纲执行规格：[local-181](../evidence/734-local-handoff/local-tickets/local-181.md)
-- 五批次细化子票：[local-182](../evidence/734-local-handoff/local-tickets/local-182.md)（Batch 1） · [local-183](../evidence/734-local-handoff/local-tickets/local-183.md)（Batch 2） · [local-184](../evidence/734-local-handoff/local-tickets/local-184.md)（Batch 3） · [local-185](../evidence/734-local-handoff/local-tickets/local-185.md)（Batch 4） · [local-186](../evidence/734-local-handoff/local-tickets/local-186.md)（Batch 5）
+- 总纲执行规格：`local-181`
+- 五批次细化子票：`local-182`（Batch 1） · `local-183`（Batch 2） · `local-184`（Batch 3） · `local-185`（Batch 4） · `local-186`（Batch 5）
 - 前置架构决策：[ADR 0021](0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)

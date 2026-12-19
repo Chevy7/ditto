@@ -1,0 +1,129 @@
+# Ditto 全栈命名、存储 Schema、HTTP 接口契约与深模块架构规范
+
+> **状态**：Accepted（2026-12-19 立宪定案）
+> **定位**：与 [`boundaries-and-abstraction-standards.md`](boundaries-and-abstraction-standards.md)（包级职责分层）互补的全栈**横向设计宪章**，统一约束 Parquet 数据湖、三套纯净 SQLite、FastAPI/OpenAPI 3.1 契约、Python 12 能力包与 React/TypeScript 前端工作台的表/字段命名、量纲后缀、接口语义与深模块（Deep Modules）结构。
+> **对标基线**：OpenBB ODP v4（TET 数据标准化）、Man Group ArcticDB & Polars Lazy（列式下推）、QuantConnect LEAN（复权双模态与五段式决策链）、NautilusTrader（标的微观结构值对象）、Beancount & Portfolio Performance（批次会计、双收益指标与资金守恒）、Google AIP-121/136/140/141/155 + IETF RFC 9457（REST 资源、量纲后缀、错误明细与写幂等）、Feature-Sliced Design (FSD) + TanStack Query v5 `queryOptions`（前端分层与缓存转换）。
+
+---
+
+## 1. 核心通则：零演化后缀与通用语言一致性
+
+1. **禁止固化过程代号（Zero Evolutionary Version / Sprint Suffixes）**：
+   - 领域包、目录、模块文件、公开类、公开函数、SQLite 表名、Parquet 表/列名、REST 子路径、OpenAPI DTO Schema、 Wire `error_code`、React 组件/Hook/QueryKey 以及测试文件名，**一律以持久业务职责命名，严禁携带 `v2`、`v3`、`new`、`legacy` 或冲刺批次代号（如 `n1c`、`n3a`、`s2b`）**。
+   - **唯一合法例外**：① HTTP 顶层版本前缀 `/api/v1/...`；② 一次性离线版本迁移工具（如 `migrate_storage_v2.py`）与明确用于导入旧格式的过渡端点（完成迁移后即退役）。
+2. **领域通用语言同源（Ubiquitous Language）**：
+   - 源码标识符严格对齐 [`CONTEXT.md`](../../CONTEXT.md) 与 [ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)：五域存储统一使用 `lake`、`reference`、`workstation`、`lake_catalog`、`runtime`（淘汰历史遗留的 `metadata`、`ditto_db`、`trading_db`、`state_control` 混称）；策略统一 `StrategySpec`（3 态 `draft | active | archived`）；三账户统一 `Model | Paper | Manual`；业务查询时钟统一 `QueryClock(as_of_date, phase)`。
+3. **跨栈唯一物理量纲与后缀铁律（对齐 Google AIP-140 / AIP-141）**：
+
+   | 物理/金融维度 | 全栈唯一标准单位 | 强制后缀 / 命名规则 | 严禁出现的反模式 |
+   | --- | --- | --- | --- |
+   | **无量纲比例 / 收益率 / 费率 / 权重 / 涨跌幅** | **`0..1` 小数**（如 `14.8%` 存/传 `0.148`） | **`*_rate`、`*_ratio`、`*_weight`、`*_yield`、`*_margin`**（如 `change_rate`, `price_limit_rate`, `trailing_stop_rate`, `breadth_min_ratio`, `turnover_rate`） | ❌ **严禁把 `0..1` 小数命名为 `*_pct`**；<br>❌ 严禁同一接口/存储内混用 `0..1` 与 `0..100` 金融比率 |
+   | **基点（Basis Points）** | **`1e-4`**（`1 bps = 0.01% = 0.0001`） | **`*_bps`**（如 `slippage_bps`, `cost_bps`） | ❌ 不带单位的模糊 `slippage` |
+   | **百分点差（Percentage Points）** | **`1e-2` 差值**（如超额 `+2.35` 个百分点） | **`*_pp`**（如 `excess_return_pp`） | ❌ 与相对涨跌幅 `*_rate` 混用 |
+   | **任务完成进度（非金融百分比）** | **`0..100` 百分数** | 仅限 **`progress_pct`** | ❌ 将金融指标传 `0..100`（UI 展示层自行格式化 `%`） |
+   | **货币金额 / 价格 / 市值** | **人民币元（CNY）**（外币/贵金属标明原币种） | Parquet 计算层 `Float64`；SQLite 账本/计划/目标价与精确 API 统一 **`TEXT`/`string` 定点 `Decimal`**；跨币种/消歧加 `*_cny` | ❌ 原样落盘“万元/千元”；<br>❌ 价格列挂 `_pct`（如 `cost_5pct` → 须用 `chip_cost_p05`）；<br>❌ 账本与委托价使用二进制 `float`/`REAL` |
+   | **股数 / 基金份额** | **股（Shares）/ 份（Units）** | 复数 **`*_shares` / `*_units`**（离散委托整股用 `Int64`/`int`） | ❌ 原样落盘“手/万股”；<br>❌ 单复数混用（`total_share` vs `total_shares`）或误用 `*_vol` 指代股本 |
+   | **离散计数 / 字节 / 时长** | 个 / Bytes / 毫秒 / 交易日 | **`*_count: Int64`** · **`*_bytes: Int64`** · **`*_ms`** · **`*_days`** | ❌ `holder_num: Float64`、`company_num` |
+   | **布尔标志** | Boolean（SQLite `INTEGER CHECK IN (0,1)`） | **`is_*` / `has_*` / `can_*`** | ❌ 裸动词/名词布尔（`need_pit` → `is_pit_revised`） |
+
+---
+
+## 2. 存储层规范：Parquet 数据湖与三套纯净 SQLite
+
+### 2.1 Parquet 黄金数据湖表与字段设计（OpenBB TET + ArcticDB/Polars Lazy + LEAN 双价模态）
+
+1. **三段式表名契约 `<domain>_<entity>_<grain>`**：
+   - **`<domain>`**：`eq`（A 股个股）、`etf`（场内基金）、`idx`（宽基/行业/全球指数）、`fut`（股指期货）、`cb`（可转债）、`rate`（利率与交易所逆回购）、`fin`（财务报表与业绩）、`corp`（公司行为与股东事件）、`ref`（分类区间参考）、`macro`（主权宏观经济指标）、`mkt`（跨市场汇率与大宗现货）。
+   - **`<entity>`**：客观英文业务名词，严禁主观词（`smart_*`）、上游产品名（`alfred`）或将单一证券代码写死在多品种表名中（使用 `rate_exchange_repo_daily` 而非 `rate_repo_gc001_daily`）。
+   - **`<grain>`**：`_daily`、`_weekly`、`_monthly`、`_pit`、`_ttm`、`_events`、`_intervals`。凡全史规模 `> 50` 万行的增长型表（含 `idx_valuation_daily`）一律按年分区（`{year}.parquet`），开启 Parquet 列统计信息（`statistics=True`、`row_group_size = 131_072`）并按时间主序确定性排序。
+2. **标准金融英文列名与 `LakeFieldContract` 上游血缘溯源（零拼音、零上游错译）**：
+   - 数据湖是面向上层因子 DSL、回测与分析的唯一标准 Schema，**严禁将中文拼音缩写（`rzye`、`fd_amount`、`cyq`）、上游拼写错误（`exalter`、`imp_anndate`）或超长晦涩缩写（`c_pay_acq_const_fiolta`）带入 Parquet 列名**。
+   - 采集层遵循 **OpenBB TET 分离模式**：`SourceExtractor` 仅负责分页、限流退避与代理静默吞列检测（`UPSTREAM_FIELD_OMITTED`）；字段映射、单位换算与 L1 校验统一由 `ditto_data/lake/schemas.py` 中的声明式 **`LakeFieldContract`** 驱动：
+     - 强制 **`strict=True`** 类型转换（禁止 `strict=False` 将坏字符串静默转 `NULL`）与枚举列（`board`、`statement_type`、`limit_type`、`trade_direction`）允许值集合校验；
+     - 复合自然主键**严禁包含 `Float64` 浮点列**；合法可空自然键列须显式登记并在增量 anti-join 时启用 `nulls_equal=True`；
+     - 写入 Parquet 时将 `{vendor_endpoint, vendor_field, vendor_scale, dimension}` 自动注入 **Apache Arrow Field Metadata**，并单源生成因子字段字典与 [`data-manual.md`](../../packages/data/docs/data-manual.md)，实现零磁盘副本膨胀的 100% 上游字段可追溯性。
+3. **标准业务日期列名**：
+   - 市场交易日 `trade_date` · 宏观/指数观测日 `obs_date` · 财报会计期末 **`period_end_date`**（禁止与登记日/截止日混称 `end_date`）· 股东/权益登记日 `record_date` · 进展截止/到期日 `cutoff_date` / `expiration_date` · 首次/最新/实施公告日 `first_ann_date` / `ann_date` / `imp_ann_date` · 除权除息日 `ex_date` · 解禁日 `unlock_date` · PIT 首次可见日 `available_date`。
+4. **双层读取引擎（2 年 `LakeHotCache` + 多年 `pl.scan_parquet` 懒下推）**：
+   - `LakeHotCache`（进程内代际锚定 LRU）仅缓存**近 2 个活跃年份分区与小型参考/事件单文件表**，服务日常高频 UI 毫秒级响应；
+   - 跨多年历史回测与因子面板评估一律由因子 AST 提取精确依赖列集合，通过 **`pl.scan_parquet(paths)`** 将列裁剪（Projection Pushdown）与日期/标的谓词下推（Row-Group Statistics Pruning）直达 Parquet 读取器，杜绝 16 年全列解压冲垮内存缓存。
+5. **复权与真实价格双模态契约（对齐 QuantConnect LEAN `DataNormalizationMode`）**：
+   - 因子与选股面板必须同时提供两套语义明确的价格序列：
+     - **`eq.open/high/low/close/vwap`（及 `etf.*`）**：基于截至 `QueryClock` 已知复权因子的连续后复权序列（专供收益率、动量、均线、波动率等相对变化算子）；
+     - **`eq.raw_open/raw_close`（及 `etf.raw_close`、`cb.raw_close`）**：历史当日交易所真实未复权成交价（专供 A 股面值退市排雷 `eq.raw_close >= 2.0`、未复权筹码成本对比 `eq.raw_close / eq.weighted_avg_cost`、可转债双低值与真实手数资金门槛判断）；
+   - 订单撮合、手数离散化、保证金占用与三账户账本重放**严格只允许使用未复权实价（`Raw`）配合显式公司行为事件**。
+
+### 2.2 三套纯净 SQLite 表设计规范（`reference` · `lake_catalog` · `workstation`）
+
+1. **严格按 RPO 归属分库，禁止跨界寄居**：
+   - `reference/reference.sqlite`（RPO=0）：仅存放 `instrument_master`、`instrument_alias`、`trading_calendar`；
+   - `catalog/lake_catalog.sqlite`（可重建）：仅存放数据湖代际、水位、摄取记录、DQ 异常与漂移审计；
+   - `workstation/workstation.sqlite`（RPO=0）：**仅存放不可再生的用户资产与活跃策略/回测/风控运行记录**，严禁混入可重建编译缓存或已退役旧架构表。
+2. **表与列强约束规范**：
+   - 表名统一使用**复数英文名词 `snake_case`**（如 `strategy_specs`、`eod_signal_packages`、`universes`、`next_day_plans`，零 `_v2`/`_v3` 后缀）；
+   - 所有含证券标的的 RPO=0 用户表必须同时持久化 **`(instrument_id INTEGER NOT NULL, ticker TEXT NOT NULL)`** 双锚点；
+   - 时间戳统一使用 `TEXT` UTC ISO-8601 固定格式（`YYYY-MM-DDTHH:MM:SS.ffffffZ`），业务日期统一 `TEXT`（`YYYY-MM-DD`）；缺失值一律使用 `NULL`，**严禁使用 `TIMESTAMP`/`DATE` 非标亲和类型或 `DEFAULT ''` 空字符串哨兵**；
+   - JSON 载荷列统一以 **`*_json`** 结尾并附带 **`CHECK (json_valid(<col>))`**；凡用于 `WHERE` / `ORDER BY` / `JOIN` 的高频属性（如账本 `trade_date`、`event_type`、`instrument_id` 或 Paper 会话 `account_id`、`status`）必须提升为关系列或 `GENERATED ALWAYS AS (json_extract(...)) STORED/VIRTUAL` 索引列，禁止业务热路径全表扫 JSON；
+   - 所有新建及迁移重建表强制启用 SQLite **`STRICT`** 模式，显式声明外键（连接池强制 `PRAGMA foreign_keys = ON`）；全部 DDL 唯一收敛于顺序 `PRAGMA user_version` 迁移脚本，**严禁业务 Store 类私自执行 `CREATE TABLE IF NOT EXISTS`**。
+
+---
+
+## 3. HTTP 接口与跨栈契约规范（Google AIP + RFC 9457）
+
+1. **URL 资源拓扑与单一版本前缀**：
+   - 版本号仅存在于顶层 `/api/v1/...`，子路径、DTO 类名与错误码严禁再嵌 `v2`/`v3`；
+   - 顶层业务域收敛为正交复数/领域根：`/api/v1/{today, markets, instruments, research, strategies, strategy-portfolios, backtests, portfolio, system}`（基础设施探针 `/healthz`、`/readyz` 位于根路径并标记 `tags=["system"]`；不在 OpenAPI 暴露与单进程静态 SPA 冲突的 `GET /`）；
+   - 严禁同域单复数双树并存（统一 `/markets/*`、`/portfolio/reviews/*`、`/portfolio/accounts/{account_id}/*`）。
+2. **HTTP 方法、自定义动作与状态码纪律**：
+   - 单资源与有界过滤查询一律用 `GET`；仅复杂结构化分析载荷（如多因子公式评估、组合情景压力重算、批量行情矩阵）使用 `POST /.../query` 或明确计算子资源（返回 `200 OK`）；
+   - 资源状态流转动作采用 `POST /.../{id}/<kebab-verb>`（如 `/activate`、`/archive`、`/cancel`），非写入预演统一采用 `POST /.../preview`（废除 `:preview` 冒号混用）；
+   - 同步新建资源返回 `201 Created`；启动异步后台作业（回测运行、全湖冷启动）返回 `202 Accepted`；删除资源统一返回 `200 OK` + `APIResponse[DeleteReceipt]`（`{deleted_id: str, deleted: Literal[True]}`）；
+   - 所有改变状态的非幂等写接口（账本记账/冲正、交割单导入、信号确认/分笔录单、Paper 订单、回测触发）统一通过标准 HTTP 请求头 **`Idempotency-Key`** 传递幂等键。
+3. **身份、PIT `QueryClock`、DTO 命名与 RFC 9457 错误明细**：
+   - **身份字段统一**：证券标的全接口统一 `instrument_id: int` + `ticker: str`（规范展示代码如 `"600519.SH"`，**严禁在 HTTP DTO 暴露供应商列名 `ts_code` 或混用 `standard_ticker` / `instrument_code` / `symbol_or_id`**）；基准指数统一 `benchmark_code: str`；日期区间统一 `start_date` / `end_date`；
+   - **PIT 时钟统一**：凡读取历史行情、估值、财务、事件、风险、选股、复盘或因子数据的端点，必须统一接收 `QueryClockParams(as_of_date: date, phase: QueryPhase = "POST_CLOSE")`（淘汰 `asof`、`knowledge_cutoff` 三元组及缺 `phase` 的裸 `as_of_date`），并在 `APIResponse.read_semantics` 显式标注 `"pit_asof" | "frozen_snapshot" | "latest_available"`；
+   - **DTO 与 `operationId` 命名**：请求体模型统一后缀 **`*Request`**（淘汰 `*Body` / `*RequestBody` / `*QueryBody`），响应模型统一后缀 **`*Response`**；`APIResponse[...]` 集合泛型一律使用 `list[T]`（严禁 `tuple[T, ...]` 产生 `APIResponse_tuple_*__________`）；`operationId` 严格遵循 `<tag>_<verb>_<resource>`（`^[a-z][a-z0-9_]*$`）；
+   - **错误信封与追踪头**：`ErrorResponse` 保证所有异常分支均输出 `SCREAMING_SNAKE_CASE` 的 `error_code`；`422` 参数校验失败必须在 `ErrorResponse` 中附带兼容 **RFC 9457** 的字段级列表 `errors: list[ValidationFieldError]`（含 JSON Pointer `pointer`、`code`、`detail`）；OpenAPI 标准响应统一声明 `X-Request-ID` 与 `X-Trace-ID` 响应头。
+   - **零僵尸端点纪律**：未接入 Web 工作台、CLI 或外部契约的零消费 HTTP 路由不得保留在 `contracts/openapi/v1.json` 中。
+
+---
+
+## 4. 前后端深模块（Deep Modules）架构规范
+
+### 4.1 后端 Python 12 包深模块与窄接口契约
+
+1. **五域存储单一职责接缝（淘汰跨库巨石 `StateControlStore`）**：
+   - `ditto_data.reference`：`ReferenceStore`（管理 `reference.sqlite`，向只读消费方暴露最小窄接口 `ReferenceReaderPort`）；
+   - `ditto_data.catalog`：`LakeCatalogStore`（管理 `lake_catalog.sqlite`，仅注入摄取、数据湖缓存代际核对与 `/system` 健康巡检）；
+   - `ditto_apps.registry.infra.workstation_storage`：`WorkstationStorageProvider`（绑定 `WorkstationDatabase` 连接池，统一编排 `workstation.sqlite` 顺序迁移；各领域包仅实现针对自身表的窄 Store Adapter）；
+   - `RuntimePaths` 显式独立持有 `(config_root, data_root, state_root, cache_root)`，确保 `--data-root`（Parquet 湖）与 `--state-root`（SQLite WAL 本地 SSD）物理可分离。
+2. **Nautilus 式标的微观结构与 LEAN 五段式策略核心**：
+   - 在 `ditto_kernel` 以不可变 **`InstrumentMicrostructure`** 统一表达全市场交易微观约束：`price_increment: Decimal`（股票 `0.01` / ETF·转债·逆回购 `0.001`）、`min_buy_qty: int`（主板·创业板·北交所·ETF `100` / 科创板 `200` / 可转债 `10`）、`buy_step_qty: int`（主板·创业板·ETF `100` / 科创板·北交所 `1` / 可转债 `10`）、`sell_odd_lot_must_clear: bool`、`settlement_days: int`（股票 `1` / T+0 ETF·转债 `0`），全栈通过唯一纯函数 `round_order_quantity()` 执行手数离散化，禁止各包散写代码前缀分支；
+   - `StrategyDecisionCore` 按纯函数五段管线闭合：`UniverseMask → AlphaRanker → PortfolioConstructor → RiskClamp → TargetDiffExecutionPlanner`，由 Track 1、Track 2、Wave 2 与 Paper 自动跟跑同源调用；
+   - `ditto_portfolio` 以 **Beancount/Portfolio Performance 式 `PositionLot` 批次模型**统一承载持仓成本结转（债转股/配股/送转拆合）与 `财税〔2015〕101号` FIFO 持股期限红利税核算，并强制闭合 **7 项净值守恒等式**。
+3. **`tach.toml` 显式公开接口与异常单根门禁**：
+   - 每个能力包通过 `tach.toml` `[[interfaces]]` 显式白名单暴露领域模型、Port 协议与门面服务，严禁跨包直接导入 `storage.sqlite.*` 叶实现；`ditto_backtest` 与 `ditto_apps` 按子域（`vectorized`/`simulation`/`steps`、`api.routes`/`cli`/`jobs`/`models`/`registry`）建立细粒度 `[[modules]]`；
+   - 全仓自定义异常必须继承所属包根异常并最终归根于 `ditto_kernel.exceptions.DittoError`（由 `tooling/quality/package_hygiene.py` AST 检查机器强制）；
+   - 单模块文件控制在高内聚深模块尺度（常规 `<= 800` 行，超过 `1,000` 行须按正交职责切分）。
+
+### 4.2 前端 React / TypeScript FSD 五层单向流与 `queryOptions` 规范
+
+1. **轻量 FSD 五层单向依赖拓扑（由 `dependency-cruiser.config.mjs` 机器强制）**：
+   ```text
+   src/routes/ (<60 行纯路由挂载 + validateSearch URL 状态契约)
+     ↓
+   src/workflows/ (跨业务域页面编排与工作流串联)
+     ↓
+   src/features/<domain>/ ({api, queries, hooks, stores, components, model})
+     ↓
+   src/entities/ ({instrument, account, query-clock} 跨业务域共享基础领域实体)
+     ↓
+   src/api/ (仅限 transport/errors/compatibility/generated 纯传输基座) + src/components/ui/ + src/lib/
+   ```
+   - **严禁将业务域 API 放入 `src/api/`** 充当跨 feature 后门；**严禁在 `src/components/**` 通用 UI 组件内直接调用 `useQuery` / `useMutation`**。
+   - `src/features/` 目录名与产品路由域严格同构：`today`、`markets`、`screener`、`instruments`、`research`、`strategies`、`backtests`、`portfolio`、`system`、`shell`、`navigation`。
+   - Zustand 状态库仅承载全局持久偏好与工作台瞬态选择，统一放置于 `<feature>/stores/*-store.ts` 并导出 `use*Store`；可深链视图上下文一律托管于 TanStack Router `validateSearch`。
+2. **TanStack Query v5 `queryOptions()` 工厂 + `select` ViewModel 转换规范**：
+   - 每个业务域在 `features/<domain>/queries/*.ts` 定义基于 `queryOptions({ queryKey, queryFn, staleTime })` 的类型安全查询工厂：React Query 缓存内保留原始 Wire DTO（确保乐观更新与多视图投影零冗余请求）；
+   - 在 `features/<domain>/model/*.ts` 编写纯函数 `map*DtoToViewModel`（独立单测），通过 `useQuery({ ...domainQueries.detail(params), select: mapDtoToViewModel })` 输出 `camelCase` ViewModel；
+   - **视图组件（`.tsx`）只消费 `camelCase` ViewModel，严禁在 JSX 组件树中直接散读后端 `snake_case` Wire DTO 属性**；单个 `.tsx` 组件文件目标 `<= 400` 行。

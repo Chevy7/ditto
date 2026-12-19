@@ -1,6 +1,6 @@
 # 0020 - 时点只按业务时间，数据不做多版本
 
-**状态**：Accepted
+**状态**：Accepted（由 [ADR 0021](0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) 扩展至全链路 `QueryClock` 双时相业务时间 PIT）
 
 **日期**：2026-12-08
 

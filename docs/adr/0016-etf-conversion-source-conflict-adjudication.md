@@ -1,8 +1,8 @@
 # 0016 - ETF 折算源-公告矛盾裁决（510210/512100，维持 fail-closed）
 
-**状态**：Accepted
+**状态**：Superseded by [ADR 0021](0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)
 
-**日期**：2026-11-14（票 local-003；证据 [local-003-data-gaps-2026-11-14.md](../evidence/research-2014-766-768/local-003-data-gaps-2026-11-14.md)）
+**日期**：2026-11-14（历史票 `local-003`；原证据 `git show 782f3a22c:docs/evidence/research-2014-766-768/local-003-data-gaps-2026-11-14.md`）
 
 ## 背景
 

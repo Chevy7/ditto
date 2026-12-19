@@ -1,7 +1,7 @@
 # Ditto 个人量化平台四层深度评审与瘦身重塑蓝图
 
 > **日期**：2026-12-10
-> **状态**：Accepted（权威决策见 [ADR 0021](../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)，数据层详设见 [数据层 v2 架构规格](2026-12-10-ditto-data-layer-v2-architecture.md)，前端融合设计见 [Workstation UI/UX v2 蓝图](2026-12-10-ditto-workstation-ui-v2-blueprint.md)，执行规格见 [local-173](../evidence/734-local-handoff/local-tickets/local-173.md)）
+> **状态**：Accepted（权威决策见 [ADR 0021](../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)，数据层详设见 [数据层 v2 架构规格](2026-12-10-ditto-data-layer-v2-architecture.md)，前端融合设计见 [Workstation UI/UX v2 蓝图](2026-12-10-ditto-workstation-ui-v2-blueprint.md)，执行规格见 `local-173`）
 > **基线**：`main`（`117a630d4`），项目尚未上线、零历史兼容包袱。
 
 ---
@@ -158,7 +158,7 @@ flowchart LR
    - **主观覆盖与退出 Alpha（Override & Exit Alpha）**：计划外自由交易与提前止盈/延迟止损的净贡献。
 3. **日/周 K 线交易回放 + 聪明钱/威科夫副图**：自动标注模型信号日与实际买卖加减仓点、单笔交易 **MAE（最大不利偏移）/ MFE（最大有利偏移）**、主力大单资金流 / ETF 份额净申赎流 / 异常量价与关键 Swing High/Low 区域。
 4. **结构化 PA/ICT/威科夫标签胜率统计**：每笔 Manual 成交与周期复盘支持勾选结构与纪律标签（如 `ICT_FVG`、`ICT_LiquiditySweep`、`Wyckoff_Spring`、`Wyckoff_UTAD`、`PA_BOS_Retest`、`违纪_追高`），自动统计笔数、胜率、盈亏比、期望 R 倍数与平均 MAE/MFE。
-5. **Phase 4 微观结构与盘中执行闭环**（详设见 [Phase 4 四批次方案](../plans/2026-12-14-local-178-phase4-intraday-microstructure-and-review-plan.md)）：独立 `cache_root/intraday` 按需缓存自选/持仓/成交/计划标的 `5m` 原子层（Polars 无损聚合 `5m/15m/60m`）与已收盘成交日逐笔，叠加纯内存多标实时快照、09:20–09:29 集合竞价/5 档流动性预检与 A 股 T+1 日内 TCA 复盘，通过 `tach.toml` 与日频湖/因子/回测彻底静态隔离。
+5. **Phase 4 微观结构与盘中执行闭环**（详设见 Phase 4 四批次方案（历史归档 `2026-12-14-local-178-phase4-intraday-microstructure-and-review-plan.md`））：独立 `cache_root/intraday` 按需缓存自选/持仓/成交/计划标的 `5m` 原子层（Polars 无损聚合 `5m/15m/60m`）与已收盘成交日逐笔，叠加纯内存多标实时快照、09:20–09:29 集合竞价/5 档流动性预检与 A 股 T+1 日内 TCA 复盘，通过 `tach.toml` 与日频湖/因子/回测彻底静态隔离。
 
 ---
 
@@ -166,15 +166,15 @@ flowchart LR
 
 前端改造已于 2026-12-10 正式与本蓝图融合（详设见 [2026-12-10-ditto-workstation-ui-v2-blueprint.md](2026-12-10-ditto-workstation-ui-v2-blueprint.md)）：废除原 `local-058` 的全站新旧双版共存与 ~128K LOC 原型/页面合同剧院，将 39 个碎片业务路由收敛为 **15 个高密度核心路由**（零孤儿页、零滚裁），全面落地 **Graphite G（矿蓝 × 中性灰）** 日夜双主题与四套金融语义色隔离，并作为垂直切片直接随下列五阶段同步交付。
 
-详细规格与分期可认领子票见本地任务跟踪器（[本地任务入口](../evidence/734-local-handoff/README.md)），工程底座、AI Coding Harness、CI/CD 与测试现代化详设见 [2026-12-11-ditto-engineering-devops-blueprint.md](2026-12-11-ditto-engineering-devops-blueprint.md)：
+详细规格与分期可认领子票见本地任务跟踪器（[本地任务入口](../tasks/README.md)），工程底座、AI Coding Harness、CI/CD 与测试现代化详设见 [2026-12-11-ditto-engineering-devops-blueprint.md](2026-12-11-ditto-engineering-devops-blueprint.md)：
 
-- **总纲规格**：[local-173](../evidence/734-local-handoff/local-tickets/local-173.md)（`ready-for-agent`，已吸收合流原 [local-058](../evidence/734-local-handoff/local-tickets/local-058.md) 与工程底座改造计划）
-- **Phase 0（前置工程止血）**（[local-179](../evidence/734-local-handoff/local-tickets/local-179.md)）：清零 Codex Hook 崩溃与策略绕过、#538 双层 CI 主干 7 天盲区、`release.yml` tar Bug、容器 `/bin/sh` 崩溃、本地覆盖率/Patch 90% 门与双栈 Biome Hook 等 14 项 P0/P1 活雷
-- **Phase 1A**（[local-174](../evidence/734-local-handoff/local-tickets/local-174.md)）：数据层 v2 地基（两层湖/双时相 PIT/中债/ALFRED/4 波次）+ **前端 Slice 1A**（拆除 128K 原型合同剧院、Graphite G 新壳/常驻二级 Tab/真 `⌘K`/`QueryClock` 健康胶囊、System v2 与 Watchlist 日期闭环 `local-129`）+ 退役幽灵 `turbo.json` 与 `web-prototype`、接入 WCAG 对比度门
-- **Phase 1B**（[local-175](../evidence/734-local-handoff/local-tickets/local-175.md)）：PIT 财务单季/TTM、结构化事件表、异常隔离、旧层大清理与因子 P0 数学清零 + **前端 Slice 1B**（Today v2 连续画布与宏观脉冲条、全球宏观 Regime 板、申万行业热力图成交额/流通市值双模与标的排雷胶囊）+ 拆 `conftest`、PIT 并行化、架构零闲置门与 `QueryClock` 属性测试
-- **Phase 2**（[local-176](../evidence/734-local-handoff/local-tickets/local-176.md)）：Web 秒级内存因子引擎、双速回测与瘦身防过拟合 + **前端 Slice 2**（2 秒因子 IDE、双速回测 Tearsheet、2D 参数高原热图、12 月 3 日版多运行对比与长期判断、删实验官僚表单与统一 `DittoTable`）+ 16 回测 E2E 下沉 ASGI、双速等价 Oracle 与全量 Schemathesis
-- **Phase 3**（[local-177](../evidence/734-local-handoff/local-tickets/local-177.md)）：5 积木统一策略、Paper 自动跟跑、单手工账本与量化×PA/ICT/威科夫归因引擎 + **前端 Slice 3**（选股器零损耗转策略、5 积木 Studio、今日信号与主动否决流、单页三账户与内联标签录单、四腿执行 Alpha 瀑布/Brinson/K 线回放复盘驾驶舱与全站 15 路由 `polish`）+ 账本属性测试、精炼 8–12 条 E2E、`uv_build` 与 4–6 均衡分片
-- **Phase 4**（[local-178](../evidence/734-local-handoff/local-tickets/local-178.md) · [细化方案](../plans/2026-12-14-local-178-phase4-intraday-microstructure-and-review-plan.md)）：`eltdx` `5m` 原子按需缓存 + 成交日逐笔 + 纯内存多标实时快照/竞价预检 + A 股 T+1 日内 TCA（`tach.toml` 严格隔离）+ **前端 Slice 4**（`周/日/60m/15m/5m` 下钻、VPOC/VWAP/ORB 叠加、精确成交时刻锚定、自选/持仓多标实时叠加与竞价流动性红绿灯）
-- **Phase 5（原生极速跃迁）**（[local-180](../evidence/734-local-handoff/local-tickets/local-180.md)）：TypeScript 7.0 (`tsgo`)、Astral `ty` 1.0 影子切换、`tach`（Rust）模块边界瘦身与容器 `linux/arm64` 多架构支持
+- **总纲规格**：`local-173`（`ready-for-agent`，已吸收合流原 `local-058` 与工程底座改造计划）
+- **Phase 0（前置工程止血）**（`local-179`）：清零 Codex Hook 崩溃与策略绕过、#538 双层 CI 主干 7 天盲区、`release.yml` tar Bug、容器 `/bin/sh` 崩溃、本地覆盖率/Patch 90% 门与双栈 Biome Hook 等 14 项 P0/P1 活雷
+- **Phase 1A**（`local-174`）：数据层 v2 地基（两层湖/双时相 PIT/中债/ALFRED/4 波次）+ **前端 Slice 1A**（拆除 128K 原型合同剧院、Graphite G 新壳/常驻二级 Tab/真 `⌘K`/`QueryClock` 健康胶囊、System v2 与 Watchlist 日期闭环 `local-129`）+ 退役幽灵 `turbo.json` 与 `web-prototype`、接入 WCAG 对比度门
+- **Phase 1B**（`local-175`）：PIT 财务单季/TTM、结构化事件表、异常隔离、旧层大清理与因子 P0 数学清零 + **前端 Slice 1B**（Today v2 连续画布与宏观脉冲条、全球宏观 Regime 板、申万行业热力图成交额/流通市值双模与标的排雷胶囊）+ 拆 `conftest`、PIT 并行化、架构零闲置门与 `QueryClock` 属性测试
+- **Phase 2**（`local-176`）：Web 秒级内存因子引擎、双速回测与瘦身防过拟合 + **前端 Slice 2**（2 秒因子 IDE、双速回测 Tearsheet、2D 参数高原热图、12 月 3 日版多运行对比与长期判断、删实验官僚表单与统一 `DittoTable`）+ 16 回测 E2E 下沉 ASGI、双速等价 Oracle 与全量 Schemathesis
+- **Phase 3**（`local-177`）：5 积木统一策略、Paper 自动跟跑、单手工账本与量化×PA/ICT/威科夫归因引擎 + **前端 Slice 3**（选股器零损耗转策略、5 积木 Studio、今日信号与主动否决流、单页三账户与内联标签录单、四腿执行 Alpha 瀑布/Brinson/K 线回放复盘驾驶舱与全站 15 路由 `polish`）+ 账本属性测试、精炼 8–12 条 E2E、`uv_build` 与 4–6 均衡分片
+- **Phase 4**（`local-178` · 细化方案（历史归档 `2026-12-14-local-178-phase4-intraday-microstructure-and-review-plan.md`））：`eltdx` `5m` 原子按需缓存 + 成交日逐笔 + 纯内存多标实时快照/竞价预检 + A 股 T+1 日内 TCA（`tach.toml` 严格隔离）+ **前端 Slice 4**（`周/日/60m/15m/5m` 下钻、VPOC/VWAP/ORB 叠加、精确成交时刻锚定、自选/持仓多标实时叠加与竞价流动性红绿灯）
+- **Phase 5（原生极速跃迁）**（`local-180`）：TypeScript 7.0 (`tsgo`)、Astral `ty` 1.0 影子切换、`tach`（Rust）模块边界瘦身与容器 `linux/arm64` 多架构支持
 
 同步需在各阶段收尾时刷新 [capability-maturity.md](../architecture/capability-maturity.md)、[DESIGN.md](../../apps/web/DESIGN.md) 与 [PRODUCT.md](../../apps/web/PRODUCT.md)，保持文档基线与实现一致。

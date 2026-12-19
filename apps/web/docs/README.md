@@ -1,13 +1,12 @@
 # Web 文档入口
 
-当前产品与操作说明留在本目录；机器消费的合同、可编辑规格和原型按用途归属：
+Ditto Web 的权威产品、设计与工程文档结构如下：
 
-- [产品范围](../PRODUCT.md)、[产品 brief](brief/product-brief.md)、[产品约束](brief/constitution.md)。
-- [设计入口](../DESIGN.md)、[产品 IA](../design/specs/01_product_information_architecture.md)、[页面蓝图](../design/specs/02_core_page_blueprints.md)、[交互状态](../design/specs/04_interaction_state_spec.md)。
-- [跨栈契约指南](../../../contracts/AGENTS.md)：HTTP DTO、OpenAPI snapshot 与 Web transport 生成边界（历史 `apps/web/contracts/` 与 `apps/web/prototype/` 已随 `local-174` UI v2 切换退役）。
-- [前端架构](engineering/frontend-architecture.md)、[Web 测试](engineering/testing.md)。
+- **产品定位与 17 路由范围**：[`PRODUCT.md`](../PRODUCT.md)
+- **V15 银雾/纯炭 OKLCH 设计系统与桌面壳层**：[`DESIGN.md`](../DESIGN.md) · [V15 交互参照源](../../../docs/design/README.md)
+- **局部 Agent 协作不变量**：[`AGENTS.md`](../AGENTS.md) · [Web Agent 入口说明](engineering/agent-harness.md)
+- **前端架构与机器门禁**：[frontend-architecture.md](engineering/frontend-architecture.md)
+- **前端单测、覆盖率与全栈 E2E**：[testing.md](engineering/testing.md)
+- **跨栈 OpenAPI 契约流水线**：[`contracts/AGENTS.md`](../../../contracts/AGENTS.md)
 
-历史 plans/review/designs 归档已集中迁至根 [docs/archive/web/](../../../docs/archive/web/)，
-只提供其记录时的背景。
-任务规格与进度以 [GitHub Issues](https://github.com/Chevy7/ditto/issues) 为准；
-跨项目规范从[仓库文档入口](../../../docs/README.md)进入。
+当前活跃开发任务规格（如 V15 空间建筑与排印重构 [`local-202`](../../../docs/tasks/tickets/local-202.md) / [`local-203`](../../../docs/tasks/tickets/local-203.md)）统一维护在 [`docs/tasks/`](../../../docs/tasks/README.md)；全局文档导航见 [`docs/README.md`](../../../docs/README.md)。

@@ -8,7 +8,7 @@ from pathlib import Path
 _REPO = Path(__file__).resolve().parents[3]
 _SKIP_ANY = {"__pycache__", "node_modules", ".venv", ".git"}
 _SKIP_TOP_S = (
-    "build dist data artifacts .cache .codex .zcode .hypothesis "
+    "build dist data .cache .codex .zcode .hypothesis "
     ".pytest_cache .ruff_cache test-results logs .tach .github"
 )
 _SKIP_TOP = set(_SKIP_TOP_S.split())

@@ -3,9 +3,9 @@
 - 日期：2026-12-19
 - 基线提交：`main@6f8b629a9a426ee4512a40d540e07fd81e3ef401`（PR-1 [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) #72 + PR-2 #73 合入并完成五域存储迁移后）
 - 关联规格与任务票：
-  - 总纲：[local-212](../734-local-handoff/local-tickets/local-212.md)
-  - 执行批次：[local-213](../734-local-handoff/local-tickets/local-213.md)（Batch A） · [local-214](../734-local-handoff/local-tickets/local-214.md)（Batch B） · [local-215](../734-local-handoff/local-tickets/local-215.md)（Batch C）
-  - 后续收口：[local-217](../734-local-handoff/local-tickets/local-217.md)（表名 `<domain>_<entity>_<grain>` 规范化与异构合表拆分） · [local-216](../734-local-handoff/local-tickets/local-216.md)（个人实盘决策闭环产品候选票）
+  - 总纲：[local-212](../../tasks/tickets/local-212.md)
+  - 执行批次：[local-213](../../tasks/tickets/local-213.md)（Batch A） · [local-214](../../tasks/tickets/local-214.md)（Batch B） · [local-215](../../tasks/tickets/local-215.md)（Batch C）
+  - 后续收口：[local-217](../../tasks/tickets/local-217.md)（表名 `<domain>_<entity>_<grain>` 规范化与异构合表拆分） · [local-216](../../tasks/tickets/local-216.md)（Stage S5 · 个人实盘决策信任闭环）
 
 ## 1. 本机 2026 正式数据湖与代理只读实测核心证据
 

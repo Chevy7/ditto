@@ -6,15 +6,13 @@
 
 ## 关键不变量
 
+- Factor Lab v2 跨表内存表达式引擎（含 `ext.<name>` 外部信号协议）、可交易/排雷掩码、MAD/行业/CNE6-Lite 6 风格正交化与统计诊断（Rank IC/IR、Newey-West HAC、分组单调性、衰减）保持纯 Polars 向量化与零隐式外部 I/O。
 - expression 不依赖 materialization；因子定义依赖 expression/spec，不依赖编排层。
-- 市场输入由 application/backtest 注入，不通过直接依赖 data 获取。
-- feature-owned storage/runtime 通过本包 contracts/Protocols 交互。
-- rolling、shift、join、因子可见性与发布截止改动使用 `ditto-pit-safety`。
+- 市场与财务输入由 `application`/`backtest` 按 `QueryClock` 注入，不直接依赖 `data`。
+- rolling（左闭）、shift、join 与因子可见性改动必须使用 `ditto-pit-safety` 并附未来哨兵测试。
 
 ## 验证与参考
 
 - `uv run --no-sync pytest packages/features/tests`
-- `uv run --no-sync pytest -m pit`
-- [架构快速参考](../../docs/architecture/agent-context-pack.md) · [PIT skill](../../.agents/skills/ditto-pit-safety/SKILL.md)
-
-- 因子计算设计与诊断：[设计入口](docs/design/unified-feature-factor-engine/README.md) · [IC 诊断](docs/factor-ic-diagnosis.md)
+- `task pit`
+- [架构快速参考](../../docs/architecture/agent-context-pack.md) · [PIT skill](../../.agents/skills/ditto-pit-safety/SKILL.md) · [因子评估最佳实践](../../docs/research/quantitative-factor-evaluation-best-practices.md)

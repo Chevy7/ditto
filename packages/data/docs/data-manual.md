@@ -1,6 +1,6 @@
 # Ditto 数据平台权威手册：Tushare 15000 积分接口规范、Data Lake v2 表契约与 PIT 铁律
 
-- **版本**：v3.0（对齐 [ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../../docs/adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../../docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) 及 [local-212..217](../../../docs/evidence/734-local-handoff/local-tickets/local-212.md)）
+- **版本**：v3.1（对齐 [ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../../docs/adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../../docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · [全栈命名与 Schema 规范](../../../docs/architecture/naming-schema-and-api-standards.md) 及 [local-212..217](../../../docs/tasks/tickets/local-212.md)）
 - **最后更新**：2026-12-19
 - **适用对象**：`packages/data`、`packages/application`、因子/策略/回测开发者及全体 Coding Agents
 
@@ -39,9 +39,9 @@ Ditto 运行于单机本地优先五域架构（旧 `metadata.sqlite` 与 `data/
 | 物理维度 | 数据湖唯一标准单位 | Tushare 常见原始单位与必做换算 |
 | --- | --- | --- |
 | **货币金额 / 市值 / 资金流** | **人民币元（RMB Yuan，`Float64`）** | `daily.amount` / `fund_daily.amount` / `index_daily.amount`（千元 → `× 1_000`）；`daily_basic.total_mv/circ_mv`、`moneyflow.*`、`forecast.net_profit_*`、`pledge_stat`（万元 → `× 10_000`）；`income_vip`/`balancesheet_vip`/`cashflow_vip`/`express_vip`（已为元 → `× 1.0`） |
-| **成交量 / 股本 / 基金份额** | **股（Shares）或 份（Units，`Float64`）** | `daily.vol` / `fund_daily.vol` / `cb_daily.vol`（手 → `× 100`）；`daily_basic.total_share/float_share/free_share`、`share_float.float_share`、`fund_share.fd_share`（万股/万份 → `× 10_000`）；`stk_holdertrade.change_vol`（股 → `× 1.0`） |
-| **比率 / 收益率 / 换手率 / 涨跌幅 / 质押率 / 利率** | **小数（Decimal Fraction，`Float64`，如 `5.2%` 存 `0.052`）** | Tushare 绝大多数百分比字段（`pct_chg`、`turnover_rate*`、`dv_ratio`、`winner_rate`、`pledge_ratio`、`p_change_min/max`、`roe`、`grossprofit_margin`、`cn_cpi`/`cn_m`、`DGS10`）均为百分点（`5.2`），入湖必须 **`× 0.01`**；仅在最终 HTTP ViewModel 层按需格式化为 `%` |
-| **证券身份** | **`instrument_id: Int64` + `ts_code: String`** | 所有股票摄取路径必须先经 `instrument_alias` 归一化老代码（如北交所老代码映射至 `920*`），再内连接 `instrument_master`；未映射代码必须记录 `UNMAPPED_TS_CODE_DROPPED` 异常，严禁静默丢行 |
+| **成交量 / 股本 / 基金份额** | **股（Shares）或 份（Units，`Float64` / `Int64`，统一复数 `*_shares`）** | `daily.vol` / `fund_daily.vol` / `cb_daily.vol`（手 → `× 100`）；`daily_basic.total_share/float_share/free_share`、`share_float.float_share`、**`dividend.base_share`**、`fund_share.fd_share`（万股/万份 → **`× 10_000`**）；`stk_holdertrade.change_vol`（股 → `× 1.0`） |
+| **比率 / 收益率 / 换手率 / 涨跌幅 / 质押率 / 利率** | **小数（Decimal Fraction，`Float64`，如 `5.2%` 存 `0.052`；强制使用 `*_rate` / `*_ratio` / `*_yield` / `*_weight` / `*_margin` 后缀，严禁把 `0..1` 小数列命名为 `*_pct` 或把价格列命名为 `cost_*pct`）** | Tushare 与 FRED 绝大多数百分比字段（`pct_chg`、`turnover_rate*`、`dv_ratio`、`winner_rate`、`pledge_ratio`、`p_change_min/max`、`roe`、`grossprofit_margin`、`cn_cpi`/`cn_m`、**FRED 全部 `unit == "%"` 序列如 `DGS10`/`UNRATE`/`SOFR`**、`cb_over_rate`/`bond_over_rate`、`repo_daily.weight_r`）均为百分点（`5.2`），入湖必须 **`× 0.01`**；仅在最终 UI 展示层按需格式化为 `%` |
+| **证券身份与上游字段溯源** | **`instrument_id: Int64` + `ticker: String`（过渡期兼容 `ts_code`）+ Arrow Field Metadata** | 所有股票摄取路径必须先经 `instrument_alias` 归一化老代码（含北交所 `43/83/87 → 920`），再内连接 `instrument_master`；湖内列名 100% 采用标准金融英文（零中文拼音、零上游错译），由声明式 `LakeFieldContract` 自动在 Parquet Arrow Field Metadata 写入 `{vendor_endpoint, vendor_field, vendor_scale, dimension}` 保留 100% Tushare/FRED 血缘 |
 | **板块枚举（`board`）** | **`"main" \| "chinext" \| "star" \| "bse"`** | Tushare `stock_basic.market` 返回中文（`主板`/`中小板`/`创业板`/`科创板`/`CDR`/`北交所`），入湖必须转换为规范英文枚举（含 `300/301/302 → chinext`、`688/689 → star`、`.BJ → bse`） |
 
 ---
@@ -129,45 +129,47 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
 
 ### 4.1 表命名规范（`<domain>_<entity>_<grain>` 三段式标准）
 
-为彻底消除早期 `smart_*` 营销词滥用（如把涨跌停统计叫 `smart_limit_list`、限售解禁叫 `smart_share_float`）、`macro_cn_macro` 同义重复、拼音缩写 `cyq` 泄漏以及 `smart_pledge_margin` 单表混装日频两融与周频质押的反模式，数据湖确立三段式命名标准（当前运行期兼容旧名，在 [local-217](../../../docs/evidence/734-local-handoff/local-tickets/local-217.md) 以纯机械单 PR 原子 `mv` 切换，后续新增表一律直接采用新规范名）：
+为彻底消除早期 `smart_*` 营销词滥用（如把涨跌停统计叫 `smart_limit_list`、限售解禁叫 `smart_share_float`）、`macro_cn_macro` 同义重复、拼音缩写 `cyq` 泄漏以及 `smart_pledge_margin` 单表混装日频两融与周频质押的反模式，数据湖确立三段式命名标准（当前运行期兼容旧名，在 [local-217](../../../docs/tasks/tickets/local-217.md) 以纯机械单 PR 原子 `mv` 切换，后续新增表一律直接采用新规范名）：
 
-- **`<domain>`（客观资产/业务域）**：`eq`（A 股个股行情与微观统计）、`fin`（财务报表与业绩）、`corp`（公司行为、股东与股本变动）、`etf`（场内基金）、`idx`（宽基/行业/全球指数）、`fut`（股指期货）、`cb`（可转债）、`rate`（利率与逆回购）、`fx`（外汇与大宗商品）、`macro`（宏观经济统计）、`ref`（分类与映射参考）。
-- **`<entity>`（客观业务实体，严禁使用 `smart`/`alpha`/`hot` 等主观词或中文拼音）**。
+- **`<domain>`（客观资产/业务域）**：`eq`（A 股个股行情与微观统计）、`fin`（财务报表与业绩）、`corp`（公司行为、股东与股本变动）、`etf`（场内基金）、`idx`（宽基/行业/全球指数）、`fut`（股指期货）、`cb`（可转债）、`rate`（利率与交易所逆回购）、`mkt`（跨市场汇率与大宗现货）、`macro`（主权宏观经济指标）、`ref`（分类与映射参考）。
+- **`<entity>`（客观业务实体，严禁使用 `smart`/`alpha`/`hot` 等主观词、中文拼音、上游产品名 `alfred` 或在多品种表名中写死单一证券代码）**。
 - **`<grain>`（时间或事件粒度）**：`_daily`、`_weekly`、`_monthly`、`_pit`、`_ttm`、`_events`、`_intervals`。
 
 ### 4.2 全数据集清单（26 现行表 → 27 拆分规范表 + S4 2 张扩展表）
 
-| 规范目标名（`local-217` / 新增表） | 当前 `dataset_key` | 分区方式 | 自然主键（括号注明可空主键列） | 归属波次 | 核心列非空率 SLA 下限 |
+> **字段规范化约束**：[local-217](../../../docs/tasks/tickets/local-217.md) 在重命名表与目录的同时，一次性将全湖全部拼音缩写（`rzye`、`fd_amount`）、上游错译（`exalter`、`imp_anndate`、`c_pay_acq_const_fiolta`）与误导量纲列（`cost_5pct`、`limit_pct`）切换为标准金融英文列名（完整列级映射见 `local-217` D3）。
+
+| 规范目标名（`local-217` / 新增表） | 当前 `dataset_key` | 分区方式 | 自然主键（严禁含 `Float64` 列；括号注明可空主键列） | 归属波次 | 核心规范列非空率 SLA 下限 |
 | --- | --- | --- | --- | --- | --- |
 | `eq_bars_daily` | `equity_daily` | 按年 `trade_date` | `(instrument_id, trade_date)` | `wave1` | 交易行 `close`/`adj_factor`/`up_limit`/`limit_source` $\ge 99.9\%$，`board` 规范枚举 100% |
-| `eq_valuation_daily` | `equity_daily_basic` | 按年 `trade_date` | `(instrument_id, trade_date)` | `wave1` | `total_mv`/`circ_mv`/`turnover_rate_f` $\ge 99\%$ |
+| `eq_valuation_daily` | `equity_daily_basic` | 按年 `trade_date` | `(instrument_id, trade_date)` | `wave1` | `total_market_cap`/`float_market_cap`/`free_float_turnover_rate` $\ge 99\%$ |
 | `eq_moneyflow_daily` | `equity_moneyflow` | 按年 `trade_date` | `(instrument_id, trade_date, source_caliber)` | `wave2` | 非停牌行 `net_amount`/`net_amount_rate` $\ge 99\%$ |
-| `eq_chip_dist_daily` | `equity_cyq_perf` | 按年 `trade_date` | `(instrument_id, trade_date)` | `wave2` | `winner_rate`/`cost_50pct`/`weight_avg` $\ge 99\%$（`2018-01-02` 起） |
-| `eq_limit_hit_daily` | `smart_limit_list` | 按年 `trade_date` | `(instrument_id, trade_date, limit_type)` | `wave2` | `limit_type` 100%，涨停行 `fd_amount` $\ge 95\%$（`2020-01-02` 起，不含 ST） |
-| `eq_dragon_tiger_inst_daily` | `smart_top_list_inst` | 按年 `trade_date` | `(instrument_id, trade_date, side, exalter, reason, seat_ordinal)` | `wave2` | `side`/`exalter` 100%，`net_buy` $\ge 99\%$ |
-| `eq_margin_daily` | `smart_pledge_margin` (`margin`) | 按年 `trade_date` | `(instrument_id, trade_date)` | `wave4` | `rzye`/`rzmre` $\ge 99\%$（`2010-03-31` 起） |
-| `fin_statements_pit` | `equity_financial_raw` | 按年 `f_ann_date` | `(instrument_id, end_date, f_ann_date, statement_type, report_type)` | `wave2` + `monthly` | 三表核心科目（营收/净利/总资产/股东权益/经营现金流）$\ge 95\%$ |
-| `fin_metrics_ttm` | `equity_financial_ttm` | 单文件 | `(instrument_id, end_date, f_ann_date)` | `wave2` + `monthly` | 满 4 季标的 `revenue_ttm`/`net_profit_ttm`/`roe_ttm` $\ge 90\%$ |
-| `fin_earnings_events` | `equity_earnings_events` | 单文件 | `(instrument_id, event_type, end_date, ann_date, update_flag)` | `wave2` | 预告涨跌幅区间或快报营收净利 $\ge 90\%$（可承载 `fina_audit_vip` 审计事件） |
-| `corp_dividend_events` | `ref_dividend` | 单文件 | 10 列复合自然键（允许 `imp_ann_date`/`ex_date`/`base_date`/`cash_div_tax`/`stk_div`/`base_share` 可空） | `wave2` + `weekly` 对账 | 实施行 `ex_date`/`imp_ann_date` 100% |
-| `corp_repurchase_events` | `smart_repurchase` | 单文件 | `(instrument_id, ann_date, proc, [可空 end_date, exp_date])` | `wave2` | `ann_date`/`proc` 100% |
-| `corp_share_unlock_events` | `smart_share_float` | 单文件 | `(instrument_id, ann_date, float_date, holder_name, share_type)` | `wave2` | `ann_date`/`float_date`/`float_share` $\ge 99\%$ |
-| `corp_insider_trade_events` | `smart_holder_trade` | 单文件 | `(instrument_id, ann_date, holder_name, in_de, [可空 begin_date], close_date)` | `wave2` | `ann_date`/`holder_name`/`in_de`/`close_date` 100% |
-| `corp_holder_count_events` | `smart_holder_number` | 单文件 | `(instrument_id, end_date, ann_date)` | `weekly` | `ann_date`/`end_date`/`holder_num` 100% |
+| `eq_chip_dist_daily` | `equity_cyq_perf` | 按年 `trade_date` | `(instrument_id, trade_date)` | `wave2` | `winner_rate`/`chip_cost_p50`/`weighted_avg_cost` $\ge 99\%$（`2018-01-02` 起） |
+| `eq_limit_hit_daily` | `smart_limit_list` | 按年 `trade_date` | `(instrument_id, trade_date, limit_type)` | `wave2` | `limit_type` 100%，涨停行 `seal_order_amount` $\ge 95\%$（`2020-01-02` 起，不含 ST） |
+| `eq_dragon_tiger_inst_daily` | `smart_top_list_inst` | 按年 `trade_date` | `(instrument_id, trade_date, side, seat_name, reason)` | `wave2` | `side`/`seat_name` 100%，`net_buy_amount` $\ge 99\%$ |
+| `eq_margin_daily` | `smart_pledge_margin` (`margin`) | 按年 `trade_date` | `(instrument_id, trade_date)` | `wave4` | `margin_buy_balance`/`margin_buy_amount`/`short_sell_balance` $\ge 99\%$（`2010-03-31` 起） |
+| `fin_statements_pit` | `equity_financial_raw` | 按年 `first_ann_date` | `(instrument_id, period_end_date, first_ann_date, statement_type, report_type)` | `wave2` + `monthly` | 三表核心科目（`total_revenue`/`net_profit_parent`/`total_assets`/`parent_equity`/`operating_cash_flow`）$\ge 95\%$ |
+| `fin_metrics_ttm` | `equity_financial_ttm` | 按年 `period_end_date`（或单文件） | `(instrument_id, period_end_date, first_ann_date)` | `wave2` + `monthly` | 满 4 季标的 `revenue_ttm`/`net_profit_ttm`/`roe_ttm` $\ge 90\%$ |
+| `fin_earnings_events` | `equity_earnings_events` | 单文件 | `(instrument_id, event_type, period_end_date, ann_date, update_flag)` | `wave2` | `net_profit_yoy_min/max` 或快报 `total_revenue`/`net_profit_parent` $\ge 90\%$（含 `audit` 事件） |
+| `corp_dividend_events` | `ref_dividend` | 单文件 | `(instrument_id, period_end_date, ann_date, stage, [可空 imp_ann_date, ex_date, base_date], terms_hash)` | `wave2` + `weekly` 对账 | 实施行 `ex_date`/`imp_ann_date` 100%，`base_shares` 已乘 `10_000` |
+| `corp_repurchase_events` | `smart_repurchase` | 单文件 | `(instrument_id, ann_date, stage, [可空 cutoff_date, expiration_date])` | `wave2` | `ann_date`/`stage` 100% |
+| `corp_share_unlock_events` | `smart_share_float` | 单文件 | `(instrument_id, ann_date, unlock_date, holder_name, share_type)` | `wave2` | `ann_date`/`unlock_date`/`unlock_shares` $\ge 99\%$ |
+| `corp_insider_trade_events` | `smart_holder_trade` | 单文件 | `(instrument_id, ann_date, holder_name, trade_direction, [可空 begin_date], close_date)` | `wave2` | `ann_date`/`holder_name`/`trade_direction`/`close_date` 100% |
+| `corp_holder_count_events` | `smart_holder_number` | 单文件 | `(instrument_id, record_date, ann_date)` | `weekly` | `ann_date`/`record_date`/`holder_count`(`Int64`) 100% |
 | `corp_equity_pledge_weekly` | `smart_pledge_margin` (`pledge`) | 按年 `trade_date` | `(instrument_id, trade_date)` | `weekly` | `pledge_ratio`（`0..1` 小数）$\ge 99\%$ |
-| `etf_bars_nav_daily` | `etf_daily` | 按年 `trade_date` | `(instrument_id, trade_date)` | `wave1`/`wave3`/`wave4` | `close`/`fund_adj`/`up_limit`/`down_limit`/`limit_source` $\ge 99.5\%$；可见净值与份额 $\ge 95\%$ |
-| `etf_dividend_events` | `etf_dividend` | 单文件 | `(instrument_id, ann_date, ex_date, div_proc)` | `wave2` | 实施行 `ex_date`/`div_cash` $\ge 95\%$ |
+| `etf_bars_nav_daily` | `etf_daily` | 按年 `trade_date` | `(instrument_id, trade_date)` | `wave1`/`wave3`/`wave4` | `close`/`adj_factor`/`up_limit`/`down_limit`/`limit_source` $\ge 99.5\%$；可见净值与 `fund_shares` $\ge 95\%$ |
+| `etf_dividend_events` | `etf_dividend` | 单文件 | `(instrument_id, ann_date, [可空 ex_date], stage)` | `wave2` | 实施行 `ex_date`/`imp_ann_date`/`cash_div_per_unit` $\ge 95\%$ |
 | `idx_bars_daily` | `index_daily` | 按年 `trade_date` | `(index_code, trade_date)` | `wave1`/`wave4`/`weekly` | 覆盖 9 宽基 + `439` 条申万 `SW_L1`/`SW_L2`/`SW_L3` + 海外核心指数，`close` $\ge 99.9\%$ |
-| `idx_valuation_daily` | `index_valuation` | 单文件 | `(index_code, trade_date)` | `wave1` | 核心宽基与申万全层级 `pe`/`pb` $\ge 98\%$ |
+| `idx_valuation_daily` | `index_valuation` | **按年 `trade_date`** | `(index_code, trade_date)` | `wave1` | 核心宽基与申万全层级 `pe`/`pb` $\ge 98\%$ |
 | `idx_constituent_weights_monthly` | `index_weights` | 按年 `obs_date` | `(index_code, instrument_id, obs_date)` | `monthly` | `weight` 100%，单期权重和 $\in [0.95, 1.05]$ |
-| `idx_sector_moneyflow_daily` | `smart_industry_flow` | 按年 `trade_date` | `(ts_code, trade_date)` | `wave2` | `net_amount`/`pct_change` $\ge 99\%$（`2024-09-10` 起） |
+| `idx_ths_sector_moneyflow_daily` | `smart_industry_flow` | 按年 `trade_date` | `(sector_code, trade_date)` | `wave2` | `net_amount`/`change_rate` $\ge 99\%$（`2024-09-10` 起） |
 | `fut_index_basis_daily` | `index_futures_basis` | 单文件 | `(product, trade_date)` | `wave1` | `IF/IC/IM/IH` `basis`/`days_to_expiry` 100%（`2010-04-16` 起） |
 | `ref_industry_membership_intervals` | `ref_industry_member` | 单文件 | `(instrument_id, l3_code, effective_from)` | `monthly` | `l1/l2/l3` 代码名称与 `effective_from` 100%，在市股覆盖 $\ge 98\%$ |
-| `macro_us_alfred` | `macro_us_fred` | 单文件 | `(indicator_code, obs_date, realtime_start)` | `wave4` + `weekly` | 单 `QueryClock` 截面 `(indicator_code, obs_date)` 唯一无重复 |
-| `macro_cn_series` | `macro_cn_macro` | 单文件 | `(indicator_code, obs_date)` | `wave1`/`wave3`/`weekly` | `obs_date`/`available_date`/`value` 100%，无非交易日伪顺延 |
-| `fx_commodity_bars_daily` | `macro_fx_commodity` | 单文件 | `(symbol, trade_date)` | `wave4` + `weekly` | 6 汇率 + 金银 `close` 100% |
-| *(S4 扩展)* `cb_bars_daily` | `cb_daily` | 按年 `trade_date` | `(instrument_id, trade_date)` | `wave2` | `close`/`cb_value`/`cb_over_rate`/`bond_value` $\ge 98\%$ |
-| *(S4 扩展)* `rate_repo_gc001_daily` | `repo_gc001_daily` | 单文件 | `(ts_code, trade_date)` | `wave1` | `close`/`weight_r` 100% |
+| `macro_us_indicators_pit` | `macro_us_fred` | 单文件 | `(indicator_code, obs_date, realtime_start)` | `wave4` + `weekly` | 单 `QueryClock` 截面 `(indicator_code, obs_date)` 唯一无重复，`%` 序列已乘 `0.01` |
+| `macro_cn_indicators_pit` | `macro_cn_macro` | 单文件 | `(indicator_code, obs_date)` | `wave1`/`wave3`/`weekly` | `obs_date`/`available_date`/`value`/`unit` 100%，无非交易日伪顺延 |
+| `mkt_fx_commodity_bars_daily` | `macro_fx_commodity` | 按年 `trade_date`（或单文件） | `(symbol, trade_date)` | `wave4` + `weekly` | 6 汇率 + 金银 `close` 100% |
+| *(S4 扩展)* `cb_bars_daily` | `cb_daily` | 按年 `trade_date` | `(instrument_id, trade_date)` | `wave2` | `close`/`conversion_value`/`conversion_premium_rate`/`pure_bond_value` $\ge 98\%$ |
+| *(S4 扩展)* `rate_exchange_repo_daily` | `repo_gc001_daily` | 按年 `trade_date`（或单文件） | `(ticker, trade_date)` | `wave1` | `GC001`/`R-001` `close`/`weighted_avg_rate`（`0..1` 小数）100% |
 
 ---
 

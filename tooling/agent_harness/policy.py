@@ -233,9 +233,7 @@ FORBIDDEN_PACKAGE_MANAGER_FILES = frozenset(
     )
 )
 FORBIDDEN_PACKAGE_MANAGER_DIRECTORIES = frozenset({".pnpm-store", ".yarn"})
-_WALK_EXCLUDED = frozenset(
-    {".cache", ".git", ".pixi", ".venv", "artifacts", "node_modules"}
-)
+_WALK_EXCLUDED = frozenset({".cache", ".git", ".pixi", ".venv", "node_modules"})
 
 
 def _clean_git_env() -> dict[str, str]:
@@ -1687,11 +1685,7 @@ def _special_cat(path: str) -> str | None:
         return "skills"
     if path.startswith((".agents/", ".codex/", ".zcode/", "tooling/agent_harness/")):
         return "harness"
-    if path.startswith("apps/web/design/specs/"):
-        return "web"
-    if path.startswith("apps/backend/tests/fixtures/contracts/"):
-        return "backend-tests"
-    is_doc = path != "apps/web/DESIGN.md" and (
+    is_doc = path not in ("apps/web/DESIGN.md", "apps/web/PRODUCT.md") and (
         path.endswith((".md", ".rst"))
         or (path.startswith(("docs/", "deploy/")) and path.endswith(".txt"))
     )

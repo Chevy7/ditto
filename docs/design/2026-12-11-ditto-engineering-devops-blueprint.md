@@ -1,7 +1,7 @@
 # Ditto 工程底座、AI Coding Harness、CI/CD 与测试体系现代化蓝图
 
 **版本**：v1.0.0 · **日期**：2026-12-11
-**状态**：Accepted（随 [ADR 0021](../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) 全栈瘦身架构同步定稿，作为 [local-173](../evidence/734-local-handoff/local-tickets/local-173.md) 的工程底座设计正文；执行子票见 [local-179](../evidence/734-local-handoff/local-tickets/local-179.md)、[local-174](../evidence/734-local-handoff/local-tickets/local-174.md)–[local-177](../evidence/734-local-handoff/local-tickets/local-177.md) 与 [local-180](../evidence/734-local-handoff/local-tickets/local-180.md)）
+**状态**：Accepted（随 [ADR 0021](../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) 全栈瘦身架构同步定稿，作为 `local-173` 的工程底座设计正文；执行子票见 `local-179`、`local-174`–`local-177` 与 `local-180`）
 
 ---
 
@@ -99,9 +99,9 @@ Ditto 是面向个人全栈量化投资者的**本地优先 A 股/ETF 决策、P
 
 | 执行单元 | 阶段定位 | 工程底座与 DevOps 交付内容 |
 |---|---|---|
-| **[local-179](../evidence/734-local-handoff/local-tickets/local-179.md)** | **Phase 0（前置 Frontier）** | 14 项 P0/P1 活雷清零：拆分 `interactive.py` 修 Codex 崩溃与绕过、闭合 #538 `main` 7 天盲区与 `cancel-in-progress`、`release.yml` 单源调 `artifact_gate` 修 `./` tar Bug、修 `docker-compose` `ditto-job` 与 Dockerfile 基座缓存、落地无 SaaS 本地权威覆盖率/Patch 90% 门、修 `TID251`/`extraPaths`/`--snapshot`/`*.type-test.ts`/`tooling/` 35 错、CI 按 workspace 装工具链与浅克隆加速、双栈 Biome Hook、统一 `Chevy7/ditto` 与 Renovate 补全 |
-| **[local-174](../evidence/734-local-handoff/local-tickets/local-174.md)** | **Phase 1A** | 随原型剧院拆除同步退役幽灵 `turbo.json`、`web-prototype` 车道与旧 page-contract lease；将 `audit:tokens:contrast` 与 `build:tokens:check` 正式接入 `web-static` |
-| **[local-175](../evidence/734-local-handoff/local-tickets/local-175.md)** | **Phase 1B** | 随旧 4 层删除同步清零 `.importlinter` 与 `check_architecture_smells.py` 过期白名单 + 补零闲置硬校验与 `apps/backend` 全覆；拆分重型 `conftest.py`（中位选测 <100 文件）；并行化 PIT 套件至 <45s；新增 `QueryClock` Hypothesis 未来哨兵属性测试；迁移 6 个误置单测并移除 Windows `gc.collect()` |
-| **[local-176](../evidence/734-local-handoff/local-tickets/local-176.md)** | **Phase 2** | 新增 Track 1 vs Track 2 回测等价性 Hypothesis Oracle；下沉 16 个纯回测 Playwright 变体至 ASGI 集成测试；扩展 `task contract-conformance`（Schemathesis 全量只读/422 路由 + `test_validation_error_compatibility`） |
-| **[local-177](../evidence/734-local-handoff/local-tickets/local-177.md)** | **Phase 3** | 新增 Manual/Paper 账本守恒与冲正幂等 Hypothesis 属性测试；精炼 15 路由 8–12 条 Playwright E2E（100% Axe + macOS WebKit 烟测）；13 个 Python workspace 包迁至 `uv_build`；重校 CI 为 4–6 均衡分片并自动化周度刷新 `shard_durations.json` |
-| **[local-180](../evidence/734-local-handoff/local-tickets/local-180.md)** | **Phase 5（原生极速跃迁）** | 升级 TypeScript 7.0 (`tsgo`)、影子验证并切换 Astral `ty` 1.0、以 `tach`（Rust）收束模块边界并瘦身 `check_architecture_smells.py` 至 <300 行、容器支持 `linux/arm64` |
+| **`local-179`** | **Phase 0（前置 Frontier）** | 14 项 P0/P1 活雷清零：拆分 `interactive.py` 修 Codex 崩溃与绕过、闭合 #538 `main` 7 天盲区与 `cancel-in-progress`、`release.yml` 单源调 `artifact_gate` 修 `./` tar Bug、修 `docker-compose` `ditto-job` 与 Dockerfile 基座缓存、落地无 SaaS 本地权威覆盖率/Patch 90% 门、修 `TID251`/`extraPaths`/`--snapshot`/`*.type-test.ts`/`tooling/` 35 错、CI 按 workspace 装工具链与浅克隆加速、双栈 Biome Hook、统一 `Chevy7/ditto` 与 Renovate 补全 |
+| **`local-174`** | **Phase 1A** | 随原型剧院拆除同步退役幽灵 `turbo.json`、`web-prototype` 车道与旧 page-contract lease；将 `audit:tokens:contrast` 与 `build:tokens:check` 正式接入 `web-static` |
+| **`local-175`** | **Phase 1B** | 随旧 4 层删除同步清零 `.importlinter` 与 `check_architecture_smells.py` 过期白名单 + 补零闲置硬校验与 `apps/backend` 全覆；拆分重型 `conftest.py`（中位选测 <100 文件）；并行化 PIT 套件至 <45s；新增 `QueryClock` Hypothesis 未来哨兵属性测试；迁移 6 个误置单测并移除 Windows `gc.collect()` |
+| **`local-176`** | **Phase 2** | 新增 Track 1 vs Track 2 回测等价性 Hypothesis Oracle；下沉 16 个纯回测 Playwright 变体至 ASGI 集成测试；扩展 `task contract-conformance`（Schemathesis 全量只读/422 路由 + `test_validation_error_compatibility`） |
+| **`local-177`** | **Phase 3** | 新增 Manual/Paper 账本守恒与冲正幂等 Hypothesis 属性测试；精炼 15 路由 8–12 条 Playwright E2E（100% Axe + macOS WebKit 烟测）；13 个 Python workspace 包迁至 `uv_build`；重校 CI 为 4–6 均衡分片并自动化周度刷新 `shard_durations.json` |
+| **`local-180`** | **Phase 5（原生极速跃迁）** | 升级 TypeScript 7.0 (`tsgo`)、影子验证并切换 Astral `ty` 1.0、以 `tach`（Rust）收束模块边界并瘦身 `check_architecture_smells.py` 至 <300 行、容器支持 `linux/arm64` |

@@ -1,23 +1,12 @@
-# Ditto Portfolio
+# `packages/portfolio`（`ditto_portfolio`）
 
-> 包级约束见 [AGENTS.md](AGENTS.md)；全局边界见 [架构快速参考](../../docs/architecture/agent-context-pack.md)。
+组合会计与调仓平面：负责三账户（`Model` / `Paper` / `Manual`）单事件账本投影估值、现金与持仓守恒、缓冲换仓与风险平价/波动率倒数/CVXPY 目标权重求解。
 
-**版本**: v0.1.0 | **日期**: 2026-06-04 | **状态**: 稳定
+本目录作为根单包 Python 工程（[`pyproject.toml`](../../pyproject.toml) `hatchling`）的逻辑能力平面之一，模块依赖方向与公开接口由根 [`tach.toml`](../../tach.toml) 机器强制。
 
-## 概要
+## 规范与验证
 
-组合构建与管理 — 会计系统、调仓逻辑、持仓与目标组合。
-
-## 核心子域
-
-| 子域 | 职责 |
-|------|------|
-| accounting | 会计 — Account/Cash/Position/BuyingPower |
-| rebalancing | 调仓 — Allocation/Constraints/Comparison |
-| positions | 持仓管理 |
-| holdings | 持仓快照 |
-| target_portfolios | 目标组合 — reserved 预留命名空间 |
-
-## 相关文档
-
-- [AGENTS.md](AGENTS.md) — 详细架构规则与导入约束
+- 局部约束与不变量：[AGENTS.md](AGENTS.md)
+- 根包公共 API 清单：[public-api.md](../../docs/architecture/public-api.md)
+- 跨包放置与边界：[架构快速参考](../../docs/architecture/agent-context-pack.md)
+- 定向测试：`uv run --no-sync pytest packages/portfolio/tests` · 边界检查：`task arch-check`

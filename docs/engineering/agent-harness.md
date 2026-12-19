@@ -27,7 +27,7 @@ tooling/ci/                  双层 CI 选择器（ci.py）与主干证据（mai
 
 - `ditto-pit-safety`（`backend`）：`QueryClock` 业务时间可见性、半开版本区间、滚动/as-of join 与未来哨兵测试；
 - `ditto-contract-pipeline`（`cross-stack`）：FastAPI → 无副作用 OpenAPI snapshot → Redocly/`oasdiff` → `openapi-typescript` / `operation-contracts` → typed transport/adapter 与 integrator 单写 lease 协奏；
-- `ditto-data-lake-v2`（`backend`）：两层数据湖四波次摄取、APScheduler 3.11 休眠补跑、分级 DQ 隔离、`PRAGMA user_version` 迁移、分级核心热备与三账户单事件溯源账本不变量。
+- `ditto-data-lake-v2`（`backend`）：五域存储与三纯净 SQLite（`workstation` / `reference` / `catalog`，[ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)）、Data Lake v2 26+ 表四波次摄取、APScheduler 3.11 休眠补跑、分级 DQ 隔离、`PRAGMA user_version` 迁移、分级核心热备与三账户单事件溯源账本不变量。
 
 API 兼容规则见 [OpenAPI 文档](../../contracts/openapi/README.md)，架构和测试规则由根 AGENTS 路由；
 产品、设计和页面合同由 [Web AGENTS](../../apps/web/AGENTS.md) 按任务路由。
@@ -78,7 +78,7 @@ task check-changed
 - Harness（含与后端混合）：完整阶梯，即包含 `harness-check` 的根 `check`。
 - 仅测试：改动的测试、导入它的测试与整棵所属测试树（改的是 `conftest.py` 时），整仓
   Ruff format-check/lint，以及这些测试文件的类型检查。
-- Web `design/specs` 是机器消费来源，触发只读 `web-static-check` + `web-test`（含 WCAG 对比度与令牌导出校验）；普通 `docs` 阅读说明保留轻量路径。
+- Web `apps/web/DESIGN.md` 与 `apps/web/PRODUCT.md` 是产品/设计权威源，改动时归入 `web` 范围触发只读 `web-static-check` + `web-test`（含 WCAG 对比度与令牌导出校验）；普通 `docs` 阅读说明保留轻量路径。
 - Web `apps/web/src` 改动：只读 `routes:check`（确定性内容比对，零磁盘写入）、环境检查、lint、类型、产品/令牌/架构审计，以及按 dependency-cruiser
   依赖图选出的单测（`vitest run <文件>`，在静态检查结束后执行）；
   触及 `apps/web/src/routes/`、文件不在依赖图里或巡航失败时回退至只读 `task web-static-check`（内含 `web-type-check` → `routes:check && tsc -b`，绝不暗改 `routeTree.gen.ts`）+ `task web-test`。
@@ -171,11 +171,11 @@ ruleset 的预期形状以上段文字为准。
 普通提交只检查 staged 文件，Ruff 不展开到全库；部分暂存由 pre-commit 的 stash
 机制保护。重检查由显式 `check-changed` 和 CI 承担。
 普通 Markdown/RST 走文档范围；根与包级 `AGENTS.md`（`**/AGENTS.md`）归入 `skills` 范围并在本地与 CI 执行 `task harness-validate`（含仓内链接与章节锚点保活）；可执行文件、符号链接、模式变化、
-schema、脚本和配置仍保守分类。页面设计源 `apps/web/DESIGN.md` 保留生成物检查。
+schema、脚本和配置仍保守分类。产品与设计源 `apps/web/{DESIGN,PRODUCT}.md` 保留 Web 静态与单测检查。
 文档 freshness 审计已随 `web-manifest-check` 退役（2026-09-13 工程审计,#159）。
 
 PR 复用 changed-scope 并行选择快速门（`CI gate`）与适用深度门（`Deep CI gate`）；仅 skill 文本或 `AGENTS.md` 选择 `skill-validation`（执行 `harness-validate`），`Deep CI gate` 快速放行，纯文档/纯技能主干 push 跳过 `macos-15`。根配置、共享工具和未知范围选择完整检查。
-主分支、merge queue 和定期 CI 执行全套类型、行为、边界、平台、安全与制品验证。
+主分支和定期 CI 执行全套类型、行为、边界、平台、安全与制品验证。
 每周 mutation 证据任务已退役（2026-09-14 工程审计,#169）；发布仍要求对应提交完整 CI 与发布制品身份验证；Web/API 兼容继续遵守
 [精确身份策略](../../contracts/openapi/README.md)。
 稳定 CI gate 始终运行，显式区分不适用与失败导致的跳过，缺失结果不会通过。

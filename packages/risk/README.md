@@ -1,22 +1,12 @@
-# Ditto Risk
+# `packages/risk`（`ditto_risk`）
 
-> 包级约束见 [AGENTS.md](AGENTS.md)；全局边界见 [架构快速参考](../../docs/architecture/agent-context-pack.md)。
+事前与盘后风险管理平面：负责 `1R` 整手仓位与盘前约束校验（无卖空、单票/申万行业上限）、CNE6-Lite 因子暴露、压力情景及 120 日 Cornish-Fisher/CVaR 肥尾风险度量。
 
-**版本**: v0.1.0 | **日期**: 2026-06-04 | **状态**: 稳定
+本目录作为根单包 Python 工程（[`pyproject.toml`](../../pyproject.toml) `hatchling`）的逻辑能力平面之一，模块依赖方向与公开接口由根 [`tach.toml`](../../tach.toml) 机器强制。
 
-## 概要
+## 规范与验证
 
-风险管理 — 盘前/盘后风控、约束检查、暴露度管理、回撤控制。
-
-## 核心子域
-
-| 子域 | 职责 |
-|------|------|
-| constraints | 预交易约束检查 |
-| exposure | 暴露度分析与监控 |
-| drawdown | 回撤规则与控制 |
-| observability | 可观测性 — 风控指标与告警 |
-
-## 相关文档
-
-- [AGENTS.md](AGENTS.md) — 详细架构规则与导入约束
+- 局部约束与不变量：[AGENTS.md](AGENTS.md)
+- 根包公共 API 清单：[public-api.md](../../docs/architecture/public-api.md)
+- 跨包放置与边界：[架构快速参考](../../docs/architecture/agent-context-pack.md)
+- 定向测试：`uv run --no-sync pytest packages/risk/tests` · 边界检查：`task arch-check`

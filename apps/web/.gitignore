@@ -1,122 +1,21 @@
-# ──────────────────────────────────────────────
-# Dependencies
-# ──────────────────────────────────────────────
-node_modules/
-
-# ──────────────────────────────────────────────
-# Build output
-# ──────────────────────────────────────────────
+# apps/web 专属生成物与本地构建缓存（通用 node_modules/env/OS/Playwright 已由根 .gitignore 统一覆盖）
 dist/
 build/Release
 *.tsbuildinfo
 
-# ──────────────────────────────────────────────
-# Vite
-# ──────────────────────────────────────────────
+# Vite 本地临时文件
 *.local
 .vite/
 vite.config.*.timestamp-*
 
-# ──────────────────────────────────────────────
-# Environment variables
-# ──────────────────────────────────────────────
-.env
-.env.*
-!.env.example
-
-# ──────────────────────────────────────────────
-# TanStack Router (auto-generated)
-# ──────────────────────────────────────────────
+# TanStack Router 本地生成产物与缓存
 src/routeTree.gen.ts
 .tanstack/
 
-# ──────────────────────────────────────────────
-# Test
-# ──────────────────────────────────────────────
+# Web 单元测试覆盖率输出与 Biome 本地缓存
 coverage/
-*.lcov
-
-# MSW
-public/mockServiceWorker.js
-
-# Playwright
-test-results/
-playwright-report/
-blob-report/
-.playwright-mcp/
-
-# ──────────────────────────────────────────────
-# Visual audit (screenshots, reports, metrics)
-# 输出已迁至仓库级 docs/archive/web/reviews/visual-audit/，
-# 忽略规则由根 .gitignore 接管
-# ──────────────────────────────────────────────
-
-# ──────────────────────────────────────────────
-# Contract generator (auto-generated)
-# ──────────────────────────────────────────────
-src/features/shell/page-contracts.generated.ts
-scripts/visual-audit.config.generated.mjs
-
-# ──────────────────────────────────────────────
-# Linter / formatter cache
-# ──────────────────────────────────────────────
-.eslintcache
-.stylelintcache
 .biome/
-.cache/ditto-agent-harness/
 
-# ──────────────────────────────────────────────
-# Claude Code local settings (hooks, MCP, personal allow)
-# ──────────────────────────────────────────────
-.claude/settings.local.json
-.claude/worktrees/
-
-# Codex project hooks are tracked; local state remains ignored elsewhere.
-!.codex/
-!.codex/hooks.json
-
-# ──────────────────────────────────────────────
-# IDE
-# ──────────────────────────────────────────────
-.vscode/
-.idea/
-*.swp
-*.swo
-*.vsix
-
-# ──────────────────────────────────────────────
-# OS
-# ──────────────────────────────────────────────
-.DS_Store
-.AppleDouble
-._*
-Thumbs.db
-ehthumbs.db
-Desktop.ini
-$RECYCLE.BIN/
-
-# ──────────────────────────────────────────────
-# Logs
-# ──────────────────────────────────────────────
-logs/
-*.log
+# 本地打包归档与调试日志
 npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-lerna-debug.log*
-
-# ──────────────────────────────────────────────
-# Package manager (project uses pnpm)
-# ──────────────────────────────────────────────
-.pnpm-store
-.yarn/
-.pnp.*
 *.tgz
-
-# ──────────────────────────────────────────────
-# Deployment
-# ──────────────────────────────────────────────
-.wrangler/
-.vercel/
-.netlify/
-.serverless/

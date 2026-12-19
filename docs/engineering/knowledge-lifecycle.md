@@ -1,67 +1,36 @@
 # 仓库知识归属与生命周期
 
-[文档索引](../README.md)统一导航，跨项目规范在根 docs，局部说明靠近 owner。
-[ADR 0013](../adr/0013-repository-knowledge-lifecycle.md)记录取舍；复杂任务的规格、
-进度和交接在 GitHub Issues，长期架构、操作指南、设计与精简 ADR 留在仓库。
-检索先从当前入口和 owner 开始；研究、历史和旧评审只证明其记录时的事实。
+[文档索引](../README.md)统一导航，跨项目规范在根 `docs/`，局部说明靠近所属模块 owner。
+[ADR 0013](../adr/0013-repository-knowledge-lifecycle.md) 记录治理取舍；当前活跃开发任务规格、依赖和交接统一维护在 [`docs/tasks/`](../tasks/README.md)（见 [任务记录约定](../agents/issue-tracker.md)），长期架构、操作手册、核心设计蓝图与精简 ADR 留在仓库。
+检索先从当前活跃入口和模块 `AGENTS.md` 开始；所有已淘汰历史材料退出当前工作树，不与现行规范混居。
 
 ## 按用途决定归属
 
 | 材料 | 保留与处置依据 |
 |---|---|
-| 当前规范/指南 | 一个事实源，索引只引用；更新时同步有效入口 |
-| ADR/长期设计/可编辑设计源 | 保留决定、取舍及唯一源；渲染产物不默认替代源文件 |
-| 生成器输入/契约/迁移基线/原型测试输入 | 按消费者归属管理；移动必须同步代码、脚本、测试和内容身份校验 |
-| 必要验收基线与不可替代证据 | 仓库保留基线及精简索引，明确提交、输入摘要、验证器和适用范围 |
-| 完整发布证明 | 随 Release 长期保存；迁移前验证副本可访问、字节身份和所需元数据，不以短期 CI artifact 代替 |
-| 普通日志/截图/运行输出 | 按用途与现有 CI 留存策略管理，不默认永久提交；唯一材料未核实前保留 |
-| 已被替代的普通历史 | 确认无有效依赖后退出当前树，以 Git 基线恢复；历史引用可保留原提交语境 |
-| 临时访谈/计划 | 已确认决定进入 Issue，长期取舍提炼为 ADR；原材料完成核查后按历史处置 |
-| 本地环境/缓存/未知材料 | 先区分可重建输出与配置、数据库、密钥、用户成果；未知项保留 |
+| 当前规范/手册 | 每条规则只保留一个权威事实源，索引仅链接；实现演进时同步刷新对应事实源 |
+| ADR / 核心架构设计 | 保留决策背景与取舍于 `docs/adr/`，被后续决策覆盖时在顶部状态与索引显式标明 `Superseded` / `Amended` |
+| 生成器输入 / 契约 / 测试金样 | 按真实消费者归属管理；移动或退役必须同步代码、脚本、测试与哨兵校验 |
+| 代码直接引用的规则与审计证据 | 保存在 `docs/evidence/`（如 A 股板块交易规则、历史费率分段、Data Lake v2 26 表实盘 SLA 矩阵） |
+| 完整发布证明 | 随 GitHub Release / GHCR OCI attestation 长期保存（SPDX SBOM、`SHA256SUMS`、Sigstore 证明） |
+| 已被取代的普通历史文档与已结项旧票 | 确认零代码/测试消费者后通过 `git rm` 退出当前工作树，不再堆砌新的 `archive/`；需要回溯时经 Git 历史读取 |
+| 本地环境 / 缓存 / 真实数据状态 | 严格区分可再生缓存（`build/`、`.cache/`、`__pycache__/`）与 **RPO=0 不可再生数据（`data/workstation/`、`data/reference/`）**、本地配置（`.env`）及个人研究草稿 |
 
-根 `artifacts/` 中已有 tracked 验收报告仍是历史证据或下游验收输入，不能因名称
-像输出目录就删除。新文件默认由 Git 忽略；已有 tracked 文件仍会显示差异，因此
-忽略规则不能防止旧入口覆盖历史报告。探索性运行应显式指定当前 worktree 的
-`.cache/acceptance/` 输出；调用前检查该 CLI 是否还写 manifest、截图或其他副产物。
-只有完成内容、身份、消费者和敏感信息核查后，才显式纳入新的必要基线。
-R2/R3 验收默认路径及其消费合同目前保留，不能只改生成端而使下一阶段读取旧报告。
+> **2026-12-19 全仓清洗恢复基线**：早于 [ADR 0021](../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)–[0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) 的历史设计、旧 `archive/`、Data Lake v1 文档、根 `artifacts/acceptance/` 旧 R2/R3/RC1 报告及 `734-local-handoff/` 208 份已结项/已淘汰票据均已核实零运行时消费者并退出工作树；如需查阅原文，使用 `git show 782f3a22c:<old-path>`。
 
-本次保留材料的逐文件身份、分类和引用候选见
-[保留材料清单说明](material-migrations/README.md#保留材料快照)。它是固定基线的
-核查证据，不是实时任务状态或删除白名单。
+## 移动与退役核查纪律
 
-## 移动与退役记录
-
-每批在任务记录附清单，至少包含原路径、用途、消费者/有效引用、处置理由、目标位置、
-恢复提交及内容摘要（机器输入、证据、设计源需要）。仅按目录名、年龄或大小判断不充分。
-使用 `rg` 核查源码、生成器、测试、脚本和活跃入口；移动后由真实消费者验证，检查摘要
-与契约、snapshot、release cohort 绑定。失效脚本只读核查行为，不运行旧摄入或删除流程。
-
-普通历史无需再移动到一个新的 archive；Git 恢复使用记录的退役前提交，例如
-`git show <baseline>:<old-path>`。无法确认唯一性或可靠副本时保留，并在 Issue 标记缺口。
-第二批归属迁移与第三批退役分别维护可审查清单，不能以本政策替代实际依赖证据。
-
-已执行的归属迁移及恢复依据见[材料迁移记录](material-migrations/README.md)。
+批量移动或退役文档/制品前，必须使用 `rg` 全仓核查源码字符串引用、生成器、单元测试、`.knowledge-policy.toml`、`.gitleaksignore`、`.pre-commit-config.yaml`、`Taskfile.yml` 与 CI 工作流（如 `security-quick.yml` lychee 扫描列表），并在变更后运行真实门禁（`task harness-check`、`task arch-check` 等）验证零断链与零指纹漂移。
 
 ## 本地处置
 
-本地清单记录类别、占用、消费者、生成来源、重建命令、活动进程与跨 worktree 引用、
-保护项摘要和复查时间。先让主工作区独立使用声明版本并通过 `task toolchain-check`，
-再核查旧环境；删除前重新检查使用关系。共享解释器、配置、真实状态、未提交研究、
-失败样例库及唯一设计源保留，敏感机器清单不提交到公开仓库。
+清理本机未跟踪目录前，先核对是否存在运行中的服务或跨 worktree 引用，并严守 [ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) 存储保护边界：
 
-已确认可重建且无人使用的项才可处置；执行后核对保护项摘要和各受影响工作区工具链。
-硬链接目录体积不作为实际释放空间承诺。完整发布材料上传和真实状态写入需要对应任务
-授权，本规则本身不触发发布。
+- **可随时安全清理的再生输出**：`build/`、`dist/`、`htmlcov/`、`coverage.*`、`.pytest_cache/`、`.ruff_cache/`、`.hypothesis/`、`.tach/`、`test-results/`、`playwright-report/`、`**/__pycache__/`、遗留 `*.egg-info`（由 `task clean` 覆盖主要项）。
+- **严禁随手删除的保护项**：`data/workstation/`（含 `workstation.sqlite` 与 `attachments/`，RPO=0）、`data/reference/`（`reference.sqlite`，RPO=0）、`.env`、系统 Keychain/keyring 凭证及未提交的个人研究脚本。`data/lake/` 与 `data/catalog/` 虽可重拉重建，但全史回补耗时较长，未获明确指示不清理。
 
 ## 轻量防漂移
 
-文档链接由 security workflow 的每周 lychee 作业兜底扫描(README/AGENTS/docs/contracts
-及各包 docs);机器输入位置哨兵保留在根 `.knowledge-policy.toml` 的 `machine_inputs`,
-由 `task harness-validate`(tooling/agent_harness/validate)在结构校验中执行,新增
-机器输入目录时同步声明。历史/研究不进入当前规则范围,也不按旧工具或工作流名称禁止
-讨论。Harness 的旧依赖词表只检查执行输入、宿主配置和 AGENTS/SKILL 等指令源;普通
-阅读 Markdown/RST 中的历史说明不当成执行依赖,可执行位的文本仍受检查。
-
-位置检查不替代 SQL/API 的身份校验、契约生成与兼容性、原型浏览器及冻结基线检查。
-归属迁移后要继续运行真实消费者；历史基线只绑定它记录的提交，不借新位置重写旧证据。
+- **关键指令与核心工程文档链接保活**：`task harness-validate`（`tooling/agent_harness/validate.py`）在本地与每次相关 PR 中自动校验根/包级 `AGENTS.md`、`CONTEXT.md`、`docs/engineering/{agent-harness,toolchain,testing}.md` 与 `.agents/skills/**/*.md` 的全部仓内链接、章节锚点及 `policy.py` 高风险路径存活。
+- **全仓活跃文档链接巡检**：`security-quick.yml` 的每周 `lychee` 作业扫描全部活跃文档域。
+- **机器输入位置哨兵**：根 `.knowledge-policy.toml` 的 `machine_inputs` 守护跨栈契约与 Web 权威产品/设计规范文件不被误删或误移。

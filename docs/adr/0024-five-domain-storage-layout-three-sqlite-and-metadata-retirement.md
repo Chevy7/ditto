@@ -96,4 +96,4 @@
 
 - [ADR 0021 - 极简两层数据湖、双时相 PIT 与个人量化平台全栈瘦身架构](0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)
 - [ADR 0022 - A+ 个人量化工程封板：单包原生 tach、单运行时 pnpm 10、嵌入式调度与轻量同构交付](0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md)
-- [local-211](../evidence/734-local-handoff/local-tickets/local-211.md)
+- `local-211`

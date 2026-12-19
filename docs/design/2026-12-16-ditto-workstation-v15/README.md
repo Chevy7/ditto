@@ -1,6 +1,6 @@
 # Ditto V15 桌面工作站设计候选
 
-[打开工作站](index.html)　[对照 V14 与 V15](review.html#A4)　[首见题图](first-look.html)　[验收与导出](acceptance.html#s08)　[修改计划](../2026-12-16-ditto-workstation-v15-design-plan.md)　[V14 原稿](../2026-12-16-ditto-workstation-v14/index.html)
+[打开工作站](index.html)　[对照 V14 与 V15](review.html#A4)　[首见题图](first-look.html)　[验收与导出](acceptance.html#s08)　[修改计划](../2026-12-16-ditto-workstation-v15-design-plan.md)　V14 原稿（归档于本机 `~/.local/share/ditto/design/`）
 
 2026-12-16。建议进入五人首见试用。桌面模拟稿的 T01–T12 和 F01–F16 复验通过。设计独立复评 **95.95 / 100**。五人首见的 15 项回答和负责人视觉判断仍待记录。该结果不满足定稿或满分条件。
 
@@ -12,7 +12,7 @@
 - **现在处理的是哪一天**　从[新增候选看图](index.html#candidate)向左看几根，再切到 12-15 计划。12-16 候选要等 12-15 收盘，12-15 计划依据 12-14 收盘。核对后连续两次 Esc，第一次回当日计划图，第二次回选股器中原来的中芯行。
 - **观察到的正例算不算样本**　从[急跌月](index.html#crash/carbon)按六次 → 到 2026-09，转入草稿并核对样本。切换全部和仅失效月，9 月 +0.10 留在同一行。用 ⌘K 查 2026-09，打开另一份草稿后按 Esc，核对原观察月和验证范围。
 
-![确认 300 股后只比较剩余 400 股](screens/1366-mist-A4.png)
+> 首屏实屏归档：`screens/1366-mist-A4.png`（确认 300 股后只比较剩余 400 股，存放于本机 `~/.local/share/ditto/design/docs/design/2026-12-16-ditto-workstation-v15/`）
 
 ## 操作证据
 
@@ -30,7 +30,7 @@
 | T08 | 通过。IC 图取消搜索后 → 继续读月。[空结果](review.html#empty-search)回车停留，选中时打开对应对象。 | 输入焦点留在搜索框，默认行、第二行与实际打开的结果一致。 |
 | T09 | 通过。[复盘](index.html#review)首个 Tab、Enter、← 切到[主动否决](review.html#attribution)，3 笔合计 +1.12 个百分点。 | 证据返回仍在原行。成交时刻错误时 Tab 先到[更正](review.html#future)，[手动账本](review.html#ledger-time)同日未来时刻不可登记，往日仍可补录。 |
 | T10 | 通过。[历史回测](review.html#snapshot)分开 05-20 快照、05-06 末样本和 03-02 游标。[市场](review.html#window)同窗，0.148 单列。 | [私人手记](review.html#note)关联判断。[保存回执](review.html#saved)可重读 v3.4 成本单与 09-18 读数。 |
-| T11 | 通过。[紧凑](review.html#compact)与[舒展](review.html#relaxed)抽查，[长公式](review.html#formula)不移动主动作。两主题[去色](screens/1366-carbon-gray-scope.png)能区分读数与纳入。 | [关键读数 120%](review.html#larger-fixed)加亮度过滤至 70% 为样式模拟。中芯改价跨预算线后，价格输入框坐标不变。 |
+| T11 | 通过。[紧凑](review.html#compact)与[舒展](review.html#relaxed)抽查，[长公式](review.html#formula)不移动主动作。两主题去色实屏（`screens/1366-carbon-gray-scope.png`）能区分读数与纳入。 | [关键读数 120%](review.html#larger-fixed)加亮度过滤至 70% 为样式模拟。中芯改价跨预算线后，价格输入框坐标不变。 |
 | T12 | 通过。[17 视图](review.html#view-today)和 [4 页遮标板](review.html#board/carbon)可切主题。保留原 16 项及差异检验。 | 已保留[原稿误读现场](review.html#A4/mist/1366/14)。两主题、两尺寸下过滤前后排名刻度位置与表格行高不变。 |
 
 ## 17 个视图巡检
