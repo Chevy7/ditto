@@ -119,7 +119,7 @@ def _make_store(tmp_path: Path, mode: str) -> tuple[CapitalStore, LakeV2Fixture]
             "short_sell_balance": [2.0, None] + ([None] if mode == "stored" else []),
             "margin_buy_amount": [None, 3.0] + ([None] if mode == "stored" else []),
             "short_sell_volume": [None, 4.0] + ([None] if mode == "stored" else []),
-            "pledge_ratio": [None, None] + ([9.63] if mode == "stored" else []),
+            "pledge_ratio": [None, None] + ([0.0963] if mode == "stored" else []),
             "total_shares": [None, None] + ([1000.0] if mode == "stored" else []),
         },
         schema_overrides={

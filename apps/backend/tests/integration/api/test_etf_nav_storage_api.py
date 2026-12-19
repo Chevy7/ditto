@@ -90,12 +90,13 @@ async def test_nav_api_reads_lake_unit_nav(
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
         ) as client:
+            # T1.8: 2026-09-30 domestic ETF NAV becomes visible at PRE_OPEN(2026-10-01).
             response = await client.post(
                 "/api/v1/market/etf-nav",
                 json={
                     "instrument_id": 1,
                     "start_date": "2026-09-29",
-                    "end_date": "2026-09-30",
+                    "end_date": "2026-10-01",
                 },
             )
         assert response.status_code == 200, response.text
