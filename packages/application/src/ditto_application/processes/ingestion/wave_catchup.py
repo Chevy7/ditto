@@ -320,6 +320,33 @@ class WaveCatchupProbe:
                 items.append((wave, anchor))
         return items
 
+    def _collect_prior_and_periodic_catchup(
+        self,
+        shanghai_now: datetime,
+        *,
+        persisted_completed_waves: frozenset[tuple[str, str]],
+        skip_failed_waves: frozenset[tuple[str, str]],
+        retryable_waves: frozenset[tuple[str, str]],
+        max_lookback_days: int,
+    ) -> list[tuple[WaveName, date]]:
+        items = self._prior_post_close_catchup(
+            shanghai_now.date(),
+            persisted_completed_waves=persisted_completed_waves,
+            skip_failed_waves=skip_failed_waves,
+            retryable_waves=retryable_waves,
+            max_lookback_days=max_lookback_days,
+        )
+        items.extend(
+            self._periodic_wave_catchup(
+                shanghai_now,
+                persisted_completed_waves=persisted_completed_waves,
+                skip_failed_waves=skip_failed_waves,
+                retryable_waves=retryable_waves,
+                max_lookback_days=max_lookback_days,
+            )
+        )
+        return items
+
     def plan_catchup(
         self,
         now: datetime,
@@ -350,21 +377,12 @@ class WaveCatchupProbe:
                 catchup_items=(),
             )
 
-        catchup_items = self._prior_post_close_catchup(
-            today,
+        catchup_items = self._collect_prior_and_periodic_catchup(
+            shanghai_now,
             persisted_completed_waves=persisted_completed_waves,
             skip_failed_waves=skip_failed_waves,
             retryable_waves=retryable_waves,
             max_lookback_days=max_lookback_days,
-        )
-        catchup_items.extend(
-            self._periodic_wave_catchup(
-                shanghai_now,
-                persisted_completed_waves=persisted_completed_waves,
-                skip_failed_waves=skip_failed_waves,
-                retryable_waves=retryable_waves,
-                max_lookback_days=max_lookback_days,
-            )
         )
         if not trading:
             return WaveCatchupPlan(

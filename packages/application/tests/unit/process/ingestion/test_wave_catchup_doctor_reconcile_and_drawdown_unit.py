@@ -444,3 +444,81 @@ def test_review_regressions_pledge_filter_etf_preopen_doctor_forward_and_alerts(
     )
     assert len(unlock_rows) == 1
     assert "3.00%" in unlock_rows[0][3]
+
+
+@pytest.mark.unit
+def test_edge_branches_wave_scheduler_doctor_corrupt_and_helpers(
+    tmp_path: Path,
+) -> None:
+    """Cover remaining Batch B branches in waves, scheduler, doctor, and helpers."""
+    from ditto_application.data_lake_waves import wave1_failure_blocks_wave2
+    from ditto_application.processes.ingestion.wave_scheduler import WaveSchedulerHooks
+    from ditto_application.queries._lake_v2_helpers import latest_visible_etf_nav
+    from ditto_apps.jobs.scheduler import _collect_blocked_wave2_dates
+
+    # data_lake_waves & scheduler edge inputs
+    assert wave1_failure_blocks_wave2(None) is True
+    assert wave1_failure_blocks_wave2(()) is True
+    assert wave1_failure_blocks_wave2(("index_futures_basis",)) is False
+    assert (
+        _collect_blocked_wave2_dates(
+            {
+                "failed_waves": {"badkey": {}, "wave2::2026-06-12": {}},
+                "retry_waves": "not-a-dict",
+            },
+            frozenset({("wave1", "2026-06-12")}),
+        )
+        == set()
+    )
+
+    # latest_visible_etf_nav skips nav_available_date >= clock.as_of_date
+    assert latest_visible_etf_nav(
+        [
+            {
+                "nav_as_of_date": date(2026, 6, 12),
+                "nav_available_date": date(2026, 6, 15),
+                "unit_nav": 1.2,
+            }
+        ],
+        clock=QueryClock.post_close(date(2026, 6, 15)),
+    ) == (None, None)
+
+    # doctor reconcile handles corrupt parquet gracefully (records error)
+    store = StateControlStore(tmp_path / "state")
+    lake_root = tmp_path / "lake"
+    corrupt_path = lake_root / "index" / "daily" / "2026.parquet"
+    corrupt_path.parent.mkdir(parents=True, exist_ok=True)
+    corrupt_path.write_bytes(b"not-a-valid-parquet-file")
+    reader = LakePartitionReader(lake_root)
+    doctor = DataLakeDoctorV2(lake_reader=reader, control_store=store)
+    res = doctor.reconcile_catalog()
+    assert len(res.errors) == 1
+    assert "index_daily/2026" in res.errors[0]
+
+    # wave_scheduler hooks.refetch_instrument & _load_dividend_ex_dates_for_gate(etf)
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer.write_partition(
+        "etf_dividend",
+        pl.DataFrame(
+            {
+                "instrument_id": [2001],
+                "ts_code": ["510300.SH"],
+                "ann_date": [date(2026, 6, 5)],
+                "div_proc": ["实施"],
+                "ex_date": [date(2026, 6, 12)],
+                "record_date": [date(2026, 6, 11)],
+                "pay_date": [date(2026, 6, 15)],
+                "div_cash": [0.05],
+            }
+        ),
+        partition_key="all",
+    )
+    sched = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        lake_reader=reader,
+        task_handlers={},
+    ).with_hooks(WaveSchedulerHooks(refetch_instrument=lambda _code: pl.DataFrame()))
+    etf_ex = sched._load_dividend_ex_dates_for_gate("etf_daily")
+    assert etf_ex is not None
+    assert etf_ex["ex_date"].to_list() == [date(2026, 6, 12)]

@@ -1570,3 +1570,159 @@ def test_review_regression_qdii_lagged_premium_respects_trading_day_visibility(
     assert by_day[date(2026, 6, 11)]["lagged_premium_rate"] is None
     assert by_day[date(2026, 6, 12)]["lagged_premium_rate"] is None
     assert by_day[date(2026, 6, 16)]["lagged_premium_rate"] == pytest.approx(0.10)
+
+
+@pytest.mark.unit
+def test_edge_branches_corporate_events_schemas_writer_and_fetchers(
+    tmp_path: Path,
+) -> None:
+    """Exercise empty/boundary/permission-degradation branches across Batch B."""
+    from ditto_data.lake.schemas import attach_dividend_terms_hash
+    from ditto_data.services._lake_v2_fetchers import (
+        _collect_daily_parts,
+        _DailyCollectOptions,
+        _load_dividend_ex_dates,
+        _normalize_exchange_code,
+        resolve_equity_instrument_ids,
+    )
+
+    # corporate_events empty & plan-only / proposal-only paths
+    assert aggregate_share_float_by_unlock_date(pl.DataFrame()).is_empty()
+    empty_rep = classify_and_dedup_repurchases(pl.DataFrame())
+    assert empty_rep.is_empty()
+    assert "repurchase_stage" in empty_rep.columns
+    plan_only = classify_and_dedup_repurchases(
+        pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "ann_date": [date(2026, 6, 1)],
+                "end_date": [None],
+                "exp_date": [None],
+                "proc": ["预案"],
+            }
+        )
+    )
+    assert plan_only["repurchase_stage"].to_list() == ["plan"]
+    assert filter_implemented_etf_dividends(pl.DataFrame()).is_empty()
+    proposal_only = filter_implemented_etf_dividends(
+        pl.DataFrame(
+            {
+                "instrument_id": [2001],
+                "ann_date": [date(2026, 6, 1)],
+                "ex_date": [None],
+                "div_proc": ["预案"],
+            }
+        )
+    )
+    assert proposal_only.is_empty()
+
+    # schemas terms_hash non-numeric/NaN & empty frame branches
+    assert compute_dividend_terms_hash("bad", float("nan"), None) == (
+        compute_dividend_terms_hash(None, None, None)
+    )
+    empty_no_hash = pl.DataFrame(schema={"cash_div_tax": pl.Float64})
+    assert "terms_hash" in attach_dividend_terms_hash(empty_no_hash).columns
+    empty_with_hash = pl.DataFrame(schema={"terms_hash": pl.Int64})
+    assert attach_dividend_terms_hash(empty_with_hash).schema["terms_hash"] == pl.String
+
+    # _normalize_exchange_code & resolve_equity_instrument_ids empty guard
+    assert _normalize_exchange_code("BJ") == "BSE"
+    assert _normalize_exchange_code("OTHER") == "OTHER"
+    store = StateControlStore(tmp_path / "state")
+    assert resolve_equity_instrument_ids(
+        pl.DataFrame(), control_store=store, inst_df=pl.DataFrame(), dataset_key="t"
+    ).is_empty()
+    assert_exchange_coverage(
+        pl.DataFrame(),
+        control_store=store,
+        dataset_key="equity_daily",
+        asset_class="stock",
+    )
+
+    # _collect_daily_parts auxiliary_permission_degradable records L3 & returns empty
+    class _PermDeniedClient:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del api_name, fields, params
+            raise SourceFetchError(
+                "抱歉\uff0c您没有接口访问权限",
+                source="tushare",
+                details={"status_code": 403},
+            )
+
+    degraded = _collect_daily_parts(
+        cast(TushareClient, _PermDeniedClient()),
+        "margin_secs",
+        "ts_code,trade_date",
+        (date(2026, 6, 12),),
+        options=_DailyCollectOptions(
+            auxiliary_permission_degradable=True,
+            control_store=store,
+            dataset_key="smart_pledge_margin",
+        ),
+    )
+    assert degraded.is_empty()
+    anomalies = store.list_dq_anomalies(dataset_key="smart_pledge_margin")
+    assert any(a.rule_code == "AUXILIARY_PERMISSION_DEGRADED" for a in anomalies)
+
+    # writer coalesce with non-overlapping PK + lock_timeout & _load_dividend_ex_dates
+    lake_root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root)
+    etf_div = pl.DataFrame(
+        {
+            "instrument_id": [2001],
+            "ts_code": ["510300.SH"],
+            "ann_date": [date(2026, 6, 5)],
+            "div_proc": ["实施"],
+            "ex_date": [date(2026, 6, 10)],
+            "record_date": [date(2026, 6, 9)],
+            "pay_date": [date(2026, 6, 12)],
+            "div_cash": [0.05],
+        }
+    )
+    writer.write_partition(
+        "etf_dividend",
+        etf_div,
+        partition_key="all",
+        options=LakeWriteOptions(lock_timeout=15.0),
+    )
+    # Write a disjoint row with coalesce_columns to exercise non-overlapping path
+    writer.write_partition(
+        "etf_dividend",
+        etf_div.with_columns(pl.lit(date(2026, 6, 12)).alias("ann_date")),
+        partition_key="all",
+        options=LakeWriteOptions(
+            merge_existing=True, coalesce_columns=("div_cash",), lock_timeout=15.0
+        ),
+    )
+    loaded_ex = _load_dividend_ex_dates(reader, "etf_dividend")
+    assert loaded_ex is not None
+    assert loaded_ex.height == 2
+
+    # query_service _apply_pledge_margin_visibility other_rows fallback branch
+    _seed_weekdays(store, date(2026, 6, 1), date(2026, 6, 30))
+    writer.write_partition(
+        "smart_pledge_margin",
+        pl.DataFrame(
+            {
+                "instrument_id": [101],
+                "trade_date": [date(2026, 6, 12)],
+                "ts_code": ["000001.SZ"],
+                "record_type": ["other_event"],
+                "margin_buy_balance": [None],
+                "short_sell_balance": [None],
+                "margin_buy_amount": [None],
+                "short_sell_volume": [None],
+                "pledge_ratio": [None],
+                "total_shares": [None],
+            }
+        ),
+        partition_key="2026",
+    )
+    qs = LakeQueryService(
+        cache=LakeHotCache(reader=reader, control_store=store), control_store=store
+    )
+    other_vis = qs.query(
+        "smart_pledge_margin", clock=QueryClock.pre_open(date(2026, 6, 15))
+    )
+    assert other_vis["record_type"].to_list() == ["other_event"]

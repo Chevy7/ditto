@@ -177,9 +177,7 @@ def classify_and_dedup_repurchases(frame: pl.DataFrame) -> pl.DataFrame:
       are preserved instead of collapsing to a single row.
     """
     if frame.is_empty():
-        return frame.with_columns(
-            pl.lit(None, dtype=pl.String).alias("repurchase_stage")
-        )
+        return frame.with_columns(pl.Series("repurchase_stage", [], dtype=pl.String))
     proc_clean = pl.col("proc").cast(pl.String).fill_null("").str.strip_chars()
     tagged = frame.with_columns(
         pl.when(proc_clean.is_in(list(_REPURCHASE_PLAN_STAGES)))
