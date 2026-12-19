@@ -39,6 +39,7 @@ task check                     # 全栈快速质量门禁
 | `task check-contract` | 跨栈 OpenAPI + Web TypeScript 契约零漂移检查 |
 | `task arch-check` | 原生 `tach` 模块边界 + 包卫生 + 架构异味检查 |
 | `task pit` | Point-in-Time 防前视哨兵测试集 |
+| `task verify-push -- --full` | 发布前/游离发布检出完整验收阶梯（须核对输出实际执行 `$ task check`、`$ task test-system`、`$ task pit`，不可只看退出码 0；空 diff 不带 `-- --full` 时会提示 `no checks were run`） |
 | `task clean` | 清理本地测试与构建缓存 |
 
 ---

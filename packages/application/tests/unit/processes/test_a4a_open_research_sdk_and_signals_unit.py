@@ -68,7 +68,7 @@ def _seed_minimal_lake(root: Path) -> list[date]:
                     "instrument_id": 100 + i,
                     "trade_date": td,
                     "ts_code": ts_code,
-                    "board": "MAIN",
+                    "board": "main",
                     "open": base,
                     "high": base * 1.01,
                     "low": base * 0.99,
@@ -85,7 +85,7 @@ def _seed_minimal_lake(root: Path) -> list[date]:
                     "is_limit_up": False,
                     "is_limit_down": False,
                     "is_one_word_limit": False,
-                    "adj_status": "exact",
+                    "adj_status": "OK",
                     "source": "tushare",
                 }
             )

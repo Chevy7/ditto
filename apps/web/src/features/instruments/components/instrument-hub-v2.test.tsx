@@ -412,4 +412,109 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 		expect(await screen.findByTestId("instrument-risk-error")).toBeInTheDocument();
 		expect(await screen.findByText("结构化事件档案读取失败")).toBeInTheDocument();
 	});
+
+	it("renders multiple same-day holder_trade events with distinct keys and stage badges without React duplicate-key warnings", async () => {
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		server.use(
+			http.get("*/api/v1/metadata/instruments/:id/risk-profile", () =>
+				HttpResponse.json({
+					data: {
+						clock: { as_of_date: "2026-12-11", phase: "POST_CLOSE" },
+						data_available: true,
+						window_days: 30,
+						instrument_id: 1000001,
+						ts_code: "600519.SH",
+						ticker: "600519",
+						name: "贵州茅台",
+						asset_class: "stock",
+						exchange: "SSE",
+						board: "main",
+						etf_category: null,
+						settlement_cycle: 1,
+						limit_pct: 0.1,
+						nav_lag_days: null,
+						nav_as_of_date: null,
+						nav_premium_rate: null,
+						lagged_premium_rate: null,
+						latest_trade_date: "2026-12-11",
+						latest_close: 1528.5,
+						is_st: false,
+						is_suspended: false,
+						adj_status: "OK",
+						is_quarantined: false,
+						quarantine_reasons: [],
+						risk_level: "elevated",
+						risk_flags: ["INSIDER_REDUCTION"],
+						share_float_events: [],
+						holder_trade_events: [
+							{
+								ann_date: "2026-12-05",
+								holder_name: "大股东乙",
+								holder_type: "C",
+								in_de: "DE",
+								change_vol: 5_000_000,
+								change_ratio: 0.025,
+								after_share: null,
+								after_ratio: null,
+								avg_price: null,
+								begin_date: null,
+								close_date: "2027-03-05",
+								trade_stage: "plan",
+							},
+							{
+								ann_date: "2026-12-05",
+								holder_name: "大股东乙",
+								holder_type: "C",
+								in_de: "DE",
+								change_vol: 1_000_000,
+								change_ratio: 0.005,
+								after_share: 50_000_000,
+								after_ratio: 0.125,
+								avg_price: 1510.0,
+								begin_date: "2026-12-01",
+								close_date: "2026-12-02",
+								trade_stage: "actual",
+							},
+							{
+								ann_date: "2026-12-05",
+								holder_name: "大股东乙",
+								holder_type: "C",
+								in_de: "DE",
+								change_vol: 1_500_000,
+								change_ratio: 0.0075,
+								after_share: 48_500_000,
+								after_ratio: 0.121,
+								avg_price: 1520.0,
+								begin_date: "2026-12-03",
+								close_date: "2026-12-04",
+								trade_stage: "actual",
+							},
+						],
+						repurchase_events: [],
+						earnings_events: [],
+						open_dq_anomalies: [],
+					},
+				}),
+			),
+		);
+		const user = userEvent.setup();
+		try {
+			render(<InstrumentHubPage search={{ tab: "fundamentals" }} />, { wrapper: createWrapper() });
+			const holderPill = await screen.findByTestId("risk-pill-holder-trade");
+			expect(holderPill).toHaveTextContent("增减持 3");
+			await user.click(holderPill);
+			const detail = screen.getByTestId("risk-minefield-detail");
+			expect(detail).toHaveTextContent("减持计划");
+			expect(detail).toHaveTextContent("实际减持");
+			const fundamentals = screen.getByTestId("instrument-fundamentals-ttm");
+			expect(fundamentals).toHaveTextContent("减持计划");
+			expect(fundamentals).toHaveTextContent("实际减持");
+			const duplicateKeyWarnings = errorSpy.mock.calls.filter((args) =>
+				args.some((arg) => typeof arg === "string" && arg.includes("same key")),
+			);
+			expect(duplicateKeyWarnings).toHaveLength(0);
+		} finally {
+			errorSpy.mockRestore();
+		}
+	});
 });

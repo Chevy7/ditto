@@ -239,7 +239,7 @@ def _eq_row(
         "instrument_id": iid,
         "trade_date": td,
         "ts_code": ts_code,
-        "board": "MAIN",
+        "board": "main",
         "open": pre_close,
         "high": max(close, pre_close),
         "low": min(close, pre_close),
@@ -463,7 +463,7 @@ def _seed_today_summary_lake(
         pl.DataFrame(
             {
                 "index_code": ["000300.SH", "000300.SH"],
-                "trade_date": [d2, d3],
+                "trade_date": [d1, d2],
                 "total_mv": [5e13, 9e13],
                 "float_mv": [3e13, 9e13],
                 "pe": [12.0, 99.0],
@@ -749,10 +749,11 @@ def test_markets_macro_quadrants_unit_normalization_and_alfred_vintages(
     quad = svc.get_macro_quadrants(clock=QueryClock.post_close(d3), lookback_years=10)
     assert quad.data_available is True
 
-    # Q1: ERPs on d1,d2,d3 are 0.06, 0.07, 0.08 (d4=0.19 MUST be excluded!)
-    assert len(quad.q1_erp_bands.points) == 3
-    assert quad.q1_erp_bands.latest_erp == pytest.approx(0.08)
-    assert quad.q1_erp_bands.p50 == pytest.approx(0.07)
+    # Q1: index_valuation follows next_pre_open_trade_date (T1.8):
+    # at POST_CLOSE(d3), d1 and d2 are visible while d3/d4 are excluded!
+    assert len(quad.q1_erp_bands.points) == 2
+    assert quad.q1_erp_bands.latest_erp == pytest.approx(0.07)
+    assert quad.q1_erp_bands.p50 == pytest.approx(0.065)
     assert quad.q1_erp_bands.current_percentile_rank == pytest.approx(1.0)
 
     # Q2: CN 2.0% - US 4.5% = -2.5% (-0.025), USDCNY = 7.22
@@ -1013,13 +1014,14 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
             }
         )
 
-    # QDII ETF: lag2_day NAV visible on last_day; last_day NAV visible 2 days later
-    next_2_open = store.offset_trading_days(last_day, 2)
+    # QDII ETF: lag2_day NAV published evening of prev_day (visible PRE_OPEN(last_day));
+    # prev_day NAV published evening of last_day (masked at POST_CLOSE(last_day));
+    # last_day NAV published next_1_open evening.
     next_1_open = store.offset_trading_days(last_day, 1)
     for td, close_v, nav_v, nav_avail in (
-        (lag2_day, 1.40, 1.40, last_day),
-        (prev_day, 1.44, 1.43, next_1_open),
-        (last_day, 1.54, 1.50, next_2_open),
+        (lag2_day, 1.40, 1.40, prev_day),
+        (prev_day, 1.44, 1.43, last_day),
+        (last_day, 1.54, 1.50, next_1_open),
     ):
         rows.append(
             {
@@ -1227,6 +1229,8 @@ def test_instrument_risk_profile_pit_and_quarantine_disclosure(
                 "after_ratio": [0.09, 0.0],
                 "avg_price": [12.0, 12.5],
                 "total_share": [10_000_000.0, 10_000_000.0],
+                "begin_date": [date(2026, 6, 3), d_future],
+                "close_date": [date(2026, 6, 3), d_future],
             }
         ),
     )
@@ -1308,7 +1312,7 @@ def test_instrument_risk_profile_pit_and_quarantine_disclosure(
                     "unit_nav": 1.40,
                     "accum_nav": 1.40,
                     "nav_as_of_date": date(2026, 6, 3),
-                    "nav_available_date": d_cut,
+                    "nav_available_date": date(2026, 6, 4),
                     "nav_premium_rate": 0.0,
                     "lagged_premium_rate": None,
                     "fund_share": 1e8,

@@ -348,16 +348,19 @@ def test_d3_pit_uses_imp_ann_date_not_proposal_ann_date_and_hides_stage_rows(
         "ref_dividend", clock=QueryClock.pre_open(date(2026, 5, 11))
     ).is_empty()
 
-    # On POST_CLOSE(imp_ann_date = May 11): only implemented row visible!
-    vis = query_svc.query(
+    # On POST_CLOSE(imp_ann_date = May 11): still hidden (T1.8 PRE_OPEN next day)!
+    assert query_svc.query(
         "ref_dividend", clock=QueryClock.post_close(date(2026, 5, 11))
-    )
+    ).is_empty()
+
+    # On PRE_OPEN(May 12): only implemented row visible!
+    vis = query_svc.query("ref_dividend", clock=QueryClock.pre_open(date(2026, 5, 12)))
     assert vis.height == 1
     assert vis["div_proc"].to_list() == ["实施"]
 
     # Raw inspection query preserves stage rows and annotates them for UI/human view.
     raw = annotate_raw_dividends(
-        query_svc.query_raw_dividends(clock=QueryClock.post_close(date(2026, 5, 11)))
+        query_svc.query_raw_dividends(clock=QueryClock.pre_open(date(2026, 5, 12)))
     )
     assert raw.height == 2
     assert sorted(raw["is_stage_row"].to_list()) == [False, True]
@@ -763,10 +766,13 @@ def test_query_raw_dividends_edge_cases_and_dividend_helpers(
     assert svc_legacy.query_raw_dividends(clock=clock, instrument_ids=[999]).is_empty()
     # All rows in future relative to clock -> empty.
     assert svc_legacy.query_raw_dividends(clock=clock).is_empty()
-    # Visible at 2026-05-12 post_close.
+    # T1.8: hidden at 2026-05-12 POST_CLOSE, visible at 2026-05-13 PRE_OPEN.
+    assert svc_legacy.query_raw_dividends(
+        clock=QueryClock.post_close(date(2026, 5, 12))
+    ).is_empty()
     assert (
         svc_legacy.query_raw_dividends(
-            clock=QueryClock.post_close(date(2026, 5, 12))
+            clock=QueryClock.pre_open(date(2026, 5, 13))
         ).height
         == 1
     )

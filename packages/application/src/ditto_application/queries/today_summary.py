@@ -10,6 +10,7 @@ from typing import Final, Protocol, cast
 
 import orjson
 import polars as pl
+from ditto_data.lake.holder_trade import filter_active_reduction_risk
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel.identity import InstrumentId
@@ -79,7 +80,6 @@ _ACTIVE_SIGNAL_STATUSES: Final[frozenset[str]] = frozenset({"completed", "runnin
 _MAX_ACTIVE_SIGNALS: Final[int] = 10
 _STRATEGY_RUN_SCAN_LIMIT: Final[int] = 50
 _ADJ_QUARANTINED_STATUS: Final[str] = "SUSPECT_JUMP"
-_INSIDER_REDUCTION_TOKENS: Final[frozenset[str]] = frozenset({"DE", "减持", "SELL"})
 _OPEN_DQ_DISPOSITIONS: Final[frozenset[str]] = frozenset({"open", "quarantined"})
 
 
@@ -883,14 +883,16 @@ class TodaySummaryQueryService:
         holder_df = self._lake.query(
             "smart_holder_trade",
             clock=clock,
-            start_date=window_start,
             instrument_ids=ordered_ids,
         )
         if not holder_df.is_empty():
-            for row in holder_df.select(["instrument_id", "in_de"]).iter_rows():
-                token = str(row[1] or "").strip().upper()
-                if token in _INSIDER_REDUCTION_TOKENS:
-                    flags_by_id.setdefault(int(row[0]), set()).add("INSIDER_REDUCTION")
+            active_reductions = filter_active_reduction_risk(
+                holder_df,
+                as_of_date=clock.as_of_date,
+                lookback_days=30,
+            )
+            for iid in active_reductions.get_column("instrument_id").unique().to_list():
+                flags_by_id.setdefault(int(iid), set()).add("INSIDER_REDUCTION")
 
         for iid in ordered_ids:
             if list_visible_instrument_dq_anomalies(

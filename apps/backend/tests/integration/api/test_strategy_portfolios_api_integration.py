@@ -102,7 +102,7 @@ def _seed_lake(state_root: Path) -> list[date]:
                 {
                     "instrument_id": i,
                     "ts_code": f"60000{i}.SH",
-                    "board": "MAIN",
+                    "board": "main",
                     "trade_date": d,
                     "open": open_p,
                     "high": high,
@@ -112,7 +112,7 @@ def _seed_lake(state_root: Path) -> list[date]:
                     "volume": vol,
                     "amount": round(close * vol, 2),
                     "adj_factor": 1.0,
-                    "adj_status": "complete",
+                    "adj_status": "OK",
                     "limit_rule": "10pct",
                     "pct_chg": (close / pre_close - 1.0) * 100.0,
                     "up_limit": up_limit,

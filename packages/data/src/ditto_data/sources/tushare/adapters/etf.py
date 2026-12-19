@@ -751,3 +751,62 @@ class ETFTushareAdapter(BaseTushareAdapter):
             {"source": "tushare", "dataset": "fund_share", "status": "success"},
         )
         return result
+
+    @traced("source.tushare.fetch_etf_limit")
+    def fetch_etf_limit(
+        self,
+        *,
+        trade_date: str | None = None,
+        ts_code: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> pl.DataFrame:
+        """Fetch official exchange ETF price limits (``etf_limit``, 2019-06-26+)."""
+        schema: dict[str, pl.DataType | type[pl.DataType]] = {
+            "ts_code": pl.String,
+            "trade_date": pl.Date,
+            "pre_close": pl.Float64,
+            "up_limit": pl.Float64,
+            "down_limit": pl.Float64,
+        }
+        params: dict[str, str] = {
+            "api_name": "etf_limit",
+            "fields": "ts_code,trade_date,pre_close,up_limit,down_limit",
+        }
+        if trade_date:
+            params["trade_date"] = trade_date.replace("-", "")
+        if ts_code:
+            params["ts_code"] = ts_code
+        if start_date:
+            params["start_date"] = start_date.replace("-", "")
+        if end_date:
+            params["end_date"] = end_date.replace("-", "")
+
+        with tushare_fetch_error_handler("etf_limit", "etf_limit"):
+            raw = self._client.query(**params)
+        if raw.is_empty():
+            return pl.DataFrame(schema=schema)
+        return raw.select(
+            pl.col("ts_code").cast(pl.String).alias("ts_code"),
+            pl.col("trade_date")
+            .cast(pl.String)
+            .str.replace_all("-", "")
+            .str.slice(0, 8)
+            .str.to_date("%Y%m%d", strict=False)
+            .alias("trade_date"),
+            (
+                pl.col("pre_close").cast(pl.Float64, strict=False).alias("pre_close")
+                if "pre_close" in raw.columns
+                else pl.lit(None, dtype=pl.Float64).alias("pre_close")
+            ),
+            (
+                pl.col("up_limit").cast(pl.Float64, strict=False).alias("up_limit")
+                if "up_limit" in raw.columns
+                else pl.lit(None, dtype=pl.Float64).alias("up_limit")
+            ),
+            (
+                pl.col("down_limit").cast(pl.Float64, strict=False).alias("down_limit")
+                if "down_limit" in raw.columns
+                else pl.lit(None, dtype=pl.Float64).alias("down_limit")
+            ),
+        ).drop_nulls(subset=["ts_code", "trade_date"])

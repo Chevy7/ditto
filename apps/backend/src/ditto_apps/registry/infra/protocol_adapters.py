@@ -103,7 +103,7 @@ class LakeFinancialReconcileContext:
         """查询截至 ``as_of`` 的 PIT 原始财务报表行."""
         stmt_map = {
             "income_statement": "income",
-            "balance_sheet": "balancesheet",
+            "balance_sheet": "balance",
             "cash_flow": "cashflow",
         }
         stmt_type = stmt_map.get(dataset)
@@ -128,7 +128,12 @@ class LakeFinancialReconcileContext:
         if frame.is_empty():
             return frame
         if "statement_type" in frame.columns:
-            frame = frame.filter(pl.col("statement_type") == stmt_type)
+            if stmt_type == "balance":
+                frame = frame.filter(
+                    pl.col("statement_type").is_in(["balance", "balancesheet"])
+                )
+            else:
+                frame = frame.filter(pl.col("statement_type") == stmt_type)
         return frame
 
 

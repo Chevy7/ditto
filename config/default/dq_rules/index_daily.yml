@@ -27,8 +27,8 @@ technical:
 # 业务类: 业务规则（写入时警告但不阻断）
 business:
   - rule: positive
-    columns: [open, high, low, close, volume, amount]
-    message: "OHLC 价格、成交额必须为正数"
+    columns: [open, high, low, close]
+    message: "OHLC 价格必须为正数"
 
   - rule: expression
     name: ohlc_consistency
@@ -38,7 +38,7 @@ business:
   - rule: range_check
     column: close
     min_ratio: 0.01  # 相对前一日涨跌幅不超过 99%
-    max_ratio: 1.11  # 相对前一日涨跌幅不超过 11%
+    max_ratio: 1.31  # 覆盖宽基与北证/高波动行业指数单日涨幅
     message: "收盘价涨跌幅超出正常范围"
 
 # 统计类: 统计异常（定时批量检查）

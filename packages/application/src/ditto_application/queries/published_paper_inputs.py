@@ -236,9 +236,23 @@ class PublishedPaperInputs:
             raise AppProcessError("Lake v2 lacks the requested ETF bar")
 
         pre_close = _number(row.get("pre_close"), "pre_close")
-        limit_up, limit_down = etf_price_limits(
-            pre_close, row.get("limit_pct"), master.limit_pct
-        )
+        raw_up = row.get("up_limit")
+        raw_down = row.get("down_limit")
+        if (
+            isinstance(raw_up, (int, float))
+            and not isinstance(raw_up, bool)
+            and isfinite(float(raw_up))
+            and float(raw_up) > 0.0
+            and isinstance(raw_down, (int, float))
+            and not isinstance(raw_down, bool)
+            and isfinite(float(raw_down))
+            and float(raw_down) > 0.0
+        ):
+            limit_up, limit_down = float(raw_up), float(raw_down)
+        else:
+            limit_up, limit_down = etf_price_limits(
+                pre_close, row.get("limit_pct"), master.limit_pct
+            )
         volume = _number(row.get("volume"), "volume")
         source = str(row.get("source") or "tushare")
         return PaperMarketSnapshotInput(

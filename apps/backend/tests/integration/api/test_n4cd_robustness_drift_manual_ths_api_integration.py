@@ -143,7 +143,7 @@ def _seed_n4cd_lake(
                 {
                     "instrument_id": i,
                     "ts_code": f"6002{i:02d}.SH",
-                    "board": "MAIN",
+                    "board": "main",
                     "trade_date": d,
                     "open": round(open_px, 4),
                     "high": round(max(open_px, px) * 1.01, 4),
@@ -161,7 +161,7 @@ def _seed_n4cd_lake(
                     "is_limit_up": False,
                     "is_limit_down": False,
                     "is_one_word_limit": False,
-                    "adj_status": "complete",
+                    "adj_status": "OK",
                     "source": "test",
                 }
             )
@@ -342,7 +342,7 @@ def test_n4c_robustness_3pack_and_pit_future_sentinel(
                 {
                     "instrument_id": i,
                     "ts_code": f"6002{i:02d}.SH",
-                    "board": "MAIN",
+                    "board": "main",
                     "trade_date": future_day,
                     "open": 9999.0,
                     "high": 9999.0,
@@ -360,7 +360,7 @@ def test_n4c_robustness_3pack_and_pit_future_sentinel(
                     "is_limit_up": False,
                     "is_limit_down": False,
                     "is_one_word_limit": False,
-                    "adj_status": "complete",
+                    "adj_status": "OK",
                     "source": "test",
                 }
                 for i in range(1, 11)

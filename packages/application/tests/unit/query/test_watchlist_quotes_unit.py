@@ -42,7 +42,7 @@ def _eq_row(iid: int, ts_code: str, td: date, close: float) -> dict[str, object]
         "instrument_id": iid,
         "trade_date": td,
         "ts_code": ts_code,
-        "board": "MAIN",
+        "board": "main",
         "open": close,
         "high": close,
         "low": close,

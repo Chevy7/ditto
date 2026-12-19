@@ -338,7 +338,8 @@ async def test_indicator_route_reads_a_disclosure_from_its_announcement(
                 "end_date": "2026-12-31",
                 "allow_experimental_data": "true",
             }
-            for as_of in ("2026-10-30", "2026-10-31", "2026-11-26", "2026-12-02"):
+            # T1.8: f_ann_date=2026-10-30 (Fri) becomes visible at PRE_OPEN(2026-11-02).
+            for as_of in ("2026-11-02", "2026-11-26", "2026-12-02"):
                 response = await client.get(
                     "/api/v1/fundamental/indicators",
                     params=params | {"as_of_date": as_of},
@@ -350,7 +351,7 @@ async def test_indicator_route_reads_a_disclosure_from_its_announcement(
                 assert row["eps_ttm"] == 0.47
                 assert row["data_version_id"] == version
 
-            for unknown in ("2026-10-28", "2026-10-29"):
+            for unknown in ("2026-10-28", "2026-10-29", "2026-10-30", "2026-10-31"):
                 missing = await client.get(
                     "/api/v1/fundamental/indicators",
                     params=params | {"as_of_date": unknown},

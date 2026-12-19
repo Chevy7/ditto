@@ -33,7 +33,7 @@ def test_empty_suspect_refuses_to_advance_watermark_and_records_l1_anomaly(
             "instrument_id": [1, 2, 3, 4],
             "trade_date": [date(2026, 6, 4)] * 4,
             "ts_code": ["000001.SZ", "000002.SZ", "600000.SH", "600519.SH"],
-            "board": ["MAIN"] * 4,
+            "board": ["main"] * 4,
             "open": [10.0] * 4,
             "high": [10.5] * 4,
             "low": [9.5] * 4,

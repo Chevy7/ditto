@@ -820,6 +820,7 @@ class Wave2EodSignalAutomation:
             expr_lookback=compiled.analysis.lookback,
             expr_deps=compiled.analysis.dependencies,
         )
+        panel_degraded: list[str] = []
         panel = self._panel_builder.build_panel(
             PanelBuildRequest(
                 clock=clock,
@@ -830,6 +831,7 @@ class Wave2EodSignalAutomation:
                 lookback_days=lookback,
                 instrument_ids=spec.universe.instrument_ids,
                 mask_config=mask_cfg,
+                degraded_datasets_out=panel_degraded,
             )
         )
         if panel.is_empty():
@@ -917,6 +919,7 @@ class Wave2EodSignalAutomation:
             regime_note=(
                 f"trailing_stop_exits:{len(stopped_ids)}" if stopped_ids else ""
             ),
+            degraded_datasets=tuple(sorted(set(panel_degraded))),
         )
         return self._signal_store.save_package(pkg)
 

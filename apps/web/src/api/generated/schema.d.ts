@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 5974bb80461cdff450f51cb13c779b87116df41358b2de31789d7d163d31b832
+ * Schema SHA-256: eb2990d744db0a09bcf5bef58820944bf05a926cbf2099fe4590d203a332caea
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -16462,16 +16462,26 @@ export interface components {
             ann_date: string;
             /** Avg Price */
             avg_price?: number | null;
+            /** Begin Date */
+            begin_date?: string | null;
             /** Change Ratio */
             change_ratio?: number | null;
             /** Change Vol */
             change_vol?: number | null;
+            /** Close Date */
+            close_date?: string | null;
             /** Holder Name */
             holder_name: string;
             /** Holder Type */
             holder_type?: string | null;
             /** In De */
             in_de: string;
+            /**
+             * Trade Stage
+             * @default actual
+             * @enum {string}
+             */
+            trade_stage: "plan" | "plan_summary" | "actual";
         };
         /**
          * HoldingLiquidityItemResponse

@@ -11,8 +11,9 @@ from ditto_application.lake_market import LakeMarketReader
 __all__ = ["read_financial_history"]
 
 _DATASET_TO_STATEMENT_TYPE: dict[str, str] = {
-    "balance_sheet": "balancesheet",
-    "balancesheet": "balancesheet",
+    "balance_sheet": "balance",
+    "balancesheet": "balance",
+    "balance": "balance",
     "income_statement": "income",
     "income": "income",
     "cash_flow": "cashflow",
@@ -43,7 +44,12 @@ def read_financial_history(
         return None
 
     if "statement_type" in versions.columns:
-        versions = versions.filter(pl.col("statement_type") == statement_type)
+        if statement_type == "balance":
+            versions = versions.filter(
+                pl.col("statement_type").is_in(["balance", "balancesheet"])
+            )
+        else:
+            versions = versions.filter(pl.col("statement_type") == statement_type)
     if versions.is_empty():
         return None
 

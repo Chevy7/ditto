@@ -433,10 +433,8 @@ def _resolve_available_date(
     *,
     exchange: str,
 ) -> date:
-    """Trading day -> A (POST_CLOSE(A)); non-trading -> next_trading_day(A)."""
+    """Map any announcement date A to ``next_trading_day(A)`` (PRE_OPEN)."""
     if control_store is None:
-        return effective_ann_date
-    if control_store.is_trading_day(effective_ann_date, exchange=exchange):
         return effective_ann_date
     return control_store.next_trading_day(effective_ann_date, exchange=exchange)
 

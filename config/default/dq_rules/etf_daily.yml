@@ -34,15 +34,16 @@ business:
     expr: "high >= low AND high >= open AND high >= close AND low <= open AND low <= close"
     message: "OHLC 关系不一致：high 应为最大值，low 应为最小值"
 
+  - rule: expression
+    name: amount_volume_consistency
+    expr: "volume == 0 OR (amount >= low * volume * 0.99 AND amount <= high * volume * 1.01)"
+    message: "ETF 成交额超出当日 VWAP 合法区间 [low * volume * 0.99, high * volume * 1.01]"
+
   - rule: range_check
     column: close
     min_ratio: 0.01  # 相对前一日涨跌幅不超过 99%（允许跌停）
-    max_ratio: 1.11  # 相对前一日涨跌幅不超过 11%（允许涨停）
+    max_ratio: 1.31  # 覆盖 10% 常规、20% 双创及 30% 北证 ETF 涨停上限
     message: "收盘价涨跌幅超出正常范围"
-
-  - rule: no_zero_volume
-    column: volume
-    message: "成交量为 0 可能表示数据异常"
 
 # 统计类: 统计异常（定时批量检查）
 statistical:

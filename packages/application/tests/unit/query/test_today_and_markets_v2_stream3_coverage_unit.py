@@ -485,7 +485,7 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
             {
                 "instrument_id": [1_000_001, 1_000_003],
                 "ts_code": ["000001.SH", "000003.SH"],
-                "ann_date": [d2, d2],
+                "ann_date": [d1, d1],
                 "holder_name": ["增持股东", "减持股东"],
                 "holder_type": ["P", "P"],
                 "in_de": ["IN", "DE"],
@@ -495,6 +495,8 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
                 "after_ratio": [0.05, 0.03],
                 "avg_price": [10.0, 10.0],
                 "total_share": [100_000.0, 100_000.0],
+                "begin_date": [d1, d1],
+                "close_date": [d1, d1],
             }
         ),
     )
@@ -587,7 +589,7 @@ def test_today_macro_pulse_full_and_nan_yield(tmp_path: Path) -> None:
         pl.DataFrame(
             {
                 "index_code": ["000300.SH"],
-                "trade_date": [d2],
+                "trade_date": [d1],
                 "total_mv": [5e13],
                 "float_mv": [3e13],
                 "pe": [12.0],
@@ -1050,7 +1052,7 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
         ),
     )
     q1_ok = svc.get_macro_quadrants(
-        clock=QueryClock.post_close(d2), lookback_years=1
+        clock=QueryClock.pre_open(date(2026, 6, 3)), lookback_years=1
     ).q1_erp_bands
     assert q1_ok.latest_erp == pytest.approx(0.06)
 

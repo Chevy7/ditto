@@ -70,6 +70,7 @@ def _adapt_wave_handler(
             degraded_reason=batch.degraded_reason,
             optional_skip=batch.optional_skip,
             replace_window=batch.replace_window,
+            merge_existing=batch.merge_existing,
         )
 
     return _wrapped
@@ -190,6 +191,7 @@ def build_v2_cli_services(
         cn_bond_provider=bundle.cn_bond_provider,
         source_settings=source_settings,
         lake_reader=bundle.partition_reader,
+        control_store=bundle.control_store,
     )
     raw_wave4_handlers = build_lake_v2_wave4_handlers(
         control_store=bundle.control_store,

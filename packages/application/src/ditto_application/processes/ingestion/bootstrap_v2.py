@@ -138,7 +138,12 @@ class DataLakeBootstrapV2:
             return 0
 
         skipped = 0
-        for year in range(start_year, end_year + 1):
+        eff_start_year = (
+            max(2007, start_year - 2)
+            if dataset_key == "equity_financial_raw"
+            else start_year
+        )
+        for year in range(eff_start_year, end_year + 1):
             if spec.available_from is not None and year < spec.available_from.year:
                 continue
             token = f"{dataset_key}:{year}"

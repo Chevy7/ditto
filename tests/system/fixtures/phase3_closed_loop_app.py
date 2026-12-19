@@ -370,6 +370,65 @@ def _seed_lake(
         )
         idx_prev = idx_close
     writer.write_partition("index_daily", pl.DataFrame(idx_rows), partition_key="2026")
+    # Seed ready minefield tables with aged benign rows so strict readiness guard passes
+    # without excluding any active test stocks in the 30-day window.
+    aged_date = date(2025, 1, 15)
+    writer.write_partition(
+        "smart_share_float",
+        pl.DataFrame(
+            {
+                "instrument_id": [_STOCKS[0][0]],
+                "ts_code": [_STOCKS[0][1]],
+                "ann_date": [aged_date],
+                "float_date": [date(2025, 2, 1)],
+                "float_share": [100_000.0],
+                "float_ratio": [0.001],
+                "holder_name": ["历史解禁样本"],
+                "share_type": ["首发原股东限售股份"],
+            }
+        ),
+    )
+    writer.write_partition(
+        "smart_holder_trade",
+        pl.DataFrame(
+            {
+                "instrument_id": [_STOCKS[0][0]],
+                "ts_code": [_STOCKS[0][1]],
+                "ann_date": [aged_date],
+                "holder_name": ["历史增持样本"],
+                "holder_type": ["C"],
+                "in_de": ["IN"],
+                "change_vol": [50_000.0],
+                "change_ratio": [0.001],
+                "after_share": [1_000_000.0],
+                "after_ratio": [0.05],
+                "avg_price": [10.0],
+                "total_share": [20_000_000.0],
+                "begin_date": [aged_date],
+                "close_date": [aged_date],
+            }
+        ),
+    )
+    writer.write_partition(
+        "equity_earnings_events",
+        pl.DataFrame(
+            {
+                "instrument_id": [_STOCKS[0][0]],
+                "ts_code": [_STOCKS[0][1]],
+                "event_type": ["forecast"],
+                "end_date": [date(2024, 12, 31)],
+                "ann_date": [aged_date],
+                "p_change_min": [0.15],
+                "p_change_max": [0.25],
+                "net_profit_min": [5e8],
+                "net_profit_max": [6e8],
+                "revenue": [None],
+                "n_income": [None],
+                "summary": ["历史预增样本"],
+            },
+            schema_overrides={"revenue": pl.Float64, "n_income": pl.Float64},
+        ),
+    )
 
 
 def _seed_strategies_screeners_and_signals(

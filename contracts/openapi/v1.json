@@ -29007,6 +29007,17 @@
             ],
             "title": "Avg Price"
           },
+          "begin_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Begin Date"
+          },
           "change_ratio": {
             "anyOf": [
               {
@@ -29029,6 +29040,17 @@
             ],
             "title": "Change Vol"
           },
+          "close_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Date"
+          },
           "holder_name": {
             "title": "Holder Name",
             "type": "string"
@@ -29046,6 +29068,16 @@
           },
           "in_de": {
             "title": "In De",
+            "type": "string"
+          },
+          "trade_stage": {
+            "default": "actual",
+            "enum": [
+              "plan",
+              "plan_summary",
+              "actual"
+            ],
+            "title": "Trade Stage",
             "type": "string"
           }
         },

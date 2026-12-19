@@ -112,7 +112,7 @@ class FundamentalQueryFacade:
                 self._lake_market, dataset, instrument_id, clock
             )
         stmt_map = {
-            _BALANCE_SHEET_DATASET: "balancesheet",
+            _BALANCE_SHEET_DATASET: "balance",
             _INCOME_STATEMENT_DATASET: "income",
             _CASH_FLOW_DATASET: "cashflow",
         }

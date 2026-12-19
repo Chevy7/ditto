@@ -41,6 +41,7 @@ _DOCUMENTED_PAGE_SIZES: dict[str, int] = {
     "top_inst": 10000,  # doc_id=107，必须指定 trade_date
     "etf_basic": 5000,  # doc_id=385
     "etf_share_size": 5000,  # doc_id=408
+    "etf_limit": 5000,  # local-213 T1.3: 全市场单日 ~2,256 ETF 单页取尽
     "daily": 6000,  # doc_id=27，停牌不出行
     "fund_daily": 5000,  # doc_id=127，5000 积分起
     "fund_adj": 2000,  # doc_id=199，专页明确 offset/limit

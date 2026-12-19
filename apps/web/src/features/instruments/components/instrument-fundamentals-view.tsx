@@ -4,6 +4,7 @@ import { ContextSection } from "@/components/domain/context-section";
 import { ErrorState } from "@/lib/error-boundary";
 import { formatCnyCompact, formatDecimalPctNumber, formatPct, formatSignedPct } from "@/lib/format-market";
 import { useInstrumentDetail, useInstrumentFundamentals, useInstrumentRiskProfile } from "../hooks";
+import { formatHolderTradeStageLabel, holderTradeEventKey } from "../lib/holder-trade-format";
 
 interface InstrumentFundamentalsViewProps {
 	readonly id: string;
@@ -175,15 +176,16 @@ export function InstrumentFundamentalsView({ id, observeDate }: InstrumentFundam
 							) : (
 								<ul className="divide-y divide-(--color-border-subtle) text-xs">
 									{holderTradeEvents.map((ev) => (
-										<li
-											key={`${ev.ann_date}-${ev.holder_name}-${ev.in_de}`}
-											className="flex justify-between gap-2 py-1.5"
-										>
-											<span className="text-(--color-foreground)">
-												{ev.holder_name}（{ev.in_de === "DE" ? "减持" : ev.in_de === "IN" ? "增持" : ev.in_de}）
+										<li key={holderTradeEventKey(ev)} className="flex justify-between gap-2 py-1.5">
+											<span className="inline-flex flex-wrap items-center gap-1.5 text-(--color-foreground)">
+												<span>{ev.holder_name}</span>
+												<span className="rounded-(--radius-2) border border-(--color-border) bg-(--color-surface-1) px-1 py-0.5 text-xs font-medium text-(--color-foreground-secondary)">
+													{formatHolderTradeStageLabel(ev)}
+												</span>
 											</span>
 											<span className="font-data text-(--color-foreground-secondary)">
-												公告 {ev.ann_date} · {formatPct(ev.change_ratio)}
+												公告 {ev.ann_date}
+												{ev.close_date ? ` · 截至 ${ev.close_date}` : ""} · {formatPct(ev.change_ratio)}
 											</span>
 										</li>
 									))}

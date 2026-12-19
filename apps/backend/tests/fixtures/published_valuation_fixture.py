@@ -67,7 +67,7 @@ _EQUITY_DEFAULT_EXPRS: tuple[tuple[str, pl.Expr], ...] = (
     ("is_limit_up", pl.lit(False)),
     ("is_limit_down", pl.lit(False)),
     ("is_one_word_limit", pl.lit(False)),
-    ("adj_status", pl.lit("normal")),
+    ("adj_status", pl.lit("OK")),
     ("source", pl.lit("fixture")),
 )
 

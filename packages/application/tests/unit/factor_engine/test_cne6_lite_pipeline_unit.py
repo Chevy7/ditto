@@ -233,7 +233,7 @@ def test_factor_lab_cne6_lite_neutralization_pit_future_sentinel(
                 {
                     "instrument_id": i,
                     "ts_code": f"6000{i:02d}.SH",
-                    "board": "MAIN",
+                    "board": "main",
                     "trade_date": d,
                     "open": pre,
                     "high": max(pre, px) * 1.01,
@@ -251,7 +251,7 @@ def test_factor_lab_cne6_lite_neutralization_pit_future_sentinel(
                     "is_limit_up": False,
                     "is_limit_down": False,
                     "is_one_word_limit": False,
-                    "adj_status": "complete",
+                    "adj_status": "OK",
                     "source": "test",
                 }
             )

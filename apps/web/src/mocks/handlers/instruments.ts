@@ -376,6 +376,9 @@ export const instrumentsHandlers: RequestHandler[] = [
 						after_share: 50_000_000,
 						after_ratio: 0.125,
 						avg_price: 1510.0,
+						begin_date: "2026-12-01",
+						close_date: "2026-12-04",
+						trade_stage: "actual",
 					},
 				],
 				repurchase_events: [

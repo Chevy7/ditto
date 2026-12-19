@@ -188,7 +188,7 @@ def _seed_n4a_lake(state_root: Path) -> list[date]:
                 {
                     "instrument_id": i,
                     "ts_code": f"6001{i:02d}.SH",
-                    "board": "MAIN",
+                    "board": "main",
                     "trade_date": d,
                     "open": round(pre, 4),
                     "high": round(max(pre, px) * 1.01, 4),
@@ -206,7 +206,7 @@ def _seed_n4a_lake(state_root: Path) -> list[date]:
                     "is_limit_up": False,
                     "is_limit_down": False,
                     "is_one_word_limit": False,
-                    "adj_status": "complete",
+                    "adj_status": "OK",
                     "source": "test",
                 }
             )

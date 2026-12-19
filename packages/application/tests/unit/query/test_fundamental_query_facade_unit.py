@@ -58,7 +58,7 @@ class TestFundamentalQueryFacadeStatements:
 
         assert result is not None
         assert len(result) == 1
-        assert stub.calls[0][1]["statement_type"] == "balancesheet"
+        assert stub.calls[0][1]["statement_type"] == "balance"
         assert stub.calls[0][1]["clock"] == QueryClock.post_close(date(2024, 1, 15))
 
     def test_balance_sheet_returns_none_when_empty(self) -> None:
@@ -119,7 +119,7 @@ class TestFundamentalQueryFacadeMaturityGate:
         [
             (
                 "get_balance_sheet",
-                "balancesheet",
+                "balance",
                 pl.DataFrame({"total_assets": [1e9]}),
             ),
             ("get_income_statement", "income", pl.DataFrame({"net_profit": [1e8]})),

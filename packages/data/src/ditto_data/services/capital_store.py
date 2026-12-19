@@ -15,6 +15,7 @@ from datetime import date
 import polars as pl
 from ditto_kernel.query_clock import QueryClock
 
+from ditto_data.lake.holder_trade import classify_holder_trade_stage
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.state.control_store import StateControlStore
 
@@ -284,8 +285,9 @@ class CapitalStore:
     ) -> pl.DataFrame:
         """Query insider / major-shareholder trades (``smart_holder_trade``)."""
         resolved = self._resolve_clock("smart_holder_trade", clock)
-        return self._lake.query(
+        frame = self._lake.query(
             "smart_holder_trade",
             clock=resolved,
             instrument_ids=instrument_ids,
         )
+        return classify_holder_trade_stage(frame)

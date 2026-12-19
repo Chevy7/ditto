@@ -84,7 +84,7 @@ def test_intraday_cache_and_live_ops_zero_mutation_to_tier1_lake_and_pit_cutoff(
             "instrument_id": [510300, 510300],
             "trade_date": [d1, d2],
             "ts_code": ["510300.SH", "510300.SH"],
-            "board": ["MAIN", "MAIN"],
+            "board": ["main", "main"],
             "open": [4.0, 4.05],
             "high": [4.1, 4.12],
             "low": [3.95, 4.0],

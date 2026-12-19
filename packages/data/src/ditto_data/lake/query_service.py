@@ -83,11 +83,17 @@ class LakeQueryService:
         self._exchange = exchange
 
     def _slot_for_announcement_date(self, ann_date: date) -> QueryClock:
-        """Trading day -> POST_CLOSE(A); non-trading day -> PRE_OPEN(next_open(A))."""
-        is_open = self._control_store.is_trading_day(ann_date, exchange=self._exchange)
-        if is_open:
-            return QueryClock.post_close(ann_date)
+        """Align disclosure visibility to live Wave 2: PRE_OPEN(next_open(A))."""
         return QueryClock.pre_open(self._next_cn_trading_day(ann_date))
+
+    def _slot_for_cn_macro_date(self, avail_date: date) -> QueryClock:
+        """CN macro/bond slot: open day -> POST_CLOSE(D); closed -> next PRE_OPEN."""
+        is_open = self._control_store.is_trading_day(
+            avail_date, exchange=self._exchange
+        )
+        if is_open:
+            return QueryClock.post_close(avail_date)
+        return QueryClock.pre_open(self._next_cn_trading_day(avail_date))
 
     def _next_cn_trading_day(self, day: date) -> date:
         """First CN trading day > ``day`` (fail-closed if calendar missing)."""
@@ -265,14 +271,15 @@ class LakeQueryService:
             else pl.lit(False)
         )
 
-        # 3. NAV visible at POST_CLOSE(nav_available_date) (domestic D+0, QDII D+lag)
+        # 3. NAV visible at PRE_OPEN(next_trading_day(nav_available_date))
+        # (official fund_nav updates ~20:30, after 20:15 Wave 2 signal generation).
         nav_days = (
             visible.get_column("nav_available_date").drop_nulls().unique().to_list()
         )
         visible_nav_days = [
             day
             for day in nav_days
-            if isinstance(day, date) and self._is_announcement_visible(day, clock)
+            if isinstance(day, date) and self._is_next_pre_open_visible(day, clock)
         ]
         nav_ok = (
             pl.col("nav_available_date").is_in(visible_nav_days)
@@ -503,38 +510,36 @@ class LakeQueryService:
         frame: pl.DataFrame,
         clock: QueryClock,
     ) -> pl.DataFrame:
-        pit_rows = frame.filter(pl.col("need_pit"))
-        market_rows = frame.filter(~pl.col("need_pit"))
-
-        visible_market = (
-            self._apply_next_pre_open_filter(market_rows, "realtime_start", clock)
-            if not market_rows.is_empty()
-            else market_rows
+        if frame.is_empty():
+            return frame
+        eff_release = pl.max_horizontal(
+            pl.col("obs_date").cast(pl.Date),
+            pl.col("realtime_start").cast(pl.Date),
+        ).alias("_eff_release")
+        with_rel = frame.with_columns(eff_release).filter(
+            pl.col("_eff_release").is_not_null()
         )
-        if not visible_market.is_empty():
-            visible_market = visible_market.filter(pl.col("value").is_not_null())
-        if not pit_rows.is_empty():
-            visible_pit = self._apply_next_pre_open_filter(
-                pit_rows, "realtime_start", clock
-            )
-            if not visible_pit.is_empty():
-                # Backward as-of vintage selection: latest visible realtime_start wins.
-                # Null retractions stay until after dedup so retracted values never
-                # resurrect, then are dropped.
-                visible_pit = (
-                    visible_pit.sort(["indicator_code", "obs_date", "realtime_start"])
-                    .unique(subset=["indicator_code", "obs_date"], keep="last")
-                    .filter(pl.col("value").is_not_null())
-                )
-        else:
-            visible_pit = pit_rows
-
-        if visible_market.is_empty():
-            return visible_pit
-        if visible_pit.is_empty():
-            return visible_market
-        return pl.concat([visible_market, visible_pit]).sort(
-            ["indicator_code", "obs_date", "realtime_start"]
+        if with_rel.is_empty():
+            return frame.head(0)
+        unique_days = with_rel.get_column("_eff_release").unique().to_list()
+        visible_days = [
+            day
+            for day in unique_days
+            if isinstance(day, date) and self._is_next_pre_open_visible(day, clock)
+        ]
+        if not visible_days:
+            return frame.head(0)
+        # Apply backward as-of latest-vintage deduplication uniformly across ALL
+        # FRED series (both need_pit=True and need_pit=False, eliminating NFCI/IMF
+        # multi-vintage duplicates). Null retractions stay until after dedup so
+        # retracted values never resurrect, then are dropped.
+        return (
+            with_rel.filter(pl.col("_eff_release").is_in(visible_days))
+            .drop("_eff_release")
+            .sort(["indicator_code", "obs_date", "realtime_start"])
+            .unique(subset=["indicator_code", "obs_date"], keep="last")
+            .filter(pl.col("value").is_not_null())
+            .sort(["indicator_code", "obs_date", "realtime_start"])
         )
 
     def _apply_cn_macro_visibility(
@@ -542,4 +547,20 @@ class LakeQueryService:
         frame: pl.DataFrame,
         clock: QueryClock,
     ) -> pl.DataFrame:
-        return self._apply_event_visibility(frame, "available_date", clock)
+        non_null = frame.filter(pl.col("available_date").is_not_null())
+        if non_null.is_empty():
+            return frame.head(0)
+        unique_days = non_null.get_column("available_date").unique().to_list()
+        visible_days: list[date] = []
+        for day in unique_days:
+            if not isinstance(day, date):
+                continue
+            try:
+                slot = self._slot_for_cn_macro_date(day)
+            except LookupError:
+                continue
+            if slot <= clock:
+                visible_days.append(day)
+        if not visible_days:
+            return frame.head(0)
+        return non_null.filter(pl.col("available_date").is_in(visible_days))

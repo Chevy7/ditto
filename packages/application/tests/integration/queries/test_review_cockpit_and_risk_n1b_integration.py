@@ -165,7 +165,7 @@ def _eq_row(iid: int, ts_code: str, d: date, close: float) -> dict[str, object]:
         "instrument_id": iid,
         "trade_date": d,
         "ts_code": ts_code,
-        "board": "MAIN",
+        "board": "main",
         "open": close,
         "high": close * 1.02,
         "low": close * 0.98,
@@ -182,7 +182,7 @@ def _eq_row(iid: int, ts_code: str, d: date, close: float) -> dict[str, object]:
         "is_limit_up": False,
         "is_limit_down": False,
         "is_one_word_limit": False,
-        "adj_status": "complete",
+        "adj_status": "OK",
         "source": "test",
     }
 

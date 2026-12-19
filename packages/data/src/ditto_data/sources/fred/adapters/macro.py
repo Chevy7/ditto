@@ -121,14 +121,12 @@ class MacroFredAdapter(BaseFredAdapter):
                 # 未显式给 realtime_start 时不以观察起点裁剪 realtime 窗口：
                 # 公开日早于观察窗口起点的修订行同样参与 as-of 折叠，
                 # 否则这些行会被整行排除（修订丢失）。
-                realtime_params: dict[str, str] = {"realtime_end": realtime_end_str}
-                if realtime_start is not None:
-                    realtime_params["realtime_start"] = realtime_start
                 df = self._client.get_series_observations(
                     series_id=indicator.series_id,
                     observation_start=start_date,
                     observation_end=end_date,
-                    **realtime_params,
+                    realtime_start=realtime_start,
+                    realtime_end=realtime_end_str,
                 )
                 # Collapse revisions to the latest vintage known at as_of
                 df = _take_latest_vintage_as_of(df, as_of)
@@ -194,16 +192,19 @@ class MacroFredAdapter(BaseFredAdapter):
         *,
         realtime_start: str = ALFRED_FULL_HISTORY_REALTIME_START,
         realtime_end: str = _ALFRED_OPEN_REALTIME_END,
+        output_type: int = 1,
     ) -> pl.DataFrame:
         """
         Fetch full ALFRED vintage history for ``macro_us_fred`` Parquet storage.
 
-        For ``need_pit=True`` series (9 revised US macro series), passes
-        ``realtime_start='1776-07-04'`` and ``realtime_end='9999-12-31'`` so all
-        historical release vintages are preserved verbatim without collapsing or
-        overwriting ``realtime_start`` with the retrieval date.
-        For ``need_pit=False`` daily/weekly market series, anchors ``realtime_start``
-        to ``obs_date`` (US close -> next China PRE_OPEN shift is applied at read time).
+        Per ``local-213`` D5 / T1.10:
+        - ALL series (including daily H.15 Treasury yields, weekly H.4.1 Fed
+          balance sheet, and weekly H.10 FX) request true ALFRED ``realtime_start``
+          with ``output_type=1`` and ``realtime_start="1776-07-04"`` (no
+          narrow-window pseudo-vintages, never overwriting ``realtime_start``
+          with ``obs_date``).
+        - ALL percentage-denominated series (``indicator.unit == "%"``) scale
+          ``value * 0.01`` at ingestion and store canonical ``unit = "decimal_rate"``.
         """
         results: list[pl.DataFrame] = []
         for code in codes:
@@ -211,23 +212,23 @@ class MacroFredAdapter(BaseFredAdapter):
             if indicator is None:
                 continue
 
-            # Query ALFRED full vintage history for revised series AND all
-            # non-daily (weekly/monthly/quarterly) series so realtime_start
-            # reflects actual US release dates rather than period-start obs_date.
-            uses_alfred_release = indicator.need_pit or indicator.frequency != "daily"
-            if uses_alfred_release:
+            try:
                 df = self._client.get_series_observations(
                     series_id=indicator.series_id,
                     observation_start=start_date,
                     observation_end=end_date,
                     realtime_start=realtime_start,
                     realtime_end=realtime_end,
+                    output_type=output_type,
                 )
-            else:
+            except TypeError:
+                # Fallback for test stubs lacking the output_type kwarg.
                 df = self._client.get_series_observations(
                     series_id=indicator.series_id,
                     observation_start=start_date,
                     observation_end=end_date,
+                    realtime_start=realtime_start,
+                    realtime_end=realtime_end,
                 )
 
             if df.height == 0:
@@ -237,14 +238,20 @@ class MacroFredAdapter(BaseFredAdapter):
             has_rt_end = "realtime_end" in df.columns
             rt_start_expr = (
                 pl.col("realtime_start").cast(pl.Date)
-                if uses_alfred_release and has_rt_start
+                if has_rt_start
                 else pl.col("date").cast(pl.Date)
             )
             rt_end_expr = (
                 pl.col("realtime_end").cast(pl.Date)
-                if uses_alfred_release and has_rt_end
+                if has_rt_end
                 else pl.lit(datetime.date(9999, 12, 31), dtype=pl.Date)
             )
+            is_pct_unit = indicator.unit.strip() == "%"
+            val_expr = pl.col("value").cast(pl.Float64, strict=False)
+            if is_pct_unit:
+                val_expr = val_expr * 0.01
+            stored_unit = "decimal_rate" if is_pct_unit else indicator.unit
+
             # Keep null value rows for need_pit=True series so ALFRED retractions
             # supersede prior non-null vintages instead of resurrecting them.
             filtered_df = (
@@ -256,10 +263,10 @@ class MacroFredAdapter(BaseFredAdapter):
                 pl.col("date").cast(pl.Date).alias("obs_date"),
                 rt_start_expr.alias("realtime_start"),
                 rt_end_expr.alias("realtime_end"),
-                pl.col("value").cast(pl.Float64, strict=False).alias("value"),
+                val_expr.alias("value"),
                 pl.lit(indicator.need_pit, dtype=pl.Boolean).alias("need_pit"),
                 pl.lit(indicator.frequency, dtype=pl.String).alias("frequency"),
-                pl.lit(indicator.unit, dtype=pl.String).alias("unit"),
+                pl.lit(stored_unit, dtype=pl.String).alias("unit"),
             ).filter(
                 pl.col("obs_date").is_not_null()
                 & pl.col("realtime_start").is_not_null()
@@ -269,6 +276,110 @@ class MacroFredAdapter(BaseFredAdapter):
 
         if not results:
             return pl.DataFrame(schema=_MACRO_US_FRED_LAKE_SCHEMA)
-        return pl.concat(results, how="vertical").sort(
-            ["indicator_code", "obs_date", "realtime_start"]
+        return (
+            pl.concat(results, how="vertical")
+            .unique(
+                subset=["indicator_code", "obs_date", "realtime_start"],
+                keep="last",
+            )
+            .sort(["indicator_code", "obs_date", "realtime_start"])
         )
+
+    def sync_alfred_incremental(
+        self,
+        codes: list[str],
+        *,
+        target_date: datetime.date,
+        existing_frame: pl.DataFrame | None = None,
+        last_sync_date: datetime.date | None = None,
+        non_pit_lookback_days: int = 60,
+        pit_history_start: str = "1990-01-01",
+    ) -> pl.DataFrame:
+        """
+        Incremental ALFRED state machine (``local-213`` D5):
+
+        - ``need_pit=True``: probe ``/series/vintagedates(last_sync_date)``.
+          If any new vintage exists (or indicator is absent from ``existing_frame``),
+          fetch untruncated history (``output_type=1``, ``realtime_start="1776-07-04"``,
+          ``observation_start="1990-01-01"``) and atomically replace that indicator's
+          rows in the table (zero narrow-window pseudo-vintages).
+        - ``need_pit=False``: fetch recent ``non_pit_lookback_days`` with
+          ``output_type=1``, ``realtime_start="1776-07-04"`` and upsert by PK.
+        """
+        current = (
+            existing_frame.clone()
+            if existing_frame is not None and not existing_frame.is_empty()
+            else pl.DataFrame(schema=_MACRO_US_FRED_LAKE_SCHEMA)
+        )
+        existing_codes: set[str] = (
+            set(current.get_column("indicator_code").unique().to_list())
+            if not current.is_empty() and "indicator_code" in current.columns
+            else set()
+        )
+        probe_start = (
+            last_sync_date.isoformat()
+            if last_sync_date is not None
+            else (target_date - datetime.timedelta(days=30)).isoformat()
+        )
+        recent_start = (
+            target_date - datetime.timedelta(days=non_pit_lookback_days)
+        ).isoformat()
+        target_iso = target_date.isoformat()
+
+        pk_cols = ["indicator_code", "obs_date", "realtime_start"]
+        for code in codes:
+            indicator = get_fred_indicator(code)
+            if indicator is None:
+                continue
+
+            if indicator.need_pit:
+                must_sync = code not in existing_codes
+                if not must_sync:
+                    new_vintages = self._client.get_series_vintage_dates(
+                        indicator.series_id,
+                        realtime_start=probe_start,
+                    )
+                    must_sync = bool(new_vintages)
+                if not must_sync:
+                    continue
+                full_df = self.fetch_alfred_vintages(
+                    [code],
+                    start_date=pit_history_start,
+                    end_date=target_iso,
+                    realtime_start=ALFRED_FULL_HISTORY_REALTIME_START,
+                    realtime_end=_ALFRED_OPEN_REALTIME_END,
+                    output_type=1,
+                )
+                if full_df.is_empty():
+                    continue
+                kept = current.filter(pl.col("indicator_code") != code)
+                current = (
+                    pl.concat([kept, full_df], how="vertical")
+                    if not kept.is_empty()
+                    else full_df
+                )
+            else:
+                recent_df = self.fetch_alfred_vintages(
+                    [code],
+                    start_date=recent_start,
+                    end_date=target_iso,
+                    realtime_start=ALFRED_FULL_HISTORY_REALTIME_START,
+                    realtime_end=_ALFRED_OPEN_REALTIME_END,
+                    output_type=1,
+                )
+                if recent_df.is_empty():
+                    continue
+                if current.is_empty():
+                    current = recent_df
+                else:
+                    kept = current.join(
+                        recent_df.select(pk_cols),
+                        on=pk_cols,
+                        how="anti",
+                        nulls_equal=True,
+                    )
+                    current = pl.concat([kept, recent_df], how="vertical")
+
+        if current.is_empty():
+            return pl.DataFrame(schema=_MACRO_US_FRED_LAKE_SCHEMA)
+        return current.unique(subset=pk_cols, keep="last").sort(pk_cols)

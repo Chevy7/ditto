@@ -30,8 +30,8 @@ technical:
 # 业务类：业务规则（写入时警告但不阻断）
 business:
   - rule: positive
-    columns: [open, high, low, close, volume, amount]
-    message: "OHLC 价格、成交额必须为正数"
+    columns: [open, high, low, close]
+    message: "OHLC 价格必须为正数"
 
   - rule: expression
     name: ohlc_consistency
@@ -40,13 +40,13 @@ business:
 
   - rule: expression
     name: amount_volume_consistency
-    expr: "amount >= close * volume OR amount == 0"
-    message: "成交额与成交量、收盘价关系异常"
+    expr: "volume == 0 OR (amount >= low * volume * 0.99 AND amount <= high * volume * 1.01)"
+    message: "成交额超出当日 VWAP 合法区间 [low * volume * 0.99, high * volume * 1.01]"
 
   - rule: range_check
     column: close
-    min_ratio: 0.01  # 相对前一日涨跌幅不超过 99%
-    max_ratio: 1.11  # 相对前一日涨跌幅不超过 11%
+    min_ratio: 0.01  # 允许极端除权/退市跌幅
+    max_ratio: 1.31  # 覆盖主板 10%、双创 20%、北交所 30% 涨停上限
     message: "收盘价涨跌幅超出正常范围"
 
 # 统计类：异常检测（定时批量检查）

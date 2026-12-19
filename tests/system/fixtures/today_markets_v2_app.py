@@ -881,6 +881,8 @@ def _seed_risk_and_fundamentals(
                 "after_ratio": [0.09],
                 "avg_price": [12.0],
                 "total_share": [10_000_000.0],
+                "begin_date": [date(2026, 5, 27)],
+                "close_date": [date(2026, 5, 28)],
             }
         ),
     )

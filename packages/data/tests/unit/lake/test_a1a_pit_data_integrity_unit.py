@@ -186,9 +186,9 @@ def test_price_limit_rules_historical_chinext_star_bse_and_st() -> None:
     ].to_list()
     assert out == [
         "bse_30pct",
-        "star_chinext_20pct",
-        "main_10pct",
-        "star_chinext_20pct",
+        "star_20pct",
+        "chinext_10pct",
+        "chinext_20pct",
         "st_5pct",
         "st_5pct",
         "main_10pct",
@@ -443,8 +443,8 @@ def test_pledge_margin_fetches_both_margin_and_pledge_stat(tmp_path: Path) -> No
     ).sort("record_type")
     assert df["record_type"].to_list() == ["margin", "pledge"]
     pledge = df.filter(pl.col("record_type") == "pledge").row(0, named=True)
-    # Tushare pledge_ratio uses percentage points (0..100), preserved monotonically.
-    assert pledge["pledge_ratio"] == pytest.approx(18.5)
+    # T1.6: Tushare pledge_ratio (0..100) is scaled * 0.01 into canonical decimal 0..1.
+    assert pledge["pledge_ratio"] == pytest.approx(0.185)
     assert pledge["total_shares"] == pytest.approx(1_000_000_000.0)
 
 
@@ -577,7 +577,10 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
             "unit_nav": [1.0, 1.15],
             "accum_nav": [1.0, 1.15],
             "nav_as_of_date": [date(2025, 1, 1), date(2025, 1, 2)],
-            "nav_available_date": [date(2025, 1, 3), date(2025, 1, 4)],
+            # Under T1.8 PRE_OPEN(next_trading_day(nav_available_date)) visibility:
+            # 2025-01-01 NAV published evening 2025-01-02 is visible on 2025-01-03;
+            # 2025-01-02 NAV published evening 2025-01-03 is still hidden on 2025-01-03.
+            "nav_available_date": [date(2025, 1, 2), date(2025, 1, 3)],
             "nav_premium_rate": [None, None],
             "lagged_premium_rate": [None, None],
             "fund_share": [900_000.0, 1_000_000.0],
@@ -645,8 +648,9 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
         lake_reader=reader,
     )
     assert out.height == 1
-    # 2025-01-01 NAV (1.0) became available on 2025-01-03; 2025-01-02 (1.15) and
-    # 2025-01-03 (1.50) are still unannounced -> causal flow & premium use 1.0!
+    # 2025-01-01 NAV (1.0) published evening 2025-01-02 is visible on 2025-01-03;
+    # 2025-01-02 (1.15, available evening 2025-01-03) and 2025-01-03 (1.50) are
+    # not yet visible at POST_CLOSE(2025-01-03) -> causal flow & premium use 1.0!
     assert out["lagged_premium_rate"][0] == pytest.approx(0.04)
     assert out["est_net_flow_cny"][0] == pytest.approx(200_000.0)
 
@@ -658,7 +662,7 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
     )
     writer.write_partition(
         "etf_daily",
-        pl.concat([prior_rows, out_delayed_nav], how="vertical_relaxed"),
+        pl.concat([prior_rows, out_delayed_nav], how="diagonal_relaxed"),
         partition_key="2025",
     )
     query_svc = LakeQueryService(
@@ -687,9 +691,16 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
     assert masked["fund_share"][0] == pytest.approx(1_200_000.0)
     assert masked["unit_nav"][0] is None
     assert masked["est_net_flow_cny"][0] == pytest.approx(200_000.0)
-    visible = query_svc.query(
+    still_masked = query_svc.query(
         "etf_daily",
         clock=QueryClock.post_close(date(2025, 1, 8)),
+        start_date=date(2025, 1, 3),
+        end_date=date(2025, 1, 3),
+    )
+    assert still_masked["unit_nav"][0] is None
+    visible = query_svc.query(
+        "etf_daily",
+        clock=QueryClock.pre_open(date(2025, 1, 9)),
         start_date=date(2025, 1, 3),
         end_date=date(2025, 1, 3),
     )
@@ -863,7 +874,7 @@ def test_pledge_ratio_preserves_monotonic_percentage_points_and_concat_empty(
         trade_dates=(date(2025, 5, 6),),
     ).sort("instrument_id")
     ratios = df["pledge_ratio"].to_list()
-    assert ratios == pytest.approx([0.85, 1.0, 9.63])
+    assert ratios == pytest.approx([0.0085, 0.01, 0.0963])
     assert ratios[0] < ratios[1] < ratios[2]
 
     empty_ind = _concat_or_empty("smart_industry_flow", [])

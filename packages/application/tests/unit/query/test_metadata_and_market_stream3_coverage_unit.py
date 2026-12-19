@@ -688,11 +688,11 @@ def test_market_preflight_constituents_weights_overlays_and_etf_nav(
         instrument_id=2_000_001,
         start="2026-06-01",
         end="2026-06-05",
-        clock=QueryClock.post_close(date(2026, 6, 2)),
+        clock=QueryClock.pre_open(date(2026, 6, 3)),
     )
     assert nav_df.height == 1
     nav_display = facade.get_etf_nav_display(
         instrument_id=2_000_001,
-        cutoff=datetime(2026, 6, 2, 8, 0, tzinfo=UTC),
+        cutoff=datetime(2026, 6, 3, 8, 0, tzinfo=UTC),
     )
     assert nav_display.rows.height == 1

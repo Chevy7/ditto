@@ -377,7 +377,7 @@ def _seed_lake(
             "volume": 2_000_000.0,
             "amount": 3_020_000.0,
             "fund_adj": 1.0,
-            "adj_status": "complete",
+            "adj_status": "OK",
             "unit_nav": round(1.505 + idx * 0.001, 4),
             "accum_nav": round(1.505 + idx * 0.001, 4),
             "nav_as_of_date": active_days[max(0, idx - 1)],

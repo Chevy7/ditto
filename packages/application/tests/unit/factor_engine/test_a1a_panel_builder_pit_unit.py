@@ -148,7 +148,9 @@ def test_panel_builder_fails_closed_missing_adj_and_resolves_cn_bond_10y(
     assert panel["is_open_at_limit_up"].to_list() == [False, True]
     assert not panel["is_limit_up"].any()
     assert panel["macro.cn_10y"][0] == pytest.approx(0.023)
-    assert panel["macro.csi300_erp"][0] == pytest.approx(0.08 - 0.023)
+    # T1.8: index_valuation for d1 is published post-close -> visible PRE_OPEN(d2).
+    assert panel["macro.csi300_erp"][0] is None
+    assert panel["macro.csi300_erp"][1] == pytest.approx(0.08 - 0.023)
 
     # Also verify CNE6-Lite panel lookup fails closed on missing adj_factor
     cne6_panel, _bench = load_cne6_lite_market_panel(

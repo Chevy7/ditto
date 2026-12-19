@@ -52,7 +52,7 @@ def _equity_bar_row(
         "instrument_id": instrument_id,
         "trade_date": trade_date,
         "ts_code": ts_code,
-        "board": "MAIN",
+        "board": "main",
         "open": 10.0,
         "high": 10.5,
         "low": 9.8,

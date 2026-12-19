@@ -168,8 +168,31 @@ def _build_erp_regimes(
             fallback_reason="macro_erp_data_unavailable",
         )
 
+    grid = _load_trading_date_grid(
+        lake_query, clock=clock, start_date=padded_start, end_date=end_date
+    )
+    if grid.is_empty():
+        grid = (
+            pl.concat(
+                [
+                    csi.select("trade_date"),
+                    cn_10y.select(pl.col("_avail_date").alias("trade_date")),
+                ],
+                how="vertical",
+            )
+            .unique()
+            .sort("trade_date")
+        )
+    csi_for_join = csi.rename({"trade_date": "_val_date"})
     joined = (
-        csi.join_asof(
+        grid.join_asof(
+            csi_for_join,
+            left_on="trade_date",
+            right_on="_val_date",
+            strategy="backward",
+            allow_exact_matches=False,
+        )
+        .join_asof(
             cn_10y,
             left_on="trade_date",
             right_on="_avail_date",
@@ -230,11 +253,14 @@ def _extract_fred_billions_frame(
     if sub.is_empty():
         return pl.DataFrame(schema={"_vis_date": pl.Date, col_name: pl.Float64})
     vis_expr = (
-        pl.when(
-            pl.col("need_pit").fill_null(False) & pl.col("realtime_start").is_not_null()
+        pl.when(pl.col("realtime_start").is_not_null())
+        .then(
+            pl.max_horizontal(
+                pl.col("obs_date").cast(pl.Date),
+                pl.col("realtime_start").cast(pl.Date),
+            )
         )
-        .then(pl.max_horizontal(pl.col("obs_date"), pl.col("realtime_start")))
-        .otherwise(pl.col("obs_date"))
+        .otherwise(pl.col("obs_date").cast(pl.Date))
         .alias("_vis_date")
     )
     rows_out: list[tuple[date, float]] = []

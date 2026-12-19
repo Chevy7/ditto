@@ -438,8 +438,8 @@ class TestFredV2ExtensionsAndFullAlfredVintages:
             assert ind.need_pit is need_pit
 
         pit_codes = {code for code, ind in FRED_INDICATORS.items() if ind.need_pit}
-        assert len(pit_codes) == 9
-        assert "US_INITIAL_CLAIMS" in pit_codes
+        assert len(pit_codes) == 11
+        assert {"US_INITIAL_CLAIMS", "US_INDPRO", "US_RETAIL_SALES"}.issubset(pit_codes)
 
     def test_fetch_alfred_vintages_preserves_all_revisions_with_1776_window(
         self, respx_mock

@@ -104,7 +104,12 @@ class FundamentalStore:
             and statement_type is not None
             and "statement_type" in df.columns
         ):
-            df = df.filter(pl.col("statement_type") == statement_type)
+            if statement_type in {"balance", "balancesheet", "balance_sheet"}:
+                df = df.filter(
+                    pl.col("statement_type").is_in(["balance", "balancesheet"])
+                )
+            else:
+                df = df.filter(pl.col("statement_type") == statement_type)
         return df
 
     def get_earnings_events(

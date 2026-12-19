@@ -391,17 +391,22 @@ class LakePartitionWriter:
         *,
         partition_key: str = "auto",
         source: str | None = None,
-        merge_existing: bool = True,
+        merge_existing: bool | None = None,
         options: LakeWriteOptions | None = None,
     ) -> LakeWriteReceipt:
         """Route a frame to single-file or year-partitioned commits automatically."""
+        eff_merge = (
+            merge_existing
+            if merge_existing is not None
+            else (options.merge_existing if options is not None else True)
+        )
         spec = get_lake_dataset_spec(dataset_key)
         if spec.partitioned_by_year and not frame.is_empty():
             receipts = self.write_yearly_frame(
                 dataset_key,
                 frame,
                 source=source,
-                merge_existing=merge_existing,
+                merge_existing=eff_merge,
                 options=options,
             )
             if receipts:
@@ -412,6 +417,6 @@ class LakePartitionWriter:
             frame,
             partition_key=resolved_key,
             source=source,
-            merge_existing=merge_existing,
+            merge_existing=eff_merge,
             options=options,
         )

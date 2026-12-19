@@ -157,7 +157,7 @@ def test_equity_daily_combines_suspend_d_announcements_with_volume_and_passes_dq
                     "close": [10.2, 1510.0],
                     "pre_close": [10.0, 1500.0],
                     "vol": [1000.0, 500.0],
-                    "amount": [10200.0, 755000.0],
+                    "amount": [1020.0, 75500.0],
                 }
             )
         if api_name == "adj_factor":
@@ -222,7 +222,12 @@ def test_macro_cn_macro_wave_fetches_bond_plus_6_cn_series_with_empirical_lags(
     """macro_cn_macro wave covers bond curve + 6 CN series with empirical PIT lags."""
     store = _seed_store(tmp_path)
     store.upsert_trading_calendar(
-        "SSE", [(date(2014, 1, 15), True), (date(2014, 1, 16), True)]
+        "SSE",
+        [
+            (date(2014, 1, 15), True),
+            (date(2014, 1, 16), True),
+            (date(2014, 1, 17), True),
+        ],
     )
     lake_root = tmp_path / "data" / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
@@ -453,7 +458,12 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
     """All 26/26 golden lake datasets are registered; financial + event waves pass."""
     store = _seed_store(tmp_path)
     store.upsert_trading_calendar(
-        "SSE", [(date(2014, 1, 15), True), (date(2014, 1, 16), True)]
+        "SSE",
+        [
+            (date(2014, 1, 15), True),
+            (date(2014, 1, 16), True),
+            (date(2014, 1, 17), True),
+        ],
     )
     lake_root = tmp_path / "data" / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
@@ -464,22 +474,37 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
         "equity_financial_raw",
         pl.DataFrame(
             {
-                "instrument_id": [1_000_001, 1_000_002],
-                "ts_code": ["000001.SZ", "600519.SH"],
-                "end_date": [date(2025, 12, 31), date(2025, 12, 31)],
-                "f_ann_date": [date(2026, 3, 20), date(2026, 3, 25)],
-                "ann_date": [date(2026, 3, 20), date(2026, 3, 25)],
-                "statement_type": ["income", "income"],
-                "report_type": [1, 1],
-                "update_flag": [0, 0],
-                "total_revenue": [4000.0, 10000.0],
-                "operate_profit": [1200.0, 6000.0],
-                "n_income": [900.0, 4500.0],
-                "basic_eps": [2.0, 35.0],
-                "total_assets": [None, None],
-                "total_liab": [None, None],
-                "total_hldr_eqy_exc_min_int": [None, None],
-                "n_cashflow_act": [None, None],
+                "instrument_id": [1_000_001, 1_000_002, 1_000_001, 1_000_002],
+                "ts_code": ["000001.SZ", "600519.SH", "000001.SZ", "600519.SH"],
+                "end_date": [
+                    date(2025, 3, 31),
+                    date(2025, 3, 31),
+                    date(2025, 12, 31),
+                    date(2025, 12, 31),
+                ],
+                "f_ann_date": [
+                    date(2025, 4, 20),
+                    date(2025, 4, 25),
+                    date(2026, 3, 20),
+                    date(2026, 3, 25),
+                ],
+                "ann_date": [
+                    date(2025, 4, 20),
+                    date(2025, 4, 25),
+                    date(2026, 3, 20),
+                    date(2026, 3, 25),
+                ],
+                "statement_type": ["income"] * 4,
+                "report_type": [1, 1, 1, 1],
+                "update_flag": [0, 0, 0, 0],
+                "total_revenue": [1000.0, 2500.0, 4000.0, 10000.0],
+                "operate_profit": [300.0, 1500.0, 1200.0, 6000.0],
+                "n_income": [220.0, 1100.0, 900.0, 4500.0],
+                "basic_eps": [0.5, 8.5, 2.0, 35.0],
+                "total_assets": [None] * 4,
+                "total_liab": [None] * 4,
+                "total_hldr_eqy_exc_min_int": [None] * 4,
+                "n_cashflow_act": [None] * 4,
             }
         ),
         partition_key="2026",
@@ -557,7 +582,12 @@ def test_index_weights_and_macro_fx_commodity_handlers_enforce_units_and_pit(
     """index_weights and macro_fx_commodity normalize units and obey next PRE_OPEN."""
     store = _seed_store(tmp_path)
     store.upsert_trading_calendar(
-        "SSE", [(date(2014, 1, 15), True), (date(2014, 1, 16), True)]
+        "SSE",
+        [
+            (date(2014, 1, 15), True),
+            (date(2014, 1, 16), True),
+            (date(2014, 1, 17), True),
+        ],
     )
     lake_root = tmp_path / "data" / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
@@ -669,6 +699,15 @@ def test_fuyao_fallback_toggle_switches_equity_and_index_daily_live(
                     "ts_code": ["000001.SZ"],
                     "trade_date": ["20260605"],
                     "adj_factor": [1.0],
+                }
+            )
+        if api_name == "stk_limit":
+            return pl.DataFrame(
+                {
+                    "ts_code": ["000001.SZ"],
+                    "trade_date": ["20260605"],
+                    "up_limit": [11.0],
+                    "down_limit": [9.0],
                 }
             )
         return pl.DataFrame()
@@ -895,7 +934,12 @@ def test_incremental_ttm_preserves_historical_rows_and_handles_no_reader(
 
     store = _seed_store(tmp_path)
     store.upsert_trading_calendar(
-        "SSE", [(date(2014, 1, 15), True), (date(2014, 1, 16), True)]
+        "SSE",
+        [
+            (date(2014, 1, 15), True),
+            (date(2014, 1, 16), True),
+            (date(2014, 1, 17), True),
+        ],
     )
     lake_root = tmp_path / "data" / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
@@ -1170,7 +1214,12 @@ def test_financial_raw_cross_wave_null_erasure_coalesces_and_logs_anomaly(
 
     store = _seed_store(tmp_path)
     store.upsert_trading_calendar(
-        "SSE", [(date(2014, 1, 15), True), (date(2014, 1, 16), True)]
+        "SSE",
+        [
+            (date(2014, 1, 15), True),
+            (date(2014, 1, 16), True),
+            (date(2014, 1, 17), True),
+        ],
     )
     lake_root = tmp_path / "data" / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
@@ -1246,7 +1295,12 @@ def test_incremental_ttm_queries_fina_indicator_by_period_and_fails_closed(
 
     store = _seed_store(tmp_path)
     store.upsert_trading_calendar(
-        "SSE", [(date(2014, 1, 15), True), (date(2014, 1, 16), True)]
+        "SSE",
+        [
+            (date(2014, 1, 15), True),
+            (date(2014, 1, 16), True),
+            (date(2014, 1, 17), True),
+        ],
     )
     lake_root = tmp_path / "data" / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
@@ -1360,7 +1414,12 @@ def test_etf_dividend_catches_weekend_and_imp_anndate_without_pit_leak(
     """Correctness #8: weekend announcements, imp_anndate finalization, and PIT lag."""
     store = _seed_store(tmp_path)
     store.upsert_trading_calendar(
-        "SSE", [(date(2014, 1, 15), True), (date(2014, 1, 16), True)]
+        "SSE",
+        [
+            (date(2014, 1, 15), True),
+            (date(2014, 1, 16), True),
+            (date(2014, 1, 17), True),
+        ],
     )
     lake_root = tmp_path / "data" / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
@@ -1440,10 +1499,10 @@ def test_etf_dividend_catches_weekend_and_imp_anndate_without_pit_leak(
     assert imp_batch.frame["ann_date"][0] == date(2014, 1, 16)
     writer.write_partition("etf_dividend", imp_batch.frame, partition_key="all")
     assert lake_query.query(
-        "etf_dividend", clock=QueryClock.post_close(date(2014, 1, 15))
+        "etf_dividend", clock=QueryClock.post_close(date(2014, 1, 16))
     ).is_empty()
     visible = lake_query.query(
-        "etf_dividend", clock=QueryClock.post_close(date(2014, 1, 16))
+        "etf_dividend", clock=QueryClock.pre_open(date(2014, 1, 17))
     )
     assert visible.height == 1
 

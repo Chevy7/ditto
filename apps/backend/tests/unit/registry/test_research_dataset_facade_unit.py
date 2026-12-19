@@ -124,7 +124,7 @@ def _seed_universe(
             "is_limit_up": [False] * len(bar_dates),
             "is_limit_down": [False] * len(bar_dates),
             "is_one_word_limit": [False] * len(bar_dates),
-            "adj_status": ["normal"] * len(bar_dates),
+            "adj_status": ["OK"] * len(bar_dates),
             "source": ["test"] * len(bar_dates),
         }
     )

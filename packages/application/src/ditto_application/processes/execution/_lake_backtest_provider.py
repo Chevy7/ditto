@@ -1409,14 +1409,25 @@ def _asset_bar_expressions(
     if "is_suspended" not in cols:
         exprs.append(pl.lit(False).alias("is_suspended"))
     if "limit_pct" in cols:
-        # The exchange rule Wave 2 and published Paper inputs derive limits with.
+        # The exchange rule Wave 2 and published Paper inputs derive limits with,
+        # preferring persisted physical etf_limit columns when populated.
         limit_up, limit_down = etf_limit_expr(
             pl.col("pre_close"), pl.col("limit_pct").fill_null(DEFAULT_ETF_LIMIT_PCT)
         )
         if "limit_up" not in cols:
-            exprs.append(limit_up.alias("limit_up"))
+            up_expr = (
+                pl.coalesce([pl.col("up_limit"), limit_up])
+                if "up_limit" in cols
+                else limit_up
+            )
+            exprs.append(up_expr.alias("limit_up"))
         if "limit_down" not in cols:
-            exprs.append(limit_down.alias("limit_down"))
+            down_expr = (
+                pl.coalesce([pl.col("down_limit"), limit_down])
+                if "down_limit" in cols
+                else limit_down
+            )
+            exprs.append(down_expr.alias("limit_down"))
     return exprs
 
 
@@ -1463,6 +1474,19 @@ def _fail_closed_vol_price_expr(
     return pl.when(f_ok).then(pl.col("close").cast(pl.Float64) * raw_f).otherwise(None)
 
 
+def _limit_alias_exprs(
+    cols: set[str], asset_class: Literal["stock", "etf"]
+) -> list[pl.Expr]:
+    if asset_class == "etf" and "limit_pct" in cols:
+        return []
+    exprs: list[pl.Expr] = []
+    if "up_limit" in cols and "limit_up" not in cols:
+        exprs.append(pl.col("up_limit").alias("limit_up"))
+    if "down_limit" in cols and "limit_down" not in cols:
+        exprs.append(pl.col("down_limit").alias("limit_down"))
+    return exprs
+
+
 def _enrich_bar_frame(
     frame: pl.DataFrame,
     *,
@@ -1481,10 +1505,7 @@ def _enrich_bar_frame(
         extras.append(pl.col("trade_date").alias("knowledge_date"))
     if "valuation_date" not in cols:
         extras.append(pl.col("trade_date").alias("valuation_date"))
-    if "up_limit" in cols and "limit_up" not in cols:
-        extras.append(pl.col("up_limit").alias("limit_up"))
-    if "down_limit" in cols and "limit_down" not in cols:
-        extras.append(pl.col("down_limit").alias("limit_down"))
+    extras.extend(_limit_alias_exprs(cols, asset_class))
     extras.extend(_asset_bar_expressions(frame, asset_class=asset_class))
     enriched = frame.with_columns(extras).sort(["instrument_id", "trade_date"])
 
@@ -1553,15 +1574,12 @@ def financial_knowledge_clock(
     """
     Resolve PIT QueryClock for disclosures known on or before ``as_of_date``.
 
-    On trading days, ``POST_CLOSE(as_of_date)`` makes disclosures with
-    ``f_ann_date <= as_of_date`` visible while excluding later days. On
-    weekends/holidays, Lake v2 anchors non-trading announcements at
-    ``PRE_OPEN(next_trading_day(as_of_date))``; callers must pair this with
-    an explicit ``coalesce(f_ann_date, ann_date) <= as_of_date`` bound so
-    later days within the same holiday block never leak.
+    Under local-213 T1.8, all financial/event announcements made on day ``A``
+    (trading day or weekend/holiday) become visible at
+    ``PRE_OPEN(next_trading_day(A))``. Callers must pair this with an explicit
+    ``coalesce(f_ann_date, ann_date) <= as_of_date`` bound so later disclosures
+    within the same non-trading block never leak.
     """
-    if control_store.is_trading_day(as_of_date):
-        return QueryClock.post_close(as_of_date)
     try:
         next_open = control_store.next_trading_day(as_of_date)
     except LookupError:

@@ -175,7 +175,7 @@ def _seed_macro_and_defensive_etf(
             "volume": 5_000_000.0,
             "amount": 500_000_000.0,
             "fund_adj": 1.0,
-            "adj_status": "complete",
+            "adj_status": "OK",
             "unit_nav": round(100.01 + t_idx * 0.02, 4),
             "accum_nav": round(100.01 + t_idx * 0.02, 4),
             "nav_as_of_date": d,
@@ -305,7 +305,7 @@ def _seed_lake(store: StateControlStore, writer: LakePartitionWriter) -> list[da
                 {
                     "instrument_id": i,
                     "ts_code": f"6001{i:02d}.SH",
-                    "board": "MAIN",
+                    "board": "main",
                     "trade_date": d,
                     "open": round(pre, 4),
                     "high": round(max(pre, px) * 1.01, 4),
@@ -323,7 +323,7 @@ def _seed_lake(store: StateControlStore, writer: LakePartitionWriter) -> list[da
                     "is_limit_up": False,
                     "is_limit_down": False,
                     "is_one_word_limit": False,
-                    "adj_status": "complete",
+                    "adj_status": "OK",
                     "source": "tushare",
                 }
             )

@@ -92,7 +92,7 @@ def _seed_n1b_lake(state_root: Path) -> list[date]:
                 {
                     "instrument_id": iid,
                     "ts_code": ts,
-                    "board": "MAIN",
+                    "board": "main",
                     "trade_date": d,
                     "open": round(px, 4),
                     "high": round(px * 1.02, 4),
@@ -102,7 +102,7 @@ def _seed_n1b_lake(state_root: Path) -> list[date]:
                     "volume": 1_000_000.0,
                     "amount": round(px * 1_000_000.0, 2),
                     "adj_factor": 1.0,
-                    "adj_status": "complete",
+                    "adj_status": "OK",
                     "limit_rule": "10pct",
                     "pct_chg": 0.0,
                     "up_limit": round(px * 1.1, 2),

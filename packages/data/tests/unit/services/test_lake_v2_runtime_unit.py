@@ -136,6 +136,8 @@ class _StubTushareClient:
                     "after_ratio": [5.0],
                     "avg_price": [11.5],
                     "total_share": [200_000_000.0],
+                    "begin_date": ["20260604"],
+                    "close_date": ["20260605"],
                 }
             ),
         }
@@ -172,6 +174,21 @@ class _StubFredAdapter:
                 "frequency": ["daily"],
                 "unit": ["decimal"],
             }
+        )
+
+    def sync_alfred_incremental(
+        self,
+        codes: list[str],
+        *,
+        target_date: date,
+        existing_frame: pl.DataFrame | None = None,
+        last_sync_date: date | None = None,
+    ) -> pl.DataFrame:
+        del existing_frame, last_sync_date
+        return self.fetch_alfred_vintages(
+            codes=codes,
+            start_date=target_date.isoformat(),
+            end_date=target_date.isoformat(),
         )
 
 
@@ -355,22 +372,20 @@ def test_fetch_equity_daily_infers_exchange_ex_dividend_and_catches_corrupt_jump
             del fields
             if api_name == "daily":
                 td = str(params["trade_date"])
-                if td == "20140619":
-                    return pl.DataFrame(
-                        {
-                            "ts_code": ["600261.SH", "000670.SZ"],
-                            "trade_date": ["20140619", "20140619"],
-                            "open": [16.5, 18.0],
-                            "high": [16.8, 18.5],
-                            "low": [16.1, 17.9],
-                            "close": [16.22, 18.41],
-                            "pre_close": [16.76, 18.00],
-                            "vol": [1000.0, 1000.0],
-                            "amount": [10000.0, 10000.0],
-                        }
-                    )
-                return pl.DataFrame(
+                day_data = (
                     {
+                        "ts_code": ["600261.SH", "000670.SZ"],
+                        "trade_date": ["20140619", "20140619"],
+                        "open": [16.5, 18.0],
+                        "high": [16.8, 18.5],
+                        "low": [16.1, 17.9],
+                        "close": [16.22, 18.41],
+                        "pre_close": [16.76, 18.00],
+                        "vol": [1000.0, 1000.0],
+                        "amount": [10000.0, 10000.0],
+                    }
+                    if td == "20140619"
+                    else {
                         "ts_code": ["600261.SH", "000670.SZ"],
                         "trade_date": ["20140620", "20140620"],
                         "open": [10.8, 18.41],
@@ -380,6 +395,17 @@ def test_fetch_equity_daily_infers_exchange_ex_dividend_and_catches_corrupt_jump
                         "pre_close": [10.71, 18.41],
                         "vol": [1000.0, 1000.0],
                         "amount": [10000.0, 10000.0],
+                    }
+                )
+                return pl.DataFrame(day_data)
+            if api_name == "stk_limit":
+                td = str(params["trade_date"])
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["600261.SH", "000670.SZ"],
+                        "trade_date": [td, td],
+                        "up_limit": [18.0, 20.0],
+                        "down_limit": [14.0, 16.0],
                     }
                 )
             if api_name == "adj_factor":
@@ -685,6 +711,7 @@ def test_fetch_equity_daily_pit_namechange_st_and_missing_adj_quarantine(
     from ditto_data.sources.tushare.client import TushareClient
 
     store = StateControlStore(tmp_path / "state")
+    extra_codes = [f"60{i:04d}.SH" for i in range(1, 101)]
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -706,6 +733,18 @@ def test_fetch_equity_daily_pit_namechange_st_and_missing_adj_quarantine(
                 exchange="SZSE",
                 board="main",
             ),
+            *[
+                InstrumentMasterRow(
+                    instrument_id=200 + idx,
+                    ts_code=code,
+                    ticker=code.split(".")[0],
+                    name=f"样本{idx}",
+                    asset_class="stock",
+                    exchange="SSE",
+                    board="main",
+                )
+                for idx, code in enumerate(extra_codes, start=1)
+            ],
         ]
     )
 
@@ -719,41 +758,53 @@ def test_fetch_equity_daily_pit_namechange_st_and_missing_adj_quarantine(
             del fields
             if api_name == "stock_st":
                 td = str(params["trade_date"])
-                if td == "20240429":
+                st_map = {
+                    "20240429": ("000099.SZ", "*ST其他"),
+                    "20240506": ("000001.SZ", "*ST样例"),
+                }
+                if td in st_map:
+                    code, name = st_map[td]
                     return pl.DataFrame(
-                        {
-                            "ts_code": ["000099.SZ"],
-                            "trade_date": [td],
-                            "name": ["*ST其他"],
-                        }
-                    )
-                if td == "20240506":
-                    return pl.DataFrame(
-                        {
-                            "ts_code": ["000001.SZ"],
-                            "trade_date": [td],
-                            "name": ["*ST样例"],
-                        }
+                        {"ts_code": [code], "trade_date": [td], "name": [name]}
                     )
                 return pl.DataFrame()
             if api_name == "daily":
                 td = str(params["trade_date"])
+                n_ex = len(extra_codes)
                 return pl.DataFrame(
                     {
-                        "ts_code": ["000001.SZ", "000002.SZ"],
-                        "trade_date": [td, td],
-                        "open": [10.0, 20.0],
-                        "high": [10.5, 20.5],
-                        "low": [9.8, 19.8],
-                        "close": [10.2, 20.1],
-                        "pre_close": [10.0, 20.0],
-                        "vol": [1000.0, 0.0],  # 000002.SZ is suspended
-                        "amount": [10200.0, 0.0],
+                        "ts_code": ["000001.SZ", "000002.SZ", *extra_codes],
+                        "trade_date": [td] * (2 + n_ex),
+                        "open": [10.0, 20.0, *([10.0] * n_ex)],
+                        "high": [10.5, 20.5, *([10.5] * n_ex)],
+                        "low": [9.8, 19.8, *([9.8] * n_ex)],
+                        "close": [10.2, 20.1, *([10.2] * n_ex)],
+                        "pre_close": [10.0, 20.0, *([10.0] * n_ex)],
+                        "vol": [1000.0, 0.0, *([1000.0] * n_ex)],
+                        "amount": [1020.0, 0.0, *([1020.0] * n_ex)],
+                    }
+                )
+            if api_name == "stk_limit":
+                td = str(params["trade_date"])
+                all_c = ["000001.SZ", *extra_codes]
+                return pl.DataFrame(
+                    {
+                        "ts_code": all_c,
+                        "trade_date": [td] * len(all_c),
+                        "up_limit": [11.0] * len(all_c),
+                        "down_limit": [9.0] * len(all_c),
                     }
                 )
             if api_name == "adj_factor":
-                # Missing adj_factor for both stocks on both days!
-                return pl.DataFrame()
+                # Missing adj_factor for 000001.SZ & 000002.SZ (100/101 active >= 99%)
+                td = str(params["trade_date"])
+                return pl.DataFrame(
+                    {
+                        "ts_code": extra_codes,
+                        "trade_date": [td] * len(extra_codes),
+                        "adj_factor": [1.0] * len(extra_codes),
+                    }
+                )
             return pl.DataFrame()
 
     frame = fetch_equity_daily_dates(

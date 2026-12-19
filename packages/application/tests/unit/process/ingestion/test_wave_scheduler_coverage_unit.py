@@ -53,7 +53,7 @@ def _equity_frame(
             "is_limit_up": [False],
             "is_limit_down": [False],
             "is_one_word_limit": [False],
-            "adj_status": ["normal"],
+            "adj_status": ["OK"],
             "source": ["tushare"],
         }
     )

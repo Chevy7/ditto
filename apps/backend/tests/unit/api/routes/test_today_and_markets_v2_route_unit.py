@@ -185,7 +185,7 @@ def _seed_app(tmp_path: Path) -> FastAPI:
             "instrument_id": iid,
             "trade_date": td,
             "ts_code": ts,
-            "board": "MAIN",
+            "board": "main",
             "open": pre,
             "high": max(close, pre),
             "low": min(close, pre),
@@ -284,14 +284,14 @@ def _seed_app(tmp_path: Path) -> FastAPI:
         "index_valuation",
         pl.DataFrame(
             {
-                "index_code": ["000300.SH"],
-                "trade_date": [d2],
-                "total_mv": [5e13],
-                "float_mv": [3e13],
-                "pe": [12.0],
-                "pe_ttm": [12.5],
-                "pb": [1.3],
-                "turnover_rate": [0.01],
+                "index_code": ["000300.SH", "000300.SH"],
+                "trade_date": [d1, d2],
+                "total_mv": [5e13, 9e13],
+                "float_mv": [3e13, 9e13],
+                "pe": [12.0, 99.0],
+                "pe_ttm": [12.5, 99.0],
+                "pb": [1.3, 9.9],
+                "turnover_rate": [0.01, 0.09],
             }
         ),
     )
@@ -299,13 +299,13 @@ def _seed_app(tmp_path: Path) -> FastAPI:
         "macro_cn_macro",
         pl.DataFrame(
             {
-                "indicator_code": ["CN_BOND_YIELD_10Y"],
-                "obs_date": [d2],
-                "period_end": [d2],
-                "available_date": [d2],
-                "value": [0.02],
-                "frequency": ["daily"],
-                "source": ["eastmoney"],
+                "indicator_code": ["CN_BOND_YIELD_10Y", "CN_BOND_YIELD_10Y"],
+                "obs_date": [d1, d2],
+                "period_end": [d1, d2],
+                "available_date": [d1, d2],
+                "value": [0.02, 0.02],
+                "frequency": ["daily", "daily"],
+                "source": ["eastmoney", "eastmoney"],
             }
         ),
     )
