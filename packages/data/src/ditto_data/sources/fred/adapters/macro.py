@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import datetime
+import math
+from dataclasses import dataclass
 from typing import Final
 
 import polars as pl
@@ -18,6 +20,28 @@ ALFRED_FULL_HISTORY_REALTIME_START: Final[str] = "1776-07-04"
 _ALFRED_OPEN_REALTIME_END: Final[str] = "9999-12-31"
 # FRED enforces a hard server-side cap of 2,000 vintage dates per observations call.
 _ALFRED_VINTAGE_CHUNK_SIZE: Final[int] = 1800
+
+_ALFRED_OBSERVATIONS_SCHEMA: Final[dict[str, pl.DataType | type[pl.DataType]]] = {
+    "date": pl.Date,
+    "value": pl.Float64,
+    "realtime_start": pl.Date,
+    "realtime_end": pl.Date,
+}
+
+
+@dataclass(slots=True)
+class _AlfredObsRecord:
+    obs_date: datetime.date
+    value: float | None
+    realtime_start: datetime.date
+    realtime_end: datetime.date | None
+
+
+def _alfred_values_equal(left: float | None, right: float | None) -> bool:
+    if left is None or right is None:
+        return left is right
+    return left == right or (math.isnan(left) and math.isnan(right))
+
 
 _MACRO_US_FRED_LAKE_SCHEMA: Final[dict[str, pl.DataType | type[pl.DataType]]] = {
     "indicator_code": pl.String,
@@ -55,33 +79,27 @@ def _take_latest_vintage_as_of(
 
 
 def _coalesce_chunk_boundary_carryovers(
-    chunks: list[tuple[datetime.date | None, pl.DataFrame]],
+    chunks: list[tuple[datetime.date, pl.DataFrame]],
 ) -> pl.DataFrame:
     """
     Merge chunked ALFRED ``output_type=1`` slices without introducing pseudo-vintages.
 
-    When splitting ``[realtime_start, realtime_end]`` across contiguous vintage windows,
-    FRED emits a carry-over row at ``realtime_start == chunk_start`` for every existing
-    observation whose value did not change across the chunk boundary. Merging identical
-    adjacent ``(date, value)`` rows back into the prior interval preserves exact ALFRED
-    vintage history.
+    When splitting ``[realtime_start, realtime_end]`` across contiguous vintage windows
+    ``[win_start, next_win_start - 1d]``, FRED emits a carry-over row at
+    ``realtime_start == chunk_start`` for every observation whose value did not change
+    across the boundary. Merging ONLY strictly contiguous rows
+    (``prev.realtime_end == chunk_start - 1d``) with equal ``(date, value)`` preserves
+    exact ALFRED vintage history without erasing retractions or re-publications.
     """
     non_empty = [(cs, df) for cs, df in chunks if df.height > 0]
     if not non_empty:
-        return pl.DataFrame(
-            schema={
-                "date": pl.Date,
-                "value": pl.Float64,
-                "realtime_start": pl.Date,
-                "realtime_end": pl.Date,
-            }
-        )
+        return pl.DataFrame(schema=_ALFRED_OBSERVATIONS_SCHEMA)
     if len(non_empty) == 1:
         return non_empty[0][1]
 
-    # Map obs_date -> list of [date, value, realtime_start, realtime_end]
-    by_obs: dict[datetime.date, list[list[object]]] = {}
+    by_obs: dict[datetime.date, list[_AlfredObsRecord]] = {}
     for idx, (chunk_start, df) in enumerate(non_empty):
+        expected_prev_end = chunk_start - datetime.timedelta(days=1)
         ordered = df.sort(["date", "realtime_start"])
         for row in ordered.iter_rows(named=True):
             obs_d = row["date"]
@@ -93,34 +111,26 @@ def _coalesce_chunk_boundary_carryovers(
             bucket = by_obs.setdefault(obs_d, [])
             if (
                 idx > 0
-                and chunk_start is not None
                 and rt_s == chunk_start
                 and bucket
-                and bucket[-1][1] == val
+                and bucket[-1].realtime_end == expected_prev_end
+                and _alfred_values_equal(bucket[-1].value, val)
             ):
-                # Boundary carry-over with unchanged value: extend prior interval.
-                bucket[-1][3] = rt_e
+                # Contiguous carry-over with unchanged value: extend prior interval.
+                bucket[-1].realtime_end = rt_e
             else:
-                bucket.append([obs_d, val, rt_s, rt_e])
+                bucket.append(_AlfredObsRecord(obs_d, val, rt_s, rt_e))
 
-    merged_rows = [item for rows in by_obs.values() for item in rows]
+    merged_rows = [
+        (rec.obs_date, rec.value, rec.realtime_start, rec.realtime_end)
+        for rows in by_obs.values()
+        for rec in rows
+    ]
     if not merged_rows:
-        return pl.DataFrame(
-            schema={
-                "date": pl.Date,
-                "value": pl.Float64,
-                "realtime_start": pl.Date,
-                "realtime_end": pl.Date,
-            }
-        )
+        return pl.DataFrame(schema=_ALFRED_OBSERVATIONS_SCHEMA)
     return pl.DataFrame(
         merged_rows,
-        schema={
-            "date": pl.Date,
-            "value": pl.Float64,
-            "realtime_start": pl.Date,
-            "realtime_end": pl.Date,
-        },
+        schema=_ALFRED_OBSERVATIONS_SCHEMA,
         orient="row",
     ).sort(["date", "realtime_start"])
 
@@ -312,6 +322,8 @@ class MacroFredAdapter(BaseFredAdapter):
 
         # Step 1: No obs with obs_date >= start_date can publish before start_date.
         clamped_rt_start = max(realtime_start, start_date)
+        if clamped_rt_start > realtime_end:
+            return pl.DataFrame(schema=_ALFRED_OBSERVATIONS_SCHEMA)
         if clamped_rt_start > realtime_start:
             try:
                 return self._query_observations(
@@ -336,24 +348,18 @@ class MacroFredAdapter(BaseFredAdapter):
             )
         )
         if not vintage_dates:
-            return pl.DataFrame(
-                schema={
-                    "date": pl.Date,
-                    "value": pl.Float64,
-                    "realtime_start": pl.Date,
-                    "realtime_end": pl.Date,
-                }
-            )
-        chunks: list[tuple[datetime.date | None, pl.DataFrame]] = []
+            return pl.DataFrame(schema=_ALFRED_OBSERVATIONS_SCHEMA)
+        chunks: list[tuple[datetime.date, pl.DataFrame]] = []
         total = len(vintage_dates)
         for offset in range(0, total, _ALFRED_VINTAGE_CHUNK_SIZE):
             win = vintage_dates[offset : offset + _ALFRED_VINTAGE_CHUNK_SIZE]
             win_start = win[0]
-            win_end = (
-                realtime_end
-                if offset + _ALFRED_VINTAGE_CHUNK_SIZE >= total
-                else win[-1]
-            )
+            next_offset = offset + _ALFRED_VINTAGE_CHUNK_SIZE
+            if next_offset >= total:
+                win_end = realtime_end
+            else:
+                next_start = datetime.date.fromisoformat(vintage_dates[next_offset])
+                win_end = (next_start - datetime.timedelta(days=1)).isoformat()
             part = self._query_observations(
                 series_id=series_id,
                 start_date=start_date,

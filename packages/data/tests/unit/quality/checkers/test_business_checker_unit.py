@@ -532,3 +532,52 @@ class TestBusinessChecker:
         )
         issues = self.checker.check(bad_close, rules)
         assert any(i.rule_name == "positive" and i.affected_rows == 1 for i in issues)
+
+        # Negative O/H/L on volume==0 is NEVER exempted
+        neg_open = zero_vol_ok.with_columns(
+            pl.when(pl.col("instrument_id") == 1)
+            .then(-1.0)
+            .otherwise(pl.col("open"))
+            .alias("open")
+        )
+        neg_issues = self.checker.check(neg_open, rules)
+        assert any(
+            i.rule_name == "positive" and i.affected_rows == 1 for i in neg_issues
+        )
+
+        # Non-zero inverted OHLC on volume==0 is NEVER exempted
+        inverted_zero_vol = pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "open": [10.0],
+                "high": [8.0],
+                "low": [12.0],
+                "close": [10.0],
+                "volume": [0.0],
+            }
+        )
+        inv_issues = self.checker.check(inverted_zero_vol, rules)
+        assert any(
+            i.rule_name == "ohlc_consistency" and i.affected_rows == 1
+            for i in inv_issues
+        )
+
+        # NULL or negative volume is NEVER exempted
+        null_or_neg_vol = pl.DataFrame(
+            {
+                "instrument_id": [1, 2],
+                "open": [0.0, 0.0],
+                "high": [0.0, 0.0],
+                "low": [0.0, 0.0],
+                "close": [100.0, 100.0],
+                "volume": [None, -10.0],
+            }
+        )
+        vol_issues = self.checker.check(null_or_neg_vol, rules)
+        assert any(
+            i.rule_name == "positive" and i.affected_rows == 2 for i in vol_issues
+        )
+        assert any(
+            i.rule_name == "ohlc_consistency" and i.affected_rows == 2
+            for i in vol_issues
+        )

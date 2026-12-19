@@ -176,7 +176,7 @@
 ### T1.8 ～ T1.10 · `PRE_OPEN` 可见性收紧、中债解耦、DQ 规则修正与 FRED `vintagedates` 无伪版本同步
 - [x] 修改 `query_service.py` 与 `layout.py`：将公告类、境内 ETF 净值/当日溢价率与 `index_valuation` 统一收紧为 `PRE_OPEN(next_trading_day)`；更新 `@pytest.mark.pit` 套件。
 - [x] 修改 `_fetch_cn_macro_day`：`wave1` 无中债时优雅顺延或 `optional_skip`；非交易日/`weekly` 将中债目标日截断至 `prev_or_same_open_date`。
-- [x] 更新 `stock_daily.yml`、`etf_daily.yml`、`index_daily.yml` 成交额区间 `[low*vol*0.99, high*vol*1.01]` 与板块涨跌幅/零成交豁免规则。
+- [x] 更新 `stock_daily.yml`、`etf_daily.yml`、`index_daily.yml` 成交额区间（`etf_daily`/`index_daily` `[low*vol*0.99, high*vol*1.01]`，`stock_daily` T1.11 实盘对齐北交所大宗交易折溢价放宽至 `[0.95, 1.05]`）与板块涨跌幅/零成交豁免规则。
 - [x] 重构 FRED 适配器与 `macro_regime.py`：全序列真实 `realtime_start`、**全部 `%` 计价序列入湖统一乘 `0.01` 存 `decimal_rate` 小数**、`vintagedates` 门控 `1776-07-04` 未截断替换、读侧全序列按 `(indicator_code, obs_date)` 最新版本去重、增补 `T5YIFR`/`INDPRO`/`RSAFS`（不加 `CBBTCUSD`/`CBETHUSD`）并补充 H.15 / H.4.1 / H.10 `@pytest.mark.pit` 回归测试。
 - **完成判据**：`task pit` 全绿（验证 `POST_CLOSE(D)` 不可见 `D` 日公告/境内 ETF 净值/`index_valuation`，`PRE_OPEN(D+1)` 立即可见；FRED 增量同步不产生窄窗伪版本且 `NFCI` 零重复行）。
 
@@ -215,7 +215,7 @@
 - **2026 本机数据湖 26/26 实机验收证据**：
   - `instrument_master.board`：`main=3,488 / chinext=1,454 / star=623 / bse=365`（0 中文板块、0 缺失）；
   - `equity_financial_raw`：`2024 (49,610) / 2025 (68,633) / 2026 (72,037)`；`equity_financial_ttm`：`67,317` 行，2026 `revenue_ttm=99.09%`、`net_profit_ttm=99.16%`、`roe_ttm=98.31%`；
-  - `equity_daily`：`1,288,481` 行（233 交易日，`main ST >= 2026-07-06` 16,438 行 100% `main_st_10pct`）；`etf_daily`：`373,320` 行（`etf_limit` 100% `"exchange"`，货基 `|nav_premium_rate| <= 0.02155`）；
+  - `equity_daily`：`1,288,481` 行（233 交易日，`main ST >= 2026-07-06` 16,438 行 100% `main_st_10pct`）；`etf_daily`：`373,320` 行（`etf_limit` 100% `"exchange"`，货基 2,951/2,952 行 `< 0.02`，唯一 `0.02155` 为 `511660.SH` `2026-05-27` 真实收盘 `102.155` 二级市场溢价，彻底消除 9,900% 伪溢价）；
   - `equity_moneyflow`：`1,243,837` 行（`net_amount_rate` 非空 `99.97%`）；`smart_pledge_margin`：`1,126,964` 行（`pledge_ratio` 最大 `0.8129`）；`ref_dividend`：`5,035` 行（`base_share` 中位数 `457,865,790` 股）；
   - `macro_us_fred`：`10,673` 行（全 **60** 项序列，`DGS10` 已转 `decimal_rate`，`LakeQueryService` 读回 0 重复）；`macro_cn_macro`：`1,259` 行（0 条 `chinabond_carry_forward` 周六伪顺延行）；
   - 6 张补跑表：`smart_holder_trade` `22,161` 行（`actual=18,793 / plan=3,188 / plan_summary=180`）、`smart_holder_number` `73,277` 行、`smart_top_list_inst` `170,012` 行、`smart_industry_flow` `20,970` 行、`equity_cyq_perf` `1,285,757` 行、`index_valuation` `1,398` 行；

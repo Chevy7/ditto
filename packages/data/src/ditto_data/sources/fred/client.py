@@ -41,6 +41,8 @@ _FRED_DEFAULT_MIN_REQUEST_INTERVAL = 0.5
 _TRANSIENT_SERVER_ERRORS = frozenset({500, 502, 503, 504})
 _RATE_LIMIT_BACKOFF_BASE_SECONDS = 10.0
 _RATE_LIMIT_RETRY_AFTER_CAP_SECONDS = 120.0
+_FRED_VINTAGE_DATES_PAGE_LIMIT = 10000
+_FRED_VINTAGE_DATES_MAX_PAGES = 20
 
 _REDACTED_QUERY_VALUE = "%3Credacted%3E"
 _SENSITIVE_QUERY_PARAMETER = re.compile(r"(?i)([?&]api_key=)[^&\s\"']+")
@@ -86,6 +88,18 @@ def _extract_fred_error_message(response: httpx.Response) -> str | None:
         if isinstance(msg, str) and msg.strip():
             return msg.strip()
     return None
+
+
+def _error_details(
+    series_id: str, exc: BaseException, *, error_message: str | None = None
+) -> dict[str, Any]:
+    details: dict[str, Any] = {
+        "dataset": series_id,
+        "original_error": str(_redact_log_argument(str(exc))),
+    }
+    if error_message is not None:
+        details["error_message"] = error_message
+    return details
 
 
 def _is_vintage_limit_error(status: int, error_message: str | None) -> bool:
@@ -187,6 +201,41 @@ def _rate_limit_aware_wait(retry_state: RetryCallState) -> float:
             0, retry_state.attempt_number - 1
         )
     return _TRANSIENT_WAIT(retry_state)
+
+
+def _decode_vintage_dates_page(
+    response: httpx.Response, series_id: str
+) -> tuple[list[str], int | None]:
+    try:
+        body: object = response.json()
+    except ValueError as e:
+        raise _PermanentFetchError(
+            message="FRED API vintagedates returned 200 with a non-JSON body",
+            source="fred",
+            details=_error_details(series_id, e),
+        ) from e
+
+    raw_dates = (
+        cast("dict[str, Any]", body).get("vintage_dates")
+        if isinstance(body, dict)
+        else None
+    )
+    if not isinstance(raw_dates, list):
+        raise _PermanentFetchError(
+            message="FRED API response body is not a vintagedates document",
+            source="fred",
+            details={"dataset": series_id},
+        )
+    raw_count = (
+        cast("dict[str, Any]", body).get("count") if isinstance(body, dict) else None
+    )
+    declared_count = (
+        raw_count
+        if isinstance(raw_count, int) and not isinstance(raw_count, bool)
+        else None
+    )
+    cleaned = [d.strip() for d in raw_dates if isinstance(d, str) and d.strip()]
+    return cleaned, declared_count
 
 
 class FredClient:
@@ -366,12 +415,7 @@ class FredClient:
                 raise self._rate_limit_error(e) from e
             if status not in _TRANSIENT_SERVER_ERRORS:
                 err_msg = _extract_fred_error_message(e.response)
-                details: dict[str, Any] = {
-                    "dataset": series_id,
-                    "original_error": str(_redact_log_argument(str(e))),
-                }
-                if err_msg is not None:
-                    details["error_message"] = err_msg
+                details = _error_details(series_id, e, error_message=err_msg)
                 if _is_vintage_limit_error(status, err_msg):
                     raise FredVintageLimitExceededError(
                         message=f"FRED API vintage date limit exceeded: {err_msg}",
@@ -387,19 +431,13 @@ class FredClient:
             raise SourceFetchError(
                 message=f"FRED API request failed: {status}",
                 source="fred",
-                details={
-                    "dataset": series_id,
-                    "original_error": str(_redact_log_argument(str(e))),
-                },
+                details=_error_details(series_id, e),
             ) from e
         except httpx.RequestError as e:
             raise SourceFetchError(
                 message="FRED API network error",
                 source="fred",
-                details={
-                    "dataset": series_id,
-                    "original_error": str(_redact_log_argument(str(e))),
-                },
+                details=_error_details(series_id, e),
             ) from e
 
         observations = _decode_observations(response, series_id)
@@ -435,19 +473,22 @@ class FredClient:
         wait=_rate_limit_aware_wait,
         retry=retry_if_exception(_is_retryable),
     )
-    def get_series_vintage_dates(
+    def _fetch_vintage_dates_page(
         self,
         series_id: str,
         *,
-        realtime_start: str | None = None,
-        realtime_end: str | None = None,
-    ) -> list[str]:
-        """Fetch ALFRED release vintage dates (``/series/vintagedates``)."""
+        realtime_start: str | None,
+        realtime_end: str | None,
+        offset: int,
+    ) -> tuple[list[str], int | None]:
         params: dict[str, Any] = {
             "series_id": series_id,
             "api_key": self._api_key,
             "file_type": "json",
+            "limit": _FRED_VINTAGE_DATES_PAGE_LIMIT,
         }
+        if offset > 0:
+            params["offset"] = offset
         if realtime_start:
             params["realtime_start"] = realtime_start
         if realtime_end:
@@ -474,47 +515,49 @@ class FredClient:
                 raise _PermanentFetchError(
                     message=f"FRED API vintage dates request failed: {status}",
                     source="fred",
-                    details={
-                        "dataset": series_id,
-                        "original_error": str(_redact_log_argument(str(e))),
-                    },
+                    details=_error_details(series_id, e),
                 ) from e
             raise SourceFetchError(
                 message=f"FRED API vintage dates request failed: {status}",
                 source="fred",
-                details={
-                    "dataset": series_id,
-                    "original_error": str(_redact_log_argument(str(e))),
-                },
+                details=_error_details(series_id, e),
             ) from e
         except httpx.RequestError as e:
             raise SourceFetchError(
                 message="FRED API network error",
                 source="fred",
-                details={
-                    "dataset": series_id,
-                    "original_error": str(_redact_log_argument(str(e))),
-                },
+                details=_error_details(series_id, e),
             ) from e
 
-        try:
-            body: object = response.json()
-        except ValueError as e:
-            raise _PermanentFetchError(
-                message="FRED API vintagedates returned 200 with a non-JSON body",
-                source="fred",
-                details={"dataset": series_id, "original_error": str(e)},
-            ) from e
+        return _decode_vintage_dates_page(response, series_id)
 
-        raw_dates = (
-            cast("dict[str, Any]", body).get("vintage_dates")
-            if isinstance(body, dict)
-            else None
-        )
-        if not isinstance(raw_dates, list):
-            raise _PermanentFetchError(
-                message="FRED API response body is not a vintagedates document",
-                source="fred",
-                details={"dataset": series_id},
+    def get_series_vintage_dates(
+        self,
+        series_id: str,
+        *,
+        realtime_start: str | None = None,
+        realtime_end: str | None = None,
+    ) -> list[str]:
+        """Fetch all ALFRED release vintage dates (paginating past FRED's 10k cap)."""
+        collected: list[str] = []
+        offset = 0
+        for _ in range(_FRED_VINTAGE_DATES_MAX_PAGES):
+            page, declared_count = self._fetch_vintage_dates_page(
+                series_id,
+                realtime_start=realtime_start,
+                realtime_end=realtime_end,
+                offset=offset,
             )
-        return [str(d) for d in raw_dates if isinstance(d, str) and d.strip()]
+            if not page:
+                break
+            collected.extend(page)
+            if declared_count is None or len(collected) >= declared_count:
+                break
+            offset += len(page)
+        else:
+            raise _PermanentFetchError(
+                message="FRED API vintagedates exceeded maximum pagination pages",
+                source="fred",
+                details={"dataset": series_id, "collected": len(collected)},
+            )
+        return collected

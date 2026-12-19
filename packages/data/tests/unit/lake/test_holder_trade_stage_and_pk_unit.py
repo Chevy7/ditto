@@ -236,27 +236,19 @@ def test_smart_holder_window_preserves_plan_and_actuals_and_merges_null_begin_da
 def test_fetch_smart_holder_number_drops_null_holder_num_and_verbatim_dups(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "state")
-    store.upsert_instruments(
-        [
-            InstrumentMasterRow(
-                instrument_id=101,
-                ts_code="600519.SH",
-                ticker="600519",
-                name="贵州茅台",
-                asset_class="stock",
-                exchange="SSE",
-                board="main",
-                list_date=date(2001, 8, 27),
-            )
-        ]
-    )
+    store = _seed_store(tmp_path)
+    # 1 null placeholder out of 100 rows (<= 2% tolerance) -> dropped, no anomaly
     raw = pl.DataFrame(
         {
-            "ts_code": ["600519.SH", "600519.SH", "600519.SH"],
-            "ann_date": ["20260410", "20260410", "20260412"],
-            "end_date": ["20260331", "20260331", "20260410"],
-            "holder_num": [150000.0, 150000.0, None],
+            "ts_code": ["600519.SH"] * 101,
+            "ann_date": [f"202604{1 + (i % 20):02d}" for i in range(101)],
+            "end_date": [f"202603{1 + (i % 25):02d}" for i in range(101)],
+            "holder_num": [
+                150000.0,
+                150000.0,  # verbatim dup of row 0
+                None,
+                *[float(140000 + i) for i in range(98)],
+            ],
         }
     )
     client = _StubTushareClient(raw)
@@ -264,12 +256,34 @@ def test_fetch_smart_holder_number_drops_null_holder_num_and_verbatim_dups(
         settings=DataSourceSettings(tushare_token="test"),
         client=cast("TushareClient", client),
         control_store=store,
-        target_date=date(2026, 4, 15),
+        target_date=date(2026, 4, 25),
         kind="number",
-        lookback_days=7,
+        lookback_days=30,
     )
-    assert fetched.height == 1
-    assert fetched["holder_num"].to_list() == [150000.0]
+    assert fetched["holder_num"].null_count() == 0
+    assert fetched.height < 100  # duplicate and null dropped
+    assert store.list_dq_anomalies(dataset_key="smart_holder_number") == []
+
+    # Excessive null/NaN outage (>2% or 100%) MUST record an L3 DQ anomaly
+    outage_raw = pl.DataFrame(
+        {
+            "ts_code": ["600519.SH", "600519.SH"],
+            "ann_date": ["20260410", "20260412"],
+            "end_date": ["20260331", "20260410"],
+            "holder_num": [None, float("nan")],
+        }
+    )
+    outage_fetched = fetch_smart_holder_window(
+        settings=DataSourceSettings(tushare_token="test"),
+        client=cast("TushareClient", _StubTushareClient(outage_raw)),
+        control_store=store,
+        target_date=date(2026, 4, 25),
+        kind="number",
+        lookback_days=30,
+    )
+    assert outage_fetched.is_empty()
+    anomalies = store.list_dq_anomalies(dataset_key="smart_holder_number")
+    assert any(a.rule_code == "HOLDER_NUMBER_EXCESSIVE_NULL_DROPPED" for a in anomalies)
 
 
 def test_classify_holder_trade_stage_four_tier_truth_table() -> None:

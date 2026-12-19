@@ -24,6 +24,7 @@ _ENTITY_KEY_CANDIDATES: tuple[str, ...] = (
     "index_code",
     "code",
 )
+_UNRESTRICTED_LIMIT_RULE: str = "unrestricted"
 
 # Tokenizer for safe L2 DQ YAML boolean expressions (zero eval()).
 _TOKEN_RE = re.compile(
@@ -302,19 +303,21 @@ class BusinessChecker:
         return None
 
     def _check_positive(self, df: pl.DataFrame, rule: dict[str, Any]) -> DQIssue | None:
-        """Check positive values (exempting zero-volume 0.0 O/H/L bars)."""
+        """Check positive values (exempting exact volume==0 & O/H/L==0 placeholders)."""
         columns = rule.get("columns", [])
         has_volume = "volume" in df.columns
 
         for col in columns:
             if col not in df.columns:
                 continue
-            target_df = (
-                df.filter(pl.col("volume").fill_null(0.0) > 0.0)
-                if has_volume and col in {"open", "high", "low"}
-                else df
-            )
-            invalid_count = target_df.filter(pl.col(col) <= 0).height
+            if has_volume and col in {"open", "high", "low"}:
+                is_zero_vol_placeholder = (
+                    (pl.col("volume") == 0.0) & (pl.col(col) == 0.0)
+                ).fill_null(False)
+                bad_expr = (pl.col(col) <= 0) & (~is_zero_vol_placeholder)
+            else:
+                bad_expr = pl.col(col) <= 0
+            invalid_count = df.filter(bad_expr).height
             if invalid_count > 0:
                 logger.warning(
                     "dq_rule_positive",
@@ -340,17 +343,21 @@ class BusinessChecker:
         required_cols = ["open", "high", "low", "close"]
         if not all(col in df.columns for col in required_cols):
             return None
-        target_df = (
-            df.filter(pl.col("volume").fill_null(0.0) > 0.0)
-            if "volume" in df.columns
-            else df
-        )
-        bad_count = target_df.filter(
+        ohlc_bad = (
             (pl.col("high") < pl.col("open"))
             | (pl.col("high") < pl.col("close"))
             | (pl.col("low") > pl.col("open"))
             | (pl.col("low") > pl.col("close"))
-        ).height
+        )
+        if "volume" in df.columns:
+            is_zero_vol_placeholder = (
+                (pl.col("volume") == 0.0)
+                & (pl.col("open") == 0.0)
+                & (pl.col("high") == 0.0)
+                & (pl.col("low") == 0.0)
+            ).fill_null(False)
+            ohlc_bad = ohlc_bad & (~is_zero_vol_placeholder)
+        bad_count = df.filter(ohlc_bad).height
         if bad_count <= 0:
             return None
         logger.warning(
@@ -517,7 +524,8 @@ class BusinessChecker:
         working = cls._with_ratio_column(df, column)
         if "limit_rule" in working.columns:
             working = working.filter(
-                pl.col("limit_rule").cast(pl.String).fill_null("") != "unrestricted"
+                pl.col("limit_rule").cast(pl.String).fill_null("")
+                != _UNRESTRICTED_LIMIT_RULE
             )
         ratio_conds: list[pl.Expr] = []
         if min_ratio is not None:

@@ -3011,6 +3011,28 @@ def fetch_smart_industry_flow_dates(
     )
 
 
+_HOLDER_NUMBER_MAX_SILENT_NULL_RATIO: Final[float] = 0.02
+
+
+def _filter_required_columns(
+    frame: pl.DataFrame,
+    required_cols: tuple[str, ...],
+    *,
+    finite_cols: tuple[str, ...] = (),
+) -> tuple[pl.DataFrame, int]:
+    checks: list[pl.Expr] = []
+    for col in required_cols:
+        if col not in frame.columns:
+            checks.append(pl.lit(False))
+        elif col in finite_cols:
+            checks.append(pl.col(col).is_not_null() & pl.col(col).is_finite())
+        else:
+            checks.append(pl.col(col).is_not_null())
+    valid_mask = pl.all_horizontal(checks)
+    cleaned = frame.filter(valid_mask)
+    return cleaned, frame.height - cleaned.height
+
+
 def _clean_smart_holder_frame(
     joined: pl.DataFrame,
     *,
@@ -3026,13 +3048,7 @@ def _clean_smart_holder_frame(
             "in_de",
             "close_date",
         )
-        valid_mask = pl.all_horizontal(
-            [
-                pl.col(c).is_not_null() if c in joined.columns else pl.lit(False)
-                for c in required_pk
-            ]
-        )
-        dropped_count = joined.filter(~valid_mask).height
+        cleaned, dropped_count = _filter_required_columns(joined, required_pk)
         if dropped_count > 0:
             _LOGGER.warning(
                 "Dropped %d smart_holder_trade rows missing required PK columns %s",
@@ -3051,7 +3067,6 @@ def _clean_smart_holder_frame(
                     ),
                 )
             )
-        cleaned = joined.filter(valid_mask)
         if cleaned.is_empty():
             return empty_lake_frame(dataset_key)
         # Only drop verbatim full-row duplicates (same-page upstream echoes);
@@ -3059,20 +3074,32 @@ def _clean_smart_holder_frame(
         return cleaned.unique(maintain_order=True)
     if dataset_key == "smart_holder_number":
         required_cols = ("instrument_id", "ann_date", "end_date", "holder_num")
-        valid_mask = pl.all_horizontal(
-            [
-                pl.col(c).is_not_null() if c in joined.columns else pl.lit(False)
-                for c in required_cols
-            ]
+        cleaned, dropped_count = _filter_required_columns(
+            joined, required_cols, finite_cols=("holder_num",)
         )
-        dropped_count = joined.filter(~valid_mask).height
         if dropped_count > 0:
+            drop_ratio = dropped_count / joined.height
             _LOGGER.warning(
-                "Dropped %d smart_holder_number rows missing required columns %s",
+                "Dropped %d/%d (%.2f%%) smart_holder_number rows missing %s",
                 dropped_count,
+                joined.height,
+                drop_ratio * 100.0,
                 required_cols,
             )
-        cleaned = joined.filter(valid_mask)
+            if cleaned.is_empty() or drop_ratio > _HOLDER_NUMBER_MAX_SILENT_NULL_RATIO:
+                control_store.record_dq_anomaly(
+                    DQAnomalyInput(
+                        dataset_key=dataset_key,
+                        trade_date=target_date,
+                        severity="L3_DEGRADE_WITH_BADGE",
+                        rule_code="HOLDER_NUMBER_EXCESSIVE_NULL_DROPPED",
+                        reason=(
+                            f"Dropped {dropped_count}/{joined.height} "
+                            f"({drop_ratio:.1%}) smart_holder_number rows missing "
+                            f"required columns {required_cols}"
+                        ),
+                    )
+                )
         if cleaned.is_empty():
             return empty_lake_frame(dataset_key)
         return cleaned.unique(
