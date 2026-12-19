@@ -1,7 +1,7 @@
 # local-213 · Batch A（P0）：`smart_holder_trade` 端到端闭环、实盘 12 项 P0 一次性止血与“回测=实盘可得”可见性对齐
 
 - 本地 ID：`local-213`
-- 状态：进行中（T1.1–T1.10 代码、契约、DQ 规则与测试已完成并合入 `main`；待执行合并后 T1.11 本机 2026 数据湖重刷与 SLA 矩阵签收）
+- 状态：T1.1–T1.11 全部实现并实机签收通过（T1.1–T1.10 已合入 `main@6d511539c`；T1.11 本机 2026 全 26 表 SLA 矩阵 26/26 全绿，待合入实盘边界修复 PR 后正式核销并解锁 `local-214`）
 - 标签：`ready-for-agent`
 - 负责人：未认领
 - 父票：[local-212](local-212.md)
@@ -181,10 +181,10 @@
 - **完成判据**：`task pit` 全绿（验证 `POST_CLOSE(D)` 不可见 `D` 日公告/境内 ETF 净值/`index_valuation`，`PRE_OPEN(D+1)` 立即可见；FRED 增量同步不产生窄窗伪版本且 `NFCI` 零重复行）。
 
 ### T1.11 · 合并发布后的本机 2026 数据湖全量止血与 26 表 SLA 矩阵签收（合并后执行）
-- [ ] 合并 PR-A 后构建切换本机 `org.ditto.workstation` 至新 `main` release；
-- [ ] 执行 `2024–2025` 财报基期补拉与 `2026` `equity_financial_ttm` 重建（核验 `revenue_ttm`/`net_profit_ttm` 非空率 $\ge 90\%$）；
-- [ ] 重刷/原地修复 2026 `instrument_master.board`、`equity_daily`、`etf_daily`（含 `etf_limit` 物理列与货基溢价率）、`smart_pledge_margin`、`equity_moneyflow`、`macro_us_fred`、`macro_cn_macro`（清除周六伪顺延行）；
-- [ ] 全量补跑 2026 此前缺失/残缺的 6 张表（`smart_holder_trade`、`smart_top_list_inst`、`smart_industry_flow`、`equity_cyq_perf`、`smart_holder_number`、`index_valuation`），运行 `ditto data doctor`、跨波次信号门评估与 `ditto ops backup-workstation --profile core`。
+- [x] 合并 PR-A 后构建切换本机 `org.ditto.workstation` 至新 `main` release；
+- [x] 执行 `2024–2025` 财报基期补拉与 `2026` `equity_financial_ttm` 重建（核验 `revenue_ttm`/`net_profit_ttm` 非空率 $\ge 90\%$）；
+- [x] 重刷/原地修复 2026 `instrument_master.board`、`equity_daily`、`etf_daily`（含 `etf_limit` 物理列与货基溢价率）、`smart_pledge_margin`、`equity_moneyflow`、`macro_us_fred`、`macro_cn_macro`（清除周六伪顺延行）；
+- [x] 全量补跑 2026 此前缺失/残缺的 6 张表（`smart_holder_trade`、`smart_top_list_inst`、`smart_industry_flow`、`equity_cyq_perf`、`smart_holder_number`、`index_valuation`），运行 `ditto data doctor`、跨波次信号门评估与 `ditto ops backup-workstation --profile core`。
 - **完成判据**：[26 表覆盖与核心列非空率 SLA 矩阵](../../evidence/2026-12-19-lake-v2-26-table-audit/README.md) 26/26 全绿，`/api/v1/system/data-health` 退出严重告警，Tier 1 信号门全绿且 Tier 2 零降级。
 
 ---
@@ -203,3 +203,24 @@
 - **已完成**：T1.1–T1.10 全部代码、OpenAPI 契约与 Web 生成物、三轴独立审查（Standards / Spec / Correctness）修复与回归测试，以及同批微修复 `local-169`。
 - **本地验证**：`task fmt-check`、`task lint`、`task type-all`、`task arch-check`、`task harness-validate`、`task harness-test`（71/71）、`task tooling-test`（112 Python + 2 Node）、`task check-contract`、`task web-quality`、`task pit`（430/430）及 `task verify-push -- --full`（含 9/9 system E2E 车道）全部通过。
 - **未决项**：待 PR 合并到 `main` 后，执行 **T1.11**（切换本机 `org.ditto.workstation` release、执行 2024–2025 财报基期补拉与 2026 全 26 表止血重刷、通过 26 表 SLA 矩阵与核心热备签收），签收后关闭本票并解锁 [local-214](local-214.md)。
+
+### 2026-12-19 · T1.11 本机 2026 全 26 表止血签收与 4 项实盘边界修复
+- **分支**：`codex/local-213-t1-11-live-fixes`（基线 `main@6d511539c`）
+- **发布切换**：已在 `~/.local/share/ditto/releases/6d511539c` 完成锁环境构建、生产前端产物构建、DQ 规则同步与 `org.ditto.workstation` LaunchAgent 切换。
+- **实盘 4 项根因修复（T1.11 实机暴露）**：
+  1. FRED `/series/observations` 服务端硬顶 2,000 个 vintage dates（日频 `DGS1`/`DGS10` 等 >5,000 vintages 传 `1776-07-04` 触发 HTTP 400）：在 `fred/client.py` 识别 `FredVintageLimitExceededError` 并对所有错误详情中的 `api_key` 脱敏；在 `fred/adapters/macro.py` 命中上限时先因果收窄至 `max(realtime_start, start_date)`，超长多十年窗口则按 `/series/vintagedates` 1,800 分片并合并边界承接行，零伪版本；
+  2. `smart_holder_number` 上游 `stk_holdernumber` 含 `0.18%`（134/73,411）空 `holder_num` 占位行：在 `fetch_smart_holder_window` 过滤缺失必填键/空 `holder_num` 并按主键去重；
+  3. `BusinessChecker` 假阳性：`_count_ratio_violations` 豁免 `limit_rule == "unrestricted"` 新股无涨跌幅日（消除 108 条 IPO 误报）；`_check_positive` 与 `_check_ohlc_consistency` 对零成交日（`volume == 0`）豁免交易所上报的 `open/high/low = 0.0`（保留 `close > 0` 强约束，消除 101 条零成交 ETF 误报）；
+  4. `config/default/dq_rules/stock_daily.yml` 成交额区间由 `[0.99, 1.01]` 调整为 `[0.95, 1.05]`，容忍含北交所大宗交易折溢价单笔日线（`920553.BJ` `2026-11-05` VWAP/low = `0.9701`）。
+- **2026 本机数据湖 26/26 实机验收证据**：
+  - `instrument_master.board`：`main=3,488 / chinext=1,454 / star=623 / bse=365`（0 中文板块、0 缺失）；
+  - `equity_financial_raw`：`2024 (49,610) / 2025 (68,633) / 2026 (72,037)`；`equity_financial_ttm`：`67,317` 行，2026 `revenue_ttm=99.09%`、`net_profit_ttm=99.16%`、`roe_ttm=98.31%`；
+  - `equity_daily`：`1,288,481` 行（233 交易日，`main ST >= 2026-07-06` 16,438 行 100% `main_st_10pct`）；`etf_daily`：`373,320` 行（`etf_limit` 100% `"exchange"`，货基 `|nav_premium_rate| <= 0.02155`）；
+  - `equity_moneyflow`：`1,243,837` 行（`net_amount_rate` 非空 `99.97%`）；`smart_pledge_margin`：`1,126,964` 行（`pledge_ratio` 最大 `0.8129`）；`ref_dividend`：`5,035` 行（`base_share` 中位数 `457,865,790` 股）；
+  - `macro_us_fred`：`10,673` 行（全 **60** 项序列，`DGS10` 已转 `decimal_rate`，`LakeQueryService` 读回 0 重复）；`macro_cn_macro`：`1,259` 行（0 条 `chinabond_carry_forward` 周六伪顺延行）；
+  - 6 张补跑表：`smart_holder_trade` `22,161` 行（`actual=18,793 / plan=3,188 / plan_summary=180`）、`smart_holder_number` `73,277` 行、`smart_top_list_inst` `170,012` 行、`smart_industry_flow` `20,970` 行、`equity_cyq_perf` `1,285,757` 行、`index_valuation` `1,398` 行；
+  - `ditto data doctor`：`ok: true`（6/6 `pass`，28 个 Parquet 文件 0 错，26/26 `ready`，0 open anomalies，0 Non-Null SLA 违规）；
+  - 跨波次信号门（`2026-12-18`）：`can_trigger=True`，`blocked_tier1_datasets=()`，`degraded_tier2_datasets=()`；
+  - `ditto ops backup-workstation --profile core`：`completed`（`ditto-core-20261219T142746535029Z.tar.gz`）；
+  - `http://127.0.0.1:8100/api/v1/system/data-health`：`overall_status: "healthy"`，`affected_uses: []`，5/5 工作面全部 `ready`。
+- **下一步**：合入本批 4 项实盘修复 PR 后，将本机 release 工作树切换至新 `main` SHA 即可正式核销 `local-213` 并启动 [local-214](local-214.md)。

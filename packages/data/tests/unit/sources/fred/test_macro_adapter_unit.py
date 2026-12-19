@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 
 import httpx
+import pytest
 from ditto_data.sources.fred.adapters.macro import MacroFredAdapter
 from ditto_data.sources.schemas.macro_schemas import MACRO_INDICATOR_SOURCE_SCHEMA
 
@@ -554,3 +555,178 @@ class TestFredV2ExtensionsAndFullAlfredVintages:
         walcl_rows = frame.filter(frame["indicator_code"] == "US_FED_BALANCE_SHEET")
         assert walcl_rows["obs_date"].to_list() == [datetime.date(2026, 6, 3)]
         assert walcl_rows["realtime_start"].to_list() == [datetime.date(2026, 6, 5)]
+
+    def test_fetch_alfred_vintages_recovers_from_vintage_cap_via_start_clamp(
+        self, respx_mock
+    ) -> None:
+        """Daily series with >2000 vintages since 1776 recover via start_date clamp."""
+        seen_rt_starts: list[str] = []
+
+        def side_effect(request: httpx.Request) -> httpx.Response:
+            params = dict(request.url.params)
+            rt_start = params.get("realtime_start", "")
+            seen_rt_starts.append(rt_start)
+            if rt_start == "1776-07-04":
+                return httpx.Response(
+                    400,
+                    json={
+                        "error_code": 400,
+                        "error_message": (
+                            "Bad Request.  There are 5175 vintage dates in the "
+                            "specified real-time period: 1776-07-04 to 9999-12-31. "
+                            "This exceeds the maximum number of vintage dates "
+                            "allowed for this file type (2000)."
+                        ),
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "realtime_start": rt_start,
+                    "realtime_end": "9999-12-31",
+                    "series_id": "DGS10",
+                    "observations": [
+                        {
+                            "realtime_start": "2026-01-05",
+                            "realtime_end": "9999-12-31",
+                            "date": "2026-01-02",
+                            "value": "4.50",
+                        },
+                        {
+                            "realtime_start": "2026-12-18",
+                            "realtime_end": "9999-12-31",
+                            "date": "2026-12-17",
+                            "value": "4.90",
+                        },
+                    ],
+                },
+            )
+
+        respx_mock.get("https://api.stlouisfed.org/fred/series/observations").mock(
+            side_effect=side_effect
+        )
+        adapter = MacroFredAdapter(api_key="secret_test_key_xyz")
+        frame = adapter.fetch_alfred_vintages(
+            codes=["US_BOND_YIELD_10Y"],
+            start_date="2026-01-01",
+            end_date="2026-12-19",
+        )
+        assert seen_rt_starts == ["1776-07-04", "2026-01-01"]
+        assert frame.height == 2
+        assert frame["unit"].to_list() == ["decimal_rate", "decimal_rate"]
+        assert frame["value"].to_list() == pytest.approx([0.045, 0.049])
+        assert frame["realtime_start"].to_list() == [
+            datetime.date(2026, 1, 5),
+            datetime.date(2026, 12, 18),
+        ]
+
+    def test_fetch_alfred_vintages_chunks_multi_decade_without_pseudo_vintages(
+        self, respx_mock
+    ) -> None:
+        """Chunk >2000-vintage windows and coalesce boundary carry-over rows."""
+        # Build 2100 synthetic vintage dates so two chunks are needed (1800 + 300)
+        base = datetime.date(2015, 1, 2)
+        all_vintages = [
+            (base + datetime.timedelta(days=i)).isoformat() for i in range(2100)
+        ]
+        chunk2_start = all_vintages[1800]
+
+        respx_mock.get("https://api.stlouisfed.org/fred/series/vintagedates").mock(
+            return_value=httpx.Response(200, json={"vintage_dates": all_vintages})
+        )
+
+        def obs_side_effect(request: httpx.Request) -> httpx.Response:
+            params = dict(request.url.params)
+            rt_start = params.get("realtime_start", "")
+            rt_end = params.get("realtime_end", "")
+            # Reject both unclamped 1776 and clamped 2015..9999 single-shot requests
+            if rt_start == "1776-07-04" or (
+                rt_start == "2015-01-01" and rt_end == "9999-12-31"
+            ):
+                return httpx.Response(
+                    400,
+                    json={
+                        "error_code": 400,
+                        "error_message": (
+                            "There are 2100 vintage dates in the specified "
+                            "real-time period. This exceeds the maximum number "
+                            "of vintage dates allowed (2000)."
+                        ),
+                    },
+                )
+            if rt_start == all_vintages[0]:
+                return httpx.Response(
+                    200,
+                    json={
+                        "observations": [
+                            {
+                                "realtime_start": "2015-01-05",
+                                "realtime_end": all_vintages[1799],
+                                "date": "2015-01-02",
+                                "value": "2.10",
+                            },
+                        ]
+                    },
+                )
+            # Chunk 2: boundary carry-over of 2015-01-02 + new 2020-01-10 obs
+            return httpx.Response(
+                200,
+                json={
+                    "observations": [
+                        {
+                            "realtime_start": chunk2_start,
+                            "realtime_end": "9999-12-31",
+                            "date": "2015-01-02",
+                            "value": "2.10",  # Carry-over -> coalesce, not duplicate
+                        },
+                        {
+                            "realtime_start": all_vintages[1850],
+                            "realtime_end": "9999-12-31",
+                            "date": "2020-01-10",
+                            "value": "1.80",
+                        },
+                    ]
+                },
+            )
+
+        respx_mock.get("https://api.stlouisfed.org/fred/series/observations").mock(
+            side_effect=obs_side_effect
+        )
+        adapter = MacroFredAdapter(api_key="secret_test_key_xyz")
+        frame = adapter.fetch_alfred_vintages(
+            codes=["US_BOND_YIELD_10Y"],
+            start_date="2015-01-01",
+            end_date="2020-12-31",
+        )
+        # Carry-over coalesced -> 2015-01-02 retains only its initial realtime_start
+        obs_2015 = frame.filter(frame["obs_date"] == datetime.date(2015, 1, 2))
+        assert obs_2015.height == 1
+        assert obs_2015["realtime_start"].to_list() == [datetime.date(2015, 1, 5)]
+        assert obs_2015["realtime_end"].to_list() == [datetime.date(9999, 12, 31)]
+        assert frame.height == 2
+        assert frame["value"].to_list() == pytest.approx([0.021, 0.018])
+
+    def test_fred_client_redacts_api_key_in_http_error_details(
+        self, respx_mock
+    ) -> None:
+        """HTTP error details must never expose the FRED api_key query parameter."""
+        respx_mock.get("https://api.stlouisfed.org/fred/series/observations").mock(
+            return_value=httpx.Response(
+                400,
+                json={
+                    "error_code": 400,
+                    "error_message": "Bad Request. Invalid series.",
+                },
+            )
+        )
+        adapter = MacroFredAdapter(api_key="super_secret_fred_key_999")
+        with pytest.raises(Exception) as exc_info:
+            adapter.fetch_alfred_vintages(
+                codes=["US_BOND_YIELD_10Y"],
+                start_date="2026-01-01",
+                end_date="2026-12-19",
+            )
+        assert "super_secret_fred_key_999" not in str(exc_info.value)
+        assert "super_secret_fred_key_999" not in str(
+            getattr(exc_info.value, "details", {})
+        )

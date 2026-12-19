@@ -28,6 +28,7 @@ from ditto_data.sources.http_evidence import observe_provider_request
 from ditto_data.sources.throttle import MinIntervalThrottle
 
 FRED_API_BASE_URL = "https://api.stlouisfed.org/fred"
+_HTTP_BAD_REQUEST = 400
 HTTP_UNAUTHORIZED = 401
 _HTTP_TOO_MANY_REQUESTS = 429
 
@@ -42,7 +43,7 @@ _RATE_LIMIT_BACKOFF_BASE_SECONDS = 10.0
 _RATE_LIMIT_RETRY_AFTER_CAP_SECONDS = 120.0
 
 _REDACTED_QUERY_VALUE = "%3Credacted%3E"
-_SENSITIVE_QUERY_PARAMETER = re.compile(r"(?i)([?&]api_key=)[^&\s\"]+")
+_SENSITIVE_QUERY_PARAMETER = re.compile(r"(?i)([?&]api_key=)[^&\s\"']+")
 
 
 class _FREDHTTPLogFilter(logging.Filter):
@@ -75,8 +76,32 @@ def _install_http_log_filter() -> None:
         httpx_logger.addFilter(_FREDHTTPLogFilter())
 
 
+def _extract_fred_error_message(response: httpx.Response) -> str | None:
+    try:
+        payload: object = response.json()
+    except ValueError:
+        return None
+    if isinstance(payload, dict):
+        msg = payload.get("error_message")
+        if isinstance(msg, str) and msg.strip():
+            return msg.strip()
+    return None
+
+
+def _is_vintage_limit_error(status: int, error_message: str | None) -> bool:
+    return (
+        status == _HTTP_BAD_REQUEST
+        and error_message is not None
+        and "maximum number of vintage dates" in error_message.lower()
+    )
+
+
 class _PermanentFetchError(SourceFetchError):
     """确定性失败（非限流 4xx、200 但响应体非法）——重试无意义，立即抛出."""
+
+
+class FredVintageLimitExceededError(_PermanentFetchError):
+    """FRED 400 error when >2000 vintage dates span the real-time period."""
 
 
 def _is_retryable(exc: BaseException) -> bool:
@@ -340,22 +365,41 @@ class FredClient:
             if status == _HTTP_TOO_MANY_REQUESTS:
                 raise self._rate_limit_error(e) from e
             if status not in _TRANSIENT_SERVER_ERRORS:
+                err_msg = _extract_fred_error_message(e.response)
+                details: dict[str, Any] = {
+                    "dataset": series_id,
+                    "original_error": str(_redact_log_argument(str(e))),
+                }
+                if err_msg is not None:
+                    details["error_message"] = err_msg
+                if _is_vintage_limit_error(status, err_msg):
+                    raise FredVintageLimitExceededError(
+                        message=f"FRED API vintage date limit exceeded: {err_msg}",
+                        source="fred",
+                        details=details,
+                    ) from e
                 # 400/404 等确定性 4xx：重试不会改变结果（#508 调研缺陷）
                 raise _PermanentFetchError(
                     message=f"FRED API request failed: {status}",
                     source="fred",
-                    details={"dataset": series_id, "original_error": str(e)},
+                    details=details,
                 ) from e
             raise SourceFetchError(
                 message=f"FRED API request failed: {status}",
                 source="fred",
-                details={"dataset": series_id, "original_error": str(e)},
+                details={
+                    "dataset": series_id,
+                    "original_error": str(_redact_log_argument(str(e))),
+                },
             ) from e
         except httpx.RequestError as e:
             raise SourceFetchError(
                 message="FRED API network error",
                 source="fred",
-                details={"dataset": series_id, "original_error": str(e)},
+                details={
+                    "dataset": series_id,
+                    "original_error": str(_redact_log_argument(str(e))),
+                },
             ) from e
 
         observations = _decode_observations(response, series_id)
@@ -430,18 +474,27 @@ class FredClient:
                 raise _PermanentFetchError(
                     message=f"FRED API vintage dates request failed: {status}",
                     source="fred",
-                    details={"dataset": series_id, "original_error": str(e)},
+                    details={
+                        "dataset": series_id,
+                        "original_error": str(_redact_log_argument(str(e))),
+                    },
                 ) from e
             raise SourceFetchError(
                 message=f"FRED API vintage dates request failed: {status}",
                 source="fred",
-                details={"dataset": series_id, "original_error": str(e)},
+                details={
+                    "dataset": series_id,
+                    "original_error": str(_redact_log_argument(str(e))),
+                },
             ) from e
         except httpx.RequestError as e:
             raise SourceFetchError(
                 message="FRED API network error",
                 source="fred",
-                details={"dataset": series_id, "original_error": str(e)},
+                details={
+                    "dataset": series_id,
+                    "original_error": str(_redact_log_argument(str(e))),
+                },
             ) from e
 
         try:

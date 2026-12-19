@@ -40,8 +40,8 @@ business:
 
   - rule: expression
     name: amount_volume_consistency
-    expr: "volume == 0 OR (amount >= low * volume * 0.99 AND amount <= high * volume * 1.01)"
-    message: "成交额超出当日 VWAP 合法区间 [low * volume * 0.99, high * volume * 1.01]"
+    expr: "volume == 0 OR (amount >= low * volume * 0.95 AND amount <= high * volume * 1.05)"
+    message: "成交额超出当日 VWAP 合法区间 [low * volume * 0.95, high * volume * 1.05]（容忍大宗交易折溢价）"
 
   - rule: range_check
     column: close

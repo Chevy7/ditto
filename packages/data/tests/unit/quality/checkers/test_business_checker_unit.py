@@ -464,3 +464,71 @@ class TestBusinessChecker:
         assert len(fx_issues) == 1
         assert fx_issues[0].rule_name == "range_check"
         assert fx_issues[0].affected_rows == 2
+
+    def test_range_check_exempts_unrestricted_ipo_rows(self) -> None:
+        """Unrestricted IPO sessions should not trip normal price-limit bounds."""
+        df = pl.DataFrame(
+            {
+                "instrument_id": [1, 2],
+                "pre_close": [10.0, 10.0],
+                "close": [
+                    35.0,
+                    14.5,
+                ],  # row 1 unrestricted IPO (+250%), row 2 main (+45%)
+                "limit_rule": ["unrestricted", "main_10pct"],
+            }
+        )
+        issues = self.checker.check(
+            df,
+            [
+                {
+                    "rule": "range_check",
+                    "column": "close",
+                    "min_ratio": 0.01,
+                    "max_ratio": 1.31,
+                    "message": "收盘价涨跌幅超出正常范围",
+                }
+            ],
+        )
+        assert len(issues) == 1
+        assert issues[0].rule_name == "range_check"
+        assert issues[0].affected_rows == 1
+
+    def test_positive_and_ohlc_exempt_zero_volume_open_high_low_but_enforce_close(
+        self,
+    ) -> None:
+        """Zero-volume ETF/equity bars carry open=high=low=0, close=pre_close > 0."""
+        zero_vol_ok = pl.DataFrame(
+            {
+                "instrument_id": [1, 2],
+                "open": [0.0, 1.00],
+                "high": [0.0, 1.02],
+                "low": [0.0, 0.99],
+                "close": [100.0, 1.01],
+                "volume": [0.0, 1000.0],
+            }
+        )
+        rules = [
+            {
+                "rule": "positive",
+                "columns": ["open", "high", "low", "close"],
+                "message": "OHLC must be positive",
+            },
+            {
+                "rule": "expression",
+                "name": "ohlc_consistency",
+                "expr": "high >= low",
+                "message": "OHLC violated",
+            },
+        ]
+        assert self.checker.check(zero_vol_ok, rules) == []
+
+        # Non-positive close is ALWAYS rejected, even when volume == 0
+        bad_close = zero_vol_ok.with_columns(
+            pl.when(pl.col("instrument_id") == 1)
+            .then(0.0)
+            .otherwise(pl.col("close"))
+            .alias("close")
+        )
+        issues = self.checker.check(bad_close, rules)
+        assert any(i.rule_name == "positive" and i.affected_rows == 1 for i in issues)

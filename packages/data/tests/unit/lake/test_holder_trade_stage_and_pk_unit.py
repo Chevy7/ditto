@@ -233,6 +233,45 @@ def test_smart_holder_window_preserves_plan_and_actuals_and_merges_null_begin_da
     assert receipt2.row_count == 4
 
 
+def test_fetch_smart_holder_number_drops_null_holder_num_and_verbatim_dups(
+    tmp_path: Path,
+) -> None:
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="600519.SH",
+                ticker="600519",
+                name="贵州茅台",
+                asset_class="stock",
+                exchange="SSE",
+                board="main",
+                list_date=date(2001, 8, 27),
+            )
+        ]
+    )
+    raw = pl.DataFrame(
+        {
+            "ts_code": ["600519.SH", "600519.SH", "600519.SH"],
+            "ann_date": ["20260410", "20260410", "20260412"],
+            "end_date": ["20260331", "20260331", "20260410"],
+            "holder_num": [150000.0, 150000.0, None],
+        }
+    )
+    client = _StubTushareClient(raw)
+    fetched = fetch_smart_holder_window(
+        settings=DataSourceSettings(tushare_token="test"),
+        client=cast("TushareClient", client),
+        control_store=store,
+        target_date=date(2026, 4, 15),
+        kind="number",
+        lookback_days=7,
+    )
+    assert fetched.height == 1
+    assert fetched["holder_num"].to_list() == [150000.0]
+
+
 def test_classify_holder_trade_stage_four_tier_truth_table() -> None:
     frame = pl.DataFrame(
         {
