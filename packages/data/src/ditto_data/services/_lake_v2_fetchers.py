@@ -3011,6 +3011,105 @@ def fetch_smart_industry_flow_dates(
     )
 
 
+_HOLDER_NUMBER_MAX_SILENT_NULL_RATIO: Final[float] = 0.02
+
+
+def _filter_required_columns(
+    frame: pl.DataFrame,
+    required_cols: tuple[str, ...],
+    *,
+    finite_cols: tuple[str, ...] = (),
+) -> tuple[pl.DataFrame, int]:
+    checks: list[pl.Expr] = []
+    for col in required_cols:
+        if col not in frame.columns:
+            checks.append(pl.lit(False))
+        elif col in finite_cols:
+            checks.append(pl.col(col).is_not_null() & pl.col(col).is_finite())
+        else:
+            checks.append(pl.col(col).is_not_null())
+    valid_mask = pl.all_horizontal(checks)
+    cleaned = frame.filter(valid_mask)
+    return cleaned, frame.height - cleaned.height
+
+
+def _clean_smart_holder_frame(
+    joined: pl.DataFrame,
+    *,
+    dataset_key: str,
+    control_store: StateControlStore,
+    target_date: date,
+) -> pl.DataFrame:
+    if dataset_key == "smart_holder_trade":
+        required_pk = (
+            "instrument_id",
+            "ann_date",
+            "holder_name",
+            "in_de",
+            "close_date",
+        )
+        cleaned, dropped_count = _filter_required_columns(joined, required_pk)
+        if dropped_count > 0:
+            _LOGGER.warning(
+                "Dropped %d smart_holder_trade rows missing required PK columns %s",
+                dropped_count,
+                required_pk,
+            )
+            control_store.record_dq_anomaly(
+                DQAnomalyInput(
+                    dataset_key=dataset_key,
+                    trade_date=target_date,
+                    severity="L3_DEGRADE_WITH_BADGE",
+                    rule_code="HOLDER_TRADE_MISSING_PK_DROPPED",
+                    reason=(
+                        f"Dropped {dropped_count} smart_holder_trade rows missing "
+                        f"required primary key fields {required_pk}"
+                    ),
+                )
+            )
+        if cleaned.is_empty():
+            return empty_lake_frame(dataset_key)
+        # Only drop verbatim full-row duplicates (same-page upstream echoes);
+        # never collapse distinct events on a narrower key.
+        return cleaned.unique(maintain_order=True)
+    if dataset_key == "smart_holder_number":
+        required_cols = ("instrument_id", "ann_date", "end_date", "holder_num")
+        cleaned, dropped_count = _filter_required_columns(
+            joined, required_cols, finite_cols=("holder_num",)
+        )
+        if dropped_count > 0:
+            drop_ratio = dropped_count / joined.height
+            _LOGGER.warning(
+                "Dropped %d/%d (%.2f%%) smart_holder_number rows missing %s",
+                dropped_count,
+                joined.height,
+                drop_ratio * 100.0,
+                required_cols,
+            )
+            if cleaned.is_empty() or drop_ratio > _HOLDER_NUMBER_MAX_SILENT_NULL_RATIO:
+                control_store.record_dq_anomaly(
+                    DQAnomalyInput(
+                        dataset_key=dataset_key,
+                        trade_date=target_date,
+                        severity="L3_DEGRADE_WITH_BADGE",
+                        rule_code="HOLDER_NUMBER_EXCESSIVE_NULL_DROPPED",
+                        reason=(
+                            f"Dropped {dropped_count}/{joined.height} "
+                            f"({drop_ratio:.1%}) smart_holder_number rows missing "
+                            f"required columns {required_cols}"
+                        ),
+                    )
+                )
+        if cleaned.is_empty():
+            return empty_lake_frame(dataset_key)
+        return cleaned.unique(
+            subset=["instrument_id", "ann_date", "end_date"],
+            keep="last",
+            maintain_order=True,
+        )
+    return joined
+
+
 def fetch_smart_holder_window(
     *,
     settings: DataSourceSettings,
@@ -3060,43 +3159,9 @@ def fetch_smart_holder_window(
     joined = normalized.join(inst_df, on="ts_code", how="inner")
     if joined.is_empty():
         return empty_lake_frame(dataset_key)
-    if dataset_key == "smart_holder_trade":
-        required_pk = (
-            "instrument_id",
-            "ann_date",
-            "holder_name",
-            "in_de",
-            "close_date",
-        )
-        valid_mask = pl.all_horizontal(
-            [
-                pl.col(c).is_not_null() if c in joined.columns else pl.lit(False)
-                for c in required_pk
-            ]
-        )
-        dropped_count = joined.filter(~valid_mask).height
-        if dropped_count > 0:
-            _LOGGER.warning(
-                "Dropped %d smart_holder_trade rows missing required PK columns %s",
-                dropped_count,
-                required_pk,
-            )
-            control_store.record_dq_anomaly(
-                DQAnomalyInput(
-                    dataset_key=dataset_key,
-                    trade_date=target_date,
-                    severity="L3_DEGRADE_WITH_BADGE",
-                    rule_code="HOLDER_TRADE_MISSING_PK_DROPPED",
-                    reason=(
-                        f"Dropped {dropped_count} smart_holder_trade rows missing "
-                        f"required primary key fields {required_pk}"
-                    ),
-                )
-            )
-        joined = joined.filter(valid_mask)
-        if joined.is_empty():
-            return empty_lake_frame(dataset_key)
-        # Only drop verbatim full-row duplicates (same-page upstream echoes);
-        # never collapse distinct events on a narrower key.
-        joined = joined.unique(maintain_order=True)
-    return joined
+    return _clean_smart_holder_frame(
+        joined,
+        dataset_key=dataset_key,
+        control_store=control_store,
+        target_date=target_date,
+    )

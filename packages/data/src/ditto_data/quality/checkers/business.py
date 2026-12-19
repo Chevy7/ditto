@@ -24,6 +24,7 @@ _ENTITY_KEY_CANDIDATES: tuple[str, ...] = (
     "index_code",
     "code",
 )
+_UNRESTRICTED_LIMIT_RULE: str = "unrestricted"
 
 # Tokenizer for safe L2 DQ YAML boolean expressions (zero eval()).
 _TOKEN_RE = re.compile(
@@ -302,13 +303,21 @@ class BusinessChecker:
         return None
 
     def _check_positive(self, df: pl.DataFrame, rule: dict[str, Any]) -> DQIssue | None:
-        """Check positive values."""
+        """Check positive values (exempting exact volume==0 & O/H/L==0 placeholders)."""
         columns = rule.get("columns", [])
+        has_volume = "volume" in df.columns
 
         for col in columns:
             if col not in df.columns:
                 continue
-            invalid_count = df.filter(pl.col(col) <= 0).height
+            if has_volume and col in {"open", "high", "low"}:
+                is_zero_vol_placeholder = (
+                    (pl.col("volume") == 0.0) & (pl.col(col) == 0.0)
+                ).fill_null(False)
+                bad_expr = (pl.col(col) <= 0) & (~is_zero_vol_placeholder)
+            else:
+                bad_expr = pl.col(col) <= 0
+            invalid_count = df.filter(bad_expr).height
             if invalid_count > 0:
                 logger.warning(
                     "dq_rule_positive",
@@ -334,12 +343,21 @@ class BusinessChecker:
         required_cols = ["open", "high", "low", "close"]
         if not all(col in df.columns for col in required_cols):
             return None
-        bad_count = df.filter(
+        ohlc_bad = (
             (pl.col("high") < pl.col("open"))
             | (pl.col("high") < pl.col("close"))
             | (pl.col("low") > pl.col("open"))
             | (pl.col("low") > pl.col("close"))
-        ).height
+        )
+        if "volume" in df.columns:
+            is_zero_vol_placeholder = (
+                (pl.col("volume") == 0.0)
+                & (pl.col("open") == 0.0)
+                & (pl.col("high") == 0.0)
+                & (pl.col("low") == 0.0)
+            ).fill_null(False)
+            ohlc_bad = ohlc_bad & (~is_zero_vol_placeholder)
+        bad_count = df.filter(ohlc_bad).height
         if bad_count <= 0:
             return None
         logger.warning(
@@ -460,7 +478,41 @@ class BusinessChecker:
         return None
 
     @staticmethod
+    def _with_ratio_column(df: pl.DataFrame, column: str) -> pl.DataFrame:
+        if "pre_close" in df.columns:
+            return df.with_columns(
+                pl.when(pl.col("pre_close") > 0)
+                .then(pl.col(column) / pl.col("pre_close"))
+                .otherwise(None)
+                .alias("_dq_ratio")
+            )
+        entity_col = next(
+            (col for col in _ENTITY_KEY_CANDIDATES if col in df.columns),
+            None,
+        )
+        has_trade_date = "trade_date" in df.columns
+        if entity_col is not None and has_trade_date:
+            ordered = df.sort([entity_col, "trade_date"])
+            prev_expr = pl.col(column).shift(1).over(entity_col)
+        elif entity_col is not None:
+            ordered = df
+            prev_expr = pl.col(column).shift(1).over(entity_col)
+        elif has_trade_date:
+            ordered = df.sort("trade_date")
+            prev_expr = pl.col(column).shift(1)
+        else:
+            ordered = df
+            prev_expr = pl.col(column).shift(1)
+        return ordered.with_columns(prev_expr.alias("_dq_prev")).with_columns(
+            pl.when(pl.col("_dq_prev") > 0)
+            .then(pl.col(column) / pl.col("_dq_prev"))
+            .otherwise(None)
+            .alias("_dq_ratio")
+        )
+
+    @classmethod
     def _count_ratio_violations(
+        cls,
         df: pl.DataFrame,
         *,
         column: str,
@@ -469,39 +521,12 @@ class BusinessChecker:
     ) -> int:
         if df.is_empty():
             return 0
-
-        if "pre_close" in df.columns:
-            working = df.with_columns(
-                pl.when(pl.col("pre_close") > 0)
-                .then(pl.col(column) / pl.col("pre_close"))
-                .otherwise(None)
-                .alias("_dq_ratio")
+        working = cls._with_ratio_column(df, column)
+        if "limit_rule" in working.columns:
+            working = working.filter(
+                pl.col("limit_rule").cast(pl.String).fill_null("")
+                != _UNRESTRICTED_LIMIT_RULE
             )
-        else:
-            entity_col = next(
-                (col for col in _ENTITY_KEY_CANDIDATES if col in df.columns),
-                None,
-            )
-            has_trade_date = "trade_date" in df.columns
-            if entity_col is not None and has_trade_date:
-                ordered = df.sort([entity_col, "trade_date"])
-                prev_expr = pl.col(column).shift(1).over(entity_col)
-            elif entity_col is not None:
-                ordered = df
-                prev_expr = pl.col(column).shift(1).over(entity_col)
-            elif has_trade_date:
-                ordered = df.sort("trade_date")
-                prev_expr = pl.col(column).shift(1)
-            else:
-                ordered = df
-                prev_expr = pl.col(column).shift(1)
-            working = ordered.with_columns(prev_expr.alias("_dq_prev")).with_columns(
-                pl.when(pl.col("_dq_prev") > 0)
-                .then(pl.col(column) / pl.col("_dq_prev"))
-                .otherwise(None)
-                .alias("_dq_ratio")
-            )
-
         ratio_conds: list[pl.Expr] = []
         if min_ratio is not None:
             ratio_conds.append(pl.col("_dq_ratio") < min_ratio)

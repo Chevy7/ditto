@@ -4,7 +4,7 @@
 - 基线提交：`main@6f8b629a9a426ee4512a40d540e07fd81e3ef401`（PR-1 [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) #72 + PR-2 #73 合入并完成五域存储迁移后）
 - 关联规格与任务票：
   - 总纲：[local-212](../../tasks/tickets/local-212.md)
-  - 执行批次：[local-213](../../tasks/tickets/local-213.md)（Batch A） · [local-214](../../tasks/tickets/local-214.md)（Batch B） · [local-215](../../tasks/tickets/local-215.md)（Batch C）
+  - 执行批次：`local-213`（Batch A · 已完成 T1.1–T1.11 验收核销） · [local-214](../../tasks/tickets/local-214.md)（Batch B） · [local-215](../../tasks/tickets/local-215.md)（Batch C）
   - 后续收口：[local-217](../../tasks/tickets/local-217.md)（表名 `<domain>_<entity>_<grain>` 规范化与异构合表拆分） · [local-216](../../tasks/tickets/local-216.md)（Stage S5 · 个人实盘决策信任闭环）
 
 ## 1. 本机 2026 正式数据湖与代理只读实测核心证据
@@ -55,3 +55,19 @@ Batch A/B/C 收官及任何年度回补签收时，除 `doctor_ok=true` 与主�
 | 24 | `macro_fx_commodity` | 全年海外交易日覆盖 6 汇率 + 金银现货 | `close` 100% |
 | 25 | `ref_dividend` | 覆盖年内全部股票分红送转预案与实施公告 | 实施行 `ex_date`, `imp_ann_date` 100%，周度 `eltdx` 抽样对账 0 未解释差异 |
 | 26 | `ref_industry_member` | 覆盖全市场 A 股申万行业半开区间，当前在市股票分类覆盖率 $\ge 98\%$ | `industry_code`, `industry_name`, `effective_from` 100% |
+
+## 3. Batch A (`local-213` T1.11) 2026 全 26 表实机止血与 SLA 矩阵签收结果
+
+- **签收日期**：2026-12-19
+- **基线提交**：`main@6d511539c`（PR #77）+ T1.11 实盘边界修复（FRED 2,000-vintage 分片与 `api_key` 脱敏、`smart_holder_number` 空占位行过滤与异常断流告警、`BusinessChecker` 精确零成交与 `unrestricted` 豁免、`stock_daily.yml` `[0.95, 1.05]` 容忍大宗交易折溢价）
+- **核心实测结果（26/26 全绿）**：
+  - `instrument_master.board`：`main=3,488 / chinext=1,454 / star=623 / bse=365`（0 中文板块、0 缺失）；
+  - `equity_financial_raw`：`2024 (49,610) / 2025 (68,633) / 2026 (72,037)`；`equity_financial_ttm`：`67,317` 行，2026 `revenue_ttm=99.09%`、`net_profit_ttm=99.16%`、`roe_ttm=98.31%`；
+  - `equity_daily`：`1,288,481` 行（233 交易日，`main ST >= 2026-07-06` 16,438 行 100% `main_st_10pct`）；`etf_daily`：`373,320` 行（`etf_limit` 100% `"exchange"`，货基 2,951/2,952 行 `< 0.02`，唯一 `0.02155` 为 `511660.SH` `2026-05-27` 真实收盘 `102.155`）；
+  - `equity_moneyflow`：`1,243,837` 行（`net_amount_rate` 非空 `99.97%`）；`smart_pledge_margin`：`1,126,964` 行（`pledge_ratio` 最大 `0.8129`）；`ref_dividend`：`5,035` 行（`base_share` 中位数 `457,865,790` 股）；
+  - `macro_us_fred`：`10,673` 行（全 60 项序列，`DGS10` 存 `decimal_rate`，`LakeQueryService` 读回 0 重复）；`macro_cn_macro`：`1,259` 行（0 条 `chinabond_carry_forward` 周六伪顺延行）；
+  - 6 张补跑表：`smart_holder_trade` `22,161` 行（`actual=18,793 / plan=3,188 / plan_summary=180`）、`smart_holder_number` `73,277` 行、`smart_top_list_inst` `170,012` 行、`smart_industry_flow` `20,970` 行、`equity_cyq_perf` `1,285,757` 行、`index_valuation` `1,398` 行；
+  - `ditto data doctor`：`ok: true`（6/6 `pass`，28 个 Parquet 文件 0 错，26/26 `ready`，0 open anomalies，0 Non-Null SLA 违规）；
+  - 跨波次信号门（`2026-12-18`）：`can_trigger=True`，`blocked_tier1_datasets=()`，`degraded_tier2_datasets=()`；
+  - `ditto ops backup-workstation --profile core`：`completed`（`ditto-core-20261219T142746535029Z.tar.gz`）；
+  - `/api/v1/system/data-health`：`overall_status: "healthy"`，`affected_uses: []`，5/5 工作面全部 `ready`。

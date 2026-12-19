@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import datetime
+import math
+from dataclasses import dataclass
 from typing import Final
 
 import polars as pl
 
 from ditto_data.sources.fred.adapters.base import BaseFredAdapter
+from ditto_data.sources.fred.client import FredVintageLimitExceededError
 from ditto_data.sources.fred.indicators import get_fred_indicator
 from ditto_data.sources.schemas.macro_schemas import MACRO_INDICATOR_SOURCE_SCHEMA
 
@@ -15,6 +18,30 @@ __all__ = ["ALFRED_FULL_HISTORY_REALTIME_START", "MacroFredAdapter"]
 
 ALFRED_FULL_HISTORY_REALTIME_START: Final[str] = "1776-07-04"
 _ALFRED_OPEN_REALTIME_END: Final[str] = "9999-12-31"
+# FRED enforces a hard server-side cap of 2,000 vintage dates per observations call.
+_ALFRED_VINTAGE_CHUNK_SIZE: Final[int] = 1800
+
+_ALFRED_OBSERVATIONS_SCHEMA: Final[dict[str, pl.DataType | type[pl.DataType]]] = {
+    "date": pl.Date,
+    "value": pl.Float64,
+    "realtime_start": pl.Date,
+    "realtime_end": pl.Date,
+}
+
+
+@dataclass(slots=True)
+class _AlfredObsRecord:
+    obs_date: datetime.date
+    value: float | None
+    realtime_start: datetime.date
+    realtime_end: datetime.date | None
+
+
+def _alfred_values_equal(left: float | None, right: float | None) -> bool:
+    if left is None or right is None:
+        return left is right
+    return left == right or (math.isnan(left) and math.isnan(right))
+
 
 _MACRO_US_FRED_LAKE_SCHEMA: Final[dict[str, pl.DataType | type[pl.DataType]]] = {
     "indicator_code": pl.String,
@@ -49,6 +76,63 @@ def _take_latest_vintage_as_of(
         .sort("realtime_start")
         .unique(subset=["date"], keep="last")
     )
+
+
+def _coalesce_chunk_boundary_carryovers(
+    chunks: list[tuple[datetime.date, pl.DataFrame]],
+) -> pl.DataFrame:
+    """
+    Merge chunked ALFRED ``output_type=1`` slices without introducing pseudo-vintages.
+
+    When splitting ``[realtime_start, realtime_end]`` across contiguous vintage windows
+    ``[win_start, next_win_start - 1d]``, FRED emits a carry-over row at
+    ``realtime_start == chunk_start`` for every observation whose value did not change
+    across the boundary. Merging ONLY strictly contiguous rows
+    (``prev.realtime_end == chunk_start - 1d``) with equal ``(date, value)`` preserves
+    exact ALFRED vintage history without erasing retractions or re-publications.
+    """
+    non_empty = [(cs, df) for cs, df in chunks if df.height > 0]
+    if not non_empty:
+        return pl.DataFrame(schema=_ALFRED_OBSERVATIONS_SCHEMA)
+    if len(non_empty) == 1:
+        return non_empty[0][1]
+
+    by_obs: dict[datetime.date, list[_AlfredObsRecord]] = {}
+    for idx, (chunk_start, df) in enumerate(non_empty):
+        expected_prev_end = chunk_start - datetime.timedelta(days=1)
+        ordered = df.sort(["date", "realtime_start"])
+        for row in ordered.iter_rows(named=True):
+            obs_d = row["date"]
+            rt_s = row["realtime_start"]
+            rt_e = row["realtime_end"]
+            val = row["value"]
+            if obs_d is None or rt_s is None:
+                continue
+            bucket = by_obs.setdefault(obs_d, [])
+            if (
+                idx > 0
+                and rt_s == chunk_start
+                and bucket
+                and bucket[-1].realtime_end == expected_prev_end
+                and _alfred_values_equal(bucket[-1].value, val)
+            ):
+                # Contiguous carry-over with unchanged value: extend prior interval.
+                bucket[-1].realtime_end = rt_e
+            else:
+                bucket.append(_AlfredObsRecord(obs_d, val, rt_s, rt_e))
+
+    merged_rows = [
+        (rec.obs_date, rec.value, rec.realtime_start, rec.realtime_end)
+        for rows in by_obs.values()
+        for rec in rows
+    ]
+    if not merged_rows:
+        return pl.DataFrame(schema=_ALFRED_OBSERVATIONS_SCHEMA)
+    return pl.DataFrame(
+        merged_rows,
+        schema=_ALFRED_OBSERVATIONS_SCHEMA,
+        orient="row",
+    ).sort(["date", "realtime_start"])
 
 
 class MacroFredAdapter(BaseFredAdapter):
@@ -184,6 +268,109 @@ class MacroFredAdapter(BaseFredAdapter):
 
         return pl.concat(results)
 
+    def _query_observations(
+        self,
+        *,
+        series_id: str,
+        start_date: str,
+        end_date: str,
+        realtime_start: str,
+        realtime_end: str,
+        output_type: int,
+    ) -> pl.DataFrame:
+        try:
+            return self._client.get_series_observations(
+                series_id=series_id,
+                observation_start=start_date,
+                observation_end=end_date,
+                realtime_start=realtime_start,
+                realtime_end=realtime_end,
+                output_type=output_type,
+            )
+        except TypeError:
+            # Fallback for test stubs lacking the output_type kwarg.
+            return self._client.get_series_observations(
+                series_id=series_id,
+                observation_start=start_date,
+                observation_end=end_date,
+                realtime_start=realtime_start,
+                realtime_end=realtime_end,
+            )
+
+    def _fetch_observations_with_vintage_fallback(
+        self,
+        *,
+        series_id: str,
+        start_date: str,
+        end_date: str,
+        realtime_start: str,
+        realtime_end: str,
+        output_type: int,
+    ) -> pl.DataFrame:
+        """Fetch ALFRED observations, handling FRED's 2,000-vintage-date cap."""
+        try:
+            return self._query_observations(
+                series_id=series_id,
+                start_date=start_date,
+                end_date=end_date,
+                realtime_start=realtime_start,
+                realtime_end=realtime_end,
+                output_type=output_type,
+            )
+        except FredVintageLimitExceededError:
+            pass
+
+        # Step 1: No obs with obs_date >= start_date can publish before start_date.
+        clamped_rt_start = max(realtime_start, start_date)
+        if clamped_rt_start > realtime_end:
+            return pl.DataFrame(schema=_ALFRED_OBSERVATIONS_SCHEMA)
+        if clamped_rt_start > realtime_start:
+            try:
+                return self._query_observations(
+                    series_id=series_id,
+                    start_date=start_date,
+                    end_date=end_date,
+                    realtime_start=clamped_rt_start,
+                    realtime_end=realtime_end,
+                    output_type=output_type,
+                )
+            except FredVintageLimitExceededError:
+                pass
+
+        # Step 2: Still > 2,000 vintages -> chunk via /series/vintagedates.
+        vintage_dates = sorted(
+            set(
+                self._client.get_series_vintage_dates(
+                    series_id,
+                    realtime_start=clamped_rt_start,
+                    realtime_end=realtime_end,
+                )
+            )
+        )
+        if not vintage_dates:
+            return pl.DataFrame(schema=_ALFRED_OBSERVATIONS_SCHEMA)
+        chunks: list[tuple[datetime.date, pl.DataFrame]] = []
+        total = len(vintage_dates)
+        for offset in range(0, total, _ALFRED_VINTAGE_CHUNK_SIZE):
+            win = vintage_dates[offset : offset + _ALFRED_VINTAGE_CHUNK_SIZE]
+            win_start = win[0]
+            next_offset = offset + _ALFRED_VINTAGE_CHUNK_SIZE
+            if next_offset >= total:
+                win_end = realtime_end
+            else:
+                next_start = datetime.date.fromisoformat(vintage_dates[next_offset])
+                win_end = (next_start - datetime.timedelta(days=1)).isoformat()
+            part = self._query_observations(
+                series_id=series_id,
+                start_date=start_date,
+                end_date=end_date,
+                realtime_start=win_start,
+                realtime_end=win_end,
+                output_type=output_type,
+            )
+            chunks.append((datetime.date.fromisoformat(win_start), part))
+        return _coalesce_chunk_boundary_carryovers(chunks)
+
     def fetch_alfred_vintages(
         self,
         codes: list[str],
@@ -200,9 +387,9 @@ class MacroFredAdapter(BaseFredAdapter):
         Per ``local-213`` D5 / T1.10:
         - ALL series (including daily H.15 Treasury yields, weekly H.4.1 Fed
           balance sheet, and weekly H.10 FX) request true ALFRED ``realtime_start``
-          with ``output_type=1`` and ``realtime_start="1776-07-04"`` (no
-          narrow-window pseudo-vintages, never overwriting ``realtime_start``
-          with ``obs_date``).
+          with ``output_type=1`` and ``realtime_start="1776-07-04"`` (falling back
+          to causal ``observation_start`` clamp and 1,800-vintage chunking with
+          boundary coalescing only when FRED's 2,000-vintage limit is hit).
         - ALL percentage-denominated series (``indicator.unit == "%"``) scale
           ``value * 0.01`` at ingestion and store canonical ``unit = "decimal_rate"``.
         """
@@ -212,24 +399,14 @@ class MacroFredAdapter(BaseFredAdapter):
             if indicator is None:
                 continue
 
-            try:
-                df = self._client.get_series_observations(
-                    series_id=indicator.series_id,
-                    observation_start=start_date,
-                    observation_end=end_date,
-                    realtime_start=realtime_start,
-                    realtime_end=realtime_end,
-                    output_type=output_type,
-                )
-            except TypeError:
-                # Fallback for test stubs lacking the output_type kwarg.
-                df = self._client.get_series_observations(
-                    series_id=indicator.series_id,
-                    observation_start=start_date,
-                    observation_end=end_date,
-                    realtime_start=realtime_start,
-                    realtime_end=realtime_end,
-                )
+            df = self._fetch_observations_with_vintage_fallback(
+                series_id=indicator.series_id,
+                start_date=start_date,
+                end_date=end_date,
+                realtime_start=realtime_start,
+                realtime_end=realtime_end,
+                output_type=output_type,
+            )
 
             if df.height == 0:
                 continue

@@ -7,8 +7,8 @@
 - 父票：[local-212](local-212.md)
 - 权威规范：[数据平台权威手册 v3.1](../../../packages/data/docs/data-manual.md) · [全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md)
 - 证据归档：[2026-12-19 全 26 表实盘核验与交叉复核证据](../../evidence/2026-12-19-lake-v2-26-table-audit/README.md)
-- 关联：[ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · `local-206`（并入 B3） · `local-207` · `local-209` · [local-213](local-213.md)（上游） · [local-215](local-215.md)（下游）
-- Blocked by：[local-213](local-213.md)
+- 关联：[ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · `local-206`（并入 B3） · `local-207` · `local-209` · `local-213`（上游，已核销） · [local-215](local-215.md)（下游）
+- Blocked by：无（前置 Batch A `local-213` 已于 2026-12-19 完成 T1.1–T1.11 验收并核销）
 - 创建：2026-12-19 · 更新：2026-12-19
 - GitHub 同步：无
 

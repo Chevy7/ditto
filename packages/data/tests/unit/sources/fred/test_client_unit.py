@@ -561,3 +561,55 @@ class TestFredClientRobustness:
 
         transient = SourceFetchError(message="x", source="fred")
         assert wait_fn(_state_with(transient, 1)) == 2.0  # min=2
+
+    def test_get_series_vintage_dates_paginates_past_10000_cap(
+        self, respx_mock
+    ) -> None:
+        """Paginate /series/vintagedates via offset when count > 10,000."""
+        seen_offsets: list[str] = []
+
+        def side_effect(request: httpx.Request) -> httpx.Response:
+            offset = request.url.params.get("offset", "0")
+            seen_offsets.append(offset)
+            if offset == "0":
+                return httpx.Response(
+                    200,
+                    json={
+                        "count": 10005,
+                        "offset": 0,
+                        "limit": 10000,
+                        "vintage_dates": [
+                            f"2000-01-{i % 28 + 1:02d}" for i in range(10000)
+                        ],
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "count": 10005,
+                    "offset": 10000,
+                    "limit": 10000,
+                    "vintage_dates": [
+                        " 2026-12-14 ",
+                        "2026-12-15",
+                        "2026-12-16",
+                        "2026-12-17",
+                        "2026-12-18",
+                    ],
+                },
+            )
+
+        respx_mock.get("https://api.stlouisfed.org/fred/series/vintagedates").mock(
+            side_effect=side_effect
+        )
+        with FredClient(api_key="test_key") as client:
+            dates = client.get_series_vintage_dates("DGS10")
+        assert seen_offsets == ["0", "10000"]
+        assert len(dates) == 10005
+        assert dates[-5:] == [
+            "2026-12-14",
+            "2026-12-15",
+            "2026-12-16",
+            "2026-12-17",
+            "2026-12-18",
+        ]

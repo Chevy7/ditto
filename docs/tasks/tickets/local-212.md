@@ -1,11 +1,11 @@
 # local-212 · Data Lake v2 全 26 表数据保证加固、Tushare 规范对齐与 `smart_holder_trade` 治理总纲规格
 
 - 本地 ID：`local-212`
-- 状态：进行中（Batch A `local-213` T1.1–T1.10 代码/契约已实现并合入，待执行 T1.11 实机回补签收）
+- 状态：进行中（Batch A `local-213` 已完成 T1.1–T1.11 全部验收并核销退出工作树；当前 Frontier 为 Batch B [local-214](local-214.md)）
 - 标签：`ready-for-agent`
 - 负责人：未认领
 - 父票：无（2026-12-19 全库 26 表实盘与 Tushare 规范审计总纲规格）
-- 子票：[local-213](local-213.md)（Batch A · `smart_holder_trade` 闭环、实盘 P0 止血、`strict=True` L1 与 `PRE_OPEN` 可见性对齐） · [local-214](local-214.md)（Batch B · ETF/事件表/期指官方字段对齐、DQ 规则重写、fail-closed 与波次补跑/写锁加固） · [local-215](local-215.md)（Batch C · 财报 PIT/TTM 深化、双价模态 `raw_close`、`scan_parquet` 双层读取、双源核验与 `2014–2015` 试回补）
+- 子票：`local-213`（Batch A · 已完成核销） · [local-214](local-214.md)（Batch B · ETF/事件表/期指官方字段对齐、DQ 规则重写、fail-closed 与波次补跑/写锁加固） · [local-215](local-215.md)（Batch C · 财报 PIT/TTM 深化、双价模态 `raw_close`、`scan_parquet` 双层读取、双源核验与 `2014–2015` 试回补）
 - 后续衔接：[local-217](local-217.md)（数据逻辑收官后的 27 表 `<domain>_<entity>_<grain>` 表名 + 全湖 50+ 拼音/错译列英文规范化 + `LakeFieldContract` Arrow 血缘元数据） → [local-218](local-218.md)（五域接缝拆分、Nautilus 微观标的模型与 SQLite `v6` 净化） → [local-219](local-219.md)（Pre-`v0.1.0` `/api/v1` 契约净化） → Stage S2–S5（[local-202](local-202.md)..[local-204](local-204.md)、[local-216](local-216.md)）
 - 证据归档：[2026-12-19 全 26 表实盘核验与交叉复核证据](../../evidence/2026-12-19-lake-v2-26-table-audit/README.md)
 - 关联：[ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0022](../../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) · [ADR 0023](../../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · `local-206` · `local-207` · `local-208` · `local-209` · `local-211`
@@ -51,7 +51,7 @@
 
 在严格遵守 [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)、[ADR 0022](../../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md)、[ADR 0023](../../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) 与 [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) 的前提下，按 **三批高内聚、零返工顺序（Batch A → Batch B → Batch C）** 完成全 26 张表的数据保证加固与 Tushare 规范对齐：
 
-1. **Batch A（[local-213](local-213.md)）— `smart_holder_trade` 端到端闭环 + 实盘 12 项 P0 止血 + “回测=实盘 `20:15` 可得”可见性对齐 + 股票/ETF 统一物理涨跌停架构**：
+1. **Batch A（`local-213`，已验收核销）— `smart_holder_trade` 端到端闭环 + 实盘 12 项 P0 止血 + “回测=实盘 `20:15` 可得”可见性对齐 + 股票/ETF 统一物理涨跌停架构**：
    - 按“原样存明细、消费侧统一分离计划与成交”的业界标准重构股东增减持 6 列自然主键（补 `begin_date`/`close_date`/`cur_stage`）与消费语义，同步更新跨栈 HTTP 契约与前端日历/风险卡片，彻底消除写入拒收、日历事件碰撞与前端列表键碰撞；
    - 一次性修复板块码中文规范化、股票与 ETF 统一物理涨跌停落库与双轨核验（股票 `stk_limit` `2007+` 清洗 `>=9999` 哨兵并接入 **`2026-07-06` 主板 ST 5%→10% 制度切换** + `302`/`689`；ETF 接入 **`etf_limit` `2019-06-26+`** + 本地 `Decimal('0.001')` 规则回填落库）、“未知 ≠ 否”三态防呆（`stock_st` 缺失回退 `bak_basic` `2016+` / `namechange` `<2016`、伴随表 $\ge 99\%$ 覆盖率硬门禁、排雷掩码空表保护）、财报冷启动自动预拉 `[start_year - 2, start_year - 1]` 8 个基期季度与核心列预期非空率（Non-Null SLA）门禁、资产负债表读写口径对齐、业绩预减/质押率小数口径、货基 ETF 百元报价溢价率归一、申万 PIT 个股聚合行业资金流与 `net_amount_rate` 恢复；
    - 将晚于 `20:15` Wave 2 才稳定的公告类、境内 ETF 净值与 `index_valuation` 统一收紧至 **`PRE_OPEN(next_trading_day)`** 可见；将中债解耦出 `wave1` 失败阻塞并禁止周六写入伪顺延行；修正日线/ETF/指数 DQ 规则，并将 FRED 全部序列升级为真实 ALFRED `realtime_start` + `vintagedates` 门控 `output_type=1` `1776-07-04` 无伪版本同步（增补 `T5YIFR`/`INDPRO`/`RSAFS`，不引入 `CBBTCUSD`/`CBETHUSD`）；
@@ -115,7 +115,7 @@
 
 | 批次与票号 | 核心职责边界 | Parquet / SQLite / OpenAPI 契约影响 | 合并后本机数据动作 |
 | --- | --- | --- | --- |
-| **Batch A · [local-213](local-213.md)** | `smart_holder_trade` 闭环 + 12 项实盘 P0 止血 + `PRE_OPEN` 可见性收紧 + 股票/ETF 物理涨跌停双轨落库 | `smart_holder_trade` 扩为 6 列主键；`equity_daily` 增 `limit_source`；`etf_daily` 增 6 个物理涨跌停列；OpenAPI 增股东增减持 `begin_date`/`close_date`/`trade_stage` | 预拉 `2024–2025` 财报基期重算 TTM；原地修复 2026 存量板块/涨跌停/质押/货基溢价/资金流/FRED/中债；补齐 2026 缺失 6 表并过 26 表 SLA 矩阵 |
+| **Batch A · `local-213`（已核销）** | `smart_holder_trade` 闭环 + 12 项实盘 P0 止血 + `PRE_OPEN` 可见性收紧 + 股票/ETF 物理涨跌停双轨落库 | `smart_holder_trade` 扩为 6 列主键；`equity_daily` 增 `limit_source`；`etf_daily` 增 6 个物理涨跌停列；OpenAPI 增股东增减持 `begin_date`/`close_date`/`trade_stage` | 预拉 `2024–2025` 财报基期重算 TTM；原地修复 2026 存量板块/涨跌停/质押/货基溢价/资金流/FRED/中债；补齐 2026 缺失 6 表并过 26 表 SLA 矩阵 |
 | **Batch B · [local-214](local-214.md)** | ETF/事件表/期指官方字段校准 + 公共底座四道防线 + `weekly`/`monthly` 唤醒补跑 + 跨进程分区写锁 | `etf_dividend`/`smart_repurchase`/`smart_limit_list`/`index_futures_basis` 扩充官方列与主键；`runtime/locks/` 增加跨进程分区写锁；零 OpenAPI 破坏 | 重刷 2026 事件表、`etf_daily`（`etf_basic`+`fund_basic`+`etf_index`）与 `index_futures_basis` 并复核 `ditto data doctor` |
 | **Batch C · [local-215](local-215.md)** | 财报 `report_type` 1/4/5 与 TTM 数学 + `fina_audit`/`disclosure_date`/`index_global`/`sw_daily`(439)/`cn_schedule` + `eltdx` 旁路双源对账 + 读写性能优化 | `equity_financial_raw` 主键纳入 `report_type` 并扩标准因子列；`index_daily`/`index_valuation` 纳入 `SW_L1/L2/L3` 与海外指数；`LakePartitionWriter` 启用 Footer 校验与零变更短路 | 重刷 2026 财报/指数/中国宏观，并执行 **`2014–2015` 两年历史压力试回补** 终验门禁 |
 | **表+列规范化 · [local-217](local-217.md)** | 27 表 `<domain>_<entity>_<grain>` 表名规范化 + `smart_pledge_margin` 拆表 + **全湖 50+ 拼音/错译列标准金融英文重命名 + OpenBB 式 `LakeFieldContract` Arrow 血缘元数据** | 26 表规范化为 27 张单域标准英文列黄金表；`lake_catalog.sqlite` 水位键与因子 DSL 字段字典同步更新；零取数/数学逻辑变更 | 执行 `ditto ops migrate-lake-table-names` 离线原子 `mv` + Polars 列 `rename` + Arrow 元数据烙印（0 网络请求，`< 5` 秒），随后解锁 `2010`（含 `2008–2009` 财报基期）全史回补与 [local-218](local-218.md) |
@@ -184,6 +184,6 @@
 ## Further Notes
 
 - 完整实盘 2026 湖核验数据、Tushare 代理探针原始证据与 **26 表覆盖 + 核心列预期非空率 SLA 矩阵** 已正式归档于 [docs/evidence/2026-12-19-lake-v2-26-table-audit/README.md](../../evidence/2026-12-19-lake-v2-26-table-audit/README.md)，执行拓扑串联如下：
-  - **Frontier（当前可立即认领）**：[local-213](local-213.md)（Batch A：12 项 P0 止血 + `smart_holder_trade` 闭环 + `PRE_OPEN` 可见性对齐 + 2026 全 26 表补齐）
-  - **后续队列**：[local-214](local-214.md)（Batch B）→ [local-215](local-215.md)（Batch C，含 `2014–2015` 两年试回补终验）→ [local-217](local-217.md)（纯机械 `<domain>_<entity>_<grain>` 表名规范化与 `smart_pledge_margin` 拆表，本机 `mv` 免重拉）
+  - **已完成**：`local-213`（Batch A：PR #77 + T1.11 26/26 全绿签收与 4 项实盘边界修复已合入核销）
+  - **Frontier（当前可立即认领）**：[local-214](local-214.md)（Batch B）→ [local-215](local-215.md)（Batch C，含 `2014–2015` 两年试回补终验）→ [local-217](local-217.md)（纯机械 `<domain>_<entity>_<grain>` 表名规范化与 `smart_pledge_margin` 拆表，本机 `mv` 免重拉）
 - 与既有排期的关系：完成 `local-213..215` 与 `local-217`（全表+全列英文规范化封板）后，一方面可立即在独立运行窗口启动 `2010–2026` 全史数据湖回补（一次落盘即终局规范表名与标准英文列名），另一方面在代码主线依序推进 [local-218](local-218.md)（后端五域存储接缝拆分与 SQLite `v6` 净化）→ [local-219](local-219.md)（Pre-`v0.1.0` `/api/v1` 契约净化）→ Stage S2–S5（[local-202](local-202.md)、[local-203](local-203.md)、[local-204](local-204.md)、[local-216](local-216.md)）。
