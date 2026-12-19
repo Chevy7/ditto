@@ -10,16 +10,17 @@
 
 Companion directories under `DITTO_STATE_ROOT`: `workstation/attachments/` (user trade slips, backed up in `--profile full`), `catalog/bootstrap_v2_checkpoint.json` (resumable backfill checkpoint), `lake/` (Tier 1 Parquet partitions), and `runtime/` (ephemeral `.server.lock`, `wave_*.lock`, `scheduler_state.json`, `fallback_source_state.json` — never backed up).
 
-See [CONTEXT.md](../../../../CONTEXT.md) for domain definitions of `QueryClock`, Data Lake v2, `1R`, and 3-account facts, and [ADR 0024](../../../../docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) for the storage architecture.
+See [CONTEXT.md](../../../../CONTEXT.md) for domain definitions of `QueryClock`, Data Lake v2, `1R`, and 3-account facts, [ADR 0024](../../../../docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) for the storage architecture, and [packages/data/docs/data-manual.md](../../../../packages/data/docs/data-manual.md) for the authoritative Tushare 15,000-credit endpoint rules, `<domain>_<entity>_<grain>` table schemas, Non-Null SLAs, PIT slot matrix, and `2010` (`+ 2008–2009` financial warmup) backfill range.
 
-## Four daily ingestion waves (`Asia/Shanghai`)
+## Ingestion waves & schedules (`Asia/Shanghai`)
 
-1. **Wave 4 (`08:45` pre-open)**: Global/US macro & overnight indices, pre-open corporate risk/suspension screens.
-2. **Wave 1 (`17:30` post-close)**: A-share/ETF daily OHLCV, `adj_factor`, limits/status, `daily_basic`, CN/SW indices.
-3. **Wave 2 (`20:15` evening flows)**: Moneyflow, margin/pledge, ETF shares/NAV, strategy signal refresh & `Paper` `auto_follow`.
-4. **Wave 3 (`22:15` reconciliation & backup)**: Financial disclosures/TTM, macro reconciliation, historical drift checks, and automated `backup-workstation --profile core`.
+1. **Wave 4 (`08:45` pre-open)**: T-1 margin (`margin*`), ETF shares & lagged NAV (`etf_daily` column-level non-null `coalesce`), overnight global indices (`index_global`), FX/commodities, US ALFRED macro (`macro_us_fred`), and failed-daily retry.
+2. **Wave 1 (`17:30` post-close)**: A-share/ETF daily OHLCV, `adj_factor`, `stk_limit`/`etf_limit` + rule fallback, `daily_basic`, CN & SW L1–L3 (`sw_daily`) indices, `index_valuation`, CFFEX futures basis, and non-blocking ChinaBond check.
+3. **Wave 2 (`20:15` evening decision wave)**: `moneyflow`, `cyq_perf`, `limit_list_d`, `top_inst`, `industry_flow`, financial statements/TTM, earnings/audit/corporate action disclosures (`dividend`, `repurchase`, `share_float`, `holder_trade`), selective failed-daily retry, and `20:20` EOD strategy signal refresh + `Paper` `auto_follow`.
+4. **Wave 3 (`22:15` night reconciliation & backup)**: Late `etf_daily` NAV & ChinaBond reconciliation, historical drift checks, EOD signal recovery, and automated `backup-workstation --profile core`.
+5. **Weekly (`Sat 07:00`) & Monthly (`First Sat 04:00`)**: Weekly `holder_number`, `pledge_stat`, post-US-Friday-close global/FRED/FX sync, and `eltdx` `xdxr` / sample reconciliation; monthly `index_weights`, `industry_member`, 8-period financial restatement rescan, and rolling `trading_calendar` refresh.
 
-Catch-up checks `trading_calendar` + `dataset_watermarks` / `ingestion_runs` on startup and periodic wakeup ticks (60s interval, clock-jump detection) so macOS sleep never drops or double-triggers a wave.
+`WaveCatchupProbe` checks `trading_calendar` + `dataset_watermarks` / `ingestion_runs` across all 4 daily waves plus `weekly` and `monthly` on startup and periodic wakeup ticks (60s interval, clock-jump detection) so macOS sleep never drops or double-triggers a schedule.
 
 ## Tiered workstation backup & restore (`ditto ops`)
 

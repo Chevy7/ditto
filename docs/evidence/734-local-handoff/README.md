@@ -4,6 +4,19 @@
 
 用户要求全部切换为本地记录，等待 GitHub 恢复。当前规则见[任务记录约定](../../agents/issue-tracker.md)；本目录继续承接本地票，历史远端编号保留作关联。本次切换仅涉及任务记录，不新增 commit/push/merge 或真实数据操作授权；下方旧交付 playbook 按其历史上下文阅读，执行权限仍以当前 AGENTS 为准。
 
+### 2026-12-19 Data Lake v2 全 26 表数据保证加固、Tushare 规范对齐与 `smart_holder_trade` 治理（`local-212..215`）
+
+基于 `main@6f8b629a9`（PR-1 [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) #72 + PR-2 #73 合并发布与首次 2026 全年实盘回补完成）后的 5 路源码审计、线上 2026 真实 Parquet 湖核验、Tushare 代理探针与独立交叉复核（证据归档见 [2026-12-19 审计证据](../2026-12-19-lake-v2-26-table-audit/README.md)），确立零返工数据保证收口与表名规范化队列：
+
+| 本地记录 | 阶段与依赖 | 标签与当前状态 |
+| --- | --- | --- |
+| [local-212 · Data Lake v2 全 26 表数据保证加固、Tushare 规范对齐与 `smart_holder_trade` 治理总纲规格](local-tickets/local-212.md) | 总纲 Spec（父票）· Blocked by 无 | `ready-for-agent` · 已定稿（权威规范见 [数据手册 v3.0](../../../packages/data/docs/data-manual.md)：含 `PRE_OPEN` 可见性对齐、股票/ETF 统一物理涨跌停双轨架构、26 表覆盖+非空率 SLA 矩阵、`2014–2015` 试回补门禁及 `2010` 物理起点+`2008–2009` 财报热身规范），按 `local-213 → local-214 → local-215 → local-217` 顺序实施 |
+| [local-213 · Batch A（P0）：`smart_holder_trade` 端到端闭环、实盘 12 项 P0 一次性止血与“回测=实盘可得”可见性对齐](local-tickets/local-213.md) | Batch A · Blocked by 无 | `ready-for-agent` · **当前 Frontier**（`smart_holder_trade` 6 列主键 + 财报 2 年基期预拉与非空率门禁 + 板块中文规范化 + 股票 `stk_limit`/`2026-07-06` 主板 ST 10% 与 ETF `etf_limit` `2019-06-26+` 物理涨跌停双轨落库 + `stock_st`→`bak_basic`→`namechange` 三态 + 申万行业资金流 + `PRE_OPEN` 对齐 + 中债解耦 + FRED `vintagedates` 无伪版本同步） |
+| [local-214 · Batch B（P1）：ETF / 事件表 / 期指基差官方字段对齐、公共底座 fail-closed 与波次补跑/并发写锁加固](local-tickets/local-214.md) | Batch B · Blocked by local-213 | `ready-for-agent` · 等待 Batch A 合入（含 `etf_basic`+`fund_basic`+`etf_index` 官方字段校准、Wave 4 列级非空 `coalesce`、`margin_secs`、`share_float` 9000 行触顶二分、期指交割日 `days_to_expiry=0` 保护、分交易所覆盖率/吞列检测、`weekly` `Sat 07:00`/`monthly` 唤醒补跑与跨进程分区写锁） |
+| [local-215 · Batch C（P1/P2）：财报修订 PIT / TTM 数学深化、15000 积分跨资产补齐、双源旁路核验、读写性能优化与 2014–2015 试回补](local-tickets/local-215.md) | Batch C · Blocked by local-214 | `ready-for-agent` · 等待 Batch B 合入（含财报 `report_type` 1/4/5 且禁按 `update_flag` 删季报、`q_dtprofit` 派生、`fina_audit_vip`/`disclosure_date`、`index_global`、单次 `sw_daily` 申万三级 `439` 指数、`cn_schedule`/`CN_M1` 断点/交易所两融、`eltdx` `xdxr` 除权残差旁路核验、Footer 校验/零变更短路与 `2014–2015` 试回补） |
+| [local-217 · Data Lake v2 表名与物理目录 `<domain>_<entity>_<grain>` 规范化及 `smart_pledge_margin` 异构合表拆分](local-tickets/local-217.md) | 纯机械表名标准化 · Blocked by local-215 | `ready-for-agent` · 在 `local-215` 收官后、`2010` 全史回补与 `local-204` 扩表前单开独立机械 PR（`ditto ops migrate-lake-table-names` 原子 `mv` + 无损拆表免重拉，消灭 `smart_*`/`macro_cn_macro`/拼音命名） |
+| [local-216 · 个人实盘决策信任闭环：分层数据可信度胶囊、`Manual` 派息与卖出红利税闭环、`09:20` 竞价复核、整手诊断与修正重算信号 Diff](local-tickets/local-216.md) | 产品闭环候选票 · Blocked by local-215 | `backlog` · 含来源权威三层胶囊、`财税〔2015〕101号` 卖出日 FIFO 差别化红利税清算、`09:20` 竞价与隔夜排雷复核、整手离散化诊断与代际重算 Diff |
+
 ### 2026-12-17 全量问题清零主线：V15 真实视觉工艺重构与量化 SOTA 终局收口（`local-201..204`）
 
 基于 `main@c2f957582`（PR #68 合入后）三路独立深度审查（17 屏 1366×768 实时渲染对比 V15 原型 + Impeccable 确定性扫描/DOM 遥测 + 后端量化 SOTA 源码审计 + 本机 `metadata.sqlite` 9.7 GiB 实测），维护者确认全量清零全部后端 P0/P1、旧库膨胀、V15 空间建筑与排印 41 分断层及多资产终局缺口；完整规划与 12 批次执行拓扑见[V15 视觉工艺重构与量化 SOTA 终局收口总纲蓝图](../../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)：

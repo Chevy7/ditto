@@ -1,8 +1,8 @@
 # Ditto 数据层 v2 完整架构与运行规格
 
-> **日期**：2026-12-10
-> **状态**：Accepted（权威裁决见 [ADR 0021](../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)，全局蓝图见 [四层评审与瘦身蓝图](2026-12-10-ditto-quant-platform-simplification-blueprint.md)，执行子票见 [local-174](../evidence/734-local-handoff/local-tickets/local-174.md) 与 [local-175](../evidence/734-local-handoff/local-tickets/local-175.md)）
-> **参考实测史**：[Tushare 接口坑全清单](../data/tushare-interface-pitfalls.md) · [财报与 ETF 份额增量实跑](../research/2026-12-04-ditto-tushare-incremental-coverage.md)
+> **日期**：2026-12-10（**2026-12-19 实盘审计与 ADR 0024 对齐修订**）
+> **状态**：Accepted（存储五域与三纯净 SQLite 裁决见 [ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)，业务时间 PIT 见 [ADR 0020](../adr/0020-point-in-time-by-business-time-only.md)，精益数据湖见 [ADR 0021](../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)；**Tushare 15000 积分接口选型、`<domain>_<entity>_<grain>` 表契约、双时相 PIT 矩阵与 `2010` 全史范围权威规范见 [数据平台权威手册 v3.0](../../packages/data/docs/data-manual.md)**，26 表加固批次见 [local-212..217](../evidence/734-local-handoff/local-tickets/local-212.md)）
+> **参考实测史**：[2026-12-19 全 26 表实盘核验证据](../evidence/2026-12-19-lake-v2-26-table-audit/README.md) · [Tushare 接口坑全清单](../data/tushare-interface-pitfalls.md) · [财报与 ETF 份额增量实跑](../research/2026-12-04-ditto-tushare-incremental-coverage.md)
 
 ---
 
@@ -22,25 +22,24 @@
 
 全系统（Web 晚间图表、盘后选股、因子评估、策略信号、手工仓位测算、Paper 执行、向量化与事件回测）统一使用唯一查询时钟 **`QueryClock(as_of_date: date, phase: Phase)`**，彻底消灭 `local-161` 取得时间裂脑、`local-165` `released=True` 特例补丁与 `local-152` 财报双重滞后：
 
-- **`PRE_OPEN(D)`（交易日 $D$ 盘前，等价于北京时间 `D 09:00`）**：可见截至 $D-1$ 交易日收盘及之前公布的全部信息 + 次晨 09:00 前到件的隔夜海外市场/FRED 日频/T-1 两融与 ETF 份额。严禁可见 $D$ 日行情或当日公告。
-- **`POST_CLOSE(D)`（交易日 $D$ 盘后，等价于北京时间 `D 20:30`）**：可见 $D$ 日已收盘的完整行情/复权/估值/资金流/筹码/涨跌停/龙虎榜/国内 ETF 净值/中债曲线，以及 `ann_date <= D` 的财报/预告/事件。盘后信号严格于 $D+1$（`open`/`vwap`/`close`）执行，实盘与 10 年历史回测 100% 共享同一时钟。
+- **`PRE_OPEN(D)`（交易日 $D$ 盘前，等价于北京时间 `D 09:00`）**：可见截至 $D-1$ 交易日收盘及之前公布的全部信息 + $D-1$ 晚间至次晨 `09:00` 前到件的上市公司公告、境内 ETF 净值、宽基自算估值、隔夜海外市场/FRED 全序列、T-1 两融与 ETF 份额。严禁可见 $D$ 日行情或 $D$ 日公告。
+- **`POST_CLOSE(D)`（交易日 $D$ 盘后决策点，对齐实盘 `D 20:15` Wave 2 可得边界）**：可见 $D$ 日 `15:00` 已收盘并在 `20:15` 前稳定就绪的完整行情/复权/涨跌停/估值/分档资金流/筹码/触板榜/龙虎榜/申万全层级行业指数/股指期货贴水/中债日频曲线。**凡晚于 `20:15` 才持续更新或次晨发布的品种（全部无时分秒上市公司公告、官方 `20:30` 更新的境内 `fund_nav`、晚间自算 `index_dailybasic`）一律收紧至 `PRE_OPEN(next_trading_day)` 可见**，确保回测可见绝不早于实盘 `20:15` Wave 2 可得。盘后信号严格于 $D+1$（`open`/`vwap`/`close`）执行。
 
 ### 2.2 全数据集 PIT 可见性规则总表
 
 | 数据集族 | 业务时间锚 | 供应商常规发布时间（北京时间） | 落库可见规则（`available_slot`） | 覆盖与容错策略 |
 |---|---|---|---|---|
-| **A 股日线/复权/涨跌停/停牌/ST/`daily_basic`** | `trade_date = D` | $D$ 日 15:30–17:00 | `POST_CLOSE(D)` | 最新值覆盖；异常复权标 `adj_status` 隔离 |
-| **聪明钱与情绪日频（`moneyflow`/`cyq_perf`/`limit_list`/`top_list`/`top_inst`/`industry_flow`）** | `trade_date = D` | $D$ 日 17:30–19:30 | `POST_CLOSE(D)` | 最新值覆盖；开市日 0 行判 `EMPTY_SUSPECT` |
-| **ETF 日线与复权（`etf/daily` 行情列）** | `trade_date = D` | $D$ 日 16:00–17:00 | `POST_CLOSE(D)` | 按 `etf_basic` 过滤 LOF |
-| **ETF 净值（`fund_nav`）** | `nav_date = D` | 境内：$D$ 日 ~20:30；跨境 QDII：$D+1$ 或 $D+2$ 晚 | 境内 `POST_CLOSE(D)`；跨境 `POST_CLOSE(D + nav_lag_days)`（默认保守 `D+2`），保留 `nav_as_of_date` | 不阻塞价格动量策略；UI 显式提示净值滞后 |
-| **两融 (`margin_detail`) & ETF 份额 (`etf_share_size`/`fund_share`)** | `trade_date = D` | **$D+1$ 早 08:30**（周五两融部分周一早到） | **`PRE_OPEN(D+1)`**（对 `POST_CLOSE(D)` 不可见） | 严格遵守交易所 T+1 盘前披露事实 |
-| **财报三表 + 财务核心指标（`financial_raw`/`financial_ttm`）** | `f_ann_date`（缺则 `ann_date`，双缺丢弃） | 公告日 $A$ 晚间为主 | `POST_CLOSE(A)`（非交易日映射至 `PRE_OPEN(next_trading_day(A))`） | 同披露键按 `(report_type优先1, update_flag优先1)` + **非空字段合并**（治 `local-162`） |
-| **事件披露类（`forecast`/`express`/`share_float`/`repurchase`/`holder_number`/`holder_trade`/`dividend`）** | `ann_date = A` | 公告日 $A$ | `POST_CLOSE(A)`（非交易日映射至 `PRE_OPEN(next_trading_day(A))`）；解禁排雷按 `ann_date <= D` 且 `float_date ∈ (D, D+30d]` | 同业务键非空合并 |
-| **指数成分权重 (`index_weight`) & 申万行业 (`industry_member`)** | 权重 `obs_date`；行业 `[effective_from, effective_to)` | 月末快照 / 生效区间 | 权重 `PRE_OPEN(next_trading_day(obs_date))` 前向填充；行业半开区间 `effective_from <= D < effective_to` | 严禁未来成分回填 |
-| **A 股/申万指数、中债曲线、股指贴水（`IF/IC/IM/IH`）** | `trade_date = D` | $D$ 日 16:00–17:30 | `POST_CLOSE(D)` | 最新值覆盖 |
-| **全球指数 & FRED 日频市场序列（美债/利差/VIX/美元/原油/TIPS）** | 美东日期 `obs_date = U` | 美东收盘 ≈ 北京 $U+1$ 早 05:00–07:00 | **`PRE_OPEN(first_cn_trading_day > U)`** | 严防跨时区前视 |
-| **FRED 修订类经济数据（`need_pit=True`：GDP/CPI/Core CPI/PCE/Core PCE/UNRATE/PAYEMS/M2/ICSA）** | `obs_date` + **ALFRED `realtime_start = R`** | 美东发布日 $R$ 早 08:30 ≈ 北京 $R$ 晚 | **`PRE_OPEN(first_cn_trading_day > R)`**（全史 vintage 落库，`join_asof` 取最新修订） | 真实历史 vintage，支持首报 vs 终值对照 |
-| **中国宏观（PMI/CPI/PPI/M2/社融/GDP/SHIBOR/LPR）** | `period_end` | 无历史发布戳，按固定统计日程 | **显式经验滞后表**：PMI `+1d`、CPI/PPI `+12d`、M2/社融 `+15d`、GDP `+20d`、LPR/SHIBOR `+0d` | 替代抓取日错标，透明可审计 |
+| **A 股日线/复权/涨跌停/停牌/ST/`daily_basic`** | `trade_date = D` | $D$ 日 15:30–17:00 | `POST_CLOSE(D)` | 最新值覆盖；`stock_st` 缺失回退 `bak_basic`/`namechange`（禁盲填 `False`）；异常复权标 `adj_status` 隔离 |
+| **微观资金与打板日频（`moneyflow`/`cyq_perf`/`limit_list`/`top_inst`/`industry_flow`）** | `trade_date = D` | $D$ 日 17:30–19:30 | `POST_CLOSE(D)` | 最新值覆盖；开市日分交易所覆盖率 `<85%` 判 `EMPTY_SUSPECT` |
+| **ETF 日线、复权与物理涨跌停（`etf/daily` 行情列）** | `trade_date = D` | $D$ 日 16:00–17:00 | `POST_CLOSE(D)` | 按 `etf_basic(L/D/P)` 过滤 LOF；`etf_limit`（`2019-06-26+`）+ 本地 `0.001` 规则回填物理落库 |
+| **ETF 净值（`fund_nav`）与指数晚间估值（`index_valuation`）** | `nav_date` / `trade_date = D` | 境内净值：$D$ 日 `20:30+`（晚于 Wave 2）；跨境 QDII：$D+1/D+2$ 公告 | **境内净值与 `index_valuation`：`PRE_OPEN(next_trading_day(D))`**；跨境 QDII：`PRE_OPEN(next_trading_day(max(ann_date, offset_trading_days(nav_as_of_date, lag))))` | Wave 4 重读按字段非空 `coalesce` 防覆写；货基百元报价归一 |
+| **两融 (`margin*`)、ETF 份额 (`etf_share_size`/`fund_share`) & 周频质押 (`pledge_stat`)** | `trade_date = D` | 两融/份额：**$D+1$ 早 08:30**；质押：周末/周一 | **`PRE_OPEN(next_trading_day(D))`**（对 `POST_CLOSE(D)` 严格不可见） | 严格遵守交易所 T+1 盘前与中登周报披露事实 |
+| **财报三表 + 财务核心指标（`financial_raw`/`financial_ttm`）** | `eff_ann = coalesce(f_ann_date, ann_date)` | 公告日 $A$ 晚间持续上传 | **`PRE_OPEN(next_trading_day(eff_ann))`**（对齐 [ADR 0020](../adr/0020-point-in-time-by-business-time-only.md)） | 含 `report_type` `1/4/5`；重述字段级非空 `coalesce`；**禁按 `update_flag` 过滤删季报** |
+| **事件披露类（`forecast`/`express`/`fina_audit`/`share_float`/`repurchase`/`holder_number`/`holder_trade`/`dividend`）** | `ann_date = A`（分红实施取 `imp_ann_date`） | 公告日 $A$ 晚间为主 | **`PRE_OPEN(next_trading_day(A))`**；排雷掩码对未初始化空表 fail-closed/显式降级 | 同业务键保留原生多笔明细（如 `holder_trade` 6 列主键） |
+| **指数成分权重 (`index_weight`) & 申万行业 (`industry_member`)** | 权重 `obs_date`；行业 `[effective_from, effective_to)` | 月末快照 / 生效区间 | 权重 `PRE_OPEN(next_trading_day(obs_date))` 前向填充；行业半开区间 `effective_from <= D < effective_to` | 去重优先保留 `effective_to IS NULL` 当前生效行 |
+| **A 股宽基、申万一/二/三级（`sw_daily` 439 指数）、中债曲线、股指贴水（`IF/IC/IM/IH`）** | `trade_date = D` | $D$ 日 16:00–18:00 | `POST_CLOSE(D)` | `fut_mapping` 到期当日 `days_to_expiry=0` 防除零；中债 `17:30` 未出不阻塞 Wave 1 |
+| **全球指数（`index_global`）、外汇贵金属 & FRED 全部序列（含修订指标与 H.15/H.4.1/H.10 日周频）** | 海外交易日 / **真实 ALFRED `realtime_start = R`** | 欧美收盘或美东发布（如 H.15 次日 16:15 ET） | **`PRE_OPEN(first_cn_trading_day > R)`**（全序列按 `(indicator_code, obs_date)` 取截止时点最新 `realtime_start` 去重） | `vintagedates` 门控 + `output_type=1` `1776-07-04` 未截断原子替换，杜绝窄窗伪版本 |
+| **中国宏观（PMI/CPI/PPI/M1/M2/社融/GDP/SHIBOR/LPR）** | 优先 **`cn_schedule.publish_date = P`**（无则 `period_end + 经验滞后`） | 国家统计局/央行官方日程 | **`PRE_OPEN(next_trading_day(P))`**（回退滞后：PMI `+1d`、CPI/PPI `+12d`、M1/M2/社融 `+15d`、GDP `+20d`） | 标注 `2025-01` M1 新口径断点；禁止非交易日写入中债伪顺延行 |
 
 ### 2.3 核心派生契约
 
@@ -63,56 +62,69 @@
 - **身份**：全表携带跨换码稳定的 `instrument_id: Int64`（经 `instrument_alias` 归一）+ `ts_code: Utf8`；
 - **物理存储**：年分区 Zstd level 3 Parquet，按 `(trade_date, instrument_id)` 排序（`row_group_size = 131_072`）。
 
-### 3.2 Tier 1 Parquet 黄金湖布局（`data/lake/`，合计 ~2.5–3.5GB）
+### 3.2 五域存储与 Tier 1 Parquet 黄金湖布局（ADR 0024，合计 ~2.5–3.5GB）
+
+> **表名规范化说明**：物理路径正在由下表早期目录经 [local-217](../evidence/734-local-handoff/local-tickets/local-217.md) 统一标准化为 `<domain>_<entity>_<grain>` 三段式命名（并把异构合表 `pledge_margin` 拆分为 `eq_margin_daily` 与 `corp_equity_pledge_weekly`）；完整新旧对照表与 Non-Null SLA 见 [数据平台权威手册 v3.0 第 4 章](../../packages/data/docs/data-manual.md#4-全数据集目录domain_entity_grain-命名标准与主键非空率契约)。
 
 ```text
-data/
-├── lake/
-│   ├── equity/
-│   │   ├── daily/{year}.parquet           # A股黄金宽表 (~25MB/年)
-│   │   ├── daily_basic/{year}.parquet     # 完整估值与市值 (~20MB/年)
-│   │   ├── moneyflow/{year}.parquet       # 大单/特大单资金流 (+可选东财口径)
-│   │   ├── cyq_perf/{year}.parquet        # 每日筹码胜率与成本分布 (2018起)
-│   │   ├── financial_raw/{year}.parquet   # 合并三表原始披露
-│   │   ├── financial_ttm.parquet          # 预计算 PIT 单季 + TTM + fina核心列 (~120MB)
-│   │   └── earnings_events.parquet        # 业绩预告(forecast) + 业绩快报(express)
-│   ├── smart_money_events/                # 极轻量高纯度事件表 (合计 <120MB)
-│   │   ├── limit_list/{year}.parquet      # 涨跌停/炸板/连板高度/封单额
-│   │   ├── top_list_inst/{year}.parquet   # 龙虎榜 + 机构席位净买入明细
-│   │   ├── share_float.parquet            # 结构化限售股解禁 (数值列)
-│   │   ├── repurchase.parquet             # 结构化回购事件 (数值列)
-│   │   ├── holder_number.parquet          # 股东户数 (筹码集中度)
-│   │   ├── holder_trade.parquet           # 重要股东增减持 (减持排雷)
-│   │   ├── industry_flow/{year}.parquet   # 同花顺行业资金流
-│   │   └── pledge_margin/{year}.parquet   # 周频质押率 + T+1 两融明细
+${DITTO_STATE_ROOT}/
+├── lake/                                      # 域 1: Tier 1 Golden Parquet 数据湖
+│   ├── equity/ (→ eq/ & fin/ in local-217)
+│   │   ├── daily/{year}.parquet               # A股黄金宽表 (~25MB/年, 含 stk_limit + 规则回填落库)
+│   │   ├── daily_basic/{year}.parquet         # 完整估值与市值 (~20MB/年)
+│   │   ├── moneyflow/{year}.parquet           # 分档大单/特大单资金流
+│   │   ├── cyq_perf/{year}.parquet            # 每日筹码胜率与成本分布 (2018起)
+│   │   ├── financial_raw/{year}.parquet       # 合并三表原始披露 (2008基期起, report_type 1/4/5)
+│   │   ├── financial_ttm.parquet              # 预计算 PIT 单季 + TTM + fina核心列 (~120MB)
+│   │   └── earnings_events.parquet            # 业绩预告(forecast) + 快报(express) + 审计意见(fina_audit)
+│   ├── smart_money_events/ (→ eq/, corp/, idx/ in local-217)
+│   │   ├── limit_list/{year}.parquet          # 非ST涨跌停触板/炸板/连板/封单额 (2020起)
+│   │   ├── top_list_inst/{year}.parquet       # 龙虎榜机构席位净买入明细
+│   │   ├── share_float.parquet                # 结构化限售股解禁明细 (含未来1年已公告窗口)
+│   │   ├── repurchase.parquet                 # 结构化回购事件 (按 proc 区分预案上限与实际实施)
+│   │   ├── holder_number.parquet              # 股东户数
+│   │   ├── holder_trade.parquet               # 重要股东增减持 (6列主键原生保真, 消费侧分 plan/actual)
+│   │   ├── industry_flow/{year}.parquet       # 同花顺行业资金流 (2024-09起展示辅助; 因子聚合走申万PIT)
+│   │   └── pledge_margin/{year}.parquet       # T+1 两融明细 + 周频股权质押 (local-217 拆为两张独立表)
 │   ├── etf/
-│   │   ├── daily/{year}.parquet           # ETF 黄金宽表 (含 nav_as_of_date/份额/自动规则列)
-│   │   └── dividend.parquet               # fund_div 展示与校验
-│   ├── index/
-│   │   ├── daily/{year}.parquet           # A股宽基(含全收益) + 申万行业 + 全球核心指数
-│   │   ├── valuation.parquet              # 15核心宽基 PE/PB (ERP底座)
-│   │   ├── weights/{year}.parquet         # 历史成分权重
-│   │   └── futures_basis.parquet          # 仅 IF/IC/IM/IH 4品种主力贴水率 (<5MB)
-│   ├── macro/
-│   │   ├── us_fred.parquet                # 51原序列 + 6全球流动性/实际利率 (含 ALFRED vintage)
-│   │   ├── cn_macro.parquet               # 中国宏观(滞后表) + 中债 1Y/2Y/5Y/10Y/30Y 曲线
-│   │   └── fx_commodity.parquet           # 核心6汇率 + 金银/商品基准 (零Sina爬虫)
-│   └── reference/
-│       ├── dividend.parquet               # 股票分红送转
-│       └── industry_member.parquet        # 申万行业半开生效区间
-├── (cache_root)/intraday/                 # [Phase 4 独立于 state_root] 按需 5m 原子层(聚合 5m/15m/60m) + 成交日不可变逐笔 (≤512MiB LRU, tach.toml 静态隔离)
-└── state/
-    └── ditto.sqlite                       # Tier 2 业务库 (<50MB, 严禁存行情与Blob)
+│   │   ├── daily/{year}.parquet               # ETF 黄金宽表 (含物理涨跌停/净值/份额/分类规则列)
+│   │   └── dividend.parquet                   # fund_div 实施分红与校验
+│   ├── index/ (→ idx/ & fut/ in local-217)
+│   │   ├── daily/{year}.parquet               # A股宽基 + 申万 L1/L2/L3 (439指数) + 海外核心指数
+│   │   ├── valuation.parquet                  # 核心宽基 + 申万全层级 PE/PB
+│   │   ├── weights/{year}.parquet             # 历史成分权重
+│   │   └── futures_basis.parquet              # IF/IC/IM/IH 4品种主力精确到期贴水率 (<5MB)
+│   ├── macro/ (→ macro/ & fx/ in local-217)
+│   │   ├── us_fred.parquet                    # 全序列真实 ALFRED realtime_start (无伪版本)
+│   │   ├── cn_macro.parquet                   # 中国宏观(cn_schedule优先) + 社融/M1 + 中债收益率曲线
+│   │   └── fx_commodity.parquet               # 核心6汇率 + 金银基准
+│   └── reference/ (→ corp/ & ref/ in local-217)
+│       ├── dividend.parquet                   # 股票分红送转 (10列复合自然键)
+│       └── industry_member.parquet            # 申万 L1/L2/L3 行业半开生效区间
+├── reference/
+│   └── reference.sqlite                       # 域 2 (RPO=0 核心热备): instrument_master, instrument_alias, trading_calendar
+├── workstation/
+│   ├── workstation.sqlite                     # 域 3 (RPO=0 核心热备): 单事件溯源三账户账本、策略、信号、组合与复盘
+│   └── attachments/                           # 交割单与复盘附件
+├── catalog/
+│   ├── lake_catalog.sqlite                    # 域 4 (可重建): lake_generations, dataset_watermarks, ingestion_runs, dq_anomalies, historical_drift_log
+│   └── bootstrap_v2_checkpoint.json           # 冷启动按年断点续传状态
+└── runtime/                                   # 域 5 (瞬态不备份): 文件锁、scheduler_state.json、应急源状态
 ```
 
-#### 核心黄金宽表关键列规范
-- **`equity/daily/{year}.parquet`**：`(instrument_id, trade_date)` 主键 + `ts_code`, `board` (`MAIN`/`CHINEXT`/`STAR`/`BSE`), `open/high/low/close/pre_close`, `volume`（股）, `amount`（元）, `adj_factor`, `up_limit/down_limit`（无涨跌幅置 `NULL`，消灭 `100000` 哨兵）, `limit_rule` (`NORMAL`/`NO_LIMIT_IPO`/`NO_LIMIT_OTHER`/`DELISTED`/`UNKNOWN`), `is_suspended`, `is_st`, `is_limit_up`, `is_limit_down`, `is_one_word_limit`, `adj_status` (`OK`/`SUSPECT_JUMP`/`MISSING`), `source` (`tushare`/`fuyao_fallback`)。
-- **`equity/daily_basic/{year}.parquet`**：补齐 `pe_ttm`, `ps_ttm`, `dv_ttm`, `circ_mv`, `turnover_rate_f`, `volume_ratio`（金额元、股数股、换手小数）。
-- **`etf/daily/{year}.parquet`**：含 `etf_category`, `fund_adj`, `adj_status`, `unit_nav`, `accum_nav`, `nav_as_of_date`, `nav_available_date`, `nav_premium_rate`（仅同日有效非错位时计算）, `lagged_premium_rate`, `fund_share`, `share_as_of_date`, `share_change_1d`, `est_net_flow_cny`, `settlement_cycle` (`0`/`1`), `limit_pct` (`0.10`/`0.20`)。
-- **`macro/us_fred.parquet`**：在原 51 序列基础上补齐 **`WALCL`**、**`WTREGEN`**、**`RRPONTSYD`**（合成美联储净流动性）、**`DFII10`**（10Y TIPS 实际利率）、**`NFCI`**（金融状况指数）、**`ICSA`**（周频初请失业金，ALFRED PIT）。
+*(注：`intraday/` 微观结构缓存独立位于 `DITTO_CACHE_ROOT/intraday/`，≤512MiB LRU，与 `DITTO_STATE_ROOT` 物理隔离。)*
 
-### 3.3 Tier 2 轻量状态库（`data/state/ditto.sqlite`，<50MB）
-仅保留 8 张数据控制表（加策略/Paper/Manual/复盘业务表）：`instrument_master`、`instrument_alias`、`trading_calendar`（预计算 `session_ordinal`/`prev_open_date`/`next_open_date`）、`lake_generations`（递增代号驱动内存缓存增量刷新）、`dataset_watermarks`（Web 顶部健康胶囊唯一真相源）、`ingestion_runs`（含 `EMPTY_SUSPECT` 防毒化状态）、`dq_anomalies`（隔离标的详情）、`historical_drift_log`（上游历史改数监测）。
+#### 核心黄金宽表关键列规范
+- **`equity/daily/{year}.parquet`**：`(instrument_id, trade_date)` 主键 + `ts_code`, `board` (`main`/`chinext`/`star`/`bse`), `open/high/low/close/pre_close`, `volume`（股）, `amount`（元）, `adj_factor`, `up_limit/down_limit`（清洗 `>=9999` 哨兵）, `limit_rule`（含 **`2026-07-06` 主板 ST 5%→10% 切换** `st_5pct`/`main_st_10pct` 及 `302`/`689`/`unrestricted`）, `limit_source` (`exchange`/`rule_fallback`), `is_suspended`, `is_st`（`stock_st` 缺失回退 `bak_basic`/`namechange`）, `is_limit_up`, `is_limit_down`, `is_one_word_limit`, `adj_status` (`OK`/`SUSPECT_JUMP`/`MISSING`), `source`。
+- **`equity/daily_basic/{year}.parquet`**：补齐 `pe_ttm`, `ps_ttm`, `dv_ttm`, `circ_mv`, `turnover_rate_f`, `volume_ratio`（金额元、股数股、换手小数）。
+- **`etf/daily/{year}.parquet`**：含 `etf_category`, `fund_adj`, `adj_status`, **物理落盘涨跌停列 `up_limit`, `down_limit`, `limit_rule`, `limit_source`（`2019-06-26+` 取 `etf_limit`，此前由 `Decimal('0.001')` 规则回填并双轨互验）, `is_limit_up`, `is_limit_down`**, `unit_nav`, `accum_nav`, `nav_as_of_date`, `nav_available_date`, `nav_premium_rate`（货基百元报价归一，次日盘前可见）, `lagged_premium_rate`, `fund_share`, `share_as_of_date`, `share_change_1d`, `est_net_flow_cny`, `settlement_cycle` (`0`/`1`), `limit_pct` (`0.10`/`0.20`)。
+- **`macro/us_fred.parquet`**：在原核心序列基础上补齐 **`WALCL`**、**`WTREGEN`**、**`RRPONTSYD`**（合成美联储净流动性）、**`DFII10`**（10Y TIPS 实际利率）、**`NFCI`**（金融状况指数）、**`ICSA`**（周频初请失业金）、**`T5YIFR`**（5Y5Y 远期通胀预期）、**`INDPRO`**（工业产出，ALFRED PIT）、**`RSAFS`**（零售销售，ALFRED PIT），不引入晚于 `08:45` 到件的加密快照序列。
+
+### 3.3 Tier 2 三纯净 SQLite 状态库（ADR 0024，旧 `ditto.sqlite` / `metadata.sqlite` 已退役）
+按 RPO 与职责严格物理拆分为 3 个独立 SQLite WAL 数据库：
+1. **`reference/reference.sqlite`（RPO=0，每日 `--profile core` 必备）**：`instrument_master`、`instrument_alias`（含北交所老代码映射）、`trading_calendar`（预计算 `session_ordinal`/`prev_open_date`/`next_open_date`），保障证券 `instrument_id` 跨数据湖重拉永不漂移；
+2. **`workstation/workstation.sqlite`（RPO=0，每日 `--profile core` 必备）**：不可变三账户事件账本（`account_journal_*`，内嵌 `ts_code`）、`paper_sessions`、策略/组合/观察池、`eod_signals_v3`、复盘笔记与风险审计；
+3. **`catalog/lake_catalog.sqlite`（可由物理 Parquet 自愈重建）**：`lake_generations`、`dataset_watermarks`、`ingestion_runs`、`dq_anomalies`、`historical_drift_log`、`alert_dispatch_log`。
 
 ---
 
@@ -129,38 +141,38 @@ sequenceDiagram
     participant Lake as Parquet 黄金湖 + SQLite 状态
     participant User as 用户 (Web UI 工作台)
 
-    Note over Vendors,User: 08:30 交易所披露 T-1 两融与 ETF 份额 | 美股/FRED 已于 05:00 收盘
-    Scheduler->>Vendors: Wave 4 (08:45 盘前波): margin, etf_share, global_index, FRED, 昨夜补偿
+    Note over Vendors,User: 08:30 交易所披露 T-1 两融与 ETF 份额 | 美股/FRED 已于凌晨收盘 | 昨夜晚到公告收敛
+    Scheduler->>Vendors: Wave 4 (08:45 盘前波): margin*, etf_share/nav(非空coalesce), index_global, FRED, 昨夜补偿
     Vendors-->>Scheduler: 返回数据 (约 20-40s)
     Scheduler->>Lake: 原子更新分区 + generation_id++
-    User->>Lake: 09:00 盘前复核: 隔夜全球宏观 + 两融/份额流 + 确认今日手工计划 [PRE_OPEN(D)]
+    User->>Lake: 09:00 盘前复核: 隔夜全球宏观 + 两融/份额/昨日净值 + 晚间公告排雷 + 确认今日计划 [PRE_OPEN(D)]
 
     Note over Vendors,User: 09:30 - 15:00 交易时段 (主湖纯只读; Phase 4 按需写 intraday_cache)
 
-    Note over Vendors,User: 15:30 - 17:00 行情/复权/估值/指数 + 中债曲线 就绪
-    Scheduler->>Vendors: Wave 1 (17:30 盘后快波): daily, adj, limit, suspend, st, daily_basic, etf_daily, index, CN_10Y, 贴水率
+    Note over Vendors,User: 15:30 - 17:00 行情/复权/涨跌停/估值/申万三级指数/期指贴水 就绪 (中债可能晚出)
+    Scheduler->>Vendors: Wave 1 (17:30 盘后快波): daily, adj, stk_limit/etf_limit, suspend, st, daily_basic, etf_daily, index/sw_daily, 贴水率, 中债(可选不阻塞)
     Vendors-->>Scheduler: 返回数据 (约 45-90s)
     Scheduler->>Lake: 原子重写当年黄金宽表 + generation_id++ (<0.5s IO)
     User->>Lake: 17:45 初步复盘: 当日完整K线、涨跌停、手工账本估值与 PA/威科夫看盘 [POST_CLOSE(D) Core]
 
-    Note over Vendors,User: 18:30 - 20:00 moneyflow, cyq_perf, limit_list_d, top_list, 行业流, fund_nav, 公告就绪
-    Scheduler->>Vendors: Wave 2 (20:15 决策全量波): 聪明钱全套 + 财报/预告/解禁/回购/减持 + 国内 fund_nav
+    Note over Vendors,User: 18:30 - 20:00 moneyflow, cyq_perf, limit_list_d, top_inst, 行业流, 已发公告就绪
+    Scheduler->>Vendors: Wave 2 (20:15 决策全量波): 微观资金/打板全套 + 财报/预告/审计/解禁/回购/减持/分红 + 失败日表选择性补拉
     Vendors-->>Scheduler: 返回数据 (约 60-120s)
     Scheduler->>Lake: 原子更新 + 派生 financial_ttm + generation_id++
     Scheduler->>Lake: 20:20 触发 EOD 策略信号 + Paper 自动机械单 + 次日计划 [POST_CLOSE(D) Full]
     User->>Lake: 20:30 深度研究与复盘: 因子即测、回测、审阅明日计划、打 PA/ICT/威科夫标签
 
-    Note over Vendors,User: 21:50 bak_basic 就绪 + 晚到净值/财报
-    Scheduler->>Vendors: Wave 3 (22:15 夜间巡检波): bak_basic 状态复核 + 晚到 nav + Wave 1/2 重试 + 历史漂移 Diff
+    Note over Vendors,User: 20:30+ 官方 fund_nav 更新 + bak_basic 就绪 + 中债收盘曲线完备
+    Scheduler->>Vendors: Wave 3 (22:15 夜间巡检波): etf_daily(fund_nav) + 中债补齐 + Wave 1/2 重试 + 历史漂移 Diff
     Vendors-->>Scheduler: 补齐尾单
-    Scheduler->>Lake: 更新 dq_anomalies & historical_drift_log + 在线热备 ditto.sqlite
+    Scheduler->>Lake: 更新 dq_anomalies & historical_drift_log + 热备 workstation.sqlite & reference.sqlite
 ```
 
 ### 4.2 全周期运维矩阵
-- **冷启动 Bootstrap**：`calendar` → `stock_basic(L,D,P)` + `etf_basic` + `alias` → 按年断点续传回填 2014–今 → 批量派生 `financial_ttm` → `ditto data doctor` 体检（预计 30–60 分钟）。
-- **财报/预告高峰加密（1/4/8/10 月）**：Wave 2 高频增量扫描 `forecast`/`express` 与三表，增量重算 `financial_ttm`。
-- **周度深度巡检（周六 03:00）**：重扫近 10 交易日复权与行情、拉周频 `pledge_stat`/`stk_holdernumber`/FRED 周频序列、跑轻量 `fuyao` 黄金样本抽检、校验 SQLite 备份。
-- **月度全史体检（每月首周末）**：拉月度 `index_weight`/`industry_member`/中国月度宏观、**复扫 >2 年前旧报告期财报重述**（闭合 8 季窗口盲区）、全湖复权异常复核。
+- **冷启动 Bootstrap（`2010` 物理起点 + `2008–2009` 财报热身基期）**：`calendar` → `stock_basic(L,D,P)` + `bse_mapping` + `etf_basic(L,D,P)` + `fund_basic(E)` → **财报自动预拉 `[start_year - 2, start_year - 1]`（默认 `2008–2009`）8 个基期季度** → 按年断点续传回填 **`2010–今`**（各表按 `available_from` 自动截断；全史回补前先通过 `2014–2015` 两年压力试回补门禁）→ 批量派生 `financial_ttm` → `ditto data doctor` 校验（含 26 表覆盖与核心列非空率 SLA 矩阵）。
+- **财报/预告高峰加密（1/4/8/10 月）**：Wave 2 高频增量扫描 `forecast_vip`/`express_vip`/`fina_audit_vip`/`disclosure_date` 与三表 `*_vip`，增量重算 `financial_ttm`。
+- **周度深度巡检（周六 `07:00` BJT，纳入 `WaveCatchupProbe` 睡眠唤醒补跑）**：覆盖美股周五收盘后拉取 `macro_us_fred`/`macro_fx_commodity`/`index_global`、周频 `pledge_stat`/`stk_holdernumber`（中债日频强制截断至 `prev_trading_day`，禁写周六伪顺延行）、执行 `adj_factor` vs 分红表残差核验（联动 `eltdx` `xdxr` 识别配股/缩股/ETF 折算）与行情样本抽检。
+- **月度全史体检（每月首周六 `04:00` BJT，纳入 `WaveCatchupProbe` 睡眠唤醒补跑）**：拉月度 `index_weight`/`industry_member`、滚动刷新未来一年 `trading_calendar`、**按最近 8 个报告期（`period`）重拉财报重述**、全湖复权与目录校验和自愈对账。
 
 ---
 
@@ -183,9 +195,9 @@ sequenceDiagram
 
 ## 6. 一致性、稳定性、可靠性与性能预算
 
-- **一致性**：单写者 `fcntl` 锁 + 写临时 Parquet 并 `fsync` 校验 + POSIX `os.replace()` 原子替换（旧句柄靠 inode 语义完整读旧版，零脏读、零半截文件）+ 单 SQLite WAL 事务同步更新 watermark 并递增 `lake_generation_id`。
-- **稳定性**：保留唯一 `MinIntervalThrottle` + 429 `Retry-After` 退避 + 满页截断防漏（9,000/6,000/1,000 行自动二分窗口递归）+ 空响应防毒化 + 单表故障隔离 + 显式 `DITTO_DATA_ROOT`/`DITTO_STATE_ROOT` 校验。
-- **可靠性**：Tier A 不可再生 `ditto.sqlite`（<50MB）每晚 SQLite Online Backup API 原子热备（Zstd <10MB，本地滚存 30 天 + 可同步至云盘目录）；Tier B 可重建 `data/lake/`（~2.5–3.5GB）按需重拉；每日写入前计算历史行 Diff 入 `historical_drift_log`；提供 30 秒一键体检命令 `ditto data doctor`。
+- **一致性**：跨进程按分区/全局 `fcntl` 写协调锁（防 CLI 回补与定时波次并发覆写同一年分区）+ 写临时 Parquet 并以 Parquet Footer 元数据极速校验行数/Schema（零变更短路免重写）+ `fsync` + POSIX `os.replace()` 原子替换 + 单 `lake_catalog.sqlite` WAL 事务同步更新 watermark 并递增 `lake_generation_id`。
+- **稳定性**：单波次共享 `TushareClient` 连接池与 `TushareRateLimiter`（进程并发上限 $\le 8$，2–3 路有界并发拉取）+ 瞬时限流有界退避重试 + 精确接口页宽表（解耦自动翻页与二分保护）+ 沪/深/北分交易所覆盖率门禁（$\ge 85\%$）+ 核心列最低非空率（Non-Null SLA）门禁 + 代理静默吞列检测。
+- **可靠性**：Tier A 不可再生 `workstation.sqlite` + `reference.sqlite` 每晚 Wave 3 通过 `ditto ops backup-workstation --profile core` 原子热备（SHA-256 未变更跳过、7 日 + 4 周 GFS 轮转、500 MiB 预算与剩余空间熔断）；Tier B 可重建 `lake/` 与 `lake_catalog.sqlite` 支持按需重拉与 `ditto data doctor` 校验和自愈对账；`historical_drift_log` 聚焦 `>3d` 历史静默回写监测。
 - **性能预算**：
   - 磁盘占用：**~2.5–3.5 GB**（对比旧架构 ~26GB 下降 ~88%）；
   - 日常收盘写入：重写当年 1 分区 IO **<0.5s**，单波总耗时 30s–2min；

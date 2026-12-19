@@ -1,0 +1,57 @@
+# 2026-12-19 Data Lake v2 全 26 表实盘核验、Tushare/FRED 规范审计与交叉复核证据归档
+
+- 日期：2026-12-19
+- 基线提交：`main@6f8b629a9a426ee4512a40d540e07fd81e3ef401`（PR-1 [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) #72 + PR-2 #73 合入并完成五域存储迁移后）
+- 关联规格与任务票：
+  - 总纲：[local-212](../734-local-handoff/local-tickets/local-212.md)
+  - 执行批次：[local-213](../734-local-handoff/local-tickets/local-213.md)（Batch A） · [local-214](../734-local-handoff/local-tickets/local-214.md)（Batch B） · [local-215](../734-local-handoff/local-tickets/local-215.md)（Batch C）
+  - 后续收口：[local-217](../734-local-handoff/local-tickets/local-217.md)（表名 `<domain>_<entity>_<grain>` 规范化与异构合表拆分） · [local-216](../734-local-handoff/local-tickets/local-216.md)（个人实盘决策闭环产品候选票）
+
+## 1. 本机 2026 正式数据湖与代理只读实测核心证据
+
+| 编号 | 实测对象 | 正式湖 / 代理探针实测证据 | 根因与裁决 |
+| --- | --- | --- | --- |
+| E1 | `smart_holder_trade`（`stk_holdertrade`） | 2026 全年原始拉取 `5,297` 行；整行完全重复 `0` 行；旧 4 列主键 `(ts_code, ann_date, holder_name, in_de)` 冲突 `91` 行；补入非默认列 `begin_date, close_date` 后 6 列主键冲突 `0` 行（其中 `begin_date` 为空 `19` 行）；代理 `t.xiaodefa.top` 静默丢弃请求中的 `cur_stage` 列 | 扩为 6 列主键（豁免 `begin_date` 可空），请求 `cur_stage` 并优先使用、代理吞列时回退 `close_date > ann_date` 分离 `plan`/`plan_summary`/`actual` |
+| E2 | `instrument_master.board` & `equity_daily.board` | `equity/daily/2026.parquet`（`1,288,481` 行）`board` 全为中文（`主板` `748,895`、`创业板` `331,148`、`科创板` `142,276`、`北交所` `66,018`、`CDR` `243`），`tradable_mask` 默认英文集合过滤后存活 `0` 行 | 主档与日线统一规范化为 `main`/`chinext`/`star`/`bse`（含 `302` 创业板、`689` 科创 CDR） |
+| E3 | `equity_financial_ttm` | `financial_ttm.parquet` 共 `17,508` 行，`revenue_ttm = 0` 非空、`net_profit_ttm = 0` 非空、`eps_ttm = 18` 非空、8Q 稳定性列 `0` 非空（`equity_financial_raw/2026.parquet` 仅含 `2026-03-31`/`06-30`/`09-30` 三期） | 单年冷启动缺 `start_year - 2` 基期季度致单季差分与 8Q 窗口全空；提级进 Batch A 预拉前 2 年基期并加核心列非空率门禁 |
+| E4 | `equity_daily` & `etf_daily` 涨跌停接口与规则边界（`stk_limit` / `etf_limit` 实探） | ① 股票 `stk_limit`（`2007-01-04` 起）在 2026 湖 `1,288,481` 行 `0` 空值，`2026-07-06` 后主板 ST（`16,438` 行）已切 10%，但 `limit_rule` 仍标 `st_5pct`；新股无涨跌幅期返回 `99999.99`/`99999.999` 哨兵。<br>② **生产代理实测 `etf_limit` 可用**：单日（`2026-12-18`）返回 `2,256` 只 ETF `0.001` 元精确涨跌停价，**统一历史起点为 `2019-06-26`**（`510050.SH`/`510300.SH`/`159915.SZ` 均自 `20190626` 起，`stk_limit` 对 ETF 返回 `0` 行），而当前 `etf_daily` 未落盘涨跌停列 | **股票与 ETF 统一采用“上游接口精确价优先 + 本地规则历史回填 + 全量落库 + 规则旁路校验”**：`etf_daily` 补齐落盘 `up_limit`/`down_limit`/`limit_rule`/`limit_source`/`is_limit_up`/`is_limit_down`（`2019-06-26` 起取 `etf_limit` 标 `"exchange"`，之前由本地 `0.001` 元规则回填标 `"rule_fallback"`，重叠期全量双向核验）；股票 `equity_daily` 同样补充 `limit_source`、清洗 `>=9999` 无涨跌幅哨兵并更新 `2026-07-06` `main_st_10pct` |
+| E5 | `equity_financial_raw` 资产负债表 | 入湖写 `statement_type = "balance"`，读侧 `_STATEMENT_KEYS` 过滤 `"balancesheet"`，历史资产负债表查询 100% 返回空 | 统一规范为 `"balance"`（读侧兼容旧值） |
+| E6 | `equity_earnings_events` & `smart_pledge_margin` 量纲 | 湖内 `net_profit_chg_min` 已乘 `0.01` 存小数，但 `panel_builder` 阈值写 `-50.0`（漏判 99.4%）；`pledge_ratio` 未乘 `0.01` 存 `0..100`，触发 `pledge_ratio.yml <= 1` 永久降级（`9,664` 行 `> 1.0`） | 阈值改为 `-0.50`；`pledge_ratio` 统一存小数 `0..1`，仅在 HTTP 展示层转百分比 |
+| E7 | `etf_daily` 货基溢价率与 QDII 净值 PIT | `26` 只货基 ETF 共 `2,719` 行 `\|nav_premium_rate\| > 500%`（百元市价 vs `1.0` 净值）；QDII `nav_available_date` 用日历天 `+2d` 致 `1,978` 行落周末；境内 `fund_nav` 官方 `20:30` 更新晚于 `20:15` Wave 2 | 货基溢价率按百份净值修正或置空；境内与跨境 ETF 净值及公告类统一按实盘首次可得槽位收紧至 `PRE_OPEN(next_trading_day)` |
+| E8 | `smart_industry_flow` vs 申万行业 & `net_amount_rate` | `panel_builder` 用申万一级名称直连同花顺 90 行业名称（仅 7 个重名）；`equity_moneyflow.net_amount_rate` 写死 `None` | `net_amount_rate = net_mf_amount / amount`；`eq.industry_net_amount` 改按申万 PIT 成分股聚合 `equity_moneyflow` |
+| E9 | `stock_daily.yml` 假性降级与 2026 部分表覆盖缺口 | `amount >= close * volume` 误伤 `602,745` 行正常交易日线；`_DEFAULT_BOOTSTRAP_DATASETS` 漏 5 表致 2026 湖内 `holder_trade` 0 行、`top_list_inst` 1 天、`industry_flow` 4 天、`cyq_perf` 2 天、`holder_number` 仅 12-12 起 | 修正 VWAP `[low, high]` 区间规则；补齐 26 表完整冷启动清单与覆盖/非空率验收矩阵 |
+| E10 | `macro_us_fred` ALFRED 增量与多版本去重 | Wave 4 35 天 `observation_start` 漏月/季频新发与修订；`output_type=1` 传窄 `realtime_start` 会截断旧观测生成伪版本；`NFCI` 与 IMF 商品读回 18× 重复版本；日频美债 H.15 次日才发 | 采用 `vintagedates` 变更探针 + `output_type=1` `1776-07-04` 未截断替换；全序列拉真实 `realtime_start` 并在读侧统一按 `(indicator_code, obs_date)` 取最新可见版本去重 |
+| E11 | 申万一/二/三级行业 `sw_daily` 与 `index_classify` 生产代理实探 | 单次 `sw_daily(trade_date="20261218")` **1 次请求直接返回 `439` 条全层级申万指数**（`SW2021` `L1` `31/31`、`L2` `124/134`、`L3` `259/346`），含 OHLCV + `pe`/`pb`/`total_mv`/`float_mv`，L1/L2/L3 历史起点均为 **`2012-08-01`**（15 年全量仅 ~153 万行 / ~25 MB） | 0 额外请求全量落库 L1/L2/L3 申万指数（标注 `SW_L1`/`SW_L2`/`SW_L3`）：L1 用于风险中性化与组合行业上限，L2 用于中观景气轮动与行业 ETF 映射，L3 用于同行估值对标 |
+
+## 2. 接缝 3 验收标准：26 表覆盖与核心列预期非空率（Non-Null SLA）基线矩阵
+
+Batch A/B/C 收官及任何年度回补签收时，除 `doctor_ok=true` 与主键唯一外，2026（及回补年份）物理分区必须同时满足以下**行数覆盖与核心列非空率下限**（消灭“表非空但核心因子列 100% NULL”的静默盲区）：
+
+| 序号 | `dataset_key` | 2026 预期覆盖基线 | 核心非空列与最低非空率 SLA |
+| --- | --- | --- | --- |
+| 1 | `equity_daily` | 全年全部开市日，日均 $\ge 5,100$ 行，沪/深/北三市均 $\ge 85\%$ 在市主档 | `close`, `adj_factor`（交易行 $\ge 99.9\%$）, `up_limit`/`down_limit`（交易行 $\ge 99.9\%$）, `board`（规范英文枚举 100%） |
+| 2 | `equity_daily_basic` | 全年全部开市日，与 `equity_daily` 交易行覆盖对齐 $\ge 99\%$ | `total_mv`, `circ_mv`, `turnover_rate_f` $\ge 99\%$；盈利股 `pe_ttm`/`pb` $\ge 95\%$ |
+| 3 | `equity_moneyflow` | 全年全部开市日（权限具备时），覆盖在交易股票 $\ge 95\%$ | `net_amount`, `net_amount_rate`（非停牌行 $\ge 99\%$） |
+| 4 | `equity_cyq_perf` | 全年全部开市日（权限具备时），覆盖在交易股票 $\ge 95\%$ | `winner_rate`, `cost_50pct`, `weight_avg` $\ge 99\%$ |
+| 5 | `equity_financial_raw` | 含 `start_year - 2` 基期在内全部报告期，三表（`income`/`balance`/`cashflow`）齐全 | `income.total_revenue`/`n_income` $\ge 98\%$，`balance.total_assets`/`total_hldr_eqy_exc_min_int` $\ge 98\%$，`cashflow.n_cashflow_act` $\ge 95\%$ |
+| 6 | `equity_financial_ttm` | 覆盖全部已披露满 4 季在市股票（$\ge 5,000$ 只） | **`revenue_ttm`, `net_profit_ttm`, `roe_ttm` $\ge 90\%$**；满 8 季标的 8Q 稳定性列 $\ge 80\%$ |
+| 7 | `equity_earnings_events` | 覆盖年内全部业绩预告（`forecast`）与快报（`express`）披露期 | `event_type`, `end_date`, `ann_date` 100%；预告行 `net_profit_chg_min`/`max` $\ge 90\%$ |
+| 8 | `smart_limit_list` | 全年全部开市日（不含 ST，仅触板明细辅助） | `limit_type` 100% 非空；涨停行（`U`）`fd_amount` $\ge 95\%$ |
+| 9 | `smart_top_list_inst` | 全年全部开市日（全年累计 $\ge 15,000$ 行） | `side`, `exalter` 100%，`net_buy` $\ge 99\%$ |
+| 10 | `smart_industry_flow` | 全年全部开市日（日均 $\approx 90$ 同花顺行业行） | `industry`, `net_amount`, `pct_change` $\ge 99\%$ |
+| 11 | `smart_pledge_margin` | 两融覆盖全部开市日（日均 $\ge 3,000$ 行），质押覆盖全部周度快照 | 两融行 `rzye`/`rzmre` $\ge 99\%$；质押行 `pledge_ratio`（`0..1` 小数）$\ge 99\%$ |
+| 12 | `smart_share_float` | 覆盖年内已公告及未来 1 年已公告解禁批次 | `ann_date`, `float_date`, `float_share` $\ge 99\%$ |
+| 13 | `smart_repurchase` | 覆盖年内全部回购预案/实施/完成公告 | `ann_date`, `proc` 100%；金额或数量至少一项非空 $\ge 95\%$ |
+| 14 | `smart_holder_number` | 覆盖年内全部定期报告与临时披露股东户数（$\ge 20,000$ 行） | `ann_date`, `end_date`, `holder_num` 100% |
+| 15 | `smart_holder_trade` | 覆盖年内全部重要股东增减持计划与进展公告（2026 $\ge 4,500$ 行） | `ann_date`, `holder_name`, `in_de`, `close_date` 100%；`change_vol` $\ge 95\%$ |
+| 16 | `etf_daily` | 全年全部开市日，日均 $\ge 900$ 只活跃场内 ETF | `close`, `fund_adj`, `up_limit`, `down_limit`, `limit_source` $\ge 99.5\%$；已过可见日行 `unit_nav`, `fund_share` $\ge 95\%$；货基无 `>100%` 伪溢价 |
+| 17 | `etf_dividend` | 覆盖年内全部场内 ETF 分红公告 | `ann_date`, `ex_date`, `div_cash` $\ge 95\%$ |
+| 18 | `index_daily` | 全年开市日覆盖 9 核心宽基 + 申万一/二/三级（`439` 条 `SW_L1`/`SW_L2`/`SW_L3`）+ 海外核心指数 | `close`, `pct_change` $\ge 99.9\%$ |
+| 19 | `index_weights` | 每月覆盖核心宽基指数成分权重 | `weight` 100% 非空，单指数单期权重和 $\in [0.95, 1.05]$ |
+| 20 | `index_valuation` | 全年开市日覆盖核心宽基（含 `000852.SH`/`000688.SH`）及申万一/二/三级估值 | `pe_ttm`（或申万 `pe`）, `pb` $\ge 98\%$ |
+| 21 | `index_futures_basis` | 全年开市日覆盖 `IF`/`IC`/`IM`/`IH` 四品种 | `futures_settle`（或回落 `close`）, `spot_close`, `basis`, `days_to_expiry` 100% |
+| 22 | `macro_us_fred` | 覆盖全部注册美宏序列（含新增 `T5YIFR`/`INDPRO`/`RSAFS` 共 60 项），月/季频含最新已发月份 | `obs_date`, `realtime_start`, `value`（非撤回行）100%，单 `QueryClock` 下 `(indicator_code, obs_date)` 0 重复 |
+| 23 | `macro_cn_macro` | 覆盖中债收益率曲线（开市日）+ 月频 CPI/PPI/PMI/M1/M2/社融 + 日频 SHIBOR/两融汇总 | `obs_date`, `available_date`, `value` 100%，无周六/假日伪顺延行 |
+| 24 | `macro_fx_commodity` | 全年海外交易日覆盖 6 汇率 + 金银现货 | `close` 100% |
+| 25 | `ref_dividend` | 覆盖年内全部股票分红送转预案与实施公告 | 实施行 `ex_date`, `imp_ann_date` 100%，周度 `eltdx` 抽样对账 0 未解释差异 |
+| 26 | `ref_industry_member` | 覆盖全市场 A 股申万行业半开区间，当前在市股票分类覆盖率 $\ge 98\%$ | `industry_code`, `industry_name`, `effective_from` 100% |
