@@ -1,7 +1,7 @@
 # local-213 · Batch A（P0）：`smart_holder_trade` 端到端闭环、实盘 12 项 P0 一次性止血与“回测=实盘可得”可见性对齐
 
 - 本地 ID：`local-213`
-- 状态：`ready-for-agent`
+- 状态：进行中（T1.1–T1.10 代码、契约、DQ 规则与测试已完成并合入 `main`；待执行合并后 T1.11 本机 2026 数据湖重刷与 SLA 矩阵签收）
 - 标签：`ready-for-agent`
 - 负责人：未认领
 - 父票：[local-212](local-212.md)
@@ -139,45 +139,45 @@
 ## 细化执行任务与原子验收清单
 
 ### T1.1 · `smart_holder_trade` 数据层 6 列主键与原生保真入湖
-- [ ] 修改 `packages/data/src/ditto_data/sources/tushare/adapters/smart_money_v2.py`：`fetch_holder_trade` 请求字段增补 `begin_date,close_date,cur_stage`，更新 `_HOLDER_TRADE_SCHEMA`。
-- [ ] 修改 `packages/data/src/ditto_data/lake/layout.py` 与 `schemas.py`：主键更新为 6 列，将 `begin_date` 加入 `NULLABLE_PK_COLUMNS["smart_holder_trade"]`，确认增量写入 anti-join 开启 `nulls_equal=True`。
-- [ ] 修改 `packages/data/src/ditto_data/services/_lake_v2_fetchers.py`（`fetch_smart_holder_window`）与 `lake_v2_runtime.py`：接入 `_normalize_ts_codes_with_aliases`、过滤空必填键并计数、仅去逐字完全重复行、将 `smart_holder_trade` 加入 `_DEFAULT_BOOTSTRAP_DATASETS`。
+- [x] 修改 `packages/data/src/ditto_data/sources/tushare/adapters/smart_money_v2.py`：`fetch_holder_trade` 请求字段增补 `begin_date,close_date,cur_stage`，更新 `_HOLDER_TRADE_SCHEMA`。
+- [x] 修改 `packages/data/src/ditto_data/lake/layout.py` 与 `schemas.py`：主键更新为 6 列，将 `begin_date` 加入 `NULLABLE_PK_COLUMNS["smart_holder_trade"]`，确认增量写入 anti-join 开启 `nulls_equal=True`。
+- [x] 修改 `packages/data/src/ditto_data/services/_lake_v2_fetchers.py`（`fetch_smart_holder_window`）与 `lake_v2_runtime.py`：接入 `_normalize_ts_codes_with_aliases`、过滤空必填键并计数、仅去逐字完全重复行、将 `smart_holder_trade` 加入 `_DEFAULT_BOOTSTRAP_DATASETS`。
 - **完成判据**：注入同一股东同日“1 条减持计划（`begin_date=NULL`）+ 2 条分日实际成交”及同页重复行样本，L1 校验 0 拒写，落盘精确保留 3 条业务行。
 
 ### T1.2 · `smart_holder_trade` 权威阶段分类、跨栈契约与前端渲染闭环
-- [ ] 新建 `packages/data/src/ditto_data/lake/holder_trade.py`：实现 `classify_holder_trade_stage`（按 D1 四级真值表）与 `filter_active_reduction_risk`。
-- [ ] 更新 `capital_store.py`、`packages/features/src/ditto_features/panel/panel_builder.py`、`calendar_workspace.py`、`instrument_risk_profile.py`、`today_summary.py`。
-- [ ] 更新 HTTP DTO（`models/markets_v2.py` / `api/routes/instrument_risk.py`），严格按 `ditto-contract-pipeline` 顺序执行 OpenAPI 导出 → Web schema/transport 生成 → 更新 `apps/web` 中 `instrument-meta-strip.tsx` 与 `instrument-fundamentals-view.tsx` 唯一 `key` 及阶段徽章。
+- [x] 新建 `packages/data/src/ditto_data/lake/holder_trade.py`：实现 `classify_holder_trade_stage`（按 D1 四级真值表）与 `filter_active_reduction_risk`。
+- [x] 更新 `capital_store.py`、`packages/features/src/ditto_features/panel/panel_builder.py`、`calendar_workspace.py`、`instrument_risk_profile.py`、`today_summary.py`。
+- [x] 更新 HTTP DTO（`models/markets_v2.py` / `api/routes/instrument_risk.py`），严格按 `ditto-contract-pipeline` 顺序执行 OpenAPI 导出 → Web schema/transport 生成 → 更新 `apps/web` 中 `instrument-meta-strip.tsx` 与 `instrument-fundamentals-view.tsx` 唯一 `key` 及阶段徽章。
 - **完成判据**：`task check-contract` 全绿；前端 Vitest 渲染同股东同日多事件 0 React duplicate-key warning；`plan_summary` 绝不被重复统计。
 
 ### T1.3 · 板块码中文规范化 + 股票/ETF 物理涨跌停双轨落库（含 `2026-07-06` 主板 ST 10% 与 `etf_limit`）
-- [ ] 在 `packages/data` 落地单一权威 `normalize_cn_equity_board`，串联主档播种、Wave 1 主档刷新与 `fetch_equity_daily_dates`；拉齐 `tradable_mask.py` 与 `position_sizing.py` `"bse"` 枚举。
-- [ ] 更新 `schemas.py`：为 `equity_daily` 新增 `limit_source`，为 `etf_daily` 新增 `up_limit`、`down_limit`、`limit_rule`、`limit_source`、`is_limit_up`、`is_limit_down`。
-- [ ] 实现 D2 股票涨跌停分段规则与哨兵清洗（`up_limit >= 9999.0` → `"unrestricted"`；`>= 2026-07-06` 主板 ST → `"main_st_10pct"`；补 `302`/`689` 前缀；`<2007` 规则回填）。
-- [ ] 在 Tushare ETF 适配器新增 `fetch_etf_limit`（`etf_limit`，页宽 `5000`），在 `fetch_etf_daily_dates` 实现 `2019-06-26+` 接口优先 + `<2019-06-26` `Decimal('0.001')` 规则回填 + 重叠窗口逐行双轨互验（偏离 `> 1 tick` 记 `PRICE_LIMIT_RULE_DIVERGENCE`）。
+- [x] 在 `packages/data` 落地单一权威 `normalize_cn_equity_board`，串联主档播种、Wave 1 主档刷新与 `fetch_equity_daily_dates`；拉齐 `tradable_mask.py` 与 `position_sizing.py` `"bse"` 枚举。
+- [x] 更新 `schemas.py`：为 `equity_daily` 新增 `limit_source`，为 `etf_daily` 新增 `up_limit`、`down_limit`、`limit_rule`、`limit_source`、`is_limit_up`、`is_limit_down`。
+- [x] 实现 D2 股票涨跌停分段规则与哨兵清洗（`up_limit >= 9999.0` → `"unrestricted"`；`>= 2026-07-06` 主板 ST → `"main_st_10pct"`；补 `302`/`689` 前缀；`<2007` 规则回填）。
+- [x] 在 Tushare ETF 适配器新增 `fetch_etf_limit`（`etf_limit`，页宽 `5000`），在 `fetch_etf_daily_dates` 实现 `2019-06-26+` 接口优先 + `<2019-06-26` `Decimal('0.001')` 规则回填 + 重叠窗口逐行双轨互验（偏离 `> 1 tick` 记 `PRICE_LIMIT_RULE_DIVERGENCE`）。
 - **完成判据**：单测覆盖 `2026-07-01`（主板 ST 5%）与 `2026-07-09`（主板 ST 10%）、新股 `99999.99` 哨兵、`2018` vs `2026` ETF 物理涨跌停落盘及双轨互验告警。
 
 ### T1.4 · “未知 ≠ 否”三态防呆（`stock_st` → `bak_basic` → `namechange`）与伴随表覆盖率硬门禁
-- [ ] 修改 `_attach_stock_st_flags`：未覆盖交易日在 `2016+` 自动回退 `bak_basic(trade_date)`（记 L3 告警），在 `<2016` 或仍缺失时强制回退 `namechange` 半开区间 PIT 判定。
-- [ ] 在 `fetch_equity_daily_dates` 增加交易行 `adj_factor >= 99%` 与受限行 `up_limit >= 99%` 硬门禁。
-- [ ] 在 `panel_builder.py` 增加排雷依赖表水位/非空表守卫；将 `schemas.py` `validate_and_align_frame` 升级为 `strict=True` 强转型 + 核心枚举值域 L1 校验；在 `package_hygiene.py` 上线 `DittoError` 继承白名单棘轮与禁新增 `*_v2/*_v3` 模块静态检查。
+- [x] 修改 `_attach_stock_st_flags`：未覆盖交易日在 `2016+` 自动回退 `bak_basic(trade_date)`（记 L3 告警），在 `<2016` 或仍缺失时强制回退 `namechange` 半开区间 PIT 判定。
+- [x] 在 `fetch_equity_daily_dates` 增加交易行 `adj_factor >= 99%` 与受限行 `up_limit >= 99%` 硬门禁。
+- [x] 在 `panel_builder.py` 增加排雷依赖表水位/非空表守卫；将 `schemas.py` `validate_and_align_frame` 升级为 `strict=True` 强转型 + 核心枚举值域 L1 校验；在 `package_hygiene.py` 上线 `DittoError` 继承白名单棘轮与禁新增 `*_v2/*_v3` 模块静态检查。
 - **完成判据**：模拟 `stock_st` 返回 0 行时 ST 标的仍被准确识别为 `is_st=True`；`adj_factor` 半截返回或枚举列注入非法中文/脏数字串时写入被 L1 fail-closed 拦截；`smart_holder_trade` 空表时排雷掩码显式报错/降级而不静默放行。
 
 ### T1.5 · 财报冷启动 `[start_year - 2, start_year - 1]` 8 季预拉与 Non-Null SLA 门禁
-- [ ] 修改 `lake_v2_runtime.py` 与 `_lake_v2_extended_fetchers.py`：冷启动自动前置拉取 `start_year - 2` 起 8 个基期报告期并馈入 `financial_ttm.py`。
-- [ ] 在 `lake_dq_gate.py` 与 `doctor_v2.py` 落地 `EXPECTED_NON_NULL_SLAS` 校验器。
+- [x] 修改 `lake_v2_runtime.py` 与 `_lake_v2_extended_fetchers.py`：冷启动自动前置拉取 `start_year - 2` 起 8 个基期报告期并馈入 `financial_ttm.py`。
+- [x] 在 `lake_dq_gate.py` 与 `doctor_v2.py` 落地 `EXPECTED_NON_NULL_SLAS` 校验器。
 - **完成判据**：仅执行单年 `start_year=2026` 冷启动测试时，`2024–2025` 基期自动预拉，`2026` Q1 `revenue_ttm`/`net_profit_ttm`/8Q 稳定性列非空率达标；人为注入全空 `revenue_ttm` 分区时 Doctor 与 DQ 门禁立即标红拦截。
 
 ### T1.6 & T1.7 · 财务/预减/质押量纲、货基 ETF 溢价率与申万 PIT 行业资金流修复
-- [ ] 对齐资产负债表 `statement_type="balance"`（读侧兼容 `"balancesheet"`）+ L1 枚举校验；`_EARNINGS_SEVERE_DROP_PCT = -0.50`；`pledge_ratio * 0.01` 小数入湖、路由层转百分比；**修复 `ref_dividend.base_share * 10_000.0` 万股转股**；货基 ETF 百元报价溢价率按 D5 规则归一。
-- [ ] 修复 `equity_moneyflow.net_amount_rate` 真实计算；重构 `panel_builder._attach_industry_flow` 基于当日申万 PIT 归属聚合个股 `net_amount`。
+- [x] 对齐资产负债表 `statement_type="balance"`（读侧兼容 `"balancesheet"`）+ L1 枚举校验；`_EARNINGS_SEVERE_DROP_PCT = -0.50`；`pledge_ratio * 0.01` 小数入湖、路由层转百分比；**修复 `ref_dividend.base_share * 10_000.0` 万股转股**；货基 ETF 百元报价溢价率按 D5 规则归一。
+- [x] 修复 `equity_moneyflow.net_amount_rate` 真实计算；重构 `panel_builder._attach_industry_flow` 基于当日申万 PIT 归属聚合个股 `net_amount`。
 - **完成判据**：资产负债表查询返回非空；预减 `-60%`（湖值 `-0.60`）准确触发剔除；质押率落盘 `0..1` 且 DQ 0 误告警；货基 ETF `|nav_premium_rate| < 0.02` 或 `None`；`eq.industry_net_amount` 31 个申万一级行业 100% 匹配非空。
 
 ### T1.8 ～ T1.10 · `PRE_OPEN` 可见性收紧、中债解耦、DQ 规则修正与 FRED `vintagedates` 无伪版本同步
-- [ ] 修改 `query_service.py` 与 `layout.py`：将公告类、境内 ETF 净值/当日溢价率与 `index_valuation` 统一收紧为 `PRE_OPEN(next_trading_day)`；更新 `@pytest.mark.pit` 套件。
-- [ ] 修改 `_fetch_cn_macro_day`：`wave1` 无中债时优雅顺延或 `optional_skip`；非交易日/`weekly` 将中债目标日截断至 `prev_or_same_open_date`。
-- [ ] 更新 `stock_daily.yml`、`etf_daily.yml`、`index_daily.yml` 成交额区间 `[low*vol*0.99, high*vol*1.01]` 与板块涨跌幅/零成交豁免规则。
-- [ ] 重构 FRED 适配器与 `macro_regime.py`：全序列真实 `realtime_start`、**全部 `%` 计价序列入湖统一乘 `0.01` 存 `decimal_rate` 小数**、`vintagedates` 门控 `1776-07-04` 未截断替换、读侧全序列按 `(indicator_code, obs_date)` 最新版本去重、增补 `T5YIFR`/`INDPRO`/`RSAFS`（不加 `CBBTCUSD`/`CBETHUSD`）并补充 H.15 / H.4.1 / H.10 `@pytest.mark.pit` 回归测试。
+- [x] 修改 `query_service.py` 与 `layout.py`：将公告类、境内 ETF 净值/当日溢价率与 `index_valuation` 统一收紧为 `PRE_OPEN(next_trading_day)`；更新 `@pytest.mark.pit` 套件。
+- [x] 修改 `_fetch_cn_macro_day`：`wave1` 无中债时优雅顺延或 `optional_skip`；非交易日/`weekly` 将中债目标日截断至 `prev_or_same_open_date`。
+- [x] 更新 `stock_daily.yml`、`etf_daily.yml`、`index_daily.yml` 成交额区间 `[low*vol*0.99, high*vol*1.01]` 与板块涨跌幅/零成交豁免规则。
+- [x] 重构 FRED 适配器与 `macro_regime.py`：全序列真实 `realtime_start`、**全部 `%` 计价序列入湖统一乘 `0.01` 存 `decimal_rate` 小数**、`vintagedates` 门控 `1776-07-04` 未截断替换、读侧全序列按 `(indicator_code, obs_date)` 最新版本去重、增补 `T5YIFR`/`INDPRO`/`RSAFS`（不加 `CBBTCUSD`/`CBETHUSD`）并补充 H.15 / H.4.1 / H.10 `@pytest.mark.pit` 回归测试。
 - **完成判据**：`task pit` 全绿（验证 `POST_CLOSE(D)` 不可见 `D` 日公告/境内 ETF 净值/`index_valuation`，`PRE_OPEN(D+1)` 立即可见；FRED 增量同步不产生窄窗伪版本且 `NFCI` 零重复行）。
 
 ### T1.11 · 合并发布后的本机 2026 数据湖全量止血与 26 表 SLA 矩阵签收（合并后执行）
@@ -193,3 +193,13 @@
 
 - **授权说明**：T1.1–T1.10 为代码、契约、DQ 规则与测试变更；T1.11 涉及本机真实数据湖写入与常驻服务发布切换，在 PR-A 合并后执行。
 - **必过本地与远端门禁**：`task pit`、`task check-contract`、`task verify-push`、三轴独立审查（Standards / Spec / Correctness）零阻断、远端 `CI gate` + `Deep CI gate` 全绿合入 `main`、T1.11 实机矩阵签收通过后解锁 [local-214](local-214.md)。
+
+---
+
+## 交接记录
+
+### 2026-12-19 · T1.1–T1.10 代码/契约/测试交付完成（同批含 `local-169`）
+- **分支**：`codex/local-213-batch-a-lake-v2-p0`（基线 `main@9a80db860`）
+- **已完成**：T1.1–T1.10 全部代码、OpenAPI 契约与 Web 生成物、三轴独立审查（Standards / Spec / Correctness）修复与回归测试，以及同批微修复 `local-169`。
+- **本地验证**：`task fmt-check`、`task lint`、`task type-all`、`task arch-check`、`task harness-validate`、`task harness-test`（71/71）、`task tooling-test`（112 Python + 2 Node）、`task check-contract`、`task web-quality`、`task pit`（430/430）及 `task verify-push -- --full`（含 9/9 system E2E 车道）全部通过。
+- **未决项**：待 PR 合并到 `main` 后，执行 **T1.11**（切换本机 `org.ditto.workstation` release、执行 2024–2025 财报基期补拉与 2026 全 26 表止血重刷、通过 26 表 SLA 矩阵与核心热备签收），签收后关闭本票并解锁 [local-214](local-214.md)。

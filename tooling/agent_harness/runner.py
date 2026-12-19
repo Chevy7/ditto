@@ -200,6 +200,7 @@ def verification_commands(
         "docs": [],
         "skills": [["task", "harness-validate"]],
         "web": [["task", "web-static-check"], ["task", "web-test"]],
+        "full": [["task", "check"], ["task", "test-system"], ["task", "pit"]],
     }
     if level in direct:
         return direct[level]
@@ -764,11 +765,23 @@ def _run_pre_push(root: Path, stdin_text: str, base_ref: str) -> int:
     for note in notes:
         report(note)
     if not cmds:
-        report("no explicit verification owed for this range.")
+        if not paths and not notes:
+            report(
+                "no changed paths; no checks were run "
+                "(use `task verify-push -- --full` to run the full ladder)."
+            )
+        else:
+            report(
+                "no explicit verification owed for this range "
+                "(use `task verify-push -- --full` to run the full ladder)."
+            )
         return 0
     for cmd in cmds:
         report(f"   {' '.join(cmd)}")
-    report("run `task verify-push` before requesting review")
+    report(
+        "run `task verify-push` before requesting review "
+        "(or `task verify-push -- --full` for the full ladder)"
+    )
     return 0
 
 
@@ -780,33 +793,61 @@ def verify_paths(
     dry_run: bool = False,
     out_format: str = "text",
 ) -> int:
-    if not paths:
-        res = VerificationResult(True, "", (), "none")
-        _emit_res(
-            out_format, "verify-push", res, "pre-push: no changed paths; skipping."
+    if not paths and not full:
+        msg = (
+            "pre-push: no changed paths; no checks were run "
+            "(run `task verify-push -- --full` to execute the full ladder)."
         )
+        if dry_run:
+            dry_payload: dict[str, Any] = {
+                "ok": True,
+                "event": "verify-push",
+                "dry_run": True,
+                "scope": "none",
+                "mode": "skipped",
+                "steps": [],
+                "failures": [],
+            }
+            _emit(out_format, dry_payload, msg)
+        else:
+            res = VerificationResult(True, "", (), "none")
+            _emit_res(out_format, "verify-push", res, msg)
         return 0
-    level = pm.classify_diff(paths, root=root)
+    scope = pm.classify_diff(paths, root=root) if paths else "full"
+    run_level = "full" if full else scope
     if dry_run:
-        plan = None if full else affected_plan(level, paths, root=root)
+        plan = None if full else affected_plan(scope, paths, root=root)
         cmds = (
             [(s.label, s.command) for s in plan.steps]
             if plan
-            else [("", c) for c in verification_commands(level, paths, root=root)]
+            else [("", c) for c in verification_commands(run_level, paths, root=root)]
         )
         mode = "affected" if plan else "full"
         steps = [{"label": lb, "command": list(c)} for lb, c in cmds]
         head: dict[str, Any] = {"ok": True, "event": "verify-push", "dry_run": True}
-        payload = head | {"scope": level, "mode": mode, "steps": steps, "failures": []}
+        payload = head | {"scope": scope, "mode": mode, "steps": steps, "failures": []}
         lines = [f"  {f'{lb}: ' if lb else ''}{' '.join(c)}" for lb, c in cmds]
-        hdr = f"pre-push dry-run ({level}, {mode}): {len(lines)} step(s)"
+        hdr = f"pre-push dry-run ({scope}, {mode}): {len(lines)} step(s)"
         _emit(out_format, payload, "\n".join([hdr, *lines]))
         return 0
     fn = run_verification if full else run_affected_verification
-    res = fn(root, level, paths, out_format=out_format, event="verify-push")
+    res = fn(root, run_level, paths, out_format=out_format, event="verify-push")
     msg = "" if res.ok else res.summary
     _emit_res(out_format, "verify-push", res, msg, stderr=not res.ok)
     return int(not res.ok)
+
+
+def _resolve_verify_push_paths(
+    root: Path, base_arg: str | None, *, full: bool
+) -> list[str]:
+    try:
+        base = base_arg or default_base_ref(root)
+        branch_paths = branch_changed_paths(root, base)
+    except RuntimeError:
+        if not full:
+            raise
+        branch_paths = []
+    return sorted(set(branch_paths) | set(pm.changed_paths(root)))
 
 
 def _main_push(root: Path, args: argparse.Namespace) -> int:
@@ -814,10 +855,10 @@ def _main_push(root: Path, args: argparse.Namespace) -> int:
         payload = {"ok": True, "event": args.event, "skipped": True, "failures": []}
         _emit(args.format, payload, "pre-push: skipped via DITTO_SKIP_PRE_PUSH=1", True)
         return 0
-    base = args.base or default_base_ref(root)
     if args.event == "pre-push":
+        base = args.base or default_base_ref(root)
         return _run_pre_push(root, "" if sys.stdin.isatty() else sys.stdin.read(), base)
-    paths = sorted(set(branch_changed_paths(root, base)) | set(pm.changed_paths(root)))
+    paths = _resolve_verify_push_paths(root, args.base, full=args.full)
     return verify_paths(
         root, paths, full=args.full, dry_run=args.dry_run, out_format=args.format
     )

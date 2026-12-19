@@ -810,6 +810,74 @@ def test_pre_push_enforces_clean_worktree_head_identity_deletion_and_modes(
     check_pp(0, "non-plain file mode", "task check")
 
 
+def test_verify_push_full_runs_complete_ladder_on_detached_empty_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _ws(tmp_path)
+    base = _commit(root, "base")
+    # Simulate a detached release checkout directly on main (zero diff against main).
+    _git(root, "checkout", "-q", "--detach", base)
+    monkeypatch.chdir(root)
+    capsys.readouterr()
+
+    # 1. Empty range without --full must explicitly state that no checks were run
+    #    and provide the copy-pasteable `task verify-push -- --full` command.
+    assert rm.main(["--event", "verify-push"]) == 0
+    out_empty = capsys.readouterr().out
+    assert "no checks were run" in out_empty
+    assert "task verify-push -- --full" in out_empty
+
+    # Empty range dry-run without --full reports 0 steps in JSON.
+    assert rm.main(["--event", "verify-push", "--dry-run", "--format", "json"]) == 0
+    dry_empty = json.loads(capsys.readouterr().out)
+    assert [dry_empty["ok"], dry_empty["mode"], dry_empty["steps"]] == [
+        True,
+        "skipped",
+        [],
+    ]
+
+    # 2. Detached checkout + empty range + --full --dry-run lists the complete ladder.
+    assert rm.main(["--event", "verify-push", "--full", "--dry-run"]) == 0
+    dry_full_out = capsys.readouterr().out
+    assert "pre-push dry-run (full, full): 3 step(s)" in dry_full_out
+    assert "task check" in dry_full_out
+    assert "task test-system" in dry_full_out
+    assert "task pit" in dry_full_out
+
+    # 3. Detached checkout + empty range + --full actually executes all 3 commands.
+    executed: list[list[str]] = []
+
+    def _fake_exec(
+        commands: list[list[str]],
+        _root: Path,
+        _env: dict[str, str],
+        *,
+        out_format: str = "text",
+    ) -> rm.VerificationResult:
+        _ = out_format
+        executed.extend(list(c) for c in commands)
+        return rm.VerificationResult(True, "", (), "full")
+
+    monkeypatch.setattr(rm, "execute_commands", _fake_exec)
+    assert rm.main(["--event", "verify-push", "--full"]) == 0
+    assert executed == [["task", "check"], ["task", "test-system"], ["task", "pit"]]
+
+    # 4. Detached release checkout with NO local main/origin/main ref still runs --full.
+    _git(root, "branch", "-D", "main")
+    executed.clear()
+    assert rm.main(["--event", "verify-push", "--full"]) == 0
+    assert executed == [["task", "check"], ["task", "test-system"], ["task", "pit"]]
+
+    # 5. Docs-only diff + --full also escalates to the full 3-step ladder.
+    _git(root, "checkout", "-q", "-b", "main", base)
+    _git(root, "checkout", "-q", "-b", "docs-only")
+    (root / "README.md").write_text("# updated\n", "utf-8")
+    _commit(root, "docs")
+    executed.clear()
+    assert rm.main(["--event", "verify-push", "--full"]) == 0
+    assert executed == [["task", "check"], ["task", "test-system"], ["task", "pit"]]
+
+
 @pytest.mark.slow
 def test_real_repository_unified_tach_graph_and_web_related_tests() -> None:
     g = isc.load_module_graph(REPO_ROOT)

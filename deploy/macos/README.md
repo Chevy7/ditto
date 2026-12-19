@@ -9,6 +9,9 @@
    mise install
    task bootstrap
    task web-build
+   # 在游离发布检出（detached HEAD，零 diff）上显式执行完整验收阶梯：
+   # 不可只看退出码 0，须核对输出中实际打印并执行了 `$ task check`、`$ task test-system`、`$ task pit`
+   task verify-push -- --full
    ```
 2. 准备独立于仓库 checkout 的持久化目录：
    ```bash

@@ -1,7 +1,7 @@
 # local-212 · Data Lake v2 全 26 表数据保证加固、Tushare 规范对齐与 `smart_holder_trade` 治理总纲规格
 
 - 本地 ID：`local-212`
-- 状态：`ready-for-agent`
+- 状态：进行中（Batch A `local-213` T1.1–T1.10 代码/契约已实现并合入，待执行 T1.11 实机回补签收）
 - 标签：`ready-for-agent`
 - 负责人：未认领
 - 父票：无（2026-12-19 全库 26 表实盘与 Tushare 规范审计总纲规格）
