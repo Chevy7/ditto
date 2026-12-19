@@ -121,7 +121,9 @@ class TestSafeRuleExprParserAndBusinessChecker:
         with pytest.raises(_ExprParseError, match="Unexpected token"):
             _SafeRuleExprParser("close @ 10", {"close"})
 
-    def test_expression_missing_column_and_blank_expr_return_no_issue(self) -> None:
+    def test_expression_missing_column_fails_closed_and_blank_expr_is_noop(
+        self,
+    ) -> None:
         df = pl.DataFrame({"close": [10.0]})
         checker = BusinessChecker()
         issues = checker.check(
@@ -129,18 +131,20 @@ class TestSafeRuleExprParserAndBusinessChecker:
             [
                 {"rule": "expression", "name": "blank", "expr": "   "},
                 {"rule": "expression", "name": "non_str", "expr": None},
-                {
-                    "rule": "expression",
-                    "name": "missing_col",
-                    "expr": "nonexistent > 0",
-                },
-                {"rule": "expression", "name": "ohlc_missing", "expr": "high >= low"},
                 {"rule": "unknown_rule_type"},
-                {"rule": "range_check", "column": "missing_col", "min": 0},
-                {"rule": "no_zero_volume", "column": "missing_vol"},
             ],
         )
         assert issues == []
+
+        # local-214 D2.5: BusinessChecker rules fail closed on unknown columns.
+        for bad_rule in (
+            {"rule": "expression", "name": "missing_col", "expr": "nonexistent > 0"},
+            {"rule": "expression", "name": "ohlc_missing", "expr": "high >= low"},
+            {"rule": "range_check", "column": "missing_col", "min": 0},
+            {"rule": "no_zero_volume", "column": "missing_vol"},
+        ):
+            with pytest.raises(ValueError, match="unknown column"):
+                checker.check(df, [bad_rule])
 
     def test_range_and_ratio_bound_coercions_and_entity_date_combinations(self) -> None:
         # Direct coercion edge cases

@@ -62,8 +62,31 @@ DEFAULT_WAKEUP_INTERVAL_SECONDS: Final[int] = 60
 DEFAULT_DISK_PATROL_INTERVAL_MINUTES: Final[int] = 30
 DEFAULT_DISK_MIN_FREE_BYTES: Final[int] = 2 * 1024 * 1024 * 1024  # 2 GiB
 DEFAULT_HEARTBEAT_MAX_AGE_SECONDS: Final[int] = 180
-DEFAULT_MAX_AUTO_RETRIES: Final[int] = 2
-DEFAULT_RETRY_BACKOFF_SECONDS: Final[tuple[float, ...]] = (120.0, 300.0)
+DEFAULT_MAX_AUTO_RETRIES: Final[int] = 3
+DEFAULT_RETRY_BACKOFF_SECONDS: Final[tuple[float, ...]] = (300.0, 900.0, 1800.0)
+_WAVE1_CORE_DATASETS: Final[frozenset[str]] = frozenset(
+    {"equity_daily", "equity_daily_basic"}
+)
+
+
+def _wave1_failure_blocks_wave2(failed_datasets: object) -> bool:
+    """
+    Return whether a failed ``wave1`` blocks downstream ``wave2`` catch-up.
+
+    Per ``local-214`` D2.5: a non-core single-table failure in ``wave1`` (e.g.
+    ``index_futures_basis`` or ``macro_cn_macro``) does NOT block ``wave2``
+    after sleep wakeup; core price/valuation failures (``equity_daily`` /
+    ``equity_daily_basic``) or unknown/crashed wave1 runs (empty list) still
+    defer ``wave2``.
+    """
+    if not isinstance(failed_datasets, (list, tuple, set, frozenset)):
+        return True
+    normalized = {str(ds) for ds in failed_datasets if ds}
+    if not normalized:
+        return True
+    return bool(normalized & _WAVE1_CORE_DATASETS)
+
+
 _CLOCK_DRIFT_WAKEUP_SECONDS: Final[float] = 60.0
 _MAX_ALERT_DQ_ITEMS: Final[int] = 5
 _STATE_RETENTION_DAYS: Final[int] = DEFAULT_PRIOR_DAY_LOOKBACK_DAYS
@@ -294,6 +317,32 @@ def _wave_key(wave: str, target_date_iso: str) -> str:
     return f"{wave}::{target_date_iso}"
 
 
+def _collect_blocked_wave2_dates(
+    persisted: dict[str, Any],
+    blocked_keys: frozenset[tuple[str, str]],
+) -> set[str]:
+    """Collect target dates where a core wave1 failure still blocks wave2."""
+    blocked_dates: set[str] = set()
+    for bucket in (
+        persisted.get("failed_waves"),
+        persisted.get("retry_waves"),
+    ):
+        if not isinstance(bucket, dict):
+            continue
+        for state_key, entry in bucket.items():
+            if not isinstance(state_key, str) or "::" not in state_key:
+                continue
+            wave_name, target_iso = state_key.split("::", 1)
+            if wave_name != "wave1" or (wave_name, target_iso) not in blocked_keys:
+                continue
+            failed_ds = (
+                entry.get("failed_datasets") if isinstance(entry, dict) else None
+            )
+            if _wave1_failure_blocks_wave2(failed_ds):
+                blocked_dates.add(target_iso)
+    return blocked_dates
+
+
 class EmbeddedWaveScheduler:
     """In-process APScheduler 3.11 coordinator for Ditto's 4 daily waves."""
 
@@ -439,7 +488,7 @@ class EmbeddedWaveScheduler:
             self._run_scheduled_wave,
             trigger=CronTrigger(
                 day_of_week="sat",
-                hour=3,
+                hour=7,
                 minute=0,
                 timezone=SHANGHAI_TZ,
             ),
@@ -714,17 +763,15 @@ class EmbeddedWaveScheduler:
 
             outcomes: list[WaveExecutionOutcome] = []
             caught_up: list[str] = []
-            blocked_wave2_dates: set[str] = {
-                target_iso
-                for wave_name, target_iso in (failed_keys | cooling_down_keys)
-                if wave_name == "wave1"
-            }
+            blocked_wave2_dates = _collect_blocked_wave2_dates(
+                persisted, failed_keys | cooling_down_keys
+            )
             for wave, item_date in work_items:
                 item_iso = item_date.isoformat()
                 if wave == "wave2" and item_iso in blocked_wave2_dates:
                     logger.warning(
                         "Deferring dependent catch-up wave because upstream wave1 "
-                        "has not succeeded for target date",
+                        "failed on core datasets for target date",
                         event="scheduler_catchup_dependent_wave_deferred",
                         wave=wave,
                         target_date=item_iso,
@@ -741,7 +788,9 @@ class EmbeddedWaveScheduler:
                     outcomes.append(outcome)
                     caught_up.append(wave)
                     if wave == "wave1":
-                        if outcome.status == "failed":
+                        if outcome.status == "failed" and _wave1_failure_blocks_wave2(
+                            outcome.failed_datasets
+                        ):
                             blocked_wave2_dates.add(item_iso)
                         else:
                             blocked_wave2_dates.discard(item_iso)
@@ -918,6 +967,7 @@ class EmbeddedWaveScheduler:
                     "attempts": next_attempt,
                     "next_retry_at": next_retry_iso,
                     "last_error": outcome.error_message or "wave failed",
+                    "failed_datasets": list(outcome.failed_datasets),
                     "reason": reason,
                 }
                 retry_scheduled_at = next_retry_iso
@@ -929,6 +979,7 @@ class EmbeddedWaveScheduler:
                 "target_date": target_iso,
                 "failed_at": outcome.finished_at,
                 "error": outcome.error_message or "wave failed",
+                "failed_datasets": list(outcome.failed_datasets),
                 "reason": reason,
             }
             terminal_failure = True

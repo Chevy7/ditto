@@ -242,11 +242,20 @@ def list_visible_instrument_dq_anomalies(
 
 def latest_visible_etf_nav(
     history: Sequence[Mapping[str, object]],
+    *,
+    before_trade_date: date | None = None,
 ) -> tuple[date | None, float | None]:
     """Reverse-scan ascending ETF bars for latest visible ``(nav_as_of_date, nav)``."""
     for row in reversed(history):
         nav_d = row.get("nav_as_of_date")
+        nav_avail = row.get("nav_available_date")
         unit_nav = safe_float(row.get("unit_nav"))
+        if (
+            before_trade_date is not None
+            and isinstance(nav_avail, date)
+            and nav_avail >= before_trade_date
+        ):
+            continue
         if isinstance(nav_d, date) and unit_nav is not None and unit_nav > 0.0:
             return nav_d, unit_nav
     return None, None
@@ -260,7 +269,9 @@ def resolve_lagged_etf_premium(
     existing_lagged_premium: float | None,
 ) -> tuple[date | None, float | None]:
     """Resolve ``(nav_as_of_date, lagged_premium_rate)`` from PIT-visible ETF bars."""
-    nav_as_of, latest_unit_nav = latest_visible_etf_nav(history)
+    nav_as_of, latest_unit_nav = latest_visible_etf_nav(
+        history, before_trade_date=latest_trade_date
+    )
     lagged_prem = existing_lagged_premium
     if (
         lagged_prem is None

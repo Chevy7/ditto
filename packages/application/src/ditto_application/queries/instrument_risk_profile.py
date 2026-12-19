@@ -15,6 +15,10 @@ from ditto_data.lake.holder_trade import (
     filter_active_reduction_risk,
 )
 from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.services.capital_store import (
+    aggregate_share_float_by_unlock_date,
+    classify_and_dedup_repurchases,
+)
 from ditto_data.state.control_store import (
     DQAnomalyRow,
     InstrumentMasterRow,
@@ -599,6 +603,7 @@ class InstrumentRiskProfileQueryService:
         )
         if df.is_empty():
             return ()
+        df = aggregate_share_float_by_unlock_date(df)
         win_start = shift_date_clamped(clock.as_of_date, -window_days)
         win_end = shift_date_clamped(clock.as_of_date, window_days)
         filtered = df.filter(
@@ -709,6 +714,7 @@ class InstrumentRiskProfileQueryService:
         )
         if df.is_empty():
             return ()
+        df = classify_and_dedup_repurchases(df)
         events: list[RepurchaseEventView] = []
         for row in df.sort("ann_date", descending=True).to_dicts():
             ann_d = row.get("ann_date")

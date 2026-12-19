@@ -302,14 +302,26 @@ class BusinessChecker:
 
         return None
 
+    @staticmethod
+    def _raise_unknown_columns(
+        rule_name: str, missing: list[str] | set[str], available: list[str]
+    ) -> None:
+        missing_sorted = sorted(set(missing))
+        msg = (
+            f"BusinessChecker rule {rule_name!r} references unknown column(s): "
+            f"{missing_sorted} (available: {sorted(available)})"
+        )
+        raise ValueError(msg)
+
     def _check_positive(self, df: pl.DataFrame, rule: dict[str, Any]) -> DQIssue | None:
         """Check positive values (exempting exact volume==0 & O/H/L==0 placeholders)."""
         columns = rule.get("columns", [])
+        missing = [col for col in columns if col not in df.columns]
+        if missing:
+            self._raise_unknown_columns("positive", missing, df.columns)
         has_volume = "volume" in df.columns
 
         for col in columns:
-            if col not in df.columns:
-                continue
             if has_volume and col in {"open", "high", "low"}:
                 is_zero_vol_placeholder = (
                     (pl.col("volume") == 0.0) & (pl.col(col) == 0.0)
@@ -336,13 +348,16 @@ class BusinessChecker:
 
         return None
 
-    @staticmethod
+    @classmethod
     def _check_ohlc_consistency(
-        df: pl.DataFrame, rule: dict[str, Any]
+        cls, df: pl.DataFrame, rule: dict[str, Any]
     ) -> DQIssue | None:
         required_cols = ["open", "high", "low", "close"]
-        if not all(col in df.columns for col in required_cols):
-            return None
+        missing = [col for col in required_cols if col not in df.columns]
+        if missing:
+            cls._raise_unknown_columns(
+                str(rule.get("name", "ohlc_consistency")), missing, df.columns
+            )
         ohlc_bad = (
             (pl.col("high") < pl.col("open"))
             | (pl.col("high") < pl.col("close"))
@@ -400,7 +415,7 @@ class BusinessChecker:
             return None
 
         if parser.missing_columns:
-            return None
+            self._raise_unknown_columns(name, parser.missing_columns, df.columns)
 
         # Rows where expression evaluates to False violate the invariant
         # (null comparisons are skipped so nullable columns avoid false positives).
@@ -426,8 +441,10 @@ class BusinessChecker:
     def _check_range(self, df: pl.DataFrame, rule: dict[str, Any]) -> DQIssue | None:
         """Check absolute min/max and prior-close ratio bounds."""
         column = rule.get("column")
-        if not column or column not in df.columns:
+        if not column:
             return None
+        if column not in df.columns:
+            self._raise_unknown_columns("range_check", [str(column)], df.columns)
 
         dtype = df.schema[column]
         min_val = _coerce_range_bound(rule.get("min"), dtype)
@@ -545,7 +562,7 @@ class BusinessChecker:
         """Check no zero volume."""
         column = rule.get("column", "volume")
         if column not in df.columns:
-            return None
+            self._raise_unknown_columns("no_zero_volume", [str(column)], df.columns)
 
         zero_count = df.filter(pl.col(column) == 0).height
 
@@ -571,8 +588,11 @@ class BusinessChecker:
         self, df: pl.DataFrame, rule: dict[str, Any]
     ) -> DQIssue | None:
         """Check volume/amount consistency (amount positive when volume positive)."""
-        if "volume" not in df.columns or "amount" not in df.columns:
-            return None
+        missing = [col for col in ("volume", "amount") if col not in df.columns]
+        if missing:
+            self._raise_unknown_columns(
+                "volume_amount_consistency", missing, df.columns
+            )
 
         inconsistent = df.filter(
             (pl.col("volume") > 0) & (pl.col("amount") <= 0)

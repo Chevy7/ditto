@@ -1,0 +1,313 @@
+"""Application-layer unit tests for local-214 (catchup, doctor, B3, events)."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any, cast
+
+import polars as pl
+import pytest
+from ditto_application.data_lake_waves import WAVE_DEFINITIONS, WaveName
+from ditto_application.processes.execution._lake_backtest_provider import (
+    LakeMarketReader,
+    load_lake_cash_dividends,
+)
+from ditto_application.processes.execution.wave2_signal_automation import (
+    _load_daily_closes_by_date,
+)
+from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
+from ditto_application.processes.ingestion.wave_catchup import (
+    SHANGHAI_TZ,
+    WaveCatchupProbe,
+)
+from ditto_application.processes.ingestion.wave_scheduler import (
+    DataLakeWaveScheduler,
+    WaveTaskPayload,
+)
+from ditto_apps.jobs.scheduler import (
+    EmbeddedWaveScheduler,
+    SchedulerOptions,
+    WaveExecutionOutcome,
+)
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.schemas import LAKE_SCHEMAS
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_kernel.query_clock import QueryClock
+
+
+def _seed_calendar(store: StateControlStore, start: date, end: date) -> None:
+    days: list[tuple[date, bool]] = []
+    cur = start
+    while cur <= end:
+        days.append((cur, cur.weekday() < 5))
+        cur += timedelta(days=1)
+    store.upsert_trading_calendar("SSE", days)
+
+
+@pytest.mark.unit
+def test_t22_weekly_and_monthly_wakeup_catchup_and_non_core_wave1_unblock(
+    tmp_path: Path,
+) -> None:
+    """Weekend sleep catches weekly/monthly; non-core wave1 still allows wave2."""
+    store = StateControlStore(tmp_path / "state")
+    # 2026-06-06 is the first Saturday of June 2026!
+    _seed_calendar(store, date(2026, 6, 1), date(2026, 6, 15))
+    probe = WaveCatchupProbe(store)
+
+    assert WAVE_DEFINITIONS["weekly"].schedule_time_shanghai == "Sat 07:00"
+    assert "macro_us_fred" in WAVE_DEFINITIONS["weekly"].datasets
+    assert "macro_fx_commodity" in WAVE_DEFINITIONS["weekly"].datasets
+    assert "index_daily" in WAVE_DEFINITIONS["weekly"].datasets
+    assert WAVE_DEFINITIONS["wave2"].retries_failed_daily is True
+
+    # Monday 2026-06-08 09:00 after weekend sleep across First Sat 2026-06-06.
+    mon_0900 = datetime(2026, 6, 8, 9, 0, tzinfo=SHANGHAI_TZ)
+    plan = probe.plan_catchup(mon_0900)
+    assert ("weekly", date(2026, 6, 6)) in plan.catchup_items
+    assert ("monthly", date(2026, 6, 6)) in plan.catchup_items
+
+    # Non-core wave1 failure (index_futures_basis) must NOT defer same-day wave2!
+    clock = [datetime(2026, 6, 8, 21, 0, tzinfo=SHANGHAI_TZ)]
+    dispatched: list[tuple[WaveName, date]] = []
+
+    def _non_core_fail_runner(
+        wave: WaveName, target_date: date
+    ) -> WaveExecutionOutcome:
+        dispatched.append((wave, target_date))
+        iso = clock[0].isoformat()
+        if wave == "wave1" and target_date == date(2026, 6, 8):
+            return WaveExecutionOutcome(
+                wave=wave,
+                target_date=target_date.isoformat(),
+                status="failed",
+                started_at=iso,
+                finished_at=iso,
+                duration_ms=5.0,
+                failed_datasets=("index_futures_basis",),
+                error_message="index_futures_basis failed",
+            )
+        return WaveExecutionOutcome(
+            wave=wave,
+            target_date=target_date.isoformat(),
+            status="success",
+            started_at=iso,
+            finished_at=iso,
+            duration_ms=5.0,
+        )
+
+    sched = EmbeddedWaveScheduler(
+        state_root=tmp_path,
+        catchup_probe=probe,
+        wave_runner=_non_core_fail_runner,
+        clock=lambda: clock[0],
+        options=SchedulerOptions(auto_catchup=False, run_in_subprocess=False),
+    )
+    asyncio.run(sched.reconcile_due_waves(reason="wakeup"))
+    assert ("wave1", date(2026, 6, 8)) in dispatched
+    assert ("wave2", date(2026, 6, 8)) in dispatched
+
+
+@pytest.mark.unit
+def test_t22_wave_scheduler_selective_retry_skips_already_succeeded_tables(
+    tmp_path: Path,
+) -> None:
+    """Retry of partially failed wave skips already-ready datasets on target_date."""
+    store = StateControlStore(tmp_path / "state")
+    day = date(2026, 6, 12)
+    _seed_calendar(store, date(2026, 6, 1), date(2026, 6, 30))
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    reader = LakePartitionReader(tmp_path / "lake")
+
+    call_counts = {"index_daily": 0, "index_valuation": 0}
+    fail_val = [True]
+
+    def _index_daily_handler(d: date) -> WaveTaskPayload:
+        call_counts["index_daily"] += 1
+        return WaveTaskPayload(
+            frame=pl.DataFrame(
+                {
+                    "index_code": ["000300.SH"],
+                    "trade_date": [d],
+                    "market": ["CN"],
+                    "open": [4000.0],
+                    "high": [4010.0],
+                    "low": [3990.0],
+                    "close": [4005.0],
+                    "pre_close": [4000.0],
+                    "volume": [1e8],
+                    "amount": [1e11],
+                    "pct_change": [0.00125],
+                }
+            ),
+            partition_key=str(d.year),
+        )
+
+    def _index_val_handler(d: date) -> WaveTaskPayload:
+        call_counts["index_valuation"] += 1
+        if fail_val[0]:
+            raise RuntimeError("transient valuation error")
+        return WaveTaskPayload(
+            frame=pl.DataFrame(
+                {
+                    "index_code": ["000300.SH"],
+                    "trade_date": [d],
+                    "total_mv": [1e13],
+                    "float_mv": [8e12],
+                    "pe": [12.0],
+                    "pe_ttm": [12.5],
+                    "pb": [1.4],
+                    "turnover_rate": [0.005],
+                }
+            ),
+            partition_key="all",
+        )
+
+    scheduler = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        lake_reader=reader,
+        task_handlers={
+            "index_daily": _index_daily_handler,
+            "index_valuation": _index_val_handler,
+        },
+    )
+
+    # First run: index_daily succeeds, index_valuation fails.
+    r1 = scheduler.run_wave("wave1", target_date=day)
+    assert "index_valuation" in r1.failed_datasets
+    assert call_counts == {"index_daily": 1, "index_valuation": 1}
+
+    # Retry run: index_daily MUST NOT be re-fetched; only index_valuation retries!
+    fail_val[0] = False
+    r2 = scheduler.run_wave("wave1", target_date=day)
+    assert not r2.failed_datasets
+    assert call_counts == {"index_daily": 1, "index_valuation": 2}
+
+
+@pytest.mark.unit
+def test_t22_doctor_reconcile_catalog_repairs_drifted_checksum_and_watermark(
+    tmp_path: Path,
+) -> None:
+    """Doctor --reconcile-catalog repairs drifted checksums and watermarks."""
+    store = StateControlStore(tmp_path / "state")
+    lake_root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root)
+
+    df = pl.DataFrame(
+        {
+            "index_code": ["000300.SH"],
+            "trade_date": [date(2026, 6, 11)],
+            "market": ["CN"],
+            "open": [4000.0],
+            "high": [4010.0],
+            "low": [3990.0],
+            "close": [4005.0],
+            "pre_close": [4000.0],
+            "volume": [1e8],
+            "amount": [1e11],
+            "pct_change": [0.00125],
+        }
+    )
+    writer.write_partition("index_daily", df, partition_key="2026")
+
+    # Simulate power-loss drift: Parquet advances to 06-12 without catalog commit.
+    part_path = lake_root / "index" / "daily" / "2026.parquet"
+    df_updated = pl.concat(
+        [
+            df,
+            df.with_columns(pl.lit(date(2026, 6, 12)).alias("trade_date")),
+        ]
+    )
+    df_updated.write_parquet(part_path)
+
+    doctor = DataLakeDoctorV2(lake_reader=reader, control_store=store)
+    before = doctor.run()
+    assert before.ok is False
+    assert len(before.parquet_errors) >= 1
+
+    after = doctor.run(reconcile_catalog=True)
+    assert after.ok is True
+    assert not after.parquet_errors
+    wm = store.get_watermark("index_daily")
+    assert wm is not None
+    assert wm.latest_business_date == date(2026, 6, 12)
+    assert wm.row_count == 2
+
+
+@pytest.mark.unit
+def test_t22_b3_load_daily_closes_fails_closed_on_lake_query_exception() -> None:
+    """local-206 B3: lake_query.query error propagates instead of fake 0.0 drawdown."""
+
+    class _BrokenLake:
+        def query(self, dataset: str, **kwargs: Any) -> pl.DataFrame:
+            del kwargs
+            raise OSError(f"corrupt parquet in {dataset}")
+
+    with pytest.raises(OSError, match="corrupt parquet"):
+        _load_daily_closes_by_date(
+            cast(LakeQueryService, _BrokenLake()),
+            instrument_ids=[101],
+            start_date=date(2026, 6, 1),
+            end_date=date(2026, 6, 12),
+        )
+
+
+@pytest.mark.unit
+def test_t23_etf_dividend_backtest_loader_strictly_filters_implemented_only(
+    tmp_path: Path,
+) -> None:
+    """load_lake_cash_dividends(asset_class='etf') ignores non-'实施' proposals."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_calendar(store, date(2026, 6, 1), date(2026, 6, 30))
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=2001,
+                ts_code="510300.SH",
+                ticker="510300",
+                name="沪深300ETF",
+                asset_class="etf",
+                exchange="SSE",
+            )
+        ]
+    )
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    div_df = pl.DataFrame(
+        {
+            "instrument_id": [2001, 2001],
+            "ts_code": ["510300.SH", "510300.SH"],
+            "ann_date": [date(2026, 6, 5), date(2026, 6, 8)],
+            "div_proc": ["预案", "实施"],
+            "ex_date": [date(2026, 6, 10), date(2026, 6, 12)],
+            "record_date": [date(2026, 6, 9), date(2026, 6, 11)],
+            "pay_date": [date(2026, 6, 11), date(2026, 6, 15)],
+            "div_cash": [0.99, 0.05],
+        }
+    )
+    writer.write_partition("etf_dividend", div_df, partition_key="all")
+
+    lake_query = LakeQueryService(
+        cache=LakeHotCache(
+            reader=LakePartitionReader(tmp_path / "lake"), control_store=store
+        ),
+        control_store=store,
+    )
+    market = LakeMarketReader(lake_query=lake_query, control_store=store)
+    dists = load_lake_cash_dividends(
+        market,
+        asset_class="etf",
+        clock=QueryClock.post_close(date(2026, 6, 15)),
+        start=date(2026, 6, 1),
+        end=date(2026, 6, 30),
+        instrument_ids=[2001],
+    )
+    assert len(dists) == 1
+    assert dists[0].ex_date == date(2026, 6, 12)
+    assert float(dists[0].gross_per_share) == pytest.approx(0.05)
+    assert LAKE_SCHEMAS["etf_dividend"]["div_proc"] == pl.String

@@ -305,26 +305,39 @@ class LakeQueryService:
         frame: pl.DataFrame,
         clock: QueryClock,
     ) -> pl.DataFrame:
-        margin_rows = frame.filter(pl.col("record_type") == "margin")
-        other_rows = frame.filter(pl.col("record_type") != "margin")
+        # local-214 D2.4 & D3:
+        # - "margin" (margin_detail) & "pledge" (pledge_stat): visible at
+        #   PRE_OPEN(next_trading_day(trade_date)) to eliminate post-close/Friday leaks.
+        # - "margin_eligible" (margin_secs): pre-open eligible list visible at
+        #   PRE_OPEN(trade_date) (trade_date <= clock.as_of_date).
+        next_open_rows = frame.filter(pl.col("record_type").is_in(["margin", "pledge"]))
+        pre_open_rows = frame.filter(pl.col("record_type") == "margin_eligible")
+        other_rows = frame.filter(
+            ~pl.col("record_type").is_in(["margin", "pledge", "margin_eligible"])
+        )
 
-        visible_margin = (
-            self._apply_next_pre_open_filter(margin_rows, "trade_date", clock)
-            if not margin_rows.is_empty()
-            else margin_rows
-        )
-        visible_other = (
-            self._apply_event_visibility(other_rows, "trade_date", clock)
-            if not other_rows.is_empty()
-            else other_rows
-        )
-        if visible_margin.is_empty():
-            return visible_other
-        if visible_other.is_empty():
-            return visible_margin
-        return pl.concat([visible_margin, visible_other]).sort(
-            ["trade_date", "instrument_id"]
-        )
+        parts: list[pl.DataFrame] = []
+        if not next_open_rows.is_empty():
+            visible_next = self._apply_next_pre_open_filter(
+                next_open_rows, "trade_date", clock
+            )
+            if not visible_next.is_empty():
+                parts.append(visible_next)
+        if not pre_open_rows.is_empty():
+            visible_pre = pre_open_rows.filter(pl.col("trade_date") <= clock.as_of_date)
+            if not visible_pre.is_empty():
+                parts.append(visible_pre)
+        if not other_rows.is_empty():
+            visible_other = self._apply_event_visibility(
+                other_rows, "trade_date", clock
+            )
+            if not visible_other.is_empty():
+                parts.append(visible_other)
+        if not parts:
+            return frame.head(0)
+        if len(parts) == 1:
+            return parts[0].sort(["trade_date", "instrument_id"])
+        return pl.concat(parts).sort(["trade_date", "instrument_id"])
 
     @staticmethod
     def _financial_effective_ann_expr(frame: pl.DataFrame) -> pl.Expr:

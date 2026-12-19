@@ -1,6 +1,7 @@
 """Tests for BusinessChecker."""
 
 import polars as pl
+import pytest
 from ditto_data.quality.checkers.business import BusinessChecker
 from ditto_data.quality.quality_types import DQLevel, DQSeverity
 
@@ -240,10 +241,9 @@ class TestBusinessChecker:
             }
         ]
 
-        issues = self.checker.check(df, rules)
-
-        # Should only check close column, skip missing open
-        assert len(issues) == 0  # All close values are positive
+        # local-214 D2.5: missing column must fail closed instead of silent skip.
+        with pytest.raises(ValueError, match="unknown column"):
+            self.checker.check(df, rules)
 
     def test_check_volume_amount_consistency_pass(self) -> None:
         """Test volume/amount consistency check with valid data."""
@@ -308,10 +308,9 @@ class TestBusinessChecker:
             }
         ]
 
-        issues = self.checker.check(df, rules)
-
-        # Should skip check when columns are missing
-        assert len(issues) == 0
+        # local-214 D2.5: missing columns must fail closed instead of silent skip.
+        with pytest.raises(ValueError, match="unknown column"):
+            self.checker.check(df, rules)
 
     def test_all_five_formerly_silent_expression_rules_fire(self) -> None:
         """Verify all 5 YAML expression rules in config/default/dq_rules fire."""

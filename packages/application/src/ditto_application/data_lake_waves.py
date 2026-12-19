@@ -80,6 +80,7 @@ WAVE_DEFINITIONS: Final[dict[WaveName, WaveSpec]] = {
             "ref_dividend",
         ),
         triggers_eod_signal=True,
+        retries_failed_daily=True,
     ),
     "wave3": WaveSpec(
         wave="wave3",
@@ -93,13 +94,16 @@ WAVE_DEFINITIONS: Final[dict[WaveName, WaveSpec]] = {
     ),
     "weekly": WaveSpec(
         wave="weekly",
-        label="周末参考表与股东户数波",
-        schedule_time_shanghai="Sat 03:00",
-        cron="0 3 * * 6",
+        label="周末参考表、海外宏观与股东户数波",
+        schedule_time_shanghai="Sat 07:00",
+        cron="0 7 * * 6",
         datasets=(
             "smart_holder_number",
             "smart_pledge_margin",
             "macro_cn_macro",
+            "macro_us_fred",
+            "macro_fx_commodity",
+            "index_daily",
         ),
     ),
     "monthly": WaveSpec(

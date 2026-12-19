@@ -568,9 +568,12 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
         "etf_dividend", handlers["etf_dividend"](day).frame, target_date=day
     )
     assert div_dq.status == "ready"
-    assert div_dq.frame.height == 1
-    assert div_dq.frame["ts_code"][0] == "510300.SH"
-    assert div_dq.frame["div_cash"][0] == pytest.approx(0.052)
+    # local-214 D3: proposal row (ex_date=None) and implemented row are both preserved.
+    assert div_dq.frame.height == 2
+    imp_div = div_dq.frame.filter(pl.col("div_proc") == "实施")
+    assert imp_div.height == 1
+    assert imp_div["ts_code"][0] == "510300.SH"
+    assert imp_div["div_cash"][0] == pytest.approx(0.052)
 
 
 @pytest.mark.integration

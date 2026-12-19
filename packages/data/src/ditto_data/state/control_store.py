@@ -1944,6 +1944,25 @@ class StateControlStore:
             ).fetchall()
         return [self._row_to_watermark(row) for row in rows]
 
+    def get_aligned_business_date(self, dataset_keys: Sequence[str]) -> date | None:
+        """
+        Return the cross-table safe aligned business date ``min(latest_business_date)``.
+
+        Per ``local-214`` D2.5: returns ``None`` if ``dataset_keys`` is empty or
+        if any required dataset has no watermark or a null ``latest_business_date``.
+        """
+        unique_keys = tuple(dict.fromkeys(dataset_keys))
+        if not unique_keys:
+            return None
+        watermarks = {wm.dataset_key: wm for wm in self.list_watermarks()}
+        dates: list[date] = []
+        for key in unique_keys:
+            wm = watermarks.get(key)
+            if wm is None or wm.latest_business_date is None:
+                return None
+            dates.append(wm.latest_business_date)
+        return min(dates)
+
     @staticmethod
     def _row_to_watermark(row: sqlite3.Row) -> DatasetWatermarkRow:
         return DatasetWatermarkRow(

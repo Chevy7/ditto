@@ -24,5 +24,13 @@ technical:
       open_times: int
     message: "字段类型不匹配"
 
-# 业务类: 业务规则（写入时警告但不阻断）
-business: []
+# 业务类: 业务规则（Lake v2: smart_limit_list 真实列名，写入时警告但不阻断）
+business:
+  - rule: expression
+    name: valid_limit_type
+    expr: "limit_type IN ('U', 'D', 'Z')"
+    message: "limit_type 必须为 U/D/Z 之一"
+
+  - rule: positive
+    columns: [close]
+    message: "收盘价必须为正数"

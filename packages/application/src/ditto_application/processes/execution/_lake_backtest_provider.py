@@ -1363,6 +1363,12 @@ def load_lake_cash_dividends(
     else:
         if frame.is_empty():
             return ()
+        if "div_proc" in frame.columns:
+            frame = frame.filter(
+                pl.col("div_proc").is_null() | (pl.col("div_proc") == "实施")
+            )
+        if frame.is_empty():
+            return ()
         frame = frame.filter(
             pl.col("ex_date").is_not_null()
             & pl.col("record_date").is_not_null()

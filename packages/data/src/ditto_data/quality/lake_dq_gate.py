@@ -237,7 +237,16 @@ EXPECTED_NON_NULL_SLAS: Final[dict[str, tuple[ColumnNonNullSla, ...]]] = {
     ),
     "etf_dividend": (
         ColumnNonNullSla("ann_date", 0.95),
-        ColumnNonNullSla("ex_date", 0.95),
+        ColumnNonNullSla(
+            "ex_date",
+            0.95,
+            lambda df: (
+                df.filter(pl.col("div_proc").is_null() | (pl.col("div_proc") == "实施"))
+                if "div_proc" in df.columns
+                else df
+            ),
+            "implemented etf_dividend ex_date (proposals allow null ex_date)",
+        ),
         ColumnNonNullSla("div_cash", 0.95),
     ),
     "index_daily": (ColumnNonNullSla("close", 0.999),),
@@ -306,7 +315,7 @@ LAKE_DQ_RULE_FILES: Final[dict[str, str]] = {
     "macro_us_fred": "macro_indicators.yml",
     "macro_cn_macro": "macro_indicators.yml",
     "smart_limit_list": "limit_list.yml",
-    "smart_top_list_inst": "top_list.yml",
+    "smart_top_list_inst": "top_inst.yml",
     "smart_pledge_margin": "pledge_ratio.yml",
     "ref_dividend": "dividend.yml",
 }

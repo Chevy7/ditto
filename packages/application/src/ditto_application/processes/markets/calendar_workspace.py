@@ -14,6 +14,10 @@ from ditto_data.lake.dividends import resolve_implemented_dividends
 from ditto_data.lake.holder_trade import classify_holder_trade_stage
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.reference.macro_calendar import list_macro_calendar_events
+from ditto_data.services.capital_store import (
+    aggregate_share_float_by_unlock_date,
+    classify_and_dedup_repurchases,
+)
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_execution.contracts import (
     CalendarCustomEventRecord,
@@ -506,6 +510,7 @@ class MarketsCalendarService:
         flt_df = self._safe_query_lake("smart_share_float", clock=ctx.clock)
         if flt_df.is_empty():
             return []
+        flt_df = aggregate_share_float_by_unlock_date(flt_df)
         flt_rows = [
             r
             for r in flt_df.to_dicts()
@@ -626,6 +631,7 @@ class MarketsCalendarService:
         rep_df = self._safe_query_lake("smart_repurchase", clock=ctx.clock)
         if rep_df.is_empty():
             return []
+        rep_df = classify_and_dedup_repurchases(rep_df)
         ref_date = ctx.clock.as_of_date
         out: list[CalendarEventItemView] = []
         for row in rep_df.to_dicts():

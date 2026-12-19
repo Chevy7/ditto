@@ -2006,8 +2006,20 @@ def _load_daily_closes_by_date(
                 instrument_ids=instrument_ids,
             )
         except Exception as exc:
-            _LOGGER.debug("Skipping %s close lookup in drawdown scan: %s", ds, exc)
-            continue
+            # local-206 B3 / local-214 D2.5: fail-closed when lake_query raises
+            # on non-empty holdings — never silently swallow and feed fake 0.0
+            # drawdown into the KillSwitch.
+            _LOGGER.error(
+                "Drawdown scan failed to query %s closes for %d instrument(s) "
+                "between %s and %s: %s",
+                ds,
+                len(instrument_ids),
+                start_date.isoformat(),
+                end_date.isoformat(),
+                exc,
+                exc_info=True,
+            )
+            raise
         if df.is_empty() or "close" not in df.columns:
             continue
         # The Paper ledger books no splits or dividends, so a raw close turns an

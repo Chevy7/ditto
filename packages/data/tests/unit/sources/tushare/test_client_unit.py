@@ -109,9 +109,27 @@ def test_disconnected_page_exhaustion_rejects_partial_result(respx_mock, fake_ti
 
 @pytest.mark.parametrize(
     "message",
-    ["您请求速度过快", "请不要超过10个线程", "ip超限\uff0c请不到在多个ip同时使用"],
+    ["您请求速度过快", "请不要超过10个线程"],
 )
-def test_transport_quota_errors_do_not_use_network_retry(respx_mock, message):
+def test_transient_rate_limit_retries_with_backoff(respx_mock, fake_time, message):
+    """local-214 D2.3: transient minute/thread rate limits retry (5s, 15s, 30s)."""
+    route = respx_mock.post("http://api.tushare.pro").respond(
+        200, json={"code": 50101, "msg": message, "data": None}
+    )
+    with pytest.raises(SourceRateLimitError, match=message):
+        TushareClient(settings=_settings()).query("fund_nav", "ts_code")
+    assert route.call_count == 4
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "ip超限\uff0c请不到在多个ip同时使用",
+        "抱歉\uff0c您每天最多访问该接口10000次",
+    ],
+)
+def test_non_transient_quota_errors_fail_immediately(respx_mock, message):
+    """Daily quota exhaustion and multi-IP blocks fail immediately without retry."""
     route = respx_mock.post("http://api.tushare.pro").respond(
         200, json={"code": 50101, "msg": message, "data": None}
     )
@@ -992,7 +1010,7 @@ class TestTushareClientQuery:
         assert result["cal_date"].to_list() == ["1", "1", "2"]
 
     def test_rate_limit_message_classified_as_rate_limit_error(
-        self, respx_mock
+        self, respx_mock, fake_time
     ) -> None:
         """频次超限消息归为 SourceRateLimitError，不得转为空成功或普通失败."""
         respx_mock.post("http://api.tushare.pro").mock(

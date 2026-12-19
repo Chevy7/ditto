@@ -955,9 +955,10 @@ def test_etf_zone_nav_keeps_qdii_visibility_lag_pit(tmp_path: Path) -> None:
     ).sort("trade_date")
     assert out["unit_nav"].to_list() == pytest.approx([0.618, 0.619])
     assert out["nav_as_of_date"].to_list() == [date(2026, 6, 11), date(2026, 6, 12)]
+    # local-214 D1.2: trading-day offset (06-11 +2td -> 06-15; 06-12 +2td -> 06-16).
     assert out["nav_available_date"].to_list() == [
-        date(2026, 6, 13),
-        date(2026, 6, 14),
+        date(2026, 6, 15),
+        date(2026, 6, 16),
     ]
 
     writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
@@ -973,8 +974,9 @@ def test_etf_zone_nav_keeps_qdii_visibility_lag_pit(tmp_path: Path) -> None:
         rows = query_svc.query("etf_daily", clock=clock, start_date=day, end_date=day)
         return rows["unit_nav"].to_list()
 
-    # Future sentinel: at PRE_OPEN(06-12) the 06-12 bar is not out yet and 06-11's
-    # NAV is still masked; neither NAV is knowable on 06-12, both are on 06-15.
+    # Future sentinel: Fri 06-12 QDII NAV (avail Tue 06-16) cannot leak on Mon 06-15.
+    # Thu 06-11 NAV (available Mon 06-15) becomes visible at PRE_OPEN(Tue 06-16);
+    # Fri 06-12 NAV (available Tue 06-16) becomes visible at PRE_OPEN(Wed 06-17).
     assert unit_nav(QueryClock.pre_open(date(2026, 6, 12)), date(2026, 6, 11)) == [None]
     assert unit_nav(QueryClock.pre_open(date(2026, 6, 12)), date(2026, 6, 12)) == []
     assert unit_nav(QueryClock.post_close(date(2026, 6, 12)), date(2026, 6, 11)) == [
@@ -983,9 +985,15 @@ def test_etf_zone_nav_keeps_qdii_visibility_lag_pit(tmp_path: Path) -> None:
     assert unit_nav(QueryClock.post_close(date(2026, 6, 12)), date(2026, 6, 12)) == [
         None
     ]
-    for clock in (
-        QueryClock.pre_open(date(2026, 6, 15)),
-        QueryClock.post_close(date(2026, 6, 15)),
-    ):
-        assert unit_nav(clock, date(2026, 6, 11)) == [0.618]
-        assert unit_nav(clock, date(2026, 6, 12)) == [0.619]
+    assert unit_nav(QueryClock.pre_open(date(2026, 6, 15)), date(2026, 6, 11)) == [None]
+    assert unit_nav(QueryClock.pre_open(date(2026, 6, 15)), date(2026, 6, 12)) == [None]
+    assert unit_nav(QueryClock.pre_open(date(2026, 6, 16)), date(2026, 6, 11)) == [
+        0.618
+    ]
+    assert unit_nav(QueryClock.pre_open(date(2026, 6, 16)), date(2026, 6, 12)) == [None]
+    assert unit_nav(QueryClock.pre_open(date(2026, 6, 17)), date(2026, 6, 11)) == [
+        0.618
+    ]
+    assert unit_nav(QueryClock.pre_open(date(2026, 6, 17)), date(2026, 6, 12)) == [
+        0.619
+    ]

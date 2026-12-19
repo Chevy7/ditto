@@ -131,6 +131,7 @@ class WaveTaskPayload:
     optional_skip: bool = False
     replace_window: tuple[str, date, date] | None = None
     merge_existing: bool = True
+    coalesce_columns: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -493,6 +494,27 @@ class DataLakeWaveScheduler:
             error_message=reason,
         )
 
+    def _load_dividend_ex_dates_for_gate(self, dataset_key: str) -> pl.DataFrame | None:
+        div_key = (
+            "ref_dividend"
+            if dataset_key == "equity_daily"
+            else ("etf_dividend" if dataset_key == "etf_daily" else None)
+        )
+        if div_key is None:
+            return None
+        reader = self._resolve_lake_reader()
+        if reader is None or "all" not in reader.list_partitions(div_key):
+            return None
+        part = reader.read_partition(div_key, "all")
+        if part.is_empty() or not {"instrument_id", "ex_date"}.issubset(part.columns):
+            return None
+        if div_key == "etf_dividend" and "div_proc" in part.columns:
+            part = part.filter(
+                pl.col("div_proc").is_null()
+                | (pl.col("div_proc").cast(pl.String).str.strip_chars() == "实施")
+            )
+        return part.select("instrument_id", "ex_date").drop_nulls()
+
     def _commit_frame(
         self,
         dataset_key: str,
@@ -628,19 +650,56 @@ class DataLakeWaveScheduler:
         self,
         wave: WaveName,
         only_datasets: tuple[str, ...] | None,
+        *,
+        target_date: date | None = None,
+        force: bool = False,
     ) -> list[str]:
         spec = WAVE_DEFINITIONS[wave]
         target_datasets = (
             list(spec.datasets) if only_datasets is None else list(only_datasets)
         )
+        watermarks = {wm.dataset_key: wm for wm in self._store.list_watermarks()}
         if spec.retries_failed_daily and only_datasets is None:
-            for wm in self._store.list_watermarks():
+            for wm in watermarks.values():
                 if (
                     wm.status in {"failed", "empty_suspect"}
                     and wm.dataset_key in self._handlers
                     and wm.dataset_key not in target_datasets
+                    and (
+                        target_date is None
+                        or wm.latest_business_date is None
+                        or wm.latest_business_date < target_date
+                        or wm.status in {"failed", "empty_suspect"}
+                    )
                 ):
                     target_datasets.append(wm.dataset_key)
+        # local-214 D2.5: On retry of a partially failed wave for target_date,
+        # skip datasets already succeeded on target_date with watermark >= target_date.
+        if only_datasets is None and target_date is not None and not force:
+            runs = self._store.list_ingestion_runs(wave=wave, limit=200)
+            latest_by_ds: dict[str, str] = {}
+            for run in runs:
+                if run.target_date != target_date:
+                    continue
+                latest_by_ds.setdefault(run.dataset_key, run.status)
+            has_prior_failure = any(
+                st in {"failed", "empty_suspect"} for st in latest_by_ds.values()
+            )
+            if has_prior_failure:
+                filtered: list[str] = []
+                for ds in target_datasets:
+                    prev_st = latest_by_ds.get(ds)
+                    wm = watermarks.get(ds)
+                    already_settled = (
+                        prev_st in {"success", "degraded", "skipped"}
+                        and wm is not None
+                        and wm.status in {"ready", "degraded", "optional_skip"}
+                        and wm.latest_business_date is not None
+                        and wm.latest_business_date >= target_date
+                    )
+                    if not already_settled:
+                        filtered.append(ds)
+                target_datasets = filtered
         return target_datasets
 
     def _has_eod_signal_been_emitted(self, target_date: date) -> bool:
@@ -852,13 +911,19 @@ class DataLakeWaveScheduler:
         *,
         target_date: date,
         only_datasets: tuple[str, ...] | None = None,
+        force: bool = False,
     ) -> WaveRunReport:
         """Run one wave; individual dataset failures never block sibling tables."""
         spec = WAVE_DEFINITIONS[wave]
         started_iso = datetime.now(UTC).isoformat()
         started = time.monotonic()
 
-        target_datasets = self._resolve_wave_datasets(wave, only_datasets)
+        target_datasets = self._resolve_wave_datasets(
+            wave,
+            only_datasets,
+            target_date=target_date,
+            force=force,
+        )
         if not self._maybe_refresh_master(
             wave=wave, target_date=target_date, only_datasets=only_datasets
         ):
@@ -975,10 +1040,12 @@ class DataLakeWaveScheduler:
                 )
             else:
                 prior_frame = self._load_prior_bar_frame(dataset_key, payload.frame)
+                div_ex_dates = self._load_dividend_ex_dates_for_gate(dataset_key)
                 gate_outcome = self._dq_gate.evaluate(
                     dataset_key,
                     payload.frame,
                     prior_frame=prior_frame,
+                    dividend_ex_dates=div_ex_dates,
                     target_date=target_date,
                     source_degraded_reason=payload.degraded_reason,
                 )
@@ -999,6 +1066,7 @@ class DataLakeWaveScheduler:
                         duration_ms=(time.monotonic() - started) * 1000.0,
                         wave=effective_wave,
                         replace_window=payload.replace_window,
+                        coalesce_columns=payload.coalesce_columns,
                     ),
                 )
                 outcome = WaveTaskOutcome(

@@ -43,10 +43,15 @@ from ditto_data.state.control_store import (
 )
 
 __all__ = [
+    "DEFAULT_BOOTSTRAP_LOCK_TIMEOUT",
+    "DEFAULT_WAVE_LOCK_TIMEOUT",
     "LakePartitionWriter",
     "LakeWriteOptions",
     "LakeWriteReceipt",
 ]
+
+DEFAULT_WAVE_LOCK_TIMEOUT: float = 30.0
+DEFAULT_BOOTSTRAP_LOCK_TIMEOUT: float = 300.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +67,8 @@ class LakeWriteOptions:
     duration_ms: float = 0.0
     wave: str | None = None
     replace_window: tuple[str, date, date] | None = None
+    coalesce_columns: tuple[str, ...] | None = None
+    lock_timeout: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +146,41 @@ def _compute_modified_rows(
     return changed.height, sample_keys
 
 
+def _coalesce_overlap_columns(
+    validated_incoming: pl.DataFrame,
+    merged_existing: pl.DataFrame,
+    *,
+    pk_cols: list[str],
+    coalesce_columns: tuple[str, ...] | None,
+) -> pl.DataFrame:
+    """Coalesce columns from overlapping existing rows when incoming is null."""
+    if not coalesce_columns:
+        return validated_incoming
+    coalesce_set = frozenset(coalesce_columns)
+    overlap_existing = merged_existing.join(
+        validated_incoming.select(pk_cols),
+        on=pk_cols,
+        how="semi",
+        nulls_equal=True,
+    )
+    if overlap_existing.height == 0:
+        return validated_incoming
+    joined_overlap = validated_incoming.join(
+        overlap_existing,
+        on=pk_cols,
+        how="left",
+        suffix="__old",
+        nulls_equal=True,
+    )
+    exprs = [
+        pl.coalesce([pl.col(col), pl.col(f"{col}__old")]).alias(col)
+        if col in coalesce_set and f"{col}__old" in joined_overlap.columns
+        else pl.col(col)
+        for col in validated_incoming.columns
+    ]
+    return joined_overlap.select(exprs)
+
+
 def _compute_drift(
     spec: LakeDatasetSpec,
     existing: pl.DataFrame | None,
@@ -177,7 +219,7 @@ class LakePartitionWriter:
         *,
         lake_root: Path,
         control_store: StateControlStore,
-        lock_timeout: float = 30.0,
+        lock_timeout: float = DEFAULT_WAVE_LOCK_TIMEOUT,
     ) -> None:
         self._lake_root = validate_lake_root(lake_root)
         self._lake_root.mkdir(parents=True, exist_ok=True)
@@ -185,11 +227,30 @@ class LakePartitionWriter:
         self._lock_timeout = lock_timeout
         self._lock_manager = FileLockManager(self._lake_root)
         self._lock_path = self._lake_root / ".writer.lock"
+        self._partition_locks_dir = self._control_store.state_root / "runtime" / "locks"
+        self._partition_lock_manager = FileLockManager(self._partition_locks_dir)
+
+    @property
+    def partition_locks_dir(self) -> Path:
+        """Directory holding cross-process ``lake_write_*.lock`` files."""
+        return self._partition_locks_dir
 
     @contextmanager
-    def _single_writer_lock(self) -> Generator[None]:
+    def _single_writer_lock(
+        self,
+        *,
+        dataset_key: str,
+        partition_key: str,
+        timeout: float | None = None,
+    ) -> Generator[None]:
+        effective_timeout = self._lock_timeout if timeout is None else timeout
         self._lake_root.mkdir(parents=True, exist_ok=True)
-        with self._lock_manager.acquire(".writer", timeout=self._lock_timeout):
+        self._partition_locks_dir.mkdir(parents=True, exist_ok=True)
+        lock_name = f"lake_write_{dataset_key}_{partition_key}"
+        with (
+            self._partition_lock_manager.acquire(lock_name, timeout=effective_timeout),
+            self._lock_manager.acquire(".writer", timeout=effective_timeout),
+        ):
             yield
 
     def write_partition(
@@ -215,7 +276,11 @@ class LakePartitionWriter:
         target_path = spec.partition_path(self._lake_root, partition_key)
         target_path.parent.mkdir(parents=True, exist_ok=True)
 
-        with self._single_writer_lock():
+        with self._single_writer_lock(
+            dataset_key=dataset_key,
+            partition_key=partition_key,
+            timeout=opts.lock_timeout,
+        ):
             existing: pl.DataFrame | None = (
                 pl.read_parquet(target_path) if target_path.is_file() else None
             )
@@ -246,7 +311,13 @@ class LakePartitionWriter:
                     how="anti",
                     nulls_equal=True,
                 )
-                combined = pl.concat([kept_existing, validated_incoming])
+                effective_incoming = _coalesce_overlap_columns(
+                    validated_incoming,
+                    merged_existing,
+                    pk_cols=pk_cols,
+                    coalesce_columns=opts.coalesce_columns,
+                )
+                combined = pl.concat([kept_existing, effective_incoming])
                 final_frame = validate_and_align_frame(dataset_key, combined)
             else:
                 final_frame = validated_incoming

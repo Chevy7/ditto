@@ -21,8 +21,13 @@ technical:
       net_mf_vol: float
     message: "字段类型不匹配"
 
-# 业务类: 业务规则（写入时警告但不阻断）
-business: []
+# 业务类: 业务规则（Lake v2: equity_moneyflow 真实列名，写入时警告但不阻断）
+business:
+  - rule: range_check
+    column: net_amount_rate
+    min: -5.0
+    max: 5.0
+    message: "资金净流入比率超出合理区间"
 
 # 统计类: 批量统计检查（L3，交易日历完整性，#511 单标的维度）
 statistical:

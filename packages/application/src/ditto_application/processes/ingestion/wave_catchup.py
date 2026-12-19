@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Final
 from zoneinfo import ZoneInfo
@@ -36,6 +36,10 @@ DAILY_WAVE_SCHEDULE: Final[tuple[tuple[WaveName, int, int], ...]] = (
     ("wave3", 22, 15),
 )
 POST_CLOSE_WAVES: Final[tuple[WaveName, ...]] = ("wave1", "wave2", "wave3")
+_WEEKLY_CATCHUP_HOUR: Final[int] = 7
+_MONTHLY_CATCHUP_HOUR: Final[int] = 4
+_SATURDAY_WEEKDAY: Final[int] = 5
+_PERIODIC_WAVES: Final[frozenset[WaveName]] = frozenset({"weekly", "monthly"})
 
 _READY_WATERMARK_STATUSES: Final[frozenset[str]] = frozenset(
     {"ready", "degraded", "optional_skip"}
@@ -135,6 +139,7 @@ class WaveCatchupProbe:
         # ``target_date`` itself ran; fall through to ``ingestion_runs`` instead.
         if (
             not spec.runs_sqlite_backup
+            and wave not in _PERIODIC_WAVES
             and datasets
             and all(
                 (wm := watermarks.get(ds)) is not None
@@ -233,6 +238,84 @@ class WaveCatchupProbe:
             )
         ]
 
+    @staticmethod
+    def _most_recent_saturday(day: date) -> date:
+        days_since_sat = (day.weekday() - _SATURDAY_WEEKDAY) % 7
+        return day - timedelta(days=days_since_sat)
+
+    @staticmethod
+    def _first_saturday_of_month(year: int, month: int) -> date:
+        first_day = date(year, month, 1)
+        offset = (_SATURDAY_WEEKDAY - first_day.weekday()) % 7
+        return first_day + timedelta(days=offset)
+
+    def _most_recent_monthly_anchor(self, shanghai_now: datetime) -> date:
+        today = shanghai_now.date()
+        this_month_sat = self._first_saturday_of_month(today.year, today.month)
+        this_month_due = datetime(
+            this_month_sat.year,
+            this_month_sat.month,
+            this_month_sat.day,
+            _MONTHLY_CATCHUP_HOUR,
+            0,
+            tzinfo=SHANGHAI_TZ,
+        )
+        if shanghai_now >= this_month_due:
+            return this_month_sat
+        prev_year = today.year - 1 if today.month == 1 else today.year
+        prev_month = 12 if today.month == 1 else today.month - 1
+        return self._first_saturday_of_month(prev_year, prev_month)
+
+    def _periodic_wave_catchup(
+        self,
+        shanghai_now: datetime,
+        *,
+        persisted_completed_waves: frozenset[tuple[str, str]],
+        skip_failed_waves: frozenset[tuple[str, str]],
+        retryable_waves: frozenset[tuple[str, str]],
+        max_lookback_days: int = DEFAULT_PRIOR_DAY_LOOKBACK_DAYS,
+    ) -> list[tuple[WaveName, date]]:
+        """
+        Detect missed ``weekly`` (Sat 07:00 BJT) and ``monthly`` (first Sat 04:00 BJT).
+
+        Bounded by seeded calendar coverage, ``max_lookback_days`` state retention,
+        and recent trading activity so unseeded or prolonged holiday windows never
+        cause spurious catch-up storms.
+        """
+        today = shanghai_now.date()
+        items: list[tuple[WaveName, date]] = []
+
+        # Weekly anchor: most recent Saturday 07:00 BJT <= shanghai_now.
+        sat = self._most_recent_saturday(today)
+        sat_due = datetime(
+            sat.year, sat.month, sat.day, _WEEKLY_CATCHUP_HOUR, 0, tzinfo=SHANGHAI_TZ
+        )
+        weekly_anchor = sat if shanghai_now >= sat_due else sat - timedelta(days=7)
+
+        monthly_anchor = self._most_recent_monthly_anchor(shanghai_now)
+
+        for wave, anchor in (
+            ("weekly", weekly_anchor),
+            ("monthly", monthly_anchor),
+        ):
+            if (today - anchor).days > max_lookback_days:
+                continue
+            if self.is_trading_day(anchor) is None:
+                continue
+            prev_open = self._prev_closed_trading_day(anchor)
+            if prev_open is None or (today - prev_open).days > max_lookback_days:
+                continue
+            if self._wave_needs_catchup(
+                wave,
+                anchor,
+                persisted_completed_waves=persisted_completed_waves,
+                skip_failed_waves=skip_failed_waves,
+                retryable_waves=retryable_waves,
+                require_exact_watermark=True,
+            ):
+                items.append((wave, anchor))
+        return items
+
     def plan_catchup(
         self,
         now: datetime,
@@ -246,8 +329,9 @@ class WaveCatchupProbe:
         Compute chronologically ordered due & missing waves as of ``now``.
 
         Also inspects the most recent prior closed trading day for missed
-        post-close waves (``wave1``/``wave2``/``wave3``) so an overnight or
-        weekend laptop sleep never drops yesterday's close & hot backup.
+        post-close waves (``wave1``/``wave2``/``wave3``) as well as missed
+        ``weekly`` (Sat 07:00 BJT) and ``monthly`` (first Sat 04:00 BJT) waves
+        so an overnight or weekend laptop sleep never drops scheduled maintenance.
         """
         shanghai_now = now.astimezone(SHANGHAI_TZ)
         today = shanghai_now.date()
@@ -268,6 +352,15 @@ class WaveCatchupProbe:
             skip_failed_waves=skip_failed_waves,
             retryable_waves=retryable_waves,
             max_lookback_days=max_lookback_days,
+        )
+        catchup_items.extend(
+            self._periodic_wave_catchup(
+                shanghai_now,
+                persisted_completed_waves=persisted_completed_waves,
+                skip_failed_waves=skip_failed_waves,
+                retryable_waves=retryable_waves,
+                max_lookback_days=max_lookback_days,
+            )
         )
         if not trading:
             return WaveCatchupPlan(
