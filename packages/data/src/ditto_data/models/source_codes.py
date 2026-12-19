@@ -121,6 +121,9 @@ FRED_INDICATOR_CODES: frozenset[str] = frozenset(
         "US_TIPS_REAL_YIELD_10Y",
         "US_CHICAGO_NFCI",
         "US_INITIAL_CLAIMS",
+        "US_BREAKEVEN_5Y5Y",
+        "US_INDPRO",
+        "US_RETAIL_SALES",
         # 已退役（#432 改名/清理前的旧代码，存量行仍是 FRED 数据）
         "US_CPI_YOY",
         "US_CPI_CORE_YOY",

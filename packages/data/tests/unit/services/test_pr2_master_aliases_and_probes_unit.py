@@ -525,6 +525,15 @@ def test_correctness_stock_st_never_leaks_live_master_name_into_history(
                     "adj_factor": [1.0],
                 }
             )
+        if api == "stk_limit":
+            return pl.DataFrame(
+                {
+                    "ts_code": ["000001.SZ"],
+                    "trade_date": [str(params["trade_date"])],
+                    "up_limit": [11.0],
+                    "down_limit": [9.0],
+                }
+            )
         return pl.DataFrame()  # stock_st returns empty for 2015-06-01
 
     df = fetch_equity_daily_dates(

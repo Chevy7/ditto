@@ -697,7 +697,7 @@ def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
                 "volume": [1_000_000.0],
                 "amount": [4_050_000.0],
                 "fund_adj": [1.0],
-                "adj_status": ["normal"],
+                "adj_status": ["OK"],
                 "unit_nav": [4.04],
                 "accum_nav": [4.04],
                 "nav_as_of_date": [day],

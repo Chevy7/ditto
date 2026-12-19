@@ -304,7 +304,7 @@ def _build_test_harness(
                     "is_limit_up": False,
                     "is_limit_down": False,
                     "is_one_word_limit": False,
-                    "adj_status": "ok",
+                    "adj_status": "OK",
                     "source": "tushare",
                 },
                 {
@@ -328,7 +328,7 @@ def _build_test_harness(
                     "is_limit_up": False,
                     "is_limit_down": False,
                     "is_one_word_limit": False,
-                    "adj_status": "ok",
+                    "adj_status": "OK",
                     "source": "tushare",
                 },
             ]

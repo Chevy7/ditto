@@ -285,7 +285,7 @@ def _seed_lake_and_store(
                 "is_limit_up": False,
                 "is_limit_down": False,
                 "is_one_word_limit": False,
-                "adj_status": "ok",
+                "adj_status": "OK",
                 "source": "tushare",
             }
         )
@@ -309,7 +309,7 @@ def _seed_lake_and_store(
             "volume": 5_000_000.0,
             "amount": 20_100_000.0,
             "fund_adj": 1.0,
-            "adj_status": "ok",
+            "adj_status": "OK",
             "unit_nav": 4.01,
             "accum_nav": 4.01,
             "nav_as_of_date": date(2026, 12, 10),
@@ -337,7 +337,7 @@ def _seed_lake_and_store(
             "volume": 5_000_000.0,
             "amount": 20_300_000.0,
             "fund_adj": 1.0,
-            "adj_status": "ok",
+            "adj_status": "OK",
             "unit_nav": 4.05,
             "accum_nav": 4.05,
             "nav_as_of_date": date(2026, 12, 11),

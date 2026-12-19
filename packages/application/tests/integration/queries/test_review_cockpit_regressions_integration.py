@@ -688,7 +688,7 @@ def _seed_lake(tmp_path: Path) -> tuple[StateControlStore, LakeQueryService]:
                 "instrument_id": 1,
                 "trade_date": d,
                 "ts_code": "000001.SZ",
-                "board": "MAIN",
+                "board": "main",
                 "open": px1,
                 "high": px1 + 1.0,
                 "low": low1,
@@ -705,7 +705,7 @@ def _seed_lake(tmp_path: Path) -> tuple[StateControlStore, LakeQueryService]:
                 "is_limit_up": False,
                 "is_limit_down": False,
                 "is_one_word_limit": False,
-                "adj_status": "complete",
+                "adj_status": "OK",
                 "source": "test",
             }
         )
@@ -714,7 +714,7 @@ def _seed_lake(tmp_path: Path) -> tuple[StateControlStore, LakeQueryService]:
                 "instrument_id": 2,
                 "trade_date": d,
                 "ts_code": "600519.SH",
-                "board": "MAIN",
+                "board": "main",
                 "open": 10.0,
                 "high": 10.5,
                 "low": 9.5,
@@ -731,7 +731,7 @@ def _seed_lake(tmp_path: Path) -> tuple[StateControlStore, LakeQueryService]:
                 "is_limit_up": False,
                 "is_limit_down": False,
                 "is_one_word_limit": False,
-                "adj_status": "complete",
+                "adj_status": "OK",
                 "source": "test",
             }
         )

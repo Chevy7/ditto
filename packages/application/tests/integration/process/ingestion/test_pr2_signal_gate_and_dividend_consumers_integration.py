@@ -153,7 +153,7 @@ def _etf_daily_frame(day: date) -> pl.DataFrame:
             "volume": [10000.0],
             "amount": [40500.0],
             "fund_adj": [1.0],
-            "adj_status": ["normal"],
+            "adj_status": ["OK"],
             "unit_nav": [4.04],
             "accum_nav": [4.04],
             "nav_as_of_date": [day],

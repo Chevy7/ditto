@@ -653,7 +653,7 @@ depends_on = ["ditto_application", "ditto_application.builders", "ditto_applicat
 
 [[modules]]
 path = "ditto_application"
-depends_on = ["ditto_data.catalog", "ditto_data.catalog.metadata", "ditto_data.errors", "ditto_data.lake.query_service", "ditto_data.models", "ditto_data.services", "ditto_data.state.control_store", "ditto_execution", "ditto_execution.paper.session", "ditto_features", "ditto_features.derived_types", "ditto_features.expression", "ditto_kernel", "ditto_kernel.exceptions", "ditto_platform", "ditto_platform.foundation.util", "ditto_strategy", "ditto_strategy.alpha", "ditto_strategy.models"]
+depends_on = ["ditto_data.catalog", "ditto_data.catalog.metadata", "ditto_data.errors", "ditto_data.lake", "ditto_data.lake.query_service", "ditto_data.models", "ditto_data.services", "ditto_data.state.control_store", "ditto_execution", "ditto_execution.paper.session", "ditto_features", "ditto_features.derived_types", "ditto_features.expression", "ditto_kernel", "ditto_kernel.exceptions", "ditto_platform", "ditto_platform.foundation.util", "ditto_strategy", "ditto_strategy.alpha", "ditto_strategy.models"]
 
 [[modules]]
 path = "ditto_apps.config"

@@ -174,19 +174,33 @@ export function InstrumentFundamentalsView({ id, observeDate }: InstrumentFundam
 								<p className="text-xs text-(--color-foreground-tertiary)">近 {risk.window_days} 日无增减持或回购</p>
 							) : (
 								<ul className="divide-y divide-(--color-border-subtle) text-xs">
-									{holderTradeEvents.map((ev) => (
-										<li
-											key={`${ev.ann_date}-${ev.holder_name}-${ev.in_de}`}
-											className="flex justify-between gap-2 py-1.5"
-										>
-											<span className="text-(--color-foreground)">
-												{ev.holder_name}（{ev.in_de === "DE" ? "减持" : ev.in_de === "IN" ? "增持" : ev.in_de}）
-											</span>
-											<span className="font-data text-(--color-foreground-secondary)">
-												公告 {ev.ann_date} · {formatPct(ev.change_ratio)}
-											</span>
-										</li>
-									))}
+									{holderTradeEvents.map((ev) => {
+										const stage = ev.trade_stage ?? "actual";
+										const dirLabel = ev.in_de === "DE" ? "减持" : ev.in_de === "IN" ? "增持" : ev.in_de;
+										const stageLabel =
+											stage === "plan"
+												? `${dirLabel}计划`
+												: stage === "plan_summary"
+													? `${dirLabel}汇总`
+													: `实际${dirLabel}`;
+										return (
+											<li
+												key={`${ev.ann_date}:${ev.holder_name}:${ev.in_de}:${ev.begin_date ?? "na"}:${ev.close_date ?? "na"}:${stage}`}
+												className="flex justify-between gap-2 py-1.5"
+											>
+												<span className="inline-flex flex-wrap items-center gap-1.5 text-(--color-foreground)">
+													<span>{ev.holder_name}</span>
+													<span className="rounded-(--radius-2) border border-(--color-border) bg-(--color-surface-1) px-1 py-0.5 text-xs font-medium text-(--color-foreground-secondary)">
+														{stageLabel}
+													</span>
+												</span>
+												<span className="font-data text-(--color-foreground-secondary)">
+													公告 {ev.ann_date}
+													{ev.close_date ? ` · 截至 ${ev.close_date}` : ""} · {formatPct(ev.change_ratio)}
+												</span>
+											</li>
+										);
+									})}
 									{repurchaseEvents.map((ev) => (
 										<li
 											key={`${ev.ann_date}-${ev.proc}-${ev.amount ?? 0}`}

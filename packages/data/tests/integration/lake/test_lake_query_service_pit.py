@@ -68,7 +68,7 @@ def test_pit_post_close_daily_families_and_quarantine(tmp_path: Path) -> None:
                 "instrument_id": [1, 1, 1, 2],
                 "trade_date": [d_allowed, d_target, d_future, d_target],
                 "ts_code": ["000001.SZ", "000001.SZ", "000001.SZ", "920001.BJ"],
-                "board": ["MAIN", "MAIN", "MAIN", "BSE"],
+                "board": ["main", "main", "main", "bse"],
                 "open": [10.0, 11.0, 9999.0, 5.0],
                 "high": [10.5, 11.5, 9999.0, 5.5],
                 "low": [9.8, 10.8, 9999.0, 4.9],
@@ -196,17 +196,18 @@ def test_pit_margin_and_etf_shares_visible_only_at_pre_open_d_plus_1(
         partition_key="2026",
     )
 
-    # At POST_CLOSE(Fri): pledge visible, margin MUST NOT be visible!
+    # At POST_CLOSE(Fri): neither margin nor Fri pledge announcement is visible (T1.8)
     fri_post = service.query("smart_pledge_margin", clock=QueryClock.post_close(fri))
-    assert fri_post["record_type"].to_list() == ["pledge"]
+    assert fri_post.is_empty()
 
-    # At PRE_OPEN(Mon): Fri margin becomes visible!
+    # At PRE_OPEN(Mon): both Fri margin and Fri pledge become visible!
     mon_pre = service.query("smart_pledge_margin", clock=QueryClock.pre_open(mon))
     assert set(mon_pre["record_type"].to_list()) == {"margin", "pledge"}
 
-    # ETF daily: price & domestic NAV visible at POST_CLOSE(Fri),
-    # QDII NAV (lag=2) at POST_CLOSE(Tue), share at PRE_OPEN(Mon).
+    # ETF daily: price at POST_CLOSE(Fri); shares & domestic NAV at PRE_OPEN(Mon);
+    # QDII NAV (nav_available_date=Tue) at PRE_OPEN(Wed).
     tue = date(2026, 6, 9)
+    wed = date(2026, 6, 10)
     writer.write_partition(
         "etf_daily",
         pl.DataFrame(
@@ -250,8 +251,9 @@ def test_pit_margin_and_etf_shares_visible_only_at_pre_open_d_plus_1(
     # Shares MUST be masked at POST_CLOSE(Fri)
     assert rows_fri["510300.SH"]["fund_share"] is None
     assert rows_fri["513100.SH"]["fund_share"] is None
-    # Domestic NAV visible at POST_CLOSE(Fri), QDII NAV masked until POST_CLOSE(Tue)
-    assert rows_fri["510300.SH"]["unit_nav"] == 4.04
+    # Domestic NAV & QDII NAV MUST be masked at POST_CLOSE(Fri) (T1.8)
+    assert rows_fri["510300.SH"]["unit_nav"] is None
+    assert rows_fri["510300.SH"]["nav_premium_rate"] is None
     assert rows_fri["513100.SH"]["unit_nav"] is None
     assert rows_fri["513100.SH"]["nav_premium_rate"] is None
     # The QDII lagged premium only uses NAVs published by Friday: visible with the bar
@@ -263,17 +265,22 @@ def test_pit_margin_and_etf_shares_visible_only_at_pre_open_d_plus_1(
     etf_mon_pre = service.query("etf_daily", clock=QueryClock.pre_open(mon))
     rows_mon = {r["ts_code"]: r for r in etf_mon_pre.to_dicts()}
     assert rows_mon["510300.SH"]["fund_share"] == 1e9
+    assert rows_mon["510300.SH"]["unit_nav"] == 4.04
     assert rows_mon["513100.SH"]["fund_share"] == 2e8
-    assert rows_mon["513100.SH"]["unit_nav"] is None  # Still waiting for Tue!
+    assert rows_mon["513100.SH"]["unit_nav"] is None  # Still waiting for Wed PRE_OPEN!
     # Shares arrived; both flows use a NAV that was already known on Friday
     assert rows_mon["513100.SH"]["est_net_flow_cny"] == pytest.approx(7.75e6)
     assert rows_mon["510300.SH"]["est_net_flow_cny"] == pytest.approx(4.05e7)
 
     etf_tue_post = service.query("etf_daily", clock=QueryClock.post_close(tue))
     rows_tue = {r["ts_code"]: r for r in etf_tue_post.to_dicts()}
-    assert rows_tue["513100.SH"]["unit_nav"] == 1.52
-    assert rows_tue["513100.SH"]["nav_as_of_date"] == fri
-    assert rows_tue["513100.SH"]["lagged_premium_rate"] == pytest.approx(0.0197)
+    assert rows_tue["513100.SH"]["unit_nav"] is None
+
+    etf_wed_pre = service.query("etf_daily", clock=QueryClock.pre_open(wed))
+    rows_wed = {r["ts_code"]: r for r in etf_wed_pre.to_dicts()}
+    assert rows_wed["513100.SH"]["unit_nav"] == 1.52
+    assert rows_wed["513100.SH"]["nav_as_of_date"] == fri
+    assert rows_wed["513100.SH"]["lagged_premium_rate"] == pytest.approx(0.0197)
 
 
 @pytest.mark.pit
@@ -308,14 +315,14 @@ def test_pit_financial_and_event_disclosures_weekend_shift_and_null_drop(
         partition_key="all",
     )
 
-    # PRE_OPEN(Fri): none visible
+    # PRE_OPEN(Fri) & POST_CLOSE(Fri): none visible (T1.8 PRE_OPEN next trading day)
     assert service.query(
         "equity_financial_ttm", clock=QueryClock.pre_open(fri)
     ).is_empty()
-    # POST_CLOSE(Fri): #1 and #3 visible; #2 (Sat) & #4 (null) excluded.
-    fri_post = service.query("equity_financial_ttm", clock=QueryClock.post_close(fri))
-    assert sorted(fri_post["instrument_id"].to_list()) == [1, 3]
-    # PRE_OPEN(Mon): #2 (Sat) becomes visible; #4 (both null) stays dropped.
+    assert service.query(
+        "equity_financial_ttm", clock=QueryClock.post_close(fri)
+    ).is_empty()
+    # PRE_OPEN(Mon): #1, #2 (Sat), #3 visible; #4 (both null) stays dropped.
     mon_pre = service.query("equity_financial_ttm", clock=QueryClock.pre_open(mon))
     assert sorted(mon_pre["instrument_id"].to_list()) == [1, 2, 3]
 
@@ -337,9 +344,9 @@ def test_pit_financial_and_event_disclosures_weekend_shift_and_null_drop(
         partition_key="all",
     )
     assert service.query("smart_share_float", clock=QueryClock.pre_open(fri)).is_empty()
-    assert service.query("smart_share_float", clock=QueryClock.post_close(fri))[
-        "instrument_id"
-    ].to_list() == [1]
+    assert service.query(
+        "smart_share_float", clock=QueryClock.post_close(fri)
+    ).is_empty()
     assert sorted(
         service.query("smart_share_float", clock=QueryClock.pre_open(mon))[
             "instrument_id"
@@ -651,22 +658,6 @@ def test_pit_remaining_lake_tables_future_sentinel_pairs(tmp_path: Path) -> None
                 }
             ),
         ),
-        (
-            "index_valuation",
-            "all",
-            pl.DataFrame(
-                {
-                    "index_code": ["000300.SH", "000300.SH"],
-                    "trade_date": [fri, mon],
-                    "total_mv": [5e13, 6e13],
-                    "float_mv": [3e13, 4e13],
-                    "pe": [12.0, 99.0],
-                    "pe_ttm": [11.5, 99.0],
-                    "pb": [1.3, 9.9],
-                    "turnover_rate": [0.005, 0.09],
-                }
-            ),
-        ),
     ]
     for key, part, df in post_close_samples:
         writer.write_partition(key, df, partition_key=part)
@@ -674,6 +665,27 @@ def test_pit_remaining_lake_tables_future_sentinel_pairs(tmp_path: Path) -> None
         visible = service.query(key, clock=QueryClock.post_close(fri))
         assert visible.height == 1, key
         assert visible["trade_date"].to_list() == [fri], key
+
+    # index_valuation & macro_fx_commodity follow next_pre_open_trade_date visibility
+    writer.write_partition(
+        "index_valuation",
+        pl.DataFrame(
+            {
+                "index_code": ["000300.SH", "000300.SH"],
+                "trade_date": [fri, mon],
+                "total_mv": [5e13, 6e13],
+                "float_mv": [3e13, 4e13],
+                "pe": [12.0, 99.0],
+                "pe_ttm": [11.5, 99.0],
+                "pb": [1.3, 9.9],
+                "turnover_rate": [0.005, 0.09],
+            }
+        ),
+        partition_key="all",
+    )
+    assert service.query("index_valuation", clock=QueryClock.post_close(fri)).is_empty()
+    iv_mon = service.query("index_valuation", clock=QueryClock.pre_open(mon))
+    assert iv_mon["trade_date"].to_list() == [fri]
 
     # macro_fx_commodity follows offshore next_pre_open_trade_date visibility
     writer.write_partition(
@@ -786,6 +798,8 @@ def test_pit_remaining_lake_tables_future_sentinel_pairs(tmp_path: Path) -> None
                     "after_ratio": [0.05, 0.10],
                     "avg_price": [11.0, 20.0],
                     "total_share": [2e8, 2e8],
+                    "begin_date": [fri, sat],
+                    "close_date": [fri, sat],
                 }
             ),
         ),
@@ -826,11 +840,7 @@ def test_pit_remaining_lake_tables_future_sentinel_pairs(tmp_path: Path) -> None
     for key, part, df in event_samples:
         writer.write_partition(key, df, partition_key=part)
         assert service.query(key, clock=QueryClock.pre_open(fri)).is_empty(), key
-        fri_vis = service.query(key, clock=QueryClock.post_close(fri))
-        assert fri_vis.height == 1, key
-        assert fri_vis["instrument_id"].to_list() == [
-            1 if key != "etf_dividend" else 10
-        ], key
+        assert service.query(key, clock=QueryClock.post_close(fri)).is_empty(), key
         mon_vis = service.query(key, clock=QueryClock.pre_open(mon))
         assert mon_vis.height == 2, key
 
@@ -1011,9 +1021,10 @@ def test_pit_financial_date_range_coalesces_null_f_ann_date(tmp_path: Path) -> N
         ),
         partition_key="all",
     )
+    mon = date(2026, 6, 8)
     df = service.query(
         "equity_financial_ttm",
-        clock=QueryClock.post_close(fri),
+        clock=QueryClock.pre_open(mon),
         start_date=date(2026, 6, 1),
         end_date=date(2026, 6, 10),
     )
@@ -1023,14 +1034,14 @@ def test_pit_financial_date_range_coalesces_null_f_ann_date(tmp_path: Path) -> N
     assert (
         service.query(
             "equity_financial_ttm",
-            clock=QueryClock.post_close(fri),
+            clock=QueryClock.pre_open(mon),
             instrument_ids=[3],
         ).height
         == 1
     )
     assert service.query(
         "equity_financial_ttm",
-        clock=QueryClock.post_close(fri),
+        clock=QueryClock.pre_open(mon),
         instrument_ids=[999],
     ).is_empty()
     assert service.query(

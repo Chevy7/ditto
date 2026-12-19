@@ -47,7 +47,7 @@ class TestLakeFinancialReconcileContext:
                 "ann_date": [date(2025, 4, 15)] * 4,
                 "statement_type": [
                     "income",
-                    "balancesheet",
+                    "balance",
                     "income",
                     "cashflow",
                 ],
@@ -104,7 +104,7 @@ class TestLakeFinancialReconcileContext:
             tickers=["000001.SH"],
         )
         assert single_bs["instrument_id"].to_list() == [1]
-        assert single_bs["statement_type"].to_list() == ["balancesheet"]
+        assert single_bs["statement_type"].to_list() == ["balance"]
 
     def test_returns_empty_when_tickers_unresolved_or_before_ann_date(
         self,

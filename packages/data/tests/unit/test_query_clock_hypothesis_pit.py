@@ -109,7 +109,11 @@ class SeededPitLake:
     next_open_map: dict[date, date]
 
     def announcement_slot(self, day: date) -> QueryClock:
-        """Reference ADR 0021 announcement visibility slot."""
+        """Reference local-213 T1.8 announcement slot (PRE_OPEN next open)."""
+        return QueryClock.pre_open(self.next_open_map[day])
+
+    def cn_macro_slot(self, day: date) -> QueryClock:
+        """Reference CN macro empirical-lag slot (same-day POST_CLOSE if open)."""
         if day in self.open_days:
             return QueryClock.post_close(day)
         return QueryClock.pre_open(self.next_open_map[day])
@@ -157,7 +161,7 @@ def _seed_post_close_datasets(
                 "instrument_id": 1,
                 "trade_date": td,
                 "ts_code": "000001.SZ",
-                "board": "MAIN",
+                "board": "main",
                 "open": px,
                 "high": px + 0.5,
                 "low": px - 0.5,
@@ -185,7 +189,7 @@ def _seed_post_close_datasets(
                 "instrument_id": 2,
                 "trade_date": td,
                 "ts_code": "920001.BJ",
-                "board": "BSE",
+                "board": "bse",
                 "open": 5.0,
                 "high": 5.5,
                 "low": 4.5,
@@ -212,7 +216,7 @@ def _seed_post_close_datasets(
             "instrument_id": 3,
             "trade_date": date(2026, 6, 12),
             "ts_code": "000002.SZ",
-            "board": "MAIN",
+            "board": "main",
             "open": 8.0,
             "high": 8.2,
             "low": 7.9,
@@ -782,6 +786,8 @@ def _seed_financial_and_event_datasets(
             "after_ratio": [0.05] * m,
             "avg_price": [11.0] * m,
             "total_share": [2e8] * m,
+            "begin_date": list(_EVENT_DATES),
+            "close_date": list(_EVENT_DATES),
         }
     )
     writer.write_partition("smart_holder_trade", holder_trade_df, partition_key="all")
@@ -1157,7 +1163,7 @@ def _oracle_row_slot(
             else lake.next_pre_open_slot(row["trade_date"])
         )
     elif rule == "cn_macro_empirical_lag":
-        slot = lake.announcement_slot(row["available_date"])
+        slot = lake.cn_macro_slot(row["available_date"])
     else:
         msg = f"Unexpected cumulative visibility rule: {rule}"
         raise AssertionError(msg)
@@ -1458,7 +1464,8 @@ def test_etf_daily_exact_share_d_plus_1_and_qdii_nav_boundaries(
         assert set(post_rows) == {10, 20}
         assert post_rows[10]["fund_share"] is None
         assert post_rows[20]["fund_share"] is None
-        assert post_rows[10]["unit_nav"] is not None
+        # T1.8: both domestic and QDII NAVs are masked at POST_CLOSE(D)
+        assert post_rows[10]["unit_nav"] is None
         assert post_rows[20]["unit_nav"] is None
 
         next_td = seeded_lake.next_open_map[td]
@@ -1470,26 +1477,28 @@ def test_etf_daily_exact_share_d_plus_1_and_qdii_nav_boundaries(
             for r in next_pre.filter(pl.col("trade_date") == td).to_dicts()
         }
         assert next_rows[10]["fund_share"] is not None
+        assert next_rows[10]["unit_nav"] is not None
         assert next_rows[20]["fund_share"] is not None
         assert next_rows[20]["unit_nav"] is None
 
         qdii_avail = seeded_lake.store.offset_trading_days(td, 2, exchange="SSE")
-        pre_qdii = seeded_lake.service.query(
-            "etf_daily", clock=QueryClock.pre_open(qdii_avail)
-        )
-        pre_qdii_row = pre_qdii.filter(
-            (pl.col("instrument_id") == 20) & (pl.col("trade_date") == td)
-        ).to_dicts()[0]
-        assert pre_qdii_row["unit_nav"] is None
-
         post_qdii = seeded_lake.service.query(
             "etf_daily", clock=QueryClock.post_close(qdii_avail)
         )
         post_qdii_row = post_qdii.filter(
             (pl.col("instrument_id") == 20) & (pl.col("trade_date") == td)
         ).to_dicts()[0]
-        assert post_qdii_row["unit_nav"] is not None
-        assert post_qdii_row["nav_available_date"] == qdii_avail
+        assert post_qdii_row["unit_nav"] is None
+
+        qdii_next_pre = seeded_lake.service.query(
+            "etf_daily",
+            clock=QueryClock.pre_open(seeded_lake.next_open_map[qdii_avail]),
+        )
+        qdii_vis_row = qdii_next_pre.filter(
+            (pl.col("instrument_id") == 20) & (pl.col("trade_date") == td)
+        ).to_dicts()[0]
+        assert qdii_vis_row["unit_nav"] is not None
+        assert qdii_vis_row["nav_available_date"] == qdii_avail
 
     # Weekend nav_available_date (Sat Jun 6) hidden Sat, visible PRE_OPEN(Mon Jun 8)
     sat_df = seeded_lake.service.query(
@@ -1548,8 +1557,8 @@ def test_hypothesis_financial_weekend_holiday_and_null_fallback(
     assert (2 in iids) == (QueryClock.pre_open(date(2026, 6, 8)) <= clock)
     # Holiday Fri Jun 19 (#3) -> PRE_OPEN(Mon Jun 22)
     assert (3 in iids) == (QueryClock.pre_open(date(2026, 6, 22)) <= clock)
-    # Null f_ann_date -> trading ann_date Mon Jun 8 (#4) -> POST_CLOSE(Jun 8)
-    assert (4 in iids) == (QueryClock.post_close(date(2026, 6, 8)) <= clock)
+    # Null f_ann_date -> trading ann_date Mon Jun 8 (#4) -> PRE_OPEN(Tue Jun 9)
+    assert (4 in iids) == (QueryClock.pre_open(date(2026, 6, 9)) <= clock)
     # Null f_ann_date -> weekend ann_date Sun Jun 14 (#5) -> PRE_OPEN(Mon Jun 15)
     assert (5 in iids) == (QueryClock.pre_open(date(2026, 6, 15)) <= clock)
 

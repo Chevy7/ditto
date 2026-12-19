@@ -16,3 +16,11 @@ class AdjustmentFactorMissingError(_DataError):
     缺失（仅 qfq）= 标的在 baseline 窗口内完全没有因子。消费方需要
     未复权价格时应显式请求 raw / adj=none。
     """
+
+
+class CompanionCoverageError(_DataError):
+    """Companion table coverage (adj_factor / stk_limit) fell below the 99% gate."""
+
+
+class DatasetNotReadyError(_DataError):
+    """Required Lake v2 dataset is uninitialized, empty, or failed."""

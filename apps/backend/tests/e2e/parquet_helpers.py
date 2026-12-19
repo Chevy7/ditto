@@ -90,7 +90,7 @@ _EQUITY_BAR_DEFAULT_EXPRS: tuple[tuple[str, pl.Expr], ...] = (
     ("volume", pl.lit(1_000_000.0)),
     ("amount", pl.col("close") * 1_000_000.0),
     ("adj_factor", pl.lit(1.0)),
-    ("adj_status", pl.lit("exact")),
+    ("adj_status", pl.lit("OK")),
     ("turnover_rate", pl.lit(None, dtype=pl.Float64)),
     ("pe_ttm", pl.lit(None, dtype=pl.Float64)),
     ("pb", pl.lit(None, dtype=pl.Float64)),

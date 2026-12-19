@@ -399,11 +399,18 @@ def test_calendar_3source_pit_dividend_payout_and_exited_holding_transition(
         assert will_div_after.current_shares == 0
         assert will_div_after.estimated_dividend_payout == pytest.approx(0.0)
 
-        # Monotonicity check: at POST_CLOSE(2026-12-18), the 12-18 dividend IS visible!
-        view3 = cal_svc.get_calendar(
+        # Monotonicity check: 12-18 (Fri) dividend hidden at POST_CLOSE(12-18) (T1.8),
+        # visible at PRE_OPEN(Mon 2026-12-21)!
+        view3_fri = cal_svc.get_calendar(
             start_date=date(2026, 12, 1),
             end_date=date(2026, 12, 31),
             clock=QueryClock.post_close(date(2026, 12, 18)),
+        )
+        assert len([ev for ev in view3_fri.events if ev.category == "dividend"]) == 2
+        view3 = cal_svc.get_calendar(
+            start_date=date(2026, 12, 1),
+            end_date=date(2026, 12, 31),
+            clock=QueryClock.pre_open(date(2026, 12, 21)),
         )
         assert len([ev for ev in view3.events if ev.category == "dividend"]) == 3
     finally:
@@ -1200,7 +1207,7 @@ def test_blind_replay_supports_etf_daily_and_prefers_5m_intraday_bars(
                 "volume": [100_000.0] * n_etf,
                 "amount": [405_000.0] * n_etf,
                 "fund_adj": [1.0] * n_etf,
-                "adj_status": ["exact"] * n_etf,
+                "adj_status": ["OK"] * n_etf,
                 "unit_nav": [4.05 + i * 0.05 for i in range(n_etf)],
                 "accum_nav": [4.05 + i * 0.05 for i in range(n_etf)],
                 "nav_as_of_date": etf_days,
@@ -1211,7 +1218,7 @@ def test_blind_replay_supports_etf_daily_and_prefers_5m_intraday_bars(
                 "share_as_of_date": etf_days,
                 "share_change_1d": [0.0] * n_etf,
                 "est_net_flow_cny": [0.0] * n_etf,
-                "settlement_cycle": ["T+1"] * n_etf,
+                "settlement_cycle": [1] * n_etf,
                 "limit_pct": [0.10] * n_etf,
                 "knowledge_date": etf_days,
                 "source": ["test"] * n_etf,

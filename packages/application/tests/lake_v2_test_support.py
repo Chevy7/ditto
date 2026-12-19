@@ -140,7 +140,7 @@ _EQUITY_BAR_DEFAULTS: tuple[tuple[str, pl.Expr], ...] = (
     ("is_limit_up", pl.lit(False)),
     ("is_limit_down", pl.lit(False)),
     ("is_one_word_limit", pl.lit(False)),
-    ("adj_status", pl.lit("normal")),
+    ("adj_status", pl.lit("OK")),
     ("source", pl.lit("tushare")),
 )
 
@@ -154,7 +154,7 @@ _ETF_BAR_DEFAULTS: tuple[tuple[str, pl.Expr], ...] = (
     ("volume", pl.lit(10_000.0)),
     ("amount", pl.col("close") * 10_000.0),
     ("fund_adj", pl.lit(1.0)),
-    ("adj_status", pl.lit("normal")),
+    ("adj_status", pl.lit("OK")),
     ("unit_nav", pl.lit(None, dtype=pl.Float64)),
     ("accum_nav", pl.lit(None, dtype=pl.Float64)),
     ("nav_premium_rate", pl.lit(None, dtype=pl.Float64)),

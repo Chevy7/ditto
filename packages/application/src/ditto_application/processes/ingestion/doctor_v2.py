@@ -7,8 +7,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
+import polars as pl
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.quality.lake_dq_gate import (
+    EXPECTED_NON_NULL_SLAS,
+    evaluate_non_null_slas,
+)
 from ditto_data.state.control_store import StateControlStore
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupService,
@@ -184,10 +189,42 @@ class DataLakeDoctorV2:
             )
         )
 
+        # 6. Core column Non-Null SLA audit across materialized datasets
+        t0 = time.monotonic()
+        sla_breaches: list[str] = []
+        for dataset_key in EXPECTED_NON_NULL_SLAS:
+            partitions = self._reader.list_partitions(dataset_key)
+            if not partitions:
+                continue
+            target_part = sorted(partitions)[-1]
+            try:
+                frame = self._reader.read_partition(dataset_key, target_part)
+            except (OSError, ValueError, pl.exceptions.PolarsError) as exc:
+                sla_breaches.append(f"{dataset_key}:read_error({exc})")
+                continue
+            for v in evaluate_non_null_slas(dataset_key, frame):
+                sla_breaches.append(
+                    f"{v.dataset_key}.{v.column}={v.observed_ratio:.1%}<{v.min_ratio:.0%}"
+                )
+        checks.append(
+            DoctorCheckItem(
+                name="non_null_sla",
+                status="fail" if sla_breaches else "pass",
+                detail=(
+                    f"Non-Null SLA breaches ({len(sla_breaches)}): "
+                    + "; ".join(sla_breaches[:10])
+                    if sla_breaches
+                    else "All present datasets satisfy EXPECTED_NON_NULL_SLAS"
+                ),
+                duration_ms=(time.monotonic() - t0) * 1000.0,
+            )
+        )
+
         overall_ok = (
             integrity == "ok"
             and budget.within_budget
             and not parquet_errors
+            and not sla_breaches
             and latest_backup_valid is not False
         )
         return DoctorReport(

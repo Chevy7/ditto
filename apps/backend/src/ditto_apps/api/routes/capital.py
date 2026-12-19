@@ -316,13 +316,24 @@ async def post_capital_profile(
         pledge_ratio=PledgeProfileResponse(
             as_of_date=pledge.as_of_date,
             expected_report_date=pledge.expected_report_date,
-            latest=PledgeProfileRow.model_validate(pledge.rows.row(0, named=True))
+            latest=PledgeProfileRow.model_validate(
+                _to_pledge_display_row(pledge.rows.row(0, named=True))
+            )
             if pledge.rows.height
             else None,
             read_error=pledge.read_error,
         ),
     )
     return APIResponse(data=profile)
+
+
+def _to_pledge_display_row(raw: dict[str, object]) -> dict[str, object]:
+    """Convert canonical Lake v2 decimal ``pledge_ratio`` (0..1) to % for UI display."""
+    row = dict(raw)
+    ratio = row.get("pledge_ratio")
+    if isinstance(ratio, (int, float)) and not isinstance(ratio, bool):
+        row["pledge_ratio"] = round(float(ratio) * 100.0, 6)
+    return row
 
 
 def _margin_due_through(calendar: MetadataQueryFacade, now: datetime) -> date:
@@ -367,7 +378,7 @@ async def get_pledge_ratio(
         params.as_of_date,
         **_experimental_kwargs(params.allow_experimental_data),
     )
-    rows = to_disclosure_rows(df)
+    rows = [_to_pledge_display_row(r) for r in to_disclosure_rows(df)]
     periods = [str(row["report_date"]) for row in rows]
     return APIResponse(
         data=DisclosureRowsResponse(

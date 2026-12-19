@@ -130,6 +130,7 @@ class WaveTaskPayload:
     degraded_reason: str | None = None
     optional_skip: bool = False
     replace_window: tuple[str, date, date] | None = None
+    merge_existing: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -991,7 +992,7 @@ class DataLakeWaveScheduler:
                         source=payload.source,
                         status=wm_status,
                         degraded_reason=gate_outcome.degraded_reason,
-                        merge_existing=True,
+                        merge_existing=payload.merge_existing,
                         run_id=uuid.uuid4().hex,
                         target_date=target_date,
                         duration_ms=(time.monotonic() - started) * 1000.0,

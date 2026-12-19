@@ -141,7 +141,7 @@ def test_lake_hot_cache_enforces_lru_byte_budget_and_evicts_oldest(
                 "is_limit_up": [False] * n,
                 "is_limit_down": [False] * n,
                 "is_one_word_limit": [False] * n,
-                "adj_status": ["ok"] * n,
+                "adj_status": ["OK"] * n,
                 "source": ["test"] * n,
             }
         )

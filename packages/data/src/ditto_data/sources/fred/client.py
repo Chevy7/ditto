@@ -253,6 +253,31 @@ class FredClient:
         """Context manager exit."""
         self.close()
 
+    def _build_observation_params(
+        self,
+        series_id: str,
+        observation_start: str,
+        observation_end: str,
+        *,
+        realtime_start: str | None,
+        realtime_end: str | None,
+        output_type: int | None,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {
+            "series_id": series_id,
+            "api_key": self._api_key,
+            "observation_start": observation_start,
+            "observation_end": observation_end,
+            "file_type": "json",
+        }
+        if realtime_start:
+            params["realtime_start"] = realtime_start
+        if realtime_end:
+            params["realtime_end"] = realtime_end
+        if output_type is not None:
+            params["output_type"] = str(output_type)
+        return params
+
     @retry(
         stop=stop_after_attempt(3),
         wait=_rate_limit_aware_wait,
@@ -266,6 +291,7 @@ class FredClient:
         *,
         realtime_start: str | None = None,
         realtime_end: str | None = None,
+        output_type: int | None = None,
     ) -> pl.DataFrame:
         """
         Fetch series observations from FRED API.
@@ -276,6 +302,8 @@ class FredClient:
             observation_end: End date (YYYY-MM-DD).
             realtime_start: PIT parameter - only return data known by this date.
             realtime_end: PIT parameter - only return data known by this date.
+            output_type: Optional FRED ``output_type`` (1=all vintages by real-time
+                period, 2=by vintage dates, 4=initial release only).
 
         Returns:
             DataFrame with columns: date, value, realtime_start, realtime_end
@@ -285,19 +313,14 @@ class FredClient:
             SourceFetchError: If request fails after retries.
 
         """
-        params: dict[str, Any] = {
-            "series_id": series_id,
-            "api_key": self._api_key,
-            "observation_start": observation_start,
-            "observation_end": observation_end,
-            "file_type": "json",
-        }
-
-        # PIT parameters (for ALFRED mode)
-        if realtime_start:
-            params["realtime_start"] = realtime_start
-        if realtime_end:
-            params["realtime_end"] = realtime_end
+        params = self._build_observation_params(
+            series_id,
+            observation_start,
+            observation_end,
+            realtime_start=realtime_start,
+            realtime_end=realtime_end,
+            output_type=output_type,
+        )
 
         try:
             self._throttle.wait()
@@ -362,3 +385,83 @@ class FredClient:
                 source="fred",
                 details={"dataset": series_id, "original_error": str(e)},
             ) from e
+
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=_rate_limit_aware_wait,
+        retry=retry_if_exception(_is_retryable),
+    )
+    def get_series_vintage_dates(
+        self,
+        series_id: str,
+        *,
+        realtime_start: str | None = None,
+        realtime_end: str | None = None,
+    ) -> list[str]:
+        """Fetch ALFRED release vintage dates (``/series/vintagedates``)."""
+        params: dict[str, Any] = {
+            "series_id": series_id,
+            "api_key": self._api_key,
+            "file_type": "json",
+        }
+        if realtime_start:
+            params["realtime_start"] = realtime_start
+        if realtime_end:
+            params["realtime_end"] = realtime_end
+
+        try:
+            self._throttle.wait()
+            response = observe_provider_request(
+                "fred",
+                "series/vintagedates",
+                lambda: self._client.get("/series/vintagedates", params=params),
+            )
+            response.raise_for_status()
+        except httpx.HTTPStatusError as e:
+            status = e.response.status_code
+            if status == HTTP_UNAUTHORIZED:
+                raise SourceAuthenticationError(
+                    message="FRED API authentication failed. Check your API key.",
+                    source="fred",
+                ) from e
+            if status == _HTTP_TOO_MANY_REQUESTS:
+                raise self._rate_limit_error(e) from e
+            if status not in _TRANSIENT_SERVER_ERRORS:
+                raise _PermanentFetchError(
+                    message=f"FRED API vintage dates request failed: {status}",
+                    source="fred",
+                    details={"dataset": series_id, "original_error": str(e)},
+                ) from e
+            raise SourceFetchError(
+                message=f"FRED API vintage dates request failed: {status}",
+                source="fred",
+                details={"dataset": series_id, "original_error": str(e)},
+            ) from e
+        except httpx.RequestError as e:
+            raise SourceFetchError(
+                message="FRED API network error",
+                source="fred",
+                details={"dataset": series_id, "original_error": str(e)},
+            ) from e
+
+        try:
+            body: object = response.json()
+        except ValueError as e:
+            raise _PermanentFetchError(
+                message="FRED API vintagedates returned 200 with a non-JSON body",
+                source="fred",
+                details={"dataset": series_id, "original_error": str(e)},
+            ) from e
+
+        raw_dates = (
+            cast("dict[str, Any]", body).get("vintage_dates")
+            if isinstance(body, dict)
+            else None
+        )
+        if not isinstance(raw_dates, list):
+            raise _PermanentFetchError(
+                message="FRED API response body is not a vintagedates document",
+                source="fred",
+                details={"dataset": series_id},
+            )
+        return [str(d) for d in raw_dates if isinstance(d, str) and d.strip()]

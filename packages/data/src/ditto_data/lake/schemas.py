@@ -17,7 +17,9 @@ import polars as pl
 from ditto_data.lake.layout import get_lake_dataset_spec
 
 __all__ = [
+    "ENUM_ALLOWED_VALUES",
     "LAKE_SCHEMAS",
+    "NULLABLE_PK_COLUMNS",
     "empty_lake_frame",
     "get_lake_schema",
     "validate_and_align_frame",
@@ -42,6 +44,7 @@ LAKE_SCHEMAS: Final[dict[str, SchemaMap]] = {
         "up_limit": pl.Float64,
         "down_limit": pl.Float64,
         "limit_rule": pl.String,
+        "limit_source": pl.String,
         "is_suspended": pl.Boolean,
         "is_st": pl.Boolean,
         "is_limit_up": pl.Boolean,
@@ -259,6 +262,9 @@ LAKE_SCHEMAS: Final[dict[str, SchemaMap]] = {
         "after_ratio": pl.Float64,
         "avg_price": pl.Float64,
         "total_share": pl.Float64,
+        "begin_date": pl.Date,
+        "close_date": pl.Date,
+        "cur_stage": pl.String,
     },
     "etf_daily": {
         "instrument_id": pl.Int64,
@@ -286,6 +292,12 @@ LAKE_SCHEMAS: Final[dict[str, SchemaMap]] = {
         "est_net_flow_cny": pl.Float64,
         "settlement_cycle": pl.Int64,
         "limit_pct": pl.Float64,
+        "up_limit": pl.Float64,
+        "down_limit": pl.Float64,
+        "limit_rule": pl.String,
+        "limit_source": pl.String,
+        "is_limit_up": pl.Boolean,
+        "is_limit_down": pl.Boolean,
         "source": pl.String,
     },
     "etf_dividend": {
@@ -416,6 +428,18 @@ def empty_lake_frame(dataset_key: str) -> pl.DataFrame:
 # Enriched optional columns added in Phase 1B that may be absent from minimal
 # callers and are filled with typed nulls during L1 schema alignment.
 _OPTIONAL_LAKE_COLUMNS: Final[dict[str, frozenset[str]]] = {
+    "equity_daily": frozenset({"limit_source"}),
+    "etf_daily": frozenset(
+        {
+            "up_limit",
+            "down_limit",
+            "limit_rule",
+            "limit_source",
+            "is_limit_up",
+            "is_limit_down",
+        }
+    ),
+    "smart_holder_trade": frozenset({"begin_date", "cur_stage"}),
     "equity_financial_raw": frozenset({"operate_profit", "basic_eps"}),
     "ref_dividend": frozenset(
         {
@@ -465,13 +489,95 @@ _OPTIONAL_LAKE_COLUMNS: Final[dict[str, frozenset[str]]] = {
 }
 
 
+NULLABLE_PK_COLUMNS: Final[dict[str, frozenset[str]]] = {
+    "equity_financial_raw": frozenset({"f_ann_date"}),
+    "equity_financial_ttm": frozenset({"f_ann_date"}),
+    "ref_dividend": frozenset(
+        {
+            "imp_ann_date",
+            "end_date",
+            "base_date",
+            "div_proc",
+            "cash_div_tax",
+            "stk_div",
+            "base_share",
+        }
+    ),
+    "smart_holder_trade": frozenset({"begin_date"}),
+}
+
+
+ENUM_ALLOWED_VALUES: Final[dict[str, dict[str, frozenset[str]]]] = {
+    "equity_daily": {
+        "board": frozenset({"main", "chinext", "star", "bse"}),
+        "adj_status": frozenset({"OK", "SUSPECT_JUMP", "MISSING"}),
+    },
+    "etf_daily": {
+        "adj_status": frozenset({"OK", "SUSPECT_JUMP", "MISSING"}),
+    },
+    "equity_financial_raw": {
+        "statement_type": frozenset({"income", "balance", "cashflow"}),
+    },
+    "smart_limit_list": {
+        "limit_type": frozenset({"U", "D", "Z"}),
+    },
+    "smart_holder_trade": {
+        "in_de": frozenset({"IN", "DE"}),
+    },
+}
+
+
+def _validate_enum_domains(dataset_key: str, aligned: pl.DataFrame) -> None:
+    enum_rules = ENUM_ALLOWED_VALUES.get(dataset_key)
+    if not enum_rules:
+        return
+    for col_name, allowed_values in enum_rules.items():
+        if col_name not in aligned.columns:
+            continue
+        non_null = aligned.get_column(col_name).drop_nulls()
+        invalid = non_null.filter(~non_null.is_in(list(allowed_values)))
+        if invalid.len() > 0:
+            bad_samples = sorted({str(v) for v in invalid.head(5).to_list()})
+            msg = (
+                f"L1 DQ reject for {dataset_key!r}: column {col_name!r} "
+                f"contains disallowed enum values {bad_samples} "
+                f"(allowed: {sorted(allowed_values)})"
+            )
+            raise ValueError(msg)
+
+
+def _validate_primary_keys(
+    dataset_key: str,
+    aligned: pl.DataFrame,
+    pk_cols: list[str],
+    *,
+    allow_null_pk: bool,
+) -> None:
+    if not allow_null_pk:
+        nullable_pk = NULLABLE_PK_COLUMNS.get(dataset_key, frozenset())
+        for col in pk_cols:
+            if col not in nullable_pk and aligned.get_column(col).null_count() > 0:
+                msg = (
+                    f"L1 DQ reject for {dataset_key!r}: primary key column "
+                    + f"{col!r} contains null values"
+                )
+                raise ValueError(msg)
+    unique_count = aligned.select(pk_cols).unique().height
+    if unique_count != aligned.height:
+        msg = (
+            f"L1 DQ reject for {dataset_key!r}: duplicate primary key rows "
+            + f"detected on {pk_cols} ({aligned.height - unique_count} duplicates)"
+        )
+        raise ValueError(msg)
+
+
 def validate_and_align_frame(
     dataset_key: str,
     frame: pl.DataFrame,
     *,
     allow_null_pk: bool = False,
 ) -> pl.DataFrame:
-    """Validate L1 schema + primary-key uniqueness, cast dtypes, and sort."""
+    """Validate L1 schema + strict casting + enum domains + PK uniqueness, and sort."""
     spec = get_lake_dataset_spec(dataset_key)
     schema = get_lake_schema(dataset_key)
     optional = _OPTIONAL_LAKE_COLUMNS.get(dataset_key, frozenset())
@@ -483,55 +589,26 @@ def validate_and_align_frame(
         msg = f"L1 DQ reject for {dataset_key!r}: missing required columns {missing}"
         raise ValueError(msg)
 
-    aligned = frame.select(
-        [
-            (
-                pl.col(name).cast(dtype, strict=False).alias(name)
-                if name in frame.columns
-                else pl.lit(None, dtype=dtype).alias(name)
-            )
-            for name, dtype in schema.items()
-        ]
-    )
+    cast_exprs = [
+        pl.col(name).cast(dtype, strict=True).alias(name)
+        if name in frame.columns
+        else pl.lit(None, dtype=dtype).alias(name)
+        for name, dtype in schema.items()
+    ]
+    try:
+        aligned = frame.select(cast_exprs)
+    except (pl.exceptions.InvalidOperationError, pl.exceptions.ComputeError) as exc:
+        msg = (
+            f"L1 DQ reject for {dataset_key!r}: strict cast failed against "
+            f"canonical schema ({exc})"
+        )
+        raise ValueError(msg) from exc
 
     if aligned.height > 0:
+        _validate_enum_domains(dataset_key, aligned)
         pk_cols = list(spec.primary_key_columns)
-        if not allow_null_pk:
-            # Allow nullable f_ann_date on financial tables (dropped at read time
-            # if both dates are null) and nullable optional identity attributes on
-            # ref_dividend's 10-column full-retention PK (local-208 D1).
-            _ref_div_nullable_pk = frozenset(
-                {
-                    "imp_ann_date",
-                    "end_date",
-                    "base_date",
-                    "div_proc",
-                    "cash_div_tax",
-                    "stk_div",
-                    "base_share",
-                }
-            )
-            strict_pk = [
-                col
-                for col in pk_cols
-                if not (
-                    dataset_key.startswith("equity_financial") and col == "f_ann_date"
-                )
-                and not (dataset_key == "ref_dividend" and col in _ref_div_nullable_pk)
-            ]
-            for col in strict_pk:
-                if aligned.get_column(col).null_count() > 0:
-                    msg = (
-                        f"L1 DQ reject for {dataset_key!r}: primary key column "
-                        + f"{col!r} contains null values"
-                    )
-                    raise ValueError(msg)
-        unique_count = aligned.select(pk_cols).unique().height
-        if unique_count != aligned.height:
-            msg = (
-                f"L1 DQ reject for {dataset_key!r}: duplicate primary key rows "
-                + f"detected on {pk_cols} ({aligned.height - unique_count} duplicates)"
-            )
-            raise ValueError(msg)
+        _validate_primary_keys(
+            dataset_key, aligned, pk_cols, allow_null_pk=allow_null_pk
+        )
 
     return aligned.sort(list(spec.sort_columns), nulls_last=True)

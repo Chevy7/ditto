@@ -9,6 +9,10 @@ from typing import Final, Literal
 
 import polars as pl
 from ditto_data.lake.etf_rules import classify_etf_record
+from ditto_data.lake.holder_trade import (
+    HolderTradeStage,
+    classify_holder_trade_stage,
+)
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.state.control_store import (
     DQAnomalyRow,
@@ -76,6 +80,9 @@ class HolderTradeEventView:
     after_share: float | None
     after_ratio: float | None
     avg_price: float | None
+    begin_date: date | None = None
+    close_date: date | None = None
+    trade_stage: HolderTradeStage = "actual"
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,7 +227,9 @@ def _collect_event_risk_flags(
         ):
             flags.append("LARGE_SHARE_UNLOCK")
     if any(
-        ev.in_de.strip().upper() in _INSIDER_REDUCTION_TOKENS for ev in holder_trades
+        ev.trade_stage != "plan_summary"
+        and ev.in_de.strip().upper() in _INSIDER_REDUCTION_TOKENS
+        for ev in holder_trades
     ):
         flags.append("INSIDER_REDUCTION")
     if earnings:
@@ -634,11 +643,22 @@ class InstrumentRiskProfileQueryService:
         )
         if df.is_empty():
             return ()
+        classified = classify_holder_trade_stage(df)
         events: list[HolderTradeEventView] = []
-        for row in df.sort("ann_date", descending=True).to_dicts():
+        for row in classified.sort("ann_date", descending=True).to_dicts():
             ann_d = row.get("ann_date")
             if not isinstance(ann_d, date):
                 continue
+            begin_d = row.get("begin_date")
+            close_d = row.get("close_date")
+            raw_stage = str(row.get("trade_stage") or "actual")
+            stage: HolderTradeStage = (
+                "plan"
+                if raw_stage == "plan"
+                else "plan_summary"
+                if raw_stage == "plan_summary"
+                else "actual"
+            )
             events.append(
                 HolderTradeEventView(
                     ann_date=ann_d,
@@ -654,6 +674,9 @@ class InstrumentRiskProfileQueryService:
                     after_share=safe_float(row.get("after_share")),
                     after_ratio=safe_float(row.get("after_ratio")),
                     avg_price=safe_float(row.get("avg_price")),
+                    begin_date=begin_d if isinstance(begin_d, date) else None,
+                    close_date=close_d if isinstance(close_d, date) else None,
+                    trade_stage=stage,
                 )
             )
         return tuple(events)

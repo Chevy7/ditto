@@ -415,6 +415,9 @@ class HolderTradeEventResponse(BaseModel):
     after_share: float | None = None
     after_ratio: float | None = None
     avg_price: float | None = None
+    begin_date: str | None = None
+    close_date: str | None = None
+    trade_stage: Literal["plan", "plan_summary", "actual"] = "actual"
 
 
 class RepurchaseEventResponse(BaseModel):

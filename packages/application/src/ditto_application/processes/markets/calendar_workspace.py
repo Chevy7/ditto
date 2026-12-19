@@ -11,6 +11,7 @@ from uuid import uuid4
 
 import polars as pl
 from ditto_data.lake.dividends import resolve_implemented_dividends
+from ditto_data.lake.holder_trade import classify_holder_trade_stage
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.reference.macro_calendar import list_macro_calendar_events
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
@@ -669,9 +670,15 @@ class MarketsCalendarService:
         ht_df = self._safe_query_lake("smart_holder_trade", clock=ctx.clock)
         if ht_df.is_empty():
             return []
+        classified = classify_holder_trade_stage(ht_df)
         ref_date = ctx.clock.as_of_date
         out: list[CalendarEventItemView] = []
-        for row in ht_df.to_dicts():
+        stage_labels = {
+            "plan": "计划",
+            "plan_summary": "汇总",
+            "actual": "实际",
+        }
+        for row in classified.to_dicts():
             ev_date = _parse_date(row.get("ann_date"))
             if ev_date is None or not (ctx.start_date <= ev_date <= ctx.end_date):
                 continue
@@ -679,13 +686,32 @@ class MarketsCalendarService:
             ts_code, name = self._resolve_meta(iid, row, ctx.meta_by_id)
             in_de = str(row.get("in_de") or "")
             holder = str(row.get("holder_name") or "")
+            begin_d = _parse_date(row.get("begin_date"))
+            close_d = _parse_date(row.get("close_date"))
+            stage = str(row.get("trade_stage") or "actual")
+            stage_label = stage_labels.get(stage, "实际")
             status, alert_active, shares, plan_prog = self._resolve_holding_status(
                 instrument_id=iid,
                 shares_by_iid=ctx.shares_by_iid,
                 ever_held=ctx.ever_held,
                 plan_by_iid=ctx.plan_by_iid,
             )
-            ev_id = f"lake:holder_trade:{iid}:{ev_date.isoformat()}:{holder}:{in_de}"
+            begin_key = begin_d.isoformat() if begin_d is not None else "na"
+            close_key = close_d.isoformat() if close_d is not None else "na"
+            ev_id = (
+                f"holder_trade:{ts_code}:{ev_date.isoformat()}:{holder}:"
+                f"{in_de}:{begin_key}:{close_key}"
+            )
+            interval_part = (
+                f"{begin_d.isoformat()}~{close_d.isoformat()}"
+                if begin_d is not None and close_d is not None
+                else f"截至 {close_d.isoformat()}"
+                if close_d is not None
+                else ""
+            )
+            summary_parts = [
+                p for p in (holder, in_de, f"[{stage_label}]", interval_part) if p
+            ]
             out.append(
                 CalendarEventItemView(
                     event_id=ev_id,
@@ -693,8 +719,8 @@ class MarketsCalendarService:
                     category="holder_trade",
                     event_date=ev_date,
                     days_remaining=(ev_date - ref_date).days,
-                    title=f"{name} 股东增减持 ({in_de})",
-                    summary=f"{holder} {in_de}".strip() or "股东增减持公告",
+                    title=f"{name} 股东增减持 ({in_de} · {stage_label})",
+                    summary=" ".join(summary_parts) or "股东增减持公告",
                     country="CN",
                     importance="high" if alert_active else "medium",
                     instrument_id=iid,

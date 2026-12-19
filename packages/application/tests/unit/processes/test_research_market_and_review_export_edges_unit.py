@@ -218,7 +218,7 @@ def _exercise_market_workspace_edges(
                 "instrument_id": [600519],
                 "ts_code": ["600519.SH"],
                 "trade_date": [date(2026, 12, 15)],
-                "board": ["MAIN"],
+                "board": ["main"],
                 "open": [1500.0],
                 "high": [1500.0],
                 "low": [1500.0],
@@ -235,7 +235,7 @@ def _exercise_market_workspace_edges(
                 "is_limit_up": [False],
                 "is_limit_down": [False],
                 "is_one_word_limit": [False],
-                "adj_status": ["clean"],
+                "adj_status": ["OK"],
                 "source": ["tushare"],
             }
         ),
@@ -376,6 +376,8 @@ def _exercise_calendar_workspace_edges(
                 "after_ratio": [0.10],
                 "avg_price": [1500.0],
                 "total_share": [10000000.0],
+                "begin_date": [date(2026, 12, 15)],
+                "close_date": [date(2026, 12, 15)],
             }
         ),
         partition_key="all",

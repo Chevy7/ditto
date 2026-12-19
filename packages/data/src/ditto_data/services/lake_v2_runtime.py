@@ -21,6 +21,7 @@ from ditto_data.ingestion.guards import (
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.etf_rules import classify_etf_rules
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
+from ditto_data.lake.price_limits import normalize_cn_equity_board
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import empty_lake_frame
@@ -138,6 +139,7 @@ class WaveFetchBatch:
     degraded_reason: str | None = None
     optional_skip: bool = False
     replace_window: tuple[str, date, date] | None = None
+    merge_existing: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -596,36 +598,51 @@ def _attach_tushare_cn_macro_series(
         return frame, merged_reason
 
 
+def _prev_or_same_open_date(
+    control_store: StateControlStore | None,
+    target_date: date,
+) -> date:
+    """Clamp non-trading target dates (e.g. Saturday weekly wave) to last open day."""
+    if control_store is None:
+        return target_date
+    open_days = control_store.list_trading_days(
+        target_date - timedelta(days=20), target_date
+    )
+    return open_days[-1] if open_days else target_date
+
+
 def _build_cn_macro_wave_handler(
     *,
     cn_bond_provider: CnBondYieldProvider,
     source_settings: DataSourceSettings | None,
     lake_reader: LakePartitionReader | None,
+    control_store: StateControlStore | None = None,
     allow_empty_lake_skip: bool = True,
 ) -> Callable[[date], WaveFetchBatch]:
     def _fetch_cn_macro_day(target_date: date) -> WaveFetchBatch:
+        effective_target = _prev_or_same_open_date(control_store, target_date)
         prior_frame = _load_cn_macro_prior_frame(lake_reader)
         try:
             if prior_frame is not None:
                 result = cn_bond_provider.fetch(
-                    start_date=target_date,
-                    end_date=target_date,
+                    start_date=effective_target,
+                    end_date=effective_target,
                     prior_frame=prior_frame,
                 )
             else:
                 result = cn_bond_provider.fetch(
-                    start_date=target_date,
-                    end_date=target_date,
+                    start_date=effective_target,
+                    end_date=effective_target,
                 )
         except EmptyLakeBondCurveUnavailableError as exc:
-            # local-206 B24: empty lake first evening in Wave 1 before ChinaBond
-            # curve publishes degrades to optional_skip; Wave 3 (22:15) runs
+            # local-206 B24 & local-213 D5: empty lake first evening in Wave 1 before
+            # ChinaBond publishes degrades to optional_skip; Wave 3 (22:15) runs
             # strictly with allow_empty_lake_skip=False to catch up or fail.
             if allow_empty_lake_skip and prior_frame is None:
                 _LOGGER.debug(
                     "CN bond curve unavailable on empty lake (%s); degrading "
                     "macro_cn_macro to optional_skip for Wave 3 catch-up: %s",
-                    target_date,
+                    effective_target,
                     exc,
                 )
                 return WaveFetchBatch(
@@ -639,7 +656,7 @@ def _build_cn_macro_wave_handler(
         frame, degraded_reason = _attach_tushare_cn_macro_series(
             frame=result.frame,
             degraded_reason=result.degraded_reason,
-            target_date=target_date,
+            target_date=effective_target,
             source_settings=source_settings,
         )
         return WaveFetchBatch(
@@ -657,6 +674,7 @@ def build_lake_v2_wave3_handlers(
     cn_bond_provider: CnBondYieldProvider,
     source_settings: DataSourceSettings | None = None,
     lake_reader: LakePartitionReader | None = None,
+    control_store: StateControlStore | None = None,
 ) -> dict[str, Callable[[date], WaveFetchBatch]]:
     """Build Wave 3 strict dataset overrides (B24: no empty-lake skip in Wave 3)."""
     return {
@@ -664,27 +682,44 @@ def build_lake_v2_wave3_handlers(
             cn_bond_provider=cn_bond_provider,
             source_settings=source_settings,
             lake_reader=lake_reader,
+            control_store=control_store,
             allow_empty_lake_skip=False,
         )
     }
 
 
-def _build_fred_wave_handler(fred_key: str) -> Callable[[date], WaveFetchBatch]:
+def _build_fred_wave_handler(
+    fred_key: str,
+    *,
+    control_store: StateControlStore | None = None,
+    lake_reader: LakePartitionReader | None = None,
+) -> Callable[[date], WaveFetchBatch]:
     def _fetch_us_fred(target_date: date) -> WaveFetchBatch:
-        window_start = (
-            target_date - timedelta(days=_FRED_WAVE_LOOKBACK_DAYS)
-        ).isoformat()
+        existing: pl.DataFrame | None = None
+        if lake_reader is not None and "all" in lake_reader.list_partitions(
+            "macro_us_fred"
+        ):
+            loaded = lake_reader.read_partition("macro_us_fred", "all")
+            if not loaded.is_empty():
+                existing = loaded
+        last_sync: date | None = None
+        if control_store is not None:
+            wm = control_store.get_watermark("macro_us_fred")
+            if wm is not None and wm.latest_business_date is not None:
+                last_sync = wm.latest_business_date
         adapter = MacroFredAdapter(api_key=fred_key)
         with adapter:
-            frame = adapter.fetch_alfred_vintages(
+            frame = adapter.sync_alfred_incremental(
                 list(FRED_INDICATORS),
-                start_date=window_start,
-                end_date=target_date.isoformat(),
+                target_date=target_date,
+                existing_frame=existing,
+                last_sync_date=last_sync,
             )
         return WaveFetchBatch(
             frame=frame,
             partition_key="all",
             source="fred_alfred",
+            merge_existing=False,
         )
 
     return _fetch_us_fred
@@ -704,13 +739,16 @@ def build_lake_v2_wave_handlers(
             cn_bond_provider=cn_bond_provider,
             source_settings=source_settings,
             lake_reader=lake_reader,
+            control_store=control_store,
         ),
     }
 
     if source_settings is not None:
         if source_settings.fred_api_key:
             handlers["macro_us_fred"] = _build_fred_wave_handler(
-                source_settings.fred_api_key
+                source_settings.fred_api_key,
+                control_store=control_store,
+                lake_reader=lake_reader,
             )
         elif source_settings.tushare_token:
             handlers["macro_us_fred"] = lambda _d: WaveFetchBatch(
@@ -1005,7 +1043,10 @@ def _fetch_bootstrap_instruments(
                 name=str(row.get("name") or ts_code),
                 asset_class="stock",
                 exchange=str(row.get("exchange") or _exchange_from_ts_code(ts_code)),
-                board=str(row["market"]) if row.get("market") else None,
+                board=normalize_cn_equity_board(
+                    str(row["market"]) if row.get("market") else None,
+                    ts_code,
+                ),
                 list_date=_parse_yyyymmdd(row.get("list_date")),
                 delist_date=_parse_yyyymmdd(row.get("delist_date")),
                 is_active=str(row.get("list_status") or "L") == "L",
@@ -1181,11 +1222,16 @@ _DEFAULT_BOOTSTRAP_DATASETS: tuple[str, ...] = (
     "equity_daily",
     "equity_daily_basic",
     "equity_moneyflow",
+    "equity_cyq_perf",
     "etf_daily",
     "smart_limit_list",
+    "smart_top_list_inst",
+    "smart_industry_flow",
     "smart_pledge_margin",
     "smart_share_float",
     "smart_repurchase",
+    "smart_holder_number",
+    "smart_holder_trade",
     "macro_cn_macro",
     "macro_fx_commodity",
 )
@@ -1311,15 +1357,21 @@ def _fetch_ttm_bootstrap(
     ]
     missing_years = [y for y in expected_years if y not in fetched_fin_years]
     reloaded_years: list[int] = []
-    if missing_years and lake_reader is not None:
-        available_parts = set(lake_reader.list_partitions("equity_financial_raw"))
-        for year in missing_years:
-            if str(year) in available_parts:
-                part = lake_reader.read_partition("equity_financial_raw", str(year))
-                if not part.is_empty():
-                    raw_frames.append(part)
-                    reloaded_years.append(year)
-    if reloaded_years:
+    unfetched_years: list[int] = []
+    available_parts = (
+        set(lake_reader.list_partitions("equity_financial_raw"))
+        if lake_reader is not None
+        else set()
+    )
+    for year in missing_years:
+        if lake_reader is not None and str(year) in available_parts:
+            part = lake_reader.read_partition("equity_financial_raw", str(year))
+            if not part.is_empty():
+                raw_frames.append(part)
+                reloaded_years.append(year)
+                continue
+        unfetched_years.append(year)
+    if reloaded_years or unfetched_years:
         with TushareClient(
             settings=source_settings, token=source_settings.tushare_token
         ) as client:
@@ -1327,6 +1379,14 @@ def _fetch_ttm_bootstrap(
                 fina_y = fetch_equity_fina_indicator_year(
                     client=client, control_store=control_store, year=year
                 )
+                if not fina_y.is_empty():
+                    fina_frames.append(fina_y)
+            for year in unfetched_years:
+                raw_y, fina_y = fetch_equity_financial_raw_year(
+                    client=client, control_store=control_store, year=year
+                )
+                if not raw_y.is_empty():
+                    raw_frames.append(raw_y)
                 if not fina_y.is_empty():
                     fina_frames.append(fina_y)
     return fetch_equity_financial_ttm_from_raw(
@@ -1473,7 +1533,7 @@ def _build_bootstrap_dispatch(
             acc_fin_raw_by_year=acc_fin_raw_by_year,
             acc_fina_ind_by_year=acc_fina_ind_by_year,
             fetched_fin_years=fetched_fin_years,
-            expected_years=expected_years,
+            expected_years=list(range(max(2007, start_year - 2), end_year + 1)),
             lake_reader=_reader(),
         ),
         "equity_earnings_events": lambda _y: _ts(

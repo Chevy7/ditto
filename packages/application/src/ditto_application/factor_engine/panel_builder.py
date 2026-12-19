@@ -9,6 +9,8 @@ from datetime import date, timedelta
 from typing import Literal
 
 import polars as pl
+from ditto_data.errors.integrity import DatasetNotReadyError
+from ditto_data.lake.holder_trade import classify_holder_trade_stage
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.state.control_store import (
     StateControlStore,
@@ -66,8 +68,19 @@ _MARGIN_DEPS = frozenset(
         "eq.pledge_ratio",
     }
 )
-_EARNINGS_SEVERE_DROP_PCT = -50.0
+_EARNINGS_SEVERE_DROP_PCT = -0.50
 _PRICE_EQ_TOL = 1e-6
+_YIELD_DECIMAL_THRESHOLD = 0.25
+
+
+@dataclass(frozen=True, slots=True)
+class _RecentEventFlagSpec:
+    """Configuration for joining a recent-event minefield boolean flag."""
+
+    dataset_key: str
+    flag_col: str
+    filter_expr: pl.Expr
+    window_days: int = 30
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +96,7 @@ class PanelBuildRequest:
     instrument_ids: tuple[int, ...] | None = None
     mask_config: TradableMaskConfig | None = None
     include_quarantined: bool = False
+    degraded_datasets_out: list[str] | None = None
 
 
 def _calendar_pad_days(lookback_days: int) -> int:
@@ -647,6 +661,7 @@ class FactorPanelBuilder:
                 clock=request.clock,
                 mask_config=request.mask_config,
                 instrument_ids=request.instrument_ids,
+                degraded_datasets_out=request.degraded_datasets_out,
             )
         return panel
 
@@ -935,18 +950,100 @@ class FactorPanelBuilder:
         start_date: date,
         end_date: date,
     ) -> pl.DataFrame:
-        flow = self._lake.query(
-            "smart_industry_flow",
+        """Aggregate visible ``equity_moneyflow`` by PIT Shenwan L1 industry members."""
+        mf = self._lake.query(
+            "equity_moneyflow",
             clock=clock,
             start_date=start_date,
             end_date=end_date,
         )
-        if flow.is_empty():
+        ind = self._lake.query(
+            "ref_industry_member",
+            clock=clock,
+        )
+        if mf.is_empty() or ind.is_empty():
             return panel.with_columns(
                 pl.lit(None, dtype=pl.Float64).alias("eq.industry_net_amount")
             )
-        ind_flow = flow.group_by(["trade_date", "industry"]).agg(
-            pl.col("net_amount").mean().alias("eq.industry_net_amount")
+        mf_dedup = mf.sort(["instrument_id", "trade_date", "source_caliber"]).unique(
+            subset=["instrument_id", "trade_date"], keep="last"
+        )
+        ind_sorted = ind.select(
+            "instrument_id",
+            "effective_from",
+            "effective_to",
+            pl.col("industry_name").alias("_sw_ind_name"),
+        ).sort(["instrument_id", "effective_from"])
+        mf_with_ind = (
+            mf_dedup.sort(["instrument_id", "trade_date"])
+            .join_asof(
+                ind_sorted,
+                left_on="trade_date",
+                right_on="effective_from",
+                by="instrument_id",
+                strategy="backward",
+            )
+            .filter(
+                pl.col("effective_from").is_not_null()
+                & (
+                    pl.col("effective_to").is_null()
+                    | (pl.col("trade_date") < pl.col("effective_to"))
+                )
+            )
+        )
+        if mf_with_ind.is_empty():
+            return panel.with_columns(
+                pl.lit(None, dtype=pl.Float64).alias("eq.industry_net_amount")
+            )
+        eq_amt = self._lake.query(
+            "equity_daily",
+            clock=clock,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        if not eq_amt.is_empty() and "amount" in eq_amt.columns:
+            amt_slim = eq_amt.select(
+                "instrument_id", "trade_date", pl.col("amount").alias("_eq_amount")
+            ).unique(subset=["instrument_id", "trade_date"], keep="last")
+            mf_with_ind = mf_with_ind.join(
+                amt_slim, on=["instrument_id", "trade_date"], how="left"
+            )
+        else:
+            mf_with_ind = mf_with_ind.with_columns(
+                pl.lit(None, dtype=pl.Float64).alias("_eq_amount")
+            )
+
+        # Fallback turnover from 8-tier moneyflow when equity_daily.amount is null
+        tier_turnover = 0.5 * (
+            pl.col("buy_elg_amount").fill_null(0.0)
+            + pl.col("sell_elg_amount").fill_null(0.0)
+            + pl.col("buy_lg_amount").fill_null(0.0)
+            + pl.col("sell_lg_amount").fill_null(0.0)
+            + pl.col("buy_md_amount").fill_null(0.0)
+            + pl.col("sell_md_amount").fill_null(0.0)
+            + pl.col("buy_sm_amount").fill_null(0.0)
+            + pl.col("sell_sm_amount").fill_null(0.0)
+        )
+        eff_amt = pl.coalesce([pl.col("_eq_amount"), tier_turnover])
+        ind_flow = (
+            mf_with_ind.with_columns(eff_amt.alias("_eff_amount"))
+            .group_by(["trade_date", "_sw_ind_name"])
+            .agg(
+                pl.col("net_amount").sum().alias("_sum_net"),
+                pl.col("_eff_amount").sum().alias("_sum_amt"),
+            )
+            .with_columns(
+                pl.when(pl.col("_sum_amt") > 0.0)
+                .then(pl.col("_sum_net") / pl.col("_sum_amt"))
+                .otherwise(None)
+                .cast(pl.Float64)
+                .alias("eq.industry_net_amount")
+            )
+            .select(
+                "trade_date",
+                pl.col("_sw_ind_name").alias("industry"),
+                "eq.industry_net_amount",
+            )
         )
         return panel.join(ind_flow, on=["trade_date", "industry"], how="left")
 
@@ -1004,6 +1101,35 @@ class FactorPanelBuilder:
             )
         return joined
 
+    def _check_minefield_dataset_ready(
+        self,
+        dataset_key: str,
+        *,
+        events: pl.DataFrame,
+        degraded_datasets_out: list[str] | None,
+    ) -> bool:
+        """Enforce Unknown != False on minefield event tables before building masks."""
+        if not events.is_empty():
+            return True
+        wm = self._store.get_watermark(dataset_key)
+        is_ready = wm is not None and wm.status != "failed" and wm.row_count > 0
+        if is_ready:
+            return True
+        if degraded_datasets_out is not None:
+            if dataset_key not in degraded_datasets_out:
+                degraded_datasets_out.append(dataset_key)
+            return False
+        reason = (
+            "no watermark"
+            if wm is None
+            else f"status={wm.status!r}, row_count={wm.row_count}"
+        )
+        msg = (
+            f"Minefield dependency dataset {dataset_key!r} is not ready ({reason}); "
+            "refusing to emit fake-safe all-False exclusion mask"
+        )
+        raise DatasetNotReadyError(msg)
+
     def _attach_minefield_flags(
         self,
         panel: pl.DataFrame,
@@ -1011,70 +1137,180 @@ class FactorPanelBuilder:
         clock: QueryClock,
         mask_config: TradableMaskConfig,
         instrument_ids: Sequence[int] | None,
+        degraded_datasets_out: list[str] | None = None,
     ) -> pl.DataFrame:
         out = panel
         if mask_config.exclude_recent_unlock_30d:
             out = self._join_recent_event_flag(
                 out,
-                dataset_key="smart_share_float",
+                spec=_RecentEventFlagSpec(
+                    dataset_key="smart_share_float",
+                    flag_col="has_recent_unlock_30d",
+                    filter_expr=pl.lit(True),
+                    window_days=30,
+                ),
                 clock=clock,
                 instrument_ids=instrument_ids,
-                flag_col="has_recent_unlock_30d",
-                filter_expr=pl.lit(True),
-                window_days=30,
+                degraded_datasets_out=degraded_datasets_out,
             )
         if mask_config.exclude_recent_holder_reduce_30d:
-            out = self._join_recent_event_flag(
+            out = self._join_holder_reduction_flag(
                 out,
-                dataset_key="smart_holder_trade",
                 clock=clock,
                 instrument_ids=instrument_ids,
-                flag_col="has_recent_holder_reduce_30d",
-                filter_expr=pl.col("in_de").cast(pl.String).str.contains("减|DE|SELL"),
                 window_days=30,
+                degraded_datasets_out=degraded_datasets_out,
             )
         if mask_config.exclude_recent_earnings_loss_30d:
             out = self._join_recent_event_flag(
                 out,
-                dataset_key="equity_earnings_events",
+                spec=_RecentEventFlagSpec(
+                    dataset_key="equity_earnings_events",
+                    flag_col="has_recent_earnings_loss_30d",
+                    filter_expr=(
+                        (pl.col("net_profit_min") < 0)
+                        | (pl.col("p_change_min") < _EARNINGS_SEVERE_DROP_PCT)
+                        | (pl.col("n_income") < 0)
+                    ).fill_null(False),
+                    window_days=30,
+                ),
                 clock=clock,
                 instrument_ids=instrument_ids,
-                flag_col="has_recent_earnings_loss_30d",
-                filter_expr=(
-                    (pl.col("net_profit_min") < 0)
-                    | (pl.col("p_change_min") < _EARNINGS_SEVERE_DROP_PCT)
-                    | (pl.col("n_income") < 0)
-                ).fill_null(False),
-                window_days=30,
+                degraded_datasets_out=degraded_datasets_out,
             )
         return out
+
+    def _join_holder_reduction_flag(
+        self,
+        panel: pl.DataFrame,
+        *,
+        clock: QueryClock,
+        instrument_ids: Sequence[int] | None,
+        window_days: int = 30,
+        degraded_datasets_out: list[str] | None = None,
+    ) -> pl.DataFrame:
+        events = self._lake.query(
+            "smart_holder_trade",
+            clock=clock,
+            instrument_ids=instrument_ids,
+        )
+        if not self._check_minefield_dataset_ready(
+            "smart_holder_trade",
+            events=events,
+            degraded_datasets_out=degraded_datasets_out,
+        ):
+            return panel
+        if events.is_empty():
+            return panel.with_columns(
+                pl.lit(False).alias("has_recent_holder_reduce_30d")
+            )
+        classified = classify_holder_trade_stage(events)
+        in_de_upper = (
+            pl.col("in_de").cast(pl.String).str.strip_chars().str.to_uppercase()
+        )
+        is_reduction = in_de_upper.is_in(["DE", "SELL"]) | pl.col("in_de").cast(
+            pl.String
+        ).str.contains("减")
+        reductions = classified.filter(
+            pl.col("ann_date").is_not_null()
+            & is_reduction.fill_null(False)
+            & pl.col("trade_stage").is_in(["plan", "actual"])
+        )
+        if reductions.is_empty():
+            return panel.with_columns(
+                pl.lit(False).alias("has_recent_holder_reduce_30d")
+            )
+
+        ev_cols = [
+            pl.col("instrument_id"),
+            pl.col("ann_date").cast(pl.Date).alias("_ev_ann"),
+            pl.col("trade_stage").alias("_ev_stage"),
+            (
+                pl.col("begin_date").cast(pl.Date).alias("_ev_begin")
+                if "begin_date" in reductions.columns
+                else pl.lit(None, dtype=pl.Date).alias("_ev_begin")
+            ),
+            (
+                pl.col("close_date").cast(pl.Date).alias("_ev_close")
+                if "close_date" in reductions.columns
+                else pl.lit(None, dtype=pl.Date).alias("_ev_close")
+            ),
+        ]
+        ev_slim = reductions.select(ev_cols)
+        panel_keys = panel.select("instrument_id", "trade_date").unique()
+        pairs = panel_keys.join(ev_slim, on="instrument_id", how="inner")
+        if pairs.is_empty():
+            return panel.with_columns(
+                pl.lit(False).alias("has_recent_holder_reduce_30d")
+            )
+
+        eff_actual_close = pl.coalesce([pl.col("_ev_close"), pl.col("_ev_ann")])
+        # PIT visibility per panel trade_date: announcement is knowable from
+        # PRE_OPEN(next_trading_day(ann_date)), i.e. strictly ann_date < trade_date.
+        visible_at_bar = pl.col("_ev_ann") < pl.col("trade_date")
+        plan_active = (
+            (pl.col("_ev_stage") == "plan")
+            & pl.col("_ev_close").is_not_null()
+            & (pl.col("trade_date") <= pl.col("_ev_close"))
+            & (
+                pl.col("_ev_begin").is_null()
+                | (
+                    (pl.col("_ev_begin") - pl.col("trade_date")).dt.total_days()
+                    <= window_days
+                )
+            )
+        )
+        actual_active = (
+            (pl.col("_ev_stage") == "actual")
+            & eff_actual_close.is_not_null()
+            & ((pl.col("trade_date") - eff_actual_close).dt.total_days() <= window_days)
+        )
+        hits = (
+            pairs.filter(
+                visible_at_bar & (plan_active | actual_active).fill_null(False)
+            )
+            .select("instrument_id", "trade_date")
+            .unique()
+            .with_columns(pl.lit(True).alias("has_recent_holder_reduce_30d"))
+        )
+        if hits.is_empty():
+            return panel.with_columns(
+                pl.lit(False).alias("has_recent_holder_reduce_30d")
+            )
+        return panel.join(
+            hits, on=["instrument_id", "trade_date"], how="left"
+        ).with_columns(pl.col("has_recent_holder_reduce_30d").fill_null(False))
 
     def _join_recent_event_flag(
         self,
         panel: pl.DataFrame,
         *,
-        dataset_key: str,
+        spec: _RecentEventFlagSpec,
         clock: QueryClock,
         instrument_ids: Sequence[int] | None,
-        flag_col: str,
-        filter_expr: pl.Expr,
-        window_days: int,
+        degraded_datasets_out: list[str] | None = None,
     ) -> pl.DataFrame:
         events = self._lake.query(
-            dataset_key,
+            spec.dataset_key,
             clock=clock,
             instrument_ids=instrument_ids,
         )
+        if not self._check_minefield_dataset_ready(
+            spec.dataset_key,
+            events=events,
+            degraded_datasets_out=degraded_datasets_out,
+        ):
+            return panel
         if events.is_empty():
-            return panel.with_columns(pl.lit(False).alias(flag_col))
+            return panel.with_columns(pl.lit(False).alias(spec.flag_col))
         ev_filtered = (
-            events.filter(pl.col("ann_date").is_not_null() & filter_expr)
+            events.filter(pl.col("ann_date").is_not_null() & spec.filter_expr)
             .select("instrument_id", pl.col("ann_date").alias("_ev_ann"))
             .unique()
             .sort(["instrument_id", "_ev_ann"])
         )
         if ev_filtered.is_empty():
-            return panel.with_columns(pl.lit(False).alias(flag_col))
+            return panel.with_columns(pl.lit(False).alias(spec.flag_col))
         joined = panel.sort(["instrument_id", "trade_date"]).join_asof(
             ev_filtered,
             left_on="trade_date",
@@ -1083,9 +1319,10 @@ class FactorPanelBuilder:
             strategy="backward",
         )
         is_recent = pl.col("_ev_ann").is_not_null() & (
-            (pl.col("trade_date") - pl.col("_ev_ann")).dt.total_days() <= window_days
+            (pl.col("trade_date") - pl.col("_ev_ann")).dt.total_days()
+            <= spec.window_days
         )
-        return joined.with_columns(is_recent.alias(flag_col)).drop("_ev_ann")
+        return joined.with_columns(is_recent.alias(spec.flag_col)).drop("_ev_ann")
 
     def _attach_macro_columns(
         self,
@@ -1169,23 +1406,28 @@ class FactorPanelBuilder:
         us_10y = (
             fred.filter(
                 pl.col("series_id").is_in(["DGS10", "GS10"])
-                | pl.col("indicator_code").str.to_lowercase().is_in(["us_10y", "dgs10"])
+                | pl.col("indicator_code")
+                .str.to_lowercase()
+                .is_in(["us_10y", "dgs10", "us_bond_yield_10y"])
             )
             .with_columns(
-                pl.when(
-                    pl.col("need_pit").fill_null(False)
-                    & pl.col("realtime_start").is_not_null()
-                )
-                .then(pl.max_horizontal(pl.col("obs_date"), pl.col("realtime_start")))
-                .otherwise(pl.col("obs_date"))
-                .alias("_m_date")
+                pl.max_horizontal(
+                    pl.col("obs_date").cast(pl.Date),
+                    pl.col("realtime_start").cast(pl.Date),
+                ).alias("_m_date")
             )
             .drop_nulls("_m_date")
             .sort(["_m_date", *us_sort_cols])
             .unique(subset=["_m_date"], keep="last")
             .select(
                 "_m_date",
-                pl.col("value").cast(pl.Float64, strict=False).alias("macro.us_10y"),
+                pl.when(
+                    pl.col("value").cast(pl.Float64, strict=False).abs()
+                    > _YIELD_DECIMAL_THRESHOLD
+                )
+                .then(pl.col("value").cast(pl.Float64, strict=False) / 100.0)
+                .otherwise(pl.col("value").cast(pl.Float64, strict=False))
+                .alias("macro.us_10y"),
             )
             .sort("_m_date")
         )

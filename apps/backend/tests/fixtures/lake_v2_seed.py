@@ -26,7 +26,7 @@ _EQUITY_OVERLAYS = frozenset({"adj_factor", "stock_status", "stock_limit"})
 _ETF_OVERLAYS = frozenset({"fund_adj", "etf_nav", "etf_limit"})
 _FINANCIAL_STMTS = {
     "income_statement": "income",
-    "balance_sheet": "balancesheet",
+    "balance_sheet": "balance",
     "cash_flow": "cashflow",
 }
 _MARGIN_DATASETS = frozenset({"margin_trading", "pledge_ratio", "smart_pledge_margin"})

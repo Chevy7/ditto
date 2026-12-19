@@ -720,6 +720,42 @@ FRED_INDICATORS: dict[str, FredIndicator] = {
         ),
         need_pit=True,
     ),
+    "US_BREAKEVEN_5Y5Y": FredIndicator(
+        series_id="T5YIFR",
+        code="US_BREAKEVEN_5Y5Y",
+        name="美国5年远期5年通胀预期(日)",
+        category="interest_rate",
+        frequency="daily",
+        unit="%",
+        description="5-Year, 5-Year Forward Inflation Expectation Rate",
+        need_pit=False,
+    ),
+    "US_INDPRO": FredIndicator(
+        series_id="INDPRO",
+        code="US_INDPRO",
+        name="美国工业产出指数(月)",
+        category="economic",
+        frequency="monthly",
+        unit="指数(2017=100)",
+        description=(
+            "Industrial Production: Total Index, Seasonally Adjusted "
+            "(ALFRED revised monthly release)"
+        ),
+        need_pit=True,
+    ),
+    "US_RETAIL_SALES": FredIndicator(
+        series_id="RSAFS",
+        code="US_RETAIL_SALES",
+        name="美国零售与食品服务销售额(月)",
+        category="economic",
+        frequency="monthly",
+        unit="百万美元",
+        description=(
+            "Advance Retail Sales: Retail Trade and Food Services, "
+            "Seasonally Adjusted (ALFRED revised monthly release)"
+        ),
+        need_pit=True,
+    ),
 }
 
 

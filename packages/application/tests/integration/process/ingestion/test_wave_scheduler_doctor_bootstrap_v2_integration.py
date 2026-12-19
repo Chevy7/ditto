@@ -48,7 +48,7 @@ def _sample_equity_daily(day: date) -> pl.DataFrame:
             "instrument_id": [1, 2],
             "trade_date": [day, day],
             "ts_code": ["000001.SZ", "600519.SH"],
-            "board": ["MAIN", "MAIN"],
+            "board": ["main", "main"],
             "open": [10.0, 1500.0],
             "high": [10.5, 1520.0],
             "low": [9.8, 1490.0],
@@ -784,6 +784,7 @@ def test_wave_scheduler_passes_prior_day_frame_to_dq_gate_for_cross_day_adj_scan
                 pl.Series("low", [9.9, 19.8]),
                 pl.Series("close", [10.0, 20.0]),
                 pl.Series("pre_close", [10.0, 20.0]),
+                pl.Series("amount", [10000.0, 4000.0]),
                 pl.Series("up_limit", [11.0, 22.0]),
                 pl.Series("down_limit", [9.0, 18.0]),
             )
@@ -799,6 +800,7 @@ def test_wave_scheduler_passes_prior_day_frame_to_dq_gate_for_cross_day_adj_scan
             pl.Series("low", [9.9, 18.0]),
             pl.Series("close", [10.1, 18.2]),
             pl.Series("pre_close", [10.0, 18.1818]),
+            pl.Series("amount", [10100.0, 3640.0]),
             pl.Series("up_limit", [11.0, 20.0]),
             pl.Series("down_limit", [9.0, 16.36]),
         )
@@ -993,7 +995,7 @@ def test_wave_scheduler_empty_suspect_retries_and_baseline_drop_guard(
                 "instrument_id": list(range(1, n + 1)),
                 "trade_date": [day] * n,
                 "ts_code": [f"{i:06d}.SZ" for i in range(1, n + 1)],
-                "board": ["MAIN"] * n,
+                "board": ["main"] * n,
                 "open": [10.0] * n,
                 "high": [10.5] * n,
                 "low": [9.8] * n,

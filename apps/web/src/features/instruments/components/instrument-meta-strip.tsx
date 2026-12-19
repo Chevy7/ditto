@@ -296,21 +296,41 @@ export function InstrumentMetaStrip({ id, observeDate }: InstrumentMetaStripProp
 
 					{expandedCategory === "holder_trade" && (
 						<div className="divide-y divide-(--color-border-subtle)">
-							{holderTradeEvents.map((ev) => (
-								<div
-									key={`${ev.ann_date}-${ev.holder_name}-${ev.in_de}`}
-									className="flex flex-wrap justify-between gap-2 py-1.5"
-								>
-									<span>
-										<strong className="text-(--color-foreground)">{ev.holder_name}</strong>（
-										{ev.in_de === "DE" ? "减持" : ev.in_de === "IN" ? "增持" : ev.in_de}）
-									</span>
-									<span className="font-data text-(--color-foreground-secondary)">
-										公告 {ev.ann_date} · 变动 {formatCnyCompact(ev.change_vol)} 股（{formatPct(ev.change_ratio)}）
-										{ev.avg_price ? ` · 均价 ${ev.avg_price.toFixed(2)}` : ""}
-									</span>
-								</div>
-							))}
+							{holderTradeEvents.map((ev) => {
+								const stage = ev.trade_stage ?? "actual";
+								const dirLabel = ev.in_de === "DE" ? "减持" : ev.in_de === "IN" ? "增持" : ev.in_de;
+								const stageLabel =
+									stage === "plan"
+										? `${dirLabel}计划`
+										: stage === "plan_summary"
+											? `${dirLabel}汇总`
+											: `实际${dirLabel}`;
+								const intervalText = ev.close_date
+									? ev.begin_date
+										? `${ev.begin_date}~${ev.close_date}`
+										: `截至 ${ev.close_date}`
+									: null;
+								return (
+									<div
+										key={`${ev.ann_date}:${ev.holder_name}:${ev.in_de}:${ev.begin_date ?? "na"}:${ev.close_date ?? "na"}:${stage}`}
+										className="flex flex-wrap justify-between gap-2 py-1.5"
+									>
+										<span className="inline-flex flex-wrap items-center gap-1.5">
+											<strong className="text-(--color-foreground)">{ev.holder_name}</strong>
+											<span className="rounded-(--radius-2) border border-(--color-border) bg-(--color-surface-1) px-1.5 py-0.5 text-xs font-medium text-(--color-foreground-secondary)">
+												{stageLabel}
+											</span>
+											{intervalText && (
+												<span className="font-data text-(--color-foreground-tertiary)">{intervalText}</span>
+											)}
+										</span>
+										<span className="font-data text-(--color-foreground-secondary)">
+											公告 {ev.ann_date} · 变动 {formatCnyCompact(ev.change_vol)} 股（{formatPct(ev.change_ratio)}）
+											{ev.avg_price ? ` · 均价 ${ev.avg_price.toFixed(2)}` : ""}
+										</span>
+									</div>
+								);
+							})}
 							{repurchaseEvents.map((ev) => (
 								<div
 									key={`${ev.ann_date}-${ev.proc}-${ev.amount ?? 0}`}

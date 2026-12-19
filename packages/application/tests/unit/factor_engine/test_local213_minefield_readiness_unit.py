@@ -1,0 +1,123 @@
+"""TDD tests for local-213 T1.4: FactorPanelBuilder minefield readiness guard."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from pathlib import Path
+
+import polars as pl
+import pytest
+from ditto_application.factor_engine.panel_builder import (
+    FactorPanelBuilder,
+    PanelBuildRequest,
+)
+from ditto_application.factor_engine.tradable_mask import TradableMaskConfig
+from ditto_data.errors.integrity import DatasetNotReadyError
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_kernel.query_clock import QueryClock
+
+
+def _setup_lake(
+    tmp_path: Path,
+) -> tuple[StateControlStore, LakeQueryService, LakePartitionWriter]:
+    store = StateControlStore(tmp_path / "control.sqlite")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1,
+                ts_code="600001.SH",
+                ticker="600001",
+                name="测试股",
+                asset_class="stock",
+                exchange="SSE",
+                board="main",
+                list_date=date(2020, 1, 2),
+                delist_date=None,
+                is_active=True,
+            )
+        ]
+    )
+    days = []
+    cur = date(2026, 1, 1)
+    while cur <= date(2026, 6, 30):
+        days.append((cur, cur.weekday() < 5))
+        cur += timedelta(days=1)
+    store.upsert_trading_calendar("SSE", days)
+
+    lake_root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer.write_partition(
+        "equity_daily",
+        pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "trade_date": [date(2026, 5, 11)],
+                "ts_code": ["600001.SH"],
+                "board": ["main"],
+                "open": [10.0],
+                "high": [10.5],
+                "low": [9.8],
+                "close": [10.2],
+                "pre_close": [10.0],
+                "volume": [100000.0],
+                "amount": [1020000.0],
+                "adj_factor": [1.0],
+                "up_limit": [11.0],
+                "down_limit": [9.0],
+                "limit_rule": ["main_10pct"],
+                "limit_source": ["exchange"],
+                "is_suspended": [False],
+                "is_st": [False],
+                "is_limit_up": [False],
+                "is_limit_down": [False],
+                "is_one_word_limit": [False],
+                "adj_status": ["OK"],
+                "source": ["tushare"],
+            }
+        ),
+        partition_key="2026",
+    )
+    reader = LakePartitionReader(lake_root=lake_root)
+    query = LakeQueryService(
+        cache=LakeHotCache(reader=reader, control_store=store),
+        control_store=store,
+    )
+    return store, query, writer
+
+
+def test_minefield_guard_raises_strict_and_degrades_in_signal_mode(
+    tmp_path: Path,
+) -> None:
+    store, query, _writer = _setup_lake(tmp_path)
+    builder = FactorPanelBuilder(lake_query=query, control_store=store)
+    clock = QueryClock.post_close(date(2026, 5, 11))
+    mask_cfg = TradableMaskConfig(exclude_recent_holder_reduce_30d=True)
+
+    # Strict mode: smart_holder_trade has 0 rows / no watermark -> DatasetNotReadyError
+    with pytest.raises(DatasetNotReadyError, match="smart_holder_trade"):
+        builder.build_panel(
+            PanelBuildRequest(
+                clock=clock,
+                start_date=date(2026, 5, 11),
+                end_date=date(2026, 5, 11),
+                mask_config=mask_cfg,
+            )
+        )
+
+    # Signal mode: degraded_datasets_out records smart_holder_trade & skips False mask
+    degraded: list[str] = []
+    panel = builder.build_panel(
+        PanelBuildRequest(
+            clock=clock,
+            start_date=date(2026, 5, 11),
+            end_date=date(2026, 5, 11),
+            mask_config=mask_cfg,
+            degraded_datasets_out=degraded,
+        )
+    )
+    assert "smart_holder_trade" in degraded
+    assert "has_recent_holder_reduce_30d" not in panel.columns

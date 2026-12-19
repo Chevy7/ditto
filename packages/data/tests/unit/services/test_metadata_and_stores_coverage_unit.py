@@ -95,9 +95,9 @@ class TestFundamentalStoreCoverage:
                 "instrument_id": [1, 1],
                 "ts_code": ["000001.SZ", "000001.SZ"],
                 "end_date": [date(2025, 3, 31), date(2025, 3, 31)],
-                "f_ann_date": [date(2025, 4, 21), date(2025, 4, 21)],
-                "ann_date": [date(2025, 4, 21), date(2025, 4, 21)],
-                "statement_type": ["income", "balancesheet"],
+                "f_ann_date": [date(2025, 4, 18), date(2025, 4, 18)],
+                "ann_date": [date(2025, 4, 18), date(2025, 4, 18)],
+                "statement_type": ["income", "balance"],
                 "report_type": [1, 1],
                 "update_flag": [0, 0],
                 "total_revenue": [1000.0, None],
@@ -120,7 +120,22 @@ class TestFundamentalStoreCoverage:
                 "n_cashflow_act": pl.Float64,
             },
         )
-        writer.write_partition("equity_financial_raw", raw_df, partition_key="2025")
+        receipt = writer.write_partition(
+            "equity_financial_raw",
+            raw_df,
+            partition_key="2025",
+        )
+        # Advance dataset watermark past 2025-04-18 announcement date (T1.8 PRE_OPEN)
+        store.commit_lake_write(
+            LakeCommitRecord(
+                dataset_key="equity_financial_raw",
+                partition_key="2025",
+                wave="wave3",
+                latest_business_date=date(2025, 4, 25),
+                row_count=receipt.row_count,
+                checksum_sha256=receipt.checksum_sha256,
+            )
+        )
 
         earnings_df = pl.DataFrame(
             {
@@ -183,7 +198,7 @@ class TestFundamentalStoreCoverage:
         )
         writer.write_partition("etf_dividend", etf_div, partition_key="all")
 
-        # Watermark fallback (clock=None, end=None)
+        # Watermark fallback (clock=None, end=None): watermark past ann_date (T1.8)
         all_raw = fstore.get_financial_raw()
         assert all_raw.height == 2
 

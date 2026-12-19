@@ -292,15 +292,16 @@ def test_financial_ttm_causal_decomposition_and_future_restatement_sentinel(
     qsvc = LakeQueryService(cache=cache, control_store=store)
     writer.write_partition("equity_financial_ttm", with_sentinel, partition_key="all")
 
-    # Trading day 2025-04-28 (Mon): hidden at PRE_OPEN, visible at POST_CLOSE.
+    # Trading day 2025-04-28 (Mon): hidden at PRE_OPEN & POST_CLOSE (T1.8),
+    # visible at PRE_OPEN(Tue 2025-04-29).
     pre_q1 = qsvc.query(
-        "equity_financial_ttm", clock=QueryClock.pre_open(date(2025, 4, 28))
-    )
-    assert date(2025, 3, 31) not in pre_q1["end_date"].to_list()
-    post_q1 = qsvc.query(
         "equity_financial_ttm", clock=QueryClock.post_close(date(2025, 4, 28))
     )
-    assert date(2025, 3, 31) in post_q1["end_date"].to_list()
+    assert date(2025, 3, 31) not in pre_q1["end_date"].to_list()
+    next_q1 = qsvc.query(
+        "equity_financial_ttm", clock=QueryClock.pre_open(date(2025, 4, 29))
+    )
+    assert date(2025, 3, 31) in next_q1["end_date"].to_list()
 
     # Weekend 2025-08-23 (Sat): hidden at Fri POST_CLOSE, visible at Mon PRE_OPEN.
     fri_post = qsvc.query(
@@ -393,22 +394,22 @@ def test_prior_period_restatement_refreshes_latest_active_ttm_without_reverting(
     )
     writer.write_partition("equity_financial_ttm", ttm, partition_key="all")
 
-    # Future sentinel: before 2024-05-15 POST_CLOSE, Q1 2024 TTM stays 420.0
+    # Future sentinel: at 2024-05-15 POST_CLOSE (T1.8), Q1 2024 TTM stays 420.0
     before = qsvc.query(
-        "equity_financial_ttm", clock=QueryClock.pre_open(date(2024, 5, 15))
+        "equity_financial_ttm", clock=QueryClock.post_close(date(2024, 5, 15))
     ).sort(["available_date", "end_date"])
     last_before = before.tail(1).to_dicts()[0]
     assert last_before["end_date"] == date(2024, 3, 31)
     assert last_before["revenue_ttm"] == pytest.approx(420.0)
     assert last_before["net_profit_ttm"] == pytest.approx(45.0)
 
-    # At 2024-05-15 POST_CLOSE: sorting by (available_date, end_date) must NOT revert
+    # At 2024-05-16 PRE_OPEN: sorting by (available_date, end_date) must NOT revert
     # backward to FY2023; latest row must be refreshed Q1 2024 (120+450-100 = 470)!
     after = qsvc.query(
-        "equity_financial_ttm", clock=QueryClock.post_close(date(2024, 5, 15))
+        "equity_financial_ttm", clock=QueryClock.pre_open(date(2024, 5, 16))
     ).sort(["available_date", "end_date"])
     last_after = after.tail(1).to_dicts()[0]
-    assert last_after["available_date"] == date(2024, 5, 15)
+    assert last_after["available_date"] == date(2024, 5, 16)
     assert last_after["end_date"] == date(2024, 3, 31)
     assert last_after["revenue_ttm"] == pytest.approx(470.0)
     assert last_after["net_profit_ttm"] == pytest.approx(55.0)
@@ -468,21 +469,21 @@ def test_standalone_late_fina_indicator_is_drained_and_emitted_causally(
     )
     writer.write_partition("equity_financial_ttm", ttm, partition_key="all")
 
-    # Before 2024-05-06 POST_CLOSE: late fina_indicator MUST NOT leak!
+    # At 2024-05-06 POST_CLOSE (T1.8): late fina_indicator MUST NOT leak!
     pre = qsvc.query(
-        "equity_financial_ttm", clock=QueryClock.pre_open(date(2024, 5, 6))
+        "equity_financial_ttm", clock=QueryClock.post_close(date(2024, 5, 6))
     ).sort(["available_date", "end_date"])
     assert pre.height == 1
     assert pre.to_dicts()[0]["profit_dedt_q"] is None
     assert pre.to_dicts()[0]["bps"] is None
 
-    # At 2024-05-06 POST_CLOSE: drained fina_indicator row merges with raw fields
+    # At 2024-05-07 PRE_OPEN: drained fina_indicator row merges with raw fields
     post = qsvc.query(
-        "equity_financial_ttm", clock=QueryClock.post_close(date(2024, 5, 6))
+        "equity_financial_ttm", clock=QueryClock.pre_open(date(2024, 5, 7))
     ).sort(["available_date", "end_date"])
     assert post.height == 2
     latest = post.tail(1).to_dicts()[0]
-    assert latest["available_date"] == date(2024, 5, 6)
+    assert latest["available_date"] == date(2024, 5, 7)
     assert latest["end_date"] == date(2024, 3, 31)
     assert latest["revenue_q"] == pytest.approx(120.0)
     assert latest["profit_dedt_q"] == pytest.approx(14.0)

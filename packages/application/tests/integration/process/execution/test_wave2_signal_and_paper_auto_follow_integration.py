@@ -117,7 +117,7 @@ def _build_env(
                 {
                     "instrument_id": i,
                     "ts_code": f"60000{i}.SH",
-                    "board": "MAIN",
+                    "board": "main",
                     "trade_date": d,
                     "open": open_p,
                     "high": round(max(open_p, close, vwap_p) * 1.01, 4),
@@ -127,7 +127,7 @@ def _build_env(
                     "volume": vol,
                     "amount": amt,
                     "adj_factor": 1.0,
-                    "adj_status": "complete",
+                    "adj_status": "OK",
                     "limit_rule": "10pct",
                     "pct_chg": (close / pre_close - 1.0) * 100.0,
                     "up_limit": round(pre_close * 1.10, 2),

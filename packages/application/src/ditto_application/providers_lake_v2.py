@@ -206,6 +206,7 @@ def _adapt_wave_handler(
             degraded_reason=batch.degraded_reason,
             optional_skip=batch.optional_skip,
             replace_window=batch.replace_window,
+            merge_existing=batch.merge_existing,
         )
 
     return _wrapped

@@ -31,11 +31,260 @@ from ditto_data.quality.quality_types import DQIssue
 from ditto_data.state.control_store import DQAnomalyInput, StateControlStore
 
 __all__ = [
+    "EXPECTED_NON_NULL_SLAS",
     "LAKE_DQ_RULE_FILES",
+    "ColumnNonNullSla",
     "LakeDQGateError",
     "LakeDQGateOutcome",
     "LakeDQGateService",
+    "NonNullSlaViolation",
+    "evaluate_non_null_slas",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class ColumnNonNullSla:
+    """Declarative minimum non-null ratio contract for a critical lake column."""
+
+    column: str
+    min_non_null_ratio: float
+    row_filter: Callable[[pl.DataFrame], pl.DataFrame] | None = None
+    description: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class NonNullSlaViolation:
+    """Observed non-null ratio breach against ``EXPECTED_NON_NULL_SLAS``."""
+
+    dataset_key: str
+    column: str
+    observed_ratio: float
+    min_ratio: float
+    evaluated_rows: int
+    non_null_rows: int
+
+
+def _active_equity_rows(df: pl.DataFrame) -> pl.DataFrame:
+    mask = pl.lit(True)
+    if "is_suspended" in df.columns:
+        mask = mask & (~pl.col("is_suspended").fill_null(False))
+    if "volume" in df.columns:
+        mask = mask & (pl.col("volume").fill_null(0.0) > 0.0)
+    return df.filter(mask)
+
+
+def _restricted_active_equity_rows(df: pl.DataFrame) -> pl.DataFrame:
+    active = _active_equity_rows(df)
+    if "limit_rule" in active.columns:
+        return active.filter(
+            pl.col("limit_rule").cast(pl.String).fill_null("") != "unrestricted"
+        )
+    return active
+
+
+def _active_etf_rows(df: pl.DataFrame) -> pl.DataFrame:
+    if "volume" in df.columns:
+        return df.filter(pl.col("volume").fill_null(0.0) > 0.0)
+    return df
+
+
+def _eq_stmt(stmt_type: str) -> Callable[[pl.DataFrame], pl.DataFrame]:
+    def _filt(df: pl.DataFrame) -> pl.DataFrame:
+        if "statement_type" not in df.columns:
+            return df.head(0)
+        return df.filter(pl.col("statement_type") == stmt_type)
+
+    return _filt
+
+
+def _post_warmup_ttm_rows(df: pl.DataFrame) -> pl.DataFrame:
+    """
+    Evaluate TTM non-null SLA on post-warmup years when multi-year history exists.
+
+    The earliest baseline year's Q1-Q3 mathematically lack a prior-year same-quarter
+    observation, whereas single-year frames without warmup are checked in full so
+    missing warmup baselines fail immediately.
+    """
+    if "end_date" not in df.columns or df.is_empty():
+        return df
+    years = df.get_column("end_date").dt.year().drop_nulls()
+    if years.is_empty():
+        return df
+    min_year = years.min()
+    max_year = years.max()
+    if isinstance(min_year, int) and isinstance(max_year, int) and max_year > min_year:
+        return df.filter(pl.col("end_date").dt.year() > min_year)
+    return df
+
+
+def _col_eq(col: str, value: str) -> Callable[[pl.DataFrame], pl.DataFrame]:
+    def _filt(df: pl.DataFrame) -> pl.DataFrame:
+        if col not in df.columns:
+            return df.head(0)
+        return df.filter(pl.col(col) == value)
+
+    return _filt
+
+
+EXPECTED_NON_NULL_SLAS: Final[dict[str, tuple[ColumnNonNullSla, ...]]] = {
+    "equity_daily": (
+        ColumnNonNullSla("close", 0.999, _active_equity_rows, "active bars close"),
+        ColumnNonNullSla(
+            "adj_factor", 0.99, _active_equity_rows, "active bars adj_factor"
+        ),
+        ColumnNonNullSla(
+            "up_limit",
+            0.99,
+            _restricted_active_equity_rows,
+            "restricted active bars up_limit",
+        ),
+        ColumnNonNullSla(
+            "down_limit",
+            0.99,
+            _restricted_active_equity_rows,
+            "restricted active bars down_limit",
+        ),
+        ColumnNonNullSla("board", 1.0, None, "canonical board enum"),
+    ),
+    "equity_daily_basic": (
+        ColumnNonNullSla("total_mv", 0.99),
+        ColumnNonNullSla("circ_mv", 0.99),
+        ColumnNonNullSla("turnover_rate_f", 0.99),
+    ),
+    "equity_moneyflow": (
+        ColumnNonNullSla("net_amount", 0.99),
+        ColumnNonNullSla("net_amount_rate", 0.99),
+    ),
+    "equity_cyq_perf": (
+        ColumnNonNullSla("winner_rate", 0.99),
+        ColumnNonNullSla("cost_50pct", 0.99),
+        ColumnNonNullSla("weight_avg", 0.99),
+    ),
+    "equity_financial_raw": (
+        ColumnNonNullSla("total_revenue", 0.98, _eq_stmt("income")),
+        ColumnNonNullSla("n_income", 0.98, _eq_stmt("income")),
+        ColumnNonNullSla("total_assets", 0.98, _eq_stmt("balance")),
+        ColumnNonNullSla("total_hldr_eqy_exc_min_int", 0.98, _eq_stmt("balance")),
+        ColumnNonNullSla("n_cashflow_act", 0.95, _eq_stmt("cashflow")),
+    ),
+    "equity_financial_ttm": (
+        ColumnNonNullSla(
+            "revenue_ttm", 0.85, _post_warmup_ttm_rows, "post-warmup revenue_ttm"
+        ),
+        ColumnNonNullSla(
+            "net_profit_ttm", 0.85, _post_warmup_ttm_rows, "post-warmup net_profit_ttm"
+        ),
+    ),
+    "equity_earnings_events": (
+        ColumnNonNullSla("p_change_min", 0.90, _col_eq("event_type", "forecast")),
+        ColumnNonNullSla("p_change_max", 0.90, _col_eq("event_type", "forecast")),
+    ),
+    "smart_limit_list": (
+        ColumnNonNullSla("limit_type", 1.0),
+        ColumnNonNullSla("limit_amount", 0.95, _col_eq("limit_type", "U")),
+    ),
+    "smart_top_list_inst": (
+        ColumnNonNullSla("side", 1.0),
+        ColumnNonNullSla("exalter", 1.0),
+        ColumnNonNullSla("net_buy_amount", 0.99),
+    ),
+    "smart_industry_flow": (
+        ColumnNonNullSla("industry", 0.99),
+        ColumnNonNullSla("net_amount", 0.99),
+        ColumnNonNullSla("pct_change", 0.99),
+    ),
+    "smart_pledge_margin": (
+        ColumnNonNullSla("margin_buy_balance", 0.99, _col_eq("record_type", "margin")),
+        ColumnNonNullSla("margin_buy_amount", 0.99, _col_eq("record_type", "margin")),
+        ColumnNonNullSla("pledge_ratio", 0.99, _col_eq("record_type", "pledge")),
+    ),
+    "smart_share_float": (
+        ColumnNonNullSla("ann_date", 0.99),
+        ColumnNonNullSla("float_date", 0.99),
+        ColumnNonNullSla("float_share", 0.99),
+    ),
+    "smart_repurchase": (
+        ColumnNonNullSla("ann_date", 1.0),
+        ColumnNonNullSla("proc", 1.0),
+    ),
+    "smart_holder_number": (
+        ColumnNonNullSla("ann_date", 1.0),
+        ColumnNonNullSla("end_date", 1.0),
+        ColumnNonNullSla("holder_num", 1.0),
+    ),
+    "smart_holder_trade": (
+        ColumnNonNullSla("ann_date", 1.0),
+        ColumnNonNullSla("holder_name", 1.0),
+        ColumnNonNullSla("in_de", 1.0),
+        ColumnNonNullSla("close_date", 1.0),
+        ColumnNonNullSla("change_vol", 0.95),
+    ),
+    "etf_daily": (
+        ColumnNonNullSla("close", 0.995, _active_etf_rows),
+        ColumnNonNullSla("fund_adj", 0.995, _active_etf_rows),
+        ColumnNonNullSla("up_limit", 0.995, _active_etf_rows),
+        ColumnNonNullSla("down_limit", 0.995, _active_etf_rows),
+        ColumnNonNullSla("limit_source", 0.995, _active_etf_rows),
+    ),
+    "etf_dividend": (
+        ColumnNonNullSla("ann_date", 0.95),
+        ColumnNonNullSla("ex_date", 0.95),
+        ColumnNonNullSla("div_cash", 0.95),
+    ),
+    "index_daily": (ColumnNonNullSla("close", 0.999),),
+    "index_weights": (ColumnNonNullSla("weight", 1.0),),
+    "index_valuation": (ColumnNonNullSla("pb", 0.98),),
+    "macro_us_fred": (
+        ColumnNonNullSla("obs_date", 1.0),
+        ColumnNonNullSla("realtime_start", 1.0),
+    ),
+    "macro_cn_macro": (
+        ColumnNonNullSla("obs_date", 1.0),
+        ColumnNonNullSla("available_date", 1.0),
+        ColumnNonNullSla("value", 1.0),
+    ),
+    "macro_fx_commodity": (ColumnNonNullSla("close", 1.0),),
+    "ref_industry_member": (
+        ColumnNonNullSla("industry_code", 1.0),
+        ColumnNonNullSla("industry_name", 1.0),
+        ColumnNonNullSla("effective_from", 1.0),
+    ),
+}
+
+
+def evaluate_non_null_slas(
+    dataset_key: str,
+    frame: pl.DataFrame,
+    *,
+    skip_columns: frozenset[str] = frozenset(),
+) -> list[NonNullSlaViolation]:
+    """Evaluate declarative Non-Null SLA thresholds for ``dataset_key``."""
+    slas = EXPECTED_NON_NULL_SLAS.get(dataset_key)
+    if not slas or frame.is_empty():
+        return []
+    violations: list[NonNullSlaViolation] = []
+    for sla in slas:
+        if sla.column in skip_columns or sla.column not in frame.columns:
+            continue
+        target = sla.row_filter(frame) if sla.row_filter is not None else frame
+        total = target.height
+        if total == 0:
+            continue
+        non_null = target.get_column(sla.column).drop_nulls().len()
+        ratio = non_null / total
+        if ratio + 1e-12 < sla.min_non_null_ratio:
+            violations.append(
+                NonNullSlaViolation(
+                    dataset_key=dataset_key,
+                    column=sla.column,
+                    observed_ratio=ratio,
+                    min_ratio=sla.min_non_null_ratio,
+                    evaluated_rows=total,
+                    non_null_rows=non_null,
+                )
+            )
+    return violations
+
 
 LAKE_DQ_RULE_FILES: Final[dict[str, str]] = {
     "equity_daily": "stock_daily.yml",
@@ -257,6 +506,35 @@ class LakeDQGateService:
                     for issue in business_issues
                 )
             )
+
+        sla_skip = (
+            frozenset({"adj_factor", "up_limit", "down_limit"})
+            if is_fuyao_equity
+            else frozenset()
+        )
+        sla_violations = evaluate_non_null_slas(
+            dataset_key, aligned, skip_columns=sla_skip
+        )
+        if sla_violations:
+            for v in sla_violations:
+                degraded_parts.append(
+                    f"non_null_sla:{v.column}({v.observed_ratio:.1%}<{v.min_ratio:.0%})"
+                )
+                if self._store is not None:
+                    self._store.record_dq_anomaly(
+                        DQAnomalyInput(
+                            dataset_key=dataset_key,
+                            trade_date=target_date,
+                            severity="L3_DEGRADE_WITH_BADGE",
+                            rule_code="NON_NULL_SLA_BREACH",
+                            reason=(
+                                f"Column {v.column!r} non-null {v.observed_ratio:.2%}"
+                                f" ({v.non_null_rows}/{v.evaluated_rows}) < SLA"
+                                f" {v.min_ratio:.0%}"
+                            ),
+                            disposition="open",
+                        )
+                    )
 
         degraded_reason = "; ".join(degraded_parts) if degraded_parts else None
         status = "degraded" if degraded_reason else "ready"

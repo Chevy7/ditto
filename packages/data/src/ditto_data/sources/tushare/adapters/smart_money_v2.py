@@ -49,6 +49,9 @@ _HOLDER_TRADE_SCHEMA: Final[dict[str, pl.DataType | type[pl.DataType]]] = {
     "after_ratio": pl.Float64,
     "avg_price": pl.Float64,
     "total_share": pl.Float64,
+    "begin_date": pl.Date,
+    "close_date": pl.Date,
+    "cur_stage": pl.String,
     "source": pl.String,
 }
 
@@ -108,6 +111,12 @@ def _opt_str_expr(df: pl.DataFrame, col_name: str) -> pl.Expr:
     if col_name not in df.columns:
         return pl.lit(None, dtype=pl.String).alias(col_name)
     return pl.col(col_name).cast(pl.String).alias(col_name)
+
+
+def _opt_date_expr(df: pl.DataFrame, col_name: str) -> pl.Expr:
+    if col_name not in df.columns:
+        return pl.lit(None, dtype=pl.Date).alias(col_name)
+    return _parse_yyyymmdd_expr(col_name)
 
 
 def _opt_int_expr(df: pl.DataFrame, col_name: str) -> pl.Expr:
@@ -199,7 +208,8 @@ class SmartMoneyV2TushareAdapter(BaseTushareAdapter):
                 api_name="stk_holdertrade",
                 fields=(
                     "ts_code,ann_date,holder_name,holder_type,in_de,change_vol,"
-                    + "change_ratio,after_share,after_ratio,avg_price,total_share"
+                    + "change_ratio,after_share,after_ratio,avg_price,total_share,"
+                    + "begin_date,close_date,cur_stage"
                 ),
                 **params,
             )
@@ -217,6 +227,9 @@ class SmartMoneyV2TushareAdapter(BaseTushareAdapter):
             _opt_float_expr(raw, "after_ratio", scale=0.01),
             _opt_float_expr(raw, "avg_price"),
             _opt_float_expr(raw, "total_share"),
+            _opt_date_expr(raw, "begin_date"),
+            _opt_date_expr(raw, "close_date"),
+            _opt_str_expr(raw, "cur_stage"),
             pl.lit("tushare", dtype=pl.String).alias("source"),
         )
 

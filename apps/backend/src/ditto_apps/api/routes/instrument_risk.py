@@ -96,6 +96,9 @@ def _to_risk_profile_response(
                 after_share=ev.after_share,
                 after_ratio=ev.after_ratio,
                 avg_price=ev.avg_price,
+                begin_date=_iso_opt(ev.begin_date),
+                close_date=_iso_opt(ev.close_date),
+                trade_stage=ev.trade_stage,
             )
             for ev in view.holder_trade_events
         ],
