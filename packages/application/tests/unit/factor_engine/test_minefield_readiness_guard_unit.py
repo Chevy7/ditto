@@ -17,7 +17,11 @@ from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.state.control_store import (
+    IngestionRunInput,
+    InstrumentMasterRow,
+    StateControlStore,
+)
 from ditto_kernel.query_clock import QueryClock
 
 
@@ -109,6 +113,72 @@ def test_minefield_guard_raises_strict_and_degrades_in_signal_mode(
         )
 
     # Signal mode: degraded_datasets_out records smart_holder_trade & skips False mask
+    degraded: list[str] = []
+    panel = builder.build_panel(
+        PanelBuildRequest(
+            clock=clock,
+            start_date=date(2026, 5, 11),
+            end_date=date(2026, 5, 11),
+            mask_config=mask_cfg,
+            degraded_datasets_out=degraded,
+        )
+    )
+    assert "smart_holder_trade" in degraded
+    assert "has_recent_holder_reduce_30d" not in panel.columns
+
+
+def test_minefield_guard_fails_closed_when_watermark_failed_despite_stale_parquet(
+    tmp_path: Path,
+) -> None:
+    store, query, writer = _setup_lake(tmp_path)
+    # Write a non-empty stale historical row to smart_holder_trade
+    writer.write_partition(
+        "smart_holder_trade",
+        pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "ts_code": ["600001.SH"],
+                "ann_date": [date(2026, 3, 1)],
+                "holder_name": ["旧股东"],
+                "holder_type": ["C"],
+                "in_de": ["DE"],
+                "change_vol": [1000.0],
+                "change_ratio": [0.001],
+                "after_share": [10000.0],
+                "after_ratio": [0.01],
+                "avg_price": [10.0],
+                "total_share": [1_000_000.0],
+                "begin_date": [date(2026, 2, 1)],
+                "close_date": [date(2026, 2, 20)],
+                "trade_stage": ["actual"],
+            }
+        ),
+        partition_key="all",
+    )
+    # Mark watermark failed -> must STILL fail closed despite non-empty stale Parquet!
+    store.record_ingestion_run(
+        IngestionRunInput(
+            wave="wave3",
+            dataset_key="smart_holder_trade",
+            status="failed",
+            update_watermark_status="failed",
+            error_message="upstream timeout",
+        )
+    )
+    builder = FactorPanelBuilder(lake_query=query, control_store=store)
+    clock = QueryClock.post_close(date(2026, 5, 11))
+    mask_cfg = TradableMaskConfig(exclude_recent_holder_reduce_30d=True)
+
+    with pytest.raises(DatasetNotReadyError, match="smart_holder_trade"):
+        builder.build_panel(
+            PanelBuildRequest(
+                clock=clock,
+                start_date=date(2026, 5, 11),
+                end_date=date(2026, 5, 11),
+                mask_config=mask_cfg,
+            )
+        )
+
     degraded: list[str] = []
     panel = builder.build_panel(
         PanelBuildRequest(

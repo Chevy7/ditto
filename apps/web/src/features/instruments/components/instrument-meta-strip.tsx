@@ -16,6 +16,11 @@ import {
 	splitCurrencyParts,
 } from "@/lib/format-market";
 import { useInstrumentDetail, useInstrumentRiskProfile } from "../hooks";
+import {
+	formatHolderTradeInterval,
+	formatHolderTradeStageLabel,
+	holderTradeEventKey,
+} from "../lib/holder-trade-format";
 
 const LOADING_METRIC_IDS = ["identity", "status", "asset", "listed"] as const;
 
@@ -297,28 +302,13 @@ export function InstrumentMetaStrip({ id, observeDate }: InstrumentMetaStripProp
 					{expandedCategory === "holder_trade" && (
 						<div className="divide-y divide-(--color-border-subtle)">
 							{holderTradeEvents.map((ev) => {
-								const stage = ev.trade_stage ?? "actual";
-								const dirLabel = ev.in_de === "DE" ? "减持" : ev.in_de === "IN" ? "增持" : ev.in_de;
-								const stageLabel =
-									stage === "plan"
-										? `${dirLabel}计划`
-										: stage === "plan_summary"
-											? `${dirLabel}汇总`
-											: `实际${dirLabel}`;
-								const intervalText = ev.close_date
-									? ev.begin_date
-										? `${ev.begin_date}~${ev.close_date}`
-										: `截至 ${ev.close_date}`
-									: null;
+								const intervalText = formatHolderTradeInterval(ev);
 								return (
-									<div
-										key={`${ev.ann_date}:${ev.holder_name}:${ev.in_de}:${ev.begin_date ?? "na"}:${ev.close_date ?? "na"}:${stage}`}
-										className="flex flex-wrap justify-between gap-2 py-1.5"
-									>
+									<div key={holderTradeEventKey(ev)} className="flex flex-wrap justify-between gap-2 py-1.5">
 										<span className="inline-flex flex-wrap items-center gap-1.5">
 											<strong className="text-(--color-foreground)">{ev.holder_name}</strong>
 											<span className="rounded-(--radius-2) border border-(--color-border) bg-(--color-surface-1) px-1.5 py-0.5 text-xs font-medium text-(--color-foreground-secondary)">
-												{stageLabel}
+												{formatHolderTradeStageLabel(ev)}
 											</span>
 											{intervalText && (
 												<span className="font-data text-(--color-foreground-tertiary)">{intervalText}</span>

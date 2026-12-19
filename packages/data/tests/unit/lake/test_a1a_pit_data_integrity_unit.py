@@ -577,7 +577,10 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
             "unit_nav": [1.0, 1.15],
             "accum_nav": [1.0, 1.15],
             "nav_as_of_date": [date(2025, 1, 1), date(2025, 1, 2)],
-            "nav_available_date": [date(2025, 1, 3), date(2025, 1, 4)],
+            # Under T1.8 PRE_OPEN(next_trading_day(nav_available_date)) visibility:
+            # 2025-01-01 NAV published evening 2025-01-02 is visible on 2025-01-03;
+            # 2025-01-02 NAV published evening 2025-01-03 is still hidden on 2025-01-03.
+            "nav_available_date": [date(2025, 1, 2), date(2025, 1, 3)],
             "nav_premium_rate": [None, None],
             "lagged_premium_rate": [None, None],
             "fund_share": [900_000.0, 1_000_000.0],
@@ -645,8 +648,9 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
         lake_reader=reader,
     )
     assert out.height == 1
-    # 2025-01-01 NAV (1.0) became available on 2025-01-03; 2025-01-02 (1.15) and
-    # 2025-01-03 (1.50) are still unannounced -> causal flow & premium use 1.0!
+    # 2025-01-01 NAV (1.0) published evening 2025-01-02 is visible on 2025-01-03;
+    # 2025-01-02 (1.15, available evening 2025-01-03) and 2025-01-03 (1.50) are
+    # not yet visible at POST_CLOSE(2025-01-03) -> causal flow & premium use 1.0!
     assert out["lagged_premium_rate"][0] == pytest.approx(0.04)
     assert out["est_net_flow_cny"][0] == pytest.approx(200_000.0)
 

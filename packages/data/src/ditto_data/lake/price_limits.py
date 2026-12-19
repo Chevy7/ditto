@@ -14,7 +14,9 @@ Implements ``local-213`` D2:
 
 from __future__ import annotations
 
+import bisect
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -262,23 +264,43 @@ def _extract_ex_date_keys(
     return keys
 
 
+@dataclass(frozen=True, slots=True)
+class _StockLimitRowResult:
+    board: str
+    up_limit: float | None
+    down_limit: float | None
+    limit_rule: str
+    limit_source: LimitSource
+    is_limit_up: bool
+    is_limit_down: bool
+    is_one_word_limit: bool
+    divergence: PriceLimitDivergence | None = None
+
+
+def _trading_days_since_list(
+    list_date_val: date | None,
+    t_date: date,
+    open_dates_sorted: Sequence[date] | None,
+) -> int | None:
+    if list_date_val is None or open_dates_sorted is None or not open_dates_sorted:
+        return None
+    if t_date < list_date_val:
+        return None
+    if list_date_val < open_dates_sorted[0] or t_date > open_dates_sorted[-1]:
+        return None
+    start_idx = bisect.bisect_left(open_dates_sorted, list_date_val)
+    end_idx = bisect.bisect_left(open_dates_sorted, t_date)
+    return max(0, end_idx - start_idx)
+
+
 def _evaluate_stock_limit_row(
     row: dict[str, object],
     *,
     has_list_date: bool,
     ex_keys: set[tuple[int, date]],
     tick_float: float,
-) -> tuple[
-    str,
-    float | None,
-    float | None,
-    str,
-    LimitSource,
-    bool,
-    bool,
-    bool,
-    PriceLimitDivergence | None,
-]:
+    open_dates_sorted: Sequence[date] | None = None,
+) -> _StockLimitRowResult:
     iid = int(str(row["instrument_id"]))
     ts_code = str(row["ts_code"])
     t_date_raw = row["trade_date"]
@@ -299,42 +321,46 @@ def _evaluate_stock_limit_row(
     high_f = _opt_finite_float(row.get("high"))
     low_f = _opt_finite_float(row.get("low"))
 
-    rule_name, rule_pct = resolve_stock_limit_rule(
+    td_since_list = _trading_days_since_list(list_date_val, t_date, open_dates_sorted)
+    rule_name, rule_rate = resolve_stock_limit_rule(
         board=board,
         is_st=bool(row.get("is_st") or False),
         trade_date=t_date,
         list_date=list_date_val,
+        trading_days_since_list=td_since_list,
     )
 
     # Tushare returns 99999.99 / 99999.999 sentinel on unrestricted IPO days.
     if _is_unrestricted_sentinel(ex_up, pre_close):
-        return (
-            board,
-            None,
-            None,
-            "unrestricted",
-            "exchange",
-            False,
-            False,
-            False,
-            None,
+        return _StockLimitRowResult(
+            board=board,
+            up_limit=None,
+            down_limit=None,
+            limit_rule="unrestricted",
+            limit_source="exchange",
+            is_limit_up=False,
+            is_limit_down=False,
+            is_one_word_limit=False,
         )
 
     divergence: PriceLimitDivergence | None = None
     if ex_up is not None and ex_down is not None and ex_up > 0.0 and ex_down > 0.0:
         final_up, final_down, source_tag = ex_up, ex_down, "exchange"
         is_new_listing = (
-            list_date_val is not None
+            td_since_list is not None and td_since_list < _UNRESTRICTED_TRADING_DAYS
+        ) or (
+            td_since_list is None
+            and list_date_val is not None
             and 0 <= (t_date - list_date_val).days <= _NEW_LISTING_DIVERGENCE_DAYS
         )
         if (
-            rule_pct is not None
+            rule_rate is not None
             and pre_close is not None
             and pre_close > 0.0
             and (iid, t_date) not in ex_keys
             and not is_new_listing
         ):
-            rule_up, _ = compute_rule_limits(pre_close, rule_pct, _STOCK_TICK)
+            rule_up, _ = compute_rule_limits(pre_close, rule_rate, _STOCK_TICK)
             if abs(final_up - rule_up) > tick_float + 1e-9:
                 divergence = PriceLimitDivergence(
                     instrument_id=iid,
@@ -344,8 +370,8 @@ def _evaluate_stock_limit_row(
                     exchange_up_limit=final_up,
                     rule_up_limit=rule_up,
                 )
-    elif rule_pct is not None and pre_close is not None and pre_close > 0.0:
-        final_up, final_down = compute_rule_limits(pre_close, rule_pct, _STOCK_TICK)
+    elif rule_rate is not None and pre_close is not None and pre_close > 0.0:
+        final_up, final_down = compute_rule_limits(pre_close, rule_rate, _STOCK_TICK)
         source_tag = "rule_fallback"
     else:
         final_up, final_down = None, None
@@ -369,16 +395,16 @@ def _evaluate_stock_limit_row(
         and low_f is not None
         and abs(high_f - low_f) < _STOCK_LIMIT_EPS
     )
-    return (
-        board,
-        final_up,
-        final_down,
-        rule_name,
-        source_tag,
-        lim_up,
-        lim_down,
-        one_word,
-        divergence,
+    return _StockLimitRowResult(
+        board=board,
+        up_limit=final_up,
+        down_limit=final_down,
+        limit_rule=rule_name,
+        limit_source=source_tag,
+        is_limit_up=lim_up,
+        is_limit_down=lim_down,
+        is_one_word_limit=one_word,
+        divergence=divergence,
     )
 
 
@@ -386,6 +412,7 @@ def apply_stock_price_limits(
     frame: pl.DataFrame,
     *,
     dividend_ex_dates: pl.DataFrame | None = None,
+    open_dates: Sequence[date] | None = None,
 ) -> tuple[pl.DataFrame, list[PriceLimitDivergence]]:
     """Apply canonical board, sentinel cleaning, rule fallback, and dual-track check."""
     if frame.is_empty():
@@ -399,6 +426,7 @@ def apply_stock_price_limits(
     ex_keys = _extract_ex_date_keys(dividend_ex_dates)
     has_list_date = "list_date" in frame.columns
     tick_float = float(_STOCK_TICK)
+    open_dates_sorted = sorted(open_dates) if open_dates else None
 
     boards: list[str] = []
     up_limits: list[float | None] = []
@@ -416,17 +444,18 @@ def apply_stock_price_limits(
             has_list_date=has_list_date,
             ex_keys=ex_keys,
             tick_float=tick_float,
+            open_dates_sorted=open_dates_sorted,
         )
-        boards.append(res[0])
-        up_limits.append(res[1])
-        down_limits.append(res[2])
-        limit_rules.append(res[3])
-        limit_sources.append(res[4])
-        is_lim_ups.append(res[5])
-        is_lim_downs.append(res[6])
-        is_one_words.append(res[7])
-        if res[8] is not None:
-            divergences.append(res[8])
+        boards.append(res.board)
+        up_limits.append(res.up_limit)
+        down_limits.append(res.down_limit)
+        limit_rules.append(res.limit_rule)
+        limit_sources.append(res.limit_source)
+        is_lim_ups.append(res.is_limit_up)
+        is_lim_downs.append(res.is_limit_down)
+        is_one_words.append(res.is_one_word_limit)
+        if res.divergence is not None:
+            divergences.append(res.divergence)
 
     updated = frame.with_columns(
         pl.Series("board", boards, dtype=pl.String),
@@ -439,6 +468,104 @@ def apply_stock_price_limits(
         pl.Series("is_one_word_limit", is_one_words, dtype=pl.Boolean),
     )
     return updated, divergences
+
+
+@dataclass(frozen=True, slots=True)
+class _EtfLimitRowResult:
+    """Evaluated physical ETF price limit row output."""
+
+    up_limit: float | None
+    down_limit: float | None
+    limit_rule: str
+    limit_source: LimitSource
+    is_limit_up: bool
+    is_limit_down: bool
+    divergence: PriceLimitDivergence | None
+
+
+def _evaluate_etf_limit_row(
+    row: dict[str, object],
+    *,
+    ex_keys: set[tuple[int, date]],
+    tick_float: float,
+) -> _EtfLimitRowResult:
+    iid = int(str(row["instrument_id"]))
+    ts_code = str(row["ts_code"])
+    t_date = row["trade_date"]
+    if not isinstance(t_date, date):
+        msg = f"Expected date trade_date, got {t_date!r}"
+        raise TypeError(msg)
+    master_pct = _opt_finite_float(row.get("limit_pct"))
+    rule_name, rule_pct = resolve_etf_limit_rule(
+        ts_code=ts_code,
+        trade_date=t_date,
+        master_limit_pct=master_pct,
+    )
+    ex_up = _opt_finite_float(row.get("up_limit"))
+    ex_down = _opt_finite_float(row.get("down_limit"))
+    pre_close = _opt_finite_float(row.get("pre_close"))
+    close_f = _opt_finite_float(row.get("close"))
+
+    if _is_unrestricted_sentinel(ex_up, pre_close):
+        return _EtfLimitRowResult(
+            up_limit=None,
+            down_limit=None,
+            limit_rule="unrestricted",
+            limit_source="exchange",
+            is_limit_up=False,
+            is_limit_down=False,
+            divergence=None,
+        )
+
+    divergence: PriceLimitDivergence | None = None
+    if (
+        t_date >= ETF_LIMIT_AVAILABLE_FROM
+        and ex_up is not None
+        and ex_down is not None
+        and ex_up > 0.0
+        and ex_down > 0.0
+    ):
+        final_up, final_down = ex_up, ex_down
+        source_tag: LimitSource = "exchange"
+        if pre_close is not None and pre_close > 0.0 and (iid, t_date) not in ex_keys:
+            rule_up, _ = compute_rule_limits(pre_close, rule_pct, _ETF_TICK)
+            if abs(final_up - rule_up) > tick_float + 1e-9:
+                divergence = PriceLimitDivergence(
+                    instrument_id=iid,
+                    ts_code=ts_code,
+                    trade_date=t_date,
+                    limit_rule=rule_name,
+                    exchange_up_limit=final_up,
+                    rule_up_limit=rule_up,
+                )
+    elif pre_close is not None and pre_close > 0.0:
+        final_up, final_down = compute_rule_limits(pre_close, rule_pct, _ETF_TICK)
+        source_tag = "rule_fallback"
+    else:
+        final_up, final_down = None, None
+        source_tag = (
+            "exchange" if t_date >= ETF_LIMIT_AVAILABLE_FROM else "rule_fallback"
+        )
+
+    lim_up = (
+        final_up is not None
+        and close_f is not None
+        and close_f >= final_up - _ETF_LIMIT_EPS
+    )
+    lim_down = (
+        final_down is not None
+        and close_f is not None
+        and close_f <= final_down + _ETF_LIMIT_EPS
+    )
+    return _EtfLimitRowResult(
+        up_limit=final_up,
+        down_limit=final_down,
+        limit_rule=rule_name,
+        limit_source=source_tag,
+        is_limit_up=lim_up,
+        is_limit_down=lim_down,
+        divergence=divergence,
+    )
 
 
 def apply_etf_price_limits(
@@ -462,114 +589,19 @@ def apply_etf_price_limits(
 
     ex_keys = _extract_ex_date_keys(dividend_ex_dates)
     tick_float = float(_ETF_TICK)
-
-    up_limits: list[float | None] = []
-    down_limits: list[float | None] = []
-    limit_rules: list[str] = []
-    limit_sources: list[str] = []
-    is_lim_ups: list[bool] = []
-    is_lim_downs: list[bool] = []
-    divergences: list[PriceLimitDivergence] = []
-
-    for row in frame.to_dicts():
-        iid = int(row["instrument_id"])
-        ts_code = str(row["ts_code"])
-        t_date = row["trade_date"]
-        master_pct = row.get("limit_pct")
-        rule_name, rule_pct = resolve_etf_limit_rule(
-            ts_code=ts_code,
-            trade_date=t_date,
-            master_limit_pct=float(master_pct) if master_pct is not None else None,
-        )
-
-        close_v = row.get("close")
-        pre_close_v = row.get("pre_close")
-        ex_up_raw = row.get("up_limit")
-        ex_down_raw = row.get("down_limit")
-
-        ex_up = (
-            float(ex_up_raw)
-            if ex_up_raw is not None and math.isfinite(float(ex_up_raw))
-            else None
-        )
-        ex_down = (
-            float(ex_down_raw)
-            if ex_down_raw is not None and math.isfinite(float(ex_down_raw))
-            else None
-        )
-        pre_close = (
-            float(pre_close_v)
-            if pre_close_v is not None and math.isfinite(float(pre_close_v))
-            else None
-        )
-        close_f = (
-            float(close_v)
-            if close_v is not None and math.isfinite(float(close_v))
-            else None
-        )
-
-        if (
-            t_date >= ETF_LIMIT_AVAILABLE_FROM
-            and ex_up is not None
-            and ex_down is not None
-            and ex_up > 0.0
-            and ex_down > 0.0
-            and not _is_unrestricted_sentinel(ex_up, pre_close)
-        ):
-            final_up = ex_up
-            final_down = ex_down
-            source_tag: LimitSource = "exchange"
-            if (
-                pre_close is not None
-                and pre_close > 0.0
-                and (iid, t_date) not in ex_keys
-            ):
-                rule_up, _ = compute_rule_limits(pre_close, rule_pct, _ETF_TICK)
-                if abs(final_up - rule_up) > tick_float + 1e-9:
-                    divergences.append(
-                        PriceLimitDivergence(
-                            instrument_id=iid,
-                            ts_code=ts_code,
-                            trade_date=t_date,
-                            limit_rule=rule_name,
-                            exchange_up_limit=final_up,
-                            rule_up_limit=rule_up,
-                        )
-                    )
-        elif pre_close is not None and pre_close > 0.0:
-            final_up, final_down = compute_rule_limits(pre_close, rule_pct, _ETF_TICK)
-            source_tag = "rule_fallback"
-        else:
-            final_up = None
-            final_down = None
-            source_tag = (
-                "exchange" if t_date >= ETF_LIMIT_AVAILABLE_FROM else "rule_fallback"
-            )
-
-        lim_up = (
-            final_up is not None
-            and close_f is not None
-            and close_f >= final_up - _ETF_LIMIT_EPS
-        )
-        lim_down = (
-            final_down is not None
-            and close_f is not None
-            and close_f <= final_down + _ETF_LIMIT_EPS
-        )
-
-        up_limits.append(final_up)
-        down_limits.append(final_down)
-        limit_rules.append(rule_name)
-        limit_sources.append(source_tag)
-        is_lim_ups.append(lim_up)
-        is_lim_downs.append(lim_down)
-
+    results = [
+        _evaluate_etf_limit_row(row, ex_keys=ex_keys, tick_float=tick_float)
+        for row in frame.to_dicts()
+    ]
+    divergences = [r.divergence for r in results if r.divergence is not None]
     updated = frame.with_columns(
-        pl.Series("up_limit", up_limits, dtype=pl.Float64),
-        pl.Series("down_limit", down_limits, dtype=pl.Float64),
-        pl.Series("limit_rule", limit_rules, dtype=pl.String),
-        pl.Series("limit_source", limit_sources, dtype=pl.String),
-        pl.Series("is_limit_up", is_lim_ups, dtype=pl.Boolean),
-        pl.Series("is_limit_down", is_lim_downs, dtype=pl.Boolean),
+        pl.Series("up_limit", [r.up_limit for r in results], dtype=pl.Float64),
+        pl.Series("down_limit", [r.down_limit for r in results], dtype=pl.Float64),
+        pl.Series("limit_rule", [r.limit_rule for r in results], dtype=pl.String),
+        pl.Series("limit_source", [r.limit_source for r in results], dtype=pl.String),
+        pl.Series("is_limit_up", [r.is_limit_up for r in results], dtype=pl.Boolean),
+        pl.Series(
+            "is_limit_down", [r.is_limit_down for r in results], dtype=pl.Boolean
+        ),
     )
     return updated, divergences

@@ -11,6 +11,10 @@ from ditto_application.processes.ingestion.bootstrap_v2 import (
     DataLakeBootstrapV2,
 )
 from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
+from ditto_application.processes.ingestion.wave_scheduler import (
+    DataLakeWaveScheduler,
+    WaveTaskPayload,
+)
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.quality.lake_dq_gate import (
@@ -151,3 +155,50 @@ def test_non_null_sla_gate_and_doctor_flag_all_null_ttm(tmp_path: Path) -> None:
     assert len(sla_checks) == 1
     assert sla_checks[0].status == "fail"
     assert "equity_financial_ttm" in sla_checks[0].detail
+
+
+def test_wave_scheduler_honors_merge_existing_false_for_macro_us_fred(
+    tmp_path: Path,
+) -> None:
+    store = StateControlStore(tmp_path / "control.sqlite")
+    lake_root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+
+    # Seed stale pseudo-vintage row in macro_us_fred/all.parquet
+    stale = pl.DataFrame(
+        {
+            "indicator_code": ["US_BOND_YIELD_10Y"],
+            "series_id": ["DGS10"],
+            "obs_date": [date(2026, 5, 11)],
+            "realtime_start": [date(2026, 5, 11)],
+            "realtime_end": [date(9999, 12, 31)],
+            "value": [0.0425],
+            "unit": ["decimal_rate"],
+            "frequency": ["daily"],
+            "need_pit": [False],
+        }
+    )
+    writer.write_dataset_frame("macro_us_fred", stale)
+
+    fresh = stale.with_columns(pl.lit(date(2026, 5, 12)).alias("realtime_start"))
+    scheduler = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        dq_gate=LakeDQGateService(control_store=store),
+        task_handlers={
+            "macro_us_fred": lambda _d: WaveTaskPayload(
+                frame=fresh,
+                partition_key="all",
+                merge_existing=False,
+            )
+        },
+    )
+    outcome = scheduler.run_single_dataset(
+        "macro_us_fred",
+        target_date=date(2026, 5, 15),
+    )
+    assert outcome.status == "success"
+    persisted = reader.read_dataset("macro_us_fred")
+    assert persisted.height == 1
+    assert persisted["realtime_start"].item() == date(2026, 5, 12)

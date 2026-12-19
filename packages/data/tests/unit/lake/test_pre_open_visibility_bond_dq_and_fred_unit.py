@@ -11,8 +11,9 @@ import pytest
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
 from ditto_data.quality.lake_dq_gate import LakeDQGateService
+from ditto_data.services._lake_v2_fetchers import fetch_etf_daily_dates
 from ditto_data.services.lake_v2_runtime import _build_cn_macro_wave_handler
 from ditto_data.sources.bond.cn_bond_yield import (
     CnBondYieldFetchResult,
@@ -22,6 +23,7 @@ from ditto_data.sources.bond.cn_bond_yield import (
 from ditto_data.sources.fred.adapters.macro import MacroFredAdapter
 from ditto_data.sources.fred.client import FredClient
 from ditto_data.sources.fred.indicators import FRED_INDICATORS
+from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel.query_clock import QueryClock
 
@@ -497,3 +499,136 @@ def test_fred_60_indicators_decimal_rate_vintagedates_and_h15_h41_h10_nfci_pit(
     nfci_fri = q_fri_pre.filter(pl.col("indicator_code") == "US_CHICAGO_NFCI")
     assert nfci_fri.height == 1
     assert nfci_fri["value"].item() == pytest.approx(-0.42)
+
+
+@pytest.mark.pit
+def test_etf_lagged_premium_excludes_same_day_nav_available_date_and_atomic_replace(
+    tmp_path: Path,
+) -> None:
+    store = _seed_store(tmp_path)
+    # Seed a QDII ETF
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=3,
+                ts_code="513100.SH",
+                ticker="513100",
+                name="纳指ETF",
+                asset_class="etf",
+                exchange="SSE",
+                board="main",
+                list_date=date(2013, 5, 15),
+                delist_date=None,
+                is_active=True,
+                etf_category="qdii",
+                settlement_cycle=0,
+                limit_pct=0.10,
+                nav_lag_days=1,
+            )
+        ]
+    )
+    mon = date(2026, 5, 11)
+    tue = date(2026, 5, 12)
+    wed = date(2026, 5, 13)
+    daily = pl.DataFrame(
+        {
+            "ts_code": ["513100.SH", "513100.SH", "513100.SH"],
+            "trade_date": ["20260511", "20260512", "20260513"],
+            "open": [1.50, 1.52, 1.54],
+            "high": [1.55, 1.56, 1.58],
+            "low": [1.48, 1.50, 1.52],
+            "close": [1.50, 1.55, 1.54],
+            "pre_close": [1.49, 1.50, 1.55],
+            "vol": [1000.0, 1000.0, 1000.0],
+            "amount": [1500.0, 1550.0, 1540.0],
+        }
+    )
+    adj = pl.DataFrame(
+        {
+            "ts_code": ["513100.SH", "513100.SH", "513100.SH"],
+            "trade_date": ["20260511", "20260512", "20260513"],
+            "adj_factor": [1.0, 1.0, 1.0],
+        }
+    )
+    # Monday 2026-05-11 QDII (nav_lag_days=1) NAV has nav_available_date = tue (5/12).
+    # Must stay None on mon and tue (allow_exact_matches=False: nav_avail < trade_date),
+    # and become visible on wed (nav_available_date=tue < wed)!
+    nav = pl.DataFrame(
+        {
+            "ts_code": ["513100.SH"],
+            "nav_date": ["20260511"],
+            "ann_date": ["20260512"],
+            "unit_nav": [1.40],
+        }
+    )
+
+    class _StubEtfClient:
+        def __init__(self, responses: dict[str, pl.DataFrame]) -> None:
+            self._responses = responses
+
+        def query(
+            self, api_name: str, fields: str | None = None, **params: Any
+        ) -> pl.DataFrame:
+            _ = fields
+            df = self._responses.get(api_name, pl.DataFrame())
+            if (
+                not df.is_empty()
+                and "trade_date" in params
+                and "trade_date" in df.columns
+            ):
+                return df.filter(pl.col("trade_date") == params["trade_date"])
+            if not df.is_empty() and "nav_date" in params and "nav_date" in df.columns:
+                return df.filter(pl.col("nav_date") == params["nav_date"])
+            return df
+
+        def query_each(self, items: list[Any], fn: Any) -> list[pl.DataFrame]:
+            return [fn(self, item) for item in items]
+
+    etf_client = _StubEtfClient(
+        {
+            "fund_daily": daily,
+            "fund_adj": adj,
+            "fund_nav": nav,
+        }
+    )
+    normalized = fetch_etf_daily_dates(
+        client=cast("TushareClient", etf_client),
+        control_store=store,
+        trade_dates=[mon, tue, wed],
+    )
+    by_day = {r["trade_date"]: r for r in normalized.to_dicts()}
+    assert by_day[mon]["lagged_premium_rate"] is None
+    assert by_day[tue]["lagged_premium_rate"] is None
+    assert by_day[wed]["lagged_premium_rate"] == pytest.approx((1.54 - 1.40) / 1.40)
+
+    # Verify write_dataset_frame honors options.merge_existing=False (atomic replace)
+    lake_root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    stale = pl.DataFrame(
+        {
+            "indicator_code": ["US_UNRATE"],
+            "series_id": ["UNRATE"],
+            "obs_date": [date(2026, 4, 1)],
+            "realtime_start": [date(2026, 5, 1)],
+            "realtime_end": [date(9999, 12, 31)],
+            "value": [0.049],
+            "unit": ["decimal_rate"],
+            "frequency": ["monthly"],
+            "need_pit": [True],
+        }
+    )
+    writer.write_dataset_frame("macro_us_fred", stale)
+    fresh = stale.with_columns(
+        pl.lit(date(2026, 5, 8)).alias("realtime_start"),
+        pl.lit(0.041).alias("value"),
+    )
+    writer.write_dataset_frame(
+        "macro_us_fred",
+        fresh,
+        options=LakeWriteOptions(merge_existing=False),
+    )
+    reader = LakePartitionReader(lake_root=lake_root)
+    persisted = reader.read_dataset("macro_us_fred")
+    assert persisted.height == 1
+    assert persisted["realtime_start"].item() == date(2026, 5, 8)
+    assert persisted["value"].item() == pytest.approx(0.041)

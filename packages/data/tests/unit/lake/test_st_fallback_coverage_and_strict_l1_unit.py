@@ -329,3 +329,74 @@ def test_l1_strict_cast_and_enum_domain_guards() -> None:
     )
     with pytest.raises(ValueError, match="statement_type"):
         validate_and_align_frame("equity_financial_raw", bad_stmt)
+
+
+def test_unrestricted_ipo_excluded_from_limit_coverage_and_st_uncovered_records_l3(
+    tmp_path: Path,
+) -> None:
+    store = _seed_store(tmp_path)
+    day = date(2026, 7, 9)
+    # Add an unrestricted IPO stock (listed on 2026-07-09)
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=3,
+                ts_code="600999.SH",
+                ticker="600999",
+                name="新股测试",
+                asset_class="stock",
+                exchange="SSE",
+                board="main",
+                list_date=day,
+                delist_date=None,
+                is_active=True,
+            )
+        ]
+    )
+    # 600001.SH has normal stk_limit; 600999.SH has 99999.99 unrestricted sentinel
+    # (which cleans up_limit -> None). All 3 ST tiers empty -> ST_SOURCE_UNCOVERED L3!
+    client = _StubClient(
+        {
+            "daily": pl.DataFrame(
+                {
+                    "ts_code": ["600001.SH", "600999.SH"],
+                    "trade_date": ["20260709", "20260709"],
+                    "open": [10.0, 12.0],
+                    "high": [10.5, 18.0],
+                    "low": [9.8, 11.5],
+                    "close": [10.2, 16.0],
+                    "pre_close": [10.0, 10.0],
+                    "vol": [1000.0, 5000.0],
+                    "amount": [10200.0, 80000.0],
+                }
+            ),
+            "adj_factor": pl.DataFrame(
+                {
+                    "ts_code": ["600001.SH", "600999.SH"],
+                    "trade_date": ["20260709", "20260709"],
+                    "adj_factor": [1.0, 1.0],
+                }
+            ),
+            "stk_limit": pl.DataFrame(
+                {
+                    "ts_code": ["600001.SH", "600999.SH"],
+                    "trade_date": ["20260709", "20260709"],
+                    "up_limit": [11.0, 99999.99],
+                    "down_limit": [9.0, 0.01],
+                }
+            ),
+            "stock_st": pl.DataFrame(),
+            "bak_basic": pl.DataFrame(),
+            "namechange": pl.DataFrame(),
+        }
+    )
+    frame = fetch_equity_daily_dates(
+        client=cast("TushareClient", client),
+        control_store=store,
+        trade_dates=[day],
+    )
+    by_code = {r["ts_code"]: r for r in frame.to_dicts()}
+    assert by_code["600999.SH"]["limit_rule"] == "unrestricted"
+    assert by_code["600999.SH"]["up_limit"] is None
+    anomalies = store.list_dq_anomalies(dataset_key="equity_daily")
+    assert any(a.rule_code == "ST_SOURCE_UNCOVERED" for a in anomalies)

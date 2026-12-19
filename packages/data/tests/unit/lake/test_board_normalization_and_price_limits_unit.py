@@ -8,13 +8,18 @@ from typing import Any, cast
 
 import polars as pl
 from ditto_data.config import DataSourceSettings
-from ditto_data.lake.price_limits import normalize_cn_equity_board
+from ditto_data.lake.price_limits import (
+    apply_etf_price_limits,
+    apply_stock_price_limits,
+    normalize_cn_equity_board,
+)
 from ditto_data.services._lake_v2_fetchers import (
     fetch_equity_daily_dates,
     fetch_etf_daily_dates,
 )
 from ditto_data.sources.tushare.adapters.etf import ETFTushareAdapter
 from ditto_data.sources.tushare.client import TushareClient
+from ditto_data.sources.tushare.utils.pagination import resolve_page_size
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 
 
@@ -394,3 +399,63 @@ def test_etf_price_limits_exchange_2026_vs_fallback_2018_and_adapter(
 
     anomalies = store.list_dq_anomalies(dataset_key="etf_daily")
     assert any(a.rule_code == "PRICE_LIMIT_RULE_DIVERGENCE" for a in anomalies)
+
+
+def test_ipo_open_dates_across_holiday_etf_sentinel_and_etf_limit_page_size() -> None:
+    assert resolve_page_size("etf_limit") == 5000
+
+    # IPO listed Thu 2026-04-30; May 1-5 holiday; trading day 5 is Thu 2026-05-11
+    # (11 calendar days > 7, yet only 5th trading day -> must stay unrestricted!)
+    open_dates = [
+        date(2026, 4, 30),
+        date(2026, 5, 6),
+        date(2026, 5, 7),
+        date(2026, 5, 8),
+        date(2026, 5, 11),
+        date(2026, 5, 12),
+    ]
+    stock_df = pl.DataFrame(
+        {
+            "instrument_id": [1, 1],
+            "ts_code": ["600999.SH", "600999.SH"],
+            "trade_date": [date(2026, 5, 11), date(2026, 5, 12)],
+            "board": ["main", "main"],
+            "list_date": [date(2026, 4, 30), date(2026, 4, 30)],
+            "is_st": [False, False],
+            "open": [12.0, 12.0],
+            "high": [16.0, 13.2],
+            "low": [11.0, 11.8],
+            "close": [15.0, 13.2],
+            "pre_close": [10.0, 12.0],
+            "up_limit": [None, None],
+            "down_limit": [None, None],
+        }
+    )
+    out_stock, _ = apply_stock_price_limits(stock_df, open_dates=open_dates)
+    rows = {r["trade_date"]: r for r in out_stock.to_dicts()}
+    assert rows[date(2026, 5, 11)]["limit_rule"] == "unrestricted"
+    assert rows[date(2026, 5, 11)]["up_limit"] is None
+    assert rows[date(2026, 5, 12)]["limit_rule"] == "main_10pct"
+    assert rows[date(2026, 5, 12)]["up_limit"] == 13.20
+
+    # ETF unrestricted sentinel 99999.99 -> cleaned to None / unrestricted / exchange
+    etf_df = pl.DataFrame(
+        {
+            "instrument_id": [10],
+            "ts_code": ["510300.SH"],
+            "trade_date": [date(2026, 7, 9)],
+            "close": [4.500],
+            "pre_close": [4.000],
+            "limit_pct": [0.10],
+            "up_limit": [99999.99],
+            "down_limit": [0.001],
+        }
+    )
+    out_etf, _ = apply_etf_price_limits(etf_df)
+    etf_row = out_etf.to_dicts()[0]
+    assert etf_row["up_limit"] is None
+    assert etf_row["down_limit"] is None
+    assert etf_row["limit_rule"] == "unrestricted"
+    assert etf_row["limit_source"] == "exchange"
+    assert etf_row["is_limit_up"] is False
+    assert etf_row["is_limit_down"] is False

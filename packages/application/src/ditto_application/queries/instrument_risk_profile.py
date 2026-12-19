@@ -12,6 +12,7 @@ from ditto_data.lake.etf_rules import classify_etf_record
 from ditto_data.lake.holder_trade import (
     HolderTradeStage,
     classify_holder_trade_stage,
+    filter_active_reduction_risk,
 )
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.state.control_store import (
@@ -47,7 +48,6 @@ type RiskLevel = Literal["normal", "elevated", "high"]
 
 _ADJ_QUARANTINED_STATUS: Final[str] = "SUSPECT_JUMP"
 _OPEN_DQ_DISPOSITIONS: Final[frozenset[str]] = frozenset({"open", "quarantined"})
-_INSIDER_REDUCTION_TOKENS: Final[frozenset[str]] = frozenset({"DE", "减持", "SELL"})
 _LARGE_UNLOCK_RATIO: Final[float] = 0.05
 _HIGH_RISK_FLAGS: Final[frozenset[str]] = frozenset(
     {"ADJ_QUARANTINED", "ST_WARNING", "OPEN_DQ_ANOMALY", "LARGE_SHARE_UNLOCK"}
@@ -215,7 +215,7 @@ def _to_dq_view(row: DQAnomalyRow) -> InstrumentDQAnomalyView:
 def _collect_event_risk_flags(
     *,
     share_floats: Sequence[ShareFloatEventView],
-    holder_trades: Sequence[HolderTradeEventView],
+    has_active_reduction: bool,
     earnings: Sequence[EarningsEventView],
 ) -> list[str]:
     flags: list[str] = []
@@ -226,11 +226,7 @@ def _collect_event_risk_flags(
             for ev in share_floats
         ):
             flags.append("LARGE_SHARE_UNLOCK")
-    if any(
-        ev.trade_stage != "plan_summary"
-        and ev.in_de.strip().upper() in _INSIDER_REDUCTION_TOKENS
-        for ev in holder_trades
-    ):
+    if has_active_reduction:
         flags.append("INSIDER_REDUCTION")
     if earnings:
         flags.append("EARNINGS_EVENT")
@@ -249,7 +245,7 @@ def _derive_risk_flags(
     is_st: bool,
     nav_lag_days: int | None,
     share_floats: Sequence[ShareFloatEventView],
-    holder_trades: Sequence[HolderTradeEventView],
+    has_active_reduction: bool,
     earnings: Sequence[EarningsEventView],
     anomalies: Sequence[InstrumentDQAnomalyView],
 ) -> tuple[RiskLevel, tuple[str, ...]]:
@@ -261,7 +257,7 @@ def _derive_risk_flags(
     flags.extend(
         _collect_event_risk_flags(
             share_floats=share_floats,
-            holder_trades=holder_trades,
+            has_active_reduction=has_active_reduction,
             earnings=earnings,
         )
     )
@@ -341,7 +337,7 @@ class InstrumentRiskProfileQueryService:
             clock=resolved_clock,
             window_days=window_days,
         )
-        holder_trades = self._read_holder_trades(
+        holder_trades, has_active_reduction = self._read_holder_trades(
             instrument_id=instrument_id,
             clock=resolved_clock,
             window_days=window_days,
@@ -406,7 +402,7 @@ class InstrumentRiskProfileQueryService:
             is_st=bar_snap.is_st,
             nav_lag_days=nav_lag_days,
             share_floats=share_floats,
-            holder_trades=holder_trades,
+            has_active_reduction=has_active_reduction,
             earnings=earnings,
             anomalies=anomalies,
         )
@@ -633,17 +629,25 @@ class InstrumentRiskProfileQueryService:
         instrument_id: int,
         clock: QueryClock,
         window_days: int,
-    ) -> tuple[HolderTradeEventView, ...]:
+    ) -> tuple[tuple[HolderTradeEventView, ...], bool]:
         win_start = shift_date_clamped(clock.as_of_date, -window_days)
+        win_horizon = shift_date_clamped(clock.as_of_date, window_days)
+        # Query without start_date so reduction/increase plans announced > window_days
+        # ago remain visible while their execution window [begin_date, close_date] is
+        # still active on clock.as_of_date (aligned with TodaySummary & PanelBuilder).
         df = self._lake.query(
             "smart_holder_trade",
             clock=clock,
-            start_date=win_start,
             instrument_ids=[instrument_id],
         )
         if df.is_empty():
-            return ()
+            return (), False
         classified = classify_holder_trade_stage(df)
+        has_active_reduction = not filter_active_reduction_risk(
+            classified,
+            as_of_date=clock.as_of_date,
+            lookback_days=window_days,
+        ).is_empty()
         events: list[HolderTradeEventView] = []
         for row in classified.sort("ann_date", descending=True).to_dicts():
             ann_d = row.get("ann_date")
@@ -659,6 +663,14 @@ class InstrumentRiskProfileQueryService:
                 if raw_stage == "plan_summary"
                 else "actual"
             )
+            is_active_plan = (
+                stage == "plan"
+                and isinstance(close_d, date)
+                and close_d >= clock.as_of_date
+                and (not isinstance(begin_d, date) or begin_d <= win_horizon)
+            )
+            if ann_d < win_start and not is_active_plan:
+                continue
             events.append(
                 HolderTradeEventView(
                     ann_date=ann_d,
@@ -679,7 +691,7 @@ class InstrumentRiskProfileQueryService:
                     trade_stage=stage,
                 )
             )
-        return tuple(events)
+        return tuple(events), has_active_reduction
 
     def _read_repurchases(
         self,

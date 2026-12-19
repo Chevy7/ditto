@@ -80,7 +80,6 @@ _ACTIVE_SIGNAL_STATUSES: Final[frozenset[str]] = frozenset({"completed", "runnin
 _MAX_ACTIVE_SIGNALS: Final[int] = 10
 _STRATEGY_RUN_SCAN_LIMIT: Final[int] = 50
 _ADJ_QUARANTINED_STATUS: Final[str] = "SUSPECT_JUMP"
-_INSIDER_REDUCTION_TOKENS: Final[frozenset[str]] = frozenset({"DE", "减持", "SELL"})
 _OPEN_DQ_DISPOSITIONS: Final[frozenset[str]] = frozenset({"open", "quarantined"})
 
 

@@ -35,15 +35,6 @@ def _is_plan_stage_text(cur_stage: object) -> bool:
     return any(kw in cur_stage for kw in _PLAN_STAGE_KEYWORDS)
 
 
-def _is_reduction_token(in_de: object) -> bool:
-    if not isinstance(in_de, str):
-        return False
-    token = in_de.strip().upper()
-    if token in {"DE", "SELL"}:
-        return True
-    return "减" in in_de
-
-
 _MIN_SUMMARY_SIBLINGS = 2
 
 

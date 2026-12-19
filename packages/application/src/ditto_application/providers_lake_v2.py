@@ -474,6 +474,7 @@ class AppLakeV2Provider(Provider):
             cn_bond_provider=wave_sources.cn_bond_provider,
             source_settings=wave_sources.source_settings,
             lake_reader=lake_reader,
+            control_store=store,
         )
         raw_wave4_handlers = build_lake_v2_wave4_handlers(
             control_store=store,

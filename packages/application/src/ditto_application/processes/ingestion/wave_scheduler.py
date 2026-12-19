@@ -505,6 +505,7 @@ class DataLakeWaveScheduler:
             dataset_key,
             frame,
             partition_key=partition_key,
+            merge_existing=options.merge_existing,
             options=options,
         )
 

@@ -621,6 +621,48 @@ def _attach_namechange_st_half_open(
     return asof.with_columns(is_st).drop(["_nc_name", "_nc_start", "_nc_end"])
 
 
+def _apply_bak_basic_st_tier(
+    *,
+    uncovered_dates: list[date],
+    st_keys: pl.DataFrame,
+    covered_dates: set[date],
+    client: TushareClient | None,
+    control_store: StateControlStore | None,
+) -> tuple[pl.DataFrame, set[date]]:
+    """Tier 2 ST fallback: fill 2016+ missing dates from ``bak_basic`` + L3 alert."""
+    eff_st_keys = st_keys
+    eff_covered = set(covered_dates)
+    missing_2016_plus = [d for d in uncovered_dates if d >= _STOCK_ST_AVAILABLE_FROM]
+    if not missing_2016_plus or client is None:
+        return eff_st_keys, eff_covered
+    bak_keys, bak_covered = _fetch_bak_basic_st_keys(client, missing_2016_plus)
+    if not bak_covered:
+        return eff_st_keys, eff_covered
+    eff_covered |= bak_covered
+    if not bak_keys.is_empty():
+        eff_st_keys = (
+            pl.concat([eff_st_keys, bak_keys], how="vertical").unique(
+                subset=["ts_code", "trade_date"]
+            )
+            if not eff_st_keys.is_empty()
+            else bak_keys
+        )
+    if control_store is not None:
+        control_store.record_dq_anomaly(
+            DQAnomalyInput(
+                dataset_key="equity_daily",
+                trade_date=max(bak_covered),
+                severity="L3_DEGRADE_WITH_BADGE",
+                rule_code="STOCK_ST_FALLBACK_ACTIVATED",
+                reason=(
+                    f"stock_st uncovered on {len(bak_covered)} date(s); "
+                    f"fell back to bak_basic snapshot names"
+                ),
+            )
+        )
+    return eff_st_keys, eff_covered
+
+
 def _attach_stock_st_flags(
     joined: pl.DataFrame,
     st_keys: pl.DataFrame,
@@ -636,37 +678,13 @@ def _attach_stock_st_flags(
         if isinstance(d, date)
     }
     uncovered_dates = sorted(all_dates - covered_dates)
-
-    eff_st_keys = st_keys
-    eff_covered = set(covered_dates)
-
-    # Tier 2: 2016+ missing dates -> bak_basic(trade_date) + L3 alert
-    missing_2016_plus = [d for d in uncovered_dates if d >= _STOCK_ST_AVAILABLE_FROM]
-    if missing_2016_plus and client is not None:
-        bak_keys, bak_covered = _fetch_bak_basic_st_keys(client, missing_2016_plus)
-        if bak_covered:
-            eff_covered |= bak_covered
-            if not bak_keys.is_empty():
-                eff_st_keys = (
-                    pl.concat([eff_st_keys, bak_keys], how="vertical").unique(
-                        subset=["ts_code", "trade_date"]
-                    )
-                    if not eff_st_keys.is_empty()
-                    else bak_keys
-                )
-            if control_store is not None:
-                control_store.record_dq_anomaly(
-                    DQAnomalyInput(
-                        dataset_key="equity_daily",
-                        trade_date=max(bak_covered),
-                        severity="L3_DEGRADE_WITH_BADGE",
-                        rule_code="STOCK_ST_FALLBACK_ACTIVATED",
-                        reason=(
-                            f"stock_st uncovered on {len(bak_covered)} date(s); "
-                            f"fell back to bak_basic snapshot names"
-                        ),
-                    )
-                )
+    eff_st_keys, eff_covered = _apply_bak_basic_st_tier(
+        uncovered_dates=uncovered_dates,
+        st_keys=st_keys,
+        covered_dates=covered_dates,
+        client=client,
+        control_store=control_store,
+    )
 
     still_uncovered = sorted(all_dates - eff_covered)
     covered_part = joined.filter(pl.col("trade_date").is_in(list(eff_covered)))
@@ -696,6 +714,20 @@ def _attach_stock_st_flags(
             if client is not None
             else pl.DataFrame()
         )
+        if nc_raw.is_empty() and control_store is not None and still_uncovered:
+            control_store.record_dq_anomaly(
+                DQAnomalyInput(
+                    dataset_key="equity_daily",
+                    trade_date=max(still_uncovered),
+                    severity="L3_DEGRADE_WITH_BADGE",
+                    rule_code="ST_SOURCE_UNCOVERED",
+                    reason=(
+                        f"All 3 ST tiers (stock_st/bak_basic/namechange) returned "
+                        f"empty on {len(still_uncovered)} date(s); is_st defaulted "
+                        f"to False"
+                    ),
+                )
+            )
         parts.append(_attach_namechange_st_half_open(uncovered_part, nc_raw))
 
     if not parts:
@@ -705,16 +737,18 @@ def _attach_stock_st_flags(
     return pl.concat(parts, how="vertical")
 
 
-def _assert_equity_companion_coverage(joined: pl.DataFrame) -> None:
+def _assert_equity_companion_coverage(normalized: pl.DataFrame) -> None:
     """Fail-closed per-day companion coverage gate (>= 99% on active trading rows)."""
-    if joined.is_empty():
+    if normalized.is_empty():
         return
     susp = (
-        pl.col("_is_suspend_announced").fill_null(False)
-        if "_is_suspend_announced" in joined.columns
+        pl.col("is_suspended").fill_null(False)
+        if "is_suspended" in normalized.columns
         else pl.lit(False)
     )
-    active = joined.filter((_opt_float(joined, "vol").fill_null(0.0) > 0.0) & (~susp))
+    active = normalized.filter(
+        (_opt_float(normalized, "volume").fill_null(0.0) > 0.0) & (~susp)
+    )
     if active.is_empty():
         return
     for (t_date,), day_df in active.group_by(["trade_date"]):
@@ -737,17 +771,24 @@ def _assert_equity_companion_coverage(joined: pl.DataFrame) -> None:
             raise CompanionCoverageError(msg)
 
         if t_date >= STK_LIMIT_AVAILABLE_FROM:
-            up_non_null = (
-                day_df.get_column("up_limit").drop_nulls().len()
-                if "up_limit" in day_df.columns
-                else 0
+            restricted = (
+                day_df.filter(pl.col("limit_rule").fill_null("") != "unrestricted")
+                if "limit_rule" in day_df.columns
+                else day_df
             )
-            lim_cov = up_non_null / total
+            r_total = restricted.height
+            if r_total == 0:
+                continue
+            covered = restricted.filter(
+                pl.col("up_limit").is_not_null()
+                & (pl.col("limit_source").fill_null("") == "exchange")
+            ).height
+            lim_cov = covered / r_total
             if lim_cov < _COMPANION_MIN_COVERAGE:
                 msg = (
                     "equity_daily companion coverage fail-closed on "
                     f"{t_date.isoformat()}: "
-                    f"up_limit coverage {lim_cov:.2%} ({up_non_null}/{total}) < 99%"
+                    f"up_limit coverage {lim_cov:.2%} ({covered}/{r_total}) < 99%"
                 )
                 raise CompanionCoverageError(msg)
 
@@ -878,6 +919,20 @@ def _record_price_limit_divergences(
         )
 
 
+def _load_dividend_ex_dates(
+    lake_reader: LakePartitionReader | None,
+    dataset_key: str,
+) -> pl.DataFrame | None:
+    if lake_reader is None:
+        return None
+    if "all" not in set(lake_reader.list_partitions(dataset_key)):
+        return None
+    part = lake_reader.read_partition(dataset_key, "all")
+    if part.is_empty() or not {"instrument_id", "ex_date"}.issubset(part.columns):
+        return None
+    return part.select("instrument_id", "ex_date").drop_nulls()
+
+
 def fetch_equity_daily_dates(
     *,
     client: TushareClient,
@@ -885,6 +940,7 @@ def fetch_equity_daily_dates(
     trade_dates: Sequence[date],
     dividend_ex_dates: pl.DataFrame | None = None,
     namechange: pl.DataFrame | None = None,
+    lake_reader: LakePartitionReader | None = None,
 ) -> pl.DataFrame:
     """Fetch A-share daily OHLCV + suspend_d + adj_factor + stk_limit with L2 gate."""
     if not trade_dates:
@@ -948,8 +1004,6 @@ def fetch_equity_daily_dates(
     if joined.is_empty():
         return empty_lake_frame("equity_daily")
 
-    _assert_equity_companion_coverage(joined)
-
     if namechange is not None:
         joined = _attach_pit_names(joined, namechange)
     else:
@@ -975,9 +1029,21 @@ def fetch_equity_daily_dates(
             client=client,
             control_store=control_store,
         )
-    normalized, limit_divergences = _normalize_equity_daily(
-        joined, dividend_ex_dates=dividend_ex_dates
+    eff_div_ex = (
+        dividend_ex_dates
+        if dividend_ex_dates is not None
+        else _load_dividend_ex_dates(lake_reader, "ref_dividend")
     )
+    open_dates = control_store.list_trading_days(
+        min(trade_dates) - timedelta(days=30),
+        max(trade_dates),
+    )
+    normalized, limit_divergences = _normalize_equity_daily(
+        joined,
+        dividend_ex_dates=eff_div_ex,
+        open_dates=open_dates or None,
+    )
+    _assert_equity_companion_coverage(normalized)
     _record_price_limit_divergences(control_store, "equity_daily", limit_divergences)
 
     def _refetch_adj(ts_code: str) -> pl.DataFrame:
@@ -1005,6 +1071,7 @@ def _normalize_equity_daily(
     joined: pl.DataFrame,
     *,
     dividend_ex_dates: pl.DataFrame | None = None,
+    open_dates: Sequence[date] | None = None,
 ) -> tuple[pl.DataFrame, list[PriceLimitDivergence]]:
     close_col = _opt_float(joined, "close")
     high_col = _opt_float(joined, "high")
@@ -1056,7 +1123,9 @@ def _normalize_equity_daily(
         pl.lit("tushare", dtype=pl.String).alias("source"),
     ).unique(subset=["instrument_id", "trade_date"], keep="last")
     applied, divergences = apply_stock_price_limits(
-        staged, dividend_ex_dates=dividend_ex_dates
+        staged,
+        dividend_ex_dates=dividend_ex_dates,
+        open_dates=open_dates,
     )
     return (
         applied.select(
@@ -1793,6 +1862,7 @@ def _normalize_etf_daily(
                 right_on="_known_nav_date",
                 by="instrument_id",
                 strategy="backward",
+                allow_exact_matches=False,
             )
             .with_columns(
                 pl.when(
@@ -1862,7 +1932,10 @@ def _normalize_etf_daily(
         )
         .drop(["_prior_share", "_nav_lag_days", "_known_unit_nav"])
     )
-    with_limits, divergences = apply_etf_price_limits(with_delta)
+    etf_div_ex = _load_dividend_ex_dates(lake_reader, "etf_dividend")
+    with_limits, divergences = apply_etf_price_limits(
+        with_delta, dividend_ex_dates=etf_div_ex
+    )
     return (
         with_limits.select(
             "instrument_id",

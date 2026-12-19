@@ -289,7 +289,10 @@ def _build_tushare_wave_handlers(
         return _run_batch(
             "equity_daily",
             lambda c: fetch_equity_daily_dates(
-                client=c, control_store=control_store, trade_dates=(target_date,)
+                client=c,
+                control_store=control_store,
+                trade_dates=(target_date,),
+                lake_reader=lake_reader,
             ),
             partition_key=str(target_date.year),
         )
@@ -1222,15 +1225,11 @@ _DEFAULT_BOOTSTRAP_DATASETS: tuple[str, ...] = (
     "equity_daily",
     "equity_daily_basic",
     "equity_moneyflow",
-    "equity_cyq_perf",
     "etf_daily",
     "smart_limit_list",
-    "smart_top_list_inst",
-    "smart_industry_flow",
     "smart_pledge_margin",
     "smart_share_float",
     "smart_repurchase",
-    "smart_holder_number",
     "smart_holder_trade",
     "macro_cn_macro",
     "macro_fx_commodity",
@@ -1546,7 +1545,10 @@ def _build_bootstrap_dispatch(
         ),
         "equity_daily": lambda y: _ts(
             lambda c: fetch_equity_daily_dates(
-                client=c, control_store=control_store, trade_dates=_open_days(y)
+                client=c,
+                control_store=control_store,
+                trade_dates=_open_days(y),
+                lake_reader=_reader(),
             )
         ),
         "equity_daily_basic": lambda y: _ts(

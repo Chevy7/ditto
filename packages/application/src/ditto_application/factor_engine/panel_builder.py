@@ -68,7 +68,7 @@ _MARGIN_DEPS = frozenset(
         "eq.pledge_ratio",
     }
 )
-_EARNINGS_SEVERE_DROP_PCT = -0.50
+_EARNINGS_SEVERE_DROP_RATE = -0.50
 _PRICE_EQ_TOL = 1e-6
 _YIELD_DECIMAL_THRESHOLD = 0.25
 
@@ -407,11 +407,12 @@ class FactorPanelBuilder:
             .then((pl.col("amount") / pl.col("volume")) * adj)
             .otherwise(adj_close)
         )
-        # QDII ETFs have nav_available_date = trade_date + lag; mask historical rows
-        # whenever nav_available_date > trade_date to prevent look-ahead.
+        # T1.8: both domestic and QDII ETF NAVs become visible at
+        # PRE_OPEN(next_trading_day(nav_available_date)), so bar D only sees
+        # NAVs with nav_available_date < trade_date.
         nav_visible_today = (
             pl.col("nav_available_date").is_not_null()
-            & (pl.col("nav_available_date") <= pl.col("trade_date"))
+            & (pl.col("nav_available_date") < pl.col("trade_date"))
             if "nav_available_date" in etf.columns
             else pl.lit(True)
         )
@@ -425,20 +426,42 @@ class FactorPanelBuilder:
             if "pre_close" in etf.columns
             else pl.lit(None, dtype=pl.Float64)
         )
-        # The exchange rule Wave 2 and Paper inputs derive ETF limits with.
-        etf_lim_up, etf_lim_dn = etf_limit_expr(pre_c, lim_pct)
+        # Prefer persisted physical etf_limit columns (T1.3), falling back to rule.
+        rule_lim_up, rule_lim_dn = etf_limit_expr(pre_c, lim_pct)
+        etf_lim_up = (
+            pl.coalesce(
+                [pl.col("up_limit").cast(pl.Float64, strict=False), rule_lim_up]
+            )
+            if "up_limit" in etf.columns
+            else rule_lim_up
+        )
+        etf_lim_dn = (
+            pl.coalesce(
+                [pl.col("down_limit").cast(pl.Float64, strict=False), rule_lim_dn]
+            )
+            if "down_limit" in etf.columns
+            else rule_lim_dn
+        )
+        calc_at_up = (
+            etf_lim_up.is_not_null() & (pl.col("close") >= etf_lim_up - 1e-4)
+        ).fill_null(False)
+        calc_at_dn = (
+            etf_lim_dn.is_not_null() & (pl.col("close") <= etf_lim_dn + 1e-4)
+        ).fill_null(False)
         etf_at_up = (
-            pre_c.is_not_null()
-            & (pre_c > 0)
-            & (lim_pct > 0)
-            & (pl.col("close") >= etf_lim_up - 1e-4)
-        ).fill_null(False)
+            pl.coalesce([pl.col("is_limit_up").cast(pl.Boolean), calc_at_up]).fill_null(
+                False
+            )
+            if "is_limit_up" in etf.columns
+            else calc_at_up
+        )
         etf_at_dn = (
-            pre_c.is_not_null()
-            & (pre_c > 0)
-            & (lim_pct > 0)
-            & (pl.col("close") <= etf_lim_dn + 1e-4)
-        ).fill_null(False)
+            pl.coalesce(
+                [pl.col("is_limit_down").cast(pl.Boolean), calc_at_dn]
+            ).fill_null(False)
+            if "is_limit_down" in etf.columns
+            else calc_at_dn
+        )
         etf_one_word = (
             (pl.col("high") > 0)
             & ((pl.col("high") - pl.col("low")).abs() <= _PRICE_EQ_TOL)
@@ -446,10 +469,7 @@ class FactorPanelBuilder:
         ).fill_null(False)
         # Known at the 09:25 call auction, unlike is_limit_up (15:00 close).
         etf_open_at_up = (
-            pre_c.is_not_null()
-            & (pre_c > 0)
-            & (lim_pct > 0)
-            & (pl.col("open") >= etf_lim_up - 1e-4)
+            etf_lim_up.is_not_null() & (pl.col("open") >= etf_lim_up - 1e-4)
         ).fill_null(False)
         prev_adj_close = adj_close.forward_fill().shift(1).over("instrument_id")
         adj_ret = adj_close / prev_adj_close - 1.0
@@ -934,6 +954,7 @@ class FactorPanelBuilder:
                 right_on="_pledge_date",
                 by="instrument_id",
                 strategy="backward",
+                allow_exact_matches=False,
             ).drop("_pledge_date")
         missing_margin = [dep for dep in sorted(_MARGIN_DEPS) if dep not in out.columns]
         if missing_margin:
@@ -957,10 +978,7 @@ class FactorPanelBuilder:
             start_date=start_date,
             end_date=end_date,
         )
-        ind = self._lake.query(
-            "ref_industry_member",
-            clock=clock,
-        )
+        ind = self._lake.query_industry_history(clock=clock)
         if mf.is_empty() or ind.is_empty():
             return panel.with_columns(
                 pl.lit(None, dtype=pl.Float64).alias("eq.industry_net_amount")
@@ -1109,10 +1127,13 @@ class FactorPanelBuilder:
         degraded_datasets_out: list[str] | None,
     ) -> bool:
         """Enforce Unknown != False on minefield event tables before building masks."""
-        if not events.is_empty():
-            return True
         wm = self._store.get_watermark(dataset_key)
-        is_ready = wm is not None and wm.status != "failed" and wm.row_count > 0
+        if wm is not None and wm.status == "failed":
+            is_ready = False
+        elif not events.is_empty():
+            is_ready = True
+        else:
+            is_ready = wm is not None and wm.row_count > 0
         if is_ready:
             return True
         if degraded_datasets_out is not None:
@@ -1169,7 +1190,7 @@ class FactorPanelBuilder:
                     flag_col="has_recent_earnings_loss_30d",
                     filter_expr=(
                         (pl.col("net_profit_min") < 0)
-                        | (pl.col("p_change_min") < _EARNINGS_SEVERE_DROP_PCT)
+                        | (pl.col("p_change_min") < _EARNINGS_SEVERE_DROP_RATE)
                         | (pl.col("n_income") < 0)
                     ).fill_null(False),
                     window_days=30,
@@ -1317,6 +1338,7 @@ class FactorPanelBuilder:
             right_on="_ev_ann",
             by="instrument_id",
             strategy="backward",
+            allow_exact_matches=False,
         )
         is_recent = pl.col("_ev_ann").is_not_null() & (
             (pl.col("trade_date") - pl.col("_ev_ann")).dt.total_days()
@@ -1472,7 +1494,11 @@ class FactorPanelBuilder:
             )
         return (
             macro_frame.join_asof(
-                csi300, left_on="trade_date", right_on="_m_date", strategy="backward"
+                csi300,
+                left_on="trade_date",
+                right_on="_m_date",
+                strategy="backward",
+                allow_exact_matches=False,
             )
             .with_columns(
                 (pl.col("_ey") - pl.col("macro.cn_10y")).alias("macro.csi300_erp")

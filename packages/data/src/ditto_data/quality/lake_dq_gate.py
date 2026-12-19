@@ -181,7 +181,16 @@ EXPECTED_NON_NULL_SLAS: Final[dict[str, tuple[ColumnNonNullSla, ...]]] = {
     ),
     "smart_limit_list": (
         ColumnNonNullSla("limit_type", 1.0),
-        ColumnNonNullSla("limit_amount", 0.95, _col_eq("limit_type", "U")),
+        ColumnNonNullSla(
+            "fd_amount",
+            0.95,
+            lambda df: (
+                _col_eq("limit_type", "U")(df)
+                if "fd_amount" in df.columns
+                else df.head(0)
+            ),
+            "limit-up fd_amount (active once local-214 adds fd_amount)",
+        ),
     ),
     "smart_top_list_inst": (
         ColumnNonNullSla("side", 1.0),
