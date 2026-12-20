@@ -103,10 +103,10 @@ describe("instrument-risk & PIT fundamentals API adapters", () => {
 		expect(postCloseAdapted[2]?.annDate).toBe("2026-05-30");
 	});
 
-	it("reads canonical first_ann_date and deducted_net_profit_ttm fields", () => {
+	it("reads canonical period_end_date, first_ann_date, and deducted_net_profit_ttm fields", () => {
 		const adapted = adaptFinancialIndicators([
 			{
-				end_date: "2026-03-31",
+				period_end_date: "2026-03-31",
 				first_ann_date: "2026-04-28",
 				roe_ttm: 0.18,
 				gross_margin: 0.45,
@@ -117,6 +117,7 @@ describe("instrument-risk & PIT fundamentals API adapters", () => {
 			},
 		]);
 		expect(adapted).toHaveLength(1);
+		expect(adapted[0]?.endDate).toBe("2026-03-31");
 		expect(adapted[0]?.annDate).toBe("2026-04-28");
 		expect(adapted[0]?.profitDedt).toBe(3.5e9);
 	});
