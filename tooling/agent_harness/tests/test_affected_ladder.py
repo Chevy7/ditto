@@ -885,12 +885,12 @@ def test_real_repository_unified_tach_graph_and_web_related_tests() -> None:
     assert len(g.files) > 1500
     assert 0 < len(g.always_selected) < 40
     k_src = "packages/kernel/src/ditto_kernel/identity.py"
-    s_src = "packages/application/src/ditto_application/commands/strategy.py"
+    s_src = "packages/application/src/ditto_application/commands/account_ledger.py"
     u = "apps/backend/tests/unit"
     k_t = {"packages/kernel/tests/unit/test_identity.py", f"{u}/test_main_unit.py"}
     s_t = {
-        "packages/application/tests/unit/commands/test_strategy_unit.py",
-        f"{u}/api/routes/test_strategy_routes_unit.py",
+        "packages/application/tests/unit/commands/test_account_ledger_unit.py",
+        f"{u}/api/routes/test_account_ledger_route_unit.py",
     }
     o_t = {f"{u}/api/test_openapi_snapshot_unit.py"}
     for src, targets in (
