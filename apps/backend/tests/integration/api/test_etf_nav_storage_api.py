@@ -40,8 +40,10 @@ async def test_nav_api_reads_lake_unit_nav(
 ) -> None:
     time_machine.move_to(datetime(2026, 10, 4, 10, tzinfo=UTC), tick=False)
     fx = build_lake_fixture(tmp_path)
-    seed_weekday_calendar(fx.store, date(2026, 9, 1), date(2026, 10, 10))
-    seed_instruments(fx.store, [1], asset_class="etf", ts_codes={1: "510300.SH"})
+    seed_weekday_calendar(fx.reference_store, date(2026, 9, 1), date(2026, 10, 10))
+    seed_instruments(
+        fx.reference_store, [1], asset_class="etf", ts_codes={1: "510300.SH"}
+    )
 
     days = [date(2026, 9, 29), date(2026, 9, 30)]
     values: list[float | None] = [None, None] if mode == "missing_value" else [4.4, 4.5]
@@ -68,7 +70,9 @@ async def test_nav_api_reads_lake_unit_nav(
         write_etf_bars(fx.writer, rows)
         version = fx.lake_market.version_id("etf_bars_nav_daily")
 
-    market_service = MarketService(lake_query=fx.lake_query, control_store=fx.store)
+    market_service = MarketService(
+        lake_query=fx.lake_query, catalog_store=fx.catalog_store
+    )
     facade = MarketQueryFacade(market_service, lake_market=fx.lake_market)
     if mode == "missing_cumulative":
         nav_df = facade.get_etf_nav(instrument_id=1)

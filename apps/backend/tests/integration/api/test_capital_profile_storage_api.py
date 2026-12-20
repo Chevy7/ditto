@@ -57,8 +57,10 @@ class _StubCalendar:
 
 def _make_store(tmp_path: Path, mode: str) -> tuple[CapitalStore, LakeV2Fixture]:
     fx = build_lake_fixture(tmp_path, name=f"cap_{mode}")
-    seed_weekday_calendar(fx.store, date(2026, 10, 1), date(2026, 11, 5))
-    seed_instruments(fx.store, [1], asset_class="stock", ts_codes={1: "000001.SZ"})
+    seed_weekday_calendar(fx.reference_store, date(2026, 10, 1), date(2026, 11, 5))
+    seed_instruments(
+        fx.reference_store, [1], asset_class="stock", ts_codes={1: "000001.SZ"}
+    )
 
     if mode != "empty":
         fx.writer.write_partition(
@@ -148,7 +150,7 @@ def _make_store(tmp_path: Path, mode: str) -> tuple[CapitalStore, LakeV2Fixture]
             pledge_rows,
             partition_key="2026",
         )
-    return CapitalStore(lake_query=fx.lake_query, control_store=fx.store), fx
+    return CapitalStore(lake_query=fx.lake_query, catalog_store=fx.catalog_store), fx
 
 
 def _build_capital_test_app(

@@ -30,10 +30,10 @@ import orjson
 import polars as pl
 from ditto_platform.foundation import logger
 
-from ditto_data.state.control_store import (
+from ditto_data.catalog.lake_catalog_store import (
     DQAnomalyInput,
     IngestionRunInput,
-    StateControlStore,
+    LakeCatalogStore,
 )
 
 __all__ = [
@@ -273,7 +273,7 @@ def run_with_empty_suspect_retries(
     fetcher: Callable[[], pl.DataFrame],
     *,
     config: EmptySuspectRetryConfig,
-    control_store: StateControlStore,
+    catalog_store: LakeCatalogStore,
 ) -> pl.DataFrame:
     """Retry suspect empty/truncated fetches; fail closed without advancing."""
     attempts = max(1, config.max_attempts)
@@ -317,7 +317,7 @@ def run_with_empty_suspect_retries(
         f"(rows={last_decision.row_count}, "
         f"baseline={last_decision.baseline_row_count})"
     )
-    control_store.record_ingestion_run(
+    catalog_store.record_ingestion_run(
         IngestionRunInput(
             wave=config.wave,
             dataset_key=config.dataset_key,
@@ -331,7 +331,7 @@ def run_with_empty_suspect_retries(
             update_watermark_status="empty_suspect",
         )
     )
-    control_store.record_dq_anomaly(
+    catalog_store.record_dq_anomaly(
         DQAnomalyInput(
             dataset_key=config.dataset_key,
             trade_date=config.target_date,

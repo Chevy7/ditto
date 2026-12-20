@@ -10,6 +10,7 @@ from typing import Any, cast
 import polars as pl
 import pytest
 from ditto_data.config import DataSourceSettings
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.services._lake_v2_fetchers import (
     _attach_pit_names,
     _normalize_fina_indicator_parts,
@@ -37,7 +38,7 @@ from ditto_data.services._lake_v2_fetchers import (
     fetch_smart_share_float_range,
 )
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 class _DispatchTushareClient:
@@ -63,8 +64,8 @@ def _as_client(stub: _DispatchTushareClient) -> TushareClient:
     return cast(TushareClient, stub)
 
 
-def _seed_store(tmp_path: Path, *, with_instruments: bool = True) -> StateControlStore:
-    store = StateControlStore(tmp_path / "state")
+def _seed_store(tmp_path: Path, *, with_instruments: bool = True) -> ReferenceStore:
+    store = ReferenceStore(tmp_path / "state")
     days: list[tuple[date, bool]] = []
     cur = date(2025, 1, 1)
     while cur <= date(2025, 12, 31):
@@ -151,13 +152,13 @@ class TestDailyAndEtfFetchers:
 
         empty_client = _as_client(_DispatchTushareClient(lambda _a, _p: pl.DataFrame()))
         assert fetch_equity_daily_dates(
-            client=empty_client, control_store=populated_store, trade_dates=()
+            client=empty_client, reference_store=populated_store, trade_dates=()
         ).is_empty()
         assert fetch_equity_daily_dates(
-            client=empty_client, control_store=empty_store, trade_dates=(d1,)
+            client=empty_client, reference_store=empty_store, trade_dates=(d1,)
         ).is_empty()
         assert fetch_equity_daily_dates(
-            client=empty_client, control_store=populated_store, trade_dates=(d1,)
+            client=empty_client, reference_store=populated_store, trade_dates=(d1,)
         ).is_empty()
 
         # Unknown ts_code fails inner join -> empty_lake_frame
@@ -183,7 +184,7 @@ class TestDailyAndEtfFetchers:
             )
         )
         assert fetch_equity_daily_dates(
-            client=unknown_client, control_store=populated_store, trade_dates=(d1,)
+            client=unknown_client, reference_store=populated_store, trade_dates=(d1,)
         ).is_empty()
 
     def test_equity_daily_basic_and_moneyflow_all_branches(
@@ -197,13 +198,13 @@ class TestDailyAndEtfFetchers:
         # Empty trade_dates, empty store, empty API response
         for fn in (fetch_equity_daily_basic_dates, fetch_equity_moneyflow_dates):
             assert fn(
-                client=empty_client, control_store=store, trade_dates=()
+                client=empty_client, reference_store=store, trade_dates=()
             ).is_empty()
             assert fn(
-                client=empty_client, control_store=empty_store, trade_dates=(d1,)
+                client=empty_client, reference_store=empty_store, trade_dates=(d1,)
             ).is_empty()
             assert fn(
-                client=empty_client, control_store=store, trade_dates=(d1,)
+                client=empty_client, reference_store=store, trade_dates=(d1,)
             ).is_empty()
 
         # Unknown ts_code -> joined empty
@@ -215,10 +216,10 @@ class TestDailyAndEtfFetchers:
             )
         )
         assert fetch_equity_daily_basic_dates(
-            client=unknown_basic, control_store=store, trade_dates=(d1,)
+            client=unknown_basic, reference_store=store, trade_dates=(d1,)
         ).is_empty()
         assert fetch_equity_moneyflow_dates(
-            client=unknown_basic, control_store=store, trade_dates=(d1,)
+            client=unknown_basic, reference_store=store, trade_dates=(d1,)
         ).is_empty()
 
         # Valid daily_basic (also omits ps_ttm to hit missing optional column branch)
@@ -244,7 +245,7 @@ class TestDailyAndEtfFetchers:
             )
         )
         basic_out = fetch_equity_daily_basic_dates(
-            client=valid_basic_client, control_store=store, trade_dates=(d1,)
+            client=valid_basic_client, reference_store=store, trade_dates=(d1,)
         )
         assert basic_out.height == 1
         assert basic_out["dividend_yield"][0] == pytest.approx(0.04)
@@ -272,7 +273,7 @@ class TestDailyAndEtfFetchers:
             )
         )
         mf_out = fetch_equity_moneyflow_dates(
-            client=valid_mf_client, control_store=store, trade_dates=(d1,)
+            client=valid_mf_client, reference_store=store, trade_dates=(d1,)
         )
         assert mf_out.height == 1
         assert mf_out["net_amount"][0] == pytest.approx(170_000.0)
@@ -284,13 +285,13 @@ class TestDailyAndEtfFetchers:
         empty_client = _as_client(_DispatchTushareClient(lambda _a, _p: pl.DataFrame()))
 
         assert fetch_etf_daily_dates(
-            client=empty_client, control_store=store, trade_dates=()
+            client=empty_client, reference_store=store, trade_dates=()
         ).is_empty()
         assert fetch_etf_daily_dates(
-            client=empty_client, control_store=empty_store, trade_dates=(d1,)
+            client=empty_client, reference_store=empty_store, trade_dates=(d1,)
         ).is_empty()
         assert fetch_etf_daily_dates(
-            client=empty_client, control_store=store, trade_dates=(d1,)
+            client=empty_client, reference_store=store, trade_dates=(d1,)
         ).is_empty()
 
         unknown_etf_client = _as_client(
@@ -315,7 +316,7 @@ class TestDailyAndEtfFetchers:
             )
         )
         assert fetch_etf_daily_dates(
-            client=unknown_etf_client, control_store=store, trade_dates=(d1,)
+            client=unknown_etf_client, reference_store=store, trade_dates=(d1,)
         ).is_empty()
 
 
@@ -450,17 +451,17 @@ class TestFinancialAndEarningsFetchers:
 
         assert _normalize_fina_indicator_parts([], pl.DataFrame()).is_empty()
         assert fetch_equity_fina_indicator_year(
-            client=empty_client, control_store=empty_store, year=2025
+            client=empty_client, reference_store=empty_store, year=2025
         ).is_empty()
         raw_e, fina_e = fetch_equity_financial_raw_year(
-            client=empty_client, control_store=empty_store, year=2025
+            client=empty_client, reference_store=empty_store, year=2025
         )
         assert raw_e.is_empty()
         assert fina_e.is_empty()
 
         # All APIs empty -> raw_parts empty
         raw_none, fina_none = fetch_equity_financial_raw_year(
-            client=empty_client, control_store=store, year=2025
+            client=empty_client, reference_store=store, year=2025
         )
         assert raw_none.is_empty()
         assert fina_none.is_empty()
@@ -499,14 +500,14 @@ class TestFinancialAndEarningsFetchers:
 
         raw_unk, _ = fetch_equity_financial_raw_year(
             client=_as_client(_DispatchTushareClient(_unknown_stmt)),
-            control_store=store,
+            reference_store=store,
             year=2025,
         )
         assert raw_unk.is_empty()
 
         # Empty raw frames into TTM builder returns empty schema
         assert fetch_equity_financial_ttm_from_raw(
-            raw_frames=[pl.DataFrame()], fina_frames=[], control_store=store
+            raw_frames=[pl.DataFrame()], fina_frames=[], reference_store=store
         ).is_empty()
 
     def test_earnings_events_all_branches(self, tmp_path: Path) -> None:
@@ -516,10 +517,10 @@ class TestFinancialAndEarningsFetchers:
         empty_client = _as_client(_DispatchTushareClient(lambda _a, _p: pl.DataFrame()))
 
         assert fetch_equity_earnings_events_range(
-            client=empty_client, control_store=empty_store, start_date=d1, end_date=d1
+            client=empty_client, reference_store=empty_store, start_date=d1, end_date=d1
         ).is_empty()
         assert fetch_equity_earnings_events_range(
-            client=empty_client, control_store=store, start_date=d1, end_date=d1
+            client=empty_client, reference_store=store, start_date=d1, end_date=d1
         ).is_empty()
 
         def _earnings_handler(api: str, _p: dict[str, Any]) -> pl.DataFrame:
@@ -551,7 +552,7 @@ class TestFinancialAndEarningsFetchers:
 
         events = fetch_equity_earnings_events_range(
             client=_as_client(_DispatchTushareClient(_earnings_handler)),
-            control_store=store,
+            reference_store=store,
             start_date=d1,
             end_date=date(2025, 4, 20),
         )
@@ -574,13 +575,13 @@ class TestSmartMoneyAndReferenceFetchers:
             fetch_corp_equity_pledge_weekly_dates,
         ):
             assert fn(
-                client=empty_client, control_store=store, trade_dates=()
+                client=empty_client, reference_store=store, trade_dates=()
             ).is_empty()
             assert fn(
-                client=empty_client, control_store=empty_store, trade_dates=(d1,)
+                client=empty_client, reference_store=empty_store, trade_dates=(d1,)
             ).is_empty()
             assert fn(
-                client=empty_client, control_store=store, trade_dates=(d1,)
+                client=empty_client, reference_store=store, trade_dates=(d1,)
             ).is_empty()
 
         unknown_client = _as_client(
@@ -591,13 +592,13 @@ class TestSmartMoneyAndReferenceFetchers:
             )
         )
         assert fetch_smart_limit_list_dates(
-            client=unknown_client, control_store=store, trade_dates=(d1,)
+            client=unknown_client, reference_store=store, trade_dates=(d1,)
         ).is_empty()
         assert fetch_eq_margin_daily_dates(
-            client=unknown_client, control_store=store, trade_dates=(d1,)
+            client=unknown_client, reference_store=store, trade_dates=(d1,)
         ).is_empty()
         assert fetch_corp_equity_pledge_weekly_dates(
-            client=unknown_client, control_store=store, trade_dates=(d1,)
+            client=unknown_client, reference_store=store, trade_dates=(d1,)
         ).is_empty()
 
         # Valid limit_list (both with and without open_times/limit_times columns)
@@ -619,7 +620,7 @@ class TestSmartMoneyAndReferenceFetchers:
             )
         )
         out_lim = fetch_smart_limit_list_dates(
-            client=limit_with_cols, control_store=store, trade_dates=(d1,)
+            client=limit_with_cols, reference_store=store, trade_dates=(d1,)
         )
         assert out_lim.height == 1
         assert out_lim["change_rate"][0] == pytest.approx(0.10)
@@ -638,7 +639,7 @@ class TestSmartMoneyAndReferenceFetchers:
             )
         )
         out_lim2 = fetch_smart_limit_list_dates(
-            client=limit_no_optional, control_store=store, trade_dates=(d1,)
+            client=limit_no_optional, reference_store=store, trade_dates=(d1,)
         )
         assert out_lim2["limit_type"][0] == "Z"
         assert out_lim2["open_times"][0] is None
@@ -657,7 +658,7 @@ class TestSmartMoneyAndReferenceFetchers:
             )
         )
         assert fetch_smart_limit_list_dates(
-            client=limit_missing_flag, control_store=store, trade_dates=(d1,)
+            client=limit_missing_flag, reference_store=store, trade_dates=(d1,)
         ).is_empty()
 
         # Valid margin_detail
@@ -676,7 +677,7 @@ class TestSmartMoneyAndReferenceFetchers:
             )
         )
         out_m = fetch_eq_margin_daily_dates(
-            client=margin_client, control_store=store, trade_dates=(d1,)
+            client=margin_client, reference_store=store, trade_dates=(d1,)
         )
         assert out_m.height == 1
         assert out_m["margin_buy_balance"][0] == pytest.approx(1e9)
@@ -692,10 +693,10 @@ class TestSmartMoneyAndReferenceFetchers:
 
         # share_float: empty store, empty raw, unknown ts_code
         assert fetch_smart_share_float_range(
-            client=empty_client, control_store=empty_store, start_date=d1, end_date=d1
+            client=empty_client, reference_store=empty_store, start_date=d1, end_date=d1
         ).is_empty()
         assert fetch_smart_share_float_range(
-            client=empty_client, control_store=store, start_date=d1, end_date=d1
+            client=empty_client, reference_store=store, start_date=d1, end_date=d1
         ).is_empty()
         unk_float = _as_client(
             _DispatchTushareClient(
@@ -709,15 +710,15 @@ class TestSmartMoneyAndReferenceFetchers:
             )
         )
         assert fetch_smart_share_float_range(
-            client=unk_float, control_store=store, start_date=d1, end_date=d1
+            client=unk_float, reference_store=store, start_date=d1, end_date=d1
         ).is_empty()
 
         # repurchase: empty store, empty raw, unknown ts_code, valid
         assert fetch_smart_repurchase_range(
-            client=empty_client, control_store=empty_store, start_date=d1, end_date=d1
+            client=empty_client, reference_store=empty_store, start_date=d1, end_date=d1
         ).is_empty()
         assert fetch_smart_repurchase_range(
-            client=empty_client, control_store=store, start_date=d1, end_date=d1
+            client=empty_client, reference_store=store, start_date=d1, end_date=d1
         ).is_empty()
         unk_rep = _as_client(
             _DispatchTushareClient(
@@ -732,7 +733,7 @@ class TestSmartMoneyAndReferenceFetchers:
             )
         )
         assert fetch_smart_repurchase_range(
-            client=unk_rep, control_store=store, start_date=d1, end_date=d1
+            client=unk_rep, reference_store=store, start_date=d1, end_date=d1
         ).is_empty()
         valid_rep = _as_client(
             _DispatchTushareClient(
@@ -750,17 +751,17 @@ class TestSmartMoneyAndReferenceFetchers:
             )
         )
         out_rep = fetch_smart_repurchase_range(
-            client=valid_rep, control_store=store, start_date=d1, end_date=d1
+            client=valid_rep, reference_store=store, start_date=d1, end_date=d1
         )
         assert out_rep.height == 1
         assert out_rep["amount"][0] == pytest.approx(120000.0)
 
         # ref_dividend: empty store, empty raw, unknown ts_code, valid
         assert fetch_ref_dividend_range(
-            client=empty_client, control_store=empty_store, target_date=d1
+            client=empty_client, reference_store=empty_store, target_date=d1
         ).is_empty()
         assert fetch_ref_dividend_range(
-            client=empty_client, control_store=store, target_date=d1
+            client=empty_client, reference_store=store, target_date=d1
         ).is_empty()
         unk_div = _as_client(
             _DispatchTushareClient(
@@ -776,7 +777,7 @@ class TestSmartMoneyAndReferenceFetchers:
             )
         )
         assert fetch_ref_dividend_range(
-            client=unk_div, control_store=store, target_date=d1
+            client=unk_div, reference_store=store, target_date=d1
         ).is_empty()
         valid_div = _as_client(
             _DispatchTushareClient(
@@ -795,17 +796,17 @@ class TestSmartMoneyAndReferenceFetchers:
             )
         )
         out_div = fetch_ref_dividend_range(
-            client=valid_div, control_store=store, target_date=d1
+            client=valid_div, reference_store=store, target_date=d1
         )
         assert out_div.height == 1
         assert out_div["cash_div_per_share_pretax"][0] == pytest.approx(0.5)
 
         # ref_industry_member: empty store, empty raw, unknown ts_code, valid
         assert fetch_ref_industry_member(
-            client=empty_client, control_store=empty_store
+            client=empty_client, reference_store=empty_store
         ).is_empty()
         assert fetch_ref_industry_member(
-            client=empty_client, control_store=store
+            client=empty_client, reference_store=store
         ).is_empty()
         unk_ind = _as_client(
             _DispatchTushareClient(
@@ -820,7 +821,9 @@ class TestSmartMoneyAndReferenceFetchers:
                 )
             )
         )
-        assert fetch_ref_industry_member(client=unk_ind, control_store=store).is_empty()
+        assert fetch_ref_industry_member(
+            client=unk_ind, reference_store=store
+        ).is_empty()
         valid_ind = _as_client(
             _DispatchTushareClient(
                 lambda _a, _p: pl.DataFrame(
@@ -834,7 +837,7 @@ class TestSmartMoneyAndReferenceFetchers:
                 )
             )
         )
-        out_ind = fetch_ref_industry_member(client=valid_ind, control_store=store)
+        out_ind = fetch_ref_industry_member(client=valid_ind, reference_store=store)
         assert out_ind.height == 1
         assert out_ind["industry_code"][0] == "801780"
 
@@ -854,14 +857,14 @@ class TestSmartMoneyAndReferenceFetchers:
         assert fetch_smart_holder_window(
             settings=settings,
             client=unk_holder,
-            control_store=empty_store,
+            reference_store=empty_store,
             target_date=d1,
             kind="number",
         ).is_empty()
         assert fetch_smart_holder_window(
             settings=settings,
             client=unk_holder,
-            control_store=store,
+            reference_store=store,
             target_date=d1,
             kind="number",
         ).is_empty()

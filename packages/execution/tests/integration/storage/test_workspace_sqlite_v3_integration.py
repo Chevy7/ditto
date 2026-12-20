@@ -25,8 +25,9 @@ from ditto_execution.contracts import (
     WatchlistItemRecord,
 )
 from ditto_execution.di.storage import (
-    TRADING_SQLITE_MIGRATIONS,
-    initialize_execution_storage,
+    EXECUTION_V2_DDL,
+    EXECUTION_V3_DDL,
+    apply_execution_v1_migration,
 )
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
 from ditto_execution.storage.sqlite.research_workspace import (
@@ -35,6 +36,7 @@ from ditto_execution.storage.sqlite.research_workspace import (
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
 from ditto_platform.foundation import (
     SQLiteClient,
+    SQLiteMigration,
     SQLitePool,
     read_sqlite_user_version,
     run_sqlite_migrations,
@@ -45,6 +47,29 @@ from ditto_platform.foundation.storage.workstation_backup import (
 
 _T0 = datetime(2026, 12, 16, 9, 30, tzinfo=UTC)
 _T1 = _T0 + timedelta(minutes=15)
+
+_EXECUTION_MIGRATIONS: tuple[SQLiteMigration, ...] = (
+    SQLiteMigration(
+        version=1,
+        name="initial_trading_ledger_v1",
+        apply=apply_execution_v1_migration,
+    ),
+    SQLiteMigration(
+        version=2,
+        name="signal_execution_plans_and_draft_batches_v2",
+        sql=EXECUTION_V2_DDL,
+    ),
+    SQLiteMigration(
+        version=3,
+        name="user_authored_market_and_research_workspace_v3",
+        sql=EXECUTION_V3_DDL,
+    ),
+)
+
+
+def _initialize_execution_schema(pool: SQLitePool) -> None:
+    run_sqlite_migrations(pool.get_connection(), _EXECUTION_MIGRATIONS)
+
 
 _ALL_11_N3_TABLES = frozenset(
     {
@@ -84,8 +109,8 @@ def test_trading_sqlite_v1_to_v2_to_v3_upgrade_preserves_data_and_creates_all_11
 ) -> None:
     """Upgrading v1 -> v2 -> v3 preserves data and creates all 8 N3B/N3C tables."""
     db_path = tmp_path / "trading.sqlite"
-    v1_only = tuple(m for m in TRADING_SQLITE_MIGRATIONS if m.version == 1)
-    v1_v2 = tuple(m for m in TRADING_SQLITE_MIGRATIONS if m.version <= 2)
+    v1_only = tuple(m for m in _EXECUTION_MIGRATIONS if m.version == 1)
+    v1_v2 = tuple(m for m in _EXECUTION_MIGRATIONS if m.version <= 2)
     assert len(v1_only) == 1
     assert len(v1_v2) == 2
 
@@ -128,12 +153,12 @@ def test_trading_sqlite_v1_to_v2_to_v3_upgrade_preserves_data_and_creates_all_11
     # 3. Upgrade v2 -> v5 via initialize_execution_storage.
     pool = SQLitePool(str(db_path))
     try:
-        initialize_execution_storage(pool)
-        assert pool.user_version() == 5
+        _initialize_execution_schema(pool)
+        assert pool.user_version() == 3
 
         # Idempotent re-run.
-        initialize_execution_storage(pool)
-        assert pool.user_version() == 5
+        _initialize_execution_schema(pool)
+        assert pool.user_version() == 3
 
         conn = pool.get_connection()
         tables = {
@@ -472,7 +497,7 @@ def _seed_n3c_tables(research_store: SqliteResearchWorkspaceStore) -> None:
 def _seed_all_11_n3_tables(trading_path: Path) -> None:
     pool = SQLitePool(str(trading_path))
     try:
-        initialize_execution_storage(pool)
+        _initialize_execution_schema(pool)
         client = SQLiteClient(pool)
         _seed_n3a_tables(SqliteSignalExecutionPlanStore(client, ensure_schema=False))
         _seed_n3b_tables(SqliteMarketWorkspaceStore(client, ensure_schema=False))
@@ -484,7 +509,7 @@ def _seed_all_11_n3_tables(trading_path: Path) -> None:
 def _assert_all_11_restored_tables(sandbox_root: Path) -> None:
     restored_pool = SQLitePool(str(sandbox_root / "workstation" / "workstation.sqlite"))
     try:
-        assert restored_pool.user_version() == 5
+        assert restored_pool.user_version() == 3
         r_client = SQLiteClient(restored_pool)
         r_plans = SqliteSignalExecutionPlanStore(r_client, ensure_schema=False)
         r_market = SqliteMarketWorkspaceStore(r_client, ensure_schema=False)

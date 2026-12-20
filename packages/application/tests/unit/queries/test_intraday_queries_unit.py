@@ -25,6 +25,7 @@ from ditto_application.queries.intraday import (
     evaluate_live_preopen_anomalies,
     evaluate_live_watchlist_breakouts,
 )
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config.intraday_cache import IntradayCacheSettings
 from ditto_data.errors import SourceFetchError
 from ditto_data.intraday_cache import (
@@ -48,9 +49,10 @@ from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation.db import SQLitePool
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
@@ -220,9 +222,10 @@ class _SpyLiveSource:
 
 def _seed_lake_and_store(
     tmp_path: Path,
-) -> tuple[StateControlStore, LakeQueryService]:
+) -> tuple[ReferenceStore, LakeQueryService]:
     state_root = tmp_path / "state"
-    store = StateControlStore(state_root)
+    store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -256,7 +259,7 @@ def _seed_lake_and_store(
             (date(2026, 12, 12), False),
         ],
     )
-    writer = LakePartitionWriter(lake_root=state_root / "lake", control_store=store)
+    writer = LakePartitionWriter(lake_root=state_root / "lake", catalog_store=cat_store)
     eq_rows = []
     for day, px, adj in (
         (date(2026, 12, 9), 9.8, 1.0),
@@ -361,8 +364,8 @@ def _seed_lake_and_store(
     )
     reader = LakePartitionReader(state_root / "lake")
     lake_query = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=store,
     )
     return store, lake_query
 
@@ -474,18 +477,18 @@ def test_live_queries_short_circuit_with_zero_network_in_historical_and_closed(
         bar_store=bar_store,
         tick_store=tick_store,
         live_store=live_store,
-        control_store=store,
+        reference_store=store,
         lake_query=lake_query,
         cst_clock=lambda: live_now,
     )
     pulse_svc = LivePulseQueryService(
         live_store=live_store,
-        control_store=store,
+        reference_store=store,
         cst_clock=lambda: live_now,
     )
     precheck_svc = PreOpenCheckQueryService(
         live_store=live_store,
-        control_store=store,
+        reference_store=store,
         lake_query=lake_query,
         cst_clock=lambda: live_now,
     )
@@ -530,7 +533,7 @@ def test_live_queries_short_circuit_with_zero_network_in_historical_and_closed(
     # Closed session (16:30 CST) -> ALSO zero network calls!
     closed_pulse_svc = LivePulseQueryService(
         live_store=live_store,
-        control_store=store,
+        reference_store=store,
         cst_clock=lambda: closed_now,
     )
     closed_pulse = closed_pulse_svc.get_live_pulse(clock_mode="live")
@@ -571,7 +574,7 @@ def test_live_queries_short_circuit_with_zero_network_in_historical_and_closed(
         bar_store=bar_store,
         tick_store=tick_store,
         live_store=live_store,
-        control_store=store,
+        reference_store=store,
         lake_query=lake_query,
         cst_clock=lambda: closed_now,
     )
@@ -677,7 +680,7 @@ def test_intraday_tca_query_preserves_missing_executed_at_without_imputation(
         account_journal=journal,
         bar_store=bar_store,
         tick_store=tick_store,
-        control_store=store,
+        reference_store=store,
         lake_query=lake_query,
     )
     view = tca_svc.get_period_tca(
@@ -791,7 +794,7 @@ def test_live_scheduler_evaluators_and_ops_health(tmp_path: Path) -> None:
 
     anomalies = evaluate_live_preopen_anomalies(
         signal_store=sig_store,
-        control_store=store,
+        reference_store=store,
         lake_query=lake_query,
         live_store=live_store,
         trade_date=date(2026, 12, 11),
@@ -850,7 +853,7 @@ def test_live_scheduler_evaluators_and_ops_health(tmp_path: Path) -> None:
     )
     breaches = evaluate_live_intraday_stop_breaches(
         account_journal=journal,
-        control_store=store,
+        reference_store=store,
         live_store=live_store,
         trade_date=date(2026, 12, 11),
     )
@@ -1059,7 +1062,7 @@ def test_tca_and_stop_breach_exclude_corrected_then_reversed_event_chain(
         account_journal=journal,
         bar_store=bar_store,
         tick_store=tick_store,
-        control_store=store,
+        reference_store=store,
         lake_query=lake_query,
         cst_clock=lambda: datetime(2026, 12, 11, 15, 10, tzinfo=SHANGHAI),
     )
@@ -1073,7 +1076,7 @@ def test_tca_and_stop_breach_exclude_corrected_then_reversed_event_chain(
     # 2) Live stop-breach evaluator (last_price=9.40 < C1's 9.80) MUST fire 0 alerts!
     breaches = evaluate_live_intraday_stop_breaches(
         account_journal=journal,
-        control_store=store,
+        reference_store=store,
         live_store=live_store,
         trade_date=date(2026, 12, 11),
     )

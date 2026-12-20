@@ -10,12 +10,9 @@ from datetime import UTC, date, datetime
 from typing import Any, Final, Literal, Protocol
 from zoneinfo import ZoneInfo
 
-from ditto_data.state.control_store import (
+from ditto_data.catalog.lake_catalog_store import (
     AlertDispatchLogInput,
-    AlertPreferenceInput,
-    AlertPreferencesStorePort,
-    StateControlStore,
-    alert_preferences_for_root,
+    LakeCatalogStore,
 )
 from ditto_platform.services.notification import (
     AlertManager,
@@ -30,6 +27,11 @@ from ditto_application.processes.alerts.catalog import (
     ALERT_RULE_SPECS,
     AlertRuleSpec,
     AlertTier,
+)
+from ditto_application.processes.alerts.preferences_store import (
+    AlertPreferenceInput,
+    AlertPreferencesStorePort,
+    alert_preferences_for_root,
 )
 
 _SHANGHAI_TZ: Final = ZoneInfo("Asia/Shanghai")
@@ -346,16 +348,16 @@ class TieredAlertService:
     def __init__(
         self,
         *,
-        control_store: StateControlStore,
+        catalog_store: LakeCatalogStore,
         transport: AlertChannelTransport,
         preferences_store: AlertPreferencesStorePort | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
-        self._store = control_store
+        self._store = catalog_store
         self._preferences: AlertPreferencesStorePort = (
             preferences_store
             if preferences_store is not None
-            else alert_preferences_for_root(control_store.state_root)
+            else alert_preferences_for_root(catalog_store.state_root)
         )
         self._transport = transport
         self._clock = clock or (lambda: datetime.now(UTC))

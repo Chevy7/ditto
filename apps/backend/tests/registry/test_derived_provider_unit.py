@@ -116,6 +116,9 @@ class _ProtocolAdapterProvider(Provider):
 def _make_full_container():
     """构建包含 Data + App 层 Provider 的完整容器。"""
     from ditto_application.providers import get_app_providers
+    from ditto_apps.registry.infra.workstation_storage import (
+        WorkstationStorageProvider,
+    )
     from ditto_execution.di import ExecutionStorageProvider
     from ditto_strategy.di import StrategyStorageProvider
 
@@ -125,6 +128,7 @@ def _make_full_container():
         _sources_provider(),
         _GoldenNoneProvider(),
         _ProtocolAdapterProvider(),
+        WorkstationStorageProvider(),
         RuntimeProvider(),
         LakeV2DataProvider(),
         FeaturesStorageProvider(),
@@ -183,6 +187,10 @@ class TestStorageProviderWiring:
             "derived_catalog_writer",
             "derived_catalog_service",
             "factor_evaluation_run_store",
+            "custom_factor_store",
+            "custom_factor_store_port",
+            "external_alpha_signal_store",
+            "external_alpha_signal_store_port",
         }
         assert expected == provide_methods
 

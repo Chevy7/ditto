@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 from dishka import Container, Provider, Scope, make_container, provide
 from ditto_analysis.di import AnalysisStorageProvider
 from ditto_apps.registry.infra.config import ConfigProvider
+from ditto_apps.registry.infra.workstation_storage import WorkstationStorageProvider
 from ditto_data.di import RuntimeProvider
 from ditto_data.sources.source import DataSources
 from ditto_execution.audit import ExecutionAuditService
@@ -46,6 +47,7 @@ def _make_container() -> Container:
     return make_container(
         ConfigProvider(),
         _sources_provider(),
+        WorkstationStorageProvider(),
         RuntimeProvider(),
         FeaturesStorageProvider(),
         AnalysisStorageProvider(),

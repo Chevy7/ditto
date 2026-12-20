@@ -16,7 +16,7 @@ from ditto_application.processes.alerts import (
 )
 from ditto_apps.openapi_contract import create_openapi_app
 from ditto_apps.registry.container import make_app_container
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupService,
 )
@@ -35,8 +35,8 @@ def _build_alerts_client(
     *,
     email_to: str = "ops@example.test",
     macos_enabled: bool = True,
-) -> tuple[TestClient, list[list[str]], StateControlStore]:
-    store = StateControlStore(tmp_path / "state")
+) -> tuple[TestClient, list[list[str]], LakeCatalogStore]:
+    store = LakeCatalogStore(tmp_path / "state")
     macos_calls: list[list[str]] = []
     settings = NotificationSettings(
         macos_notification_enabled=macos_enabled,
@@ -62,7 +62,7 @@ def _build_alerts_client(
 
     manager = AlertManager(TemplateEngine([tmp_path]), senders)
     alert_service = TieredAlertService(
-        control_store=store,
+        catalog_store=store,
         transport=AlertManagerTransport(manager, platform_name="darwin"),
     )
 

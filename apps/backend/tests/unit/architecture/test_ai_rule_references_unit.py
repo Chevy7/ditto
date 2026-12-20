@@ -210,12 +210,16 @@ def test_tach_toml_enforces_r8_cqrs_and_data_internal_isolation() -> None:
     for mod in (
         m
         for m in direct
-        if _matches(m, "ditto_data.lake") or _matches(m, "ditto_data.state")
+        if _matches(m, "ditto_data.lake")
+        or _matches(m, "ditto_data.reference")
+        or _matches(m, "ditto_data.catalog.lake_catalog_store")
     ):
         assert not any(_matches(t, "ditto_data.sources") for t in reachable[mod]), mod
     for mod in (m for m in direct if _matches(m, "ditto_data.sources")):
         assert not any(
-            _matches(t, "ditto_data.lake") or _matches(t, "ditto_data.state")
+            _matches(t, "ditto_data.lake")
+            or _matches(t, "ditto_data.reference")
+            or _matches(t, "ditto_data.catalog.lake_catalog_store")
             for t in reachable[mod]
         ), mod
     providers = (

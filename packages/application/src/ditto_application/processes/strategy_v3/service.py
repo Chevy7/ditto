@@ -12,7 +12,6 @@ from typing import Literal
 from weakref import WeakKeyDictionary
 
 import polars as pl
-from ditto_data.state.control_store import StateControlStore
 from ditto_execution.paper.session import (
     PaperAutoFollowBinding,
     PaperSessionStorePort,
@@ -26,6 +25,7 @@ from ditto_features.expression.aliases import normalize_dsl_column_name
 from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_features.expression.diagnostics import ExpressionCompileError
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import ReferenceReaderPort
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEventDraft,
@@ -137,7 +137,7 @@ class StrategyV3RuntimeDeps:
 
     lake_market: LakeMarketReader | None = None
     backtest_services: BacktestServiceOptions | None = None
-    control_store: StateControlStore | None = None
+    reference_store: ReferenceReaderPort | None = None
     paper_store: PaperSessionStorePort | None = None
     account_journal: AccountEventJournalPort | None = None
 
@@ -170,7 +170,7 @@ class StrategyV3Service:
         self._dual_speed = dual_speed
         self._lake_market = deps.lake_market
         self._backtest_services = deps.backtest_services
-        self._control_store = deps.control_store
+        self._reference_store = deps.reference_store
         self._paper_store = deps.paper_store
         self._account_journal = deps.account_journal
         self._clock_fn = clock_fn if clock_fn is not None else lambda: datetime.now(UTC)
@@ -252,11 +252,11 @@ class StrategyV3Service:
         )
 
     def _resolve_next_signal_date(self, ref_date: date) -> str:
-        if self._control_store is not None:
+        if self._reference_store is not None:
             try:
-                if self._control_store.is_trading_day(ref_date):
+                if self._reference_store.is_trading_day(ref_date):
                     return ref_date.isoformat()
-                return self._control_store.next_trading_day(ref_date).isoformat()
+                return self._reference_store.next_trading_day(ref_date).isoformat()
             except LookupError:
                 pass
         cur = ref_date
@@ -265,13 +265,13 @@ class StrategyV3Service:
         return cur.isoformat()
 
     def _resolve_opening_trade_date(self, ref_date: date) -> str:
-        if self._control_store is not None:
+        if self._reference_store is not None:
             try:
-                if self._control_store.is_trading_day(ref_date):
+                if self._reference_store.is_trading_day(ref_date):
                     return ref_date.isoformat()
-                return self._control_store.prev_trading_day(ref_date).isoformat()
+                return self._reference_store.prev_trading_day(ref_date).isoformat()
             except LookupError:
-                cal_min, cal_max = self._control_store.calendar_bounds()
+                cal_min, cal_max = self._reference_store.calendar_bounds()
                 if cal_max is not None:
                     return min(ref_date, cal_max).isoformat()
                 if cal_min is not None:
@@ -1055,14 +1055,14 @@ class ScreenerV2Service:
         screener_store: ScreenerV2StorePort,
         strategy_store: StrategySpecV3StorePort,
         panel_builder: FactorPanelBuilder,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
         compiler: ExpressionCompiler | None = None,
         clock_fn: Callable[[], datetime] | None = None,
     ) -> None:
         self._screener_store = screener_store
         self._strategy_store = strategy_store
         self._panel_builder = panel_builder
-        self._control_store = control_store
+        self._reference_store = reference_store
         self._compiler = compiler if compiler is not None else ExpressionCompiler()
         self._runner = ScreenerBlockRunner(
             score_col="score",
@@ -1166,8 +1166,8 @@ class ScreenerV2Service:
             scored_panel = apply_factor_preprocessing(
                 evaluated, factor_col="score", config=pre_cfg
             )
-            # Attach ts_code and name from control_store instrument_master
-            inst_rows = self._control_store.list_instruments()
+            # Attach ts_code and name from reference_store instrument_master
+            inst_rows = self._reference_store.list_instruments()
             if inst_rows:
                 meta_df = pl.DataFrame(
                     [
@@ -1252,7 +1252,7 @@ class ScreenerV2Service:
     ) -> ScreenerTemporalContext:
         if phase == "PRE_OPEN":
             try:
-                basis = self._control_store.prev_trading_day(observation_date)
+                basis = self._reference_store.prev_trading_day(observation_date)
             except LookupError:
                 basis = observation_date - timedelta(days=1)
                 while basis.weekday() >= _WEEKEND_WEEKDAY:
@@ -1263,7 +1263,7 @@ class ScreenerV2Service:
                 earliest_executable_date=observation_date,
             )
         try:
-            next_exec = self._control_store.next_trading_day(observation_date)
+            next_exec = self._reference_store.next_trading_day(observation_date)
         except LookupError:
             next_exec = observation_date + timedelta(days=1)
             while next_exec.weekday() >= _WEEKEND_WEEKDAY:

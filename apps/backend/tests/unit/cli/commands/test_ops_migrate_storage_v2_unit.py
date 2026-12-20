@@ -9,7 +9,9 @@ from contextlib import closing
 from pathlib import Path
 
 from ditto_apps.cli.commands.ops import app as ops_app
-from ditto_execution.di import initialize_execution_storage
+from ditto_apps.registry.infra.workstation_storage import (
+    initialize_workstation_storage,
+)
 from ditto_platform.foundation import SQLitePool
 from typer.testing import CliRunner
 
@@ -23,7 +25,7 @@ def _seed_legacy_workstation(root: Path) -> None:
     trading_db.parent.mkdir(parents=True, exist_ok=True)
     pool = SQLitePool(str(trading_db))
     try:
-        initialize_execution_storage(pool)
+        initialize_workstation_storage(pool)
         conn = pool.get_connection()
         with conn:
             conn.execute(
@@ -465,7 +467,7 @@ def test_migrate_storage_v2_preserves_edited_portfolio_and_prevents_resurrection
 ) -> None:
     """F1: Migration keeps trading portfolio members and stamps backfill marker."""
     from ditto_apps.registry.container import make_app_container
-    from ditto_data.state.control_store import SQLiteWorkstationResearchStateStore
+    from ditto_features.storage.sqlite.custom_factors import SQLiteCustomFactorStore
     from ditto_strategy.spec_v3.portfolio_store import SQLiteStrategyPortfolioStore
 
     _seed_legacy_workstation(tmp_path)
@@ -540,8 +542,8 @@ def test_migrate_storage_v2_preserves_edited_portfolio_and_prevents_resurrection
             ("s-2", 0.6),
             ("s-3", 0.4),
         ]
-        research_store = SQLiteWorkstationResearchStateStore(c1.get(SQLitePool))
-        assert research_store.delete_custom_factor("cf-1") is True
+        factor_store = SQLiteCustomFactorStore(c1.get(SQLitePool))
+        assert factor_store.delete_custom_factor("cf-1") is True
     finally:
         c1.close()
 
@@ -549,9 +551,7 @@ def test_migrate_storage_v2_preserves_edited_portfolio_and_prevents_resurrection
     c2 = make_app_container()
     try:
         assert (
-            SQLiteWorkstationResearchStateStore(c2.get(SQLitePool)).get_custom_factor(
-                "cf-1"
-            )
+            SQLiteCustomFactorStore(c2.get(SQLitePool)).get_custom_factor("cf-1")
             is None
         )
         portfolio_after = c2.get(SQLiteStrategyPortfolioStore).get("sp-1")

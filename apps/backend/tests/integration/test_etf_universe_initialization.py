@@ -10,7 +10,8 @@ from typing import Any, Literal
 import pytest
 from ditto_apps.registry.contexts.universe import create_universe_write_context
 from ditto_apps.scripts.materialize_research_universe import main
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLiteClient
 
 
@@ -27,7 +28,7 @@ def _prepare_state(
 
     container = make_app_container()
     try:
-        store = container.get(StateControlStore)
+        store = container.get(ReferenceStore)
         store.upsert_instruments(
             [
                 InstrumentMasterRow(

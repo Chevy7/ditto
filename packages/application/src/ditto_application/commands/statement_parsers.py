@@ -14,8 +14,8 @@ from typing import Final, Literal, Protocol
 
 import openpyxl
 import xlrd
-from ditto_data.state.control_store import StateControlStore
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.reference import ReferenceReaderPort
 from ditto_portfolio.account_ledger import (
     AccountEventSource,
     AccountEventType,
@@ -36,7 +36,7 @@ __all__ = [
     "StatementParserFormat",
     "SymbolResolver",
     "TonghuashunStatementParser",
-    "build_control_store_symbol_resolver",
+    "build_reference_symbol_resolver",
     "decode_statement_bytes",
     "parse_statement",
 ]
@@ -714,8 +714,8 @@ def _infer_cn_ts_code(raw_symbol: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(candidates))
 
 
-def build_control_store_symbol_resolver(
-    control_store: StateControlStore,
+def build_reference_symbol_resolver(
+    reference_store: ReferenceReaderPort,
 ) -> SymbolResolver:
     """Create a PIT-aware symbol resolver backed by ``instrument_master`` & aliases."""
     ticker_cache: dict[str, int] | None = None
@@ -725,7 +725,7 @@ def build_control_store_symbol_resolver(
         candidates = _infer_cn_ts_code(symbol)
         for cand in candidates:
             for source in ("tonghuashun", "tushare"):
-                found = control_store.resolve_instrument_id(
+                found = reference_store.resolve_instrument_id(
                     cand,
                     as_of_date=trade_date,
                     source=source,
@@ -735,7 +735,7 @@ def build_control_store_symbol_resolver(
         if ticker_cache is None:
             ticker_cache = {
                 row.ticker.upper(): row.instrument_id
-                for row in control_store.list_instruments()
+                for row in reference_store.list_instruments()
             }
         for cand in candidates:
             if cand in ticker_cache:

@@ -15,13 +15,14 @@ from ditto_data.catalog import (
     DataSchemaFingerprint,
     InMemoryDataCatalog,
 )
+from ditto_data.catalog.lake_catalog_store import (
+    LakeCatalogStore,
+    LakeCommitRecord,
+)
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.state.control_store import (
-    LakeCommitRecord,
-    StateControlStore,
-)
+from ditto_data.reference.store import ReferenceStore
 
 
 def _entry(
@@ -49,13 +50,22 @@ def _entry(
     )
 
 
-def _lake_market(tmp_path: Path) -> tuple[LakeMarketReader, StateControlStore]:
-    store = StateControlStore(tmp_path / "state")
+def _lake_market(
+    tmp_path: Path,
+) -> tuple[LakeMarketReader, ReferenceStore, LakeCatalogStore]:
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     lake_root = tmp_path / "lake"
     lake_root.mkdir(parents=True, exist_ok=True)
-    cache = LakeHotCache(reader=LakePartitionReader(lake_root), control_store=store)
-    query = LakeQueryService(cache=cache, control_store=store)
-    return LakeMarketReader(lake_query=query, control_store=store), store
+    cache = LakeHotCache(reader=LakePartitionReader(lake_root), catalog_store=cat_store)
+    query = LakeQueryService(cache=cache, reference_store=ref_store)
+    return (
+        LakeMarketReader(
+            lake_query=query, reference_store=ref_store, catalog_store=cat_store
+        ),
+        ref_store,
+        cat_store,
+    )
 
 
 class TestCatalogQueryFacadeListAssets:
@@ -162,9 +172,9 @@ class TestCatalogQueryFacadeSourceHealth:
     def test_reports_fresh_watermark_and_unsupported_source_attention(
         self, tmp_path: Path
     ) -> None:
-        lake_market, store = _lake_market(tmp_path)
-        store.upsert_trading_calendar("SSE", [(date(2026, 11, 27), True)])
-        store.commit_lake_write(
+        lake_market, ref_store, cat_store = _lake_market(tmp_path)
+        ref_store.upsert_trading_calendar("SSE", [(date(2026, 11, 27), True)])
+        cat_store.commit_lake_write(
             LakeCommitRecord(
                 dataset_key="eq_bars_daily",
                 partition_key="2026",
@@ -192,15 +202,15 @@ class TestCatalogQueryFacadeSourceHealth:
     def test_distinguishes_market_closed_from_missing_and_degraded(
         self, tmp_path: Path
     ) -> None:
-        lake_market, store = _lake_market(tmp_path)
-        store.upsert_trading_calendar(
+        lake_market, ref_store, cat_store = _lake_market(tmp_path)
+        ref_store.upsert_trading_calendar(
             "SSE",
             [
                 (date(2026, 11, 27), True),
                 (date(2026, 11, 28), False),
             ],
         )
-        store.commit_lake_write(
+        cat_store.commit_lake_write(
             LakeCommitRecord(
                 dataset_key="corp_equity_pledge_weekly",
                 partition_key="2026",
@@ -246,9 +256,9 @@ class TestCatalogQueryFacadeSourceHealth:
         assert degraded.last_error_code == "partial_market"
 
     def test_optional_skip_and_failed_watermark_statuses(self, tmp_path: Path) -> None:
-        lake_market, store = _lake_market(tmp_path)
-        store.upsert_trading_calendar("SSE", [(date(2026, 11, 27), True)])
-        store.commit_lake_write(
+        lake_market, ref_store, cat_store = _lake_market(tmp_path)
+        ref_store.upsert_trading_calendar("SSE", [(date(2026, 11, 27), True)])
+        cat_store.commit_lake_write(
             LakeCommitRecord(
                 dataset_key="eq_chip_dist_daily",
                 partition_key="2026",
@@ -260,7 +270,7 @@ class TestCatalogQueryFacadeSourceHealth:
                 optional_skip=True,
             )
         )
-        store.commit_lake_write(
+        cat_store.commit_lake_write(
             LakeCommitRecord(
                 dataset_key="etf_bars_nav_daily",
                 partition_key="2026",
@@ -335,9 +345,9 @@ class TestCatalogQueryFacadeSourceHealthSummary:
     def test_summarizes_source_health_across_datasets_and_dates(
         self, tmp_path: Path
     ) -> None:
-        lake_market, store = _lake_market(tmp_path)
-        store.upsert_trading_calendar("SSE", [(date(2024, 12, 27), True)])
-        store.commit_lake_write(
+        lake_market, ref_store, cat_store = _lake_market(tmp_path)
+        ref_store.upsert_trading_calendar("SSE", [(date(2024, 12, 27), True)])
+        cat_store.commit_lake_write(
             LakeCommitRecord(
                 dataset_key="eq_bars_daily",
                 partition_key="2024",

@@ -65,7 +65,7 @@ from ditto_data.intraday_cache.protocols import (
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.sources.eltdx import EldtxClientPool, EldtxIntradayAdapter
 from ditto_data.sources.tencent import TencentIfzqFallbackSource
-from ditto_data.state.control_store import StateControlStore
+from ditto_kernel.reference import ReferenceReaderPort
 from ditto_platform.foundation.observability import logger
 from ditto_portfolio.account_ledger import (
     AccountEventJournalPort,
@@ -76,8 +76,8 @@ from ditto_strategy.spec_v3.store import EodSignalV3StorePort
 __all__ = ["IntradayCompositionProvider", "IntradayProvider"]
 
 
-def _active_listed_symbols(control_store: StateControlStore) -> frozenset[str]:
-    rows = control_store.list_instruments(is_active=True)
+def _active_listed_symbols(reference_store: ReferenceReaderPort) -> frozenset[str]:
+    rows = reference_store.list_instruments(is_active=True)
     return frozenset(
         row.ts_code.strip().upper()
         for row in rows
@@ -197,7 +197,7 @@ def _build_source_health_snapshots(
 
 def _append_watchlist_item_targets(
     market_workspace: MarketWorkspaceService | None,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
     seen_keys: set[tuple[int, str]],
     targets: list[WatchlistEntryTarget],
 ) -> None:
@@ -220,7 +220,7 @@ def _append_watchlist_item_targets(
         has_stop = planned_stop is not None and planned_stop > 0
         if not has_entry and not has_stop:
             continue
-        meta = control_store.get_instrument(iid)
+        meta = reference_store.get_instrument(iid)
         ts_code = (
             meta.ts_code.upper()
             if meta is not None and meta.ts_code
@@ -255,7 +255,7 @@ def _append_watchlist_item_targets(
 
 def _append_plan_watchlist_targets(
     plan_reader: NextDayPlanReader,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
     seen_keys: set[tuple[int, str]],
     targets: list[WatchlistEntryTarget],
 ) -> None:
@@ -276,7 +276,7 @@ def _append_plan_watchlist_targets(
             iid = int(note.instrument_id)
             if (iid, "above") in seen_keys:
                 continue
-            meta = control_store.get_instrument(iid)
+            meta = reference_store.get_instrument(iid)
             if meta is None:
                 continue
             seen_keys.add((iid, "above"))
@@ -293,13 +293,15 @@ def _append_plan_watchlist_targets(
 
 def _load_watchlist_targets(
     plan_reader: NextDayPlanReader,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
     market_workspace: MarketWorkspaceService | None = None,
 ) -> tuple[WatchlistEntryTarget, ...]:
     targets: list[WatchlistEntryTarget] = []
     seen_keys: set[tuple[int, str]] = set()
-    _append_watchlist_item_targets(market_workspace, control_store, seen_keys, targets)
-    _append_plan_watchlist_targets(plan_reader, control_store, seen_keys, targets)
+    _append_watchlist_item_targets(
+        market_workspace, reference_store, seen_keys, targets
+    )
+    _append_plan_watchlist_targets(plan_reader, reference_store, seen_keys, targets)
     return tuple(targets)
 
 
@@ -394,10 +396,10 @@ class IntradayCompositionProvider(Provider):
     def adj_factor_reader_port(
         self,
         lake_query: LakeQueryService,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
     ) -> AdjFactorReaderPort:
         """Bind read-only Tier-1 lake adj_factor reader for optional intraday QFQ."""
-        return LakeAdjFactorReader(lake_query, control_store)
+        return LakeAdjFactorReader(lake_query, reference_store)
 
     @provide
     def intraday_bar_cache_store(
@@ -440,13 +442,13 @@ class IntradayCompositionProvider(Provider):
         self,
         settings: IntradayCacheSettings,
         source: EphemeralLiveSourcePort,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
     ) -> EphemeralLiveStore:
         """Provide Tier-3 live store pre-filtering active listed symbols."""
         return EphemeralLiveStore(
             settings=settings,
             source=source,
-            active_symbols_provider=lambda: _active_listed_symbols(control_store),
+            active_symbols_provider=lambda: _active_listed_symbols(reference_store),
         )
 
     @provide
@@ -455,7 +457,7 @@ class IntradayCompositionProvider(Provider):
         bar_store: IntradayBarCacheStore,
         tick_store: IntradayTickCacheStore,
         live_store: EphemeralLiveStore,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
         lake_query: LakeQueryService,
         fallback_source: TencentIfzqFallbackSource,
     ) -> IntradayMarketQueryService:
@@ -464,7 +466,7 @@ class IntradayCompositionProvider(Provider):
             bar_store=bar_store,
             tick_store=tick_store,
             live_store=live_store,
-            control_store=control_store,
+            reference_store=reference_store,
             lake_query=lake_query,
             fallback_quote_source=fallback_source,
         )
@@ -475,7 +477,7 @@ class IntradayCompositionProvider(Provider):
         account_journal: AccountEventJournalPort,
         bar_store: IntradayBarCacheStore,
         tick_store: IntradayTickCacheStore,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
         lake_query: LakeQueryService,
     ) -> IntradayTcaQueryService:
         """Provide isolated A-share T+1 dual-caliber intraday TCA service."""
@@ -483,7 +485,7 @@ class IntradayCompositionProvider(Provider):
             account_journal=account_journal,
             bar_store=bar_store,
             tick_store=tick_store,
-            control_store=control_store,
+            reference_store=reference_store,
             lake_query=lake_query,
         )
 
@@ -491,14 +493,14 @@ class IntradayCompositionProvider(Provider):
     def pre_open_check_query_service(
         self,
         live_store: EphemeralLiveStore,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
         lake_query: LakeQueryService,
         fallback: TencentIfzqFallbackSource,
     ) -> PreOpenCheckQueryService:
         """Provide isolated 4-level pre-open auction & 5-level depth precheck."""
         return PreOpenCheckQueryService(
             live_store=live_store,
-            control_store=control_store,
+            reference_store=reference_store,
             lake_query=lake_query,
             fallback_quote_source=fallback,
         )
@@ -507,12 +509,12 @@ class IntradayCompositionProvider(Provider):
     def live_pulse_query_service(
         self,
         live_store: EphemeralLiveStore,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
     ) -> LivePulseQueryService:
         """Provide isolated live market breadth pulse query service."""
         return LivePulseQueryService(
             live_store=live_store,
-            control_store=control_store,
+            reference_store=reference_store,
         )
 
     @provide
@@ -629,7 +631,7 @@ class IntradayCompositionProvider(Provider):
     def live_quote_alert_evaluators(
         self,
         account_journal: AccountEventJournalPort,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
         live_store: EphemeralLiveStore,
         fallback: TencentIfzqFallbackSource,
         plan_reader: NextDayPlanReader,
@@ -640,7 +642,7 @@ class IntradayCompositionProvider(Provider):
         def _stop_breaches(trade_date: date) -> tuple[IntradayStopBreachCandidate, ...]:
             findings = evaluate_live_intraday_stop_breaches(
                 account_journal=account_journal,
-                control_store=control_store,
+                reference_store=reference_store,
                 live_store=live_store,
                 trade_date=trade_date,
                 fallback_quote_source=fallback,
@@ -662,7 +664,7 @@ class IntradayCompositionProvider(Provider):
             del trade_date
             targets = _load_watchlist_targets(
                 plan_reader,
-                control_store,
+                reference_store,
                 market_workspace=market_workspace,
             )
             findings = evaluate_live_watchlist_breakouts(
@@ -691,7 +693,7 @@ class IntradayCompositionProvider(Provider):
     def scheduler_alert_evaluators(
         self,
         signal_store: EodSignalV3StorePort,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
         lake_query: LakeQueryService,
         account_journal: AccountEventJournalPort,
         live_store: EphemeralLiveStore,
@@ -703,7 +705,7 @@ class IntradayCompositionProvider(Provider):
         def _preopen(trade_date: date) -> tuple[PreopenAuctionAnomaly, ...]:
             findings = evaluate_live_preopen_anomalies(
                 signal_store=signal_store,
-                control_store=control_store,
+                reference_store=reference_store,
                 lake_query=lake_query,
                 live_store=live_store,
                 trade_date=trade_date,
@@ -730,7 +732,7 @@ class IntradayCompositionProvider(Provider):
             ),
             preopen_auction=_preopen,
             corporate_events_3d=lambda d: evaluate_upcoming_corporate_events_3d(
-                control_store=control_store,
+                reference_store=reference_store,
                 lake_query=lake_query,
                 account_journal=account_journal,
                 trade_date=d,

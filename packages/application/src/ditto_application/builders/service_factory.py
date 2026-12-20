@@ -34,10 +34,10 @@ from ditto_backtest.simulation import BrokerageModel
 from ditto_backtest.simulation.fill import AShareFillModel
 from ditto_backtest.simulation.settlement import AShareSettlementModel
 from ditto_backtest.simulation.slippage import SlippageModel
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.provider import BarQuery, DataProvider
 from ditto_data.services.market_types import AdjType
 from ditto_data.services.metadata_service import MetadataService
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_execution.brokerage import Brokerage
 from ditto_execution.orders.book import OrderBook
 from ditto_execution.orders.ids import ClientOrderId
@@ -52,6 +52,7 @@ from ditto_execution.rules import InMemoryRuleProvider
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.order import OrderSide, OrderType
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_kernel.trading import FeeModel, InstrumentRuleProvider, InstrumentRules
 from ditto_portfolio.accounting import Account, CashBook, Position
 from ditto_portfolio.accounting.account import AccountView
@@ -696,7 +697,7 @@ def _missing_canonical_message(scope_key: str) -> str:
 
 
 def _missing_lake_datasets(
-    store: StateControlStore,
+    store: LakeCatalogStore,
     *,
     primary_dataset: str,
     runtime: PublishedStrategyRuntime,
@@ -795,7 +796,7 @@ def _build_lake_sources(
     conversions_meta: ShareConversionsSourceMeta | None = None,
 ) -> list[dict[str, object]]:
     data_start_date, end_date = window
-    store = lake_market.control_store
+    store = lake_market.catalog_store
     sources: list[dict[str, object]] = []
 
     def _append_dataset(
@@ -893,7 +894,7 @@ def _evaluate_lake_financial_coverage(
         evidence_rows.append(row)
         if not members:
             continue
-        clock = financial_knowledge_clock(lake_market.control_store, cutoff)
+        clock = financial_knowledge_clock(lake_market.reference_store, cutoff)
         frame = lake_market.query_dataset(
             "fin_metrics_ttm",
             clock=clock,
@@ -948,7 +949,7 @@ def _evaluate_lake_window(
         req_end = request.end_date or through
         if req_start > req_end:
             raise AppBuilderError("开始日期不能晚于结束日期。")
-        _, cal_max = lake_market.control_store.calendar_bounds()
+        _, cal_max = lake_market.reference_store.calendar_bounds()
         if cal_max is not None and req_end > cal_max:
             raise AppBuilderError(
                 f"请求结束日 {req_end.isoformat()} 超出交易日历范围。"
@@ -1015,7 +1016,7 @@ def _resolve_lake_warmup_start(
     lag_days: int,
 ) -> str:
     try:
-        warmup_start_date = lake_market.control_store.offset_trading_days(
+        warmup_start_date = lake_market.reference_store.offset_trading_days(
             start_d, -(warmup + lag_days)
         )
     except LookupError:
@@ -1480,11 +1481,11 @@ class BacktestRuntimeBuilder:
         runtime: PublishedStrategyRuntime,
         request: BacktestPublicationRequest,
     ) -> BacktestPublicationCoverage:
-        store = lake_market.control_store
+        store = lake_market.catalog_store
         frequency = ordinary_rebalance_frequency(
             runtime.record, runtime.spec, runtime.effective_parameters
         )
-        cal_min, cal_max = store.calendar_bounds()
+        cal_min, cal_max = lake_market.reference_store.calendar_bounds()
         primary_wm = store.get_watermark(primary_dataset)
         if (
             primary_wm is None

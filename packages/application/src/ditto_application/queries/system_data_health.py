@@ -9,15 +9,16 @@ from typing import Final, Literal
 from zoneinfo import ZoneInfo
 
 import polars as pl
-from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
-from ditto_data.lake.layout import LAKE_DATASET_SPECS
-from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.state.control_store import (
+from ditto_data.catalog.lake_catalog_store import (
     DatasetWatermarkRow,
     DQAnomalyRow,
     HistoricalDriftRow,
-    StateControlStore,
+    LakeCatalogStore,
 )
+from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
+from ditto_data.lake.layout import LAKE_DATASET_SPECS
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.reference.store import ReferenceStore
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.data_lake_waves import WAVE_DEFINITIONS
@@ -372,13 +373,15 @@ class SystemDataHealthQueryService:
     def __init__(
         self,
         *,
-        control_store: StateControlStore,
+        reference_store: ReferenceStore,
+        catalog_store: LakeCatalogStore,
         fallback_guard: FuyaoEmergencyFallbackGuard,
         tushare_configured: bool = True,
         fred_configured: bool = True,
         lake_reader: LakePartitionReader | None = None,
     ) -> None:
-        self._store = control_store
+        self._reference_store = reference_store
+        self._catalog_store = catalog_store
         self._fallback = fallback_guard
         self._tushare_configured = tushare_configured
         self._fred_configured = fred_configured
@@ -488,7 +491,7 @@ class SystemDataHealthQueryService:
     ) -> tuple[WaveHealthSummary, ...]:
         wave_summaries: list[WaveHealthSummary] = []
         for wave_name, wave_spec in WAVE_DEFINITIONS.items():
-            runs = self._store.list_ingestion_runs(wave=wave_name, limit=25)
+            runs = self._catalog_store.list_ingestion_runs(wave=wave_name, limit=25)
             last_run = runs[0] if runs else None
             ready_cnt = sum(
                 1
@@ -646,7 +649,7 @@ class SystemDataHealthQueryService:
         current_clock = QueryClock(as_of_date=now_shanghai.date(), phase=phase)
 
         watermarks_by_key: dict[str, DatasetWatermarkRow] = {
-            row.dataset_key: row for row in self._store.list_watermarks()
+            row.dataset_key: row for row in self._catalog_store.list_watermarks()
         }
         (
             dataset_entries,
@@ -658,8 +661,8 @@ class SystemDataHealthQueryService:
         ) = self._collect_dataset_health(watermarks_by_key)
 
         wave_summaries = self._build_wave_summaries(watermarks_by_key)
-        anomalies = tuple(self._store.list_dq_anomalies(limit=100))
-        drift_logs = tuple(self._store.list_drift_logs(limit=50))
+        anomalies = tuple(self._catalog_store.list_dq_anomalies(limit=100))
+        drift_logs = tuple(self._catalog_store.list_drift_logs(limit=50))
         stale_fred_series = self._detect_stale_fred_series(today=now_shanghai.date())
         silent_historical_drifts = self._detect_silent_historical_drifts(
             drift_logs, fallback_anchor=now_shanghai.date()
@@ -670,8 +673,12 @@ class SystemDataHealthQueryService:
         if silent_historical_drifts:
             has_degraded = True
             affected_uses.add("historical_drift_audit")
-        budget = self._store.check_size_budget()
-        if not budget.within_budget:
+        ref_budget = self._reference_store.check_size_budget()
+        cat_budget = self._catalog_store.check_size_budget()
+        sqlite_total_bytes = ref_budget.total_bytes + cat_budget.total_bytes
+        sqlite_budget_bytes = cat_budget.budget_bytes
+        sqlite_within_budget = sqlite_total_bytes <= sqlite_budget_bytes
+        if not sqlite_within_budget:
             has_critical = True
             affected_uses.add("state_store_budget")
 
@@ -680,7 +687,7 @@ class SystemDataHealthQueryService:
             has_degraded = True
             affected_uses.add("emergency_fallback_active")
 
-        cal_min, cal_max = self._store.calendar_bounds()
+        cal_min, cal_max = self._reference_store.calendar_bounds()
         calendar_seeded = cal_min is not None and cal_max is not None
         if not calendar_seeded:
             has_degraded = True
@@ -728,9 +735,9 @@ class SystemDataHealthQueryService:
             datasets=dataset_entries,
             anomalies=anomalies,
             drift_logs=drift_logs,
-            sqlite_size_bytes=budget.total_bytes,
-            sqlite_budget_bytes=budget.budget_bytes,
-            sqlite_within_budget=budget.within_budget,
+            sqlite_size_bytes=sqlite_total_bytes,
+            sqlite_budget_bytes=sqlite_budget_bytes,
+            sqlite_within_budget=sqlite_within_budget,
             upstream_sources=upstream_sources,
             service_alive=True,
             lake_initialized=lake_initialized,

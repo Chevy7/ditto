@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ditto_platform.foundation import SQLitePool
+from ditto_platform.foundation import SQLitePool, WorkstationDatabase
 from ditto_strategy.di.storage import StrategyStorageProvider
 
 
@@ -35,9 +35,10 @@ def test_strategy_run_provider_migrates_legacy_run_schema(tmp_path: Path) -> Non
     try:
         _make_legacy_strategy_run_table(pool)
         provider = StrategyStorageProvider()
+        workstation_db = WorkstationDatabase(pool, schema_initialized=False)
 
-        reader = provider.strategy_run_reader(pool)
-        writer = provider.strategy_run_writer(pool)
+        reader = provider.strategy_run_reader(workstation_db)
+        writer = provider.strategy_run_writer(workstation_db)
         service = provider.strategy_run_service(reader, writer)
 
         runs = service.list_runs()

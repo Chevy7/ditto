@@ -9,10 +9,11 @@ from ditto_application.attachment_contracts import AttachmentStorePort
 from ditto_application.commands.account_ledger import ManualAccountCommandHandler
 from ditto_application.commands.manual_attachments import ManualAttachmentCommandHandler
 from ditto_application.commands.statement_parsers import (
-    build_control_store_symbol_resolver,
+    build_reference_symbol_resolver,
 )
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.config.data_store import DataStoreSettings
 from ditto_execution.storage.attachments import SafeAttachmentStore
+from ditto_kernel.reference import ReferenceReaderPort
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 
 __all__ = [
@@ -29,10 +30,12 @@ class ManualAttachmentStorageProvider(Provider):
     @provide
     def attachment_store_port(
         self,
-        store: StateControlStore,
+        settings: DataStoreSettings,
     ) -> AttachmentStorePort:
         """Provide safe local attachment store under ``workstation/attachments``."""
-        return SafeAttachmentStore(state_root=store.state_root / "workstation")
+        return SafeAttachmentStore(
+            state_root=settings.resolved_state_root / "workstation"
+        )
 
     @provide
     def manual_attachment_handler(
@@ -57,12 +60,12 @@ class ManualAccountAttachmentWiringProvider(Provider):
         self,
         journal: AccountEventJournalPort,
         attachment_store: AttachmentStorePort,
-        store: StateControlStore,
+        reference_store: ReferenceReaderPort,
     ) -> ManualAccountCommandHandler:
         """Bind attachment validator, symbol resolver, and label lookup."""
 
         def _label_lookup(instrument_id: int) -> tuple[str, str] | None:
-            record = store.get_instrument(instrument_id)
+            record = reference_store.get_instrument(instrument_id)
             if record is None:
                 return None
             return (record.ts_code, record.name)
@@ -71,6 +74,6 @@ class ManualAccountAttachmentWiringProvider(Provider):
             journal=journal,
             clock=lambda: datetime.now(UTC),
             attachment_store=attachment_store,
-            symbol_resolver=build_control_store_symbol_resolver(store),
+            symbol_resolver=build_reference_symbol_resolver(reference_store),
             instrument_label_lookup=_label_lookup,
         )

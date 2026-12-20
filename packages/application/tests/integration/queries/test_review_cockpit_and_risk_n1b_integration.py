@@ -21,18 +21,17 @@ from ditto_application.queries.review_cockpit import (
     ReviewCockpitReaders,
 )
 from ditto_application.review_cockpit_contracts import ReviewCockpitMathPort
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import (
-    InstrumentMasterRow,
-    SignalVetoInput,
-    StateControlStore,
-    workstation_research_state_for_root,
-)
+from ditto_data.reference.store import ReferenceStore
+from ditto_execution.signal_vetoes import SignalVetoInput
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_execution.storage.sqlite.signal_vetoes import SQLiteSignalVetoStore
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLitePool
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
@@ -262,7 +261,7 @@ def _setup_stores(
     index_weight_rows_by_year: Mapping[str, Sequence[Mapping[str, object]]]
     | None = None,
 ) -> tuple[
-    StateControlStore,
+    ReferenceStore,
     LakeQueryService,
     LakePartitionWriter,
     SqliteAccountEventJournal,
@@ -272,7 +271,8 @@ def _setup_stores(
 ]:
     state_root = tmp_path / "state"
     lake_root = tmp_path / "lake"
-    control = StateControlStore(state_root)
+    control = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
     control.upsert_trading_calendar("SSE", [(d, True) for d in trading_days])
     control.upsert_instruments(
         [
@@ -298,7 +298,7 @@ def _setup_stores(
             ),
         ]
     )
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=control)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     for yr, rows in eq_rows_by_year.items():
         writer.write_partition("eq_bars_daily", pl.DataFrame(rows), partition_key=yr)
     writer.write_partition("ref_industry_membership_intervals", pl.DataFrame(ind_rows))
@@ -308,8 +308,8 @@ def _setup_stores(
                 "idx_constituent_weights_monthly", pl.DataFrame(rows), partition_key=yr
             )
     reader = LakePartitionReader(lake_root=lake_root)
-    cache = LakeHotCache(reader=reader, control_store=control)
-    lake_query = LakeQueryService(cache=cache, control_store=control)
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    lake_query = LakeQueryService(cache=cache, reference_store=control)
     journal = SqliteAccountEventJournal(str(tmp_path / "trading.sqlite"))
     pool = SQLitePool(str(tmp_path / "strat.sqlite"))
     strat_store = SQLiteStrategySpecV3Store(pool)
@@ -413,7 +413,7 @@ def test_review_comparability_guard_blocks_all_silent_fallbacks(
         svc = ReviewCockpitQueryService(
             journal=journal,
             lake_query=lake_query,
-            control_store=control,
+            reference_store=control,
             signal_store=sig_store,
             strategy_store=strat_store,
             readers=ReviewCockpitReaders(plan_reader=_MemPlanReader((plan,))),
@@ -610,8 +610,8 @@ def test_review_rebalancing_model_8_step_waterfall_and_veto_counterfactual_pit(
         )
 
         # Veto 1 on Mar 3 (days[1]): T+5 = days[6] (Mar 8 close=16.0, not Mar 10=18.0)
-        workstation_state = workstation_research_state_for_root(control.state_root)
-        workstation_state.record_signal_veto(
+        veto_store = SQLiteSignalVetoStore(control.state_root / "vetoes.sqlite")
+        veto_store.record_signal_veto(
             SignalVetoInput(
                 signal_id="sig-veto-1",
                 strategy_id="s-rebal",
@@ -626,7 +626,7 @@ def test_review_rebalancing_model_8_step_waterfall_and_veto_counterfactual_pit(
             )
         )
         # Veto 2 on Mar 10 (end_date, days[8]): no post-signal day yet -> unevaluable!
-        workstation_state.record_signal_veto(
+        veto_store.record_signal_veto(
             SignalVetoInput(
                 signal_id="sig-veto-2",
                 strategy_id="s-rebal",
@@ -644,10 +644,12 @@ def test_review_rebalancing_model_8_step_waterfall_and_veto_counterfactual_pit(
         svc = ReviewCockpitQueryService(
             journal=journal,
             lake_query=lake_query,
-            control_store=control,
+            reference_store=control,
             signal_store=sig_store,
             strategy_store=strat_store,
-            readers=ReviewCockpitReaders(plan_reader=_MemPlanReader()),
+            readers=ReviewCockpitReaders(
+                plan_reader=_MemPlanReader(), veto_store=veto_store
+            ),
             math_port=review_math_port,
         )
         cockpit_before = svc.get_cockpit(
@@ -728,7 +730,7 @@ def _seed_cross_year_brinson_data(
 ) -> tuple[
     list[date],
     list[dict[str, object]],
-    StateControlStore,
+    ReferenceStore,
     LakeQueryService,
     LakePartitionWriter,
     SqliteAccountEventJournal,
@@ -911,7 +913,7 @@ def test_review_brinson_pit_index_weights_cross_year_carino_and_fallback(
         svc = ReviewCockpitQueryService(
             journal=journal,
             lake_query=lake_query,
-            control_store=control,
+            reference_store=control,
             signal_store=sig_store,
             strategy_store=strat_store,
             readers=ReviewCockpitReaders(plan_reader=_MemPlanReader()),
@@ -1104,7 +1106,7 @@ def test_portfolio_risk_4_states_realized_vs_simulated_and_factor_sample(
         risk_svc = PortfolioRiskOverviewQueryService(
             journal=journal,
             lake_query=lake_query,
-            control_store=control,
+            reference_store=control,
             strategy_store=strat_store,
             math_port=review_math_port,
             factor_lab=_FixedDaysFactorLab(n_days=105),

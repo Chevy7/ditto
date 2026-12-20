@@ -344,7 +344,7 @@ class ResearchDatasetBuildProcess:
             )
             projected = project_historical_universe_from_lake(
                 lake_query=self._lake_market.lake_query,
-                control_store=self._lake_market.control_store,
+                reference_store=self._lake_market.reference_store,
                 clock=clock,
                 asset_class=params.asset_kind,
                 index_id=params.index_id,

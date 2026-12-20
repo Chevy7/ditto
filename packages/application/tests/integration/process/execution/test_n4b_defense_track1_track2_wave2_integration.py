@@ -45,15 +45,21 @@ from ditto_application.validation_contracts import (
     WalkForwardSummaryView,
     WalkForwardVerificationStatus,
 )
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
-from ditto_execution.di.storage import initialize_execution_storage
+from ditto_data.reference.store import ReferenceStore
+from ditto_execution.di.storage import (
+    EXECUTION_V1_DDL,
+    EXECUTION_V2_DDL,
+    EXECUTION_V3_DDL,
+)
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_risk.kill_switch import KillSwitchLevel, KillSwitchPolicy
 from ditto_strategy.spec_v3 import (
@@ -184,7 +190,8 @@ def _trading_days(start: date, count: int) -> list[date]:
 @dataclass
 class _LakeFixture:
     days: list[date]
-    store: StateControlStore
+    reference_store: ReferenceStore
+    catalog_store: LakeCatalogStore
     lake_query: LakeQueryService
     lake_market: LakeMarketReader
     panel_builder: FactorPanelBuilder
@@ -369,12 +376,15 @@ def _seed_cross_asset_lake(
 ) -> _LakeFixture:
     state_dir = tmp_path / "state"
     lake_dir = tmp_path / "lake"
-    store = StateControlStore(state_dir)
-    writer = LakePartitionWriter(lake_root=lake_dir, control_store=store)
+    ref_store = ReferenceStore(state_dir)
+    cat_store = LakeCatalogStore(state_dir)
+    writer = LakePartitionWriter(lake_root=lake_dir, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_dir)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    lake_query = LakeQueryService(cache=cache, control_store=store)
-    lake_market = LakeMarketReader(lake_query=lake_query, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    lake_query = LakeQueryService(cache=cache, reference_store=ref_store)
+    lake_market = LakeMarketReader(
+        lake_query=lake_query, reference_store=ref_store, catalog_store=cat_store
+    )
 
     days = _trading_days(start, num_days)
     open_set = set(days)
@@ -383,7 +393,7 @@ def _seed_cross_asset_lake(
     while cur <= days[-1]:
         cal_rows.append((cur, cur in open_set))
         cur += timedelta(days=1)
-    store.upsert_trading_calendar("SSE", cal_rows)
+    ref_store.upsert_trading_calendar("SSE", cal_rows)
 
     masters = [
         InstrumentMasterRow(
@@ -415,7 +425,7 @@ def _seed_cross_asset_lake(
             is_active=True,
         )
     )
-    store.upsert_instruments(masters)
+    ref_store.upsert_instruments(masters)
 
     eq_rows, basic_rows, ind_rows, etf_rows = _build_fixture_rows(
         days, mode=mode, mutate_after_date=mutate_after_date
@@ -431,11 +441,13 @@ def _seed_cross_asset_lake(
         "etf_bars_nav_daily", pl.DataFrame(etf_rows), partition_key="2025"
     )
 
-    panel_builder = FactorPanelBuilder(lake_query=lake_query, control_store=store)
+    panel_builder = FactorPanelBuilder(
+        lake_query=lake_query, reference_store=ref_store, catalog_store=cat_store
+    )
     dual_speed = DualSpeedBacktestService(
         panel_builder=panel_builder,
-        control_store=store,
         validation=_ValidationAdapter(),
+        state_root=state_dir,
     )
     strat_pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
     trading_pool = SQLitePool(str(tmp_path / "trading.sqlite"))
@@ -443,9 +455,11 @@ def _seed_cross_asset_lake(
     strategy_store.init_schema()
     signal_store = SQLiteEodSignalV3Store(strat_pool)
     signal_store.init_schema()
-    initialize_execution_storage(trading_pool)
-    account_journal = SqliteAccountEventJournal(SQLiteClient(trading_pool))
-    paper_store = SqlitePaperSessionStore(SQLiteClient(trading_pool))
+    trading_client = SQLiteClient(trading_pool)
+    trading_client.executescript(EXECUTION_V1_DDL + EXECUTION_V2_DDL + EXECUTION_V3_DDL)
+    trading_client.commit()
+    account_journal = SqliteAccountEventJournal(trading_client)
+    paper_store = SqlitePaperSessionStore(trading_client)
     operate_paper = OperatePaperSession(
         store=paper_store,
         account_journal=account_journal,
@@ -454,7 +468,7 @@ def _seed_cross_asset_lake(
         stores=Wave2AutomationStores(
             strategy_store=strategy_store,
             signal_store=signal_store,
-            control_store=store,
+            reference_store=ref_store,
             paper_store=paper_store,
             account_journal=account_journal,
         ),
@@ -466,7 +480,8 @@ def _seed_cross_asset_lake(
     )
     return _LakeFixture(
         days=days,
-        store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_query=lake_query,
         lake_market=lake_market,
         panel_builder=panel_builder,
@@ -901,7 +916,9 @@ def test_track2_2_to_1_split_does_not_corrupt_vol_or_trigger_fake_trailing_stop(
                 row["is_limit_down"] = False
                 row["is_one_word_limit"] = False
         eq_df = pl.DataFrame(rows, schema=raw_eq.schema)
-        writer = LakePartitionWriter(lake_root=root / "lake", control_store=fx.store)
+        writer = LakePartitionWriter(
+            lake_root=root / "lake", catalog_store=fx.catalog_store
+        )
         for yr in sorted({d.year for d in fx.days}):
             yr_df = eq_df.filter(pl.col("trade_date").dt.year() == yr)
             writer.write_partition("eq_bars_daily", yr_df, partition_key=str(yr))
@@ -991,7 +1008,7 @@ def test_etf_fund_adj_applied_in_load_adjusted_close_series(tmp_path: Path) -> N
                 row["adj_factor"] = 2.0
         etf_df = pl.DataFrame(rows, schema=raw_etf.schema)
         writer = LakePartitionWriter(
-            lake_root=tmp_path / "lake", control_store=fx.store
+            lake_root=tmp_path / "lake", catalog_store=fx.catalog_store
         )
         writer.write_partition("etf_bars_nav_daily", etf_df, partition_key=str(d1.year))
 
@@ -1039,7 +1056,7 @@ def test_adjusted_close_series_leaves_out_a_bar_without_a_usable_factor(
                 # A suspended valuation the supplier gave no factor for.
                 row["adj_factor"] = None
         writer = LakePartitionWriter(
-            lake_root=tmp_path / "lake", control_store=fx.store
+            lake_root=tmp_path / "lake", catalog_store=fx.catalog_store
         )
         writer.write_partition(
             "etf_bars_nav_daily",

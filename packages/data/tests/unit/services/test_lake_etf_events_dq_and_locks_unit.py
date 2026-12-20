@@ -11,6 +11,7 @@ from typing import Any, cast
 import polars as pl
 import pytest
 import yaml
+from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors.network import SourceFetchError
 from ditto_data.ingestion.guards import EmptySuspectError
@@ -33,6 +34,7 @@ from ditto_data.lake.schemas import (
 from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
 from ditto_data.quality.checkers.business import BusinessChecker, _SafeRuleExprParser
 from ditto_data.quality.lake_dq_gate import LAKE_DQ_RULE_FILES, LakeDQGateService
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.services import lake_v2_runtime
 from ditto_data.services._lake_v2_extended_fetchers import fetch_etf_dividend_range
 from ditto_data.services._lake_v2_fetchers import (
@@ -57,11 +59,11 @@ from ditto_data.sources.tushare.client import (
     observe_tushare_field_omissions,
 )
 from ditto_data.sources.tushare.utils.rate_limiter import TushareRateLimitConfig
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 
-def _seed_weekdays(store: StateControlStore, start: date, end: date) -> None:
+def _seed_weekdays(store: ReferenceStore, start: date, end: date) -> None:
     days: list[tuple[date, bool]] = []
     cur = start
     while cur <= end:
@@ -78,10 +80,10 @@ def _multiprocess_write_worker(
     trade_date_iso: str,
 ) -> int:
     """Top-level spawnable worker for cross-process partition write lock tests."""
-    store = StateControlStore(Path(state_root_str))
+    catalog_store = LakeCatalogStore(Path(state_root_str))
     writer = LakePartitionWriter(
         lake_root=Path(lake_root_str),
-        control_store=store,
+        catalog_store=catalog_store,
         lock_timeout=30.0,
     )
     row = pl.DataFrame(
@@ -131,9 +133,11 @@ def test_t21_wave4_etf_coalesce_preserves_nav_and_shares_on_empty_zone(
     tmp_path: Path,
 ) -> None:
     """Wave 4 empty/failing etf_share_size keeps prior 2d persisted NAV & shares."""
-    store = StateControlStore(tmp_path / "state")
-    _seed_weekdays(store, date(2026, 6, 1), date(2026, 6, 30))
-    store.upsert_instruments(
+    state_root = tmp_path / "state"
+    ref_store = ReferenceStore(state_root)
+    catalog_store = LakeCatalogStore(state_root)
+    _seed_weekdays(ref_store, date(2026, 6, 1), date(2026, 6, 30))
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=2001,
@@ -149,7 +153,9 @@ def test_t21_wave4_etf_coalesce_preserves_nav_and_shares_on_empty_zone(
             )
         ]
     )
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    writer = LakePartitionWriter(
+        lake_root=tmp_path / "lake", catalog_store=catalog_store
+    )
     reader = LakePartitionReader(tmp_path / "lake")
 
     # Seed 2 persisted sessions with valid unit_nav & fund_share from prior wave.
@@ -196,7 +202,8 @@ def test_t21_wave4_etf_coalesce_preserves_nav_and_shares_on_empty_zone(
 
     seeded = fetch_etf_daily_dates(
         client=cast(TushareClient, _SeedClient()),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=catalog_store,
         trade_dates=(date(2026, 6, 9), date(2026, 6, 10)),
         lake_reader=reader,
     )
@@ -213,7 +220,8 @@ def test_t21_wave4_etf_coalesce_preserves_nav_and_shares_on_empty_zone(
 
     refetched = fetch_etf_daily_dates(
         client=cast(TushareClient, _EmptyAuxWave4Client()),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=catalog_store,
         trade_dates=(date(2026, 6, 9), date(2026, 6, 10)),
         lake_reader=reader,
         coalesce_existing=True,
@@ -244,9 +252,11 @@ def test_t21_etf_fund_adj_failure_is_fail_closed_and_gap_nulls_share_change(
     tmp_path: Path,
 ) -> None:
     """fund_adj errors fail closed; share_change_1d is None across a trading-day gap."""
-    store = StateControlStore(tmp_path / "state")
-    _seed_weekdays(store, date(2026, 6, 1), date(2026, 6, 30))
-    store.upsert_instruments(
+    state_root = tmp_path / "state"
+    ref_store = ReferenceStore(state_root)
+    catalog_store = LakeCatalogStore(state_root)
+    _seed_weekdays(ref_store, date(2026, 6, 1), date(2026, 6, 30))
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=2001,
@@ -293,7 +303,8 @@ def test_t21_etf_fund_adj_failure_is_fail_closed_and_gap_nulls_share_change(
     with pytest.raises(RuntimeError, match="fund_adj 502"):
         fetch_etf_daily_dates(
             client=cast(TushareClient, _BrokenAdjClient()),
-            control_store=store,
+            reference_store=ref_store,
+            catalog_store=catalog_store,
             trade_dates=(date(2026, 6, 10),),
         )
 
@@ -337,17 +348,21 @@ def test_t21_etf_fund_adj_failure_is_fail_closed_and_gap_nulls_share_change(
                 )
             return pl.DataFrame()
 
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    writer = LakePartitionWriter(
+        lake_root=tmp_path / "lake", catalog_store=catalog_store
+    )
     reader = LakePartitionReader(tmp_path / "lake")
     mon = fetch_etf_daily_dates(
         client=cast(TushareClient, _GapClient()),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=catalog_store,
         trade_dates=(date(2026, 6, 8),),
     )
     writer.write_partition("etf_bars_nav_daily", mon, partition_key="2026")
     wed = fetch_etf_daily_dates(
         client=cast(TushareClient, _GapClient()),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=catalog_store,
         trade_dates=(date(2026, 6, 10),),
         lake_reader=reader,
     )
@@ -360,7 +375,7 @@ def test_t21_etf_three_table_master_backfills_delist_date_and_metadata(
     tmp_path: Path,
 ) -> None:
     """etf_basic + fund_basic(market='E', status='D') + etf_index drive master rules."""
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
 
     class _MasterClient:
         def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
@@ -438,7 +453,7 @@ def test_t21_etf_three_table_master_backfills_delist_date_and_metadata(
 @pytest.mark.unit
 def test_t22_exchange_coverage_gate_detects_half_market_sync(tmp_path: Path) -> None:
     """SSE 35/35 + SZSE 0/35 triggers EmptySuspectError('Half-market sync...')."""
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
     day = date(2026, 6, 12)
     sse_rows = [
         InstrumentMasterRow(
@@ -478,7 +493,7 @@ def test_t22_exchange_coverage_gate_detects_half_market_sync(tmp_path: Path) -> 
         assert_exchange_coverage(
             half_frame,
             dataset_key="eq_bars_daily",
-            control_store=store,
+            reference_store=store,
             asset_class="stock",
         )
 
@@ -486,7 +501,7 @@ def test_t22_exchange_coverage_gate_detects_half_market_sync(tmp_path: Path) -> 
 @pytest.mark.unit
 def test_t22_single_date_guard_rejects_foreign_trade_date_echo(tmp_path: Path) -> None:
     """_collect_daily_parts fails closed when upstream ignores trade_date filter."""
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -523,7 +538,7 @@ def test_t22_single_date_guard_rejects_foreign_trade_date_echo(tmp_path: Path) -
     with pytest.raises(SourceFetchError, match="fall outside the requested trade date"):
         fetch_equity_daily_dates(
             client=cast(TushareClient, _EchoClient()),
-            control_store=store,
+            reference_store=store,
             trade_dates=(date(2026, 6, 12),),
         )
 
@@ -534,7 +549,7 @@ def test_t22_upstream_field_omission_and_shared_query_each_limiter(
     tmp_path: Path,
 ) -> None:
     """Omitted field emits UPSTREAM_FIELD_OMITTED; query_each shares one limiter."""
-    store = StateControlStore(tmp_path / "state")
+    store = LakeCatalogStore(tmp_path / "state")
     settings = DataSourceSettings(
         tushare_token="tok",
         http_base_url="http://api.tushare.pro",
@@ -555,7 +570,7 @@ def test_t22_upstream_field_omission_and_shared_query_each_limiter(
     def _on_omitted(api_name: str, missing: tuple[str, ...]) -> None:
         omitted_events.append((api_name, missing))
         store.record_dq_anomaly(
-            lake_v2_runtime.DQAnomalyInput(
+            DQAnomalyInput(
                 dataset_key="eq_limit_hit_daily",
                 severity="L3_DEGRADE_WITH_BADGE",
                 rule_code="UPSTREAM_FIELD_OMITTED",
@@ -611,9 +626,13 @@ def test_t22_cn_bond_sixth_consecutive_carry_forward_fails_closed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """5 prior carried-forward CN_BOND_YIELD_10Y days trigger fail-closed on day 6."""
-    store = StateControlStore(tmp_path / "state")
-    _seed_weekdays(store, date(2026, 6, 1), date(2026, 6, 30))
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    state_root = tmp_path / "state"
+    ref_store = ReferenceStore(state_root)
+    catalog_store = LakeCatalogStore(state_root)
+    _seed_weekdays(ref_store, date(2026, 6, 1), date(2026, 6, 30))
+    writer = LakePartitionWriter(
+        lake_root=tmp_path / "lake", catalog_store=catalog_store
+    )
     reader = LakePartitionReader(tmp_path / "lake")
 
     base_days = [
@@ -653,7 +672,8 @@ def test_t22_cn_bond_sixth_consecutive_carry_forward_fails_closed(
         cn_bond_provider=provider,
         source_settings=None,
         lake_reader=reader,
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=catalog_store,
         allow_empty_lake_skip=False,
     )
     with pytest.raises(RuntimeError, match="exceeded 5 trading days"):
@@ -666,9 +686,11 @@ def test_t22_margin_secs_pre_open_and_pledge_next_pre_open_pit(
     tmp_path: Path,
 ) -> None:
     """margin_secs visible at PRE_OPEN(D); margin & pledge visible at PRE_OPEN(D+1)."""
-    store = StateControlStore(tmp_path / "state")
-    _seed_weekdays(store, date(2026, 6, 1), date(2026, 6, 30))
-    store.upsert_instruments(
+    state_root = tmp_path / "state"
+    ref_store = ReferenceStore(state_root)
+    catalog_store = LakeCatalogStore(state_root)
+    _seed_weekdays(ref_store, date(2026, 6, 1), date(2026, 6, 30))
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=101,
@@ -720,27 +742,31 @@ def test_t22_margin_secs_pre_open_and_pledge_next_pre_open_pit(
 
     margin_frame = fetch_eq_margin_daily_dates(
         client=cast(TushareClient, _MarginClient()),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=catalog_store,
         trade_dates=(fri,),
         margin_secs_dates=(fri,),
     )
     pledge_frame = fetch_corp_equity_pledge_weekly_dates(
         client=cast(TushareClient, _MarginClient()),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=catalog_store,
         trade_dates=(fri,),
     )
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    writer = LakePartitionWriter(
+        lake_root=tmp_path / "lake", catalog_store=catalog_store
+    )
     writer.write_partition("eq_margin_daily", margin_frame, partition_key="2026")
     writer.write_partition(
         "corp_equity_pledge_weekly", pledge_frame, partition_key="2026"
     )
     lake_query = LakeQueryService(
         cache=LakeHotCache(
-            reader=LakePartitionReader(tmp_path / "lake"), control_store=store
+            reader=LakePartitionReader(tmp_path / "lake"), catalog_store=catalog_store
         ),
-        control_store=store,
+        reference_store=ref_store,
     )
-    cap = CapitalStore(lake_query=lake_query, control_store=store)
+    cap = CapitalStore(lake_query=lake_query, catalog_store=catalog_store)
 
     # local-217: after deleting pledge_margin_composite, BOTH eq_margin_daily and
     # corp_equity_pledge_weekly strictly obey PRE_OPEN(next_trading_day).
@@ -760,7 +786,7 @@ def test_t22_aligned_business_date_and_multiprocess_partition_write_lock(
     tmp_path: Path,
 ) -> None:
     """get_aligned_business_date returns min watermark; 2 spawn procs lose 0 rows."""
-    store = StateControlStore(tmp_path / "state")
+    store = LakeCatalogStore(tmp_path / "state")
     lake_root = tmp_path / "lake"
     assert (
         store.get_aligned_business_date(["eq_bars_daily", "etf_bars_nav_daily"]) is None
@@ -798,7 +824,7 @@ def test_t22_aligned_business_date_and_multiprocess_partition_write_lock(
     ).exists()
 
     # Verify get_aligned_business_date returns min across datasets.
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=store)
     etf_row = empty_lake_frame("etf_bars_nav_daily").vstack(
         pl.DataFrame(
             {
@@ -914,7 +940,7 @@ def test_t23_share_float_bisection_6000_rows_and_consumer_aggregation(
     tmp_path: Path,
 ) -> None:
     """6000-row share_float window auto-bisects to single days; consumer aggregates."""
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -973,7 +999,7 @@ def test_t23_share_float_bisection_6000_rows_and_consumer_aggregation(
 
     out = fetch_smart_share_float_range(
         client=cast(TushareClient, _CappedShareFloatClient()),
-        control_store=store,
+        reference_store=store,
         start_date=date(2026, 6, 1),
         end_date=date(2026, 6, 2),
         chunk_days=2,
@@ -1001,8 +1027,10 @@ def test_t23_repurchase_future_ann_date_quarantine_and_cumulative_dedup(
     tmp_path: Path,
 ) -> None:
     """Future repurchase ann_date is quarantined; consumer dedups cumulative actuals."""
-    store = StateControlStore(tmp_path / "state")
-    store.upsert_instruments(
+    state_root = tmp_path / "state"
+    ref_store = ReferenceStore(state_root)
+    catalog_store = LakeCatalogStore(state_root)
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=101,
@@ -1035,7 +1063,8 @@ def test_t23_repurchase_future_ann_date_quarantine_and_cumulative_dedup(
 
     out = fetch_smart_repurchase_range(
         client=cast(TushareClient, _RepurchaseClient()),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=catalog_store,
         start_date=date(2026, 6, 1),
         end_date=date(2026, 6, 12),
     )
@@ -1043,7 +1072,7 @@ def test_t23_repurchase_future_ann_date_quarantine_and_cumulative_dedup(
     assert out.height == 3
     assert all(d <= date(2026, 6, 12) for d in out["ann_date"].to_list())
     assert out["max_price_limit"][0] == pytest.approx(15.0)
-    anomalies = store.list_dq_anomalies(dataset_key="corp_repurchase_events")
+    anomalies = catalog_store.list_dq_anomalies(dataset_key="corp_repurchase_events")
     assert any(a.rule_code == "REPURCHASE_FUTURE_ANN_DATE" for a in anomalies)
 
     # Consumer separates plan vs actual and deduplicates monthly cumulative actuals!
@@ -1060,7 +1089,7 @@ def test_t23_etf_dividend_official_fields_and_industry_member_l3_seamless(
     tmp_path: Path,
 ) -> None:
     """etf_dividend keeps 16 official fields; ref_industry_member keeps L3/active."""
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -1151,7 +1180,7 @@ def test_t23_etf_dividend_official_fields_and_industry_member_l3_seamless(
 
     etf_div = fetch_etf_dividend_range(
         client=cast(TushareClient, _EventClient()),
-        control_store=store,
+        reference_store=store,
         start_date=date(2026, 6, 10),
         end_date=date(2026, 6, 10),
     )
@@ -1162,7 +1191,7 @@ def test_t23_etf_dividend_official_fields_and_industry_member_l3_seamless(
 
     ind = fetch_ref_industry_member(
         client=cast(TushareClient, _EventClient()),
-        control_store=store,
+        reference_store=store,
     )
     aligned_ind = validate_and_align_frame("ref_industry_membership_intervals", ind)
     rows = aligned_ind.sort("effective_from").to_dicts()
@@ -1183,7 +1212,7 @@ def test_t24_futures_basis_mapping_roll_and_delivery_day_zero_div_protection(
     tmp_path: Path,
 ) -> None:
     """Delivery day days_to_expiry==0 sets annualized_basis_rate=None (zero crash)."""
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
     _seed_weekdays(store, date(2026, 6, 1), date(2026, 7, 31))
 
     class _BasisClient:
@@ -1233,7 +1262,7 @@ def test_t24_futures_basis_mapping_roll_and_delivery_day_zero_div_protection(
     out = fetch_index_futures_basis_range(
         settings=DataSourceSettings(tushare_token="tok"),
         client=cast(TushareClient, _BasisClient()),
-        control_store=store,
+        reference_store=store,
         start_date=date(2026, 6, 18),
         end_date=date(2026, 6, 22),
         spot_index_daily=spot,
@@ -1321,7 +1350,7 @@ def test_review_regressions_etf_rules_repurchase_null_exp_and_etf_div_null_proc(
     assert deduped["amount"].to_list() == pytest.approx([5e8, 2e8])
 
     # #6: fund_div with null div_proc stays None (not "") and legacy dedup keeps 1 row.
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -1357,7 +1386,7 @@ def test_review_regressions_etf_rules_repurchase_null_exp_and_etf_div_null_proc(
 
     fetched = fetch_etf_dividend_range(
         client=cast(TushareClient, _NullProcClient()),
-        control_store=store,
+        reference_store=store,
         start_date=date(2026, 6, 10),
         end_date=date(2026, 6, 10),
     )
@@ -1374,10 +1403,12 @@ def test_review_regressions_basis_single_day_roll_fail_closed_and_weekly_index(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Correctness #4, #7, #11 & Spec: live roll parity, fail-closed, Sat index."""
-    store = StateControlStore(tmp_path / "state")
-    _seed_weekdays(store, date(2026, 6, 1), date(2026, 7, 31))
+    state_root = tmp_path / "state"
+    ref_store = ReferenceStore(state_root)
+    catalog_store = LakeCatalogStore(state_root)
+    _seed_weekdays(ref_store, date(2026, 6, 1), date(2026, 7, 31))
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=catalog_store)
     reader = LakePartitionReader(lake_root)
 
     # Seed prior day 06-18 with dominant_contract=IF2606.CFX.
@@ -1466,7 +1497,8 @@ def test_review_regressions_basis_single_day_roll_fail_closed_and_weekly_index(
     ts_settings = DataSourceSettings(tushare_token="tok")
     handlers = lake_v2_runtime.build_lake_v2_wave_handlers(
         cn_bond_provider=CnBondYieldProvider(),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=catalog_store,
         source_settings=ts_settings,
         lake_reader=reader,
     )
@@ -1499,7 +1531,7 @@ def test_review_regressions_basis_single_day_roll_fail_closed_and_weekly_index(
         fetch_index_futures_basis_range(
             settings=ts_settings,
             client=cast(TushareClient, _BrokenMappingClient()),
-            control_store=store,
+            reference_store=ref_store,
             start_date=date(2026, 6, 19),
             end_date=date(2026, 6, 19),
             spot_index_daily=spot,
@@ -1512,7 +1544,7 @@ def test_review_regression_qdii_lagged_premium_respects_trading_day_visibility(
     tmp_path: Path,
 ) -> None:
     """Spec (a) #1: QDII lagged_premium_rate only uses NAVs visible by trade_date."""
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
     _seed_weekdays(store, date(2026, 6, 1), date(2026, 6, 30))
     store.upsert_instruments(
         [
@@ -1574,7 +1606,7 @@ def test_review_regression_qdii_lagged_premium_respects_trading_day_visibility(
     # On Tue 06-16, Thu 06-11 NAV IS visible -> lagged = (1.10 - 1.00) / 1.00 = 0.10!
     out = fetch_etf_daily_dates(
         client=cast(TushareClient, _QdiiClient()),
-        control_store=store,
+        reference_store=store,
         trade_dates=(date(2026, 6, 11), date(2026, 6, 12), date(2026, 6, 16)),
     ).sort("trade_date")
     by_day = {row["trade_date"]: row for row in out.to_dicts()}
@@ -1639,13 +1671,19 @@ def test_edge_branches_corporate_events_schemas_writer_and_fetchers(
     # _normalize_exchange_code & resolve_equity_instrument_ids empty guard
     assert _normalize_exchange_code("BJ") == "BSE"
     assert _normalize_exchange_code("OTHER") == "OTHER"
-    store = StateControlStore(tmp_path / "state")
+    state_root = tmp_path / "state"
+    ref_store = ReferenceStore(state_root)
+    catalog_store = LakeCatalogStore(state_root)
     assert resolve_equity_instrument_ids(
-        pl.DataFrame(), control_store=store, inst_df=pl.DataFrame(), dataset_key="t"
+        pl.DataFrame(),
+        reference_store=ref_store,
+        catalog_store=catalog_store,
+        inst_df=pl.DataFrame(),
+        dataset_key="t",
     ).is_empty()
     assert_exchange_coverage(
         pl.DataFrame(),
-        control_store=store,
+        reference_store=ref_store,
         dataset_key="eq_bars_daily",
         asset_class="stock",
     )
@@ -1667,17 +1705,17 @@ def test_edge_branches_corporate_events_schemas_writer_and_fetchers(
         (date(2026, 6, 12),),
         options=_DailyCollectOptions(
             auxiliary_permission_degradable=True,
-            control_store=store,
+            catalog_store=catalog_store,
             dataset_key="eq_margin_daily",
         ),
     )
     assert degraded.is_empty()
-    anomalies = store.list_dq_anomalies(dataset_key="eq_margin_daily")
+    anomalies = catalog_store.list_dq_anomalies(dataset_key="eq_margin_daily")
     assert any(a.rule_code == "AUXILIARY_PERMISSION_DEGRADED" for a in anomalies)
 
     # writer coalesce with non-overlapping PK + lock_timeout & _load_dividend_ex_dates
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=catalog_store)
     reader = LakePartitionReader(lake_root)
     etf_div = pl.DataFrame(
         {
@@ -1713,7 +1751,7 @@ def test_edge_branches_corporate_events_schemas_writer_and_fetchers(
     assert loaded_ex.height == 2
 
     # query_service next_pre_open_trade_date visibility for corp_equity_pledge_weekly
-    _seed_weekdays(store, date(2026, 6, 1), date(2026, 6, 30))
+    _seed_weekdays(ref_store, date(2026, 6, 1), date(2026, 6, 30))
     writer.write_partition(
         "corp_equity_pledge_weekly",
         pl.DataFrame(
@@ -1731,7 +1769,8 @@ def test_edge_branches_corporate_events_schemas_writer_and_fetchers(
         partition_key="2026",
     )
     qs = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store), control_store=store
+        cache=LakeHotCache(reader=reader, catalog_store=catalog_store),
+        reference_store=ref_store,
     )
     pledge_vis = qs.query(
         "corp_equity_pledge_weekly", clock=QueryClock.pre_open(date(2026, 6, 15))
@@ -1746,8 +1785,10 @@ def test_smart_limit_list_drops_suspended_zero_close_placeholder_rows(
     """Live sign-off regression: limit_list_d zero-close ghost rows are dropped."""
     from ditto_data.services._lake_v2_fetchers import fetch_smart_limit_list_dates
 
-    store = StateControlStore(tmp_path / "state")
-    store.upsert_instruments(
+    state_root = tmp_path / "state"
+    ref_store = ReferenceStore(state_root)
+    catalog_store = LakeCatalogStore(state_root)
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=101,
@@ -1796,12 +1837,13 @@ def test_smart_limit_list_drops_suspended_zero_close_placeholder_rows(
 
     res = fetch_smart_limit_list_dates(
         client=cast("TushareClient", _MixedClient()),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=catalog_store,
         trade_dates=(date(2026, 4, 27),),
     )
     assert res.height == 1
     assert res["ticker"].to_list() == ["600519.SH"]
-    gate = LakeDQGateService(control_store=store)
+    gate = LakeDQGateService(catalog_store=catalog_store)
     outcome = gate.evaluate("eq_limit_hit_daily", res)
     assert outcome.status == "ready"
 
@@ -1819,7 +1861,8 @@ def test_smart_limit_list_drops_suspended_zero_close_placeholder_rows(
 
     empty_res = fetch_smart_limit_list_dates(
         client=cast("TushareClient", _OnlyGhostClient()),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=catalog_store,
         trade_dates=(date(2026, 4, 27),),
     )
     assert empty_res.is_empty()

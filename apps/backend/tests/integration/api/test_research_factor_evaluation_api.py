@@ -151,9 +151,9 @@ def evaluation_runtime(
     )
     _seed_empty_factor(catalog)
     fx = build_lake_fixture(tmp_path, name="eval_lake")
-    seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 3, 1))
+    seed_weekday_calendar(fx.reference_store, date(2026, 1, 1), date(2026, 3, 1))
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         INSTRUMENT_IDS,
         asset_class="etf",
         list_dates={iid: date(2020, 1, 1) for iid in INSTRUMENT_IDS},

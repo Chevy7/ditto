@@ -8,6 +8,7 @@ from datetime import date
 from typing import Final, Literal
 
 import polars as pl
+from ditto_data.catalog.lake_catalog_store import DQAnomalyRow, LakeCatalogStore
 from ditto_data.lake.corporate_events import (
     aggregate_share_float_by_unlock_date,
     classify_and_dedup_repurchases,
@@ -19,12 +20,8 @@ from ditto_data.lake.holder_trade import (
     filter_active_reduction_risk,
 )
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import (
-    DQAnomalyRow,
-    InstrumentMasterRow,
-    StateControlStore,
-)
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries._lake_v2_helpers import (
@@ -287,10 +284,12 @@ class InstrumentRiskProfileQueryService:
         self,
         *,
         lake_query: LakeQueryService,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
+        catalog_store: LakeCatalogStore,
     ) -> None:
         self._lake = lake_query
-        self._store = control_store
+        self._reference_store = reference_store
+        self._catalog_store = catalog_store
 
     def get_risk_profile(
         self,
@@ -307,13 +306,15 @@ class InstrumentRiskProfileQueryService:
                 window_days=window_days,
             )
 
-        meta = get_instrument_master(self._store, instrument_id)
+        meta = get_instrument_master(self._reference_store, instrument_id)
         clock_order = (
             ("etf_bars_nav_daily", "eq_bars_daily")
             if meta is not None and meta.asset_class == "etf"
             else ("eq_bars_daily", "etf_bars_nav_daily")
         )
-        resolved_clock = resolve_default_clock(self._store, clock_order, clock=clock)
+        resolved_clock = resolve_default_clock(
+            self._catalog_store, clock_order, clock=clock
+        )
 
         if resolved_clock is None:
             if meta is None:
@@ -782,7 +783,7 @@ class InstrumentRiskProfileQueryService:
         clock: QueryClock,
     ) -> tuple[InstrumentDQAnomalyView, ...]:
         rows = list_visible_instrument_dq_anomalies(
-            self._store,
+            self._catalog_store,
             instrument_id,
             clock=clock,
             dispositions=_OPEN_DQ_DISPOSITIONS,

@@ -35,7 +35,7 @@ def _assert_lake_version_usable(
             details={"data_version_id": identity},
         )
     dataset_key, pinned_gen = parsed
-    wm = lake_market.control_store.get_watermark(dataset_key)
+    wm = lake_market.catalog_store.get_watermark(dataset_key)
     if wm is None:
         raise AppQueryError(
             "研究输入对应的 Lake v2 数据集水位不存在",
@@ -46,7 +46,7 @@ def _assert_lake_version_usable(
             "研究输入对应的 Lake v2 数据集处于失败状态",
             details={"dataset_key": dataset_key, "data_version_id": identity},
         )
-    current_gen = lake_market.control_store.latest_generation_id(dataset_key)
+    current_gen = lake_market.catalog_store.latest_generation_id(dataset_key)
     if pinned_gen > 0 and max(current_gen, wm.lake_generation_id) < pinned_gen:
         raise AppQueryError(
             "研究输入绑定的 Lake v2 代次在本地存储中已缺失",

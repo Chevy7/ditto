@@ -25,7 +25,7 @@ from ditto_data.intraday_cache import (
     LiveQuoteFallbackSourcePort,
 )
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import StateControlStore
+from ditto_kernel.reference import ReferenceReaderPort
 from ditto_portfolio.account_ledger import (
     AccountEvent,
     AccountEventJournalPort,
@@ -258,7 +258,7 @@ def _to_book_input(quote: LiveFullQuote | None) -> OrderBookSnapshotInput | None
 def evaluate_live_preopen_anomalies(
     *,
     signal_store: EodSignalV3StorePort,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
     lake_query: LakeQueryService,
     live_store: EphemeralLiveStore,
     trade_date: date,
@@ -272,7 +272,7 @@ def evaluate_live_preopen_anomalies(
     findings raised from it are marked degraded.
     """
     try:
-        prev_day = control_store.prev_trading_day(trade_date)
+        prev_day = reference_store.prev_trading_day(trade_date)
     except LookupError:
         prev_day = trade_date - timedelta(days=1)
 
@@ -300,7 +300,7 @@ def evaluate_live_preopen_anomalies(
         sym = item.ts_code.upper()
         if sym in seen_codes:
             continue
-        meta = control_store.get_instrument(item.instrument_id)
+        meta = reference_store.get_instrument(item.instrument_id)
         asset_class = meta.asset_class if meta is not None else "stock"
         limit_pct = meta.limit_pct if meta is not None else None
 
@@ -365,7 +365,7 @@ def evaluate_live_preopen_anomalies(
 def _collect_account_stop_targets(
     *,
     account_journal: AccountEventJournalPort,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
     as_of_iso: str,
 ) -> list[tuple[str, int, str, str, float]]:
     rebuilder = AccountLedgerRebuilder()
@@ -384,7 +384,7 @@ def _collect_account_stop_targets(
             continue
         stop_by_iid = _latest_planned_stops(events, active_ids)
         for iid, stop_px in sorted(stop_by_iid.items()):
-            meta = control_store.get_instrument(iid)
+            meta = reference_store.get_instrument(iid)
             if meta is not None:
                 monitored.append(
                     (account.account_id, iid, meta.ts_code.upper(), meta.name, stop_px)
@@ -425,7 +425,7 @@ def _latest_planned_stops(
 def evaluate_live_intraday_stop_breaches(
     *,
     account_journal: AccountEventJournalPort,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
     live_store: EphemeralLiveStore,
     trade_date: date,
     fallback_quote_source: LiveQuoteFallbackSourcePort | None = None,
@@ -433,7 +433,7 @@ def evaluate_live_intraday_stop_breaches(
     """Scan open MANUAL holdings with preset ``planned_stop`` against live quotes."""
     monitored = _collect_account_stop_targets(
         account_journal=account_journal,
-        control_store=control_store,
+        reference_store=reference_store,
         as_of_iso=trade_date.isoformat(),
     )
     if not monitored:

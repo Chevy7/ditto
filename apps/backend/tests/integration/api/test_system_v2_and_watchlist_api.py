@@ -40,12 +40,13 @@ from ditto_application.queries.system_data_health import SystemDataHealthQuerySe
 from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryService
 from ditto_apps.cli.commands.data import app as data_cli_app
 from ditto_apps.openapi_contract import create_openapi_app
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_kernel.query_clock import QueryClock
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupPolicy,
@@ -265,13 +266,14 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    store = StateControlStore(tmp_path)
-    store.upsert_trading_calendar(
+    ref_store = ReferenceStore(tmp_path)
+    cat_store = LakeCatalogStore(tmp_path)
+    ref_store.upsert_trading_calendar(
         "SSE",
         [(date(2026, 6, 8), True), (date(2026, 6, 9), True), (date(2026, 6, 10), True)],
     )
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
     ws_db = tmp_path / "workstation" / "workstation.sqlite"
     ws_db.parent.mkdir(parents=True, exist_ok=True)
@@ -287,7 +289,10 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
     )
     fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path)
     doctor = DataLakeDoctorV2(
-        lake_reader=reader, control_store=store, backup_service=backup
+        lake_reader=reader,
+        catalog_store=cat_store,
+        reference_store=ref_store,
+        backup_service=backup,
     )
 
     def _cn_bond_handler(day: date) -> WaveTaskPayload:
@@ -308,7 +313,8 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
         )
 
     scheduler = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         backup_service=backup,
         task_handlers={"macro_cn_indicators_pit": _cn_bond_handler},
@@ -320,7 +326,9 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
         fallback_guard=fallback_guard,
     )
     health_service = SystemDataHealthQueryService(
-        control_store=store, fallback_guard=fallback_guard
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        fallback_guard=fallback_guard,
     )
 
     inst_rows = [
@@ -387,18 +395,22 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
     )
     market_facade = _FakeMarketFacade(bars_df, etf_nav_df)
     chart_facade = _RecordingChartFacade(bars_df)
-    seed_instruments(store, [1], asset_class="stock", ts_codes={1: "600000.SH"})
+    seed_instruments(ref_store, [1], asset_class="stock", ts_codes={1: "600000.SH"})
     seed_instruments(
-        store,
+        ref_store,
         [2_000_001, 2_000_002],
         asset_class="etf",
         ts_codes={2_000_001: "510300.SH", 2_000_002: "513100.SH"},
     )
     write_equity_bars(writer, bars_df.filter(pl.col("instrument_id") == 1))
     write_etf_bars(writer, bars_df.filter(pl.col("instrument_id") >= 2_000_000))
-    lake_cache = LakeHotCache(reader=reader, control_store=store)
-    lake_query = LakeQueryService(cache=lake_cache, control_store=store)
-    lake_market = LakeMarketReader(lake_query=lake_query, control_store=store)
+    lake_cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    lake_query = LakeQueryService(cache=lake_cache, reference_store=ref_store)
+    lake_market = LakeMarketReader(
+        lake_query=lake_query,
+        reference_store=ref_store,
+        catalog_store=cat_store,
+    )
     watchlist_service = WatchlistQuotesQueryService(
         lake_market=lake_market,
         metadata_facade=cast(MetadataQueryFacade, meta_facade),

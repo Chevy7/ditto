@@ -29,18 +29,22 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from ditto_data.state.control_store import (
+from ditto_data.catalog.lake_catalog_store import (
     CATALOG_TABLE_NAMES,
-    REFERENCE_TABLE_NAMES,
     lake_catalog_migrations,
+)
+from ditto_data.reference.store import (
+    REFERENCE_TABLE_NAMES,
     reference_store_migrations,
 )
-from ditto_execution.di import (
-    LEGACY_USER_BACKFILL_MARKER,
+from ditto_platform.foundation import SQLiteMigration, SQLitePool, run_sqlite_migrations
+
+from ditto_apps.registry.infra.workstation_storage import (
     initialize_workstation_storage,
     record_workstation_maintenance_marker,
 )
-from ditto_platform.foundation import SQLiteMigration, SQLitePool, run_sqlite_migrations
+
+_LEGACY_USER_BACKFILL_MARKER: Final[str] = "legacy_user_backfill_v1"
 
 __all__ = [
     "DITTO_TO_WORKSTATION_TABLES",
@@ -645,7 +649,9 @@ def _stage_workstation_db(
             existing_portfolio_ids=existing_portfolio_ids,
         )
         with dst_conn:
-            record_workstation_maintenance_marker(dst_conn, LEGACY_USER_BACKFILL_MARKER)
+            record_workstation_maintenance_marker(
+                dst_conn, _LEGACY_USER_BACKFILL_MARKER
+            )
         ws_rows = {
             tbl: _count_rows(dst_conn, tbl) for tbl in sorted(_list_tables(dst_conn))
         }

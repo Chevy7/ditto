@@ -16,20 +16,20 @@ from ditto_application.processes.research.sdk import (
     export_parquet,
     open_research_workspace,
 )
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import (
-    CustomFactorInput,
-    InstrumentMasterRow,
-    StateControlStore,
-    workstation_research_state_for_root,
-)
+from ditto_data.reference.store import ReferenceStore
+from ditto_features.custom_factors import CustomFactorInput
+from ditto_features.storage.sqlite.custom_factors import SQLiteExternalAlphaSignalStore
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 def _seed_minimal_lake(root: Path) -> list[date]:
     """Create a tiny valid Lake v2 equity dataset for zero-DI SDK & PIT tests."""
     lake_root = root / "lake"
-    store = StateControlStore(root)
+    ref_store = ReferenceStore(root)
+    cat_store = LakeCatalogStore(root)
     start = date(2025, 1, 2)
     days: list[date] = []
     cur = start
@@ -37,7 +37,7 @@ def _seed_minimal_lake(root: Path) -> list[date]:
         if cur.weekday() < 5:
             days.append(cur)
         cur += timedelta(days=1)
-    store.upsert_trading_calendar(
+    ref_store.upsert_trading_calendar(
         exchange="SSE",
         days=[(d, True) for d in days],
     )
@@ -55,7 +55,7 @@ def _seed_minimal_lake(root: Path) -> list[date]:
         )
         for i in range(1, 7)
     ]
-    store.upsert_instruments(instruments)
+    ref_store.upsert_instruments(instruments)
 
     eq_rows: list[dict[str, object]] = []
     val_rows: list[dict[str, object]] = []
@@ -109,7 +109,7 @@ def _seed_minimal_lake(root: Path) -> list[date]:
                 }
             )
 
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     writer.write_dataset_frame("eq_bars_daily", pl.DataFrame(eq_rows))
     writer.write_dataset_frame("eq_valuation_daily", pl.DataFrame(val_rows))
     return days
@@ -122,7 +122,8 @@ def test_external_signal_protocol_enforces_schema_and_pit_fail_closed(
 ) -> None:
     days = _seed_minimal_lake(tmp_path)
     ws = open_research_workspace(tmp_path)
-    assert ws.control_store.user_version() == 1
+    assert ws.reference_store.user_version() == 1
+    assert ws.catalog_store.user_version() == 1
 
     # 1) Invalid schema / missing columns fail closed
     bad_csv = tmp_path / "bad.csv"
@@ -159,7 +160,7 @@ def test_external_signal_protocol_enforces_schema_and_pit_fail_closed(
     assert reg.instrument_count == 6
 
     # 3) Strict PIT load excludes future_day and retroactive available_at > trade_date
-    svc = ExternalSignalRegistryService(ws.control_store)
+    svc = ExternalSignalRegistryService(ws.external_signal_store)
     pit_df = svc.load_pit_signal(
         "lgbm_alpha_v1",
         clock=QueryClock.post_close(cutoff),
@@ -238,7 +239,7 @@ def test_sqlite_v3_custom_factor_library_and_sdk_factor_eval(tmp_path: Path) -> 
         )
 
     # Delete custom factor
-    assert ws.workstation_state.delete_custom_factor(saved.factor_id) is True
+    assert ws.custom_factor_store.delete_custom_factor(saved.factor_id) is True
     assert ws.list_custom_factors() == ()
 
     # Evaluate external signal directly through Factor Lab SDK
@@ -264,7 +265,7 @@ def test_sqlite_v3_custom_factor_library_and_sdk_factor_eval(tmp_path: Path) -> 
 @pytest.mark.pit
 def test_external_signal_pre_open_strictly_excludes_same_day_d(tmp_path: Path) -> None:
     """PRE_OPEN(D) must exclude trade_date == D and available_at == D signals."""
-    store = workstation_research_state_for_root(tmp_path)
+    store = SQLiteExternalAlphaSignalStore(tmp_path / "workstation.sqlite")
     svc = ExternalSignalRegistryService(store)
     sig_path = tmp_path / "ext_preopen.parquet"
     pl.DataFrame(

@@ -157,7 +157,7 @@ class PublishedTechnicalAnalysisSource:
         return tuple(bars)
 
     def _resolve_asset_class(self, instrument_id: int) -> Literal["stock", "etf"]:
-        master = self._lake_market.control_store.get_instrument(instrument_id)
+        master = self._lake_market.reference_store.get_instrument(instrument_id)
         if master is not None:
             return "etf" if master.asset_class == "etf" else "stock"
         try:

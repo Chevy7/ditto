@@ -27,19 +27,27 @@ from ditto_backtest.multi_asset import (
     screen_double_low_convertible_bonds,
 )
 from ditto_backtest.statistics import BacktestReport
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.state.control_store import (
+from ditto_data.reference.store import ReferenceStore
+from ditto_features.custom_factors import (
     CustomFactorInput,
     CustomFactorRow,
+    CustomFactorStorePort,
     ExternalAlphaSignalRow,
-    StateControlStore,
-    WorkstationResearchStatePort,
-    workstation_research_state_for_root,
+    ExternalAlphaSignalStorePort,
+)
+from ditto_features.storage.sqlite.custom_factors import (
+    SQLiteCustomFactorStore,
+    SQLiteExternalAlphaSignalStore,
 )
 from ditto_kernel.query_clock import QueryClock
 from ditto_strategy.spec_v3.models import StrategySpecV3
+from ditto_strategy.storage.sqlite.trial_counter import (
+    SQLiteStrategyTrialCounterStore,
+)
 
 from ditto_application.factor_engine.external_signals import (
     ExternalSignalRegistryService,
@@ -164,38 +172,59 @@ class _IsolatedValidationStub:
 class ResearchWorkspace:
     """Self-contained zero-DI research facade bound to a Ditto data root."""
 
-    def __init__(self, data_root: str | Path) -> None:
-        resolved = Path(data_root).expanduser().resolve(strict=False)
-        self._data_root = resolved
-        self._lake_root = resolved / "lake"
-        self._state_root = resolved
-        self._external_signals_dir = resolved / "external_signals"
-        self._control_store = StateControlStore(self._state_root)
-        self._workstation_state: WorkstationResearchStatePort = (
-            workstation_research_state_for_root(self._state_root)
+    def __init__(
+        self,
+        data_root: str | Path,
+        *,
+        state_root: str | Path | None = None,
+    ) -> None:
+        resolved_data = Path(data_root).expanduser().resolve(strict=False)
+        resolved_state = (
+            Path(state_root).expanduser().resolve(strict=False)
+            if state_root is not None
+            else resolved_data
         )
+        self._data_root = resolved_data
+        self._lake_root = resolved_data / "lake"
+        self._state_root = resolved_state
+        self._external_signals_dir = resolved_state / "external_signals"
+        self._reference_store = ReferenceStore(self._state_root)
+        self._catalog_store = LakeCatalogStore(self._state_root)
+        ws_db = self._state_root / "workstation" / "workstation.sqlite"
+        self._custom_factor_store: CustomFactorStorePort = SQLiteCustomFactorStore(
+            ws_db
+        )
+        self._external_signal_store: ExternalAlphaSignalStorePort = (
+            SQLiteExternalAlphaSignalStore(ws_db)
+        )
+        self._trial_counter_store = SQLiteStrategyTrialCounterStore(ws_db)
         self._reader = LakePartitionReader(self._lake_root)
         self._cache = LakeHotCache(
             reader=self._reader,
-            control_store=self._control_store,
+            catalog_store=self._catalog_store,
         )
         self._lake_query = LakeQueryService(
             cache=self._cache,
-            control_store=self._control_store,
+            reference_store=self._reference_store,
         )
         self._panel_builder = FactorPanelBuilder(
             lake_query=self._lake_query,
-            control_store=self._control_store,
-            workstation_state=self._workstation_state,
+            reference_store=self._reference_store,
+            catalog_store=self._catalog_store,
+            external_signal_store=self._external_signal_store,
         )
         self._factor_lab = FactorLabService(
             panel_builder=self._panel_builder,
-            workstation_state=self._workstation_state,
+            custom_factor_store=self._custom_factor_store,
+            external_signal_store=self._external_signal_store,
         )
-        self._external_signals = ExternalSignalRegistryService(self._workstation_state)
+        self._external_signals = ExternalSignalRegistryService(
+            self._external_signal_store
+        )
         self._lake_market = LakeMarketReader(
             lake_query=self._lake_query,
-            control_store=self._control_store,
+            reference_store=self._reference_store,
+            catalog_store=self._catalog_store,
         )
 
     @property
@@ -204,14 +233,29 @@ class ResearchWorkspace:
         return self._data_root
 
     @property
-    def control_store(self) -> StateControlStore:
-        """Return the underlying reference + lake_catalog SQLite facade."""
-        return self._control_store
+    def state_root(self) -> Path:
+        """Return resolved Ditto state root directory."""
+        return self._state_root
 
     @property
-    def workstation_state(self) -> WorkstationResearchStatePort:
-        """Return the RPO=0 ``workstation.sqlite`` research state store."""
-        return self._workstation_state
+    def reference_store(self) -> ReferenceStore:
+        """Return the RPO=0 ``reference.sqlite`` store."""
+        return self._reference_store
+
+    @property
+    def catalog_store(self) -> LakeCatalogStore:
+        """Return the rebuildable ``lake_catalog.sqlite`` store."""
+        return self._catalog_store
+
+    @property
+    def custom_factor_store(self) -> CustomFactorStorePort:
+        """Return the RPO=0 ``custom_factors`` store."""
+        return self._custom_factor_store
+
+    @property
+    def external_signal_store(self) -> ExternalAlphaSignalStorePort:
+        """Return the RPO=0 ``external_alpha_signals`` store."""
+        return self._external_signal_store
 
     def load_panel(
         self,
@@ -292,8 +336,8 @@ class ResearchWorkspace:
         cutoff = _parse_date(as_of_date) if as_of_date is not None else end
         dual_speed = DualSpeedBacktestService(
             panel_builder=self._panel_builder,
-            control_store=self._control_store,
-            workstation_state=self._workstation_state,
+            trial_counter_store=self._trial_counter_store,
+            state_root=self._state_root,
             validation=_IsolatedValidationStub(),
         )
         return run_strategy_v3_track2_isolated(

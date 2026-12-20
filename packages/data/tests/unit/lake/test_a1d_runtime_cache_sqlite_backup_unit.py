@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config.intraday_cache import IntradayCacheSettings
 from ditto_data.intraday_cache.ephemeral_live import EphemeralLiveStore
 from ditto_data.intraday_cache.protocols import (
@@ -25,11 +26,7 @@ from ditto_data.intraday_cache.protocols import (
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import (
-    CustomFactorInput,
-    StateControlStore,
-    workstation_research_state_for_root,
-)
+from ditto_data.reference.store import ReferenceStore
 from ditto_platform.foundation.db.sqlite_pool import SQLitePool
 from ditto_platform.foundation.storage.sqlite_backup import backup_database
 from ditto_platform.foundation.storage.workstation_backup import (
@@ -112,9 +109,9 @@ class _StubLiveSource:
 def test_lake_hot_cache_enforces_lru_byte_budget_and_evicts_oldest(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "state")
+    store = LakeCatalogStore(tmp_path / "state")
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=store)
     reader = LakePartitionReader(lake_root=lake_root)
 
     for year in (2023, 2024, 2025):
@@ -157,7 +154,7 @@ def test_lake_hot_cache_enforces_lru_byte_budget_and_evicts_oldest(
     )
     # Allow ~1.5 partitions in RAM so requesting year 2025 evicts LRU 2023.
     budget = int(single_part_bytes * 1.5)
-    cache = LakeHotCache(reader=reader, control_store=store, max_memory_bytes=budget)
+    cache = LakeHotCache(reader=reader, catalog_store=store, max_memory_bytes=budget)
 
     df_2023 = cache.get_dataset("eq_bars_daily", years=(2023,))
     assert df_2023.height == 400
@@ -202,11 +199,11 @@ def test_ephemeral_live_store_sweeps_prior_day_auctions_and_expired_quotes(
     assert ("000001.SZ", date(2026, 6, 1)) not in store._auctions
 
 
-def test_state_control_store_caches_trading_calendar_and_invalidates_on_write(
+def test_reference_store_caches_trading_calendar_and_invalidates_on_write(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    store = StateControlStore(tmp_path)
+    store = ReferenceStore(tmp_path)
     store.upsert_trading_calendar(
         "SSE",
         [
@@ -218,14 +215,14 @@ def test_state_control_store_caches_trading_calendar_and_invalidates_on_write(
     )
 
     connect_count = 0
-    orig_connect = store._connect_reference
+    orig_connect = store._connect
 
     def _counting_connect(*, readonly: bool = False):
         nonlocal connect_count
         connect_count += 1
         return orig_connect(readonly=readonly)
 
-    monkeypatch.setattr(store, "_connect_reference", _counting_connect)
+    monkeypatch.setattr(store, "_connect", _counting_connect)
 
     # First read populates the in-memory snapshot (1 SQLite connect).
     for _ in range(50):
@@ -251,7 +248,7 @@ def test_state_control_store_caches_trading_calendar_and_invalidates_on_write(
     assert store.calendar_bounds() == (date(2026, 6, 1), date(2026, 6, 5))
 
     # External SQLite WAL write from another connection also invalidates cache.
-    with sqlite3.connect(store.reference_db_path) as ext:
+    with sqlite3.connect(store.db_path) as ext:
         ext.execute(
             """
             INSERT INTO trading_calendar (
@@ -363,9 +360,9 @@ def test_calendar_cache_does_not_stamp_stale_snapshot_on_concurrent_wal_write(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Concurrent external WAL commit during snapshot load must not be stamped stale."""
-    store = StateControlStore(tmp_path)
+    store = ReferenceStore(tmp_path)
     store.upsert_trading_calendar("SSE", [(date(2026, 6, 1), True)])
-    orig_connect = store._connect_reference
+    orig_connect = store._connect
     injected = False
 
     class _InjectOnExit:
@@ -380,7 +377,7 @@ def test_calendar_cache_does_not_stamp_stale_snapshot_on_concurrent_wal_write(
             res = self._cm.__exit__(exc_type, exc, tb)
             if not injected:
                 injected = True
-                with sqlite3.connect(store.reference_db_path) as ext:
+                with sqlite3.connect(store.db_path) as ext:
                     ext.execute(
                         """
                         INSERT INTO trading_calendar (
@@ -395,60 +392,10 @@ def test_calendar_cache_does_not_stamp_stale_snapshot_on_concurrent_wal_write(
     def _racy_connect(*, readonly: bool = False):
         return _InjectOnExit(orig_connect(readonly=readonly))
 
-    monkeypatch.setattr(store, "_connect_reference", _racy_connect)
+    monkeypatch.setattr(store, "_connect", _racy_connect)
 
     # First read returns pre-commit snapshot, detects sig_after != sig_before,
     # and leaves _calendar_cache_sig invalidated so the next read reloads.
     assert store.is_trading_day(date(2026, 6, 1)) is True
     assert store._calendar_cache_sig is None
     assert store.is_trading_day(date(2026, 6, 9)) is True
-
-
-def test_upsert_custom_factor_explicit_id_and_sibling_name_conflict_raises(
-    tmp_path: Path,
-) -> None:
-    """Explicit factor_id updates in place and rejects colliding with sibling name."""
-    store = workstation_research_state_for_root(tmp_path)
-    fa = store.upsert_custom_factor(
-        CustomFactorInput(
-            name="alpha_a",
-            expression="cs_zscore(eq.close)",
-            asset_class="stock",
-            category="momentum",
-        )
-    )
-    fb = store.upsert_custom_factor(
-        CustomFactorInput(
-            name="alpha_b",
-            expression="cs_rank(eq.volume)",
-            asset_class="stock",
-            category="liquidity",
-        )
-    )
-
-    renamed = store.upsert_custom_factor(
-        CustomFactorInput(
-            factor_id=fa.factor_id,
-            name="alpha_a_v2",
-            expression="cs_zscore(eq.adj_close)",
-            asset_class="stock",
-            category="momentum",
-        )
-    )
-    assert renamed.factor_id == fa.factor_id
-    assert renamed.name == "alpha_a_v2"
-
-    with pytest.raises(ValueError, match="already exists"):
-        store.upsert_custom_factor(
-            CustomFactorInput(
-                factor_id=fa.factor_id,
-                name="alpha_b",
-                expression="cs_zscore(eq.close)",
-                asset_class="stock",
-                category="momentum",
-            )
-        )
-    # Sibling alpha_b and renamed alpha_a_v2 remain untouched.
-    by_id = {row.factor_id: row for row in store.list_custom_factors()}
-    assert by_id[fa.factor_id].name == "alpha_a_v2"
-    assert by_id[fb.factor_id].name == "alpha_b"

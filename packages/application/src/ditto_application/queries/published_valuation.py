@@ -10,8 +10,8 @@ from zoneinfo import ZoneInfo
 
 import polars as pl
 from ditto_data.services.market_types import AdjType
-from ditto_data.state.control_store import InstrumentMasterRow
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
@@ -142,7 +142,7 @@ class PublishedValuation:
     ) -> dict[str, list[InstrumentMasterRow]]:
         masters = {
             row.instrument_id: row
-            for row in self._lake_market.control_store.list_instruments(
+            for row in self._lake_market.reference_store.list_instruments(
                 instrument_ids=unique_ids
             )
         }
@@ -273,7 +273,7 @@ class PublishedValuation:
             if len(parts) < _MIN_LAKE_VERSION_PARTS:
                 continue
             dataset_key = parts[1]
-            wm = self._lake_market.control_store.get_watermark(dataset_key)
+            wm = self._lake_market.catalog_store.get_watermark(dataset_key)
             if wm is not None and wm.status == "failed":
                 raise AppQueryError(
                     f"published valuation dataset {dataset_key!r} is failed or revoked",

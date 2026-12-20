@@ -9,9 +9,11 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.lake_v2_runtime import (
     _fetch_bootstrap_instruments,
     _fetch_fred_bootstrap_range,
@@ -26,7 +28,7 @@ from ditto_data.sources.bond.cn_bond_yield import (
     CnBondYieldProvider,
 )
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 class _StubCnBondProvider:
@@ -52,15 +54,16 @@ class _StubCnBondProvider:
         )
 
 
-def _seed_store(state_root: Path) -> StateControlStore:
-    store = StateControlStore(state_root)
+def _seed_stores(state_root: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
+    ref_store = ReferenceStore(state_root)
+    catalog_store = LakeCatalogStore(state_root)
     days: list[tuple[date, bool]] = []
     cur = date(2025, 1, 1)
     while cur <= date(2025, 12, 31):
         days.append((cur, cur.weekday() < 5))
         cur += timedelta(days=1)
-    store.upsert_trading_calendar("SSE", days)
-    store.upsert_instruments(
+    ref_store.upsert_trading_calendar("SSE", days)
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=1_000_001,
@@ -74,7 +77,7 @@ def _seed_store(state_root: Path) -> StateControlStore:
             ),
         ]
     )
-    return store
+    return ref_store, catalog_store
 
 
 class TestLakeV2RuntimeCoverage:
@@ -83,7 +86,7 @@ class TestLakeV2RuntimeCoverage:
     def test_wave_handler_index_futures_basis_batch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        store = _seed_store(tmp_path / "state")
+        ref_store, catalog_store = _seed_stores(tmp_path / "state")
         settings = DataSourceSettings(tushare_token="test-token")
 
         class _BasisClient:
@@ -133,14 +136,16 @@ class TestLakeV2RuntimeCoverage:
         )
         # Without source_settings, only macro_cn_indicators_pit handler is registered
         minimal_handlers = build_lake_v2_wave_handlers(
-            control_store=store,
+            reference_store=ref_store,
+            catalog_store=catalog_store,
             cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
             source_settings=None,
         )
         assert set(minimal_handlers.keys()) == {"macro_cn_indicators_pit"}
 
         handlers = build_lake_v2_wave_handlers(
-            control_store=store,
+            reference_store=ref_store,
+            catalog_store=catalog_store,
             cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
             source_settings=settings,
         )
@@ -152,7 +157,7 @@ class TestLakeV2RuntimeCoverage:
     def test_bootstrap_instruments_handles_stock_basic_exception_gracefully(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        store = StateControlStore(tmp_path / "state")
+        store = ReferenceStore(tmp_path / "state")
         settings = DataSourceSettings(tushare_token="test-token")
 
         class _PartialFailClient:
@@ -206,13 +211,13 @@ class TestLakeV2RuntimeCoverage:
         ).is_empty()
 
         # No candidate lake dir exists -> returns None
-        store_no_lake = StateControlStore(tmp_path / "isolated" / "state")
+        store_no_lake = LakeCatalogStore(tmp_path / "isolated" / "state")
         assert _resolve_bootstrap_lake_reader(store_no_lake, None) is None
 
         # Second candidate (<state_parent>/data/lake) resolves LakePartitionReader
         nested_lake = tmp_path / "nested" / "data" / "lake"
         nested_lake.mkdir(parents=True)
-        store_nested = StateControlStore(tmp_path / "nested" / "state")
+        store_nested = LakeCatalogStore(tmp_path / "nested" / "state")
         resolved = _resolve_bootstrap_lake_reader(store_nested, None)
         assert resolved is not None
         assert resolved.lake_root == nested_lake
@@ -220,9 +225,9 @@ class TestLakeV2RuntimeCoverage:
     def test_load_bootstrap_index_spot_uncovered_empty_and_future_years(
         self, tmp_path: Path
     ) -> None:
-        store = _seed_store(tmp_path / "state")
+        _, catalog_store = _seed_stores(tmp_path / "state")
         lake_root = tmp_path / "lake"
-        writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+        writer = LakePartitionWriter(lake_root=lake_root, catalog_store=catalog_store)
         reader = LakePartitionReader(lake_root=lake_root)
 
         # Write empty 2023 partition so `if not part.is_empty()` takes False branch
@@ -295,9 +300,9 @@ class TestLakeV2RuntimeCoverage:
     def test_fetch_ttm_bootstrap_reload_branches(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        store = _seed_store(tmp_path / "state")
+        ref_store, catalog_store = _seed_stores(tmp_path / "state")
         lake_root = tmp_path / "lake"
-        writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+        writer = LakePartitionWriter(lake_root=lake_root, catalog_store=catalog_store)
         reader = LakePartitionReader(lake_root=lake_root)
         settings = DataSourceSettings(tushare_token="test-token")
 
@@ -325,7 +330,8 @@ class TestLakeV2RuntimeCoverage:
 
         # No lake_reader & empty accumulators -> returns empty TTM frame
         assert _fetch_ttm_bootstrap(
-            control_store=store,
+            reference_store=ref_store,
+            catalog_store=catalog_store,
             source_settings=settings,
             acc_fin_raw_by_year={},
             acc_fina_ind_by_year={},
@@ -382,7 +388,8 @@ class TestLakeV2RuntimeCoverage:
 
         # Empty fina_indicator_vip exercises `if not fina_y.is_empty()` False branch
         ttm = _fetch_ttm_bootstrap(
-            control_store=store,
+            reference_store=ref_store,
+            catalog_store=catalog_store,
             source_settings=settings,
             acc_fin_raw_by_year={},
             acc_fina_ind_by_year={},
@@ -396,7 +403,7 @@ class TestLakeV2RuntimeCoverage:
     def test_bootstrap_fetchers_explicit_dataset_keys_and_dispatch_entries(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        store = _seed_store(tmp_path / "state")
+        ref_store, catalog_store = _seed_stores(tmp_path / "state")
         settings = DataSourceSettings(tushare_token="test-token", fred_api_key="")
 
         class _DispatchClient:
@@ -470,7 +477,8 @@ class TestLakeV2RuntimeCoverage:
             "ditto_data.services.lake_v2_runtime.TushareClient", _DispatchClient
         )
         fetchers = build_lake_v2_bootstrap_fetchers(
-            control_store=store,
+            reference_store=ref_store,
+            catalog_store=catalog_store,
             cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
             source_settings=settings,
             start_year=2024,

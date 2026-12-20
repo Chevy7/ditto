@@ -1,23 +1,51 @@
-"""Dedicated trading recovery-unit composition contract."""
+"""ADR 0024 Workstation storage wiring, dual-directory separation, and backups."""
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
+import polars as pl
+import pytest
+from dishka import make_container
+from ditto_apps.config.runtime import (
+    RuntimePaths,
+    override_data_root,
+    override_state_root,
+)
 from ditto_apps.registry.container import make_app_container
-from ditto_execution.di import ExecutionDatabase, ExecutionSQLiteClient
-from ditto_platform.foundation import SQLiteClient
+from ditto_apps.registry.infra.config import ConfigProvider
+from ditto_apps.registry.infra.workstation_storage import (
+    WorkstationStorageProvider,
+    initialize_workstation_storage,
+)
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.config.data_store import DataStoreSettings
+from ditto_data.di import get_data_providers
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.metadata_service import MetadataService
+from ditto_execution.di import ExecutionSQLiteClient
+from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
+from ditto_platform.foundation import (
+    FileLockManager,
+    SQLiteClient,
+    SQLitePool,
+    WorkstationDatabase,
+)
 
 
-def test_app_container_binds_execution_database_to_trading_store(
-    monkeypatch,
+def test_app_container_binds_workstation_database_to_workstation_store(
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     monkeypatch.setenv("DITTO_STATE_ROOT", str(tmp_path))
 
     container = make_app_container()
     try:
-        database = container.get(ExecutionDatabase)
+        database = container.get(WorkstationDatabase)
         location = (
             database.pool.get_connection().execute("PRAGMA database_list").fetchone()[2]
         )
@@ -29,7 +57,7 @@ def test_app_container_binds_execution_database_to_trading_store(
 
 
 def test_app_container_honors_explicit_trading_sqlite_override(
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     override = tmp_path / "acceptance" / "q4-account-acceptance.sqlite3"
@@ -39,7 +67,7 @@ def test_app_container_honors_explicit_trading_sqlite_override(
 
     container = make_app_container()
     try:
-        database = container.get(ExecutionDatabase)
+        database = container.get(WorkstationDatabase)
         location = (
             database.pool.get_connection().execute("PRAGMA database_list").fetchone()[2]
         )
@@ -49,8 +77,8 @@ def test_app_container_honors_explicit_trading_sqlite_override(
     assert Path(location).resolve() == override.resolve()
 
 
-def test_app_container_keeps_data_and_execution_sqlite_clients_distinct(
-    monkeypatch,
+def test_app_container_consolidates_data_and_execution_sqlite_clients(
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     """ADR 0024 consolidates SQLiteClient & ExecutionSQLiteClient on workstation DB."""
@@ -73,13 +101,11 @@ def test_app_container_keeps_data_and_execution_sqlite_clients_distinct(
     assert not (tmp_path / "metadata/metadata.sqlite").exists()
 
 
-def test_app_container_workstation_backup_honors_custom_trading_path(
-    monkeypatch,
+def test_app_container_workstation_backup_honors_custom_workstation_path(
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     """DI container binds one WorkstationBackupService with custom workstation path."""
-    from datetime import date
-
     from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
     from ditto_application.processes.ingestion.system_v2_actions import (
         SystemV2OperatorActions,
@@ -102,7 +128,7 @@ def test_app_container_workstation_backup_honors_custom_trading_path(
     container = make_app_container()
     try:
         # Ensure workstation DB file exists at the custom override path.
-        _ = container.get(ExecutionDatabase)
+        _ = container.get(WorkstationDatabase)
         assert custom_workstation.is_file()
 
         backup_svc = container.get(WorkstationBackupService)
@@ -140,11 +166,11 @@ def test_app_container_workstation_backup_honors_custom_trading_path(
         container.close()
 
 
-def test_trading_storage_skips_duplicate_executescript_ddl_after_migration(
-    monkeypatch,
+def test_workstation_storage_skips_duplicate_executescript_ddl_after_migration(
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """After trading.sqlite v1 migration, providers skip duplicate executescript DDL."""
+    """After v5 migration, providers skip duplicate executescript DDL."""
     from ditto_execution.audit import ExecutionAuditService
     from ditto_execution.contracts import BrokerEventDataPort
     from ditto_execution.paper.session import PaperSessionStorePort
@@ -156,7 +182,7 @@ def test_trading_storage_skips_duplicate_executescript_ddl_after_migration(
 
     container = make_app_container()
     try:
-        db = container.get(ExecutionDatabase)
+        db = container.get(WorkstationDatabase)
         assert db.schema_initialized is True
 
         scripts_called: list[str] = []
@@ -180,7 +206,7 @@ def test_trading_storage_skips_duplicate_executescript_ddl_after_migration(
 
 
 def test_v2_cli_backup_keeps_the_ledger_when_the_env_adds_databases(
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     """DITTO_BACKUP_ENABLED_DBS=lake_catalog keeps workstation + reference in core."""
@@ -220,12 +246,11 @@ def test_v2_cli_backup_keeps_the_ledger_when_the_env_adds_databases(
     assert receipt.included_dbs == ("workstation", "reference", "lake_catalog")
 
 
-def test_v2_cli_backup_fails_closed_when_explicit_trading_sqlite_path_missing(
-    monkeypatch,
+def test_v2_cli_backup_fails_closed_when_explicit_workstation_sqlite_path_missing(
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     """Missing explicit DITTO_WORKSTATION_SQLITE_PATH must raise backup error."""
-    import pytest
     from ditto_application.processes.ingestion.v2_cli_facade import (
         run_v2_cli_core_backup,
     )
@@ -298,9 +323,10 @@ def _assert_d1_physical_sqlite_placement(state_root: Path) -> None:
         ).fetchone() == (1,)
 
 
-def _assert_d1_restored_trading_db(restored_db: Path) -> None:
-    from ditto_data.state.control_store import SQLiteAlertPreferencesStore
-    from ditto_platform.foundation.db import SQLitePool
+def _assert_d1_restored_workstation_db(restored_db: Path) -> None:
+    from ditto_application.processes.alerts.preferences_store import (
+        SQLiteAlertPreferencesStore,
+    )
     from ditto_strategy.spec_v3.portfolio_store import SQLiteStrategyPortfolioStore
     from ditto_strategy.spec_v3.store import (
         SQLiteScreenerV2Store,
@@ -336,17 +362,16 @@ def _assert_d1_restored_trading_db(restored_db: Path) -> None:
         restored_pool.close_all()
 
 
-def test_d1_user_authored_tables_live_in_trading_sqlite_and_survive_core_backup_restore(
-    monkeypatch,
+def test_d1_user_authored_tables_survive_core_backup_restore(
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     """D1: User-authored tables bind to workstation.sqlite v5 & survive core DR."""
-    from datetime import UTC, date, datetime
+    from datetime import UTC, datetime
 
-    from ditto_data.state.control_store import (
+    from ditto_application.processes.alerts.preferences_store import (
         AlertPreferenceInput,
         AlertPreferencesStorePort,
-        StateControlStore,
     )
     from ditto_platform.foundation.storage.workstation_backup import (
         WorkstationBackupService,
@@ -419,8 +444,8 @@ def test_d1_user_authored_tables_live_in_trading_sqlite_and_survive_core_backup_
 
     container = make_app_container()
     try:
-        assert container.get(ExecutionDatabase).pool.user_version() == 5
-        _ = container.get(StateControlStore)
+        assert container.get(WorkstationDatabase).pool.user_version() == 5
+        _ = container.get(ReferenceStore)
         container.get(AlertPreferencesStorePort).upsert_alert_preferences(
             [
                 AlertPreferenceInput(
@@ -452,290 +477,167 @@ def test_d1_user_authored_tables_live_in_trading_sqlite_and_survive_core_backup_
         receipt.archive_path
     )
     assert restore_receipt.restored_dbs == ("workstation", "reference")
-    _assert_d1_restored_trading_db(sandbox_root / "workstation" / "workstation.sqlite")
-
-
-def _seed_legacy_d1_dbs(state_root: Path) -> None:
-    import sqlite3
-    from datetime import UTC, datetime
-
-    from ditto_platform.foundation.db import SQLitePool
-    from ditto_strategy.spec_v3.models import (
-        AlphaRankingBlock,
-        StrategySpecV3,
-        UniverseMaskBlock,
-    )
-    from ditto_strategy.spec_v3.portfolio_store import (
-        SQLiteStrategyPortfolioStore,
-        StrategyPortfolio,
-        StrategyPortfolioMember,
-    )
-    from ditto_strategy.spec_v3.screener import ScreenerSpec
-    from ditto_strategy.spec_v3.store import (
-        SQLiteScreenerV2Store,
-        SQLiteStrategySpecV3Store,
+    _assert_d1_restored_workstation_db(
+        sandbox_root / "workstation" / "workstation.sqlite"
     )
 
-    (state_root / "metadata").mkdir(parents=True, exist_ok=True)
-    (state_root / "state").mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(state_root / "state" / "ditto.sqlite") as conn:
-        conn.execute(
-            """
-            CREATE TABLE alert_preferences (
-                rule_key TEXT PRIMARY KEY,
-                enabled INTEGER NOT NULL,
-                macos_enabled INTEGER NOT NULL,
-                email_enabled INTEGER NOT NULL,
-                cooldown_minutes INTEGER NOT NULL,
-                updated_at TEXT NOT NULL
-            )
-            """
-        )
-        conn.execute(
-            """
-            INSERT INTO alert_preferences (
-                rule_key, enabled, macos_enabled, email_enabled,
-                cooldown_minutes, updated_at
-            ) VALUES (
-                'p0_disk_space_breaker', 1, 1, 0, 15, '2026-12-10T08:00:00+00:00'
-            )
-            """
-        )
-        conn.commit()
-    now = datetime(2026, 12, 10, 8, 0, tzinfo=UTC)
-    meta_pool = SQLitePool(str(state_root / "metadata" / "metadata.sqlite"))
-    try:
-        spec_store = SQLiteStrategySpecV3Store(meta_pool)
-        spec_store.init_schema()
-        spec_store.save(
-            StrategySpecV3(
-                strategy_id="strat-legacy-1",
-                version=1,
-                name="Legacy Strat",
-                universe=UniverseMaskBlock(asset_class="stock"),
-                alpha=AlphaRankingBlock(composite_expression="cs_zscore(ret_20d)"),
-                created_at=now,
-                updated_at=now,
-            )
-        )
-        port_store = SQLiteStrategyPortfolioStore(meta_pool)
-        port_store.init_schema()
-        port_store.create(
-            StrategyPortfolio(
-                portfolio_id="sp-legacy-1",
-                name="Legacy Portfolio",
-                weighting_mode="fixed",
-                rebalance_sync_mode="unified",
-                status="active",
-                members=(
-                    StrategyPortfolioMember(
-                        strategy_id="strat-legacy-1", fixed_weight=0.5, enabled=True
-                    ),
-                    StrategyPortfolioMember(
-                        strategy_id="strat-legacy-2", fixed_weight=0.5, enabled=True
-                    ),
-                ),
-                created_at=now,
-                updated_at=now,
-            )
-        )
-        scr_store = SQLiteScreenerV2Store(meta_pool)
-        scr_store.init_schema()
-        scr_store.upsert_watched_filter(
-            ScreenerSpec(
-                screener_id="scr-legacy-1",
-                name="Legacy Filter",
-                universe=UniverseMaskBlock(asset_class="stock"),
-                alpha=AlphaRankingBlock(composite_expression="cs_zscore(ret_20d)"),
-            ),
-            updated_at=now,
-        )
-    finally:
-        meta_pool.close_all()
+
+def _assert_dual_root_isolation(dir_a: Path, dir_b: Path) -> None:
+    """Verify dir_a owns Parquet lake ONLY and dir_b owns all 3 SQLite DBs + locks."""
+    assert list((dir_a / "lake").rglob("*.parquet")), "expected Parquet under dirA/lake"
+    assert not (dir_b / "lake").exists(), "dirB/lake must NOT be created"
+
+    assert (dir_b / "workstation" / "workstation.sqlite").is_file()
+    assert (dir_b / "reference" / "reference.sqlite").is_file()
+    assert (dir_b / "catalog" / "lake_catalog.sqlite").is_file()
+    assert (dir_b / "runtime" / "locks" / "dual_root_probe.lock").is_file()
+
+    assert list(dir_a.rglob("*.sqlite*")) == []
+    assert not (dir_a / "runtime").exists()
+    # Only LakePartitionWriter's lake/.writer.lock may live inside dirA/lake;
+    # all FileLockManager locks stay strictly under dirB/runtime/locks.
+    assert [p.relative_to(dir_a).as_posix() for p in dir_a.rglob("*.lock")] == [
+        "lake/.writer.lock"
+    ]
 
 
-def test_d1_legacy_backfill_migrates_without_overwriting_newer_trading_rows(
-    monkeypatch,
+def test_dual_directory_separation_isolates_parquet_lake_from_sqlite_and_locks(
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """D1: Legacy rows in ditto/metadata backfill once without clobbering trading."""
-    from ditto_data.state.control_store import (
-        AlertPreferenceInput,
-        AlertPreferencesStorePort,
-    )
-    from ditto_strategy.spec_v3.portfolio_store import SQLiteStrategyPortfolioStore
-    from ditto_strategy.spec_v3.store import (
-        SQLiteScreenerV2Store,
-        SQLiteStrategySpecV3Store,
-    )
+    """--data-root (dirA) holds Parquet lake; --state-root (dirB) holds DBs + locks."""
+    dir_a = (tmp_path / "external_data_root").resolve()
+    dir_b = (tmp_path / "local_state_root").resolve()
+    config_root = (tmp_path / "config").resolve()
+    cache_root = (tmp_path / "cache").resolve()
+    for path in (dir_a, dir_b, config_root, cache_root):
+        path.mkdir(parents=True, exist_ok=True)
 
-    state_root = tmp_path / "legacy_workstation"
-    _seed_legacy_d1_dbs(state_root)
-    monkeypatch.setenv("DITTO_STATE_ROOT", str(state_root))
-    monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
+    monkeypatch.setenv("ENVIRONMENT", "testing")
+    monkeypatch.setenv("DITTO_CONFIG_ROOT", str(config_root))
+    monkeypatch.setenv("DITTO_CACHE_ROOT", str(cache_root))
+    for var in (
+        "DITTO_DATA_ROOT",
+        "DITTO_STATE_ROOT",
+        "DITTO_WORKSTATION_SQLITE_PATH",
+        "DITTO_TRADING_SQLITE_PATH",
+        "SQLITE_PATH",
+    ):
+        monkeypatch.delenv(var, raising=False)
 
-    c1 = make_app_container()
-    try:
-        prefs1 = c1.get(AlertPreferencesStorePort)
-        p0 = prefs1.get_alert_preference("p0_disk_space_breaker")
-        assert p0 is not None
-        assert p0.cooldown_minutes == 15
-        assert p0.email_enabled is False
+    with override_data_root(dir_a), override_state_root(dir_b):
+        container = make_app_container()
+        try:
+            paths = container.get(RuntimePaths)
+            assert (paths.data_root, paths.state_root) == (dir_a, dir_b)
 
-        assert c1.get(SQLiteStrategySpecV3Store).get("strat-legacy-1") is not None
-        assert c1.get(SQLiteStrategyPortfolioStore).get("sp-legacy-1") is not None
-        assert (
-            c1.get(SQLiteScreenerV2Store).get_watched_filter("scr-legacy-1") is not None
-        )
+            settings = container.get(DataStoreSettings)
+            assert settings.resolved_data_root == dir_a
+            assert settings.resolved_state_root == dir_b
+            assert settings.resolved_lake_root == dir_a / "lake"
+            assert settings.resolved_locks_dir == dir_b / "runtime" / "locks"
 
-        prefs1.upsert_alert_preferences(
-            [
-                AlertPreferenceInput(
-                    rule_key="p0_disk_space_breaker",
-                    enabled=True,
-                    macos_enabled=True,
-                    email_enabled=True,
-                    cooldown_minutes=90,
-                )
-            ]
-        )
-    finally:
-        c1.close()
+            # Touch all 3 active SQLite databases via DI container
+            assert container.get(WorkstationDatabase).pool.user_version() == 5
+            ref_store = container.get(ReferenceStore)
+            cat_store = container.get(LakeCatalogStore)
+            ref_store.upsert_trading_calendar("SSE", [(date(2026, 6, 1), True)])
+            ref_store.upsert_instruments(
+                [
+                    InstrumentMasterRow(
+                        instrument_id=100001,
+                        ts_code="000001.SZ",
+                        ticker="000001",
+                        name="平安银行",
+                        asset_class="stock",
+                        exchange="SZSE",
+                        board="main",
+                        list_date=date(2010, 1, 1),
+                        is_active=True,
+                    )
+                ]
+            )
 
-    # Second startup must NOT overwrite trading.sqlite's newer row with legacy data.
-    c2 = make_app_container()
-    try:
-        p0_after = c2.get(AlertPreferencesStorePort).get_alert_preference(
-            "p0_disk_space_breaker"
-        )
-        assert p0_after is not None
-        assert p0_after.cooldown_minutes == 90
-        assert p0_after.email_enabled is True
-    finally:
-        c2.close()
+            # Write and read one Lake Parquet partition
+            writer = container.get(LakePartitionWriter)
+            bars = pl.DataFrame(
+                {
+                    "instrument_id": [100001],
+                    "ticker": ["000001.SZ"],
+                    "trade_date": [date(2026, 6, 1)],
+                    "open": [10.0],
+                    "high": [10.5],
+                    "low": [9.8],
+                    "close": [10.2],
+                    "pre_close": [10.0],
+                    "volume": [100_000.0],
+                    "amount": [1_020_000.0],
+                    "adj_factor": [1.0],
+                    "up_limit": [11.0],
+                    "down_limit": [9.0],
+                    "limit_rule": ["main_10pct"],
+                    "board": ["main"],
+                    "is_suspended": [False],
+                    "is_st": [False],
+                    "is_limit_up": [False],
+                    "is_limit_down": [False],
+                    "is_one_word_limit": [False],
+                    "adj_status": ["OK"],
+                    "source": ["test"],
+                }
+            )
+            writer.write_partition("eq_bars_daily", bars, partition_key="2026")
+
+            queried = container.get(LakeQueryService).query(
+                "eq_bars_daily",
+                clock=QueryClock.post_close(date(2026, 6, 1)),
+                instrument_ids=[100001],
+            )
+            assert queried.height == 1
+            assert float(queried["close"][0]) == pytest.approx(10.2)
+            assert cat_store.get_watermark("eq_bars_daily") is not None
+
+            # Acquire a FileLockManager lock
+            with container.get(FileLockManager).acquire("dual_root_probe"):
+                assert (dir_b / "runtime" / "locks" / "dual_root_probe.lock").is_file()
+        finally:
+            container.close()
+
+    _assert_dual_root_isolation(dir_a, dir_b)
 
 
-def test_f1_legacy_backfill_marker_prevents_resurrection_and_weight_corruption(
-    monkeypatch,
+def test_standalone_get_data_providers_opens_v5_workstation_without_error(
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """F1: Deleting user rows or editing portfolio members survives restarts."""
-    import sqlite3
-    from datetime import UTC, date, datetime
+    """Standalone get_data_providers() works cleanly against a v5 workstation.sqlite."""
+    state_root = tmp_path / "v5_state"
+    ws_path = state_root / "workstation" / "workstation.sqlite"
+    ws_path.parent.mkdir(parents=True, exist_ok=True)
+    seed_pool = SQLitePool(str(ws_path))
+    try:
+        initialize_workstation_storage(seed_pool)
+        assert seed_pool.user_version() == 5
+    finally:
+        seed_pool.close_all()
 
-    from ditto_data.state.control_store import SQLiteWorkstationResearchStateStore
-    from ditto_platform.foundation import SQLitePool
-    from ditto_strategy.spec_v3.portfolio_store import (
-        SQLiteStrategyPortfolioStore,
-        StrategyPortfolio,
-        StrategyPortfolioMember,
-    )
-
-    state_root = tmp_path / "f1_workstation"
-    _seed_legacy_d1_dbs(state_root)
-    with sqlite3.connect(state_root / "state" / "ditto.sqlite") as conn:
-        conn.executescript(
-            """
-            CREATE TABLE custom_factors (
-                factor_id TEXT PRIMARY KEY,
-                name TEXT NOT NULL UNIQUE,
-                expression TEXT NOT NULL,
-                asset_class TEXT NOT NULL,
-                category TEXT NOT NULL,
-                description TEXT NOT NULL,
-                tags_json TEXT NOT NULL,
-                last_ic REAL,
-                last_icir REAL,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            );
-            CREATE TABLE signal_vetoes (
-                veto_id TEXT PRIMARY KEY,
-                signal_id TEXT NOT NULL,
-                strategy_id TEXT NOT NULL,
-                signal_date TEXT NOT NULL,
-                instrument_id INTEGER NOT NULL,
-                ts_code TEXT NOT NULL,
-                direction TEXT NOT NULL,
-                signal_weight REAL NOT NULL,
-                reference_price REAL NOT NULL,
-                veto_reason_code TEXT NOT NULL,
-                veto_tags_json TEXT NOT NULL,
-                note TEXT NOT NULL,
-                account_id TEXT,
-                created_at TEXT NOT NULL
-            );
-            """
-        )
-        conn.execute(
-            "INSERT INTO custom_factors VALUES "
-            "('cf-legacy', 'legacy_mom', 'eq.close', 'stock', 'custom', '', '[]', "
-            "NULL, NULL, '2026-12-10T00:00:00Z', '2026-12-10T00:00:00Z')"
-        )
-        conn.execute(
-            "INSERT INTO signal_vetoes VALUES "
-            "('v-legacy', 'sig-1', 'strat-legacy-1', '2026-12-10', 1001, '000001.SZ', "
-            "'buy', 0.2, 10.5, 'overextended', '[]', '', NULL, '2026-12-10T00:00:00Z')"
-        )
-        conn.commit()
-
+    monkeypatch.setenv("ENVIRONMENT", "testing")
     monkeypatch.setenv("DITTO_STATE_ROOT", str(state_root))
     monkeypatch.delenv("DITTO_WORKSTATION_SQLITE_PATH", raising=False)
     monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     monkeypatch.delenv("SQLITE_PATH", raising=False)
 
-    # Boot 1: initial backfill imports custom_factors, signal_vetoes, and sp-legacy-1.
-    c1 = make_app_container()
+    container = make_container(
+        ConfigProvider(),
+        WorkstationStorageProvider(),
+        *get_data_providers(),
+    )
     try:
-        research1 = SQLiteWorkstationResearchStateStore(c1.get(SQLitePool))
-        assert research1.get_custom_factor("cf-legacy") is not None
-        assert research1.delete_custom_factor("cf-legacy") is True
-        assert (
-            research1.delete_signal_vetoes(
-                signal_date=date(2026, 12, 10),
-                instrument_id=1001,
-            )
-            == 1
-        )
-        p_store1 = c1.get(SQLiteStrategyPortfolioStore)
-        existing = p_store1.get("sp-legacy-1")
-        assert existing is not None
-        updated = StrategyPortfolio(
-            portfolio_id=existing.portfolio_id,
-            name=existing.name,
-            weighting_mode="fixed",
-            rebalance_sync_mode=existing.rebalance_sync_mode,
-            status=existing.status,
-            members=(
-                StrategyPortfolioMember(
-                    strategy_id="strat-legacy-2",
-                    fixed_weight=0.6,
-                    enabled=True,
-                ),
-                StrategyPortfolioMember(
-                    strategy_id="strat-legacy-3",
-                    fixed_weight=0.4,
-                    enabled=True,
-                ),
-            ),
-            created_at=existing.created_at,
-            updated_at=datetime(2026, 12, 11, 8, 0, tzinfo=UTC),
-        )
-        p_store1.update(updated)
+        client = container.get(SQLiteClient)
+        assert int(client.conn.execute("PRAGMA user_version").fetchone()[0]) == 5
+        assert isinstance(container.get(ReferenceStore), ReferenceStore)
+        assert isinstance(container.get(LakeCatalogStore), LakeCatalogStore)
+        assert isinstance(container.get(MetadataService), MetadataService)
+        assert isinstance(container.get(FileLockManager), FileLockManager)
     finally:
-        c1.close()
-
-    # Boot 2: legacy DBs still on disk -> deleted rows stay gone & weights sum to 1.0.
-    c2 = make_app_container()
-    try:
-        research2 = SQLiteWorkstationResearchStateStore(c2.get(SQLitePool))
-        assert research2.get_custom_factor("cf-legacy") is None
-        assert research2.list_signal_vetoes() == []
-        p_after = c2.get(SQLiteStrategyPortfolioStore).get("sp-legacy-1")
-        assert p_after is not None
-        assert [(m.strategy_id, m.fixed_weight) for m in p_after.members] == [
-            ("strat-legacy-2", 0.6),
-            ("strat-legacy-3", 0.4),
-        ]
-    finally:
-        c2.close()
+        container.close()

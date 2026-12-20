@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ditto_execution.di import initialize_workstation_storage
 from ditto_platform.foundation import (
     InitResult,
     InitScope,
@@ -13,6 +12,9 @@ from ditto_platform.foundation import (
 )
 
 from ditto_apps.registry.infra.risk_persistence import initialize_r4_risk_schema
+from ditto_apps.registry.infra.workstation_storage import (
+    initialize_workstation_storage,
+)
 
 _R4_RISK_TABLES = frozenset(
     {"risk_events", "risk_state_snapshots", "daily_risk_reports"}

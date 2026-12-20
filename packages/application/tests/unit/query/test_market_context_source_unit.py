@@ -42,7 +42,7 @@ def test_market_context_source_excludes_future_rows_and_computes_core_facts(
     tmp_path: Path,
 ) -> None:
     fx = build_lake_fixture(tmp_path)
-    seed_weekday_calendar(fx.store, date(2026, 7, 1), date(2026, 9, 5))
+    seed_weekday_calendar(fx.reference_store, date(2026, 7, 1), date(2026, 9, 5))
     # 21 consecutive calendar days ending 2026-08-31 + 1 future sentinel on 2026-09-01
     index_days = [date(2026, 8, 11) + timedelta(days=i) for i in range(21)]
     future_day = date(2026, 9, 1)
@@ -121,7 +121,7 @@ def test_market_context_global_index_and_fred_are_display_only(
     tmp_path: Path,
 ) -> None:
     fx = build_lake_fixture(tmp_path)
-    seed_weekday_calendar(fx.store, date(2026, 8, 25), date(2026, 9, 5))
+    seed_weekday_calendar(fx.reference_store, date(2026, 8, 25), date(2026, 9, 5))
     write_index_bars(
         fx.writer,
         pl.DataFrame(
@@ -183,7 +183,7 @@ def test_market_context_source_declares_missing_inputs_when_lake_empty(
     tmp_path: Path,
 ) -> None:
     fx = build_lake_fixture(tmp_path)
-    seed_weekday_calendar(fx.store, date(2026, 8, 1), date(2026, 9, 5))
+    seed_weekday_calendar(fx.reference_store, date(2026, 8, 1), date(2026, 9, 5))
 
     facts = PublishedMarketContextSource(fx.lake_market).load(
         _pit_context(datetime(2026, 8, 31, 8, 0, tzinfo=UTC))
@@ -214,7 +214,7 @@ def test_market_context_source_clamps_extreme_early_cutoff_without_future_leakag
     tmp_path: Path,
 ) -> None:
     fx = build_lake_fixture(tmp_path)
-    seed_weekday_calendar(fx.store, date(2026, 8, 1), date(2026, 9, 5))
+    seed_weekday_calendar(fx.reference_store, date(2026, 8, 1), date(2026, 9, 5))
     # Future sentinel bars after the early cutoff must not leak when start clamps.
     write_equity_bars(
         fx.writer,

@@ -18,7 +18,6 @@ from ditto_data.lake.dividends import resolve_implemented_dividends
 from ditto_data.lake.holder_trade import classify_holder_trade_stage
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.reference.macro_calendar import list_macro_calendar_events
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_execution.contracts import (
     CalendarCustomEventRecord,
     MarketWorkspaceStorePort,
@@ -26,6 +25,7 @@ from ditto_execution.contracts import (
     SignalExecutionPlanStorePort,
 )
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_portfolio.account_ledger import AccountEventJournalPort, AccountKind
 from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
@@ -245,14 +245,14 @@ class MarketsCalendarService:
         self,
         *,
         lake_query: LakeQueryService,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
         account_journal: AccountEventJournalPort,
         plan_store: SignalExecutionPlanStorePort,
         market_store: MarketWorkspaceStorePort,
         clock_fn: Callable[[], datetime] | None = None,
     ) -> None:
         self._lake = lake_query
-        self._control = control_store
+        self._control = reference_store
         self._journal = account_journal
         self._plans = plan_store
         self._market_store = market_store
@@ -448,7 +448,7 @@ class MarketsCalendarService:
         div_df = resolve_implemented_dividends(
             raw_div_df,
             clock=ctx.clock,
-            control_store=self._control,
+            reference_store=self._control,
         ).frame
         if div_df.is_empty():
             return []

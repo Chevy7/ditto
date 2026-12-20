@@ -507,7 +507,7 @@ def test_tencent_fallback_error_paths_subprocess_env_and_lake_cache(
     reader.read_partition.return_value = pl.DataFrame({"x": list(range(64))})
     ctrl = MagicMock()
     ctrl.partition_generations.return_value = {"2025": 1, "2026": 1}
-    cache = LakeHotCache(reader=reader, control_store=ctrl, max_memory_bytes=256)
+    cache = LakeHotCache(reader=reader, catalog_store=ctrl, max_memory_bytes=256)
     out = cache.get_dataset("eq_bars_daily", years=(2025, 2026))
     assert len(out) == 128
     # Trigger eviction of older partition when a second dataset exceeds byte budget
@@ -534,6 +534,7 @@ async def test_setup_tier_matrix_tushare_env_load_and_shanghai_bootstrap_default
 
     monkeypatch.delenv("TUSHARE_TOKEN", raising=False)
     monkeypatch.delenv("DITTO_TUSHARE_TOKEN", raising=False)
+    monkeypatch.delenv("DITTO_STATE_ROOT", raising=False)
     monkeypatch.setenv("DITTO_DATA_ROOT", str(data_root))
     with (
         patch(

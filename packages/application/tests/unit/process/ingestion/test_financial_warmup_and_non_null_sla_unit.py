@@ -15,6 +15,7 @@ from ditto_application.processes.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
     WaveTaskPayload,
 )
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.quality.lake_dq_gate import (
@@ -22,7 +23,8 @@ from ditto_data.quality.lake_dq_gate import (
     LakeDQEvaluationOptions,
     LakeDQGateService,
 )
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 def _make_fin_raw(year: int) -> pl.DataFrame:
@@ -61,11 +63,14 @@ def _make_fin_raw(year: int) -> pl.DataFrame:
 def test_bootstrap_single_year_2026_prefetches_2024_2025_financial_warmup(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "control.sqlite")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
-    doctor = DataLakeDoctorV2(lake_reader=reader, control_store=store)
+    doctor = DataLakeDoctorV2(
+        lake_reader=reader, reference_store=ref_store, catalog_store=cat_store
+    )
 
     requested_fin_years: list[int] = []
 
@@ -100,7 +105,8 @@ def test_bootstrap_single_year_2026_prefetches_2024_2025_financial_warmup(
         return pl.DataFrame()
 
     bootstrap = DataLakeBootstrapV2(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         doctor=doctor,
         sources=BootstrapSources(
@@ -109,7 +115,7 @@ def test_bootstrap_single_year_2026_prefetches_2024_2025_financial_warmup(
             yearly_dataset_fetcher=_yearly_fetcher,
             dataset_keys=("fin_statements_pit",),
         ),
-        dq_gate=LakeDQGateService(control_store=store),
+        dq_gate=LakeDQGateService(catalog_store=cat_store),
     )
     bootstrap.run(start_year=2026, end_year=2026)
     assert requested_fin_years == [2024, 2025, 2026]
@@ -117,9 +123,10 @@ def test_bootstrap_single_year_2026_prefetches_2024_2025_financial_warmup(
 
 def test_non_null_sla_gate_and_doctor_flag_all_null_ttm(tmp_path: Path) -> None:
     assert "fin_metrics_ttm" in EXPECTED_NON_NULL_SLAS
-    store = StateControlStore(tmp_path / "control.sqlite")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
 
     all_null_ttm = pl.DataFrame(
@@ -140,16 +147,18 @@ def test_non_null_sla_gate_and_doctor_flag_all_null_ttm(tmp_path: Path) -> None:
         }
     )
 
-    gate = LakeDQGateService(control_store=store)
+    gate = LakeDQGateService(catalog_store=cat_store)
     outcome = gate.evaluate("fin_metrics_ttm", all_null_ttm)
     assert outcome.status == "degraded"
     assert outcome.degraded_reason is not None
     assert "revenue_ttm" in outcome.degraded_reason
-    anomalies = store.list_dq_anomalies(dataset_key="fin_metrics_ttm")
+    anomalies = cat_store.list_dq_anomalies(dataset_key="fin_metrics_ttm")
     assert any(a.rule_code == "NON_NULL_SLA_BREACH" for a in anomalies)
 
     writer.write_partition("fin_metrics_ttm", all_null_ttm, partition_key="all")
-    doctor = DataLakeDoctorV2(lake_reader=reader, control_store=store)
+    doctor = DataLakeDoctorV2(
+        lake_reader=reader, reference_store=ref_store, catalog_store=cat_store
+    )
     report = doctor.run()
     assert report.ok is False
     sla_checks = [c for c in report.checks if c.name == "non_null_sla"]
@@ -161,9 +170,10 @@ def test_non_null_sla_gate_and_doctor_flag_all_null_ttm(tmp_path: Path) -> None:
 def test_wave_scheduler_honors_merge_existing_false_for_macro_us_fred(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "control.sqlite")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
 
     # Seed stale pseudo-vintage row in macro_us_fred/all.parquet
@@ -184,9 +194,10 @@ def test_wave_scheduler_honors_merge_existing_false_for_macro_us_fred(
 
     fresh = stale.with_columns(pl.lit(date(2026, 5, 12)).alias("realtime_start"))
     scheduler = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
-        dq_gate=LakeDQGateService(control_store=store),
+        dq_gate=LakeDQGateService(catalog_store=cat_store),
         task_handlers={
             "macro_us_indicators_pit": lambda _d: WaveTaskPayload(
                 frame=fresh,
@@ -209,8 +220,8 @@ def test_incremental_small_batch_skips_partial_statistical_sla_but_fails_all_nul
     tmp_path: Path,
 ) -> None:
     """Small Wave 2 financial deltas with >= 1 non-null must not falsely degrade."""
-    store = StateControlStore(tmp_path / "control.sqlite")
-    gate = LakeDQGateService(control_store=store)
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    gate = LakeDQGateService(catalog_store=cat_store)
 
     small_partial = pl.DataFrame(
         {
@@ -267,10 +278,13 @@ def test_bootstrap_single_file_checkpoint_is_scoped_by_year_range(
 ) -> None:
     """Single-file bootstrap checkpoints must be scoped by (start_year, end_year)."""
     lake_root = tmp_path / "lake"
-    store = StateControlStore(tmp_path / "state")
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
-    doctor = DataLakeDoctorV2(lake_reader=reader, control_store=store)
+    doctor = DataLakeDoctorV2(
+        lake_reader=reader, reference_store=ref_store, catalog_store=cat_store
+    )
     calls: list[tuple[str, int]] = []
 
     def _fetch(dataset_key: str, year: int) -> pl.DataFrame:
@@ -289,7 +303,8 @@ def test_bootstrap_single_file_checkpoint_is_scoped_by_year_range(
         )
 
     bootstrap = DataLakeBootstrapV2(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         doctor=doctor,
         sources=BootstrapSources(

@@ -21,6 +21,7 @@ from typing import Any, Final, cast
 import polars as pl
 import yaml
 
+from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.lake.corporate_events import filter_implemented_etf_dividends
 from ditto_data.lake.schemas import validate_and_align_frame
 from ditto_data.quality.adj_quarantine import (
@@ -29,7 +30,6 @@ from ditto_data.quality.adj_quarantine import (
 )
 from ditto_data.quality.checkers.business import BusinessChecker
 from ditto_data.quality.quality_types import DQIssue
-from ditto_data.state.control_store import DQAnomalyInput, StateControlStore
 
 __all__ = [
     "EXPECTED_NON_NULL_SLAS",
@@ -419,13 +419,13 @@ class LakeDQGateService:
     def __init__(
         self,
         *,
-        control_store: StateControlStore | None = None,
+        catalog_store: LakeCatalogStore | None = None,
         business_checker: BusinessChecker | None = None,
         rules_dir: Path | None = None,
         refetch_instrument: Callable[[str], pl.DataFrame] | None = None,
         etf_refetch_instrument: Callable[[str], pl.DataFrame] | None = None,
     ) -> None:
-        self._store = control_store
+        self._store = catalog_store
         self._business = business_checker or BusinessChecker()
         self._rules_dir = rules_dir
         self._refetch_instrument = refetch_instrument
@@ -558,7 +558,7 @@ class LakeDQGateService:
                 dividend_ex_dates=dividend_ex_dates,
                 adj_col="adj_factor",
                 refetch_instrument=effective_refetch,
-                control_store=self._store,
+                catalog_store=self._store,
             )
             aligned = q_result.frame
             quarantined = q_result.anomalies

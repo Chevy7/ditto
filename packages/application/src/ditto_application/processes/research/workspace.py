@@ -11,8 +11,8 @@ from typing import Protocol, cast
 from uuid import uuid4
 
 import orjson
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import StateControlStore
 from ditto_execution.contracts import (
     BlindReplayCaliber,
     BlindReplaySessionRecord,
@@ -26,6 +26,7 @@ from ditto_execution.contracts import (
 )
 from ditto_features.evaluation.practical_diagnostics import PracticalFactorDiagnostics
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import ReferenceReaderPort
 from ditto_portfolio.account_projection import is_consolidated_manual_account_id
 
 from ditto_application.exceptions import (
@@ -482,14 +483,15 @@ class BlindReplayIntradayBarLoader(Protocol):
 class ResearchWorkspaceService:
     """Orchestrates N3C study drafts, hypotheses, evidence, notes, ablation & replay."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 — explicit split store/lake DI ports
         self,
         *,
         research_store: ResearchWorkspaceStorePort,
         math_port: ResearchMathPort,
         factor_lab: FactorLabService,
         lake_query: LakeQueryService,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
+        catalog_store: LakeCatalogStore,
         clock_fn: Callable[[], datetime] | None = None,
         intraday_bar_loader: BlindReplayIntradayBarLoader | None = None,
     ) -> None:
@@ -497,7 +499,8 @@ class ResearchWorkspaceService:
         self._math = math_port
         self._factor_lab = factor_lab
         self._lake = lake_query
-        self._control = control_store
+        self._reference_store = reference_store
+        self._catalog_store = catalog_store
         self._clock_fn = clock_fn if clock_fn is not None else lambda: datetime.now(UTC)
         self._intraday_bar_loader = intraday_bar_loader
         self._replay_lock = threading.RLock()
@@ -888,10 +891,10 @@ class ResearchWorkspaceService:
 
     def _latest_lake_date(self) -> date | None:
         for key in ("eq_bars_daily", "etf_bars_nav_daily"):
-            wm = self._control.get_watermark(key)
+            wm = self._catalog_store.get_watermark(key)
             if wm is not None and wm.latest_business_date is not None:
                 return wm.latest_business_date
-        _, cal_max = self._control.calendar_bounds()
+        _, cal_max = self._reference_store.calendar_bounds()
         return cal_max
 
     def _load_lake_bars_for_replay(
@@ -906,7 +909,7 @@ class ResearchWorkspaceService:
         inst_meta = next(
             (
                 row
-                for row in self._control.list_instruments()
+                for row in self._reference_store.list_instruments()
                 if int(row.instrument_id) == command.instrument_id
             ),
             None,

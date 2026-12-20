@@ -21,13 +21,14 @@ from ditto_application.commands.statement_parsers import (
     _parse_business_event_type,
     _parse_decimal,
     _parse_flow_position,
-    build_control_store_symbol_resolver,
+    build_reference_symbol_resolver,
     decode_statement_bytes,
     parse_statement,
 )
 from ditto_application.exceptions import AppCommandError
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_portfolio.account_ledger import AccountEventType, FlowPosition
 
 
@@ -359,7 +360,7 @@ def test_statement_parser_symbol_resolver_and_op_classification(
 ) -> None:
     """Cover control-store symbol resolver fallback and operation classification."""
 
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -376,7 +377,7 @@ def test_statement_parser_symbol_resolver_and_op_classification(
             )
         ]
     )
-    resolver = build_control_store_symbol_resolver(store)
+    resolver = build_reference_symbol_resolver(store)
     assert resolver("600519", date(2026, 6, 1)) == 501
     assert resolver("999999", date(2026, 6, 1)) is None
 

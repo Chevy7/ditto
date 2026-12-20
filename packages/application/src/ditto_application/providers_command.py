@@ -6,6 +6,7 @@ from datetime import date, timedelta
 
 import polars as pl
 from dishka import Provider, Scope, provide
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.quality import QualityEngine
 from ditto_data.quality.golden import GoldenDatasetSpec
 from ditto_data.quality.protocols import (
@@ -22,7 +23,6 @@ from ditto_data.quality.protocols import (
 )
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
-from ditto_data.state.control_store import StateControlStore
 from ditto_kernel.query_clock import QueryClock
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
@@ -185,12 +185,12 @@ class AppCommandProvider(Provider):
     def check_data_quality_handler(
         self,
         dq_engine: QualityEngine,
-        store: StateControlStore,
+        catalog_store: LakeCatalogStore,
     ) -> CheckDataQualityHandler:
         """数据质量检查 Handler."""
         return CheckDataQualityHandler(
             engine=dq_engine,
-            control_store=store,
+            catalog_store=catalog_store,
         )
 
     @provide

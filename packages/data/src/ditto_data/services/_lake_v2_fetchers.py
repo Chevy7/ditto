@@ -5,7 +5,7 @@ All physical outputs conform strictly to ``ditto_data.lake.schemas.LAKE_SCHEMAS`
 - Monetary amounts / market values in RMB yuan (Float64)
 - Share / fund quantities in shares/units (Float64)
 - Ratios, yields, returns, turnover rates as decimal fractions (Float64)
-- Stable ``instrument_id: Int64`` joined from Tier 2 ``StateControlStore``
+- Stable ``instrument_id: Int64`` via ``ReferenceReaderPort`` / ``LakeCatalogStore``
 """
 
 from __future__ import annotations
@@ -21,7 +21,12 @@ from datetime import date, timedelta
 from typing import Final
 
 import polars as pl
+from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 
+from ditto_data.catalog.lake_catalog_store import (
+    DQAnomalyInput,
+    LakeCatalogStore,
+)
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors.integrity import CompanionCoverageError
 from ditto_data.errors.network import (
@@ -63,11 +68,6 @@ from ditto_data.sources.tushare.adapters.smart_money_v2 import (
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
 from ditto_data.sources.tushare.utils.pagination import supports_offset_pagination
-from ditto_data.state.control_store import (
-    DQAnomalyInput,
-    InstrumentMasterRow,
-    StateControlStore,
-)
 
 _LOGGER: Final = logging.getLogger(__name__)
 
@@ -186,11 +186,11 @@ def _opt_str(df: pl.DataFrame, col_name: str, default: str | None = None) -> pl.
 
 
 def _instrument_lookup_df(
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
     *,
     asset_class: str | None = None,
 ) -> pl.DataFrame:
-    rows: list[InstrumentMasterRow] = control_store.list_instruments(
+    rows: list[InstrumentMasterRow] = reference_store.list_instruments(
         asset_class=asset_class
     )
     schema = {
@@ -234,7 +234,8 @@ def _is_b_share_ts_code(ts_code: str) -> bool:
 def _normalize_ts_codes_with_aliases(
     frame: pl.DataFrame,
     *,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     inst_df: pl.DataFrame,
     dataset_key: str,
 ) -> tuple[pl.DataFrame, int]:
@@ -252,7 +253,7 @@ def _normalize_ts_codes_with_aliases(
     if frame.is_empty() or "ts_code" not in frame.columns:
         return frame, 0
     master_codes = set(inst_df.get_column("ts_code").to_list())
-    alias_map = control_store.list_alias_map(source="tushare")
+    alias_map = reference_store.list_alias_map(source="tushare")
     # Only apply alias mapping to codes not directly registered in master.
     effective_alias_map = {
         old: new
@@ -284,19 +285,20 @@ def _normalize_ts_codes_with_aliases(
                 len(non_b_codes),
                 sample,
             )
-            control_store.record_dq_anomaly(
-                DQAnomalyInput(
-                    dataset_key=dataset_key,
-                    severity="L3_DEGRADE_WITH_BADGE",
-                    rule_code="UNMAPPED_TS_CODE_DROPPED",
-                    reason=(
-                        f"{non_b_rows} row(s) across {len(non_b_codes)} unmapped "
-                        f"code(s) not in instrument_master/instrument_alias "
-                        f"(sample: {sample})"
-                    ),
-                    disposition="open",
+            if catalog_store is not None:
+                catalog_store.record_dq_anomaly(
+                    DQAnomalyInput(
+                        dataset_key=dataset_key,
+                        severity="L3_DEGRADE_WITH_BADGE",
+                        rule_code="UNMAPPED_TS_CODE_DROPPED",
+                        reason=(
+                            f"{non_b_rows} row(s) across {len(non_b_codes)} unmapped "
+                            f"code(s) not in instrument_master/instrument_alias "
+                            f"(sample: {sample})"
+                        ),
+                        disposition="open",
+                    )
                 )
-            )
             return normalized, non_b_rows
     return normalized, 0
 
@@ -304,7 +306,8 @@ def _normalize_ts_codes_with_aliases(
 def resolve_equity_instrument_ids(
     frame: pl.DataFrame,
     *,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     inst_df: pl.DataFrame,
     dataset_key: str,
 ) -> pl.DataFrame:
@@ -322,7 +325,8 @@ def resolve_equity_instrument_ids(
         return frame.head(0)
     normalized, _ = _normalize_ts_codes_with_aliases(
         frame,
-        control_store=control_store,
+        reference_store=reference_store,
+        catalog_store=catalog_store,
         inst_df=inst_df,
         dataset_key=dataset_key,
     )
@@ -353,7 +357,7 @@ def assert_exchange_coverage(
     frame: pl.DataFrame,
     *,
     dataset_key: str,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
     asset_class: str,
     min_active: int = _EXCHANGE_COVERAGE_MIN_ACTIVE,
     min_coverage: float = _EXCHANGE_COVERAGE_MIN_RATIO,
@@ -376,7 +380,7 @@ def assert_exchange_coverage(
     )
     if frame.is_empty() or "trade_date" not in frame.columns or code_col is None:
         return
-    master_rows = control_store.list_instruments(asset_class=asset_class)
+    master_rows = reference_store.list_instruments(asset_class=asset_class)
     if not master_rows:
         return
     # Group master rows once by canonical exchange.
@@ -611,7 +615,7 @@ class _DailyCollectOptions:
     propagate_permission: bool = True
     fail_closed: bool = True
     auxiliary_permission_degradable: bool = False
-    control_store: StateControlStore | None = None
+    catalog_store: LakeCatalogStore | None = None
     dataset_key: str | None = None
     check_single_date: bool = True
 
@@ -656,8 +660,8 @@ def _collect_daily_parts(
                         day.isoformat(),
                         exc,
                     )
-                    if opts.control_store is not None:
-                        opts.control_store.record_dq_anomaly(
+                    if opts.catalog_store is not None:
+                        opts.catalog_store.record_dq_anomaly(
                             DQAnomalyInput(
                                 dataset_key=ds_label,
                                 trade_date=day,
@@ -847,7 +851,7 @@ def _fetch_stock_st_keys(
     client: TushareClient,
     trade_dates: Sequence[date],
     *,
-    control_store: StateControlStore | None = None,
+    catalog_store: LakeCatalogStore | None = None,
 ) -> tuple[pl.DataFrame, set[date]]:
     """Query Tushare ``stock_st`` per trade date instead of full ``namechange``."""
     empty = pl.DataFrame(
@@ -864,7 +868,7 @@ def _fetch_stock_st_keys(
         trade_dates,
         options=_DailyCollectOptions(
             auxiliary_permission_degradable=True,
-            control_store=control_store,
+            catalog_store=catalog_store,
             dataset_key="eq_bars_daily",
         ),
     )
@@ -893,7 +897,7 @@ def _fetch_bak_basic_st_keys(
     client: TushareClient,
     trade_dates: Sequence[date],
     *,
-    control_store: StateControlStore | None = None,
+    catalog_store: LakeCatalogStore | None = None,
 ) -> tuple[pl.DataFrame, set[date]]:
     """Tier-2 ST fallback: query ``bak_basic(trade_date)`` and check snapshot name."""
     empty = pl.DataFrame(
@@ -912,7 +916,7 @@ def _fetch_bak_basic_st_keys(
         trade_dates,
         options=_DailyCollectOptions(
             auxiliary_permission_degradable=True,
-            control_store=control_store,
+            catalog_store=catalog_store,
             dataset_key="eq_bars_daily",
         ),
     )
@@ -1000,7 +1004,7 @@ def _apply_bak_basic_st_tier(
     st_keys: pl.DataFrame,
     covered_dates: set[date],
     client: TushareClient | None,
-    control_store: StateControlStore | None,
+    catalog_store: LakeCatalogStore | None,
 ) -> tuple[pl.DataFrame, set[date]]:
     """Tier 2 ST fallback: fill 2016+ missing dates from ``bak_basic`` + L3 alert."""
     eff_st_keys = st_keys
@@ -1009,7 +1013,7 @@ def _apply_bak_basic_st_tier(
     if not missing_2016_plus or client is None:
         return eff_st_keys, eff_covered
     bak_keys, bak_covered = _fetch_bak_basic_st_keys(
-        client, missing_2016_plus, control_store=control_store
+        client, missing_2016_plus, catalog_store=catalog_store
     )
     if not bak_covered:
         return eff_st_keys, eff_covered
@@ -1022,8 +1026,8 @@ def _apply_bak_basic_st_tier(
             if not eff_st_keys.is_empty()
             else bak_keys
         )
-    if control_store is not None:
-        control_store.record_dq_anomaly(
+    if catalog_store is not None:
+        catalog_store.record_dq_anomaly(
             DQAnomalyInput(
                 dataset_key="eq_bars_daily",
                 trade_date=max(bak_covered),
@@ -1044,7 +1048,7 @@ def _attach_stock_st_flags(
     covered_dates: set[date],
     *,
     client: TushareClient | None = None,
-    control_store: StateControlStore | None = None,
+    catalog_store: LakeCatalogStore | None = None,
 ) -> pl.DataFrame:
     """Attach PIT ``_is_st_flag`` via 3-tier fallback (stock_st/bak_basic/name)."""
     all_dates = {
@@ -1058,7 +1062,7 @@ def _attach_stock_st_flags(
         st_keys=st_keys,
         covered_dates=covered_dates,
         client=client,
-        control_store=control_store,
+        catalog_store=catalog_store,
     )
 
     still_uncovered = sorted(all_dates - eff_covered)
@@ -1089,8 +1093,8 @@ def _attach_stock_st_flags(
             if client is not None
             else pl.DataFrame()
         )
-        if nc_raw.is_empty() and control_store is not None and still_uncovered:
-            control_store.record_dq_anomaly(
+        if nc_raw.is_empty() and catalog_store is not None and still_uncovered:
+            catalog_store.record_dq_anomaly(
                 DQAnomalyInput(
                     dataset_key="eq_bars_daily",
                     trade_date=max(still_uncovered),
@@ -1271,11 +1275,11 @@ def _merge_suspended_equity_rows(
 
 
 def _record_price_limit_divergences(
-    control_store: StateControlStore,
+    catalog_store: LakeCatalogStore | None,
     dataset_key: str,
     divergences: Sequence[PriceLimitDivergence],
 ) -> None:
-    if not divergences:
+    if not divergences or catalog_store is None:
         return
     by_day: dict[date, list[PriceLimitDivergence]] = {}
     for item in divergences:
@@ -1293,7 +1297,7 @@ def _record_price_limit_divergences(
             len(items),
             sample,
         )
-        control_store.record_dq_anomaly(
+        catalog_store.record_dq_anomaly(
             DQAnomalyInput(
                 dataset_key=dataset_key,
                 instrument_id=items[0].instrument_id if len(items) == 1 else None,
@@ -1392,7 +1396,8 @@ def build_etf_adj_refetcher(
 def fetch_equity_daily_dates(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     trade_dates: Sequence[date],
     dividend_ex_dates: pl.DataFrame | None = None,
     namechange: pl.DataFrame | None = None,
@@ -1401,7 +1406,7 @@ def fetch_equity_daily_dates(
     """Fetch A-share daily OHLCV + suspend_d + adj_factor + stk_limit with L2 gate."""
     if not trade_dates:
         return empty_lake_frame("eq_bars_daily")
-    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id", "name", "board", "list_date", "delist_date"
     )
     if inst_df.is_empty():
@@ -1458,7 +1463,8 @@ def fetch_equity_daily_dates(
     )
     joined = resolve_equity_instrument_ids(
         bars_all,
-        control_store=control_store,
+        reference_store=reference_store,
+        catalog_store=catalog_store,
         inst_df=inst_df,
         dataset_key="eq_bars_daily",
     )
@@ -1479,7 +1485,7 @@ def fetch_equity_daily_dates(
     else:
         st_dates = [d for d in trade_dates if d >= _STOCK_ST_AVAILABLE_FROM]
         st_keys, st_covered_dates = (
-            _fetch_stock_st_keys(client, st_dates, control_store=control_store)
+            _fetch_stock_st_keys(client, st_dates, catalog_store=catalog_store)
             if st_dates
             else (
                 pl.DataFrame(
@@ -1497,14 +1503,14 @@ def fetch_equity_daily_dates(
             st_keys,
             st_covered_dates,
             client=client,
-            control_store=control_store,
+            catalog_store=catalog_store,
         )
     eff_div_ex = (
         dividend_ex_dates
         if dividend_ex_dates is not None
         else _load_dividend_ex_dates(lake_reader, "corp_dividend_events")
     )
-    open_dates = control_store.list_trading_days(
+    open_dates = reference_store.list_trading_days(
         min(trade_dates) - timedelta(days=30),
         max(trade_dates) + timedelta(days=40),
     )
@@ -1517,10 +1523,10 @@ def fetch_equity_daily_dates(
     assert_exchange_coverage(
         normalized,
         dataset_key="eq_bars_daily",
-        control_store=control_store,
+        reference_store=reference_store,
         asset_class="stock",
     )
-    _record_price_limit_divergences(control_store, "eq_bars_daily", limit_divergences)
+    _record_price_limit_divergences(catalog_store, "eq_bars_daily", limit_divergences)
     return normalized
 
 
@@ -1671,14 +1677,15 @@ def _load_suspended_equity_codes(
 def fetch_equity_daily_basic_dates(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     trade_dates: Sequence[date],
     lake_reader: LakePartitionReader | None = None,
 ) -> pl.DataFrame:
     """Fetch A-share daily_basic valuation & turnover metrics (RMB yuan / decimal)."""
     if not trade_dates:
         return empty_lake_frame("eq_valuation_daily")
-    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
@@ -1697,7 +1704,7 @@ def fetch_equity_daily_basic_dates(
             pl.col("ts_code").cast(pl.String),
             _date_expr("trade_date").alias("trade_date"),
         ).drop_nulls(subset=["ts_code", "trade_date"]),
-        control_store=control_store,
+        reference_store=reference_store,
         inst_df=inst_df,
         dataset_key="eq_valuation_daily",
     )
@@ -1726,7 +1733,7 @@ def fetch_equity_daily_basic_dates(
     assert_exchange_coverage(
         out,
         dataset_key="eq_valuation_daily",
-        control_store=control_store,
+        reference_store=reference_store,
         asset_class="stock",
         excluded_codes_by_date=suspended_by_date or None,
     )
@@ -1736,13 +1743,14 @@ def fetch_equity_daily_basic_dates(
 def fetch_equity_moneyflow_dates(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     trade_dates: Sequence[date],
 ) -> pl.DataFrame:
     """Fetch A-share daily moneyflow (converted from 万元 to RMB yuan)."""
     if not trade_dates:
         return empty_lake_frame("eq_moneyflow_daily")
-    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
@@ -1765,7 +1773,7 @@ def fetch_equity_moneyflow_dates(
             pl.col("ts_code").cast(pl.String),
             _date_expr("trade_date").alias("trade_date"),
         ).drop_nulls(subset=["ts_code", "trade_date"]),
-        control_store=control_store,
+        reference_store=reference_store,
         inst_df=inst_df,
         dataset_key="eq_moneyflow_daily",
     )
@@ -2183,16 +2191,16 @@ _WEEKDAY_SATURDAY: Final[int] = 5
 
 
 def _offset_trading_days_or_weekdays(
-    control_store: StateControlStore | None,
+    reference_store: ReferenceReaderPort | None,
     base_day: date,
     lag_days: int,
 ) -> date:
     """Shift ``base_day`` by ``lag_days`` trading days (weekday fallback)."""
     if lag_days <= 0:
         return base_day
-    if control_store is not None:
+    if reference_store is not None:
         try:
-            return control_store.offset_trading_days(base_day, lag_days)
+            return reference_store.offset_trading_days(base_day, lag_days)
         except LookupError:
             pass
     cur = base_day
@@ -2205,13 +2213,13 @@ def _offset_trading_days_or_weekdays(
 
 
 def _next_trading_day_or_weekday(
-    control_store: StateControlStore | None,
+    reference_store: ReferenceReaderPort | None,
     base_day: date,
 ) -> date:
     """First trading day strictly after ``base_day`` (weekday fallback if unseeded)."""
-    if control_store is not None:
+    if reference_store is not None:
         try:
-            return control_store.next_trading_day(base_day)
+            return reference_store.next_trading_day(base_day)
         except LookupError:
             pass
     cur = base_day + timedelta(days=1)
@@ -2321,7 +2329,8 @@ def _coalesce_etf_with_existing(
 def fetch_etf_daily_dates(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     trade_dates: Sequence[date],
     lake_reader: LakePartitionReader | None = None,
     coalesce_existing: bool = True,
@@ -2329,7 +2338,7 @@ def fetch_etf_daily_dates(
     """Fetch ETF daily bars, adj (fail-closed), NAV, and shares with coalesce merge."""
     if not trade_dates:
         return empty_lake_frame("etf_bars_nav_daily")
-    inst_df = _instrument_lookup_df(control_store, asset_class="etf").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="etf").select(
         "ts_code",
         "instrument_id",
         "etf_category",
@@ -2419,19 +2428,19 @@ def fetch_etf_daily_dates(
         joined,
         lake_reader=lake_reader,
         min_trade_date=min(trade_dates),
-        control_store=control_store,
+        reference_store=reference_store,
         existing_overlap=old_overlap if not old_overlap.is_empty() else None,
         inst_df=inst_df,
     )
     assert_exchange_coverage(
         normalized,
         dataset_key="etf_bars_nav_daily",
-        control_store=control_store,
+        reference_store=reference_store,
         asset_class="etf",
         min_coverage=_ETF_EXCHANGE_COVERAGE_MIN_RATIO,
     )
     _record_price_limit_divergences(
-        control_store, "etf_bars_nav_daily", etf_divergences
+        catalog_store, "etf_bars_nav_daily", etf_divergences
     )
     return normalized
 
@@ -2484,7 +2493,7 @@ def _load_prior_qdii_navs(
 def _attach_etf_nav_available_date(
     frame: pl.DataFrame,
     *,
-    control_store: StateControlStore | None,
+    reference_store: ReferenceReaderPort | None,
 ) -> pl.DataFrame:
     """Compute ``nav_available_date = max(ann_date, offset_trading_days(as_of))``."""
     lag_col = pl.col("nav_lag_days").cast(pl.Int64).fill_null(0)
@@ -2511,7 +2520,7 @@ def _attach_etf_nav_available_date(
             "nav_as_of_date": row["nav_as_of_date"],
             "_nav_lag_days": int(row["_nav_lag_days"]),
             "_lagged_nav_avail": _offset_trading_days_or_weekdays(
-                control_store,
+                reference_store,
                 row["nav_as_of_date"],
                 int(row["_nav_lag_days"]),
             ),
@@ -2583,10 +2592,10 @@ def _compute_etf_nav_premium_expr() -> pl.Expr:
 def _attach_expected_prev_open_date(
     base: pl.DataFrame,
     *,
-    control_store: StateControlStore | None,
+    reference_store: ReferenceReaderPort | None,
 ) -> tuple[pl.DataFrame, bool]:
     """Attach ``_expected_prev_open`` from ``trading_calendar`` when seeded."""
-    if control_store is None or base.is_empty():
+    if reference_store is None or base.is_empty():
         return base.with_columns(
             pl.lit(None, dtype=pl.Date).alias("_expected_prev_open")
         ), False
@@ -2597,7 +2606,7 @@ def _attach_expected_prev_open_date(
         if not isinstance(day, date):
             continue
         try:
-            prev_open = control_store.prev_trading_day(day)
+            prev_open = reference_store.prev_trading_day(day)
             any_seeded = True
         except LookupError:
             prev_open = None
@@ -2618,11 +2627,11 @@ def _normalize_etf_daily(
     *,
     lake_reader: LakePartitionReader | None = None,
     min_trade_date: date | None = None,
-    control_store: StateControlStore | None = None,
+    reference_store: ReferenceReaderPort | None = None,
     existing_overlap: pl.DataFrame | None = None,
     inst_df: pl.DataFrame | None = None,
 ) -> tuple[pl.DataFrame, list[PriceLimitDivergence]]:
-    with_avail = _attach_etf_nav_available_date(joined, control_store=control_store)
+    with_avail = _attach_etf_nav_available_date(joined, reference_store=reference_store)
     staged = (
         with_avail.select(
             pl.col("instrument_id").cast(pl.Int64),
@@ -2710,7 +2719,9 @@ def _normalize_etf_daily(
             [
                 {
                     "_known_nav_date": d,
-                    "_nav_visible_day": _next_trading_day_or_weekday(control_store, d),
+                    "_nav_visible_day": _next_trading_day_or_weekday(
+                        reference_store, d
+                    ),
                 }
                 for d in unique_avail_days
                 if isinstance(d, date)
@@ -2778,7 +2789,7 @@ def _normalize_etf_daily(
             pl.lit(None, dtype=pl.Float64).alias("_prior_share"),
         )
     base, cal_seeded = _attach_expected_prev_open_date(
-        base, control_store=control_store
+        base, reference_store=reference_store
     )
     is_first_in_batch = pl.int_range(pl.len()).over("instrument_id") == 0
     prev_share = (
@@ -2934,13 +2945,13 @@ def _iter_sw_trade_dates(
     *,
     start_date: date,
     end_date: date,
-    control_store: StateControlStore | None,
+    reference_store: ReferenceReaderPort | None,
 ) -> list[date]:
     eff_start = max(start_date, SW_DAILY_AVAILABLE_FROM)
     if eff_start > end_date:
         return []
-    if control_store is not None:
-        open_days = control_store.list_trading_days(eff_start, end_date)
+    if reference_store is not None:
+        open_days = reference_store.list_trading_days(eff_start, end_date)
         if open_days:
             return open_days
     days: list[date] = []
@@ -2996,7 +3007,7 @@ def fetch_sw_daily_and_valuation_range(
     client: TushareClient,
     start_date: date,
     end_date: date,
-    control_store: StateControlStore | None = None,
+    reference_store: ReferenceReaderPort | None = None,
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
     """
     Fetch all 439 Shenwan 2021 L1/L2/L3 industry indices in ONE ``sw_daily`` pass.
@@ -3014,7 +3025,7 @@ def fetch_sw_daily_and_valuation_range(
             return cached_pair
 
     trade_dates = _iter_sw_trade_dates(
-        start_date=start_date, end_date=end_date, control_store=control_store
+        start_date=start_date, end_date=end_date, reference_store=reference_store
     )
     if not trade_dates:
         empty_pair = (
@@ -3166,7 +3177,7 @@ def fetch_index_daily_range(
     index_codes: Sequence[str] = CORE_CN_INDICES,
     include_sw_daily: bool = False,
     include_global: bool = False,
-    control_store: StateControlStore | None = None,
+    reference_store: ReferenceReaderPort | None = None,
 ) -> pl.DataFrame:
     """Fetch CN core indices + optional Shenwan L1/L2/L3 & global benchmarks."""
     parts: list[pl.DataFrame] = []
@@ -3206,7 +3217,7 @@ def fetch_index_daily_range(
             client=client,
             start_date=start_date,
             end_date=end_date,
-            control_store=control_store,
+            reference_store=reference_store,
         )
         if not sw_daily_df.is_empty():
             output_frames.append(sw_daily_df)
@@ -3234,7 +3245,7 @@ def fetch_index_valuation_range(
     end_date: date,
     index_codes: Sequence[str] = CORE_INDEX_VALUATION_CODES,
     include_sw_daily: bool = False,
-    control_store: StateControlStore | None = None,
+    reference_store: ReferenceReaderPort | None = None,
 ) -> pl.DataFrame:
     """Fetch ``index_dailybasic`` + optional Shenwan L1/L2/L3 PE/PB/MV valuation."""
     parts: list[pl.DataFrame] = []
@@ -3275,7 +3286,7 @@ def fetch_index_valuation_range(
             client=client,
             start_date=start_date,
             end_date=end_date,
-            control_store=control_store,
+            reference_store=reference_store,
         )
         if not sw_val_df.is_empty():
             output_frames.append(sw_val_df)
@@ -3295,14 +3306,14 @@ def fetch_index_futures_basis_range(
     start_date: date,
     end_date: date,
     spot_index_daily: pl.DataFrame,
-    control_store: StateControlStore | None = None,
+    reference_store: ReferenceReaderPort | None = None,
     prior_dominant_contracts: Mapping[str, str] | None = None,
 ) -> pl.DataFrame:
     """Fetch CFFEX IF/IC/IM/IH continuous futures basis against spot index closes."""
     resolved_open_dates = (
-        control_store.list_trading_days(start_date, end_date + timedelta(days=90))
+        reference_store.list_trading_days(start_date, end_date + timedelta(days=90))
         or None
-        if control_store is not None
+        if reference_store is not None
         else None
     )
     adapter = FuturesBasisTushareAdapter(settings=settings, _client=client)
@@ -3409,7 +3420,8 @@ def _normalize_fina_indicator_parts(
     fina_parts: Sequence[pl.DataFrame],
     inst_df: pl.DataFrame,
     *,
-    control_store: StateControlStore | None = None,
+    reference_store: ReferenceReaderPort | None = None,
+    catalog_store: LakeCatalogStore | None = None,
 ) -> pl.DataFrame:
     if not fina_parts:
         return pl.DataFrame()
@@ -3428,10 +3440,11 @@ def _normalize_fina_indicator_parts(
         _date_expr("ann_date").alias("ann_date"),
         update_expr,
     )
-    if control_store is not None:
+    if reference_store is not None:
         return resolve_equity_instrument_ids(
             prepared,
-            control_store=control_store,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
             inst_df=inst_df,
             dataset_key="fin_statements_pit",
         )
@@ -3441,11 +3454,12 @@ def _normalize_fina_indicator_parts(
 def fetch_equity_fina_indicator_year(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     year: int,
 ) -> pl.DataFrame:
     """Fetch VIP ``fina_indicator`` for all 4 reporting quarters of ``year``."""
-    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
@@ -3462,7 +3476,10 @@ def fetch_equity_fina_indicator_year(
         if not fi.is_empty():
             fina_parts.append(fi)
     return _normalize_fina_indicator_parts(
-        fina_parts, inst_df, control_store=control_store
+        fina_parts,
+        inst_df,
+        reference_store=reference_store,
+        catalog_store=catalog_store,
     )
 
 
@@ -3519,12 +3536,13 @@ def _fetch_vip_statement_for_period(
 def fetch_equity_financial_raw_year(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     year: int,
     report_types: Sequence[str] = _FINANCIAL_REPORT_TYPES,
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Fetch VIP income/balance/cashflow (report_type 1/5/4) + fina_indicator."""
-    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
@@ -3568,7 +3586,10 @@ def fetch_equity_financial_raw_year(
             fina_parts.append(fi)
 
     fina_df = _normalize_fina_indicator_parts(
-        fina_parts, inst_df, control_store=control_store
+        fina_parts,
+        inst_df,
+        reference_store=reference_store,
+        catalog_store=catalog_store,
     )
     if not raw_parts:
         return empty_lake_frame("fin_statements_pit"), fina_df
@@ -3580,7 +3601,7 @@ def fetch_equity_financial_raw_year(
             pl.coalesce("ann_date", "first_ann_date").alias("ann_date"),
         )
         .drop_nulls(subset=["ts_code", "period_end_date", "first_ann_date"]),
-        control_store=control_store,
+        reference_store=reference_store,
         inst_df=inst_df,
         dataset_key="fin_statements_pit",
     )
@@ -3592,7 +3613,7 @@ def fetch_equity_financial_raw_year(
     # coalescing duplicate update_flag receipts (never filtering update_flag == 0).
     raw_df = deduplicate_financial_disclosures(
         raw_joined,
-        control_store=control_store,
+        catalog_store=catalog_store,
         dataset_key="fin_statements_pit",
         include_statement_type=True,
         include_report_type=True,
@@ -3604,7 +3625,8 @@ def fetch_equity_financial_ttm_from_raw(
     *,
     raw_frames: Iterable[pl.DataFrame],
     fina_frames: Iterable[pl.DataFrame],
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
 ) -> pl.DataFrame:
     """Build causal PIT ``fin_metrics_ttm`` from accumulated raw disclosures."""
     non_empty_raw = [f for f in raw_frames if not f.is_empty()]
@@ -3616,7 +3638,10 @@ def fetch_equity_financial_ttm_from_raw(
         pl.concat(non_empty_fina, how="diagonal_relaxed") if non_empty_fina else None
     )
     return build_financial_ttm(
-        raw_all, fina_indicator=fina_all, control_store=control_store
+        raw_all,
+        fina_indicator=fina_all,
+        reference_store=reference_store,
+        catalog_store=catalog_store,
     ).frame
 
 
@@ -3783,12 +3808,13 @@ def _fetch_audit_opinion_events(
 def fetch_equity_earnings_events_range(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     start_date: date,
     end_date: date,
 ) -> pl.DataFrame:
     """Fetch forecast, express, audit opinion (fina_audit_vip), and disclosure_date."""
-    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
@@ -3887,7 +3913,7 @@ def fetch_equity_earnings_events_range(
         pl.concat(parts, how="diagonal_relaxed").drop_nulls(
             subset=["ts_code", "period_end_date", "ann_date"]
         ),
-        control_store=control_store,
+        reference_store=reference_store,
         inst_df=inst_df,
         dataset_key="fin_earnings_events",
     )
@@ -3911,7 +3937,8 @@ _VALID_LIMIT_TYPES: Final[frozenset[str]] = frozenset({"U", "D", "Z"})
 def fetch_smart_limit_list_dates(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     trade_dates: Sequence[date],
 ) -> pl.DataFrame:
     """
@@ -3924,7 +3951,7 @@ def fetch_smart_limit_list_dates(
       NEVER fabricated as ``"U"`` — they are dropped and recorded as an L3
       ``LIMIT_LIST_INVALID_TYPE_DROPPED`` DQ anomaly.
     """
-    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty() or not trade_dates:
@@ -3937,7 +3964,7 @@ def fetch_smart_limit_list_dates(
         + "turnover_ratio",
         trade_dates,
         options=_DailyCollectOptions(
-            control_store=control_store,
+            catalog_store=catalog_store,
             dataset_key="eq_limit_hit_daily",
         ),
     )
@@ -3948,7 +3975,7 @@ def fetch_smart_limit_list_dates(
             pl.col("ts_code").cast(pl.String),
             _date_expr("trade_date").alias("trade_date"),
         ).drop_nulls(subset=["ts_code", "trade_date"]),
-        control_store=control_store,
+        reference_store=reference_store,
         inst_df=inst_df,
         dataset_key="eq_limit_hit_daily",
     )
@@ -3968,19 +3995,20 @@ def fetch_smart_limit_list_dates(
             "Dropping %d eq_limit_hit_daily row(s) with null/unknown limit_type",
             invalid_count,
         )
-        control_store.record_dq_anomaly(
-            DQAnomalyInput(
-                dataset_key="eq_limit_hit_daily",
-                trade_date=max(trade_dates),
-                severity="L3_DEGRADE_WITH_BADGE",
-                rule_code="LIMIT_LIST_INVALID_TYPE_DROPPED",
-                reason=(
-                    f"Dropped {invalid_count} limit_list_d row(s) with null or "
-                    "non-U/D/Z limit flag instead of fabricating 'U'"
-                ),
-                disposition="open",
+        if catalog_store is not None:
+            catalog_store.record_dq_anomaly(
+                DQAnomalyInput(
+                    dataset_key="eq_limit_hit_daily",
+                    trade_date=max(trade_dates),
+                    severity="L3_DEGRADE_WITH_BADGE",
+                    rule_code="LIMIT_LIST_INVALID_TYPE_DROPPED",
+                    reason=(
+                        f"Dropped {invalid_count} limit_list_d row(s) with null or "
+                        "non-U/D/Z limit flag instead of fabricating 'U'"
+                    ),
+                    disposition="open",
+                )
             )
-        )
     cleaned = with_limit.filter(valid_mask)
     if cleaned.is_empty():
         return empty_lake_frame("eq_limit_hit_daily")
@@ -4023,7 +4051,7 @@ def fetch_smart_limit_list_dates(
 
 
 def _weekly_snapshot_dates(
-    control_store: StateControlStore, trade_dates: Sequence[date]
+    reference_store: ReferenceReaderPort, trade_dates: Sequence[date]
 ) -> list[date]:
     """
     Days ``pledge_stat`` may hold a snapshot for.
@@ -4033,7 +4061,7 @@ def _weekly_snapshot_dates(
     open day, so ``pledge_report_date`` and its Friday rule would miss it.
     """
     days = sorted(set(trade_dates))
-    open_days = control_store.list_trading_days(days[0], days[-1] + timedelta(days=7))
+    open_days = reference_store.list_trading_days(days[0], days[-1] + timedelta(days=7))
     if not open_days:
         return days
     keep: list[date] = []
@@ -4054,14 +4082,15 @@ def _weekly_snapshot_dates(
 def fetch_corp_equity_pledge_weekly_dates(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     trade_dates: Sequence[date],
 ) -> pl.DataFrame:
     """Fetch weekly ``pledge_stat`` disclosures into ``corp_equity_pledge_weekly``."""
-    inst_df = _instrument_lookup_df(control_store).select("ts_code", "instrument_id")
+    inst_df = _instrument_lookup_df(reference_store).select("ts_code", "instrument_id")
     if inst_df.is_empty() or not trade_dates:
         return empty_lake_frame("corp_equity_pledge_weekly")
-    snapshot_dates = _weekly_snapshot_dates(control_store, trade_dates)
+    snapshot_dates = _weekly_snapshot_dates(reference_store, trade_dates)
     if not snapshot_dates:
         return empty_lake_frame("corp_equity_pledge_weekly")
     raw_all = _collect_daily_parts(
@@ -4073,7 +4102,7 @@ def fetch_corp_equity_pledge_weekly_dates(
         options=_DailyCollectOptions(
             date_param="end_date",
             auxiliary_permission_degradable=True,
-            control_store=control_store,
+            catalog_store=catalog_store,
             dataset_key="corp_equity_pledge_weekly",
         ),
     )
@@ -4084,7 +4113,7 @@ def fetch_corp_equity_pledge_weekly_dates(
             pl.col("ts_code").cast(pl.String),
             _date_expr("end_date").alias("trade_date"),
         ).drop_nulls(subset=["ts_code", "trade_date"]),
-        control_store=control_store,
+        reference_store=reference_store,
         inst_df=inst_df,
         dataset_key="corp_equity_pledge_weekly",
     )
@@ -4108,7 +4137,8 @@ def fetch_corp_equity_pledge_weekly_dates(
 def _fetch_margin_secs_eligible_keys(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     inst_df: pl.DataFrame,
     trade_dates: Sequence[date],
 ) -> pl.DataFrame:
@@ -4130,7 +4160,7 @@ def _fetch_margin_secs_eligible_keys(
         sorted(set(trade_dates)),
         options=_DailyCollectOptions(
             auxiliary_permission_degradable=True,
-            control_store=control_store,
+            catalog_store=catalog_store,
             dataset_key="eq_margin_daily",
         ),
     )
@@ -4141,7 +4171,7 @@ def _fetch_margin_secs_eligible_keys(
             pl.col("ts_code").cast(pl.String),
             _date_expr("trade_date").alias("trade_date"),
         ).drop_nulls(subset=["ts_code", "trade_date"]),
-        control_store=control_store,
+        reference_store=reference_store,
         inst_df=inst_df,
         dataset_key="eq_margin_daily",
     )
@@ -4158,12 +4188,13 @@ def _fetch_margin_secs_eligible_keys(
 def fetch_eq_margin_daily_dates(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     trade_dates: Sequence[date],
     margin_secs_dates: Sequence[date] = (),
 ) -> pl.DataFrame:
     """Fetch ``margin_detail`` + optional ``margin_secs`` into ``eq_margin_daily``."""
-    inst_df = _instrument_lookup_df(control_store).select("ts_code", "instrument_id")
+    inst_df = _instrument_lookup_df(reference_store).select("ts_code", "instrument_id")
     if inst_df.is_empty() or (not trade_dates and not margin_secs_dates):
         return empty_lake_frame("eq_margin_daily")
 
@@ -4175,7 +4206,7 @@ def fetch_eq_margin_daily_dates(
             "ts_code,trade_date,rzye,rqye,rzmre,rzche,rqyl,rqmcl,rzrqye",
             trade_dates,
             options=_DailyCollectOptions(
-                control_store=control_store,
+                catalog_store=catalog_store,
                 dataset_key="eq_margin_daily",
             ),
         )
@@ -4185,7 +4216,7 @@ def fetch_eq_margin_daily_dates(
                     pl.col("ts_code").cast(pl.String),
                     _date_expr("trade_date").alias("trade_date"),
                 ).drop_nulls(subset=["ts_code", "trade_date"]),
-                control_store=control_store,
+                reference_store=reference_store,
                 inst_df=inst_df,
                 dataset_key="eq_margin_daily",
             )
@@ -4207,7 +4238,8 @@ def fetch_eq_margin_daily_dates(
     secs_df = (
         _fetch_margin_secs_eligible_keys(
             client=client,
-            control_store=control_store,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
             inst_df=inst_df,
             trade_dates=margin_secs_dates,
         )
@@ -4268,7 +4300,7 @@ def _fetch_share_float_window_bisect(
     *,
     win_start: date,
     win_end: date,
-    control_store: StateControlStore,
+    catalog_store: LakeCatalogStore | None = None,
 ) -> pl.DataFrame:
     """Fetch ``share_float`` range with recursive bisection on >= 5500-row cap."""
     part = worker.query(
@@ -4283,13 +4315,13 @@ def _fetch_share_float_window_bisect(
             worker,
             win_start=win_start,
             win_end=mid,
-            control_store=control_store,
+            catalog_store=catalog_store,
         )
         right = _fetch_share_float_window_bisect(
             worker,
             win_start=mid + timedelta(days=1),
             win_end=win_end,
-            control_store=control_store,
+            catalog_store=catalog_store,
         )
         non_empty = [df for df in (left, right) if not df.is_empty()]
         return (
@@ -4304,27 +4336,28 @@ def _fetch_share_float_window_bisect(
             part.height,
             _SHARE_FLOAT_SINGLE_DAY_ALERT_ROWS,
         )
-        control_store.record_dq_anomaly(
-            DQAnomalyInput(
-                dataset_key="corp_share_unlock_events",
-                trade_date=win_start,
-                severity="L3_DEGRADE_WITH_BADGE",
-                rule_code="SHARE_FLOAT_SINGLE_DAY_CAP_WARNING",
-                reason=(
-                    f"share_float single-day response on {win_start.isoformat()} "
-                    f"returned {part.height} rows "
-                    f"(>= {_SHARE_FLOAT_SINGLE_DAY_ALERT_ROWS})"
-                ),
-                disposition="open",
+        if catalog_store is not None:
+            catalog_store.record_dq_anomaly(
+                DQAnomalyInput(
+                    dataset_key="corp_share_unlock_events",
+                    trade_date=win_start,
+                    severity="L3_DEGRADE_WITH_BADGE",
+                    rule_code="SHARE_FLOAT_SINGLE_DAY_CAP_WARNING",
+                    reason=(
+                        f"share_float single-day response on {win_start.isoformat()} "
+                        f"returned {part.height} rows "
+                        f"(>= {_SHARE_FLOAT_SINGLE_DAY_ALERT_ROWS})"
+                    ),
+                    disposition="open",
+                )
             )
-        )
     return part
 
 
 def _collect_share_float_raw(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    catalog_store: LakeCatalogStore | None = None,
     start_date: date,
     end_date: date,
     by_ann_date: bool,
@@ -4364,7 +4397,7 @@ def _collect_share_float_raw(
                 worker,
                 win_start=win[0],
                 win_end=win[1],
-                control_store=control_store,
+                catalog_store=catalog_store,
             )
             if part.is_empty() or "float_date" not in part.columns:
                 return part
@@ -4379,10 +4412,11 @@ def _collect_share_float_raw(
     )
 
 
-def fetch_smart_share_float_range(
+def fetch_smart_share_float_range(  # noqa: PLR0913 — explicit split store/chunk fetcher params
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     start_date: date,
     end_date: date,
     by_ann_date: bool = False,
@@ -4401,14 +4435,14 @@ def fetch_smart_share_float_range(
     - Same-PK split rows on ``(instrument_id, ann_date, float_date, holder_name,
       share_type)`` are aggregated by summing ``float_share`` and ``float_ratio``.
     """
-    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty() or end_date < start_date:
         return empty_lake_frame("corp_share_unlock_events")
     raw = _collect_share_float_raw(
         client=client,
-        control_store=control_store,
+        catalog_store=catalog_store,
         start_date=start_date,
         end_date=end_date,
         by_ann_date=by_ann_date,
@@ -4422,7 +4456,7 @@ def fetch_smart_share_float_range(
             _date_expr("ann_date").alias("ann_date"),
             _date_expr("float_date").alias("unlock_date"),
         ).drop_nulls(subset=["ts_code", "ann_date", "unlock_date"]),
-        control_store=control_store,
+        reference_store=reference_store,
         inst_df=inst_df,
         dataset_key="corp_share_unlock_events",
     )
@@ -4478,7 +4512,8 @@ def fetch_smart_share_float_range(
 def fetch_smart_repurchase_range(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     start_date: date,
     end_date: date,
 ) -> pl.DataFrame:
@@ -4492,7 +4527,7 @@ def fetch_smart_repurchase_range(
     - Deduplicates on
       ``(instrument_id, ann_date, stage, cutoff_date, expiration_date)``.
     """
-    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
@@ -4514,7 +4549,7 @@ def fetch_smart_repurchase_range(
             _date_expr("end_date").alias("cutoff_date"),
             _date_expr("exp_date").alias("expiration_date"),
         ).drop_nulls(subset=["ts_code", "ann_date"]),
-        control_store=control_store,
+        reference_store=reference_store,
         inst_df=inst_df,
         dataset_key="corp_repurchase_events",
     )
@@ -4527,19 +4562,20 @@ def fetch_smart_repurchase_range(
             future_rows.height,
             end_date.isoformat(),
         )
-        control_store.record_dq_anomaly(
-            DQAnomalyInput(
-                dataset_key="corp_repurchase_events",
-                trade_date=end_date,
-                severity="L2_QUARANTINE_ROW",
-                rule_code="REPURCHASE_FUTURE_ANN_DATE",
-                reason=(
-                    f"Quarantined {future_rows.height} repurchase row(s) with "
-                    f"ann_date > fetch_date ({end_date.isoformat()})"
-                ),
-                disposition="open",
+        if catalog_store is not None:
+            catalog_store.record_dq_anomaly(
+                DQAnomalyInput(
+                    dataset_key="corp_repurchase_events",
+                    trade_date=end_date,
+                    severity="L2_QUARANTINE_ROW",
+                    rule_code="REPURCHASE_FUTURE_ANN_DATE",
+                    reason=(
+                        f"Quarantined {future_rows.height} repurchase row(s) with "
+                        f"ann_date > fetch_date ({end_date.isoformat()})"
+                    ),
+                    disposition="open",
+                )
             )
-        )
         merged = merged.filter(pl.col("ann_date") <= end_date)
     if merged.is_empty():
         return empty_lake_frame("corp_repurchase_events")
@@ -4584,7 +4620,8 @@ def _shape_ref_dividend(
     raw: pl.DataFrame,
     inst_df: pl.DataFrame,
     *,
-    control_store: StateControlStore | None = None,
+    reference_store: ReferenceReaderPort | None = None,
+    catalog_store: LakeCatalogStore | None = None,
 ) -> pl.DataFrame:
     """
     Align raw ``dividend`` rows to the 17-column / 10-PK lake schema (local-208 D1).
@@ -4598,10 +4635,11 @@ def _shape_ref_dividend(
     if raw.is_empty():
         return empty_lake_frame("corp_dividend_events")
     working = raw
-    if control_store is not None:
+    if reference_store is not None:
         working, _ = _normalize_ts_codes_with_aliases(
             working,
-            control_store=control_store,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
             inst_df=inst_df,
             dataset_key="corp_dividend_events",
         )
@@ -4670,7 +4708,7 @@ def _shape_ref_dividend(
 
 
 def ref_dividend_window_start(
-    control_store: StateControlStore, target_date: date
+    catalog_store: LakeCatalogStore, target_date: date
 ) -> date:
     """
     First natural ``imp_ann_date`` the daily dividend fetch reads for ``target_date``.
@@ -4683,7 +4721,7 @@ def ref_dividend_window_start(
     """
     rolling_start = target_date - timedelta(days=_DIVIDEND_IMP_LOOKBACK_DAYS - 1)
     last_success_target: date | None = None
-    for run in control_store.list_ingestion_runs(
+    for run in catalog_store.list_ingestion_runs(
         dataset_key="corp_dividend_events", limit=50
     ):
         if (
@@ -4702,7 +4740,8 @@ def ref_dividend_window_start(
 def fetch_ref_dividend_range(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     target_date: date,
     since: date | None = None,
 ) -> pl.DataFrame:
@@ -4715,7 +4754,7 @@ def fetch_ref_dividend_range(
     Calendar) while the partition writer replaces the fetched ``imp_ann_date``
     window to prevent rescheduled ghost rows.
     """
-    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
@@ -4739,13 +4778,16 @@ def fetch_ref_dividend_range(
             check_single_date=False,
         ),
     )
-    return _shape_ref_dividend(raw, inst_df, control_store=control_store)
+    return _shape_ref_dividend(
+        raw, inst_df, reference_store=reference_store, catalog_store=catalog_store
+    )
 
 
 def fetch_ref_dividend_history(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     start_date: date,
     end_date: date,
 ) -> pl.DataFrame:
@@ -4758,12 +4800,12 @@ def fetch_ref_dividend_history(
     would read as having no dividends, so it raises, and so does a failed day:
     the dataset never checkpoints with partial coverage.
     """
-    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
         return empty_lake_frame("corp_dividend_events")
-    days = control_store.list_trading_days(start_date, end_date)
+    days = reference_store.list_trading_days(start_date, end_date)
     if not days:
         raise LookupError(
             f"Trading calendar has no open day in [{start_date}, {end_date}]"
@@ -4778,7 +4820,9 @@ def fetch_ref_dividend_history(
             check_single_date=False,
         ),
     )
-    return _shape_ref_dividend(raw, inst_df, control_store=control_store)
+    return _shape_ref_dividend(
+        raw, inst_df, reference_store=reference_store, catalog_store=catalog_store
+    )
 
 
 _INDEX_MEMBER_FIELDS: Final[str] = (
@@ -4815,7 +4859,8 @@ def _normalize_industry_half_open_boundaries(frame: pl.DataFrame) -> pl.DataFram
 def fetch_ref_industry_member(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
 ) -> pl.DataFrame:
     """
     Fetch full historical + current SW L1/L2/L3 industry membership (PIT half-open).
@@ -4827,7 +4872,7 @@ def fetch_ref_industry_member(
     - Sorts ``effective_to.is_null()`` descending before PK deduplication on
       ``(instrument_id, l3_code, effective_from)`` so active records win.
     """
-    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
@@ -4852,7 +4897,7 @@ def fetch_ref_industry_member(
             _date_expr("in_date").alias("effective_from"),
             _date_expr("out_date").alias("effective_to"),
         ).drop_nulls(subset=["ts_code", "effective_from"]),
-        control_store=control_store,
+        reference_store=reference_store,
         inst_df=inst_df,
         dataset_key="ref_industry_membership_intervals",
     )
@@ -5011,7 +5056,7 @@ def _clean_smart_holder_frame(
     joined: pl.DataFrame,
     *,
     dataset_key: str,
-    control_store: StateControlStore,
+    catalog_store: LakeCatalogStore | None = None,
     target_date: date,
 ) -> pl.DataFrame:
     if dataset_key == "corp_insider_trade_events":
@@ -5046,18 +5091,19 @@ def _clean_smart_holder_frame(
                 dropped_count,
                 required_pk,
             )
-            control_store.record_dq_anomaly(
-                DQAnomalyInput(
-                    dataset_key=dataset_key,
-                    trade_date=target_date,
-                    severity="L3_DEGRADE_WITH_BADGE",
-                    rule_code="HOLDER_TRADE_MISSING_PK_DROPPED",
-                    reason=(
-                        f"Dropped {dropped_count} corp_insider_trade_events rows "
-                        f"missing required primary key fields {required_pk}"
-                    ),
+            if catalog_store is not None:
+                catalog_store.record_dq_anomaly(
+                    DQAnomalyInput(
+                        dataset_key=dataset_key,
+                        trade_date=target_date,
+                        severity="L3_DEGRADE_WITH_BADGE",
+                        rule_code="HOLDER_TRADE_MISSING_PK_DROPPED",
+                        reason=(
+                            f"Dropped {dropped_count} corp_insider_trade_events rows "
+                            f"missing required primary key fields {required_pk}"
+                        ),
+                    )
                 )
-            )
         if cleaned.is_empty():
             return empty_lake_frame(dataset_key)
         # Only drop verbatim full-row duplicates (same-page upstream echoes);
@@ -5077,8 +5123,10 @@ def _clean_smart_holder_frame(
                 drop_ratio * 100.0,
                 required_cols,
             )
-            if cleaned.is_empty() or drop_ratio > _HOLDER_NUMBER_MAX_SILENT_NULL_RATIO:
-                control_store.record_dq_anomaly(
+            if (
+                cleaned.is_empty() or drop_ratio > _HOLDER_NUMBER_MAX_SILENT_NULL_RATIO
+            ) and catalog_store is not None:
+                catalog_store.record_dq_anomaly(
                     DQAnomalyInput(
                         dataset_key=dataset_key,
                         trade_date=target_date,
@@ -5086,8 +5134,8 @@ def _clean_smart_holder_frame(
                         rule_code="HOLDER_NUMBER_EXCESSIVE_NULL_DROPPED",
                         reason=(
                             f"Dropped {dropped_count}/{joined.height} "
-                            f"({drop_ratio:.1%}) corp_holder_count_events rows missing "
-                            f"required columns {required_cols}"
+                            f"({drop_ratio:.1%}) corp_holder_count_events rows "
+                            f"missing required columns {required_cols}"
                         ),
                     )
                 )
@@ -5115,7 +5163,8 @@ def fetch_smart_holder_window(
     *,
     settings: DataSourceSettings,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     target_date: date,
     kind: str,
     lookback_days: int = 7,
@@ -5148,14 +5197,15 @@ def fetch_smart_holder_window(
     )
     if raw.is_empty() or "ts_code" not in raw.columns:
         return empty_lake_frame(dataset_key)
-    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
         return empty_lake_frame(dataset_key)
     normalized, _ = _normalize_ts_codes_with_aliases(
         raw,
-        control_store=control_store,
+        reference_store=reference_store,
+        catalog_store=catalog_store,
         inst_df=inst_df,
         dataset_key=dataset_key,
     )
@@ -5165,6 +5215,6 @@ def fetch_smart_holder_window(
     return _clean_smart_holder_frame(
         joined,
         dataset_key=dataset_key,
-        control_store=control_store,
+        catalog_store=catalog_store,
         target_date=target_date,
     )

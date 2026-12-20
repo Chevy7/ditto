@@ -54,7 +54,7 @@ from ditto_data.intraday_cache.protocols import (
     OrderBookLevel,
 )
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import StateControlStore
+from ditto_kernel.reference import ReferenceReaderPort
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 from fastapi import FastAPI
 from pydantic import BaseModel
@@ -500,14 +500,14 @@ def install_fixture_intraday_provider(
             bar_store: IntradayBarCacheStore,
             tick_store: IntradayTickCacheStore,
             live_store: EphemeralLiveStore,
-            control_store: StateControlStore,
+            reference_store: ReferenceReaderPort,
             lake_query: LakeQueryService,
         ) -> IntradayMarketQueryService:
             return IntradayMarketQueryService(
                 bar_store=bar_store,
                 tick_store=tick_store,
                 live_store=live_store,
-                control_store=control_store,
+                reference_store=reference_store,
                 lake_query=lake_query,
                 cst_clock=clock_fn,
             )
@@ -518,14 +518,14 @@ def install_fixture_intraday_provider(
             account_journal: AccountEventJournalPort,
             bar_store: IntradayBarCacheStore,
             tick_store: IntradayTickCacheStore,
-            control_store: StateControlStore,
+            reference_store: ReferenceReaderPort,
             lake_query: LakeQueryService,
         ) -> IntradayTcaQueryService:
             return IntradayTcaQueryService(
                 account_journal=account_journal,
                 bar_store=bar_store,
                 tick_store=tick_store,
-                control_store=control_store,
+                reference_store=reference_store,
                 lake_query=lake_query,
                 cst_clock=clock_fn,
             )
@@ -534,12 +534,12 @@ def install_fixture_intraday_provider(
         def pre_open_check_query_service(
             self,
             live_store: EphemeralLiveStore,
-            control_store: StateControlStore,
+            reference_store: ReferenceReaderPort,
             lake_query: LakeQueryService,
         ) -> PreOpenCheckQueryService:
             return PreOpenCheckQueryService(
                 live_store=live_store,
-                control_store=control_store,
+                reference_store=reference_store,
                 lake_query=lake_query,
                 cst_clock=clock_fn,
             )
@@ -548,11 +548,11 @@ def install_fixture_intraday_provider(
         def live_pulse_query_service(
             self,
             live_store: EphemeralLiveStore,
-            control_store: StateControlStore,
+            reference_store: ReferenceReaderPort,
         ) -> LivePulseQueryService:
             return LivePulseQueryService(
                 live_store=live_store,
-                control_store=control_store,
+                reference_store=reference_store,
                 cst_clock=clock_fn,
             )
 

@@ -209,17 +209,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         await typed_container.get(ObservabilityLifecycle)
 
         # 初始化配置（fail-fast 模式）
-        logger.info("Initializing configuration", event="config_init_start")
         coordinator: ConfigInitCoordinator = await typed_container.get(
             ConfigInitCoordinator
         )
         data_store_settings = await typed_container.get(data_store_settings_type())
-        # Providers 已经在容器中注册，无需手动注册
         try:
             coordinator.initialize(
                 scope=InitScope.STARTUP,
-                data_root=data_store_settings.data_root,
+                data_root=data_store_settings.resolved_state_root,
             )
+            data_store_settings.resolved_lake_root.mkdir(parents=True, exist_ok=True)
         except ConfigInitError as e:
             logger.error(
                 "Startup initialization failed",
@@ -231,7 +230,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         logger.info(
             "Configuration initialized",
             event="config_init_complete",
-            data_root=str(data_store_settings.data_root),
+            data_root=str(data_store_settings.resolved_data_root),
+            state_root=str(data_store_settings.resolved_state_root),
         )
 
         app.state.settings = await typed_container.get(Settings)

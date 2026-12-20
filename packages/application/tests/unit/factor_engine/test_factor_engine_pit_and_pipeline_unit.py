@@ -23,30 +23,33 @@ from ditto_application.factor_engine.pipeline import (
     PreprocessConfig,
 )
 from ditto_application.factor_engine.tradable_mask import TradableMaskConfig
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_features.evaluation.practical_diagnostics import (
     PracticalFactorDiagnostics,
 )
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 def _seed_mini_lake(
     tmp_path: Path, *, inject_future_sentinel: bool = False
-) -> tuple[LakeQueryService, StateControlStore]:
+) -> tuple[LakeQueryService, ReferenceStore, LakeCatalogStore]:
     lake_root = tmp_path / "lake"
     state_root = tmp_path / "state"
-    store = StateControlStore(state_root)
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    ref_store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
 
     # 30 trading days in 2025-01..02
     days = [date(2025, 1, 2) + timedelta(days=i) for i in range(30)]
-    store.upsert_trading_calendar("SSE", [(d, True) for d in days])
+    ref_store.upsert_trading_calendar("SSE", [(d, True) for d in days])
     inst_ids = list(range(1, 11))
-    store.upsert_instruments(
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=i,
@@ -271,8 +274,12 @@ def _seed_mini_lake(
     )
 
     reader = LakePartitionReader(lake_root=lake_root)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    return LakeQueryService(cache=cache, control_store=store), store
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    return (
+        LakeQueryService(cache=cache, reference_store=ref_store),
+        ref_store,
+        cat_store,
+    )
 
 
 @pytest.mark.pit
@@ -280,8 +287,12 @@ def test_cross_table_eq_fin_macro_future_sentinel_zero_leakage(tmp_path: Path) -
     """Future rows after QueryClock (and same-day FRED) yield identical results."""
     clean_dir = tmp_path / "clean"
     poison_dir = tmp_path / "poison"
-    clean_lake, clean_store = _seed_mini_lake(clean_dir, inject_future_sentinel=False)
-    poison_lake, poison_store = _seed_mini_lake(poison_dir, inject_future_sentinel=True)
+    clean_lake, clean_ref, clean_cat = _seed_mini_lake(
+        clean_dir, inject_future_sentinel=False
+    )
+    poison_lake, poison_ref, poison_cat = _seed_mini_lake(
+        poison_dir, inject_future_sentinel=True
+    )
 
     clock = QueryClock.post_close(date(2025, 1, 20))
     expr = (
@@ -313,12 +324,16 @@ def test_cross_table_eq_fin_macro_future_sentinel_zero_leakage(tmp_path: Path) -
 
     clean_svc = FactorLabService(
         panel_builder=FactorPanelBuilder(
-            lake_query=clean_lake, control_store=clean_store
+            lake_query=clean_lake,
+            reference_store=clean_ref,
+            catalog_store=clean_cat,
         )
     )
     poison_svc = FactorLabService(
         panel_builder=FactorPanelBuilder(
-            lake_query=poison_lake, control_store=poison_store
+            lake_query=poison_lake,
+            reference_store=poison_ref,
+            catalog_store=poison_cat,
         )
     )
 
@@ -342,17 +357,19 @@ def test_cross_table_eq_fin_macro_future_sentinel_zero_leakage(tmp_path: Path) -
 @pytest.mark.pit
 def test_etf_cross_table_future_sentinel_and_combiner_pipeline(tmp_path: Path) -> None:
     """ETF panel honors QueryClock future sentinel and emits Block 2 draft."""
-    clean_lake, clean_store = _seed_mini_lake(
+    clean_lake, clean_ref, clean_cat = _seed_mini_lake(
         tmp_path / "clean", inject_future_sentinel=False
     )
-    poison_lake, poison_store = _seed_mini_lake(
+    poison_lake, poison_ref, poison_cat = _seed_mini_lake(
         tmp_path / "poison", inject_future_sentinel=True
     )
     clock = QueryClock.post_close(date(2025, 1, 20))
 
-    clean_builder = FactorPanelBuilder(lake_query=clean_lake, control_store=clean_store)
+    clean_builder = FactorPanelBuilder(
+        lake_query=clean_lake, reference_store=clean_ref, catalog_store=clean_cat
+    )
     poison_builder = FactorPanelBuilder(
-        lake_query=poison_lake, control_store=poison_store
+        lake_query=poison_lake, reference_store=poison_ref, catalog_store=poison_cat
     )
 
     req = FactorEvaluationRequest(
@@ -397,9 +414,11 @@ def test_etf_cross_table_future_sentinel_and_combiner_pipeline(tmp_path: Path) -
 
 def test_factor_lab_schema_dictionary_and_presets(tmp_path: Path) -> None:
     """Schema dictionary exposes eq/fin/etf/macro fields, operators, & presets."""
-    lake, store = _seed_mini_lake(tmp_path / "dict")
+    lake, ref_store, cat_store = _seed_mini_lake(tmp_path / "dict")
     svc = FactorLabService(
-        panel_builder=FactorPanelBuilder(lake_query=lake, control_store=store)
+        panel_builder=FactorPanelBuilder(
+            lake_query=lake, reference_store=ref_store, catalog_store=cat_store
+        )
     )
     fields, ops = svc.get_schema_dictionary()
     namespaces = {f.namespace for f in fields}
@@ -431,7 +450,7 @@ def test_factor_lab_schema_dictionary_and_presets(tmp_path: Path) -> None:
 @pytest.mark.pit
 def test_qdii_etf_nav_lookahead_and_etf_one_word_limit_mask(tmp_path: Path) -> None:
     """Regressions #2 & #16: QDII future NAV masked; limit-up ETF flagged."""
-    lake, store = _seed_mini_lake(tmp_path / "qdii")
+    lake, ref_store, cat_store = _seed_mini_lake(tmp_path / "qdii")
     d0 = date(2025, 1, 2)
     d1 = date(2025, 1, 3)
     d2 = date(2025, 1, 6)
@@ -468,12 +487,14 @@ def test_qdii_etf_nav_lookahead_and_etf_one_word_limit_mask(tmp_path: Path) -> N
         }
     )
     writer = LakePartitionWriter(
-        lake_root=tmp_path / "qdii" / "lake", control_store=store
+        lake_root=tmp_path / "qdii" / "lake", catalog_store=cat_store
     )
     writer.write_partition("etf_bars_nav_daily", etf_df, partition_key="2025")
     lake._cache.invalidate()
 
-    builder = FactorPanelBuilder(lake_query=lake, control_store=store)
+    builder = FactorPanelBuilder(
+        lake_query=lake, reference_store=ref_store, catalog_store=cat_store
+    )
     panel = builder.build_panel(
         PanelBuildRequest(
             clock=QueryClock.post_close(date(2025, 1, 15)),
@@ -502,7 +523,7 @@ def test_historical_industry_switch_preserved_and_future_switch_excluded(
     tmp_path: Path,
 ) -> None:
     """Regression #3: pre-switch industry intervals survive at later clock."""
-    lake, store = _seed_mini_lake(tmp_path / "ind_hist")
+    lake, ref_store, cat_store = _seed_mini_lake(tmp_path / "ind_hist")
     ind_df = pl.DataFrame(
         {
             "instrument_id": [1, 1, 1],
@@ -525,12 +546,14 @@ def test_historical_industry_switch_preserved_and_future_switch_excluded(
         }
     )
     writer = LakePartitionWriter(
-        lake_root=tmp_path / "ind_hist" / "lake", control_store=store
+        lake_root=tmp_path / "ind_hist" / "lake", catalog_store=cat_store
     )
     writer.write_partition("ref_industry_membership_intervals", ind_df)
     lake._cache.invalidate()
 
-    builder = FactorPanelBuilder(lake_query=lake, control_store=store)
+    builder = FactorPanelBuilder(
+        lake_query=lake, reference_store=ref_store, catalog_store=cat_store
+    )
     panel = builder.build_panel(
         PanelBuildRequest(
             clock=QueryClock.post_close(date(2025, 1, 20)),
@@ -564,8 +587,10 @@ def test_combiner_let_binding_presets_compile_and_reject_invalid_names(
     )
     from ditto_features.expression.compiler import ExpressionCompiler
 
-    lake, store = _seed_mini_lake(tmp_path / "comb_let")
-    builder = FactorPanelBuilder(lake_query=lake, control_store=store)
+    lake, ref_store, cat_store = _seed_mini_lake(tmp_path / "comb_let")
+    builder = FactorPanelBuilder(
+        lake_query=lake, reference_store=ref_store, catalog_store=cat_store
+    )
     combiner = FactorCombinerService(panel_builder=builder)
     clock = QueryClock.post_close(date(2025, 1, 20))
 
@@ -639,8 +664,10 @@ def test_empty_optional_datasets_and_empty_allowed_boards_and_mask_before_eval(
         apply_tradable_mask,
     )
 
-    lake, store = _seed_mini_lake(tmp_path / "edges")
-    builder = FactorPanelBuilder(lake_query=lake, control_store=store)
+    lake, ref_store, cat_store = _seed_mini_lake(tmp_path / "edges")
+    builder = FactorPanelBuilder(
+        lake_query=lake, reference_store=ref_store, catalog_store=cat_store
+    )
     svc = FactorLabService(panel_builder=builder)
     clock = QueryClock.post_close(date(2025, 1, 20))
 
@@ -826,8 +853,10 @@ def test_panel_builder_load_benchmark_returns_and_empty_panel(
     tmp_path: Path,
 ) -> None:
     """Cover index/ETF/empty benchmark resolution and empty panel short-circuit."""
-    lake, store = _seed_mini_lake(tmp_path / "bench_lake")
-    builder = FactorPanelBuilder(lake_query=lake, control_store=store)
+    lake, ref_store, cat_store = _seed_mini_lake(tmp_path / "bench_lake")
+    builder = FactorPanelBuilder(
+        lake_query=lake, reference_store=ref_store, catalog_store=cat_store
+    )
     clock = QueryClock.post_close(date(2025, 1, 20))
 
     # Empty panel short-circuit for non-existent instrument
@@ -887,7 +916,7 @@ def test_panel_builder_load_benchmark_returns_and_empty_panel(
 
     # Index daily primary match path
     writer = LakePartitionWriter(
-        lake_root=tmp_path / "bench_lake" / "lake", control_store=store
+        lake_root=tmp_path / "bench_lake" / "lake", catalog_store=cat_store
     )
     idx_df = pl.DataFrame(
         {
@@ -926,11 +955,13 @@ def test_panel_builder_load_benchmark_returns_and_empty_panel(
     )
 
 
-def _write_gapping_index(tmp_path: Path, store: StateControlStore) -> None:
+def _write_gapping_index(tmp_path: Path, catalog_store: LakeCatalogStore) -> None:
     """A +0.1%-a-close index whose every open gaps 1% above the previous close."""
     days = [date(2025, 1, 2) + timedelta(days=i) for i in range(30)]
     closes = [3800.0 * 1.001**t for t in range(30)]
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    writer = LakePartitionWriter(
+        lake_root=tmp_path / "lake", catalog_store=catalog_store
+    )
     writer.write_partition(
         "idx_bars_daily",
         pl.DataFrame(
@@ -954,10 +985,12 @@ def _write_gapping_index(tmp_path: Path, store: StateControlStore) -> None:
 
 def test_benchmark_measures_an_open_entry_from_the_open(tmp_path: Path) -> None:
     """An open-entry benchmark spans open[t+1] -> close[t+h], like the factor itself."""
-    lake, store = _seed_mini_lake(tmp_path / "bench_open_lake")
-    _write_gapping_index(tmp_path / "bench_open_lake", store)
+    lake, ref_store, cat_store = _seed_mini_lake(tmp_path / "bench_open_lake")
+    _write_gapping_index(tmp_path / "bench_open_lake", cat_store)
     lake._cache.invalidate()
-    builder = FactorPanelBuilder(lake_query=lake, control_store=store)
+    builder = FactorPanelBuilder(
+        lake_query=lake, reference_store=ref_store, catalog_store=cat_store
+    )
     window: dict[str, Any] = {
         "clock": QueryClock.post_close(date(2025, 1, 20)),
         "benchmark_code": "000300.SH",
@@ -988,11 +1021,13 @@ def test_one_day_open_entry_request_is_answered_as_two_sessions_with_its_benchma
     tmp_path: Path,
 ) -> None:
     """1d and 2d open-entry requests are one computation, benchmark included."""
-    lake, store = _seed_mini_lake(tmp_path / "bench_effective_lake")
-    _write_gapping_index(tmp_path / "bench_effective_lake", store)
+    lake, ref_store, cat_store = _seed_mini_lake(tmp_path / "bench_effective_lake")
+    _write_gapping_index(tmp_path / "bench_effective_lake", cat_store)
     lake._cache.invalidate()
     svc = FactorLabService(
-        panel_builder=FactorPanelBuilder(lake_query=lake, control_store=store)
+        panel_builder=FactorPanelBuilder(
+            lake_query=lake, reference_store=ref_store, catalog_store=cat_store
+        )
     )
 
     def evaluate(

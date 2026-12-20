@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime
 from typing import Literal
 
 import polars as pl
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore, LakeCommitRecord
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader, PartitionPhysicalStats
 from ditto_data.lake.writer import (
@@ -18,7 +19,11 @@ from ditto_data.quality.lake_dq_gate import (
     EXPECTED_NON_NULL_SLAS,
     evaluate_non_null_slas,
 )
-from ditto_data.state.control_store import LakeCommitRecord, StateControlStore
+from ditto_data.reference.store import ReferenceStore
+from ditto_platform.foundation.db.sqlite_handle import (
+    DEFAULT_STATE_SQLITE_BUDGET_BYTES,
+    SQLiteSizeBudgetStatus,
+)
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupService,
 )
@@ -80,11 +85,13 @@ class DataLakeDoctorV2:
         self,
         *,
         lake_reader: LakePartitionReader,
-        control_store: StateControlStore,
+        catalog_store: LakeCatalogStore,
+        reference_store: ReferenceStore | None = None,
         backup_service: WorkstationBackupService | None = None,
     ) -> None:
         self._reader = lake_reader
-        self._store = control_store
+        self._store = catalog_store
+        self._reference_store = reference_store
         self._backup = backup_service
 
     def _scan_partition_locked(
@@ -262,6 +269,56 @@ class DataLakeDoctorV2:
             duration_ms=(time.monotonic() - t0) * 1000.0,
         )
 
+    def _run_sqlite_integrity_check(self) -> tuple[str, DoctorCheckItem]:
+        t0 = time.monotonic()
+        cat_integrity = self._store.integrity_check()
+        ref_integrity = (
+            self._reference_store.integrity_check()
+            if self._reference_store is not None
+            else "ok"
+        )
+        if cat_integrity == "ok" and ref_integrity == "ok":
+            integrity = "ok"
+        else:
+            parts: list[str] = []
+            if ref_integrity != "ok":
+                parts.append(f"reference.sqlite: {ref_integrity}")
+            if cat_integrity != "ok":
+                parts.append(f"lake_catalog.sqlite: {cat_integrity}")
+            integrity = "; ".join(parts)
+        return integrity, DoctorCheckItem(
+            name="sqlite_integrity",
+            status="pass" if integrity == "ok" else "fail",
+            detail=f"PRAGMA integrity_check = {integrity}",
+            duration_ms=(time.monotonic() - t0) * 1000.0,
+        )
+
+    def _run_sqlite_budget_check(
+        self,
+    ) -> tuple[SQLiteSizeBudgetStatus, DoctorCheckItem]:
+        t0 = time.monotonic()
+        cat_budget = self._store.check_size_budget()
+        ref_bytes = (
+            self._reference_store.check_size_budget().total_bytes
+            if self._reference_store is not None
+            else 0
+        )
+        total_bytes = cat_budget.total_bytes + ref_bytes
+        budget = SQLiteSizeBudgetStatus(
+            total_bytes=total_bytes,
+            budget_bytes=DEFAULT_STATE_SQLITE_BUDGET_BYTES,
+            within_budget=total_bytes < DEFAULT_STATE_SQLITE_BUDGET_BYTES,
+        )
+        return budget, DoctorCheckItem(
+            name="sqlite_size_budget",
+            status="pass" if budget.within_budget else "fail",
+            detail=(
+                f"{budget.total_bytes / (1024 * 1024):.2f} MB / "
+                f"{budget.budget_bytes / (1024 * 1024):.0f} MB"
+            ),
+            duration_ms=(time.monotonic() - t0) * 1000.0,
+        )
+
     def run(self, *, reconcile_catalog: bool = False) -> DoctorReport:
         """Execute all Tier 1 Parquet and Tier 2 SQLite integrity checks."""
         started = time.monotonic()
@@ -271,31 +328,12 @@ class DataLakeDoctorV2:
             checks.append(self._run_reconcile_check())
 
         # 1. SQLite integrity_check
-        t0 = time.monotonic()
-        integrity = self._store.integrity_check()
-        checks.append(
-            DoctorCheckItem(
-                name="sqlite_integrity",
-                status="pass" if integrity == "ok" else "fail",
-                detail=f"PRAGMA integrity_check = {integrity}",
-                duration_ms=(time.monotonic() - t0) * 1000.0,
-            )
-        )
+        integrity, integrity_check = self._run_sqlite_integrity_check()
+        checks.append(integrity_check)
 
         # 2. SQLite < 50MB size budget
-        t0 = time.monotonic()
-        budget = self._store.check_size_budget()
-        checks.append(
-            DoctorCheckItem(
-                name="sqlite_size_budget",
-                status="pass" if budget.within_budget else "fail",
-                detail=(
-                    f"{budget.total_bytes / (1024 * 1024):.2f} MB / "
-                    f"{budget.budget_bytes / (1024 * 1024):.0f} MB"
-                ),
-                duration_ms=(time.monotonic() - t0) * 1000.0,
-            )
-        )
+        budget, budget_check = self._run_sqlite_budget_check()
+        checks.append(budget_check)
 
         # 3. Latest workstation hot backup archive & receipt verification
         latest_backup_valid, backup_check = self._run_backup_check()

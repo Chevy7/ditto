@@ -14,9 +14,11 @@ from unittest.mock import MagicMock
 
 import polars as pl
 from ditto_application.lake_market import LakeMarketReader
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.market_types import AdjType
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel.query_clock import POST_CLOSE, QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 _FRIDAY = 5
 
@@ -255,11 +257,12 @@ def valuation_service(
         instruments=_build_instruments(bars, asset=asset, delist_dates=delist_dates),
         version_id=version_id,
     )
-    control_store = MagicMock(spec=StateControlStore)
-    control_store.list_instruments.side_effect = backend.list_instruments
+    reference_store = MagicMock(spec=ReferenceStore)
+    reference_store.list_instruments.side_effect = backend.list_instruments
 
     reader = MagicMock(spec=LakeMarketReader)
-    reader.control_store = control_store
+    reader.reference_store = reference_store
+    reader.catalog_store = MagicMock(spec=LakeCatalogStore)
     reader.version_id.side_effect = backend.version_id
     reader.calendar.side_effect = backend.calendar
     reader.open_trading_dates.side_effect = backend.open_trading_dates

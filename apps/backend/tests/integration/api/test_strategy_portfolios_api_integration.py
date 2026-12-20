@@ -19,8 +19,10 @@ from ditto_apps.api.app_metadata import BuildMetadata
 from ditto_apps.config.runtime import RuntimePaths
 from ditto_apps.openapi_contract import create_openapi_app
 from ditto_apps.registry.container import make_async_app_container
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import (
     Environment,
     ObservabilitySettings,
@@ -47,10 +49,10 @@ def _trading_days(start: date, count: int) -> list[date]:
 
 
 def _seed_lake(state_root: Path) -> list[date]:
-    state_dir = state_root / "state"
     lake_dir = state_root / "lake"
-    store = StateControlStore(state_dir)
-    writer = LakePartitionWriter(lake_root=lake_dir, control_store=store)
+    ref_store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
+    writer = LakePartitionWriter(lake_root=lake_dir, catalog_store=cat_store)
 
     days = _trading_days(date(2025, 2, 10), 45)
     open_set = set(days)
@@ -59,7 +61,7 @@ def _seed_lake(state_root: Path) -> list[date]:
     while cur <= days[-1]:
         cal_rows.append((cur, cur in open_set))
         cur += timedelta(days=1)
-    store.upsert_trading_calendar("SSE", cal_rows)
+    ref_store.upsert_trading_calendar("SSE", cal_rows)
 
     masters = [
         InstrumentMasterRow(
@@ -75,7 +77,7 @@ def _seed_lake(state_root: Path) -> list[date]:
         )
         for i in range(1, 5)
     ]
-    store.upsert_instruments(masters)
+    ref_store.upsert_instruments(masters)
 
     eq_rows: list[dict[str, object]] = []
     basic_rows: list[dict[str, object]] = []

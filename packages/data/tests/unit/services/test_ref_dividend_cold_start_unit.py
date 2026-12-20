@@ -10,10 +10,12 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import IngestionRunInput, LakeCatalogStore
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors import SourceFetchError
 from ditto_data.lake.schemas import empty_lake_frame
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.services import lake_v2_runtime
 from ditto_data.services._lake_v2_fetchers import (
     fetch_ref_dividend_history,
@@ -22,11 +24,7 @@ from ditto_data.services._lake_v2_fetchers import (
 )
 from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.state.control_store import (
-    IngestionRunInput,
-    InstrumentMasterRow,
-    StateControlStore,
-)
+from ditto_kernel.reference import InstrumentMasterRow
 
 _PENDING = {
     "ts_code": ["000001.SZ"],
@@ -81,8 +79,8 @@ class _NullClient:
         _ = exc
 
 
-def _store(tmp_path: Path) -> StateControlStore:
-    store = StateControlStore(tmp_path / "state")
+def _ref_store(tmp_path: Path) -> ReferenceStore:
+    store = ReferenceStore(tmp_path / "state")
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -123,7 +121,11 @@ def _store(tmp_path: Path) -> StateControlStore:
     return store
 
 
-def _seed_calendar(store: StateControlStore) -> None:
+def _catalog_store(tmp_path: Path) -> LakeCatalogStore:
+    return LakeCatalogStore(tmp_path / "state")
+
+
+def _seed_calendar(store: ReferenceStore) -> None:
     days: list[tuple[date, bool]] = []
     cur = date(2025, 12, 1)
     while cur <= date(2026, 12, 31):
@@ -132,7 +134,7 @@ def _seed_calendar(store: StateControlStore) -> None:
     store.upsert_trading_calendar("SSE", days)
 
 
-def _seed_watermark(store: StateControlStore, *, latest: date) -> None:
+def _seed_watermark(store: LakeCatalogStore, *, latest: date) -> None:
     with sqlite3.connect(store.db_path) as con:
         con.execute(
             "INSERT OR REPLACE INTO dataset_watermarks (dataset_key, wave, "
@@ -143,7 +145,7 @@ def _seed_watermark(store: StateControlStore, *, latest: date) -> None:
 
 
 def _seed_success_run(
-    store: StateControlStore, *, run_id: str, target_date: date
+    store: LakeCatalogStore, *, run_id: str, target_date: date
 ) -> None:
     store.record_ingestion_run(
         IngestionRunInput(
@@ -163,7 +165,7 @@ def _seed_success_run(
 def test_history_walks_ex_dates_and_keeps_only_dated_events(
     tmp_path: Path,
 ) -> None:
-    store = _store(tmp_path)
+    store = _ref_store(tmp_path)
     _seed_calendar(store)
 
     def handler(params: dict[str, Any]) -> pl.DataFrame:
@@ -177,7 +179,7 @@ def test_history_walks_ex_dates_and_keeps_only_dated_events(
     client = _RecordingClient(handler)
     out = fetch_ref_dividend_history(
         client=cast(TushareClient, client),
-        control_store=store,
+        reference_store=store,
         start_date=date(2026, 12, 21),
         end_date=date(2026, 12, 31),
     )
@@ -206,7 +208,7 @@ def test_history_without_a_calendar_raises_before_any_call(tmp_path: Path) -> No
     with pytest.raises(LookupError, match="no open day"):
         fetch_ref_dividend_history(
             client=cast(TushareClient, client),
-            control_store=_store(tmp_path),
+            reference_store=_ref_store(tmp_path),
             start_date=date(2026, 12, 21),
             end_date=date(2026, 12, 31),
         )
@@ -221,12 +223,12 @@ def test_a_failed_day_raises_instead_of_storing_the_other_days(
             raise SourceFetchError("upstream dropped the request", source="tushare")
         return pl.DataFrame(_IMPLEMENTED)
 
-    store = _store(tmp_path)
+    store = _ref_store(tmp_path)
     _seed_calendar(store)
     with pytest.raises(SourceFetchError, match="upstream dropped the request"):
         fetch_ref_dividend_history(
             client=cast(TushareClient, _RecordingClient(handler)),
-            control_store=store,
+            reference_store=store,
             start_date=date(2026, 12, 21),
             end_date=date(2026, 12, 31),
         )
@@ -236,7 +238,7 @@ def test_single_day_drops_announcements_without_ex_date(tmp_path: Path) -> None:
     client = _RecordingClient(lambda _params: pl.DataFrame(_PENDING))
     out = fetch_ref_dividend_range(
         client=cast(TushareClient, client),
-        control_store=_store(tmp_path),
+        reference_store=_ref_store(tmp_path),
         target_date=date(2026, 12, 17),
     )
     assert out.is_empty()
@@ -248,12 +250,12 @@ class TestDailyImpAnnWindow:
     def test_reads_every_natural_imp_ann_date_including_weekends(
         self, tmp_path: Path
     ) -> None:
-        store = _store(tmp_path)
+        store = _ref_store(tmp_path)
         _seed_calendar(store)
         client = _RecordingClient(lambda _params: pl.DataFrame())
         fetch_ref_dividend_range(
             client=cast(TushareClient, client),
-            control_store=store,
+            reference_store=store,
             target_date=date(2026, 12, 14),
             since=date(2026, 12, 12),
         )
@@ -271,7 +273,7 @@ class TestDailyImpAnnWindow:
         self, tmp_path: Path
     ) -> None:
         """D4(a) captures ex_date=12-25 immediately on imp_ann_date=12-17."""
-        store = _store(tmp_path)
+        store = _ref_store(tmp_path)
         _seed_calendar(store)
 
         def handler(params: dict[str, Any]) -> pl.DataFrame:
@@ -281,7 +283,7 @@ class TestDailyImpAnnWindow:
 
         out = fetch_ref_dividend_range(
             client=cast(TushareClient, _RecordingClient(handler)),
-            control_store=store,
+            reference_store=store,
             target_date=date(2026, 12, 18),
             since=date(2026, 12, 16),
         )
@@ -296,12 +298,12 @@ class TestDailyImpAnnWindow:
                 raise SourceFetchError("upstream dropped the request", source="tushare")
             return pl.DataFrame(_IMPLEMENTED)
 
-        store = _store(tmp_path)
+        store = _ref_store(tmp_path)
         _seed_calendar(store)
         with pytest.raises(SourceFetchError, match="upstream dropped the request"):
             fetch_ref_dividend_range(
                 client=cast(TushareClient, _RecordingClient(handler)),
-                control_store=store,
+                reference_store=store,
                 target_date=date(2026, 12, 14),
                 since=date(2026, 12, 12),
             )
@@ -311,7 +313,7 @@ def test_window_decoupled_from_stale_watermark_uses_30d_rolling_floor(
     tmp_path: Path,
 ) -> None:
     """PR-2 probe fix: off-season stale watermark does NOT trigger 100-day re-scan."""
-    store = _store(tmp_path)
+    store = _catalog_store(tmp_path)
     # Last actual dividend was 4 months ago (watermark stuck on 2026-08-10),
     # while Wave 2 succeeded yesterday (2026-12-13) with 0 new dividends.
     _seed_watermark(store, latest=date(2026, 8, 10))
@@ -323,22 +325,24 @@ def test_window_decoupled_from_stale_watermark_uses_30d_rolling_floor(
 
 def test_window_recovers_long_outage_from_last_successful_run(tmp_path: Path) -> None:
     """When offline > 30 days, cursor still catches up from last successful run."""
-    store = _store(tmp_path)
+    store = _catalog_store(tmp_path)
     _seed_success_run(store, run_id="run-old", target_date=date(2026, 10, 1))
     assert ref_dividend_window_start(store, date(2026, 12, 14)) == date(2026, 10, 2)
 
 
 def test_window_without_prior_run_uses_30_day_rolling_window(tmp_path: Path) -> None:
-    assert ref_dividend_window_start(_store(tmp_path), date(2026, 12, 14)) == date(
-        2026, 11, 15
+    assert ref_dividend_window_start(_catalog_store(tmp_path), date(2026, 12, 14)) == (
+        date(2026, 11, 15)
     )
 
 
 def test_window_after_partition_write_tracks_imp_ann_date_watermark(
     tmp_path: Path,
 ) -> None:
-    store = _store(tmp_path)
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    catalog_store = _catalog_store(tmp_path)
+    writer = LakePartitionWriter(
+        lake_root=tmp_path / "lake", catalog_store=catalog_store
+    )
     writer.write_partition(
         "corp_dividend_events",
         pl.DataFrame(
@@ -357,7 +361,7 @@ def test_window_after_partition_write_tracks_imp_ann_date_watermark(
         ),
         partition_key="all",
     )
-    watermark = store.get_watermark("corp_dividend_events")
+    watermark = catalog_store.get_watermark("corp_dividend_events")
     assert watermark is not None
     # D3: watermark date_column is imp_ann_date, not proposal ann_date.
     assert watermark.latest_business_date == date(2026, 12, 14)
@@ -377,14 +381,21 @@ def test_cold_start_dispatch_fetches_full_history(
         ),
     )
     fetchers = lake_v2_runtime.build_lake_v2_bootstrap_fetchers(
-        control_store=_store(tmp_path),
+        reference_store=_ref_store(tmp_path),
+        catalog_store=_catalog_store(tmp_path),
         cn_bond_provider=cast(CnBondYieldProvider, object()),
         source_settings=DataSourceSettings(tushare_token="tok"),
         start_year=2026,
         end_year=2026,
     )
     fetchers.yearly_dataset_fetcher("corp_dividend_events", 2026)
-    assert set(seen[0]) == {"client", "control_store", "start_date", "end_date"}
+    assert set(seen[0]) == {
+        "client",
+        "reference_store",
+        "catalog_store",
+        "start_date",
+        "end_date",
+    }
     assert seen[0]["start_date"] == date(2026, 1, 1)
     assert seen[0]["end_date"] == date(2026, 12, 18)
 
@@ -392,8 +403,9 @@ def test_cold_start_dispatch_fetches_full_history(
 def test_daily_wave_passes_window_start_and_sets_replace_window(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    store = _store(tmp_path)
-    _seed_success_run(store, run_id="run-prev", target_date=date(2026, 12, 11))
+    ref_store = _ref_store(tmp_path)
+    catalog_store = _catalog_store(tmp_path)
+    _seed_success_run(catalog_store, run_id="run-prev", target_date=date(2026, 12, 11))
     seen: list[dict[str, Any]] = []
     monkeypatch.setattr(lake_v2_runtime, "TushareClient", _NullClient)
     monkeypatch.setattr(
@@ -404,7 +416,8 @@ def test_daily_wave_passes_window_start_and_sets_replace_window(
         ),
     )
     handlers = lake_v2_runtime.build_lake_v2_wave_handlers(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=catalog_store,
         cn_bond_provider=cast(CnBondYieldProvider, object()),
         source_settings=DataSourceSettings(tushare_token="tok"),
     )

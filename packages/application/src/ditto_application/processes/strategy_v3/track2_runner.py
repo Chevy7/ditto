@@ -33,7 +33,6 @@ from ditto_backtest.vectorized.models import (
     VectorizedBacktestResult,
 )
 from ditto_data.services.market_types import AdjType
-from ditto_data.state.control_store import InstrumentMasterRow
 from ditto_execution.orders.book import OrderBook
 from ditto_execution.orders.journal import InMemoryOrderEventJournal
 from ditto_execution.planner import SimpleExecutionPlanner
@@ -48,6 +47,7 @@ from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_features.expression.diagnostics import ExpressionCompileError
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_kernel.strategy import ImpactModel
 from ditto_kernel.trading import FeeModel, InstrumentRules
 from ditto_portfolio.accounting import Account, CashBook
@@ -1418,7 +1418,7 @@ def _resolve_track2_roster(
     )
     def_id = spec.regime.defensive_asset_instrument_id
     if def_id is not None and all(row.instrument_id != def_id for row in rows):
-        def_row = lake_market.control_store.get_instrument(def_id)
+        def_row = lake_market.reference_store.get_instrument(def_id)
         if def_row is None:
             raise AppCommandError(
                 f"defensive_asset_instrument_id not in instrument master: {def_id}"
@@ -1480,7 +1480,7 @@ def _resolve_track2_calendar_bounds(
     start_date: date,
     cutoff: date,
 ) -> tuple[date, str]:
-    cal_min, cal_max = lake_market.control_store.calendar_bounds()
+    cal_min, cal_max = lake_market.reference_store.calendar_bounds()
     warmup_start_d = start_date - timedelta(days=45)
     if cal_min is not None and warmup_start_d < cal_min:
         warmup_start_d = cal_min
@@ -2153,7 +2153,7 @@ def run_strategy_v3_track2_isolated_snapshot(
         lake_market=lake_market,
         dual_speed=dual_speed,
     )
-    inst_codes = lake_market.control_store.get_ts_codes_by_ids(
+    inst_codes = lake_market.reference_store.get_ts_codes_by_ids(
         {int(f.instrument_id) for f in report.fill_log}
         | {int(g.instrument_id) for g in (report.order_execution_gaps or ())}
     )

@@ -7,11 +7,13 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 
 from dishka import Provider, Scope, provide
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings, DataStoreSettings
 from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.lake_v2_runtime import (
     WaveFetchBatch,
     build_equity_adj_refetcher_for_settings,
@@ -28,19 +30,19 @@ from ditto_data.services.lake_v2_runtime import (
     shared_tushare_wave_client,
 )
 from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
-from ditto_data.state.control_store import (
-    AlertPreferencesStorePort,
-    StateControlStore,
-    WorkstationResearchStatePort,
-    alert_preferences_for_root,
-    workstation_research_state_for_root,
-)
 from ditto_execution.contracts import (
     MarketWorkspaceStorePort,
     ResearchWorkspaceStorePort,
     SignalExecutionPlanStorePort,
 )
 from ditto_execution.paper.session import PaperSessionStorePort
+from ditto_execution.signal_vetoes import SignalVetoStorePort
+from ditto_features.custom_factors import (
+    CustomFactorStorePort,
+    ExternalAlphaSignalStorePort,
+)
+from ditto_kernel.reference import ReferenceReaderPort
+from ditto_platform.foundation import WorkstationDatabase
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupService,
 )
@@ -58,6 +60,7 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
 from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
+from ditto_strategy.trial_counter import StrategyTrialCounterStorePort
 
 from ditto_application.commands.account_ledger import ManualAccountCommandHandler
 from ditto_application.commands.signal_plans import ManualAccountCommandLedgerAdapter
@@ -73,6 +76,10 @@ from ditto_application.processes.alerts import (
     evaluate_lake_preopen_signal_anomalies,
     evaluate_upcoming_corporate_events_3d,
     summarize_wave2_signals,
+)
+from ditto_application.processes.alerts.preferences_store import (
+    AlertPreferencesStorePort,
+    SQLiteAlertPreferencesStore,
 )
 from ditto_application.processes.execution.backtest_process import (
     BacktestServiceOptions,
@@ -187,8 +194,9 @@ class ReviewCockpitRuntimeDeps:
 
     journal: AccountEventJournalPort
     lake_query: LakeQueryService
-    control_store: StateControlStore
-    workstation_state: WorkstationResearchStatePort
+    reference_store: ReferenceReaderPort
+    catalog_store: LakeCatalogStore
+    veto_store: SignalVetoStorePort
     strategy_store: SQLiteStrategySpecV3Store
     signal_store: SQLiteEodSignalV3Store
     factor_lab: FactorLabService
@@ -205,7 +213,7 @@ class LiveBacktestDriftRuntimeDeps:
 
 def _resolve_priority_audit_ts_codes(
     signal_context: WaveSchedulerSignalContext,
-    store: StateControlStore,
+    reference_store: ReferenceReaderPort,
 ) -> tuple[str, ...]:
     """Collect current held + watchlist ``ts_code``s for weekly eltdx sampling."""
     iids: set[int] = set()
@@ -240,7 +248,7 @@ def _resolve_priority_audit_ts_codes(
         sorted(
             {
                 row.ts_code
-                for row in store.list_instruments()
+                for row in reference_store.list_instruments()
                 if int(row.instrument_id) in iids and row.ts_code
             }
         )
@@ -275,22 +283,27 @@ class AppLakeV2Provider(Provider):
     def lake_market_reader(
         self,
         lake_query: LakeQueryService,
-        store: StateControlStore,
+        reference_store: ReferenceReaderPort,
+        catalog_store: LakeCatalogStore,
     ) -> LakeMarketReader:
         """Provide the unified QueryClock-enforced Lake v2 market reader."""
-        return LakeMarketReader(lake_query=lake_query, control_store=store)
+        return LakeMarketReader(
+            lake_query=lake_query,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
+        )
 
     @provide
     def operate_paper_session(
         self,
         paper_store: PaperSessionStorePort,
         account_journal: AccountEventJournalPort,
-        store: StateControlStore,
+        reference_store: ReferenceReaderPort,
     ) -> OperatePaperSession:
         """Override OperatePaperSession to embed immutable ``ts_code`` on new fills."""
 
         def _lookup_ts_code(instrument_id: int) -> str | None:
-            record = store.get_instrument(instrument_id)
+            record = reference_store.get_instrument(instrument_id)
             return record.ts_code if record is not None else None
 
         return OperatePaperSession(
@@ -302,29 +315,24 @@ class AppLakeV2Provider(Provider):
     @provide
     def alert_preferences_store(
         self,
-        store: StateControlStore,
+        workstation_db: WorkstationDatabase,
     ) -> AlertPreferencesStorePort:
-        """Default alert preferences binding (pooled in workstation.sqlite at root)."""
-        return alert_preferences_for_root(store.state_root)
-
-    @provide
-    def workstation_research_state_store(
-        self,
-        store: StateControlStore,
-    ) -> WorkstationResearchStatePort:
-        """Default repatriated research/veto store (pooled in app composition root)."""
-        return workstation_research_state_for_root(store.state_root)
+        """Bind alert preferences store to ``workstation.sqlite``."""
+        store = SQLiteAlertPreferencesStore(workstation_db.pool)
+        if not workstation_db.schema_initialized:
+            store.init_schema()
+        return store
 
     @provide
     def tiered_alert_service(
         self,
-        store: StateControlStore,
+        catalog_store: LakeCatalogStore,
         alert_preferences_store: AlertPreferencesStorePort,
         alert_transport: AlertChannelTransport,
     ) -> TieredAlertService:
         """Provide the Q11 macOS + email dual-channel tiered alert engine."""
         return TieredAlertService(
-            control_store=store,
+            catalog_store=catalog_store,
             preferences_store=alert_preferences_store,
             transport=alert_transport,
         )
@@ -341,7 +349,7 @@ class AppLakeV2Provider(Provider):
     def scheduler_alert_evaluators(
         self,
         signal_store: SQLiteEodSignalV3Store,
-        store: StateControlStore,
+        reference_store: ReferenceReaderPort,
         lake_query: LakeQueryService,
         account_journal: AccountEventJournalPort,
     ) -> SchedulerAlertEvaluators:
@@ -353,11 +361,11 @@ class AppLakeV2Provider(Provider):
             ),
             preopen_auction=lambda d: evaluate_lake_preopen_signal_anomalies(
                 signal_store=signal_store,
-                control_store=store,
+                reference_store=reference_store,
                 trade_date=d,
             ),
             corporate_events_3d=lambda d: evaluate_upcoming_corporate_events_3d(
-                control_store=store,
+                reference_store=reference_store,
                 lake_query=lake_query,
                 account_journal=account_journal,
                 trade_date=d,
@@ -367,17 +375,19 @@ class AppLakeV2Provider(Provider):
     @provide
     def workstation_backup_service(
         self,
-        store: StateControlStore,
+        reference_store: ReferenceStore,
+        catalog_store: LakeCatalogStore,
         data_store_settings: DataStoreSettings,
         alert_service: TieredAlertService | None = None,
     ) -> WorkstationBackupService:
         """Provide the single unified tiered workstation hot-backup service."""
         return WorkstationBackupService(
-            state_root=data_store_settings.data_root,
+            state_root=data_store_settings.resolved_state_root,
+            lake_root=data_store_settings.resolved_lake_root,
             db_paths={
                 "workstation": data_store_settings.resolved_workstation_sqlite_path,
-                "reference": store.reference_db_path,
-                "lake_catalog": store.catalog_db_path,
+                "reference": reference_store.db_path,
+                "lake_catalog": catalog_store.db_path,
             },
             on_failure_alert=(
                 alert_service.on_backup_failure if alert_service is not None else None
@@ -388,26 +398,30 @@ class AppLakeV2Provider(Provider):
     def data_lake_doctor(
         self,
         lake_reader: LakePartitionReader,
-        store: StateControlStore,
+        reference_store: ReferenceStore,
+        catalog_store: LakeCatalogStore,
         backup: WorkstationBackupService,
     ) -> DataLakeDoctorV2:
         """Provide fast (<30s) Parquet + SQLite + Backup health inspector."""
         return DataLakeDoctorV2(
             lake_reader=lake_reader,
-            control_store=store,
+            catalog_store=catalog_store,
+            reference_store=reference_store,
             backup_service=backup,
         )
 
     @provide
     def wave_catchup_probe(
         self,
-        store: StateControlStore,
+        reference_store: ReferenceReaderPort,
+        catalog_store: LakeCatalogStore,
         data_store_settings: DataStoreSettings,
     ) -> WaveCatchupProbe:
         """Provide read-only trading-calendar & watermark wave catch-up probe."""
         return WaveCatchupProbe(
-            control_store=store,
-            state_root=data_store_settings.data_root,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
+            state_root=data_store_settings.resolved_state_root,
         )
 
     @provide
@@ -456,7 +470,8 @@ class AppLakeV2Provider(Provider):
     @provide
     def data_lake_wave_scheduler(
         self,
-        store: StateControlStore,
+        reference_store: ReferenceStore,
+        catalog_store: LakeCatalogStore,
         writer: LakePartitionWriter,
         lake_reader: LakePartitionReader,
         backup: WorkstationBackupService,
@@ -465,7 +480,8 @@ class AppLakeV2Provider(Provider):
     ) -> DataLakeWaveScheduler:
         """Provide decoupled 4-wave Data Layer v2 scheduler with Tier 1/2 gate."""
         raw_handlers = build_lake_v2_wave_handlers(
-            control_store=store,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
             cn_bond_provider=wave_sources.cn_bond_provider,
             source_settings=wave_sources.source_settings,
             lake_reader=lake_reader,
@@ -516,7 +532,8 @@ class AppLakeV2Provider(Provider):
         on_refresh_master = (
             (
                 lambda _d: refresh_instrument_master_and_aliases(
-                    control_store=store,
+                    reference_store=reference_store,
+                    catalog_store=catalog_store,
                     source_settings=wave_sources.source_settings,
                 )
             )
@@ -525,22 +542,23 @@ class AppLakeV2Provider(Provider):
         )
         weekly_reconciler = build_weekly_dividend_reconciler(
             lake_reader=lake_reader,
-            control_store=store,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
             capital_change_fetcher=wave_sources.capital_change_fetcher,
         )
         weekly_dual_source_auditor = build_weekly_dual_source_auditor(
             lake_reader=lake_reader,
-            control_store=store,
+            catalog_store=catalog_store,
             eltdx_adapter=wave_sources.capital_change_fetcher,
             source_settings=wave_sources.source_settings,
             priority_ts_codes_provider=lambda: _resolve_priority_audit_ts_codes(
-                signal_context, store
+                signal_context, reference_store
             ),
         )
         on_monthly_calendar_refresh = (
             (
                 lambda d: refresh_trading_calendar(
-                    control_store=store,
+                    reference_store=reference_store,
                     source_settings=wave_sources.source_settings,
                     target_date=d,
                 )
@@ -552,25 +570,30 @@ class AppLakeV2Provider(Provider):
             cn_bond_provider=wave_sources.cn_bond_provider,
             source_settings=wave_sources.source_settings,
             lake_reader=lake_reader,
-            control_store=store,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
         )
         raw_wave4_handlers = build_lake_v2_wave4_handlers(
-            control_store=store,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
             source_settings=wave_sources.source_settings,
             lake_reader=lake_reader,
         )
         raw_weekly_handlers = build_lake_v2_weekly_handlers(
-            control_store=store,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
             source_settings=wave_sources.source_settings,
         )
         raw_monthly_handlers = build_lake_v2_monthly_handlers(
-            control_store=store,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
             source_settings=wave_sources.source_settings,
             lake_reader=lake_reader,
         )
 
         return DataLakeWaveScheduler(
-            control_store=store,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
             lake_writer=writer,
             lake_reader=lake_reader,
             backup_service=backup,
@@ -636,14 +659,16 @@ class AppLakeV2Provider(Provider):
     @provide
     def system_data_health_query(
         self,
-        store: StateControlStore,
+        reference_store: ReferenceStore,
+        catalog_store: LakeCatalogStore,
         fallback_guard: FuyaoEmergencyFallbackGuard,
         source_settings: DataSourceSettings,
         lake_reader: LakePartitionReader,
     ) -> SystemDataHealthQueryService:
         """Provide read-only System v2 data health query service."""
         return SystemDataHealthQueryService(
-            control_store=store,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
             fallback_guard=fallback_guard,
             tushare_configured=bool(source_settings.tushare_token),
             fred_configured=bool(source_settings.fred_api_key),
@@ -666,7 +691,8 @@ class AppLakeV2Provider(Provider):
     def today_summary_query(
         self,
         lake_query: LakeQueryService,
-        store: StateControlStore,
+        reference_store: ReferenceReaderPort,
+        catalog_store: LakeCatalogStore,
         account_journal: AccountEventJournalPort,
         strategy_run_store: StrategyRunLifecycleStore,
         strategy_artifacts: StrategyArtifactService,
@@ -675,7 +701,8 @@ class AppLakeV2Provider(Provider):
         """Provide Today Workspace v2 summary query service."""
         return TodaySummaryQueryService(
             lake_query=lake_query,
-            control_store=store,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
             account_journal=account_journal,
             strategy_run_store=strategy_run_store,
             strategy_artifacts=strategy_artifacts,
@@ -686,13 +713,15 @@ class AppLakeV2Provider(Provider):
     def markets_v2_query(
         self,
         lake_query: LakeQueryService,
-        store: StateControlStore,
+        reference_store: ReferenceReaderPort,
+        catalog_store: LakeCatalogStore,
         lake_reader: LakePartitionReader,
     ) -> MarketsV2QueryService:
         """Provide Markets v2 macro quadrants, industry heatmap, and ETF rotation."""
         return MarketsV2QueryService(
             lake_query=lake_query,
-            control_store=store,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
             lake_reader=lake_reader,
         )
 
@@ -700,38 +729,44 @@ class AppLakeV2Provider(Provider):
     def instrument_risk_profile_query(
         self,
         lake_query: LakeQueryService,
-        store: StateControlStore,
+        reference_store: ReferenceReaderPort,
+        catalog_store: LakeCatalogStore,
     ) -> InstrumentRiskProfileQueryService:
         """Provide per-instrument risk profile and event calendar query service."""
         return InstrumentRiskProfileQueryService(
             lake_query=lake_query,
-            control_store=store,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
         )
 
     @provide
     def factor_panel_builder(
         self,
         lake_query: LakeQueryService,
-        store: StateControlStore,
-        workstation_state: WorkstationResearchStatePort,
+        reference_store: ReferenceReaderPort,
+        catalog_store: LakeCatalogStore,
+        external_signal_store: ExternalAlphaSignalStorePort,
     ) -> FactorPanelBuilder:
         """Provide PIT-safe in-memory Lake v2 factor panel builder."""
         return FactorPanelBuilder(
             lake_query=lake_query,
-            control_store=store,
-            workstation_state=workstation_state,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
+            external_signal_store=external_signal_store,
         )
 
     @provide
     def factor_lab_service(
         self,
         panel_builder: FactorPanelBuilder,
-        workstation_state: WorkstationResearchStatePort,
+        custom_factor_store: CustomFactorStorePort,
+        external_signal_store: ExternalAlphaSignalStorePort,
     ) -> FactorLabService:
         """Provide in-memory Factor Lab evaluation & correlation service."""
         return FactorLabService(
             panel_builder=panel_builder,
-            workstation_state=workstation_state,
+            custom_factor_store=custom_factor_store,
+            external_signal_store=external_signal_store,
         )
 
     @provide
@@ -746,15 +781,15 @@ class AppLakeV2Provider(Provider):
     def dual_speed_backtest_service(
         self,
         panel_builder: FactorPanelBuilder,
-        store: StateControlStore,
-        workstation_state: WorkstationResearchStatePort,
+        trial_counter_store: StrategyTrialCounterStorePort,
+        data_store_settings: DataStoreSettings,
         validation: ValidationToolsPort,
     ) -> DualSpeedBacktestService:
         """Provide Track 1 screening, 2D sweep, walk-forward, capacity & DSR service."""
         return DualSpeedBacktestService(
             panel_builder=panel_builder,
-            control_store=store,
-            workstation_state=workstation_state,
+            trial_counter_store=trial_counter_store,
+            state_root=data_store_settings.resolved_state_root,
             validation=validation,
         )
 
@@ -777,7 +812,7 @@ class AppLakeV2Provider(Provider):
         self,
         strategy_store: SQLiteStrategySpecV3Store,
         signal_store: SQLiteEodSignalV3Store,
-        store: StateControlStore,
+        reference_store: ReferenceReaderPort,
         paper_store: PaperSessionStorePort,
         account_journal: AccountEventJournalPort,
         portfolio_store: SQLiteStrategyPortfolioStore,
@@ -786,7 +821,7 @@ class AppLakeV2Provider(Provider):
         return Wave2AutomationStores(
             strategy_store=strategy_store,
             signal_store=signal_store,
-            control_store=store,
+            reference_store=reference_store,
             paper_store=paper_store,
             account_journal=account_journal,
             portfolio_store=portfolio_store,
@@ -857,7 +892,7 @@ class AppLakeV2Provider(Provider):
         dual_speed: DualSpeedBacktestService,
         lake_market: LakeMarketReader,
         backtest_services: BacktestServiceOptions,
-        store: StateControlStore,
+        reference_store: ReferenceReaderPort,
         paper_store: PaperSessionStorePort,
         account_journal: AccountEventJournalPort,
     ) -> StrategyV3Service:
@@ -868,7 +903,7 @@ class AppLakeV2Provider(Provider):
             runtime=StrategyV3RuntimeDeps(
                 lake_market=lake_market,
                 backtest_services=backtest_services,
-                control_store=store,
+                reference_store=reference_store,
                 paper_store=paper_store,
                 account_journal=account_journal,
             ),
@@ -880,7 +915,7 @@ class AppLakeV2Provider(Provider):
         portfolio_store: SQLiteStrategyPortfolioStore,
         strategy_store: SQLiteStrategySpecV3Store,
         signal_store: SQLiteEodSignalV3Store,
-        store: StateControlStore,
+        reference_store: ReferenceReaderPort,
         lake_query: LakeQueryService,
         strategy_v3_service: StrategyV3Service,
         wave2_automation: Wave2EodSignalAutomation,
@@ -891,7 +926,7 @@ class AppLakeV2Provider(Provider):
                 portfolio_store=portfolio_store,
                 strategy_store=strategy_store,
                 signal_store=signal_store,
-                control_store=store,
+                reference_store=reference_store,
                 lake_query=lake_query,
                 strategy_v3_service=strategy_v3_service,
                 wave2_automation=wave2_automation,
@@ -904,14 +939,14 @@ class AppLakeV2Provider(Provider):
         screener_store: SQLiteScreenerV2Store,
         strategy_store: SQLiteStrategySpecV3Store,
         panel_builder: FactorPanelBuilder,
-        store: StateControlStore,
+        reference_store: ReferenceReaderPort,
     ) -> ScreenerV2Service:
         """Provide Block 1+2 Screener v2 runner, daily change list & draft converter."""
         return ScreenerV2Service(
             screener_store=screener_store,
             strategy_store=strategy_store,
             panel_builder=panel_builder,
-            control_store=store,
+            reference_store=reference_store,
         )
 
     @provide
@@ -919,8 +954,8 @@ class AppLakeV2Provider(Provider):
         self,
         strategy_store: SQLiteStrategySpecV3Store,
         signal_store: SQLiteEodSignalV3Store,
-        store: StateControlStore,
-        workstation_state: WorkstationResearchStatePort,
+        reference_store: ReferenceReaderPort,
+        veto_store: SignalVetoStorePort,
         account_journal: AccountEventJournalPort,
         lake_query: LakeQueryService,
     ) -> SignalsV2QueryService:
@@ -928,8 +963,8 @@ class AppLakeV2Provider(Provider):
         return SignalsV2QueryService(
             strategy_store=strategy_store,
             signal_store=signal_store,
-            control_store=store,
-            workstation_state=workstation_state,
+            reference_store=reference_store,
+            veto_store=veto_store,
             account_journal=account_journal,
             lake_query=lake_query,
         )
@@ -937,14 +972,10 @@ class AppLakeV2Provider(Provider):
     @provide
     def signal_veto_command_handler(
         self,
-        store: StateControlStore,
-        workstation_state: WorkstationResearchStatePort,
+        veto_store: SignalVetoStorePort,
     ) -> SignalVetoCommandHandler:
         """Provide PA/ICT/Wyckoff signal veto persistence handler."""
-        return SignalVetoCommandHandler(
-            control_store=store,
-            workstation_state=workstation_state,
-        )
+        return SignalVetoCommandHandler(veto_store=veto_store)
 
     @provide
     def manual_ledger_mutation_port(
@@ -959,12 +990,13 @@ class AppLakeV2Provider(Provider):
         )
 
     @provide
-    def review_cockpit_runtime_deps(
+    def review_cockpit_runtime_deps(  # noqa: PLR0913 — dishka 依赖注入聚合端口
         self,
         account_journal: AccountEventJournalPort,
         lake_query: LakeQueryService,
-        store: StateControlStore,
-        workstation_state: WorkstationResearchStatePort,
+        reference_store: ReferenceReaderPort,
+        catalog_store: LakeCatalogStore,
+        veto_store: SignalVetoStorePort,
         strategy_store: SQLiteStrategySpecV3Store,
         signal_store: SQLiteEodSignalV3Store,
         factor_lab: FactorLabService,
@@ -973,8 +1005,9 @@ class AppLakeV2Provider(Provider):
         return ReviewCockpitRuntimeDeps(
             journal=account_journal,
             lake_query=lake_query,
-            control_store=store,
-            workstation_state=workstation_state,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
+            veto_store=veto_store,
             strategy_store=strategy_store,
             signal_store=signal_store,
             factor_lab=factor_lab,
@@ -1025,16 +1058,14 @@ class AppLakeV2Provider(Provider):
         self,
         store: SignalExecutionPlanStorePort,
         manual_ledger: ManualLedgerMutationPort,
-        control_store: StateControlStore,
-        workstation_state: WorkstationResearchStatePort,
+        veto_store: SignalVetoStorePort,
     ) -> SignalExecutionPlanService:
         """Provide multi-fill signal execution plan orchestrator."""
         return SignalExecutionPlanService(
             store=store,
             manual_ledger=manual_ledger,
             clock=lambda: datetime.now(UTC),
-            control_store=control_store,
-            workstation_state=workstation_state,
+            veto_store=veto_store,
         )
 
     @provide
@@ -1043,14 +1074,14 @@ class AppLakeV2Provider(Provider):
         backtest_query: BacktestQueryFacade,
         math_port: ResearchMathPort,
         lake_query: LakeQueryService,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
     ) -> BacktestDivergenceQueryService:
         """Provide two-run backtest first-divergence-day comparison query service."""
         return BacktestDivergenceQueryService(
             backtest_query=backtest_query,
             math_port=math_port,
             lake_query=lake_query,
-            control_store=control_store,
+            reference_store=reference_store,
         )
 
     @provide
@@ -1059,21 +1090,21 @@ class AppLakeV2Provider(Provider):
         store: SignalExecutionPlanStorePort,
         account_journal: AccountEventJournalPort,
         lake_query: LakeQueryService,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
     ) -> SignalBatchSimulationService:
         """Provide deterministic batch what-if & veto preview service."""
         return SignalBatchSimulationService(
             plan_store=store,
             account_journal=account_journal,
             lake_query=lake_query,
-            control_store=control_store,
+            reference_store=reference_store,
         )
 
     @provide
     def markets_calendar_service(
         self,
         lake_query: LakeQueryService,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
         account_journal: AccountEventJournalPort,
         plan_store: SignalExecutionPlanStorePort,
         market_store: MarketWorkspaceStorePort,
@@ -1081,7 +1112,7 @@ class AppLakeV2Provider(Provider):
         """Provide 3-source PIT Markets Event Calendar & personal events service."""
         return MarketsCalendarService(
             lake_query=lake_query,
-            control_store=control_store,
+            reference_store=reference_store,
             account_journal=account_journal,
             plan_store=plan_store,
             market_store=market_store,
@@ -1095,7 +1126,8 @@ class AppLakeV2Provider(Provider):
         plan_store: SignalExecutionPlanStorePort,
         screener_store: SQLiteScreenerV2Store,
         signal_store: SQLiteEodSignalV3Store,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
+        catalog_store: LakeCatalogStore,
         lake_query: LakeQueryService,
     ) -> MarketWorkspaceService:
         """Provide Watchlist CRUD, legacy import, observations & Chart dual-context."""
@@ -1104,7 +1136,8 @@ class AppLakeV2Provider(Provider):
             plan_store=plan_store,
             screener_store=screener_store,
             signal_store=signal_store,
-            control_store=control_store,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
             lake_query=lake_query,
             clock_fn=lambda: datetime.now(UTC),
         )
@@ -1123,7 +1156,8 @@ class AppLakeV2Provider(Provider):
         math_port: ResearchMathPort,
         factor_lab: FactorLabService,
         lake_query: LakeQueryService,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
+        catalog_store: LakeCatalogStore,
         intraday_bar_loader: BlindReplayIntradayBarLoader | None,
     ) -> ResearchWorkspaceService:
         """Provide study drafts, hypotheses, notes, ablation & blind replay."""
@@ -1132,7 +1166,8 @@ class AppLakeV2Provider(Provider):
             math_port=math_port,
             factor_lab=factor_lab,
             lake_query=lake_query,
-            control_store=control_store,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
             clock_fn=lambda: datetime.now(UTC),
             intraday_bar_loader=intraday_bar_loader,
         )

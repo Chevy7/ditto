@@ -21,13 +21,13 @@ from ditto_application.queries.published_paper_inputs import (
     _number,
 )
 from ditto_data.catalog import InMemoryDataCatalog
-from ditto_data.state.control_store import (
+from ditto_data.catalog.lake_catalog_store import (
     DatasetWatermarkRow,
     IngestionRunInput,
-    InstrumentMasterRow,
     LakeCommitRecord,
 )
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 from packages.application.tests.lake_v2_test_support import (
     build_lake_fixture,
     fail_lake_dataset,
@@ -123,8 +123,8 @@ class TestMarketChartQueryFacadeCoverage:
         self, tmp_path: Path
     ) -> None:
         fx = build_lake_fixture(tmp_path, name="mc_edge")
-        seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 1, 20))
-        seed_instruments(fx.store, [1, 2])
+        seed_weekday_calendar(fx.reference_store, date(2026, 1, 1), date(2026, 1, 20))
+        seed_instruments(fx.reference_store, [1, 2])
         # Instrument 1 has a bar on 2026-01-05 with NULL open (skipped by
         # _extract_daily_rows), and a suspended bar on 2026-01-06.
         bars = pl.DataFrame(
@@ -196,8 +196,8 @@ class TestMarketChartQueryFacadeCoverage:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         fx = build_lake_fixture(tmp_path, name="mc_gate")
-        seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 1, 15))
-        seed_instruments(fx.store, [10], asset_class="etf")
+        seed_weekday_calendar(fx.reference_store, date(2026, 1, 1), date(2026, 1, 15))
+        seed_instruments(fx.reference_store, [10], asset_class="etf")
         write_etf_bars(
             fx.writer,
             pl.DataFrame(
@@ -293,14 +293,14 @@ class TestCatalogQueryFacadeCoverage:
             facade.latest_source_health_date()
 
         # Calendar seeded without watermark -> falls back to max calendar date (186-188)
-        seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 1, 15))
+        seed_weekday_calendar(fx.reference_store, date(2026, 1, 1), date(2026, 1, 15))
         assert facade.latest_source_health_date() == "2026-01-15"
 
     def test_summary_rejects_empty_sources_and_report_handles_bad_date_and_namespaces(
         self, tmp_path: Path
     ) -> None:
         fx = build_lake_fixture(tmp_path, name="cat_rep")
-        seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 1, 15))
+        seed_weekday_calendar(fx.reference_store, date(2026, 1, 1), date(2026, 1, 15))
         facade = CatalogQueryFacade(InMemoryDataCatalog(), lake_market=fx.lake_market)
 
         # Empty available_sources in summary -> AppQueryError (225->226)
@@ -346,11 +346,11 @@ class TestCatalogQueryFacadeCoverage:
         self, tmp_path: Path
     ) -> None:
         fx = build_lake_fixture(tmp_path, name="cat_wm")
-        seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 1, 15))
+        seed_weekday_calendar(fx.reference_store, date(2026, 1, 1), date(2026, 1, 15))
 
         # 1. Watermark latest_business_date (2026-01-05) < target_day (2026-01-08) ->
         #    stale / pending_publication (375-377)
-        fx.store.commit_lake_write(
+        fx.catalog_store.commit_lake_write(
             LakeCommitRecord(
                 dataset_key="eq_bars_daily",
                 partition_key="2026",
@@ -363,7 +363,7 @@ class TestCatalogQueryFacadeCoverage:
         )
         # 2. Watermark with latest_business_date=None and status="ready" ->
         #    missing / never_attempted (379-380)
-        fx.store.record_ingestion_run(
+        fx.catalog_store.record_ingestion_run(
             IngestionRunInput(
                 wave="daily",
                 dataset_key="etf_bars_nav_daily",
@@ -391,8 +391,8 @@ class TestCatalogQueryFacadeCoverage:
 
         # 3. Unparseable watermark.updated_at -> freshness_at=None (387-388)
         mock_market = MagicMock()
-        mock_market.control_store.is_trading_day.return_value = True
-        mock_market.control_store.get_watermark.return_value = DatasetWatermarkRow(
+        mock_market.reference_store.is_trading_day.return_value = True
+        mock_market.catalog_store.get_watermark.return_value = DatasetWatermarkRow(
             dataset_key="eq_bars_daily",
             wave="daily",
             latest_business_date=date(2026, 1, 8),
@@ -435,8 +435,8 @@ class TestPublishedPaperInputsCoverage:
 
     def _seed_paper_lake(self, tmp_path: Path, name: str):
         fx = build_lake_fixture(tmp_path, name=name)
-        seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 2, 10))
-        fx.store.upsert_instruments(
+        seed_weekday_calendar(fx.reference_store, date(2026, 1, 1), date(2026, 2, 10))
+        fx.reference_store.upsert_instruments(
             [
                 InstrumentMasterRow(
                     instrument_id=10,
@@ -579,7 +579,7 @@ class TestPublishedPaperInputsCoverage:
             no_wm.assert_usable()
 
         # 4. Pinned dataset (eq_bars_daily) failed while etf_bars_nav_daily is ready
-        fx.store.record_ingestion_run(
+        fx.catalog_store.record_ingestion_run(
             IngestionRunInput(
                 wave="daily",
                 dataset_key="eq_bars_daily",
@@ -648,8 +648,10 @@ class TestPublishedPaperInputsCoverage:
 
         # 4. Invalid valuation price close <= 0 (155->156)
         fx_zero = build_lake_fixture(tmp_path, name="paper_zero")
-        seed_weekday_calendar(fx_zero.store, date(2026, 1, 1), date(2026, 1, 20))
-        seed_instruments(fx_zero.store, [10], asset_class="etf")
+        seed_weekday_calendar(
+            fx_zero.reference_store, date(2026, 1, 1), date(2026, 1, 20)
+        )
+        seed_instruments(fx_zero.reference_store, [10], asset_class="etf")
         write_etf_bars(
             fx_zero.writer,
             pl.DataFrame(
@@ -693,7 +695,7 @@ class TestPublishedEtfListingsCoverage:
     ) -> None:
         fx = build_lake_fixture(tmp_path, name="etf_list_empty")
         # Only a future-listed ETF and a stock exist
-        fx.store.upsert_instruments(
+        fx.reference_store.upsert_instruments(
             [
                 InstrumentMasterRow(
                     instrument_id=1,
@@ -744,7 +746,7 @@ class TestPublishedEtfListingsCoverage:
     ) -> None:
         fx = build_lake_fixture(tmp_path, name="etf_list_pit")
         as_of = date(2026, 1, 5)
-        fx.store.upsert_instruments(
+        fx.reference_store.upsert_instruments(
             [
                 InstrumentMasterRow(
                     instrument_id=20,

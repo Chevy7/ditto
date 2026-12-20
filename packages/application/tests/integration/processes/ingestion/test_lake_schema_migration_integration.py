@@ -19,6 +19,12 @@ from ditto_application.processes.ingestion.lake_schema_migration import (
     dry_run_lake_schema_migration,
     execute_lake_schema_migration,
 )
+from ditto_data.catalog.lake_catalog_store import (
+    DQAnomalyInput,
+    IngestionRunInput,
+    LakeCatalogStore,
+    LakeCommitRecord,
+)
 from ditto_data.lake.contracts import (
     LAKE_FIELD_CONTRACTS,
     parse_parquet_lineage_metadata,
@@ -26,12 +32,6 @@ from ditto_data.lake.contracts import (
 )
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.state.control_store import (
-    DQAnomalyInput,
-    IngestionRunInput,
-    LakeCommitRecord,
-    StateControlStore,
-)
 
 
 def _sha256(path: Path) -> str:
@@ -43,7 +43,7 @@ def _seed_legacy_lake(state_root: Path) -> tuple[dict[str, str], dict[str, int]]
     lake_root = state_root / "lake"
     catalog_dir = state_root / "catalog"
     lake_root.mkdir(parents=True, exist_ok=True)
-    store = StateControlStore(state_root)
+    store = LakeCatalogStore(state_root)
 
     d1 = date(2026, 3, 2)
     d2 = date(2026, 3, 3)
@@ -981,7 +981,7 @@ def test_wal_rollback_preserves_uncheckpointed_writes_with_open_reader(
         reader_conn.execute("BEGIN")
         reader_conn.execute("SELECT COUNT(*) FROM dataset_watermarks").fetchall()
 
-        StateControlStore(tmp_path).record_ingestion_run(
+        LakeCatalogStore(tmp_path).record_ingestion_run(
             IngestionRunInput(
                 run_id="run-wal-probe",
                 wave="wave2",
@@ -1034,7 +1034,7 @@ def test_preexisting_canonical_target_fails_closed_without_overwrite(
 
 def test_empty_initialized_catalog_is_idempotent_noop(tmp_path: Path) -> None:
     """Initialized empty catalog with zero legacy files returns NOOP."""
-    StateControlStore(tmp_path)
+    LakeCatalogStore(tmp_path)
     report = execute_lake_schema_migration(tmp_path, min_free_bytes=1024)
     assert report.status == "NOOP_ALREADY_MIGRATED"
     serialized = report.to_dict()

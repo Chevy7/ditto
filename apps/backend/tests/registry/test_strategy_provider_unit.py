@@ -88,6 +88,9 @@ def _strategy_runtime_deps_provider() -> Provider:
 
 def _make_test_container() -> Container:
     from ditto_application.providers import AppBuilderFactory
+    from ditto_apps.registry.infra.workstation_storage import (
+        WorkstationStorageProvider,
+    )
     from ditto_data.di import QualityProvider
     from ditto_execution.di import ExecutionStorageProvider
     from ditto_strategy.di import StrategyStorageProvider
@@ -95,6 +98,7 @@ def _make_test_container() -> Container:
     return make_container(
         ConfigProvider(),
         _sources_provider(),
+        WorkstationStorageProvider(),
         RuntimeProvider(),
         _strategy_runtime_deps_provider(),
         QualityProvider(),

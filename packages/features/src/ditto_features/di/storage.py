@@ -1,9 +1,17 @@
 """Features storage DI Provider — 衍生数据 SQLite 存储装配."""
 
-from dishka import Provider, Scope, provide
-from ditto_platform.foundation import SQLiteClient
+from dishka import Provider, Scope, alias, provide
+from ditto_platform.foundation import SQLiteClient, WorkstationDatabase
 
+from ditto_features.custom_factors import (
+    CustomFactorStorePort,
+    ExternalAlphaSignalStorePort,
+)
 from ditto_features.services.derived_catalog_service import DerivedCatalogService
+from ditto_features.storage.sqlite.custom_factors import (
+    SQLiteCustomFactorStore,
+    SQLiteExternalAlphaSignalStore,
+)
 from ditto_features.storage.sqlite.derived import (
     SQLiteDerivedCatalogReader,
     SQLiteDerivedCatalogWriter,
@@ -57,3 +65,34 @@ class FeaturesStorageProvider(Provider):
         store = SQLiteFactorEvaluationRunStore(sqlite_client)
         store.init_schema()
         return store
+
+    @provide
+    def custom_factor_store(
+        self,
+        workstation_db: WorkstationDatabase,
+    ) -> SQLiteCustomFactorStore:
+        """Bind user-authored ``custom_factors`` store to ``workstation.sqlite``."""
+        store = SQLiteCustomFactorStore(workstation_db.pool)
+        if not workstation_db.schema_initialized:
+            store.init_schema()
+        return store
+
+    @provide
+    def external_alpha_signal_store(
+        self,
+        workstation_db: WorkstationDatabase,
+    ) -> SQLiteExternalAlphaSignalStore:
+        """Bind ``external_alpha_signals`` store to ``workstation.sqlite``."""
+        store = SQLiteExternalAlphaSignalStore(workstation_db.pool)
+        if not workstation_db.schema_initialized:
+            store.init_schema()
+        return store
+
+    custom_factor_store_port = alias(
+        source=SQLiteCustomFactorStore,
+        provides=CustomFactorStorePort,
+    )
+    external_alpha_signal_store_port = alias(
+        source=SQLiteExternalAlphaSignalStore,
+        provides=ExternalAlphaSignalStorePort,
+    )

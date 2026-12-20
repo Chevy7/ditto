@@ -16,23 +16,27 @@ from ditto_application.processes.quality.types import (
     QualityBatchRequest,
     QualityBatchResult,
 )
+from ditto_data.catalog.lake_catalog_store import (
+    DQAnomalyInput,
+    LakeCatalogStore,
+    LakeCommitRecord,
+)
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.state.control_store import (
-    DQAnomalyInput,
-    LakeCommitRecord,
-    StateControlStore,
-)
+from ditto_data.reference.store import ReferenceStore
 
 
-def _lake_market(tmp_path: Path) -> tuple[StateControlStore, LakeMarketReader]:
-    store = StateControlStore(tmp_path / "state")
+def _lake_market(tmp_path: Path) -> tuple[LakeCatalogStore, LakeMarketReader]:
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     lake_root = tmp_path / "data" / "lake"
     reader = LakePartitionReader(lake_root=lake_root)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    query_svc = LakeQueryService(cache=cache, control_store=store)
-    return store, LakeMarketReader(lake_query=query_svc, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    query_svc = LakeQueryService(cache=cache, reference_store=ref_store)
+    return cat_store, LakeMarketReader(
+        lake_query=query_svc, reference_store=ref_store, catalog_store=cat_store
+    )
 
 
 @pytest.mark.unit

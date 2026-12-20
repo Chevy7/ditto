@@ -14,7 +14,7 @@ from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_apps.api.routes.metadata import router
 from ditto_apps.middleware import configure_exception_handlers
 from ditto_data.services.metadata_service import MetadataService
-from ditto_data.state.control_store import InstrumentMasterRow
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -44,8 +44,8 @@ def _setup_etf_app(
 ) -> tuple[FastAPI, LakeV2Fixture, SQLitePool, str]:
     """Build an isolated Lake v2 + MetadataService ETF HTTP test app."""
     fx = build_lake_fixture(tmp_path, name="etf_candidates_lake")
-    seed_weekday_calendar(fx.store, date(2026, 8, 1), date(2026, 10, 31))
-    fx.store.upsert_instruments(
+    seed_weekday_calendar(fx.reference_store, date(2026, 8, 1), date(2026, 10, 31))
+    fx.reference_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=2000001,
@@ -182,7 +182,8 @@ def _setup_etf_app(
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
     client = SQLiteClient(pool)
     metadata = MetadataService(
-        control_store=fx.store,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
         lake_query=fx.lake_query,
         sqlite_client=client,
         cache=DataCache(),

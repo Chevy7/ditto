@@ -83,7 +83,8 @@ def load_data_store_settings(
     )
     values: dict[str, Any] = load_env_file(loader, "data_store")
 
-    values["data_root"] = paths.state_root
+    values["state_root"] = paths.state_root
+    values["data_root"] = paths.data_root
     if override := os.getenv("DITTO_WORKSTATION_SQLITE_PATH", "").strip():
         values["workstation_sqlite_path"] = override
     if override := os.getenv("DITTO_TRADING_SQLITE_PATH", "").strip():
@@ -270,7 +271,7 @@ def preload_runtime_secrets() -> None:
             os.environ[env_var] = secret
         elif env_var == "TUSHARE_TOKEN":
             if local_tok := read_local_tushare_env_token(
-                load_data_store_settings().data_root
+                load_data_store_settings().resolved_state_root
             ):
                 os.environ[env_var] = local_tok
     if probed and raw_existing != "1":
@@ -416,8 +417,8 @@ class ConfigProvider(Provider):
 
     @provide
     def data_root(self, settings: _DataStoreSettings) -> Path:
-        """提供数据根目录路径。"""
-        return settings.data_root
+        """提供 Parquet 数据湖根目录路径（默认等于 state_root）."""
+        return settings.resolved_data_root
 
     @provide
     def data_source_settings(
@@ -437,7 +438,9 @@ class ConfigProvider(Provider):
         token: str | None = (
             os.getenv("TUSHARE_TOKEN")
             or _load_keyring_secret("tushare", "token")
-            or read_local_tushare_env_token(load_data_store_settings().data_root)
+            or read_local_tushare_env_token(
+                load_data_store_settings().resolved_state_root
+            )
         )
         if token:
             data_source_values["tushare_token"] = token

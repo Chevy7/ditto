@@ -109,6 +109,7 @@ def _build_source_settings(
 def _build_cli_workstation_backup(
     *,
     state_root: Path,
+    lake_root: Path,
     reference_db_path: Path,
     catalog_db_path: Path,
     workstation_sqlite_path: Path | None = None,
@@ -121,6 +122,7 @@ def _build_cli_workstation_backup(
     )
     return WorkstationBackupService(
         state_root=ws_root,
+        lake_root=lake_root,
         db_paths={
             "workstation": workstation_path,
             "reference": reference_db_path,
@@ -179,17 +181,20 @@ def build_v2_cli_services(
     resolved_ws_override = workstation_sqlite_path or trading_sqlite_path
     backup_service = _build_cli_workstation_backup(
         state_root=bundle.state_root,
-        reference_db_path=bundle.control_store.reference_db_path,
-        catalog_db_path=bundle.control_store.catalog_db_path,
+        lake_root=bundle.lake_root,
+        reference_db_path=bundle.reference_store.db_path,
+        catalog_db_path=bundle.catalog_store.db_path,
         workstation_sqlite_path=resolved_ws_override,
     )
     doctor = DataLakeDoctorV2(
         lake_reader=bundle.partition_reader,
-        control_store=bundle.control_store,
+        catalog_store=bundle.catalog_store,
+        reference_store=bundle.reference_store,
         backup_service=backup_service,
     )
     raw_handlers = build_lake_v2_wave_handlers(
-        control_store=bundle.control_store,
+        reference_store=bundle.reference_store,
+        catalog_store=bundle.catalog_store,
         cn_bond_provider=bundle.cn_bond_provider,
         source_settings=source_settings,
         lake_reader=bundle.partition_reader,
@@ -199,17 +204,20 @@ def build_v2_cli_services(
         cn_bond_provider=bundle.cn_bond_provider,
         source_settings=source_settings,
         lake_reader=bundle.partition_reader,
-        control_store=bundle.control_store,
+        reference_store=bundle.reference_store,
+        catalog_store=bundle.catalog_store,
     )
     raw_wave4_handlers = build_lake_v2_wave4_handlers(
-        control_store=bundle.control_store,
+        reference_store=bundle.reference_store,
+        catalog_store=bundle.catalog_store,
         source_settings=source_settings,
         lake_reader=bundle.partition_reader,
     )
     on_refresh_master = (
         (
             lambda _d: refresh_instrument_master_and_aliases(
-                control_store=bundle.control_store,
+                reference_store=bundle.reference_store,
+                catalog_store=bundle.catalog_store,
                 source_settings=source_settings,
             )
         )
@@ -218,7 +226,8 @@ def build_v2_cli_services(
     )
     explicit_workstation = resolved_ws_override is not None
     scheduler = DataLakeWaveScheduler(
-        control_store=bundle.control_store,
+        reference_store=bundle.reference_store,
+        catalog_store=bundle.catalog_store,
         lake_writer=bundle.partition_writer,
         lake_reader=bundle.partition_reader,
         backup_service=lambda: run_v2_cli_core_backup(
@@ -230,7 +239,7 @@ def build_v2_cli_services(
             key: _adapt_wave_handler(fn) for key, fn in raw_handlers.items()
         },
         dq_gate=LakeDQGateService(
-            control_store=bundle.control_store,
+            catalog_store=bundle.catalog_store,
             refetch_instrument=build_equity_adj_refetcher_for_settings(source_settings),
         ),
     ).with_hooks(
@@ -249,7 +258,7 @@ def build_v2_cli_services(
         )
     )
     return (
-        bundle.control_store.reference_db_path,
+        bundle.reference_store.db_path,
         backup_service,
         doctor,
         scheduler,
@@ -283,17 +292,20 @@ def run_v2_cli_bootstrap(
     )
     backup_service = _build_cli_workstation_backup(
         state_root=bundle.state_root,
-        reference_db_path=bundle.control_store.reference_db_path,
-        catalog_db_path=bundle.control_store.catalog_db_path,
+        lake_root=bundle.lake_root,
+        reference_db_path=bundle.reference_store.db_path,
+        catalog_db_path=bundle.catalog_store.db_path,
         workstation_sqlite_path=workstation_sqlite_path or trading_sqlite_path,
     )
     doctor = DataLakeDoctorV2(
         lake_reader=bundle.partition_reader,
-        control_store=bundle.control_store,
+        catalog_store=bundle.catalog_store,
+        reference_store=bundle.reference_store,
         backup_service=backup_service,
     )
     fetchers = build_lake_v2_bootstrap_fetchers(
-        control_store=bundle.control_store,
+        reference_store=bundle.reference_store,
+        catalog_store=bundle.catalog_store,
         cn_bond_provider=bundle.cn_bond_provider,
         source_settings=source_settings,
         start_year=start_year,
@@ -301,11 +313,12 @@ def run_v2_cli_bootstrap(
         lake_reader=bundle.partition_reader,
     )
     bootstrap = DataLakeBootstrapV2(
-        control_store=bundle.control_store,
+        reference_store=bundle.reference_store,
+        catalog_store=bundle.catalog_store,
         lake_writer=bundle.partition_writer,
         doctor=doctor,
         dq_gate=LakeDQGateService(
-            control_store=bundle.control_store,
+            catalog_store=bundle.catalog_store,
             refetch_instrument=build_equity_adj_refetcher_for_settings(source_settings),
         ),
         sources=BootstrapSources(
@@ -318,7 +331,7 @@ def run_v2_cli_bootstrap(
     )
     with shared_tushare_wave_client(source_settings):
         report = bootstrap.run(start_year=start_year, end_year=end_year)
-    return bundle.control_store.reference_db_path, report
+    return bundle.reference_store.db_path, report
 
 
 def run_readonly_proxy_probe(

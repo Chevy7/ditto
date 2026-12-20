@@ -221,7 +221,7 @@ class ForwardReturnService:
 
     def _eligible_counts(self, first: date, last: date) -> pl.DataFrame | None:
         """Count active listed instruments of ``asset_class`` per open session."""
-        instruments = self._lake_market.control_store.list_instruments(
+        instruments = self._lake_market.reference_store.list_instruments(
             asset_class=self.asset_class
         )
         if not instruments:
@@ -327,7 +327,7 @@ class ForwardReturnService:
             digest.update(orjson.dumps(batch.rows(), option=orjson.OPT_APPEND_NEWLINE))
 
         ids = candidates["instrument_id"].unique().to_list()
-        ts_map = self._lake_market.control_store.get_ts_codes_by_ids(ids)
+        ts_map = self._lake_market.reference_store.get_ts_codes_by_ids(ids)
         finite = int(candidates["finite"].sum())
         missing = int(candidates["missing"].sum())
         labeled = (
@@ -551,7 +551,7 @@ class ForwardReturnService:
                 validate="m:1",
             )
         ids = rejected["instrument_id"].unique().to_list()
-        masters = self._lake_market.control_store.list_instruments(instrument_ids=ids)
+        masters = self._lake_market.reference_store.list_instruments(instrument_ids=ids)
         delisting_dates = {
             row.instrument_id: row.delist_date
             for row in masters

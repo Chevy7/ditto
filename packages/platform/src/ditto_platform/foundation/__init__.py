@@ -24,13 +24,19 @@ from ditto_platform.foundation.config import (
 )
 from ditto_platform.foundation.config.providers import DataRootInitProvider
 from ditto_platform.foundation.db import (
+    DEFAULT_STATE_SQLITE_BUDGET_BYTES,
+    SQLiteDbHandle,
     SQLiteMigration,
     SQLiteMigrationError,
     SQLiteMigrationResult,
     SQLitePool,
+    SQLiteSizeBudgetStatus,
+    WorkstationDatabase,
+    open_sqlite_path,
     read_sqlite_user_version,
     run_sqlite_migrations,
     split_sql_statements,
+    sqlite_sidecar_bytes,
 )
 from ditto_platform.foundation.json_types import (
     JsonDict,
@@ -87,6 +93,7 @@ from ditto_platform.foundation.util import (
 )
 
 __all__ = [
+    "DEFAULT_STATE_SQLITE_BUDGET_BYTES",
     "CacheStats",
     "ChecksumCompute",
     "ConfigInitCoordinator",
@@ -116,10 +123,12 @@ __all__ = [
     "PartitionStrategy",
     "PathResolver",
     "SQLiteClient",
+    "SQLiteDbHandle",
     "SQLiteMigration",
     "SQLiteMigrationError",
     "SQLiteMigrationResult",
     "SQLitePool",
+    "SQLiteSizeBudgetStatus",
     "SafeCounter",
     "SafeGauge",
     "SafeHistogram",
@@ -128,6 +137,7 @@ __all__ = [
     "SqliteReader",
     "SqliteWriter",
     "SystemSettings",
+    "WorkstationDatabase",
     "WriteResult",
     "WriteStoreResult",
     "XDGPaths",
@@ -145,6 +155,7 @@ __all__ = [
     "latest_workstation_backup_receipt",
     "logger",
     "normalize_date",
+    "open_sqlite_path",
     "read_sqlite_user_version",
     "register_metric_definitions",
     "require_bool",
@@ -156,6 +167,7 @@ __all__ = [
     "shutdown",
     "span",
     "split_sql_statements",
+    "sqlite_sidecar_bytes",
     "traced",
     "writer_unique_tmp",
 ]

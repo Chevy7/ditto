@@ -6,16 +6,14 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Literal
 
-from ditto_data.state.control_store import (
+from ditto_execution.signal_vetoes import (
     SignalVetoInput,
     SignalVetoRow,
-    StateControlStore,
-    WorkstationResearchStatePort,
-    workstation_research_state_for_root,
+    SignalVetoStorePort,
 )
 from ditto_portfolio.account_projection import is_consolidated_manual_account_id
 
-from ditto_application.exceptions import AppCommandError, AppValidationError
+from ditto_application.exceptions import AppCommandError
 
 __all__ = [
     "RecordSignalVetoCommand",
@@ -47,16 +45,9 @@ class SignalVetoCommandHandler:
     def __init__(
         self,
         *,
-        control_store: StateControlStore | None = None,
-        workstation_state: WorkstationResearchStatePort | None = None,
+        veto_store: SignalVetoStorePort,
     ) -> None:
-        if workstation_state is not None:
-            self._store: WorkstationResearchStatePort = workstation_state
-        elif control_store is not None:
-            self._store = workstation_research_state_for_root(control_store.state_root)
-        else:
-            msg = "SignalVetoCommandHandler requires workstation_state or control_store"
-            raise AppValidationError(msg)
+        self._store = veto_store
 
     def record(self, command: RecordSignalVetoCommand) -> SignalVetoRow:
         """Validate and persist one signal veto."""

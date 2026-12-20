@@ -8,7 +8,9 @@ from datetime import date, timedelta
 from typing import Final
 
 import polars as pl
+from ditto_kernel.reference import ReferenceReaderPort
 
+from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.ingestion.disclosure_windows import (
     DISCLOSURE_PERIOD_WINDOW,
     recent_quarter_ends,
@@ -46,7 +48,6 @@ from ditto_data.services._lake_v2_fetchers import (
 )
 from ditto_data.sources.fuyao.source import FuyaoSource
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.state.control_store import DQAnomalyInput, StateControlStore
 
 __all__ = [
     "CN_MACRO_INDICATOR_METADATA",
@@ -416,10 +417,10 @@ def _parse_cn_gdp_frame(
 def _parse_cn_exchange_margin_frame(
     raw: pl.DataFrame,
     *,
-    control_store: StateControlStore | None = None,
+    catalog_store: LakeCatalogStore | None = None,
 ) -> pl.DataFrame:
     """Aggregate SSE/SZSE/BSE ``margin`` daily balance into ``CN_MARGIN_BALANCE``."""
-    _ = control_store
+    _ = catalog_store
     if raw.is_empty() or "trade_date" not in raw.columns:
         return empty_lake_frame("macro_cn_indicators_pit")
     bal_col = (
@@ -617,7 +618,7 @@ def _fetch_cn_daily_rates_and_margin(
     *,
     daily_start: date,
     end_date: date,
-    control_store: StateControlStore | None,
+    catalog_store: LakeCatalogStore | None,
 ) -> list[pl.DataFrame]:
     frames: list[pl.DataFrame] = []
     shibor_raw = _query_range_with_bisection(
@@ -663,7 +664,7 @@ def _fetch_cn_daily_rates_and_margin(
         start_date=daily_start.strftime("%Y%m%d"),
         end_date=end_date.strftime("%Y%m%d"),
     )
-    margin_df = _parse_cn_exchange_margin_frame(margin_raw, control_store=control_store)
+    margin_df = _parse_cn_exchange_margin_frame(margin_raw, catalog_store=catalog_store)
     if not margin_df.is_empty():
         frames.append(margin_df)
     return frames
@@ -674,7 +675,7 @@ def fetch_cn_macro_series_range(
     client: TushareClient,
     start_date: date,
     end_date: date,
-    control_store: StateControlStore | None = None,
+    catalog_store: LakeCatalogStore | None = None,
 ) -> pl.DataFrame:
     """
     Fetch CN macro series with ``cn_schedule`` official release dates & explicit units.
@@ -755,7 +756,7 @@ def fetch_cn_macro_series_range(
             client,
             daily_start=daily_start,
             end_date=end_date,
-            control_store=control_store,
+            catalog_store=catalog_store,
         )
     )
 
@@ -770,9 +771,9 @@ def _record_backfilled_null_erasures(
     joined: pl.DataFrame,
     *,
     numeric_cols: Sequence[str],
-    control_store: StateControlStore | None,
+    catalog_store: LakeCatalogStore | None,
 ) -> None:
-    if control_store is None:
+    if catalog_store is None:
         return
     erased_mask = pl.any_horizontal(
         [
@@ -792,7 +793,7 @@ def _record_backfilled_null_erasures(
         iid = row.get("instrument_id")
         td = row.get("first_ann_date")
         ticker = row.get("ticker")
-        control_store.record_dq_anomaly(
+        catalog_store.record_dq_anomaly(
             DQAnomalyInput(
                 dataset_key="fin_statements_pit",
                 trade_date=td if isinstance(td, date) else None,
@@ -813,7 +814,7 @@ def _coalesce_incoming_financial_raw_with_lake(
     lake_reader: LakePartitionReader | None,
     incoming: pl.DataFrame,
     *,
-    control_store: StateControlStore | None = None,
+    catalog_store: LakeCatalogStore | None = None,
 ) -> pl.DataFrame:
     """
     Backfill NULL numeric columns on incoming disclosures from persisted lake rows.
@@ -903,7 +904,7 @@ def _coalesce_incoming_financial_raw_with_lake(
         strategy="backward",
     )
     _record_backfilled_null_erasures(
-        joined, numeric_cols=numeric_cols, control_store=control_store
+        joined, numeric_cols=numeric_cols, catalog_store=catalog_store
     )
     coalesce_exprs = [
         pl.coalesce(pl.col(f"{col}_new"), pl.col(f"{col}_old")).alias(col)
@@ -920,7 +921,8 @@ def _coalesce_incoming_financial_raw_with_lake(
 def _align_and_dedup_financial_raw(
     raw_parts: list[pl.DataFrame],
     *,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     inst_df: pl.DataFrame,
     end_date: date,
     lake_reader: LakePartitionReader | None,
@@ -949,7 +951,8 @@ def _align_and_dedup_financial_raw(
     )
     joined = resolve_equity_instrument_ids(
         aligned_dates,
-        control_store=control_store,
+        reference_store=reference_store,
+        catalog_store=catalog_store,
         inst_df=inst_df,
         dataset_key="fin_statements_pit",
     )
@@ -959,27 +962,28 @@ def _align_and_dedup_financial_raw(
 
     incoming_dedup = deduplicate_financial_disclosures(
         joined,
-        control_store=control_store,
+        catalog_store=catalog_store,
         dataset_key="fin_statements_pit",
         include_statement_type=True,
         include_report_type=True,
     ).frame
     return _coalesce_incoming_financial_raw_with_lake(
-        lake_reader, incoming_dedup, control_store=control_store
+        lake_reader, incoming_dedup, catalog_store=catalog_store
     )
 
 
 def fetch_equity_financial_raw_window(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     start_date: date,
     end_date: date,
     lake_reader: LakePartitionReader | None = None,
     report_types: Sequence[str] = _FINANCIAL_REPORT_TYPES,
 ) -> pl.DataFrame:
     """Fetch VIP income/balance/cashflow (report_type 1/5/4) in ``[start, end]``."""
-    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
@@ -1038,7 +1042,8 @@ def fetch_equity_financial_raw_window(
 
     return _align_and_dedup_financial_raw(
         raw_parts,
-        control_store=control_store,
+        reference_store=reference_store,
+        catalog_store=catalog_store,
         inst_df=inst_df,
         end_date=end_date,
         lake_reader=lake_reader,
@@ -1048,7 +1053,8 @@ def fetch_equity_financial_raw_window(
 def fetch_equity_financial_raw_recent_periods(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     target_date: date,
     period_count: int = DISCLOSURE_PERIOD_WINDOW,
     lake_reader: LakePartitionReader | None = None,
@@ -1061,7 +1067,7 @@ def fetch_equity_financial_raw_recent_periods(
     ``cashflow_vip`` explicitly by the trailing ``period_count`` (default 8)
     quarter-end ``period`` values across ``report_type`` in ``("1", "5", "4")``.
     """
-    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
@@ -1119,7 +1125,8 @@ def fetch_equity_financial_raw_recent_periods(
 
     return _align_and_dedup_financial_raw(
         raw_parts,
-        control_store=control_store,
+        reference_store=reference_store,
+        catalog_store=catalog_store,
         inst_df=inst_df,
         end_date=target_date,
         lake_reader=lake_reader,
@@ -1166,7 +1173,8 @@ _FINA_INDICATOR_INCREMENTAL_PERIODS: Final[int] = 12
 def _fetch_trailing_fina_indicator(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     inst_df: pl.DataFrame,
     target_date: date,
     period_count: int = _FINA_INDICATOR_INCREMENTAL_PERIODS,
@@ -1186,7 +1194,7 @@ def _fetch_trailing_fina_indicator(
         if not raw.is_empty():
             parts.append(raw)
     fina_df = _normalize_fina_indicator_parts(
-        parts, inst_df, control_store=control_store
+        parts, inst_df, reference_store=reference_store, catalog_store=catalog_store
     )
     if fina_df.is_empty():
         return fina_df
@@ -1233,10 +1241,11 @@ def _filter_affected_financial_raw(
     )
 
 
-def fetch_equity_financial_ttm_incremental(
+def fetch_equity_financial_ttm_incremental(  # noqa: PLR0913 — explicit split store/window fetcher params
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     target_date: date,
     lake_reader: LakePartitionReader | None = None,
     lookback_days: int = 14,
@@ -1244,7 +1253,7 @@ def fetch_equity_financial_ttm_incremental(
     rebuild_all: bool = False,
 ) -> pl.DataFrame:
     """Incrementally rebuild causal PIT TTM rows for recently announced instruments."""
-    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
@@ -1253,7 +1262,8 @@ def fetch_equity_financial_ttm_incremental(
     window_start = target_date - timedelta(days=lookback_days)
     fina_df = _fetch_trailing_fina_indicator(
         client=client,
-        control_store=control_store,
+        reference_store=reference_store,
+        catalog_store=catalog_store,
         inst_df=inst_df,
         target_date=target_date,
         period_count=period_count,
@@ -1263,7 +1273,8 @@ def fetch_equity_financial_ttm_incremental(
     if lake_raw.is_empty():
         lake_raw = fetch_equity_financial_raw_window(
             client=client,
-            control_store=control_store,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
             start_date=window_start,
             end_date=target_date,
             lake_reader=lake_reader,
@@ -1307,7 +1318,7 @@ def fetch_equity_financial_ttm_incremental(
     rebuilt = build_financial_ttm(
         raw_subset,
         fina_indicator=fina_subset if not fina_subset.is_empty() else None,
-        control_store=control_store,
+        reference_store=reference_store,
     ).frame
     if rebuilt.is_empty():
         return empty_lake_frame("fin_metrics_ttm")
@@ -1337,11 +1348,12 @@ def _null_preserving_sum(col_name: str, alias: str) -> pl.Expr:
 def fetch_smart_top_list_inst_dates(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     trade_dates: Sequence[date],
 ) -> pl.DataFrame:
     """Fetch ``top_inst`` institutional seat rows aggregated by Lake v2 PK."""
-    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty() or not trade_dates:
@@ -1361,7 +1373,7 @@ def fetch_smart_top_list_inst_dates(
             pl.col("ts_code").cast(pl.String),
             _date_expr("trade_date").alias("trade_date"),
         ).drop_nulls(subset=["ts_code", "trade_date"]),
-        control_store=control_store,
+        reference_store=reference_store,
         inst_df=inst_df,
         dataset_key="eq_dragon_tiger_inst_daily",
     )
@@ -1390,11 +1402,12 @@ def fetch_smart_top_list_inst_dates(
 def fetch_equity_cyq_perf_dates(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     trade_dates: Sequence[date],
 ) -> pl.DataFrame:
     """Fetch daily chip distribution ``cyq_perf`` with ``winner_rate`` as decimal."""
-    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty() or not trade_dates:
@@ -1415,7 +1428,7 @@ def fetch_equity_cyq_perf_dates(
             pl.col("ts_code").cast(pl.String),
             _date_expr("trade_date").alias("trade_date"),
         ).drop_nulls(subset=["ts_code", "trade_date"]),
-        control_store=control_store,
+        reference_store=reference_store,
         inst_df=inst_df,
         dataset_key="eq_chip_dist_daily",
     )
@@ -1448,7 +1461,8 @@ _FUND_DIV_OFFICIAL_FIELDS: Final[str] = (
 def fetch_etf_dividend_range(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     start_date: date,
     end_date: date,
 ) -> pl.DataFrame:
@@ -1461,7 +1475,7 @@ def fetch_etf_dividend_range(
       strictly on ``stage == '实施'`` for ex-date/backtest payout logic.
     - Deduplicates on ``(instrument_id, ann_date, ex_date, stage)``.
     """
-    inst_df = _instrument_lookup_df(control_store, asset_class="etf").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="etf").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty() or end_date < start_date:
@@ -1553,13 +1567,14 @@ def fetch_etf_dividend_range(
 def fetch_index_weights_range(
     *,
     client: TushareClient,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     start_date: date,
     end_date: date,
     index_codes: Sequence[str] = CORE_CN_INDICES,
 ) -> pl.DataFrame:
     """Fetch monthly index constituent weights (normalized to decimal ``[0, 1]``)."""
-    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
@@ -1596,7 +1611,7 @@ def fetch_index_weights_range(
             _date_expr("trade_date").alias("obs_date"),
             _opt_float(combined, "weight", _PCT_TO_DECIMAL).alias("weight"),
         ).drop_nulls(subset=["index_code", "ts_code", "obs_date"]),
-        control_store=control_store,
+        reference_store=reference_store,
         inst_df=inst_df,
         dataset_key="idx_constituent_weights_monthly",
     )
@@ -1679,11 +1694,12 @@ def fetch_macro_fx_commodity_range(
 def fetch_equity_daily_fuyao(
     *,
     fuyao_source: FuyaoSource,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
     target_date: date,
 ) -> pl.DataFrame:
     """Emergency fallback fetcher for ``eq_bars_daily`` via ``FuyaoSource``."""
-    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id", "name", "board"
     )
     if inst_df.is_empty():
@@ -1699,7 +1715,7 @@ def fetch_equity_daily_fuyao(
             pl.col(code_col).cast(pl.String).alias("ts_code"),
             pl.col("trade_date").cast(pl.Date),
         ).drop_nulls(subset=["ts_code", "trade_date"]),
-        control_store=control_store,
+        reference_store=reference_store,
         inst_df=inst_df,
         dataset_key="eq_bars_daily",
     )

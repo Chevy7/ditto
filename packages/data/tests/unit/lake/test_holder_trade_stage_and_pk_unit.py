@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import polars as pl
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
 from ditto_data.lake.holder_trade import (
     classify_holder_trade_stage,
@@ -15,13 +16,14 @@ from ditto_data.lake.holder_trade import (
 from ditto_data.lake.layout import get_lake_dataset_spec
 from ditto_data.lake.schemas import NULLABLE_PK_COLUMNS
 from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.services._lake_v2_fetchers import fetch_smart_holder_window
 from ditto_data.services.lake_v2_runtime import _DEFAULT_BOOTSTRAP_DATASETS
 from ditto_data.sources.tushare.adapters.smart_money_v2 import (
     SmartMoneyV2TushareAdapter,
 )
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 class _StubTushareClient:
@@ -39,8 +41,10 @@ class _StubTushareClient:
         return self._frame
 
 
-def _seed_store(tmp_path: Path) -> StateControlStore:
-    store = StateControlStore(tmp_path / "control.sqlite")
+def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
+    state_root = tmp_path / "state"
+    store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -81,7 +85,7 @@ def _seed_store(tmp_path: Path) -> StateControlStore:
         days.append((cur, cur.weekday() < 5))
         cur += timedelta(days=1)
     store.upsert_trading_calendar("SSE", days)
-    return store
+    return store, cat_store
 
 
 def test_smart_holder_trade_pk_and_bootstrap_membership() -> None:
@@ -137,7 +141,7 @@ def test_fetch_holder_trade_requests_dates_and_handles_omitted_cur_stage() -> No
 def test_smart_holder_window_preserves_plan_and_actuals_and_merges_null_begin_date(
     tmp_path: Path,
 ) -> None:
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     raw = pl.DataFrame(
         {
             "ts_code": [
@@ -202,7 +206,8 @@ def test_smart_holder_window_preserves_plan_and_actuals_and_merges_null_begin_da
     fetched = fetch_smart_holder_window(
         settings=DataSourceSettings(tushare_token="test"),
         client=cast("TushareClient", client),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         target_date=date(2026, 4, 10),
         kind="trade",
         lookback_days=7,
@@ -212,10 +217,10 @@ def test_smart_holder_window_preserves_plan_and_actuals_and_merges_null_begin_da
     assert fetched.filter(pl.col("instrument_id") == 101).height == 3
     assert fetched.filter(pl.col("instrument_id") == 202).height == 1
 
-    anomalies = store.list_dq_anomalies(dataset_key="corp_insider_trade_events")
+    anomalies = cat_store.list_dq_anomalies(dataset_key="corp_insider_trade_events")
     assert any(a.rule_code == "HOLDER_TRADE_MISSING_PK_DROPPED" for a in anomalies)
 
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=cat_store)
     receipt1 = writer.write_partition(
         "corp_insider_trade_events",
         fetched,
@@ -236,7 +241,7 @@ def test_smart_holder_window_preserves_plan_and_actuals_and_merges_null_begin_da
 def test_fetch_smart_holder_number_drops_null_holder_num_and_verbatim_dups(
     tmp_path: Path,
 ) -> None:
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     # 1 null placeholder out of 100 rows (<= 2% tolerance) -> dropped, no anomaly
     raw = pl.DataFrame(
         {
@@ -255,14 +260,15 @@ def test_fetch_smart_holder_number_drops_null_holder_num_and_verbatim_dups(
     fetched = fetch_smart_holder_window(
         settings=DataSourceSettings(tushare_token="test"),
         client=cast("TushareClient", client),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         target_date=date(2026, 4, 25),
         kind="number",
         lookback_days=30,
     )
     assert fetched["holder_count"].null_count() == 0
     assert fetched.height < 100  # duplicate and null dropped
-    assert store.list_dq_anomalies(dataset_key="corp_holder_count_events") == []
+    assert cat_store.list_dq_anomalies(dataset_key="corp_holder_count_events") == []
 
     # Excessive null/NaN outage (>2% or 100%) MUST record an L3 DQ anomaly
     outage_raw = pl.DataFrame(
@@ -276,13 +282,14 @@ def test_fetch_smart_holder_number_drops_null_holder_num_and_verbatim_dups(
     outage_fetched = fetch_smart_holder_window(
         settings=DataSourceSettings(tushare_token="test"),
         client=cast("TushareClient", _StubTushareClient(outage_raw)),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         target_date=date(2026, 4, 25),
         kind="number",
         lookback_days=30,
     )
     assert outage_fetched.is_empty()
-    anomalies = store.list_dq_anomalies(dataset_key="corp_holder_count_events")
+    anomalies = cat_store.list_dq_anomalies(dataset_key="corp_holder_count_events")
     assert any(a.rule_code == "HOLDER_NUMBER_EXCESSIVE_NULL_DROPPED" for a in anomalies)
 
 

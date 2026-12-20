@@ -2,7 +2,7 @@
 MetadataService - Data Layer v2 unified metadata facade.
 
 Backed strictly by:
-- Tier 2 ``StateControlStore`` (``data/state/ditto.sqlite``): ``instrument_master``,
+- Tier 2 ``ReferenceStore`` (``reference.sqlite``): ``instrument_master``,
   ``instrument_alias``, ``trading_calendar``
 - Tier 1 ``LakeQueryService`` (``data/lake/``): ``ref_industry_member``,
   ``equity_daily`` (for PIT ST flags)
@@ -21,18 +21,20 @@ from typing import Any, Literal
 import polars as pl
 from ditto_kernel import AmbiguousTickerError, NoIdentifierProvidedError
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_platform.foundation import DataCache, SQLiteClient
 
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.errors import IdentifierNotFoundError
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.sources.tushare.transformer import TushareExchangeTransformer
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
-from ditto_data.state.universe_store import (
+from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.universe_store import (
     RebalanceReader,
     RebalanceWriter,
     UniverseReader,
     UniverseWriter,
 )
+from ditto_data.sources.tushare.transformer import TushareExchangeTransformer
 
 __all__ = [
     "CalendarFacade",
@@ -122,12 +124,12 @@ def _instrument_row_to_dict(row: InstrumentMasterRow) -> dict[str, Any]:
 
 
 class CalendarSessionQuery:
-    """Read trading-session evidence from Tier 2 ``StateControlStore``."""
+    """Read trading-session evidence from ``ReferenceReaderPort``."""
 
     def __init__(
-        self, control_store: StateControlStore, *, exchange: str = "SSE"
+        self, reference_store: ReferenceReaderPort, *, exchange: str = "SSE"
     ) -> None:
-        self._store = control_store
+        self._store = reference_store
         self._exchange = exchange
 
     def calendar_status(self, day: str | date) -> Literal["open", "closed", "missing"]:
@@ -158,10 +160,10 @@ class CalendarSessionQuery:
 
 
 class CalendarFacade:
-    """Calendar read/write facade backed by Tier 2 ``StateControlStore``."""
+    """Calendar read facade backed by ``ReferenceReaderPort``."""
 
-    def __init__(self, control_store: StateControlStore) -> None:
-        self._store = control_store
+    def __init__(self, reference_store: ReferenceReaderPort) -> None:
+        self._store = reference_store
 
     def list_trading_days(
         self,
@@ -222,14 +224,17 @@ class CalendarFacade:
 
 
 class InstrumentFacade:
-    """Instrument & industry lookup facade backed by ``StateControlStore`` + Lake v2."""
+    """Instrument & industry lookup facade backed by ``ReferenceStore`` + Lake."""
 
     def __init__(
         self,
-        control_store: StateControlStore,
+        reference_store: ReferenceStore,
+        *,
+        catalog_store: LakeCatalogStore | None = None,
         lake_query: LakeQueryService | None = None,
     ) -> None:
-        self._store = control_store
+        self._store = reference_store
+        self._catalog_store = catalog_store
         self._lake_query = lake_query
 
     def get_instrument(self, instrument_id: int) -> dict[str, Any] | None:
@@ -608,7 +613,9 @@ class InstrumentFacade:
             return pl.DataFrame()
         effective_clock = clock
         if effective_clock is None:
-            wm = self._store.get_watermark("ref_industry_membership_intervals")
+            if self._catalog_store is None:
+                return pl.DataFrame()
+            wm = self._catalog_store.get_watermark("ref_industry_membership_intervals")
             if wm is None or wm.latest_business_date is None:
                 return pl.DataFrame()
             effective_clock = QueryClock.post_close(wm.latest_business_date)
@@ -650,8 +657,12 @@ class InstrumentFacade:
         return _instruments_to_frame(rows)
 
     def list_etf_reference_snapshots(self) -> list[dict[str, Any]]:
-        """Expose current Lake v2 ETF rules generation as snapshot summary."""
-        wm = self._store.get_watermark("etf_bars_nav_daily")
+        """Expose current Lake ETF rules generation as snapshot summary."""
+        wm = (
+            self._catalog_store.get_watermark("etf_bars_nav_daily")
+            if self._catalog_store is not None
+            else None
+        )
         etf_count = len(self._store.list_instruments(asset_class="etf"))
         if etf_count == 0 and wm is None:
             return []
@@ -823,14 +834,18 @@ class MetadataService:
     def __init__(
         self,
         *,
-        control_store: StateControlStore,
+        reference_store: ReferenceStore,
+        catalog_store: LakeCatalogStore | None = None,
         lake_query: LakeQueryService | None = None,
         sqlite_client: SQLiteClient | None = None,
         cache: DataCache[Any] | None = None,
     ) -> None:
-        self._control_store = control_store
-        self._calendar = CalendarFacade(control_store)
-        self._instrument = InstrumentFacade(control_store, lake_query=lake_query)
+        self._reference_store = reference_store
+        self._catalog_store = catalog_store
+        self._calendar = CalendarFacade(reference_store)
+        self._instrument = InstrumentFacade(
+            reference_store, catalog_store=catalog_store, lake_query=lake_query
+        )
         self._universe = (
             UniverseFacade(sqlite_client, cache=cache)
             if sqlite_client is not None

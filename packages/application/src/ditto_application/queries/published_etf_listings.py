@@ -1,4 +1,4 @@
-"""Read PIT-visible ETF listings from Tier 2 StateControlStore under QueryClock."""
+"""Read PIT-visible ETF listings from ``ReferenceReaderPort`` under QueryClock."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def read_etf_listings(
     ``list_date <= clock.as_of_date`` and active listing status at ``clock``.
     """
     as_of = clock.as_of_date
-    rows = lake_market.control_store.list_instruments(asset_class="etf")
+    rows = lake_market.reference_store.list_instruments(asset_class="etf")
     version_id = lake_market.version_id("etf_bars_nav_daily")
     records = [
         {

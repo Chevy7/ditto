@@ -1,7 +1,7 @@
 """数据查询验证测试.
 
 验证 Services 层 API 返回正确数据，Lake v2 QueryClock PIT 时点查询准确反映历史状态。
-该测试属于 E2E 验证，使用真实 Tier 1 Parquet Lake + Tier 2 StateControlStore 进行查询验证。
+该测试属于 E2E 验证，使用真实 Tier 1 Parquet Lake + ReferenceStore/LakeCatalogStore 进行查询验证。
 
 参考文档：docs/plans/2026-02-17-e2e-validation-plan.md 第 5 节
 """
@@ -68,8 +68,8 @@ def seeded_market_service(
     sample_bars_with_adj: pl.DataFrame,
 ) -> MarketService:
     """准备已写入样本日线与交易日历的 MarketService 实例."""
-    seed_open_calendar(e2e_lake.store, date(2024, 5, 20), date(2024, 6, 20))
-    seed_equity_instruments(e2e_lake.store, [1000001, 1000002, 1000003])
+    seed_open_calendar(e2e_lake.reference_store, date(2024, 5, 20), date(2024, 6, 20))
+    seed_equity_instruments(e2e_lake.reference_store, [1000001, 1000002, 1000003])
     write_e2e_equity_bars(e2e_lake.writer, sample_bars_with_adj, year=2024)
     return e2e_lake.market_service
 

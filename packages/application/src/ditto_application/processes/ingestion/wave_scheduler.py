@@ -15,6 +15,11 @@ from pathlib import Path
 from typing import Final, Literal, Protocol, Self
 
 import polars as pl
+from ditto_data.catalog.lake_catalog_store import (
+    DQAnomalyInput,
+    IngestionRunInput,
+    LakeCatalogStore,
+)
 from ditto_data.ingestion.guards import (
     EmptySuspectError,
     EmptySuspectRetryConfig,
@@ -34,11 +39,7 @@ from ditto_data.quality.lake_dq_gate import (
     LakeDQGateError,
     LakeDQGateService,
 )
-from ditto_data.state.control_store import (
-    DQAnomalyInput,
-    IngestionRunInput,
-    StateControlStore,
-)
+from ditto_kernel.reference import ReferenceReaderPort
 from ditto_platform.foundation import logger
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupReceipt,
@@ -208,10 +209,11 @@ class WaveSchedulerHooks:
 class DataLakeWaveScheduler:
     """Orchestrates Wave 4/1/2/3/weekly/monthly with per-dataset fault isolation."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 — explicit split reference/catalog + wave ports
         self,
         *,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
+        catalog_store: LakeCatalogStore,
         lake_writer: LakePartitionWriter,
         task_handlers: Mapping[str, Callable[[date], WaveTaskPayload]],
         lake_reader: LakePartitionReader | None = None,
@@ -221,7 +223,8 @@ class DataLakeWaveScheduler:
         on_eod_signal_ready: Callable[..., object] | None = None,
         dq_gate: LakeDQGateService | None = None,
     ) -> None:
-        self._store = control_store
+        self._reference_store = reference_store
+        self._catalog_store = catalog_store
         self._writer = lake_writer
         self._reader = lake_reader
         self._handlers = dict(task_handlers)
@@ -231,7 +234,7 @@ class DataLakeWaveScheduler:
         self._backup = backup_service
         self._on_eod_signal_ready = on_eod_signal_ready
         self._custom_dq_gate = dq_gate is not None
-        self._dq_gate = dq_gate or LakeDQGateService(control_store=control_store)
+        self._dq_gate = dq_gate or LakeDQGateService(catalog_store=catalog_store)
         self._on_refresh_master: Callable[[date], tuple[int, int]] | None = None
         self._on_weekly_dividend_reconcile: Callable[[date], object] | None = None
         self._on_weekly_dual_source_audit: Callable[[date], object] | None = None
@@ -270,7 +273,7 @@ class DataLakeWaveScheduler:
             or hooks.etf_refetch_instrument is not None
         ) and not self._custom_dq_gate:
             self._dq_gate = LakeDQGateService(
-                control_store=self._store,
+                catalog_store=self._catalog_store,
                 refetch_instrument=hooks.refetch_instrument,
                 etf_refetch_instrument=hooks.etf_refetch_instrument,
             )
@@ -289,12 +292,12 @@ class DataLakeWaveScheduler:
 
     def _is_open_trading_day(self, target_date: date) -> bool:
         try:
-            return self._store.is_trading_day(target_date)
+            return self._reference_store.is_trading_day(target_date)
         except LookupError:
             return target_date.weekday() < _WEEKDAY_SATURDAY
 
     def _single_day_baseline_rows(self, dataset_key: str) -> int | None:
-        for run in self._store.list_ingestion_runs(
+        for run in self._catalog_store.list_ingestion_runs(
             dataset_key=dataset_key, limit=_BASELINE_RUN_SCAN_LIMIT
         ):
             if run.status in {"success", "degraded"} and run.rows_fetched > 0:
@@ -315,7 +318,7 @@ class DataLakeWaveScheduler:
         )
         if is_pre_open_post_close_refresh and spec.high_cardinality_daily:
             try:
-                prev_day = self._store.prev_trading_day(target_date)
+                prev_day = self._reference_store.prev_trading_day(target_date)
             except LookupError:
                 return target_date, True
             return prev_day, True
@@ -333,12 +336,12 @@ class DataLakeWaveScheduler:
                 target_date
             )
         try:
-            prev_day = self._store.prev_trading_day(target_date)
-            start_day = self._store.offset_trading_days(prev_day, -2)
-            sessions = self._store.list_trading_days(start_day, prev_day)
+            prev_day = self._reference_store.prev_trading_day(target_date)
+            start_day = self._reference_store.offset_trading_days(prev_day, -2)
+            sessions = self._reference_store.list_trading_days(start_day, prev_day)
         except LookupError:
             try:
-                sessions = [self._store.prev_trading_day(target_date)]
+                sessions = [self._reference_store.prev_trading_day(target_date)]
             except LookupError:
                 sessions = [target_date]
         if not sessions:
@@ -382,7 +385,7 @@ class DataLakeWaveScheduler:
             return
         spec = LAKE_DATASET_SPECS[dataset_key]
         schema = LAKE_SCHEMAS.get(dataset_key, {})
-        if "instrument_id" in schema and not self._store.list_instruments():
+        if "instrument_id" in schema and not self._reference_store.list_instruments():
             raise EmptySuspectError(
                 dataset_key=dataset_key,
                 target_date=target_date,
@@ -481,7 +484,7 @@ class DataLakeWaveScheduler:
                     max_attempts=self._empty_suspect_max_attempts,
                     backoff_seconds=self._empty_suspect_backoff_seconds,
                 ),
-                control_store=self._store,
+                catalog_store=self._catalog_store,
             )
         except _OptionalSkipSignal as skip_sig:
             return skip_sig.payload
@@ -504,7 +507,7 @@ class DataLakeWaveScheduler:
         reason = payload.degraded_reason or (
             "pre_open_refresh_noop" if is_pre_open_noop else "optional_skip"
         )
-        self._store.record_ingestion_run(
+        self._catalog_store.record_ingestion_run(
             IngestionRunInput(
                 wave=effective_wave,
                 dataset_key=dataset_key,
@@ -520,7 +523,7 @@ class DataLakeWaveScheduler:
             )
         )
         if payload.degraded_reason:
-            self._store.record_dq_anomaly(
+            self._catalog_store.record_dq_anomaly(
                 DQAnomalyInput(
                     dataset_key=dataset_key,
                     trade_date=target_date,
@@ -700,7 +703,9 @@ class DataLakeWaveScheduler:
         target_datasets = (
             list(spec.datasets) if only_datasets is None else list(only_datasets)
         )
-        watermarks = {wm.dataset_key: wm for wm in self._store.list_watermarks()}
+        watermarks = {
+            wm.dataset_key: wm for wm in self._catalog_store.list_watermarks()
+        }
         if spec.retries_failed_daily and only_datasets is None:
             for wm in watermarks.values():
                 if (
@@ -717,7 +722,7 @@ class DataLakeWaveScheduler:
         # local-214 D2.5: On retry of a partially failed wave for target_date,
         # skip datasets already succeeded on target_date with watermark >= target_date.
         if only_datasets is None and target_date is not None and not force:
-            runs = self._store.list_ingestion_runs(wave=wave, limit=200)
+            runs = self._catalog_store.list_ingestion_runs(wave=wave, limit=200)
             latest_by_ds: dict[str, str] = {}
             for run in runs:
                 if run.target_date != target_date:
@@ -771,7 +776,7 @@ class DataLakeWaveScheduler:
                 self._on_eod_signal_ready(target_date)
             self._emitted_signal_dates.add(target_date)
             if degraded_datasets:
-                self._store.record_dq_anomaly(
+                self._catalog_store.record_dq_anomaly(
                     DQAnomalyInput(
                         dataset_key="eod_signal",
                         trade_date=target_date,
@@ -852,7 +857,7 @@ class DataLakeWaveScheduler:
                 target_date=target_date.isoformat(),
                 error=detail,
             )
-            self._store.record_dq_anomaly(
+            self._catalog_store.record_dq_anomaly(
                 DQAnomalyInput(
                     dataset_key="instrument_master",
                     trade_date=target_date,
@@ -862,7 +867,7 @@ class DataLakeWaveScheduler:
                     disposition="open",
                 )
             )
-            if not self._store.list_instruments():
+            if not self._reference_store.list_instruments():
                 return False
         return True
 
@@ -884,7 +889,7 @@ class DataLakeWaveScheduler:
         )
         gate = evaluate_cross_wave_signal_gate(
             target_date=target_date,
-            control_store=self._store,
+            catalog_store=self._catalog_store,
             registered_datasets=frozenset(self._handlers),
             current_wave_statuses={item.dataset_key: item.status for item in outcomes},
             active_strategy_datasets=active_strategy_deps,
@@ -1216,7 +1221,7 @@ class DataLakeWaveScheduler:
         except LakeDQGateError as exc:
             elapsed_ms = (time.monotonic() - started) * 1000.0
             detail = str(exc)
-            self._store.record_ingestion_run(
+            self._catalog_store.record_ingestion_run(
                 IngestionRunInput(
                     wave=effective_wave,
                     dataset_key=dataset_key,
@@ -1240,7 +1245,7 @@ class DataLakeWaveScheduler:
         except EmptySuspectError as exc:
             elapsed_ms = (time.monotonic() - started) * 1000.0
             if not exc.recorded_in_store:
-                self._store.record_ingestion_run(
+                self._catalog_store.record_ingestion_run(
                     IngestionRunInput(
                         wave=effective_wave,
                         dataset_key=dataset_key,
@@ -1254,7 +1259,7 @@ class DataLakeWaveScheduler:
                         update_watermark_status="empty_suspect",
                     )
                 )
-                self._store.record_dq_anomaly(
+                self._catalog_store.record_dq_anomaly(
                     DQAnomalyInput(
                         dataset_key=dataset_key,
                         trade_date=target_date,
@@ -1275,7 +1280,7 @@ class DataLakeWaveScheduler:
         except Exception as exc:
             elapsed_ms = (time.monotonic() - started) * 1000.0
             detail = f"{type(exc).__name__}: {exc}"
-            self._store.record_ingestion_run(
+            self._catalog_store.record_ingestion_run(
                 IngestionRunInput(
                     wave=effective_wave,
                     dataset_key=dataset_key,
@@ -1307,12 +1312,12 @@ class DataLakeWaveScheduler:
 
     def _is_open_or_unseeded_day(self, day: date) -> bool:
         """Return False only when the trading calendar explicitly marks day closed."""
-        is_open = self._store.is_trading_day(day)
+        is_open = self._reference_store.is_trading_day(day)
         if is_open:
             return True
         # When trading_calendar is completely unseeded, fall back to weekday check
         # so weekends are still skipped without dropping weekday runs.
-        open_days = self._store.list_trading_days(
+        open_days = self._reference_store.list_trading_days(
             day - timedelta(days=30),
             day + timedelta(days=30),
         )

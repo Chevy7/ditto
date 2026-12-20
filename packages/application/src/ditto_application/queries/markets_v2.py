@@ -10,11 +10,12 @@ from datetime import date
 from typing import Final, Literal
 
 import polars as pl
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.etf_rules import classify_etf_record
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries._lake_v2_helpers import (
@@ -722,12 +723,14 @@ class MarketsV2QueryService:
         self,
         *,
         lake_query: LakeQueryService,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
+        catalog_store: LakeCatalogStore,
         lake_reader: LakePartitionReader | None = None,
         exchange: str = "SSE",
     ) -> None:
         self._lake = lake_query
-        self._store = control_store
+        self._reference_store = reference_store
+        self._catalog_store = catalog_store
         self._lake_reader = lake_reader
         self._exchange = exchange
 
@@ -749,7 +752,7 @@ class MarketsV2QueryService:
                 lookback_years=lookback_years,
             )
         resolved_clock = resolve_latest_watermark_clock(
-            self._store,
+            self._catalog_store,
             _MACRO_CLOCK_DATASETS,
             clock=clock,
         )
@@ -1356,7 +1359,9 @@ class MarketsV2QueryService:
             if not isinstance(rt, date):
                 continue
             try:
-                next_open = self._store.next_trading_day(rt, exchange=self._exchange)
+                next_open = self._reference_store.next_trading_day(
+                    rt, exchange=self._exchange
+                )
             except LookupError:
                 continue
             if QueryClock.pre_open(next_open) <= clock:
@@ -1456,7 +1461,7 @@ class MarketsV2QueryService:
     ) -> IndustryHeatmapView:
         """Assemble SW L1 industry treemap with explicit missing/suspended statuses."""
         resolved_clock = resolve_default_clock(
-            self._store,
+            self._catalog_store,
             ("eq_bars_daily",),
             clock=clock,
         )
@@ -1519,7 +1524,9 @@ class MarketsV2QueryService:
         all_ids = sorted(set(quote_by_id) | set(member_by_id))
         meta_by_id: dict[int, InstrumentMasterRow] = {
             row.instrument_id: row
-            for row in load_instrument_master(self._store, instrument_ids=all_ids)
+            for row in load_instrument_master(
+                self._reference_store, instrument_ids=all_ids
+            )
         }
 
         grouped: dict[tuple[str, str], list[IndustryHeatmapConstituentView]] = (
@@ -1772,7 +1779,7 @@ class MarketsV2QueryService:
     ) -> ETFRotationView:
         """Assemble 6-bucket ETF asset-class momentum, flow, and NAV rotation board."""
         resolved_clock = resolve_default_clock(
-            self._store,
+            self._catalog_store,
             ("etf_bars_nav_daily", "eq_bars_daily"),
             clock=clock,
         )
@@ -1789,7 +1796,7 @@ class MarketsV2QueryService:
 
         master_etfs = [
             row
-            for row in load_instrument_master(self._store, asset_class="etf")
+            for row in load_instrument_master(self._reference_store, asset_class="etf")
             if (row.list_date is None or row.list_date <= resolved_clock.as_of_date)
             and (row.delist_date is None or row.delist_date > resolved_clock.as_of_date)
         ]

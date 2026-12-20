@@ -11,13 +11,13 @@ from typing import Final, Protocol
 
 import polars as pl
 
+from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.lake.dividends import (
     AMOUNT_DEDUP_TOLERANCE,
     DIVIDEND_RULINGS,
     IMPLEMENTED_DIV_PROCS,
     resolve_implemented_dividends,
 )
-from ditto_data.state.control_store import DQAnomalyInput, StateControlStore
 
 __all__ = [
     "DEFAULT_CASH_PER_10_TOLERANCE",
@@ -292,13 +292,13 @@ def _compare_missing_in_primary(
 
 
 def _record_reconcile_anomalies(
-    control_store: StateControlStore | None,
+    catalog_store: LakeCatalogStore | None,
     discrepancies: Sequence[DividendReconciliationDiscrepancy],
 ) -> None:
-    if control_store is None or not discrepancies:
+    if catalog_store is None or not discrepancies:
         return
     for diff in discrepancies:
-        control_store.record_dq_anomaly(
+        catalog_store.record_dq_anomaly(
             DQAnomalyInput(
                 dataset_key="corp_dividend_events",
                 trade_date=diff.ex_date,
@@ -315,16 +315,16 @@ def _record_reconcile_anomalies(
 
 
 def _record_unresolved_conflict_anomalies(
-    control_store: StateControlStore | None,
+    catalog_store: LakeCatalogStore | None,
     primary_frame: pl.DataFrame,
 ) -> None:
-    if control_store is None or primary_frame.is_empty():
+    if catalog_store is None or primary_frame.is_empty():
         return
     if "instrument_id" not in primary_frame.columns:
         return
     resolved = resolve_implemented_dividends(primary_frame)
     for conflict in resolved.unresolved_conflicts:
-        control_store.record_dq_anomaly(
+        catalog_store.record_dq_anomaly(
             DQAnomalyInput(
                 dataset_key="corp_dividend_events",
                 trade_date=conflict.ex_date,
@@ -341,7 +341,7 @@ def reconcile_dividends_with_eltdx(
     *,
     primary_frame: pl.DataFrame,
     eltdx_records: Sequence[CapitalChangeRecordLike],
-    control_store: StateControlStore | None = None,
+    catalog_store: LakeCatalogStore | None = None,
     min_ex_date: date | None = None,
     max_ex_date: date | None = None,
     instrument_lifecycles: Mapping[str, tuple[date | None, date | None]] | None = None,
@@ -360,7 +360,7 @@ def reconcile_dividends_with_eltdx(
     - TDX events outside ``[list_date, delist_date]`` (e.g. pre-IPO NEEQ or
       post-transfer delisted successor history) are excluded from reverse check.
     - Unexempt discrepancies and unruled D2 conflicts are recorded as L3 DQ
-      anomalies in ``control_store`` so they appear in System Data Health.
+      anomalies in ``catalog_store`` so they appear in System Data Health.
     """
     opts = options or DividendReconciliationOptions()
     tdx_by_key: dict[tuple[str, date], float] = {
@@ -386,8 +386,8 @@ def reconcile_dividends_with_eltdx(
         instrument_lifecycles=instrument_lifecycles,
     )
     all_diffs = [*discrepancies, *rev_diffs]
-    _record_reconcile_anomalies(control_store, all_diffs)
-    _record_unresolved_conflict_anomalies(control_store, primary_frame)
+    _record_reconcile_anomalies(catalog_store, all_diffs)
+    _record_unresolved_conflict_anomalies(catalog_store, primary_frame)
     return DividendReconciliationReport(
         events_checked=checked + rev_checked,
         matched_count=matched,

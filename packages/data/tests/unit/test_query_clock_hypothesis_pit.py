@@ -14,6 +14,7 @@ from typing import Any, cast, get_args
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.layout import (
     LAKE_DATASET_SPECS,
@@ -23,7 +24,7 @@ from ditto_data.lake.layout import (
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_kernel.query_clock import POST_CLOSE, PRE_OPEN, QueryClock, QueryPhase
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -102,7 +103,7 @@ _CUMULATIVE_DATASET_KEYS: tuple[str, ...] = tuple(
 class SeededPitLake:
     """Module-scoped seeded Tier 1 lake + calendar oracle for fast fuzz queries."""
 
-    store: StateControlStore
+    store: ReferenceStore
     service: LakeQueryService
     raw_frames: dict[str, pl.DataFrame]
     open_days: frozenset[date]
@@ -404,7 +405,7 @@ def _seed_post_close_datasets(
 
 
 def _seed_composite_and_offshore_datasets(
-    store: StateControlStore,
+    store: ReferenceStore,
     writer: LakePartitionWriter,
     raw_frames: dict[str, pl.DataFrame],
 ) -> None:
@@ -1111,12 +1112,14 @@ def _seed_industry_and_macro_datasets(
 def seeded_lake(tmp_path_factory: pytest.TempPathFactory) -> SeededPitLake:
     """Build and seed all 26 lake datasets once per module for sub-5s fuzzing."""
     root = tmp_path_factory.mktemp("hypothesis_pit_lake")
-    store = StateControlStore(root / "state")
+    state_root = root / "state"
+    store = ReferenceStore(state_root)
+    catalog_store = LakeCatalogStore(state_root)
     cal_days, open_set, next_open_map = _build_calendar_days()
     store.upsert_trading_calendar("SSE", cal_days)
 
     lake_root = root / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=catalog_store)
     raw_frames: dict[str, pl.DataFrame] = {}
 
     _seed_post_close_datasets(writer, raw_frames)
@@ -1125,8 +1128,8 @@ def seeded_lake(tmp_path_factory: pytest.TempPathFactory) -> SeededPitLake:
     _seed_industry_and_macro_datasets(writer, raw_frames)
 
     reader = LakePartitionReader(lake_root=lake_root)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    service = LakeQueryService(cache=cache, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=catalog_store)
+    service = LakeQueryService(cache=cache, reference_store=store)
 
     # Warm hot cache once so Hypothesis iterations run purely in memory
     for dataset_key in LAKE_DATASET_SPECS:

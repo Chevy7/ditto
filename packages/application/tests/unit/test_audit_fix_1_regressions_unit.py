@@ -75,28 +75,33 @@ from ditto_application.research_workspace_contracts import (
     AppNavPointInput,
     AppTradeCostInput,
 )
-from ditto_data.state.control_store import (
+from ditto_data.catalog.lake_catalog_store import (
     HistoricalDriftRow,
-    InstrumentMasterRow,
-    SignalVetoInput,
-    StateControlStore,
-    workstation_research_state_for_root,
+    LakeCatalogStore,
 )
+from ditto_data.reference.store import ReferenceStore
 from ditto_execution.contracts import SignalExecutionPlanRecord
-from ditto_execution.di import initialize_execution_storage
+from ditto_execution.di import (
+    EXECUTION_V1_DDL,
+    EXECUTION_V2_DDL,
+    EXECUTION_V3_DDL,
+)
 from ditto_execution.paper.session import PaperAutoFollowBinding
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
+from ditto_execution.signal_vetoes import SignalVetoInput
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
 from ditto_execution.storage.sqlite.research_workspace import (
     SqliteResearchWorkspaceStore,
 )
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
+from ditto_execution.storage.sqlite.signal_vetoes import SQLiteSignalVetoStore
 from ditto_features.risk_estimation.cne6_lite import (
     CNE6LiteConfig,
     estimate_cne6_lite_model,
 )
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation.db import SQLitePool
 from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
 from ditto_portfolio.account_ledger import (
@@ -124,7 +129,10 @@ from ditto_strategy.spec_v3.store import (
 
 def _make_trading_pool(tmp_path: Path) -> SQLitePool:
     pool = SQLitePool(str(tmp_path / "trading.sqlite"))
-    initialize_execution_storage(pool)
+    client = SQLiteClient(pool)
+    client.executescript(EXECUTION_V1_DDL + EXECUTION_V2_DDL + EXECUTION_V3_DDL)
+    client.commit()
+    SQLiteStrategySpecV3Store(pool).init_schema()
     return pool
 
 
@@ -384,7 +392,7 @@ def test_n2_tca_fifo_outcomes_and_roundtrip_planned_stop_reset(
             account_journal=journal,
             bar_store=MagicMock(),
             tick_store=MagicMock(),
-            control_store=MagicMock(),
+            reference_store=MagicMock(),
             lake_query=MagicMock(),
         )
         _, outcomes = tca_svc._collect_effective_trades_and_outcomes(
@@ -411,8 +419,7 @@ def test_n3_signal_plan_book_with_executed_at_and_unveto_clears_control_veto(
 ) -> None:
     """N3-4 & N3-5: book accepts edited executed_at; unveto deletes signal_vetoes."""
     pool = _make_trading_pool(tmp_path)
-    control_store = StateControlStore(tmp_path)
-    workstation_state = workstation_research_state_for_root(control_store.state_root)
+    veto_store = SQLiteSignalVetoStore(tmp_path / "vetoes.sqlite")
     try:
         client = SQLiteClient(pool)
         plan_store = SqliteSignalExecutionPlanStore(client, ensure_schema=False)
@@ -445,8 +452,7 @@ def test_n3_signal_plan_book_with_executed_at_and_unveto_clears_control_veto(
                 manual_cmd,
                 journal=journal,
             ),
-            control_store=control_store,
-            workstation_state=workstation_state,
+            veto_store=veto_store,
             clock=lambda: now,
         )
         plan = SignalExecutionPlanRecord(
@@ -511,7 +517,7 @@ def test_n3_signal_plan_book_with_executed_at_and_unveto_clears_control_veto(
         )
         plan_store.save_plan(plan2)
         svc.veto_plan("plan-n3-veto")
-        workstation_state.record_signal_veto(
+        veto_store.record_signal_veto(
             SignalVetoInput(
                 signal_id="sig-1",
                 strategy_id="strat-1",
@@ -527,10 +533,10 @@ def test_n3_signal_plan_book_with_executed_at_and_unveto_clears_control_veto(
                 account_id="manual-n3",
             )
         )
-        assert len(workstation_state.list_signal_vetoes()) == 1
+        assert len(veto_store.list_signal_vetoes()) == 1
         restored = svc.unveto_plan("plan-n3-veto")
         assert restored.plan.status == "pending"
-        assert workstation_state.list_signal_vetoes() == []
+        assert veto_store.list_signal_vetoes() == []
     finally:
         pool.close_all()
 
@@ -540,7 +546,8 @@ def test_n3_calendar_aliases_skip_vetoed_plans_and_blind_replay_draft_step(
 ) -> None:
     """N3-3 & N3-7: Calendar group aliases & skipping vetoed plans; draft_step_index."""
     pool = _make_trading_pool(tmp_path)
-    control_store = StateControlStore(tmp_path)
+    reference_store = ReferenceStore(tmp_path)
+    catalog_store = LakeCatalogStore(tmp_path)
     try:
         client = SQLiteClient(pool)
         market_store = SqliteMarketWorkspaceStore(client, ensure_schema=False)
@@ -576,7 +583,7 @@ def test_n3_calendar_aliases_skip_vetoed_plans_and_blind_replay_draft_step(
         lake_mock.query.return_value = pl.DataFrame()
         mkt_svc = MarketsCalendarService(
             lake_query=lake_mock,
-            control_store=control_store,
+            reference_store=reference_store,
             account_journal=journal_cal,
             plan_store=plan_store,
             market_store=market_store,
@@ -616,7 +623,8 @@ def test_n3_calendar_aliases_skip_vetoed_plans_and_blind_replay_draft_step(
             math_port=AnalysisResearchMathAdapter(),
             factor_lab=MagicMock(),
             lake_query=lake_mock,
-            control_store=control_store,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
             clock_fn=lambda: now,
         )
         detail = res_svc.create_blind_replay_session(
@@ -730,7 +738,7 @@ def test_n3_backtest_divergence_passes_mark_to_market_holding_impacts() -> None:
         backtest_query=facade,
         math_port=_FakeMath(),
         lake_query=lake,
-        control_store=ctrl,
+        reference_store=ctrl,
     )
     svc.compare_runs(baseline_run_id="b", variant_run_id="v")
     impacts = captured["holding_impacts"]
@@ -1052,7 +1060,7 @@ def test_d2_wave2_trailing_stops_and_industry_precheck_gate(tmp_path: Path) -> N
             stores=Wave2AutomationStores(
                 strategy_store=strategy_store,
                 signal_store=MagicMock(),
-                control_store=MagicMock(),
+                reference_store=MagicMock(),
                 paper_store=paper_store,
                 account_journal=journal,
             ),
@@ -1570,7 +1578,7 @@ def test_wave2_rebalance_sync_capital_and_peak_close_helpers(
             stores=Wave2AutomationStores(
                 strategy_store=strategy_store,
                 signal_store=signal_store,
-                control_store=MagicMock(),
+                reference_store=MagicMock(),
                 paper_store=paper_store,
                 account_journal=journal,
                 member_returns_loader=lambda sids, _d, _lb: {
@@ -1631,21 +1639,27 @@ def test_providers_lake_v2_track1_member_returns_loader(tmp_path: Path) -> None:
     """Cover AppLakeV2Provider track-1 member returns loader paths."""
     from types import SimpleNamespace
 
-    from ditto_application.providers_lake_v2 import AppLakeV2Provider
-    from ditto_data.state.control_store import SQLiteAlertPreferencesStore
-
-    provider = AppLakeV2Provider()
-    default_store = StateControlStore(tmp_path)
-    assert isinstance(
-        provider.alert_preferences_store(default_store),
+    from ditto_application.processes.alerts.preferences_store import (
         SQLiteAlertPreferencesStore,
     )
+    from ditto_application.providers_lake_v2 import AppLakeV2Provider
+    from ditto_platform.foundation import WorkstationDatabase
+
+    provider = AppLakeV2Provider()
+    ws_pool = SQLitePool(str(tmp_path / "workstation.sqlite"))
+    try:
+        assert isinstance(
+            provider.alert_preferences_store(WorkstationDatabase(ws_pool)),
+            SQLiteAlertPreferencesStore,
+        )
+    finally:
+        ws_pool.close_all()
     strategy_store = MagicMock()
     strategy_store.get_active.return_value = SimpleNamespace(version=2)
     stores = Wave2AutomationStores(
         strategy_store=strategy_store,
         signal_store=MagicMock(),
-        control_store=MagicMock(),
+        reference_store=MagicMock(),
         paper_store=MagicMock(),
         account_journal=MagicMock(),
     )
@@ -1700,7 +1714,8 @@ def test_providers_lake_v2_track1_member_returns_loader(tmp_path: Path) -> None:
 
 def test_alert_preference_store_edges_on_trading_pool(tmp_path: Path) -> None:
     """Cover SQLiteAlertPreferencesStore default fallback, errors & custom keys."""
-    from ditto_data.state.control_store import (
+    from ditto_application.exceptions import AppValidationError
+    from ditto_application.processes.alerts.preferences_store import (
         AlertPreferenceInput,
         SQLiteAlertPreferencesStore,
     )
@@ -1716,7 +1731,7 @@ def test_alert_preference_store_edges_on_trading_pool(tmp_path: Path) -> None:
         assert default_row.updated_at is None
 
         assert store.upsert_alert_preferences([]) == []
-        with pytest.raises(ValueError, match="non-empty"):
+        with pytest.raises(AppValidationError, match="non-empty"):
             store.upsert_alert_preferences(
                 [
                     AlertPreferenceInput(
@@ -1728,7 +1743,7 @@ def test_alert_preference_store_edges_on_trading_pool(tmp_path: Path) -> None:
                     )
                 ]
             )
-        with pytest.raises(ValueError, match="cooldown_minutes"):
+        with pytest.raises(AppValidationError, match="cooldown_minutes"):
             store.upsert_alert_preferences(
                 [
                     AlertPreferenceInput(
@@ -2030,7 +2045,7 @@ def test_intraday_market_queries_30m_orb_atomic_5m_and_fallback() -> None:
         bar_store=bar_store,
         tick_store=MagicMock(),
         live_store=MagicMock(),
-        control_store=control_store,
+        reference_store=control_store,
         lake_query=lake_query,
         cst_clock=lambda: datetime(2026, 6, 10, 15, 10, tzinfo=sh),
     )

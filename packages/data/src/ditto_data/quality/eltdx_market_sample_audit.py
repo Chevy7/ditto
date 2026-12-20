@@ -17,8 +17,8 @@ from typing import Final, Protocol, runtime_checkable
 
 import polars as pl
 
+from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.state.control_store import DQAnomalyInput, StateControlStore
 
 __all__ = [
     "EldtxDailyBarProtocol",
@@ -154,12 +154,12 @@ def _select_sample_symbols(
 
 
 def _record_quote_mismatch(
-    control_store: StateControlStore,
+    catalog_store: LakeCatalogStore,
     *,
     iid: int | None,
     mm: MarketQuoteMismatch,
 ) -> None:
-    control_store.record_dq_anomaly(
+    catalog_store.record_dq_anomaly(
         DQAnomalyInput(
             dataset_key="eq_bars_daily",
             trade_date=mm.trade_date,
@@ -185,7 +185,7 @@ def _compare_bar_fields(
     bar: EldtxDailyBarProtocol,
     eltdx_pre: float | None,
     opts: MarketSampleAuditOptions,
-    control_store: StateControlStore,
+    catalog_store: LakeCatalogStore,
 ) -> list[MarketQuoteMismatch]:
     mismatches: list[MarketQuoteMismatch] = []
     iid_raw = row.get("instrument_id")
@@ -212,7 +212,7 @@ def _compare_bar_fields(
                 relative_diff=rel,
             )
             mismatches.append(mm)
-            _record_quote_mismatch(control_store, iid=iid, mm=mm)
+            _record_quote_mismatch(catalog_store, iid=iid, mm=mm)
     return mismatches
 
 
@@ -222,7 +222,7 @@ def _audit_symbol_bars(
     lake_rows: Sequence[dict[str, object]],
     eltdx_adapter: EldtxMarketAuditProtocol,
     opts: MarketSampleAuditOptions,
-    control_store: StateControlStore,
+    catalog_store: LakeCatalogStore,
 ) -> tuple[int, list[MarketQuoteMismatch]]:
     eltdx_bars = eltdx_adapter.fetch_daily_bars(
         ts_code, count=max(opts.lookback_bars + 5, 10)
@@ -250,7 +250,7 @@ def _audit_symbol_bars(
                 bar=eltdx_by_date[td],
                 eltdx_pre=prev_close_map.get(td),
                 opts=opts,
-                control_store=control_store,
+                catalog_store=catalog_store,
             )
         )
     return checked, found
@@ -262,7 +262,7 @@ def _check_active_stock_count(
     actual_latest: date,
     lake_count: int,
     active_count_tol: float,
-    control_store: StateControlStore,
+    catalog_store: LakeCatalogStore,
 ) -> tuple[bool, int | None, int | None, bool]:
     if not isinstance(eltdx_adapter, EldtxMarketStatProtocol) or lake_count <= 0:
         return False, None, None, False
@@ -287,7 +287,7 @@ def _check_active_stock_count(
     rel_cnt = abs(lake_count - raw_total) / raw_total
     mismatch = rel_cnt > active_count_tol
     if mismatch:
-        control_store.record_dq_anomaly(
+        catalog_store.record_dq_anomaly(
             DQAnomalyInput(
                 dataset_key="eq_bars_daily",
                 trade_date=actual_latest,
@@ -318,7 +318,7 @@ def _empty_sample_report() -> MarketSampleAuditReport:
 def audit_market_sample_with_eltdx(
     *,
     lake_reader: LakePartitionReader,
-    control_store: StateControlStore,
+    catalog_store: LakeCatalogStore,
     eltdx_adapter: EldtxMarketAuditProtocol,
     target_date: date | None = None,
     priority_ts_codes: Sequence[str] = (),
@@ -390,7 +390,7 @@ def audit_market_sample_with_eltdx(
             lake_rows=lake_rows,
             eltdx_adapter=eltdx_adapter,
             opts=opts,
-            control_store=control_store,
+            catalog_store=catalog_store,
         )
         bars_checked += checked_n
         mismatches.extend(sym_mismatches)
@@ -405,7 +405,7 @@ def audit_market_sample_with_eltdx(
         actual_latest=actual_latest,
         lake_count=latest_day.height,
         active_count_tol=opts.active_count_tol,
-        control_store=control_store,
+        catalog_store=catalog_store,
     )
     return MarketSampleAuditReport(
         sampled_symbols=sampled,

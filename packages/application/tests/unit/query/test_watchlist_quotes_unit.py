@@ -11,18 +11,21 @@ import pytest
 from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryService
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 def _build_lake_reader(
     tmp_path: Path,
-) -> tuple[StateControlStore, LakePartitionWriter, LakeMarketReader]:
-    store = StateControlStore(tmp_path / "state")
+) -> tuple[ReferenceStore, LakePartitionWriter, LakeMarketReader]:
+    store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     days: list[tuple[date, bool]] = []
     curr = date(2026, 6, 1)
     while curr <= date(2026, 11, 20):
@@ -30,11 +33,17 @@ def _build_lake_reader(
         curr += timedelta(days=1)
     store.upsert_trading_calendar("SSE", days)
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    query_svc = LakeQueryService(cache=cache, control_store=store)
-    return store, writer, LakeMarketReader(lake_query=query_svc, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    query_svc = LakeQueryService(cache=cache, reference_store=store)
+    return (
+        store,
+        writer,
+        LakeMarketReader(
+            lake_query=query_svc, reference_store=store, catalog_store=cat_store
+        ),
+    )
 
 
 def _eq_row(iid: int, ts_code: str, td: date, close: float) -> dict[str, object]:

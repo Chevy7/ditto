@@ -27,15 +27,21 @@ from ditto_application.processes.alerts import (
 )
 from ditto_application.providers_lake_v2 import AppLakeV2Provider
 from ditto_application.providers_process import AppProcessProvider
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataStoreSettings
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
-from ditto_execution.di.storage import initialize_execution_storage
+from ditto_data.reference.store import ReferenceStore
+from ditto_execution.di.storage import (
+    EXECUTION_V1_DDL,
+    EXECUTION_V2_DDL,
+    EXECUTION_V3_DDL,
+)
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel import InstrumentId
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupSpaceError,
@@ -64,10 +70,8 @@ def _make_service(
     clock_box: list[datetime] | None = None,
     email_to: str = "ops@example.test",
     macos_enabled: bool = True,
-) -> tuple[
-    TieredAlertService, StateControlStore, list[list[str]], list[dict[str, str]]
-]:
-    store = StateControlStore(tmp_path / "state")
+) -> tuple[TieredAlertService, LakeCatalogStore, list[list[str]], list[dict[str, str]]]:
+    store = LakeCatalogStore(tmp_path / "state")
     macos_calls: list[list[str]] = []
     email_calls: list[dict[str, str]] = []
 
@@ -101,7 +105,7 @@ def _make_service(
         else (lambda: datetime(2026, 6, 12, 10, 0, tzinfo=UTC))
     )
     service = TieredAlertService(
-        control_store=store,
+        catalog_store=store,
         transport=transport,
         clock=clock_fn,
     )
@@ -484,9 +488,10 @@ def test_preopen_auction_only_triggers_on_one_word_suspended_or_gap_atr_over_1_5
 def test_upcoming_corporate_events_3d_evaluator_respects_trading_days_and_pit(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     # Fri 2026-06-12 -> next 3 trading days are Mon 15, Tue 16, Wed 17 (Thu 18 is +4).
-    store.upsert_trading_calendar(
+    ref_store.upsert_trading_calendar(
         "SSE",
         [
             (date(2026, 6, 10), True),
@@ -500,7 +505,7 @@ def test_upcoming_corporate_events_3d_evaluator_respects_trading_days_and_pit(
             (date(2026, 6, 18), True),
         ],
     )
-    store.upsert_instruments(
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=1001,
@@ -516,10 +521,10 @@ def test_upcoming_corporate_events_3d_evaluator_respects_trading_days_and_pit(
     )
 
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    lake_query = LakeQueryService(cache=cache, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    lake_query = LakeQueryService(cache=cache, reference_store=ref_store)
 
     # Seed share unlocks:
     # - 2026-06-16 (within 3 trading days, ann_date=2026-06-10)
@@ -578,8 +583,10 @@ def test_upcoming_corporate_events_3d_evaluator_respects_trading_days_and_pit(
     from ditto_platform.foundation.db.sqlite_pool import SQLitePool
 
     trading_pool = SQLitePool(str(tmp_path / "trading" / "trading.sqlite"))
-    initialize_execution_storage(trading_pool)
-    journal = SqliteAccountEventJournal(SQLiteClient(trading_pool))
+    trading_client = SQLiteClient(trading_pool)
+    trading_client.executescript(EXECUTION_V1_DDL + EXECUTION_V2_DDL + EXECUTION_V3_DDL)
+    trading_client.commit()
+    journal = SqliteAccountEventJournal(trading_client)
     acct = journal.create_account(
         AccountDefinition(
             account_id="manual-primary",
@@ -627,7 +634,7 @@ def test_upcoming_corporate_events_3d_evaluator_respects_trading_days_and_pit(
     journal.append(buy)
 
     events = evaluate_upcoming_corporate_events_3d(
-        control_store=store,
+        reference_store=ref_store,
         lake_query=lake_query,
         account_journal=journal,
         trade_date=date(2026, 6, 12),
@@ -649,8 +656,13 @@ def test_workstation_backup_di_wiring_triggers_p0_space_breaker_alert(
         used: int
         free: int
 
+    from ditto_platform.foundation import SQLitePool, WorkstationDatabase
+
     data_root = tmp_path / "workstation_root"
-    store = StateControlStore(data_root)
+    ref_store = ReferenceStore(data_root)
+    cat_store = LakeCatalogStore(data_root)
+    ws_pool = SQLitePool(str(data_root / "workstation.sqlite"))
+    ws_db = WorkstationDatabase(ws_pool)
     macos_calls: list[list[str]] = []
     settings = NotificationSettings(
         macos_notification_enabled=True,
@@ -676,10 +688,13 @@ def test_workstation_backup_di_wiring_triggers_p0_space_breaker_alert(
     process_provider = AppProcessProvider()
     lake_provider = AppLakeV2Provider()
     transport = process_provider.alert_channel_transport(manager)
-    prefs_store = lake_provider.alert_preferences_store(store)
-    alert_service = lake_provider.tiered_alert_service(store, prefs_store, transport)
+    prefs_store = lake_provider.alert_preferences_store(ws_db)
+    alert_service = lake_provider.tiered_alert_service(
+        cat_store, prefs_store, transport
+    )
     backup_service = lake_provider.workstation_backup_service(
-        store,
+        ref_store,
+        cat_store,
         DataStoreSettings(data_root=data_root),
         alert_service=alert_service,
     )
@@ -696,7 +711,8 @@ def test_workstation_backup_di_wiring_triggers_p0_space_breaker_alert(
 
     assert len(macos_calls) == 1
     assert server.send_message.call_count == 1
-    logs = store.list_alert_dispatch_log(rule_key="ops_disk_low_circuit_breaker")
+    logs = cat_store.list_alert_dispatch_log(rule_key="ops_disk_low_circuit_breaker")
+    ws_pool.close_all()
     assert len(logs) == 2
     assert {row.channel for row in logs} == {"macos", "email"}
 
@@ -724,11 +740,12 @@ def test_alert_evaluators_wave2_preopen_and_corporate_event_edge_cases(
     sig_store = SQLiteEodSignalV3Store(pool)
     sig_store.init_schema()
     journal = SqliteAccountEventJournal(SQLiteClient(pool))
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     reader = LakePartitionReader(lake_root=tmp_path / "lake")
     lake_query = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
     )
     try:
         # 1. summarize_wave2_signals: empty -> None, populated -> counts
@@ -804,7 +821,7 @@ def test_alert_evaluators_wave2_preopen_and_corporate_event_edge_cases(
         # 2. Preopen signal anomalies (calendar LookupError -> -1 day fallback)
         anomalies = evaluate_lake_preopen_signal_anomalies(
             signal_store=sig_store,
-            control_store=store,
+            reference_store=ref_store,
             trade_date=date(2026, 6, 12),
         )
         assert len(anomalies) == 2
@@ -831,7 +848,7 @@ def test_alert_evaluators_wave2_preopen_and_corporate_event_edge_cases(
         )
         assert (
             evaluate_upcoming_corporate_events_3d(
-                control_store=store,
+                reference_store=ref_store,
                 lake_query=lake_query,
                 account_journal=journal,
                 trade_date=date(2026, 6, 12),
@@ -917,7 +934,7 @@ def test_alert_evaluators_wave2_preopen_and_corporate_event_edge_cases(
         )
         assert (
             evaluate_upcoming_corporate_events_3d(
-                control_store=store,
+                reference_store=ref_store,
                 lake_query=lake_query,
                 account_journal=journal,
                 trade_date=date(2026, 6, 12),

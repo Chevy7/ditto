@@ -371,7 +371,7 @@ def validate_evaluation_input(
         if parsed is None:
             return
         dataset_key, pinned_gen = parsed
-        wm = lake_market.control_store.get_watermark(dataset_key)
+        wm = lake_market.catalog_store.get_watermark(dataset_key)
         if wm is None:
             raise AppQueryError(
                 f"Lake v2 dataset watermark missing for {dataset_key!r}"
@@ -380,7 +380,7 @@ def validate_evaluation_input(
             raise AppQueryError(
                 f"Lake v2 dataset watermark is failed for {dataset_key!r}"
             )
-        current_gen = lake_market.control_store.latest_generation_id(dataset_key)
+        current_gen = lake_market.catalog_store.latest_generation_id(dataset_key)
         if pinned_gen > 0 and max(current_gen, wm.lake_generation_id) < pinned_gen:
             raise AppQueryError(
                 f"Lake v2 generation {pinned_gen} missing for {dataset_key!r}"

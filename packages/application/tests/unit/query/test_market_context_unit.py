@@ -195,7 +195,7 @@ def test_unavailable_runtime_source_returns_explicit_blocked_evidence() -> None:
 @pytest.mark.pit
 def test_facade_resolves_explicit_lake_snapshots_into_dataset_context() -> None:
     lake_market = MagicMock(spec=LakeMarketReader)
-    lake_market.control_store = MagicMock()
+    lake_market.catalog_store = MagicMock()
     query = MagicMock()
     query.get_context.return_value = "market-context-view"
     facade = MarketContextFacade(lake_market=lake_market, query=query)
@@ -228,8 +228,8 @@ def test_facade_resolves_explicit_lake_snapshots_into_dataset_context() -> None:
 @pytest.mark.pit
 def test_facade_auto_resolves_watermarked_lake_datasets() -> None:
     lake_market = MagicMock(spec=LakeMarketReader)
-    lake_market.control_store = MagicMock()
-    lake_market.control_store.get_watermark.side_effect = lambda key: (
+    lake_market.catalog_store = MagicMock()
+    lake_market.catalog_store.get_watermark.side_effect = lambda key: (
         object() if key in {"eq_bars_daily", "idx_bars_daily"} else None
     )
     lake_market.version_id.side_effect = lambda key: f"lake-v2:{key}:gen-1"
@@ -274,8 +274,8 @@ def test_facade_fails_closed_for_duplicate_snapshot_ids() -> None:
 @pytest.mark.pit
 def test_facade_fails_closed_when_lake_has_no_watermarks() -> None:
     lake_market = MagicMock(spec=LakeMarketReader)
-    lake_market.control_store = MagicMock()
-    lake_market.control_store.get_watermark.return_value = None
+    lake_market.catalog_store = MagicMock()
+    lake_market.catalog_store.get_watermark.return_value = None
     facade = MarketContextFacade(lake_market=lake_market, query=MagicMock())
 
     with pytest.raises(
@@ -294,8 +294,8 @@ def test_facade_fails_closed_when_lake_has_no_watermarks() -> None:
 @pytest.mark.pit
 def test_facade_fails_closed_when_watermarks_do_not_overlap_context_window() -> None:
     lake_market = MagicMock(spec=LakeMarketReader)
-    lake_market.control_store = MagicMock()
-    lake_market.control_store.get_watermark.side_effect = lambda key: (
+    lake_market.catalog_store = MagicMock()
+    lake_market.catalog_store.get_watermark.side_effect = lambda key: (
         SimpleNamespace(
             status="ready",
             lake_generation_id=1,
@@ -322,8 +322,8 @@ def test_facade_fails_closed_when_watermarks_do_not_overlap_context_window() -> 
 @pytest.mark.pit
 def test_facade_handles_extreme_early_and_timezone_overflow_cutoffs() -> None:
     lake_market = MagicMock(spec=LakeMarketReader)
-    lake_market.control_store = MagicMock()
-    lake_market.control_store.get_watermark.side_effect = lambda key: (
+    lake_market.catalog_store = MagicMock()
+    lake_market.catalog_store.get_watermark.side_effect = lambda key: (
         SimpleNamespace(
             status="ready",
             lake_generation_id=1,

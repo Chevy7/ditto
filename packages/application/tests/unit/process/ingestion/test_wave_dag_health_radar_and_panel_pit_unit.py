@@ -33,15 +33,13 @@ from ditto_application.providers_lake_v2 import (
     _resolve_priority_audit_ts_codes,
 )
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
+from ditto_data.catalog.lake_catalog_store import LakeCommitRecord
 from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.services.lake_v2_runtime import build_lake_v2_runtime
-from ditto_data.state.control_store import (
-    InstrumentMasterRow,
-    LakeCommitRecord,
-)
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_portfolio.account_ledger import AccountEventType
 from ditto_strategy.spec_v3.models import UniverseMaskBlock
 
@@ -56,15 +54,16 @@ def test_panel_audit_delay_raw_close_face_value_and_sw_l1_pit(
         data_root=tmp_path / "data",
         state_root=tmp_path / "state",
     )
-    store = bundle.control_store
+    ref_store = bundle.reference_store
+    cat_store = bundle.catalog_store
     writer = bundle.partition_writer
     reader = bundle.partition_reader
     query = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
     )
     d1, d2 = date(2026, 4, 20), date(2026, 4, 21)
-    store.upsert_trading_calendar(
+    ref_store.upsert_trading_calendar(
         "SSE",
         [
             (date(2026, 4, 15), True),
@@ -75,7 +74,7 @@ def test_panel_audit_delay_raw_close_face_value_and_sw_l1_pit(
             (date(2026, 4, 22), True),
         ],
     )
-    store.upsert_instruments(
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=1,
@@ -231,7 +230,9 @@ def test_panel_audit_delay_raw_close_face_value_and_sw_l1_pit(
         partition_key="all",
     )
 
-    builder = FactorPanelBuilder(lake_query=query, control_store=store)
+    builder = FactorPanelBuilder(
+        lake_query=query, reference_store=ref_store, catalog_store=cat_store
+    )
     mask_cfg = TradableMaskConfig(
         min_adv_20d=0.0,
         exclude_non_standard_audit=True,
@@ -296,7 +297,8 @@ def test_system_data_health_fred_staleness_and_silent_drift_radar(
         data_root=tmp_path / "data",
         state_root=tmp_path / "state",
     )
-    store = bundle.control_store
+    ref_store = bundle.reference_store
+    cat_store = bundle.catalog_store
     writer = bundle.partition_writer
     reader = bundle.partition_reader
 
@@ -332,7 +334,7 @@ def test_system_data_health_fred_staleness_and_silent_drift_radar(
     )
 
     # Record a silent historical drift (>3d old rows modified) + a normal recent append.
-    store.commit_lake_write(
+    cat_store.commit_lake_write(
         LakeCommitRecord(
             dataset_key="eq_bars_daily",
             partition_key="2025",
@@ -345,7 +347,7 @@ def test_system_data_health_fred_staleness_and_silent_drift_radar(
             drift_sample_keys=("1|2025-01-02",),
         )
     )
-    store.commit_lake_write(
+    cat_store.commit_lake_write(
         LakeCommitRecord(
             dataset_key="idx_bars_daily",
             partition_key="2026",
@@ -359,7 +361,8 @@ def test_system_data_health_fred_staleness_and_silent_drift_radar(
     )
 
     svc = SystemDataHealthQueryService(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         fallback_guard=FuyaoEmergencyFallbackGuard(
             state_root=tmp_path / "state" / "runtime"
         ),
@@ -384,11 +387,12 @@ def test_wave_scheduler_bounded_3_worker_dag_shared_context_and_hooks(
         data_root=tmp_path / "data",
         state_root=tmp_path / "state",
     )
-    store = bundle.control_store
+    ref_store = bundle.reference_store
+    cat_store = bundle.catalog_store
     writer = bundle.partition_writer
     reader = bundle.partition_reader
     target = date(2026, 4, 20)
-    store.upsert_trading_calendar("SSE", [(target, True)])
+    ref_store.upsert_trading_calendar("SSE", [(target, True)])
 
     wave_token: ContextVar[str] = ContextVar("test_wave_shared_client", default="none")
     lock = threading.Lock()
@@ -438,7 +442,8 @@ def test_wave_scheduler_bounded_3_worker_dag_shared_context_and_hooks(
     weekly_audit_called: list[date] = []
 
     scheduler = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         lake_reader=reader,
         task_handlers=handlers,
@@ -486,11 +491,12 @@ def test_delayed_disclosure_causality_signed_direction_and_signal_gate(
         data_root=tmp_path / "data",
         state_root=tmp_path / "state",
     )
-    store = bundle.control_store
+    ref_store = bundle.reference_store
+    cat_store = bundle.catalog_store
     writer = bundle.partition_writer
     query = bundle.query_service
 
-    store.upsert_trading_calendar(
+    ref_store.upsert_trading_calendar(
         "SSE",
         [
             (
@@ -500,7 +506,7 @@ def test_delayed_disclosure_causality_signed_direction_and_signal_gate(
             for i in range(150)
         ],
     )
-    store.upsert_instruments(
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=1,
@@ -617,7 +623,9 @@ def test_delayed_disclosure_causality_signed_direction_and_signal_gate(
         partition_key="all",
     )
 
-    builder = FactorPanelBuilder(lake_query=query, control_store=store)
+    builder = FactorPanelBuilder(
+        lake_query=query, reference_store=ref_store, catalog_store=cat_store
+    )
     panel = builder.build_panel(
         PanelBuildRequest(
             clock=QueryClock.post_close(apr15),
@@ -661,15 +669,16 @@ def test_system_health_ignores_recent_t1_merge_and_surfaces_fred_read_error(
         data_root=tmp_path / "data",
         state_root=tmp_path / "state",
     )
-    store = bundle.control_store
+    ref_store = bundle.reference_store
+    cat_store = bundle.catalog_store
     writer = bundle.partition_writer
     reader = bundle.partition_reader
 
     d_old = date(2026, 1, 5)
     d_t1 = date(2026, 6, 15)
     d_t = date(2026, 6, 16)
-    store.upsert_trading_calendar("SSE", [(d_old, True), (d_t1, True), (d_t, True)])
-    store.upsert_instruments(
+    ref_store.upsert_trading_calendar("SSE", [(d_old, True), (d_t1, True), (d_t, True)])
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=10,
@@ -734,7 +743,8 @@ def test_system_health_ignores_recent_t1_merge_and_surfaces_fred_read_error(
     fred_path.write_bytes(b"NOT_A_PARQUET_FILE")
 
     svc = SystemDataHealthQueryService(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         fallback_guard=FuyaoEmergencyFallbackGuard(
             state_root=tmp_path / "state" / "runtime"
         ),
@@ -743,7 +753,7 @@ def test_system_health_ignores_recent_t1_merge_and_surfaces_fred_read_error(
         lake_reader=reader,
     )
     # Routine drift row on d_t1 has business_date_min == d_t1 (NOT d_old).
-    drifts = store.list_drift_logs(dataset_key="etf_bars_nav_daily", limit=10)
+    drifts = cat_store.list_drift_logs(dataset_key="etf_bars_nav_daily", limit=10)
     mod_drift = next(r for r in drifts if r.rows_modified > 0)
     assert mod_drift.business_date_min == d_t1
     assert mod_drift.business_date_max == d_t1
@@ -765,8 +775,8 @@ def test_resolve_priority_audit_ts_codes_merges_holdings_and_watchlist(
         data_root=tmp_path / "data",
         state_root=tmp_path / "state",
     )
-    store = bundle.control_store
-    store.upsert_instruments(
+    ref_store = bundle.reference_store
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=1,
@@ -849,7 +859,7 @@ def test_resolve_priority_audit_ts_codes_merges_holdings_and_watchlist(
         account_journal=cast(Any, _Journal()),
         market_store=cast(Any, _MarketStore()),
     )
-    codes = _resolve_priority_audit_ts_codes(ctx, store)
+    codes = _resolve_priority_audit_ts_codes(ctx, ref_store)
     # Stock 1 held (net 100), Stock 2 sold out (net 0), Stock 3 watchlisted.
     assert codes == ("000001.SZ", "000002.SZ")
 
@@ -858,4 +868,4 @@ def test_resolve_priority_audit_ts_codes_merges_holdings_and_watchlist(
         strategy_store=cast(Any, None),
         signal_store=cast(Any, None),
     )
-    assert _resolve_priority_audit_ts_codes(empty_ctx, store) == ()
+    assert _resolve_priority_audit_ts_codes(empty_ctx, ref_store) == ()

@@ -254,7 +254,7 @@ class CapitalQueryFacade:
         )
         index_codes: list[str] | None = None
         if self._lake_market is not None:
-            master = self._lake_market.control_store.get_instrument(instrument_id)
+            master = self._lake_market.reference_store.get_instrument(instrument_id)
             if master is None:
                 raise AppQueryError(f"unknown index instrument_id={instrument_id}")
             index_codes = [master.ts_code]

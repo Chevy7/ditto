@@ -41,13 +41,14 @@ from ditto_data.config.intraday_cache import IntradayCacheSettings
 from ditto_data.errors import SourceFetchError
 from ditto_data.intraday_cache.ephemeral_live import EphemeralLiveStore
 from ditto_data.lake.schemas import LAKE_SCHEMAS
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.sources.tencent.intraday_fallback import (
     TENCENT_QT_LIVE_SOURCE_NAME,
     TencentIfzqFallbackSource,
 )
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation.db import SQLitePool
 from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
 from ditto_strategy.spec_v3.lifecycle import StrategyLifecycleError
@@ -116,8 +117,8 @@ def test_tencent_qt_live_quote_http_fallback_and_market_query_degradation(
     assert q_mt.change_pct == pytest.approx(1.25)
 
     # Wire into IntradayMarketQueryService where primary eltdx fails
-    control_store = StateControlStore(tmp_path / "state")
-    control_store.upsert_instruments(
+    reference_store = ReferenceStore(tmp_path / "state")
+    reference_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=101,
@@ -145,7 +146,7 @@ def test_tencent_qt_live_quote_http_fallback_and_market_query_degradation(
         bar_store=MagicMock(),
         tick_store=MagicMock(),
         live_store=live_store,
-        control_store=control_store,
+        reference_store=reference_store,
         lake_query=MagicMock(),
         fallback_quote_source=fb,
         cst_clock=lambda: datetime(2026, 6, 3, 10, 15, tzinfo=SH_TZ),

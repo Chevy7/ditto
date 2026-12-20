@@ -28,8 +28,8 @@ def test_load_lake_cash_dividends_filters_implemented_and_deduplicates_latest_an
 ) -> None:
     """Proposals are ignored and duplicate implemented rows keep latest ann_date."""
     fx = build_lake_fixture(tmp_path)
-    seed_weekday_calendar(fx.store, date(2026, 3, 1), date(2026, 6, 30))
-    seed_instruments(fx.store, [100001], asset_class="stock")
+    seed_weekday_calendar(fx.reference_store, date(2026, 3, 1), date(2026, 6, 30))
+    seed_instruments(fx.reference_store, [100001], asset_class="stock")
 
     ex_d = date(2026, 5, 20)
     rec_d = date(2026, 5, 19)
@@ -95,8 +95,8 @@ def test_assert_lake_version_usable_rejects_both_directions_of_generation_drift(
 ) -> None:
     """In-place mutable Lake partitions must fail closed on any gen != pinned_gen."""
     fx = build_lake_fixture(tmp_path)
-    seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 1, 15))
-    seed_instruments(fx.store, [1], asset_class="stock")
+    seed_weekday_calendar(fx.reference_store, date(2026, 1, 1), date(2026, 1, 15))
+    seed_instruments(fx.reference_store, [1], asset_class="stock")
 
     write_equity_bars(
         fx.writer,
@@ -140,7 +140,7 @@ def test_fundamental_snapshot_handles_holiday_announcements_without_lookahead(
 
     fx = build_lake_fixture(tmp_path, name="fund_pit")
     all_days = [date(2026, 10, 1) + timedelta(days=i) for i in range(30)]
-    fx.store.upsert_trading_calendar(
+    fx.reference_store.upsert_trading_calendar(
         "SSE",
         [
             (d, d.weekday() < 5 and not (date(2026, 10, 1) <= d <= date(2026, 10, 7)))
@@ -148,7 +148,7 @@ def test_fundamental_snapshot_handles_holiday_announcements_without_lookahead(
         ],
     )
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [100001],
         asset_class="stock",
         ts_codes={100001: "000001.SZ"},
@@ -227,9 +227,9 @@ def test_load_lake_cash_dividends_applies_bonus_share_tax_and_listing_date(
 ) -> None:
     """Bonus shares (stk_bo_rate) are taxable at face value; stk_co_rate is exempt."""
     fx = build_lake_fixture(tmp_path, name="bonus_div")
-    seed_weekday_calendar(fx.store, date(2014, 1, 1), date(2014, 2, 28))
+    seed_weekday_calendar(fx.reference_store, date(2014, 1, 1), date(2014, 2, 28))
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [100001],
         asset_class="stock",
         ts_codes={100001: "600000.SH"},
@@ -355,11 +355,11 @@ def test_provider_suspension_carry_marks_and_rule_descriptions_and_limits(
         build_lake_market_transform,
     )
     from ditto_data.provider import BarQuery
-    from ditto_data.state.control_store import InstrumentMasterRow
     from ditto_kernel.identity import InstrumentId
+    from ditto_kernel.reference import InstrumentMasterRow
 
     fx = build_lake_fixture(tmp_path, name="parity_rules")
-    seed_weekday_calendar(fx.store, date(2019, 6, 1), date(2020, 9, 1))
+    seed_weekday_calendar(fx.reference_store, date(2019, 6, 1), date(2020, 9, 1))
     star_row = InstrumentMasterRow(
         instrument_id=1006881,
         ts_code="688001.SH",
@@ -387,7 +387,7 @@ def test_provider_suspension_carry_marks_and_rule_descriptions_and_limits(
         settlement_cycle=0,
         limit_pct=0.10,
     )
-    fx.store.upsert_instruments([star_row, sse_etf])
+    fx.reference_store.upsert_instruments([star_row, sse_etf])
 
     # Seed 2019-07-22 (12.0), omit 07-23 (suspended), seed 07-29 (bad limit 13.2).
     write_equity_bars(

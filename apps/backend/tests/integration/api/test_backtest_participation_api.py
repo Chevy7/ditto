@@ -205,8 +205,8 @@ def test_saved_request_summary_and_verified_pages(tmp_path, backtest_catalog):
         )
     )
     fx = build_lake_fixture(tmp_path, name="backtest_lake")
-    seed_weekday_calendar(fx.store, date(2026, 11, 1), date(2026, 11, 30))
-    seed_instruments(fx.store, [1], asset_class="stock")
+    seed_weekday_calendar(fx.reference_store, date(2026, 11, 1), date(2026, 11, 30))
+    seed_instruments(fx.reference_store, [1], asset_class="stock")
     write_equity_bars(
         fx.writer,
         pl.DataFrame(

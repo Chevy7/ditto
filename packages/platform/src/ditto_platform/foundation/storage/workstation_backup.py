@@ -400,11 +400,12 @@ def latest_workstation_backup_receipt(
 class WorkstationBackupService:
     """Tiered workstation hot-backup and fail-closed restore coordinator."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 — explicit split state/lake/policy/alert backup hooks
         self,
         state_root: Path,
         *,
         backup_dir: Path | None = None,
+        lake_root: Path | None = None,
         policy: WorkstationBackupPolicy | None = None,
         db_paths: Mapping[WorkstationDbName, Path] | None = None,
         disk_usage_fn: DiskUsageFn | None = None,
@@ -413,6 +414,11 @@ class WorkstationBackupService:
     ) -> None:
         cfg = policy or WorkstationBackupPolicy()
         self._state_root = state_root.expanduser().resolve(strict=False)
+        self._lake_root = (
+            lake_root.expanduser().resolve(strict=False)
+            if lake_root is not None
+            else self._state_root / "lake"
+        )
         self._db_paths: dict[WorkstationDbName, Path] = {
             name: self._state_root / rel for name, rel in _DB_RELATIVE_PATHS.items()
         }
@@ -1400,7 +1406,7 @@ class WorkstationBackupService:
                 ),
             )
 
-            lake_lock = self._state_root / "lake" / ".writer.lock"
+            lake_lock = self._lake_root / ".writer.lock"
             _acquire_nonblocking_exclusive_lock(
                 stack,
                 lake_lock,

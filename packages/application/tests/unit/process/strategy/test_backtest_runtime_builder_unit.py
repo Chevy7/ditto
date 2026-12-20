@@ -1082,8 +1082,8 @@ def test_qualify_publication_fails_closed_when_lake_missing_or_window_uncovered(
         )
 
     # Seed calendar across 2025..2026 and ETF bars ONLY in 2025-09-01..2026-03-31.
-    seed_weekday_calendar(fx.store, date(2025, 1, 1), date(2026, 5, 31))
-    seed_instruments(fx.store, [2_000_001], asset_class="etf")
+    seed_weekday_calendar(fx.reference_store, date(2025, 1, 1), date(2026, 5, 31))
+    seed_instruments(fx.reference_store, [2_000_001], asset_class="etf")
     bar_days = [
         d
         for d in (date(2025, 9, 1) + timedelta(days=i) for i in range(215))
@@ -1174,10 +1174,10 @@ def test_qualify_publication_verifies_pit_financial_coverage_and_holiday_cutoffs
         (d, d.weekday() < 5 and not (date(2026, 10, 1) <= d <= date(2026, 10, 7)))
         for d in all_days
     ]
-    fx.store.upsert_trading_calendar("SSE", cal_entries)
+    fx.reference_store.upsert_trading_calendar("SSE", cal_entries)
     open_days = [d for d, is_open in cal_entries if is_open]
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [1_000_001],
         asset_class="stock",
         list_dates={1_000_001: date(2000, 1, 1)},

@@ -28,10 +28,10 @@ from ditto_application.processes.execution._lake_backtest_provider import (
     resolve_lake_roster,
 )
 from ditto_data.provider import BarQuery, InstrumentQuery
-from ditto_data.state.control_store import InstrumentMasterRow
 from ditto_execution.rules import InMemoryRuleProvider
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_kernel.trading import (
     DEFAULT_MIN_COMMISSION,
     FeeSchedule,
@@ -517,7 +517,7 @@ def test_assert_version_roster_and_benchmark_resolution(tmp_path: Path) -> None:
         )
 
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [300001],
         asset_class="index",
         ts_codes={300001: "000300.SH"},
@@ -879,12 +879,15 @@ def test_etf_price_bounds_and_market_transform_edges() -> None:
 
 def test_dividends_transfer_only_etf_zero_and_invalid_rows(tmp_path: Path) -> None:
     fx = build_lake_fixture(tmp_path, name="div_edges")
-    seed_weekday_calendar(fx.store, date(2026, 5, 1), date(2026, 5, 31))
+    seed_weekday_calendar(fx.reference_store, date(2026, 5, 1), date(2026, 5, 31))
     seed_instruments(
-        fx.store, [100001], asset_class="stock", ts_codes={100001: "601899.SH"}
+        fx.reference_store,
+        [100001],
+        asset_class="stock",
+        ts_codes={100001: "601899.SH"},
     )
     seed_instruments(
-        fx.store, [200001], asset_class="etf", ts_codes={200001: "510300.SH"}
+        fx.reference_store, [200001], asset_class="etf", ts_codes={200001: "510300.SH"}
     )
 
     # Transfer-only (stk_co_rate > 0, stk_bo_rate == 0), zero row, invalid date row (ann
@@ -964,9 +967,9 @@ def test_provider_empty_carry_index_instruments_factor_and_snapshots(
     tmp_path: Path,
 ) -> None:
     fx = build_lake_fixture(tmp_path, name="provider_edges")
-    seed_weekday_calendar(fx.store, date(2026, 5, 1), date(2026, 5, 9))
+    seed_weekday_calendar(fx.reference_store, date(2026, 5, 1), date(2026, 5, 9))
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [100001, 100002],
         asset_class="stock",
         list_dates={100001: date(2026, 5, 4), 100002: date(2026, 5, 4)},
@@ -975,10 +978,10 @@ def test_provider_empty_carry_index_instruments_factor_and_snapshots(
     )
 
     # financial_knowledge_clock on trading day vs non-trading day after calendar end.
-    assert financial_knowledge_clock(fx.store, date(2026, 5, 8)) == (
+    assert financial_knowledge_clock(fx.reference_store, date(2026, 5, 8)) == (
         QueryClock.post_close(date(2026, 5, 8))
     )
-    assert financial_knowledge_clock(fx.store, date(2026, 5, 9)) == (
+    assert financial_knowledge_clock(fx.reference_store, date(2026, 5, 9)) == (
         QueryClock.post_close(date(2026, 5, 9))
     )
     assert (
@@ -1109,9 +1112,9 @@ def test_provider_empty_carry_index_instruments_factor_and_snapshots(
 
 def test_provider_carry_bar_and_etf_adj_edges(tmp_path: Path) -> None:
     fx = build_lake_fixture(tmp_path, name="provider_carry_edges")
-    seed_weekday_calendar(fx.store, date(2026, 5, 1), date(2026, 5, 9))
+    seed_weekday_calendar(fx.reference_store, date(2026, 5, 1), date(2026, 5, 9))
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [100001, 100002],
         asset_class="stock",
         list_dates={100001: date(2026, 5, 4), 100002: date(2026, 5, 4)},
@@ -1301,7 +1304,7 @@ def test_provider_carry_bar_and_etf_adj_edges(tmp_path: Path) -> None:
 
     # Also test ETF adjustment path in _load_asset_bars.
     seed_instruments(
-        fx.store, [200001], asset_class="etf", ts_codes={200001: "510300.SH"}
+        fx.reference_store, [200001], asset_class="etf", ts_codes={200001: "510300.SH"}
     )
     write_etf_bars(
         fx.writer,

@@ -22,9 +22,10 @@ from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.strategy import create_strategy_bundle
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.lineage.contracts import DataLineageReader
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.metadata_service import MetadataService
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import ConfigInitCoordinator, InitScope
 from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
     StrategyCatalogService,
@@ -83,7 +84,7 @@ def _seed_lake_backtest_inputs() -> str:
         container.get(ConfigInitCoordinator).initialize(
             scope=InitScope.STARTUP, data_root=container.get(Path)
         )
-        store = container.get(StateControlStore)
+        store = container.get(ReferenceStore)
         store.upsert_trading_calendar(
             "SSE", [(day, day.weekday() < 5) for day in all_days]
         )

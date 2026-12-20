@@ -13,53 +13,33 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def set_test_database_path(tmp_path: Path) -> Generator[None]:
+def set_test_database_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """为每个测试设置独立的数据库路径，支持并行测试.
 
-    使用 SQLITE_PATH 和 DATA_ROOT 环境变量覆盖默认路径，
-    使每个测试使用独立的临时数据库文件。
+    使用 monkeypatch 设置 SQLITE_PATH 和 DITTO_STATE_ROOT 环境变量，
+    确保与测试体内的 monkeypatch 严格按 LIFO 顺序回滚，不向后续测试泄漏环境变量；
+    同时清除外层 DATA_ROOT/DITTO_DATA_ROOT，避免把 data_root 与单测覆盖的
+    DITTO_STATE_ROOT 意外拆离。
     """
-    original_environment = os.environ.get("ENVIRONMENT")
-    original_sqlite_path = os.environ.get("SQLITE_PATH")
-    original_data_root = os.environ.get("DATA_ROOT")
-    set_pytest_current_test = "PYTEST_CURRENT_TEST" not in os.environ
-
     # 确保 pytest 环境变量已设置（用于观察性系统）
-    if set_pytest_current_test:
-        os.environ["PYTEST_CURRENT_TEST"] = "test"
+    if "PYTEST_CURRENT_TEST" not in os.environ:
+        monkeypatch.setenv("PYTEST_CURRENT_TEST", "test")
 
     # 强制使用 testing 配置，避免读取开发目录中的历史数据
-    os.environ["ENVIRONMENT"] = "testing"
+    monkeypatch.setenv("ENVIRONMENT", "testing")
 
-    # 设置测试专用的数据根目录和 SQLite 路径
-    os.environ["DATA_ROOT"] = str(tmp_path)
+    # 设置测试专用的状态根目录和 SQLite 路径；清除外层 DATA_ROOT 覆盖
+    monkeypatch.setenv("DITTO_STATE_ROOT", str(tmp_path))
+    monkeypatch.delenv("DATA_ROOT", raising=False)
+    monkeypatch.delenv("DITTO_DATA_ROOT", raising=False)
     test_db_path = tmp_path / "metadata" / "metadata.sqlite"
-    os.environ["SQLITE_PATH"] = str(test_db_path)
+    monkeypatch.setenv("SQLITE_PATH", str(test_db_path))
 
     # 确保目录存在
     test_db_path.parent.mkdir(parents=True, exist_ok=True)
-
-    try:
-        yield
-    finally:
-        # 清理环境变量
-        if set_pytest_current_test:
-            os.environ.pop("PYTEST_CURRENT_TEST", None)
-
-        if original_sqlite_path is None:
-            os.environ.pop("SQLITE_PATH", None)
-        else:
-            os.environ["SQLITE_PATH"] = original_sqlite_path
-
-        if original_data_root is None:
-            os.environ.pop("DATA_ROOT", None)
-        else:
-            os.environ["DATA_ROOT"] = original_data_root
-
-        if original_environment is None:
-            os.environ.pop("ENVIRONMENT", None)
-        else:
-            os.environ["ENVIRONMENT"] = original_environment
 
 
 @pytest.fixture(scope="session", autouse=True)

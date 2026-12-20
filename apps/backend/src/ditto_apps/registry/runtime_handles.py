@@ -11,17 +11,16 @@ from ditto_application.processes.alerts import (
     SchedulerAlertEvaluators,
     TieredAlertService,
 )
-from ditto_application.processes.ingestion.wave_catchup import WaveCatchupProbe
-from ditto_data.state.control_store import (
+from ditto_application.processes.alerts.preferences_store import (
     AlertPreferencesStorePort,
     SQLiteAlertPreferencesStore,
-    SQLiteWorkstationResearchStateStore,
-    StateControlStore,
-    WorkstationResearchStatePort,
 )
-from ditto_execution.di import ExecutionDatabase
+from ditto_application.processes.ingestion.wave_catchup import WaveCatchupProbe
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_platform.foundation import (
     SQLitePool,
+    WorkstationDatabase,
     latest_workstation_backup_receipt,
 )
 from ditto_platform.services import AlertManager
@@ -133,7 +132,8 @@ class RuntimeDatabaseHandles:
     """App-lifetime handles exposed to ``/readyz`` and ``/system/data-health``."""
 
     workstation_pool: SQLitePool
-    state_store: StateControlStore
+    reference_store: ReferenceStore
+    catalog_store: LakeCatalogStore
     catchup_probe: WaveCatchupProbe
     alert_manager: AlertManager
     alert_service: TieredAlertService | None = None
@@ -143,16 +143,16 @@ class RuntimeDatabaseHandles:
         """Probe connectivity of all 3 active SQLite databases (ADR 0024)."""
         return {
             "workstation_db": _probe_target(self.workstation_pool)[:2],
-            "reference_db": _probe_target(self.state_store.reference_db)[:2],
-            "lake_catalog_db": _probe_target(self.state_store.catalog_db)[:2],
+            "reference_db": _probe_target(self.reference_store.db)[:2],
+            "lake_catalog_db": _probe_target(self.catalog_store.db)[:2],
         }
 
     def database_summaries(self) -> tuple[DatabaseRuntimeSummary, ...]:
         """Return connectivity, ``PRAGMA user_version``, and size for all 3 DBs."""
         return (
             _summarize_target("workstation", self.workstation_pool),
-            _summarize_target("reference", self.state_store.reference_db),
-            _summarize_target("lake_catalog", self.state_store.catalog_db),
+            _summarize_target("reference", self.reference_store.db),
+            _summarize_target("lake_catalog", self.catalog_store.db),
         )
 
 
@@ -200,28 +200,20 @@ class RuntimeHandlesProvider(Provider):
     @provide
     def alert_preferences_store(
         self,
-        execution_db: ExecutionDatabase,
+        workstation_db: WorkstationDatabase,
     ) -> AlertPreferencesStorePort:
         """Bind user-authored Q11 alert preferences to RPO=0 ``workstation.sqlite``."""
-        store = SQLiteAlertPreferencesStore(execution_db.pool)
-        store.init_schema()
-        return store
-
-    @provide
-    def workstation_research_state_store(
-        self,
-        execution_db: ExecutionDatabase,
-    ) -> WorkstationResearchStatePort:
-        """Bind repatriated research/veto tables to RPO=0 ``workstation.sqlite``."""
-        store = SQLiteWorkstationResearchStateStore(execution_db.pool)
-        store.init_schema()
+        store = SQLiteAlertPreferencesStore(workstation_db.pool)
+        if not workstation_db.schema_initialized:
+            store.init_schema()
         return store
 
     @provide
     def runtime_database_handles(
         self,
-        execution_db: ExecutionDatabase,
-        state_store: StateControlStore,
+        workstation_db: WorkstationDatabase,
+        reference_store: ReferenceStore,
+        catalog_store: LakeCatalogStore,
         catchup_probe: WaveCatchupProbe,
         alert_manager: AlertManager,
         alert_service: TieredAlertService,
@@ -229,8 +221,9 @@ class RuntimeHandlesProvider(Provider):
     ) -> RuntimeDatabaseHandles:
         """Build the composite runtime probe handles for all 3 SQLite databases."""
         return RuntimeDatabaseHandles(
-            workstation_pool=execution_db.pool,
-            state_store=state_store,
+            workstation_pool=workstation_db.pool,
+            reference_store=reference_store,
+            catalog_store=catalog_store,
             catchup_probe=catchup_probe,
             alert_manager=alert_manager,
             alert_service=alert_service,

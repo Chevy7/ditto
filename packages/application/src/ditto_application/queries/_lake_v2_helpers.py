@@ -1,4 +1,4 @@
-"""Shared PIT-safe Tier 1 Lake and Tier 2 StateControlStore query helpers."""
+"""Shared PIT-safe Tier 1 Lake, ReferenceStore, and LakeCatalogStore query helpers."""
 
 from __future__ import annotations
 
@@ -8,15 +8,15 @@ from datetime import date, timedelta
 from typing import Final
 
 import polars as pl
-from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import (
+from ditto_data.catalog.lake_catalog_store import (
     DQAnomalyRow,
     DQDisposition,
     DQSeverity,
-    InstrumentMasterRow,
-    StateControlStore,
+    LakeCatalogStore,
 )
+from ditto_data.lake.query_service import LakeQueryService
 from ditto_kernel.query_clock import POST_CLOSE, QueryClock
+from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 
 __all__ = [
     "count_limit_list_on_date",
@@ -97,7 +97,7 @@ def subtract_years(day: date, years: int) -> date:
 
 
 def resolve_default_clock(
-    control_store: StateControlStore,
+    catalog_store: LakeCatalogStore,
     dataset_keys: Sequence[str],
     *,
     clock: QueryClock | None,
@@ -106,14 +106,14 @@ def resolve_default_clock(
     if clock is not None:
         return clock
     for key in dataset_keys:
-        wm = control_store.get_watermark(key)
+        wm = catalog_store.get_watermark(key)
         if wm is not None and wm.latest_business_date is not None:
             return QueryClock.post_close(wm.latest_business_date)
     return None
 
 
 def resolve_latest_watermark_clock(
-    control_store: StateControlStore,
+    catalog_store: LakeCatalogStore,
     dataset_keys: Sequence[str],
     *,
     clock: QueryClock | None,
@@ -123,7 +123,7 @@ def resolve_latest_watermark_clock(
         return clock
     latest_dates: list[date] = []
     for key in dataset_keys:
-        wm = control_store.get_watermark(key)
+        wm = catalog_store.get_watermark(key)
         if wm is not None and wm.latest_business_date is not None:
             latest_dates.append(wm.latest_business_date)
     if not latest_dates:
@@ -163,22 +163,22 @@ def _coerce_dq_disposition(raw: object) -> DQDisposition:
 
 
 def get_instrument_master(
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
     instrument_id: int,
 ) -> InstrumentMasterRow | None:
-    """Read one ``instrument_master`` row via ``StateControlStore``."""
-    return control_store.get_instrument(instrument_id)
+    """Read one ``instrument_master`` row via ``ReferenceReaderPort``."""
+    return reference_store.get_instrument(instrument_id)
 
 
 def load_instrument_master(
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
     *,
     instrument_ids: Sequence[int] | None = None,
     asset_class: str | None = None,
     is_active: bool | None = None,
 ) -> list[InstrumentMasterRow]:
-    """Load ``instrument_master`` rows via ``StateControlStore``."""
-    return control_store.list_instruments(
+    """Load ``instrument_master`` rows via ``ReferenceReaderPort``."""
+    return reference_store.list_instruments(
         asset_class=asset_class,
         is_active=is_active,
         instrument_ids=instrument_ids,
@@ -186,7 +186,7 @@ def load_instrument_master(
 
 
 def list_visible_instrument_dq_anomalies(
-    control_store: StateControlStore,
+    catalog_store: LakeCatalogStore,
     instrument_id: int,
     *,
     clock: QueryClock,
@@ -196,7 +196,7 @@ def list_visible_instrument_dq_anomalies(
     """List PIT-visible DQ anomalies for one instrument under ``QueryClock``."""
     collected: dict[int, DQAnomalyRow] = {}
     for disp in sorted(dispositions):
-        raw_rows = control_store.list_instrument_dq_anomalies(
+        raw_rows = catalog_store.list_instrument_dq_anomalies(
             instrument_id,
             disposition=disp,
             limit=limit,

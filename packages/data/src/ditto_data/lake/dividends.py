@@ -36,8 +36,7 @@ from pathlib import Path
 from typing import Final, Literal, Protocol
 
 import polars as pl
-
-from ditto_data.state.control_store import StateControlStore
+from ditto_kernel.reference import ReferenceReaderPort
 
 _LOGGER: Final = logging.getLogger(__name__)
 _NONHOLDER_JSON_PATH: Final[Path] = Path(__file__).with_name(
@@ -863,20 +862,22 @@ def _is_ruling_visible(
     ruling: DividendRuling,
     *,
     clock: _ClockLike | None,
-    control_store: StateControlStore | None,
+    reference_store: ReferenceReaderPort | None,
 ) -> bool:
     """Fail-closed PIT visibility check for ``inject_missing`` rulings."""
     if clock is None:
         return False
     know_date = ruling.imp_ann_date or ruling.ex_date
     clock_key = _clock_slot(clock.as_of_date, clock.phase)
-    if control_store is not None:
+    if reference_store is not None:
         try:
-            is_open = control_store.is_trading_day(know_date)
+            is_open = reference_store.is_trading_day(know_date)
             slot = (
                 _clock_slot(know_date, "POST_CLOSE")
                 if is_open
-                else _clock_slot(control_store.next_trading_day(know_date), "PRE_OPEN")
+                else _clock_slot(
+                    reference_store.next_trading_day(know_date), "PRE_OPEN"
+                )
             )
         except LookupError:
             return False
@@ -1044,10 +1045,10 @@ def _inject_missing_rulings(
     active_rulings: dict[tuple[str, date], DividendRuling],
     seen_keys: set[tuple[str, date]],
     clock: _ClockLike | None,
-    control_store: StateControlStore | None,
+    reference_store: ReferenceReaderPort | None,
     instrument_ids: Sequence[int] | None,
 ) -> list[dict[str, object]]:
-    if control_store is None:
+    if reference_store is None:
         return []
     allowed_ids = (
         {int(i) for i in instrument_ids} if instrument_ids is not None else None
@@ -1056,9 +1057,9 @@ def _inject_missing_rulings(
     for (ticker, ex_d), ruling in sorted(active_rulings.items()):
         if ruling.action != "inject_missing" or (ticker, ex_d) in seen_keys:
             continue
-        if not _is_ruling_visible(ruling, clock=clock, control_store=control_store):
+        if not _is_ruling_visible(ruling, clock=clock, reference_store=reference_store):
             continue
-        iid = control_store.resolve_instrument_id(ticker)
+        iid = reference_store.resolve_instrument_id(ticker)
         if iid is None or (allowed_ids is not None and iid not in allowed_ids):
             continue
         injected.append(
@@ -1087,7 +1088,7 @@ def resolve_implemented_dividends(
     frame: pl.DataFrame,
     *,
     clock: _ClockLike | None = None,
-    control_store: StateControlStore | None = None,
+    reference_store: ReferenceReaderPort | None = None,
     instrument_ids: Sequence[int] | None = None,
     rulings: dict[tuple[str, date], DividendRuling] | None = None,
 ) -> ResolvedDividendsResult:
@@ -1125,7 +1126,7 @@ def resolve_implemented_dividends(
             active_rulings=active_rulings,
             seen_keys=seen_keys,
             clock=clock,
-            control_store=control_store,
+            reference_store=reference_store,
             instrument_ids=instrument_ids,
         )
     )

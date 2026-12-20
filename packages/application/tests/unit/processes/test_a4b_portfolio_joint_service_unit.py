@@ -38,8 +38,9 @@ from ditto_application.processes.strategy_v3.service import (
     StrategyV3Service,
 )
 from ditto_backtest.vectorized.models import VectorizedMarketPanel
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_strategy.spec_v3.lifecycle import StrategyLifecycleError
 from ditto_strategy.spec_v3.portfolio_store import (
     StrategyPortfolio,
@@ -137,7 +138,7 @@ def test_portfolio_service_simulate_joint_cash_with_gc001_and_futures_hedge() ->
             portfolio_store=portfolio_store,
             strategy_store=MagicMock(),
             signal_store=signal_store,
-            control_store=MagicMock(),
+            reference_store=MagicMock(),
             lake_query=lake_query,
             strategy_v3_service=MagicMock(),
             wave2_automation=MagicMock(),
@@ -214,7 +215,7 @@ def test_strategy_v3_delete_draft_and_screener_delete_watched_guards() -> None:
         screener_store=cast(Any, SimpleNamespace()),
         strategy_store=store,
         panel_builder=MagicMock(),
-        control_store=MagicMock(),
+        reference_store=MagicMock(),
     )
     with pytest.raises(AppCommandError, match="does not support watched screener"):
         screener_no_del.delete_watched_filter("sc-1")
@@ -224,7 +225,7 @@ def test_strategy_v3_delete_draft_and_screener_delete_watched_guards() -> None:
         screener_store=sc_store,
         strategy_store=store,
         panel_builder=MagicMock(),
-        control_store=MagicMock(),
+        reference_store=MagicMock(),
     )
     sc_store.delete_watched_filter.return_value = False
     with pytest.raises(AppNotFoundError, match="watched screener not found"):
@@ -238,13 +239,12 @@ def test_dual_speed_backtest_trial_dedup_persistence(tmp_path: Path) -> None:
     """Verify trial dedup keys survive restart and handle corrupt/non-list files."""
     dedup_file = tmp_path / "workstation" / "trial_dedup_keys.json"
     dedup_file.parent.mkdir(parents=True, exist_ok=True)
-    control_store = SimpleNamespace(state_root=tmp_path)
 
     dedup_file.write_text("{corrupt json", encoding="utf-8")
     svc = DualSpeedBacktestService(
         panel_builder=MagicMock(),
-        control_store=cast(Any, control_store),
         validation=MagicMock(),
+        state_root=tmp_path,
     )
     assert svc._recorded_trial_keys == set()
 
@@ -260,13 +260,13 @@ def test_dual_speed_backtest_trial_dedup_persistence(tmp_path: Path) -> None:
     # Concurrent workers persisting disjoint trial keys merge atomically under flock
     svc_a = DualSpeedBacktestService(
         panel_builder=MagicMock(),
-        control_store=cast(Any, control_store),
         validation=MagicMock(),
+        state_root=tmp_path,
     )
     svc_b = DualSpeedBacktestService(
         panel_builder=MagicMock(),
-        control_store=cast(Any, control_store),
         validation=MagicMock(),
+        state_root=tmp_path,
     )
     barrier = threading.Barrier(2)
 
@@ -334,7 +334,7 @@ def test_joint_cash_service_uses_intended_trade_date_and_split_adjusted_prices()
             portfolio_store=portfolio_store,
             strategy_store=MagicMock(),
             signal_store=signal_store,
-            control_store=MagicMock(),
+            reference_store=MagicMock(),
             lake_query=lake_query,
             strategy_v3_service=MagicMock(),
             wave2_automation=MagicMock(),
@@ -439,8 +439,9 @@ def test_wave_scheduler_run_date_range_skips_closed_weekends_cleanly(
     tmp_path: Path,
 ) -> None:
     """run_date_range skips closed weekends and succeeds when open days succeed."""
-    store = StateControlStore(tmp_path / "state")
-    store.upsert_trading_calendar(
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    ref_store.upsert_trading_calendar(
         "SSE",
         [
             (date(2026, 6, 5), True),  # Friday
@@ -449,7 +450,7 @@ def test_wave_scheduler_run_date_range_skips_closed_weekends_cleanly(
             (date(2026, 6, 8), True),  # Monday
         ],
     )
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=cat_store)
     called_dates: list[date] = []
 
     def _fetch_index_daily(target_date: date) -> WaveTaskPayload:
@@ -475,7 +476,8 @@ def test_wave_scheduler_run_date_range_skips_closed_weekends_cleanly(
         )
 
     scheduler = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         task_handlers={"idx_bars_daily": _fetch_index_daily},
     )

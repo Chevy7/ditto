@@ -30,6 +30,7 @@ from ditto_application.queries.intraday import (
 )
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
 from ditto_apps.openapi_contract import create_openapi_app
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config.intraday_cache import IntradayCacheSettings
 from ditto_data.errors import SourceFetchError
 from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
@@ -54,8 +55,9 @@ from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupService,
 )
@@ -255,8 +257,9 @@ def _build_test_harness(
     fail_bars: bool = False,
 ) -> tuple[TestClient, _StubLiveSource, _StubBarSource, SqliteAccountEventJournal]:
     state_root = tmp_path / "state"
-    store = StateControlStore(state_root)
-    store.upsert_instruments(
+    ref_store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=101,
@@ -270,7 +273,7 @@ def _build_test_harness(
             ),
         ]
     )
-    store.upsert_trading_calendar(
+    ref_store.upsert_trading_calendar(
         "SSE",
         [
             (date(2026, 12, 10), True),
@@ -278,7 +281,7 @@ def _build_test_harness(
             (date(2026, 12, 12), False),
         ],
     )
-    writer = LakePartitionWriter(lake_root=state_root / "lake", control_store=store)
+    writer = LakePartitionWriter(lake_root=state_root / "lake", catalog_store=cat_store)
     writer.write_partition(
         "eq_bars_daily",
         pl.DataFrame(
@@ -338,8 +341,8 @@ def _build_test_harness(
     )
     reader = LakePartitionReader(state_root / "lake")
     lake_query = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
     )
 
     bars_df = pl.DataFrame(
@@ -421,7 +424,7 @@ def _build_test_harness(
     bar_store = IntradayBarCacheStore(
         settings=cache_settings,
         primary_source=bar_spy,
-        adj_factor_reader=LakeAdjFactorReader(lake_query, store),
+        adj_factor_reader=LakeAdjFactorReader(lake_query, ref_store),
         cst_clock=lambda: now_cst,
     )
     tick_store = IntradayTickCacheStore(
@@ -442,7 +445,7 @@ def _build_test_harness(
         bar_store=bar_store,
         tick_store=tick_store,
         live_store=live_store,
-        control_store=store,
+        reference_store=ref_store,
         lake_query=lake_query,
         cst_clock=lambda: now_cst,
     )
@@ -450,19 +453,19 @@ def _build_test_harness(
         account_journal=journal,
         bar_store=bar_store,
         tick_store=tick_store,
-        control_store=store,
+        reference_store=ref_store,
         lake_query=lake_query,
         cst_clock=lambda: now_cst,
     )
     precheck_svc = PreOpenCheckQueryService(
         live_store=live_store,
-        control_store=store,
+        reference_store=ref_store,
         lake_query=lake_query,
         cst_clock=lambda: now_cst,
     )
     pulse_svc = LivePulseQueryService(
         live_store=live_store,
-        control_store=store,
+        reference_store=ref_store,
         cst_clock=lambda: now_cst,
     )
     ops_svc = IntradayOpsQueryService(
@@ -498,7 +501,8 @@ def _build_test_harness(
         cst_clock=lambda: now_cst,
     )
     data_health_svc = SystemDataHealthQueryService(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         fallback_guard=FuyaoEmergencyFallbackGuard(state_root=state_root),
     )
     create_acct_handler = CreateAccountHandler(journal=journal)

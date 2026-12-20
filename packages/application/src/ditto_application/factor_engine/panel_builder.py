@@ -9,16 +9,14 @@ from datetime import date, timedelta
 from typing import Literal
 
 import polars as pl
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.errors.integrity import DatasetNotReadyError
 from ditto_data.lake.holder_trade import classify_holder_trade_stage
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import (
-    StateControlStore,
-    WorkstationResearchStatePort,
-    workstation_research_state_for_root,
-)
+from ditto_features.custom_factors import ExternalAlphaSignalStorePort
 from ditto_features.expression.aliases import normalize_dsl_column_name
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import ReferenceReaderPort
 
 from ditto_application.etf_price_limits import etf_limit_expr
 from ditto_application.factor_engine.external_signals import (
@@ -185,26 +183,29 @@ class FactorPanelBuilder:
         self,
         *,
         lake_query: LakeQueryService,
-        control_store: StateControlStore,
-        workstation_state: WorkstationResearchStatePort | None = None,
+        reference_store: ReferenceReaderPort,
+        catalog_store: LakeCatalogStore,
+        external_signal_store: ExternalAlphaSignalStorePort | None = None,
     ) -> None:
         self._lake = lake_query
-        self._store = control_store
-        self._workstation_state: WorkstationResearchStatePort = (
-            workstation_state
-            if workstation_state is not None
-            else workstation_research_state_for_root(control_store.state_root)
-        )
+        self._reference_store = reference_store
+        self._catalog_store = catalog_store
+        self._external_signal_store = external_signal_store
 
     @property
-    def control_store(self) -> StateControlStore:
-        """Return the underlying reference + lake_catalog SQLite facade."""
-        return self._store
+    def reference_store(self) -> ReferenceReaderPort:
+        """Return the underlying RPO=0 security master & trading calendar reader."""
+        return self._reference_store
 
     @property
-    def workstation_state(self) -> WorkstationResearchStatePort:
-        """Return the RPO=0 ``workstation.sqlite`` research state store."""
-        return self._workstation_state
+    def catalog_store(self) -> LakeCatalogStore:
+        """Return the underlying rebuildable data lake catalog store."""
+        return self._catalog_store
+
+    @property
+    def external_signal_store(self) -> ExternalAlphaSignalStorePort | None:
+        """Return the workstation external alpha signal registry store."""
+        return self._external_signal_store
 
     def build_panel(self, request: PanelBuildRequest) -> pl.DataFrame:
         """Build a PIT-safe wide Polars panel covering eq/fin/etf/macro fields."""
@@ -249,7 +250,10 @@ class FactorPanelBuilder:
         end_date: date,
         ext_deps: Sequence[str],
     ) -> pl.DataFrame:
-        registry = ExternalSignalRegistryService(self._workstation_state)
+        if self._external_signal_store is None:
+            msg = "external_signal_store is required to resolve ext.* dependencies"
+            raise DatasetNotReadyError(msg)
+        registry = ExternalSignalRegistryService(self._external_signal_store)
         out = panel
         for dep in ext_deps:
             signal_name = dep.removeprefix("ext.")
@@ -801,7 +805,7 @@ class FactorPanelBuilder:
 
     def _attach_instrument_metadata(self, panel: pl.DataFrame) -> pl.DataFrame:
         code_col = "ticker" if "ticker" in panel.columns else "ts_code"
-        instruments = self._store.list_instruments()
+        instruments = self._reference_store.list_instruments()
         if not instruments:
             return panel.with_columns(
                 pl.col(code_col).alias("name"),
@@ -1348,7 +1352,7 @@ class FactorPanelBuilder:
         degraded_datasets_out: list[str] | None,
     ) -> bool:
         """Enforce Unknown != False on minefield event tables before building masks."""
-        wm = self._store.get_watermark(dataset_key)
+        wm = self._catalog_store.get_watermark(dataset_key)
         if wm is not None and wm.status == "failed":
             is_ready = False
         elif not events.is_empty():

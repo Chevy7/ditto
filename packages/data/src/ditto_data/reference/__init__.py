@@ -1,15 +1,13 @@
-"""Deterministic lightweight reference calendars (zero fragile scrapers)."""
+"""RPO=0 Security Master and Trading Calendar store (``reference/reference.sqlite``)."""
 
-from __future__ import annotations
-
-from ditto_data.reference.macro_calendar import (
-    MacroCalendarCategory,
-    MacroCalendarEvent,
-    list_macro_calendar_events,
+from ditto_data.reference.store import (
+    REFERENCE_TABLE_NAMES,
+    ReferenceStore,
+    reference_store_migrations,
 )
 
 __all__ = [
-    "MacroCalendarCategory",
-    "MacroCalendarEvent",
-    "list_macro_calendar_events",
+    "REFERENCE_TABLE_NAMES",
+    "ReferenceStore",
+    "reference_store_migrations",
 ]

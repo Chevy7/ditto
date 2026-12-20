@@ -7,6 +7,7 @@ from datetime import date
 from pathlib import Path
 
 import polars as pl
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
@@ -15,15 +16,17 @@ from ditto_data.lake.writer import (
     LakeWriteOptions,
     LakeWriteReceipt,
 )
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.market_service import MarketService
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 @dataclass(frozen=True, slots=True)
 class E2ELakeEnv:
-    """Isolated Tier 1 Parquet Lake + Tier 2 StateControlStore for E2E tests."""
+    """Isolated Tier 1 Parquet Lake + ReferenceStore + LakeCatalogStore for E2E tests."""
 
-    store: StateControlStore
+    reference_store: ReferenceStore
+    catalog_store: LakeCatalogStore
     writer: LakePartitionWriter
     reader: LakePartitionReader
     query: LakeQueryService
@@ -32,14 +35,17 @@ class E2ELakeEnv:
 
 def build_e2e_lake(root: Path) -> E2ELakeEnv:
     """Create an isolated Lake v2 environment rooted under ``root``."""
-    store = StateControlStore(root / "state")
-    writer = LakePartitionWriter(lake_root=root / "lake", control_store=store)
+    state_root = root / "state"
+    reference_store = ReferenceStore(state_root)
+    catalog_store = LakeCatalogStore(state_root)
+    writer = LakePartitionWriter(lake_root=root / "lake", catalog_store=catalog_store)
     reader = LakePartitionReader(lake_root=root / "lake")
-    cache = LakeHotCache(reader=reader, control_store=store)
-    query = LakeQueryService(cache=cache, control_store=store)
-    market_service = MarketService(lake_query=query, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=catalog_store)
+    query = LakeQueryService(cache=cache, reference_store=reference_store)
+    market_service = MarketService(lake_query=query, catalog_store=catalog_store)
     return E2ELakeEnv(
-        store=store,
+        reference_store=reference_store,
+        catalog_store=catalog_store,
         writer=writer,
         reader=reader,
         query=query,
@@ -47,19 +53,19 @@ def build_e2e_lake(root: Path) -> E2ELakeEnv:
     )
 
 
-def seed_open_calendar(store: StateControlStore, start: date, end: date) -> None:
+def seed_open_calendar(store: ReferenceStore, start: date, end: date) -> None:
     """Seed daily calendar entries for ``[start, end]`` (all days open for synthetic dates)."""
     days = pl.date_range(start, end, interval="1d", eager=True).to_list()
     store.upsert_trading_calendar("SSE", [(day, True) for day in days])
 
 
 def seed_equity_instruments(
-    store: StateControlStore,
+    store: ReferenceStore,
     instrument_ids: list[int],
     *,
     list_date: date = date(2015, 1, 1),
 ) -> None:
-    """Register synthetic A-share instruments in ``StateControlStore``."""
+    """Register synthetic A-share instruments in ``ReferenceStore``."""
     rows = [
         InstrumentMasterRow(
             instrument_id=iid,

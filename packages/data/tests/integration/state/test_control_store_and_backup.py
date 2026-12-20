@@ -1,4 +1,4 @@
-"""Integration tests for Tier 2 SQLite control store and workstation backup."""
+"""Integration tests for ReferenceStore, LakeCatalogStore, and workstation backup."""
 
 from __future__ import annotations
 
@@ -8,22 +8,20 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from ditto_data.state.control_store import (
+from ditto_data.catalog.lake_catalog_store import (
     CATALOG_TABLE_NAMES,
-    CONTROL_TABLE_NAMES,
-    DEFAULT_ALERT_PREFERENCES,
-    REFERENCE_TABLE_NAMES,
     AlertDispatchLogInput,
-    AlertPreferenceInput,
     DQAnomalyInput,
-    InstrumentMasterRow,
+    LakeCatalogStore,
     LakeCommitRecord,
-    StateControlStore,
-    alert_preferences_for_root,
     lake_catalog_migrations,
-    reference_store_migrations,
-    workstation_research_state_for_root,
 )
+from ditto_data.reference.store import (
+    REFERENCE_TABLE_NAMES,
+    ReferenceStore,
+    reference_store_migrations,
+)
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation.db.sqlite_migrator import (
     read_sqlite_user_version,
     run_sqlite_migrations,
@@ -35,22 +33,29 @@ from ditto_platform.foundation.storage.workstation_backup import (
 
 
 @pytest.mark.integration
-def test_control_store_creates_eight_wal_tables_and_calendar_precomputation(
+def test_reference_and_catalog_stores_wal_tables_and_calendar_precomputation(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path)
+    reference = ReferenceStore(tmp_path)
+    catalog = LakeCatalogStore(tmp_path)
 
-    assert store.reference_db_path == tmp_path / "reference" / "reference.sqlite"
-    assert store.catalog_db_path == tmp_path / "catalog" / "lake_catalog.sqlite"
-    assert store.journal_mode().lower() == "wal"
-    assert store.table_names() == frozenset(CONTROL_TABLE_NAMES)
-    assert len(CONTROL_TABLE_NAMES) == 9
-    assert store.user_version() == 1
-    assert store.integrity_check() == "ok"
-    assert store.check_size_budget().within_budget is True
+    assert reference.db_path == tmp_path / "reference" / "reference.sqlite"
+    assert catalog.db_path == tmp_path / "catalog" / "lake_catalog.sqlite"
+    assert reference.journal_mode().lower() == "wal"
+    assert catalog.journal_mode().lower() == "wal"
+    assert reference.table_names() == frozenset(REFERENCE_TABLE_NAMES)
+    assert catalog.table_names() == frozenset(CATALOG_TABLE_NAMES)
+    assert len(REFERENCE_TABLE_NAMES) == 3
+    assert len(CATALOG_TABLE_NAMES) == 6
+    assert reference.user_version() == 1
+    assert catalog.user_version() == 1
+    assert reference.integrity_check() == "ok"
+    assert catalog.integrity_check() == "ok"
+    assert reference.check_size_budget().within_budget is True
+    assert catalog.check_size_budget().within_budget is True
 
     # Populate a small calendar with a weekend gap (Fri Jun 5 .. Mon Jun 8).
-    store.upsert_trading_calendar(
+    reference.upsert_trading_calendar(
         exchange="SSE",
         days=[
             (date(2026, 6, 4), True),
@@ -61,16 +66,16 @@ def test_control_store_creates_eight_wal_tables_and_calendar_precomputation(
         ],
     )
 
-    assert store.is_trading_day(date(2026, 6, 5)) is True
-    assert store.is_trading_day(date(2026, 6, 6)) is False
-    assert store.next_trading_day(date(2026, 6, 5)) == date(2026, 6, 8)
-    assert store.next_trading_day(date(2026, 6, 6)) == date(2026, 6, 8)
-    assert store.on_or_next_trading_day(date(2026, 6, 5)) == date(2026, 6, 5)
-    assert store.on_or_next_trading_day(date(2026, 6, 6)) == date(2026, 6, 8)
-    assert store.prev_trading_day(date(2026, 6, 8)) == date(2026, 6, 5)
-    assert store.offset_trading_days(date(2026, 6, 4), 2) == date(2026, 6, 8)
+    assert reference.is_trading_day(date(2026, 6, 5)) is True
+    assert reference.is_trading_day(date(2026, 6, 6)) is False
+    assert reference.next_trading_day(date(2026, 6, 5)) == date(2026, 6, 8)
+    assert reference.next_trading_day(date(2026, 6, 6)) == date(2026, 6, 8)
+    assert reference.on_or_next_trading_day(date(2026, 6, 5)) == date(2026, 6, 5)
+    assert reference.on_or_next_trading_day(date(2026, 6, 6)) == date(2026, 6, 8)
+    assert reference.prev_trading_day(date(2026, 6, 8)) == date(2026, 6, 5)
+    assert reference.offset_trading_days(date(2026, 6, 4), 2) == date(2026, 6, 8)
 
-    with sqlite3.connect(store.reference_db_path) as conn:
+    with sqlite3.connect(reference.db_path) as conn:
         row = conn.execute(
             "SELECT session_ordinal, prev_open_date, next_open_date "
             + "FROM trading_calendar WHERE exchange='SSE' AND trade_date='2026-06-05'"
@@ -79,11 +84,12 @@ def test_control_store_creates_eight_wal_tables_and_calendar_precomputation(
 
 
 @pytest.mark.integration
-def test_control_store_instruments_aliases_watermarks_and_atomic_generations(
+def test_reference_and_catalog_instruments_aliases_watermarks_and_generations(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path)
-    store.upsert_instruments(
+    reference = ReferenceStore(tmp_path)
+    catalog = LakeCatalogStore(tmp_path)
+    reference.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=1001,
@@ -109,7 +115,7 @@ def test_control_store_instruments_aliases_watermarks_and_atomic_generations(
             ),
         ]
     )
-    store.upsert_alias(
+    reference.upsert_alias(
         instrument_id=1001,
         source="tushare",
         alias_code="000001.OLD",
@@ -117,19 +123,21 @@ def test_control_store_instruments_aliases_watermarks_and_atomic_generations(
         effective_to=date(2012, 6, 14),
     )
 
-    assert store.resolve_instrument_id("000001.SZ") == 1001
+    assert reference.resolve_instrument_id("000001.SZ") == 1001
     assert (
-        store.resolve_instrument_id("000001.OLD", as_of_date=date(2010, 1, 1)) == 1001
+        reference.resolve_instrument_id("000001.OLD", as_of_date=date(2010, 1, 1))
+        == 1001
     )
     assert (
-        store.resolve_instrument_id("000001.OLD", as_of_date=date(2012, 6, 14)) is None
+        reference.resolve_instrument_id("000001.OLD", as_of_date=date(2012, 6, 14))
+        is None
     )
-    assert store.exchange_counts(asset_class="stock", is_active=True) == {
+    assert reference.exchange_counts(asset_class="stock", is_active=True) == {
         "SSE": 1,
         "SZSE": 1,
     }
 
-    gen1 = store.commit_lake_write(
+    gen1 = catalog.commit_lake_write(
         LakeCommitRecord(
             dataset_key="equity_daily",
             partition_key="2026",
@@ -143,7 +151,7 @@ def test_control_store_instruments_aliases_watermarks_and_atomic_generations(
             drift_date_range=(date(2026, 6, 5), date(2026, 6, 5)),
         )
     )
-    gen2 = store.commit_lake_write(
+    gen2 = catalog.commit_lake_write(
         LakeCommitRecord(
             dataset_key="equity_daily",
             partition_key="2026",
@@ -158,15 +166,15 @@ def test_control_store_instruments_aliases_watermarks_and_atomic_generations(
         )
     )
     assert gen2 == gen1 + 1
-    assert store.latest_generation_id("equity_daily") == gen2
+    assert catalog.latest_generation_id("equity_daily") == gen2
 
-    wm = store.get_watermark("equity_daily")
+    wm = catalog.get_watermark("equity_daily")
     assert wm is not None
     assert wm.latest_business_date == date(2026, 6, 8)
     assert wm.lake_generation_id == gen2
     assert wm.row_count == 5105
 
-    store.record_dq_anomaly(
+    catalog.record_dq_anomaly(
         DQAnomalyInput(
             dataset_key="equity_daily",
             trade_date=date(2026, 6, 8),
@@ -177,16 +185,16 @@ def test_control_store_instruments_aliases_watermarks_and_atomic_generations(
             reason="unexplained adj_factor jump > 0.5%",
         )
     )
-    anomalies = store.list_dq_anomalies(dataset_key="equity_daily")
+    anomalies = catalog.list_dq_anomalies(dataset_key="equity_daily")
     assert len(anomalies) == 1
     assert anomalies[0].severity == "L2_QUARANTINE_ROW"
-    assert len(store.list_drift_logs(dataset_key="equity_daily")) == 2
+    assert len(catalog.list_drift_logs(dataset_key="equity_daily")) == 2
 
 
 @pytest.mark.integration
 def test_sqlite_online_backup_verify_restore_and_retention(tmp_path: Path) -> None:
-    store = StateControlStore(tmp_path)
-    store.upsert_trading_calendar("SSE", [(date(2026, 6, 5), True)])
+    reference = ReferenceStore(tmp_path)
+    reference.upsert_trading_calendar("SSE", [(date(2026, 6, 5), True)])
 
     service = WorkstationBackupService(
         tmp_path,
@@ -206,17 +214,18 @@ def test_sqlite_online_backup_verify_restore_and_retention(tmp_path: Path) -> No
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
     restored_svc.restore(receipt.archive_path)
-    restored_store = StateControlStore(restored_root)
-    assert restored_store.is_trading_day(date(2026, 6, 5)) is True
+    restored_ref = ReferenceStore(restored_root)
+    assert restored_ref.is_trading_day(date(2026, 6, 5)) is True
 
 
 @pytest.mark.integration
-def test_control_store_aggregates_multi_partition_rows_and_pit_recycled_alias(
+def test_catalog_aggregates_multi_partition_rows_and_pit_recycled_alias(
     tmp_path: Path,
 ) -> None:
     """Multi-year commits aggregate row counts; PIT alias overrides current master."""
-    store = StateControlStore(tmp_path)
-    store.upsert_instruments(
+    reference = ReferenceStore(tmp_path)
+    catalog = LakeCatalogStore(tmp_path)
+    reference.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=100,
@@ -243,7 +252,7 @@ def test_control_store_aggregates_multi_partition_rows_and_pit_recycled_alias(
             ),
         ]
     )
-    store.upsert_alias(
+    reference.upsert_alias(
         instrument_id=100,
         source="tushare",
         alias_code="000001.SZ",
@@ -251,11 +260,15 @@ def test_control_store_aggregates_multi_partition_rows_and_pit_recycled_alias(
         effective_to=date(2005, 1, 1),
     )
 
-    assert store.resolve_instrument_id("000001.SZ", as_of_date=date(2000, 6, 1)) == 100
-    assert store.resolve_instrument_id("000001.SZ", as_of_date=date(2006, 6, 1)) == 200
-    assert store.resolve_instrument_id("000001.SZ") == 200
+    assert (
+        reference.resolve_instrument_id("000001.SZ", as_of_date=date(2000, 6, 1)) == 100
+    )
+    assert (
+        reference.resolve_instrument_id("000001.SZ", as_of_date=date(2006, 6, 1)) == 200
+    )
+    assert reference.resolve_instrument_id("000001.SZ") == 200
 
-    store.commit_lake_write(
+    catalog.commit_lake_write(
         LakeCommitRecord(
             dataset_key="equity_daily",
             partition_key="2025",
@@ -265,7 +278,7 @@ def test_control_store_aggregates_multi_partition_rows_and_pit_recycled_alias(
             checksum_sha256="1" * 64,
         )
     )
-    store.commit_lake_write(
+    catalog.commit_lake_write(
         LakeCommitRecord(
             dataset_key="equity_daily",
             partition_key="2026",
@@ -275,12 +288,12 @@ def test_control_store_aggregates_multi_partition_rows_and_pit_recycled_alias(
             checksum_sha256="2" * 64,
         )
     )
-    wm = store.get_watermark("equity_daily")
+    wm = catalog.get_watermark("equity_daily")
     assert wm is not None
     assert wm.row_count == 1200
 
     # Updating 2026 replaces only 2026's contribution, keeping 2025 intact.
-    store.commit_lake_write(
+    catalog.commit_lake_write(
         LakeCommitRecord(
             dataset_key="equity_daily",
             partition_key="2026",
@@ -290,7 +303,7 @@ def test_control_store_aggregates_multi_partition_rows_and_pit_recycled_alias(
             checksum_sha256="3" * 64,
         )
     )
-    wm2 = store.get_watermark("equity_daily")
+    wm2 = catalog.get_watermark("equity_daily")
     assert wm2 is not None
     assert wm2.row_count == 1250
 
@@ -298,8 +311,9 @@ def test_control_store_aggregates_multi_partition_rows_and_pit_recycled_alias(
 @pytest.mark.integration
 def test_sqlite_restore_cleans_stale_wal_sidecars_on_live_db(tmp_path: Path) -> None:
     """Restoring over an active WAL database must unlink stale -wal/-shm sidecars."""
-    store = StateControlStore(tmp_path)
-    store.upsert_trading_calendar("SSE", [(date(2026, 6, 5), True)])
+    reference = ReferenceStore(tmp_path)
+    catalog = LakeCatalogStore(tmp_path)
+    reference.upsert_trading_calendar("SSE", [(date(2026, 6, 5), True)])
 
     service = WorkstationBackupService(
         tmp_path,
@@ -310,8 +324,8 @@ def test_sqlite_restore_cleans_stale_wal_sidecars_on_live_db(tmp_path: Path) -> 
 
     # Write uncheckpointed post-backup data into WAL mode, capture stale -wal bytes
     # simulating an unclean shutdown, then close the handle cleanly before restore.
-    wal_path = Path(f"{store.reference_db_path}-wal")
-    with closing(sqlite3.connect(store.reference_db_path)) as wal_conn:
+    wal_path = Path(f"{reference.db_path}-wal")
+    with closing(sqlite3.connect(reference.db_path)) as wal_conn:
         wal_conn.execute("PRAGMA wal_autocheckpoint=0")
         wal_conn.execute(
             "INSERT INTO trading_calendar ("
@@ -330,25 +344,25 @@ def test_sqlite_restore_cleans_stale_wal_sidecars_on_live_db(tmp_path: Path) -> 
     service.restore(receipt.archive_path)
     assert not wal_path.exists()
 
-    reopened = StateControlStore(tmp_path)
-    assert reopened.integrity_check() == "ok"
-    assert reopened.is_trading_day(date(2026, 6, 5)) is True
+    reopened_ref = ReferenceStore(tmp_path)
+    assert reopened_ref.integrity_check() == "ok"
+    assert reopened_ref.is_trading_day(date(2026, 6, 5)) is True
     with pytest.raises(LookupError):
-        reopened.is_trading_day(date(2026, 6, 8))
+        reopened_ref.is_trading_day(date(2026, 6, 8))
 
     # Exercise remaining calendar/query error branches
-    assert reopened.offset_trading_days(date(2026, 6, 5), 0) == date(2026, 6, 5)
+    assert reopened_ref.offset_trading_days(date(2026, 6, 5), 0) == date(2026, 6, 5)
     with pytest.raises(LookupError):
-        reopened.next_trading_day(date(2026, 6, 5))
+        reopened_ref.next_trading_day(date(2026, 6, 5))
     with pytest.raises(LookupError):
-        reopened.prev_trading_day(date(2026, 6, 5))
+        reopened_ref.prev_trading_day(date(2026, 6, 5))
     with pytest.raises(LookupError):
-        reopened.on_or_next_trading_day(date(2026, 6, 8))
+        reopened_ref.on_or_next_trading_day(date(2026, 6, 8))
     with pytest.raises(LookupError):
-        reopened.offset_trading_days(date(2026, 6, 5), -1)
-    assert reopened.exchange_counts() == {}
-    assert reopened.list_dq_anomalies(disposition="open") == []
-    assert reopened.list_drift_logs() == []
+        reopened_ref.offset_trading_days(date(2026, 6, 5), -1)
+    assert reopened_ref.exchange_counts() == {}
+    assert catalog.list_dq_anomalies(disposition="open") == []
+    assert catalog.list_drift_logs() == []
 
     # Archive verification failure branches
     missing_archive = service.backup_dir / "does-not-exist.tar.gz"
@@ -359,12 +373,12 @@ def test_sqlite_restore_cleans_stale_wal_sidecars_on_live_db(tmp_path: Path) -> 
 
 
 @pytest.mark.integration
-def test_control_store_szse_bse_calendar_fallback_to_sse_still_fails_closed(
+def test_reference_store_szse_bse_calendar_fallback_to_sse_still_fails_closed(
     tmp_path: Path,
 ) -> None:
     """Correctness #26: SZSE/BSE fall back to SSE when unseeded, still fail closed."""
-    store = StateControlStore(tmp_path)
-    store.upsert_trading_calendar(
+    reference = ReferenceStore(tmp_path)
+    reference.upsert_trading_calendar(
         exchange="SSE",
         days=[
             (date(2026, 6, 4), True),
@@ -376,30 +390,30 @@ def test_control_store_szse_bse_calendar_fallback_to_sse_still_fails_closed(
     )
 
     for exchange in ("SZSE", "BSE"):
-        assert store.is_trading_day(date(2026, 6, 5), exchange=exchange) is True
-        assert store.is_trading_day(date(2026, 6, 6), exchange=exchange) is False
-        assert store.next_trading_day(date(2026, 6, 5), exchange=exchange) == date(
+        assert reference.is_trading_day(date(2026, 6, 5), exchange=exchange) is True
+        assert reference.is_trading_day(date(2026, 6, 6), exchange=exchange) is False
+        assert reference.next_trading_day(date(2026, 6, 5), exchange=exchange) == date(
             2026, 6, 8
         )
-        assert store.on_or_next_trading_day(
+        assert reference.on_or_next_trading_day(
             date(2026, 6, 6), exchange=exchange
         ) == date(2026, 6, 8)
-        assert store.prev_trading_day(date(2026, 6, 8), exchange=exchange) == date(
+        assert reference.prev_trading_day(date(2026, 6, 8), exchange=exchange) == date(
             2026, 6, 5
         )
-        assert store.offset_trading_days(
+        assert reference.offset_trading_days(
             date(2026, 6, 4), 2, exchange=exchange
         ) == date(2026, 6, 8)
-        assert store.calendar_bounds(exchange=exchange) == (
+        assert reference.calendar_bounds(exchange=exchange) == (
             date(2026, 6, 4),
             date(2026, 6, 8),
         )
-        assert store.list_trading_days(
+        assert reference.list_trading_days(
             date(2026, 6, 4), date(2026, 6, 8), exchange=exchange
         ) == [date(2026, 6, 4), date(2026, 6, 5), date(2026, 6, 8)]
         assert (
             len(
-                store.list_calendar_range(
+                reference.list_calendar_range(
                     date(2026, 6, 4), date(2026, 6, 8), exchange=exchange
                 )
             )
@@ -407,64 +421,43 @@ def test_control_store_szse_bse_calendar_fallback_to_sse_still_fails_closed(
         )
         # Absent from SSE too -> MUST still fail closed with LookupError
         with pytest.raises(LookupError):
-            store.is_trading_day(date(2026, 6, 9), exchange=exchange)
+            reference.is_trading_day(date(2026, 6, 9), exchange=exchange)
 
     # Non-A-share exchange MUST NOT fall back to SSE
     with pytest.raises(LookupError):
-        store.is_trading_day(date(2026, 6, 5), exchange="HKEX")
+        reference.is_trading_day(date(2026, 6, 5), exchange="HKEX")
 
     # Once SZSE is explicitly seeded, it uses its own rows (does not fall back)
-    store.upsert_trading_calendar("SZSE", [(date(2026, 6, 5), True)])
-    assert store.is_trading_day(date(2026, 6, 5), exchange="SZSE") is True
+    reference.upsert_trading_calendar("SZSE", [(date(2026, 6, 5), True)])
+    assert reference.is_trading_day(date(2026, 6, 5), exchange="SZSE") is True
     with pytest.raises(LookupError):
-        store.is_trading_day(date(2026, 6, 4), exchange="SZSE")
+        reference.is_trading_day(date(2026, 6, 4), exchange="SZSE")
 
 
 @pytest.mark.integration
-def test_control_store_strategy_trial_counter_accumulates_for_dsr(
-    tmp_path: Path,
-) -> None:
-    research_state = workstation_research_state_for_root(tmp_path)
-    assert research_state.get_strategy_trial_counter("etf_momentum") is None
-
-    first = research_state.record_strategy_trials("etf_momentum", [0.8, 1.1, 1.4])
-    assert first.trial_count == 3
-    assert first.best_sharpe == pytest.approx(1.4)
-    assert len(first.sharpe_samples) == 3
-
-    second = research_state.record_strategy_trials("etf_momentum", [0.9, 1.8])
-    assert second.trial_count == 5
-    assert second.best_sharpe == pytest.approx(1.8)
-    assert len(second.sharpe_samples) == 5
-
-    loaded = research_state.get_strategy_trial_counter("etf_momentum")
-    assert loaded == second
-    listed = research_state.list_strategy_trial_counters()
-    assert len(listed) == 1
-    assert listed[0].strategy_family == "etf_momentum"
-
-
-@pytest.mark.integration
-def test_control_store_readonly_uri_handles_hash_and_question_paths(
+def test_reference_and_catalog_readonly_uri_handles_hash_and_question_paths(
     tmp_path: Path,
 ) -> None:
     """Paths with '#' or '?' use encoded file URI and never create empty files."""
     tricky_parent = tmp_path / "work#1?v=2"
-    store = StateControlStore(tricky_parent)
-    store.upsert_trading_calendar("SSE", [(date(2026, 6, 5), True)])
+    reference = ReferenceStore(tricky_parent)
+    catalog = LakeCatalogStore(tricky_parent)
+    reference.upsert_trading_calendar("SSE", [(date(2026, 6, 5), True)])
 
-    assert store.ping() is True
-    assert store.integrity_check() == "ok"
-    assert store.is_trading_day(date(2026, 6, 5)) is True
+    assert reference.ping() is True
+    assert catalog.ping() is True
+    assert reference.integrity_check() == "ok"
+    assert catalog.integrity_check() == "ok"
+    assert reference.is_trading_day(date(2026, 6, 5)) is True
     # Raw `file:<path>?mode=ro` truncates at '#' and silently creates `tmp_path/work`.
     assert not (tmp_path / "work").exists()
 
 
 @pytest.mark.integration
-def test_control_store_upgrades_real_v1_sqlite_to_v2_preserving_prior_rows(
+def test_reference_and_catalog_migrations_idempotent_preserving_prior_rows(
     tmp_path: Path,
 ) -> None:
-    """Split reference/catalog v1 migrations preserve rows & seed workstation prefs."""
+    """Split reference/catalog v1 migrations preserve rows & alert dispatch index."""
     ref_path = tmp_path / "reference" / "reference.sqlite"
     cat_path = tmp_path / "catalog" / "lake_catalog.sqlite"
     ref_path.parent.mkdir(parents=True, exist_ok=True)
@@ -489,14 +482,16 @@ def test_control_store_upgrades_real_v1_sqlite_to_v2_preserving_prior_rows(
         run_sqlite_migrations(conn, lake_catalog_migrations())
         assert read_sqlite_user_version(conn) == 1
 
-    # Re-opening StateControlStore is idempotent and preserves existing data.
-    store = StateControlStore(tmp_path)
-    assert store.user_version() == 1
-    assert store.integrity_check() == "ok"
-    assert store.table_names() == frozenset(CONTROL_TABLE_NAMES)
-    assert frozenset(REFERENCE_TABLE_NAMES).issubset(store.table_names())
-    assert frozenset(CATALOG_TABLE_NAMES).issubset(store.table_names())
-    assert store.is_trading_day(date(2026, 6, 12)) is True
+    # Re-opening ReferenceStore & LakeCatalogStore is idempotent and preserves data.
+    reference = ReferenceStore(tmp_path)
+    catalog = LakeCatalogStore(tmp_path)
+    assert reference.user_version() == 1
+    assert catalog.user_version() == 1
+    assert reference.integrity_check() == "ok"
+    assert catalog.integrity_check() == "ok"
+    assert reference.table_names() == frozenset(REFERENCE_TABLE_NAMES)
+    assert catalog.table_names() == frozenset(CATALOG_TABLE_NAMES)
+    assert reference.is_trading_day(date(2026, 6, 12)) is True
 
     with closing(sqlite3.connect(cat_path)) as conn:
         indexes = [
@@ -508,54 +503,17 @@ def test_control_store_upgrades_real_v1_sqlite_to_v2_preserving_prior_rows(
         ]
         assert any("dedup" in idx for idx in indexes)
 
-    prefs_store = alert_preferences_for_root(tmp_path)
-    prefs = {p.rule_key: p for p in prefs_store.list_alert_preferences()}
-    assert set(prefs) == set(DEFAULT_ALERT_PREFERENCES)
-    assert len(prefs) == 10
-    assert prefs["ops_wave_failure"].macos_enabled is True
-    assert prefs["ops_wave_failure"].email_enabled is True
-    assert prefs["ops_wave_failure"].cooldown_minutes == 60
-    assert prefs["decision_intraday_1r_stop_breach"].macos_enabled is True
-    assert prefs["decision_intraday_1r_stop_breach"].email_enabled is False
-    assert prefs["decision_intraday_1r_stop_breach"].cooldown_minutes == 0
-
 
 @pytest.mark.integration
-def test_control_store_alert_preferences_dedup_cooldown_and_backup_roundtrip(
+def test_catalog_alert_dispatch_dedup_cooldown_and_backup_roundtrip(
     tmp_path: Path,
 ) -> None:
-    """Alert preferences, dedup/cooldown logs, and ADR 0024 backup/restore work."""
-    store = StateControlStore(tmp_path)
-    prefs_store = alert_preferences_for_root(tmp_path)
-    updated = prefs_store.upsert_alert_preferences(
-        [
-            AlertPreferenceInput(
-                rule_key="decision_wave2_signals_ready",
-                enabled=True,
-                macos_enabled=True,
-                email_enabled=True,
-                cooldown_minutes=0,
-            ),
-            AlertPreferenceInput(
-                rule_key="ops_wave_failure",
-                enabled=True,
-                macos_enabled=True,
-                email_enabled=False,
-                cooldown_minutes=30,
-            ),
-        ]
-    )
-    assert len(updated) == 2
-    wave2_pref = prefs_store.get_alert_preference("decision_wave2_signals_ready")
-    assert wave2_pref is not None
-    assert wave2_pref.email_enabled is True
-    ops_pref = prefs_store.get_alert_preference("ops_wave_failure")
-    assert ops_pref is not None
-    assert ops_pref.cooldown_minutes == 30
+    """Alert dispatch dedup/cooldown logs and ADR 0024 backup/restore work."""
+    catalog = LakeCatalogStore(tmp_path)
 
     t0 = datetime(2026, 6, 12, 10, 0, tzinfo=UTC)
     assert (
-        store.has_alert_dispatched_for_day(
+        catalog.has_alert_dispatched_for_day(
             rule_key="decision_intraday_1r_stop_breach",
             subject_key="600519.SH",
             trade_date="2026-06-12",
@@ -564,7 +522,7 @@ def test_control_store_alert_preferences_dedup_cooldown_and_backup_roundtrip(
         is False
     )
     # Failed attempt does NOT count as delivered for dedup.
-    store.record_alert_dispatch(
+    catalog.record_alert_dispatch(
         AlertDispatchLogInput(
             rule_key="decision_intraday_1r_stop_breach",
             subject_key="600519.SH",
@@ -578,7 +536,7 @@ def test_control_store_alert_preferences_dedup_cooldown_and_backup_roundtrip(
         )
     )
     assert (
-        store.has_alert_dispatched_for_day(
+        catalog.has_alert_dispatched_for_day(
             rule_key="decision_intraday_1r_stop_breach",
             subject_key="600519.SH",
             trade_date="2026-06-12",
@@ -587,7 +545,7 @@ def test_control_store_alert_preferences_dedup_cooldown_and_backup_roundtrip(
         is False
     )
 
-    logged = store.record_alert_dispatch(
+    logged = catalog.record_alert_dispatch(
         AlertDispatchLogInput(
             rule_key="decision_intraday_1r_stop_breach",
             subject_key="600519.SH",
@@ -602,7 +560,7 @@ def test_control_store_alert_preferences_dedup_cooldown_and_backup_roundtrip(
     )
     assert logged.dispatch_id > 0
     assert (
-        store.has_alert_dispatched_for_day(
+        catalog.has_alert_dispatched_for_day(
             rule_key="decision_intraday_1r_stop_breach",
             subject_key="600519.SH",
             trade_date="2026-06-12",
@@ -611,7 +569,7 @@ def test_control_store_alert_preferences_dedup_cooldown_and_backup_roundtrip(
         is True
     )
     assert (
-        store.has_alert_dispatched_for_day(
+        catalog.has_alert_dispatched_for_day(
             rule_key="decision_intraday_1r_stop_breach",
             subject_key="000001.SZ",
             trade_date="2026-06-12",
@@ -620,7 +578,7 @@ def test_control_store_alert_preferences_dedup_cooldown_and_backup_roundtrip(
         is False
     )
 
-    store.record_alert_dispatch(
+    catalog.record_alert_dispatch(
         AlertDispatchLogInput(
             rule_key="ops_wave_failure",
             subject_key="wave1",
@@ -634,7 +592,7 @@ def test_control_store_alert_preferences_dedup_cooldown_and_backup_roundtrip(
         )
     )
     assert (
-        store.is_alert_in_cooldown(
+        catalog.is_alert_in_cooldown(
             rule_key="ops_wave_failure",
             subject_key="wave1",
             channel="macos",
@@ -644,7 +602,7 @@ def test_control_store_alert_preferences_dedup_cooldown_and_backup_roundtrip(
         is True
     )
     assert (
-        store.is_alert_in_cooldown(
+        catalog.is_alert_in_cooldown(
             rule_key="ops_wave_failure",
             subject_key="wave1",
             channel="macos",
@@ -654,7 +612,7 @@ def test_control_store_alert_preferences_dedup_cooldown_and_backup_roundtrip(
         is False
     )
 
-    recent = store.list_alert_dispatch_log(limit=10)
+    recent = catalog.list_alert_dispatch_log(limit=10)
     assert len(recent) == 3
     assert recent[0].rule_key == "ops_wave_failure"
 
@@ -662,7 +620,7 @@ def test_control_store_alert_preferences_dedup_cooldown_and_backup_roundtrip(
         tmp_path,
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
-    receipt = backup_svc.backup(profile="core", dbs=("workstation", "lake_catalog"))
+    receipt = backup_svc.backup(profile="core", dbs=("lake_catalog",))
     assert receipt.status == "completed"
     assert receipt.archive_path is not None
 
@@ -672,10 +630,6 @@ def test_control_store_alert_preferences_dedup_cooldown_and_backup_roundtrip(
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
     restored_svc.restore(receipt.archive_path)
-    restored_store = StateControlStore(restored_root)
-    restored_prefs = alert_preferences_for_root(restored_root)
-    assert restored_store.user_version() == 1
-    restored_pref = restored_prefs.get_alert_preference("decision_wave2_signals_ready")
-    assert restored_pref is not None
-    assert restored_pref.email_enabled is True
-    assert len(restored_store.list_alert_dispatch_log(limit=10)) == 3
+    restored_catalog = LakeCatalogStore(restored_root)
+    assert restored_catalog.user_version() == 1
+    assert len(restored_catalog.list_alert_dispatch_log(limit=10)) == 3

@@ -16,17 +16,19 @@ from ditto_application.factor_engine.pipeline import (
     apply_factor_preprocessing,
 )
 from ditto_application.factor_engine.tradable_mask import TradableMaskConfig
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_features.risk_estimation.cne6_lite import (
     CNE6_STYLE_COLUMNS,
     CNE6LiteConfig,
     compute_cne6_lite_exposures,
 )
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 def _build_panel_df(n_days: int = 70, n_stocks: int = 24) -> pl.DataFrame:
@@ -166,11 +168,12 @@ def test_factor_lab_cne6_lite_neutralization_pit_future_sentinel(
     """FactorLabService with neutralization_mode='cne6_lite' obeys QueryClock PIT."""
     state_dir = tmp_path / "state"
     lake_dir = tmp_path / "lake"
-    store = StateControlStore(state_dir)
-    writer = LakePartitionWriter(lake_root=lake_dir, control_store=store)
+    ref_store = ReferenceStore(state_dir)
+    cat_store = LakeCatalogStore(state_dir)
+    writer = LakePartitionWriter(lake_root=lake_dir, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_dir)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    lake_query = LakeQueryService(cache=cache, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    lake_query = LakeQueryService(cache=cache, reference_store=ref_store)
 
     days: list[date] = []
     cur = date(2024, 1, 2)
@@ -178,10 +181,10 @@ def test_factor_lab_cne6_lite_neutralization_pit_future_sentinel(
         if cur.weekday() < 5:
             days.append(cur)
         cur += timedelta(days=1)
-    store.upsert_trading_calendar("SSE", [(d, True) for d in days])
+    ref_store.upsert_trading_calendar("SSE", [(d, True) for d in days])
 
     n_stocks = 16
-    store.upsert_instruments(
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=i,
@@ -297,7 +300,9 @@ def test_factor_lab_cne6_lite_neutralization_pit_future_sentinel(
     cutoff = days[69]
     start_d = days[30]
     svc = FactorLabService(
-        panel_builder=FactorPanelBuilder(lake_query=lake_query, control_store=store)
+        panel_builder=FactorPanelBuilder(
+            lake_query=lake_query, reference_store=ref_store, catalog_store=cat_store
+        )
     )
     req = FactorEvaluationRequest(
         expression="ts_pct_change(eq.close, 5)",

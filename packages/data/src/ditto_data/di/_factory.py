@@ -1,4 +1,4 @@
-"""Data 层 DI Provider 工厂 (Data Layer v2)."""
+"""Data 层 DI Provider 工厂 (ADR 0024)."""
 
 from __future__ import annotations
 
@@ -12,11 +12,11 @@ from .sources import SourcesProvider
 __all__ = ["get_data_providers"]
 
 
-def get_data_providers(*, read_only_metadata: bool = False) -> list[Provider]:
-    """返回 Data Layer v2 精简后的 4 个 Dishka Provider."""
+def get_data_providers() -> list[Provider]:
+    """返回 Data 层 4 个 Dishka Provider（不含 shadowed SQLitePool）."""
     return [
         SourcesProvider(),
-        RuntimeProvider(read_only_metadata=read_only_metadata),
+        RuntimeProvider(),
         LakeV2DataProvider(),
         QualityProvider(),
     ]

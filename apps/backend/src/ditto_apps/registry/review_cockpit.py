@@ -756,7 +756,8 @@ class ReviewCockpitCompositionProvider(Provider):
             journal=deps.journal,
             paper_store=drift_deps.paper_store,
             lake_query=deps.lake_query,
-            control_store=deps.control_store,
+            reference_store=deps.reference_store,
+            catalog_store=deps.catalog_store,
             strategy_store=deps.strategy_store,
             drift_math=drift_math,
             backends=DriftBacktestBackends(
@@ -778,13 +779,13 @@ class ReviewCockpitCompositionProvider(Provider):
         return ReviewCockpitQueryService(
             journal=deps.journal,
             lake_query=deps.lake_query,
-            control_store=deps.control_store,
+            reference_store=deps.reference_store,
             signal_store=deps.signal_store,
             strategy_store=deps.strategy_store,
             readers=ReviewCockpitReaders(
                 plan_reader=plan_reader,
                 review_reader=review_reader,
-                workstation_state=deps.workstation_state,
+                veto_store=deps.veto_store,
             ),
             math_port=math_port,
         )
@@ -818,7 +819,7 @@ class ReviewCockpitCompositionProvider(Provider):
         return PortfolioRiskOverviewQueryService(
             journal=deps.journal,
             lake_query=deps.lake_query,
-            control_store=deps.control_store,
+            reference_store=deps.reference_store,
             strategy_store=deps.strategy_store,
             math_port=math_port,
             factor_lab=deps.factor_lab,

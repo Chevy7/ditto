@@ -10,7 +10,7 @@ import pytest
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.etf_candidates import ETFCandidateQuery
 from ditto_data.services.metadata_service import MetadataService
-from ditto_data.state.control_store import InstrumentMasterRow
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
 from packages.application.tests.lake_v2_test_support import (
     LakeV2Fixture,
@@ -22,8 +22,8 @@ from packages.application.tests.lake_v2_test_support import (
 
 def _setup_query(tmp_path: Path) -> tuple[ETFCandidateQuery, LakeV2Fixture, SQLitePool]:
     fx = build_lake_fixture(tmp_path, name="etf_candidates_unit")
-    seed_weekday_calendar(fx.store, date(2025, 5, 1), date(2026, 9, 30))
-    fx.store.upsert_instruments(
+    seed_weekday_calendar(fx.reference_store, date(2025, 5, 1), date(2026, 9, 30))
+    fx.reference_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=2_000_001,
@@ -72,7 +72,8 @@ def _setup_query(tmp_path: Path) -> tuple[ETFCandidateQuery, LakeV2Fixture, SQLi
     )
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
     metadata = MetadataService(
-        control_store=fx.store,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
         lake_query=fx.lake_query,
         sqlite_client=SQLiteClient(pool),
         cache=DataCache(),

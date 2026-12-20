@@ -153,7 +153,7 @@ def _attribute_asset_class(
     start_d = date.fromisoformat(start)
     end_d = date.fromisoformat(end)
     clock = QueryClock.post_close(end_d)
-    instruments = lake_market.control_store.list_instruments(asset_class=asset_class)
+    instruments = lake_market.reference_store.list_instruments(asset_class=asset_class)
     roster = pl.DataFrame(
         [
             {

@@ -13,7 +13,7 @@ from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.execution.prepare_strategy_inputs import (
     PrepareStrategyInputs,
 )
-from ditto_data.state.control_store import LakeCommitRecord
+from ditto_data.catalog.lake_catalog_store import LakeCommitRecord
 from ditto_kernel.identity import InstrumentId
 from ditto_strategy.alpha.context import StrategyContext
 from packages.application.tests.lake_v2_test_support import build_lake_fixture
@@ -96,7 +96,7 @@ def test_single_day_rejects_unavailable_lake_state(tmp_path, scenario):
         empty=scenario == "empty",
     )
     if scenario == "failed":
-        fx.store.commit_lake_write(
+        fx.catalog_store.commit_lake_write(
             LakeCommitRecord(
                 dataset_key="etf_bars_nav_daily",
                 partition_key="2026",

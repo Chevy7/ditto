@@ -42,15 +42,13 @@ from ditto_apps.registry.research_judgment import (
     AnalysisResearchJudgmentStoreAdapter,
 )
 from ditto_apps.registry.validation import AnalysisValidationAdapter
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import (
-    InstrumentMasterRow,
-    StateControlStore,
-    workstation_research_state_for_root,
-)
+from ditto_data.reference.store import ReferenceStore
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
@@ -60,18 +58,22 @@ from ditto_strategy.storage.sqlite.strategy_artifact_store import (
     SQLiteStrategyArtifactReader,
     SQLiteStrategyArtifactWriter,
 )
+from ditto_strategy.storage.sqlite.trial_counter import SQLiteStrategyTrialCounterStore
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 
-def _seed_synthetic_lake(root: Path) -> tuple[LakeQueryService, StateControlStore]:
-    """Create a real temporary Lake v2 Parquet + SQLite StateControlStore."""
+def _seed_synthetic_lake(
+    root: Path,
+) -> tuple[LakeQueryService, ReferenceStore, LakeCatalogStore]:
+    """Create a real temporary Lake v2 Parquet + ReferenceStore + LakeCatalogStore."""
     lake_dir = root / "lake"
-    store = StateControlStore(root)
-    writer = LakePartitionWriter(lake_root=lake_dir, control_store=store)
+    ref_store = ReferenceStore(root)
+    cat_store = LakeCatalogStore(root)
+    writer = LakePartitionWriter(lake_root=lake_dir, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_dir)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    lake_query = LakeQueryService(cache=cache, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    lake_query = LakeQueryService(cache=cache, reference_store=ref_store)
 
     # 80 trading days in 2024
     days: list[date] = []
@@ -80,7 +82,7 @@ def _seed_synthetic_lake(root: Path) -> tuple[LakeQueryService, StateControlStor
         if cur.weekday() < 5:
             days.append(cur)
         cur += timedelta(days=1)
-    store.upsert_trading_calendar("SSE", [(d, True) for d in days])
+    ref_store.upsert_trading_calendar("SSE", [(d, True) for d in days])
 
     n_inst = 8
     masters: list[InstrumentMasterRow] = []
@@ -98,7 +100,7 @@ def _seed_synthetic_lake(root: Path) -> tuple[LakeQueryService, StateControlStor
                 is_active=True,
             )
         )
-    store.upsert_instruments(masters)
+    ref_store.upsert_instruments(masters)
 
     rng = np.random.default_rng(2024)
     eq_rows: list[dict[str, object]] = []
@@ -162,7 +164,7 @@ def _seed_synthetic_lake(root: Path) -> tuple[LakeQueryService, StateControlStor
         "ref_industry_membership_intervals",
         pl.DataFrame(ind_rows),
     )
-    return lake_query, store
+    return lake_query, ref_store, cat_store
 
 
 class _NullStrategyReader:
@@ -172,20 +174,24 @@ class _NullStrategyReader:
 
 def _build_test_app(
     tmp_path: Path,
-) -> tuple[FastAPI, SQLitePool, StateControlStore]:
-    lake_query, control_store = _seed_synthetic_lake(tmp_path)
+) -> tuple[FastAPI, SQLitePool, SQLiteStrategyTrialCounterStore]:
+    lake_query, ref_store, cat_store = _seed_synthetic_lake(tmp_path)
     panel_builder = FactorPanelBuilder(
-        lake_query=lake_query, control_store=control_store
+        lake_query=lake_query,
+        reference_store=ref_store,
+        catalog_store=cat_store,
     )
     factor_lab = FactorLabService(panel_builder=panel_builder)
     factor_combiner = FactorCombinerService(panel_builder=panel_builder)
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    trial_counter_store = SQLiteStrategyTrialCounterStore(pool)
+    trial_counter_store.init_schema()
     dual_speed = DualSpeedBacktestService(
         panel_builder=panel_builder,
-        control_store=control_store,
+        trial_counter_store=trial_counter_store,
         validation=AnalysisValidationAdapter(),
     )
 
-    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
     client = SQLiteClient(pool)
     judgment_store = SQLiteResearchJudgmentStore(client)
     judgment_store.init_schema()
@@ -320,7 +326,7 @@ def _build_test_app(
     app.include_router(judgment_router, prefix="/api/v1")
     container = make_async_container(_Provider())
     setup_dishka(container, app)
-    return app, pool, control_store
+    return app, pool, trial_counter_store
 
 
 def test_factor_lab_endpoints_end_to_end(tmp_path: Path) -> None:
@@ -579,9 +585,7 @@ def test_dual_speed_wf_overlap_and_config_sweep_axes(tmp_path: Path) -> None:
             assert len(wf_data["folds"]) >= 3
             # Deduplicated OOS observations cannot exceed unique window sessions
             assert wf_data["dsr"]["n_observations"] <= 60
-            counter = workstation_research_state_for_root(
-                store.state_root
-            ).get_strategy_trial_counter("wf_overlap_family")
+            counter = store.get_strategy_trial_counter("wf_overlap_family")
             assert counter is not None
             assert counter.trial_count >= len(wf_data["folds"]) * 2
 
@@ -636,12 +640,7 @@ def test_walk_forward_zero_fold_honesty_and_dsr_trial_dedup(tmp_path: Path) -> N
             assert wf_short["required_min_days"] == 304
             assert wf_short["observed_days"] is not None
             assert 0 < wf_short["observed_days"] < 304
-            assert (
-                workstation_research_state_for_root(
-                    store.state_root
-                ).get_strategy_trial_counter("wf_short_family")
-                is None
-            )
+            assert store.get_strategy_trial_counter("wf_short_family") is None
 
             # 2. Identical fast-screen re-run does not spuriously inflate N
             payload = {

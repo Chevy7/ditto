@@ -32,9 +32,10 @@ from decimal import Decimal
 from typing import Final
 
 import polars as pl
+from ditto_kernel.reference import ReferenceReaderPort
 
+from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.lake.schemas import empty_lake_frame, validate_and_align_frame
-from ditto_data.state.control_store import DQAnomalyInput, StateControlStore
 
 __all__ = [
     "FINA_INDICATOR_CORE_COLUMNS",
@@ -297,7 +298,7 @@ def _effective_disclosure_date(
 
 
 def _record_erased_dq(
-    control_store: StateControlStore | None,
+    catalog_store: LakeCatalogStore | None,
     *,
     dataset_key: str,
     erased_by_col: dict[str, int],
@@ -305,12 +306,12 @@ def _record_erased_dq(
     latest_erased_date: date | None,
 ) -> None:
     total_erased = sum(erased_by_col.values())
-    if control_store is None or total_erased <= 0:
+    if catalog_store is None or total_erased <= 0:
         return
     col_summary = ", ".join(
         f"{col}={cnt}" for col, cnt in sorted(erased_by_col.items())
     )
-    control_store.record_dq_anomaly(
+    catalog_store.record_dq_anomaly(
         DQAnomalyInput(
             dataset_key=dataset_key,
             trade_date=latest_erased_date,
@@ -338,7 +339,7 @@ def _filter_consolidated_rows(raw_df: pl.DataFrame) -> pl.DataFrame:
 def deduplicate_financial_disclosures(
     raw_df: pl.DataFrame,
     *,
-    control_store: StateControlStore | None = None,
+    catalog_store: LakeCatalogStore | None = None,
     dataset_key: str = "fin_statements_pit",
     include_statement_type: bool = True,
     include_report_type: bool = False,
@@ -427,7 +428,7 @@ def deduplicate_financial_disclosures(
 
     total_erased = sum(erased_by_col.values())
     _record_erased_dq(
-        control_store,
+        catalog_store,
         dataset_key=dataset_key,
         erased_by_col=erased_by_col,
         affected_instruments=affected_instruments,
@@ -453,14 +454,14 @@ def deduplicate_financial_disclosures(
 
 def _resolve_available_date(
     effective_ann_date: date,
-    control_store: StateControlStore | None,
+    reference_store: ReferenceReaderPort | None,
     *,
     exchange: str,
 ) -> date:
     """Map any announcement date A to ``next_trading_day(A)`` (PRE_OPEN)."""
-    if control_store is None:
+    if reference_store is None:
         return effective_ann_date
-    return control_store.next_trading_day(effective_ann_date, exchange=exchange)
+    return reference_store.next_trading_day(effective_ann_date, exchange=exchange)
 
 
 def _prev_quarter_end(end_date: date) -> date | None:
@@ -591,7 +592,7 @@ def _quarter_roe(
 
 def _build_fina_lookup(
     fina_indicator: pl.DataFrame | None,
-    control_store: StateControlStore | None,
+    catalog_store: LakeCatalogStore | None,
 ) -> tuple[
     dict[int, list[tuple[date, date, dict[str, float | None]]]],
     int,
@@ -615,7 +616,7 @@ def _build_fina_lookup(
 
     dedup = deduplicate_financial_disclosures(
         normalized_fina,
-        control_store=control_store,
+        catalog_store=catalog_store,
         dataset_key="fin_metrics_ttm",
         include_statement_type=False,
         numeric_columns=FINA_INDICATOR_CORE_COLUMNS,
@@ -971,7 +972,7 @@ def _compute_instrument_ttm_rows(
         tuple[date, date, str, date | None, date | None, dict[str, float | None]]
     ],
     fina_entries: list[tuple[date, date, dict[str, float | None]]],
-    control_store: StateControlStore | None,
+    reference_store: ReferenceReaderPort | None,
     exchange: str,
 ) -> list[dict[str, object]]:
     """Build strictly causal PIT rows for one instrument by announcement date."""
@@ -1025,7 +1026,7 @@ def _compute_instrument_ttm_rows(
                 last_ts_code = ts_code
 
         active_end_dates.update(updated_ends)
-        avail_d = _resolve_available_date(eff_ann, control_store, exchange=exchange)
+        avail_d = _resolve_available_date(eff_ann, reference_store, exchange=exchange)
         for end_d in _select_emission_end_dates(updated_ends, active_end_dates):
             item = day_meta.get(
                 end_d,
@@ -1048,7 +1049,8 @@ def build_financial_ttm(
     raw_statements: pl.DataFrame,
     *,
     fina_indicator: pl.DataFrame | None = None,
-    control_store: StateControlStore | None = None,
+    reference_store: ReferenceReaderPort | None = None,
+    catalog_store: LakeCatalogStore | None = None,
     exchange: str = "SSE",
 ) -> FinancialTTMBuildResult:
     """
@@ -1064,10 +1066,12 @@ def build_financial_ttm(
     fina_indicator:
         Optional Tushare ``fina_indicator`` frame providing core indicator
         columns (``profit_dedt``, ``fcff``, ``q_roe``, ``q_dtprofit_yoy``, etc.).
-    control_store:
-        Optional Tier 2 :class:`StateControlStore` for calendar mapping
-        (``available_date``) and recording late-NULL backfill anomalies into
-        ``dq_anomalies``.
+    reference_store:
+        Optional :class:`ReferenceReaderPort` for calendar mapping
+        (``available_date``).
+    catalog_store:
+        Optional :class:`LakeCatalogStore` for recording late-NULL backfill
+        anomalies into ``dq_anomalies``.
     exchange:
         Exchange calendar key used for ``available_date`` mapping (default ``SSE``).
 
@@ -1083,7 +1087,7 @@ def build_financial_ttm(
     # First deduplicate within each statement_type to catch same-statement NULL erasures
     per_stmt = deduplicate_financial_disclosures(
         raw_statements,
-        control_store=control_store,
+        catalog_store=catalog_store,
         dataset_key="fin_statements_pit",
         include_statement_type=True,
     )
@@ -1091,12 +1095,12 @@ def build_financial_ttm(
     # without counting cross-statement null slots as erasures.
     unified = deduplicate_financial_disclosures(
         per_stmt.frame,
-        control_store=None,
+        catalog_store=None,
         include_statement_type=False,
     )
 
     fina_lookup, fina_erased, fina_erased_cols, fina_dropped = _build_fina_lookup(
-        fina_indicator, control_store
+        fina_indicator, catalog_store
     )
 
     erased_cols = dict(per_stmt.erased_fields_by_column)
@@ -1132,7 +1136,7 @@ def build_financial_ttm(
                 iid,
                 by_inst[iid],
                 fina_lookup.get(iid, []),
-                control_store,
+                reference_store,
                 exchange,
             )
         )

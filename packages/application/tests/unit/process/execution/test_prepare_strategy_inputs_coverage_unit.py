@@ -85,16 +85,16 @@ def _seed_short_etf_lake(tmp_path: Path, name: str):
     fx = build_lake_fixture(tmp_path, name=name)
     # Calendar starts right on 2026-05-04 so offset_trading_days(2026-05-04, -1) raises
     # LookupError!
-    seed_weekday_calendar(fx.store, date(2026, 5, 4), date(2026, 5, 8))
+    seed_weekday_calendar(fx.reference_store, date(2026, 5, 4), date(2026, 5, 8))
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [200001],
         asset_class="etf",
         list_dates={200001: date(2015, 1, 5)},
         ts_codes={200001: "510300.SH"},
     )
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [300001],
         asset_class="index",
         ts_codes={300001: "000300.SH"},
@@ -233,7 +233,7 @@ def test_publication_for_eod_session_close_coverage_and_admission(
 ) -> None:
     fx = _seed_short_etf_lake(tmp_path, "prep_eod")
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [100001],
         asset_class="stock",
         ts_codes={100001: "600001.SH"},

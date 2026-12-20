@@ -91,7 +91,7 @@ class WatchlistQuotesQueryService:
 
         masters = {
             row.instrument_id: row
-            for row in self._lake_market.control_store.list_instruments(
+            for row in self._lake_market.reference_store.list_instruments(
                 instrument_ids=ordered_ids
             )
         }

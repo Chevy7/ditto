@@ -18,7 +18,6 @@ import polars as pl
 from ditto_backtest.vectorized.models import TRADING_DAYS_PER_YEAR
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.services.market_types import AdjType
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_execution.paper.session import (
     PaperAutoFollowBinding,
     PaperAutoFollowPriceMode,
@@ -36,6 +35,7 @@ from ditto_features.expression.aliases import normalize_dsl_column_name
 from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_portfolio.account_ledger import (
     AccountEvent,
     AccountEventJournalPort,
@@ -176,7 +176,7 @@ class Wave2AutomationStores:
 
     strategy_store: StrategySpecV3StorePort
     signal_store: EodSignalV3StorePort
-    control_store: StateControlStore
+    reference_store: ReferenceReaderPort
     paper_store: PaperSessionStorePort
     account_journal: AccountEventJournalPort
     portfolio_store: StrategyPortfolioStorePort | None = None
@@ -340,7 +340,7 @@ class Wave2EodSignalAutomation:
     ) -> None:
         self._strategy_store = stores.strategy_store
         self._signal_store = stores.signal_store
-        self._control_store = stores.control_store
+        self._reference_store = stores.reference_store
         self._paper_store = stores.paper_store
         self._account_journal = stores.account_journal
         self._portfolio_store = stores.portfolio_store
@@ -620,7 +620,7 @@ class Wave2EodSignalAutomation:
         intended_date = self._next_session_date(target_date)
         now = self._clock_fn()
         inst_meta = {
-            row.instrument_id: row for row in self._control_store.list_instruments()
+            row.instrument_id: row for row in self._reference_store.list_instruments()
         }
         ind_map = load_industry_map(self._lake_query, target_date)
         netted_packages: list[EodSignalPackageV3] = []
@@ -1185,7 +1185,7 @@ class Wave2EodSignalAutomation:
                 regime_note=regime_note,
             )
         inst_meta = {
-            row.instrument_id: row for row in self._control_store.list_instruments()
+            row.instrument_id: row for row in self._reference_store.list_instruments()
         }
         investable = max(0.0, 1.0 - spec.allocation.cash_target)
         items: list[EodSignalItemV3] = []
@@ -1291,7 +1291,7 @@ class Wave2EodSignalAutomation:
         rank_by_id = {c.instrument_id: c.rank for c in ranked}
         selected = buffer_res.selected
         inst_meta = {
-            row.instrument_id: row for row in self._control_store.list_instruments()
+            row.instrument_id: row for row in self._reference_store.list_instruments()
         }
         ind_map = load_industry_map(self._lake_query, signal_date)
         weights_by_id = _compute_target_weights(
@@ -1548,7 +1548,7 @@ class Wave2EodSignalAutomation:
 
         bars = self._load_execution_bars(trade_date, all_iids)
         inst_meta = {
-            row.instrument_id: row for row in self._control_store.list_instruments()
+            row.instrument_id: row for row in self._reference_store.list_instruments()
         }
         equity = self._estimate_auto_follow_equity(
             snapshot, current_qty, bars, binding.price_mode
@@ -1861,7 +1861,7 @@ class Wave2EodSignalAutomation:
 
     def _next_session_date(self, day: date) -> date:
         try:
-            return self._control_store.next_trading_day(day)
+            return self._reference_store.next_trading_day(day)
         except LookupError:
             nxt = day + timedelta(days=1)
             while nxt.weekday() >= _WEEKEND_WEEKDAY:

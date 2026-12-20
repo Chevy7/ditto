@@ -10,6 +10,7 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.dividends import (
     DIVIDEND_RULINGS,
@@ -24,13 +25,14 @@ from ditto_data.quality.dividend_reconciliation import (
     KNOWN_DIFFERENTIAL_DIVIDEND_EXEMPTIONS,
     reconcile_dividends_with_eltdx,
 )
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.sources.eltdx.adapter import (
     EldtxCapitalChangeRecord,
     EldtxIntradayAdapter,
 )
 from ditto_data.sources.eltdx.client_pool import EldtxClientPool
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 _REPO_ROOT = Path(__file__).resolve().parents[5]
 _TAXONOMY_CSV = (
@@ -42,7 +44,7 @@ _TAXONOMY_CSV = (
 )
 
 
-def _seed_calendar(store: StateControlStore, start: date, end: date) -> None:
+def _seed_calendar(store: ReferenceStore, start: date, end: date) -> None:
     days: list[tuple[date, bool]] = []
     cur = start
     while cur <= end:
@@ -51,7 +53,7 @@ def _seed_calendar(store: StateControlStore, start: date, end: date) -> None:
     store.upsert_trading_calendar("SSE", days)
 
 
-def _seed_stock(store: StateControlStore, iid: int, ts_code: str) -> None:
+def _seed_stock(store: ReferenceStore, iid: int, ts_code: str) -> None:
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -79,8 +81,8 @@ def test_d1_10_column_pk_preserves_stage_and_multi_row_same_ex_date_events(
     assert len(spec.primary_key_columns) == 8
     assert "terms_hash" in spec.primary_key_columns
 
-    store = StateControlStore(tmp_path / "state")
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    store = LakeCatalogStore(tmp_path / "state")
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=store)
     reader = LakePartitionReader(lake_root=tmp_path / "lake")
 
     df = pl.DataFrame(
@@ -247,20 +249,20 @@ def test_d2_resolution_covers_all_19_non_t1_taxonomy_cases_and_upstream_errors(
     assert nb_map[("600989.SH", date(2021, 5, 20))] == pytest.approx(0.32091, abs=1e-6)
 
     # DeRUCCI 001323.SZ 2025-06-09 inject_missing obeys PIT QueryClock!
-    store = StateControlStore(tmp_path / "derucci_state")
+    store = ReferenceStore(tmp_path / "derucci_state")
     _seed_calendar(store, date(2025, 5, 1), date(2025, 6, 30))
     _seed_stock(store, 1323, "001323.SZ")
     before_ann = resolve_implemented_dividends(
         pl.DataFrame(),
         clock=QueryClock.post_close(date(2025, 6, 2)),
-        control_store=store,
+        reference_store=store,
         instrument_ids=[1323],
     )
     assert before_ann.frame.is_empty()
     after_ann = resolve_implemented_dividends(
         pl.DataFrame(),
         clock=QueryClock.post_close(date(2025, 6, 3)),
-        control_store=store,
+        reference_store=store,
         instrument_ids=[1323],
     )
     assert after_ann.frame.height == 1
@@ -321,16 +323,17 @@ def test_d3_pit_uses_imp_ann_date_not_proposal_ann_date_and_hides_stage_rows(
     tmp_path: Path,
 ) -> None:
     """D3 future-sentinel: corp_dividend_events is invisible until imp_ann_date."""
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store, date(2026, 3, 1), date(2026, 6, 30))
-    _seed_stock(store, 1, "600519.SH")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    _seed_calendar(ref_store, date(2026, 3, 1), date(2026, 6, 30))
+    _seed_stock(ref_store, 1, "600519.SH")
 
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
     query_svc = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
     )
 
     writer.write_partition(
@@ -386,8 +389,8 @@ def test_d4a_replace_window_eliminates_rescheduled_ghost_dividend(
     tmp_path: Path,
 ) -> None:
     """D4(a): replace_window removes rescheduled/retracted ghost rows cleanly."""
-    store = StateControlStore(tmp_path / "state")
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    store = LakeCatalogStore(tmp_path / "state")
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=store)
     reader = LakePartitionReader(lake_root=tmp_path / "lake")
 
     # Seed historical 2025 row + initial 2026 row with ex_date=2026-05-20.
@@ -522,11 +525,11 @@ def test_d6_eltdx_fetch_capital_changes_and_reconciliation_dq_anomalies(
             cash_per_10_shares=3.5,  # missing in Tushare!
         ),
     )
-    store = StateControlStore(tmp_path / "reconcile_state")
+    store = LakeCatalogStore(tmp_path / "reconcile_state")
     report = reconcile_dividends_with_eltdx(
         primary_frame=primary,
         eltdx_records=tdx_records,
-        control_store=store,
+        catalog_store=store,
     )
     assert report.passed is False
     assert report.matched_count == 1
@@ -547,7 +550,7 @@ def test_correctness_ruling_visibility_fails_closed_on_missing_calendar_and_none
     tmp_path: Path,
 ) -> None:
     """Correctness #5: inject_missing fails closed on LookupError or clock=None."""
-    store = StateControlStore(tmp_path / "cal_state")
+    store = ReferenceStore(tmp_path / "cal_state")
     # Calendar ends Friday 2025-06-06; Saturday 2025-06-07 is uncovered.
     _seed_calendar(store, date(2025, 6, 1), date(2025, 6, 6))
     _seed_stock(store, 1323, "001323.SZ")
@@ -556,7 +559,7 @@ def test_correctness_ruling_visibility_fails_closed_on_missing_calendar_and_none
     res_no_clock = resolve_implemented_dividends(
         pl.DataFrame(),
         clock=None,
-        control_store=store,
+        reference_store=store,
         instrument_ids=[1323],
     )
     assert res_no_clock.frame.is_empty()
@@ -577,7 +580,7 @@ def test_correctness_ruling_visibility_fails_closed_on_missing_calendar_and_none
     res_uncovered = resolve_implemented_dividends(
         pl.DataFrame(),
         clock=QueryClock.post_close(date(2025, 6, 7)),
-        control_store=store,
+        reference_store=store,
         instrument_ids=[1323],
         rulings=weekend_ruling,
     )
@@ -589,9 +592,9 @@ def test_correctness_writer_upgrades_legacy_12_col_ref_dividend_parquet(
     tmp_path: Path,
 ) -> None:
     """Correctness #1: write_partition aligns legacy 12-col parquet before drift."""
-    store = StateControlStore(tmp_path / "state")
+    store = LakeCatalogStore(tmp_path / "state")
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=store)
     reader = LakePartitionReader(lake_root=lake_root)
 
     # Write a legacy pre-PR-2 12-column corp_dividend_events parquet directly to disk.
@@ -706,11 +709,11 @@ def test_spec_v1_nonholder_migration_pure_transfer_fail_closed_and_lifecycle_rec
         "001267.SZ": (date(2021, 11, 17), None),
         "920799.BJ": (date(2020, 7, 27), None),
     }
-    store = StateControlStore(tmp_path / "life_state")
+    store = LakeCatalogStore(tmp_path / "life_state")
     rep = reconcile_dividends_with_eltdx(
         primary_frame=primary,
         eltdx_records=tdx,
-        control_store=store,
+        catalog_store=store,
         min_ex_date=date(2015, 1, 1),
         max_ex_date=date(2025, 12, 31),
         instrument_lifecycles=lifecycles,
@@ -745,16 +748,17 @@ def test_query_raw_dividends_edge_cases_and_dividend_helpers(
     )
 
     lake_root = tmp_path / "raw_div_lake"
-    store = StateControlStore(tmp_path / "raw_div_state")
-    _seed_calendar(store, date(2026, 5, 1), date(2026, 5, 31))
+    ref_store = ReferenceStore(tmp_path / "raw_div_state")
+    cat_store = LakeCatalogStore(tmp_path / "raw_div_state")
+    _seed_calendar(ref_store, date(2026, 5, 1), date(2026, 5, 31))
 
     def _svc() -> LakeQueryService:
         return LakeQueryService(
             cache=LakeHotCache(
                 reader=LakePartitionReader(lake_root=lake_root),
-                control_store=store,
+                catalog_store=cat_store,
             ),
-            control_store=store,
+            reference_store=ref_store,
         )
 
     clock = QueryClock.post_close(date(2026, 5, 11))

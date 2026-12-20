@@ -19,8 +19,9 @@ from ditto_apps.main import (
 )
 from ditto_apps.registry.infra.observability import ObservabilityLifecycle
 from ditto_apps.registry.runtime_handles import RuntimeDatabaseHandles
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config.data_store import DataStoreSettings
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_platform.foundation import (
     ConfigInitCoordinator,
     Environment,
@@ -145,12 +146,14 @@ class TestFastAPIEndpoints:
         workstation_pool = SQLitePool(
             str(state_root / "workstation" / "workstation.sqlite")
         )
-        state_store = StateControlStore(state_root)
-        probe = WaveCatchupProbe(state_store)
+        ref_store = ReferenceStore(state_root)
+        cat_store = LakeCatalogStore(state_root)
+        probe = WaveCatchupProbe(ref_store, cat_store)
         alert_manager = AlertManager(TemplateEngine([tmp_path]), [])
         handles = RuntimeDatabaseHandles(
             workstation_pool=workstation_pool,
-            state_store=state_store,
+            reference_store=ref_store,
+            catalog_store=cat_store,
             catchup_probe=probe,
             alert_manager=alert_manager,
         )

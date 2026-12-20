@@ -223,7 +223,7 @@ class TechnicalAnalysisFacade:
             request.instrument_code
         ):
             raise AppQueryError("technical analysis instrument code is invalid")
-        master = self._lake_market.control_store.get_instrument(
+        master = self._lake_market.reference_store.get_instrument(
             int(request.instrument_id)
         )
         dataset_key = (

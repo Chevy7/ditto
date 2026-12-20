@@ -5,8 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final, Literal
 
-from ditto_data.state.control_store import DEFAULT_ALERT_PREFERENCES
 from ditto_platform.services.notification import NotificationLevel
+
+from ditto_application.processes.alerts.preferences_store import (
+    DEFAULT_ALERT_PREFERENCES,
+)
 
 type AlertTier = Literal["P0", "P1"]
 type AlertDedupMode = Literal["cooldown", "once_per_day"]

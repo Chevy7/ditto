@@ -16,13 +16,15 @@ from ditto_application.processes.execution.wave2_signal_automation import (
     Wave2AutomationStores,
     Wave2EodSignalAutomation,
 )
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
@@ -74,13 +76,14 @@ def _build_env(
 ]:
     state_dir = tmp_path / "state"
     lake_dir = tmp_path / "lake"
-    store = StateControlStore(state_dir)
-    writer = LakePartitionWriter(lake_root=lake_dir, control_store=store)
+    ref_store = ReferenceStore(state_dir)
+    cat_store = LakeCatalogStore(state_dir)
+    writer = LakePartitionWriter(lake_root=lake_dir, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_dir)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    lake_query = LakeQueryService(cache=cache, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    lake_query = LakeQueryService(cache=cache, reference_store=ref_store)
 
-    store.upsert_trading_calendar("SSE", [(d, True) for d in days])
+    ref_store.upsert_trading_calendar("SSE", [(d, True) for d in days])
     masters = [
         InstrumentMasterRow(
             instrument_id=i,
@@ -95,7 +98,7 @@ def _build_env(
         )
         for i in range(1, 5)
     ]
-    store.upsert_instruments(masters)
+    ref_store.upsert_instruments(masters)
 
     eq_rows: list[dict[str, object]] = []
     for i in range(1, 5):
@@ -174,12 +177,14 @@ def _build_env(
         store=paper_store,
         account_journal=account_journal,
     )
-    panel_builder = FactorPanelBuilder(lake_query=lake_query, control_store=store)
+    panel_builder = FactorPanelBuilder(
+        lake_query=lake_query, reference_store=ref_store, catalog_store=cat_store
+    )
     automation = Wave2EodSignalAutomation(
         stores=Wave2AutomationStores(
             strategy_store=strategy_store,
             signal_store=signal_store,
-            control_store=store,
+            reference_store=ref_store,
             paper_store=paper_store,
             account_journal=account_journal,
         ),

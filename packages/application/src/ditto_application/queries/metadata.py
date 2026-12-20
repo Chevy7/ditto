@@ -383,7 +383,7 @@ class MetadataQueryFacade:
             wm_day = self._lake_market.latest_business_date("eq_bars_daily")
             if wm_day is not None:
                 return self._service.get_last_trading_day(wm_day)
-            _min_d, max_d = self._lake_market.control_store.calendar_bounds()
+            _min_d, max_d = self._lake_market.reference_store.calendar_bounds()
             return max_d.isoformat() if max_d is not None else None
         return None
 

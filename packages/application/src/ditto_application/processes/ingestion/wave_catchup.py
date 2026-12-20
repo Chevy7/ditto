@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Final
 from zoneinfo import ZoneInfo
 
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_kernel.reference import ReferenceReaderPort
 from ditto_platform.foundation.storage.workstation_backup import (
     latest_workstation_backup_receipt,
 )
@@ -77,21 +78,23 @@ class SevereDqScanResult:
 
 
 class WaveCatchupProbe:
-    """Read-only probe over Tier 2 ``ditto.sqlite`` for idempotent wave catch-up."""
+    """Read-only probe over reference & lake_catalog SQLite stores for catch-up."""
 
     def __init__(
         self,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
+        catalog_store: LakeCatalogStore,
         *,
         state_root: Path | None = None,
     ) -> None:
-        self._store = control_store
+        self._reference_store = reference_store
+        self._catalog_store = catalog_store
         self._state_root = state_root
 
     def is_trading_day(self, day: date, *, exchange: str = "SSE") -> bool | None:
         """Return trading-day status, or ``None`` if calendar is unseeded."""
         try:
-            return self._store.is_trading_day(day, exchange=exchange)
+            return self._reference_store.is_trading_day(day, exchange=exchange)
         except LookupError:
             return None
 
@@ -126,7 +129,9 @@ class WaveCatchupProbe:
         """Return whether ``wave`` already succeeded/settled for ``target_date``."""
         spec = WAVE_DEFINITIONS[wave]
         datasets = spec.datasets
-        watermarks = {wm.dataset_key: wm for wm in self._store.list_watermarks()}
+        watermarks = {
+            wm.dataset_key: wm for wm in self._catalog_store.list_watermarks()
+        }
 
         if persisted_completed and not any(
             (wm := watermarks.get(ds)) is not None
@@ -159,7 +164,7 @@ class WaveCatchupProbe:
         ):
             return True
 
-        runs = self._store.list_ingestion_runs(wave=wave, limit=200)
+        runs = self._catalog_store.list_ingestion_runs(wave=wave, limit=200)
         latest_by_dataset: dict[str, str] = {}
         for run in runs:
             if run.target_date != target_date:
@@ -175,7 +180,7 @@ class WaveCatchupProbe:
 
     def has_failed_attempt(self, wave: WaveName, target_date: date) -> bool:
         """Return whether ``wave`` already recorded a failure for ``target_date``."""
-        runs = self._store.list_ingestion_runs(wave=wave, limit=200)
+        runs = self._catalog_store.list_ingestion_runs(wave=wave, limit=200)
         latest_by_dataset: dict[str, str] = {}
         for run in runs:
             if run.target_date != target_date:
@@ -191,7 +196,7 @@ class WaveCatchupProbe:
     ) -> date | None:
         """Return most recent open trading day strictly before ``day``, or ``None``."""
         try:
-            return self._store.prev_trading_day(day, exchange=exchange)
+            return self._reference_store.prev_trading_day(day, exchange=exchange)
         except LookupError:
             return None
 
@@ -428,7 +433,7 @@ class WaveCatchupProbe:
         since_anomaly_id: int = 0,
     ) -> SevereDqScanResult:
         """Scan L1/L2 DQ anomalies after cursor in one consistent query."""
-        rows = self._store.list_dq_anomalies(limit=500)
+        rows = self._catalog_store.list_dq_anomalies(limit=500)
         scanned_max_id = since_anomaly_id
         findings: list[str] = []
         for row in rows:
@@ -459,5 +464,5 @@ class WaveCatchupProbe:
 
     def latest_anomaly_id(self) -> int:
         """Return highest persisted ``dq_anomalies.anomaly_id`` (0 when empty)."""
-        rows = self._store.list_dq_anomalies(limit=1)
+        rows = self._catalog_store.list_dq_anomalies(limit=1)
         return rows[0].anomaly_id if rows else 0

@@ -23,13 +23,12 @@ import numpy as np
 import orjson
 import polars as pl
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
-from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import (
-    InstrumentMasterRow,
-    LakeCommitRecord,
-    StateControlStore,
+from ditto_apps.registry.infra.workstation_storage import (
+    initialize_workstation_storage,
 )
-from ditto_execution.di.storage import initialize_execution_storage
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore, LakeCommitRecord
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.reference.store import ReferenceStore
 from ditto_execution.paper.session import (
     PaperAutoFollowBinding,
     PaperSession,
@@ -39,6 +38,7 @@ from ditto_execution.paper.session import (
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLitePool
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
@@ -105,7 +105,7 @@ def _write_yearly(
 
 
 def _seed_macro_and_defensive_etf(
-    store: StateControlStore,
+    catalog_store: LakeCatalogStore,
     writer: LakePartitionWriter,
     days: list[date],
     eq_row_count: int,
@@ -194,7 +194,7 @@ def _seed_macro_and_defensive_etf(
     ]
     _write_yearly(writer, "etf_bars_nav_daily", etf_rows)
     # Record upstream historical_drift_log commit for Live-vs-Backtest Drift.
-    store.commit_lake_write(
+    catalog_store.commit_lake_write(
         LakeCommitRecord(
             dataset_key="eq_bars_daily",
             partition_key="2025",
@@ -209,7 +209,11 @@ def _seed_macro_and_defensive_etf(
     )
 
 
-def _seed_lake(store: StateControlStore, writer: LakePartitionWriter) -> list[date]:
+def _seed_lake(
+    store: ReferenceStore,
+    catalog_store: LakeCatalogStore,
+    writer: LakePartitionWriter,
+) -> list[date]:
     # 145 trading days (2024-07-15..2025-01-31): 2 years + >=120d + >=3 Ridge folds.
     days: list[date] = []
     cal_rows: list[tuple[date, bool]] = []
@@ -384,7 +388,7 @@ def _seed_lake(store: StateControlStore, writer: LakePartitionWriter) -> list[da
     _write_yearly(writer, "idx_bars_daily", idx_rows)
     writer.write_partition("ref_industry_membership_intervals", pl.DataFrame(ind_rows))
     writer.write_partition("fin_metrics_ttm", pl.DataFrame(fin_rows))
-    _seed_macro_and_defensive_etf(store, writer, days, len(eq_rows))
+    _seed_macro_and_defensive_etf(catalog_store, writer, days, len(eq_rows))
     return days
 
 
@@ -671,7 +675,7 @@ def _seed_accounts(state_root: Path, days: list[date]) -> None:
     trading_db = state_root / "workstation/workstation.sqlite"
     trading_db.parent.mkdir(parents=True, exist_ok=True)
     pool = SQLitePool(str(trading_db))
-    initialize_execution_storage(pool)
+    initialize_workstation_storage(pool)
     pool.close_all()
 
     d_open = days[90]
@@ -825,9 +829,10 @@ def _seed_accounts(state_root: Path, days: list[date]) -> None:
 def _seed(root: Path) -> None:
     state = root / "state"
     create_fresh_runtime(state)
-    store = StateControlStore(state)
-    writer = LakePartitionWriter(lake_root=state / "lake", control_store=store)
-    days = _seed_lake(store, writer)
+    ref_store = ReferenceStore(state)
+    catalog_store = LakeCatalogStore(state)
+    writer = LakePartitionWriter(lake_root=state / "lake", catalog_store=catalog_store)
+    days = _seed_lake(ref_store, catalog_store, writer)
     _seed_strategies_and_backtest(state, days, root / "artifacts")
     _seed_accounts(state, days)
 

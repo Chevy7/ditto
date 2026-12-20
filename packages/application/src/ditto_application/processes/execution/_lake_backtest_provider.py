@@ -22,7 +22,6 @@ from ditto_data.provider import BarQuery, InstrumentQuery
 from ditto_data.services.market_adjustment import apply_lake_adjustment
 from ditto_data.services.market_status import effective_list_bound
 from ditto_data.services.market_types import AdjType
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_execution.reality.ordinary_equity import (
     CashEquityListing,
     ExecutionInputConflict,
@@ -35,6 +34,7 @@ from ditto_execution.reality.price import round_to_tick
 from ditto_execution.rules import InMemoryRuleProvider
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_kernel.trading import (
     DEFAULT_COMMISSION_RATE,
     DEFAULT_MIN_COMMISSION,
@@ -127,8 +127,8 @@ class ShareConversionsSourceMeta:
 
 
 def _state_root_for_lake(lake_market: LakeMarketReader) -> Path:
-    """Resolve the workstation state root from ``StateControlStore``."""
-    root = lake_market.control_store.state_root
+    """Resolve the workstation state root from ``LakeCatalogStore``."""
+    root = lake_market.catalog_store.state_root
     if (root / "fixture_meta").is_dir():
         return root
     if (root.parent / "fixture_meta").is_dir():
@@ -521,7 +521,7 @@ def assert_lake_version_usable(
             details={"data_version_id": data_version_id},
         )
     dataset_key, pinned_gen = parsed
-    wm = lake_market.control_store.get_watermark(dataset_key)
+    wm = lake_market.catalog_store.get_watermark(dataset_key)
     if wm is None:
         raise AppProcessError(
             f"Lake v2 dataset watermark missing: {dataset_key}",
@@ -533,7 +533,7 @@ def assert_lake_version_usable(
             details={"dataset_key": dataset_key},
         )
     current_gen = max(
-        lake_market.control_store.latest_generation_id(dataset_key),
+        lake_market.catalog_store.latest_generation_id(dataset_key),
         wm.lake_generation_id,
     )
     if current_gen != pinned_gen:
@@ -558,7 +558,7 @@ def resolve_lake_roster(
     instrument_ids: Sequence[int] | None = None,
 ) -> list[InstrumentMasterRow]:
     """Select active/historically listed instruments covering ``[start, end]``."""
-    rows = lake_market.control_store.list_instruments(
+    rows = lake_market.reference_store.list_instruments(
         asset_class=asset_class,
         instrument_ids=instrument_ids,
     )
@@ -580,17 +580,17 @@ def resolve_lake_benchmark(
     benchmark_code: str | None,
     explicit_id: InstrumentId | None = None,
 ) -> tuple[InstrumentId | None, str | None]:
-    """Resolve benchmark ticker/id from ``StateControlStore`` when configured."""
+    """Resolve benchmark ticker/id from ``ReferenceReaderPort`` when configured."""
     if explicit_id is not None:
-        row = lake_market.control_store.get_instrument(int(explicit_id))
+        row = lake_market.reference_store.get_instrument(int(explicit_id))
         return explicit_id, (row.ts_code if row is not None else benchmark_code)
     if not benchmark_code:
         return None, None
-    resolved = lake_market.control_store.resolve_instrument_id(benchmark_code)
+    resolved = lake_market.reference_store.resolve_instrument_id(benchmark_code)
     if resolved is not None:
         return InstrumentId(resolved), benchmark_code
     # Fallback lookup when benchmark exists only as an index row.
-    index_rows = lake_market.control_store.list_instruments(
+    index_rows = lake_market.reference_store.list_instruments(
         asset_class="index", search=benchmark_code, limit=5
     )
     for row in index_rows:
@@ -1355,7 +1355,7 @@ def load_lake_cash_dividends(
         resolved = resolve_implemented_dividends(
             frame,
             clock=clock,
-            control_store=lake_market.control_store,
+            reference_store=lake_market.reference_store,
             instrument_ids=instrument_ids,
         )
         frame = resolved.frame
@@ -1576,7 +1576,7 @@ def _enrich_bar_frame(
 
 
 def financial_knowledge_clock(
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
     as_of_date: date,
 ) -> QueryClock:
     """
@@ -1589,7 +1589,7 @@ def financial_knowledge_clock(
     within the same non-trading block never leak.
     """
     try:
-        next_open = control_store.next_trading_day(as_of_date)
+        next_open = reference_store.next_trading_day(as_of_date)
     except LookupError:
         return QueryClock.post_close(as_of_date)
     return QueryClock.pre_open(next_open)
@@ -2167,7 +2167,7 @@ class LakeBacktestDataProvider:
 
     def get_instruments(self, query: InstrumentQuery) -> pl.DataFrame:
         """Return matching instruments from Tier 2 ``instrument_master``."""
-        rows = self._lake_market.control_store.list_instruments(
+        rows = self._lake_market.reference_store.list_instruments(
             asset_class=query.asset_class,
             exchange=query.exchange,
         )
@@ -2225,7 +2225,7 @@ class LakeBacktestDataProvider:
         if not ids:
             return pl.DataFrame(schema=empty_schema)
         clock = min(
-            financial_knowledge_clock(self._lake_market.control_store, as_of_date),
+            financial_knowledge_clock(self._lake_market.reference_store, as_of_date),
             self._clock,
         )
         frame = self._lake_market.query_dataset(

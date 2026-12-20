@@ -64,7 +64,9 @@ class TestStorage:
         sample_bars_df: pl.DataFrame,
     ) -> None:
         """S2-02: Reader 查询准确性验证."""
-        seed_open_calendar(e2e_lake.store, date(2024, 1, 1), date(2024, 1, 15))
+        seed_open_calendar(
+            e2e_lake.reference_store, date(2024, 1, 1), date(2024, 1, 15)
+        )
         write_e2e_equity_bars(e2e_lake.writer, sample_bars_df, year=2024)
         clock = QueryClock.post_close(date(2024, 1, 10))
 
@@ -178,7 +180,7 @@ class TestStorage:
         )
 
         lake = build_e2e_lake(tmp_path / "range_lake")
-        seed_open_calendar(lake.store, date(2023, 12, 20), date(2024, 1, 15))
+        seed_open_calendar(lake.reference_store, date(2023, 12, 20), date(2024, 1, 15))
         write_e2e_equity_bars(lake.writer, df_2023, year=2023)
         write_e2e_equity_bars(lake.writer, df_2024, year=2024)
 

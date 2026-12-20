@@ -13,7 +13,6 @@ from typing import Final, Literal, Protocol
 import numpy as np
 import polars as pl
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import StateControlStore
 from ditto_features.risk_estimation.cne6_lite import (
     CNE6LiteConfig,
     estimate_cne6_lite_model,
@@ -27,6 +26,7 @@ from ditto_features.risk_estimation.covariance import (
 )
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import ReferenceReaderPort
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEvent,
@@ -255,7 +255,7 @@ class PortfolioRiskOverviewQueryService:
         *,
         journal: AccountEventJournalPort,
         lake_query: LakeQueryService,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
         strategy_store: StrategySpecV3StorePort,
         math_port: ReviewCockpitMathPort,
         factor_lab: FactorEvaluatorPort | None = None,
@@ -263,7 +263,7 @@ class PortfolioRiskOverviewQueryService:
     ) -> None:
         self._journal = journal
         self._lake_query = lake_query
-        self._control_store = control_store
+        self._reference_store = reference_store
         self._strategy_store = strategy_store
         self._math = math_port
         self._factor_lab = factor_lab
@@ -759,7 +759,9 @@ class PortfolioRiskOverviewQueryService:
     ) -> tuple[HoldingsCorrelationMatrix | None, PortfolioLiquiditySummary | None]:
         if not risk_positions:
             return None, None
-        inst_meta = {r.instrument_id: r for r in self._control_store.list_instruments()}
+        inst_meta = {
+            r.instrument_id: r for r in self._reference_store.list_instruments()
+        }
         ordered_pos = sorted(
             risk_positions, key=lambda p: (-p.market_value, p.instrument_id)
         )
@@ -913,7 +915,9 @@ class PortfolioRiskOverviewQueryService:
         if not scenario_w or total_equity <= _EPS:
             return None
         iids = sorted(scenario_w)
-        inst_meta = {r.instrument_id: r for r in self._control_store.list_instruments()}
+        inst_meta = {
+            r.instrument_id: r for r in self._reference_store.list_instruments()
+        }
         ind_map = load_industry_map(self._lake_query, as_of_date)
         adv_map = load_adv_20_cny_map(self._lake_query, as_of_date, instrument_ids=iids)
         liq_inputs = tuple(
@@ -1179,7 +1183,7 @@ class PortfolioRiskOverviewQueryService:
             )
         event_dates = [date.fromisoformat(e.trade_date) for e in effective]
         inception = min(event_dates)
-        cal_days = self._control_store.list_trading_days(inception, as_of_date)
+        cal_days = self._reference_store.list_trading_days(inception, as_of_date)
         val_dates = sorted(
             d for d in ({*cal_days, *event_dates}) if inception <= d <= as_of_date
         )
@@ -1253,7 +1257,7 @@ class PortfolioRiskOverviewQueryService:
             )
         event_dates = [date.fromisoformat(e.trade_date) for e in all_effective]
         inception = min(event_dates)
-        cal_days = self._control_store.list_trading_days(inception, as_of_date)
+        cal_days = self._reference_store.list_trading_days(inception, as_of_date)
         val_dates = sorted(
             d for d in ({*cal_days, *event_dates}) if inception <= d <= as_of_date
         )

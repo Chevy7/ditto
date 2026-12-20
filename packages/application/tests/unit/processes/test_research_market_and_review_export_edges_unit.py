@@ -48,12 +48,17 @@ from ditto_application.review_cockpit_contracts import (
     AppTagExpectancyRow,
     IntradayTcaLoaderPort,
 )
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
-from ditto_execution.di.storage import initialize_execution_storage
+from ditto_data.reference.store import ReferenceStore
+from ditto_execution.di.storage import (
+    EXECUTION_V1_DDL,
+    EXECUTION_V2_DDL,
+    EXECUTION_V3_DDL,
+)
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
@@ -62,6 +67,7 @@ from ditto_features.evaluation.practical_diagnostics import (
 )
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation.db import SQLitePool
 from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
 from ditto_portfolio.account_ledger import (
@@ -252,7 +258,7 @@ def _exercise_market_workspace_edges(
 def _exercise_calendar_workspace_edges(
     cal: MarketsCalendarService,
     journal: SqliteAccountEventJournal,
-    control: StateControlStore,
+    control: ReferenceStore,
     writer: LakePartitionWriter,
 ) -> None:
     journal.create_account(
@@ -449,8 +455,9 @@ def test_market_and_calendar_workspace_service_edge_and_lake_event_branches(
     assert _parse_date(123) is None
 
     trading_pool = SQLitePool(str(tmp_path / "trading.sqlite"))
-    initialize_execution_storage(trading_pool)
     t_client = SQLiteClient(trading_pool)
+    t_client.executescript(EXECUTION_V1_DDL + EXECUTION_V2_DDL + EXECUTION_V3_DDL)
+    t_client.commit()
     journal = SqliteAccountEventJournal(t_client, ensure_schema=False)
     plan_store = SqliteSignalExecutionPlanStore(t_client, ensure_schema=False)
     market_store = SqliteMarketWorkspaceStore(t_client, ensure_schema=False)
@@ -461,7 +468,8 @@ def test_market_and_calendar_workspace_service_edge_and_lake_event_branches(
     signal_store = SQLiteEodSignalV3Store(meta_pool)
     signal_store.init_schema()
 
-    control = StateControlStore(tmp_path / "state")
+    control = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     control.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -479,11 +487,11 @@ def test_market_and_calendar_workspace_service_edge_and_lake_event_branches(
         ]
     )
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=control)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
     lake_query = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=control),
-        control_store=control,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=control,
     )
 
     try:
@@ -492,7 +500,8 @@ def test_market_and_calendar_workspace_service_edge_and_lake_event_branches(
             plan_store=plan_store,
             screener_store=screener_store,
             signal_store=signal_store,
-            control_store=control,
+            reference_store=control,
+            catalog_store=cat_store,
             lake_query=lake_query,
             clock_fn=lambda: NOW,
         )
@@ -500,7 +509,7 @@ def test_market_and_calendar_workspace_service_edge_and_lake_event_branches(
 
         cal = MarketsCalendarService(
             lake_query=lake_query,
-            control_store=control,
+            reference_store=control,
             account_journal=journal,
             plan_store=plan_store,
             market_store=market_store,

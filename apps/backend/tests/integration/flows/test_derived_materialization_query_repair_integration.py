@@ -21,10 +21,14 @@ from ditto_application.processes.research_dataset import ResearchDatasetBuildPro
 from ditto_application.queries.research import ResearchDatasetQuery
 from ditto_apps.registry.contexts.bundle import MaterializationBundle
 from ditto_apps.registry.infra.config import ConfigProvider
+from ditto_data.catalog.lake_catalog_store import (
+    IngestionRunInput,
+    LakeCatalogStore,
+)
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
 from ditto_data.sources.source import DataSources
-from ditto_data.state.control_store import IngestionRunInput, StateControlStore
 from ditto_features.derived_types import (
     DerivedRole,
     DerivedSpec,
@@ -111,7 +115,7 @@ def _run_daily_materialization(
 
 
 def _publish_lake_market(container, *, close_values: list[float]) -> str:
-    store = container.get(StateControlStore)
+    store = container.get(ReferenceStore)
     writer = container.get(LakePartitionWriter)
     lake_market = container.get(LakeMarketReader)
     seed_weekday_calendar(store, date(2026, 3, 1), date(2026, 3, 31))
@@ -253,7 +257,7 @@ class TestDerivedMaterializationQueryRepairIntegration:
             ).materialize_close_session(
                 trade_date="2026-03-11", data_version_id=corrected, scope_key="equities"
             )
-            store = verify_container.get(StateControlStore)
+            store = verify_container.get(LakeCatalogStore)
             wm = store.get_watermark("eq_bars_daily")
             assert wm is not None
             store.record_ingestion_run(

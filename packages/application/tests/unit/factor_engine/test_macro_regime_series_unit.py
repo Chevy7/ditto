@@ -18,24 +18,27 @@ from ditto_application.factor_engine.pipeline import (
     FactorLabService,
 )
 from ditto_application.factor_engine.tradable_mask import TradableMaskConfig
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 def _seed_macro_lake(
     root: Path, *, include_macro: bool = True
-) -> tuple[LakeQueryService, StateControlStore, list[date]]:
+) -> tuple[LakeQueryService, ReferenceStore, LakeCatalogStore, list[date]]:
     state_dir = root / "state"
     lake_dir = root / "lake"
-    store = StateControlStore(state_dir)
-    writer = LakePartitionWriter(lake_root=lake_dir, control_store=store)
+    ref_store = ReferenceStore(state_dir)
+    cat_store = LakeCatalogStore(state_dir)
+    writer = LakePartitionWriter(lake_root=lake_dir, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_dir)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    lake_query = LakeQueryService(cache=cache, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    lake_query = LakeQueryService(cache=cache, reference_store=ref_store)
 
     days: list[date] = []
     cur = date(2024, 1, 2)
@@ -43,10 +46,10 @@ def _seed_macro_lake(
         if cur.weekday() < 5:
             days.append(cur)
         cur += timedelta(days=1)
-    store.upsert_trading_calendar("SSE", [(d, True) for d in days])
+    ref_store.upsert_trading_calendar("SSE", [(d, True) for d in days])
 
     n_stocks = 10
-    store.upsert_instruments(
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=i,
@@ -189,7 +192,7 @@ def _seed_macro_lake(
                 )
         writer.write_partition("macro_us_indicators_pit", pl.DataFrame(fred_rows))
 
-    return lake_query, store, days
+    return lake_query, ref_store, cat_store, days
 
 
 @pytest.mark.parametrize(
@@ -206,7 +209,9 @@ def test_macro_regime_series_all_four_dimensions_produce_real_regimes(
     dimension: MacroRegimeDimension,
     expected_subset: set[str],
 ) -> None:
-    lake_query, store, days = _seed_macro_lake(tmp_path, include_macro=True)
+    lake_query, ref_store, cat_store, days = _seed_macro_lake(
+        tmp_path, include_macro=True
+    )
     clock = QueryClock.post_close(days[-1])
     res = build_macro_regime_series(
         lake_query,
@@ -222,7 +227,9 @@ def test_macro_regime_series_all_four_dimensions_produce_real_regimes(
 
     # Wire through FactorLabService.evaluate
     svc = FactorLabService(
-        panel_builder=FactorPanelBuilder(lake_query=lake_query, control_store=store)
+        panel_builder=FactorPanelBuilder(
+            lake_query=lake_query, reference_store=ref_store, catalog_store=cat_store
+        )
     )
     out = svc.evaluate(
         FactorEvaluationRequest(
@@ -243,10 +250,14 @@ def test_macro_regime_series_all_four_dimensions_produce_real_regimes(
 
 
 def test_factor_lab_discloses_fallback_when_macro_tables_absent(tmp_path: Path) -> None:
-    lake_query, store, days = _seed_macro_lake(tmp_path, include_macro=False)
+    lake_query, ref_store, cat_store, days = _seed_macro_lake(
+        tmp_path, include_macro=False
+    )
     clock = QueryClock.post_close(days[-1])
     svc = FactorLabService(
-        panel_builder=FactorPanelBuilder(lake_query=lake_query, control_store=store)
+        panel_builder=FactorPanelBuilder(
+            lake_query=lake_query, reference_store=ref_store, catalog_store=cat_store
+        )
     )
     out = svc.evaluate(
         FactorEvaluationRequest(
@@ -270,7 +281,9 @@ def test_factor_lab_discloses_fallback_when_macro_tables_absent(tmp_path: Path) 
 @pytest.mark.pit
 def test_macro_regime_series_pit_future_sentinel_invariance(tmp_path: Path) -> None:
     """Mutating macro tables after clock cannot alter regimes on or before clock."""
-    lake_query, store, days = _seed_macro_lake(tmp_path, include_macro=True)
+    lake_query, _ref_store, cat_store, days = _seed_macro_lake(
+        tmp_path, include_macro=True
+    )
     cutoff = days[55]
     clock = QueryClock.post_close(cutoff)
 
@@ -284,7 +297,7 @@ def test_macro_regime_series_pit_future_sentinel_invariance(tmp_path: Path) -> N
     assert base.fallback_reason is None
 
     # Rewrite index_valuation with extreme values strictly after cutoff
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=cat_store)
     val_df = lake_query.query(
         "idx_valuation_daily", clock=QueryClock.post_close(days[-1])
     ).with_columns(

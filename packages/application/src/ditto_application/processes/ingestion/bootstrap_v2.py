@@ -9,6 +9,7 @@ from datetime import date
 from typing import Literal
 
 import polars as pl
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.writer import (
     LakePartitionWriter,
@@ -16,7 +17,8 @@ from ditto_data.lake.writer import (
     LakeWriteReceipt,
 )
 from ditto_data.quality.lake_dq_gate import LakeDQGateService
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
+from ditto_kernel.reference import InstrumentMasterRow
 
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion.doctor_v2 import (
@@ -76,13 +78,15 @@ class DataLakeBootstrapV2:
     def __init__(
         self,
         *,
-        control_store: StateControlStore,
+        reference_store: ReferenceStore,
+        catalog_store: LakeCatalogStore,
         lake_writer: LakePartitionWriter,
         doctor: DataLakeDoctorV2,
         sources: BootstrapSources,
         dq_gate: LakeDQGateService | None = None,
     ) -> None:
-        self._store = control_store
+        self._reference_store = reference_store
+        self._catalog_store = catalog_store
         self._writer = lake_writer
         self._doctor = doctor
         self._dq_gate = dq_gate
@@ -154,7 +158,7 @@ class DataLakeBootstrapV2:
                 dataset_key, frame, yearly=False
             ):
                 completed.add(token)
-                self._store.save_bootstrap_checkpoint(completed)
+                self._catalog_store.save_bootstrap_checkpoint(completed)
             return 0
 
         skipped = 0
@@ -175,7 +179,7 @@ class DataLakeBootstrapV2:
                 dataset_key, frame, yearly=True
             ):
                 completed.add(token)
-                self._store.save_bootstrap_checkpoint(completed)
+                self._catalog_store.save_bootstrap_checkpoint(completed)
         return skipped
 
     def run(
@@ -192,17 +196,19 @@ class DataLakeBootstrapV2:
         started = time.monotonic()
 
         if reset_checkpoint:
-            self._store.clear_bootstrap_checkpoint()
+            self._catalog_store.clear_bootstrap_checkpoint()
             completed: set[str] = set()
         else:
-            completed = self._store.load_bootstrap_checkpoint()
+            completed = self._catalog_store.load_bootstrap_checkpoint()
 
         # Phase 1: Trading calendar
-        cal_count = self._store.upsert_trading_calendar(
+        cal_count = self._reference_store.upsert_trading_calendar(
             self._exchange, self._calendar_fetcher()
         )
         # Phase 2: Instrument master & BSE code aliases
-        inst_count = self._store.upsert_instruments(self._instrument_fetcher())
+        inst_count = self._reference_store.upsert_instruments(
+            self._instrument_fetcher()
+        )
         if self._alias_syncer is not None:
             self._alias_syncer()
 

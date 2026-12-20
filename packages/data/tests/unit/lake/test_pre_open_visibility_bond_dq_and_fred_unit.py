@@ -8,11 +8,13 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
 from ditto_data.quality.lake_dq_gate import LakeDQGateService
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.services._lake_v2_fetchers import fetch_etf_daily_dates
 from ditto_data.services.lake_v2_runtime import _build_cn_macro_wave_handler
 from ditto_data.sources.bond.cn_bond_yield import (
@@ -24,12 +26,14 @@ from ditto_data.sources.fred.adapters.macro import MacroFredAdapter
 from ditto_data.sources.fred.client import FredClient
 from ditto_data.sources.fred.indicators import FRED_INDICATORS
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 
-def _seed_store(tmp_path: Path) -> StateControlStore:
-    store = StateControlStore(tmp_path / "control.sqlite")
+def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
+    state_root = tmp_path / "state"
+    store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -68,16 +72,16 @@ def _seed_store(tmp_path: Path) -> StateControlStore:
         days.append((cur, cur.weekday() < 5))
         cur += timedelta(days=1)
     store.upsert_trading_calendar("SSE", days)
-    return store
+    return store, cat_store
 
 
 @pytest.mark.pit
 def test_pre_open_next_trading_day_visibility_for_events_fin_etf_nav_and_index_val(
     tmp_path: Path,
 ) -> None:
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     mon = date(2026, 5, 11)
     tue = date(2026, 5, 12)
 
@@ -186,8 +190,8 @@ def test_pre_open_next_trading_day_visibility_for_events_fin_etf_nav_and_index_v
 
     reader = LakePartitionReader(lake_root=lake_root)
     query = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
     )
 
     post_mon = QueryClock.post_close(mon)
@@ -221,7 +225,7 @@ def test_pre_open_next_trading_day_visibility_for_events_fin_etf_nav_and_index_v
 def test_cn_bond_saturday_clamps_to_friday_and_wave1_optional_skip(
     tmp_path: Path,
 ) -> None:
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     seen_dates: list[date] = []
 
     class _StubBondProvider:
@@ -259,7 +263,8 @@ def test_cn_bond_saturday_clamps_to_friday_and_wave1_optional_skip(
         cn_bond_provider=cast("CnBondYieldProvider", _StubBondProvider()),
         source_settings=None,
         lake_reader=None,
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
     )
     batch = handler(date(2026, 5, 16))
     assert seen_dates == [date(2026, 5, 15)]
@@ -272,7 +277,8 @@ def test_cn_bond_saturday_clamps_to_friday_and_wave1_optional_skip(
         ),
         source_settings=None,
         lake_reader=None,
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         allow_empty_lake_skip=True,
     )
     skip_batch = handler_skip(date(2026, 5, 15))
@@ -280,8 +286,8 @@ def test_cn_bond_saturday_clamps_to_friday_and_wave1_optional_skip(
 
 
 def test_dq_yaml_vwap_interval_and_board_limit_ratios(tmp_path: Path) -> None:
-    store = _seed_store(tmp_path)
-    gate = LakeDQGateService(control_store=store)
+    _, cat_store = _seed_stores(tmp_path)
+    gate = LakeDQGateService(catalog_store=cat_store)
     # Normal A-share bar: close=10.50 > vwap=10.10 (amount < close * volume!)
     # Previously triggered false positive on 602,745 rows; now passes cleanly!
     normal_stock = pl.DataFrame(
@@ -450,14 +456,14 @@ def test_fred_60_indicators_decimal_rate_vintagedates_and_h15_h41_h10_nfci_pit(
     )
 
     # Persist into Lake and verify H.15 / H.4.1 / H.10 / NFCI read-side PIT & 0-dups
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     writer.write_partition("macro_us_indicators_pit", synced, partition_key="all")
     reader = LakePartitionReader(lake_root=lake_root)
     query = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
     )
 
     # H.15 DGS10: obs 5/11, rel 5/12 -> hidden POST_CLOSE(5/12), visible PRE_OPEN(5/13)
@@ -531,9 +537,9 @@ def test_fred_60_indicators_decimal_rate_vintagedates_and_h15_h41_h10_nfci_pit(
 def test_etf_lagged_premium_excludes_same_day_nav_available_date_and_atomic_replace(
     tmp_path: Path,
 ) -> None:
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     # Seed a QDII ETF
-    store.upsert_instruments(
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=3,
@@ -619,7 +625,8 @@ def test_etf_lagged_premium_excludes_same_day_nav_available_date_and_atomic_repl
     )
     normalized = fetch_etf_daily_dates(
         client=cast("TushareClient", etf_client),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         trade_dates=[mon, tue, wed],
     )
     by_day = {r["trade_date"]: r for r in normalized.to_dicts()}
@@ -629,7 +636,7 @@ def test_etf_lagged_premium_excludes_same_day_nav_available_date_and_atomic_repl
 
     # Verify write_dataset_frame honors options.merge_existing=False (atomic replace)
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     stale = pl.DataFrame(
         {
             "indicator_code": ["US_UNRATE"],

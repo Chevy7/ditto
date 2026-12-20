@@ -9,11 +9,12 @@ from datetime import date, timedelta
 from typing import Literal
 
 import polars as pl
-from ditto_data.state.control_store import (
+from ditto_features.custom_factors import (
     CustomFactorInput,
     CustomFactorRow,
+    CustomFactorStorePort,
     ExternalAlphaSignalRow,
-    WorkstationResearchStatePort,
+    ExternalAlphaSignalStorePort,
 )
 from ditto_features.derived_types import (
     DerivedRole,
@@ -333,14 +334,16 @@ class FactorLabService:
         *,
         panel_builder: FactorPanelBuilder,
         compiler: ExpressionCompiler | None = None,
-        workstation_state: WorkstationResearchStatePort | None = None,
+        custom_factor_store: CustomFactorStorePort | None = None,
+        external_signal_store: ExternalAlphaSignalStorePort | None = None,
     ) -> None:
         self._panel_builder = panel_builder
         self._compiler = compiler if compiler is not None else ExpressionCompiler()
-        self._workstation_state: WorkstationResearchStatePort = (
-            workstation_state
-            if workstation_state is not None
-            else panel_builder.workstation_state
+        self._custom_factor_store = custom_factor_store
+        self._external_signal_store: ExternalAlphaSignalStorePort | None = (
+            external_signal_store
+            if external_signal_store is not None
+            else panel_builder.external_signal_store
         )
 
     def get_schema_dictionary(
@@ -348,7 +351,12 @@ class FactorLabService:
     ) -> tuple[tuple[SchemaFieldDoc, ...], tuple[OperatorDoc, ...]]:
         """Return field dictionary (including registered ext.* signals) and ops."""
         base_fields = list(build_schema_dictionary())
-        for sig in self._workstation_state.list_external_signals():
+        external_signals = (
+            self._external_signal_store.list_external_signals()
+            if self._external_signal_store is not None
+            else []
+        )
+        for sig in external_signals:
             base_fields.append(
                 SchemaFieldDoc(
                     name=f"ext.{sig.signal_name}",
@@ -376,8 +384,10 @@ class FactorLabService:
         asset_class: AssetClass | None = None,
     ) -> tuple[CustomFactorRow, ...]:
         """List persisted custom factors from workstation.sqlite."""
+        if self._custom_factor_store is None:
+            return ()
         return tuple(
-            self._workstation_state.list_custom_factors(asset_class=asset_class)
+            self._custom_factor_store.list_custom_factors(asset_class=asset_class)
         )
 
     def upsert_custom_factor(
@@ -411,18 +421,24 @@ class FactorLabService:
                 factor_id=entry.factor_id,
             )
         )
-        return self._workstation_state.upsert_custom_factor(data_input)
+        if self._custom_factor_store is None:
+            raise AppValidationError("custom_factor_store is not configured")
+        return self._custom_factor_store.upsert_custom_factor(data_input)
 
     def delete_custom_factor(self, factor_id: str) -> bool:
         """Delete a persisted custom factor from workstation.sqlite."""
-        return self._workstation_state.delete_custom_factor(factor_id)
+        if self._custom_factor_store is None:
+            return False
+        return self._custom_factor_store.delete_custom_factor(factor_id)
 
     # ── External Alpha Signal Table Registry (workstation.sqlite v5) ─
 
     def list_external_signals(self) -> tuple[ExternalAlphaSignalRow, ...]:
         """List registered PIT-validated external alpha signals."""
+        if self._external_signal_store is None:
+            return ()
         return tuple(
-            ExternalSignalRegistryService(self._workstation_state).list_signals()
+            ExternalSignalRegistryService(self._external_signal_store).list_signals()
         )
 
     def register_external_signal_file(
@@ -434,7 +450,9 @@ class FactorLabService:
         description: str = "",
     ) -> ExternalAlphaSignalRow:
         """Validate and register an external Parquet/CSV alpha signal file."""
-        return ExternalSignalRegistryService(self._workstation_state).register_file(
+        if self._external_signal_store is None:
+            raise AppValidationError("external_signal_store is not configured")
+        return ExternalSignalRegistryService(self._external_signal_store).register_file(
             signal_name=signal_name,
             file_path=file_path,
             asset_class=asset_class,
@@ -443,7 +461,9 @@ class FactorLabService:
 
     def delete_external_signal(self, signal_name: str) -> bool:
         """Unregister an external alpha signal without deleting disk files."""
-        return ExternalSignalRegistryService(self._workstation_state).delete_signal(
+        if self._external_signal_store is None:
+            return False
+        return ExternalSignalRegistryService(self._external_signal_store).delete_signal(
             signal_name
         )
 

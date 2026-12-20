@@ -20,8 +20,8 @@ from ditto_backtest.multi_asset import (
     Gc001RepoConfig,
 )
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import StateControlStore
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import ReferenceReaderPort
 from ditto_portfolio.strategy_portfolio_netting import (
     compute_portfolio_analytics,
     compute_strategy_member_weights,
@@ -264,7 +264,7 @@ class StrategyPortfolioDeps:
     portfolio_store: StrategyPortfolioStorePort
     strategy_store: StrategySpecV3StorePort
     signal_store: EodSignalV3StorePort
-    control_store: StateControlStore
+    reference_store: ReferenceReaderPort
     lake_query: LakeQueryService
     strategy_v3_service: StrategyV3Service
     wave2_automation: Wave2EodSignalAutomation
@@ -282,7 +282,7 @@ class StrategyPortfolioService:
         self._portfolio_store = deps.portfolio_store
         self._strategy_store = deps.strategy_store
         self._signal_store = deps.signal_store
-        self._control_store = deps.control_store
+        self._reference_store = deps.reference_store
         self._lake_query = deps.lake_query
         self._strategy_v3 = deps.strategy_v3_service
         self._wave2 = deps.wave2_automation
@@ -525,7 +525,7 @@ class StrategyPortfolioService:
                 )
 
         inst_meta = {
-            row.instrument_id: row for row in self._control_store.list_instruments()
+            row.instrument_id: row for row in self._reference_store.list_instruments()
         }
         ind_map = load_industry_map(self._lake_query, effective_date)
         pkg, netting = build_netted_portfolio_package(
@@ -673,14 +673,14 @@ class StrategyPortfolioService:
     def _resolve_as_of_date(self, explicit: date | None) -> date:
         if explicit is not None:
             return explicit
-        _, cal_max = self._control_store.calendar_bounds()
+        _, cal_max = self._reference_store.calendar_bounds()
         if cal_max is not None:
             return cal_max
         raise AppCommandError("trading calendar is empty; explicit as_of_date required")
 
     def _next_session_date(self, day: date) -> date:
         try:
-            return self._control_store.next_trading_day(day)
+            return self._reference_store.next_trading_day(day)
         except LookupError:
             nxt = day + timedelta(days=1)
             while nxt.weekday() >= _WEEKEND_WEEKDAY:

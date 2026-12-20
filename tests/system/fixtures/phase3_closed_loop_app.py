@@ -22,6 +22,7 @@ from ditto_analysis.research.plans import (
 )
 from ditto_analysis.storage.sqlite.research import SQLiteNextDayPlanStore
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.intraday_cache.protocols import (
     LiveAuctionData,
     LiveAuctionPoint,
@@ -29,12 +30,7 @@ from ditto_data.intraday_cache.protocols import (
     OrderBookLevel,
 )
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import (
-    InstrumentMasterRow,
-    SignalVetoInput,
-    StateControlStore,
-    workstation_research_state_for_root,
-)
+from ditto_data.reference.store import ReferenceStore
 from ditto_execution.paper.session import (
     PaperAutoFollowBinding,
     PaperSession,
@@ -42,8 +38,11 @@ from ditto_execution.paper.session import (
     PaperSessionStatus,
 )
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
+from ditto_execution.signal_vetoes import SignalVetoInput
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_execution.storage.sqlite.signal_vetoes import SQLiteSignalVetoStore
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
@@ -185,7 +184,7 @@ _IND_CODE = {
 }
 
 
-def _seed_calendar(store: StateControlStore) -> list[date]:
+def _seed_calendar(store: ReferenceStore) -> list[date]:
     days: list[tuple[date, bool]] = []
     open_days: list[date] = []
     cur = date(2025, 11, 3)
@@ -208,7 +207,7 @@ def _limit_rule(board: str) -> tuple[str, float]:
 
 
 def _seed_lake(
-    store: StateControlStore,
+    store: ReferenceStore,
     writer: LakePartitionWriter,
     open_days: list[date],
 ) -> None:
@@ -439,7 +438,7 @@ def _seed_lake(
 
 
 def _seed_strategies_screeners_and_signals(
-    state_root: Path, store: StateControlStore
+    state_root: Path, store: ReferenceStore
 ) -> None:
     del store
     workstation_db = state_root / "workstation/workstation.sqlite"
@@ -814,7 +813,9 @@ def _seed_strategies_screeners_and_signals(
         )
 
         # Persisted signal veto so the 4-leg waterfall has an explicit Veto leg
-        workstation_research_state_for_root(state_root).record_signal_veto(
+        veto_store = SQLiteSignalVetoStore(pool)
+        veto_store.init_schema()
+        veto_store.record_signal_veto(
             SignalVetoInput(
                 veto_id="veto-2026-06-02-100004",
                 signal_id="sig-2026-06-01-100004",
@@ -1174,11 +1175,12 @@ def _seed_accounts(state_root: Path) -> None:
 def _seed(root: Path) -> None:
     state = root / "state"
     create_fresh_runtime(state)
-    store = StateControlStore(state)
-    writer = LakePartitionWriter(lake_root=state / "lake", control_store=store)
-    open_days = _seed_calendar(store)
-    _seed_lake(store, writer, open_days)
-    _seed_strategies_screeners_and_signals(state, store)
+    ref_store = ReferenceStore(state)
+    catalog_store = LakeCatalogStore(state)
+    writer = LakePartitionWriter(lake_root=state / "lake", catalog_store=catalog_store)
+    open_days = _seed_calendar(ref_store)
+    _seed_lake(ref_store, writer, open_days)
+    _seed_strategies_screeners_and_signals(state, ref_store)
     _seed_accounts(state)
 
 

@@ -8,15 +8,16 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_kernel.query_clock import QueryClock
 
 
-def _seed_calendar(store: StateControlStore) -> None:
+def _seed_calendar(store: ReferenceStore) -> None:
     """Seed June 2026 trading calendar (Mon-Fri open, Sat-Sun closed)."""
     days: list[tuple[date, bool]] = []
     for day_num in range(1, 31):
@@ -34,15 +35,17 @@ def _seed_calendar(store: StateControlStore) -> None:
 
 def _build_env(
     tmp_path: Path,
-) -> tuple[StateControlStore, LakePartitionWriter, LakeQueryService]:
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store)
+) -> tuple[ReferenceStore, LakePartitionWriter, LakeQueryService]:
+    state_root = tmp_path / "state"
+    reference = ReferenceStore(state_root)
+    catalog = LakeCatalogStore(state_root)
+    _seed_calendar(reference)
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=catalog)
     reader = LakePartitionReader(lake_root=lake_root)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    service = LakeQueryService(cache=cache, control_store=store)
-    return store, writer, service
+    cache = LakeHotCache(reader=reader, catalog_store=catalog)
+    service = LakeQueryService(cache=cache, reference_store=reference)
+    return reference, writer, service
 
 
 @pytest.mark.pit
@@ -879,13 +882,15 @@ def test_pit_announcement_and_financial_fail_closed_on_missing_calendar(
     tmp_path: Path,
 ) -> None:
     """Missing/truncated trading calendar must fail closed (never weekday()<5)."""
-    store = StateControlStore(tmp_path / "state")
+    state_root = tmp_path / "state"
+    reference = ReferenceStore(state_root)
+    catalog = LakeCatalogStore(state_root)
     # Deliberately leave trading_calendar empty for October 2026 (National Day!)
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=catalog)
     reader = LakePartitionReader(lake_root=lake_root)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    service = LakeQueryService(cache=cache, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=catalog)
+    service = LakeQueryService(cache=cache, reference_store=reference)
 
     holiday_thursday = date(2026, 10, 1)  # Thursday, statutory holiday!
     writer.write_partition(

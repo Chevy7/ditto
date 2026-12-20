@@ -12,7 +12,7 @@ from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders.service_factory import BacktestRuntimeBuilder
 from ditto_data.provider import BarQuery, DataProvider, InstrumentQuery
 from ditto_data.services.metadata_service import MetadataService
-from ditto_data.state.control_store import InstrumentMasterRow
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
@@ -162,7 +162,9 @@ def _seed_lake_from_provider(
 ):
     fx = build_lake_fixture(root, name="lake_v2_catalog")
     first, last = "2025-09-01", "2026-12-31"
-    seed_weekday_calendar(fx.store, date.fromisoformat(first), date.fromisoformat(last))
+    seed_weekday_calendar(
+        fx.reference_store, date.fromisoformat(first), date.fromisoformat(last)
+    )
 
     members = list(metadata_service.get_universe(universe, asof=first))
     master_rows: list[InstrumentMasterRow] = []
@@ -202,7 +204,7 @@ def _seed_lake_from_provider(
                 limit_pct=0.10 if cls == "etf" else None,
             )
         )
-    fx.store.upsert_instruments(master_rows)
+    fx.reference_store.upsert_instruments(master_rows)
 
     frame = data_provider.get_bars(
         BarQuery(instruments=tuple(TICKERS.values()), start=first, end=last)

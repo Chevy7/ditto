@@ -8,12 +8,8 @@ from decimal import Decimal
 from typing import Literal
 
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import (
-    SignalVetoRow,
-    StateControlStore,
-    WorkstationResearchStatePort,
-    workstation_research_state_for_root,
-)
+from ditto_execution.signal_vetoes import SignalVetoRow, SignalVetoStorePort
+from ditto_kernel.reference import ReferenceReaderPort
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 from ditto_portfolio.account_projection import AccountLedgerRebuilder
 from ditto_portfolio.position_sizing import (
@@ -106,19 +102,15 @@ class SignalsV2QueryService:
         *,
         strategy_store: StrategySpecV3StorePort,
         signal_store: EodSignalV3StorePort,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
         account_journal: AccountEventJournalPort,
         lake_query: LakeQueryService,
-        workstation_state: WorkstationResearchStatePort | None = None,
+        veto_store: SignalVetoStorePort | None = None,
     ) -> None:
         self._strategy_store = strategy_store
         self._signal_store = signal_store
-        self._control_store = control_store
-        self._workstation_state: WorkstationResearchStatePort = (
-            workstation_state
-            if workstation_state is not None
-            else workstation_research_state_for_root(control_store.state_root)
-        )
+        self._reference_store = reference_store
+        self._veto_store: SignalVetoStorePort | None = veto_store
         self._journal = account_journal
         self._lake_query = lake_query
         self._rebuilder = AccountLedgerRebuilder()
@@ -137,10 +129,14 @@ class SignalsV2QueryService:
             signal_date,
             strategy_id=strategy_id,
         )
-        vetoes = self._workstation_state.list_signal_vetoes(
-            start_date=signal_date,
-            end_date=signal_date,
-            strategy_id=strategy_id,
+        vetoes = (
+            self._veto_store.list_signal_vetoes(
+                start_date=signal_date,
+                end_date=signal_date,
+                strategy_id=strategy_id,
+            )
+            if self._veto_store is not None
+            else []
         )
         veto_by_key = {(v.signal_id, v.instrument_id): v for v in vetoes}
 
@@ -202,7 +198,7 @@ class SignalsV2QueryService:
 
         if request.instrument_id is not None:
             inst_rows = {
-                r.instrument_id: r for r in self._control_store.list_instruments()
+                r.instrument_id: r for r in self._reference_store.list_instruments()
             }
             meta = inst_rows.get(request.instrument_id)
             if meta is not None:
@@ -267,8 +263,10 @@ class SignalsV2QueryService:
         limit: int = 200,
     ) -> tuple[SignalVetoRow, ...]:
         """List persisted PA/ICT/Wyckoff signal vetoes."""
+        if self._veto_store is None:
+            return ()
         return tuple(
-            self._workstation_state.list_signal_vetoes(
+            self._veto_store.list_signal_vetoes(
                 start_date=start_date,
                 end_date=end_date,
                 strategy_id=strategy_id,

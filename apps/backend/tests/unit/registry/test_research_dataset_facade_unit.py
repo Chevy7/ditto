@@ -21,9 +21,9 @@ from ditto_application.queries.historical_universe import HistoricalUniverseSour
 from ditto_application.queries.research import ResearchDatasetQuery
 from ditto_apps.registry.infra.config import ConfigProvider
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
 from ditto_data.sources.source import DataSources
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_features.derived_types import (
     DerivedRole,
     DerivedSpec,
@@ -36,6 +36,7 @@ from ditto_features.models.derived import (
 )
 from ditto_features.services import DerivedCatalogService
 from ditto_features.services.derived.artifact_reader import DerivedArtifactReader
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 def _lake_sources() -> HistoricalUniverseSources:
@@ -74,18 +75,18 @@ def _make_container(*, monkeypatch, tmp_path: Path):
     return make_container(ConfigProvider(), _sources_provider(), *_get_base_providers())
 
 
-def _seed_calendar(control_store: StateControlStore, dates: list[date]) -> None:
-    control_store.upsert_trading_calendar("SSE", [(d, True) for d in dates])
+def _seed_calendar(ref_store: ReferenceStore, dates: list[date]) -> None:
+    ref_store.upsert_trading_calendar("SSE", [(d, True) for d in dates])
 
 
 def _seed_universe(
-    control_store: StateControlStore,
+    ref_store: ReferenceStore,
     writer: LakePartitionWriter,
     dates: list[date],
 ) -> None:
     from datetime import timedelta
 
-    control_store.upsert_instruments(
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=1,
@@ -206,11 +207,11 @@ class TestResearchDatasetBuildProcess:
         container = _make_container(monkeypatch=monkeypatch, tmp_path=tmp_path)
 
         try:
-            control_store = container.get(StateControlStore)
+            ref_store = container.get(ReferenceStore)
             writer = container.get(LakePartitionWriter)
             dates = [date(2026, 3, 10), date(2026, 3, 11)]
-            _seed_calendar(control_store, dates)
-            _seed_universe(control_store, writer, dates)
+            _seed_calendar(ref_store, dates)
+            _seed_universe(ref_store, writer, dates)
 
             derived_catalog = container.get(DerivedCatalogService)
             research_catalog = container.get(ResearchCatalogService)
@@ -268,7 +269,7 @@ class TestResearchDatasetBuildProcess:
                 ],
                 container=container,
             )
-            _seed_universe(control_store, writer, dates)
+            _seed_universe(ref_store, writer, dates)
             research_catalog.save_spine_spec(
                 ResearchSpineSpecRecord(
                     spine_id="spine.cn_stock.default",
@@ -361,11 +362,11 @@ class TestResearchDatasetBuildProcess:
         container = _make_container(monkeypatch=monkeypatch, tmp_path=tmp_path)
 
         try:
-            control_store = container.get(StateControlStore)
+            ref_store = container.get(ReferenceStore)
             writer = container.get(LakePartitionWriter)
             dates = [date(2026, 3, 11)]
-            _seed_calendar(control_store, dates)
-            _seed_universe(control_store, writer, dates)
+            _seed_calendar(ref_store, dates)
+            _seed_universe(ref_store, writer, dates)
 
             derived_catalog = container.get(DerivedCatalogService)
             research_catalog = container.get(ResearchCatalogService)
@@ -471,11 +472,11 @@ class TestResearchDatasetBuildProcess:
         container = _make_container(monkeypatch=monkeypatch, tmp_path=tmp_path)
 
         try:
-            control_store = container.get(StateControlStore)
+            ref_store = container.get(ReferenceStore)
             writer = container.get(LakePartitionWriter)
             dates = [date(2026, 3, 11)]
-            _seed_calendar(control_store, dates)
-            _seed_universe(control_store, writer, dates)
+            _seed_calendar(ref_store, dates)
+            _seed_universe(ref_store, writer, dates)
 
             derived_catalog = container.get(DerivedCatalogService)
             research_catalog = container.get(ResearchCatalogService)
@@ -579,11 +580,11 @@ class TestResearchDatasetBuildProcess:
         container = _make_container(monkeypatch=monkeypatch, tmp_path=tmp_path)
 
         try:
-            control_store = container.get(StateControlStore)
+            ref_store = container.get(ReferenceStore)
             writer = container.get(LakePartitionWriter)
             dates = [date(2026, 3, 10), date(2026, 3, 11)]
-            _seed_calendar(control_store, dates)
-            _seed_universe(control_store, writer, dates)
+            _seed_calendar(ref_store, dates)
+            _seed_universe(ref_store, writer, dates)
 
             derived_catalog = container.get(DerivedCatalogService)
             research_catalog = container.get(ResearchCatalogService)

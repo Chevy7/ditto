@@ -11,11 +11,6 @@ from typing import Literal, Protocol
 from uuid import uuid4
 
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import (
-    StateControlStore,
-    WorkstationResearchStatePort,
-    workstation_research_state_for_root,
-)
 from ditto_execution.contracts import (
     ConfirmedPendingLegRecord,
     OrderDraftBatchRecord,
@@ -24,6 +19,8 @@ from ditto_execution.contracts import (
     SignalPlanFillLegRecord,
 )
 from ditto_execution.errors import SignalPlanConflictError
+from ditto_execution.signal_vetoes import SignalVetoStorePort
+from ditto_kernel.reference import ReferenceReaderPort
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
@@ -403,20 +400,12 @@ class SignalExecutionPlanService:
         store: SignalExecutionPlanStorePort,
         manual_ledger: ManualLedgerMutationPort,
         clock: Callable[[], datetime],
-        control_store: StateControlStore | None = None,
-        workstation_state: WorkstationResearchStatePort | None = None,
+        veto_store: SignalVetoStorePort | None = None,
     ) -> None:
         self._store = store
         self._manual_ledger = manual_ledger
         self._clock = clock
-        self._control_store = control_store
-        self._workstation_state: WorkstationResearchStatePort | None = (
-            workstation_state
-            if workstation_state is not None
-            else workstation_research_state_for_root(control_store.state_root)
-            if control_store is not None
-            else None
-        )
+        self._veto_store = veto_store
 
     def _load_plan(self, plan_id: str) -> SignalExecutionPlan:
         rec = self._store.get_plan(plan_id)
@@ -735,8 +724,8 @@ class SignalExecutionPlanService:
             _raise_plan_error(exc)
             raise
         view = self._save_and_view(updated, expected_version=plan.plan_version)
-        if self._workstation_state is not None:
-            self._workstation_state.delete_signal_vetoes(
+        if self._veto_store is not None:
+            self._veto_store.delete_signal_vetoes(
                 signal_date=date.fromisoformat(plan.signal_date),
                 instrument_id=plan.instrument_id,
                 account_id=plan.account_id,
@@ -888,12 +877,12 @@ class SignalBatchSimulationService:
         plan_store: SignalExecutionPlanStorePort,
         account_journal: AccountEventJournalPort,
         lake_query: LakeQueryService,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
     ) -> None:
         self._plan_store = plan_store
         self._journal = account_journal
         self._lake_query = lake_query
-        self._control_store = control_store
+        self._reference_store = reference_store
         self._rebuilder = AccountLedgerRebuilder()
 
     def _hydrate_account_snapshot(
@@ -1099,7 +1088,7 @@ class SignalBatchSimulationService:
     def _instrument_meta_map(self) -> dict[int, tuple[str, str]]:
         return {
             row.instrument_id: (row.ts_code, row.name)
-            for row in self._control_store.list_instruments()
+            for row in self._reference_store.list_instruments()
         }
 
     def simulate(self, request: BatchSimulateAppRequest) -> BatchSimulateResult:

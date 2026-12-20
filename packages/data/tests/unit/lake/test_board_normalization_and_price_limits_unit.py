@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import polars as pl
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
 from ditto_data.lake.price_limits import (
     _is_unrestricted_sentinel,
@@ -17,6 +18,7 @@ from ditto_data.lake.price_limits import (
     resolve_etf_limit_rule,
     resolve_stock_limit_rule,
 )
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.services._lake_v2_fetchers import (
     fetch_equity_daily_dates,
     fetch_etf_daily_dates,
@@ -24,7 +26,7 @@ from ditto_data.services._lake_v2_fetchers import (
 from ditto_data.sources.tushare.adapters.etf import ETFTushareAdapter
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.utils.pagination import resolve_page_size
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 class _DispatchTushareClient:
@@ -52,8 +54,10 @@ class _DispatchTushareClient:
         return [fn(self, item) for item in items]
 
 
-def _seed_store(tmp_path: Path) -> StateControlStore:
-    store = StateControlStore(tmp_path / "control.sqlite")
+def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
+    state_root = tmp_path / "state"
+    store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -144,7 +148,7 @@ def _seed_store(tmp_path: Path) -> StateControlStore:
         days.append((cur, cur.weekday() < 5))
         cur += timedelta(days=1)
     store.upsert_trading_calendar("SSE", days)
-    return store
+    return store, cat_store
 
 
 def test_normalize_cn_equity_board_chinese_and_prefix_rules() -> None:
@@ -163,7 +167,7 @@ def test_normalize_cn_equity_board_chinese_and_prefix_rules() -> None:
 def test_stock_price_limits_2026_07_06_regime_sentinel_and_divergence(
     tmp_path: Path,
 ) -> None:
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     d_before = date(2026, 7, 1)
     d_after = date(2026, 7, 9)
 
@@ -251,7 +255,8 @@ def test_stock_price_limits_2026_07_06_regime_sentinel_and_divergence(
     )
     frame = fetch_equity_daily_dates(
         client=cast("TushareClient", client),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         trade_dates=[d_before, d_after],
     )
     by_key = {(r["ticker"], r["trade_date"]): r for r in frame.to_dicts()}
@@ -275,12 +280,12 @@ def test_stock_price_limits_2026_07_06_regime_sentinel_and_divergence(
     assert ipo_row["limit_rule"] == "unrestricted"
     assert ipo_row["limit_source"] == "exchange"
 
-    anomalies = store.list_dq_anomalies(dataset_key="eq_bars_daily")
+    anomalies = cat_store.list_dq_anomalies(dataset_key="eq_bars_daily")
     assert any(a.rule_code == "PRICE_LIMIT_RULE_DIVERGENCE" for a in anomalies)
 
 
 def test_stock_price_limits_pre_2007_rule_fallback(tmp_path: Path) -> None:
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     d_old = date(2006, 5, 10)
     client = _DispatchTushareClient(
         {
@@ -317,7 +322,8 @@ def test_stock_price_limits_pre_2007_rule_fallback(tmp_path: Path) -> None:
     )
     frame = fetch_equity_daily_dates(
         client=cast("TushareClient", client),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         trade_dates=[d_old],
         namechange=client._responses["namechange"],
     )
@@ -332,7 +338,7 @@ def test_stock_price_limits_pre_2007_rule_fallback(tmp_path: Path) -> None:
 def test_etf_price_limits_exchange_2026_vs_fallback_2018_and_adapter(
     tmp_path: Path,
 ) -> None:
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
 
     # Direct adapter test for fetch_etf_limit
     etf_lim_raw = pl.DataFrame(
@@ -383,7 +389,8 @@ def test_etf_price_limits_exchange_2026_vs_fallback_2018_and_adapter(
     )
     frame = fetch_etf_daily_dates(
         client=cast("TushareClient", client),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         trade_dates=[d_2018, d_2026],
     )
     by_key = {(r["ticker"], r["trade_date"]): r for r in frame.to_dicts()}
@@ -401,7 +408,7 @@ def test_etf_price_limits_exchange_2026_vs_fallback_2018_and_adapter(
     assert row_2026["down_limit"] == 3.600
     assert row_2026["is_limit_up"] is True
 
-    anomalies = store.list_dq_anomalies(dataset_key="etf_bars_nav_daily")
+    anomalies = cat_store.list_dq_anomalies(dataset_key="etf_bars_nav_daily")
     assert any(a.rule_code == "PRICE_LIMIT_RULE_DIVERGENCE" for a in anomalies)
 
 

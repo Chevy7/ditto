@@ -258,7 +258,7 @@ class FundamentalQueryFacade:
     ) -> pl.DataFrame:
         instrument_ids: list[int] | None = None
         if self._lake_market is not None:
-            resolved = self._lake_market.control_store.resolve_instrument_id(
+            resolved = self._lake_market.reference_store.resolve_instrument_id(
                 source_ticker
             )
             if resolved is not None:

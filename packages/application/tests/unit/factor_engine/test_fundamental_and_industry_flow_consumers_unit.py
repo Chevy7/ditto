@@ -20,19 +20,22 @@ from ditto_application.queries.instrument_risk_profile import (
 )
 from ditto_application.queries.published_paper_inputs import PublishedPaperInputs
 from ditto_application.queries.today_summary import TodaySummaryQueryService
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 def test_balance_sheet_earnings_drop_and_sw_pit_industry_flow(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "control.sqlite")
-    store.upsert_instruments(
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=1,
@@ -65,10 +68,10 @@ def test_balance_sheet_earnings_drop_and_sw_pit_industry_flow(
     while cur <= date(2026, 6, 30):
         days.append((cur, cur.weekday() < 5))
         cur += timedelta(days=1)
-    store.upsert_trading_calendar("SSE", days)
+    ref_store.upsert_trading_calendar("SSE", days)
 
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     d = date(2026, 5, 11)
     writer.write_partition(
         "eq_bars_daily",
@@ -186,20 +189,24 @@ def test_balance_sheet_earnings_drop_and_sw_pit_industry_flow(
 
     reader = LakePartitionReader(lake_root=lake_root)
     query = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
     )
     clock = QueryClock.post_close(d)
 
     # 1. Balance sheet read_financial_history returns non-empty for "balance_sheet"
-    lake_market = LakeMarketReader(lake_query=query, control_store=store)
+    lake_market = LakeMarketReader(
+        lake_query=query, reference_store=ref_store, catalog_store=cat_store
+    )
     bs_df = read_financial_history(lake_market, "balance_sheet", 1, clock)
     assert bs_df is not None
     assert bs_df.height == 1
 
     # 2. Panel builder: earnings drop (-0.60) triggers exclusion and
     #    eq.industry_net_amount aggregates SW PIT sum(net_amount)/sum(amount)=0.20
-    builder = FactorPanelBuilder(lake_query=query, control_store=store)
+    builder = FactorPanelBuilder(
+        lake_query=query, reference_store=ref_store, catalog_store=cat_store
+    )
     panel = builder.build_panel(
         PanelBuildRequest(
             clock=clock,
@@ -222,9 +229,10 @@ def test_balance_sheet_earnings_drop_and_sw_pit_industry_flow(
 
 def _seed_multiday_pit_lake(
     tmp_path: Path,
-) -> tuple[StateControlStore, LakeQueryService, LakePartitionWriter]:
-    store = StateControlStore(tmp_path / "control.sqlite")
-    store.upsert_instruments(
+) -> tuple[ReferenceStore, LakeCatalogStore, LakeQueryService, LakePartitionWriter]:
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=1,
@@ -273,22 +281,22 @@ def _seed_multiday_pit_lake(
     while cur <= date(2026, 6, 30):
         days.append((cur, cur.weekday() < 5))
         cur += timedelta(days=1)
-    store.upsert_trading_calendar("SSE", days)
+    ref_store.upsert_trading_calendar("SSE", days)
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
     query = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
     )
-    return store, query, writer
+    return ref_store, cat_store, query, writer
 
 
 @pytest.mark.pit
 def test_multiday_panel_builder_pit_parity_etf_limits_and_industry_switch(
     tmp_path: Path,
 ) -> None:
-    store, query, writer = _seed_multiday_pit_lake(tmp_path)
+    ref_store, cat_store, query, writer = _seed_multiday_pit_lake(tmp_path)
     d0 = date(2026, 5, 11)
     d1 = date(2026, 5, 12)
     d2 = date(2026, 5, 13)
@@ -493,7 +501,9 @@ def test_multiday_panel_builder_pit_parity_etf_limits_and_industry_switch(
         partition_key="2026",
     )
 
-    builder = FactorPanelBuilder(lake_query=query, control_store=store)
+    builder = FactorPanelBuilder(
+        lake_query=query, reference_store=ref_store, catalog_store=cat_store
+    )
     mask_cfg = TradableMaskConfig(
         exclude_recent_earnings_loss_30d=True,
         exclude_recent_unlock_30d=True,
@@ -573,7 +583,9 @@ def test_multiday_panel_builder_pit_parity_etf_limits_and_industry_switch(
 
     # Persisted exchange ETF limit preferred over naive 10% rule (4.450 vs 4.400)
     assert etf_multi_by[(3, d1)]["up_limit"] == pytest.approx(4.450)
-    lake_market = LakeMarketReader(lake_query=query, control_store=store)
+    lake_market = LakeMarketReader(
+        lake_query=query, reference_store=ref_store, catalog_store=cat_store
+    )
     paper_reader = PublishedPaperInputs(
         lake_market=lake_market,
         day=d1.isoformat(),
@@ -595,7 +607,7 @@ def test_multiday_panel_builder_pit_parity_etf_limits_and_industry_switch(
 def test_macro_regime_h41_walcl_and_erp_do_not_leak_same_day_pit(
     tmp_path: Path,
 ) -> None:
-    _store, query, writer = _seed_multiday_pit_lake(tmp_path)
+    _ref_store, _cat_store, query, writer = _seed_multiday_pit_lake(tmp_path)
     # Seed >= 6 trading days so idx >= _LIQ_MIN_DELTA_OBS (5) on Wed 5/13 .. Fri 5/15
     grid_days = [
         date(2026, 5, 6),
@@ -743,7 +755,7 @@ def test_macro_regime_h41_walcl_and_erp_do_not_leak_same_day_pit(
 def test_risk_profile_and_today_summary_holder_trade_window_parity(
     tmp_path: Path,
 ) -> None:
-    store, query, writer = _seed_multiday_pit_lake(tmp_path)
+    ref_store, cat_store, query, writer = _seed_multiday_pit_lake(tmp_path)
     as_of = date(2026, 5, 15)
     writer.write_partition(
         "eq_bars_daily",
@@ -802,8 +814,12 @@ def test_risk_profile_and_today_summary_holder_trade_window_parity(
         partition_key="all",
     )
     clock = QueryClock.post_close(as_of)
-    risk_svc = InstrumentRiskProfileQueryService(lake_query=query, control_store=store)
-    today_svc = TodaySummaryQueryService(lake_query=query, control_store=store)
+    risk_svc = InstrumentRiskProfileQueryService(
+        lake_query=query, reference_store=ref_store, catalog_store=cat_store
+    )
+    today_svc = TodaySummaryQueryService(
+        lake_query=query, reference_store=ref_store, catalog_store=cat_store
+    )
 
     p1 = risk_svc.get_risk_profile(1, clock=clock, window_days=30)
     p2 = risk_svc.get_risk_profile(2, clock=clock, window_days=30)
@@ -823,7 +839,9 @@ def test_risk_profile_and_today_summary_holder_trade_window_parity(
 
     # Also verify FactorPanelBuilder._attach_holder_reduce_mask covers active plan,
     # expired plan, non-reduction ("IN"), and degraded-mode unlock guard.
-    builder = FactorPanelBuilder(lake_query=query, control_store=store)
+    builder = FactorPanelBuilder(
+        lake_query=query, reference_store=ref_store, catalog_store=cat_store
+    )
     degraded: list[str] = []
     panel = builder.build_panel(
         PanelBuildRequest(

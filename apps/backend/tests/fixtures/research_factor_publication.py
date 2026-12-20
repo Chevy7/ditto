@@ -15,7 +15,7 @@ from ditto_application.processes.materialization.manifest_builder import (
 )
 from ditto_application.processes.materialization.types import DerivedInput
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_features.derived_types import (
     DerivedRole,
     DerivedSpec,
@@ -43,7 +43,7 @@ def publish_factor_run(
     del sources
     root = data_root / f"derived/artifacts/series/{derived_id}/v{version}"
     frame = pl.read_parquet(root / "2026.parquet")
-    store = container.get(StateControlStore)
+    store = container.get(ReferenceStore)
     writer = container.get(LakePartitionWriter)
     lake_market = container.get(LakeMarketReader)
 

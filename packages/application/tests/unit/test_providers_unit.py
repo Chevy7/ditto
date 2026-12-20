@@ -1,6 +1,7 @@
 """Tests for App 层 DI Provider 结构和容器集成."""
 
 import inspect
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, get_type_hints
 from unittest.mock import MagicMock
@@ -73,7 +74,12 @@ from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
 from ditto_data.sources.source import DataSources
-from ditto_platform.foundation import DataCache, Environment
+from ditto_platform.foundation import (
+    DataCache,
+    Environment,
+    SQLitePool,
+    WorkstationDatabase,
+)
 from ditto_platform.services.notification import AlertManager
 
 _secondary_mock = MagicMock(spec=SecondaryBarsSourceProtocol)
@@ -136,6 +142,26 @@ class _TestConfigProvider(Provider):
     def data_cache(self) -> DataCache[Any]:  # type: ignore[misc]
         """提供测试用内存缓存."""
         return DataCache(ttl_seconds=300, max_size=100)
+
+
+class _TestWorkstationStorageProvider(Provider):
+    """测试用 Workstation SQLite Provider — 替代 backend WorkstationStorageProvider."""
+
+    scope = Scope.APP
+
+    @provide
+    def sqlite_pool(self, settings: DataStoreSettings) -> Iterator[SQLitePool]:
+        database = settings.resolved_workstation_sqlite_path
+        database.parent.mkdir(parents=True, exist_ok=True)
+        pool = SQLitePool(str(database))
+        try:
+            yield pool
+        finally:
+            pool.close_all()
+
+    @provide
+    def workstation_database(self, sqlite_pool: SQLitePool) -> WorkstationDatabase:
+        return WorkstationDatabase(sqlite_pool)
 
 
 def _sources_provider() -> Provider:
@@ -519,6 +545,7 @@ class TestAppProviderIntegration:
 
         container = make_container(
             _TestConfigProvider(tmp_path),
+            _TestWorkstationStorageProvider(),
             QualityProvider(),
             _sources_provider(),
             _GoldenNoneProvider(),

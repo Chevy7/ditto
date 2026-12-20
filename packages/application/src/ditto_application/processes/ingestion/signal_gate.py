@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Final
 
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
-from ditto_data.state.control_store import StateControlStore
 from ditto_strategy.spec_v3.models import StrategySpecV3
 
 __all__ = [
@@ -166,7 +166,7 @@ def _is_dataset_ready_on_date(
     dataset_key: str,
     target_date: date,
     current_wave_statuses: Mapping[str, str],
-    control_store: StateControlStore,
+    catalog_store: LakeCatalogStore,
 ) -> bool:
     """
     Determine whether a Tier 1 dataset succeeded for ``target_date``.
@@ -183,10 +183,10 @@ def _is_dataset_ready_on_date(
         return current_status in {"success", "degraded"}
 
     spec = LAKE_DATASET_SPECS.get(dataset_key)
-    wm = control_store.get_watermark(dataset_key)
+    wm = catalog_store.get_watermark(dataset_key)
 
     if spec is not None and spec.wave in _CADENCE_FRESHNESS_DAYS:
-        recent_runs = control_store.list_ingestion_runs(
+        recent_runs = catalog_store.list_ingestion_runs(
             dataset_key=dataset_key, limit=1
         )
         if recent_runs and recent_runs[0].status in {
@@ -206,7 +206,7 @@ def _is_dataset_ready_on_date(
 
     is_post_close_dataset = spec is not None and spec.wave != "wave4"
     # Check latest persisted ingestion run for target_date first.
-    for run in control_store.list_ingestion_runs(
+    for run in catalog_store.list_ingestion_runs(
         dataset_key=dataset_key, limit=_DAILY_RUN_SCAN_LIMIT
     ):
         if run.target_date != target_date:
@@ -229,7 +229,7 @@ def _is_dataset_ready_on_date(
 def evaluate_cross_wave_signal_gate(
     *,
     target_date: date,
-    control_store: StateControlStore,
+    catalog_store: LakeCatalogStore,
     registered_datasets: frozenset[str],
     current_wave_statuses: Mapping[str, str],
     active_strategy_datasets: frozenset[str] = frozenset(),
@@ -257,7 +257,7 @@ def evaluate_cross_wave_signal_gate(
             dataset_key=ds,
             target_date=target_date,
             current_wave_statuses=current_wave_statuses,
-            control_store=control_store,
+            catalog_store=catalog_store,
         ):
             blocked_tier1.append(ds)
 
@@ -272,7 +272,7 @@ def evaluate_cross_wave_signal_gate(
             degraded_tier2_set.add(ds)
 
     # Also include Tier 2 datasets with failed / empty_suspect / optional_skip watermark
-    for wm in control_store.list_watermarks():
+    for wm in catalog_store.list_watermarks():
         if wm.dataset_key in tier1_set:
             continue
         if wm.dataset_key in current_wave_statuses:

@@ -199,7 +199,7 @@ class PrepareStrategyInputs:
         financials = financial_dependencies(compiled)
         include_classification = requires_classification(runtime)
         try:
-            start_day = self._lake_market.control_store.offset_trading_days(
+            start_day = self._lake_market.reference_store.offset_trading_days(
                 day, -warmup
             )
         except LookupError:
@@ -349,14 +349,14 @@ class PrepareStrategyInputs:
         if now < datetime.combine(day, time(15), _SHANGHAI):
             raise AppBuilderError(f"A-share session has not closed: {trade_date}")
 
-        wm = self._lake_market.control_store.get_watermark(primary_dataset)
+        wm = self._lake_market.catalog_store.get_watermark(primary_dataset)
         if (
             wm is None
             or wm.latest_business_date is None
             or wm.latest_business_date < day
         ):
             raise AppBuilderError(f"no Lake v2 execution coverage for {trade_date}")
-        checksums = self._lake_market.control_store.latest_partition_checksums(
+        checksums = self._lake_market.catalog_store.latest_partition_checksums(
             primary_dataset
         )
         publication = EodPublishedInputs(

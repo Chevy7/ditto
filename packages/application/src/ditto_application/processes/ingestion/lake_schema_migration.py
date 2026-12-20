@@ -30,6 +30,7 @@ from typing import Any, Final, Literal
 
 import orjson
 import polars as pl
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.contracts import (
     build_parquet_lineage_metadata,
     validate_parquet_lineage_metadata,
@@ -43,7 +44,7 @@ from ditto_data.lake.layout import (
 )
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import get_lake_schema, validate_and_align_frame
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.reference.store import ReferenceStore
 
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
@@ -1451,7 +1452,8 @@ def _run_inline_doctor(
     """Run ``DataLakeDoctorV2`` inline and raise if any Parquet errors exist."""
     doctor_report = DataLakeDoctorV2(
         lake_reader=LakePartitionReader(lake_root),
-        control_store=StateControlStore(resolved_root),
+        catalog_store=LakeCatalogStore(resolved_root),
+        reference_store=ReferenceStore(resolved_root),
     ).run()
     if not doctor_report.ok or doctor_report.parquet_errors:
         msg = (

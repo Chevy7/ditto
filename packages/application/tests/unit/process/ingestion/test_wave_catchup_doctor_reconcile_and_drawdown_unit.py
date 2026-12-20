@@ -31,17 +31,19 @@ from ditto_apps.jobs.scheduler import (
     SchedulerOptions,
     WaveExecutionOutcome,
 )
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.contracts import build_parquet_lineage_metadata
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import LAKE_SCHEMAS
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 
-def _seed_calendar(store: StateControlStore, start: date, end: date) -> None:
+def _seed_calendar(store: ReferenceStore, start: date, end: date) -> None:
     days: list[tuple[date, bool]] = []
     cur = start
     while cur <= end:
@@ -55,10 +57,15 @@ def test_t22_weekly_and_monthly_wakeup_catchup_and_non_core_wave1_unblock(
     tmp_path: Path,
 ) -> None:
     """Weekend sleep catches weekly/monthly; non-core wave1 still allows wave2."""
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     # 2026-06-06 is the first Saturday of June 2026!
-    _seed_calendar(store, date(2026, 6, 1), date(2026, 6, 15))
-    probe = WaveCatchupProbe(store)
+    _seed_calendar(ref_store, date(2026, 6, 1), date(2026, 6, 15))
+    probe = WaveCatchupProbe(
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        state_root=tmp_path / "state",
+    )
 
     assert WAVE_DEFINITIONS["weekly"].schedule_time_shanghai == "Sat 07:00"
     assert "macro_us_indicators_pit" in WAVE_DEFINITIONS["weekly"].datasets
@@ -118,10 +125,11 @@ def test_t22_wave_scheduler_selective_retry_skips_already_succeeded_tables(
     tmp_path: Path,
 ) -> None:
     """Retry of partially failed wave skips already-ready datasets on target_date."""
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     day = date(2026, 6, 12)
-    _seed_calendar(store, date(2026, 6, 1), date(2026, 6, 30))
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    _seed_calendar(ref_store, date(2026, 6, 1), date(2026, 6, 30))
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=cat_store)
     reader = LakePartitionReader(tmp_path / "lake")
 
     call_counts = {"idx_bars_daily": 0, "idx_valuation_daily": 0}
@@ -169,7 +177,8 @@ def test_t22_wave_scheduler_selective_retry_skips_already_succeeded_tables(
         )
 
     scheduler = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={
@@ -195,9 +204,10 @@ def test_t22_doctor_reconcile_catalog_repairs_drifted_checksum_and_watermark(
     tmp_path: Path,
 ) -> None:
     """Doctor --reconcile-catalog repairs drifted checksums and watermarks."""
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root)
 
     df = pl.DataFrame(
@@ -230,7 +240,9 @@ def test_t22_doctor_reconcile_catalog_repairs_drifted_checksum_and_watermark(
         metadata=build_parquet_lineage_metadata("idx_bars_daily"),
     )
 
-    doctor = DataLakeDoctorV2(lake_reader=reader, control_store=store)
+    doctor = DataLakeDoctorV2(
+        lake_reader=reader, reference_store=ref_store, catalog_store=cat_store
+    )
     before = doctor.run()
     assert before.ok is False
     assert len(before.parquet_errors) >= 1
@@ -238,7 +250,7 @@ def test_t22_doctor_reconcile_catalog_repairs_drifted_checksum_and_watermark(
     after = doctor.run(reconcile_catalog=True)
     assert after.ok is True
     assert not after.parquet_errors
-    wm = store.get_watermark("idx_bars_daily")
+    wm = cat_store.get_watermark("idx_bars_daily")
     assert wm is not None
     assert wm.latest_business_date == date(2026, 6, 12)
     assert wm.row_count == 2
@@ -267,9 +279,10 @@ def test_t23_etf_dividend_backtest_loader_strictly_filters_implemented_only(
     tmp_path: Path,
 ) -> None:
     """load_lake_cash_dividends(asset_class='etf') ignores non-'实施' proposals."""
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store, date(2026, 6, 1), date(2026, 6, 30))
-    store.upsert_instruments(
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    _seed_calendar(ref_store, date(2026, 6, 1), date(2026, 6, 30))
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=2001,
@@ -281,7 +294,7 @@ def test_t23_etf_dividend_backtest_loader_strictly_filters_implemented_only(
             )
         ]
     )
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=cat_store)
     div_df = pl.DataFrame(
         {
             "instrument_id": [2001, 2001],
@@ -298,11 +311,13 @@ def test_t23_etf_dividend_backtest_loader_strictly_filters_implemented_only(
 
     lake_query = LakeQueryService(
         cache=LakeHotCache(
-            reader=LakePartitionReader(tmp_path / "lake"), control_store=store
+            reader=LakePartitionReader(tmp_path / "lake"), catalog_store=cat_store
         ),
-        control_store=store,
+        reference_store=ref_store,
     )
-    market = LakeMarketReader(lake_query=lake_query, control_store=store)
+    market = LakeMarketReader(
+        lake_query=lake_query, reference_store=ref_store, catalog_store=cat_store
+    )
     dists = load_lake_cash_dividends(
         market,
         asset_class="etf",
@@ -327,10 +342,11 @@ def test_review_regressions_pledge_filter_etf_preopen_doctor_forward_and_alerts(
     from ditto_application.queries._lake_v2_helpers import resolve_lagged_etf_premium
     from ditto_application.queries.pledge_history import read_pledge_history
 
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store, date(2026, 6, 1), date(2026, 6, 30))
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    _seed_calendar(ref_store, date(2026, 6, 1), date(2026, 6, 30))
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root)
 
     # #2: margin_eligible rows in eq_margin_daily MUST NOT pollute read_pledge_history!
@@ -364,10 +380,12 @@ def test_review_regressions_pledge_filter_etf_preopen_doctor_forward_and_alerts(
         partition_key="2026",
     )
     lake_query = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
     )
-    market = LakeMarketReader(lake_query=lake_query, control_store=store)
+    market = LakeMarketReader(
+        lake_query=lake_query, reference_store=ref_store, catalog_store=cat_store
+    )
     pledge_hist = read_pledge_history(
         market, 101, QueryClock.pre_open(date(2026, 6, 16))
     )
@@ -436,10 +454,12 @@ def test_review_regressions_pledge_filter_etf_preopen_doctor_forward_and_alerts(
         part_path,
         metadata=build_parquet_lineage_metadata("etf_bars_nav_daily"),
     )
-    doctor = DataLakeDoctorV2(lake_reader=reader, control_store=store)
+    doctor = DataLakeDoctorV2(
+        lake_reader=reader, reference_store=ref_store, catalog_store=cat_store
+    )
     reconcile_res = doctor.reconcile_catalog()
     assert "etf_bars_nav_daily" in reconcile_res.repaired_datasets
-    wm = store.get_watermark("etf_bars_nav_daily")
+    wm = cat_store.get_watermark("etf_bars_nav_daily")
     assert wm is not None
     assert wm.latest_business_date == date(2026, 6, 12)
 
@@ -500,19 +520,22 @@ def test_edge_branches_wave_scheduler_doctor_corrupt_and_helpers(
     ) == (None, None)
 
     # doctor reconcile handles corrupt parquet gracefully (records error)
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     lake_root = tmp_path / "lake"
     corrupt_path = lake_root / "idx" / "bars_daily" / "2026.parquet"
     corrupt_path.parent.mkdir(parents=True, exist_ok=True)
     corrupt_path.write_bytes(b"not-a-valid-parquet-file")
     reader = LakePartitionReader(lake_root)
-    doctor = DataLakeDoctorV2(lake_reader=reader, control_store=store)
+    doctor = DataLakeDoctorV2(
+        lake_reader=reader, reference_store=ref_store, catalog_store=cat_store
+    )
     res = doctor.reconcile_catalog()
     assert len(res.errors) == 1
     assert "idx_bars_daily/2026" in res.errors[0]
 
     # wave_scheduler hooks.refetch_instrument & _load_dividend_ex_dates_for_gate(etf)
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     writer.write_partition(
         "etf_dividend_events",
         pl.DataFrame(
@@ -530,7 +553,8 @@ def test_edge_branches_wave_scheduler_doctor_corrupt_and_helpers(
         partition_key="all",
     )
     sched = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={},

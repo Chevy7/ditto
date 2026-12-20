@@ -244,7 +244,7 @@ def _lake_dataset_snapshots(
         )
         for dataset_key in _LAKE_CONTEXT_DATASETS
         if _watermark_usable_for_window(
-            lake_market.control_store.get_watermark(dataset_key),
+            lake_market.catalog_store.get_watermark(dataset_key),
             dataset_key=dataset_key,
             through=through,
         )

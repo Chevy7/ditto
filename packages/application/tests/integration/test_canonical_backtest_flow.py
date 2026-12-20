@@ -148,16 +148,18 @@ def _seed_backtest_lake(
     name: str = "bt_lake",
 ) -> LakeV2Fixture:
     fx = build_lake_fixture(tmp_path, name=name)
-    open_days = seed_weekday_calendar(fx.store, date(2025, 7, 1), date(2026, 3, 1))
+    open_days = seed_weekday_calendar(
+        fx.reference_store, date(2025, 7, 1), date(2026, 3, 1)
+    )
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [1_000_001, 1_000_002],
         asset_class="stock",
         list_dates={1_000_001: date(2015, 1, 1), 1_000_002: date(2015, 1, 1)},
         ts_codes={1_000_001: "000001.SZ", 1_000_002: "600000.SH"},
     )
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [3_000_300],
         asset_class="index",
         list_dates={3_000_300: date(2005, 1, 1)},

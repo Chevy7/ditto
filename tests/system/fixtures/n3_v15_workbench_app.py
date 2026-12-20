@@ -19,13 +19,16 @@ from pathlib import Path
 import orjson
 import polars as pl
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
+from ditto_apps.registry.infra.workstation_storage import (
+    initialize_workstation_storage,
+)
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_execution.contracts import (
     ResearchStudyDraftRecord,
     SignalExecutionPlanRecord,
 )
-from ditto_execution.di.storage import initialize_execution_storage
 from ditto_execution.paper.session import (
     PaperAutoFollowBinding,
     PaperSession,
@@ -39,6 +42,7 @@ from ditto_execution.storage.sqlite.research_workspace import (
 )
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
@@ -177,7 +181,7 @@ _STOCKS: tuple[tuple[int, str, str, str, str, str, str, float, float], ...] = (
 _IND_CODE = {"银行": "801780.SI", "食品饮料": "801120.SI", "电子": "801080.SI"}
 
 
-def _seed_calendar(store: StateControlStore) -> list[date]:
+def _seed_calendar(store: ReferenceStore) -> list[date]:
     days: list[tuple[date, bool]] = []
     open_days: list[date] = []
     cur = date(2025, 11, 3)
@@ -205,7 +209,7 @@ def _write_yearly(
 
 
 def _seed_lake(
-    store: StateControlStore,
+    store: ReferenceStore,
     writer: LakePartitionWriter,
     open_days: list[date],
 ) -> list[date]:
@@ -976,7 +980,7 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
     trading_db = state_root / "workstation/workstation.sqlite"
     trading_db.parent.mkdir(parents=True, exist_ok=True)
     pool = SQLitePool(str(trading_db))
-    initialize_execution_storage(pool)
+    initialize_workstation_storage(pool)
     pool.close_all()
 
     now = datetime(2026, 6, 5, 9, 0, tzinfo=UTC)
@@ -1223,10 +1227,11 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
 def _seed(root: Path) -> None:
     state = root / "state"
     create_fresh_runtime(state)
-    store = StateControlStore(state)
-    writer = LakePartitionWriter(lake_root=state / "lake", control_store=store)
-    open_days = _seed_calendar(store)
-    active_days = _seed_lake(store, writer, open_days)
+    ref_store = ReferenceStore(state)
+    catalog_store = LakeCatalogStore(state)
+    writer = LakePartitionWriter(lake_root=state / "lake", catalog_store=catalog_store)
+    open_days = _seed_calendar(ref_store)
+    active_days = _seed_lake(ref_store, writer, open_days)
     _seed_strategies_screeners_and_signals(state)
     _seed_backtest_runs(state, active_days, root / "artifacts")
     _seed_trading_and_research_sqlite(state)

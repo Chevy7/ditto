@@ -24,11 +24,14 @@ from ditto_application.processes.portfolio.signal_plans import (
 from ditto_application.queries.account_ledger import AccountLedgerQuery
 from ditto_apps.openapi_contract import create_openapi_app, iter_api_routes
 from ditto_apps.registry.container import make_async_app_container
+from ditto_apps.registry.infra.workstation_storage import (
+    initialize_workstation_storage,
+)
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.state.control_store import StateControlStore
-from ditto_execution.di.storage import initialize_execution_storage
+from ditto_data.reference.store import ReferenceStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
 from ditto_kernel.identity import InstrumentId
@@ -71,7 +74,7 @@ def _make_client(
     tmp_path: Path,
 ) -> tuple[TestClient, SQLitePool, SqliteAccountEventJournal]:
     pool = SQLitePool(str(tmp_path / "trading.sqlite"))
-    initialize_execution_storage(pool)
+    initialize_workstation_storage(pool)
     client = SQLiteClient(pool)
     journal = SqliteAccountEventJournal(client, ensure_schema=False)
     plan_store = SqliteSignalExecutionPlanStore(client, ensure_schema=False)
@@ -117,11 +120,13 @@ def _make_client(
         )
     )
 
-    control_store = StateControlStore(tmp_path / "state")
+    state_root = tmp_path / "state"
+    ref_store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
     reader = LakePartitionReader(tmp_path / "lake")
     lake_query = LakeQueryService(
-        control_store=control_store,
-        cache=LakeHotCache(reader=reader, control_store=control_store),
+        reference_store=ref_store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
     )
     adapter = ManualAccountCommandLedgerAdapter(manual_handler, journal=journal)
     plan_service = SignalExecutionPlanService(
@@ -133,7 +138,7 @@ def _make_client(
         plan_store=plan_store,
         account_journal=journal,
         lake_query=lake_query,
-        control_store=control_store,
+        reference_store=ref_store,
     )
     ledger_query = AccountLedgerQuery(journal=journal)
 
@@ -505,7 +510,7 @@ def test_signal_plan_book_and_undo_failure_roll_back_ledger_atomically(
 
     pool = SQLitePool(str(tmp_path / "atomic.sqlite"))
     try:
-        initialize_execution_storage(pool)
+        initialize_workstation_storage(pool)
         client = SQLiteClient(pool)
         journal = SqliteAccountEventJournal(client, ensure_schema=False)
 
@@ -705,7 +710,7 @@ def test_signal_plan_concurrent_confirm_and_undo_prevents_leg_resurrection(
 
     pool = SQLitePool(str(tmp_path / "race.sqlite"))
     try:
-        initialize_execution_storage(pool)
+        initialize_workstation_storage(pool)
         client = SQLiteClient(pool)
         journal = SqliteAccountEventJournal(client, ensure_schema=False)
         manual_handler = _seed_manual_holding_for_plan_race(journal)

@@ -18,7 +18,7 @@ class TestCheckDataQualityHandler:
         self,
         *,
         engine: MagicMock | None = None,
-        control_store: MagicMock | None = None,
+        catalog_store: MagicMock | None = None,
     ) -> tuple:
         """构建 CheckDataQualityHandler 及其 mock 依赖."""
         from ditto_application.commands.quality_check import (
@@ -33,9 +33,9 @@ class TestCheckDataQualityHandler:
             )
 
         handler = CheckDataQualityHandler(
-            engine=mock_engine, control_store=control_store
+            engine=mock_engine, catalog_store=catalog_store
         )
-        return handler, mock_engine, control_store
+        return handler, mock_engine, catalog_store
 
     def test_handle_delegates_to_engine(self) -> None:
         """Handler 将 command 参数委托给 QualityEngine.check."""
@@ -126,7 +126,7 @@ class TestCheckDataQualityHandler:
         }
 
     def test_quarantine_writer_called_on_issues(self) -> None:
-        """有 issue 时 control_store.record_dq_anomaly 被调用."""
+        """有 issue 时 catalog_store.record_dq_anomaly 被调用."""
         from ditto_data.quality.quality_types import DQIssue, DQLevel, DQSeverity
 
         mock_engine = MagicMock()
@@ -149,7 +149,7 @@ class TestCheckDataQualityHandler:
         )
         mock_store = MagicMock()
 
-        handler, _, _ = self._make_handler(engine=mock_engine, control_store=mock_store)
+        handler, _, _ = self._make_handler(engine=mock_engine, catalog_store=mock_store)
         df = pl.DataFrame({"a": [1]})
 
         from ditto_application.contracts import CheckDataQualityCommand
@@ -160,7 +160,7 @@ class TestCheckDataQualityHandler:
         mock_store.record_dq_anomaly.assert_called_once()
 
     def test_no_quarantine_writer_skips_gracefully(self) -> None:
-        """无 control_store 时不报错."""
+        """无 catalog_store 时不报错."""
         from ditto_data.quality.quality_types import DQIssue, DQLevel, DQSeverity
 
         mock_engine = MagicMock()
@@ -179,7 +179,7 @@ class TestCheckDataQualityHandler:
             ],
         )
 
-        handler, _, _ = self._make_handler(engine=mock_engine, control_store=None)
+        handler, _, _ = self._make_handler(engine=mock_engine, catalog_store=None)
         df = pl.DataFrame({"a": [1]})
 
         from ditto_application.contracts import CheckDataQualityCommand

@@ -25,6 +25,11 @@ from ditto_application.queries.system_data_health import (
     DATASET_AFFECTED_USES,
     SystemDataHealthQueryService,
 )
+from ditto_data.catalog.lake_catalog_store import (
+    IngestionRunInput,
+    LakeCatalogStore,
+    LakeCommitRecord,
+)
 from ditto_data.di.lake_v2 import LakeV2DataProvider
 from ditto_data.ingestion.guards import (
     EmptySuspectError,
@@ -35,7 +40,8 @@ from ditto_data.ingestion.guards import (
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupPolicy,
     WorkstationBackupService,
@@ -89,12 +95,12 @@ def _sample_cn_bond(day: date) -> pl.DataFrame:
 def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path)
-    store.upsert_trading_calendar(
+    ref_store, cat_store = ReferenceStore(tmp_path), LakeCatalogStore(tmp_path)
+    ref_store.upsert_trading_calendar(
         "SSE", [(date(2026, 6, 4), True), (date(2026, 6, 5), True)]
     )
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     backup = WorkstationBackupService(
         tmp_path,
         policy=WorkstationBackupPolicy(min_free_bytes=0),
@@ -121,7 +127,7 @@ def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
                     max_attempts=1,
                     backoff_seconds=0.0,
                 ),
-                control_store=store,
+                catalog_store=cat_store,
             )
         return WaveTaskPayload(
             frame=pl.DataFrame(
@@ -147,7 +153,8 @@ def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
         )
 
     scheduler = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         backup_service=_run_core_ditto_backup,
         task_handlers={
@@ -196,18 +203,18 @@ def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
     # Wave 1: equity_daily_basic fails; sibling tables must still succeed.
     wave1 = scheduler.run_wave("wave1", target_date=date(2026, 6, 5))
     assert "eq_valuation_daily" in wave1.failed_datasets
-    wm_eq = store.get_watermark("eq_bars_daily")
+    wm_eq = cat_store.get_watermark("eq_bars_daily")
     assert wm_eq is not None
     assert wm_eq.latest_business_date == date(2026, 6, 5)
-    wm_basic = store.get_watermark("eq_valuation_daily")
+    wm_basic = cat_store.get_watermark("eq_valuation_daily")
     assert wm_basic is not None
     assert wm_basic.status == "empty_suspect"
     assert wm_basic.source == "fuyao_fallback"
     # Guard already recorded -> scheduler must NOT duplicate dq_anomalies or runs!
-    basic_anomalies = store.list_dq_anomalies(dataset_key="eq_valuation_daily")
+    basic_anomalies = cat_store.list_dq_anomalies(dataset_key="eq_valuation_daily")
     assert len(basic_anomalies) == 1
     assert basic_anomalies[0].severity == "L1_REJECT_WRITE"
-    basic_runs = store.list_ingestion_runs(dataset_key="eq_valuation_daily")
+    basic_runs = cat_store.list_ingestion_runs(dataset_key="eq_valuation_daily")
     assert len(basic_runs) == 1
 
     # Recovery rerun: once equity_daily_basic succeeds, wave1 latest_status recovers!
@@ -216,7 +223,9 @@ def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
     assert wave1_recover.failed_datasets == ()
     fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path / "state")
     health_svc = SystemDataHealthQueryService(
-        control_store=store, fallback_guard=fallback_guard
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        fallback_guard=fallback_guard,
     )
     health_after_recover = health_svc.get_data_health()
     wave1_summary = next(w for w in health_after_recover.waves if w.wave == "wave1")
@@ -236,7 +245,8 @@ def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
         )
 
     scheduler_direct = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         backup_service=_run_core_ditto_backup,
         task_handlers={"idx_bars_daily": _direct_empty},
@@ -244,7 +254,7 @@ def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
     scheduler_direct.run_single_dataset(
         "idx_bars_daily", target_date=date(2026, 6, 5), wave="wave1"
     )
-    idx_anomalies = store.list_dq_anomalies(dataset_key="idx_bars_daily")
+    idx_anomalies = cat_store.list_dq_anomalies(dataset_key="idx_bars_daily")
     assert len(idx_anomalies) == 1
     assert idx_anomalies[0].severity == "L1_REJECT_WRITE"
 
@@ -263,12 +273,13 @@ def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
 def test_operator_actions_date_range_refetch_and_doctor_checksum_detection(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path)
-    store.upsert_trading_calendar(
+    ref_store = ReferenceStore(tmp_path)
+    cat_store = LakeCatalogStore(tmp_path)
+    ref_store.upsert_trading_calendar(
         "SSE", [(date(2026, 6, 4), True), (date(2026, 6, 5), True)]
     )
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
     backup = WorkstationBackupService(
         tmp_path,
@@ -276,7 +287,8 @@ def test_operator_actions_date_range_refetch_and_doctor_checksum_detection(
     )
     fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path)
     scheduler = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         backup_service=lambda: backup.backup(profile="core", dbs=("reference",)),
         task_handlers={
@@ -289,7 +301,10 @@ def test_operator_actions_date_range_refetch_and_doctor_checksum_detection(
         },
     )
     doctor = DataLakeDoctorV2(
-        lake_reader=reader, control_store=store, backup_service=backup
+        lake_reader=reader,
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        backup_service=backup,
     )
     actions = SystemV2OperatorActions(
         wave_scheduler=scheduler,
@@ -342,16 +357,20 @@ def test_operator_actions_date_range_refetch_and_doctor_checksum_detection(
 def test_bootstrap_v2_resumes_and_never_checkpoints_empty_partitions(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
     backup = WorkstationBackupService(
         tmp_path,
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
     doctor = DataLakeDoctorV2(
-        lake_reader=reader, control_store=store, backup_service=backup
+        lake_reader=reader,
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        backup_service=backup,
     )
 
     fetched_years: list[tuple[str, int]] = []
@@ -364,7 +383,8 @@ def test_bootstrap_v2_resumes_and_never_checkpoints_empty_partitions(
         return _sample_equity_daily(date(year, 6, 5))
 
     bootstrap = DataLakeBootstrapV2(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         doctor=doctor,
         sources=BootstrapSources(
@@ -391,7 +411,7 @@ def test_bootstrap_v2_resumes_and_never_checkpoints_empty_partitions(
     # First run writes 2024, gets empty frame for 2025 -> 2025 MUST NOT be checkpointed!
     first_report = bootstrap.run(start_year=2024, end_year=2025)
     assert first_report.completed_partitions == 1
-    assert store.load_bootstrap_checkpoint() == {"eq_bars_daily:2024"}
+    assert cat_store.load_bootstrap_checkpoint() == {"eq_bars_daily:2024"}
 
     # Second run skips 2024 and retries 2025 once upstream recovers!
     return_empty_2025 = False
@@ -415,14 +435,14 @@ def test_di_provider_state_paths_match_cli_layout(tmp_path: Path) -> None:
     provider = LakeV2DataProvider()
     app_provider = AppLakeV2Provider()
     data_root = tmp_path / "data_root"
-    store = provider.state_control_store(data_root)
-    backup = app_provider.workstation_backup_service(
-        store, DataStoreSettings(data_root=data_root)
-    )
-    fallback = provider.fallback_guard(data_root)
+    settings = DataStoreSettings(data_root=data_root)
+    ref_store = provider.reference_store(settings)
+    cat_store = provider.lake_catalog_store(settings)
+    backup = app_provider.workstation_backup_service(ref_store, cat_store, settings)
+    fallback = provider.fallback_guard(settings)
 
-    assert store.reference_db_path == data_root / "reference" / "reference.sqlite"
-    assert store.catalog_db_path == data_root / "catalog" / "lake_catalog.sqlite"
+    assert ref_store.db_path == data_root / "reference" / "reference.sqlite"
+    assert cat_store.db_path == data_root / "catalog" / "lake_catalog.sqlite"
     assert backup.backup_dir == data_root / "backups" / "workstation"
     assert fallback.state_path == data_root / "runtime" / "fallback_source_state.json"
 
@@ -443,7 +463,8 @@ def test_doctor_v2_fails_closed_when_latest_workstation_backup_receipt_failed(
         used: int
         free: int
 
-    store = StateControlStore(tmp_path)
+    ref_store = ReferenceStore(tmp_path)
+    cat_store = LakeCatalogStore(tmp_path)
     reader = LakePartitionReader(lake_root=tmp_path / "data" / "lake")
     backup = WorkstationBackupService(
         tmp_path,
@@ -453,7 +474,10 @@ def test_doctor_v2_fails_closed_when_latest_workstation_backup_receipt_failed(
         backup.backup(profile="core", dbs=("reference",))
 
     doctor = DataLakeDoctorV2(
-        lake_reader=reader, control_store=store, backup_service=backup
+        lake_reader=reader,
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        backup_service=backup,
     )
     report = doctor.run()
     assert report.ok is False
@@ -473,12 +497,16 @@ def test_doctor_v2_reports_invalid_backup_for_corrupt_sqlite_and_missing_manifes
     import json
     import tarfile
 
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     reader = LakePartitionReader(lake_root=tmp_path / "data" / "lake")
     backup = WorkstationBackupService(tmp_path)
     backup.backup_dir.mkdir(parents=True, exist_ok=True)
     doctor = DataLakeDoctorV2(
-        lake_reader=reader, control_store=store, backup_service=backup
+        lake_reader=reader,
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        backup_service=backup,
     )
 
     def _write_archive(name: str, files_map: dict[str, bytes]) -> Path:
@@ -542,7 +570,7 @@ def test_doctor_v2_reports_invalid_backup_for_corrupt_sqlite_and_missing_manifes
                     "combined_logical_sha256": "sha256:x",
                 }
             ).encode("utf-8"),
-            "dbs/ditto.sqlite": store.db_path.read_bytes(),
+            "dbs/ditto.sqlite": ref_store.db_path.read_bytes(),
         },
     )
     report2 = doctor.run()
@@ -555,49 +583,58 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     tmp_path: Path,
 ) -> None:
     """Cover unknown dataset, optional_skip, callback failure, and AppLakeV2Provider."""
-    from typing import cast
+    from typing import Any, cast
 
     from ditto_application.lake_market import LakeMarketReader
     from ditto_application.processes.execution.wave2_signal_automation import (
         Wave2EodSignalAutomation,
     )
-    from ditto_application.providers_lake_v2 import AppLakeV2Provider
+    from ditto_application.providers_lake_v2 import (
+        AppLakeV2Provider,
+        WaveSchedulerSignalContext,
+    )
     from ditto_application.queries.metadata import MetadataQueryFacade
     from ditto_data.config import DataSourceSettings, DataStoreSettings
     from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 
     provider = LakeV2DataProvider()
-    data_root = tmp_path / "data_root"
-    store = provider.state_control_store(data_root)
-    reader = provider.lake_partition_reader(data_root)
-    cache = provider.lake_hot_cache(reader, store)
-    writer = provider.lake_partition_writer(data_root, store)
-    lake_query = provider.lake_query_service(cache, store)
-    fallback = provider.fallback_guard(data_root)
+    settings = DataStoreSettings(data_root=tmp_path / "data_root")
+    ref_store, cat_store = (
+        provider.reference_store(settings),
+        provider.lake_catalog_store(settings),
+    )
+    reader = provider.lake_partition_reader(settings)
+    cache = provider.lake_hot_cache(reader, cat_store)
+    writer = provider.lake_partition_writer(settings, cat_store)
+    lake_query = provider.lake_query_service(cache, ref_store)
+    fallback = provider.fallback_guard(settings)
     bond = provider.cn_bond_yield_provider()
     assert isinstance(bond, CnBondYieldProvider)
 
     app_provider = AppLakeV2Provider()
-    backup = app_provider.workstation_backup_service(
-        store, DataStoreSettings(data_root=data_root)
-    )
-    lake_market = app_provider.lake_market_reader(lake_query, store)
+    backup = app_provider.workstation_backup_service(ref_store, cat_store, settings)
+    lake_market = app_provider.lake_market_reader(lake_query, ref_store, cat_store)
     assert isinstance(lake_market, LakeMarketReader)
-    doc = app_provider.data_lake_doctor(reader, store, backup)
+    doc = app_provider.data_lake_doctor(reader, ref_store, cat_store, backup)
     wave_sources = app_provider.wave_scheduler_sources(
         bond, DataSourceSettings(), fallback
     )
     sched = app_provider.data_lake_wave_scheduler(
-        store,
+        ref_store,
+        cat_store,
         writer,
         reader,
         backup,
         wave_sources,
-        cast(Wave2EodSignalAutomation, object()),
+        WaveSchedulerSignalContext(
+            eod_signal_automation=cast(Wave2EodSignalAutomation, object()),
+            strategy_store=cast(Any, object()),
+            signal_store=cast(Any, object()),
+        ),
     )
     _ = app_provider.system_v2_operator_actions(sched, doc, backup, fallback)
     _ = app_provider.system_data_health_query(
-        store, fallback, DataSourceSettings(), reader
+        ref_store, cat_store, fallback, DataSourceSettings(), reader
     )
     _ = app_provider.watchlist_quotes_query(
         lake_market,
@@ -613,7 +650,8 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
         raise RuntimeError(msg)
 
     edge_sched = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         backup_service=backup,
         task_handlers={
@@ -652,7 +690,8 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
 
     # Bootstrap non-yearly ("all") dataset + reset_checkpoint + inverted years
     bootstrap = DataLakeBootstrapV2(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         doctor=doc,
         sources=BootstrapSources(
@@ -681,18 +720,22 @@ def test_bootstrap_v2_partitions_financial_raw_by_f_ann_date_year(
     from ditto_data.quality.lake_dq_gate import LakeDQGateService
     from ditto_kernel.query_clock import QueryClock
 
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    lake_query = LakeQueryService(cache=cache, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    lake_query = LakeQueryService(cache=cache, reference_store=ref_store)
     backup = WorkstationBackupService(
         tmp_path,
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
     doctor = DataLakeDoctorV2(
-        lake_reader=reader, control_store=store, backup_service=backup
+        lake_reader=reader,
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        backup_service=backup,
     )
 
     def _fetch_fin(dataset_key: str, year: int) -> pl.DataFrame:
@@ -721,10 +764,11 @@ def test_bootstrap_v2_partitions_financial_raw_by_f_ann_date_year(
         )
 
     bootstrap = DataLakeBootstrapV2(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         doctor=doctor,
-        dq_gate=LakeDQGateService(control_store=store),
+        dq_gate=LakeDQGateService(catalog_store=cat_store),
         sources=BootstrapSources(
             calendar_fetcher=lambda: [
                 (date(2024, 4, 19), True),
@@ -770,11 +814,12 @@ def test_wave_scheduler_passes_prior_day_frame_to_dq_gate_for_cross_day_adj_scan
     tmp_path: Path,
 ) -> None:
     """Wave1 single-day ingestion catches adj_factor reset via prior_frame."""
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     d1, d2 = date(2026, 6, 4), date(2026, 6, 5)
-    store.upsert_trading_calendar("SSE", [(d1, True), (d2, True)])
+    ref_store.upsert_trading_calendar("SSE", [(d1, True), (d2, True)])
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
 
     def _day_bars(day: date) -> WaveTaskPayload:
@@ -809,7 +854,8 @@ def test_wave_scheduler_passes_prior_day_frame_to_dq_gate_for_cross_day_adj_scan
         return WaveTaskPayload(frame=df, partition_key="2026")
 
     scheduler = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={"eq_bars_daily": _day_bars},
@@ -831,7 +877,7 @@ def test_wave_scheduler_passes_prior_day_frame_to_dq_gate_for_cross_day_adj_scan
     )
     assert status_by_id[1] == "SUSPECT_JUMP"
     assert status_by_id[2] == "OK"
-    anomalies = store.list_instrument_dq_anomalies(1, disposition="quarantined")
+    anomalies = cat_store.list_instrument_dq_anomalies(1, disposition="quarantined")
     assert any(row["rule_code"] == "ADJ_SUSPECT_JUMP" for row in anomalies)
 
 
@@ -839,10 +885,13 @@ def test_system_data_health_degrades_when_trading_calendar_unseeded(
     tmp_path: Path,
 ) -> None:
     """Empty lake and unseeded calendar must never report overall_status='healthy'."""
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path / "state")
     health_svc = SystemDataHealthQueryService(
-        control_store=store, fallback_guard=fallback_guard
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        fallback_guard=fallback_guard,
     )
 
     unseeded = health_svc.get_data_health()
@@ -862,7 +911,7 @@ def test_system_data_health_degrades_when_trading_calendar_unseeded(
     assert all(u.status == "not_initialized" for u in unseeded.use_readiness)
 
     # Calendar seeded alone with 26 pending tables MUST still stay degraded!
-    store.upsert_trading_calendar("SSE", [(date(2026, 12, 16), True)])
+    ref_store.upsert_trading_calendar("SSE", [(date(2026, 12, 16), True)])
     cal_only = health_svc.get_data_health()
     assert cal_only.service_alive is True
     assert cal_only.lake_initialized is False
@@ -876,19 +925,20 @@ def test_system_data_health_use_readiness_transitions_partial_ready_and_blocked(
     tmp_path: Path,
 ) -> None:
     """Use-level readiness tracks partial lake, full core readiness, and core blocks."""
-    from ditto_data.state.control_store import IngestionRunInput, LakeCommitRecord
-
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     day = date(2026, 6, 5)
-    store.upsert_trading_calendar("SSE", [(day, True)])
+    ref_store.upsert_trading_calendar("SSE", [(day, True)])
     fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path / "state")
     health_svc = SystemDataHealthQueryService(
-        control_store=store, fallback_guard=fallback_guard
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        fallback_guard=fallback_guard,
     )
 
     def _seed_ready(dataset_key: str) -> None:
         spec = LAKE_DATASET_SPECS[dataset_key]
-        store.commit_lake_write(
+        cat_store.commit_lake_write(
             LakeCommitRecord(
                 dataset_key=dataset_key,
                 partition_key=str(day.year) if spec.partitioned_by_year else "all",
@@ -931,7 +981,7 @@ def test_system_data_health_use_readiness_transitions_partial_ready_and_blocked(
         "idx_valuation_daily",
     ):
         _seed_ready(ds)
-    store.record_ingestion_run(
+    cat_store.record_ingestion_run(
         IngestionRunInput(
             wave="wave2",
             dataset_key="eq_chip_dist_daily",
@@ -961,7 +1011,7 @@ def test_system_data_health_use_readiness_transitions_partial_ready_and_blocked(
     fallback_guard.set_enabled(False, reason="recovered")
 
     # 4. Core dataset failure -> critical & dependent uses blocked with refetch action
-    store.record_ingestion_run(
+    cat_store.record_ingestion_run(
         IngestionRunInput(
             wave="wave1",
             dataset_key="eq_bars_daily",
@@ -987,13 +1037,16 @@ def test_wave_scheduler_empty_suspect_retries_and_baseline_drop_guard(
     tmp_path: Path,
 ) -> None:
     """High-cardinality open-day 0-row or >30% drops retry 3x and fail closed."""
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     d1 = date(2026, 6, 4)  # open
     d2 = date(2026, 6, 5)  # open
     d_closed = date(2026, 6, 6)  # closed Saturday
-    store.upsert_trading_calendar("SSE", [(d1, True), (d2, True), (d_closed, False)])
+    ref_store.upsert_trading_calendar(
+        "SSE", [(d1, True), (d2, True), (d_closed, False)]
+    )
     writer = LakePartitionWriter(
-        lake_root=tmp_path / "data" / "lake", control_store=store
+        lake_root=tmp_path / "data" / "lake", catalog_store=cat_store
     )
 
     def _n_rows(day: date, n: int) -> pl.DataFrame:
@@ -1046,7 +1099,8 @@ def test_wave_scheduler_empty_suspect_retries_and_baseline_drop_guard(
         )
 
     scheduler = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         task_handlers={"eq_bars_daily": _handler},
     ).with_empty_suspect_policy(max_attempts=3, backoff_seconds=0.0)
@@ -1055,13 +1109,13 @@ def test_wave_scheduler_empty_suspect_retries_and_baseline_drop_guard(
     out_empty = scheduler.run_single_dataset("eq_bars_daily", target_date=d1)
     assert out_empty.status == "empty_suspect"
     assert len(calls) == 3
-    wm = store.get_watermark("eq_bars_daily")
+    wm = cat_store.get_watermark("eq_bars_daily")
     assert wm is not None
     assert wm.status == "empty_suspect"
     assert wm.latest_business_date is None
     assert any(
         a.rule_code == "EMPTY_SUSPECT" and a.severity == "L1_REJECT_WRITE"
-        for a in store.list_dq_anomalies(dataset_key="eq_bars_daily")
+        for a in cat_store.list_dq_anomalies(dataset_key="eq_bars_daily")
     )
 
     # 2. Closed day with 0 rows -> passes without EMPTY_SUSPECT retry
@@ -1083,7 +1137,7 @@ def test_wave_scheduler_empty_suspect_retries_and_baseline_drop_guard(
     out_drop = scheduler.run_single_dataset("eq_bars_daily", target_date=d2)
     assert out_drop.status == "empty_suspect"
     assert len(calls) == 3
-    wm_after = store.get_watermark("eq_bars_daily")
+    wm_after = cat_store.get_watermark("eq_bars_daily")
     assert wm_after is not None
     assert wm_after.status == "empty_suspect"
     assert wm_after.latest_business_date == d1
@@ -1094,16 +1148,18 @@ def test_wave_scheduler_optional_skip_logs_l3_and_unblocks_wave2_signal(
     tmp_path: Path,
 ) -> None:
     """Permission-skipped auxiliary table logs L3 and unblocks Wave 2 signals."""
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     day = date(2026, 6, 5)
-    store.upsert_trading_calendar("SSE", [(day, True)])
+    ref_store.upsert_trading_calendar("SSE", [(day, True)])
     writer = LakePartitionWriter(
-        lake_root=tmp_path / "data" / "lake", control_store=store
+        lake_root=tmp_path / "data" / "lake", catalog_store=cat_store
     )
     eod_signals: list[date] = []
 
     scheduler = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         task_handlers={
             "eq_chip_dist_daily": lambda d: WaveTaskPayload(
@@ -1147,14 +1203,14 @@ def test_wave_scheduler_optional_skip_logs_l3_and_unblocks_wave2_signal(
     assert report.triggered_downstream_signal is True
     assert eod_signals == [day]
 
-    wm = store.get_watermark("eq_chip_dist_daily")
+    wm = cat_store.get_watermark("eq_chip_dist_daily")
     assert wm is not None
     assert wm.status == "optional_skip"
     assert wm.optional_skip is True
     assert wm.degraded_reason is not None
     assert "403" in wm.degraded_reason
 
-    anomalies = store.list_dq_anomalies(dataset_key="eq_chip_dist_daily")
+    anomalies = cat_store.list_dq_anomalies(dataset_key="eq_chip_dist_daily")
     assert any(
         a.severity == "L3_DEGRADE_WITH_BADGE"
         and a.rule_code == "OPTIONAL_SKIP_DEGRADED"
@@ -1167,11 +1223,12 @@ def test_wave_scheduler_splits_cross_year_frame_into_separate_yearly_partitions(
     tmp_path: Path,
 ) -> None:
     """Year-partitioned Dec->Jan lookback writes 2025.parquet and 2026.parquet."""
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     day = date(2026, 1, 5)
-    store.upsert_trading_calendar("SSE", [(day, True)])
+    ref_store.upsert_trading_calendar("SSE", [(day, True)])
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
 
     cross_year = pl.DataFrame(
@@ -1196,7 +1253,8 @@ def test_wave_scheduler_splits_cross_year_frame_into_separate_yearly_partitions(
     )
 
     scheduler = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={
@@ -1213,7 +1271,7 @@ def test_wave_scheduler_splits_cross_year_frame_into_separate_yearly_partitions(
     assert p2025["first_ann_date"].to_list() == [date(2025, 12, 28)]
     assert p2026["first_ann_date"].to_list() == [date(2026, 1, 4)]
     # Correctness #10: distinct per-year run_ids preserve both partition audit rows
-    runs = store.list_ingestion_runs(dataset_key="fin_statements_pit", limit=10)
+    runs = cat_store.list_ingestion_runs(dataset_key="fin_statements_pit", limit=10)
     assert len(runs) == 2
     assert sum(r.rows_written for r in runs) == 2
 
@@ -1228,15 +1286,16 @@ def test_fuyao_fallback_equity_daily_commits_as_degraded_not_quarantined(
     from ditto_data.quality.adj_quarantine import ADJ_STATUS_MISSING
     from ditto_kernel.query_clock import QueryClock
 
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     day = date(2026, 6, 5)
-    store.upsert_trading_calendar("SSE", [(day, True)])
+    ref_store.upsert_trading_calendar("SSE", [(day, True)])
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
     query_svc = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
     )
 
     fuyao_frame = pl.DataFrame(
@@ -1267,7 +1326,8 @@ def test_fuyao_fallback_equity_daily_commits_as_degraded_not_quarantined(
     )
 
     scheduler = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={
@@ -1282,12 +1342,12 @@ def test_fuyao_fallback_equity_daily_commits_as_degraded_not_quarantined(
     outcome = scheduler.run_single_dataset("eq_bars_daily", target_date=day)
     assert outcome.status == "degraded"
 
-    wm = store.get_watermark("eq_bars_daily")
+    wm = cat_store.get_watermark("eq_bars_daily")
     assert wm is not None
     assert wm.status == "degraded"
     assert wm.source == "fuyao_fallback"
 
-    anomalies = store.list_dq_anomalies(dataset_key="eq_bars_daily")
+    anomalies = cat_store.list_dq_anomalies(dataset_key="eq_bars_daily")
     assert not any(a.rule_code == "ADJ_SUSPECT_JUMP" for a in anomalies)
 
     visible = query_svc.query("eq_bars_daily", clock=QueryClock.post_close(day))
@@ -1302,13 +1362,13 @@ def test_pre_open_wave4_etf_daily_empty_does_not_poison_watermark(
 ) -> None:
     """Correctness #2: 08:45 pre-open wave4 never marks etf_daily empty_suspect."""
     from ditto_data.lake.schemas import empty_lake_frame
-    from ditto_data.state.control_store import LakeCommitRecord
 
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     prev_day = date(2026, 6, 4)
     day = date(2026, 6, 5)
-    store.upsert_trading_calendar("SSE", [(prev_day, True), (day, True)])
-    store.commit_lake_write(
+    ref_store.upsert_trading_calendar("SSE", [(prev_day, True), (day, True)])
+    cat_store.commit_lake_write(
         LakeCommitRecord(
             dataset_key="etf_bars_nav_daily",
             partition_key="2026",
@@ -1321,7 +1381,7 @@ def test_pre_open_wave4_etf_daily_empty_does_not_poison_watermark(
         )
     )
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
     called_dates: list[date] = []
 
@@ -1333,7 +1393,8 @@ def test_pre_open_wave4_etf_daily_empty_does_not_poison_watermark(
         )
 
     scheduler = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={"etf_bars_nav_daily": _empty_pre_open},
@@ -1346,15 +1407,17 @@ def test_pre_open_wave4_etf_daily_empty_does_not_poison_watermark(
     assert report.failed_datasets == ()
     assert report.skipped_datasets == ("etf_bars_nav_daily",)
 
-    wm = store.get_watermark("etf_bars_nav_daily")
+    wm = cat_store.get_watermark("etf_bars_nav_daily")
     assert wm is not None
     assert wm.status == "ready"
     assert wm.latest_business_date == prev_day
-    assert store.list_dq_anomalies(dataset_key="etf_bars_nav_daily") == []
+    assert cat_store.list_dq_anomalies(dataset_key="etf_bars_nav_daily") == []
 
     fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path / "state")
     health = SystemDataHealthQueryService(
-        control_store=store, fallback_guard=fallback_guard
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        fallback_guard=fallback_guard,
     ).get_data_health()
     assert health.overall_status != "critical"
 
@@ -1378,17 +1441,18 @@ def test_suspended_null_ohlc_row_preserves_valuation_panel_return_and_prior_scan
     from ditto_kernel.identity import InstrumentId
     from ditto_kernel.query_clock import QueryClock
 
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     d_prev, d_susp, d_resume = date(2026, 6, 4), date(2026, 6, 5), date(2026, 6, 8)
-    store.upsert_trading_calendar(
+    ref_store.upsert_trading_calendar(
         "SSE", [(d_prev, True), (d_susp, True), (d_resume, True)]
     )
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
     query_svc = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
     )
 
     bars = pl.DataFrame(
@@ -1424,7 +1488,9 @@ def test_suspended_null_ohlc_row_preserves_valuation_panel_return_and_prior_scan
     assert prices[InstrumentId(1_000_001)] == Decimal("15.0000")
 
     # 2. FactorPanelBuilder computes exact resumption return (16.5/15.0 - 1 = 0.10)
-    panel = FactorPanelBuilder(lake_query=query_svc, control_store=store).build_panel(
+    panel = FactorPanelBuilder(
+        lake_query=query_svc, reference_store=ref_store, catalog_store=cat_store
+    ).build_panel(
         PanelBuildRequest(
             clock=QueryClock.post_close(d_resume),
             start_date=d_prev,
@@ -1437,7 +1503,8 @@ def test_suspended_null_ohlc_row_preserves_valuation_panel_return_and_prior_scan
 
     # 3. Prior-bar scan for d_resume picks d_prev's traded bar, skipping null d_susp
     scheduler = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={},
@@ -1454,12 +1521,11 @@ def test_empty_lake_with_failed_equity_daily_remains_uninitialized(
     tmp_path: Path,
 ) -> None:
     """Correctness #7: empty lake after failed equity_daily stays uninitialized."""
-    from ditto_data.state.control_store import IngestionRunInput
-
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     day = date(2026, 6, 5)
-    store.upsert_trading_calendar("SSE", [(day, True)])
-    store.record_ingestion_run(
+    ref_store.upsert_trading_calendar("SSE", [(day, True)])
+    cat_store.record_ingestion_run(
         IngestionRunInput(
             wave="wave1",
             dataset_key="eq_bars_daily",
@@ -1475,7 +1541,9 @@ def test_empty_lake_with_failed_equity_daily_remains_uninitialized(
 
     fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path / "state")
     health = SystemDataHealthQueryService(
-        control_store=store, fallback_guard=fallback_guard
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        fallback_guard=fallback_guard,
     ).get_data_health()
     assert health.service_alive is True
     assert health.lake_initialized is False
@@ -1501,12 +1569,12 @@ def test_wave2_auth_and_rate_limit_errors_block_eod_signal(
     )
     from ditto_data.services.lake_v2_runtime import build_lake_v2_wave_handlers
     from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
-    from ditto_data.state.control_store import InstrumentMasterRow
 
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     day = date(2026, 6, 5)
-    store.upsert_trading_calendar("SSE", [(day, True)])
-    store.upsert_instruments(
+    ref_store.upsert_trading_calendar("SSE", [(day, True)])
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=1_000_001,
@@ -1522,7 +1590,7 @@ def test_wave2_auth_and_rate_limit_errors_block_eod_signal(
         ]
     )
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
     signals: list[date] = []
 
@@ -1558,7 +1626,8 @@ def test_wave2_auth_and_rate_limit_errors_block_eod_signal(
         "ditto_data.services.lake_v2_runtime.TushareClient", _ErrorTushareClient
     )
     raw_handlers = build_lake_v2_wave_handlers(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _NoopBond()),
         source_settings=DataSourceSettings(tushare_token="expired-tok"),
         lake_reader=reader,
@@ -1577,7 +1646,8 @@ def test_wave2_auth_and_rate_limit_errors_block_eod_signal(
     }
 
     scheduler = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         lake_reader=reader,
         task_handlers=wrapped_handlers,

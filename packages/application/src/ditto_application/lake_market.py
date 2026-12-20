@@ -3,8 +3,8 @@ Unified Data Layer v2 + QueryClock market & reference read helper for applicatio
 
 Replaces the retired ``CanonicalDataService`` / ``CanonicalMarket`` / ``released=True``
 stack. Every read is strictly bounded by :class:`ditto_kernel.query_clock.QueryClock`
-against Tier 1 Parquet Lake (:class:`LakeQueryService`) and Tier 2 SQLite Control Store
-(:class:`StateControlStore`). Wall-clock ``date.today()`` is never substituted.
+against Tier 1 Parquet Lake (:class:`LakeQueryService`), ``ReferenceReaderPort``,
+and ``LakeCatalogStore``. Wall-clock ``date.today()`` is never substituted.
 """
 
 from __future__ import annotations
@@ -15,12 +15,13 @@ from typing import Final, Literal
 from zoneinfo import ZoneInfo
 
 import polars as pl
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.errors import AdjustmentFactorMissingError
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.services.market_adjustment import apply_lake_adjustment
 from ditto_data.services.market_types import AdjType
-from ditto_data.state.control_store import StateControlStore
 from ditto_kernel.query_clock import POST_CLOSE, PRE_OPEN, QueryClock
+from ditto_kernel.reference import ReferenceReaderPort
 
 __all__ = [
     "LakeMarketReader",
@@ -53,7 +54,7 @@ def clock_from_cutoff(cutoff: datetime | date) -> QueryClock:
 
 
 def resolve_query_clock(
-    control_store: StateControlStore,
+    catalog_store: LakeCatalogStore,
     *,
     dataset_key: str = "eq_bars_daily",
     clock: QueryClock | None = None,
@@ -70,18 +71,18 @@ def resolve_query_clock(
             else date.fromisoformat(str(as_of_date)[:10])
         )
         return QueryClock(as_of_date=parsed, phase=phase)
-    wm = control_store.get_watermark(dataset_key)
+    wm = catalog_store.get_watermark(dataset_key)
     if wm is not None and wm.latest_business_date is not None:
         return QueryClock.post_close(wm.latest_business_date)
     return None
 
 
 def lake_version_id(
-    control_store: StateControlStore,
+    catalog_store: LakeCatalogStore,
     dataset_key: str = "eq_bars_daily",
 ) -> str:
     """Return deterministic Lake v2 generation identifier for API provenance."""
-    wm = control_store.get_watermark(dataset_key)
+    wm = catalog_store.get_watermark(dataset_key)
     gen = wm.lake_generation_id if wm is not None else 0
     return f"lake-v2:{dataset_key}:gen-{gen}"
 
@@ -132,10 +133,12 @@ class LakeMarketReader:
         self,
         *,
         lake_query: LakeQueryService,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
+        catalog_store: LakeCatalogStore,
     ) -> None:
         self._lake = lake_query
-        self._store = control_store
+        self._reference_store = reference_store
+        self._catalog_store = catalog_store
 
     @property
     def lake_query(self) -> LakeQueryService:
@@ -143,13 +146,18 @@ class LakeMarketReader:
         return self._lake
 
     @property
-    def control_store(self) -> StateControlStore:
-        """Underlying Tier 2 SQLite control store."""
-        return self._store
+    def reference_store(self) -> ReferenceReaderPort:
+        """Underlying RPO=0 security master & trading calendar reader."""
+        return self._reference_store
+
+    @property
+    def catalog_store(self) -> LakeCatalogStore:
+        """Underlying rebuildable data lake catalog store."""
+        return self._catalog_store
 
     def version_id(self, dataset_key: str = "eq_bars_daily") -> str:
         """Return deterministic Lake v2 generation token."""
-        return lake_version_id(self._store, dataset_key)
+        return lake_version_id(self._catalog_store, dataset_key)
 
     def resolve_clock(
         self,
@@ -161,7 +169,7 @@ class LakeMarketReader:
     ) -> QueryClock | None:
         """Resolve explicit ``QueryClock`` or latest watermark, never today."""
         return resolve_query_clock(
-            self._store,
+            self._catalog_store,
             dataset_key=dataset_key,
             clock=clock,
             as_of_date=as_of_date,
@@ -196,7 +204,7 @@ class LakeMarketReader:
         self, start: date | str, end: date | str, *, exchange: str = "SSE"
     ) -> pl.DataFrame:
         """Return trading calendar rows in ``[start, end]``."""
-        rows = self._store.list_calendar_range(start, end, exchange=exchange)
+        rows = self._reference_store.list_calendar_range(start, end, exchange=exchange)
         if not rows:
             return pl.DataFrame(schema={"trade_date": pl.Date, "is_open": pl.Int64})
         return pl.DataFrame(rows).with_columns(
@@ -208,11 +216,11 @@ class LakeMarketReader:
         self, start: date | str, end: date | str, *, exchange: str = "SSE"
     ) -> list[date]:
         """Return sorted open trading dates in ``[start, end]``."""
-        return self._store.list_trading_days(start, end, exchange=exchange)
+        return self._reference_store.list_trading_days(start, end, exchange=exchange)
 
     def latest_business_date(self, dataset_key: str) -> date | None:
         """Return latest committed watermark business date for ``dataset_key``."""
-        wm = self._store.get_watermark(dataset_key)
+        wm = self._catalog_store.get_watermark(dataset_key)
         return wm.latest_business_date if wm is not None else None
 
     def query_dataset(

@@ -9,12 +9,10 @@ from pathlib import Path
 from typing import Literal
 
 import polars as pl
-from ditto_data.state.control_store import (
+from ditto_features.custom_factors import (
     ExternalAlphaSignalInput,
     ExternalAlphaSignalRow,
-    StateControlStore,
-    WorkstationResearchStatePort,
-    workstation_research_state_for_root,
+    ExternalAlphaSignalStorePort,
 )
 from ditto_kernel.query_clock import PRE_OPEN, QueryClock
 
@@ -136,13 +134,9 @@ class ExternalSignalRegistryService:
 
     def __init__(
         self,
-        store: WorkstationResearchStatePort | StateControlStore,
+        store: ExternalAlphaSignalStorePort,
     ) -> None:
-        self._store: WorkstationResearchStatePort = (
-            workstation_research_state_for_root(store.state_root)
-            if isinstance(store, StateControlStore)
-            else store
-        )
+        self._store: ExternalAlphaSignalStorePort = store
 
     def register_file(
         self,

@@ -20,7 +20,29 @@ from ditto_apps.config.runtime import (
 from ditto_apps.registry.infra.config import preload_runtime_secrets
 
 
+def _apply_serve_root_env(
+    ctx: typer.Context,
+    *,
+    data_root: str | None,
+    state_root: str | None,
+) -> None:
+    """Resolve and export explicit ``--state-root`` / ``--data-root`` overrides."""
+    ctx_data_root = ctx.obj.get("data_root") if isinstance(ctx.obj, dict) else None
+    resolved_data_root = data_root or (
+        str(ctx_data_root) if isinstance(ctx_data_root, str) and ctx_data_root else None
+    )
+    if state_root is not None and state_root.strip():
+        os.environ["DITTO_STATE_ROOT"] = str(
+            Path(state_root.strip()).expanduser().resolve(strict=False)
+        )
+    if resolved_data_root is not None and resolved_data_root.strip():
+        os.environ["DITTO_DATA_ROOT"] = str(
+            Path(resolved_data_root.strip()).expanduser().resolve(strict=False)
+        )
+
+
 def serve(
+    ctx: typer.Context,
     host: Annotated[
         str,
         typer.Option("--host", help="监听地址 (默认仅 loopback 127.0.0.1)"),
@@ -32,6 +54,20 @@ def serve(
             min=MIN_WORKSTATION_PORT,
             max=MAX_WORKSTATION_PORT,
             help="监听端口 (默认 8100, 可通过 DITTO_PORT 覆写)",
+        ),
+    ] = None,
+    data_root: Annotated[
+        str | None,
+        typer.Option(
+            "--data-root",
+            help="可选 Parquet 数据湖父目录 (可独立于 --state-root 挂载外置盘)",
+        ),
+    ] = None,
+    state_root: Annotated[
+        str | None,
+        typer.Option(
+            "--state-root",
+            help="可选 SQLite 与运行态根目录 (默认读取 DITTO_STATE_ROOT)",
         ),
     ] = None,
     web_dist: Annotated[
@@ -89,6 +125,7 @@ def serve(
             typer.echo(f"Invalid DITTO_WEB_DIST_DIR: {exc}", err=True)
             raise typer.Exit(code=2) from exc
 
+    _apply_serve_root_env(ctx, data_root=data_root, state_root=state_root)
     preload_runtime_secrets()
     granian.Granian(
         "ditto_apps.main:app",

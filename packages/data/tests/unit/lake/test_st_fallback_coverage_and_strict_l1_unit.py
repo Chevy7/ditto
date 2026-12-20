@@ -8,11 +8,13 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.errors.integrity import CompanionCoverageError
 from ditto_data.lake.schemas import validate_and_align_frame
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.services._lake_v2_fetchers import fetch_equity_daily_dates
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 class _StubClient:
@@ -36,8 +38,10 @@ class _StubClient:
         return [fn(self, item) for item in items]
 
 
-def _seed_store(tmp_path: Path) -> StateControlStore:
-    store = StateControlStore(tmp_path / "control.sqlite")
+def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
+    state_root = tmp_path / "state"
+    store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -72,11 +76,11 @@ def _seed_store(tmp_path: Path) -> StateControlStore:
         days.append((cur, cur.weekday() < 5))
         cur += timedelta(days=1)
     store.upsert_trading_calendar("SSE", days)
-    return store
+    return store, cat_store
 
 
 def test_st_fallback_tier2_bak_basic_when_stock_st_empty(tmp_path: Path) -> None:
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     day = date(2026, 7, 9)
     client = _StubClient(
         {
@@ -120,18 +124,19 @@ def test_st_fallback_tier2_bak_basic_when_stock_st_empty(tmp_path: Path) -> None
     )
     frame = fetch_equity_daily_dates(
         client=cast("TushareClient", client),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         trade_dates=[day],
     )
     by_code = {r["ticker"]: r for r in frame.to_dicts()}
     assert by_code["600001.SH"]["is_st"] is True
     assert by_code["600002.SH"]["is_st"] is False
-    anomalies = store.list_dq_anomalies(dataset_key="eq_bars_daily")
+    anomalies = cat_store.list_dq_anomalies(dataset_key="eq_bars_daily")
     assert any(a.rule_code == "STOCK_ST_FALLBACK_ACTIVATED" for a in anomalies)
 
 
 def test_st_fallback_tier3_namechange_half_open_pre_2016(tmp_path: Path) -> None:
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     d_in = date(2015, 6, 1)
     d_end = date(2015, 6, 2)  # right-open end_date -> no longer ST
     client = _StubClient(
@@ -178,7 +183,8 @@ def test_st_fallback_tier3_namechange_half_open_pre_2016(tmp_path: Path) -> None
     )
     frame = fetch_equity_daily_dates(
         client=cast("TushareClient", client),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         trade_dates=[d_in, d_end],
     )
     by_day = {r["trade_date"]: r for r in frame.to_dicts()}
@@ -191,7 +197,7 @@ def test_st_fallback_tier3_namechange_half_open_pre_2016(tmp_path: Path) -> None
 def test_companion_coverage_gate_rejects_partial_adj_factor_and_stk_limit(
     tmp_path: Path,
 ) -> None:
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     day = date(2026, 7, 9)
     daily = pl.DataFrame(
         {
@@ -233,7 +239,8 @@ def test_companion_coverage_gate_rejects_partial_adj_factor_and_stk_limit(
     with pytest.raises(CompanionCoverageError, match="adj_factor"):
         fetch_equity_daily_dates(
             client=cast("TushareClient", client_missing_adj),
-            control_store=store,
+            reference_store=ref_store,
+            catalog_store=cat_store,
             trade_dates=[day],
         )
 
@@ -264,7 +271,8 @@ def test_companion_coverage_gate_rejects_partial_adj_factor_and_stk_limit(
     with pytest.raises(CompanionCoverageError, match="up_limit"):
         fetch_equity_daily_dates(
             client=cast("TushareClient", client_missing_lim),
-            control_store=store,
+            reference_store=ref_store,
+            catalog_store=cat_store,
             trade_dates=[day],
         )
 
@@ -334,10 +342,10 @@ def test_l1_strict_cast_and_enum_domain_guards() -> None:
 def test_unrestricted_ipo_excluded_from_limit_coverage_and_st_uncovered_records_l3(
     tmp_path: Path,
 ) -> None:
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     day = date(2026, 7, 9)
     # Add an unrestricted IPO stock (listed on 2026-07-09)
-    store.upsert_instruments(
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=3,
@@ -392,11 +400,12 @@ def test_unrestricted_ipo_excluded_from_limit_coverage_and_st_uncovered_records_
     )
     frame = fetch_equity_daily_dates(
         client=cast("TushareClient", client),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         trade_dates=[day],
     )
     by_code = {r["ticker"]: r for r in frame.to_dicts()}
     assert by_code["600999.SH"]["limit_rule"] == "unrestricted"
     assert by_code["600999.SH"]["up_limit"] is None
-    anomalies = store.list_dq_anomalies(dataset_key="eq_bars_daily")
+    anomalies = cat_store.list_dq_anomalies(dataset_key="eq_bars_daily")
     assert any(a.rule_code == "ST_SOURCE_UNCOVERED" for a in anomalies)

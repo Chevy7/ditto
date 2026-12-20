@@ -27,7 +27,8 @@ from ditto_application.review_cockpit_contracts import (
     IsolatedTrack2Snapshot,
 )
 from ditto_backtest.audit.records import OrderExecutionGap
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_execution.paper.session import (
     InMemoryPaperSessionStore,
     PaperAutoFollowBinding,
@@ -152,7 +153,7 @@ def test_strategy_portfolio_analytics_uses_active_version_never_draft_v2(
     port_store.init_schema()
     sig_store = SQLiteEodSignalV3Store(pool)
     sig_store.init_schema()
-    control = StateControlStore(tmp_path / "state")
+    control = ReferenceStore(tmp_path / "state")
     try:
         strat_store.create_draft(_make_spec("s-a", version=1, asset_class="etf"))
         strat_store.activate_version("s-a", now=NOW)
@@ -204,7 +205,7 @@ def test_strategy_portfolio_analytics_uses_active_version_never_draft_v2(
                 portfolio_store=port_store,
                 strategy_store=strat_store,
                 signal_store=sig_store,
-                control_store=control,
+                reference_store=control,
                 lake_query=MagicMock(),
                 strategy_v3_service=mock_v3,
                 wave2_automation=MagicMock(),
@@ -292,7 +293,10 @@ def test_live_backtest_drift_resolves_historical_version_and_preserves_sell_gap(
     sig_store.init_schema()
     journal = SqliteAccountEventJournal(str(tmp_path / "trading.sqlite"))
     paper_store = InMemoryPaperSessionStore()
-    control = StateControlStore(tmp_path / "state")
+    control, cat_store = (
+        ReferenceStore(tmp_path / "state"),
+        LakeCatalogStore(tmp_path / "state"),
+    )
     days = [date(2026, 4, 1), date(2026, 4, 2), date(2026, 4, 3)]
     control.upsert_trading_calendar("SSE", [(d, True) for d in days])
     try:
@@ -370,7 +374,8 @@ def test_live_backtest_drift_resolves_historical_version_and_preserves_sell_gap(
             journal=journal,
             paper_store=paper_store,
             lake_query=MagicMock(),
-            control_store=control,
+            reference_store=control,
+            catalog_store=cat_store,
             strategy_store=strat_store,
             drift_math=fake_math,
             backends=DriftBacktestBackends(
@@ -398,7 +403,8 @@ def test_live_backtest_drift_resolves_historical_version_and_preserves_sell_gap(
             journal=journal,
             paper_store=paper_store,
             lake_query=MagicMock(),
-            control_store=control,
+            reference_store=control,
+            catalog_store=cat_store,
             strategy_store=strat_store,
             drift_math=fake_math,
             backends=DriftBacktestBackends(isolated_track2_runner=_fake_runner),
@@ -438,7 +444,7 @@ def test_live_backtest_drift_resolves_historical_version_and_preserves_sell_gap(
             _fake_isolated,
         )
         fake_market = MagicMock()
-        fake_market.control_store.get_ts_codes_by_ids.return_value = {1: "510300.SH"}
+        fake_market.reference_store.get_ts_codes_by_ids.return_value = {1: "510300.SH"}
         snap = run_strategy_v3_track2_isolated_snapshot(
             Track2IsolatedSnapshotRequest(
                 strategy_id="s-hist",

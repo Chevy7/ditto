@@ -24,7 +24,7 @@ from ditto_data.intraday_cache import (
     LiveQuoteFallbackSourcePort,
 )
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import StateControlStore
+from ditto_kernel.reference import ReferenceReaderPort
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.intraday.market_queries import fetch_live_full_quotes
@@ -139,13 +139,13 @@ class PreOpenCheckQueryService:
         self,
         *,
         live_store: EphemeralLiveStore,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
         lake_query: LakeQueryService,
         fallback_quote_source: LiveQuoteFallbackSourcePort | None = None,
         cst_clock: Callable[[], datetime] = default_cst_now,
     ) -> None:
         self._live_store = live_store
-        self._store = control_store
+        self._store = reference_store
         self._lake = lake_query
         self._fallback_quote_source = fallback_quote_source
         self._cst_clock = cst_clock
