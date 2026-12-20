@@ -9,7 +9,7 @@ export const ordersHandlers: RequestHandler[] = [
 		const limit = Number(url.searchParams.get("limit") ?? 20);
 		const sort = url.searchParams.get("sort");
 
-		let filtered = mockOrders.items;
+		let filtered: readonly (typeof mockOrders.items)[number][] = mockOrders.items;
 
 		if (tab) {
 			filtered = filtered.filter((order) => order.status === tab);

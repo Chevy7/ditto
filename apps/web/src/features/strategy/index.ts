@@ -51,5 +51,3 @@ export {
 	StrategyStudioV3Page,
 	type StrategyStudioV3PageProps,
 } from "./components/strategy-studio-v3-page";
-export { useStrategies } from "./hooks/use-strategies";
-export { useStrategyVersions } from "./hooks/use-strategy-versions";

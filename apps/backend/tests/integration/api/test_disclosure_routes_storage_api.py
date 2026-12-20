@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
@@ -185,30 +185,6 @@ async def test_disclosure_routes_read_real_lake_storage(tmp_path: Path) -> None:
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
         ) as client:
-            idx_val = await client.get(
-                "/api/v1/capital/index-valuation",
-                params={
-                    "instrument_id": 3_000_149,
-                    "start_date": "2026-10-01",
-                    "end_date": "2026-10-31",
-                    "allow_experimental_data": True,
-                },
-            )
-            assert idx_val.status_code == 200, idx_val.text
-            assert idx_val.json()["data"]["rows"][0]["pe"] == 12.5
-
-            express = await client.get(
-                "/api/v1/fundamental/earnings-express",
-                params={
-                    "ticker": "000001.SZ",
-                    "start_date": "2026-01-01",
-                    "end_date": "2026-12-31",
-                    "allow_experimental_data": True,
-                },
-            )
-            assert express.status_code == 200, express.text
-            assert express.json()["data"]["rows"][0]["net_profit_parent"] == 1.5e9
-
             indicators = await client.get(
                 "/api/v1/fundamental/indicators",
                 params={
@@ -220,47 +196,6 @@ async def test_disclosure_routes_read_real_lake_storage(tmp_path: Path) -> None:
             )
             assert indicators.status_code == 200, indicators.text
             assert indicators.json()["data"]["rows"][0]["eps_ttm"] == 1.2
-    finally:
-        await container.close()
-
-
-@pytest.mark.asyncio
-async def test_pledge_coverage_uses_the_returned_periods(tmp_path: Path) -> None:
-    fx = _seed_disclosure_lake(tmp_path)
-    app, container = _build_app(fx)
-    period = date(2024, 11, 22)
-    revealed = pl.DataFrame({"report_date": [period], "pledge_ratio": [9.63]})
-    try:
-        with patch.object(
-            CapitalQueryFacade,
-            "get_pledge_ratio",
-            side_effect=[pl.DataFrame(), revealed],
-        ):
-            async with AsyncClient(
-                transport=ASGITransport(app=app), base_url="http://test"
-            ) as client:
-                for cutoff, measured_end in (
-                    ("2024-11-22", None),
-                    ("2024-11-25", period.isoformat()),
-                ):
-                    response = await client.get(
-                        "/api/v1/capital/pledge-ratio",
-                        params={
-                            "instrument_id": 1,
-                            "as_of_date": cutoff,
-                            "allow_experimental_data": True,
-                        },
-                    )
-                    assert response.status_code == 200, response.text
-                    data = response.json()["data"]
-                    coverage = data["data_coverage"]
-                    assert coverage["knowledge_axis"] == "observation"
-                    assert coverage["measured_at"] == cutoff
-                    assert (
-                        coverage["measured_start"]
-                        == coverage["measured_end"]
-                        == measured_end
-                    )
     finally:
         await container.close()
 
@@ -297,9 +232,9 @@ async def test_disclosure_window_and_future_asof_rejected(tmp_path: Path) -> Non
             transport=ASGITransport(app=app), base_url="http://test"
         ) as client:
             inverted = await client.get(
-                "/api/v1/capital/index-valuation",
+                "/api/v1/fundamental/indicators",
                 params={
-                    "instrument_id": 3_000_149,
+                    "instrument_id": 1,
                     "start_date": "2026-12-31",
                     "end_date": "2026-01-01",
                     "allow_experimental_data": True,

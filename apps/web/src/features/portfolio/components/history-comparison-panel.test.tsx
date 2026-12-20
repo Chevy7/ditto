@@ -112,19 +112,18 @@ function stubApi(
 		const href = input instanceof Request ? input.url : String(input);
 		requests.push(href);
 		const url = new URL(href);
-		if (url.pathname === "/api/v1/strategies") {
-			// The real endpoint unwraps to a bare StrategyResponse[] array.
-			return jsonResponse([
-				{
-					strategy_id: "strategy-compare",
-					name: "比较策略",
-					version: 1,
-					status: "active",
-					lifecycle_state: "active",
-					created_at: "2026-01-01T00:00:00Z",
-					tags: [],
-				},
-			]);
+		if (url.pathname === "/api/v1/strategies/v3/specs") {
+			return jsonResponse({
+				strategies: [
+					{
+						strategy_id: "strategy-compare",
+						name: "比较策略",
+						version: 1,
+						state: "active",
+					},
+				],
+				total: 1,
+			});
 		}
 		if (url.pathname === "/api/v1/manual/accounts") {
 			return jsonResponse({

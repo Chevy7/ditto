@@ -436,18 +436,17 @@ describe("strategy options API", () => {
 			async () =>
 				new Response(
 					JSON.stringify({
-						data: [
-							{
-								strategy_id: "strategy-compare",
-								name: "比较策略",
-								version: 1,
-								status: "active",
-								lifecycle_state: "active",
-								created_at: "2026-01-01T00:00:00Z",
-								tags: [],
-							},
-						],
-						pagination: { total: 1, limit: 100, offset: 0 },
+						data: {
+							strategies: [
+								{
+									strategy_id: "strategy-compare",
+									name: "比较策略",
+									version: 1,
+									state: "active",
+								},
+							],
+							total: 1,
+						},
 					}),
 					{ status: 200, headers: { "Content-Type": "application/json" } },
 				),
@@ -458,8 +457,7 @@ describe("strategy options API", () => {
 
 		const request = capturedRequest(fetchMock.mock.calls);
 		const url = new URL(request.url);
-		expect(url.pathname).toBe("/api/v1/strategies");
-		expect(url.searchParams.get("limit")).toBe("100");
+		expect(url.pathname).toBe("/api/v1/strategies/v3/specs");
 		expect(options).toEqual([{ strategy_id: "strategy-compare", name: "比较策略" }]);
 	});
 
@@ -468,7 +466,7 @@ describe("strategy options API", () => {
 			"fetch",
 			vi.fn<typeof fetch>(
 				async () =>
-					new Response(JSON.stringify({ data: [{ strategy_id: "strategy-compare" }] }), {
+					new Response(JSON.stringify({ data: { strategies: [{ strategy_id: "strategy-compare" }], total: 1 } }), {
 						status: 200,
 						headers: { "Content-Type": "application/json" },
 					}),

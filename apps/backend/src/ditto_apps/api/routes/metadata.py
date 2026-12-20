@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import asdict
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
@@ -24,7 +24,6 @@ from ditto_apps.models.common import (
 from ditto_apps.models.metadata import (
     ETFCandidateQueryParams,
     ETFCandidateResponse,
-    IndustryClassificationResponse,
     Instrument,
     InstrumentCatalogSummaryResponse,
     to_instrument,
@@ -196,29 +195,3 @@ async def list_instruments(
     all_instruments = to_instrument_list(df)
 
     return paginate(all_instruments, pagination)
-
-
-@router.get(
-    "/industries",
-    response_model=APIResponse[list[IndustryClassificationResponse]],
-    operation_id="metadata_list_industries",
-)
-@inject
-async def list_industries(
-    facade: Annotated[MetadataQueryFacade, FromComponent()],
-    is_active: bool = True,
-    industry_level: str | None = None,
-    source: Literal["sw", "csrc"] | None = None,
-) -> APIResponse[list[IndustryClassificationResponse]]:
-    """行业分类目录。日常更新申万 2021 三级分类，可按级别与来源筛选。"""
-    df = await asyncio.to_thread(
-        facade.list_industries,
-        is_active=is_active,
-        industry_level=industry_level,
-        source=source,
-    )
-    return APIResponse(
-        data=[
-            IndustryClassificationResponse.model_validate(row) for row in df.to_dicts()
-        ]
-    )

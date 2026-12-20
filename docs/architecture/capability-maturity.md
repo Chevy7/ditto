@@ -72,7 +72,6 @@ OpenAPI prefix registry.
 
 | Route Prefix | Maturity | Module |
 |-------------|----------|--------|
-| `/` | infrastructure | `main.py` |
 | `/healthz` | infrastructure | `main.py` |
 | `/readyz` | infrastructure | `main.py` |
 | `/api/v1/status` | infrastructure | `main.py` |
@@ -80,14 +79,11 @@ OpenAPI prefix registry.
 | `/market` | initial-focus | `api/routes/market.py` |
 | `/markets` | initial-focus | `api/routes/markets.py` |
 | `/metadata` | initial-focus | `api/routes/metadata.py` |
-| `/strategies` | initial-focus | `api/routes/strategy.py` |
+| `/strategies` | initial-focus | `api/routes/strategy_v3_routes.py` |
 | `/today` | initial-focus | `api/routes/today.py` |
 | `/universes` | initial-focus | `api/routes/universe.py` |
 | `/capital` | experimental | `api/routes/capital.py` |
-| `/commodity` | experimental | `api/routes/commodity.py` |
-| `/datasets` | experimental | `api/routes/datasets.py` |
 | `/fundamental` | experimental | `api/routes/fundamental.py` |
-| `/fx` | experimental | `api/routes/fx.py` |
 | `/macro` | experimental | `api/routes/macro.py` |
 | `/research` | experimental | `api/routes/research_catalog_routes.py` |
 | `/technical-analysis` | initial-focus | `api/routes/technical_analysis.py` |
@@ -95,7 +91,6 @@ OpenAPI prefix registry.
 | `/paper` | initial-focus | `api/routes/paper.py` |
 | `/portfolio` | initial-focus | `api/routes/portfolio_comparison.py` |
 | `/ingestion` | infrastructure | `api/routes/ingestion.py` |
-| `/source` | infrastructure | `api/routes/source.py` |
 | `/system` | infrastructure | `api/routes/system_ops.py` |
 | `/api/v1/logs` | debug | `api/routes/debug.py` |
 

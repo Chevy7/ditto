@@ -134,11 +134,11 @@ test(
 			expect(testFile).toMatch(/\.(?:test\.tsx?|type-test\.ts)$/);
 		}
 
-		// src/types/portfolio.ts is re-exported via `export type *` from src/types/index.ts,
+		// src/mocks/handlers/n3ab.ts is imported by src/test/setup.ts,
 		// which reaches vitest setupFiles and must fail-closed with exit code 3.
 		const setupReachResult = spawnSync(
 			"node",
-			["scripts/related-unit-tests.mjs", "--related", "src/types/portfolio.ts"],
+			["scripts/related-unit-tests.mjs", "--related", "src/mocks/handlers/n3ab.ts"],
 			{
 				cwd: webRoot,
 				encoding: "utf8",

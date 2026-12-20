@@ -549,27 +549,6 @@ def _assert_system_v2_routes(client: TestClient) -> None:
 
 
 def _assert_market_and_metadata_v2_routes(client: TestClient) -> None:
-    r_bars = client.post(
-        "/api/v1/market/bars",
-        json={
-            "instrument_ids": [1],
-            "as_of_date": "2026-06-10",
-            "phase": "PRE_OPEN",
-        },
-    )
-    assert r_bars.status_code == 200
-    assert [b["trade_date"] for b in r_bars.json()["data"]] == [
-        "2026-06-08",
-        "2026-06-09",
-    ]
-    assert r_bars.json()["read_semantics"] == "pit_asof"
-
-    r_bad_clock = client.post(
-        "/api/v1/market/bars",
-        json={"instrument_ids": [1], "as_of_date": "2026-06-10"},
-    )
-    assert r_bad_clock.status_code == 422
-
     r_wl = client.post(
         "/api/v1/market/watchlist-quotes",
         json={

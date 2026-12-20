@@ -1,19 +1,7 @@
 import { HttpResponse, http, type RequestHandler } from "msw";
-import {
-	mockActivePointerDto,
-	mockSpecDiffDto,
-	mockSpecValidationDto,
-	mockStrategyDetailDto,
-	mockStrategyList,
-	mockStrategyVersionDetail,
-	mockStrategyVersionList,
-} from "../fixtures/strategy-live";
 
 /**
- * Strategy feature MSW handlers（R3 live-shape，generated DTO + `{data}` 信封）。
- *
- * 覆盖策略列表/详情/版本/active/diff/validate + T20 治理 mutations。旧 prototype handler
- * （`/api/strategies/*` 无 v1、`/api/factor-library`）与旧 fixture 已随 factor-browser 一并清理。
+ * Strategy feature MSW handlers（5 积木策略与策略组合，generated DTO + `{data}` 信封）。
  */
 interface MockStrategyPortfolio {
 	readonly portfolio_id: string;
@@ -452,43 +440,4 @@ export const strategyHandlers: RequestHandler[] = [
 			},
 		});
 	}),
-	http.get("/api/v1/strategies", () =>
-		HttpResponse.json({
-			data: mockStrategyList,
-			pagination: { total: mockStrategyList.length, limit: 50, offset: 0, has_more: false },
-		}),
-	),
-	http.post("/api/v1/strategies", async ({ request }) => {
-		const body = (await request.json()) as {
-			readonly strategy_id: string;
-			readonly name: string;
-			readonly spec_json: Record<string, unknown>;
-			readonly tags?: string[];
-		};
-		return HttpResponse.json({
-			data: {
-				strategy_id: body.strategy_id,
-				name: body.name,
-				spec_json: body.spec_json,
-				version: 1,
-				status: "draft",
-				created_at: "2026-08-29T00:00:00Z",
-				tags: body.tags ?? [],
-			},
-		});
-	}),
-	http.get("/api/v1/strategies/:id", ({ params }) => {
-		const id = String(params["id"]);
-		const found = mockStrategyList.find((s) => s.strategy_id === id) ?? mockStrategyDetailDto;
-		return HttpResponse.json({ data: found });
-	}),
-	http.get("/api/v1/strategies/:id/versions", () => HttpResponse.json({ data: mockStrategyVersionList })),
-	http.get("/api/v1/strategies/:id/versions/:version", ({ params }) =>
-		HttpResponse.json({ data: { ...mockStrategyVersionDetail, version: Number(params["version"]) } }),
-	),
-	http.get("/api/v1/strategies/:id/active", () => HttpResponse.json({ data: mockActivePointerDto })),
-	http.get("/api/v1/strategies/:id/versions/:version/diff", () => HttpResponse.json({ data: mockSpecDiffDto })),
-	http.post("/api/v1/strategies/:id/versions/:version/validate", () =>
-		HttpResponse.json({ data: mockSpecValidationDto }),
-	),
 ];

@@ -54,29 +54,3 @@ class TestFxCommodityIngestion:
         assert isinstance(field_dtype, pl.Datetime), (
             f"trade_date_utc must be Datetime type, got {field_dtype}"
         )
-
-    def test_fx_bar_model_has_trade_date_utc(self) -> None:
-        """测试 FxBar 响应模型包含 trade_date_utc 字段."""
-        from ditto_apps.models.fx import FxBar
-
-        # 验证模型字段
-        model_fields = FxBar.model_fields
-        assert "trade_date_utc" in model_fields, (
-            "FxBar 模型必须包含 trade_date_utc 字段"
-        )
-
-    def test_commodity_bar_model_has_trade_date_utc(self) -> None:
-        """测试 CommodityBar 响应模型包含 trade_date_utc 字段."""
-        from ditto_apps.models.commodity import CommodityBar
-
-        # 验证模型字段
-        model_fields = CommodityBar.model_fields
-        assert "trade_date_utc" in model_fields, (
-            "CommodityBar 模型必须包含 trade_date_utc 字段"
-        )
-
-    # TODO: 添加端到端摄取测试
-    # - test_fx_ingestion_end_to_end: 完整摄取链路测试
-    # - test_commodity_ingestion_end_to_end: 完整摄取链路测试
-    # - test_fx_data_writer_creates_parquet: 验证写入 Parquet 文件
-    # - test_commodity_data_writer_creates_parquet: 验证写入 Parquet 文件

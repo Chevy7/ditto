@@ -112,37 +112,6 @@ export const instrumentsHandlers: RequestHandler[] = [
 		return HttpResponse.json({ data: { ...instrument, instrument_id: instrumentId } });
 	}),
 
-	http.post("/api/v1/market/bars", async ({ request }) => {
-		const body = (await request.json()) as { instrument_ids?: number[] };
-		const instrumentId = body.instrument_ids?.[0] ?? 1000001;
-		return HttpResponse.json({
-			data: [
-				{
-					amount: 5632000000,
-					close: 1750.2,
-					high: 1768.8,
-					instrument_id: instrumentId,
-					low: 1738.4,
-					open: 1744.6,
-					trade_date: "2026-03-10",
-					turnover_rate: 0.42,
-					volume: 3210000,
-				},
-				{
-					amount: 5490000000,
-					close: 1746.3,
-					high: 1760,
-					instrument_id: instrumentId,
-					low: 1732.1,
-					open: 1752,
-					trade_date: "2026-03-09",
-					turnover_rate: 0.4,
-					volume: 3140000,
-				},
-			],
-		});
-	}),
-
 	http.post("/api/v1/market/chart", async ({ request }) => {
 		const body = (await request.json()) as {
 			instrument_id: number;

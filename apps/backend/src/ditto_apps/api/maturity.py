@@ -22,7 +22,6 @@ MATURITY_NOTE_BY_LEVEL: dict[ApiMaturity, str] = {
 }
 
 ROUTE_MATURITY_BY_PREFIX: dict[str, ApiMaturity] = {
-    "/": "infrastructure",
     "/healthz": "infrastructure",
     "/readyz": "infrastructure",
     "/api/v1/status": "infrastructure",
@@ -34,10 +33,7 @@ ROUTE_MATURITY_BY_PREFIX: dict[str, ApiMaturity] = {
     "/api/v1/today": "initial-focus",
     "/api/v1/universes": "initial-focus",
     "/api/v1/capital": "experimental",
-    "/api/v1/commodity": "experimental",
-    "/api/v1/datasets": "experimental",
     "/api/v1/fundamental": "experimental",
-    "/api/v1/fx": "experimental",
     "/api/v1/macro": "experimental",
     "/api/v1/research": "experimental",
     "/api/v1/technical-analysis": "initial-focus",
@@ -45,7 +41,6 @@ ROUTE_MATURITY_BY_PREFIX: dict[str, ApiMaturity] = {
     "/api/v1/paper": "initial-focus",
     "/api/v1/portfolio": "initial-focus",
     "/api/v1/ingestion": "infrastructure",
-    "/api/v1/source": "infrastructure",
     "/api/v1/system": "infrastructure",
     "/api/v1/logs": "debug",
 }
@@ -59,10 +54,7 @@ _TAG_MATURITY: tuple[tuple[str, ApiMaturity], ...] = (
     ("today", "initial-focus"),
     ("universes", "initial-focus"),
     ("capital", "experimental"),
-    ("commodity", "experimental"),
-    ("datasets", "experimental"),
     ("fundamental", "experimental"),
-    ("fx", "experimental"),
     ("macro", "experimental"),
     ("research", "experimental"),
     ("technical-analysis", "initial-focus"),
@@ -70,7 +62,6 @@ _TAG_MATURITY: tuple[tuple[str, ApiMaturity], ...] = (
     ("paper", "initial-focus"),
     ("portfolio", "initial-focus"),
     ("ingestion", "infrastructure"),
-    ("source", "infrastructure"),
     ("system", "infrastructure"),
     ("debug", "debug"),
 )
@@ -124,8 +115,32 @@ def build_maturity_openapi_schema(app: FastAPI) -> dict[str, Any]:
     # is the loopback-only server declared in ``servers``.
     schema["security"] = []
     _annotate_openapi_operations(schema)
+    _prune_unused_openapi_tags(schema)
     app.openapi_schema = schema
     return schema
+
+
+def _prune_unused_openapi_tags(schema: dict[str, Any]) -> None:
+    """Keep only OpenAPI tag definitions referenced by at least one operation."""
+    raw_tags = schema.get("tags")
+    raw_paths = schema.get("paths")
+    if not isinstance(raw_tags, list) or not isinstance(raw_paths, dict):
+        return
+    used_tags: set[str] = set()
+    for raw_methods in raw_paths.values():
+        if not isinstance(raw_methods, dict):
+            continue
+        for method, raw_operation in raw_methods.items():
+            if method == "parameters" or not isinstance(raw_operation, dict):
+                continue
+            op_tags = raw_operation.get("tags")
+            if isinstance(op_tags, list):
+                used_tags.update(t for t in op_tags if isinstance(t, str))
+    schema["tags"] = [
+        tag
+        for tag in raw_tags
+        if isinstance(tag, dict) and tag.get("name") in used_tags
+    ]
 
 
 def _annotate_openapi_operations(schema: dict[str, Any]) -> None:

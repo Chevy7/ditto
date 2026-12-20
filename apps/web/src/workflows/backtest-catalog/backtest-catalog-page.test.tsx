@@ -23,18 +23,19 @@ describe("BacktestCatalogPage", () => {
 		const user = userEvent.setup();
 		let request: unknown;
 		server.use(
-			http.get("/api/v1/strategies", () =>
+			http.get("/api/v1/strategies/v3/specs", () =>
 				HttpResponse.json({
-					data: [
-						{
-							strategy_id: "seed_etf_trend_swing",
-							name: "ETF 趋势追踪",
-							version: 1,
-							status: "published",
-							created_at: "2026-11-08",
-							tags: ["etf"],
-						},
-					],
+					data: {
+						strategies: [
+							{
+								strategy_id: "seed_etf_trend_swing",
+								name: "ETF 趋势追踪",
+								version: 1,
+								state: "active",
+							},
+						],
+						total: 1,
+					},
 				}),
 			),
 			http.get("/api/v1/backtests/historical-coverage", () =>

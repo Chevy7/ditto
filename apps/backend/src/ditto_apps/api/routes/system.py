@@ -65,15 +65,11 @@ def _backup_status_payload(request: Request) -> dict[str, Any]:
     }
 
 
-@router.get("/", operation_id="system_root")
-async def root() -> dict[str, str]:
-    """根路径."""
-    logger.info("Root endpoint accessed")
-    return {"message": "Ditto Quant API", "version": APP_VERSION}
-
-
 @router.get(
-    "/healthz", response_model=HealthResponse, operation_id="system_health_check"
+    "/healthz",
+    response_model=HealthResponse,
+    tags=["system"],
+    operation_id="system_health_check",
 )
 async def health_check(request: Request) -> dict[str, Any]:
     """Report process liveness with real scheduler & backup status."""
@@ -95,6 +91,7 @@ async def health_check(request: Request) -> dict[str, Any]:
     "/readyz",
     response_model=ReadinessResponse,
     responses={503: {"model": ReadinessResponse}},
+    tags=["system"],
     operation_id="system_readiness_check",
 )
 async def readiness_check(request: Request) -> JSONResponse:
@@ -155,6 +152,7 @@ async def readiness_check(request: Request) -> JSONResponse:
 @router.get(
     "/api/v1/status",
     response_model=SystemStatusResponse,
+    tags=["system"],
     operation_id="system_get_status",
 )
 async def get_status(request: Request) -> dict[str, Any]:

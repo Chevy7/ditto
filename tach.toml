@@ -767,7 +767,7 @@ depends_on = ["ditto_application.queries", "ditto_kernel", "ditto_application.pr
 
 [[modules]]
 path = "ditto_apps.api.routes"
-depends_on = ["ditto_platform", "ditto_application.processes.execution.replay_process", "ditto_application.commands", "ditto_application.processes", "ditto_apps.models", "ditto_apps.config", "ditto_platform.foundation.storage", "ditto_application", "ditto_application.processes.research.create_factor_evaluation_run", "ditto_kernel", "ditto_application.queries.intraday", "ditto_apps.registry.runtime_handles", "ditto_apps.api", "ditto_apps.jobs", "ditto_application.queries"]
+depends_on = ["ditto_platform", "ditto_application.commands", "ditto_application.processes", "ditto_apps.models", "ditto_apps.config", "ditto_platform.foundation.storage", "ditto_application", "ditto_kernel", "ditto_application.queries.intraday", "ditto_apps.registry.runtime_handles", "ditto_apps.api", "ditto_apps.jobs", "ditto_application.queries"]
 
 [[modules]]
 path = "ditto_apps.api"

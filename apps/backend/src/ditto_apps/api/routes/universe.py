@@ -3,7 +3,6 @@ Universe API 路由.
 
 端点:
 - GET    /universes                           列出 Universe
-- GET    /universes/{id}                      获取 Universe 详情
 - GET    /universes/{id}/members              查询成分列表
 - POST   /universes                           创建自定义 Universe
 - PUT    /universes/{id}                      更新 Universe
@@ -25,8 +24,7 @@ from ditto_application.commands.universe import (
     UpdateCustomUniverseCommand,
     UpdateCustomUniverseHandler,
 )
-from ditto_application.exceptions import AppCommandError, AppQueryError
-from ditto_application.queries.historical_universe import HistoricalUniverseQuery
+from ditto_application.exceptions import AppCommandError
 from ditto_application.queries.universe import UniverseQueryFacade
 from fastapi import APIRouter, Depends, Query
 
@@ -38,9 +36,6 @@ from ditto_apps.models.common import (
 )
 from ditto_apps.models.universe import (
     CreateUniverseRequest,
-    HistoricalUniverseBody,
-    HistoricalUniverseMemberResponse,
-    HistoricalUniverseResponse,
     MemberResponse,
     UniverseResponse,
     UpdateUniverseRequest,
@@ -80,23 +75,6 @@ async def list_universes(
     """列出所有 Universe."""
     rows = await asyncio.to_thread(facade.list_universes, universe_type)
     return paginate([to_universe_response(r) for r in rows], pagination)
-
-
-@router.get(
-    "/{universe_id}",
-    response_model=APIResponse[UniverseResponse],
-    operation_id="universes_get_universe",
-)
-@inject
-async def get_universe(
-    universe_id: str,
-    facade: Annotated[UniverseQueryFacade, FromComponent()],
-) -> APIResponse[UniverseResponse]:
-    """获取 Universe 详情."""
-    row = await asyncio.to_thread(facade.get_universe_detail, universe_id)
-    if row is None:
-        raise NotFoundError(f"Universe not found: {universe_id}")
-    return APIResponse(data=to_universe_response(row))
 
 
 @router.get(
@@ -200,43 +178,3 @@ async def delete_universe(
     except ValueError as exc:
         raise BadRequestError(str(exc)) from exc
     return APIResponse(data=result)
-
-
-@router.post(
-    "/{universe_id}/history",
-    response_model=APIResponse[HistoricalUniverseResponse],
-    operation_id="universes_resolve_history",
-)
-@inject
-async def resolve_history(
-    universe_id: str,
-    body: HistoricalUniverseBody,
-    query: Annotated[HistoricalUniverseQuery, FromComponent()],
-) -> APIResponse[HistoricalUniverseResponse]:
-    """Resolve retained evidence without ingesting or approving data."""
-    if universe_id != body.sources.universe_id:
-        raise BadRequestError("HISTORY_SCOPE_CONFLICT")
-    try:
-        result = await asyncio.to_thread(
-            query.resolve,
-            body.sources.to_application(),
-            as_of=body.as_of,
-            knowledge_cutoff=body.knowledge_cutoff,
-            publication_cutoff=body.publication_cutoff,
-        )
-    except AppQueryError as error:
-        raise BadRequestError(str(error)) from error
-    return APIResponse(
-        data=HistoricalUniverseResponse(
-            snapshot_id=result.snapshot_id,
-            sources=body.sources,
-            as_of=body.as_of,
-            knowledge_cutoff=body.knowledge_cutoff,
-            publication_cutoff=body.publication_cutoff,
-            rule_version=str(result.evidence["rule_version"]),
-            members=[
-                HistoricalUniverseMemberResponse.model_validate(row)
-                for row in result.frame.to_dicts()
-            ],
-        )
-    )

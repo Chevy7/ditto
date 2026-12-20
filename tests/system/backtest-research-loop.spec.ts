@@ -15,15 +15,15 @@ function screenDrawer(page: Page) {
 }
 
 async function fetchCalendarAnchor(page: Page): Promise<string> {
-	const response = await page.request.get(`${apiOrigin}/api/v1/ingestion/status`, { headers: API_HEADERS });
+	const response = await page.request.get(`${apiOrigin}/api/v1/system/data-health`, { headers: API_HEADERS });
 	expect(response.status()).toBe(200);
 	const payload = (await response.json()).data as {
-		datasets: Array<{ dataset: string; latest_date: string | null; latest_status: string | null }>;
+		current_clock?: { as_of_date?: string };
+		datasets?: Array<{ dataset_key: string; latest_business_date: string | null }>;
 	};
-	const calendar = payload.datasets.find((dataset) => dataset.dataset === "calendar");
-	expect(calendar?.latest_status).toBe("success");
-	expect(calendar?.latest_date).toBeTruthy();
-	return calendar?.latest_date ?? "";
+	const anchor = payload.current_clock?.as_of_date ?? "";
+	expect(anchor).toBeTruthy();
+	return anchor;
 }
 
 test.describe.serial("backtest research loop: multi-run NAV compare, research judgment -> Strategy Studio v3 / Next-Day Plan, and trade drill-down", () => {

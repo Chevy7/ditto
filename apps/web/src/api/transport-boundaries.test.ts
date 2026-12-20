@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createApiClient, mediaTypeSatisfiesContract, preserveExactJson } from "./transport";
+import { createApiClient, mediaTypeSatisfiesContract } from "./transport";
 
 describe("untrusted transport boundary inputs", () => {
 	it.each([
@@ -35,50 +35,6 @@ describe("untrusted transport boundary inputs", () => {
 	});
 
 	it.each([
-		[null, "true"],
-		[true, "false"],
-		["one", '"two"'],
-		[1, '"1"'],
-		[undefined, "null"],
-		[[1], "{}"],
-		[{}, "[]"],
-		[[1], "[1,2]"],
-		[{ a: 1 }, '{"b":1}'],
-		[{ a: 1 }, '{"a":1,"b":2}'],
-		[{}, "{"],
-		[1e20, "100000000000000000001"],
-		[1.25, "9007199254740993"],
-		[Number.NaN, "null"],
-		[Number.POSITIVE_INFINITY, "null"],
-		[1n, "1"],
-		[() => 1, "1"],
-		[Symbol("not-json"), "null"],
-	] as const)("rejects a non-equivalent or non-JSON exact representation %#", (body, text) => {
-		expect(() => preserveExactJson(body, text)).toThrow(TypeError);
-	});
-
-	it("preserves arrays, quoted numeric strings and shared non-cyclic subobjects", () => {
-		const shared = { value: 2.5 };
-		const body = { a: shared, b: shared, values: [null, true, 1.25, '9007199254740993\\"'] };
-		const text = JSON.stringify(body);
-		expect(preserveExactJson(body, text).text).toBe(text);
-	});
-
-	it("rejects cycles, sparse arrays and array accessors without invoking them", () => {
-		const cyclic: Record<string, unknown> = {};
-		cyclic["self"] = cyclic;
-		const accessor = vi.fn(() => 1);
-		const accessorArray: number[] = [];
-		Object.defineProperty(accessorArray, "0", { enumerable: true, get: accessor });
-		const extended = Object.assign([1], { extra: 2 });
-		const symbolArray = Object.assign([1], { [Symbol("extra")]: 2 });
-		for (const body of [cyclic, Array(1), accessorArray, extended, symbolArray]) {
-			expect(() => preserveExactJson(body, "[]")).toThrow(TypeError);
-		}
-		expect(accessor).not.toHaveBeenCalled();
-	});
-
-	it.each([
 		null,
 		[],
 		new Date(),
@@ -87,8 +43,6 @@ describe("untrusted transport boundary inputs", () => {
 		Object.defineProperty({}, "body", { get: () => ({}), enumerable: true }),
 		{ signal: {} },
 		{ exactJson: {} },
-		{ body: {}, exactJson: null },
-		{ body: {}, exactJson: { body: {}, text: "{}" } },
 		{ params: { nowhere: {} } },
 		{ params: { cookie: {} } },
 		{ params: { query: new Map() } },
@@ -140,18 +94,12 @@ describe("untrusted transport boundary inputs", () => {
 		await expect(client.get("/api/v1/status")).rejects.toMatchObject({ errorCode: "API_CONTRACT_MISMATCH" });
 	});
 
-	it("rejects an invalid fetch seam and a JSON operation used as SSE", async () => {
+	it("rejects an invalid fetch seam", async () => {
 		const invalid = createApiClient({
 			apiBaseUrl: "http://127.0.0.1:8000",
 			apiContractVersion: "v1",
 			fetcher: async () => ({}) as Response,
 		});
 		await expect(invalid.get("/api/v1/status")).rejects.toThrow(/must return a Response/u);
-		const json = createApiClient({
-			apiBaseUrl: "http://127.0.0.1:8000",
-			apiContractVersion: "v1",
-			fetcher: async () => Response.json({ status: "running" }),
-		});
-		await expect(json.getEventStream("/api/v1/status" as never)).rejects.toThrow(/not an event stream/u);
 	});
 });

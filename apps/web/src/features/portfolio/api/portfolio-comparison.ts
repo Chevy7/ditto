@@ -162,16 +162,18 @@ export interface StrategyOption {
 }
 
 export async function fetchStrategyOptions(): Promise<readonly StrategyOption[]> {
-	const payload = await apiClient.get("/api/v1/strategies", {
-		params: { query: { limit: 100 } },
-	});
-	return payload.map((entry) => {
+	const payload = await apiClient.get("/api/v1/strategies/v3/specs");
+	return payload.strategies.map((entry) => {
 		if (typeof entry.name !== "string") throw new Error("strategy option name required");
 		return {
 			strategy_id: entry.strategy_id,
 			name: entry.name,
 		};
 	});
+}
+
+function stripCanonicalPrefix(value: string): string {
+	return value.startsWith("canonical:") ? value.slice("canonical:".length) : value;
 }
 
 export async function previewPortfolioScenario(request: PortfolioScenarioRequest): Promise<PortfolioScenarioPreview> {
@@ -182,8 +184,8 @@ export async function previewPortfolioScenario(request: PortfolioScenarioRequest
 	if (preview.risk.as_of !== request.as_of) throw new Error("scenario as_of mismatch");
 	if (
 		!sameSnapshotSet(
-			preview.risk.source_snapshot_ids,
-			request.data_version_ids.map((version) => `canonical:${version}`),
+			preview.risk.source_snapshot_ids.map(stripCanonicalPrefix),
+			request.data_version_ids.map(stripCanonicalPrefix),
 		)
 	) {
 		throw new Error("scenario source snapshot mismatch");

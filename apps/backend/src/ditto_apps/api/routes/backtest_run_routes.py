@@ -5,7 +5,6 @@
 - POST  /backtests/runs                触发回测
 - POST  /backtests/runs/{id}/cancel    取消回测
 - POST  /backtests/runs/{id}/retry     重试回测
-- POST  /backtests/runs/{id}/resume    从 checkpoint 恢复回测
 """
 
 from __future__ import annotations
@@ -23,8 +22,6 @@ from ditto_application.commands.backtest import (
     CancelRunCommand,
     CancelRunHandler,
     CostConfig,
-    ResumeRunCommand,
-    ResumeRunHandler,
     RetryRunCommand,
     RetryRunHandler,
 )
@@ -45,7 +42,6 @@ from ditto_apps.models.backtest import (
     BacktestRunTriggerResponse,
     CancelRunResponse,
     CreateBacktestRunRequest,
-    ResumeRunResponse,
     RetryRunResponse,
 )
 from ditto_apps.models.common import APIResponse
@@ -291,53 +287,6 @@ async def retry_run(
 
     return APIResponse(
         data=RetryRunResponse(
-            run_id=new_run_id,
-            parent_run_id=run_id,
-            status=RunStatus.PENDING,
-        ),
-    )
-
-
-@router.post(
-    "/runs/{run_id}/resume",
-    status_code=202,
-    response_model=APIResponse[ResumeRunResponse],
-    operation_id="backtests_resume_run",
-)
-@inject
-async def resume_run(
-    run_id: str,
-    facade: Annotated[BacktestQueryFacade, FromComponent()],
-    handler: Annotated[ResumeRunHandler, FromComponent()],
-) -> APIResponse[ResumeRunResponse]:
-    """从 latest checkpoint 恢复回测运行，创建 child run 并提交 flow."""
-    try:
-        new_run_id = await run_blocking(
-            handler.handle,
-            ResumeRunCommand(
-                run_id=run_id,
-                workbench_code_version=os.getenv("DITTO_GIT_SHA", ""),
-            ),
-        )
-    except (AppError, ValueError) as exc:
-        raise_business_error(exc, default_conflict=True)
-
-    record = await run_blocking(facade.get_run, new_run_id)
-    if record is None:
-        raise APIError(
-            f"Resume created run {new_run_id} but record not found",
-            status_code=500,
-            error_code="INTERNAL_ERROR",
-        )
-
-    if record.status in (RunStatus.PENDING, RunStatus.RUNNING):
-        await _submit_backtest_with_rollback(
-            new_run_id,
-            mark_submission_failed=handler.mark_submission_failed,
-        )
-
-    return APIResponse(
-        data=ResumeRunResponse(
             run_id=new_run_id,
             parent_run_id=run_id,
             status=RunStatus.PENDING,

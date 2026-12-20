@@ -21,44 +21,29 @@ import pytest
 from ditto_application.commands.backtest import (
     CancelRunCommand,
     CancelRunHandler,
-    ResumeRunCommand,
-    ResumeRunHandler,
     RetryRunCommand,
     RetryRunHandler,
 )
 from ditto_application.exceptions import AppCommandError
 from ditto_application.queries.backtest import (
     BacktestQueryFacade,
-    ReplayEvidenceSummary,
     RunSummary,
 )
 from ditto_apps.api.errors import APIError
-from ditto_apps.api.routes.backtest_query_routes import (
-    get_replay_evidence_summary,
-    get_replay_proof,
-    get_report,
-)
-from ditto_apps.api.routes.backtest_run_routes import cancel_run, resume_run, retry_run
+from ditto_apps.api.routes.backtest_query_routes import get_report
+from ditto_apps.api.routes.backtest_run_routes import cancel_run, retry_run
 from ditto_apps.models.backtest import (
     BacktestReportResponse,
     CancelRunResponse,
-    ResumeRunResponse,
     RetryRunResponse,
 )
 from ditto_apps.models.common import APIResponse
-from ditto_apps.models.lineage import ReplayEvidenceSummaryResponse, ReplayProofResponse
 
 pytestmark = pytest.mark.asyncio
 
 _CancelRoute = Callable[..., Awaitable[APIResponse[CancelRunResponse]]]
 _RetryRoute = Callable[..., Awaitable[APIResponse[RetryRunResponse]]]
-_ResumeRoute = Callable[..., Awaitable[APIResponse[ResumeRunResponse]]]
 _ReportRoute = Callable[..., Awaitable[APIResponse[BacktestReportResponse]]]
-_ReplayProofRoute = Callable[..., Awaitable[APIResponse[ReplayProofResponse]]]
-_ReplayEvidenceRoute = Callable[
-    ...,
-    Awaitable[APIResponse[ReplayEvidenceSummaryResponse]],
-]
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -73,11 +58,6 @@ def mock_cancel_handler() -> MagicMock:
 @pytest.fixture
 def mock_retry_handler() -> MagicMock:
     return MagicMock(spec=RetryRunHandler)
-
-
-@pytest.fixture
-def mock_resume_handler() -> MagicMock:
-    return MagicMock(spec=ResumeRunHandler)
 
 
 @pytest.fixture
@@ -128,50 +108,11 @@ async def _call_retry(
     )
 
 
-async def _call_resume(
-    run_id: str,
-    facade: BacktestQueryFacade,
-    handler: ResumeRunHandler,
-) -> APIResponse[ResumeRunResponse]:
-    route = cast(_ResumeRoute, getattr(resume_run, "__dishka_orig_func__", resume_run))
-    return await route(
-        run_id=run_id,
-        facade=facade,
-        handler=handler,
-    )
-
-
 async def _call_report(
     run_id: str,
     facade: BacktestQueryFacade,
 ) -> APIResponse[BacktestReportResponse]:
     route = cast(_ReportRoute, getattr(get_report, "__dishka_orig_func__", get_report))
-    return await route(run_id=run_id, facade=facade)
-
-
-async def _call_replay_proof(
-    run_id: str,
-    facade: BacktestQueryFacade,
-) -> APIResponse[ReplayProofResponse]:
-    route = cast(
-        _ReplayProofRoute,
-        getattr(get_replay_proof, "__dishka_orig_func__", get_replay_proof),
-    )
-    return await route(run_id=run_id, facade=facade)
-
-
-async def _call_replay_evidence(
-    run_id: str,
-    facade: BacktestQueryFacade,
-) -> APIResponse[ReplayEvidenceSummaryResponse]:
-    route = cast(
-        _ReplayEvidenceRoute,
-        getattr(
-            get_replay_evidence_summary,
-            "__dishka_orig_func__",
-            get_replay_evidence_summary,
-        ),
-    )
     return await route(run_id=run_id, facade=facade)
 
 
@@ -423,83 +364,6 @@ class TestRetryNotFound:
         assert "not found" in exc_info.value.message.lower()
 
 
-class TestResumeStatusGuard:
-    """Resume 端点 — checkpoint-backed child run 提交。"""
-
-    async def test_resume_cancelled_succeeds_and_submits_resumed_flow(
-        self,
-        mock_resume_handler: MagicMock,
-        mock_query_facade: MagicMock,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """Dispatch the checkpoint-backed child returned by the handler."""
-        submitted: list[str] = []
-
-        monkeypatch.setattr(
-            "ditto_apps.api.routes.backtest_run_routes.submit_backtest_flow",
-            submitted.append,
-        )
-        mock_resume_handler.handle.return_value = "run-resume"
-        mock_query_facade.get_run.return_value = RunSummary(
-            run_id="run-resume",
-            strategy_id="momentum-etf",
-            status="pending",
-        )
-
-        response = await _call_resume(
-            "run001",
-            mock_query_facade,
-            mock_resume_handler,
-        )
-
-        mock_resume_handler.handle.assert_called_once_with(
-            ResumeRunCommand(run_id="run001", workbench_code_version="test-sha"),
-        )
-        assert response.data.run_id == "run-resume"
-        assert response.data.parent_run_id == "run001"
-        assert response.data.status == "pending"
-        assert submitted == ["run-resume"]
-
-    async def test_resume_missing_checkpoint_rejected(
-        self,
-        mock_resume_handler: MagicMock,
-        mock_query_facade: MagicMock,
-    ) -> None:
-        """没有可恢复 checkpoint → 409 Conflict。"""
-        mock_resume_handler.handle.side_effect = AppCommandError(
-            "No resumable checkpoint for run: run001"
-        )
-
-        with pytest.raises(APIError) as exc_info:
-            await _call_resume(
-                "run001",
-                mock_query_facade,
-                mock_resume_handler,
-            )
-
-        assert exc_info.value.status_code == 409
-        assert "checkpoint" in exc_info.value.message
-
-    async def test_resume_not_found(
-        self,
-        mock_resume_handler: MagicMock,
-        mock_query_facade: MagicMock,
-    ) -> None:
-        """恢复不存在的 run → 404。"""
-        mock_resume_handler.handle.side_effect = AppCommandError(
-            "Run not found: missing"
-        )
-
-        with pytest.raises(APIError) as exc_info:
-            await _call_resume(
-                "missing",
-                mock_query_facade,
-                mock_resume_handler,
-            )
-
-        assert exc_info.value.status_code == 404
-
-
 # ---------------------------------------------------------------------------
 # Report endpoint
 # ---------------------------------------------------------------------------
@@ -634,136 +498,8 @@ class TestGetReport:
         )
 
 
-# ---------------------------------------------------------------------------
-# Replay proof endpoint
-# ---------------------------------------------------------------------------
-
-
-class TestGetReplayProof:
-    """GET /runs/{run_id}/replay/proof 端点测试."""
-
-    async def test_replay_proof_found(
-        self,
-        mock_query_facade: MagicMock,
-    ) -> None:
-        """proof 存在时返回结构化响应."""
-        mock_query_facade.get_replay_proof.return_value = {
-            "proof_version": 1,
-            "created_at": "2026-06-02T00:00:00Z",
-            "original_run_id": "run-original",
-            "replay_run_id": "run-replay",
-            "is_reproducible": True,
-            "nav_correlation": 1.0,
-            "max_nav_diff_bps": 0.0,
-            "input_data_match": True,
-            "manifest_diff": {
-                "config_diffs": [],
-                "data_diffs": [],
-                "version_diffs": [],
-                "seed_diffs": [],
-                "has_diff": False,
-            },
-            "fill_match": None,
-            "account_state_match": None,
-            "fill_comparison": None,
-            "account_state_comparison": None,
-            "original_resume_provenance": {
-                "from_run_id": "run-root",
-                "checkpoint_trade_date": "2026-01-31",
-                "account_state_hash": "sha256:account",
-            },
-        }
-
-        response = await _call_replay_proof("run-replay", mock_query_facade)
-
-        assert response.data.replay_run_id == "run-replay"
-        assert response.data.original_run_id == "run-original"
-        assert response.data.is_reproducible is True
-        assert response.data.manifest_diff.has_diff is False
-        assert response.data.fill_match is None
-        assert response.data.original_resume_provenance == {
-            "from_run_id": "run-root",
-            "checkpoint_trade_date": "2026-01-31",
-            "account_state_hash": "sha256:account",
-        }
-
-    async def test_replay_proof_not_found(
-        self,
-        mock_query_facade: MagicMock,
-    ) -> None:
-        """proof 不存在时返回 404."""
-        mock_query_facade.get_replay_proof.return_value = None
-
-        with pytest.raises(APIError) as exc_info:
-            await _call_replay_proof("missing", mock_query_facade)
-
-        assert exc_info.value.status_code == 404
-        assert "proof" in exc_info.value.message.lower()
-
-
-# ---------------------------------------------------------------------------
-# Replay evidence summary endpoint
-# ---------------------------------------------------------------------------
-
-
-class TestGetReplayEvidenceSummary:
-    """GET /runs/{run_id}/replay/evidence 端点测试."""
-
-    async def test_replay_evidence_summary_found(
-        self,
-        mock_query_facade: MagicMock,
-    ) -> None:
-        """summary 存在时返回 restored-report + replay-proof 汇总."""
-        resume_provenance: dict[str, object] = {
-            "from_run_id": "run-root",
-            "checkpoint_trade_date": "2026-01-31",
-            "account_state_hash": "sha256:account",
-        }
-        mock_query_facade.get_replay_evidence_summary.return_value = (
-            ReplayEvidenceSummary(
-                run_id="run-replay",
-                original_run_id="run-restored",
-                replay_run_id="run-replay",
-                is_reproducible=True,
-                input_data_match=True,
-                fill_match=True,
-                account_state_match=True,
-                report_resume_provenance=resume_provenance,
-                proof_resume_provenance=resume_provenance,
-                resume_provenance_match=True,
-                missing_sections=(),
-            )
-        )
-
-        response = await _call_replay_evidence("run-replay", mock_query_facade)
-
-        assert response.data.run_id == "run-replay"
-        assert response.data.original_run_id == "run-restored"
-        assert response.data.replay_run_id == "run-replay"
-        assert response.data.is_reproducible is True
-        assert response.data.fill_match is True
-        assert response.data.account_state_match is True
-        assert response.data.report_resume_provenance == resume_provenance
-        assert response.data.proof_resume_provenance == resume_provenance
-        assert response.data.resume_provenance_match is True
-        assert response.data.missing_sections == []
-
-    async def test_replay_evidence_summary_not_found(
-        self,
-        mock_query_facade: MagicMock,
-    ) -> None:
-        """summary 不存在时返回 404."""
-        mock_query_facade.get_replay_evidence_summary.return_value = None
-
-        with pytest.raises(APIError) as exc_info:
-            await _call_replay_evidence("missing", mock_query_facade)
-
-        assert exc_info.value.status_code == 404
-        assert "evidence" in exc_info.value.message.lower()
-
-
-class TestRetryResumeSubmissionRollback:
-    """retry_run 与 resume_run 提交子进程失败时必须回写 failed 防止滞留 pending."""
+class TestRetrySubmissionRollback:
+    """retry_run 提交子进程失败时必须回写 failed 防止滞留 pending."""
 
     async def test_retry_run_marks_submission_failed_when_submit_raises(
         self,
@@ -795,34 +531,3 @@ class TestRetryResumeSubmissionRollback:
         call_args = mock_retry_handler.mark_submission_failed.call_args.args
         assert call_args[0] == "child-retry-1"
         assert "pool broken" in call_args[1]
-
-    async def test_resume_run_marks_submission_failed_when_submit_raises(
-        self,
-        mock_query_facade: MagicMock,
-        mock_resume_handler: MagicMock,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        mock_resume_handler.handle.return_value = "child-resume-1"
-        mock_query_facade.get_run.return_value = RunSummary(
-            run_id="child-resume-1",
-            strategy_id="strat-1",
-            strategy_version="1",
-            mode="backtest",
-            status="pending",
-            started_at="",
-            completed_at="",
-            error_message="",
-            parent_run_id="parent-1",
-        )
-        monkeypatch.setattr(
-            "ditto_apps.api.routes.backtest_run_routes.submit_backtest_flow",
-            lambda _run_id: (_ for _ in ()).throw(RuntimeError("pool exhausted")),
-        )
-
-        with pytest.raises(RuntimeError, match="pool exhausted"):
-            await _call_resume("parent-1", mock_query_facade, mock_resume_handler)
-
-        mock_resume_handler.mark_submission_failed.assert_called_once()
-        call_args = mock_resume_handler.mark_submission_failed.call_args.args
-        assert call_args[0] == "child-resume-1"
-        assert "pool exhausted" in call_args[1]

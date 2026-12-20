@@ -37,8 +37,6 @@ from fastapi import APIRouter, Depends, Path, Query, status
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.models.common import APIResponse, DataCoverageInfo
 from ditto_apps.models.market import (
-    Bar,
-    BarsQuery,
     CreateNextDayPlanBody,
     EtfNavPoint,
     EtfNavQuery,
@@ -57,7 +55,6 @@ from ditto_apps.models.market import (
     WatchlistQuoteItemResponse,
     WatchlistQuotesQuery,
     WatchlistQuotesResponse,
-    to_bar_list,
 )
 
 router = APIRouter(prefix="/market", tags=["market"])
@@ -337,64 +334,6 @@ async def get_market_context(
             error_code="MARKET_CONTEXT_INVALID",
         ) from exc
     return APIResponse(data=_market_context_response(view))
-
-
-@router.post(
-    "/bars", response_model=APIResponse[list[Bar]], operation_id="market_post_bars"
-)
-@inject
-async def post_bars(
-    query: BarsQuery,
-    facade: Annotated[MarketQueryFacade, FromComponent()],
-) -> APIResponse[list[Bar]]:
-    """
-    查询 K 线数据（latest_available：库内现存行，无 PIT 过滤，#628 标注）.
-
-    受限研究读取——不作为严格 PIT 依据；覆盖限制按数据集经
-    GET /datasets/coverage 查询（stock_daily/etf_daily 等按资产类别）.
-
-    Args:
-        query: 查询参数
-            - instrument_ids: 标的 ID 列表 (可选)
-            - start_date: 开始日期 (可选)
-            - end_date: 结束日期 (可选)
-            - adjustment: 复权类型 (none/qfq/hfq)
-            - asset_class: 资产类别过滤 (可选)
-            - allow_experimental_data: 显式允许 experimental 数据集进入研究态查询
-            - limit: 返回数量限制 (1-10000)
-        facade: MarketQueryFacade 依赖注入
-
-    Returns:
-        APIResponse 包含 K 线数据列表
-
-    """
-    # 调用 facade（在线程池中执行，避免阻塞事件循环）；limit 下推到查询管道。
-    # 若显式传入 QueryClock (as_of_date, phase)，严格收紧截止边界并标注 pit_asof。
-    effective_end = query.end_date
-    has_clock = query.as_of_date is not None and query.phase is not None
-    if query.as_of_date is not None and query.phase is not None:
-        effective_end = _clock_daily_end_bound(
-            QueryClock(as_of_date=query.as_of_date, phase=query.phase),
-            query.end_date,
-        )
-    df = await asyncio.to_thread(
-        facade.find_bars,
-        instrument_ids=query.instrument_ids or [],
-        start=query.start_date.isoformat() if query.start_date else None,
-        end=effective_end.isoformat() if effective_end else None,
-        adj=query.adjustment.value,
-        asset_class=query.asset_class,
-        allow_experimental_data=query.allow_experimental_data,
-        limit=query.limit,
-    )
-
-    # 转换为模型列表
-    bars = to_bar_list(df)
-
-    return APIResponse(
-        data=bars,
-        read_semantics="pit_asof" if has_clock else "latest_available",
-    )
 
 
 @router.post(

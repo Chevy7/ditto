@@ -14,7 +14,6 @@ from ditto_apps.main import (
     app,
     get_status,
     health_check,
-    root,
 )
 from ditto_apps.registry.infra.observability import ObservabilityLifecycle
 from ditto_apps.registry.runtime_handles import RuntimeDatabaseHandles
@@ -56,12 +55,6 @@ def _make_request(*, path: str = "/api/v1/status") -> Request:
 @pytest.mark.unit
 class TestFastAPIEndpoints:
     """Tests for FastAPI async endpoint functions."""
-
-    @pytest.mark.asyncio
-    async def test_root_endpoint(self):
-        """Test root endpoint returns expected message."""
-        response = await root()
-        assert response == {"message": "Ditto Quant API", "version": ditto_version}
 
     @pytest.mark.asyncio
     async def test_health_check_endpoint(self):
@@ -246,7 +239,7 @@ class TestOpenAPIMaturity:
         schema = app.openapi()
 
         assert (
-            schema["paths"]["/api/v1/market/bars"]["post"]["x-ditto-maturity"]
+            schema["paths"]["/api/v1/market/chart"]["post"]["x-ditto-maturity"]
             == "initial-focus"
         )
         manual_operation = schema["paths"]["/api/v1/manual/accounts"]["post"]
@@ -263,7 +256,9 @@ class TestOpenAPIMaturity:
             in schema["paths"]["/api/v1/macro/indicators"]["post"]["description"]
         )
         assert (
-            schema["paths"]["/api/v1/ingestion/status"]["get"]["x-ditto-maturity"]
+            schema["paths"]["/api/v1/ingestion/close-readiness"]["get"][
+                "x-ditto-maturity"
+            ]
             == "infrastructure"
         )
         assert (
@@ -281,13 +276,13 @@ class TestOpenAPIMaturity:
             == "backtests_trigger_backtest"
         )
         assert (
-            schema["paths"]["/api/v1/market/bars"]["post"]["operationId"]
-            == "market_post_bars"
+            schema["paths"]["/api/v1/market/chart"]["post"]["operationId"]
+            == "market_post_chart"
         )
         assert (
-            schema["paths"]["/api/v1/fx/bars"]["post"]["operationId"] == "fx_post_bars"
+            schema["paths"]["/healthz"]["get"]["operationId"] == "system_health_check"
         )
-        assert schema["paths"]["/"]["get"]["operationId"] == "system_root"
+        assert "/" not in schema["paths"]
 
         operation_ids = [
             operation["operationId"]

@@ -40,10 +40,6 @@ export const universeHandlers: RequestHandler[] = [
 		members[created.universe_id] = [];
 		return HttpResponse.json({ data: created }, { status: 201 });
 	}),
-	http.get("/api/v1/universes/:universeId", ({ params }) => {
-		const row = definitions.find((item) => item.universe_id === params["universeId"]);
-		return row ? HttpResponse.json({ data: row }) : notFound();
-	}),
 	http.put("/api/v1/universes/:universeId", async ({ params, request }) => {
 		const index = definitions.findIndex((item) => item.universe_id === params["universeId"]);
 		if (index < 0) return notFound();

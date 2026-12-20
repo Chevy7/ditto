@@ -8,47 +8,36 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date, datetime, time
-from typing import Annotated, TypedDict
+from typing import Annotated
 from zoneinfo import ZoneInfo
 
 import polars as pl
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
-from ditto_application.queries.capital import CapitalQueryFacade
 from ditto_application.queries.capital_profile import (
     CapitalProfileQueryFacade,
     CapitalProfileRequest,
 )
 from ditto_application.queries.dataset_coverage import DatasetCoverageQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter
 
-from ditto_apps.api.errors import DateRangeError, FutureDateError
-from ditto_apps.api.params import DateRangeQueryParams, PITQueryParams
-from ditto_apps.api.utils.identifier import (
-    resolve_identifier_or_404,
-)
+from ditto_apps.api.utils.identifier import resolve_identifier_or_404
 from ditto_apps.config.runtime import margin_first_fetch_effective_on
 from ditto_apps.models.capital import (
     LEGACY_MARGIN_FRESHNESS,
     CapitalProfileQuery,
     CapitalProfileResponse,
-    DisclosureRowsResponse,
-    Margin,
     MarginBlock,
     MoneyflowBlock,
     PledgeProfileResponse,
     PledgeProfileRow,
     TopInstBlock,
     TopListBlock,
-    Valuation,
-    to_disclosure_rows,
-    to_margin_list,
     to_margin_profile_rows,
     to_moneyflow_rows,
     to_top_inst_rows,
     to_top_list_rows,
-    to_valuation_list,
 )
 from ditto_apps.models.common import APIResponse, DataCoverageInfo
 
@@ -56,152 +45,6 @@ router = APIRouter(prefix="/capital", tags=["capital"])
 
 _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 _MARGIN_FIRST_FETCH = time(9, 50)
-
-
-class _ExperimentalKwargs(TypedDict, total=False):
-    allow_experimental_data: bool
-
-
-def _experimental_kwargs(allow_experimental_data: bool) -> _ExperimentalKwargs:
-    if allow_experimental_data:
-        return {"allow_experimental_data": True}
-    return {}
-
-
-def _fetch_margin(
-    facade: CapitalQueryFacade,
-    *,
-    instrument_id: int,
-    as_of_date: date,
-    allow_experimental_data: bool = False,
-) -> pl.DataFrame:
-    return facade.get_margin_trading(
-        instrument_id,
-        as_of_date,
-        **_experimental_kwargs(allow_experimental_data),
-    )
-
-
-def _fetch_valuation(
-    facade: CapitalQueryFacade,
-    *,
-    instrument_id: int,
-    as_of_date: date,
-    allow_experimental_data: bool = False,
-) -> pl.DataFrame:
-    return facade.get_valuation_metrics(
-        instrument_id,
-        as_of_date,
-        **_experimental_kwargs(allow_experimental_data),
-    )
-
-
-@router.get(
-    "/margin",
-    response_model=APIResponse[list[Margin]],
-    operation_id="capital_get_margin",
-)
-@inject
-async def get_margin(
-    capital_facade: Annotated[CapitalQueryFacade, FromComponent()],
-    metadata_facade: Annotated[MetadataQueryFacade, FromComponent()],
-    instrument_id: int | None = Query(None, description="Canonical 标的 ID"),
-    ticker: str | None = Query(None, description="裸代码, 如 000001"),
-    standard_ticker: str | None = Query(None, description="标准代码, 如 000001.XSHE"),
-    as_of_date: date = Query(..., description="时间点查询日期"),
-    allow_experimental_data: bool = Query(
-        False,
-        description="显式允许 experimental 数据集进入研究态查询",
-    ),
-) -> APIResponse[list[Margin]]:
-    """
-    获取融资融券数据（pit_asof：as_of 可见版本，日粒度 as_of=上海日终）.
-
-    标识符三选一（优先级: instrument_id > standard_ticker > ticker）:
-    - instrument_id: 内部 ID，如 1000001
-    - standard_ticker: Ditto 标准格式，如 "000001.XSHE"
-    - ticker: 裸代码，如 "000001"
-
-    Raises:
-        NotFoundError: 404 如果标识符在 as_of_date 不可解析
-
-    """
-    resolved_id = resolve_identifier_or_404(
-        metadata_facade,
-        instrument_id=instrument_id,
-        standard_ticker=standard_ticker,
-        ticker=ticker,
-        as_of_date=as_of_date,
-        domain="capital",
-    )
-
-    # 调用 facade（在线程池中执行，避免阻塞事件循环）
-    df = await asyncio.to_thread(
-        _fetch_margin,
-        capital_facade,
-        instrument_id=resolved_id,
-        as_of_date=as_of_date,
-        allow_experimental_data=allow_experimental_data,
-    )
-
-    # 转换为模型列表
-    margins = to_margin_list(df)
-
-    return APIResponse(data=margins, read_semantics="pit_asof")
-
-
-@router.get(
-    "/valuation",
-    response_model=APIResponse[list[Valuation]],
-    operation_id="capital_get_valuation",
-)
-@inject
-async def get_valuation(
-    capital_facade: Annotated[CapitalQueryFacade, FromComponent()],
-    metadata_facade: Annotated[MetadataQueryFacade, FromComponent()],
-    instrument_id: int | None = Query(None, description="Canonical 标的 ID"),
-    ticker: str | None = Query(None, description="裸代码, 如 000001"),
-    standard_ticker: str | None = Query(None, description="标准代码, 如 000001.XSHE"),
-    as_of_date: date = Query(..., description="时间点查询日期"),
-    allow_experimental_data: bool = Query(
-        False,
-        description="显式允许 experimental 数据集进入研究态查询",
-    ),
-) -> APIResponse[list[Valuation]]:
-    """
-    获取估值指标数据（pit_asof：as_of 可见版本，日粒度 as_of=上海日终）.
-
-    标识符三选一（优先级: instrument_id > standard_ticker > ticker）:
-    - instrument_id: 内部 ID，如 1000001
-    - standard_ticker: Ditto 标准格式，如 "000001.XSHE"
-    - ticker: 裸代码，如 "000001"
-
-    Raises:
-        NotFoundError: 404 如果标识符在 as_of_date 不可解析
-
-    """
-    resolved_id = resolve_identifier_or_404(
-        metadata_facade,
-        instrument_id=instrument_id,
-        standard_ticker=standard_ticker,
-        ticker=ticker,
-        as_of_date=as_of_date,
-        domain="capital",
-    )
-
-    # 调用 facade（在线程池中执行，避免阻塞事件循环）
-    df = await asyncio.to_thread(
-        _fetch_valuation,
-        capital_facade,
-        instrument_id=resolved_id,
-        as_of_date=as_of_date,
-        allow_experimental_data=allow_experimental_data,
-    )
-
-    # 转换为模型列表
-    valuations = to_valuation_list(df)
-
-    return APIResponse(data=valuations, read_semantics="pit_asof")
 
 
 def _coverage(
@@ -349,106 +192,3 @@ def _margin_due_through(calendar: MetadataQueryFacade, now: datetime) -> date:
         return previous
     prior_due, known = calendar.previous_session_or_gap(previous)
     return prior_due if known else date.min
-
-
-@router.get(
-    "/pledge-ratio",
-    response_model=APIResponse[DisclosureRowsResponse],
-    operation_id="capital_get_pledge_ratio",
-)
-@inject
-async def get_pledge_ratio(
-    capital_facade: Annotated[CapitalQueryFacade, FromComponent()],
-    metadata_facade: Annotated[MetadataQueryFacade, FromComponent()],
-    params: Annotated[PITQueryParams, Depends()],
-) -> APIResponse[DisclosureRowsResponse]:
-    """逐标的质押比 PIT 读(report_date 锚;周频披露节奏非日历完整)."""
-    _validate_disclosure_window(as_of=params.as_of_date)
-    resolved_id = resolve_identifier_or_404(
-        metadata_facade,
-        instrument_id=params.instrument_id,
-        standard_ticker=params.standard_ticker,
-        ticker=params.ticker,
-        as_of_date=params.as_of_date,
-        domain="capital",
-    )
-    df = await asyncio.to_thread(
-        capital_facade.get_pledge_ratio,
-        resolved_id,
-        params.as_of_date,
-        **_experimental_kwargs(params.allow_experimental_data),
-    )
-    rows = [_to_pledge_display_row(r) for r in to_disclosure_rows(df)]
-    periods = [str(row["report_date"]) for row in rows]
-    return APIResponse(
-        data=DisclosureRowsResponse(
-            rows=rows,
-            read_semantics="pit_asof",
-            data_coverage=DataCoverageInfo(
-                dataset="pledge_ratio",
-                domain="capital",
-                status="partial",
-                measured_start=min(periods, default=None),
-                measured_end=max(periods, default=None),
-                measured_at=params.as_of_date.isoformat(),
-                knowledge_axis="observation",
-                notes="按本标的在查询截止前可见的质押统计期计算。",
-                gaps=("尚无合格到件的统计期保留缺测。",),
-            ),
-        ),
-    )
-
-
-@router.get(
-    "/index-valuation",
-    response_model=APIResponse[DisclosureRowsResponse],
-    operation_id="capital_get_index_valuation",
-)
-@inject
-async def get_index_valuation(
-    capital_facade: Annotated[CapitalQueryFacade, FromComponent()],
-    coverage_facade: Annotated[DatasetCoverageQueryFacade, FromComponent()],
-    metadata_facade: Annotated[MetadataQueryFacade, FromComponent()],
-    params: Annotated[DateRangeQueryParams, Depends()],
-) -> APIResponse[DisclosureRowsResponse]:
-    """
-    逐指数估值窗口读(latest_available;total_mv/float_mv 元).
-
-    市值单位元(与个股 daily_basic 万元不同,doc_id=128);同日多版本
-    (knowledge_date=摄取日)收敛到最新;标的须为指数(instrument 解析)。
-    """
-    _validate_disclosure_window(params.start_date, params.end_date, params.as_of_date)
-    resolved_id = resolve_identifier_or_404(
-        metadata_facade,
-        instrument_id=params.instrument_id,
-        standard_ticker=params.standard_ticker,
-        ticker=params.ticker,
-        as_of_date=params.end_date,
-        domain="capital",
-    )
-    df = await asyncio.to_thread(
-        capital_facade.get_index_valuation,
-        resolved_id,
-        params.start_date.isoformat(),
-        params.end_date.isoformat(),
-        **_experimental_kwargs(params.allow_experimental_data),
-    )
-    return APIResponse(
-        data=DisclosureRowsResponse(
-            rows=to_disclosure_rows(df),
-            read_semantics="latest_available",
-            data_coverage=_coverage(coverage_facade, "index_valuation"),
-        ),
-    )
-
-
-def _validate_disclosure_window(
-    start: date | None = None,
-    end: date | None = None,
-    as_of: date | None = None,
-) -> None:
-    """倒置窗口/未来 as_of fail-closed(fundamental corporate-actions 先例)."""
-    if start is not None and end is not None and start > end:
-        raise DateRangeError(start_date=start.isoformat(), end_date=end.isoformat())
-    if as_of is not None and as_of > datetime.now(_SHANGHAI_TZ).date():
-        raise FutureDateError(field_name="as_of_date", date_value=as_of.isoformat())

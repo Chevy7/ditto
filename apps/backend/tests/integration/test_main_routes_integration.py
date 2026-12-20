@@ -24,11 +24,8 @@ EXPECTED_ROUTE_MODULES: tuple[str, ...] = (
     "backtest_dual_speed_routes",
     "backtest_robustness",
     "capital",
-    "commodity",
-    "datasets",
     "factor_lab_routes",
     "fundamental",
-    "fx",
     "ingestion",
     "instrument_risk",
     "macro",
@@ -40,15 +37,12 @@ EXPECTED_ROUTE_MODULES: tuple[str, ...] = (
     "portfolio_comparison",
     "portfolio_intraday",
     "research_catalog_routes",
-    "research_factor_evaluation_routes",
     "research_judgment_routes",
     "review_cockpit_routes",
     "risk_routes",
     "screener_routes",
     "signal_plans",
     "signals_routes",
-    "source",
-    "strategy",
     "strategy_portfolios",
     "strategy_v3_routes",
     "system",
@@ -108,12 +102,13 @@ class TestMainRoutesAssembly:
 
     def test_health_endpoint_exists(self) -> None:
         """验证健康检查端点存在."""
-        health_paths = {"/healthz", "/readyz", "/"}
+        health_paths = {"/healthz", "/readyz"}
         actual_paths = {path for path, _route in iter_api_routes(app)}
 
         assert health_paths.issubset(actual_paths), (
             f"健康检查端点缺失\n期望: {health_paths}\n实际路径: {actual_paths}"
         )
+        assert "/" not in actual_paths
 
     def test_no_duplicate_routes(self) -> None:
         """验证没有重复的路由定义."""

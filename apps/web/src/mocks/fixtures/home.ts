@@ -1,16 +1,4 @@
-import type {
-	DataHealthProvider,
-	DecisionBannerResponse,
-	HomeAgentFinding,
-	HomeAlert,
-	HomePulseResponse,
-	MarketIndex,
-	MarketPulseMetric,
-	PendingAction,
-	RecentSignal,
-} from "@/types";
-
-export const mockHomePulse: HomePulseResponse = {
+export const mockHomePulse = {
 	date: "2026-03-28",
 	session: "continuous",
 	pendingActions: 2,
@@ -22,7 +10,7 @@ export const mockHomePulse: HomePulseResponse = {
 	regimeType: "温和风险偏好",
 };
 
-export const mockDecisionBanner: DecisionBannerResponse = {
+export const mockDecisionBanner = {
 	totalEquity: 25432180,
 	dailyPnl: 86472.5,
 	dailyPnlPercent: 0.34,
@@ -37,7 +25,7 @@ export const mockDecisionBanner: DecisionBannerResponse = {
 	suggestion: "波动回落，北向转暖，但局部拥挤。",
 };
 
-export const mockPendingActions: readonly PendingAction[] = [
+export const mockPendingActions = [
 	{
 		id: "action-001",
 		priority: "critical",
@@ -94,7 +82,7 @@ export const mockPendingActions: readonly PendingAction[] = [
 	},
 ];
 
-export const mockHomeAlerts: readonly HomeAlert[] = [
+export const mockHomeAlerts = [
 	{
 		id: "home-alert-001",
 		severity: "critical",
@@ -125,7 +113,7 @@ export const mockHomeAlerts: readonly HomeAlert[] = [
 	},
 ];
 
-export const mockAgentFindings: readonly HomeAgentFinding[] = [
+export const mockAgentFindings = [
 	{
 		text: "情绪 Alpha v2 模型漂移检测 — 近 5 日 IC 从 0.041 降至 0.028，需关注。",
 		source: "模型监控 · 2小时前",
@@ -149,7 +137,7 @@ export const mockAgentFindings: readonly HomeAgentFinding[] = [
 	},
 ];
 
-export const mockDataHealth: readonly DataHealthProvider[] = [
+export const mockDataHealth = [
 	{
 		label: "行情数据",
 		status: "healthy",
@@ -182,7 +170,7 @@ export const mockDataHealth: readonly DataHealthProvider[] = [
 	},
 ];
 
-export const mockMarketPulseMetrics: readonly MarketPulseMetric[] = [
+export const mockMarketPulseMetrics = [
 	{
 		label: "沪深300",
 		value: "3,432",
@@ -209,7 +197,7 @@ export const mockMarketPulseMetrics: readonly MarketPulseMetric[] = [
 ];
 
 /** Legacy: retained for handler/test backwards compatibility */
-export const mockRecentSignals: readonly RecentSignal[] = [];
+export const mockRecentSignals = [];
 
 /** Legacy: retained for handler/test backwards compatibility */
-export const mockMarketIndices: readonly MarketIndex[] = [];
+export const mockMarketIndices = [];

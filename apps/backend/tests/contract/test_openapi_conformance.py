@@ -27,7 +27,6 @@ import schemathesis
 from apps.backend.tests.contract._seeded_app import (
     SEEDED_ETF_ID,
     SEEDED_STOCK_ID,
-    SEEDED_STRATEGY_ID,
     SEEDED_UNIVERSE_ID,
     SeededContractEnv,
     assert_v1_validation_error_envelope,
@@ -245,11 +244,9 @@ _INVALID_CONTRACT_VERSION_STRATEGY = st.text(
 ).filter(lambda value: value != "v1")
 
 _SEEDED_HAPPY_GET_CASES: list[tuple[str, dict[str, str], dict[str, str]]] = [
-    ("/", {}, {}),
     ("/healthz", {}, {}),
     ("/readyz", {}, {}),
     ("/api/v1/status", {}, {}),
-    ("/api/v1/datasets/coverage", {}, {}),
     ("/api/v1/system/data-health", {}, {}),
     ("/api/v1/backtests/recipes", {}, {}),
     ("/api/v1/backtests/runs", {}, {}),
@@ -258,20 +255,7 @@ _SEEDED_HAPPY_GET_CASES: list[tuple[str, dict[str, str], dict[str, str]]] = [
     ("/api/v1/research/factors/schema-dictionary", {}, {}),
     ("/api/v1/research/judgments", {}, {}),
     ("/api/v1/portfolio/reviews", {}, {}),
-    ("/api/v1/strategies", {}, {}),
-    ("/api/v1/strategies/{strategy_id}", {"strategy_id": SEEDED_STRATEGY_ID}, {}),
-    (
-        "/api/v1/strategies/{strategy_id}/versions",
-        {"strategy_id": SEEDED_STRATEGY_ID},
-        {},
-    ),
-    (
-        "/api/v1/strategies/{strategy_id}/versions/{version}",
-        {"strategy_id": SEEDED_STRATEGY_ID, "version": "1"},
-        {},
-    ),
     ("/api/v1/universes", {}, {}),
-    ("/api/v1/universes/{universe_id}", {"universe_id": SEEDED_UNIVERSE_ID}, {}),
     (
         "/api/v1/universes/{universe_id}/members",
         {"universe_id": SEEDED_UNIVERSE_ID},

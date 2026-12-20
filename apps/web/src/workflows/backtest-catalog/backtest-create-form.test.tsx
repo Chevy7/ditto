@@ -270,6 +270,21 @@ describe("ordinary versioned backtest submission", () => {
 		const user = userEvent.setup();
 		const requests: { key: string | null; body: unknown }[] = [];
 		server.use(
+			http.get("/api/v1/strategies/v3/specs", () =>
+				HttpResponse.json({
+					data: {
+						strategies: [
+							{
+								strategy_id: "seed_etf_industry_rotation",
+								name: "ETF 行业轮动",
+								version: 3,
+								state: "active",
+							},
+						],
+						total: 1,
+					},
+				}),
+			),
 			http.get("/api/v1/backtests/historical-coverage", () =>
 				HttpResponse.json({ data: { end_date: "2025-01-31", data_version_id: "a".repeat(64), eligible: true } }),
 			),
@@ -283,7 +298,7 @@ describe("ordinary versioned backtest submission", () => {
 			}),
 		);
 		const first = render(<BacktestCreateForm strategyId="seed_etf_industry_rotation" version={3} />, { wrapper });
-		await screen.findByRole("option", { name: "v2 · deprecated" });
+		await screen.findByRole("option", { name: "v2 · active" });
 		await user.selectOptions(screen.getByLabelText("策略版本"), "2");
 		fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2025-01-02" } });
 		fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: "2025-01-31" } });
