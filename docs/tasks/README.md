@@ -2,7 +2,7 @@
 
 仓内轻量任务规格与执行队列唯一入口（规则见 [任务记录约定](../agents/issue-tracker.md)，状态标签见 [triage-labels.md](../agents/triage-labels.md)，横向设计标准见 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)）。
 
-- **当前队列收敛状态**：全仓共 **9 张活跃 `ready-for-agent` 票据**（Batch A `local-213` 与 Batch B `local-214` 均已完成实现、实盘边界修复与本机 26/26 SLA 矩阵签收并核销退出工作树；当前 Frontier 为 Batch C [local-215](tickets/local-215.md)；`0` 张 `backlog`、`0` 张 `needs-triage`）。
+- **当前队列收敛状态**：全仓共 **9 张活跃 `ready-for-agent` 票据**（Batch A `local-213` 与 Batch B `local-214` 均已完成实现、实盘边界修复与本机 26/26 SLA 矩阵签收并核销退出工作树；Batch C [local-215](tickets/local-215.md) T3.1–T3.4 代码/DQ/测试已完成待合并，合入后执行 T3.5 `2014–2015` 试回补终验；`0` 张 `backlog`、`0` 张 `needs-triage`）。
 - **编号水位**：历史与现行编号已使用至 `local-219`；新建票面从 **`local-220`** 起递增，禁止复用已退役编号。
 - **历史票据回溯基线**：2026-12-19 全仓大清洗与架构/契约治理定稿（完成并关闭 `local-210`）已将全部已合入主干、已被 ADR 0021–0024 取代、已并入主线规格或按 `wontfix` 关闭的 208 份历史票据（原 `docs/evidence/734-local-handoff/`）退出当前工作树，历史原文可通过 `git show 782f3a22c:docs/evidence/734-local-handoff/local-tickets/local-<NNN>.md` 精确查阅。
 
@@ -15,7 +15,7 @@
 | 票号 | 标题 | 标签 / 当前状态 | 依赖与排期说明 |
 | --- | --- | --- | --- |
 | [local-212](tickets/local-212.md) | Data Lake v2 全 26 表数据保证加固、Tushare 规范对齐与 `smart_holder_trade` 治理总纲规格 | `ready-for-agent` · 总纲父票（Batch A/B 均已核销，推进 Batch C） | 无阻塞；统领 Batch A/B/C 三批实施与 `2014–2015` 试回补终验 |
-| [local-215](tickets/local-215.md) | **Batch C（P1/P2）**：财报修订 PIT / TTM 数学深化、15000 积分跨资产补齐、LEAN 双价模态 `raw_close`、ArcticDB/Polars `scan_parquet` 双层读取、双源核验与 `2014–2015` 试回补 | `ready-for-agent` · **当前 Frontier，可立即认领** | 无阻塞（前置 `local-214` 已完成 26 表实机复验核销） |
+| [local-215](tickets/local-215.md) | **Batch C（P1/P2）**：财报修订 PIT / TTM 数学深化、15000 积分跨资产补齐、LEAN 双价模态 `raw_close`、ArcticDB/Polars `scan_parquet` 双层读取、双源核验与 `2014–2015` 试回补 | `in-progress` · T3.1–T3.4 代码/规则/测试已交付，待合并后执行 T3.5 `2014–2015` 试回补 | 无阻塞（前置 `local-214` 已完成 26 表实机复验核销） |
 | [local-217](tickets/local-217.md) | **Phase G1 封板**：全 27 表 `<domain>_<entity>_<grain>` 表名与全湖 50+ 字段金融英文规范化、`smart_pledge_margin` 拆表及 OpenBB 式 `LakeFieldContract` Arrow 血缘元数据 | `ready-for-agent` · 离线 `<5s` 零重拉切换 | Blocked by [local-215](tickets/local-215.md)；解锁 `2010–2026` 16 年全史回补与 [local-218](tickets/local-218.md) |
 
 ---

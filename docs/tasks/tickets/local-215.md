@@ -1,7 +1,7 @@
 # local-215 · Batch C（P1/P2）：财报修订 PIT / TTM 数学深化、15000 积分跨资产补齐、双源旁路核验、读写性能优化与 2014–2015 试回补
 
 - 本地 ID：`local-215`
-- 状态：`ready-for-agent`
+- 状态：`in-progress`（T3.1–T3.4 代码、DQ 规则与测试已交付完成；待合入 `main` 后执行 T3.5 `2014–2015` 试回补终验）
 - 标签：`ready-for-agent`
 - 负责人：未认领
 - 父票：[local-212](local-212.md)
@@ -88,21 +88,21 @@
 ## 细化执行任务与原子验收清单
 
 ### T3.1 · 财报 `report_type` 1/4/5 重述防回抹、TTM 数学修正与 `fina_audit_vip` / `disclosure_date` 接线
-- [ ] 修改 `schemas.py`、`layout.py` 与 `_lake_v2_extended_fetchers.py`：`equity_financial_raw` 主键纳入 `report_type`（拉 `1/4/5`），修正“先对齐 `eff_ann_date` 再读重叠旧分区做字段级非空 `coalesce`”时序，确认全链路零 `filter(update_flag == ...)` 删行，实现 `monthly` 8 报告期重拉 handler。
-- [ ] 修改 `_FINA_INDICATOR_VIP_FIELDS` 与 `financial_ttm.py`：用 `q_dtprofit` 跨年同季差分派生 `q_dtprofit_yoy`，修正 `eps_ttm = net_profit_ttm / total_share`，移除 `roe_ttm`/`roa_ttm` YTD 回落，增量窗口扩至 $\ge 12$ 期，约束指标可见日 $\ge$ 财报 `eff_ann_date`。
-- [ ] 补齐 `forecast_vip` 隐藏列 `update_flag,first_ann_date,last_parent_net` 与 `express_vip` 审计列；新增 `fina_audit_vip` 与 `disclosure_date` 适配器及 `exclude_non_standard_audit` / 推迟披露排雷特征。
+- [x] 修改 `schemas.py`、`layout.py` 与 `_lake_v2_extended_fetchers.py`：`equity_financial_raw` 主键纳入 `report_type`（拉 `1/4/5`），修正“先对齐 `eff_ann_date` 再读重叠旧分区做字段级非空 `coalesce`”时序，确认全链路零 `filter(update_flag == ...)` 删行，实现 `monthly` 8 报告期重拉 handler。
+- [x] 修改 `_FINA_INDICATOR_VIP_FIELDS` 与 `financial_ttm.py`：用 `q_dtprofit` 跨年同季差分派生 `q_dtprofit_yoy`，修正 `eps_ttm = net_profit_ttm / total_shares`，移除 `roe_ttm`/`roa_ttm` YTD 回落，增量窗口扩至 $\ge 12$ 期，约束指标可见日 $\ge$ 财报 `eff_ann_date`。
+- [x] 补齐 `forecast_vip` 隐藏列 `update_flag,first_ann_date,last_parent_net` 与 `express_vip` 审计列；新增 `fina_audit_vip` 与 `disclosure_date` 适配器及 `exclude_non_standard_audit` / 推迟披露排雷特征。
 - **完成判据**：重述仅含单科目的修正公告绝不把同报告期其余科目抹为 `NULL`；季报 `update_flag="0"` 行 100% 保留；10 送 10 拆股样本的 `eps_ttm` 无跨期失真；非标审计意见标的被排雷掩码准确拦截。
 
 ### T3.2 & T3.3 · 跨市场/申万全三级（`439` 指数）/中国宏观 `cn_schedule` 扩展与翻页/运维收口
-- [ ] 接入 `index_global` 20 个官方支持代码至 Wave 4、`weekly` 与冷启动；**将 `index_valuation` 升级为按年分区（`{year}.parquet`）**并接入单次 `sw_daily`（`439` 条 `SW_L1`/`SW_L2`/`SW_L3`，`2012-08-01+`）至 `index_daily` 与 `index_valuation`，补齐 `000688.SH`/`000852.SH` 估值与 `index_valuation` DQ 规则；在 `panel_builder.py` 与字段字典同步暴露 **`eq.raw_open/raw_close` 与 `etf.raw_open/raw_close`** 双价模态及面值退市排雷掩码。
-- [ ] 为 `macro_cn_macro` 增补 `unit` 列，接入 `cn_schedule` 优先定价中国宏观 `available_date`，增提 `CN_M1`（带 `2025-01` 口径断点标记）、`sf_month`、`cn_gdp` 与三市 `margin` 日度汇总；扩充财报与两融标准因子列。
-- [ ] 解耦自动翻页与二分保护，添加 `offset=1, limit=1` 回显探针、`index_weights` 权重和 `[0.95, 1.05]` 规则、旧版 DQ 死列清理、`_DEFAULT_BOOTSTRAP_DATASETS` 26 表全覆盖、`monthly` 交易日历滚动刷新、复权异常单股自动重拉与 15 日退市整理期标记。
+- [x] 接入 `index_global` 20 个官方支持代码至 Wave 4、`weekly` 与冷启动；**将 `index_valuation` 升级为按年分区（`{year}.parquet`）**并接入单次 `sw_daily`（`439` 条 `SW_L1`/`SW_L2`/`SW_L3`，`2012-08-01+`）至 `index_daily` 与 `index_valuation`，补齐 `000688.SH`/`000852.SH` 估值与 `index_valuation` DQ 规则；在 `panel_builder.py` 与字段字典同步暴露 **`eq.raw_open/raw_close` 与 `etf.raw_open/raw_close`** 双价模态及面值退市排雷掩码。
+- [x] 为 `macro_cn_macro` 增补 `unit` 列，接入 `cn_schedule` 优先定价中国宏观 `available_date`，增提 `CN_M1`（带 `2025-01` 口径断点标记）、`sf_month`、`cn_gdp` 与三市 `margin` 日度汇总；扩充财报与两融标准因子列。
+- [x] 解耦自动翻页与二分保护，添加 `offset=1, limit=1` 回显探针、`index_weights` 权重和 `[0.95, 1.05]` 规则、旧版 DQ 死列清理、`_DEFAULT_BOOTSTRAP_DATASETS` 26 表全覆盖、`monthly` 交易日历滚动刷新、复权异常单股自动重拉与 15 日退市整理期标记。
 - **完成判据**：`sw_daily` 单日请求一次落盘 `L1/L2/L3` 且风险中性化仅取 `SW_L1`；`index_weights` 请求次数下降 $\ge 70\%$；`cn_schedule` 存在时春节月 CPI/社融可见日精确对齐官方发布日。
 
 ### T3.4 · 双源旁路核验（`eltdx` `xdxr` + 行情抽样）、异常雷达与读写性能优化
-- [ ] 实现周度 `adj_factor`/`fund_adj` 隐含除权跳变 vs 分红表残差核验（联动 `eltdx` `xdxr` 识别配股/缩股/ETF 折算）与持仓/活跃样本 `eltdx` 行情抽样对账。
-- [ ] 在 `system_data_health` 增加 FRED 停更 SLA 心跳与 `historical_drift_log` `>3d` 静默改数高亮。
-- [ ] 改造 `LakePartitionWriter`（`drift==(0,0,0)` 短路 + `pq.read_metadata` Footer 校验 + `statistics=True`）、波次级共享 `TushareClient` + `3` 路有界并发 DAG、以及 **`LakeHotCache`（近 2 年热尾）+ `pl.scan_parquet`（跨年 AST 列投影与谓词下推）双层读取引擎**。
+- [x] 实现周度 `adj_factor`/`fund_adj` 隐含除权跳变 vs 分红表残差核验（联动 `eltdx` `xdxr` 识别配股/缩股/ETF 折算）与持仓/活跃样本 `eltdx` 行情抽样对账。
+- [x] 在 `system_data_health` 增加 FRED 停更 SLA 心跳与 `historical_drift_log` `>3d` 静默改数高亮。
+- [x] 改造 `LakePartitionWriter`（`drift==(0,0,0)` 短路 + Footer Schema/行数极速校验 + `statistics=True`）、波次级共享 `TushareClient` + `3` 路有界并发 DAG、以及 **`LakeHotCache`（近 2 年热尾）+ `pl.scan_parquet`（跨年 AST 列投影与谓词下推）双层读取引擎**。
 - **完成判据**：零变更重复写入分区耗时 `< 20ms` 且不递增 `lake_generation_id`；16 年合成 Parquet 分区单因子 `scan_parquet` 仅读取 AST 依赖列且不驱逐近 2 年 `LakeHotCache` 热分区；`eq.raw_close` 准确拦截 `< 2 元` 高复权老股且筹码成本比无量纲失真；模拟配股除权跳变被 `eltdx` `xdxr` 准确识别归类；波次并发请求峰值严格 $\le 8$。
 
 ### T3.5 · 全史回补前置门禁：`2014–2015` 两年历史压力试回补终验（合并后执行）
@@ -116,3 +116,17 @@
 
 - **授权说明**：T3.1–T3.4 为代码、规则与测试变更；T3.5 本机 `2014–2015` 两年真实历史试回补在 PR-C 合并后执行。
 - **必过本地与远端门禁**：`task pit`、`task verify-push`、三轴独立审查零阻断、远端 `CI gate` + `Deep CI gate` 全绿合入 `main`、T3.5 试回补矩阵签收全绿。
+
+---
+
+## 交接记录
+
+### 2026-12-20 · T3.1–T3.4 代码、DQ 规则与回归测试交付完成
+- **分支**：`codex/local-215-batch-c-lake-v2`（基线 `main@5f46becbd`）
+- **已完成**：
+  - **T3.1**：`equity_financial_raw` 与 `equity_earnings_events` 扩为 5 列自然主键；接入 `report_type` `1/4/5`、全链路零 `update_flag` 过滤删行、两步法重述防空值回抹与 `FINANCIAL_NULL_ERASE_BACKFILLED` DQ 审计；`monthly` 波次 8 报告期重扫与 12 期 `fina_indicator_vip`（含 `coalesce_columns` 保护历史 `>3yr` 指标列不被置空）；因果 `profit_dedt_yoy_q`、除权免疫 `eps_ttm = net_profit_ttm / total_shares`、严格 4Q `roe_ttm`/`roa_ttm` 与 `fina_indicator_vip` 可见日锚定；接入 `forecast_vip` 隐藏列、`express_vip` 布尔 `is_audit`、`fina_audit_vip`、`disclosure_date` 及 `exclude_non_standard_audit` / `delayed_disclosure_flag` 因果排雷特征（含 `signal_gate` 映射）。
+  - **T3.2 & T3.3**：20 个官方支持 `index_global` 基准（剔除 `HSCEI`）接入 Wave 4、`weekly` 与冷启动；`index_valuation` 升级按年分区（`index/valuation/{year}.parquet`），单次 `sw_daily` + 线程安全缓存落盘 439 条 `SW_L1`/`SW_L2`/`SW_L3`（风险中性化严格仅消费 `SW_L1`），补齐 `000688.SH`/`000852.SH`、`turnover_rate_f` 与 `config/default/dq_rules/index_valuation.yml`；因子面板暴露 `eq/etf.raw_open/raw_close`、`eq.weighted_avg_cost` 与 `exclude_face_value_delisting_risk`（`eq.raw_close >= 2.0`）；`macro_cn_macro` 新增 `unit`、`cn_schedule` 官方发布日程（`PRE_OPEN(next_trading_day)` 含月末同月 `CN_PMI` 映射）、`CN_M1`（`2025-01-01` 口径断点元数据）、`sf_month`、`cn_gdp` 与三市 `margin` 日度汇总；解耦自动翻页与二分保护并接线 `offset=1, limit=1` 回显探针自动降级二分、`index_weights` `[0.95, 1.05]` 权重和 DQ、26/26 冷启动全覆盖、`monthly` 交易日历滚动刷新、15 交易日退市整理期（严格零 `instrument_master.name` 未来名回退）与 `suspend_timing`。
+  - **T3.4**：落地 `eltdx` 权息全类别（`1..14`）与真实 `KlineBar`（`time` / `volume_lots` / `volume_wire_value`）日线读取，拆分 `dual_source_audit.py`（除权残差核验 + 重拉校验）与 `eltdx_market_sample_audit.py`（持仓/观察池 `priority_ts_codes` + 活跃抽样对账）；`system_data_health` 增设 FRED 按频停更 SLA 心跳（损坏文件显式暴露降级）与 `>3d` 精确漂移行回写雷达；`LakePartitionWriter` 启用 Polars 原生 Footer Schema+行数极速校验与零变更短路（校验 Schema 类型与水位新鲜度）；波次级共享 `TushareClient` + 3 路有界并发 DAG；2 年热尾 `LakeHotCache` + `pl.scan_parquet` 跨年 AST 列投影/谓词下推与 `.set_sorted()`。
+- **三轴独立审查**：已完成独立 Standards / Spec / Correctness 三轴审查，并在 `c9485902c` 一次性修复全部 7 项 Correctness（含 2 项 CRITICAL：月度 TTM 覆写历史 `fina_indicator`、`eltdx.models.KlineBar` 字段错读）、4 项 Blocking Spec 及 5 项 Standards 发现，补齐对应回归单测。
+- **本地验证**：`task lint`、`uv run --no-sync python scripts/type.py --all`、`task arch-check`、`task pit`（parallel + 21 serial 全部通过）与 `task verify-push`（含 11,330+ fast 测试、PIT、harness、tooling、biome/web checks、contract-static）全绿通过。
+- **未决项**：PR-C 合入 `main` 后执行 **T3.5**（重刷 2026 相关宽表 + `bootstrap --start-year 2014 --end-year 2015` 两年历史压力试回补与 `ditto data doctor` 终验），验收通过后正式关闭父票 [local-212](local-212.md) 并解锁 [local-217](local-217.md)。
