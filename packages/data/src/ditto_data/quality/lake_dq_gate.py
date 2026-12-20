@@ -99,6 +99,27 @@ def _eq_stmt(stmt_type: str) -> Callable[[pl.DataFrame], pl.DataFrame]:
     return _filt
 
 
+def _margin_detail_rows(df: pl.DataFrame) -> pl.DataFrame:
+    """Exclude pure ``margin_secs`` eligibility-only rows without hiding corruption."""
+    if "is_margin_eligible" not in df.columns:
+        return df
+    is_pure_eligibility_only = pl.col("is_margin_eligible").fill_null(False)
+    for col_name in (
+        "margin_buy_balance",
+        "margin_buy_amount",
+        "margin_repay_amount",
+        "short_sell_balance",
+        "short_sell_volume",
+        "short_sell_balance_shares",
+        "total_margin_short_balance",
+    ):
+        if col_name in df.columns:
+            is_pure_eligibility_only = (
+                is_pure_eligibility_only & pl.col(col_name).is_null()
+            )
+    return df.filter(~is_pure_eligibility_only)
+
+
 def _post_warmup_ttm_rows(df: pl.DataFrame) -> pl.DataFrame:
     """
     Evaluate TTM non-null SLA on post-warmup reporting years.
@@ -217,32 +238,8 @@ EXPECTED_NON_NULL_SLAS: Final[dict[str, tuple[ColumnNonNullSla, ...]]] = {
         ColumnNonNullSla("change_rate", 0.99),
     ),
     "eq_margin_daily": (
-        ColumnNonNullSla(
-            "margin_buy_balance",
-            0.99,
-            lambda df: (
-                df.filter(
-                    pl.col("margin_buy_balance").is_not_null()
-                    | pl.col("short_sell_balance").is_not_null()
-                )
-                if "is_margin_eligible" in df.columns
-                and df.filter(pl.col("margin_buy_balance").is_not_null()).height > 0
-                else df
-            ),
-        ),
-        ColumnNonNullSla(
-            "margin_buy_amount",
-            0.99,
-            lambda df: (
-                df.filter(
-                    pl.col("margin_buy_balance").is_not_null()
-                    | pl.col("short_sell_balance").is_not_null()
-                )
-                if "is_margin_eligible" in df.columns
-                and df.filter(pl.col("margin_buy_balance").is_not_null()).height > 0
-                else df
-            ),
-        ),
+        ColumnNonNullSla("margin_buy_balance", 0.99, _margin_detail_rows),
+        ColumnNonNullSla("margin_buy_amount", 0.99, _margin_detail_rows),
     ),
     "corp_equity_pledge_weekly": (ColumnNonNullSla("pledge_ratio", 0.99),),
     "corp_share_unlock_events": (

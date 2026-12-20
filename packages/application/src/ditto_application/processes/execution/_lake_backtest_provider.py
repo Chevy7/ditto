@@ -1893,9 +1893,13 @@ class LakeBacktestDataProvider:
             pl.col("adj_factor").cast(pl.Float64).alias("_anchor_adj")
             if "adj_factor" in history.columns
             else pl.lit(1.0, dtype=pl.Float64).alias("_anchor_adj"),
-            pl.col("ts_code").cast(pl.String).alias("_anchor_ts_code")
-            if "ts_code" in history.columns
-            else pl.lit("", dtype=pl.String).alias("_anchor_ts_code"),
+            pl.col("ticker").cast(pl.String).alias("_anchor_ticker")
+            if "ticker" in history.columns
+            else (
+                pl.col("ts_code").cast(pl.String).alias("_anchor_ticker")
+                if "ts_code" in history.columns
+                else pl.lit("", dtype=pl.String).alias("_anchor_ticker")
+            ),
             pl.col("board").cast(pl.String).alias("_anchor_board")
             if "board" in history.columns
             else pl.lit("main", dtype=pl.String).alias("_anchor_board"),
@@ -1929,7 +1933,7 @@ class LakeBacktestDataProvider:
         return matched.select(
             pl.col("instrument_id").cast(pl.Int64),
             pl.col("trade_date").cast(pl.Date),
-            pl.col("_anchor_ts_code").alias("ts_code"),
+            pl.col("_anchor_ticker").alias("ticker"),
             pl.col("_anchor_board").alias("board"),
             pl.col("_anchor_close").alias("open"),
             pl.col("_anchor_close").alias("high"),

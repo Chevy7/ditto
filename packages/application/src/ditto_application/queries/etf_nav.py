@@ -22,7 +22,7 @@ __all__ = [
 _NAV_COLUMNS: tuple[str, ...] = (
     "instrument_id",
     "trade_date",
-    "ts_code",
+    "ticker",
     "etf_category",
     "unit_nav",
     "nav_as_of_date",

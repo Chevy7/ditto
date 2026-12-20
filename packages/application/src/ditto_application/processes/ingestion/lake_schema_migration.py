@@ -642,12 +642,37 @@ def _canonical_files_valid(lake_root: Path) -> tuple[bool, int]:
         for path in files:
             checked += 1
             actual_schema = pl.read_parquet_schema(path)
-            if set(actual_schema.keys()) != set(expected_schema.keys()):
+            if dict(actual_schema) != dict(expected_schema):
                 return False, checked
             raw_meta = pl.read_parquet_metadata(path)
             if validate_parquet_lineage_metadata(dataset_key, raw_meta):
                 return False, checked
     return True, checked
+
+
+def _check_incomplete_prior_migration(backup_root: Path, journal_path: Path) -> None:
+    """Fail closed if a prior crashed migration left an in-progress journal/backup."""
+    if journal_path.is_file():
+        try:
+            journal = orjson.loads(journal_path.read_bytes())
+        except orjson.JSONDecodeError as exc:
+            msg = f"Unreadable migration journal at {journal_path}: {exc}"
+            raise LakeSchemaMigrationError(msg) from exc
+        if isinstance(journal, dict) and journal.get("status") == "in_progress":
+            msg = (
+                "Incomplete prior Lake schema migration detected "
+                f"(journal={journal_path}, backup={backup_root}). "
+                "Inspect and recover from .migration_backup before retrying."
+            )
+            raise LakeSchemaMigrationError(msg)
+    for sub in ("parquet", "catalog"):
+        sub_dir = backup_root / sub
+        if sub_dir.is_dir() and any(sub_dir.rglob("*")):
+            msg = (
+                f"Existing migration backup files found under {sub_dir}. "
+                "Refusing to overwrite or delete backup data."
+            )
+            raise LakeSchemaMigrationError(msg)
 
 
 def _is_already_migrated(
@@ -662,8 +687,8 @@ def _is_already_migrated(
         return False
     if _checkpoint_has_legacy_keys(paths.catalog_dir / _BOOTSTRAP_CHECKPOINT_FILENAME):
         return False
-    all_valid, checked = _canonical_files_valid(lake_root)
-    return all_valid and (checked > 0 or not paths.catalog_db.is_file())
+    all_valid, _ = _canonical_files_valid(lake_root)
+    return all_valid
 
 
 def _extract_max_business_date(dataset_key: str, frame: pl.DataFrame) -> date | None:
@@ -683,6 +708,17 @@ def _extract_max_business_date(dataset_key: str, frame: pl.DataFrame) -> date | 
     return None
 
 
+def _cast_float_to_int64(col_name: str) -> pl.Expr:
+    """Fail-closed conversion of legacy float count columns to ``Int64``."""
+    return (
+        pl.col(col_name)
+        .cast(pl.Float64, strict=True)
+        .round(0)
+        .cast(pl.Int64, strict=True)
+        .alias(col_name)
+    )
+
+
 def _transform_simple_frame(target_key: str, raw: pl.DataFrame) -> pl.DataFrame:
     rename_map = {
         old: new
@@ -692,13 +728,7 @@ def _transform_simple_frame(target_key: str, raw: pl.DataFrame) -> pl.DataFrame:
     frame = raw.rename(rename_map) if rename_map else raw
 
     if target_key == "corp_holder_count_events" and "holder_count" in frame.columns:
-        frame = frame.with_columns(
-            pl.col("holder_count")
-            .cast(pl.Float64, strict=False)
-            .round(0)
-            .cast(pl.Int64, strict=True)
-            .alias("holder_count")
-        )
+        frame = frame.with_columns(_cast_float_to_int64("holder_count"))
     elif (
         target_key == "corp_insider_trade_events" and "trade_direction" in frame.columns
     ):
@@ -714,13 +744,7 @@ def _transform_simple_frame(target_key: str, raw: pl.DataFrame) -> pl.DataFrame:
         target_key == "idx_ths_sector_moneyflow_daily"
         and "constituent_count" in frame.columns
     ):
-        frame = frame.with_columns(
-            pl.col("constituent_count")
-            .cast(pl.Float64, strict=False)
-            .round(0)
-            .cast(pl.Int64, strict=True)
-            .alias("constituent_count")
-        )
+        frame = frame.with_columns(_cast_float_to_int64("constituent_count"))
 
     return validate_and_align_frame(target_key, frame)
 
@@ -846,6 +870,7 @@ def _write_staged_parquet(
         staged_path,
         compression=LAKE_PARQUET_COMPRESSION,
         compression_level=LAKE_PARQUET_COMPRESSION_LEVEL,
+        statistics=True,
         row_group_size=LAKE_PARQUET_ROW_GROUP_SIZE,
         metadata=metadata,
     )
@@ -955,22 +980,20 @@ def _stage_all_transforms(
 
 
 def _copy_sqlite_bundle(db_path: Path, backup_dir: Path) -> list[str]:
+    """Capture a self-contained SQLite snapshot via online ``Connection.backup``."""
     copied: list[str] = []
     if not db_path.is_file():
         return copied
-    # Flush WAL cleanly before copying so backup is self-contained.
-    conn = sqlite3.connect(db_path, timeout=30.0)
-    try:
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    finally:
-        conn.close()
     backup_dir.mkdir(parents=True, exist_ok=True)
-    for suffix in ("", "-wal", "-shm"):
-        src = Path(f"{db_path}{suffix}")
-        if src.is_file():
-            dst = backup_dir / src.name
-            shutil.copy2(src, dst)
-            copied.append(src.name)
+    dst_path = backup_dir / db_path.name
+    src_conn = sqlite3.connect(db_path, timeout=30.0)
+    dst_conn = sqlite3.connect(dst_path, timeout=30.0)
+    try:
+        src_conn.backup(dst_conn)
+    finally:
+        dst_conn.close()
+        src_conn.close()
+    copied.append(db_path.name)
     return copied
 
 
@@ -983,7 +1006,9 @@ def _restore_sqlite_bundle(db_path: Path, backup_dir: Path) -> None:
             sidecar.unlink()
     backup_db = backup_dir / db_path.name
     if backup_db.is_file():
-        shutil.copy2(backup_db, db_path)
+        tmp_restore = db_path.with_suffix(".sqlite.restore")
+        shutil.copy2(backup_db, tmp_restore)
+        tmp_restore.replace(db_path)
 
 
 def _update_catalog_history_and_generations(
@@ -1007,9 +1032,10 @@ def _update_catalog_history_and_generations(
             (new_key, old_key),
         )
         counts["lake_generations"] += max(0, cur.rowcount)
+    # Remove composite smart_pledge_margin generation rows; fresh authoritative
+    # generation rows are inserted below for each actually staged split target.
     cur = conn.execute(
-        "UPDATE lake_generations SET dataset_key = ? WHERE dataset_key = ?",
-        ("eq_margin_daily", "smart_pledge_margin"),
+        "DELETE FROM lake_generations WHERE dataset_key = 'smart_pledge_margin'"
     )
     counts["lake_generations"] += max(0, cur.rowcount)
     conn.execute(
@@ -1061,8 +1087,11 @@ def _migrate_catalog_watermarks(
                 "DELETE FROM dataset_watermarks WHERE dataset_key = ?",
                 (old_key,),
             )
+        requires_staged = len(targets) > 1 or old_key == "macro_fx_commodity"
         for target_key in targets:
             parts = staged_by_ds.get(target_key, [])
+            if requires_staged and not parts:
+                continue
             if old_wm is None and not parts:
                 continue
             spec = get_lake_dataset_spec(target_key)
@@ -1166,28 +1195,54 @@ def _rewrite_catalog_sqlite(
     return counts
 
 
-def _rewrite_bootstrap_checkpoint(checkpoint_path: Path) -> bool:
+def _translate_checkpoint_token(
+    token: str,
+    staged_parts_by_ds: dict[str, set[str]],
+) -> tuple[bool, list[str]]:
+    parts = token.split(":", 1)
+    ds = parts[0]
+    rest = parts[1] if len(parts) > 1 else ""
+    mapped = LEGACY_TO_CANONICAL_DATASET.get(ds)
+    if mapped is None:
+        return False, [token]
+    if ds == "macro_fx_commodity":
+        years = sorted(staged_parts_by_ds.get("mkt_fx_commodity_bars_daily", set()))
+        return True, [f"mkt_fx_commodity_bars_daily:{yr}" for yr in years]
+    if len(mapped) > 1:
+        part_key = rest.split(":", 1)[0] if rest else ""
+        out: list[str] = []
+        for new_ds in mapped:
+            ds_parts = staged_parts_by_ds.get(new_ds, set())
+            if part_key and part_key in ds_parts:
+                out.append(f"{new_ds}:{rest}")
+            elif not part_key and ds_parts:
+                out.append(new_ds)
+        return True, out
+    new_ds = mapped[0]
+    return True, [f"{new_ds}:{rest}" if rest else new_ds]
+
+
+def _rewrite_bootstrap_checkpoint(
+    checkpoint_path: Path,
+    staged: list[_StagedPartition],
+) -> bool:
     if not checkpoint_path.is_file():
         return False
     payload = orjson.loads(checkpoint_path.read_bytes())
     completed = payload.get("completed_partitions")
     if not isinstance(completed, list):
         return False
+    staged_parts_by_ds: dict[str, set[str]] = {}
+    for sp in staged:
+        staged_parts_by_ds.setdefault(sp.dataset_key, set()).add(sp.partition_key)
     changed = False
     translated: list[str] = []
     for token in completed:
         if not isinstance(token, str):
             continue
-        parts = token.split(":", 1)
-        ds = parts[0]
-        rest = parts[1] if len(parts) > 1 else ""
-        mapped = LEGACY_TO_CANONICAL_DATASET.get(ds)
-        if mapped is None:
-            translated.append(token)
-            continue
-        changed = True
-        for new_ds in mapped:
-            translated.append(f"{new_ds}:{rest}" if rest else new_ds)
+        token_changed, emitted = _translate_checkpoint_token(token, staged_parts_by_ds)
+        changed = changed or token_changed
+        translated.extend(emitted)
     if not changed:
         return False
     payload["completed_partitions"] = sorted(dict.fromkeys(translated))
@@ -1244,6 +1299,8 @@ def _rollback_stage3(
 
     if ctx.staging_root.exists():
         shutil.rmtree(ctx.staging_root, ignore_errors=True)
+    if ctx.backup_root.exists():
+        shutil.rmtree(ctx.backup_root, ignore_errors=True)
 
     _write_journal(
         ctx.journal_path,
@@ -1297,6 +1354,32 @@ def _summarize_staged(
     return tuple(summaries)
 
 
+def _build_noop_report(
+    *,
+    resolved_root: Path,
+    lake_root: Path,
+    free_bytes: int,
+    doctor_ok: bool | None,
+    started: float,
+) -> LakeSchemaMigrationReport:
+    return LakeSchemaMigrationReport(
+        status="NOOP_ALREADY_MIGRATED",
+        state_root=str(resolved_root),
+        lake_root=str(lake_root),
+        free_bytes=free_bytes,
+        legacy_files_found=0,
+        canonical_files_written=0,
+        total_rows_source=0,
+        total_rows_target=0,
+        datasets=(),
+        catalog_rows_updated={},
+        checkpoint_updated=False,
+        doctor_ok=doctor_ok,
+        doctor_errors=(),
+        duration_ms=round((time.perf_counter() - started) * 1000.0, 2),
+    )
+
+
 def dry_run_lake_schema_migration(
     state_root: Path,
     *,
@@ -1309,24 +1392,18 @@ def dry_run_lake_schema_migration(
     lake_root = paths.lake_dir
 
     with _acquire_exclusive_locks(resolved_root):
+        _check_incomplete_prior_migration(
+            lake_root / _BACKUP_DIRNAME, paths.runtime_dir / _JOURNAL_FILENAME
+        )
         free_bytes = _check_free_space(resolved_root, min_free_bytes)
         legacy_files = _discover_legacy_partitions(lake_root)
         if _is_already_migrated(resolved_root, lake_root, legacy_files):
-            return LakeSchemaMigrationReport(
-                status="NOOP_ALREADY_MIGRATED",
-                state_root=str(resolved_root),
-                lake_root=str(lake_root),
+            return _build_noop_report(
+                resolved_root=resolved_root,
+                lake_root=lake_root,
                 free_bytes=free_bytes,
-                legacy_files_found=0,
-                canonical_files_written=0,
-                total_rows_source=0,
-                total_rows_target=0,
-                datasets=(),
-                catalog_rows_updated={},
-                checkpoint_updated=False,
                 doctor_ok=None,
-                doctor_errors=(),
-                duration_ms=round((time.perf_counter() - started) * 1000.0, 2),
+                started=started,
             )
 
         total_rows = 0
@@ -1450,7 +1527,7 @@ def _execute_stage3_and_verify(
         )
         _maybe_inject_fault(fault_injector, "after_sqlite_commit")
 
-        checkpoint_updated = _rewrite_bootstrap_checkpoint(ctx.checkpoint_path)
+        checkpoint_updated = _rewrite_bootstrap_checkpoint(ctx.checkpoint_path, staged)
         _maybe_inject_fault(fault_injector, "before_doctor")
 
         doctor_ok, doctor_errors = _run_inline_doctor(resolved_root, ctx.lake_root)
@@ -1489,30 +1566,22 @@ def execute_lake_schema_migration(
     )
 
     with _acquire_exclusive_locks(resolved_root):
+        _check_incomplete_prior_migration(ctx.backup_root, ctx.journal_path)
         free_bytes = _check_free_space(resolved_root, min_free_bytes)
         legacy_files = _discover_legacy_partitions(lake_root)
         if _is_already_migrated(resolved_root, lake_root, legacy_files):
-            return LakeSchemaMigrationReport(
-                status="NOOP_ALREADY_MIGRATED",
-                state_root=str(resolved_root),
-                lake_root=str(lake_root),
+            return _build_noop_report(
+                resolved_root=resolved_root,
+                lake_root=lake_root,
                 free_bytes=free_bytes,
-                legacy_files_found=0,
-                canonical_files_written=0,
-                total_rows_source=0,
-                total_rows_target=0,
-                datasets=(),
-                catalog_rows_updated={},
-                checkpoint_updated=False,
                 doctor_ok=True,
-                doctor_errors=(),
-                duration_ms=round((time.perf_counter() - started) * 1000.0, 2),
+                started=started,
             )
 
-        for tmp_dir in (ctx.staging_root, ctx.backup_root):
-            if tmp_dir.exists():
-                shutil.rmtree(tmp_dir)
-            tmp_dir.mkdir(parents=True, exist_ok=True)
+        if ctx.staging_root.exists():
+            shutil.rmtree(ctx.staging_root)
+        ctx.staging_root.mkdir(parents=True, exist_ok=True)
+        ctx.backup_root.mkdir(parents=True, exist_ok=True)
 
         try:
             staged, total_source_rows, total_target_rows = _stage_all_transforms(
@@ -1520,6 +1589,17 @@ def execute_lake_schema_migration(
                 staging_root=ctx.staging_root,
                 lake_root=lake_root,
             )
+            existing_targets = [
+                str(sp.target_path.relative_to(lake_root))
+                for sp in staged
+                if sp.target_path.exists()
+            ]
+            if existing_targets:
+                msg = (
+                    "Refusing to overwrite pre-existing canonical Parquet files: "
+                    f"{existing_targets[:5]}"
+                )
+                raise LakeSchemaMigrationError(msg)
         except Exception:
             shutil.rmtree(ctx.staging_root, ignore_errors=True)
             shutil.rmtree(ctx.backup_root, ignore_errors=True)

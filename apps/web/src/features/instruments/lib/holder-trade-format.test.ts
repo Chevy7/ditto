@@ -7,6 +7,8 @@ describe("holder-trade-format", () => {
 		expect(formatHolderTradeStageLabel({ in_de: "IN", trade_stage: "plan" })).toBe("增持计划");
 		expect(formatHolderTradeStageLabel({ in_de: "DE", trade_stage: "plan_summary" })).toBe("减持汇总");
 		expect(formatHolderTradeStageLabel({ in_de: "IN", trade_stage: "actual" })).toBe("实际增持");
+		expect(formatHolderTradeStageLabel({ in_de: "decrease", trade_stage: "plan" })).toBe("减持计划");
+		expect(formatHolderTradeStageLabel({ in_de: "increase", trade_stage: "actual" })).toBe("实际增持");
 		expect(formatHolderTradeStageLabel({ in_de: "OTHER", trade_stage: null })).toBe("实际OTHER");
 	});
 

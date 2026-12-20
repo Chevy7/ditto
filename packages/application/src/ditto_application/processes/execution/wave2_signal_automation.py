@@ -1257,7 +1257,11 @@ class Wave2EodSignalAutomation:
             min_market_cap=spec.universe.min_market_cap,
             max_market_cap=spec.universe.max_market_cap,
         )
-        eligible_df = apply_filter_rules(eligible_df, spec.alpha.filter_rules)
+        eligible_df = apply_filter_rules(
+            eligible_df,
+            spec.alpha.filter_rules,
+            column_resolver=normalize_dsl_column_name,
+        )
         row_by_id: dict[int, dict[str, object]] = {
             int(r["instrument_id"]): r for r in day_df.iter_rows(named=True)
         }

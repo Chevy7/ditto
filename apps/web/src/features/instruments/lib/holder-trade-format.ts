@@ -9,7 +9,9 @@ export interface HolderTradeEventShape {
 
 export function formatHolderTradeStageLabel(ev: Pick<HolderTradeEventShape, "in_de" | "trade_stage">): string {
 	const stage = ev.trade_stage ?? "actual";
-	const dirLabel = ev.in_de === "DE" ? "减持" : ev.in_de === "IN" ? "增持" : ev.in_de;
+	const rawDir = ev.in_de.trim().toLowerCase();
+	const dirLabel =
+		rawDir === "de" || rawDir === "decrease" ? "减持" : rawDir === "in" || rawDir === "increase" ? "增持" : ev.in_de;
 	if (stage === "plan") {
 		return `${dirLabel}计划`;
 	}

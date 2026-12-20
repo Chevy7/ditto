@@ -241,3 +241,61 @@ def test_validate_parquet_lineage_metadata_detects_missing_or_mismatched() -> No
     wrong_meta = build_parquet_lineage_metadata("etf_bars_nav_daily")
     errs = validate_parquet_lineage_metadata("eq_bars_daily", wrong_meta)
     assert any("dataset_key" in err for err in errs)
+    bad_ver = dict(build_parquet_lineage_metadata("eq_bars_daily"))
+    bad_ver["ditto.schema_version"] = "legacy-0"
+    ver_errs = validate_parquet_lineage_metadata("eq_bars_daily", bad_ver)
+    assert any("schema_version" in err for err in ver_errs)
+
+
+def test_inspect_lake_files_detects_column_dtype_mismatch(tmp_path: Path) -> None:
+    lake_root = tmp_path / "lake"
+    spec = LAKE_DATASET_SPECS["corp_holder_count_events"]
+    target = spec.partition_path(lake_root, "all")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    bad_df = empty_lake_frame("corp_holder_count_events").with_columns(
+        pl.col("holder_count").cast(pl.Float64)
+    )
+    bad_df.write_parquet(
+        target,
+        metadata=build_parquet_lineage_metadata("corp_holder_count_events"),
+    )
+    insp = LakePartitionReader(lake_root).inspect_lake_files()
+    assert any("dtype mismatch" in err for err in insp.schema_errors)
+
+
+def test_eq_margin_daily_non_null_sla_catches_corruption_and_allows_margin_secs() -> (
+    None
+):
+    from datetime import date
+
+    from ditto_data.quality.lake_dq_gate import evaluate_non_null_slas
+
+    d = date(2026, 3, 10)
+    # 1 valid margin row + 100 corrupted non-eligible NULL rows MUST fail SLA
+    corrupted = pl.DataFrame(
+        {
+            "instrument_id": list(range(1, 102)),
+            "trade_date": [d] * 101,
+            "margin_buy_balance": [1e8] + [None] * 100,
+            "margin_buy_amount": [1e7] + [None] * 100,
+            "short_sell_balance": [1e6] + [None] * 100,
+            "total_margin_short_balance": [1.01e8] + [None] * 100,
+            "is_margin_eligible": [True] + [None] * 100,
+        }
+    )
+    breaches = evaluate_non_null_slas("eq_margin_daily", corrupted)
+    assert any(b.column == "margin_buy_balance" for b in breaches)
+
+    # Pure margin_secs eligibility rows (is_margin_eligible=True, NULL balances) pass
+    margin_secs_only = pl.DataFrame(
+        {
+            "instrument_id": [1, 2],
+            "trade_date": [d, d],
+            "margin_buy_balance": [None, None],
+            "margin_buy_amount": [None, None],
+            "short_sell_balance": [None, None],
+            "total_margin_short_balance": [None, None],
+            "is_margin_eligible": [True, True],
+        }
+    )
+    assert evaluate_non_null_slas("eq_margin_daily", margin_secs_only) == []

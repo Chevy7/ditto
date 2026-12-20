@@ -1,4 +1,4 @@
-"""Seam 1 integration & PIT tests for local-217 27-table lake + DSL aliases."""
+"""Integration and PIT tests for canonical 27-table lake schemas and DSL aliases."""
 
 from __future__ import annotations
 
@@ -303,3 +303,158 @@ def test_legacy_dsl_aliases_and_canonical_formulas_evaluate_bit_identically(
     assert "corp_equity_pledge_weekly" in field_datasets
     assert "equity_daily" not in field_datasets
     assert "smart_pledge_margin" not in field_datasets
+
+
+def test_screener_filter_rules_and_runner_accept_legacy_dsl_aliases() -> None:
+    """Screener rules using pre-rename columns work via column_resolver."""
+    from datetime import UTC, datetime
+
+    from ditto_features.expression.aliases import normalize_dsl_column_name
+    from ditto_strategy.spec_v3.models import (
+        AlphaFactorTerm,
+        AlphaRankingBlock,
+        ScreenerFilterRule,
+        UniverseMaskBlock,
+    )
+    from ditto_strategy.spec_v3.screener import (
+        ScreenerBlockRunner,
+        ScreenerSpec,
+        apply_filter_rules,
+    )
+
+    panel = pl.DataFrame(
+        {
+            "instrument_id": [1, 2],
+            "trade_date": [date(2026, 3, 4), date(2026, 3, 4)],
+            "ticker": ["600519.SH", "000001.SZ"],
+            "name": ["茅台", "平安"],
+            "close": [1500.0, 12.0],
+            "eq.float_market_cap": [2.0e12, 2.0e8],
+            "score": [1.5, 0.5],
+            "__tradable_mask__": [True, True],
+        }
+    )
+    rule = ScreenerFilterRule(column="eq.circ_mv", operator="gte", threshold=1.0e9)
+    filtered = apply_filter_rules(
+        panel, (rule,), column_resolver=normalize_dsl_column_name
+    )
+    assert filtered["instrument_id"].to_list() == [1]
+
+    spec = ScreenerSpec(
+        screener_id="scr_legacy",
+        name="Legacy Alias Screener",
+        universe=UniverseMaskBlock(asset_class="stock"),
+        alpha=AlphaRankingBlock(
+            factors=(AlphaFactorTerm(name="m1", expression="eq.close"),),
+            top_k=5,
+        ),
+        filter_rules=(rule,),
+    )
+    runner = ScreenerBlockRunner(column_resolver=normalize_dsl_column_name)
+    snap = runner.run_on_panel(
+        spec=spec,
+        scored_panel=panel,
+        trade_date=date(2026, 3, 4),
+        as_of_phase="POST_CLOSE",
+        created_at=datetime(2026, 3, 4, 15, 30, tzinfo=UTC),
+    )
+    assert [c.instrument_id for c in snap.candidates] == [1]
+    assert snap.candidates[0].ts_code == "600519.SH"
+    assert snap.candidates[0].hit_value == pytest.approx(2.0e12)
+
+
+def test_fundamental_earnings_and_etf_nav_retain_and_filter_canonical_ticker(
+    tmp_path: Path,
+) -> None:
+    """FundamentalQueryFacade & read_etf_nav filter/project canonical ``ticker``."""
+    from ditto_application.lake_market import LakeMarketReader
+    from ditto_application.queries.etf_nav import read_etf_nav
+    from ditto_application.queries.fundamental import FundamentalQueryFacade
+    from ditto_data.services.fundamental_store import FundamentalStore
+
+    store, writer, query = _setup_pit_env(tmp_path)
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="510300.SH",
+                ticker="510300",
+                name="沪深300ETF",
+                asset_class="etf",
+                exchange="SSE",
+                board="etf",
+                list_date=date(2012, 5, 28),
+                delist_date=None,
+            ),
+        ]
+    )
+    d1 = date(2026, 3, 2)
+    writer.write_partition(
+        "fin_earnings_events",
+        pl.DataFrame(
+            {
+                "instrument_id": [1, 2],
+                "ticker": ["600519.SH", "000001.SZ"],
+                "event_type": ["express", "express"],
+                "ann_date": [d1, d1],
+                "period_end_date": [date(2025, 12, 31), date(2025, 12, 31)],
+                "net_profit_yoy_min": [None, None],
+                "net_profit_yoy_max": [None, None],
+                "net_profit_min": [None, None],
+                "net_profit_max": [None, None],
+                "total_revenue": [1.0e11, 2.0e10],
+                "net_profit_parent": [5.0e10, 1.0e10],
+                "summary": ["ok", "ok"],
+                "source": ["tushare", "tushare"],
+            }
+        ),
+        partition_key="all",
+    )
+    fund_store = FundamentalStore(lake_query=query, control_store=store)
+    facade = FundamentalQueryFacade(fund_store, lake_market=None)
+    express_df = facade.get_earnings_express(
+        "600519.SH",
+        start="2025-01-01",
+        end="2026-06-01",
+        allow_experimental_data=True,
+        clock=QueryClock.post_close(date(2026, 3, 4)),
+    )
+    assert express_df["ticker"].to_list() == ["600519.SH"]
+
+    writer.write_partition(
+        "etf_bars_nav_daily",
+        pl.DataFrame(
+            {
+                "instrument_id": [101],
+                "trade_date": [d1],
+                "ticker": ["510300.SH"],
+                "etf_category": ["domestic_equity"],
+                "open": [4.0],
+                "high": [4.1],
+                "low": [3.9],
+                "close": [4.05],
+                "pre_close": [4.0],
+                "volume": [1e6],
+                "amount": [4e6],
+                "adj_factor": [1.0],
+                "adj_status": ["OK"],
+                "unit_nav": [4.04],
+                "accum_nav": [4.04],
+                "nav_as_of_date": [d1],
+                "nav_available_date": [d1],
+                "nav_premium_rate": [0.0025],
+                "lagged_premium_rate": [0.0025],
+                "fund_shares": [1e8],
+                "share_as_of_date": [d1],
+                "share_change_1d": [0.0],
+                "est_net_flow_cny": [0.0],
+                "settlement_cycle": [1],
+                "price_limit_rate": [0.1],
+                "source": ["tushare"],
+            }
+        ),
+        partition_key="2026",
+    )
+    lake_market = LakeMarketReader(lake_query=query, control_store=store)
+    nav_df = read_etf_nav(lake_market, clock=QueryClock.post_close(date(2026, 3, 4)))
+    assert nav_df["ticker"].to_list() == ["510300.SH"]

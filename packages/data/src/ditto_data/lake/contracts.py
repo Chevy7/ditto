@@ -2497,6 +2497,12 @@ def validate_parquet_lineage_metadata(
     if not raw_metadata:
         return [f"{dataset_key}: missing Parquet lineage metadata"]
     errors: list[str] = []
+    meta_ver = raw_metadata.get(PARQUET_METADATA_SCHEMA_VERSION_KEY)
+    if meta_ver != PARQUET_SCHEMA_VERSION:
+        errors.append(
+            f"{dataset_key}: lineage metadata schema_version mismatch "
+            f"(expected {PARQUET_SCHEMA_VERSION!r}, got {meta_ver!r})"
+        )
     meta_ds = raw_metadata.get(PARQUET_METADATA_DATASET_KEY)
     if meta_ds != dataset_key:
         errors.append(

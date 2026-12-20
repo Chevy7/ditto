@@ -208,7 +208,14 @@ class MarketQueryFacade:
         )
         cols = [
             c
-            for c in ("instrument_id", "trade_date", "ts_code", "is_suspended", "is_st")
+            for c in (
+                "instrument_id",
+                "trade_date",
+                "ticker",
+                "ts_code",
+                "is_suspended",
+                "is_st",
+            )
             if c in bars.columns
         ]
         return bars.select(cols) if cols else bars
@@ -448,6 +455,7 @@ class MarketQueryFacade:
             for c in (
                 "instrument_id",
                 "trade_date",
+                "ticker",
                 "ts_code",
                 "adj_factor",
                 "adj_status",
@@ -464,7 +472,7 @@ class MarketQueryFacade:
         allow_experimental_data: bool = False,
         clock: QueryClock | None = None,
     ) -> pl.DataFrame:
-        """Query stock up/down limit prices from ``equity_daily``."""
+        """Query stock up/down limit prices from ``eq_bars_daily``."""
         blocked = blocked_catalog_datasets(
             ("stock_limit",),
             allow_experimental_data=allow_experimental_data,
@@ -484,6 +492,7 @@ class MarketQueryFacade:
             for c in (
                 "instrument_id",
                 "trade_date",
+                "ticker",
                 "ts_code",
                 "up_limit",
                 "down_limit",

@@ -1065,7 +1065,9 @@ class ScreenerV2Service:
         self._control_store = control_store
         self._compiler = compiler if compiler is not None else ExpressionCompiler()
         self._runner = ScreenerBlockRunner(
-            score_col="score", tradable_col=TRADABLE_MASK_COL
+            score_col="score",
+            tradable_col=TRADABLE_MASK_COL,
+            column_resolver=normalize_dsl_column_name,
         )
         self._clock_fn = clock_fn if clock_fn is not None else lambda: datetime.now(UTC)
 

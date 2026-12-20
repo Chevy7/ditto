@@ -806,16 +806,19 @@ def _build_tushare_wave_handlers(
             ),
             partition_key=str(d.year),
         ),
-        "eq_margin_daily": lambda d: _run_batch(
-            "eq_margin_daily",
-            lambda c: fetch_eq_margin_daily_dates(
-                client=c,
-                control_store=control_store,
-                trade_dates=_previous_sessions(
-                    control_store, d, _MARGIN_REREAD_SESSIONS
+        "eq_margin_daily": lambda d: replace(
+            _run_batch(
+                "eq_margin_daily",
+                lambda c: fetch_eq_margin_daily_dates(
+                    client=c,
+                    control_store=control_store,
+                    trade_dates=_previous_sessions(
+                        control_store, d, _MARGIN_REREAD_SESSIONS
+                    ),
                 ),
+                partition_key=str(d.year),
             ),
-            partition_key=str(d.year),
+            coalesce_columns=_EQ_MARGIN_COALESCE_COLUMNS,
         ),
         "corp_equity_pledge_weekly": _pledge_weekly_batch,
         "corp_share_unlock_events": lambda d: _run_batch(

@@ -233,20 +233,16 @@ def to_moneyflow_rows(df: pl.DataFrame) -> list[MoneyflowRow]:
     return [
         MoneyflowRow(
             trade_date=_iso(row["trade_date"]),
-            buy_sm_amount=_first_float(row, "buy_small_amount", "buy_sm_amount"),
-            buy_md_amount=_first_float(row, "buy_medium_amount", "buy_md_amount"),
-            buy_lg_amount=_first_float(row, "buy_large_amount", "buy_lg_amount"),
-            buy_elg_amount=_first_float(
-                row, "buy_extra_large_amount", "buy_elg_amount"
-            ),
-            sell_sm_amount=_first_float(row, "sell_small_amount", "sell_sm_amount"),
-            sell_md_amount=_first_float(row, "sell_medium_amount", "sell_md_amount"),
-            sell_lg_amount=_first_float(row, "sell_large_amount", "sell_lg_amount"),
-            sell_elg_amount=_first_float(
-                row, "sell_extra_large_amount", "sell_elg_amount"
-            ),
+            buy_sm_amount=_first_float(row, "buy_sm_amount"),
+            buy_md_amount=_first_float(row, "buy_md_amount"),
+            buy_lg_amount=_first_float(row, "buy_lg_amount"),
+            buy_elg_amount=_first_float(row, "buy_elg_amount"),
+            sell_sm_amount=_first_float(row, "sell_sm_amount"),
+            sell_md_amount=_first_float(row, "sell_md_amount"),
+            sell_lg_amount=_first_float(row, "sell_lg_amount"),
+            sell_elg_amount=_first_float(row, "sell_elg_amount"),
             net_mf_amount=_first_float(row, "net_amount", "net_mf_amount"),
-            net_mf_vol=_first_float(row, "net_volume", "net_mf_vol"),
+            net_mf_vol=_first_float(row, "net_mf_vol"),
         )
         for row in df.to_dicts()
     ]

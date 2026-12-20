@@ -804,12 +804,17 @@ def test_full_26_to_27_migration_conserves_data_and_passes_doctor(
     finally:
         conn.close()
 
-    # Verify checkpoint translated cleanly
+    # Verify checkpoint translated cleanly (incl. yearly FX expansion)
     ckpt = orjson.loads((catalog_dir / "bootstrap_v2_checkpoint.json").read_bytes())
     assert "eq_bars_daily:2026" in ckpt["completed_partitions"]
     assert "eq_margin_daily:2026" in ckpt["completed_partitions"]
     assert "corp_equity_pledge_weekly:2026" in ckpt["completed_partitions"]
-    assert "mkt_fx_commodity_bars_daily:all:2015-2026" in ckpt["completed_partitions"]
+    assert "mkt_fx_commodity_bars_daily:2015" in ckpt["completed_partitions"]
+    assert "mkt_fx_commodity_bars_daily:2026" in ckpt["completed_partitions"]
+    assert (
+        "mkt_fx_commodity_bars_daily:all:2015-2026"
+        not in (ckpt["completed_partitions"])
+    )
 
     # Verify no staging/backup leftovers remain
     assert not (lake_dir / ".migration_staging").exists()
@@ -908,3 +913,127 @@ def test_active_server_lock_refuses_migration_fail_closed(tmp_path: Path) -> Non
                 execute_lake_schema_migration(tmp_path, min_free_bytes=1024)
         finally:
             fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+def test_crash_mid_stage3_fails_closed_without_deleting_backup(tmp_path: Path) -> None:
+    """In-progress journal or leftover backup fails closed and preserves backups."""
+    _seed_legacy_lake(tmp_path)
+    backup_file = (
+        tmp_path / "lake" / ".migration_backup" / "parquet" / "equity" / "daily.parquet"
+    )
+    backup_file.parent.mkdir(parents=True, exist_ok=True)
+    backup_file.write_bytes(b"preserved-backup-bytes")
+    journal = tmp_path / "runtime" / "migrate_lake_schema_journal.json"
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    journal.write_bytes(orjson.dumps({"status": "in_progress"}))
+
+    with pytest.raises(LakeSchemaMigrationError, match="Incomplete prior"):
+        execute_lake_schema_migration(tmp_path, min_free_bytes=1024)
+
+    assert backup_file.read_bytes() == b"preserved-backup-bytes"
+
+
+def test_single_side_pledge_margin_does_not_fabricate_empty_target_watermark(
+    tmp_path: Path,
+) -> None:
+    """Margin-only smart_pledge_margin never fabricates pledge watermark/checkpoint."""
+    _seed_legacy_lake(tmp_path)
+    # Replace smart_pledge_margin with margin-only rows (0 pledge rows)
+    spm_path = (
+        tmp_path / "lake" / "smart_money_events" / "pledge_margin" / "2026.parquet"
+    )
+    raw = pl.read_parquet(spm_path).filter(pl.col("record_type") != "pledge")
+    raw.write_parquet(spm_path)
+
+    report = execute_lake_schema_migration(tmp_path, min_free_bytes=1024)
+    assert report.status == "MIGRATED"
+    assert report.doctor_ok is True
+
+    conn = sqlite3.connect(tmp_path / "catalog" / "lake_catalog.sqlite")
+    try:
+        wm_keys = {
+            row[0]
+            for row in conn.execute(
+                "SELECT dataset_key FROM dataset_watermarks"
+            ).fetchall()
+        }
+        assert "eq_margin_daily" in wm_keys
+        assert "corp_equity_pledge_weekly" not in wm_keys
+    finally:
+        conn.close()
+
+    ckpt = orjson.loads(
+        (tmp_path / "catalog" / "bootstrap_v2_checkpoint.json").read_bytes()
+    )
+    assert "eq_margin_daily:2026" in ckpt["completed_partitions"]
+    assert "corp_equity_pledge_weekly:2026" not in ckpt["completed_partitions"]
+
+
+def test_wal_rollback_preserves_uncheckpointed_writes_with_open_reader(
+    tmp_path: Path,
+) -> None:
+    """SQLite Connection.backup preserves WAL rows even under a live reader."""
+    _seed_legacy_lake(tmp_path)
+    catalog_db = tmp_path / "catalog" / "lake_catalog.sqlite"
+    reader_conn = sqlite3.connect(catalog_db, timeout=30.0)
+    try:
+        reader_conn.execute("PRAGMA journal_mode=WAL")
+        reader_conn.execute("BEGIN")
+        reader_conn.execute("SELECT COUNT(*) FROM dataset_watermarks").fetchall()
+
+        StateControlStore(tmp_path).record_ingestion_run(
+            IngestionRunInput(
+                run_id="run-wal-probe",
+                wave="wave2",
+                dataset_key="equity_daily",
+                target_date=date(2026, 3, 11),
+                status="success",
+                source="wal_probe",
+                rows_fetched=999,
+                rows_written=999,
+                duration_ms=5.0,
+            )
+        )
+
+        def _fail_doctor(stage: str) -> None:
+            if stage == "before_doctor":
+                raise OSError("Simulated failure after sqlite commit")
+
+        with pytest.raises(LakeSchemaMigrationError, match="Simulated failure"):
+            execute_lake_schema_migration(
+                tmp_path, min_free_bytes=1024, fault_injector=_fail_doctor
+            )
+    finally:
+        reader_conn.close()
+
+    verify = sqlite3.connect(catalog_db)
+    try:
+        probe = verify.execute(
+            "SELECT COUNT(*) FROM ingestion_runs WHERE source = 'wal_probe'"
+        ).fetchone()
+        assert probe is not None
+        assert probe[0] == 1
+    finally:
+        verify.close()
+
+
+def test_preexisting_canonical_target_fails_closed_without_overwrite(
+    tmp_path: Path,
+) -> None:
+    """Mixed legacy + existing canonical target fails closed without deleting it."""
+    _seed_legacy_lake(tmp_path)
+    existing_target = tmp_path / "lake" / "eq" / "bars_daily" / "2026.parquet"
+    existing_target.parent.mkdir(parents=True, exist_ok=True)
+    existing_target.write_bytes(b"preexisting-canonical")
+
+    with pytest.raises(LakeSchemaMigrationError, match="pre-existing canonical"):
+        execute_lake_schema_migration(tmp_path, min_free_bytes=1024)
+
+    assert existing_target.read_bytes() == b"preexisting-canonical"
+
+
+def test_empty_initialized_catalog_is_idempotent_noop(tmp_path: Path) -> None:
+    """Initialized empty catalog with zero legacy files returns NOOP."""
+    StateControlStore(tmp_path)
+    report = execute_lake_schema_migration(tmp_path, min_free_bytes=1024)
+    assert report.status == "NOOP_ALREADY_MIGRATED"
