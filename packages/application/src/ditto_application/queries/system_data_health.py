@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Final, Literal
@@ -39,6 +40,7 @@ __all__ = [
 
 type UseReadinessStatus = Literal["ready", "degraded", "blocked", "not_initialized"]
 
+_LOGGER: Final = logging.getLogger(__name__)
 _SHANGHAI_TZ: Final[ZoneInfo] = ZoneInfo("Asia/Shanghai")
 _A_SHARE_CLOSE_HOUR: Final[int] = 15
 FRED_STALENESS_THRESHOLDS_DAYS: Final[dict[str, int]] = {
@@ -393,8 +395,20 @@ class SystemDataHealthQueryService:
                 "all",
                 columns=["indicator_code", "obs_date", "frequency"],
             )
-        except Exception:
-            return ()
+        except (OSError, pl.exceptions.PolarsError, RuntimeError, ValueError) as exc:
+            _LOGGER.warning(
+                "Failed to read macro_us_fred partition for staleness check: %s",
+                exc,
+            )
+            return (
+                StaleFredSeriesEntry(
+                    indicator_code="__FRED_LAKE_READ_ERROR__",
+                    frequency="daily",
+                    latest_obs_date=None,
+                    age_days=None,
+                    threshold_days=0,
+                ),
+            )
         if fred_df.is_empty():
             return ()
         grouped = (

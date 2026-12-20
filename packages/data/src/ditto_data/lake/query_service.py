@@ -349,7 +349,18 @@ class LakeQueryService:
         frame = self._apply_date_window(
             spec, frame, start_date=req.start_date, end_date=req.end_date
         )
-        return _select_requested_columns(frame, spec.dataset_key, req.columns)
+        projected = _select_requested_columns(frame, spec.dataset_key, req.columns)
+        if (
+            not projected.is_empty()
+            and spec.sort_columns
+            and spec.sort_columns[0] in projected.columns
+        ):
+            sort_cols = [c for c in spec.sort_columns if c in projected.columns]
+            if sort_cols:
+                projected = projected.sort(sort_cols).with_columns(
+                    pl.col(sort_cols[0]).set_sorted()
+                )
+        return projected
 
     def _apply_date_window(
         self,
@@ -438,17 +449,9 @@ class LakeQueryService:
                 return _select_requested_columns(frame, dataset_key, columns)
 
         frame = self._apply_visibility_rule(spec, frame, validated_clock)
-
-        if not frame.is_empty() and spec.date_column in frame.columns:
-            date_expr = (
-                self._financial_effective_ann_expr(frame)
-                if spec.date_column == "f_ann_date" and "ann_date" in frame.columns
-                else pl.col(spec.date_column)
-            )
-            if start_date is not None:
-                frame = frame.filter(date_expr >= start_date)
-            if end_date is not None:
-                frame = frame.filter(date_expr <= end_date)
+        frame = self._apply_date_window(
+            spec, frame, start_date=start_date, end_date=end_date
+        )
 
         return _select_requested_columns(frame, dataset_key, columns)
 
@@ -787,15 +790,12 @@ class LakeQueryService:
             .sort(["indicator_code", "obs_date", "realtime_start"])
         )
 
-    def _apply_cn_macro_visibility(
+    def _apply_standard_cn_macro_filter(
         self,
         frame: pl.DataFrame,
         clock: QueryClock,
     ) -> pl.DataFrame:
-        non_null = frame.filter(pl.col("available_date").is_not_null())
-        if non_null.is_empty():
-            return frame.head(0)
-        unique_days = non_null.get_column("available_date").unique().to_list()
+        unique_days = frame.get_column("available_date").unique().to_list()
         visible_days: list[date] = []
         for day in unique_days:
             if not isinstance(day, date):
@@ -808,4 +808,49 @@ class LakeQueryService:
                 visible_days.append(day)
         if not visible_days:
             return frame.head(0)
-        return non_null.filter(pl.col("available_date").is_in(visible_days))
+        return frame.filter(pl.col("available_date").is_in(visible_days))
+
+    def _apply_cn_macro_visibility(
+        self,
+        frame: pl.DataFrame,
+        clock: QueryClock,
+    ) -> pl.DataFrame:
+        non_null = frame.filter(pl.col("available_date").is_not_null())
+        if non_null.is_empty():
+            return frame.head(0)
+        # Rows published via official cn_schedule or exchange next-morning
+        # margin totals (CN_MARGIN_BALANCE) follow PRE_OPEN(next_trading_day)
+        # to eliminate intraday publication look-ahead (local-215 D2.3).
+        is_next_pre_open = pl.lit(False)
+        if "source" in non_null.columns:
+            is_next_pre_open = is_next_pre_open | (
+                pl.col("source") == "tushare:cn_schedule"
+            )
+        if "indicator_code" in non_null.columns:
+            is_next_pre_open = is_next_pre_open | (
+                pl.col("indicator_code") == "CN_MARGIN_BALANCE"
+            )
+
+        next_open_rows = non_null.filter(is_next_pre_open)
+        standard_rows = non_null.filter(~is_next_pre_open)
+        parts = [
+            part
+            for part in (
+                self._apply_next_pre_open_filter(
+                    next_open_rows, "available_date", clock
+                )
+                if not next_open_rows.is_empty()
+                else next_open_rows,
+                self._apply_standard_cn_macro_filter(standard_rows, clock)
+                if not standard_rows.is_empty()
+                else standard_rows,
+            )
+            if not part.is_empty()
+        ]
+        if not parts:
+            return frame.head(0)
+        return (
+            parts[0]
+            if len(parts) == 1
+            else pl.concat(parts).sort(["indicator_code", "obs_date"])
+        )

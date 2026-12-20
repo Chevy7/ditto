@@ -623,12 +623,27 @@ class EldtxIntradayAdapter:
         for bar in _iter_objects(getattr(series, "bars", ())):
             raw_dt = getattr(
                 bar,
-                "trading_date",
-                getattr(bar, "datetime", getattr(bar, "date", None)),
+                "time",
+                getattr(
+                    bar,
+                    "trading_date",
+                    getattr(bar, "datetime", getattr(bar, "date", None)),
+                ),
             )
             bar_d = _parse_capital_change_date(raw_dt)
             if bar_d is None:
                 continue
+            raw_lots = getattr(bar, "volume_lots", None)
+            raw_wire = getattr(bar, "volume_wire_value", None)
+            if raw_lots is not None:
+                vol_shares = _as_float(raw_lots) * _LOTS_TO_SHARES
+            elif raw_wire is not None:
+                vol_shares = _as_float(raw_wire)
+            else:
+                vol_shares = (
+                    _as_float(getattr(bar, "volume", getattr(bar, "vol", 0.0)))
+                    * _LOTS_TO_SHARES
+                )
             out.append(
                 EldtxDailyBar(
                     ts_code=canonical,
@@ -643,10 +658,7 @@ class EldtxIntradayAdapter:
                     close=_as_float(
                         getattr(bar, "close", getattr(bar, "close_price", 0.0))
                     ),
-                    volume_shares=_as_float(
-                        getattr(bar, "volume", getattr(bar, "vol", 0.0))
-                    )
-                    * _LOTS_TO_SHARES,
+                    volume_shares=vol_shares,
                     amount_cny=_as_float(getattr(bar, "amount", 0.0)),
                 )
             )

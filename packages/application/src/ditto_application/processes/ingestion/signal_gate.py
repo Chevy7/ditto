@@ -63,6 +63,8 @@ _DSL_PREFIX_TO_DATASET: Final[tuple[tuple[str, str], ...]] = (
     ("current_ratio", "equity_financial_ttm"),
     ("bps", "equity_financial_ttm"),
     ("ocfps", "equity_financial_ttm"),
+    ("delayed_disclosure_flag", "equity_earnings_events"),
+    ("has_non_standard_audit", "equity_earnings_events"),
     ("margin_buy", "smart_pledge_margin"),
     ("short_sell", "smart_pledge_margin"),
     ("pledge_ratio", "smart_pledge_margin"),

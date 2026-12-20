@@ -114,19 +114,22 @@ _COMPACT_DATE_LEN = 8
 
 
 def _disclosure_postpone_days(pre_d: date, raw_mod: object) -> int:
-    """Return max postponement span in days between ``pre_date`` and ``modify_date``."""
+    """Return signed postponement in days from initial ``pre_date`` to revised date."""
     if not isinstance(raw_mod, str) or not raw_mod.strip():
         return 0
-    dates: list[date] = [pre_d]
+    revised: list[date] = []
     for token in raw_mod.replace(";", ",").replace(" ", ",").split(","):
         cleaned = token.strip().replace("-", "")
         if len(cleaned) != _COMPACT_DATE_LEN or not cleaned.isdigit():
             continue
         try:
-            dates.append(date(int(cleaned[:4]), int(cleaned[4:6]), int(cleaned[6:8])))
+            revised.append(date(int(cleaned[:4]), int(cleaned[4:6]), int(cleaned[6:8])))
         except ValueError:
             continue
-    return (max(dates) - min(dates)).days
+    if not revised:
+        return 0
+    # Signed delta: advancing disclosure earlier (< pre_d) yields <= 0 (not delayed).
+    return (max(revised) - pre_d).days
 
 
 _MARGIN_DEPS = frozenset(
@@ -1444,47 +1447,39 @@ class FactorPanelBuilder:
             clock=clock,
             instrument_ids=instrument_ids,
         )
-        if events.is_empty() or "pre_date" not in events.columns:
-            return panel.with_columns(
-                pl.lit(False).alias("delayed_disclosure_flag"),
-                pl.lit(False).alias("eq.delayed_disclosure_flag"),
+        discs = (
+            events.filter(
+                (pl.col("event_type") == "disclosure")
+                & pl.col("ann_date").is_not_null()
+                & pl.col("pre_date").is_not_null()
             )
-        discs = events.filter(
-            (pl.col("event_type") == "disclosure")
-            & pl.col("ann_date").is_not_null()
-            & pl.col("pre_date").is_not_null()
+            if not events.is_empty() and "pre_date" in events.columns
+            else pl.DataFrame()
         )
-        if discs.is_empty():
-            return panel.with_columns(
-                pl.lit(False).alias("delayed_disclosure_flag"),
-                pl.lit(False).alias("eq.delayed_disclosure_flag"),
-            )
-
-        # Parse earliest scheduled disclosure date from modify_date (if present)
-        # to detect >= 7 day schedule postponements causally.
         disc_rows: list[dict[str, object]] = []
-        for row in discs.select(
-            "instrument_id",
-            "end_date",
-            "ann_date",
-            "pre_date",
-            *(c for c in ("actual_date", "modify_date") if c in discs.columns),
-        ).iter_rows(named=True):
-            pre_d = row.get("pre_date")
-            if not isinstance(pre_d, date):
-                continue
-            disc_rows.append(
-                {
-                    "instrument_id": int(row["instrument_id"]),
-                    "_disc_end": row.get("end_date"),
-                    "_disc_ann": row.get("ann_date"),
-                    "_disc_pre": pre_d,
-                    "_disc_actual": row.get("actual_date"),
-                    "_postpone_days": _disclosure_postpone_days(
-                        pre_d, row.get("modify_date")
-                    ),
-                }
-            )
+        if not discs.is_empty():
+            for row in discs.select(
+                "instrument_id",
+                "end_date",
+                "ann_date",
+                "pre_date",
+                *(c for c in ("actual_date", "modify_date") if c in discs.columns),
+            ).iter_rows(named=True):
+                pre_d = row.get("pre_date")
+                if not isinstance(pre_d, date):
+                    continue
+                disc_rows.append(
+                    {
+                        "instrument_id": int(row["instrument_id"]),
+                        "_disc_end": row.get("end_date"),
+                        "_disc_ann": row.get("ann_date"),
+                        "_disc_pre": pre_d,
+                        "_disc_actual": row.get("actual_date"),
+                        "_postpone_days": _disclosure_postpone_days(
+                            pre_d, row.get("modify_date")
+                        ),
+                    }
+                )
         if not disc_rows:
             return panel.with_columns(
                 pl.lit(False).alias("delayed_disclosure_flag"),
@@ -1502,14 +1497,43 @@ class FactorPanelBuilder:
             },
         )
         panel_keys = panel.select("instrument_id", "trade_date").unique()
-        pairs = panel_keys.join(disc_df, on="instrument_id", how="inner")
-        if pairs.is_empty():
+        visible_pairs = panel_keys.join(
+            disc_df, on="instrument_id", how="inner"
+        ).filter(pl.col("_disc_ann") < pl.col("trade_date"))
+        if visible_pairs.is_empty():
             return panel.with_columns(
                 pl.lit(False).alias("delayed_disclosure_flag"),
                 pl.lit(False).alias("eq.delayed_disclosure_flag"),
             )
-        # PIT visibility: schedule known when ann_date < trade_date; actual_date
-        # is only known on trade_date when actual_date < trade_date.
+        first_pre_by_period = (
+            visible_pairs.sort("_disc_ann")
+            .group_by(["instrument_id", "trade_date", "_disc_end"])
+            .agg(
+                pl.col("_disc_pre").first().alias("_first_visible_pre"),
+                pl.col("_disc_pre").last().alias("_latest_visible_pre"),
+            )
+            .with_columns(
+                (pl.col("_latest_visible_pre") - pl.col("_first_visible_pre"))
+                .dt.total_days()
+                .alias("_multi_row_postpone_days")
+            )
+            .select(
+                "instrument_id",
+                "trade_date",
+                "_disc_end",
+                "_multi_row_postpone_days",
+            )
+        )
+        visible_pairs = visible_pairs.join(
+            first_pre_by_period,
+            on=["instrument_id", "trade_date", "_disc_end"],
+            how="left",
+            nulls_equal=True,
+        )
+        # PIT visibility: actual_date is only known on trade_date when
+        # actual_date < trade_date. For in-place Tushare modify_date (which
+        # carries no modification announcement date), fail closed until
+        # trade_date > _disc_pre so April postponements never leak into Feb.
         known_actual = pl.when(
             pl.col("_disc_actual").is_not_null()
             & (pl.col("_disc_actual") < pl.col("trade_date"))
@@ -1523,16 +1547,22 @@ class FactorPanelBuilder:
             & (pl.col("trade_date") > pl.col("_disc_pre"))
             & within_filing_cycle
         )
-        postponed = (
+        postponed_causal = (
             known_actual.is_null()
-            & (pl.col("_postpone_days") >= _DISCLOSURE_POSTPONE_DAYS)
             & within_filing_cycle
+            & (
+                (
+                    pl.col("_multi_row_postpone_days").fill_null(0)
+                    >= _DISCLOSURE_POSTPONE_DAYS
+                )
+                | (
+                    (pl.col("_postpone_days") >= _DISCLOSURE_POSTPONE_DAYS)
+                    & (pl.col("trade_date") > pl.col("_disc_pre"))
+                )
+            )
         )
         hits = (
-            pairs.filter(
-                (pl.col("_disc_ann") < pl.col("trade_date"))
-                & (overdue | postponed).fill_null(False)
-            )
+            visible_pairs.filter((overdue | postponed_causal).fill_null(False))
             .select("instrument_id", "trade_date")
             .unique()
             .with_columns(pl.lit(True).alias("delayed_disclosure_flag"))

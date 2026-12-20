@@ -109,12 +109,12 @@ _RAW_NUMERIC_FIELDS: Final[tuple[str, ...]] = (
     "n_income",
     "basic_eps",
     "rd_exp",
-    "total_share",
+    "total_shares",
     "total_assets",
     "total_liab",
     "total_hldr_eqy_exc_min_int",
     "n_cashflow_act",
-    "c_pay_acq_const_fiolta",
+    "capex",
     "free_cashflow",
 )
 
@@ -715,18 +715,20 @@ def _extract_quarter_and_ttm_flows(
     cur = as_of_state.get(end_d, {})
     net_profit_q = _extract_quarter_flow(end_d, "n_income", as_of_state)
     net_profit_ttm = _extract_ttm_flow(end_d, "n_income", as_of_state)
-    total_share = cur.get("total_share")
-    # local-215 D1.2: compute eps_ttm strictly as net_profit_ttm / total_share
+    total_shares = cur.get("total_shares")
+    # local-215 D1.2: compute eps_ttm strictly as net_profit_ttm / total_shares
     # (never sum 4 unadjusted basic_eps across splits/bonus shares).
     eps_ttm = (
-        net_profit_ttm / total_share
+        net_profit_ttm / total_shares
         if (
-            net_profit_ttm is not None and total_share is not None and total_share > 0.0
+            net_profit_ttm is not None
+            and total_shares is not None
+            and total_shares > 0.0
         )
         else None
     )
-    if net_profit_q is not None and total_share is not None and total_share > 0.0:
-        eps_q: float | None = net_profit_q / total_share
+    if net_profit_q is not None and total_shares is not None and total_shares > 0.0:
+        eps_q: float | None = net_profit_q / total_shares
     else:
         eps_q = _extract_quarter_flow(end_d, "basic_eps", as_of_state)
         if eps_q is None:
@@ -776,7 +778,7 @@ def _extract_yoy_metrics(
         _extract_quarter_flow(end_d, "profit_dedt", as_of_state),
         _extract_quarter_flow(prior_same_q, "profit_dedt", as_of_state),
     )
-    prior_share = prior_map.get("total_share")
+    prior_share = prior_map.get("total_shares")
     if np_q_prev is not None and prior_share is not None and prior_share > 0.0:
         eps_q_prev: float | None = np_q_prev / prior_share
     else:

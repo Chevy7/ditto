@@ -1,24 +1,27 @@
-"""Batch C (local-215 T3.1–T3.4) data-layer PIT, cross-asset, audit & perf tests."""
+"""Data-layer PIT, cross-asset, dual-source audit & lake read/write perf tests."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, cast
 
 import polars as pl
 import pytest
 from ditto_data.config import DataSourceSettings
+from ditto_data.errors.network import PaginationCorruptionError
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.financial_ttm import build_financial_ttm
 from ditto_data.lake.layout import get_lake_dataset_spec
 from ditto_data.lake.price_limits import DelistingContext, resolve_stock_limit_rule
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
 from ditto_data.quality.dual_source_audit import (
     audit_adj_factor_residuals_with_eltdx,
+)
+from ditto_data.quality.eltdx_market_sample_audit import (
     audit_market_sample_with_eltdx,
 )
 from ditto_data.quality.lake_dq_gate import LakeDQGateService
@@ -31,6 +34,7 @@ from ditto_data.services._lake_v2_extended_fetchers import (
 )
 from ditto_data.services._lake_v2_fetchers import (
     CORE_GLOBAL_INDICES,
+    _query_range_with_bisection,
     fetch_equity_daily_dates,
     fetch_equity_earnings_events_range,
     fetch_index_daily_range,
@@ -39,10 +43,16 @@ from ditto_data.services._lake_v2_fetchers import (
 )
 from ditto_data.services.lake_v2_runtime import (
     _DEFAULT_BOOTSTRAP_DATASETS,
+    build_lake_v2_monthly_handlers,
     build_lake_v2_runtime,
+    build_weekly_dual_source_auditor,
     refresh_trading_calendar,
 )
-from ditto_data.sources.eltdx.adapter import EldtxDailyBar, EldtxXdxrRecord
+from ditto_data.sources.eltdx.adapter import (
+    EldtxDailyBar,
+    EldtxIntradayAdapter,
+    EldtxXdxrRecord,
+)
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.utils.pagination import (
     NO_OFFSET_ENDPOINTS,
@@ -50,6 +60,7 @@ from ditto_data.sources.tushare.utils.pagination import (
 )
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel.query_clock import QueryClock
+from eltdx.models import KlineBar
 
 
 class _StubClient:
@@ -137,7 +148,7 @@ def _seed_store_and_calendar(tmp_path: Path) -> tuple[StateControlStore, Path]:
 
 @pytest.mark.unit
 @pytest.mark.pit
-def test_t31_financial_raw_preserves_report_types_coalesces_nulls_and_monthly_rescan(
+def test_financial_raw_preserves_report_types_coalesces_nulls_and_monthly_rescan(
     tmp_path: Path,
 ) -> None:
     """5-col PK keeps report_type 1/4/5, coalesces NULL restatements, keeps uf=0."""
@@ -243,7 +254,7 @@ def test_t31_financial_raw_preserves_report_types_coalesces_nulls_and_monthly_re
 
 @pytest.mark.unit
 @pytest.mark.pit
-def test_t31_ttm_math_q_dtprofit_yoy_split_eps_strict_4q_and_fina_clamping() -> None:
+def test_ttm_math_q_dtprofit_yoy_split_eps_strict_4q_and_fina_clamping() -> None:
     """Verify causal q_dtprofit YoY, split-safe eps_ttm, strict 4Q ROE/ROA, clamping."""
     # 5 consecutive quarters (2024Q1..2025Q1) with a 10-for-10 share split in 2025Q1.
     q_ends = [
@@ -300,7 +311,7 @@ def test_t31_ttm_math_q_dtprofit_yoy_split_eps_strict_4q_and_fina_clamping() -> 
                 "update_flag": 0,
                 "total_assets": as_v,
                 "total_hldr_eqy_exc_min_int": eq_v,
-                "total_share": sh,
+                "total_shares": sh,
             }
         )
         raw_rows.append(
@@ -355,7 +366,7 @@ def test_t31_ttm_math_q_dtprofit_yoy_split_eps_strict_4q_and_fina_clamping() -> 
 
 
 @pytest.mark.unit
-def test_t31_earnings_events_hidden_cols_audit_and_disclosure_date_5col_pk(
+def test_earnings_events_hidden_cols_audit_and_disclosure_date_5col_pk(
     tmp_path: Path,
 ) -> None:
     """forecast/express/fina_audit/disclosure_date map cleanly onto 5-col PK."""
@@ -442,7 +453,7 @@ def test_t31_earnings_events_hidden_cols_audit_and_disclosure_date_5col_pk(
 
 @pytest.mark.unit
 @pytest.mark.pit
-def test_t32_global_20_no_hscei_and_sw_single_fetch_yearly_valuation(
+def test_global_20_no_hscei_and_sw_single_fetch_yearly_valuation(
     tmp_path: Path,
 ) -> None:
     """20 global indices (no HSCEI), single sw_daily fetch, yearly index_valuation."""
@@ -581,7 +592,7 @@ def test_t32_global_20_no_hscei_and_sw_single_fetch_yearly_valuation(
 
 @pytest.mark.unit
 @pytest.mark.pit
-def test_t32_cn_macro_unit_cn_schedule_m1_sf_gdp_and_margin(tmp_path: Path) -> None:
+def test_cn_macro_unit_cn_schedule_m1_sf_gdp_and_margin(tmp_path: Path) -> None:
     """Verify unit column, cn_schedule Spring-Festival date, CN_M1/M2/TSF/GDP/margin."""
     assert CN_MACRO_INDICATOR_METADATA["CN_M1"].regime_break_date == date(2025, 1, 1)
 
@@ -641,11 +652,12 @@ def test_t32_cn_macro_unit_cn_schedule_m1_sf_gdp_and_margin(tmp_path: Path) -> N
     assert by_code["CN_M1"]["unit"] == "decimal_rate"
     assert by_code["CN_TSF_INC"]["unit"] == "currency_cny"
     assert by_code["CN_MARGIN_BALANCE"]["value"] == pytest.approx(1.75e12)
-    assert by_code["CN_MARGIN_BALANCE"]["available_date"] == date(2025, 1, 4)
+    assert by_code["CN_MARGIN_BALANCE"]["available_date"] == date(2025, 1, 3)
+    assert by_code["CN_M2"]["source"] == "tushare:cn_schedule"
 
 
 @pytest.mark.unit
-def test_t33_pagination_decoupling_probe_and_weight_sum_dq(
+def test_pagination_decoupling_probe_and_weight_sum_dq(
     tmp_path: Path,
 ) -> None:
     """Verify decoupled pagination, probe_offset_echo, and weight-sum DQ."""
@@ -730,7 +742,7 @@ def test_t33_pagination_decoupling_probe_and_weight_sum_dq(
 
 
 @pytest.mark.unit
-def test_t33_delisting_consolidation_english_cols_calendar_and_suspend_timing(
+def test_delisting_consolidation_english_cols_calendar_and_suspend_timing(
     tmp_path: Path,
 ) -> None:
     """Verify 15d delisting rule, English pledge cols, calendar refresh, suspend."""
@@ -885,7 +897,7 @@ def test_t33_delisting_consolidation_english_cols_calendar_and_suspend_timing(
 
 
 @pytest.mark.unit
-def test_t34_eltdx_xdxr_residual_audit_and_market_sample_audit(tmp_path: Path) -> None:
+def test_eltdx_xdxr_residual_audit_and_market_sample_audit(tmp_path: Path) -> None:
     """Classify rights/ETF-split via eltdx xdxr, refetch unexplained, audit quotes."""
     store, lake_root = _seed_store_and_calendar(tmp_path)
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
@@ -1085,7 +1097,7 @@ def test_t34_eltdx_xdxr_residual_audit_and_market_sample_audit(tmp_path: Path) -
 
 
 @pytest.mark.unit
-def test_t34_writer_zero_change_short_circuit_preserves_generation_and_mtime(
+def test_writer_zero_change_short_circuit_preserves_generation_and_mtime(
     tmp_path: Path,
 ) -> None:
     """Identical repeat partition write short-circuits without bumping generation."""
@@ -1119,7 +1131,7 @@ def test_t34_writer_zero_change_short_circuit_preserves_generation_and_mtime(
 
 @pytest.mark.unit
 @pytest.mark.pit
-def test_t34_16_year_scan_parquet_projection_does_not_evict_2yr_hot_cache(
+def test_16_year_scan_parquet_projection_does_not_evict_2yr_hot_cache(
     tmp_path: Path,
 ) -> None:
     """16-year projected scan reads via scan_parquet without polluting 2yr hot LRU."""
@@ -1192,3 +1204,389 @@ def test_t34_16_year_scan_parquet_projection_does_not_evict_2yr_hot_cache(
     )
     assert pit_2020.height == 10  # 2010..2019 only
     assert max(pit_2020["trade_date"].to_list()) == date(2019, 6, 15)
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_monthly_ttm_coalesce_eltdx_kline_and_delist_pit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify monthly TTM coalesce, real KlineBar parsing & delist PIT isolation."""
+    # 1. Monthly TTM wave preserves >3yr persisted fina_indicator columns via coalesce.
+    bundle = build_lake_v2_runtime(
+        data_root=tmp_path / "data",
+        state_root=tmp_path / "state",
+    )
+    store = bundle.control_store
+    writer = bundle.partition_writer
+    reader = bundle.partition_reader
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="退市海润",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+                list_date=date(2005, 1, 1),
+                delist_date=date(2020, 6, 30),
+                is_active=False,
+            )
+        ]
+    )
+    store.upsert_trading_calendar(
+        "SSE",
+        [(date(2018, 5, 10), True), (date(2026, 4, 20), True)],
+    )
+    old_end = date(2018, 12, 31)
+    old_ann = date(2019, 4, 20)
+    writer.write_partition(
+        "equity_financial_raw",
+        pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "ts_code": ["000001.SZ"],
+                "end_date": [old_end],
+                "f_ann_date": [old_ann],
+                "ann_date": [old_ann],
+                "statement_type": ["income"],
+                "report_type": [1],
+                "update_flag": [0],
+                "total_revenue": [1e9],
+                "n_income": [1e8],
+                "total_shares": [1e8],
+                "total_assets": [2e9],
+                "total_liab": [1e9],
+                "total_hldr_eqy_exc_min_int": [1e9],
+                "n_cashflow_act": [1.2e8],
+            }
+        ),
+        partition_key="2019",
+    )
+    writer.write_partition(
+        "equity_financial_ttm",
+        pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "ts_code": ["000001.SZ"],
+                "end_date": [old_end],
+                "f_ann_date": [old_ann],
+                "ann_date": [old_ann],
+                "available_date": [old_ann],
+                "revenue_q": [2.5e8],
+                "net_profit_q": [2.5e7],
+                "revenue_ttm": [1e9],
+                "net_profit_ttm": [1e8],
+                "profit_dedt_ttm": [9.5e7],
+                "roe_q": [0.025],
+                "fcff_ttm": [8.0e7],
+                "gross_margin": [0.35],
+                "bps": [12.5],
+            }
+        ),
+        partition_key="all",
+    )
+    monthly = build_lake_v2_monthly_handlers(
+        control_store=store,
+        source_settings=DataSourceSettings(tushare_token="tok"),
+        lake_reader=reader,
+    )
+    monkeypatch.setattr(
+        "ditto_data.services.lake_v2_runtime._borrow_tushare_client",
+        lambda _s: _NullClientCtx(_StubClient(lambda _a, _p: pl.DataFrame())),
+    )
+    ttm_batch = monthly["equity_financial_ttm"](date(2026, 4, 20))
+    assert ttm_batch.coalesce_columns is not None
+    assert "profit_dedt_ttm" in ttm_batch.coalesce_columns
+    writer.write_partition(
+        "equity_financial_ttm",
+        ttm_batch.frame,
+        partition_key=ttm_batch.partition_key,
+        options=LakeWriteOptions(
+            merge_existing=ttm_batch.merge_existing,
+            coalesce_columns=ttm_batch.coalesce_columns,
+        ),
+    )
+    persisted_ttm = reader.read_partition("equity_financial_ttm", "all")
+    assert persisted_ttm["profit_dedt_ttm"].item() == pytest.approx(9.5e7)
+    assert persisted_ttm["gross_margin"].item() == pytest.approx(0.35)
+    assert persisted_ttm["bps"].item() == pytest.approx(12.5)
+
+    # 2. EldtxIntradayAdapter.fetch_daily_bars parses real eltdx.models.KlineBar!
+    real_bar = KlineBar(
+        time=datetime(2026, 4, 20, 15, 0),
+        open=10.0,
+        close=10.5,
+        high=10.8,
+        low=9.9,
+        open_price_milli=10000,
+        close_price_milli=10500,
+        high_price_milli=10800,
+        low_price_milli=9900,
+        last_close_price_milli=10000,
+        volume_raw=12345,
+        amount_raw=1000000,
+        volume_wire_value=1234500.0,
+        volume_lots=12345.0,
+        amount=12_962_250.0,
+        open_delta_raw=0,
+        close_delta_raw=0,
+        high_delta_raw=0,
+        low_delta_raw=0,
+    )
+
+    class _FakeSeries:
+        bars = (real_bar,)
+
+    class _FakeBarsApi:
+        def get(self, *_args: object, **_kwargs: object) -> _FakeSeries:
+            return _FakeSeries()
+
+    class _FakeClient:
+        bars = _FakeBarsApi()
+
+    class _FakePool:
+        def execute(self, fn: Callable[[Any], Any]) -> Any:
+            return fn(_FakeClient())
+
+    adapter = EldtxIntradayAdapter(pool=cast(Any, _FakePool()))
+    parsed_bars = adapter.fetch_daily_bars("000001.SZ", count=5)
+    assert len(parsed_bars) == 1
+    assert parsed_bars[0].trade_date == date(2026, 4, 20)
+    assert parsed_bars[0].close == pytest.approx(10.5)
+    assert parsed_bars[0].volume_shares == pytest.approx(1_234_500.0)
+
+    # 3. Delisted final name ("退市海润") must NOT corrupt historical 2018 limit_rule!
+    def _hist_daily_handler(api: str, _params: dict[str, Any]) -> pl.DataFrame:
+        if api == "daily":
+            return pl.DataFrame(
+                {
+                    "ts_code": ["000001.SZ"],
+                    "trade_date": ["20180510"],
+                    "open": [2.0],
+                    "high": [2.05],
+                    "low": [1.95],
+                    "close": [2.0],
+                    "pre_close": [2.0],
+                    "vol": [1000.0],
+                    "amount": [200.0],
+                }
+            )
+        if api == "adj_factor":
+            return pl.DataFrame(
+                {
+                    "ts_code": ["000001.SZ"],
+                    "trade_date": ["20180510"],
+                    "adj_factor": [1.0],
+                }
+            )
+        if api == "stk_limit":
+            return pl.DataFrame(
+                {
+                    "ts_code": ["000001.SZ"],
+                    "trade_date": ["20180510"],
+                    "up_limit": [2.20],
+                    "down_limit": [1.80],
+                }
+            )
+        return pl.DataFrame()
+
+    hist_eq = fetch_equity_daily_dates(
+        client=cast(TushareClient, _StubClient(_hist_daily_handler)),
+        control_store=store,
+        trade_dates=(date(2018, 5, 10),),
+    )
+    assert hist_eq["limit_rule"].item() == "main_10pct"
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_cn_schedule_pmi_pre_open_offset_echo_and_priority_audit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify cn_schedule PMI/margin PRE_OPEN, offset echo bisection & priority."""
+    bundle = build_lake_v2_runtime(
+        data_root=tmp_path / "data",
+        state_root=tmp_path / "state",
+    )
+    store = bundle.control_store
+    writer = bundle.partition_writer
+    reader = bundle.partition_reader
+    query = bundle.query_service
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+                list_date=date(2005, 1, 1),
+                delist_date=None,
+                is_active=True,
+            )
+        ]
+    )
+    store.upsert_trading_calendar(
+        "SSE",
+        [
+            (date(2025, 1, 3), True),
+            (date(2025, 1, 6), True),
+            (date(2025, 2, 14), True),
+            (date(2025, 2, 17), True),
+            (date(2025, 3, 31), True),
+            (date(2025, 4, 1), True),
+            (date(2026, 4, 20), True),
+        ],
+    )
+
+    def _cn_sched_handler(api: str, _params: dict[str, Any]) -> pl.DataFrame:
+        if api == "cn_schedule":
+            return pl.DataFrame(
+                {
+                    "indicator": ["官方制造业PMI", "M2"],
+                    "publish_date": ["20250331", "20250214"],
+                }
+            )
+        if api == "cn_pmi":
+            return pl.DataFrame({"month": ["202503"], "pmi010000": [50.5]})
+        if api == "cn_m":
+            return pl.DataFrame({"month": ["202501"], "m2_yoy": [7.0]})
+        if api == "margin":
+            return pl.DataFrame(
+                {"trade_date": ["20250103"], "exchange_id": ["SSE"], "rzrqye": [9e11]}
+            )
+        return pl.DataFrame()
+
+    macro_df = fetch_cn_macro_series_range(
+        client=cast(TushareClient, _StubClient(_cn_sched_handler)),
+        start_date=date(2025, 1, 1),
+        end_date=date(2025, 3, 31),
+    )
+    writer.write_partition("macro_cn_macro", macro_df, partition_key="all")
+    pmi_row = macro_df.filter(pl.col("indicator_code") == "CN_PMI").to_dicts()[0]
+    assert pmi_row["obs_date"] == date(2025, 3, 1)
+    assert pmi_row["available_date"] == date(2025, 3, 31)
+    assert pmi_row["source"] == "tushare:cn_schedule"
+    assert (
+        query.query("macro_cn_macro", clock=QueryClock.post_close(date(2025, 3, 31)))
+        .filter(pl.col("indicator_code") == "CN_PMI")
+        .is_empty()
+    )
+    assert (
+        query.query("macro_cn_macro", clock=QueryClock.pre_open(date(2025, 4, 1)))
+        .filter(pl.col("indicator_code") == "CN_PMI")
+        .height
+        == 1
+    )
+    # CN_MARGIN_BALANCE Fri 2025-01-03: hidden POST_CLOSE(Fri), visible PRE_OPEN(Mon).
+    assert (
+        query.query("macro_cn_macro", clock=QueryClock.post_close(date(2025, 1, 3)))
+        .filter(pl.col("indicator_code") == "CN_MARGIN_BALANCE")
+        .is_empty()
+    )
+    assert (
+        query.query("macro_cn_macro", clock=QueryClock.pre_open(date(2025, 1, 6)))
+        .filter(pl.col("indicator_code") == "CN_MARGIN_BALANCE")
+        .height
+        == 1
+    )
+
+    # _query_range_with_bisection triggers probe_offset_echo on corruption
+    # and degrades cleanly to date-range bisection.
+    echo_client = TushareClient(settings=DataSourceSettings(tushare_token="tok"))
+    bisect_calls: list[tuple[str, str]] = []
+
+    def _fake_query(api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+        sd = str(params.get("start_date", ""))
+        ed = str(params.get("end_date", ""))
+        bisect_calls.append((sd, ed))
+        if sd != ed:
+            raise PaginationCorruptionError(message="echoed", source="tushare")
+        return pl.DataFrame({"ts_code": ["000001.SZ"], "trade_date": [sd]})
+
+    monkeypatch.setattr(echo_client, "query", _fake_query)
+    monkeypatch.setattr(echo_client, "probe_offset_echo", lambda *_a, **_k: True)
+    bisected = _query_range_with_bisection(
+        echo_client,
+        "forecast_vip",
+        "ts_code,trade_date",
+        start_date=date(2026, 4, 1),
+        end_date=date(2026, 4, 2),
+    )
+    assert bisected.height == 2
+    assert ("20260401", "20260401") in bisect_calls
+    assert ("20260402", "20260402") in bisect_calls
+
+    # build_weekly_dual_source_auditor forwards priority_ts_codes_provider!
+    seen_bar_syms: list[str] = []
+
+    class _ProtoAdapter:
+        def fetch_all_xdxr_records(self, _symbols: Sequence[str]) -> Sequence[Any]:
+            return ()
+
+        def fetch_daily_bars(
+            self, symbol: str, *, count: int = 10
+        ) -> Sequence[EldtxDailyBar]:
+            _ = count
+            seen_bar_syms.append(symbol)
+            return ()
+
+    writer.write_partition(
+        "equity_daily",
+        pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "trade_date": [date(2026, 4, 20)],
+                "ts_code": ["000001.SZ"],
+                "board": ["main"],
+                "open": [10.0],
+                "high": [10.2],
+                "low": [9.8],
+                "close": [10.0],
+                "pre_close": [10.0],
+                "volume": [1e6],
+                "amount": [1e7],
+                "adj_factor": [1.0],
+                "adj_status": ["OK"],
+                "up_limit": [11.0],
+                "down_limit": [9.0],
+                "limit_rule": ["main_10pct"],
+                "is_suspended": [False],
+                "is_st": [False],
+                "is_limit_up": [False],
+                "is_limit_down": [False],
+                "is_one_word_limit": [False],
+                "source": ["tushare"],
+            }
+        ),
+        partition_key="2026",
+    )
+    auditor = build_weekly_dual_source_auditor(
+        lake_reader=reader,
+        control_store=store,
+        eltdx_adapter=_ProtoAdapter(),
+        priority_ts_codes_provider=lambda: ("000001.SZ",),
+    )
+    assert auditor is not None
+    _, sample_rep = auditor(date(2026, 4, 20))
+    assert sample_rep is not None
+    assert "000001.SZ" in sample_rep.sampled_symbols
+    assert "000001.SZ" in seen_bar_syms
+
+
+class _NullClientCtx:
+    def __init__(self, client: Any) -> None:
+        self._client = client
+
+    def __enter__(self) -> Any:
+        return self._client
+
+    def __exit__(self, *_args: object) -> None:
+        return None

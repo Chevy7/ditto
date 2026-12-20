@@ -7,10 +7,10 @@ import logging
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Final, cast
+from typing import Final
 from zoneinfo import ZoneInfo
 
 import polars as pl
@@ -39,10 +39,12 @@ from ditto_data.quality.dividend_reconciliation import (
 )
 from ditto_data.quality.dual_source_audit import (
     AdjResidualAuditReport,
-    EldtxMarketAuditProtocol,
     EldtxXdxrFetcherProtocol,
-    MarketSampleAuditReport,
     audit_adj_factor_residuals_with_eltdx,
+)
+from ditto_data.quality.eltdx_market_sample_audit import (
+    EldtxMarketAuditProtocol,
+    MarketSampleAuditReport,
     audit_market_sample_with_eltdx,
 )
 from ditto_data.services._lake_v2_extended_fetchers import (
@@ -132,6 +134,7 @@ __all__ = [
     "build_lake_v2_wave3_handlers",
     "build_lake_v2_wave4_handlers",
     "build_lake_v2_wave_handlers",
+    "build_lake_v2_weekly_handlers",
     "build_weekly_dividend_reconciler",
     "build_weekly_dual_source_auditor",
     "refresh_instrument_master_and_aliases",
@@ -367,7 +370,11 @@ def _run_tushare_wave_batch(
                 optional_skip=True,
             )
         raise
-    return WaveFetchBatch(frame=frame, partition_key=partition_key, source=source)
+    return WaveFetchBatch(
+        frame=frame,
+        partition_key=partition_key,
+        source=source,
+    )
 
 
 def build_equity_adj_refetcher_for_settings(
@@ -1262,6 +1269,59 @@ def build_lake_v2_wave4_handlers(
     }
 
 
+_MONTHLY_TTM_FINA_COALESCE_COLUMNS: Final[tuple[str, ...]] = (
+    "profit_dedt_q",
+    "profit_dedt_ttm",
+    "profit_dedt_yoy_q",
+    "fcff_q",
+    "fcff_ttm",
+    "roe_q",
+    "gross_margin",
+    "net_margin",
+    "debt_to_assets",
+    "current_ratio",
+    "bps",
+    "ocfps",
+    "roe_delta_yoy",
+    "roe_stability_8q",
+    "operating_leverage_yoy",
+    "earnings_smoothness_8q",
+    "growth_stability_8q",
+)
+
+
+def build_lake_v2_weekly_handlers(
+    *,
+    control_store: StateControlStore,
+    source_settings: DataSourceSettings | None = None,
+) -> dict[str, Callable[[date], WaveFetchBatch]]:
+    """Build Weekly wave overrides ensuring ``index_global`` runs even on weekdays."""
+    if source_settings is None or not source_settings.tushare_token:
+        return {}
+
+    def _index_daily_weekly_batch(target_date: date) -> WaveFetchBatch:
+        win_start = target_date - timedelta(days=7)
+        batch = _run_tushare_wave_batch(
+            ts_settings=source_settings,
+            dataset_key="index_daily",
+            fn=lambda c: fetch_index_daily_range(
+                client=c,
+                start_date=win_start,
+                end_date=target_date,
+                include_sw_daily=True,
+                include_global=True,
+                control_store=control_store,
+            ),
+            partition_key=str(target_date.year),
+            control_store=control_store,
+            trade_date=target_date,
+        )
+        is_open = _is_cn_open_day(control_store, target_date)
+        return batch if is_open else _finalize_non_trading_index_batch(batch)
+
+    return {"index_daily": _index_daily_weekly_batch}
+
+
 def build_lake_v2_monthly_handlers(
     *,
     control_store: StateControlStore,
@@ -1289,7 +1349,9 @@ def build_lake_v2_monthly_handlers(
         )
 
     def _financial_ttm_monthly_batch(target_date: date) -> WaveFetchBatch:
-        return _run_tushare_wave_batch(
+        # Preserve >3yr persisted fina_indicator columns via coalesce_columns
+        # because monthly rebuild_all fetches only 12 trailing fina_indicator periods.
+        batch = _run_tushare_wave_batch(
             ts_settings=source_settings,
             dataset_key="equity_financial_ttm",
             fn=lambda c: fetch_equity_financial_ttm_incremental(
@@ -1304,6 +1366,7 @@ def build_lake_v2_monthly_handlers(
             control_store=control_store,
             trade_date=target_date,
         )
+        return replace(batch, coalesce_columns=_MONTHLY_TTM_FINA_COALESCE_COLUMNS)
 
     return {
         "equity_financial_raw": _financial_raw_monthly_batch,
@@ -1847,6 +1910,7 @@ def build_weekly_dual_source_auditor(
     control_store: StateControlStore,
     eltdx_adapter: object | None,
     source_settings: DataSourceSettings | None = None,
+    priority_ts_codes_provider: Callable[[], Sequence[str]] | None = None,
 ) -> (
     Callable[
         [date],
@@ -1857,9 +1921,13 @@ def build_weekly_dual_source_auditor(
     """Build isolated weekly ``eltdx`` dual-source residual + sample auditor."""
     if eltdx_adapter is None:
         return None
-    has_xdxr = callable(getattr(eltdx_adapter, "fetch_all_xdxr_records", None))
-    has_bars = callable(getattr(eltdx_adapter, "fetch_daily_bars", None))
-    if not has_xdxr and not has_bars:
+    xdxr_adapter = (
+        eltdx_adapter if isinstance(eltdx_adapter, EldtxXdxrFetcherProtocol) else None
+    )
+    bars_adapter = (
+        eltdx_adapter if isinstance(eltdx_adapter, EldtxMarketAuditProtocol) else None
+    )
+    if xdxr_adapter is None and bars_adapter is None:
         return None
     eq_refetch = build_equity_adj_refetcher_for_settings(source_settings)
     etf_refetch = build_etf_adj_refetcher_for_settings(source_settings)
@@ -1869,21 +1937,31 @@ def build_weekly_dual_source_auditor(
     ) -> tuple[AdjResidualAuditReport | None, MarketSampleAuditReport | None]:
         residual_report: AdjResidualAuditReport | None = None
         sample_report: MarketSampleAuditReport | None = None
-        if has_xdxr:
+        if xdxr_adapter is not None:
             residual_report = audit_adj_factor_residuals_with_eltdx(
                 lake_reader=lake_reader,
                 control_store=control_store,
-                xdxr_fetcher=cast(EldtxXdxrFetcherProtocol, eltdx_adapter),
+                xdxr_fetcher=xdxr_adapter,
                 target_date=target_date,
                 equity_refetch_instrument=eq_refetch,
                 etf_refetch_instrument=etf_refetch,
             )
-        if has_bars:
+        if bars_adapter is not None:
+            priority_codes: Sequence[str] = ()
+            if priority_ts_codes_provider is not None:
+                try:
+                    priority_codes = tuple(priority_ts_codes_provider())
+                except (OSError, RuntimeError, ValueError, TypeError) as exc:
+                    _LOGGER.warning(
+                        "Failed to resolve holdings/watchlist priority symbols: %s",
+                        exc,
+                    )
             sample_report = audit_market_sample_with_eltdx(
                 lake_reader=lake_reader,
                 control_store=control_store,
-                eltdx_adapter=cast(EldtxMarketAuditProtocol, eltdx_adapter),
+                eltdx_adapter=bars_adapter,
                 target_date=target_date,
+                priority_ts_codes=priority_codes,
             )
         return residual_report, sample_report
 

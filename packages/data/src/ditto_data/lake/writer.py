@@ -127,25 +127,27 @@ def _compute_modified_rows(
     incoming: pl.DataFrame,
     pk_cols: list[str],
     value_cols: list[str],
-) -> tuple[int, tuple[str, ...]]:
+    date_col: str,
+) -> tuple[int, tuple[str, ...], tuple[date | None, date | None]]:
     if not value_cols:
-        return 0, ()
+        return 0, (), (None, None)
     joined = existing.join(
         incoming, on=pk_cols, how="inner", suffix="__new", nulls_equal=True
     )
     if joined.height == 0:
-        return 0, ()
+        return 0, (), (None, None)
     diff_expr = pl.any_horizontal(
         [pl.col(col).ne_missing(pl.col(f"{col}__new")) for col in value_cols]
     )
     changed = joined.filter(diff_expr)
     if changed.height == 0:
-        return 0, ()
+        return 0, (), (None, None)
     sample_keys = tuple(
         "|".join(str(part) for part in row)
         for row in changed.select(pk_cols).head(5).iter_rows()
     )
-    return changed.height, sample_keys
+    changed_bounds = _extract_date_bounds(changed, date_col)
+    return changed.height, sample_keys, changed_bounds
 
 
 def _coalesce_overlap_columns(
@@ -183,14 +185,30 @@ def _coalesce_overlap_columns(
     return joined_overlap.select(exprs)
 
 
+def _merge_date_bounds(
+    *bounds: tuple[date | None, date | None],
+) -> tuple[date | None, date | None]:
+    mins = [b[0] for b in bounds if b[0] is not None]
+    maxs = [b[1] for b in bounds if b[1] is not None]
+    return (min(mins) if mins else None), (max(maxs) if maxs else None)
+
+
 def _compute_drift(
     spec: LakeDatasetSpec,
     existing: pl.DataFrame | None,
     incoming: pl.DataFrame,
-) -> tuple[int, int, int, tuple[date | None, date | None], tuple[str, ...]]:
-    date_bounds = _extract_date_bounds(incoming, spec.date_column)
+) -> tuple[
+    int,
+    int,
+    int,
+    date | None,
+    tuple[date | None, date | None],
+    tuple[str, ...],
+]:
+    full_bounds = _extract_date_bounds(incoming, spec.date_column)
+    latest_date = full_bounds[1]
     if existing is None or existing.height == 0:
-        return incoming.height, 0, 0, date_bounds, ()
+        return incoming.height, 0, 0, latest_date, full_bounds, ()
 
     pk_cols = list(spec.primary_key_columns)
     value_cols = [col for col in incoming.columns if col not in pk_cols]
@@ -198,17 +216,29 @@ def _compute_drift(
     old_keys = existing.select(pk_cols)
     new_keys = incoming.select(pk_cols)
 
-    added_df = new_keys.join(old_keys, on=pk_cols, how="anti", nulls_equal=True)
-    removed_df = old_keys.join(new_keys, on=pk_cols, how="anti", nulls_equal=True)
-    modified_count, sample_keys = _compute_modified_rows(
-        existing, incoming, pk_cols, value_cols
+    added_rows = incoming.join(old_keys, on=pk_cols, how="anti", nulls_equal=True)
+    removed_rows = existing.join(new_keys, on=pk_cols, how="anti", nulls_equal=True)
+    modified_count, sample_keys, modified_bounds = _compute_modified_rows(
+        existing, incoming, pk_cols, value_cols, spec.date_column
     )
+    removed_bounds = (
+        _extract_date_bounds(removed_rows, spec.date_column)
+        if removed_rows.height > 0
+        else (None, None)
+    )
+    if modified_count > 0 or removed_rows.height > 0:
+        drift_date_range = _merge_date_bounds(modified_bounds, removed_bounds)
+    elif added_rows.height > 0:
+        drift_date_range = _extract_date_bounds(added_rows, spec.date_column)
+    else:
+        drift_date_range = (None, None)
 
     return (
-        added_df.height,
-        removed_df.height,
+        added_rows.height,
+        removed_rows.height,
         modified_count,
-        date_bounds,
+        latest_date,
+        drift_date_range,
         sample_keys,
     )
 
@@ -288,10 +318,18 @@ class LakePartitionWriter:
         if (
             wm is None
             or latest_gen is None
+            or wm.optional_skip
             or latest_gen.row_count != final_frame.height
             or latest_gen.source != eff_source
             or wm.status != opts.status
             or wm.degraded_reason != opts.degraded_reason
+            or (
+                latest_date is not None
+                and (
+                    wm.latest_business_date is None
+                    or wm.latest_business_date < latest_date
+                )
+            )
         ):
             return None
         if opts.run_id is not None:
@@ -350,12 +388,12 @@ class LakePartitionWriter:
             with tmp_path.open("rb") as fh:
                 os.fsync(fh.fileno())
             verified_schema = pl.read_parquet_schema(tmp_path)
-            if list(verified_schema.keys()) != list(final_frame.columns):
+            if dict(verified_schema) != dict(final_frame.schema):
                 msg = (
                     f"Parquet footer schema mismatch for "
                     f"{dataset_key}/{partition_key}: "
-                    f"expected {list(final_frame.columns)}, "
-                    f"got {list(verified_schema.keys())}"
+                    f"expected {dict(final_frame.schema)}, "
+                    f"got {dict(verified_schema)}"
                 )
                 raise RuntimeError(msg)
             verified_rows = int(
@@ -444,10 +482,14 @@ class LakePartitionWriter:
             else:
                 final_frame = validated_incoming
 
-            added, removed, modified, date_range, sample_keys = _compute_drift(
-                spec, existing_aligned, final_frame
-            )
-            latest_date = date_range[1]
+            (
+                added,
+                removed,
+                modified,
+                latest_date,
+                drift_date_range,
+                sample_keys,
+            ) = _compute_drift(spec, existing_aligned, final_frame)
 
             if (
                 target_path.is_file()
@@ -457,7 +499,7 @@ class LakePartitionWriter:
                 and removed == 0
                 and modified == 0
                 and existing_aligned.height == final_frame.height
-                and list(existing.columns) == list(final_frame.columns)
+                and existing.schema == final_frame.schema
             ):
                 receipt = self._try_zero_change_short_circuit(
                     spec=spec,
@@ -490,7 +532,7 @@ class LakePartitionWriter:
                     status=opts.status,
                     degraded_reason=opts.degraded_reason,
                     drift_counts=(added, removed, modified),
-                    drift_date_range=date_range,
+                    drift_date_range=drift_date_range,
                     drift_sample_keys=sample_keys,
                     run_id=opts.run_id,
                     target_date=opts.target_date,

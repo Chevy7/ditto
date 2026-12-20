@@ -11,6 +11,7 @@ All physical outputs conform strictly to ``ditto_data.lake.schemas.LAKE_SCHEMAS`
 from __future__ import annotations
 
 import logging
+import threading
 import weakref
 from bisect import bisect_right
 from calendar import FRIDAY
@@ -24,6 +25,8 @@ import polars as pl
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors.integrity import CompanionCoverageError
 from ditto_data.errors.network import (
+    DataSourceError,
+    PaginationCorruptionError,
     SourceAuthenticationError,
     SourceRateLimitError,
 )
@@ -434,6 +437,49 @@ def _safe_query(
         return pl.DataFrame()
 
 
+_OFFSET_ECHO_LOCK: Final[threading.Lock] = threading.Lock()
+_OFFSET_ECHO_CACHE: weakref.WeakKeyDictionary[TushareClient, dict[str, bool]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _endpoint_echoes_offset(
+    client: TushareClient,
+    api_name: str,
+    fields: str,
+    *,
+    start_date: date,
+    end_date: date,
+    extra: dict[str, str],
+) -> bool:
+    """Check cached ``offset=1, limit=1`` echo status once per (client, api)."""
+    with _OFFSET_ECHO_LOCK:
+        cached = _OFFSET_ECHO_CACHE.get(client, {}).get(api_name)
+    if cached is not None:
+        return cached
+    try:
+        echoed = client.probe_offset_echo(
+            api_name,
+            fields,
+            first_row_hash=None,
+            start_date=start_date.strftime("%Y%m%d"),
+            end_date=end_date.strftime("%Y%m%d"),
+            **extra,
+        )
+    except (OSError, RuntimeError, ValueError, TypeError, DataSourceError) as exc:
+        _LOGGER.warning(
+            "Tushare offset echo probe failed for %s (%s..%s): %s",
+            api_name,
+            start_date,
+            end_date,
+            exc,
+        )
+        return False
+    with _OFFSET_ECHO_LOCK:
+        _OFFSET_ECHO_CACHE.setdefault(client, {})[api_name] = echoed
+    return echoed
+
+
 def _query_range_with_bisection(
     client: TushareClient,
     api_name: str,
@@ -452,19 +498,41 @@ def _query_range_with_bisection(
     in outer ``fetch_with_bisection_guard`` caused 5-8x duplicate requests on
     ``index_weight`` / ``forecast_vip`` / ``repurchase``. Direct ``client.query``
     is therefore used for offset-paginated endpoints on ``TushareClient``, while
-    no-offset endpoints (e.g. ``share_float``) and non-paginating stubs still
-    keep the outer bisection safety net.
+    no-offset endpoints (e.g. ``share_float``), endpoints flagged by the
+    ``offset=1, limit=1`` echo probe, and non-paginating stubs still keep the
+    outer bisection safety net.
     """
     _ = propagate_permission
     extra = extra_params or {}
     if isinstance(client, TushareClient) and supports_offset_pagination(api_name):
-        return client.query(
-            api_name=api_name,
-            fields=fields,
-            start_date=start_date.strftime("%Y%m%d"),
-            end_date=end_date.strftime("%Y%m%d"),
-            **extra,
-        )
+        with _OFFSET_ECHO_LOCK:
+            known_echo = _OFFSET_ECHO_CACHE.get(client, {}).get(api_name, False)
+        if not known_echo:
+            try:
+                return client.query(
+                    api_name=api_name,
+                    fields=fields,
+                    start_date=start_date.strftime("%Y%m%d"),
+                    end_date=end_date.strftime("%Y%m%d"),
+                    **extra,
+                )
+            except PaginationCorruptionError:
+                if start_date >= end_date or not _endpoint_echoes_offset(
+                    client,
+                    api_name,
+                    fields,
+                    start_date=start_date,
+                    end_date=end_date,
+                    extra=extra,
+                ):
+                    raise
+                _LOGGER.warning(
+                    "Tushare %s echoed row 0 on offset=1 probe; falling back to "
+                    "date-range bisection for %s..%s",
+                    api_name,
+                    start_date,
+                    end_date,
+                )
 
     cap = DEFAULT_PROVIDER_PAGE_CAPS.get(
         api_name, DEFAULT_PROVIDER_PAGE_CAPS["default"]
@@ -479,12 +547,24 @@ def _query_range_with_bisection(
             **extra,
         )
 
-    return fetch_with_bisection_guard(
-        _fetch_window,
-        start_date=start_date,
-        end_date=end_date,
-        page_cap=cap,
-    )
+    def _fetch_bisecting_on_echo(win_start: date, win_end: date) -> pl.DataFrame:
+        try:
+            return fetch_with_bisection_guard(
+                _fetch_window,
+                start_date=win_start,
+                end_date=win_end,
+                page_cap=cap,
+            )
+        except PaginationCorruptionError:
+            if win_start >= win_end:
+                raise
+            mid = win_start + timedelta(days=(win_end - win_start).days // 2)
+            left = _fetch_bisecting_on_echo(win_start, mid)
+            right = _fetch_bisecting_on_echo(mid + timedelta(days=1), win_end)
+            parts = [p for p in (left, right) if not p.is_empty()]
+            return pl.concat(parts, how="diagonal_relaxed") if parts else left
+
+    return _fetch_bisecting_on_echo(start_date, end_date)
 
 
 def _query_each[T](
@@ -1271,7 +1351,7 @@ def build_etf_adj_refetcher(
         return (
             raw.select(
                 _date_expr("trade_date").alias("trade_date"),
-                pl.col("adj_factor").cast(pl.Float64, strict=False).alias("fund_adj"),
+                _opt_float(raw, "adj_factor").alias("fund_adj"),
             )
             .drop_nulls(subset=["trade_date", "fund_adj"])
             .unique(subset=["trade_date"], keep="last")
@@ -1446,10 +1526,12 @@ def _normalize_equity_daily(
         if "delist_date" in joined.columns
         else pl.lit(None, dtype=pl.Date).alias("delist_date")
     )
-    pit_name_col = "_pit_name" if "_pit_name" in joined.columns else "name"
+    # Never fall back to current instrument_master.name for historical bars:
+    # final delisted names (e.g. "退市海润") would leak backward and corrupt
+    # earlier years' limit_rule; delist_date drives the 15d delisting window.
     stock_name_expr = (
-        pl.col(pit_name_col).cast(pl.String).alias("stock_name")
-        if pit_name_col in joined.columns
+        pl.col("_pit_name").cast(pl.String).alias("stock_name")
+        if "_pit_name" in joined.columns
         else pl.lit(None, dtype=pl.String).alias("stock_name")
     )
     suspend_timing_expr = (
@@ -2725,6 +2807,7 @@ _SW_MARKET_BY_LEVEL: Final[dict[str, str]] = {
 }
 
 
+_SW_CACHE_LOCK: Final[threading.Lock] = threading.Lock()
 _SW_LEVEL_MAP_CACHE: weakref.WeakKeyDictionary[TushareClient, dict[str, str]] = (
     weakref.WeakKeyDictionary()
 )
@@ -2736,7 +2819,8 @@ _SW_DAILY_RESULT_CACHE: weakref.WeakKeyDictionary[
 def _load_sw_level_market_map(client: TushareClient) -> dict[str, str]:
     """Map Shenwan 2021 index codes to ``SW_L1`` / ``SW_L2`` / ``SW_L3``."""
     if isinstance(client, TushareClient):
-        cached = _SW_LEVEL_MAP_CACHE.get(client)
+        with _SW_CACHE_LOCK:
+            cached = _SW_LEVEL_MAP_CACHE.get(client)
         if cached is not None:
             return cached
     level_map: dict[str, str] = {}
@@ -2758,7 +2842,8 @@ def _load_sw_level_market_map(client: TushareClient) -> dict[str, str]:
             if norm:
                 level_map[norm] = market_tag
     if isinstance(client, TushareClient):
-        _SW_LEVEL_MAP_CACHE[client] = level_map
+        with _SW_CACHE_LOCK:
+            _SW_LEVEL_MAP_CACHE[client] = level_map
     return level_map
 
 
@@ -2803,9 +2888,11 @@ def fetch_sw_daily_and_valuation_range(
     """
     cache_key = (start_date, end_date)
     if isinstance(client, TushareClient):
-        client_cache = _SW_DAILY_RESULT_CACHE.get(client)
-        if client_cache is not None and cache_key in client_cache:
-            return client_cache[cache_key]
+        with _SW_CACHE_LOCK:
+            client_cache = _SW_DAILY_RESULT_CACHE.get(client)
+            cached_pair = client_cache.get(cache_key) if client_cache else None
+        if cached_pair is not None:
+            return cached_pair
 
     trade_dates = _iter_sw_trade_dates(
         start_date=start_date, end_date=end_date, control_store=control_store
@@ -2837,7 +2924,8 @@ def fetch_sw_daily_and_valuation_range(
             empty_lake_frame("index_valuation"),
         )
         if isinstance(client, TushareClient):
-            _SW_DAILY_RESULT_CACHE.setdefault(client, {})[cache_key] = empty_pair
+            with _SW_CACHE_LOCK:
+                _SW_DAILY_RESULT_CACHE.setdefault(client, {})[cache_key] = empty_pair
         return empty_pair
 
     merged = pl.concat(raw_parts, how="diagonal_relaxed")
@@ -2897,7 +2985,8 @@ def fetch_sw_daily_and_valuation_range(
     )
     result = (daily_df, val_df)
     if isinstance(client, TushareClient):
-        _SW_DAILY_RESULT_CACHE.setdefault(client, {})[cache_key] = result
+        with _SW_CACHE_LOCK:
+            _SW_DAILY_RESULT_CACHE.setdefault(client, {})[cache_key] = result
     return result
 
 
@@ -3144,12 +3233,12 @@ _FINANCIAL_RAW_NUMERIC_COLS: Final[tuple[str, ...]] = (
     "n_income",
     "basic_eps",
     "rd_exp",
-    "total_share",
+    "total_shares",
     "total_assets",
     "total_liab",
     "total_hldr_eqy_exc_min_int",
     "n_cashflow_act",
-    "c_pay_acq_const_fiolta",
+    "capex",
     "free_cashflow",
 )
 
@@ -3166,16 +3255,8 @@ def _statement_frame(
         _date_expr("f_ann_date").alias("f_ann_date"),
         _date_expr("ann_date").alias("ann_date"),
         pl.lit(statement_type, dtype=pl.String).alias("statement_type"),
-        (
-            pl.col("report_type").cast(pl.Int64, strict=False).fill_null(1)
-            if "report_type" in raw.columns
-            else pl.lit(1, dtype=pl.Int64).alias("report_type")
-        ),
-        (
-            pl.col("update_flag").cast(pl.Int64, strict=False).fill_null(0)
-            if "update_flag" in raw.columns
-            else pl.lit(0, dtype=pl.Int64).alias("update_flag")
-        ),
+        _opt_int(raw, "report_type", 1).alias("report_type"),
+        _opt_int(raw, "update_flag", 0).alias("update_flag"),
         _opt_str(raw, "comp_type").alias("comp_type"),
         _opt_str(raw, "end_type").alias("end_type"),
     ]
@@ -3267,14 +3348,14 @@ _INCOME_VALUE_MAP: Final[dict[str, str]] = {
     "rd_exp": "rd_exp",
 }
 _BALANCESHEET_VALUE_MAP: Final[dict[str, str]] = {
-    "total_share": "total_share",
+    "total_shares": "total_share",
     "total_assets": "total_assets",
     "total_liab": "total_liab",
     "total_hldr_eqy_exc_min_int": "total_hldr_eqy_exc_min_int",
 }
 _CASHFLOW_VALUE_MAP: Final[dict[str, str]] = {
     "n_cashflow_act": "n_cashflow_act",
-    "c_pay_acq_const_fiolta": "c_pay_acq_const_fiolta",
+    "capex": "c_pay_acq_const_fiolta",
     "free_cashflow": "free_cashflow",
 }
 
@@ -3408,11 +3489,44 @@ def fetch_equity_financial_ttm_from_raw(
     ).frame
 
 
+_INT_STRING_PATTERN: Final[str] = r"^[+-]?\d+$"
+
+
 def _opt_int(df: pl.DataFrame, col_name: str, default: int | None = None) -> pl.Expr:
-    if col_name in df.columns:
-        expr = pl.col(col_name).cast(pl.Int64, strict=False)
-        return expr.fill_null(default) if default is not None else expr
-    return pl.lit(default, dtype=pl.Int64)
+    if col_name not in df.columns:
+        return pl.lit(default, dtype=pl.Int64)
+    dtype = df.schema[col_name]
+    if dtype.is_integer():
+        expr = pl.col(col_name).cast(pl.Int64)
+    elif dtype.is_float():
+        expr = (
+            pl.when(pl.col(col_name).is_finite())
+            .then(pl.col(col_name).cast(pl.Int64))
+            .otherwise(None)
+        )
+    else:
+        trimmed = pl.col(col_name).cast(pl.String).str.strip_chars()
+        expr = (
+            pl.when(trimmed.str.contains(_INT_STRING_PATTERN))
+            .then(trimmed.cast(pl.Int64))
+            .otherwise(None)
+        )
+    return expr.fill_null(default) if default is not None else expr
+
+
+def _opt_bool(df: pl.DataFrame, col_name: str) -> pl.Expr:
+    if col_name not in df.columns:
+        return pl.lit(None, dtype=pl.Boolean)
+    if df.schema[col_name] == pl.Boolean:
+        return pl.col(col_name)
+    trimmed = pl.col(col_name).cast(pl.String).str.strip_chars().str.to_lowercase()
+    return (
+        pl.when(trimmed.is_in(["1", "1.0", "true", "yes", "y"]))
+        .then(pl.lit(True))
+        .when(trimmed.is_in(["0", "0.0", "false", "no", "n"]))
+        .then(pl.lit(False))
+        .otherwise(None)
+    )
 
 
 def _opt_date(df: pl.DataFrame, col_name: str) -> pl.Expr:
@@ -3480,7 +3594,7 @@ def _fetch_disclosure_date_events(
         pl.lit(None, dtype=pl.Float64).alias("last_parent_net"),
         pl.lit(None, dtype=pl.Float64).alias("revenue"),
         pl.lit(None, dtype=pl.Float64).alias("n_income"),
-        pl.lit(None, dtype=pl.Int64).alias("is_audit"),
+        pl.lit(None, dtype=pl.Boolean).alias("is_audit"),
         pl.lit(None, dtype=pl.String).alias("audit_result"),
         pl.lit(None, dtype=pl.String).alias("audit_agency"),
         pl.lit(None, dtype=pl.Float64).alias("audit_fees"),
@@ -3524,7 +3638,7 @@ def _fetch_audit_opinion_events(
         pl.lit(None, dtype=pl.Float64).alias("last_parent_net"),
         pl.lit(None, dtype=pl.Float64).alias("revenue"),
         pl.lit(None, dtype=pl.Float64).alias("n_income"),
-        pl.lit(1, dtype=pl.Int64).alias("is_audit"),
+        pl.lit(True, dtype=pl.Boolean).alias("is_audit"),
         _opt_str(audit, "audit_result").alias("audit_result"),
         _opt_str(audit, "audit_agency").alias("audit_agency"),
         _opt_float(audit, "audit_fees").alias("audit_fees"),
@@ -3575,7 +3689,7 @@ def fetch_equity_earnings_events_range(
                 _opt_float(fc, "last_parent_net", 10_000.0).alias("last_parent_net"),
                 pl.lit(None, dtype=pl.Float64).alias("revenue"),
                 pl.lit(None, dtype=pl.Float64).alias("n_income"),
-                pl.lit(None, dtype=pl.Int64).alias("is_audit"),
+                pl.lit(None, dtype=pl.Boolean).alias("is_audit"),
                 pl.lit(None, dtype=pl.String).alias("audit_result"),
                 pl.lit(None, dtype=pl.String).alias("audit_agency"),
                 pl.lit(None, dtype=pl.Float64).alias("audit_fees"),
@@ -3613,7 +3727,7 @@ def fetch_equity_earnings_events_range(
                 pl.lit(None, dtype=pl.Float64).alias("last_parent_net"),
                 _opt_float(ex, "revenue").alias("revenue"),
                 n_inc_expr.alias("n_income"),
-                _opt_int(ex, "is_audit").alias("is_audit"),
+                _opt_bool(ex, "is_audit").alias("is_audit"),
                 pl.lit(None, dtype=pl.String).alias("audit_result"),
                 pl.lit(None, dtype=pl.String).alias("audit_agency"),
                 pl.lit(None, dtype=pl.Float64).alias("audit_fees"),

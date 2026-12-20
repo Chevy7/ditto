@@ -180,6 +180,7 @@ _CN_SCHEDULE_KEYWORDS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
 
 _COMPACT_DATE_LEN: Final[int] = 8
 _SPRING_FESTIVAL_MIN_LAG_DAYS: Final[int] = 10
+_CN_PMI_SAME_MONTH_DAY_MIN: Final[int] = 25
 
 
 def _parse_iso_or_compact_date(raw: object) -> date | None:
@@ -238,6 +239,12 @@ def _register_schedule_row(
                 continue
             q_year = pub_d.year - 1 if pub_d.month == 1 else pub_d.year
             publish_map[(ind_code, (q_year, q_month))] = pub_d
+        elif (
+            ind_code == "CN_PMI"
+            and explicit_period is None
+            and pub_d.day >= _CN_PMI_SAME_MONTH_DAY_MIN
+        ):
+            publish_map[(ind_code, (pub_d.year, pub_d.month))] = pub_d
         else:
             publish_map[(ind_code, ref_ym)] = pub_d
 
@@ -279,14 +286,16 @@ def _apply_schedule_or_empirical_avail_dates(
     release_lag_days: int,
     schedule_map: dict[tuple[str, tuple[int, int]], date],
 ) -> pl.DataFrame:
-    """Resolve ``available_date`` from ``cn_schedule`` or Spring-Festival lag."""
+    """Resolve ``available_date`` and ``source`` from ``cn_schedule`` or lag."""
     avail_dates: list[date] = []
+    sources: list[str] = []
     for row in parsed.select("obs_date", "period_end").iter_rows(named=True):
         obs_d = row["obs_date"]
         per_end = row["period_end"]
         scheduled = schedule_map.get((indicator_code, (per_end.year, per_end.month)))
         if scheduled is not None:
             avail_dates.append(scheduled)
+            sources.append("tushare:cn_schedule")
         else:
             grace = (
                 _CN_MACRO_SPRING_FESTIVAL_GRACE_DAYS
@@ -297,7 +306,11 @@ def _apply_schedule_or_empirical_avail_dates(
                 else 0
             )
             avail_dates.append(per_end + timedelta(days=release_lag_days + grace))
-    return parsed.with_columns(pl.Series("available_date", avail_dates, dtype=pl.Date))
+            sources.append("tushare")
+    return parsed.with_columns(
+        pl.Series("available_date", avail_dates, dtype=pl.Date),
+        pl.Series("source", sources, dtype=pl.String),
+    )
 
 
 def _parse_cn_monthly_frame(
@@ -339,7 +352,6 @@ def _parse_cn_monthly_frame(
     return with_avail.with_columns(
         pl.lit("monthly", dtype=pl.String).alias("frequency"),
         pl.lit(spec.unit, dtype=pl.String).alias("unit"),
-        pl.lit("tushare", dtype=pl.String).alias("source"),
     ).select(
         "indicator_code",
         "obs_date",
@@ -383,6 +395,7 @@ def _parse_cn_gdp_frame(
         obs_d = date(yr, md[0], 1)
         scheduled = schedule_map.get(("CN_GDP_YOY", (yr, md[0])))
         avail_d = scheduled if scheduled is not None else per_end + timedelta(days=20)
+        src_tag = "tushare:cn_schedule" if scheduled is not None else "tushare"
         rows.append(
             {
                 "indicator_code": "CN_GDP_YOY",
@@ -392,7 +405,7 @@ def _parse_cn_gdp_frame(
                 "value": val,
                 "frequency": "quarterly",
                 "unit": "decimal_rate",
-                "source": "tushare",
+                "source": src_tag,
             }
         )
     if not rows:
@@ -406,6 +419,7 @@ def _parse_cn_exchange_margin_frame(
     control_store: StateControlStore | None = None,
 ) -> pl.DataFrame:
     """Aggregate SSE/SZSE/BSE ``margin`` daily balance into ``CN_MARGIN_BALANCE``."""
+    _ = control_store
     if raw.is_empty() or "trade_date" not in raw.columns:
         return empty_lake_frame("macro_cn_macro")
     bal_col = (
@@ -418,7 +432,7 @@ def _parse_cn_exchange_margin_frame(
     agg = (
         raw.select(
             _date_expr("trade_date").alias("obs_date"),
-            pl.col(bal_col).cast(pl.Float64, strict=False).alias("_bal"),
+            _opt_float(raw, bal_col).alias("_bal"),
         )
         .drop_nulls(subset=["obs_date", "_bal"])
         .group_by("obs_date")
@@ -427,19 +441,12 @@ def _parse_cn_exchange_margin_frame(
     )
     if agg.is_empty():
         return empty_lake_frame("macro_cn_macro")
-    avail_dates: list[date] = []
-    for td in agg.get_column("obs_date").to_list():
-        if control_store is not None:
-            try:
-                avail_dates.append(control_store.next_trading_day(td))
-                continue
-            except LookupError:
-                pass
-        avail_dates.append(td + timedelta(days=1))
+    # Store obs_date as available_date; LakeQueryService._apply_cn_macro_visibility
+    # enforces PRE_OPEN(next_trading_day(available_date)) for CN_MARGIN_BALANCE.
     return agg.with_columns(
         pl.lit("CN_MARGIN_BALANCE", dtype=pl.String).alias("indicator_code"),
         pl.col("obs_date").alias("period_end"),
-        pl.Series("available_date", avail_dates, dtype=pl.Date),
+        pl.col("obs_date").alias("available_date"),
         pl.lit("daily", dtype=pl.String).alias("frequency"),
         pl.lit("currency_cny", dtype=pl.String).alias("unit"),
         pl.lit("tushare", dtype=pl.String).alias("source"),
@@ -1179,7 +1186,7 @@ def fetch_equity_financial_ttm_incremental(
     if rebuild_all:
         eff_ann = (
             pl.when(
-                (pl.col("update_flag").cast(pl.Int64, strict=False) == 1)
+                (pl.col("update_flag") == 1)
                 & pl.col("f_ann_date").is_not_null()
                 & pl.col("ann_date").is_not_null()
                 & (pl.col("ann_date") > pl.col("f_ann_date"))
