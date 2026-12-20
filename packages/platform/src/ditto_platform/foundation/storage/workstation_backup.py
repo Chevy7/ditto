@@ -103,6 +103,7 @@ class WorkstationBackupSpec:
     artifacts_relpath: Path = Path("artifacts")
     artifacts_member_prefix: str = "artifacts"
     backup_dir_relpath: Path = Path("backups")
+    backup_workspace_relpath: Path = Path("backups")
     server_lock_relpath: Path = SERVER_RUNTIME_LOCK_RELPATH
     archive_prefix: str = "backup"
     env_enabled_dbs: str = "BACKUP_ENABLED_DBS"
@@ -554,6 +555,10 @@ class WorkstationBackupService:
             return False
         return True
 
+    def _backup_workspace_dir(self) -> Path:
+        """Return the single authoritative directory for backup locks and staging."""
+        return self._state_root / self._spec.backup_workspace_relpath
+
     def backup(
         self,
         *,
@@ -593,9 +598,7 @@ class WorkstationBackupService:
             target_dir=target_dir,
             now_iso=now_iso,
         )
-        ws_backup_lock = (
-            self._state_root / self._spec.backup_dir_relpath / "workstation_backup.lock"
-        )
+        ws_backup_lock = self._backup_workspace_dir() / "workstation_backup.lock"
         with ExitStack() as lock_stack:
             # Shared non-blocking flock allows concurrent backups to serialize on
             # ``target_dir`` while failing closed immediately if ``restore()`` holds
@@ -777,7 +780,7 @@ class WorkstationBackupService:
             else None
         )
 
-        staging_parent = self._state_root / self._spec.backup_dir_relpath
+        staging_parent = self._backup_workspace_dir()
         staging_parent.mkdir(parents=True, exist_ok=True)
         self._check_restore_free_space(
             target_dir=staging_parent,
@@ -1403,7 +1406,7 @@ class WorkstationBackupService:
         stack = ExitStack()
         locked_conns: dict[Path, sqlite3.Connection] = {}
         try:
-            lock_root = self._state_root / "backups"
+            lock_root = self._backup_workspace_dir()
             lock_root.mkdir(parents=True, exist_ok=True)
             stack.enter_context(
                 FileLockManager(lock_root).acquire("workstation_restore", timeout=5.0)

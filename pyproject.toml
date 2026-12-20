@@ -409,7 +409,9 @@ asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "function"
 
 # pytest-timeout 兜底防挂死；合法慢测试打 slow/capacity 标记进慢车道，不调大此值
+# 使用 thread 看门狗而非默认 signal，防止 C 扩展 / SQLite 锁死等阻塞屏蔽 SIGALRM 导致无限挂死
 timeout = 600
+timeout_method = "thread"
 
 addopts = [
     "-ra",
