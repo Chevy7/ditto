@@ -162,7 +162,10 @@ export function mapBacktestRun(dto: RunResponse): BacktestRun {
 		completedAt: dto.completed_at,
 		errorMessage: dto.error_message,
 		parentRunId: dto.parent_run_id,
-		benchmarkReturn: dto.benchmark_return ?? null,
+		benchmarkReturn:
+			dto.benchmark_return !== null && dto.benchmark_return !== undefined
+				? Number((dto.benchmark_return * 100).toFixed(4))
+				: null,
 		progressPct: dto.progress_pct,
 		currentStep: dto.current_step,
 		completedDays: dto.completed_days,
@@ -193,9 +196,10 @@ export async function cancelBacktestRun(runId: string): Promise<{ readonly runId
 }
 
 export async function deleteBacktestRun(runId: string): Promise<boolean> {
-	return apiClient.delete("/api/v1/backtests/runs/{run_id}", {
+	const receipt = await apiClient.delete("/api/v1/backtests/runs/{run_id}", {
 		params: { path: { run_id: runId } },
 	});
+	return receipt.deleted;
 }
 
 export function pollBacktestRun(
@@ -234,37 +238,37 @@ export function mapTearsheetAnalytics(
 			peakDate: item.peak_date,
 			troughDate: item.trough_date,
 			recoveryDate: item.recovery_date ?? null,
-			depthPct: item.depth_pct,
+			depthPct: item.depth_rate * 100,
 			underwaterDays: item.underwater_days,
 			topDragInstrument: item.top_drag_instrument ?? null,
 		})),
 		monthlyReturns: dto.monthly_returns.map((row) => ({
 			year: row.year,
-			months: row.months,
-			ytdPct: row.ytd_pct,
+			months: Object.fromEntries(Object.entries(row.months).map(([k, v]) => [k, v == null ? null : v * 100])),
+			ytdPct: row.ytd_rate * 100,
 		})),
 		rollingMetrics: dto.rolling_metrics.map((pt) => ({
 			tradeDate: pt.trade_date,
 			rollingSharpe60d: pt.rolling_sharpe_60d ?? null,
 			rollingSharpe120d: pt.rolling_sharpe_120d ?? null,
 			rollingBeta60d: pt.rolling_beta_60d ?? null,
-			rollingExcess60dPct: pt.rolling_excess_60d_pct ?? null,
+			rollingExcess60dPct: pt.rolling_excess_60d_rate != null ? pt.rolling_excess_60d_rate * 100 : null,
 		})),
 		regimePerformance: dto.regime_performance.map((row) => ({
 			regime: row.regime,
 			days: row.days,
-			annualReturnPct: row.annual_return_pct,
-			annualVolatilityPct: row.annual_volatility_pct,
+			annualReturnPct: row.annual_return_rate * 100,
+			annualVolatilityPct: row.annual_volatility_rate * 100,
 			sharpe: row.sharpe,
-			maxDrawdownPct: row.max_drawdown_pct,
-			winRatePct: row.win_rate_pct,
+			maxDrawdownPct: row.max_drawdown_rate * 100,
+			winRatePct: row.win_rate * 100,
 		})),
 		capacityCurve: (dto.capacity_curve ?? []).map((pt) => ({
 			capitalCny: pt.capital_cny,
-			annualReturnPct: pt.annual_return_pct,
+			annualReturnPct: pt.annual_return_rate * 100,
 			sharpe: pt.sharpe,
-			maxDrawdownPct: pt.max_drawdown_pct,
-			costDragPct: pt.cost_drag_pct,
+			maxDrawdownPct: pt.max_drawdown_rate * 100,
+			costDragPct: pt.cost_drag_rate * 100,
 			advCappedOrders: pt.adv_capped_orders,
 		})),
 	};
@@ -455,8 +459,8 @@ export function mapBacktestReport(dto: BacktestReportResponse): BacktestReport {
 		benchmarkStatus: dto.benchmark_status ?? null,
 		benchmarkGap: dto.benchmark_gap
 			? {
-					benchmarkId: dto.benchmark_gap.benchmark_id,
-					benchmarkTicker: dto.benchmark_gap.benchmark_ticker ?? null,
+					benchmarkId: dto.benchmark_gap.benchmark_instrument_id,
+					benchmarkTicker: dto.benchmark_gap.benchmark_code ?? null,
 					missingDates: dto.benchmark_gap.missing_dates,
 				}
 			: null,
@@ -650,7 +654,7 @@ export function mapBacktestReport(dto: BacktestReportResponse): BacktestReport {
 					medianHoldingDays: trades.median_holding_days,
 					bestTrade: trades.best_trade,
 					worstTrade: trades.worst_trade,
-					avgTradeReturnPct: trades.avg_trade_return_pct,
+					avgTradeReturnPct: trades.avg_trade_return_rate * 100,
 				}
 			: null,
 	};
@@ -672,9 +676,9 @@ function mapYearlyPerformance(
 			(row) =>
 				!Number.isSafeInteger(row.year) ||
 				row.year < 1990 ||
-				!Number.isFinite(row.period_return_pct) ||
-				!Number.isFinite(row.max_drawdown_pct) ||
-				row.max_drawdown_pct > 0 ||
+				!Number.isFinite(row.period_return_rate) ||
+				!Number.isFinite(row.max_drawdown_rate) ||
+				row.max_drawdown_rate > 0 ||
 				!Number.isSafeInteger(row.trade_count) ||
 				row.trade_count < 0 ||
 				!Number.isFinite(row.total_fees) ||
@@ -688,8 +692,8 @@ function mapYearlyPerformance(
 			year: row.year,
 			startNav: row.start_nav,
 			endNav: row.end_nav,
-			periodReturnPct: row.period_return_pct,
-			maxDrawdownPct: row.max_drawdown_pct,
+			periodReturnPct: row.period_return_rate * 100,
+			maxDrawdownPct: row.max_drawdown_rate * 100,
 			tradeCount: row.trade_count,
 			totalFees: row.total_fees,
 		})),
@@ -719,7 +723,10 @@ export async function fetchBacktestBenchmark(runId: string): Promise<BacktestBen
 		runId: dto.run_id,
 		dates: dto.dates ?? [],
 		navs: dto.navs ?? [],
-		benchmarkReturn: dto.benchmark_return ?? null,
+		benchmarkReturn:
+			dto.benchmark_return !== null && dto.benchmark_return !== undefined
+				? Number((dto.benchmark_return * 100).toFixed(4))
+				: null,
 	};
 }
 
@@ -841,7 +848,7 @@ export async function fetchBacktestRequest(runId: string): Promise<BacktestReque
 			!summary.statuses ||
 			Object.values(summary.statuses).some((count) => !Number.isSafeInteger(count) || count < 0) ||
 			Object.values(summary.statuses).reduce((sum, count) => sum + count, 0) !== summary.rows ||
-			(summary.rows > 0 && (!summary.start || !summary.end || summary.start > summary.end)))
+			(summary.rows > 0 && (!summary.start_date || !summary.end_date || summary.start_date > summary.end_date)))
 	) {
 		throw new Error("逐日参与摘要无效；请重试读取本次运行。");
 	}
@@ -864,7 +871,15 @@ export async function fetchBacktestRequest(runId: string): Promise<BacktestReque
 		members: dto.members ?? [],
 		limitations: dto.limitations ?? [],
 		financialCoverage: mapFinancialCoverage(dto.financial_coverage),
-		participationSummary: summary,
+		participationSummary: summary
+			? {
+					identity: summary.identity,
+					rows: summary.rows,
+					start: summary.start_date,
+					end: summary.end_date,
+					statuses: summary.statuses,
+				}
+			: null,
 		sources: (dto.sources ?? []).map((source) => ({
 			dataset: source.dataset,
 			source: source.source,

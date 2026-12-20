@@ -83,9 +83,11 @@ describe("Spec A9: PaperAccountWorkspace 5s live quotes polling & zero-network c
 
 		let liveQuotesHitCount = 0;
 		server.use(
-			http.get("/api/v1/paper/sessions/paper-s-1", () => HttpResponse.json({ data: SESSION_READ })),
-			http.get("/api/v1/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: LEDGER_WITH_HOLDING })),
-			http.post("/api/v1/market/live/quotes", () => {
+			http.get("/api/v1/portfolio/paper/sessions/paper-s-1", () => HttpResponse.json({ data: SESSION_READ })),
+			http.get("/api/v1/portfolio/paper/accounts/paper-a/ledger", () =>
+				HttpResponse.json({ data: LEDGER_WITH_HOLDING }),
+			),
+			http.post("/api/v1/markets/live/quotes", () => {
 				liveQuotesHitCount += 1;
 				return HttpResponse.json({
 					data: {
@@ -127,9 +129,11 @@ describe("Spec A9: PaperAccountWorkspace 5s live quotes polling & zero-network c
 
 		let liveQuotesHitCount = 0;
 		server.use(
-			http.get("/api/v1/paper/sessions/paper-s-1", () => HttpResponse.json({ data: SESSION_READ })),
-			http.get("/api/v1/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: LEDGER_WITH_HOLDING })),
-			http.post("/api/v1/market/live/quotes", () => {
+			http.get("/api/v1/portfolio/paper/sessions/paper-s-1", () => HttpResponse.json({ data: SESSION_READ })),
+			http.get("/api/v1/portfolio/paper/accounts/paper-a/ledger", () =>
+				HttpResponse.json({ data: LEDGER_WITH_HOLDING }),
+			),
+			http.post("/api/v1/markets/live/quotes", () => {
 				liveQuotesHitCount += 1;
 				return HttpResponse.json({ data: { items: [], short_circuited: true, market_session: "HISTORICAL" } });
 			}),
@@ -153,9 +157,11 @@ describe("Spec A9: PaperAccountWorkspace 5s live quotes polling & zero-network c
 
 		let liveQuotesHitCount = 0;
 		server.use(
-			http.get("/api/v1/paper/sessions/paper-s-1", () => HttpResponse.json({ data: SESSION_READ })),
-			http.get("/api/v1/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: LEDGER_WITH_HOLDING })),
-			http.post("/api/v1/market/live/quotes", () => {
+			http.get("/api/v1/portfolio/paper/sessions/paper-s-1", () => HttpResponse.json({ data: SESSION_READ })),
+			http.get("/api/v1/portfolio/paper/accounts/paper-a/ledger", () =>
+				HttpResponse.json({ data: LEDGER_WITH_HOLDING }),
+			),
+			http.post("/api/v1/markets/live/quotes", () => {
 				liveQuotesHitCount += 1;
 				return HttpResponse.json({ data: { items: [], short_circuited: true, market_session: "CLOSED" } });
 			}),

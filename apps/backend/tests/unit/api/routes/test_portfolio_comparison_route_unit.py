@@ -34,7 +34,7 @@ from ditto_apps.models.portfolio_comparison import (
     HistoryComparisonQueryParams,
     ModelHistoryQueryParams,
     PortfolioComparisonQueryParams,
-    PortfolioScenarioBody,
+    PortfolioScenarioRequest,
 )
 from ditto_execution.paper.session import PaperSession, PaperSessionStatus
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
@@ -131,9 +131,8 @@ def test_routes_return_comparison_and_read_only_scenario() -> None:
                     paper_account_id="paper-main",
                     manual_account_id="manual-main",
                     paper_session_id="session-1",
-                    as_of=date(2026, 8, 31),
-                    knowledge_cutoff=NOW,
-                    publication_cutoff=NOW,
+                    as_of_date=date(2026, 8, 31),
+                    phase="POST_CLOSE",
                     data_version_ids=("snapshot:stock",),
                 ),
                 query=comparison,
@@ -141,15 +140,14 @@ def test_routes_return_comparison_and_read_only_scenario() -> None:
         )
         previewed = asyncio.run(
             _original(preview_portfolio_scenario)(
-                body=PortfolioScenarioBody(
+                body=PortfolioScenarioRequest(
                     strategy_id="strategy-1",
                     model_portfolio_id="model-main",
                     paper_account_id="paper-main",
                     manual_account_id="manual-main",
                     paper_session_id="session-1",
-                    as_of=date(2026, 8, 31),
-                    knowledge_cutoff=NOW,
-                    publication_cutoff=NOW,
+                    as_of_date=date(2026, 8, 31),
+                    phase="POST_CLOSE",
                     data_version_ids=("snapshot:stock",),
                     baseline_kind="model",
                     excluded_instrument_ids=(),
@@ -192,7 +190,7 @@ def test_openapi_registers_stable_portfolio_comparison_operations() -> None:
     assert source_snapshots["required"] is True
     assert source_snapshots["schema"]["type"] == "array"
     assert (
-        schema["paths"]["/api/v1/portfolio/scenario-previews"]["post"]["operationId"]
+        schema["paths"]["/api/v1/portfolio/scenarios/preview"]["post"]["operationId"]
         == "portfolio_preview_scenario"
     )
     model_history = schema["paths"]["/api/v1/portfolio/model-history"]["get"]
@@ -203,16 +201,15 @@ def test_openapi_registers_stable_portfolio_comparison_operations() -> None:
 
 
 def test_scenario_body_accepts_json_array_fields() -> None:
-    body = PortfolioScenarioBody.model_validate(
+    body = PortfolioScenarioRequest.model_validate(
         {
             "strategy_id": "strategy-1",
             "model_portfolio_id": "model-main",
             "paper_account_id": "paper-main",
             "manual_account_id": "manual-main",
             "paper_session_id": "session-1",
-            "as_of": "2026-08-31",
-            "knowledge_cutoff": NOW.isoformat(),
-            "publication_cutoff": NOW.isoformat(),
+            "as_of_date": "2026-08-31",
+            "phase": "POST_CLOSE",
             "data_version_ids": ["snapshot:stock"],
             "baseline_kind": "model",
             "excluded_instrument_ids": [600519],
@@ -327,8 +324,8 @@ def test_model_history_route_replays_saved_targets() -> None:
                     start_date=date(2026, 8, 31),
                     end_date=date(2026, 9, 2),
                     initial_capital=Decimal("100"),
-                    knowledge_cutoff=datetime(2026, 9, 3, tzinfo=UTC),
-                    publication_cutoff=datetime(2026, 9, 3, tzinfo=UTC),
+                    as_of_date=date(2026, 9, 3),
+                    phase="POST_CLOSE",
                 ),
                 query=query,
             )
@@ -355,8 +352,8 @@ def test_model_history_query_params_coerce_plain_query_strings() -> None:
             "start_date": "2026-08-31",
             "end_date": "2026-09-02",
             "initial_capital": "100.00",
-            "knowledge_cutoff": "2026-09-01T12:00:00+08:00",
-            "publication_cutoff": "2026-09-01T12:00:00+08:00",
+            "as_of_date": "2026-09-01",
+            "phase": "POST_CLOSE",
             "artifact_ids": ["model-route-a"],
             "data_version_ids": ["version-a"],
         }
@@ -537,7 +534,7 @@ def _comparison_params(
     paper_ledger_hash: str | None = None,
     manual_ledger_event_count: int | None = None,
     manual_ledger_hash: str | None = None,
-    benchmark_symbol: str | None = None,
+    benchmark_code: str | None = None,
     benchmark_type: str | None = None,
 ) -> HistoryComparisonQueryParams:
     return HistoryComparisonQueryParams(
@@ -548,14 +545,14 @@ def _comparison_params(
         start_date=date(2026, 8, 31),
         end_date=date(2026, 9, 2),
         model_initial_capital=Decimal("100"),
-        knowledge_cutoff=datetime(2026, 9, 3, 12, tzinfo=UTC),
-        publication_cutoff=datetime(2026, 9, 3, 12, tzinfo=UTC),
+        as_of_date=date(2026, 9, 3),
+        phase="POST_CLOSE",
         data_version_ids=(snapshot_id,),
         paper_ledger_event_count=paper_ledger_event_count,
         paper_ledger_hash=paper_ledger_hash,
         manual_ledger_event_count=manual_ledger_event_count,
         manual_ledger_hash=manual_ledger_hash,
-        benchmark_symbol=benchmark_symbol,
+        benchmark_code=benchmark_code,
         benchmark_type=benchmark_type,
     )
 
@@ -731,7 +728,7 @@ def test_history_comparison_route_overlays_declared_benchmark(
                 _original(get_history_comparison)(
                     params=_comparison_params(
                         snapshot.snapshot_id,
-                        benchmark_symbol="510300",
+                        benchmark_code="510300",
                         benchmark_type="price",
                     ),
                     query=query,
@@ -800,15 +797,15 @@ def test_history_comparison_query_params_coerce_plain_query_strings() -> None:
             "start_date": "2026-08-31",
             "end_date": "2026-09-02",
             "model_initial_capital": "100.00",
-            "knowledge_cutoff": "2026-09-01T12:00:00+08:00",
-            "publication_cutoff": "2026-09-01T12:00:00+08:00",
+            "as_of_date": "2026-09-01",
+            "phase": "POST_CLOSE",
             "data_version_ids": ["snapshot:stock_daily:1"],
             "model_artifact_ids": ["model-route-a"],
             "paper_ledger_event_count": "3",
             "paper_ledger_hash": "account-ledger:sha256:paper",
             "manual_ledger_event_count": "2",
             "manual_ledger_hash": "account-ledger:sha256:manual",
-            "benchmark_symbol": "510300",
+            "benchmark_code": "510300",
             "benchmark_type": "price",
         }
     )
@@ -820,7 +817,7 @@ def test_history_comparison_query_params_coerce_plain_query_strings() -> None:
     assert params.paper_ledger_hash == "account-ledger:sha256:paper"
     assert params.manual_ledger_event_count == 2
     assert params.manual_ledger_hash == "account-ledger:sha256:manual"
-    assert params.benchmark_symbol == "510300"
+    assert params.benchmark_code == "510300"
     assert params.benchmark_type == "price"
 
     omitted = HistoryComparisonQueryParams.model_validate(
@@ -832,8 +829,8 @@ def test_history_comparison_query_params_coerce_plain_query_strings() -> None:
             "start_date": "2026-08-31",
             "end_date": "2026-09-02",
             "model_initial_capital": "100.00",
-            "knowledge_cutoff": "2026-09-01T12:00:00+08:00",
-            "publication_cutoff": "2026-09-01T12:00:00+08:00",
+            "as_of_date": "2026-09-01",
+            "phase": "POST_CLOSE",
             "data_version_ids": ["snapshot:stock_daily:1"],
         }
     )
@@ -841,7 +838,7 @@ def test_history_comparison_query_params_coerce_plain_query_strings() -> None:
     assert omitted.paper_ledger_hash is None
     assert omitted.manual_ledger_event_count is None
     assert omitted.manual_ledger_hash is None
-    assert omitted.benchmark_symbol is None
+    assert omitted.benchmark_code is None
     assert omitted.benchmark_type is None
 
 
@@ -867,7 +864,7 @@ def test_history_comparison_openapi_declares_the_contract() -> None:
         "paper_ledger_hash",
         "manual_ledger_event_count",
         "manual_ledger_hash",
-        "benchmark_symbol",
+        "benchmark_code",
         "benchmark_type",
     ):
         assert name in parameter_names

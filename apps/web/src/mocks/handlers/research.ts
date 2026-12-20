@@ -1,19 +1,19 @@
 import { HttpResponse, http, type RequestHandler } from "msw";
 import type {
-	ConcentrationAblationBody,
+	ConcentrationAblationRequest,
 	ConcentrationAblationResponse,
-	CreateFalsifiedHypothesisBody,
-	CreatePrivateNoteBody,
-	CreateSavedComparisonEvidenceBody,
-	CreateStudyDraftBody,
+	CreateFalsifiedHypothesisRequest,
+	CreatePrivateNoteRequest,
+	CreateSavedComparisonEvidenceRequest,
+	CreateStudyDraftRequest,
 	FalsifiedHypothesisResponse,
 	PrivateResearchNoteResponse,
 	ResearchStudyDraftResponse,
 	SavedComparisonEvidenceResponse,
 	StudyValidationScopeEvaluationResponse,
 	StudyValidationScopeLiteral,
-	UpdatePrivateNoteBody,
-	UpdateStudyDraftBody,
+	UpdatePrivateNoteRequest,
+	UpdateStudyDraftRequest,
 } from "@/api/research-workspace";
 import { mockFactorCatalog } from "../fixtures/factor-catalog-live";
 
@@ -55,8 +55,8 @@ const mockStudyDrafts: ResearchStudyDraftResponse[] = [
 		preset_key: "small-cap-quality-rev",
 		formula: "cs_rank(fin.roe_ttm) - cs_rank(eq.close / ts_delay(eq.close, 20) - 1)",
 		universe_scope: "csi800",
-		date_start: "2024-01-01",
-		date_end: "2026-09-30",
+		start_date: "2024-01-01",
+		end_date: "2026-09-30",
 		cost_bps: 15,
 		question_type: "crash_breadth",
 		regime_highlight: "急跌",
@@ -331,7 +331,7 @@ export const researchHandlers: RequestHandler[] = [
 				top_holdings: [
 					{
 						instrument_id: 1,
-						ts_code: "600519.SH",
+						ticker: "600519.SH",
 						name: "贵州茅台",
 						industry: "食品饮料",
 						factor_value: 2.34,
@@ -463,15 +463,15 @@ export const researchHandlers: RequestHandler[] = [
 		return HttpResponse.json({ data: found });
 	}),
 	http.post("/api/v1/research/study-drafts", async ({ request }) => {
-		const body = (await request.json()) as CreateStudyDraftBody;
+		const body = (await request.json()) as CreateStudyDraftRequest;
 		const scope = body.validation_scope ?? "all_crash_3of3";
 		const created: ResearchStudyDraftResponse = {
 			study_id: body.study_id ?? `study-${Date.now().toString(36)}`,
 			preset_key: body.preset_key,
 			formula: body.formula,
 			universe_scope: body.universe_scope ?? "csi800",
-			date_start: body.date_start,
-			date_end: body.date_end,
+			start_date: body.start_date,
+			end_date: body.end_date,
 			cost_bps: body.cost_bps ?? 15,
 			question_type: body.question_type ?? "custom",
 			regime_highlight: body.regime_highlight ?? null,
@@ -493,7 +493,7 @@ export const researchHandlers: RequestHandler[] = [
 		if (idx < 0) {
 			return HttpResponse.json({ detail: "study draft not found", error_code: "NOT_FOUND" }, { status: 404 });
 		}
-		const body = (await request.json()) as UpdateStudyDraftBody;
+		const body = (await request.json()) as UpdateStudyDraftRequest;
 		const existing = mockStudyDrafts[idx]!;
 		const nextScope = body.validation_scope ?? existing.validation_scope;
 		const updated: ResearchStudyDraftResponse = {
@@ -518,13 +518,13 @@ export const researchHandlers: RequestHandler[] = [
 		const id = String(params["studyId"]);
 		const idx = mockStudyDrafts.findIndex((d) => d.study_id === id);
 		if (idx >= 0) mockStudyDrafts.splice(idx, 1);
-		return HttpResponse.json({ data: { resource_id: id, deleted: idx >= 0 } });
+		return HttpResponse.json({ data: { deleted_id: id, deleted: true } });
 	}),
 	http.get("/api/v1/research/falsified-hypotheses", () =>
 		HttpResponse.json({ data: { hypotheses: mockFalsifiedHypotheses } }),
 	),
 	http.post("/api/v1/research/falsified-hypotheses", async ({ request }) => {
-		const body = (await request.json()) as CreateFalsifiedHypothesisBody;
+		const body = (await request.json()) as CreateFalsifiedHypothesisRequest;
 		const created: FalsifiedHypothesisResponse = {
 			hypothesis_id: body.hypothesis_id ?? `fh-${Date.now().toString(36)}`,
 			formula: body.formula,
@@ -540,7 +540,7 @@ export const researchHandlers: RequestHandler[] = [
 		const id = String(params["hypothesisId"]);
 		const idx = mockFalsifiedHypotheses.findIndex((h) => h.hypothesis_id === id);
 		if (idx >= 0) mockFalsifiedHypotheses.splice(idx, 1);
-		return HttpResponse.json({ data: { resource_id: id, deleted: idx >= 0 } });
+		return HttpResponse.json({ data: { deleted_id: id, deleted: true } });
 	}),
 	http.get("/api/v1/research/comparison-evidences", ({ request }) => {
 		const url = new URL(request.url);
@@ -552,7 +552,7 @@ export const researchHandlers: RequestHandler[] = [
 		return HttpResponse.json({ data: { evidences } });
 	}),
 	http.post("/api/v1/research/comparison-evidences", async ({ request }) => {
-		const body = (await request.json()) as CreateSavedComparisonEvidenceBody;
+		const body = (await request.json()) as CreateSavedComparisonEvidenceRequest;
 		const created: SavedComparisonEvidenceResponse = {
 			evidence_id: body.evidence_id ?? `ev-${Date.now().toString(36)}`,
 			baseline_run_id: body.baseline_run_id,
@@ -572,10 +572,10 @@ export const researchHandlers: RequestHandler[] = [
 		const id = String(params["evidenceId"]);
 		const idx = mockComparisonEvidences.findIndex((ev) => ev.evidence_id === id);
 		if (idx >= 0) mockComparisonEvidences.splice(idx, 1);
-		return HttpResponse.json({ data: { resource_id: id, deleted: idx >= 0 } });
+		return HttpResponse.json({ data: { deleted_id: id, deleted: true } });
 	}),
 	http.post("/api/v1/research/factors/concentration-ablation", async ({ request }) => {
-		const body = (await request.json()) as ConcentrationAblationBody;
+		const body = (await request.json()) as ConcentrationAblationRequest;
 		const pts = body.monthly_points ?? [
 			{ month: "2026-01", q5_return: 0.024, q4_return: 0.015, rank_ic: 0.042, regime: "震荡" },
 			{ month: "2026-02", q5_return: 0.068, q4_return: 0.032, rank_ic: 0.088, regime: "上行" },
@@ -602,19 +602,19 @@ export const researchHandlers: RequestHandler[] = [
 				month: pt.month,
 				full_q5_nav: Number(fullNav.toFixed(4)),
 				ablated_q5_nav: Number(ablatedNav.toFixed(4)),
-				q5_return_pct: Number((pt.q5_return * 100).toFixed(2)),
+				q5_return_rate: Number(pt.q5_return.toFixed(4)),
 				is_ablated: isAblated,
 			};
 		});
-		const fullPct = Number(((fullNav - 1) * 100).toFixed(2));
-		const ablatedPct = Number(((ablatedNav - 1) * 100).toFixed(2));
-		const reductionPp = Number((fullPct - ablatedPct).toFixed(2));
+		const fullRate = Number((fullNav - 1).toFixed(4));
+		const ablatedRate = Number((ablatedNav - 1).toFixed(4));
+		const reductionPp = Number(((fullRate - ablatedRate) * 100).toFixed(2));
 		const inversions = pts
 			.filter((pt) => pt.q4_return != null && pt.q4_return > pt.q5_return)
 			.map((pt) => ({
 				month: pt.month,
-				q4_return_pct: Number(((pt.q4_return ?? 0) * 100).toFixed(2)),
-				q5_return_pct: Number((pt.q5_return * 100).toFixed(2)),
+				q4_return_rate: Number((pt.q4_return ?? 0).toFixed(4)),
+				q5_return_rate: Number(pt.q5_return.toFixed(4)),
 				inversion_gap_pp: Number((((pt.q4_return ?? 0) - pt.q5_return) * 100).toFixed(2)),
 				rank_ic: pt.rank_ic ?? null,
 				regime: pt.regime ?? null,
@@ -623,10 +623,10 @@ export const researchHandlers: RequestHandler[] = [
 			ablation: {
 				top_k: topK,
 				ablated_months: [...ablatedSet],
-				full_total_return_pct: fullPct,
-				ablated_total_return_pct: ablatedPct,
+				full_total_return_rate: fullRate,
+				ablated_total_return_rate: ablatedRate,
 				return_reduction_pp: reductionPp,
-				concentration_share_pct: fullPct !== 0 ? Number(((reductionPp / fullPct) * 100).toFixed(1)) : null,
+				concentration_share_ratio: fullRate !== 0 ? Number(((fullRate - ablatedRate) / fullRate).toFixed(4)) : null,
 				curve_points: curvePoints,
 			},
 			q4_q5_inversions: inversions,
@@ -647,7 +647,7 @@ export const researchHandlers: RequestHandler[] = [
 		return HttpResponse.json({ data: { notes } });
 	}),
 	http.post("/api/v1/research/private-notes", async ({ request }) => {
-		const body = (await request.json()) as CreatePrivateNoteBody;
+		const body = (await request.json()) as CreatePrivateNoteRequest;
 		const created: PrivateResearchNoteResponse = {
 			note_id: body.note_id ?? `pn-${Date.now().toString(36)}`,
 			snapshot_as_of_date: body.snapshot_as_of_date,
@@ -664,7 +664,7 @@ export const researchHandlers: RequestHandler[] = [
 		if (idx < 0) {
 			return HttpResponse.json({ detail: "note not found", error_code: "NOT_FOUND" }, { status: 404 });
 		}
-		const body = (await request.json()) as UpdatePrivateNoteBody;
+		const body = (await request.json()) as UpdatePrivateNoteRequest;
 		const existing = mockPrivateNotes[idx]!;
 		const updated: PrivateResearchNoteResponse = {
 			...existing,
@@ -679,7 +679,7 @@ export const researchHandlers: RequestHandler[] = [
 		const id = String(params["noteId"]);
 		const idx = mockPrivateNotes.findIndex((n) => n.note_id === id);
 		if (idx >= 0) mockPrivateNotes.splice(idx, 1);
-		return HttpResponse.json({ data: { resource_id: id, deleted: idx >= 0 } });
+		return HttpResponse.json({ data: { deleted_id: id, deleted: true } });
 	}),
 	http.get("/api/v1/research/custom-factors", () => HttpResponse.json({ data: mockCustomFactors })),
 	http.post("/api/v1/research/custom-factors", async ({ request }) => {
@@ -705,7 +705,7 @@ export const researchHandlers: RequestHandler[] = [
 		const id = String(params["factorId"]);
 		const idx = mockCustomFactors.findIndex((f) => f.factor_id === id);
 		if (idx >= 0) mockCustomFactors.splice(idx, 1);
-		return HttpResponse.json({ data: { deleted: true, item_id: id } });
+		return HttpResponse.json({ data: { deleted_id: id, deleted: true } });
 	}),
 	http.get("/api/v1/research/external-signals", () => HttpResponse.json({ data: mockExternalSignals })),
 	http.post("/api/v1/research/external-signals", async ({ request }) => {
@@ -733,6 +733,6 @@ export const researchHandlers: RequestHandler[] = [
 		const name = String(params["signalName"]);
 		const idx = mockExternalSignals.findIndex((s) => s.signal_name === name);
 		if (idx >= 0) mockExternalSignals.splice(idx, 1);
-		return HttpResponse.json({ data: { deleted: true, item_id: name } });
+		return HttpResponse.json({ data: { deleted_id: name, deleted: true } });
 	}),
 ];

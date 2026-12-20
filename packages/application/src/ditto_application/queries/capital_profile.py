@@ -227,7 +227,7 @@ class CapitalProfileQueryFacade:
             return PledgeProfileBlock(as_of, expected, pl.DataFrame(), str(error))
         if not rows.is_empty():
             ratio = pl.col("pledge_ratio")
-            rows = rows.filter(ratio.is_finite() & ratio.is_between(0.0, 100.0))
+            rows = rows.filter(ratio.is_finite() & ratio.is_between(0.0, 1.0))
         return PledgeProfileBlock(as_of, expected, rows.head(1))
 
     def _margin_pending_dates(

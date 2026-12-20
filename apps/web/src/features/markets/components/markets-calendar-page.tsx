@@ -277,7 +277,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 		setFormDate(ev.event_date);
 		setFormTitle(ev.title);
 		setFormCategory(ev.category || "personal");
-		const labels = ev.instrument_id ? instrumentFallbackLabels(ev.instrument_id, ev.ts_code) : null;
+		const labels = ev.instrument_id ? instrumentFallbackLabels(ev.instrument_id, ev.ticker) : null;
 		setFormInstrument(
 			ev.instrument_id && labels
 				? {
@@ -756,8 +756,8 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 											<div className="flex flex-wrap items-center justify-between gap-2">
 												<div className="font-medium text-(--text-primary)">
 													{ev.title}
-													{ev.ts_code ? (
-														<span className="ml-1.5 font-data text-(--text-tertiary)">{ev.ts_code}</span>
+													{ev.ticker ? (
+														<span className="ml-1.5 font-data text-(--text-tertiary)">{ev.ticker}</span>
 													) : null}
 												</div>
 												{ev.instrument_id && (

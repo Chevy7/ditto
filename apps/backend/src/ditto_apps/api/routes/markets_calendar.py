@@ -21,16 +21,15 @@ from ditto_application.processes.markets.calendar_workspace import (
 from fastapi import APIRouter, Path, Query, status
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.common import APIResponse, DeleteReceipt
 from ditto_apps.models.markets_calendar import (
     CalendarCustomEventResponse,
     CalendarEventItemResponse,
     CalendarPlanProgressResponse,
-    CreateCalendarCustomEventBody,
-    DeleteCalendarCustomEventResponse,
+    CreateCalendarCustomEventRequest,
     MarketsCalendarQueryParams,
     MarketsCalendarResponse,
-    UpdateCalendarCustomEventBody,
+    UpdateCalendarCustomEventRequest,
 )
 from ditto_apps.models.system_ops import QueryClockBoundaryResponse
 
@@ -94,7 +93,7 @@ async def get_markets_calendar(
                     country=ev.country,
                     importance=ev.importance,
                     instrument_id=ev.instrument_id,
-                    ts_code=ev.ts_code,
+                    ticker=ev.ts_code,
                     instrument_name=ev.instrument_name,
                     ann_date=ev.ann_date,
                     holding_alert_status=ev.holding_alert_status,
@@ -130,7 +129,7 @@ async def get_markets_calendar(
 )
 @inject
 async def create_calendar_custom_event(
-    body: CreateCalendarCustomEventBody,
+    body: CreateCalendarCustomEventRequest,
     service: Annotated[MarketsCalendarService, FromComponent()],
 ) -> APIResponse[CalendarCustomEventResponse]:
     """Create a user-authored personal calendar event in workstation.sqlite."""
@@ -159,7 +158,7 @@ async def create_calendar_custom_event(
 @inject
 async def update_calendar_custom_event(
     event_id: Annotated[str, Path(min_length=1)],
-    body: UpdateCalendarCustomEventBody,
+    body: UpdateCalendarCustomEventRequest,
     service: Annotated[MarketsCalendarService, FromComponent()],
 ) -> APIResponse[CalendarCustomEventResponse]:
     """Update an existing personal calendar event."""
@@ -183,19 +182,19 @@ async def update_calendar_custom_event(
 
 @router.delete(
     "/events/{event_id}",
-    response_model=APIResponse[DeleteCalendarCustomEventResponse],
+    response_model=APIResponse[DeleteReceipt],
     operation_id="markets_delete_calendar_event",
 )
 @inject
 async def delete_calendar_custom_event(
     event_id: Annotated[str, Path(min_length=1)],
     service: Annotated[MarketsCalendarService, FromComponent()],
-) -> APIResponse[DeleteCalendarCustomEventResponse]:
+) -> APIResponse[DeleteReceipt]:
     """Delete a personal calendar event."""
     try:
         deleted = await asyncio.to_thread(service.delete_custom_event, event_id)
     except (AppError, ValueError) as exc:
         _raise_calendar_error(exc)
-    return APIResponse(
-        data=DeleteCalendarCustomEventResponse(event_id=event_id, deleted=deleted)
-    )
+    if not deleted:
+        raise NotFoundError(f"Calendar event '{event_id}' not found")
+    return APIResponse(data=DeleteReceipt(deleted_id=event_id))

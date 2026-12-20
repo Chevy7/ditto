@@ -6,8 +6,8 @@ export type DualContextCandidateResponse = components["schemas"]["DualContextCan
 export type DualContextTodayPlanResponse = components["schemas"]["DualContextTodayPlanResponse"];
 export type DualContextPlanProgressResponse = components["schemas"]["DualContextPlanProgressResponse"];
 export type InstrumentObservationResponse = components["schemas"]["InstrumentObservationResponse"];
-export type CreateObservationBody = components["schemas"]["CreateObservationBody"];
-export type DeleteObservationResponse = components["schemas"]["DeleteObservationResponse"];
+export type CreateObservationRequest = components["schemas"]["CreateObservationRequest"];
+export type DeleteObservationResponse = components["schemas"]["DeleteReceipt"];
 
 export interface FetchInstrumentDualContextParams {
 	readonly asOfDate?: string | undefined;
@@ -31,7 +31,7 @@ export async function fetchInstrumentDualContext(
 	instrumentId: number,
 	params: FetchInstrumentDualContextParams = {},
 ): Promise<InstrumentDualContextResponse> {
-	return apiClient.get("/api/v1/market/instruments/{instrument_id}/dual-context", {
+	return apiClient.get("/api/v1/instruments/{instrument_id}/dual-context", {
 		params: {
 			path: { instrument_id: instrumentId },
 			query: {
@@ -46,7 +46,7 @@ export async function fetchInstrumentDualContext(
 export async function listInstrumentObservations(
 	params: ListObservationsParams = {},
 ): Promise<readonly InstrumentObservationResponse[]> {
-	const data = await apiClient.get("/api/v1/market/observations", {
+	const data = await apiClient.get("/api/v1/markets/observations", {
 		params: {
 			query: {
 				...(params.instrumentId !== undefined ? { instrument_id: params.instrumentId } : {}),
@@ -57,12 +57,14 @@ export async function listInstrumentObservations(
 	return data.observations;
 }
 
-export async function createInstrumentObservation(body: CreateObservationBody): Promise<InstrumentObservationResponse> {
-	return apiClient.post("/api/v1/market/observations", { body });
+export async function createInstrumentObservation(
+	body: CreateObservationRequest,
+): Promise<InstrumentObservationResponse> {
+	return apiClient.post("/api/v1/markets/observations", { body });
 }
 
 export async function deleteInstrumentObservation(observationId: string): Promise<DeleteObservationResponse> {
-	return apiClient.delete("/api/v1/market/observations/{observation_id}", {
+	return apiClient.delete("/api/v1/markets/observations/{observation_id}", {
 		params: { path: { observation_id: observationId } },
 	});
 }

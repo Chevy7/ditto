@@ -11,7 +11,7 @@ test("a clean API restart recovers the isolated manual and paper state", async (
 	page,
 	request,
 }) => {
-	const status = await request.get(`${apiOrigin}/api/v1/status`, {
+	const status = await request.get(`${apiOrigin}/api/v1/system/status`, {
 		headers: contractHeaders,
 	});
 	expect(status.status()).toBe(200);
@@ -21,7 +21,7 @@ test("a clean API restart recovers the isolated manual and paper state", async (
 	});
 
 	const manual = await request.get(
-		`${apiOrigin}/api/v1/manual/accounts/system-manual/ledger?as_of=${LEDGER_CHECK_AS_OF}`,
+		`${apiOrigin}/api/v1/portfolio/accounts/system-manual/ledger?as_of_date=${LEDGER_CHECK_AS_OF}`,
 		{ headers: contractHeaders },
 	);
 	expect(manual.status()).toBe(200);
@@ -38,7 +38,7 @@ test("a clean API restart recovers the isolated manual and paper state", async (
 	});
 
 	const paper = await request.get(
-		`${apiOrigin}/api/v1/paper/sessions/system-paper-session`,
+		`${apiOrigin}/api/v1/portfolio/paper/sessions/system-paper-session`,
 		{
 			headers: contractHeaders,
 		},
@@ -69,7 +69,7 @@ test("a clean API restart recovers the isolated manual and paper state", async (
 	await expectNoSeriousA11yBothThemes(page);
 
 	// Stage N3 SQLite restart persistence verification: Watchlist, Calendar event, Observation, Study Draft, Private Note & Blind Replay
-	const wlRes = await request.get(`${apiOrigin}/api/v1/market/watchlist/items`, { headers: contractHeaders });
+	const wlRes = await request.get(`${apiOrigin}/api/v1/markets/watchlist/items`, { headers: contractHeaders });
 	expect(wlRes.status()).toBe(200);
 	await expect(wlRes.json()).resolves.toMatchObject({
 		data: {
@@ -77,7 +77,7 @@ test("a clean API restart recovers the isolated manual and paper state", async (
 		},
 	});
 
-	const obsRes = await request.get(`${apiOrigin}/api/v1/market/observations?instrument_id=600519`, {
+	const obsRes = await request.get(`${apiOrigin}/api/v1/markets/observations?instrument_id=600519`, {
 		headers: contractHeaders,
 	});
 	expect(obsRes.status()).toBe(200);
@@ -112,7 +112,7 @@ test("a clean API restart recovers the isolated manual and paper state", async (
 		},
 	});
 
-	const brRes = await request.get(`${apiOrigin}/api/v1/portfolio/review/blind-replay/sessions`, {
+	const brRes = await request.get(`${apiOrigin}/api/v1/portfolio/reviews/blind-replay/sessions`, {
 		headers: contractHeaders,
 	});
 	expect(brRes.status()).toBe(200);
@@ -163,7 +163,7 @@ test("a clean API restart recovers the isolated manual and paper state", async (
 		},
 	});
 
-	const stratRes = await request.get(`${apiOrigin}/api/v1/strategies/v3/specs`, {
+	const stratRes = await request.get(`${apiOrigin}/api/v1/strategies`, {
 		headers: contractHeaders,
 	});
 	expect(stratRes.status()).toBe(200);
@@ -176,7 +176,7 @@ test("a clean API restart recovers the isolated manual and paper state", async (
 		},
 	});
 
-	const portRes = await request.get(`${apiOrigin}/api/v1/strategies/v3/portfolios`, {
+	const portRes = await request.get(`${apiOrigin}/api/v1/strategy-portfolios`, {
 		headers: contractHeaders,
 	});
 	expect(portRes.status()).toBe(200);

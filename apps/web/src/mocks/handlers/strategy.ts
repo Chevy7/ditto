@@ -1,19 +1,7 @@
 import { HttpResponse, http, type RequestHandler } from "msw";
-import {
-	mockActivePointerDto,
-	mockSpecDiffDto,
-	mockSpecValidationDto,
-	mockStrategyDetailDto,
-	mockStrategyList,
-	mockStrategyVersionDetail,
-	mockStrategyVersionList,
-} from "../fixtures/strategy-live";
 
 /**
- * Strategy feature MSW handlers（R3 live-shape，generated DTO + `{data}` 信封）。
- *
- * 覆盖策略列表/详情/版本/active/diff/validate + T20 治理 mutations。旧 prototype handler
- * （`/api/strategies/*` 无 v1、`/api/factor-library`）与旧 fixture 已随 factor-browser 一并清理。
+ * Strategy feature MSW handlers（5 积木策略与策略组合，generated DTO + `{data}` 信封）。
  */
 interface MockStrategyPortfolio {
 	readonly portfolio_id: string;
@@ -61,7 +49,7 @@ const mockStrategyPortfolios: MockStrategyPortfolio[] = [
 ];
 
 export const strategyHandlers: RequestHandler[] = [
-	http.get("/api/v1/strategies/v3/specs", () =>
+	http.get("/api/v1/strategies", () =>
 		HttpResponse.json({
 			data: {
 				strategies: [
@@ -100,10 +88,10 @@ export const strategyHandlers: RequestHandler[] = [
 						},
 						regime: {
 							macro_regime_filter: "none",
-							breadth_min_pct: null,
+							breadth_min_ratio: null,
 							trailing_stop_mode: "none",
 							trailing_stop_value: null,
-							trailing_stop_pct: null,
+							trailing_stop_rate: null,
 							target_vol_annual: null,
 							defensive_asset_instrument_id: null,
 							april_small_cap_empty: false,
@@ -145,7 +133,7 @@ export const strategyHandlers: RequestHandler[] = [
 			},
 		}),
 	),
-	http.get("/api/v1/strategies/v3/specs/:id", ({ params }) =>
+	http.get("/api/v1/strategies/:id", ({ params }) =>
 		HttpResponse.json({
 			data: {
 				strategy_id: String(params["id"] ?? "seed_stock_selection_rotation"),
@@ -182,10 +170,10 @@ export const strategyHandlers: RequestHandler[] = [
 				},
 				regime: {
 					macro_regime_filter: "none",
-					breadth_min_pct: null,
+					breadth_min_ratio: null,
 					trailing_stop_mode: "none",
 					trailing_stop_value: null,
-					trailing_stop_pct: null,
+					trailing_stop_rate: null,
 					target_vol_annual: null,
 					defensive_asset_instrument_id: null,
 					april_small_cap_empty: false,
@@ -225,7 +213,7 @@ export const strategyHandlers: RequestHandler[] = [
 			},
 		}),
 	),
-	http.get("/api/v1/strategies/v3/specs/:id/diff", ({ params }) =>
+	http.get("/api/v1/strategies/:id/diff", ({ params }) =>
 		HttpResponse.json({
 			data: {
 				strategy_id: String(params["id"] ?? "seed_stock_selection_rotation"),
@@ -238,12 +226,12 @@ export const strategyHandlers: RequestHandler[] = [
 		}),
 	),
 	// Stage N4: StrategyPortfolio multi-strategy CRUD, analytics & Wave 2 cross-strategy netting
-	http.get("/api/v1/strategies/v3/portfolios", ({ request }) => {
+	http.get("/api/v1/strategy-portfolios", ({ request }) => {
 		const status = new URL(request.url).searchParams.get("status");
 		const list = status ? mockStrategyPortfolios.filter((p) => p.status === status) : mockStrategyPortfolios;
 		return HttpResponse.json({ data: { portfolios: list } });
 	}),
-	http.post("/api/v1/strategies/v3/portfolios", async ({ request }) => {
+	http.post("/api/v1/strategy-portfolios", async ({ request }) => {
 		const body = (await request.json()) as {
 			readonly portfolio_id?: string | null;
 			readonly name: string;
@@ -275,14 +263,14 @@ export const strategyHandlers: RequestHandler[] = [
 		mockStrategyPortfolios.unshift(created);
 		return HttpResponse.json({ data: created }, { status: 201 });
 	}),
-	http.get("/api/v1/strategies/v3/portfolios/:portfolioId", ({ params }) => {
+	http.get("/api/v1/strategy-portfolios/:portfolioId", ({ params }) => {
 		const found = mockStrategyPortfolios.find((p) => p.portfolio_id === params["portfolioId"]);
 		if (!found) {
 			return HttpResponse.json({ detail: "portfolio not found", error_code: "NOT_FOUND" }, { status: 404 });
 		}
 		return HttpResponse.json({ data: found });
 	}),
-	http.put("/api/v1/strategies/v3/portfolios/:portfolioId", async ({ params, request }) => {
+	http.put("/api/v1/strategy-portfolios/:portfolioId", async ({ params, request }) => {
 		const idx = mockStrategyPortfolios.findIndex((p) => p.portfolio_id === params["portfolioId"]);
 		if (idx < 0) {
 			return HttpResponse.json({ detail: "portfolio not found", error_code: "NOT_FOUND" }, { status: 404 });
@@ -317,13 +305,16 @@ export const strategyHandlers: RequestHandler[] = [
 		mockStrategyPortfolios[idx] = updated;
 		return HttpResponse.json({ data: updated });
 	}),
-	http.delete("/api/v1/strategies/v3/portfolios/:portfolioId", ({ params }) => {
+	http.delete("/api/v1/strategy-portfolios/:portfolioId", ({ params }) => {
 		const id = String(params["portfolioId"]);
 		const idx = mockStrategyPortfolios.findIndex((p) => p.portfolio_id === id);
-		if (idx >= 0) mockStrategyPortfolios.splice(idx, 1);
-		return HttpResponse.json({ data: { portfolio_id: id, deleted: idx >= 0 } });
+		if (idx < 0) {
+			return HttpResponse.json({ detail: "portfolio not found", error_code: "NOT_FOUND" }, { status: 404 });
+		}
+		mockStrategyPortfolios.splice(idx, 1);
+		return HttpResponse.json({ data: { deleted_id: id, deleted: true } });
 	}),
-	http.get("/api/v1/strategies/v3/portfolios/:portfolioId/analytics", ({ params, request }) => {
+	http.get("/api/v1/strategy-portfolios/:portfolioId/analytics", ({ params, request }) => {
 		const id = String(params["portfolioId"]);
 		const found = mockStrategyPortfolios.find((p) => p.portfolio_id === id) ?? mockStrategyPortfolios[0]!;
 		const sp = new URL(request.url).searchParams;
@@ -381,7 +372,7 @@ export const strategyHandlers: RequestHandler[] = [
 			},
 		});
 	}),
-	http.post("/api/v1/strategies/v3/portfolios/:portfolioId/netted-signals", async ({ params, request }) => {
+	http.post("/api/v1/strategy-portfolios/:portfolioId/netted-signals", async ({ params, request }) => {
 		const id = String(params["portfolioId"]);
 		const found = mockStrategyPortfolios.find((p) => p.portfolio_id === id) ?? mockStrategyPortfolios[0]!;
 		const body = (await request.json()) as {
@@ -405,12 +396,12 @@ export const strategyHandlers: RequestHandler[] = [
 				net_turnover: 0.26,
 				saved_turnover: 0.16,
 				netting_saved_cny: Number((capital * 0.16).toFixed(2)),
-				netting_efficiency_pct: 38.1,
+				netting_efficiency_ratio: 0.381,
 				items: [
 					{
 						signal_id: "net-sig-1",
 						instrument_id: 1,
-						ts_code: "600519.SH",
+						ticker: "600519.SH",
 						name: "贵州茅台",
 						direction: "buy",
 						target_weight: 0.12,
@@ -426,7 +417,7 @@ export const strategyHandlers: RequestHandler[] = [
 				symbol_details: [
 					{
 						instrument_id: 1,
-						ts_code: "600519.SH",
+						ticker: "600519.SH",
 						name: "贵州茅台",
 						current_net_weight: 0.08,
 						target_net_weight: 0.12,
@@ -452,43 +443,4 @@ export const strategyHandlers: RequestHandler[] = [
 			},
 		});
 	}),
-	http.get("/api/v1/strategies", () =>
-		HttpResponse.json({
-			data: mockStrategyList,
-			pagination: { total: mockStrategyList.length, limit: 50, offset: 0, has_more: false },
-		}),
-	),
-	http.post("/api/v1/strategies", async ({ request }) => {
-		const body = (await request.json()) as {
-			readonly strategy_id: string;
-			readonly name: string;
-			readonly spec_json: Record<string, unknown>;
-			readonly tags?: string[];
-		};
-		return HttpResponse.json({
-			data: {
-				strategy_id: body.strategy_id,
-				name: body.name,
-				spec_json: body.spec_json,
-				version: 1,
-				status: "draft",
-				created_at: "2026-08-29T00:00:00Z",
-				tags: body.tags ?? [],
-			},
-		});
-	}),
-	http.get("/api/v1/strategies/:id", ({ params }) => {
-		const id = String(params["id"]);
-		const found = mockStrategyList.find((s) => s.strategy_id === id) ?? mockStrategyDetailDto;
-		return HttpResponse.json({ data: found });
-	}),
-	http.get("/api/v1/strategies/:id/versions", () => HttpResponse.json({ data: mockStrategyVersionList })),
-	http.get("/api/v1/strategies/:id/versions/:version", ({ params }) =>
-		HttpResponse.json({ data: { ...mockStrategyVersionDetail, version: Number(params["version"]) } }),
-	),
-	http.get("/api/v1/strategies/:id/active", () => HttpResponse.json({ data: mockActivePointerDto })),
-	http.get("/api/v1/strategies/:id/versions/:version/diff", () => HttpResponse.json({ data: mockSpecDiffDto })),
-	http.post("/api/v1/strategies/:id/versions/:version/validate", () =>
-		HttpResponse.json({ data: mockSpecValidationDto }),
-	),
 ];

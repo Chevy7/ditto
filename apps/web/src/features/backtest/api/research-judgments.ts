@@ -3,7 +3,7 @@ import { apiClient } from "@/api/transport";
 
 type JudgmentDTO = components["schemas"]["ResearchJudgmentResponse"];
 type SummaryDTO = components["schemas"]["ResearchJudgmentSummaryResponse"];
-type RecordBody = components["schemas"]["CreateResearchJudgmentBody"];
+type RecordBody = components["schemas"]["CreateResearchJudgmentRequest"];
 
 export type ResearchJudgment = {
 	readonly judgmentId: string;

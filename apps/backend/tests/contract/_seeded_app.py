@@ -85,21 +85,32 @@ def load_canonical_openapi() -> dict[str, Any]:
 
 
 def assert_v1_validation_error_envelope(response: Any) -> None:
-    """Assert Ditto's canonical HTTP 422 validation error envelope."""
+    """Assert Ditto's canonical RFC 9457-compatible HTTP 422 validation envelope."""
     assert response.status_code == 422
     payload = cast("dict[str, object]", response.json())
-    assert set(payload) == {
-        "detail",
-        "error",
-        "status_code",
-        "success",
-        "timestamp",
-    }
     assert payload["success"] is False
     assert payload["status_code"] == 422
     assert payload["error"] == "VALIDATION_ERROR"
-    assert payload["detail"] == "Invalid request parameters"
-    assert isinstance(payload["timestamp"], float)
+    assert payload["error_code"] == "VALIDATION_ERROR"
+    assert isinstance(payload["detail"], str)
+    assert payload["detail"]
+    errors = payload.get("errors")
+    assert isinstance(errors, list)
+    assert len(errors) >= 1
+    for item in errors:
+        assert isinstance(item, dict)
+        pointer = item.get("pointer")
+        assert isinstance(pointer, str)
+        assert pointer
+        assert isinstance(item.get("code"), str)
+        assert item["code"]
+        assert isinstance(item.get("detail"), str)
+        assert item["detail"]
+    assert isinstance(payload["timestamp"], str)
+    datetime.fromisoformat(payload["timestamp"])
+    headers_lower = {k.lower(): v for k, v in response.headers.items()}
+    assert headers_lower.get("x-request-id")
+    assert headers_lower.get("x-trace-id")
 
 
 @dataclass(frozen=True, slots=True)
@@ -385,18 +396,18 @@ def open_seeded_contract_env(root: Path) -> Iterator[SeededContractEnv]:
             for warmup_path in (
                 "/api/v1/strategies",
                 "/api/v1/backtests/runs",
-                "/api/v1/universes",
-                "/api/v1/paper/accounts",
-                "/api/v1/manual/accounts",
+                "/api/v1/markets/universes",
+                "/api/v1/portfolio/paper/accounts",
+                "/api/v1/portfolio/accounts",
                 "/api/v1/research/judgments",
                 "/api/v1/portfolio/reviews",
-                "/api/v1/market/next-day-plans",
-                "/api/v1/strategies/v3/specs",
+                "/api/v1/markets/next-day-plans",
+                "/api/v1/strategies",
                 "/api/v1/markets/screener/watched",
                 "/api/v1/portfolio/signals/today?signal_date=2024-01-15",
                 "/api/v1/portfolio/signals/vetoes",
                 "/api/v1/portfolio/risk/overview?as_of_date=2024-01-15",
-                "/api/v1/paper/accounts/warmup/auto-follow",
+                "/api/v1/portfolio/paper/accounts/warmup/auto-follow",
             ):
                 client.get(warmup_path)
 

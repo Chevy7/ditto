@@ -80,7 +80,7 @@ test.describe
 			expect(ready).toMatchObject({ status: "ready", service: "ditto-api" });
 
 			const status = await expectJson(
-				await request.get(`${apiOrigin}/api/v1/status`),
+				await request.get(`${apiOrigin}/api/v1/system/status`),
 				200,
 			);
 			expect(status).toMatchObject({
@@ -104,7 +104,7 @@ test.describe
 		}) => {
 			const browserErrors = captureBrowserErrors(page);
 			const contextResponse = page.waitForResponse((response) =>
-				response.url().includes("/api/v1/market/context?"),
+				response.url().includes("/api/v1/markets/context?"),
 			);
 			await page.goto("/markets/");
 			await expectEmptyMarketResponse(await contextResponse);
@@ -209,13 +209,13 @@ test.describe
 		test("enforces exact CORS, contract-version, and structured error boundaries", async ({
 			request,
 		}) => {
-			const allowed = await request.get(`${apiOrigin}/api/v1/status`, {
+			const allowed = await request.get(`${apiOrigin}/api/v1/system/status`, {
 				headers: { Origin: webOrigin, ...contractHeaders },
 			});
 			await expectJson(allowed, 200);
 			expect(allowed.headers()["access-control-allow-origin"]).toBe(webOrigin);
 
-			const denied = await request.fetch(`${apiOrigin}/api/v1/status`, {
+			const denied = await request.fetch(`${apiOrigin}/api/v1/system/status`, {
 				method: "OPTIONS",
 				headers: {
 					Origin: "https://public.example.invalid",
@@ -226,7 +226,7 @@ test.describe
 			expect(denied.headers()["access-control-allow-origin"]).toBeUndefined();
 
 			const incompatible = await expectJson(
-				await request.get(`${apiOrigin}/api/v1/status`, {
+				await request.get(`${apiOrigin}/api/v1/system/status`, {
 					headers: { "X-Ditto-API-Contract-Version": "v2" },
 				}),
 				422,
@@ -239,7 +239,7 @@ test.describe
 			});
 
 			const missing = await expectJson(
-				await request.get(`${apiOrigin}/api/v1/paper/sessions/missing`, {
+				await request.get(`${apiOrigin}/api/v1/portfolio/paper/sessions/missing`, {
 					headers: contractHeaders,
 				}),
 				404,
@@ -256,7 +256,7 @@ test.describe
 			request,
 		}) => {
 			const created = await expectJson(
-				await request.post(`${apiOrigin}/api/v1/manual/accounts`, {
+				await request.post(`${apiOrigin}/api/v1/portfolio/accounts`, {
 					headers: contractHeaders,
 					data: {
 						account_id: "system-manual",
@@ -277,15 +277,14 @@ test.describe
 				event_type: "opening_cash",
 				trade_date: "2026-09-04",
 				settlement_date: "2026-09-04",
-				idempotency_key: "system-manual-opening",
 				actor: "system-e2e",
 				gross_amount: "100000",
 			};
 			const opening = await expectJson(
 				await request.post(
-					`${apiOrigin}/api/v1/manual/accounts/system-manual/events`,
+					`${apiOrigin}/api/v1/portfolio/accounts/system-manual/events`,
 					{
-						headers: contractHeaders,
+						headers: { ...contractHeaders, "Idempotency-Key": "system-manual-opening" },
 						data: openingBody,
 					},
 				),
@@ -301,7 +300,6 @@ test.describe
 				event_type: "buy",
 				trade_date: "2026-09-04",
 				settlement_date: "2026-09-07",
-				idempotency_key: "system-manual-buy",
 				actor: "system-e2e",
 				instrument_id: 600519,
 				quantity: "100",
@@ -310,9 +308,9 @@ test.describe
 			};
 			const buy = await expectJson(
 				await request.post(
-					`${apiOrigin}/api/v1/manual/accounts/system-manual/events`,
+					`${apiOrigin}/api/v1/portfolio/accounts/system-manual/events`,
 					{
-						headers: contractHeaders,
+						headers: { ...contractHeaders, "Idempotency-Key": "system-manual-buy" },
 						data: buyBody,
 					},
 				),
@@ -356,7 +354,7 @@ test.describe
 				(response) =>
 					response.request().method() === "POST" &&
 					response.url() ===
-						`${apiOrigin}/api/v1/manual/accounts/system-manual/corrections`,
+						`${apiOrigin}/api/v1/portfolio/accounts/system-manual/corrections`,
 			);
 			await page.getByRole("button", { name: "追加更正事件" }).click();
 			const correctionResponse = await browserCorrection;
@@ -386,7 +384,7 @@ test.describe
 				(response) =>
 					response.request().method() === "POST" &&
 					response.url() ===
-						`${apiOrigin}/api/v1/manual/accounts/system-manual/reversals`,
+						`${apiOrigin}/api/v1/portfolio/accounts/system-manual/reversals`,
 			);
 			await page.getByRole("button", { name: "确认追加冲正" }).click();
 			const reversalResponse = await browserReversal;
@@ -412,7 +410,7 @@ test.describe
 
 			const ledger = await expectJson(
 				await request.get(
-					`${apiOrigin}/api/v1/manual/accounts/system-manual/ledger?as_of=${LEDGER_CHECK_AS_OF}`,
+					`${apiOrigin}/api/v1/portfolio/accounts/system-manual/ledger?as_of_date=${LEDGER_CHECK_AS_OF}`,
 					{ headers: contractHeaders },
 				),
 				200,
@@ -437,15 +435,14 @@ test.describe
 			request,
 		}) => {
 			const account = await expectJson(
-				await request.post(`${apiOrigin}/api/v1/paper/accounts`, {
-					headers: contractHeaders,
+				await request.post(`${apiOrigin}/api/v1/portfolio/paper/accounts`, {
+					headers: { ...contractHeaders, "Idempotency-Key": "system-paper-create" },
 					data: {
 						account_id: "system-paper",
 						name: "System Paper",
 						opened_at: "2026-09-04T00:00:00Z",
 						trade_date: "2026-09-04",
 						initial_cash: "100000",
-						idempotency_key: "system-paper-create",
 					},
 				}),
 				201,
@@ -457,14 +454,13 @@ test.describe
 			});
 
 			const session = await expectJson(
-				await request.post(`${apiOrigin}/api/v1/paper/sessions`, {
-					headers: contractHeaders,
+				await request.post(`${apiOrigin}/api/v1/portfolio/paper/sessions`, {
+					headers: { ...contractHeaders, "Idempotency-Key": "system-paper-session-create" },
 					data: {
 						session_id: "system-paper-session",
 						account_id: "system-paper",
 						strategy_id: "system-strategy",
 						trade_date: "2026-09-04",
-						idempotency_key: "system-paper-session-create",
 						start_immediately: true,
 					},
 				}),
@@ -485,7 +481,7 @@ test.describe
 				(response) =>
 					response.request().method() === "POST" &&
 					response.url() ===
-						`${apiOrigin}/api/v1/paper/sessions/system-paper-session/orders`,
+						`${apiOrigin}/api/v1/portfolio/paper/sessions/system-paper-session/orders`,
 			);
 			await page.getByRole("button", { name: "提交模拟订单" }).click();
 			const orderResponse = await browserOrder;
@@ -507,7 +503,7 @@ test.describe
 				(response) =>
 					response.request().method() === "POST" &&
 					response.url() ===
-						`${apiOrigin}/api/v1/paper/sessions/system-paper-session/reconcile`,
+						`${apiOrigin}/api/v1/portfolio/paper/sessions/system-paper-session/reconcile`,
 			);
 			await page.getByRole("button", { name: "日终对账" }).click();
 			const reconciliationResponse = await browserReconcile;
@@ -528,7 +524,7 @@ test.describe
 				(response) =>
 					response.request().method() === "POST" &&
 					response.url() ===
-						`${apiOrigin}/api/v1/paper/sessions/system-paper-session/recover`,
+						`${apiOrigin}/api/v1/portfolio/paper/sessions/system-paper-session/recover`,
 			);
 			await page.getByRole("button", { name: "恢复账本缺口" }).click();
 			const recoveredResponse = await browserRecover;
@@ -548,7 +544,7 @@ test.describe
 				(response) =>
 					response.request().method() === "POST" &&
 					response.url() ===
-						`${apiOrigin}/api/v1/paper/sessions/system-paper-session/pause`,
+						`${apiOrigin}/api/v1/portfolio/paper/sessions/system-paper-session/pause`,
 			);
 			await page.getByRole("button", { name: "暂停会话" }).click();
 			const pausedResponse = await browserPause;
@@ -564,7 +560,7 @@ test.describe
 
 			const persistedSession = await expectJson(
 				await request.get(
-					`${apiOrigin}/api/v1/paper/sessions/system-paper-session`,
+					`${apiOrigin}/api/v1/portfolio/paper/sessions/system-paper-session`,
 					{
 						headers: contractHeaders,
 					},
@@ -629,7 +625,7 @@ test.describe
 				.poll(async () => page.evaluate(() => window.localStorage.getItem("ditto.market-watchlist.v1")))
 				.toBeNull();
 			const wlRes = await expectJson(
-				await request.get(`${apiOrigin}/api/v1/market/watchlist/items`, { headers: contractHeaders }),
+				await request.get(`${apiOrigin}/api/v1/markets/watchlist/items`, { headers: contractHeaders }),
 				200,
 			);
 			expect(arrayField(objectField(wlRes, "data"), "items")).toEqual(
@@ -648,7 +644,7 @@ test.describe
 
 			// 3. Observation, Study Draft, Private Research Note & Blind Replay Session persisted in SQLite
 			await expectJson(
-				await request.post(`${apiOrigin}/api/v1/market/observations`, {
+				await request.post(`${apiOrigin}/api/v1/markets/observations`, {
 					headers: contractHeaders,
 					data: {
 						observation_id: "obs-restart-001",
@@ -670,8 +666,8 @@ test.describe
 						preset_key: "restart-topic",
 						formula: "cs_rank(fin.roe_ttm)",
 						universe_scope: "csi800",
-						date_start: "2025-01-01",
-						date_end: "2026-09-04",
+						start_date: "2025-01-01",
+						end_date: "2026-09-04",
 						cost_bps: 15,
 						question_type: "crash_breadth",
 						regime_highlight: "急跌",
@@ -696,7 +692,7 @@ test.describe
 				201,
 			);
 			await expectJson(
-				await request.post(`${apiOrigin}/api/v1/portfolio/review/blind-replay/sessions`, {
+				await request.post(`${apiOrigin}/api/v1/portfolio/reviews/blind-replay/sessions`, {
 					headers: contractHeaders,
 					data: {
 						session_id: "br-restart-001",
@@ -776,7 +772,7 @@ test.describe
 				["strat-restart-b", "重启持久化策略乙"],
 			] as const) {
 				await expectJson(
-					await request.post(`${apiOrigin}/api/v1/strategies/v3/specs`, {
+					await request.post(`${apiOrigin}/api/v1/strategies`, {
 						headers: contractHeaders,
 						data: {
 							strategy_id: sid,
@@ -789,7 +785,7 @@ test.describe
 					201,
 				);
 				await expectJson(
-					await request.post(`${apiOrigin}/api/v1/strategies/v3/specs/${sid}/activate`, {
+					await request.post(`${apiOrigin}/api/v1/strategies/${sid}/activate`, {
 						headers: contractHeaders,
 						data: { auto_follow_paper: false },
 					}),
@@ -797,7 +793,7 @@ test.describe
 				);
 			}
 			await expectJson(
-				await request.post(`${apiOrigin}/api/v1/strategies/v3/portfolios`, {
+				await request.post(`${apiOrigin}/api/v1/strategy-portfolios`, {
 					headers: contractHeaders,
 					data: {
 						portfolio_id: "port-restart-001",

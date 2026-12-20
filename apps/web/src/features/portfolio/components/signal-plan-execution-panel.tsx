@@ -295,7 +295,7 @@ export function SignalPlanExecutionPanel({
 				trade_date: signal.intended_trade_date || signal.signal_date,
 				settlement_date: signal.intended_trade_date || signal.signal_date,
 				...(editedExecutedAt ? { executed_at: editedExecutedAt } : {}),
-				note: `分批执行 ${signal.ts_code} ${sideLabel}`,
+				note: `分批执行 ${signal.ticker} ${sideLabel}`,
 			});
 		},
 		onSuccess: (res) => {
@@ -383,7 +383,7 @@ export function SignalPlanExecutionPanel({
 					<div className="flex flex-wrap items-center gap-2">
 						<TriStateDecisionGlyph state={glyphState} label={`${sideLabel}计划`} />
 						<h2 className="text-sm font-semibold text-(--text-primary)">
-							{signal.ts_code} {signal.name} · 当前剩余 {remainingBeforeConfirm} 股
+							{signal.ticker} {signal.name} · 当前剩余 {remainingBeforeConfirm} 股
 						</h2>
 					</div>
 					<p className="font-data text-xs text-(--text-secondary)">今日计划 · 依据昨日收盘 · {progressText}</p>

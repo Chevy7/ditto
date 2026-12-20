@@ -24,30 +24,29 @@ from ditto_kernel.query_clock import QueryClock
 from fastapi import APIRouter, Path, Query, status
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.common import APIResponse, DeleteReceipt
 from ditto_apps.models.market_workspace import (
-    BatchUpsertWatchlistBody,
-    CreateObservationBody,
-    DeleteObservationResponse,
-    DeleteWatchlistItemResponse,
+    BatchUpsertWatchlistRequest,
+    CreateObservationRequest,
     DualContextCandidateResponse,
     DualContextPlanProgressResponse,
     DualContextTemporalTriadResponse,
     DualContextTodayPlanResponse,
-    ImportLegacyWatchlistBody,
+    ImportLegacyWatchlistRequest,
     ImportLegacyWatchlistResponse,
     InstrumentDualContextResponse,
     InstrumentObservationListResponse,
     InstrumentObservationResponse,
-    UpsertWatchlistItemBody,
+    UpsertWatchlistItemRequest,
     WatchlistItemListResponse,
     WatchlistItemResponse,
 )
 from ditto_apps.models.system_ops import QueryClockBoundaryResponse
 
-__all__ = ["router"]
+__all__ = ["instruments_router", "router"]
 
-router = APIRouter(prefix="/market", tags=["market"])
+router = APIRouter(prefix="/markets", tags=["markets"])
+instruments_router = APIRouter(prefix="/instruments", tags=["instruments"])
 
 
 def _raise_market_ws_error(exc: Exception) -> Never:
@@ -64,7 +63,7 @@ def _raise_market_ws_error(exc: Exception) -> Never:
 @router.get(
     "/watchlist/items",
     response_model=APIResponse[WatchlistItemListResponse],
-    operation_id="market_list_watchlist_items",
+    operation_id="markets_list_watchlist_items",
 )
 @inject
 async def list_watchlist_items(
@@ -74,20 +73,21 @@ async def list_watchlist_items(
     """List SQLite-persisted watchlist items with price ruler & today plan progress."""
     items = await asyncio.to_thread(service.list_watchlist_items, account_id=account_id)
     return APIResponse(
+        read_semantics="latest_available",
         data=WatchlistItemListResponse(
             items=tuple(WatchlistItemResponse.model_validate(item) for item in items)
-        )
+        ),
     )
 
 
 @router.put(
     "/watchlist/items",
     response_model=APIResponse[WatchlistItemListResponse],
-    operation_id="market_batch_upsert_watchlist_items",
+    operation_id="markets_batch_upsert_watchlist_items",
 )
 @inject
 async def batch_upsert_watchlist_items(
-    body: BatchUpsertWatchlistBody,
+    body: BatchUpsertWatchlistRequest,
     service: Annotated[MarketWorkspaceService, FromComponent()],
 ) -> APIResponse[WatchlistItemListResponse]:
     """Batch upsert watchlist items (including drag-and-drop sort order)."""
@@ -119,12 +119,12 @@ async def batch_upsert_watchlist_items(
 @router.put(
     "/watchlist/items/{instrument_id}",
     response_model=APIResponse[WatchlistItemResponse],
-    operation_id="market_upsert_watchlist_item",
+    operation_id="markets_upsert_watchlist_item",
 )
 @inject
 async def upsert_watchlist_item(
     instrument_id: Annotated[int, Path(gt=0)],
-    body: UpsertWatchlistItemBody,
+    body: UpsertWatchlistItemRequest,
     service: Annotated[MarketWorkspaceService, FromComponent()],
 ) -> APIResponse[WatchlistItemResponse]:
     """Insert or update one watchlist item in workstation.sqlite."""
@@ -148,32 +148,32 @@ async def upsert_watchlist_item(
 
 @router.delete(
     "/watchlist/items/{instrument_id}",
-    response_model=APIResponse[DeleteWatchlistItemResponse],
-    operation_id="market_delete_watchlist_item",
+    response_model=APIResponse[DeleteReceipt],
+    operation_id="markets_delete_watchlist_item",
 )
 @inject
 async def delete_watchlist_item(
     instrument_id: Annotated[int, Path(gt=0)],
     service: Annotated[MarketWorkspaceService, FromComponent()],
-) -> APIResponse[DeleteWatchlistItemResponse]:
+) -> APIResponse[DeleteReceipt]:
     """Delete one watchlist item from workstation.sqlite."""
     try:
         deleted = await asyncio.to_thread(service.delete_watchlist_item, instrument_id)
     except (AppError, ValueError) as exc:
         _raise_market_ws_error(exc)
-    return APIResponse(
-        data=DeleteWatchlistItemResponse(instrument_id=instrument_id, deleted=deleted)
-    )
+    if not deleted:
+        raise NotFoundError(f"Watchlist item '{instrument_id}' not found")
+    return APIResponse(data=DeleteReceipt(deleted_id=str(instrument_id)))
 
 
 @router.post(
     "/watchlist/import-legacy",
     response_model=APIResponse[ImportLegacyWatchlistResponse],
-    operation_id="market_import_legacy_watchlist",
+    operation_id="markets_import_legacy_watchlist",
 )
 @inject
 async def import_legacy_watchlist(
-    body: ImportLegacyWatchlistBody,
+    body: ImportLegacyWatchlistRequest,
     service: Annotated[MarketWorkspaceService, FromComponent()],
 ) -> APIResponse[ImportLegacyWatchlistResponse]:
     """Idempotently migrate browser localStorage watchlist items into SQLite."""
@@ -209,7 +209,7 @@ async def import_legacy_watchlist(
 @router.get(
     "/observations",
     response_model=APIResponse[InstrumentObservationListResponse],
-    operation_id="market_list_observations",
+    operation_id="markets_list_observations",
 )
 @inject
 async def list_instrument_observations(
@@ -224,11 +224,12 @@ async def list_instrument_observations(
         limit=limit,
     )
     return APIResponse(
+        read_semantics="latest_available",
         data=InstrumentObservationListResponse(
             observations=tuple(
                 InstrumentObservationResponse.model_validate(r) for r in rows
             )
-        )
+        ),
     )
 
 
@@ -236,11 +237,11 @@ async def list_instrument_observations(
     "/observations",
     response_model=APIResponse[InstrumentObservationResponse],
     status_code=status.HTTP_201_CREATED,
-    operation_id="market_create_observation",
+    operation_id="markets_create_observation",
 )
 @inject
 async def create_instrument_observation(
-    body: CreateObservationBody,
+    body: CreateObservationRequest,
     service: Annotated[MarketWorkspaceService, FromComponent()],
 ) -> APIResponse[InstrumentObservationResponse]:
     """Save an independent instrument observation with explicit dual-temporal dates."""
@@ -264,28 +265,28 @@ async def create_instrument_observation(
 
 @router.delete(
     "/observations/{observation_id}",
-    response_model=APIResponse[DeleteObservationResponse],
-    operation_id="market_delete_observation",
+    response_model=APIResponse[DeleteReceipt],
+    operation_id="markets_delete_observation",
 )
 @inject
 async def delete_instrument_observation(
     observation_id: Annotated[str, Path(min_length=1)],
     service: Annotated[MarketWorkspaceService, FromComponent()],
-) -> APIResponse[DeleteObservationResponse]:
+) -> APIResponse[DeleteReceipt]:
     """Delete one saved instrument observation."""
     try:
         deleted = await asyncio.to_thread(service.delete_observation, observation_id)
     except (AppError, ValueError) as exc:
         _raise_market_ws_error(exc)
-    return APIResponse(
-        data=DeleteObservationResponse(observation_id=observation_id, deleted=deleted)
-    )
+    if not deleted:
+        raise NotFoundError(f"Observation '{observation_id}' not found")
+    return APIResponse(data=DeleteReceipt(deleted_id=observation_id))
 
 
-@router.get(
-    "/instruments/{instrument_id}/dual-context",
+@instruments_router.get(
+    "/{instrument_id}/dual-context",
     response_model=APIResponse[InstrumentDualContextResponse],
-    operation_id="market_get_instrument_dual_context",
+    operation_id="instruments_get_dual_context",
 )
 @inject
 async def get_instrument_dual_context(
@@ -319,7 +320,7 @@ async def get_instrument_dual_context(
     return APIResponse(
         data=InstrumentDualContextResponse(
             instrument_id=view.instrument_id,
-            ts_code=view.ts_code,
+            ticker=view.ts_code,
             name=view.name,
             asset_class=view.asset_class,
             is_suspended=view.is_suspended,

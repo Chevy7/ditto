@@ -151,7 +151,7 @@ _PATCH_RE = re.compile(
     r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to):\s*(.+)$", re.MULTILINE
 )
 _WEB_EXTS = frozenset({".ts", ".tsx", ".js", ".mjs", ".css", ".json"})
-_WEB_SKIP = frozenset({"apps/web/src/routeTree.gen.ts", "apps/web/src/types/api.d.ts"})
+_WEB_SKIP = frozenset({"apps/web/src/routeTree.gen.ts"})
 _WEB_SKIP_PREF = tuple(
     f"apps/web/{p}" for p in ("src/api/generated/", "dist/", "node_modules/")
 )

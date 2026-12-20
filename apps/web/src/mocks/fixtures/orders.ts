@@ -1,6 +1,4 @@
-import type { GetOrderDetailResponse, GetOrdersResponse } from "@/types";
-
-export const mockOrders: GetOrdersResponse = {
+export const mockOrders = {
 	items: [
 		{
 			id: "ord-001",
@@ -73,7 +71,7 @@ export const mockOrders: GetOrdersResponse = {
 	pageSize: 20,
 } as const;
 
-export const mockOrderDetail: GetOrderDetailResponse = {
+export const mockOrderDetail = {
 	order: {
 		id: "ord-003",
 		instrument: "300750.SZ",

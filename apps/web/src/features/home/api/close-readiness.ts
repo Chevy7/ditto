@@ -113,7 +113,7 @@ function adjustmentView(receipt?: AdjustmentReceipt | null) {
 }
 
 function getCloseReadiness(day: string) {
-	return apiClient.get("/api/v1/ingestion/close-readiness", {
+	return apiClient.get("/api/v1/system/close-readiness", {
 		params: { query: { view: "receipt", ...(day ? { trade_date: day } : {}) } },
 	});
 }

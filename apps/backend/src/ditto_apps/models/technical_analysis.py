@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal, cast
 
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import QueryPhase
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 __all__ = [
@@ -13,7 +14,7 @@ __all__ = [
     "TechnicalAnalysisIndicatorParameterResponse",
     "TechnicalAnalysisIndicatorResponse",
     "TechnicalAnalysisLevelResponse",
-    "TechnicalAnalysisQueryBody",
+    "TechnicalAnalysisRequest",
     "TechnicalAnalysisSnapshotResponse",
     "TechnicalAnalysisSpecRequest",
     "TechnicalAnalysisTimeframeResponse",
@@ -66,17 +67,15 @@ class TechnicalAnalysisSpecRequest(BaseModel):
     support_resistance_window: int = Field(default=60, gt=0)
 
 
-class TechnicalAnalysisQueryBody(BaseModel):
+class TechnicalAnalysisRequest(BaseModel):
     """One exact read request; source facts remain server-owned."""
 
     model_config = _REQUEST_CONFIG
 
-    instrument_id: InstrumentId = Field(gt=0)
     instrument_name: str = Field(min_length=1)
-    instrument_code: str = Field(min_length=1)
-    as_of: HttpDateTime
-    knowledge_cutoff: HttpDateTime
-    publication_cutoff: HttpDateTime
+    ticker: str = Field(min_length=1)
+    as_of_date: date = Field(strict=False)
+    phase: QueryPhase = "POST_CLOSE"
     source_snapshot_ids: SnapshotIds | None = None
     spec: TechnicalAnalysisSpecRequest
     selection_run_id: str | None = None

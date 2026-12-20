@@ -6,9 +6,9 @@ import {
 	fetchManualAccountLedger,
 	fetchManualAccounts,
 	importManualCsv,
-	type ManualEventBody,
+	type ManualEventRequest,
 	previewManualReversal,
-	type ReverseManualEventBody,
+	type ReverseManualEventRequest,
 	recordManualAccountEvent,
 	reverseManualAccountEvent,
 	uploadManualAttachment,
@@ -23,7 +23,7 @@ import {
 	fetchPaperSession,
 	fetchPaperSessions,
 	fetchPaperSignalSuggestions,
-	type OperatePaperOrderBody,
+	type OperatePaperOrderRequest,
 	operatePaperOrder,
 	pausePaperSession,
 	reconcilePaperSession,
@@ -57,7 +57,7 @@ function failWith(detail: string, status = 409): typeof fetch {
 	);
 }
 
-const manualEventBody: ManualEventBody = {
+const manualEventBody: ManualEventRequest = {
 	actor: "local-user",
 	attachment_refs: [],
 	event_type: "buy",
@@ -73,7 +73,7 @@ const manualEventBody: ManualEventBody = {
 	trade_date: "2026-09-04",
 };
 
-const reverseManualEventBody: ReverseManualEventBody = {
+const reverseManualEventBody: ReverseManualEventRequest = {
 	actor: "local-user",
 	idempotency_key: "manual-reversal-1",
 	note: "reverse",
@@ -92,41 +92,41 @@ describe("manual account typed API boundary", () => {
 			opened_at: "2026-09-04T00:00:00Z",
 			currency: "CNY",
 		});
-		expect(requestPath(capturedRequest(createFetch.mock.calls))).toBe("/api/v1/manual/accounts");
+		expect(requestPath(capturedRequest(createFetch.mock.calls))).toBe("/api/v1/portfolio/accounts");
 
 		const listFetch = respondWith({ accounts: [{ account_id: "manual-a", kind: "manual", name: "Main" }] });
 		vi.stubGlobal("fetch", listFetch);
 		expect(await fetchManualAccounts()).toHaveLength(1);
-		expect(requestPath(capturedRequest(listFetch.mock.calls))).toBe("/api/v1/manual/accounts");
+		expect(requestPath(capturedRequest(listFetch.mock.calls))).toBe("/api/v1/portfolio/accounts");
 
 		const ledgerFetch = respondWith({ account: { account_id: "manual-a" }, events: [] });
 		vi.stubGlobal("fetch", ledgerFetch);
 		await fetchManualAccountLedger("manual-a", "2026-09-04");
 		expect(requestPath(capturedRequest(ledgerFetch.mock.calls))).toBe(
-			"/api/v1/manual/accounts/manual-a/ledger?as_of=2026-09-04",
+			"/api/v1/portfolio/accounts/manual-a/ledger?as_of_date=2026-09-04",
 		);
 
 		const recordedThroughFetch = respondWith({ account: { account_id: "manual-a" }, events: [] });
 		vi.stubGlobal("fetch", recordedThroughFetch);
 		await fetchManualAccountLedger("manual-a", "2026-09-04", "2026-09-04T15:00:00+08:00");
 		expect(requestPath(capturedRequest(recordedThroughFetch.mock.calls))).toBe(
-			"/api/v1/manual/accounts/manual-a/ledger?as_of=2026-09-04&recorded_through=2026-09-04T15%3A00%3A00%2B08%3A00",
+			"/api/v1/portfolio/accounts/manual-a/ledger?as_of_date=2026-09-04&recorded_through=2026-09-04T15%3A00%3A00%2B08%3A00",
 		);
 
 		const evtFetch = respondWith({ status: "created" }, 201);
 		vi.stubGlobal("fetch", evtFetch);
 		await recordManualAccountEvent("manual-a", manualEventBody);
-		expect(requestPath(capturedRequest(evtFetch.mock.calls))).toBe("/api/v1/manual/accounts/manual-a/events");
+		expect(requestPath(capturedRequest(evtFetch.mock.calls))).toBe("/api/v1/portfolio/accounts/manual-a/events");
 
 		const corrFetch = respondWith({ status: "created" }, 201);
 		vi.stubGlobal("fetch", corrFetch);
 		await correctManualAccountEvent("manual-a", { corrects_event_id: "event-0", replacement: manualEventBody });
-		expect(requestPath(capturedRequest(corrFetch.mock.calls))).toBe("/api/v1/manual/accounts/manual-a/corrections");
+		expect(requestPath(capturedRequest(corrFetch.mock.calls))).toBe("/api/v1/portfolio/accounts/manual-a/corrections");
 
 		const revFetch = respondWith({ status: "created" }, 201);
 		vi.stubGlobal("fetch", revFetch);
 		await reverseManualAccountEvent("manual-a", reverseManualEventBody);
-		expect(requestPath(capturedRequest(revFetch.mock.calls))).toBe("/api/v1/manual/accounts/manual-a/reversals");
+		expect(requestPath(capturedRequest(revFetch.mock.calls))).toBe("/api/v1/portfolio/accounts/manual-a/reversals");
 
 		const previewFetch = respondWith({
 			reverses_event_id: "event-0",
@@ -141,7 +141,7 @@ describe("manual account typed API boundary", () => {
 		const preview = await previewManualReversal("manual-a", "event-0", "2026-09-04");
 		expect(preview.can_reverse).toBe(true);
 		expect(requestPath(capturedRequest(previewFetch.mock.calls))).toBe(
-			"/api/v1/manual/accounts/manual-a/reversals:preview",
+			"/api/v1/portfolio/accounts/manual-a/reversals/preview",
 		);
 
 		const csvFetch = respondWith({ imported_count: 2, skipped_count: 0, errors: [], event_ids: ["e1", "e2"] }, 201);
@@ -152,7 +152,7 @@ describe("manual account typed API boundary", () => {
 			actor: "ops",
 			batch_id: "batch-1",
 		});
-		expect(requestPath(capturedRequest(csvFetch.mock.calls))).toBe("/api/v1/manual/accounts/manual-a/import-csv");
+		expect(requestPath(capturedRequest(csvFetch.mock.calls))).toBe("/api/v1/portfolio/accounts/manual-a/import-csv");
 
 		const attFetch = respondWith(
 			{
@@ -171,7 +171,7 @@ describe("manual account typed API boundary", () => {
 			content_base64: "AAAA",
 			existing_refs: ["manual-att:prev"],
 		});
-		expect(requestPath(capturedRequest(attFetch.mock.calls))).toBe("/api/v1/manual/accounts/manual-a/attachments");
+		expect(requestPath(capturedRequest(attFetch.mock.calls))).toBe("/api/v1/portfolio/accounts/manual-a/attachments");
 	});
 
 	it("fails closed on HTTP errors from manual ledger endpoints", async () => {
@@ -193,7 +193,7 @@ describe("paper account typed API boundary", () => {
 			idempotency_key: "paper-create-1",
 			trade_date: "2026-09-04",
 		});
-		expect(requestPath(capturedRequest(createFetch.mock.calls))).toBe("/api/v1/paper/accounts");
+		expect(requestPath(capturedRequest(createFetch.mock.calls))).toBe("/api/v1/portfolio/paper/accounts");
 
 		const accountsFetch = respondWith({ accounts: [] });
 		vi.stubGlobal("fetch", accountsFetch);
@@ -218,7 +218,9 @@ describe("paper account typed API boundary", () => {
 		});
 		vi.stubGlobal("fetch", autoGetFetch);
 		expect((await fetchPaperAutoFollow("paper-a")).auto_follow).toBe(true);
-		expect(requestPath(capturedRequest(autoGetFetch.mock.calls))).toBe("/api/v1/paper/accounts/paper-a/auto-follow");
+		expect(requestPath(capturedRequest(autoGetFetch.mock.calls))).toBe(
+			"/api/v1/portfolio/paper/accounts/paper-a/auto-follow",
+		);
 
 		const autoPutFetch = respondWith({
 			account_id: "paper-a",
@@ -234,7 +236,9 @@ describe("paper account typed API boundary", () => {
 			price_mode: "next_vwap",
 			slippage_bps: 3,
 		});
-		expect(requestPath(capturedRequest(autoPutFetch.mock.calls))).toBe("/api/v1/paper/accounts/paper-a/auto-follow");
+		expect(requestPath(capturedRequest(autoPutFetch.mock.calls))).toBe(
+			"/api/v1/portfolio/paper/accounts/paper-a/auto-follow",
+		);
 
 		const autoRunFetch = respondWith({
 			account_id: "paper-a",
@@ -250,7 +254,7 @@ describe("paper account typed API boundary", () => {
 		vi.stubGlobal("fetch", autoRunFetch);
 		expect((await runPaperAutoFollow("paper-a", "2026-09-04")).filled_count).toBe(2);
 		expect(requestPath(capturedRequest(autoRunFetch.mock.calls))).toBe(
-			"/api/v1/paper/accounts/paper-a/auto-follow/run",
+			"/api/v1/portfolio/paper/accounts/paper-a/auto-follow/run",
 		);
 
 		const sessCreateFetch = respondWith(
@@ -266,6 +270,11 @@ describe("paper account typed API boundary", () => {
 			strategy_id: "strat-1",
 			trade_date: "2026-09-04",
 		});
+		await createPaperSession({
+			account_id: "paper-a",
+			start_immediately: false,
+			trade_date: "2026-09-04",
+		});
 
 		const sessGetFetch = respondWith({ session: { session_id: "paper-s-1" }, orders: [], executions: [] });
 		vi.stubGlobal("fetch", sessGetFetch);
@@ -277,7 +286,7 @@ describe("paper account typed API boundary", () => {
 
 		const orderFetch = respondWith({ status: "created" }, 201);
 		vi.stubGlobal("fetch", orderFetch);
-		const opBody: OperatePaperOrderBody = {
+		const opBody: OperatePaperOrderRequest = {
 			assumption: { assumption_id: "a1", reference_price_field: "open", slippage_bps: 5, version: 1 },
 			decision_at: "2026-09-04T09:00:00Z",
 			execution_at: "2026-09-04T09:30:00Z",
@@ -312,7 +321,7 @@ describe("paper account typed API boundary", () => {
 				min_commission: 5,
 				min_order_quantity: 100,
 				multiplier: 1,
-				price_limit_pct: 0.1,
+				price_limit_rate: 0.1,
 				settlement_cycle: 1,
 				stamp_duty_rate: 0,
 				tick_size: 0.001,
@@ -323,12 +332,23 @@ describe("paper account typed API boundary", () => {
 			trade_date: "2026-09-04",
 		};
 		await operatePaperOrder("paper-s-1", opBody);
+		const { publication_cutoff: _droppedCutoff, ...marketWithoutCutoff } = opBody.market;
+		await operatePaperOrder("paper-s-1", {
+			...opBody,
+			idempotency_key: "op-2",
+			market: { ...marketWithoutCutoff, as_of_date: "2026-09-03", phase: "PRE_OPEN" },
+		});
+		await operatePaperOrder("paper-s-1", {
+			...opBody,
+			idempotency_key: "op-3",
+			market: marketWithoutCutoff,
+		});
 		const opFetch = respondWith({ status: "created" }, 200);
 		vi.stubGlobal("fetch", opFetch);
 		await pausePaperSession("paper-s-1", { idempotency_key: "pause-1", reason: "done" });
 		await reconcilePaperSession("paper-s-1", { idempotency_key: "rec-1" });
 		await recoverPaperSession("paper-s-1", { idempotency_key: "recov-1" });
-		expect(orderFetch).toHaveBeenCalledTimes(1);
+		expect(orderFetch).toHaveBeenCalledTimes(3);
 		expect(opFetch).toHaveBeenCalledTimes(3);
 	});
 });

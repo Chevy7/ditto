@@ -7,19 +7,19 @@ export type StudyValidationScopeRowResponse = components["schemas"]["StudyValida
 export type StudyValidationScopeEvaluationResponse = components["schemas"]["StudyValidationScopeEvaluationResponse"];
 export type ResearchStudyDraftResponse = components["schemas"]["ResearchStudyDraftResponse"];
 export type ResearchStudyDraftListResponse = components["schemas"]["ResearchStudyDraftListResponse"];
-export type CreateStudyDraftBody = components["schemas"]["CreateStudyDraftBody"];
-export type UpdateStudyDraftBody = components["schemas"]["UpdateStudyDraftBody"];
+export type CreateStudyDraftRequest = components["schemas"]["CreateStudyDraftRequest"];
+export type UpdateStudyDraftRequest = components["schemas"]["UpdateStudyDraftRequest"];
 
 export type FalsifiedHypothesisResponse = components["schemas"]["FalsifiedHypothesisResponse"];
 export type FalsifiedHypothesisListResponse = components["schemas"]["FalsifiedHypothesisListResponse"];
-export type CreateFalsifiedHypothesisBody = components["schemas"]["CreateFalsifiedHypothesisBody"];
+export type CreateFalsifiedHypothesisRequest = components["schemas"]["CreateFalsifiedHypothesisRequest"];
 
 export type SavedComparisonEvidenceResponse = components["schemas"]["SavedComparisonEvidenceResponse"];
 export type SavedComparisonEvidenceListResponse = components["schemas"]["SavedComparisonEvidenceListResponse"];
-export type CreateSavedComparisonEvidenceBody = components["schemas"]["CreateSavedComparisonEvidenceBody"];
+export type CreateSavedComparisonEvidenceRequest = components["schemas"]["CreateSavedComparisonEvidenceRequest"];
 
-export type MonthlyReturnPointBody = components["schemas"]["MonthlyReturnPointBody"];
-export type ConcentrationAblationBody = components["schemas"]["ConcentrationAblationBody"];
+export type MonthlyReturnPointRequest = components["schemas"]["MonthlyReturnPointRequest"];
+export type ConcentrationAblationRequest = components["schemas"]["ConcentrationAblationRequest"];
 export type ConcentrationAblationCurvePointResponse = components["schemas"]["ConcentrationAblationCurvePointResponse"];
 export type ConcentrationAblationResultResponse = components["schemas"]["ConcentrationAblationResultResponse"];
 export type Q4Q5InversionPairResponse = components["schemas"]["Q4Q5InversionPairResponse"];
@@ -27,9 +27,9 @@ export type ConcentrationAblationResponse = components["schemas"]["Concentration
 
 export type PrivateResearchNoteResponse = components["schemas"]["PrivateResearchNoteResponse"];
 export type PrivateResearchNoteListResponse = components["schemas"]["PrivateResearchNoteListResponse"];
-export type CreatePrivateNoteBody = components["schemas"]["CreatePrivateNoteBody"];
-export type UpdatePrivateNoteBody = components["schemas"]["UpdatePrivateNoteBody"];
-export type DeleteResearchResourceResponse = components["schemas"]["DeleteResearchResourceResponse"];
+export type CreatePrivateNoteRequest = components["schemas"]["CreatePrivateNoteRequest"];
+export type UpdatePrivateNoteRequest = components["schemas"]["UpdatePrivateNoteRequest"];
+export type DeleteResearchResourceResponse = components["schemas"]["DeleteReceipt"];
 
 const MONTH_QUERY_PATTERN = /^(?:(\d{4})|(\d{2}))-(0[1-9]|1[0-2])$/u;
 
@@ -94,7 +94,7 @@ export function getStudyDraft(studyId: string, signal?: AbortSignal): Promise<Re
 }
 
 export function createStudyDraft(
-	body: CreateStudyDraftBody,
+	body: CreateStudyDraftRequest,
 	signal?: AbortSignal,
 ): Promise<ResearchStudyDraftResponse> {
 	return apiClient.post("/api/v1/research/study-drafts", {
@@ -105,7 +105,7 @@ export function createStudyDraft(
 
 export function updateStudyDraft(
 	studyId: string,
-	body: UpdateStudyDraftBody,
+	body: UpdateStudyDraftRequest,
 	signal?: AbortSignal,
 ): Promise<ResearchStudyDraftResponse> {
 	return apiClient.put("/api/v1/research/study-drafts/{study_id}", {
@@ -127,7 +127,7 @@ export function listFalsifiedHypotheses(signal?: AbortSignal): Promise<Falsified
 }
 
 export function createFalsifiedHypothesis(
-	body: CreateFalsifiedHypothesisBody,
+	body: CreateFalsifiedHypothesisRequest,
 	signal?: AbortSignal,
 ): Promise<FalsifiedHypothesisResponse> {
 	return apiClient.post("/api/v1/research/falsified-hypotheses", {
@@ -160,7 +160,7 @@ export function listComparisonEvidences(
 }
 
 export function createComparisonEvidence(
-	body: CreateSavedComparisonEvidenceBody,
+	body: CreateSavedComparisonEvidenceRequest,
 	signal?: AbortSignal,
 ): Promise<SavedComparisonEvidenceResponse> {
 	return apiClient.post("/api/v1/research/comparison-evidences", {
@@ -180,7 +180,7 @@ export function deleteComparisonEvidence(
 }
 
 export function computeFactorConcentrationAblation(
-	body: ConcentrationAblationBody,
+	body: ConcentrationAblationRequest,
 	signal?: AbortSignal,
 ): Promise<ConcentrationAblationResponse> {
 	return apiClient.post("/api/v1/research/factors/concentration-ablation", {
@@ -209,7 +209,7 @@ export function listPrivateNotes(
 }
 
 export function createPrivateNote(
-	body: CreatePrivateNoteBody,
+	body: CreatePrivateNoteRequest,
 	signal?: AbortSignal,
 ): Promise<PrivateResearchNoteResponse> {
 	return apiClient.post("/api/v1/research/private-notes", {
@@ -220,7 +220,7 @@ export function createPrivateNote(
 
 export function updatePrivateNote(
 	noteId: string,
-	body: UpdatePrivateNoteBody,
+	body: UpdatePrivateNoteRequest,
 	signal?: AbortSignal,
 ): Promise<PrivateResearchNoteResponse> {
 	return apiClient.put("/api/v1/research/private-notes/{note_id}", {

@@ -75,7 +75,7 @@ describe("Paper Ergonomics & TWR History Zero Raw IDs (Stage N1C)", () => {
 		const onWorkspaceSelected = vi.fn();
 
 		server.use(
-			http.post("/api/v1/paper/accounts", async ({ request }) => {
+			http.post("/api/v1/portfolio/paper/accounts", async ({ request }) => {
 				const body = (await request.json()) as { account_id: string; name: string };
 				postedAccounts.push(body);
 				return HttpResponse.json(
@@ -95,7 +95,7 @@ describe("Paper Ergonomics & TWR History Zero Raw IDs (Stage N1C)", () => {
 					{ status: 201 },
 				);
 			}),
-			http.post("/api/v1/paper/sessions", async ({ request }) => {
+			http.post("/api/v1/portfolio/paper/sessions", async ({ request }) => {
 				const body = (await request.json()) as { account_id: string; session_id?: string; strategy_id?: string };
 				postedSessions.push(body);
 				return HttpResponse.json(
@@ -151,9 +151,9 @@ describe("Paper Ergonomics & TWR History Zero Raw IDs (Stage N1C)", () => {
 	it("queries Paper TWR history without requiring manual comma-separated canonical version IDs", async () => {
 		let capturedUrl = "";
 		server.use(
-			http.get("/api/v1/paper/sessions/session-auto-1", () => HttpResponse.json({ data: SESSION_READ })),
-			http.get("/api/v1/paper/accounts/paper-auto-1/ledger", () => HttpResponse.json({ data: PAPER_LEDGER })),
-			http.get("/api/v1/paper/accounts/paper-auto-1/history", ({ request }) => {
+			http.get("/api/v1/portfolio/paper/sessions/session-auto-1", () => HttpResponse.json({ data: SESSION_READ })),
+			http.get("/api/v1/portfolio/paper/accounts/paper-auto-1/ledger", () => HttpResponse.json({ data: PAPER_LEDGER })),
+			http.get("/api/v1/portfolio/paper/accounts/paper-auto-1/history", ({ request }) => {
 				capturedUrl = request.url;
 				return HttpResponse.json({
 					data: {

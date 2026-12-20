@@ -25,9 +25,9 @@ router = APIRouter(prefix="/system", tags=["system"])
 
 
 @router.post(
-    "/intraday-cache/prune",
+    "/actions/prune-intraday-cache",
     response_model=APIResponse[IntradayCachePruneResponse],
-    operation_id="system_prune_intraday_cache",
+    operation_id="system_action_prune_intraday_cache",
 )
 @inject
 async def post_system_prune_intraday_cache(

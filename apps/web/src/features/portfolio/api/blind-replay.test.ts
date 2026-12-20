@@ -63,7 +63,7 @@ describe("blind-replay API adapter", () => {
 	it("calls list, create, step, lock, and retry endpoints with anti-peeking contracts", async () => {
 		const controller = new AbortController();
 		server.use(
-			http.get("/api/v1/portfolio/review/blind-replay/sessions", () =>
+			http.get("/api/v1/portfolio/reviews/blind-replay/sessions", () =>
 				HttpResponse.json({
 					data: {
 						sessions: [
@@ -84,10 +84,10 @@ describe("blind-replay API adapter", () => {
 					},
 				}),
 			),
-			http.post("/api/v1/portfolio/review/blind-replay/sessions", () =>
+			http.post("/api/v1/portfolio/reviews/blind-replay/sessions", () =>
 				HttpResponse.json({ data: makeDetail() }, { status: 201 }),
 			),
-			http.post("/api/v1/portfolio/review/blind-replay/sessions/:sessionId/step", async ({ request }) => {
+			http.post("/api/v1/portfolio/reviews/blind-replay/sessions/:sessionId/step", async ({ request }) => {
 				const body = (await request.json()) as { requested_step: number };
 				return HttpResponse.json({
 					data: makeDetail({
@@ -100,7 +100,7 @@ describe("blind-replay API adapter", () => {
 					}),
 				});
 			}),
-			http.post("/api/v1/portfolio/review/blind-replay/sessions/:sessionId/lock", () =>
+			http.post("/api/v1/portfolio/reviews/blind-replay/sessions/:sessionId/lock", () =>
 				HttpResponse.json({
 					data: makeDetail({
 						judgment_caliber: "first_observation",
@@ -137,7 +137,7 @@ describe("blind-replay API adapter", () => {
 					}),
 				}),
 			),
-			http.post("/api/v1/portfolio/review/blind-replay/sessions/:sessionId/retry", () =>
+			http.post("/api/v1/portfolio/reviews/blind-replay/sessions/:sessionId/retry", () =>
 				HttpResponse.json({
 					data: makeDetail({
 						judgment_caliber: "retry_practice",

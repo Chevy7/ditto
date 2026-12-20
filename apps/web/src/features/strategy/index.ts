@@ -1,7 +1,7 @@
 export {
-	type CreateStrategyPortfolioBody,
+	type CreateStrategyPortfolioRequest,
 	createStrategyPortfolio,
-	type DeleteStrategyPortfolioResponse,
+	type DeleteReceipt,
 	deleteStrategyPortfolio,
 	type GenerateNettedSignalsInput,
 	generateStrategyPortfolioNettedSignals,
@@ -11,7 +11,7 @@ export {
 	type MemberSymbolContributionResponse,
 	type NettedSignalItemResponse,
 	type NettedSymbolDetailResponse,
-	type PortfolioMemberBody,
+	type PortfolioMemberRequest,
 	type PortfolioMemberResponse,
 	type PortfolioRebalanceSyncMode,
 	type PortfolioStatus,
@@ -23,7 +23,7 @@ export {
 	type StrategyPortfolioNettedSignalsResponse,
 	type StrategyPortfolioResponse,
 	strategyPortfolioKeys,
-	type UpdateStrategyPortfolioBody,
+	type UpdateStrategyPortfolioRequest,
 	updateStrategyPortfolio,
 } from "./api/strategy-portfolios";
 export {
@@ -37,11 +37,11 @@ export {
 	listStrategiesV3,
 	runStrategyV3FastScreen,
 	runStrategyV3FullBacktest,
+	type StrategyFullBacktestResponse,
 	type StrategyLifecycleStateV3,
-	type StrategyV3DiffResponse,
-	type StrategyV3FullBacktestResponse,
+	type StrategySpecDiffResponse,
+	type StrategySpecResponse,
 	type StrategyV3Recipe,
-	type StrategyV3Response,
 	strategyV3Keys,
 	updateStrategyV3,
 } from "./api/strategy-v3";
@@ -51,5 +51,3 @@ export {
 	StrategyStudioV3Page,
 	type StrategyStudioV3PageProps,
 } from "./components/strategy-studio-v3-page";
-export { useStrategies } from "./hooks/use-strategies";
-export { useStrategyVersions } from "./hooks/use-strategy-versions";

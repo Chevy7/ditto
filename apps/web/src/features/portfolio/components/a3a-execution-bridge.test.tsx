@@ -49,7 +49,7 @@ describe("Stage A3A Execution Bridge UI", () => {
 								signal_date: "2026-10-15",
 								intended_trade_date: "2026-10-15",
 								instrument_id: 1000001,
-								ts_code: "600519.SH",
+								ticker: "600519.SH",
 								name: "贵州茅台",
 								industry: "食品饮料",
 								direction: "buy",
@@ -101,7 +101,7 @@ describe("Stage A3A Execution Bridge UI", () => {
 		const postedEvents: unknown[] = [];
 
 		server.use(
-			http.post("/api/v1/portfolio/accounts/manual-a/reconcile-snapshot", async () =>
+			http.post("/api/v1/portfolio/accounts/manual-a/snapshot-reconciliations", async () =>
 				HttpResponse.json({
 					data: {
 						account_id: "manual-a",
@@ -148,8 +148,9 @@ describe("Stage A3A Execution Bridge UI", () => {
 					},
 				}),
 			),
-			http.post("/api/v1/manual/accounts/manual-a/events", async ({ request }) => {
-				postedEvents.push(await request.json());
+			http.post("/api/v1/portfolio/accounts/manual-a/events", async ({ request }) => {
+				const body = (await request.json()) as Record<string, unknown>;
+				postedEvents.push({ ...body, idempotency_key: request.headers.get("Idempotency-Key") });
 				return HttpResponse.json({ data: { status: "created" } }, { status: 201 });
 			}),
 		);
@@ -234,7 +235,7 @@ describe("Stage A3A Execution Bridge UI", () => {
 								signal_date: "2026-10-15",
 								intended_trade_date: "2026-10-15",
 								instrument_id: 1000001,
-								ts_code: "600519.SH",
+								ticker: "600519.SH",
 								name: "贵州茅台",
 								industry: "食品饮料",
 								direction: "buy",
@@ -258,7 +259,7 @@ describe("Stage A3A Execution Bridge UI", () => {
 								signal_date: "2026-10-15",
 								intended_trade_date: "2026-10-15",
 								instrument_id: 1000002,
-								ts_code: "000001.SZ",
+								ticker: "000001.SZ",
 								name: "平安银行",
 								industry: "银行",
 								direction: "buy",
@@ -282,7 +283,7 @@ describe("Stage A3A Execution Bridge UI", () => {
 								signal_date: "2026-10-15",
 								intended_trade_date: "2026-10-15",
 								instrument_id: 1000003,
-								ts_code: "300750.SZ",
+								ticker: "300750.SZ",
 								name: "宁德时代",
 								industry: "电力设备",
 								direction: "hold",
@@ -306,7 +307,7 @@ describe("Stage A3A Execution Bridge UI", () => {
 								signal_date: "2026-10-15",
 								intended_trade_date: "2026-10-15",
 								instrument_id: 1000004,
-								ts_code: "601318.SH",
+								ticker: "601318.SH",
 								name: "中国平安",
 								industry: "非银金融",
 								direction: "buy",
@@ -386,7 +387,7 @@ describe("Stage A3A Execution Bridge UI", () => {
 		const postedEvents: unknown[] = [];
 
 		server.use(
-			http.post("/api/v1/portfolio/accounts/manual-a/reconcile-snapshot", async () =>
+			http.post("/api/v1/portfolio/accounts/manual-a/snapshot-reconciliations", async () =>
 				HttpResponse.json({
 					data: {
 						account_id: "manual-a",
@@ -437,8 +438,9 @@ describe("Stage A3A Execution Bridge UI", () => {
 					},
 				}),
 			),
-			http.post("/api/v1/manual/accounts/manual-a/events", async ({ request }) => {
-				postedEvents.push(await request.json());
+			http.post("/api/v1/portfolio/accounts/manual-a/events", async ({ request }) => {
+				const body = (await request.json()) as Record<string, unknown>;
+				postedEvents.push({ ...body, idempotency_key: request.headers.get("Idempotency-Key") });
 				return HttpResponse.json({ data: { status: "created" } }, { status: 201 });
 			}),
 		);

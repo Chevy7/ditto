@@ -21,7 +21,7 @@ const SAMPLE_SIGNAL = {
 	signal_date: "2026-10-15",
 	intended_trade_date: "2026-10-16",
 	instrument_id: 1000012,
-	ts_code: "600036.SH",
+	ticker: "600036.SH",
 	name: "招商银行",
 	industry: "银行",
 	direction: "buy" as const,
@@ -90,7 +90,7 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 	it("isolates and clears fillDraft when switching target Manual account or signal date, and highlights active account name", async () => {
 		const postedAccounts: string[] = [];
 		server.use(
-			http.get("/api/v1/manual/accounts", () =>
+			http.get("/api/v1/portfolio/accounts", () =>
 				HttpResponse.json({
 					data: {
 						accounts: [
@@ -126,7 +126,7 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 					},
 				}),
 			),
-			http.post("/api/v1/manual/accounts/:accountId/events", ({ params }) => {
+			http.post("/api/v1/portfolio/accounts/:accountId/events", ({ params }) => {
 				postedAccounts.push(String(params["accountId"]));
 				return HttpResponse.json(
 					{

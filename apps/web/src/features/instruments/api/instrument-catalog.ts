@@ -26,7 +26,7 @@ export type InstrumentCatalogSummaryFilter = Omit<InstrumentCatalogFilter, "limi
 export async function fetchInstrumentCatalogSummary(
 	filter: InstrumentCatalogSummaryFilter = {},
 ): Promise<InstrumentCatalogSummary> {
-	const data = await apiClient.get("/api/v1/metadata/instruments/summary", {
+	const data = await apiClient.get("/api/v1/instruments/summary", {
 		params: {
 			query: {
 				...(filter.assetClass ? { asset_class: filter.assetClass } : {}),
@@ -45,7 +45,7 @@ export async function fetchInstrumentCatalogSummary(
 export async function fetchInstrumentCatalog(filter: InstrumentCatalogFilter = {}): Promise<InstrumentCatalog> {
 	const limit = filter.limit ?? 100;
 	const offset = filter.offset ?? 0;
-	const response = await apiClient.getPayload("/api/v1/metadata/instruments", {
+	const response = await apiClient.getPayload("/api/v1/instruments", {
 		params: {
 			query: {
 				...(filter.assetClass ? { asset_class: filter.assetClass } : {}),

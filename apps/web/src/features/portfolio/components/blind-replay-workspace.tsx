@@ -557,15 +557,15 @@ export function BlindReplayWorkspace({
 								<div className="flex justify-between">
 									<span className="font-sans text-(--text-secondary)">后续自然波动</span>
 									<span>
-										{stepView.revealed_outcome.subsequent_return_pct >= 0 ? "+" : "−"}
-										{Math.abs(stepView.revealed_outcome.subsequent_return_pct).toFixed(2)}%
+										{stepView.revealed_outcome.subsequent_return_rate >= 0 ? "+" : "−"}
+										{(Math.abs(stepView.revealed_outcome.subsequent_return_rate) * 100).toFixed(2)}%
 									</span>
 								</div>
 								<div className="flex justify-between">
 									<span className="font-sans text-(--text-secondary)">按所选决策结果</span>
 									<strong className="text-(--brand-accent)">
-										{stepView.revealed_outcome.action_return_pct >= 0 ? "+" : "−"}
-										{Math.abs(stepView.revealed_outcome.action_return_pct).toFixed(2)}%
+										{stepView.revealed_outcome.action_return_rate >= 0 ? "+" : "−"}
+										{(Math.abs(stepView.revealed_outcome.action_return_rate) * 100).toFixed(2)}%
 									</strong>
 								</div>
 							</div>

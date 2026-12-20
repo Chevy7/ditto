@@ -1113,12 +1113,12 @@ function WatchlistQuoteCell({
 		<span className={`${QUOTE_CELL_WIDTH_CLASS} flex items-baseline justify-end gap-3`}>
 			{liveQuote && (
 				<span
-					data-testid={`watchlist-live-quote-${liveQuote.instrument_id ?? liveQuote.ts_code}`}
+					data-testid={`watchlist-live-quote-${liveQuote.instrument_id ?? liveQuote.ticker}`}
 					className="rounded-(--radius-2) bg-(--surface-canvas) px-1.5 py-0.5 font-data text-xs tabular-nums text-(--brand-accent)"
 				>
 					实时 {liveQuote.last_price.toFixed(2)}
-					{liveQuote.change_pct != null
-						? ` ${liveQuote.change_pct > 0 ? "+" : liveQuote.change_pct < 0 ? "−" : ""}${Math.abs(liveQuote.change_pct).toFixed(2)}%`
+					{liveQuote.change_rate != null
+						? ` ${liveQuote.change_rate > 0 ? "+" : liveQuote.change_rate < 0 ? "−" : ""}${(Math.abs(liveQuote.change_rate) * 100).toFixed(2)}%`
 						: ""}
 				</span>
 			)}
@@ -1137,7 +1137,7 @@ function WatchlistQuoteCell({
 			>
 				{item.change == null
 					? "—"
-					: `${formatSigned(item.change)}${item.change_pct == null ? "" : ` (${formatSigned(item.change_pct * 100)}%)`}`}
+					: `${formatSigned(item.change)}${item.change_rate == null ? "" : ` (${formatSigned(item.change_rate * 100)}%)`}`}
 			</span>
 			<span
 				data-quote-field="date"

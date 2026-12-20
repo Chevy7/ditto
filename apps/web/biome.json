@@ -73,12 +73,7 @@
 	},
 	"overrides": [
 		{
-			"includes": [
-				"src/routeTree.gen.ts",
-				"src/types/api.d.ts",
-				"src/api/generated/schema.d.ts",
-				"src/api/generated/operation-contracts.ts"
-			],
+			"includes": ["src/routeTree.gen.ts", "src/api/generated/schema.d.ts", "src/api/generated/operation-contracts.ts"],
 			"linter": {
 				"enabled": false
 			},

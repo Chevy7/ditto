@@ -22,14 +22,16 @@ from ditto_application.queries.signals import (
     SignalsQueryFacade,
     Size1RQueryRequest,
 )
+from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Query, status
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
+from ditto_apps.api.query_clock import clock_daily_end_bound
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.signals import (
-    PreTrade1RBody,
+    PreTrade1RRequest,
     PreTrade1RResponse,
-    RecordSignalVetoBody,
+    RecordSignalVetoRequest,
     SignalVetoListResponse,
     SignalVetoResponse,
     TodaySignalsResponse,
@@ -42,9 +44,9 @@ def _raise_signals_error(exc: Exception) -> Never:
     if isinstance(exc, AppNotFoundError):
         raise NotFoundError(str(exc)) from exc
     code = (
-        str(exc.details.get("code", "SIGNALS_V2_INVALID"))
+        str(exc.details.get("code", "SIGNALS_INVALID"))
         if isinstance(exc, (AppQueryError, AppCommandError))
-        else "SIGNALS_V2_INVALID"
+        else "SIGNALS_INVALID"
     )
     raise UnprocessableEntityError(str(exc), error_code=code) from exc
 
@@ -58,15 +60,17 @@ def _raise_signals_error(exc: Exception) -> Never:
 async def get_today_signals(
     signal_date: Annotated[date, Query(description="信号生成交易日 (YYYY-MM-DD)")],
     query: Annotated[SignalsQueryFacade, FromComponent()],
+    phase: Annotated[QueryPhase, Query(description="日内时相")] = "POST_CLOSE",
     manual_account_id: Annotated[str | None, Query(min_length=1)] = None,
     paper_account_id: Annotated[str | None, Query(min_length=1)] = None,
     strategy_id: Annotated[str | None, Query(min_length=1)] = None,
 ) -> APIResponse[TodaySignalsResponse]:
     """Return Active strategy target signals vs Paper/Manual holdings & minefields."""
+    effective_signal_date = clock_daily_end_bound(signal_date, phase)
     try:
         view = await asyncio.to_thread(
             query.get_today_signals,
-            signal_date=signal_date,
+            signal_date=effective_signal_date,
             manual_account_id=manual_account_id,
             paper_account_id=paper_account_id,
             strategy_id=strategy_id,
@@ -86,7 +90,7 @@ async def get_today_signals(
 )
 @inject
 async def size_pre_trade_1r(
-    body: PreTrade1RBody,
+    body: PreTrade1RRequest,
     query: Annotated[SignalsQueryFacade, FromComponent()],
 ) -> APIResponse[PreTrade1RResponse]:
     """Compute pre-trade 1R position size with 100/200 lot floor & SW L1 weight."""
@@ -95,11 +99,11 @@ async def size_pre_trade_1r(
             query.size_pre_trade_1r,
             Size1RQueryRequest(
                 total_capital=body.total_capital,
-                risk_pct=body.risk_pct,
+                risk_pct=body.risk_rate,
                 entry_price=body.entry_price,
                 stop_price=body.stop_price,
                 instrument_id=body.instrument_id,
-                instrument_code=body.instrument_code,
+                instrument_code=body.ticker,
                 board=body.board,
                 target_price=body.target_price,
                 available_cash=body.available_cash,
@@ -121,7 +125,7 @@ async def size_pre_trade_1r(
 )
 @inject
 async def record_signal_veto(
-    body: RecordSignalVetoBody,
+    body: RecordSignalVetoRequest,
     handler: Annotated[SignalVetoCommandHandler, FromComponent()],
 ) -> APIResponse[SignalVetoResponse]:
     """Persist user PA/ICT/Wyckoff signal veto for Review Cockpit Veto Alpha."""
@@ -137,7 +141,7 @@ async def record_signal_veto(
                 signal_weight=body.signal_weight,
                 reference_price=body.reference_price,
                 veto_reason_code=body.veto_reason_code,
-                ts_code=body.ts_code,
+                ts_code=body.ticker,
                 veto_tags=tuple(body.veto_tags),
                 note=body.note,
                 account_id=body.account_id,
@@ -166,7 +170,7 @@ async def list_signal_vetoes(
     if start_date is not None and end_date is not None and end_date < start_date:
         raise UnprocessableEntityError(
             "end_date cannot precede start_date",
-            error_code="SIGNALS_V2_INVALID",
+            error_code="SIGNALS_INVALID",
         )
     try:
         rows = await asyncio.to_thread(
@@ -180,7 +184,8 @@ async def list_signal_vetoes(
     except (AppError, ValueError) as exc:
         _raise_signals_error(exc)
     return APIResponse(
+        read_semantics="latest_available",
         data=SignalVetoListResponse(
             vetoes=tuple(SignalVetoResponse.model_validate(r) for r in rows)
-        )
+        ),
     )

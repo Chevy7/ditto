@@ -105,7 +105,7 @@ export function InstrumentMetaStrip({ id, observeDate }: InstrumentMetaStripProp
 				? risk.latest_close
 				: null;
 	const displayChangePct =
-		liveQuote?.change_pct != null && Number.isFinite(liveQuote.change_pct) ? liveQuote.change_pct / 100 : null;
+		liveQuote?.change_rate != null && Number.isFinite(liveQuote.change_rate) ? liveQuote.change_rate : null;
 	const displayPriceParts = displayPrice !== null ? splitCurrencyParts(displayPrice, { digits: 2 }) : null;
 
 	return (

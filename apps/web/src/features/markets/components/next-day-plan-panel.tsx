@@ -23,7 +23,7 @@ const FIELD_CLASS =
 	"w-full rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-app) px-3 text-xs focus-visible:outline-2 focus-visible:outline-(--border-focus) focus-visible:outline-offset-2";
 const TEXTAREA_CLASS = `${FIELD_CLASS} resize-none py-2`;
 
-// 与服务端 DTO 同一格式合同（CreateNextDayPlanBody.source_judgment_id）：
+// 与服务端 DTO 同一格式合同（CreateNextDayPlanRequest.source_judgment_id）：
 // 不满足该格式的 ?judgment= 参数视为无来源——不展示、不随保存提交。
 const SOURCE_JUDGMENT_PATTERN = /^research-judgment:sha256:[0-9a-f]{64}$/u;
 // 与服务端复盘身份同一格式合同（AccountReviewResponse.review_id）：

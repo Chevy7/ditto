@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "./errors";
-import { createApiClient, mediaTypeSatisfiesContract, preserveExactJson } from "./transport";
+import { createApiClient, mediaTypeSatisfiesContract } from "./transport";
 
 describe("typed API transport", () => {
 	it("unwraps the generated API envelope and serializes generated parameters", async () => {
@@ -17,11 +17,11 @@ describe("typed API transport", () => {
 			fetcher,
 		});
 
-		await expect(client.get("/api/v1/strategies", { params: { query: { limit: 10, offset: 0 } } })).resolves.toEqual(
-			[],
-		);
+		await expect(
+			client.get("/api/v1/backtests/runs", { params: { query: { limit: 10, offset: 0 } } }),
+		).resolves.toEqual([]);
 		const request = fetcher.mock.calls[0]?.[0];
-		expect(request?.url).toBe("http://127.0.0.1:8000/api/v1/strategies?limit=10&offset=0");
+		expect(request?.url).toBe("http://127.0.0.1:8000/api/v1/backtests/runs?limit=10&offset=0");
 		expect(request?.headers.get("X-Ditto-API-Contract-Version")).toBe("v1");
 	});
 
@@ -43,7 +43,7 @@ describe("typed API transport", () => {
 			fetcher,
 		});
 
-		const error = await client.get("/api/v1/status").catch((reason: unknown) => reason);
+		const error = await client.get("/api/v1/system/status").catch((reason: unknown) => reason);
 		expect(error).toBeInstanceOf(ApiError);
 		expect(error).toMatchObject({ status: 422, errorCode: "VALIDATION_ERROR", requestId: "request-1" });
 	});
@@ -70,7 +70,7 @@ describe("typed API transport", () => {
 			fetcher,
 		});
 
-		const error = await client.get("/api/v1/status").catch((reason: unknown) => reason);
+		const error = await client.get("/api/v1/system/status").catch((reason: unknown) => reason);
 
 		expect(error).toBeInstanceOf(ApiError);
 		expect(error).toMatchObject({
@@ -96,7 +96,7 @@ describe("typed API transport", () => {
 			fetcher,
 		});
 
-		await expect(client.get("/api/v1/status")).rejects.toMatchObject({ status: 500, message: "HTTP 500" });
+		await expect(client.get("/api/v1/system/status")).rejects.toMatchObject({ status: 500, message: "HTTP 500" });
 	});
 
 	it("rejects empty or undeclared success responses for the exact operation", async () => {
@@ -110,11 +110,11 @@ describe("typed API transport", () => {
 			fetcher,
 		});
 
-		await expect(client.get("/api/v1/status")).rejects.toMatchObject({
+		await expect(client.get("/api/v1/system/status")).rejects.toMatchObject({
 			errorCode: "API_CONTRACT_MISMATCH",
 			message: expect.stringMatching(/media type <missing>/u),
 		});
-		await expect(client.get("/api/v1/status")).rejects.toThrow(/status 204 is not declared/u);
+		await expect(client.get("/api/v1/system/status")).rejects.toThrow(/status 204 is not declared/u);
 	});
 
 	it("rejects a response media type that drifts from the declared operation", async () => {
@@ -130,7 +130,7 @@ describe("typed API transport", () => {
 			fetcher,
 		});
 
-		await expect(client.get("/api/v1/status")).rejects.toMatchObject({
+		await expect(client.get("/api/v1/system/status")).rejects.toMatchObject({
 			name: "ApiError",
 			errorCode: "API_CONTRACT_MISMATCH",
 			status: 200,
@@ -159,7 +159,7 @@ describe("typed API transport", () => {
 			fetcher,
 		});
 
-		await expect(client.get("/api/v1/status", unsafeInit as never)).rejects.toThrow(/request option/u);
+		await expect(client.get("/api/v1/system/status", unsafeInit as never)).rejects.toThrow(/request option/u);
 		expect(fetcher).not.toHaveBeenCalled();
 	});
 
@@ -176,7 +176,7 @@ describe("typed API transport", () => {
 		});
 
 		await expect(
-			client.get("/api/v1/status", {
+			client.get("/api/v1/system/status", {
 				params: { header: new Headers({ "X-Ditto-API-Contract-Version": "v2" }) },
 			} as never),
 		).rejects.toThrow(/plain object|transport-owned/u);
@@ -192,7 +192,7 @@ describe("typed API transport", () => {
 		});
 		const query = { limit: 10, offset: 0, undeclared: "sentinel" };
 
-		await expect(client.get("/api/v1/strategies", { params: { query } })).rejects.toThrow(/undeclared.*query/u);
+		await expect(client.get("/api/v1/backtests/runs", { params: { query } })).rejects.toThrow(/undeclared.*query/u);
 		expect(fetcher).not.toHaveBeenCalled();
 	});
 
@@ -205,7 +205,7 @@ describe("typed API transport", () => {
 		});
 
 		await expect(
-			client.post("/api/v1/strategies", {
+			client.post("/api/v1/backtests/runs", {
 				body: {},
 				params: { header: { "Idempotency-Key": "first", "idempotency-key": "second" } },
 			} as never),
@@ -213,42 +213,11 @@ describe("typed API transport", () => {
 		expect(fetcher).not.toHaveBeenCalled();
 	});
 
-	it("snapshots each request field once and rejects accessor-based exact JSON substitution", async () => {
-		const signedBody = { amount: 1 };
-		const unsignedBody = { amount: 2 };
-		const exactJson = preserveExactJson(signedBody, '{"amount":1.0}');
-		let reads = 0;
-		const unsafeInit: Record<string, unknown> = {
-			exactJson,
-			params: { path: { strategy_id: "strategy-1", version: 1 } },
-		};
-		Object.defineProperty(unsafeInit, "body", {
-			enumerable: true,
-			get() {
-				reads += 1;
-				return reads === 1 ? unsignedBody : signedBody;
-			},
-		});
-		const fetcher = vi.fn<(request: Request) => Promise<Response>>().mockResolvedValue(Response.json({ data: {} }));
-		const client = createApiClient({
-			apiBaseUrl: "http://127.0.0.1:8000",
-			apiContractVersion: "v1",
-			fetcher,
-		});
-
-		await expect(
-			client.post("/api/v1/strategies/{strategy_id}/versions/{version}/validate", unsafeInit as never),
-		).rejects.toThrow(/accessor|semantically identical/u);
-		expect(fetcher).not.toHaveBeenCalled();
-	});
-
 	it("owns Accept negotiation and refuses automatic redirects", async () => {
 		const requests: Request[] = [];
 		const fetcher = vi.fn<(request: Request) => Promise<Response>>(async (request) => {
 			requests.push(request);
-			return request.headers.get("Accept") === "text/event-stream"
-				? Response.json({ error_code: "UNAVAILABLE", detail: "no stream" }, { status: 503 })
-				: Response.json({ status: "running" });
+			return Response.json({ status: "running" });
 		});
 		const client = createApiClient({
 			apiBaseUrl: "http://127.0.0.1:8000",
@@ -256,13 +225,10 @@ describe("typed API transport", () => {
 			fetcher,
 		});
 
-		await client.get("/api/v1/status");
-		const stream = await client.getEventStream("/api/v1/status" as never);
-		expect(stream.status).toBe(503);
+		await client.get("/api/v1/system/status");
 
 		expect(requests[0]?.headers.get("Accept")).toBe("application/json");
-		expect(requests[1]?.headers.get("Accept")).toBe("text/event-stream");
-		expect(requests.map((request) => request.redirect)).toEqual(["error", "error"]);
+		expect(requests.map((request) => request.redirect)).toEqual(["error"]);
 	});
 
 	it("accepts only media types that satisfy the declared essence and parameters", () => {
@@ -272,26 +238,6 @@ describe("typed API transport", () => {
 		expect(mediaTypeSatisfiesContract("text/plain", "text/plain;charset=utf-8")).toBe(false);
 		expect(mediaTypeSatisfiesContract("application/problem+json", "application/*")).toBe(true);
 		expect(mediaTypeSatisfiesContract("not a media type", "*/*")).toBe(false);
-	});
-
-	it("permits an exact JSON spelling only when it remains bound and semantically identical", async () => {
-		const body = { amount: 1, nested: { enabled: true } };
-		const exactJson = preserveExactJson(body, '{"nested":{"enabled":true},"amount":1.0}');
-		expect(exactJson.text).toContain("1.0");
-		expect(() => preserveExactJson(body, '{"amount":2,"nested":{"enabled":true}}')).toThrow(/semantically identical/u);
-		expect(() => preserveExactJson({ identity: 9_007_199_254_740_992 }, '{"identity":9007199254740993}')).toThrow(
-			/unsafe integer/u,
-		);
-
-		const fetcher = vi.fn<(request: Request) => Promise<Response>>();
-		const client = createApiClient({
-			apiBaseUrl: "http://127.0.0.1:8000",
-			apiContractVersion: "v1",
-			fetcher,
-		});
-		body.amount = 2;
-		await expect(client.get("/api/v1/status", { body, exactJson } as never)).rejects.toThrow(/semantically identical/u);
-		expect(fetcher).not.toHaveBeenCalled();
 	});
 
 	it("uses the declared default response only for an undeclared error status", async () => {
@@ -304,7 +250,7 @@ describe("typed API transport", () => {
 			fetcher,
 		});
 
-		await expect(client.get("/api/v1/status")).rejects.toMatchObject({
+		await expect(client.get("/api/v1/system/status")).rejects.toMatchObject({
 			name: "ApiError",
 			errorCode: "TEAPOT",
 			status: 418,
@@ -334,7 +280,7 @@ describe("typed API transport", () => {
 			timeoutMs: 25,
 		});
 
-		const request = client.get("/api/v1/status");
+		const request = client.get("/api/v1/system/status");
 		const assertion = expect(request).rejects.toMatchObject({ name: "ApiTimeoutError", timeoutMs: 25 });
 		await vi.advanceTimersByTimeAsync(25);
 		await assertion;
@@ -351,7 +297,7 @@ describe("typed API transport", () => {
 		const controller = new AbortController();
 		controller.abort(new DOMException("caller stopped", "AbortError"));
 
-		await expect(client.get("/api/v1/status", { signal: controller.signal })).rejects.toMatchObject({
+		await expect(client.get("/api/v1/system/status", { signal: controller.signal })).rejects.toMatchObject({
 			name: "AbortError",
 		});
 		expect(fetcher).not.toHaveBeenCalled();
@@ -377,7 +323,7 @@ describe("typed API transport", () => {
 			fetcher,
 			timeoutMs: 25,
 		});
-		const request = client.get("/api/v1/status");
+		const request = client.get("/api/v1/system/status");
 		const observed = Promise.race([
 			request.catch((error: unknown) => error),
 			new Promise<"still-pending">((resolve) => setTimeout(() => resolve("still-pending"), 50)),
@@ -414,7 +360,7 @@ describe("typed API transport", () => {
 			fetcher,
 		});
 		const controller = new AbortController();
-		const pending = client.get("/api/v1/status", { signal: controller.signal });
+		const pending = client.get("/api/v1/system/status", { signal: controller.signal });
 		await headersArrived;
 		await Promise.resolve();
 
@@ -454,11 +400,112 @@ describe("typed API transport", () => {
 			timeoutMs: 25,
 		});
 
-		const request = client.get("/api/v1/status", { timeoutMs: 120 });
+		const request = client.get("/api/v1/system/status", { timeoutMs: 120 });
 		await vi.advanceTimersByTimeAsync(70);
 		expect(await request).toEqual({ status: "ok" });
 
-		await expect(client.get("/api/v1/status", { timeoutMs: 0 })).rejects.toThrow(/positive finite/u);
+		await expect(client.get("/api/v1/system/status", { timeoutMs: 0 })).rejects.toThrow(/positive finite/u);
 		vi.useRealTimers();
+	});
+
+	it("parses RFC 9457 validation errors and X-Request-ID/X-Trace-ID headers", async () => {
+		const fetcher = vi.fn<(request: Request) => Promise<Response>>().mockResolvedValue(
+			Response.json(
+				{
+					status_code: 422,
+					error: "VALIDATION_ERROR",
+					error_code: "VALIDATION_ERROR",
+					detail: "Request validation failed",
+					errors: [{ pointer: "/body/initial_cash", code: "greater_than", detail: "Input should be greater than 0" }],
+					request_id: "req-rfc9457",
+					trace_id: "trace-rfc9457",
+					timestamp: "2026-12-21T00:00:00Z",
+				},
+				{
+					status: 422,
+					headers: {
+						"X-Request-ID": "req-rfc9457",
+						"X-Trace-ID": "trace-rfc9457",
+					},
+				},
+			),
+		);
+		const client = createApiClient({
+			apiBaseUrl: "http://127.0.0.1:8000",
+			apiContractVersion: "v1",
+			fetcher,
+		});
+
+		const error = await client.get("/api/v1/system/status").catch((reason: unknown) => reason);
+		expect(error).toBeInstanceOf(ApiError);
+		expect(error).toMatchObject({
+			status: 422,
+			errorCode: "VALIDATION_ERROR",
+			requestId: "req-rfc9457",
+			traceId: "trace-rfc9457",
+			validationIssues: [
+				{
+					pointer: "/body/initial_cash",
+					location: ["body", "initial_cash"],
+					code: "greater_than",
+					type: "greater_than",
+					message: "Input should be greater than 0",
+				},
+			],
+		});
+	});
+
+	it("normalizes RFC 6901 hash/dot pointers, ignores malformed items, and falls back to response trace headers", async () => {
+		const fetcher = vi.fn<(request: Request) => Promise<Response>>().mockResolvedValue(
+			Response.json(
+				{
+					status_code: 422,
+					error: "VALIDATION_ERROR",
+					error_code: "VALIDATION_ERROR",
+					detail: "Validation failed",
+					errors: [
+						null,
+						{ pointer: "#/missing_code" },
+						{ pointer: "#", code: "ROOT_ERROR", detail: "root invalid" },
+						{ pointer: "#/items/0/tag~1name~0v1", code: "BAD_ITEM", detail: "bad element" },
+						{ pointer: "query.as_of_date.0", code: "INVALID_DATE", detail: "invalid date" },
+					],
+				},
+				{
+					status: 422,
+					headers: {
+						"X-Request-ID": "hdr-req-1",
+						"X-Trace-ID": "hdr-trace-1",
+					},
+				},
+			),
+		);
+		const client = createApiClient({
+			apiBaseUrl: "http://127.0.0.1:8000",
+			apiContractVersion: "v1",
+			fetcher,
+		});
+
+		const error = await client.get("/api/v1/system/status").catch((reason: unknown) => reason);
+		expect(error).toBeInstanceOf(ApiError);
+		expect(error).toMatchObject({
+			requestId: "hdr-req-1",
+			traceId: "hdr-trace-1",
+			validationIssues: [
+				{ pointer: "#", location: [], code: "ROOT_ERROR", detail: "root invalid" },
+				{
+					pointer: "#/items/0/tag~1name~0v1",
+					location: ["items", 0, "tag/name~v1"],
+					code: "BAD_ITEM",
+					detail: "bad element",
+				},
+				{
+					pointer: "query.as_of_date.0",
+					location: ["query", "as_of_date", 0],
+					code: "INVALID_DATE",
+					detail: "invalid date",
+				},
+			],
+		});
 	});
 });

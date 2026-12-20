@@ -114,14 +114,14 @@ class LiveQuoteItemResponse(BaseModel):
     model_config = _RESP_CFG
 
     instrument_id: int | None = None
-    ts_code: str
+    ticker: str
     name: str
     last_price: float
     pre_close: float
     open_price: float
     high_price: float
     low_price: float
-    change_pct: float | None = None
+    change_rate: float | None = None
     volume_shares: float
     amount_cny: float
     inside_dish_shares: float
@@ -273,7 +273,7 @@ class IntradayBarsResponseModel(BaseModel):
     model_config = _RESP_CFG
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     period: IntradayPeriodLiteral
     adjustment: IntradayAdjustmentLiteral
@@ -336,7 +336,7 @@ class SessionVolumeProfileResponse(BaseModel):
     vpoc_price: float | None = None
     vah_price: float | None = None
     val_price: float | None = None
-    value_area_pct: float
+    value_area_ratio: float
     tick_count: int
     bins: list[VolumeProfileBinResponse] = Field(default_factory=list)
 
@@ -347,7 +347,7 @@ class IntradayVolumeProfileResponse(BaseModel):
     model_config = _RESP_CFG
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     trade_date: str
     freshness_semantics: IntradayFreshnessSemanticsLiteral
@@ -416,7 +416,7 @@ class LiveMicrostructureAuctionSummaryResponse(BaseModel):
     open_price: float | None = None
     open_volume_shares: float | None = None
     open_amount_cny: float | None = None
-    open_change_pct: float | None = None
+    open_change_rate: float | None = None
     scale_normalized: float
     frozen: bool
 
@@ -427,11 +427,11 @@ class LiveMicrostructureItemResponse(BaseModel):
     model_config = _RESP_CFG
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     last_price: float
     pre_close: float
-    change_pct: float | None = None
+    change_rate: float | None = None
     buy_levels: list[DepthLevelResponse] = Field(default_factory=list)
     sell_levels: list[DepthLevelResponse] = Field(default_factory=list)
     spread_bps: float | None = None
@@ -504,7 +504,7 @@ class TradeIntradayTcaResponse(BaseModel):
 
     trade_id: str
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     trade_date: str
     side: Literal["buy", "sell"]
@@ -527,10 +527,10 @@ class TradeIntradayTcaResponse(BaseModel):
     price_diff_bps: float | None = None
     fees_bps: float | None = None
     net_excess_bps: float | None = None
-    fill_day_range_pct: float | None = None
+    fill_day_range_ratio: float | None = None
     fill_va_position: Literal["below_val", "inside_va", "above_vah", "unavailable"]
-    t0_lockin_mae_pct: float | None = None
-    t0_lockin_mfe_pct: float | None = None
+    t0_lockin_mae_rate: float | None = None
+    t0_lockin_mfe_rate: float | None = None
     t0_lockin_mae_r: float | None = None
     t0_lockin_mfe_r: float | None = None
 
@@ -566,8 +566,8 @@ class IntradayTcaResponse(BaseModel):
     total_price_diff_cny: float
     total_fees_cny: float
     total_net_excess_cny: float
-    avg_t0_lockin_mae_pct: float | None = None
-    avg_t0_lockin_mfe_pct: float | None = None
+    avg_t0_lockin_mae_rate: float | None = None
+    avg_t0_lockin_mfe_rate: float | None = None
     avg_t0_lockin_mae_r: float | None = None
     avg_t0_lockin_mfe_r: float | None = None
     t0_lockin_sample_count: int
@@ -606,7 +606,7 @@ class PreOpenCheckItemResponse(BaseModel):
     model_config = _RESP_CFG
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     side: Literal["buy", "sell"]
     planned_order_cny: float | None = None
@@ -616,11 +616,11 @@ class PreOpenCheckItemResponse(BaseModel):
     atr_20: float | None = None
     adv_20_shares: float | None = None
     verdict: PrecheckVerdictLiteral
-    gap_pct: float | None = None
+    gap_rate: float | None = None
     gap_atr: float | None = None
     auction_vol_ratio: float | None = None
     auction_trend_0920_0925: Literal["rising", "falling", "flat", "unavailable"]
-    auction_price_change_0920_0925_pct: float | None = None
+    auction_price_change_0920_0925_rate: float | None = None
     auction_unmatched_bias: Literal[
         "buy_imbalance", "sell_imbalance", "balanced", "unavailable"
     ]

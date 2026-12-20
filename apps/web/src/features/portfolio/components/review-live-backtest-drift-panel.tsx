@@ -312,7 +312,7 @@ export function ReviewLiveBacktestDriftPanel({ drift }: ReviewLiveBacktestDriftP
 										{report.trade_mismatches.map((m) => (
 											<tr key={`${m.trade_date}-${m.instrument_id}-${m.side}-${m.cause}`}>
 												<td className="px-2 py-1">
-													<div className="font-medium text-(--color-foreground)">{m.ts_code}</div>
+													<div className="font-medium text-(--color-foreground)">{m.ticker}</div>
 													<div className="text-(--color-foreground-tertiary)">{m.trade_date}</div>
 												</td>
 												<td className="px-2 py-1 font-sans">

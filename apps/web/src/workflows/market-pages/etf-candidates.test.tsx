@@ -17,10 +17,10 @@ function wrapper() {
 it("selects a real ETF entity and exposes asynchronous NAV and missing evidence", async () => {
 	const user = userEvent.setup();
 	server.use(
-		http.get("/api/v1/metadata/etf-reference-snapshots", () =>
+		http.get("/api/v1/markets/etf-reference-snapshots", () =>
 			HttpResponse.json({ data: ["snapshot:recorded:etf:one"] }),
 		),
-		http.get("/api/v1/metadata/etf-candidates", ({ request }) => {
+		http.get("/api/v1/markets/etf-candidates", ({ request }) => {
 			const exposure = new URL(request.url).searchParams.get("exposure");
 			const price = {
 				value: 1.2,
@@ -55,12 +55,12 @@ it("selects a real ETF entity and exposes asynchronous NAV and missing evidence"
 										status: "unavailable",
 										reason: "currency_or_benchmark_mismatch",
 										sample_count: 252,
-										tracking_deviation_pct: null,
-										tracking_error_pct: null,
-										start: "2025-10-01",
-										end: "2026-09-30",
+										tracking_deviation_rate: null,
+										tracking_error_rate: null,
+										start_date: "2025-10-01",
+										end_date: "2026-09-30",
 										currency: null,
-										benchmark_id: "NDX",
+										benchmark_code: "NDX",
 										source_snapshot_id: "snapshot:recorded:etf:one",
 										calendar_snapshot_ids: ["snapshot:recorded:calendar:one"],
 										method: "252 aligned daily returns",

@@ -50,7 +50,7 @@ class ResearchJudgmentSummaryResponse(BaseModel):
     pinned_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
-class CreateResearchJudgmentBody(BaseModel):
+class CreateResearchJudgmentRequest(BaseModel):
     """User record of one comparison conclusion with optional follow-up entry."""
 
     model_config = ConfigDict(extra="forbid")
@@ -69,7 +69,7 @@ class CreateResearchJudgmentBody(BaseModel):
 
 
 __all__ = [
-    "CreateResearchJudgmentBody",
+    "CreateResearchJudgmentRequest",
     "ResearchJudgmentResponse",
     "ResearchJudgmentSummaryResponse",
 ]

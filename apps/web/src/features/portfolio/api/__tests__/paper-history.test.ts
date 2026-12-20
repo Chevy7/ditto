@@ -102,7 +102,7 @@ describe("paper history API", () => {
 
 		const request = capturedRequest(fetchMock.mock.calls);
 		const url = new URL(request.url);
-		expect(url.pathname).toBe("/api/v1/paper/accounts/paper-main/history");
+		expect(url.pathname).toBe("/api/v1/portfolio/paper/accounts/paper-main/history");
 		expect(url.searchParams.get("session_id")).toBe("paper-session-1");
 		expect(url.searchParams.get("ledger_event_count")).toBe("3");
 		expect(url.searchParams.get("ledger_hash")).toBe("account-ledger:sha256:abc");
@@ -143,5 +143,35 @@ describe("paper history API", () => {
 	it("fails closed on a malformed payload", async () => {
 		vi.stubGlobal("fetch", stubFetch({ segments: "not-a-list" }));
 		await expect(fetchPaperAccountHistory("paper-main", identity)).rejects.toThrow();
+	});
+
+	it("forwards explicit phase and omits data_version_ids when empty", async () => {
+		const fetchMock = stubFetch(historyPayload({ data_version_ids: ["server-resolved-gen"] }));
+		vi.stubGlobal("fetch", fetchMock);
+
+		await fetchPaperAccountHistory("paper-main", {
+			...identity,
+			phase: "PRE_OPEN",
+			data_version_ids: [],
+		});
+
+		const url = new URL(capturedRequest(fetchMock.mock.calls).url);
+		expect(url.searchParams.get("as_of_date")).toBe("2026-03-04");
+		expect(url.searchParams.get("phase")).toBe("PRE_OPEN");
+		expect(url.searchParams.getAll("data_version_ids")).toEqual([]);
+	});
+
+	it("forwards explicit as_of_date without phase", async () => {
+		const fetchMock = stubFetch(historyPayload());
+		vi.stubGlobal("fetch", fetchMock);
+
+		await fetchPaperAccountHistory("paper-main", {
+			...identity,
+			as_of_date: "2026-03-03",
+		});
+
+		const url = new URL(capturedRequest(fetchMock.mock.calls).url);
+		expect(url.searchParams.get("as_of_date")).toBe("2026-03-03");
+		expect(url.searchParams.get("phase")).toBeNull();
 	});
 });

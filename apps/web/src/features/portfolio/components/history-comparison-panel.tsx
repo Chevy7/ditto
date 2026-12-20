@@ -108,8 +108,6 @@ function restoredIdentity(): HistoryComparisonIdentity | null {
 			"manual_account_id",
 			"start_date",
 			"end_date",
-			"knowledge_cutoff",
-			"publication_cutoff",
 		];
 		if (required.some((field) => typeof record[field] !== "string" || !record[field])) return null;
 		if (
@@ -457,11 +455,11 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 
 	const [startDate, setStartDate] = useState(restored?.start_date ?? "");
 	const [endDate, setEndDate] = useState(restored?.end_date ?? "");
-	const [cutoff, setCutoff] = useState(restored?.knowledge_cutoff ?? new Date().toISOString());
+	const [cutoff, setCutoff] = useState(restored?.as_of_date ?? new Date().toISOString().slice(0, 10));
 	const [capitalText, setCapitalText] = useState(String(restored?.model_initial_capital ?? 100000));
 	const [versionsText, setVersionsText] = useState(restored?.data_version_ids.join(",") ?? "");
 	const [artifactsText, setArtifactsText] = useState(restored?.model_artifact_ids?.join(",") ?? "");
-	const [benchmarkText, setBenchmarkText] = useState(restored?.benchmark_symbol ?? "");
+	const [benchmarkText, setBenchmarkText] = useState(restored?.benchmark_code ?? "");
 	const [identity, setIdentity] = useState<HistoryComparisonIdentity | null>(restored);
 	const [pinnedPaper, setPinnedPaper] = useState<PinnedLedgerRevision | null>(
 		restoredPin(restored?.paper_ledger_event_count, restored?.paper_ledger_hash),
@@ -561,8 +559,8 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 				start_date: "",
 				end_date: "",
 				model_initial_capital: 0,
-				knowledge_cutoff: "",
-				publication_cutoff: "",
+				as_of_date: null,
+				phase: "POST_CLOSE",
 				data_version_ids: [],
 			},
 		),
@@ -800,8 +798,8 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 								start_date: startDate,
 								end_date: endDate,
 								model_initial_capital: capital,
-								knowledge_cutoff: cutoff,
-								publication_cutoff: cutoff,
+								as_of_date: cutoff.slice(0, 10) || endDate,
+								phase: "POST_CLOSE",
 								data_version_ids: [...snapshots],
 								...(artifactIds.length > 0 ? { model_artifact_ids: [...artifactIds] } : {}),
 								...(etfAllocationId
@@ -809,7 +807,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 									: {}),
 								...pinnedRevisionParams(pinnedPaper, pinnedManual),
 								...(benchmarkText.trim() !== ""
-									? { benchmark_symbol: benchmarkText.trim(), benchmark_type: "price" }
+									? { benchmark_code: benchmarkText.trim(), benchmark_type: "price" }
 									: {}),
 							};
 							setIdentity(next);

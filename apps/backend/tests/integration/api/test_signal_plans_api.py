@@ -185,7 +185,7 @@ def test_openapi_mounts_all_12_n3a_operation_ids() -> None:
     plan_base = f"{base}/signal-plans/{{plan_id}}"
     expected = {
         "portfolio_signals_batch_simulate": f"{base}/signals/batch-simulate",
-        "portfolio_signals_veto_preview": f"{base}/signals/veto-preview",
+        "portfolio_signals_preview_veto": f"{base}/signals/veto/preview",
         "portfolio_list_signal_plans": f"{base}/signal-plans",
         "portfolio_upsert_signal_plan": f"{base}/signal-plans",
         "portfolio_confirm_signal_plan_leg": f"{plan_base}/confirm",
@@ -346,8 +346,8 @@ def test_signal_plan_http_book_two_legs_and_immutable_reversal_undo(
         )
 
         r_ledger = client.get(
-            "/api/v1/manual/accounts/manual-1/ledger",
-            params={"as_of": "2026-12-15"},
+            "/api/v1/portfolio/accounts/manual-1/ledger",
+            params={"as_of_date": "2026-12-15"},
         )
         assert r_ledger.status_code == 200
         assert r_ledger.json()["data"]["events"][-1]["event_type"] == "reversal"
@@ -364,7 +364,7 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
             {
                 "plan_id": "buy-smic",
                 "instrument_id": 688981,
-                "ts_code": "688981.SH",
+                "ticker": "688981.SH",
                 "name": "中芯国际",
                 "side": "buy",
                 "planned_shares": 1000,
@@ -376,7 +376,7 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
             {
                 "plan_id": "buy-other",
                 "instrument_id": 600519,
-                "ts_code": "600519.SH",
+                "ticker": "600519.SH",
                 "name": "贵州茅台",
                 "side": "buy",
                 "planned_shares": 100,
@@ -404,7 +404,7 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
                     {
                         "plan_id": "plan-will-700",
                         "instrument_id": 603501,
-                        "ts_code": "603501.SH",
+                        "ticker": "603501.SH",
                         "name": "韦尔股份",
                         "side": "sell",
                         "planned_shares": 700,
@@ -437,8 +437,8 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
         smic_risk = next(
             r for r in data["single_position_risks"] if r["plan_id"] == "buy-smic"
         )
-        assert smic_risk["risk_1r_pct"] == pytest.approx(0.010012, abs=1e-7)
-        assert smic_risk["risk_1r_excess_cny"] == pytest.approx(12.0, abs=0.01)
+        assert smic_risk["risk_1r_rate"] == pytest.approx(0.010012, abs=1e-7)
+        assert float(smic_risk["risk_1r_excess_cny"]) == pytest.approx(12.0, abs=0.01)
         assert smic_risk["exceeds_1r_budget"] is True
 
         cmp = data["same_origin_comparison"]
@@ -452,7 +452,7 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
 
         # Veto preview not_in_batch -> batch_cash_delta == 0.0
         r_vp = client.post(
-            "/api/v1/portfolio/signals/veto-preview",
+            "/api/v1/portfolio/signals/veto/preview",
             json={
                 "mode": "not_in_batch",
                 "starting_cash": 200000.0,

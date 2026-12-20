@@ -140,7 +140,7 @@ def _assert_hosted_endpoints(port: int, env: dict[str, str]) -> None:
     assert ready["checks"]["reference_db"]["ok"] is True
     assert ready["checks"]["lake_catalog_db"]["ok"] is True
 
-    status, _, body = _http_request(port, "GET", "/api/v1/status")
+    status, _, body = _http_request(port, "GET", "/api/v1/system/status")
     assert status == 200
     st = json.loads(body)
     assert st["product_version"] == "0.1.0"

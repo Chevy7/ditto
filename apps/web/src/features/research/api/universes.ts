@@ -29,13 +29,13 @@ function mapUniverse(dto: UniverseResponse): UniverseDefinition {
 }
 
 export async function fetchUniverses(): Promise<UniverseDefinition[]> {
-	const rows = await apiClient.get("/api/v1/universes");
+	const rows = await apiClient.get("/api/v1/markets/universes");
 	return rows.map(mapUniverse);
 }
 
 export async function fetchUniverseMembers(universeId: string, asOf: string): Promise<UniverseMember[]> {
-	const rows = await apiClient.get("/api/v1/universes/{universe_id}/members", {
-		params: { path: { universe_id: universeId }, query: { asof: asOf } },
+	const rows = await apiClient.get("/api/v1/markets/universes/{universe_id}/members", {
+		params: { path: { universe_id: universeId }, query: { as_of_date: asOf } },
 	});
 	return rows.map((row) => ({ instrumentId: row.instrument_id }));
 }
@@ -50,7 +50,7 @@ export async function createUniverse(input: {
 		name: input.name,
 		description: input.description || null,
 	};
-	return mapUniverse(await apiClient.post("/api/v1/universes", { body: payload }));
+	return mapUniverse(await apiClient.post("/api/v1/markets/universes", { body: payload }));
 }
 
 export async function updateUniverse(
@@ -69,15 +69,16 @@ export async function updateUniverse(
 		members: input.members ? [...input.members] : null,
 	};
 	return mapUniverse(
-		await apiClient.put("/api/v1/universes/{universe_id}", {
+		await apiClient.put("/api/v1/markets/universes/{universe_id}", {
 			body: payload,
 			params: { path: { universe_id: universeId } },
 		}),
 	);
 }
 
-export function deleteUniverse(universeId: string): Promise<boolean> {
-	return apiClient.delete("/api/v1/universes/{universe_id}", {
+export async function deleteUniverse(universeId: string): Promise<boolean> {
+	const receipt = await apiClient.delete("/api/v1/markets/universes/{universe_id}", {
 		params: { path: { universe_id: universeId } },
 	});
+	return receipt.deleted;
 }

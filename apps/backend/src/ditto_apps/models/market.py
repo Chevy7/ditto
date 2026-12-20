@@ -19,7 +19,6 @@ from typing import Annotated, Any, Literal, Self
 import polars as pl
 from ditto_kernel.query_clock import QueryClock, QueryPhase
 from pydantic import (
-    AwareDatetime,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -171,7 +170,7 @@ class Bar(BaseModel):
     )
 
 
-class MarketChartQuery(_OptionalQueryClockMixin):
+class MarketChartRequest(_OptionalQueryClockMixin):
     """Chart read under an explicit historical cutoff or the server clock."""
 
     instrument_id: int = Field(gt=0)
@@ -180,7 +179,6 @@ class MarketChartQuery(_OptionalQueryClockMixin):
     period: Literal["daily", "weekly", "monthly"] = "daily"
     adjustment: AdjustmentField = Adjustment.NONE
     allow_experimental_data: bool = False
-    as_of: AwareDatetime | None = None
 
     @model_validator(mode="after")
     def valid_range(self) -> Self:
@@ -245,7 +243,7 @@ class MarketChartResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class IndicatorSeriesQuery(BaseModel):
+class IndicatorSeriesRequest(BaseModel):
     """
     指标叠加序列查询参数模型.
 
@@ -292,7 +290,7 @@ class IndicatorSeriesResponse(BaseModel):
     series: list[IndicatorSeriesColumn] = Field(description="指标序列列")
 
 
-class EtfNavQuery(_OptionalQueryClockMixin):
+class EtfNavRequest(_OptionalQueryClockMixin):
     """ETF 净值查询参数模型."""
 
     instrument_id: int = Field(description="标的 ID")
@@ -300,7 +298,7 @@ class EtfNavQuery(_OptionalQueryClockMixin):
     end_date: DateField = Field(default=None, description="结束日期")
 
 
-class WatchlistQuotesQuery(_OptionalQueryClockMixin):
+class WatchlistQuotesRequest(_OptionalQueryClockMixin):
     """Watchlist mixed-date / common-date quotes query (local-129)."""
 
     model_config = ConfigDict(extra="forbid")
@@ -330,7 +328,7 @@ class WatchlistQuoteItemResponse(BaseModel):
     close: float | None = None
     prev_close: float | None = None
     change: float | None = None
-    change_pct: float | None = None
+    change_rate: float | None = None
     waiting_update: bool = False
     missing_reason: Literal["NO_QUOTE_ON_DATE", "NO_HISTORY"] | None = None
 
@@ -475,7 +473,7 @@ def to_bar_list(df: pl.DataFrame) -> list[Bar]:
     return result
 
 
-class NextDayPlanScreenerSourceBody(BaseModel):
+class NextDayPlanScreenerSourceRequest(BaseModel):
     """One screener change source cited by a next-day plan."""
 
     model_config = ConfigDict(extra="forbid", from_attributes=True)
@@ -520,7 +518,7 @@ class NextDayPlanResponse(BaseModel):
         pattern=r"^account-review:sha256:[0-9a-f]{64}$",
     )
     account_id: str | None = None
-    screener_sources: tuple[NextDayPlanScreenerSourceBody, ...] = ()
+    screener_sources: tuple[NextDayPlanScreenerSourceRequest, ...] = ()
     structured_condition: str | None = None
     planned_entry: Decimal | None = None
     planned_stop: Decimal | None = None
@@ -552,7 +550,7 @@ class NextDayPlanSummaryResponse(BaseModel):
     )
 
 
-class CreateNextDayPlanBody(BaseModel):
+class CreateNextDayPlanRequest(BaseModel):
     """User record for one post-market observation date."""
 
     model_config = ConfigDict(extra="forbid")
@@ -571,7 +569,7 @@ class CreateNextDayPlanBody(BaseModel):
         pattern=r"^account-review:sha256:[0-9a-f]{64}$",
     )
     account_id: str | None = Field(default=None, min_length=1, max_length=128)
-    screener_sources: tuple[NextDayPlanScreenerSourceBody, ...] | None = None
+    screener_sources: tuple[NextDayPlanScreenerSourceRequest, ...] | None = None
     structured_condition: str | None = Field(default=None, max_length=4000)
     planned_entry: Decimal | None = Field(default=None, gt=0)
     planned_stop: Decimal | None = Field(default=None, gt=0)
@@ -585,12 +583,12 @@ __all__ = [
     "Adjustment",
     "Bar",
     "BarsQuery",
-    "CreateNextDayPlanBody",
+    "CreateNextDayPlanRequest",
     "EtfNavPoint",
-    "EtfNavQuery",
+    "EtfNavRequest",
     "EtfNavResponse",
     "IndicatorSeriesColumn",
-    "IndicatorSeriesQuery",
+    "IndicatorSeriesRequest",
     "IndicatorSeriesResponse",
     "MarketContextDriverResponse",
     "MarketContextImpactResponse",
@@ -598,10 +596,10 @@ __all__ = [
     "MarketContextResponse",
     "NextDayPlanCandidateNoteResponse",
     "NextDayPlanResponse",
-    "NextDayPlanScreenerSourceBody",
+    "NextDayPlanScreenerSourceRequest",
     "NextDayPlanSummaryResponse",
     "WatchlistQuoteItemResponse",
-    "WatchlistQuotesQuery",
+    "WatchlistQuotesRequest",
     "WatchlistQuotesResponse",
     "to_bar",
     "to_bar_list",

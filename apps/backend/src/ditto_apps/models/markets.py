@@ -174,7 +174,7 @@ class FuturesBasisLatestResponse(BaseModel):
 
     product: str
     trade_date: str
-    ts_code: str
+    ticker: str
     spot_index_code: str
     futures_close: float | None = None
     spot_close: float | None = None
@@ -265,14 +265,14 @@ class IndustryHeatmapConstituentResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     industry_code: str
     industry_name: str
     status: Literal["active", "suspended", "unclassified", "missing_quote", "flat_zero"]
     close: float | None = None
     pre_close: float | None = None
-    pct_change: float | None = None
+    change_rate: float | None = None
     amount: float | None = None
     circ_mv: float | None = None
     industry_net_flow: float | None = None
@@ -288,7 +288,7 @@ class IndustryHeatmapGroupResponse(BaseModel):
     industry_name: str
     total_amount: float
     total_circ_mv: float
-    weighted_pct_change: float | None = None
+    weighted_change_rate: float | None = None
     industry_net_flow: float | None = None
     up_count: int
     down_count: int
@@ -323,7 +323,7 @@ class ETFRotationItemResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     asset_class_group: Literal[
         "broad_index",
@@ -336,7 +336,7 @@ class ETFRotationItemResponse(BaseModel):
     raw_etf_category: str | None = None
     trade_date: str | None = None
     close: float | None = None
-    pct_change: float | None = None
+    change_rate: float | None = None
     amount: float | None = None
     return_5d: float | None = None
     return_20d: float | None = None
@@ -351,7 +351,7 @@ class ETFRotationItemResponse(BaseModel):
     nav_lag_days: int
     nav_as_of_date: str | None = None
     settlement_cycle: int | None = None
-    limit_pct: float | None = None
+    price_limit_rate: float | None = None
     adj_status: str | None = None
 
 
@@ -474,7 +474,7 @@ class InstrumentRiskProfileResponse(BaseModel):
     data_available: bool
     window_days: int
     instrument_id: int
-    ts_code: str
+    ticker: str
     ticker: str
     name: str
     asset_class: str
@@ -482,7 +482,7 @@ class InstrumentRiskProfileResponse(BaseModel):
     board: str | None = None
     etf_category: str | None = None
     settlement_cycle: int | None = None
-    limit_pct: float | None = None
+    price_limit_rate: float | None = None
     nav_lag_days: int | None = None
     nav_as_of_date: str | None = None
     nav_premium_rate: float | None = None

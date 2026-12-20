@@ -20,7 +20,7 @@ from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupService,
     WorkstationBackupSpaceError,
 )
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, status
 
 from ditto_apps.api.errors import APIError, UnprocessableEntityError
 from ditto_apps.config.runtime import RuntimePaths
@@ -222,6 +222,7 @@ async def get_system_data_health(
     )
 
     return APIResponse(
+        read_semantics="latest_available",
         data=SystemDataHealthResponse(
             overall_status=view.overall_status,
             service_alive=view.service_alive,
@@ -296,7 +297,7 @@ async def get_system_data_health(
                     dataset_key=a.dataset_key,
                     trade_date=a.trade_date.isoformat() if a.trade_date else None,
                     instrument_id=a.instrument_id,
-                    ts_code=a.ts_code,
+                    ticker=a.ts_code,
                     severity=a.severity,
                     rule_code=a.rule_code,
                     reason=a.reason,
@@ -349,7 +350,7 @@ async def get_system_data_health(
             core_backup_estimated_bytes=estimated,
             core_backup_required_free_bytes=required_free,
             disk_free_bytes=disk_free,
-        )
+        ),
     )
 
 
@@ -573,6 +574,7 @@ async def action_toggle_fallback_source(
 @router.post(
     "/actions/bootstrap",
     response_model=APIResponse[BootstrapStatusResponse],
+    status_code=status.HTTP_202_ACCEPTED,
     operation_id="system_action_bootstrap",
 )
 @inject
@@ -594,7 +596,10 @@ async def action_start_bootstrap(
         raise APIError(
             str(exc), status_code=422, error_code="SYSTEM_BOOTSTRAP_INVALID"
         ) from exc
-    return APIResponse(data=BootstrapStatusResponse.model_validate(snapshot))
+    return APIResponse(
+        data=BootstrapStatusResponse.model_validate(snapshot),
+        read_semantics="latest_available",
+    )
 
 
 @router.get(
@@ -608,4 +613,7 @@ async def get_bootstrap_status(
 ) -> APIResponse[BootstrapStatusResponse]:
     """Return live progress for the 26-table historical lake bootstrap."""
     snapshot = await asyncio.to_thread(actions.get_bootstrap_status)
-    return APIResponse(data=BootstrapStatusResponse.model_validate(snapshot))
+    return APIResponse(
+        data=BootstrapStatusResponse.model_validate(snapshot),
+        read_semantics="latest_available",
+    )

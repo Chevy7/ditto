@@ -57,41 +57,6 @@ def client(app: FastAPI) -> TestClient:
     return TestClient(app)
 
 
-@pytest.mark.parametrize("source", [None, "sw"])
-def test_list_industries_returns_parent_ids(
-    client: TestClient, mock_facade: MagicMock, source: str | None
-) -> None:
-    rows = [
-        {
-            "industry_id": "801010.SI",
-            "industry_name": "农林牧渔",
-            "industry_level": "L1",
-            "parent_id": None,
-            "source": "sw",
-            "is_active": 1,
-        },
-        {
-            "industry_id": "801016.SI",
-            "industry_name": "种植业",
-            "industry_level": "L2",
-            "parent_id": "801010.SI",
-            "source": "sw",
-            "is_active": 1,
-        },
-    ]
-    mock_facade.list_industries.return_value = pl.DataFrame(rows)
-
-    params = {} if source is None else {"source": source}
-    response = client.get("/api/v1/metadata/industries", params=params)
-
-    assert response.status_code == 200
-    assert response.json()["data"] == rows
-    assert type(response.json()["data"][0]["is_active"]) is int
-    mock_facade.list_industries.assert_called_once_with(
-        is_active=True, industry_level=None, source=source
-    )
-
-
 class TestGetInstrumentById:
     """测试 GET /instruments/{instrument_id}."""
 
@@ -113,7 +78,7 @@ class TestGetInstrumentById:
         }
 
         # Act
-        response = client.get("/api/v1/metadata/instruments/1")
+        response = client.get("/api/v1/instruments/1")
 
         # Assert
         assert response.status_code == 200
@@ -136,7 +101,7 @@ class TestGetInstrumentById:
         mock_facade.get_instrument.return_value = None
 
         # Act
-        response = client.get("/api/v1/metadata/instruments/99999")
+        response = client.get("/api/v1/instruments/99999")
 
         # Assert
         assert response.status_code == 404
@@ -148,7 +113,7 @@ class TestGetInstrumentById:
     ) -> None:
         """测试无效的 instrument_id 格式."""
         # Act
-        response = client.get("/api/v1/metadata/instruments/invalid")
+        response = client.get("/api/v1/instruments/invalid")
 
         # Assert - FastAPI 自动验证路径参数
         assert response.status_code == 422
@@ -177,7 +142,7 @@ class TestListInstruments:
         )
 
         # Act
-        response = client.get("/api/v1/metadata/instruments")
+        response = client.get("/api/v1/instruments")
 
         # Assert
         assert response.status_code == 200
@@ -212,7 +177,7 @@ class TestListInstruments:
         )
 
         # Act
-        response = client.get("/api/v1/metadata/instruments?asset_class=stock")
+        response = client.get("/api/v1/instruments?asset_class=stock")
 
         # Assert
         assert response.status_code == 200
@@ -245,7 +210,7 @@ class TestListInstruments:
         )
 
         # Act
-        response = client.get("/api/v1/metadata/instruments?exchange=SSE")
+        response = client.get("/api/v1/instruments?exchange=SSE")
 
         # Assert
         assert response.status_code == 200
@@ -276,7 +241,7 @@ class TestListInstruments:
         )
 
         # Act
-        response = client.get("/api/v1/metadata/instruments?is_active=true")
+        response = client.get("/api/v1/instruments?is_active=true")
 
         # Assert
         assert response.status_code == 200
@@ -305,7 +270,7 @@ class TestListInstruments:
         )
 
         # Act
-        response = client.get("/api/v1/metadata/instruments?limit=10")
+        response = client.get("/api/v1/instruments?limit=10")
 
         # Assert
         assert response.status_code == 200
@@ -322,7 +287,7 @@ class TestListInstruments:
         mock_facade.find_securities.return_value = pl.DataFrame()
 
         # Act
-        response = client.get("/api/v1/metadata/instruments")
+        response = client.get("/api/v1/instruments")
 
         # Assert
         assert response.status_code == 200
@@ -350,7 +315,7 @@ class TestListInstruments:
         )
 
         # Act
-        response = client.get("/api/v1/metadata/instruments?search=%E6%B5%A6%E5%8F%91")
+        response = client.get("/api/v1/instruments?search=%E6%B5%A6%E5%8F%91")
 
         # Assert
         assert response.status_code == 200
@@ -367,7 +332,7 @@ class TestListInstruments:
     ) -> None:
         """测试无效的资产类别."""
         # Act
-        response = client.get("/api/v1/metadata/instruments?asset_class=invalid")
+        response = client.get("/api/v1/instruments?asset_class=invalid")
 
         # Assert - FastAPI 验证枚举值
         assert response.status_code == 422
@@ -379,7 +344,7 @@ class TestListInstruments:
     ) -> None:
         """测试无效的 limit 值."""
         # Act
-        response = client.get("/api/v1/metadata/instruments?limit=0")
+        response = client.get("/api/v1/instruments?limit=0")
 
         # Assert - FastAPI 验证 limit 范围
         assert response.status_code == 422
@@ -391,7 +356,7 @@ class TestListInstruments:
     ) -> None:
         """测试 limit 超过最大值."""
         # Act
-        response = client.get("/api/v1/metadata/instruments?limit=101")
+        response = client.get("/api/v1/instruments?limit=101")
 
         # Assert - FastAPI 验证 limit 范围 (max=100)
         assert response.status_code == 422

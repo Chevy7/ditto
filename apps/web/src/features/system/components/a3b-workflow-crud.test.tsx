@@ -53,23 +53,26 @@ describe("Stage A3B Onboarding, PIT Capital, StrategyPortfolio Signals, Basket V
 			),
 			http.post("/api/v1/system/actions/bootstrap", async ({ request }) => {
 				startedBody = await request.json();
-				return HttpResponse.json({
-					data: {
-						job_id: "bootstrap-abc",
-						status: "completed",
-						start_date: "2025-01-01",
-						end_date: null,
-						total_datasets: 26,
-						completed_datasets: 26,
-						failed_datasets: 0,
-						progress_pct: 100,
-						current_dataset: null,
-						started_at: "2026-10-16T08:00:00Z",
-						finished_at: "2026-10-16T08:05:00Z",
-						error: null,
-						datasets: [],
+				return HttpResponse.json(
+					{
+						data: {
+							job_id: "bootstrap-abc",
+							status: "completed",
+							start_date: "2025-01-01",
+							end_date: null,
+							total_datasets: 26,
+							completed_datasets: 26,
+							failed_datasets: 0,
+							progress_pct: 100,
+							current_dataset: null,
+							started_at: "2026-10-16T08:00:00Z",
+							finished_at: "2026-10-16T08:05:00Z",
+							error: null,
+							datasets: [],
+						},
 					},
-				});
+					{ status: 202 },
+				);
 			}),
 		);
 
@@ -87,7 +90,7 @@ describe("Stage A3B Onboarding, PIT Capital, StrategyPortfolio Signals, Basket V
 	it("obeys QueryClock in InstrumentCapitalView and renders ETF share/net-flow metrics for ETFs", async () => {
 		useQueryClockStore.getState().enterHistorical("2026-06-15", "POST_CLOSE");
 		server.use(
-			http.get("/api/v1/metadata/instruments/510300", () =>
+			http.get("/api/v1/instruments/510300", () =>
 				HttpResponse.json({
 					data: {
 						instrument_id: 510300,
@@ -99,7 +102,7 @@ describe("Stage A3B Onboarding, PIT Capital, StrategyPortfolio Signals, Basket V
 					},
 				}),
 			),
-			http.post("/api/v1/capital/profile", () =>
+			http.get("/api/v1/instruments/:id/capital-profile", () =>
 				HttpResponse.json({
 					data: {
 						window: { start: "2026-05-16", end: "2026-06-15" },
@@ -139,7 +142,7 @@ describe("Stage A3B Onboarding, PIT Capital, StrategyPortfolio Signals, Basket V
 		const user = userEvent.setup();
 		let recomputePayload: { trades?: unknown[] } | null = null;
 		server.use(
-			http.get("/api/v1/metadata/instruments", () =>
+			http.get("/api/v1/instruments", () =>
 				HttpResponse.json({
 					data: [
 						{
@@ -266,7 +269,7 @@ describe("Stage A3B Onboarding, PIT Capital, StrategyPortfolio Signals, Basket V
 		const user = userEvent.setup();
 		let putPayload: { members?: string[] } | null = null;
 		server.use(
-			http.get("/api/v1/universes", () =>
+			http.get("/api/v1/markets/universes", () =>
 				HttpResponse.json({
 					data: [
 						{
@@ -279,12 +282,12 @@ describe("Stage A3B Onboarding, PIT Capital, StrategyPortfolio Signals, Basket V
 					],
 				}),
 			),
-			http.get("/api/v1/universes/custom_core/members", () =>
+			http.get("/api/v1/markets/universes/custom_core/members", () =>
 				HttpResponse.json({
 					data: [{ instrument_id: 101 }],
 				}),
 			),
-			http.get("/api/v1/metadata/instruments", () =>
+			http.get("/api/v1/instruments", () =>
 				HttpResponse.json({
 					data: [
 						{
@@ -298,7 +301,7 @@ describe("Stage A3B Onboarding, PIT Capital, StrategyPortfolio Signals, Basket V
 					],
 				}),
 			),
-			http.put("/api/v1/universes/custom_core", async ({ request }) => {
+			http.put("/api/v1/markets/universes/custom_core", async ({ request }) => {
 				putPayload = (await request.json()) as { members?: string[] };
 				return HttpResponse.json({
 					data: {
@@ -339,7 +342,7 @@ describe("Stage A3B Onboarding, PIT Capital, StrategyPortfolio Signals, Basket V
 		try {
 			let capturedEnd: string | null = null;
 			server.use(
-				http.get("/api/v1/metadata/instruments/600519", () =>
+				http.get("/api/v1/instruments/600519", () =>
 					HttpResponse.json({
 						data: {
 							instrument_id: 600519,
@@ -351,9 +354,8 @@ describe("Stage A3B Onboarding, PIT Capital, StrategyPortfolio Signals, Basket V
 						},
 					}),
 				),
-				http.post("/api/v1/capital/profile", async ({ request }) => {
-					const body = (await request.json()) as { end_date?: string };
-					capturedEnd = body.end_date ?? null;
+				http.get("/api/v1/instruments/:id/capital-profile", ({ request }) => {
+					capturedEnd = new URL(request.url).searchParams.get("end_date");
 					return HttpResponse.json({
 						data: {
 							window: { start: "2026-11-17", end: "2026-12-17" },

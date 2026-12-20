@@ -29,19 +29,19 @@ const status = {
 describe("StatusBar", () => {
 	it("reports the last API check, disconnection and keyboard retry without fabricated latency", async () => {
 		vi.stubEnv("VITE_USE_MOCK", "false");
-		server.use(http.get("/api/v1/status", () => HttpResponse.json({ data: status })));
+		server.use(http.get("/api/v1/system/status", () => HttpResponse.json({ data: status })));
 		const user = userEvent.setup();
 		render(<StatusBar />, { wrapper: wrapper() });
 		expect(screen.getByRole("status", { name: "系统状态" })).toHaveTextContent("正在检查 API");
 		await expect(screen.findByText(/API 最近检查通过/)).resolves.toBeInTheDocument();
 		expect(screen.queryByText(/LIVE|12ms|⌘K/)).not.toBeInTheDocument();
-		server.use(http.get("/api/v1/status", () => HttpResponse.error()));
+		server.use(http.get("/api/v1/system/status", () => HttpResponse.error()));
 		await user.tab();
 		expect(screen.getByRole("button", { name: "检查 API 连接" })).toHaveFocus();
 		await user.keyboard("{Enter}");
 		await expect(screen.findByText("API 连接失败")).resolves.toBeInTheDocument();
 		expect(screen.queryByText(/最近检查通过/)).not.toBeInTheDocument();
-		server.use(http.get("/api/v1/status", () => HttpResponse.json({ data: status })));
+		server.use(http.get("/api/v1/system/status", () => HttpResponse.json({ data: status })));
 		await user.click(screen.getByRole("button", { name: "检查 API 连接" }));
 		await expect(screen.findByText(/API 最近检查通过/)).resolves.toBeInTheDocument();
 	});
@@ -59,7 +59,7 @@ describe("StatusBar", () => {
 	it("reports an incompatible API separately from a disconnected API", async () => {
 		vi.stubEnv("VITE_USE_MOCK", "false");
 		server.use(
-			http.get("/api/v1/status", () => HttpResponse.json({ data: { ...status, api_contract_version: "v2" } })),
+			http.get("/api/v1/system/status", () => HttpResponse.json({ data: { ...status, api_contract_version: "v2" } })),
 		);
 		render(<StatusBar />, { wrapper: wrapper() });
 		await expect(screen.findByText("API 兼容性检查未通过")).resolves.toBeInTheDocument();

@@ -152,7 +152,7 @@ describe("ManualHistoryPanel", () => {
 			expect(screen.getAllByText("15.50%").length).toBeGreaterThan(0);
 		});
 		const requestedUrl = new URL(requestedHref ?? "");
-		expect(requestedUrl.pathname).toBe("/api/v1/manual/accounts/manual-main/history");
+		expect(requestedUrl.pathname).toBe("/api/v1/portfolio/accounts/manual-main/history");
 		expect(requestedUrl.searchParams.get("ledger_hash")).toBe(LEDGER_REVISION.ledger_hash);
 		expect(requestedUrl.searchParams.get("ledger_event_count")).toBe("2");
 		expect(screen.getAllByText("10.00%").length).toBeGreaterThan(0);

@@ -14,9 +14,12 @@ from ditto_application.queries.intraday import (
     PreOpenCheckItemInput,
     PreOpenCheckQueryService,
 )
+from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Query
+from pydantic import BaseModel, Field
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
+from ditto_apps.api.query_clock import clock_daily_end_bound
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.intraday import (
     BootstrapCi95Response,
@@ -68,22 +71,37 @@ def _to_ci_response(ci: _BootstrapCiLike | None) -> BootstrapCi95Response | None
     )
 
 
+class _IntradayTcaQueryParams(BaseModel):
+    account_id: str = Field(min_length=1)
+    start_date: date
+    end_date: date
+    as_of_date: date | None = None
+    phase: QueryPhase = "POST_CLOSE"
+    bootstrap_iters: int = Field(default=1000, ge=100, le=5000)
+    seed: int = Field(default=42, ge=0)
+
+
 @router.get(
-    "/review/intraday-tca",
+    "/reviews/intraday-tca",
     response_model=APIResponse[IntradayTcaResponse],
-    operation_id="portfolio_review_intraday_tca",
+    operation_id="portfolio_reviews_get_intraday_tca",
 )
 @inject
 async def get_portfolio_review_intraday_tca(
-    account_id: Annotated[str, Query(min_length=1)],
-    start_date: Annotated[date, Query()],
-    end_date: Annotated[date, Query()],
+    params: Annotated[_IntradayTcaQueryParams, Query()],
     service: Annotated[IntradayTcaQueryService, FromComponent()],
-    as_of_date: Annotated[date | None, Query()] = None,
-    bootstrap_iters: Annotated[int, Query(ge=100, le=5000)] = 1000,
-    seed: Annotated[int, Query(ge=0)] = 42,
 ) -> APIResponse[IntradayTcaResponse]:
     """Compute dual-caliber A-share T+1 intraday TCA, 5 buckets & trade breakdown."""
+    account_id = params.account_id
+    start_date = params.start_date
+    end_date = params.end_date
+    as_of_date = (
+        clock_daily_end_bound(params.as_of_date, params.phase)
+        if params.as_of_date is not None
+        else None
+    )
+    bootstrap_iters = params.bootstrap_iters
+    seed = params.seed
     try:
         view = await asyncio.to_thread(
             service.get_period_tca,
@@ -99,6 +117,7 @@ async def get_portfolio_review_intraday_tca(
 
     rep = view.report
     return APIResponse(
+        read_semantics="pit_asof" if as_of_date is not None else "latest_available",
         data=IntradayTcaResponse(
             account_id=view.account_id,
             start_date=view.start_date.isoformat(),
@@ -130,8 +149,8 @@ async def get_portfolio_review_intraday_tca(
             total_price_diff_cny=rep.total_price_diff_cny,
             total_fees_cny=rep.total_fees_cny,
             total_net_excess_cny=rep.total_net_excess_cny,
-            avg_t0_lockin_mae_pct=rep.avg_t0_lockin_mae_pct,
-            avg_t0_lockin_mfe_pct=rep.avg_t0_lockin_mfe_pct,
+            avg_t0_lockin_mae_rate=rep.avg_t0_lockin_mae_pct,
+            avg_t0_lockin_mfe_rate=rep.avg_t0_lockin_mfe_pct,
             avg_t0_lockin_mae_r=rep.avg_t0_lockin_mae_r,
             avg_t0_lockin_mfe_r=rep.avg_t0_lockin_mfe_r,
             t0_lockin_sample_count=rep.t0_lockin_sample_count,
@@ -155,7 +174,7 @@ async def get_portfolio_review_intraday_tca(
                 TradeIntradayTcaResponse(
                     trade_id=t.trade_id,
                     instrument_id=t.instrument_id,
-                    ts_code=t.ts_code,
+                    ticker=t.ts_code,
                     name=t.name,
                     trade_date=t.trade_date.isoformat(),
                     side=t.side,
@@ -178,16 +197,16 @@ async def get_portfolio_review_intraday_tca(
                     price_diff_bps=t.price_diff_bps,
                     fees_bps=t.fees_bps,
                     net_excess_bps=t.net_excess_bps,
-                    fill_day_range_pct=t.fill_day_range_pct,
+                    fill_day_range_ratio=t.fill_day_range_pct,
                     fill_va_position=t.fill_va_position,
-                    t0_lockin_mae_pct=t.t0_lockin_mae_pct,
-                    t0_lockin_mfe_pct=t.t0_lockin_mfe_pct,
+                    t0_lockin_mae_rate=t.t0_lockin_mae_pct,
+                    t0_lockin_mfe_rate=t.t0_lockin_mfe_pct,
                     t0_lockin_mae_r=t.t0_lockin_mae_r,
                     t0_lockin_mfe_r=t.t0_lockin_mfe_r,
                 )
                 for t in rep.trades
             ],
-        )
+        ),
     )
 
 
@@ -237,7 +256,7 @@ async def post_portfolio_signals_pre_open_check(
             items=[
                 PreOpenCheckItemResponse(
                     instrument_id=row.instrument_id,
-                    ts_code=row.ts_code,
+                    ticker=row.ts_code,
                     name=row.name,
                     side=row.side,
                     planned_order_cny=row.planned_order_cny,
@@ -247,11 +266,11 @@ async def post_portfolio_signals_pre_open_check(
                     atr_20=row.atr_20,
                     adv_20_shares=row.adv_20_shares,
                     verdict=row.assessment.verdict,
-                    gap_pct=row.assessment.gap_pct,
+                    gap_rate=row.assessment.gap_pct,
                     gap_atr=row.assessment.gap_atr,
                     auction_vol_ratio=row.assessment.auction_vol_ratio,
                     auction_trend_0920_0925=row.assessment.auction_trend_0920_0925,
-                    auction_price_change_0920_0925_pct=(
+                    auction_price_change_0920_0925_rate=(
                         row.assessment.auction_price_change_0920_0925_pct
                     ),
                     auction_unmatched_bias=row.assessment.auction_unmatched_bias,

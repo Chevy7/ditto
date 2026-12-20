@@ -27,7 +27,7 @@ describe("useLiveQuotes and useTodayLivePulse", () => {
 		const quotesSpy = vi.fn();
 		const pulseSpy = vi.fn();
 		server.use(
-			http.post("/api/v1/market/live/quotes", () => {
+			http.post("/api/v1/markets/live/quotes", () => {
 				quotesSpy();
 				return HttpResponse.json({ data: { items: [], short_circuited: true } });
 			}),
@@ -109,7 +109,7 @@ describe("useLiveQuotes and useTodayLivePulse", () => {
 	it("aborts in-flight live quote request when instrument list changes rapidly", async () => {
 		let abortedCount = 0;
 		server.use(
-			http.post("/api/v1/market/live/quotes", async ({ request }) => {
+			http.post("/api/v1/markets/live/quotes", async ({ request }) => {
 				const body = (await request.json()) as { instrument_ids?: number[] };
 				if (body.instrument_ids?.[0] === 1) {
 					await new Promise<void>((resolve) => {

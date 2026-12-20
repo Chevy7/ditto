@@ -16,7 +16,7 @@ describe("intraday-chart-mapping", () => {
 		const mapped = mapIntradayBarsToCockpit(
 			{
 				instrument_id: 1,
-				ts_code: "600519.SH",
+				ticker: "600519.SH",
 				name: "贵州茅台",
 				period: "15m",
 				adjustment: "none",
@@ -130,7 +130,7 @@ describe("intraday-chart-mapping", () => {
 	it("maps volume profile response and anchors exact fill minute bar in Asia/Shanghai", () => {
 		const spec = mapVolumeProfileToSpec({
 			instrument_id: 1,
-			ts_code: "600519.SH",
+			ticker: "600519.SH",
 			name: "贵州茅台",
 			trade_date: "2026-10-16",
 			freshness_semantics: "intraday_cached_non_pit",
@@ -145,7 +145,7 @@ describe("intraday-chart-mapping", () => {
 				vpoc_price: 95.2,
 				vah_price: 95.5,
 				val_price: 94.8,
-				value_area_pct: 0.7,
+				value_area_ratio: 0.7,
 				bins: [
 					{
 						bin_index: 0,
@@ -197,7 +197,7 @@ describe("intraday-chart-mapping", () => {
 		expect(
 			mapVolumeProfileToSpec({
 				instrument_id: 1,
-				ts_code: "600519.SH",
+				ticker: "600519.SH",
 				name: "贵州茅台",
 				trade_date: "2026-10-16",
 				freshness_semantics: "intraday_cached_non_pit",
@@ -208,7 +208,7 @@ describe("intraday-chart-mapping", () => {
 					tick_count: 0,
 					total_volume: 0,
 					total_amount: 0,
-					value_area_pct: 0.7,
+					value_area_ratio: 0.7,
 					bins: [],
 				},
 			}),
@@ -217,7 +217,7 @@ describe("intraday-chart-mapping", () => {
 		const mapped = mapIntradayBarsToCockpit(
 			{
 				instrument_id: 1,
-				ts_code: "600519.SH",
+				ticker: "600519.SH",
 				name: "贵州茅台",
 				period: "5m",
 				adjustment: "none",

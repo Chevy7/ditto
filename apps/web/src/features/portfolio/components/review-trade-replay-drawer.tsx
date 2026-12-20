@@ -416,7 +416,7 @@ export function TradeReplayDrawer({
 			<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--color-border-subtle) pb-2">
 				<div>
 					<h3 className="text-sm font-semibold text-(--color-foreground)">
-						K 线交易回放 · {trade.ts_code} {trade.name}
+						K 线交易回放 · {trade.ticker} {trade.name}
 						{executedAt ? (
 							<span
 								data-testid="review-replay-executed-at"
@@ -442,7 +442,7 @@ export function TradeReplayDrawer({
 						) : (
 							<>
 								入场 {trade.entry_date} @{trade.entry_price.toFixed(2)} · 离场 {trade.exit_date ?? "持仓中"} @
-								{trade.exit_price.toFixed(2)} · MAE {fmtSignedPct(trade.mae_pct)} · MFE {fmtSignedPct(trade.mfe_pct)}
+								{trade.exit_price.toFixed(2)} · MAE {fmtSignedPct(trade.mae_rate)} · MFE {fmtSignedPct(trade.mfe_rate)}
 								{trade.realized_r !== null ? ` · 实际 ${trade.realized_r.toFixed(2)}R` : ""}
 							</>
 						)}
@@ -548,11 +548,11 @@ export function TradeReplayDrawer({
 				<ChartCockpit
 					chartId={`review-replay-${trade.trade_id}`}
 					rangeId={`review-replay-${trade.trade_id}`}
-					ariaLabel={`${trade.ts_code} 交易 K 线回放`}
+					ariaLabel={`${trade.ticker} 交易 K 线回放`}
 					series={[
 						{
 							id: "price",
-							label: trade.ts_code,
+							label: trade.ticker,
 							kind: "candle",
 							color: "var(--chart-series-up)",
 							bars: replay.visibleBars,

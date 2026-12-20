@@ -291,9 +291,9 @@ function readUrlComparisonIdentity(): PortfolioComparisonIdentity | undefined {
 	const paper_account_id = params.get("paper_account_id");
 	const manual_account_id = params.get("manual_account_id");
 	const paper_session_id = params.get("paper_session_id");
-	const as_of = params.get("as_of");
-	const knowledge_cutoff = params.get("knowledge_cutoff");
-	const publication_cutoff = params.get("publication_cutoff");
+	const as_of_date = params.get("as_of_date") ?? params.get("as_of");
+	const rawPhase = params.get("phase");
+	const phase = rawPhase === "PRE_OPEN" || rawPhase === "POST_CLOSE" ? rawPhase : "POST_CLOSE";
 	const data_version_ids = params.getAll("data_version_ids").filter(Boolean);
 	if (
 		!strategy_id ||
@@ -301,9 +301,7 @@ function readUrlComparisonIdentity(): PortfolioComparisonIdentity | undefined {
 		!paper_account_id ||
 		!manual_account_id ||
 		!paper_session_id ||
-		!as_of ||
-		!knowledge_cutoff ||
-		!publication_cutoff ||
+		!as_of_date ||
 		data_version_ids.length === 0
 	) {
 		return undefined;
@@ -315,9 +313,8 @@ function readUrlComparisonIdentity(): PortfolioComparisonIdentity | undefined {
 		paper_account_id,
 		manual_account_id,
 		paper_session_id,
-		as_of,
-		knowledge_cutoff,
-		publication_cutoff,
+		as_of_date,
+		phase,
 		data_version_ids,
 		...(valuation_snapshot_id ? { valuation_snapshot_id } : {}),
 	};

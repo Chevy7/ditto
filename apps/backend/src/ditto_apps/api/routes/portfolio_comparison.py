@@ -21,12 +21,15 @@ from ditto_application.queries.portfolio_comparison import (
     PortfolioComparisonRequest,
 )
 from ditto_application.queries.portfolio_scenario import (
-    PortfolioScenarioRequest,
+    PortfolioScenarioRequest as AppPortfolioScenarioRequest,
+)
+from ditto_application.queries.portfolio_scenario import (
     PreviewPortfolioScenarioQuery,
 )
 from fastapi import APIRouter, Query
 
 from ditto_apps.api.errors import UnprocessableEntityError
+from ditto_apps.api.query_clock import clock_to_shanghai_cutoff
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.portfolio_comparison import (
     HistoryComparisonQueryParams,
@@ -35,25 +38,26 @@ from ditto_apps.models.portfolio_comparison import (
     ModelHistoryResponse,
     PortfolioComparisonQueryParams,
     PortfolioComparisonResponse,
-    PortfolioScenarioBody,
     PortfolioScenarioPreviewResponse,
+    PortfolioScenarioRequest,
 )
 
 router = APIRouter(prefix="/portfolio", tags=["portfolio"])
 
 
 def _request(
-    value: PortfolioComparisonQueryParams | PortfolioScenarioBody,
+    value: PortfolioComparisonQueryParams | PortfolioScenarioRequest,
 ) -> PortfolioComparisonRequest:
+    cutoff = clock_to_shanghai_cutoff(value.as_of_date, value.phase)
     return PortfolioComparisonRequest(
         strategy_id=value.strategy_id,
         model_portfolio_id=value.model_portfolio_id,
         paper_account_id=value.paper_account_id,
         manual_account_id=value.manual_account_id,
         paper_session_id=value.paper_session_id,
-        as_of=value.as_of.isoformat(),
-        knowledge_cutoff=value.knowledge_cutoff,
-        publication_cutoff=value.publication_cutoff,
+        as_of=value.as_of_date.isoformat(),
+        knowledge_cutoff=cutoff,
+        publication_cutoff=cutoff,
         data_version_ids=tuple(value.data_version_ids),
         valuation_snapshot_id=value.valuation_snapshot_id,
     )
@@ -82,7 +86,10 @@ async def get_portfolio_comparison(
             if isinstance(exc, AppQueryError)
             else "PORTFOLIO_COMPARISON_INVALID",
         ) from exc
-    return APIResponse(data=PortfolioComparisonResponse.model_validate(result))
+    return APIResponse(
+        data=PortfolioComparisonResponse.model_validate(result),
+        read_semantics="pit_asof",
+    )
 
 
 @router.get(
@@ -96,6 +103,9 @@ async def get_model_history(
     query: Annotated[GetModelHistoryQuery, FromComponent()],
 ) -> APIResponse[ModelHistoryResponse]:
     """Replay saved strategy targets into a cost-free historical series."""
+    cutoff = clock_to_shanghai_cutoff(
+        params.as_of_date or params.end_date, params.phase
+    )
     try:
         result = await asyncio.to_thread(
             query.history,
@@ -104,8 +114,8 @@ async def get_model_history(
                 start_date=params.start_date.isoformat(),
                 end_date=params.end_date.isoformat(),
                 initial_capital=params.initial_capital,
-                knowledge_cutoff=params.knowledge_cutoff,
-                publication_cutoff=params.publication_cutoff,
+                knowledge_cutoff=cutoff,
+                publication_cutoff=cutoff,
                 data_version_ids=tuple(params.data_version_ids),
                 artifact_ids=tuple(params.artifact_ids),
             ),
@@ -117,7 +127,10 @@ async def get_model_history(
             if isinstance(exc, AppQueryError)
             else "MODEL_HISTORY_INVALID",
         ) from exc
-    return APIResponse(data=ModelHistoryResponse.model_validate(result))
+    return APIResponse(
+        data=ModelHistoryResponse.model_validate(result),
+        read_semantics="pit_asof",
+    )
 
 
 @router.get(
@@ -131,6 +144,9 @@ async def get_history_comparison(
     query: Annotated[GetHistoryComparisonQuery, FromComponent()],
 ) -> APIResponse[HistoryComparisonResponse]:
     """Compose the three leg replays into one common-window comparison."""
+    cutoff = clock_to_shanghai_cutoff(
+        params.as_of_date or params.end_date, params.phase
+    )
     try:
         result = await asyncio.to_thread(
             query.history,
@@ -142,8 +158,8 @@ async def get_history_comparison(
                 start_date=params.start_date.isoformat(),
                 end_date=params.end_date.isoformat(),
                 model_initial_capital=params.model_initial_capital,
-                knowledge_cutoff=params.knowledge_cutoff,
-                publication_cutoff=params.publication_cutoff,
+                knowledge_cutoff=cutoff,
+                publication_cutoff=cutoff,
                 data_version_ids=tuple(params.data_version_ids),
                 model_artifact_ids=tuple(params.model_artifact_ids),
                 origin_version_id=params.origin_version_id,
@@ -151,7 +167,7 @@ async def get_history_comparison(
                 paper_ledger_hash=params.paper_ledger_hash,
                 manual_ledger_event_count=params.manual_ledger_event_count,
                 manual_ledger_hash=params.manual_ledger_hash,
-                benchmark_symbol=params.benchmark_symbol,
+                benchmark_symbol=params.benchmark_code,
                 benchmark_type=params.benchmark_type,
             ),
         )
@@ -162,24 +178,27 @@ async def get_history_comparison(
             if isinstance(exc, AppQueryError)
             else "HISTORY_COMPARISON_INVALID",
         ) from exc
-    return APIResponse(data=HistoryComparisonResponse.model_validate(result))
+    return APIResponse(
+        data=HistoryComparisonResponse.model_validate(result),
+        read_semantics="pit_asof",
+    )
 
 
 @router.post(
-    "/scenario-previews",
+    "/scenarios/preview",
     response_model=APIResponse[PortfolioScenarioPreviewResponse],
     operation_id="portfolio_preview_scenario",
 )
 @inject
 async def preview_portfolio_scenario(
-    body: PortfolioScenarioBody,
+    body: PortfolioScenarioRequest,
     query: Annotated[PreviewPortfolioScenarioQuery, FromComponent()],
 ) -> APIResponse[PortfolioScenarioPreviewResponse]:
     """Preview deterministic target/risk changes without writing any portfolio."""
     try:
         result = await asyncio.to_thread(
             query.preview,
-            PortfolioScenarioRequest(
+            AppPortfolioScenarioRequest(
                 comparison=_request(body),
                 baseline_kind=body.baseline_kind,
                 excluded_instrument_ids=frozenset(body.excluded_instrument_ids),

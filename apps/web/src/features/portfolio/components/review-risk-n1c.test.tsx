@@ -217,7 +217,7 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 	it("ReviewCockpitPage hides waterfall when incomparable, offers comparator selectors, discloses Brinson fallback caliber, shows security name/code on plan rows, and removes internal code names", async () => {
 		const requestedParams: URLSearchParams[] = [];
 		server.use(
-			http.get("/api/v1/paper/accounts", () =>
+			http.get("/api/v1/portfolio/paper/accounts", () =>
 				HttpResponse.json({
 					data: {
 						accounts: [
@@ -232,7 +232,7 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 					},
 				}),
 			),
-			http.get("/api/v1/portfolio/review/cockpit", ({ request }) => {
+			http.get("/api/v1/portfolio/reviews/cockpit", ({ request }) => {
 				const sp = new URL(request.url).searchParams;
 				requestedParams.push(sp);
 				const hasBoth = Boolean(sp.get("paper_account_id") && sp.get("strategy_id"));
@@ -290,7 +290,7 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 								}
 							: null,
 						brinson: {
-							benchmark_index_code: "000300.SH",
+							benchmark_code: "000300.SH",
 							benchmark_caliber: "equal_weight_fallback",
 							benchmark_fallback_reason: "missing_index_weights_for_window",
 							portfolio_return: 0.02,
@@ -305,7 +305,7 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 						top_contributors: [
 							{
 								instrument_id: 100002,
-								ts_code: "600519.SH",
+								ticker: "600519.SH",
 								name: "贵州茅台",
 								pnl_amount: 4000,
 								return_contribution_pct: 2.0,
@@ -351,7 +351,7 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 		// Brinson fallback caliber disclosure visible
 		expect(screen.getByTestId("brinson-benchmark-caliber")).toHaveTextContent("等权降级");
 
-		// Plan row displays security name + ts_code + observation_date (NO bare #100002!)
+		// Plan row displays security name + ticker + observation_date (NO bare #100002!)
 		const planCard = screen.getByTestId("review-plan-plan-1");
 		expect(planCard).toHaveTextContent("贵州茅台");
 		expect(planCard).toHaveTextContent("600519.SH");
@@ -374,24 +374,24 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 						account_id: "manual-a",
 						account_state: "insufficient_history",
 						total_equity: 250_000,
-						cash_weight_pct: 20,
+						cash_weight: 0.2,
 						position_count: 2,
-						top1_weight_pct: 45,
-						top3_weight_pct: 80,
-						top5_weight_pct: 80,
+						top1_weight: 0.45,
+						top3_weight: 0.8,
+						top5_weight: 0.8,
 						hhi: 0.36,
-						var_95_daily_pct: 1.85,
-						annualized_volatility_pct: 19.2,
-						max_drawdown_pct: -6.4,
-						realized_account_max_drawdown: null,
+						var_95_daily_rate: 0.0185,
+						annualized_volatility_rate: 0.192,
+						max_drawdown_rate: -0.064,
+						realized_account_max_drawdown_rate: null,
 						realized_account_observation_days: 5,
 						current_holdings_simulated_120d_risk: {
 							label: "120d_current_holdings_simulation",
 							window_days: 120,
 							sample_days: 120,
-							max_drawdown_pct: -6.4,
-							annualized_volatility_pct: 19.2,
-							var_95_daily_pct: 1.85,
+							max_drawdown_rate: -0.064,
+							annualized_volatility_rate: 0.192,
+							var_95_daily_rate: 0.0185,
 						},
 						industry_exposures: [],
 						market_cap_exposures: [],
@@ -444,24 +444,24 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 						account_id: "",
 						account_state: "missing_account",
 						total_equity: 0,
-						cash_weight_pct: null,
+						cash_weight: null,
 						position_count: 0,
-						top1_weight_pct: 0,
-						top3_weight_pct: 0,
-						top5_weight_pct: 0,
+						top1_weight: 0,
+						top3_weight: 0,
+						top5_weight: 0,
 						hhi: 0,
-						var_95_daily_pct: null,
-						annualized_volatility_pct: null,
-						max_drawdown_pct: null,
-						realized_account_max_drawdown: null,
+						var_95_daily_rate: null,
+						annualized_volatility_rate: null,
+						max_drawdown_rate: null,
+						realized_account_max_drawdown_rate: null,
 						realized_account_observation_days: 0,
 						current_holdings_simulated_120d_risk: {
 							label: "120d_current_holdings_simulation",
 							window_days: 120,
 							sample_days: 0,
-							max_drawdown_pct: null,
-							annualized_volatility_pct: null,
-							var_95_daily_pct: null,
+							max_drawdown_rate: null,
+							annualized_volatility_rate: null,
+							var_95_daily_rate: null,
 						},
 						industry_exposures: [],
 						market_cap_exposures: [],

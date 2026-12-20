@@ -19,14 +19,14 @@ vi.mock("./review-trade-replay-drawer", () => ({
 		initialPeriod,
 		executedAt,
 	}: {
-		readonly trade: { readonly trade_id: string; readonly ts_code: string };
+		readonly trade: { readonly trade_id: string; readonly ticker: string };
 		readonly initialPeriod?: string | undefined;
 		readonly executedAt?: string | null | undefined;
 	}) => {
 		replayDrawerCalls.push({ initialPeriod, executedAt });
 		return (
 			<section data-testid="mock-review-trade-replay-drawer">
-				<span>{trade.ts_code}</span>
+				<span>{trade.ticker}</span>
 				<span data-testid="drawer-initial-period">{initialPeriod ?? "daily"}</span>
 				<span data-testid="drawer-executed-at">{executedAt ?? ""}</span>
 			</section>
@@ -87,7 +87,7 @@ describe("Intraday Portfolio Flows (Signals pre-open/depth/executed_at & Review 
 								signal_date: "2026-10-16",
 								intended_trade_date: "2026-10-16",
 								instrument_id: 1,
-								ts_code: "600519.SH",
+								ticker: "600519.SH",
 								name: "贵州茅台",
 								industry: "食品饮料",
 								direction: "buy",
@@ -127,19 +127,19 @@ describe("Intraday Portfolio Flows (Signals pre-open/depth/executed_at & Review 
 						items: [
 							{
 								instrument_id: 1,
-								ts_code: "600519.SH",
+								ticker: "600519.SH",
 								name: "贵州茅台",
 								side: "buy",
 								verdict: "chase_warning",
 								last_price: 1538.0,
 								open_price: 1536.0,
 								pre_close: 1510.0,
-								gap_pct: 0.0172,
+								gap_rate: 0.0172,
 								atr_20: 14.5,
 								gap_atr: 1.79,
 								auction_vol_ratio: 1.32,
 								auction_trend_0920_0925: "rising",
-								auction_price_change_0920_0925_pct: 0.0085,
+								auction_price_change_0920_0925_rate: 0.0085,
 								auction_unmatched_bias: "buy_imbalance",
 								spread_bps: 3.2,
 								obi_5: 0.24,
@@ -159,7 +159,7 @@ describe("Intraday Portfolio Flows (Signals pre-open/depth/executed_at & Review 
 					},
 				});
 			}),
-			http.post("/api/v1/manual/accounts/:accountId/events", async ({ request }) => {
+			http.post("/api/v1/portfolio/accounts/:accountId/events", async ({ request }) => {
 				postedFills.push((await request.json()) as Record<string, unknown>);
 				return HttpResponse.json(
 					{ data: { account: { account_id: "manual-a" }, event: { event_id: "evt-tca-1" }, status: "created" } },
@@ -210,11 +210,11 @@ describe("Intraday Portfolio Flows (Signals pre-open/depth/executed_at & Review 
 
 		const liveCalls: string[] = [];
 		server.use(
-			http.post("/api/v1/market/live/quotes", () => {
+			http.post("/api/v1/markets/live/quotes", () => {
 				liveCalls.push("quotes");
 				return HttpResponse.json({ data: { items: [] } });
 			}),
-			http.post("/api/v1/market/live/microstructure", () => {
+			http.post("/api/v1/markets/live/microstructure", () => {
 				liveCalls.push("microstructure");
 				return HttpResponse.json({ data: { items: [] } });
 			}),
@@ -229,7 +229,7 @@ describe("Intraday Portfolio Flows (Signals pre-open/depth/executed_at & Review 
 
 	it("ReviewCockpitPage renders lazy IntradayTcaCard and opens minute replay drawer anchored to executed_at", async () => {
 		server.use(
-			http.get("/api/v1/portfolio/review/trades", () =>
+			http.get("/api/v1/portfolio/reviews/trades", () =>
 				HttpResponse.json({
 					data: {
 						account_id: "manual-a",
@@ -239,7 +239,7 @@ describe("Intraday Portfolio Flows (Signals pre-open/depth/executed_at & Review 
 							{
 								trade_id: "t-1",
 								instrument_id: 1,
-								ts_code: "600519.SH",
+								ticker: "600519.SH",
 								name: "贵州茅台",
 								entry_date: "2026-10-14",
 								exit_date: "2026-10-16",
@@ -247,9 +247,9 @@ describe("Intraday Portfolio Flows (Signals pre-open/depth/executed_at & Review 
 								exit_price: 1540,
 								quantity: 100,
 								net_pnl: 2954.7,
-								return_pct: 0.0195,
-								mae_pct: -0.008,
-								mfe_pct: 0.025,
+								return_rate: 0.0195,
+								mae_rate: -0.008,
+								mfe_rate: 0.025,
 								risk_1r: 3000,
 								realized_r: 0.98,
 								tags: ["ICT_FVG"],

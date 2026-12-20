@@ -7,9 +7,8 @@ const portfolioIdentity = {
 	paper_account_id: "paper-1",
 	manual_account_id: "manual-1",
 	paper_session_id: "session-1",
-	as_of: "2026-09-04",
-	knowledge_cutoff: "2026-09-04T08:00:00Z",
-	publication_cutoff: "2026-09-04T07:30:00Z",
+	as_of_date: "2026-09-04",
+	phase: "POST_CLOSE",
 	data_version_ids: ["snapshot-z", "snapshot-a"],
 } as const;
 
@@ -88,8 +87,7 @@ describe("tradingKeys", () => {
 			"manual-1",
 			"session-1",
 			"2026-09-04",
-			"2026-09-04T08:00:00Z",
-			"2026-09-04T07:30:00Z",
+			"POST_CLOSE",
 			"snapshot-a|snapshot-z",
 			"valuation-unresolved",
 		]);
@@ -102,8 +100,7 @@ describe("tradingKeys", () => {
 			"manual-1",
 			"session-1",
 			"2026-09-04",
-			"2026-09-04T08:00:00Z",
-			"2026-09-04T07:30:00Z",
+			"POST_CLOSE",
 			"snapshot-a|snapshot-z",
 			"valuation-42",
 		]);
@@ -120,8 +117,8 @@ describe("tradingKeys", () => {
 			start_date: "2026-09-01",
 			end_date: "2026-09-04",
 			model_initial_capital: 100000,
-			knowledge_cutoff: "2026-09-04T08:00:00Z",
-			publication_cutoff: "2026-09-04T08:00:00Z",
+			as_of_date: "2026-09-04",
+			phase: "POST_CLOSE",
 			data_version_ids: ["snapshot-1"],
 		} as const;
 		expect(tradingKeys.historyComparison({ ...historyIdentity, origin_version_id: "v1" })).not.toEqual(

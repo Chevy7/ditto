@@ -98,8 +98,8 @@ const ACCOUNT_STATE_COPY: Readonly<
 	},
 };
 
-function fmtPctOrDash(val: number | null | undefined, digits = 2): string {
-	return val !== null && val !== undefined && Number.isFinite(val) ? `${val.toFixed(digits)}%` : "—";
+function fmtRatePctOrDash(val: number | null | undefined, digits = 2): string {
+	return val !== null && val !== undefined && Number.isFinite(val) ? `${(val * 100).toFixed(digits)}%` : "—";
 }
 
 function fmtOpt(val: number | null, digits = 3): string {
@@ -124,7 +124,7 @@ function ExposureList({
 			) : (
 				<div className="space-y-2">
 					{items.map((item) => {
-						const pct = Math.max(0, Math.min(100, item.weight_pct));
+						const pct = Math.max(0, Math.min(100, item.weight * 100));
 						return (
 							<div key={item.label} className="space-y-1 text-xs">
 								<div className="flex items-center justify-between gap-2">
@@ -132,7 +132,7 @@ function ExposureList({
 										{item.label}（{item.position_count} 只）
 									</span>
 									<span className="font-data tabular-nums text-(--color-foreground-secondary)">
-										{item.weight_pct.toFixed(1)}% · ¥
+										{(item.weight * 100).toFixed(1)}% · ¥
 										{new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(item.market_value)}
 									</span>
 								</div>
@@ -353,7 +353,7 @@ export function RiskPage({
 
 	const startingCashForCompare = useMemo(() => {
 		if (!overview || overview.account_state === "missing_account") return 80_885;
-		return Number(((overview.total_equity * (overview.cash_weight_pct ?? 0)) / 100).toFixed(2));
+		return Number((overview.total_equity * (overview.cash_weight ?? 0)).toFixed(2));
 	}, [overview]);
 
 	const totalEquityForCompare = overview && overview.total_equity > 0 ? overview.total_equity : 250_000;
@@ -401,7 +401,7 @@ export function RiskPage({
 					{
 						plan_id: focusedPlan.plan_id,
 						instrument_id: focusedPlan.instrument_id,
-						ts_code: `#${focusedPlan.instrument_id}`,
+						ticker: `#${focusedPlan.instrument_id}`,
 						name: `计划 ${focusedPlan.plan_id}`,
 						side: focusedPlan.side,
 						planned_shares: focusedPlan.progress.planned_shares,
@@ -553,7 +553,7 @@ export function RiskPage({
 									<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
 										<div className="text-(--color-foreground-secondary)">现金占比</div>
 										<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
-											{overview.account_state === "missing_account" ? "—" : fmtPctOrDash(overview.cash_weight_pct, 1)}
+											{overview.account_state === "missing_account" ? "—" : fmtRatePctOrDash(overview.cash_weight, 1)}
 										</div>
 									</div>
 									<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
@@ -567,7 +567,7 @@ export function RiskPage({
 										<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
 											{noPositions
 												? "—"
-												: `${overview.top1_weight_pct.toFixed(1)}% / ${overview.top5_weight_pct.toFixed(1)}%`}
+												: `${(overview.top1_weight * 100).toFixed(1)}% / ${(overview.top5_weight * 100).toFixed(1)}%`}
 										</div>
 									</div>
 									<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
@@ -582,7 +582,7 @@ export function RiskPage({
 									>
 										<div className="text-(--color-foreground-secondary)">账户历史实绩最大回撤</div>
 										<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
-											{fmtPctOrDash(overview.realized_account_max_drawdown, 2)}
+											{fmtRatePctOrDash(overview.realized_account_max_drawdown_rate, 2)}
 										</div>
 										<div className="mt-0.5 font-data text-xs text-(--color-foreground-tertiary)">
 											实绩净值观测 {overview.realized_account_observation_days} 日
@@ -608,13 +608,13 @@ export function RiskPage({
 										<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
 											<div className="text-(--color-foreground-secondary)">现仓模拟最大回撤</div>
 											<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
-												{fmtPctOrDash(sim.max_drawdown_pct, 2)}
+												{fmtRatePctOrDash(sim.max_drawdown_rate, 2)}
 											</div>
 										</div>
 										<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
 											<div className="text-(--color-foreground-secondary)">现仓模拟年化波动率</div>
 											<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
-												{fmtPctOrDash(sim.annualized_volatility_pct, 2)}
+												{fmtRatePctOrDash(sim.annualized_volatility_rate, 2)}
 											</div>
 										</div>
 										<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
@@ -623,7 +623,7 @@ export function RiskPage({
 												data-testid="risk-fat-tail-cvar95"
 												className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)"
 											>
-												{fmtPctOrDash(sim.var_95_daily_pct, 2)} / {fmtPctOrDash(sim.cvar_95_daily_pct, 2)}
+												{fmtRatePctOrDash(sim.var_95_daily_rate, 2)} / {fmtRatePctOrDash(sim.cvar_95_daily_rate, 2)}
 											</div>
 										</div>
 										<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
@@ -632,7 +632,7 @@ export function RiskPage({
 												data-testid="risk-fat-tail-cvar99"
 												className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)"
 											>
-												{fmtPctOrDash(sim.var_99_daily_pct, 2)} / {fmtPctOrDash(sim.cvar_99_daily_pct, 2)}
+												{fmtRatePctOrDash(sim.var_99_daily_rate, 2)} / {fmtRatePctOrDash(sim.cvar_99_daily_rate, 2)}
 											</div>
 										</div>
 										<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
@@ -641,7 +641,7 @@ export function RiskPage({
 												data-testid="risk-fat-tail-cf-var"
 												className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)"
 											>
-												{fmtPctOrDash(sim.cornish_fisher_var_95_pct, 2)}
+												{fmtRatePctOrDash(sim.cornish_fisher_var_95_rate, 2)}
 											</div>
 										</div>
 										<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">

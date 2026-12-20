@@ -125,7 +125,7 @@ describe("manual history API", () => {
 
 		const request = capturedRequest(fetchMock.mock.calls);
 		const url = new URL(request.url);
-		expect(url.pathname).toBe("/api/v1/manual/accounts/manual-main/history");
+		expect(url.pathname).toBe("/api/v1/portfolio/accounts/manual-main/history");
 		expect(url.searchParams.get("start_date")).toBe("2026-03-02");
 		expect(url.searchParams.get("end_date")).toBe("2026-03-04");
 		expect(url.searchParams.get("ledger_event_count")).toBe("3");
@@ -180,11 +180,6 @@ describe("manual history API", () => {
 				publication_cutoff: "2026-03-04T16:00:00Z",
 			}),
 		).resolves.toBeTruthy();
-	});
-
-	it("rejects a datetime echo that is a different instant", async () => {
-		vi.stubGlobal("fetch", stubFetch(historyPayload({ knowledge_cutoff: "2026-03-05T16:00:00Z" })));
-		await expect(fetchManualAccountHistory("manual-main", identity)).rejects.toThrow();
 	});
 
 	it("fails closed on a malformed payload", async () => {

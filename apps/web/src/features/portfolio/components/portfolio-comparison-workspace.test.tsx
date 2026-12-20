@@ -16,9 +16,8 @@ const identity: PortfolioComparisonIdentity = {
 	paper_account_id: "paper-main",
 	manual_account_id: "manual-main",
 	paper_session_id: "paper-session-1",
-	as_of: "2026-08-31",
-	knowledge_cutoff: "2026-08-31T15:00:00+08:00",
-	publication_cutoff: "2026-08-31T15:00:00+08:00",
+	as_of_date: "2026-08-31",
+	phase: "POST_CLOSE",
 	data_version_ids: ["snapshot:stock", "snapshot:fund"],
 	valuation_snapshot_id: "valuation:abc",
 };
@@ -27,7 +26,7 @@ function portfolio(kind: "model" | "paper" | "manual", totalValue: string, weigh
 	return {
 		portfolio_id: `${kind}-main`,
 		portfolio_kind: kind,
-		as_of: identity.as_of,
+		as_of: identity.as_of_date,
 		valuation_snapshot_id: "valuation:abc",
 		source_snapshot_ids: identity.data_version_ids.map((version) => `canonical:${version}`),
 		currency: "CNY" as const,
@@ -81,7 +80,7 @@ const comparison: Comparison = {
 	data_limitations: [],
 	data_version_ids: identity.data_version_ids,
 	strategy_id: identity.strategy_id,
-	as_of: identity.as_of,
+	as_of: identity.as_of_date,
 	valuation_snapshot_id: "valuation:abc",
 	source_snapshot_ids: identity.data_version_ids.map((version) => `canonical:${version}`),
 	model: portfolio("model", "100000", ["0.50", "0.40"]),
@@ -157,7 +156,7 @@ describe("PortfolioComparisonWorkspace", () => {
 		let requestBody: Record<string, unknown> | undefined;
 		server.use(
 			http.get("/api/v1/portfolio/comparison", () => HttpResponse.json({ data: comparison })),
-			http.post("/api/v1/portfolio/scenario-previews", async ({ request }) => {
+			http.post("/api/v1/portfolio/scenarios/preview", async ({ request }) => {
 				requestBody = (await request.json()) as Record<string, unknown>;
 				return HttpResponse.json({
 					data: {
@@ -171,7 +170,7 @@ describe("PortfolioComparisonWorkspace", () => {
 							"excluded_instrument_id=600519",
 						],
 						risk: {
-							as_of: identity.as_of,
+							as_of: identity.as_of_date,
 							valuation_snapshot_id: "valuation:abc",
 							source_snapshot_ids: identity.data_version_ids.map((version) => `canonical:${version}`),
 							before: {
@@ -230,9 +229,8 @@ describe("PortfolioComparisonWorkspace", () => {
 			paper_account_id: identity.paper_account_id,
 			manual_account_id: identity.manual_account_id,
 			paper_session_id: identity.paper_session_id,
-			as_of: identity.as_of,
-			knowledge_cutoff: identity.knowledge_cutoff,
-			publication_cutoff: identity.publication_cutoff,
+			as_of_date: identity.as_of_date,
+			phase: identity.phase ?? "POST_CLOSE",
 			valuation_snapshot_id: identity.valuation_snapshot_id ?? "",
 		});
 		for (const snapshotId of identity.data_version_ids) search.append("data_version_ids", snapshotId);

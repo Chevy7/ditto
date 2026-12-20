@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from ditto_apps.models.unit_normalization import map_domain_payload
 
 __all__ = [
     "AnnualIcRowResponse",
@@ -13,11 +15,11 @@ __all__ = [
     "DeviationBarItemResponse",
     "DropOneContributionResponse",
     "FactorCombineItemRequest",
-    "FactorCombineRequestBody",
+    "FactorCombineRequest",
     "FactorCombineResponse",
     "FactorCorrelationMatrixResponse",
-    "FactorCorrelationRequestBody",
-    "FactorEvaluateRequestBody",
+    "FactorCorrelationRequest",
+    "FactorEvaluateRequest",
     "FactorEvaluateResponse",
     "FactorLabPresetResponse",
     "FactorMaskConfigRequest",
@@ -129,7 +131,7 @@ class FactorLabPresetResponse(BaseModel):
     n_quantiles: int
 
 
-class FactorEvaluateRequestBody(BaseModel):
+class FactorEvaluateRequest(BaseModel):
     """Request to evaluate a DSL factor expression strictly in memory."""
 
     model_config = ConfigDict(extra="forbid")
@@ -244,13 +246,21 @@ class CrossSectionEntryResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", from_attributes=True)
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     industry: str
     factor_value: float
     close: float | None = None
     circ_mv: float | None = None
-    pct_change: float | None = None
+    change_rate: float | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            renames={"ts_code": "ticker", "pct_change": "change_rate"},
+        )
 
 
 class DeviationBarItemResponse(BaseModel):
@@ -350,7 +360,7 @@ class FactorCombineItemRequest(BaseModel):
     expression: str = Field(min_length=1, max_length=4096)
 
 
-class FactorCorrelationRequestBody(BaseModel):
+class FactorCorrelationRequest(BaseModel):
     """Request to compute pairwise Spearman factor correlation matrix."""
 
     model_config = ConfigDict(extra="forbid")
@@ -377,7 +387,7 @@ class FactorCorrelationMatrixResponse(BaseModel):
     n_dates: int
 
 
-class FactorCombineRequestBody(BaseModel):
+class FactorCombineRequest(BaseModel):
     """Request to combine 2-6 factors with Drop-One marginal attribution."""
 
     model_config = ConfigDict(extra="forbid")
@@ -468,7 +478,7 @@ class FactorCombineResponse(BaseModel):
     rolling_weights: tuple[RollingRidgeFoldResponse, ...] = ()
 
 
-class CustomFactorUpsertRequestBody(BaseModel):
+class CustomFactorUpsertRequest(BaseModel):
     """Create or update a persistent custom factor expression in workstation.sqlite."""
 
     model_config = ConfigDict(extra="forbid")
@@ -502,7 +512,7 @@ class CustomFactorLibraryItemResponse(BaseModel):
     updated_at: str
 
 
-class ExternalAlphaSignalRegisterRequestBody(BaseModel):
+class ExternalAlphaSignalRegisterRequest(BaseModel):
     """Register a local PIT-validated Parquet/CSV external alpha signal table."""
 
     model_config = ConfigDict(extra="forbid")
@@ -531,12 +541,3 @@ class ExternalAlphaSignalResponse(BaseModel):
     checksum_sha256: str
     registered_at: str
     updated_at: str
-
-
-class DeleteResearchItemResponse(BaseModel):
-    """Deletion receipt for custom factor or external signal registration."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    deleted: bool
-    item_id: str

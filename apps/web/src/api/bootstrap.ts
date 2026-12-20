@@ -10,7 +10,7 @@ export async function verifyBackendCompatibility(options: {
 }): Promise<CompatibilityResult> {
 	const build = options.build ?? readWebBuildMetadata();
 	const client = options.client ?? getApiClient();
-	const payload = await client.get("/api/v1/status");
+	const payload = await client.get("/api/v1/system/status");
 	const result = evaluateCompatibility(parseSystemStatus(payload), build, { release: options.release });
 	for (const warning of result.warnings) options.onWarning?.(warning);
 	return result;

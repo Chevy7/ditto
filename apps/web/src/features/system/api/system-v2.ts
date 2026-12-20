@@ -106,7 +106,7 @@ export function toggleFallbackSource(request: FallbackSourceActionRequest): Prom
 }
 
 export function pruneIntradayCache(request?: IntradayCachePruneRequest): Promise<IntradayCachePruneReceipt> {
-	return apiClient.post("/api/v1/system/intraday-cache/prune", {
+	return apiClient.post("/api/v1/system/actions/prune-intraday-cache", {
 		body: { blocking: request?.blocking ?? true },
 	});
 }

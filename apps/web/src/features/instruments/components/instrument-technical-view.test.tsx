@@ -6,12 +6,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
 import { instrumentsHandlers } from "@/mocks/handlers/instruments";
 import { server } from "@/mocks/server";
-import type { TechnicalAnalysisQueryBody, TechnicalAnalysisSnapshot } from "../api/technical-analysis";
+import type { TechnicalAnalysisRequest, TechnicalAnalysisSnapshot } from "../api/technical-analysis";
 import { InstrumentTechnicalView } from "./instrument-technical-view";
 
 const OBSERVE_DATE = "2026-08-31";
 const CUTOFF_ISO = "2026-08-31T15:00:00+08:00";
-let receivedBody: TechnicalAnalysisQueryBody | null = null;
+let receivedBody: TechnicalAnalysisRequest | null = null;
+let receivedInstrumentId: number | null = null;
 
 const snapshot = {
 	as_of: CUTOFF_ISO,
@@ -90,15 +91,17 @@ function wrapper() {
 
 beforeEach(() => {
 	receivedBody = null;
+	receivedInstrumentId = null;
 	useQueryClockStore.getState().reset();
 	server.use(
 		...instrumentsHandlers,
-		http.post("/api/v1/technical-analysis/snapshots/query", async ({ request }) => {
-			receivedBody = (await request.json()) as TechnicalAnalysisQueryBody;
+		http.post("/api/v1/instruments/:instrument_id/technical-analysis", async ({ params, request }) => {
+			receivedInstrumentId = Number(params["instrument_id"]);
+			receivedBody = (await request.json()) as TechnicalAnalysisRequest;
 			return HttpResponse.json({
 				data: {
 					...snapshot,
-					instrument_id: receivedBody.instrument_id,
+					instrument_id: receivedInstrumentId,
 					instrument_name: receivedBody.instrument_name,
 					source_snapshot_ids: receivedBody.source_snapshot_ids,
 				},
@@ -121,12 +124,11 @@ describe("InstrumentTechnicalView", () => {
 
 		await waitFor(() => {
 			expect(onSnapshotIdentity).toHaveBeenLastCalledWith(snapshot.snapshot_id);
+			expect(receivedInstrumentId).toBe(600519);
 			expect(receivedBody).toMatchObject({
-				as_of: CUTOFF_ISO,
-				instrument_code: "600519.SH",
-				instrument_id: 600519,
-				knowledge_cutoff: CUTOFF_ISO,
-				publication_cutoff: CUTOFF_ISO,
+				as_of_date: OBSERVE_DATE,
+				phase: "POST_CLOSE",
+				ticker: "600519.SH",
 				selection_run_id: null,
 				source_snapshot_ids: [],
 			});
@@ -146,9 +148,10 @@ describe("InstrumentTechnicalView", () => {
 
 		await expect(screen.findByText("技术证据快照")).resolves.toBeInTheDocument();
 		await waitFor(() => {
+			expect(receivedInstrumentId).toBe(600519);
 			expect(receivedBody).toMatchObject({
-				as_of: "2026-08-28T09:00:00+08:00",
-				instrument_id: 600519,
+				as_of_date: "2026-08-28",
+				phase: "PRE_OPEN",
 				source_snapshot_ids: [],
 			});
 		});
@@ -160,11 +163,10 @@ describe("InstrumentTechnicalView", () => {
 
 		await expect(screen.findByText("技术证据快照")).resolves.toBeInTheDocument();
 		await waitFor(() => {
+			expect(receivedInstrumentId).toBe(600519);
 			expect(receivedBody).toMatchObject({
-				as_of: "2026-05-01T09:00:00+08:00",
-				knowledge_cutoff: "2026-05-01T09:00:00+08:00",
-				publication_cutoff: "2026-05-01T09:00:00+08:00",
-				instrument_id: 600519,
+				as_of_date: "2026-05-01",
+				phase: "PRE_OPEN",
 			});
 		});
 	});
@@ -176,9 +178,8 @@ describe("InstrumentTechnicalView", () => {
 		await expect(screen.findByText("技术证据快照")).resolves.toBeInTheDocument();
 		await waitFor(() => {
 			expect(receivedBody).toMatchObject({
-				as_of: "2026-05-01T09:00:00+08:00",
-				knowledge_cutoff: "2026-05-01T09:00:00+08:00",
-				publication_cutoff: "2026-05-01T09:00:00+08:00",
+				as_of_date: "2026-05-01",
+				phase: "PRE_OPEN",
 			});
 		});
 	});
@@ -190,16 +191,15 @@ describe("InstrumentTechnicalView", () => {
 		await expect(screen.findByText("技术证据快照")).resolves.toBeInTheDocument();
 		await waitFor(() => {
 			expect(receivedBody).toMatchObject({
-				as_of: "2026-06-05T09:00:00+08:00",
-				knowledge_cutoff: "2026-06-05T09:00:00+08:00",
-				publication_cutoff: "2026-06-05T09:00:00+08:00",
+				as_of_date: "2026-06-05",
+				phase: "PRE_OPEN",
 			});
 		});
 	});
 
 	it("binds the ETF instrument identity without client-side snapshot resolution", async () => {
 		server.use(
-			http.get("/api/v1/metadata/instruments/2001724", () =>
+			http.get("/api/v1/instruments/2001724", () =>
 				HttpResponse.json({
 					data: {
 						asset_class: "etf",
@@ -218,9 +218,9 @@ describe("InstrumentTechnicalView", () => {
 
 		await expect(screen.findByText("技术证据快照")).resolves.toBeInTheDocument();
 		await waitFor(() => {
+			expect(receivedInstrumentId).toBe(2001724);
 			expect(receivedBody).toMatchObject({
-				instrument_code: "518880.SH",
-				instrument_id: 2001724,
+				ticker: "518880.SH",
 				source_snapshot_ids: [],
 			});
 		});
@@ -228,8 +228,8 @@ describe("InstrumentTechnicalView", () => {
 
 	it("renders the exact reasons when a technical snapshot is degraded", async () => {
 		server.use(
-			http.post("/api/v1/technical-analysis/snapshots/query", async ({ request }) => {
-				receivedBody = (await request.json()) as TechnicalAnalysisQueryBody;
+			http.post("/api/v1/instruments/:instrument_id/technical-analysis", async ({ request }) => {
+				receivedBody = (await request.json()) as TechnicalAnalysisRequest;
 				return HttpResponse.json({
 					data: {
 						...snapshot,

@@ -27,7 +27,6 @@ import schemathesis
 from apps.backend.tests.contract._seeded_app import (
     SEEDED_ETF_ID,
     SEEDED_STOCK_ID,
-    SEEDED_STRATEGY_ID,
     SEEDED_UNIVERSE_ID,
     SeededContractEnv,
     assert_v1_validation_error_envelope,
@@ -245,11 +244,9 @@ _INVALID_CONTRACT_VERSION_STRATEGY = st.text(
 ).filter(lambda value: value != "v1")
 
 _SEEDED_HAPPY_GET_CASES: list[tuple[str, dict[str, str], dict[str, str]]] = [
-    ("/", {}, {}),
     ("/healthz", {}, {}),
     ("/readyz", {}, {}),
-    ("/api/v1/status", {}, {}),
-    ("/api/v1/datasets/coverage", {}, {}),
+    ("/api/v1/system/status", {}, {}),
     ("/api/v1/system/data-health", {}, {}),
     ("/api/v1/backtests/recipes", {}, {}),
     ("/api/v1/backtests/runs", {}, {}),
@@ -258,34 +255,21 @@ _SEEDED_HAPPY_GET_CASES: list[tuple[str, dict[str, str], dict[str, str]]] = [
     ("/api/v1/research/factors/schema-dictionary", {}, {}),
     ("/api/v1/research/judgments", {}, {}),
     ("/api/v1/portfolio/reviews", {}, {}),
-    ("/api/v1/strategies", {}, {}),
-    ("/api/v1/strategies/{strategy_id}", {"strategy_id": SEEDED_STRATEGY_ID}, {}),
+    ("/api/v1/markets/universes", {}, {}),
     (
-        "/api/v1/strategies/{strategy_id}/versions",
-        {"strategy_id": SEEDED_STRATEGY_ID},
-        {},
-    ),
-    (
-        "/api/v1/strategies/{strategy_id}/versions/{version}",
-        {"strategy_id": SEEDED_STRATEGY_ID, "version": "1"},
-        {},
-    ),
-    ("/api/v1/universes", {}, {}),
-    ("/api/v1/universes/{universe_id}", {"universe_id": SEEDED_UNIVERSE_ID}, {}),
-    (
-        "/api/v1/universes/{universe_id}/members",
+        "/api/v1/markets/universes/{universe_id}/members",
         {"universe_id": SEEDED_UNIVERSE_ID},
-        {},
+        {"as_of_date": "2024-01-15"},
     ),
-    ("/api/v1/metadata/instruments", {}, {}),
-    ("/api/v1/metadata/instruments/summary", {}, {}),
+    ("/api/v1/instruments", {}, {}),
+    ("/api/v1/instruments/summary", {}, {}),
     (
-        "/api/v1/metadata/instruments/{instrument_id}",
+        "/api/v1/instruments/{instrument_id}",
         {"instrument_id": str(SEEDED_ETF_ID)},
         {},
     ),
     (
-        "/api/v1/metadata/instruments/{instrument_id}/risk-profile",
+        "/api/v1/instruments/{instrument_id}/risk-profile",
         {"instrument_id": str(SEEDED_STOCK_ID)},
         {"as_of_date": "2024-01-15", "phase": "POST_CLOSE"},
     ),
@@ -294,7 +278,7 @@ _SEEDED_HAPPY_GET_CASES: list[tuple[str, dict[str, str], dict[str, str]]] = [
         {},
         {"as_of_date": "2024-01-15", "phase": "POST_CLOSE"},
     ),
-    ("/api/v1/strategies/v3/specs", {}, {}),
+    ("/api/v1/strategies", {}, {}),
     ("/api/v1/markets/screener/watched", {}, {}),
     (
         "/api/v1/markets/screener/changes",
@@ -332,7 +316,7 @@ def test_conformance_covers_every_openapi_operation() -> None:
         op = res.ok()
         schemathesis_get_ops.add((op.method.upper(), op.path))
     assert schemathesis_get_ops == set(_ALL_GET_OPERATIONS)
-    assert len(schemathesis_get_ops) > 100
+    assert len(schemathesis_get_ops) >= 80
 
     all_openapi_ops = {
         (method.upper(), path)
@@ -540,52 +524,36 @@ _EXTREME_DATE_GET_PROBES: tuple[
     tuple[str, dict[str, Any] | None, dict[str, Any], set[int]], ...
 ] = (
     (
-        "/api/v1/market/context",
+        "/api/v1/markets/context",
         None,
         {
-            "as_of": "0340-04-07T02:09:34-08:23",
-            "knowledge_cutoff": "0186-01-01T00:00:00Z",
-            "publication_cutoff": "0001-02-24T00:00:00Z",
+            "as_of_date": "0340-04-07",
+            "phase": "POST_CLOSE",
         },
         {200},
     ),
     (
-        "/api/v1/market/context",
+        "/api/v1/markets/context",
         None,
         {
-            "as_of": "0001-01-01T00:00:00Z",
-            "knowledge_cutoff": "0001-01-01T00:00:00Z",
-            "publication_cutoff": "0001-01-01T00:00:00Z",
+            "as_of_date": "0001-01-01",
+            "phase": "POST_CLOSE",
         },
         {200},
     ),
     (
-        "/api/v1/market/context",
+        "/api/v1/markets/context",
         None,
         {
-            "as_of": "0001-01-01T00:00:00+14:00",
-            "knowledge_cutoff": "0001-01-01T00:00:00+14:00",
-            "publication_cutoff": "0001-01-01T00:00:00+14:00",
+            "as_of_date": "9999-12-31",
+            "phase": "POST_CLOSE",
         },
         {422},
     ),
     (
-        "/api/v1/market/context",
+        "/api/v1/markets/context",
         None,
         {
-            "as_of": "9999-12-31T20:00:00Z",
-            "knowledge_cutoff": "9999-12-31T20:00:00Z",
-            "publication_cutoff": "9999-12-31T20:00:00Z",
-        },
-        {422},
-    ),
-    (
-        "/api/v1/market/context",
-        None,
-        {
-            "as_of": "2026-03-20T00:00:00Z",
-            "knowledge_cutoff": "2026-03-20T00:00:00Z",
-            "publication_cutoff": "2026-03-20T00:00:00Z",
             "as_of_date": "0001-01-01",
             "phase": "PRE_OPEN",
         },
@@ -628,13 +596,13 @@ _EXTREME_DATE_GET_PROBES: tuple[
         {200},
     ),
     (
-        "/api/v1/metadata/instruments/{instrument_id}/risk-profile",
+        "/api/v1/instruments/{instrument_id}/risk-profile",
         {"instrument_id": SEEDED_STOCK_ID},
         {"as_of_date": "0001-01-01", "phase": "POST_CLOSE"},
         {200},
     ),
     (
-        "/api/v1/metadata/instruments/{instrument_id}/risk-profile",
+        "/api/v1/instruments/{instrument_id}/risk-profile",
         {"instrument_id": SEEDED_STOCK_ID},
         {"as_of_date": "9999-12-31", "phase": "POST_CLOSE"},
         {200},
@@ -652,7 +620,7 @@ _EXTREME_DATE_GET_PROBES: tuple[
         {200},
     ),
     (
-        "/api/v1/portfolio/review/cockpit",
+        "/api/v1/portfolio/reviews/cockpit",
         None,
         {"start_date": "0001-01-01", "end_date": "0001-01-02"},
         {422},

@@ -181,7 +181,7 @@ describe("Spec A4: Global navigation trail stack push across all 6 drill-down su
 
 	it("pushes trail frame when drilling down from Watchlist to instrument chart", async () => {
 		server.use(
-			http.get("/api/v1/market/watchlist/items", () =>
+			http.get("/api/v1/markets/watchlist/items", () =>
 				HttpResponse.json({
 					data: {
 						items: [

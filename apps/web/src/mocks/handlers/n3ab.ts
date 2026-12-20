@@ -3,35 +3,35 @@ import type { components } from "@/api/generated/schema";
 
 type SignalPlanDetailResponse = components["schemas"]["SignalPlanDetailResponse"];
 type SignalPlanFillLegResponse = components["schemas"]["SignalPlanFillLegResponse"];
-type UpsertSignalPlanBody = components["schemas"]["UpsertSignalPlanBody"];
-type ConfirmSignalPlanLegBody = components["schemas"]["ConfirmSignalPlanLegBody"];
-type BatchSimulateBody = components["schemas"]["BatchSimulateBody"];
+type UpsertSignalPlanRequest = components["schemas"]["UpsertSignalPlanRequest"];
+type ConfirmSignalPlanLegRequest = components["schemas"]["ConfirmSignalPlanLegRequest"];
+type BatchSimulateRequest = components["schemas"]["BatchSimulateRequest"];
 type BatchSimulateResponse = components["schemas"]["BatchSimulateResponse"];
-type VetoPreviewBody = components["schemas"]["VetoPreviewBody"];
+type VetoPreviewRequest = components["schemas"]["VetoPreviewRequest"];
 type VetoPreviewResponse = components["schemas"]["VetoPreviewResponse"];
 type OrderDraftBatchResponse = components["schemas"]["OrderDraftBatchResponse"];
-type SaveOrderDraftBatchBody = components["schemas"]["SaveOrderDraftBatchBody"];
+type SaveOrderDraftBatchRequest = components["schemas"]["SaveOrderDraftBatchRequest"];
 type CalendarCustomEventResponse = components["schemas"]["CalendarCustomEventResponse"];
-type CreateCalendarCustomEventBody = components["schemas"]["CreateCalendarCustomEventBody"];
-type UpdateCalendarCustomEventBody = components["schemas"]["UpdateCalendarCustomEventBody"];
+type CreateCalendarCustomEventRequest = components["schemas"]["CreateCalendarCustomEventRequest"];
+type UpdateCalendarCustomEventRequest = components["schemas"]["UpdateCalendarCustomEventRequest"];
 type CalendarEventItemResponse = components["schemas"]["CalendarEventItemResponse"];
 type MarketsCalendarResponse = components["schemas"]["MarketsCalendarResponse"];
 type WatchlistItemResponse = components["schemas"]["WatchlistItemResponse"];
-type UpsertWatchlistItemBody = components["schemas"]["UpsertWatchlistItemBody"];
-type ImportLegacyWatchlistBody = components["schemas"]["ImportLegacyWatchlistBody"];
+type UpsertWatchlistItemRequest = components["schemas"]["UpsertWatchlistItemRequest"];
+type ImportLegacyWatchlistRequest = components["schemas"]["ImportLegacyWatchlistRequest"];
 type InstrumentDualContextResponse = components["schemas"]["InstrumentDualContextResponse"];
 type InstrumentObservationResponse = components["schemas"]["InstrumentObservationResponse"];
-type CreateObservationBody = components["schemas"]["CreateObservationBody"];
+type CreateObservationRequest = components["schemas"]["CreateObservationRequest"];
 
 const MOCK_INSTRUMENT_META: Readonly<
-	Record<number, { readonly ts_code: string; readonly name: string; readonly asset_class: string }>
+	Record<number, { readonly ticker: string; readonly name: string; readonly asset_class: string }>
 > = {
-	1000001: { ts_code: "600519.SH", name: "贵州茅台", asset_class: "stock" },
-	1000002: { ts_code: "300750.SZ", name: "宁德时代", asset_class: "stock" },
-	1000003: { ts_code: "002594.SZ", name: "比亚迪", asset_class: "stock" },
-	1000004: { ts_code: "510300.SH", name: "沪深300ETF", asset_class: "etf" },
-	1000005: { ts_code: "600006.SH", name: "退市示例", asset_class: "stock" },
-	1000040: { ts_code: "513100.SH", name: "纳指ETF", asset_class: "etf" },
+	1000001: { ticker: "600519.SH", name: "贵州茅台", asset_class: "stock" },
+	1000002: { ticker: "300750.SZ", name: "宁德时代", asset_class: "stock" },
+	1000003: { ticker: "002594.SZ", name: "比亚迪", asset_class: "stock" },
+	1000004: { ticker: "510300.SH", name: "沪深300ETF", asset_class: "etf" },
+	1000005: { ticker: "600006.SH", name: "退市示例", asset_class: "stock" },
+	1000040: { ticker: "513100.SH", name: "纳指ETF", asset_class: "etf" },
 };
 
 const planStore = new Map<string, SignalPlanDetailResponse>();
@@ -98,18 +98,18 @@ function recomputePlan(plan: SignalPlanDetailResponse): SignalPlanDetailResponse
 
 function buildWatchlistItem(
 	instrumentId: number,
-	patch: Partial<UpsertWatchlistItemBody>,
+	patch: Partial<UpsertWatchlistItemRequest>,
 	existing?: WatchlistItemResponse,
 ): WatchlistItemResponse {
 	const meta = MOCK_INSTRUMENT_META[instrumentId] ?? {
-		ts_code: `${instrumentId}`,
+		ticker: `${instrumentId}`,
 		name: `标的 ${instrumentId}`,
 		asset_class: "stock",
 	};
 	const plan = [...planStore.values()].find((p) => p.instrument_id === instrumentId);
 	return {
 		instrument_id: instrumentId,
-		ts_code: existing?.ts_code ?? meta.ts_code,
+		ticker: existing?.ticker ?? meta.ticker,
 		name: existing?.name ?? meta.name,
 		asset_class: existing?.asset_class ?? meta.asset_class,
 		sort_order: patch.sort_order ?? existing?.sort_order ?? watchlistStore.size,
@@ -159,7 +159,7 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 	}),
 
 	http.post("/api/v1/portfolio/signal-plans", async ({ request }) => {
-		const body = (await request.json()) as UpsertSignalPlanBody;
+		const body = (await request.json()) as UpsertSignalPlanRequest;
 		const planId = body.plan_id ?? `plan-${body.instrument_id}-${seqCounter++}`;
 		const existing = planStore.get(planId);
 		const raw: SignalPlanDetailResponse = {
@@ -201,7 +201,7 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 		const planId = String(params["planId"]);
 		const existing = planStore.get(planId);
 		if (!existing) return HttpResponse.json({ detail: "plan not found" }, { status: 404 });
-		const body = (await request.json()) as ConfirmSignalPlanLegBody;
+		const body = (await request.json()) as ConfirmSignalPlanLegRequest;
 		const updated = recomputePlan({
 			...existing,
 			confirmed_pending: {
@@ -324,11 +324,11 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 	}),
 
 	http.post("/api/v1/portfolio/signals/batch-simulate", async ({ request }) => {
-		const body = (await request.json()) as BatchSimulateBody;
+		const body = (await request.json()) as BatchSimulateRequest;
 		const startingCash = body.starting_cash ?? 80_885;
 		const totalEquity = body.total_equity ?? 250_000;
 		const maxIndustryWeight = body.max_industry_weight ?? 0.3;
-		const budgetPct = body.single_risk_1r_budget_pct ?? 0.01;
+		const budgetPct = body.single_risk_1r_budget_rate ?? 0.01;
 		const items = body.items ?? [];
 
 		const itemDelta = (side: "buy" | "sell", shares: number, price: number): number =>
@@ -362,7 +362,7 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 			return {
 				plan_id: item.plan_id ?? null,
 				instrument_id: item.instrument_id ?? 0,
-				ts_code: item.ts_code ?? "",
+				ticker: item.ticker ?? "",
 				name: item.name ?? "",
 				side,
 				fixed_confirmed_shares: confirmedShares,
@@ -381,8 +381,7 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 			const price = item.plan_price ?? 10;
 			const stop = item.stop_price ?? null;
 			const risk1rCny = stop !== null && price > stop ? shares * (price - stop) : null;
-			const risk1rPct = risk1rCny !== null ? risk1rCny / totalEquity : null;
-			const risk1rPercent = risk1rPct !== null ? Number((risk1rPct * 100).toFixed(4)) : null;
+			const risk1rRate = risk1rCny !== null ? risk1rCny / totalEquity : null;
 			const budgetCny = totalEquity * budgetPct;
 			const excessCny = risk1rCny !== null ? Math.max(0, risk1rCny - budgetCny) : 0;
 			const industry = item.industry ?? "未分类";
@@ -390,16 +389,15 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 			return {
 				plan_id: item.plan_id ?? null,
 				instrument_id: item.instrument_id ?? 0,
-				ts_code: item.ts_code ?? "",
+				ticker: item.ticker ?? "",
 				side,
 				shares,
-				price,
-				stop_price: stop,
-				risk_1r_cny: risk1rCny !== null ? Number(risk1rCny.toFixed(2)) : null,
-				risk_1r_pct: risk1rPct !== null ? Number(risk1rPct.toFixed(6)) : null,
-				risk_1r_percent: risk1rPercent,
-				risk_1r_budget_cny: Number(budgetCny.toFixed(2)),
-				risk_1r_excess_cny: Number(excessCny.toFixed(2)),
+				price: String(price),
+				stop_price: stop !== null ? String(stop) : null,
+				risk_1r_cny: risk1rCny !== null ? risk1rCny.toFixed(2) : null,
+				risk_1r_rate: risk1rRate !== null ? Number(risk1rRate.toFixed(6)) : null,
+				risk_1r_budget_cny: budgetCny.toFixed(2),
+				risk_1r_excess_cny: excessCny.toFixed(2),
 				exceeds_1r_budget: risk1rCny !== null && risk1rCny > budgetCny,
 				industry,
 				industry_weight_after: Number(postWeight.toFixed(4)),
@@ -495,8 +493,8 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 		return HttpResponse.json({ data: response });
 	}),
 
-	http.post("/api/v1/portfolio/signals/veto-preview", async ({ request }) => {
-		const body = (await request.json()) as VetoPreviewBody;
+	http.post("/api/v1/portfolio/signals/veto/preview", async ({ request }) => {
+		const body = (await request.json()) as VetoPreviewRequest;
 		const startingCash = body.starting_cash ?? 80_885;
 		const target = body.target;
 		const side = target.side ?? "buy";
@@ -538,14 +536,20 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 	}),
 
 	http.post("/api/v1/portfolio/order-draft-batches", async ({ request }) => {
-		const body = (await request.json()) as SaveOrderDraftBatchBody;
+		const body = (await request.json()) as SaveOrderDraftBatchRequest;
 		const batchId = body.batch_id ?? `batch-${seqCounter++}`;
 		const saved: OrderDraftBatchResponse = {
 			batch_id: batchId,
 			account_id: body.account_id,
 			signal_date: body.signal_date,
-			items: body.items ?? [],
-			cash_summary: body.cash_summary ?? {},
+			items: (body.items ?? []).map((it) => ({
+				...it,
+				...(it.plan_price != null ? { plan_price: String(it.plan_price) } : {}),
+				...(it.stop_price != null ? { stop_price: String(it.stop_price) } : {}),
+				...(it.confirmed_pending_price != null ? { confirmed_pending_price: String(it.confirmed_pending_price) } : {}),
+				...(it.draft_leg_price != null ? { draft_leg_price: String(it.draft_leg_price) } : {}),
+			})) as OrderDraftBatchResponse["items"],
+			cash_summary: (body.cash_summary ?? {}) as OrderDraftBatchResponse["cash_summary"],
 			created_at: "2026-10-15T10:20:00Z",
 			updated_at: "2026-10-15T10:20:00Z",
 		};
@@ -594,7 +598,7 @@ export const n3abMarketsHandlers: RequestHandler[] = [
 				summary: "每股派发现金红利 ¥23.88",
 				importance: "high",
 				instrument_id: 1000001,
-				ts_code: "600519.SH",
+				ticker: "600519.SH",
 				instrument_name: "贵州茅台",
 				cash_div_per_share: 23.88,
 				current_shares: is600519FullyExited ? 0 : 700,
@@ -635,7 +639,7 @@ export const n3abMarketsHandlers: RequestHandler[] = [
 				summary: "首发战略配售解禁，占流通股 2.4%",
 				importance: "medium",
 				instrument_id: 1000002,
-				ts_code: "300750.SZ",
+				ticker: "300750.SZ",
 				instrument_name: "宁德时代",
 				float_ratio: 0.024,
 				float_share: 12_000_000,
@@ -656,7 +660,7 @@ export const n3abMarketsHandlers: RequestHandler[] = [
 				summary: "预计三季度归母净利润同比 +18% ~ +25%",
 				importance: "medium",
 				instrument_id: 1000003,
-				ts_code: "002594.SZ",
+				ticker: "002594.SZ",
 				instrument_name: "比亚迪",
 				current_shares: 200,
 				holding_alert_active: true,
@@ -676,7 +680,7 @@ export const n3abMarketsHandlers: RequestHandler[] = [
 			summary: ev.notes || "个人备忘事件",
 			importance: "medium",
 			instrument_id: ev.instrument_id,
-			ts_code: ev.instrument_id ? (MOCK_INSTRUMENT_META[ev.instrument_id]?.ts_code ?? null) : null,
+			ticker: ev.instrument_id ? (MOCK_INSTRUMENT_META[ev.instrument_id]?.ticker ?? null) : null,
 			instrument_name: ev.instrument_id ? (MOCK_INSTRUMENT_META[ev.instrument_id]?.name ?? null) : null,
 			holding_alert_active: false,
 			holding_alert_status: "none",
@@ -711,7 +715,7 @@ export const n3abMarketsHandlers: RequestHandler[] = [
 	}),
 
 	http.post("/api/v1/markets/calendar/events", async ({ request }) => {
-		const body = (await request.json()) as CreateCalendarCustomEventBody;
+		const body = (await request.json()) as CreateCalendarCustomEventRequest;
 		const eventId = body.event_id ?? `cal-custom-${seqCounter++}`;
 		const saved: CalendarCustomEventResponse = {
 			event_id: eventId,
@@ -731,7 +735,7 @@ export const n3abMarketsHandlers: RequestHandler[] = [
 		const eventId = String(params["eventId"]);
 		const existing = customCalendarStore.get(eventId);
 		if (!existing) return HttpResponse.json({ detail: "event not found" }, { status: 404 });
-		const body = (await request.json()) as UpdateCalendarCustomEventBody;
+		const body = (await request.json()) as UpdateCalendarCustomEventRequest;
 		const saved: CalendarCustomEventResponse = {
 			...existing,
 			event_date: body.event_date ?? existing.event_date,
@@ -747,19 +751,19 @@ export const n3abMarketsHandlers: RequestHandler[] = [
 
 	http.delete("/api/v1/markets/calendar/events/:eventId", ({ params }) => {
 		const eventId = String(params["eventId"]);
-		const deleted = customCalendarStore.delete(eventId);
-		return HttpResponse.json({ data: { event_id: eventId, deleted } });
+		customCalendarStore.delete(eventId);
+		return HttpResponse.json({ data: { deleted_id: eventId, deleted: true } });
 	}),
 
-	http.get("/api/v1/market/watchlist/items", () => {
+	http.get("/api/v1/markets/watchlist/items", () => {
 		const items = [...watchlistStore.values()]
 			.map((item) => buildWatchlistItem(item.instrument_id, {}, item))
 			.sort((a, b) => a.sort_order - b.sort_order);
 		return HttpResponse.json({ data: { items } });
 	}),
 
-	http.put("/api/v1/market/watchlist/items", async ({ request }) => {
-		const body = (await request.json()) as ImportLegacyWatchlistBody;
+	http.put("/api/v1/markets/watchlist/items", async ({ request }) => {
+		const body = (await request.json()) as ImportLegacyWatchlistRequest;
 		for (const raw of body.items ?? []) {
 			const saved = buildWatchlistItem(raw.instrument_id, raw, watchlistStore.get(raw.instrument_id));
 			watchlistStore.set(raw.instrument_id, saved);
@@ -768,22 +772,22 @@ export const n3abMarketsHandlers: RequestHandler[] = [
 		return HttpResponse.json({ data: { items } });
 	}),
 
-	http.put("/api/v1/market/watchlist/items/:instrumentId", async ({ params, request }) => {
+	http.put("/api/v1/markets/watchlist/items/:instrumentId", async ({ params, request }) => {
 		const instrumentId = Number(params["instrumentId"]);
-		const body = (await request.json()) as UpsertWatchlistItemBody;
+		const body = (await request.json()) as UpsertWatchlistItemRequest;
 		const saved = buildWatchlistItem(instrumentId, body, watchlistStore.get(instrumentId));
 		watchlistStore.set(instrumentId, saved);
 		return HttpResponse.json({ data: saved });
 	}),
 
-	http.delete("/api/v1/market/watchlist/items/:instrumentId", ({ params }) => {
+	http.delete("/api/v1/markets/watchlist/items/:instrumentId", ({ params }) => {
 		const instrumentId = Number(params["instrumentId"]);
-		const deleted = watchlistStore.delete(instrumentId);
-		return HttpResponse.json({ data: { instrument_id: instrumentId, deleted } });
+		watchlistStore.delete(instrumentId);
+		return HttpResponse.json({ data: { deleted_id: String(instrumentId), deleted: true } });
 	}),
 
-	http.post("/api/v1/market/watchlist/import-legacy", async ({ request }) => {
-		const body = (await request.json()) as ImportLegacyWatchlistBody;
+	http.post("/api/v1/markets/watchlist/import-legacy", async ({ request }) => {
+		const body = (await request.json()) as ImportLegacyWatchlistRequest;
 		let importedCount = 0;
 		let skippedCount = 0;
 		for (const raw of body.items ?? []) {
@@ -806,13 +810,13 @@ export const n3abMarketsHandlers: RequestHandler[] = [
 ];
 
 export const n3abInstrumentsHandlers: RequestHandler[] = [
-	http.get("/api/v1/market/instruments/:instrumentId/dual-context", ({ params, request }) => {
+	http.get("/api/v1/instruments/:instrumentId/dual-context", ({ params, request }) => {
 		const instrumentId = Number(params["instrumentId"]);
 		const url = new URL(request.url);
 		const asOfDate = url.searchParams.get("as_of_date") ?? "2026-10-15";
 		const phase = url.searchParams.get("phase") === "PRE_OPEN" ? "PRE_OPEN" : "POST_CLOSE";
 		const meta = MOCK_INSTRUMENT_META[instrumentId] ?? {
-			ts_code: `${instrumentId}`,
+			ticker: `${instrumentId}`,
 			name: `标的 ${instrumentId}`,
 			asset_class: "stock",
 		};
@@ -821,7 +825,7 @@ export const n3abInstrumentsHandlers: RequestHandler[] = [
 
 		const response: InstrumentDualContextResponse = {
 			instrument_id: instrumentId,
-			ts_code: meta.ts_code,
+			ticker: meta.ticker,
 			name: meta.name,
 			asset_class: meta.asset_class,
 			is_suspended: false,
@@ -897,7 +901,7 @@ export const n3abInstrumentsHandlers: RequestHandler[] = [
 		return HttpResponse.json({ data: response });
 	}),
 
-	http.get("/api/v1/market/observations", ({ request }) => {
+	http.get("/api/v1/markets/observations", ({ request }) => {
 		const url = new URL(request.url);
 		const instrumentId = url.searchParams.get("instrument_id");
 		const observations = [...observationStore.values()].filter(
@@ -906,8 +910,8 @@ export const n3abInstrumentsHandlers: RequestHandler[] = [
 		return HttpResponse.json({ data: { observations } });
 	}),
 
-	http.post("/api/v1/market/observations", async ({ request }) => {
-		const body = (await request.json()) as CreateObservationBody;
+	http.post("/api/v1/markets/observations", async ({ request }) => {
+		const body = (await request.json()) as CreateObservationRequest;
 		const observationId = body.observation_id ?? `obs-${seqCounter++}`;
 		const saved: InstrumentObservationResponse = {
 			observation_id: observationId,
@@ -923,9 +927,9 @@ export const n3abInstrumentsHandlers: RequestHandler[] = [
 		return HttpResponse.json({ data: saved }, { status: 201 });
 	}),
 
-	http.delete("/api/v1/market/observations/:observationId", ({ params }) => {
+	http.delete("/api/v1/markets/observations/:observationId", ({ params }) => {
 		const observationId = String(params["observationId"]);
-		const deleted = observationStore.delete(observationId);
-		return HttpResponse.json({ data: { observation_id: observationId, deleted } });
+		observationStore.delete(observationId);
+		return HttpResponse.json({ data: { deleted_id: observationId, deleted: true } });
 	}),
 ];

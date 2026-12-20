@@ -136,7 +136,7 @@ export function formatSignedCny(value: number): string {
 export function adaptTodayAccountPnl(raw: TodayAccountPnlResponse | null | undefined): TodayAccountPnlViewModel | null {
 	if (!raw) return null;
 	const contributions = (raw.contributions ?? []).map((item) => {
-		const labels = instrumentFallbackLabels(item.instrument_id, item.ts_code);
+		const labels = instrumentFallbackLabels(item.instrument_id, item.ticker);
 		return {
 			instrumentId: item.instrument_id,
 			tsCode: labels.tsCode,

@@ -12,7 +12,7 @@ import {
 	createStrategyV3,
 	listStrategiesV3,
 	type StrategyLifecycleStateV3,
-	type StrategyV3Response,
+	type StrategySpecResponse,
 	strategyV3Keys,
 	updateStrategyV3,
 } from "../api/strategy-v3";
@@ -103,7 +103,7 @@ export function StrategyListV3Page() {
 	});
 
 	const togglePaperFollowMutation = useMutation({
-		mutationFn: (row: StrategyV3Response) =>
+		mutationFn: (row: StrategySpecResponse) =>
 			updateStrategyV3(row.strategy_id, { auto_follow_paper: !row.auto_follow_paper }),
 		onSuccess: () => {
 			setErrorMsg(null);
@@ -116,7 +116,7 @@ export function StrategyListV3Page() {
 
 	const rows = strategiesQuery.data ?? [];
 
-	const columns = useMemo<readonly DittoTableColumn<StrategyV3Response>[]>(
+	const columns = useMemo<readonly DittoTableColumn<StrategySpecResponse>[]>(
 		() => [
 			{
 				id: "name",

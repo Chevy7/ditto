@@ -1,23 +1,25 @@
 import { HttpResponse, http } from "msw";
 import type {
-	TechnicalAnalysisQueryBody as QueryBody,
+	TechnicalAnalysisRequest as QueryBody,
 	TechnicalAnalysisSnapshot as Snapshot,
 } from "@/features/instruments/api/technical-analysis";
 
 export const technicalAnalysisHandlers = [
-	http.post("/api/v1/technical-analysis/snapshots/query", async ({ request }) => {
+	http.post("/api/v1/instruments/:instrument_id/technical-analysis", async ({ params, request }) => {
 		const body = (await request.json()) as QueryBody;
+		const instrumentId = Number(params["instrument_id"]);
+		const asOf = `${body.as_of_date}T15:00:00+08:00`;
 		const snapshot = {
-			as_of: body.as_of,
+			as_of: asOf,
 			conflicts: [
 				{ daily: "bullish", dimension: "trend", reason_code: "daily_weekly_disagreement", weekly: "bearish" },
 			],
 			input_hash: "e".repeat(64),
-			instrument_id: body.instrument_id,
+			instrument_id: instrumentId,
 			instrument_name: body.instrument_name,
-			knowledge_cutoff: body.knowledge_cutoff,
-			last_computed_bar_at: body.as_of,
-			last_visible_bar_at: body.as_of,
+			knowledge_cutoff: asOf,
+			last_computed_bar_at: asOf,
+			last_visible_bar_at: asOf,
 			levels: [
 				{
 					algorithm_version: "support-resistance.v1",
@@ -40,7 +42,7 @@ export const technicalAnalysisHandlers = [
 			],
 			missing_inputs: [],
 			portfolio_snapshot_id: body.portfolio_snapshot_id ?? null,
-			publication_cutoff: body.publication_cutoff,
+			publication_cutoff: asOf,
 			readings: [
 				{
 					indicator_version: "sma.v1",

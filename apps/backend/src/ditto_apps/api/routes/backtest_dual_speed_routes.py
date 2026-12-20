@@ -9,13 +9,21 @@ from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.exceptions import AppError, AppValidationError
 from ditto_application.processes.execution.dual_speed_backtest import (
-    CapacityCurveRequest,
+    CapacityCurveRequest as AppCapacityCurveRequest,
+)
+from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
     DualSpeedScreenConfig,
-    FastScreenRequest,
-    ParameterSweepRequest,
     TearsheetAnalyticsView,
-    WalkForwardRequest,
+)
+from ditto_application.processes.execution.dual_speed_backtest import (
+    FastScreenRequest as AppFastScreenRequest,
+)
+from ditto_application.processes.execution.dual_speed_backtest import (
+    ParameterSweepRequest as AppParameterSweepRequest,
+)
+from ditto_application.processes.execution.dual_speed_backtest import (
+    WalkForwardRequest as AppWalkForwardRequest,
 )
 from ditto_application.processes.research.factor_lab import (
     build_preprocess_config,
@@ -30,26 +38,27 @@ from ditto_apps.api.routes._factor_common import (
 )
 from ditto_apps.models.backtest_dual_speed import (
     CapacityCurvePointResponse,
-    CapacityCurveRequestBody,
+    CapacityCurveRequest,
     CapacityCurveResponse,
     ClassicBacktestRecipeResponse,
     CscvPboResponse,
     DeflatedSharpeResponse,
     DrawdownAnatomyResponse,
-    FastScreenRequestBody,
+    FastScreenRequest,
     FastScreenResponse,
     MonthlyReturnRowResponse,
     ParameterSweepCellResponse,
-    ParameterSweepRequestBody,
+    ParameterSweepRequest,
     ParameterSweepResponse,
     RegimePerformanceRowResponse,
     RollingMetricPointResponse,
     TearsheetAnalyticsResponse,
     WalkForwardFoldResponse,
-    WalkForwardRequestBody,
+    WalkForwardRequest,
     WalkForwardResponse,
 )
 from ditto_apps.models.common import APIResponse
+from ditto_apps.models.unit_normalization import pct_to_rate, pct_to_rate_required
 
 router = APIRouter(prefix="/backtests", tags=["backtests"])
 
@@ -64,8 +73,8 @@ def _to_tearsheet_response(
         monthly_returns=[
             MonthlyReturnRowResponse(
                 year=m.year,
-                months={str(k): v for k, v in m.months.items()},
-                ytd_pct=m.ytd_pct,
+                months={str(k): pct_to_rate(v) for k, v in m.months.items()},
+                ytd_rate=pct_to_rate_required(m.ytd_pct),
             )
             for m in ts.monthly_returns
         ],
@@ -84,17 +93,18 @@ def _to_tearsheet_response(
 
 @router.get(
     "/recipes",
-    response_model=APIResponse[tuple[ClassicBacktestRecipeResponse, ...]],
+    response_model=APIResponse[list[ClassicBacktestRecipeResponse]],
     operation_id="backtests_list_classic_recipes",
 )
 @inject
 async def list_classic_recipes(
     service: Annotated[DualSpeedBacktestService, FromComponent()],
-) -> APIResponse[tuple[ClassicBacktestRecipeResponse, ...]]:
+) -> APIResponse[list[ClassicBacktestRecipeResponse]]:
     """Return built-in classic A-share & ETF backtest recipes."""
     recipes = await asyncio.to_thread(service.list_recipes)
     return APIResponse(
-        data=tuple(ClassicBacktestRecipeResponse.model_validate(r) for r in recipes)
+        data=[ClassicBacktestRecipeResponse.model_validate(r) for r in recipes],
+        read_semantics="frozen_snapshot",
     )
 
 
@@ -105,7 +115,7 @@ async def list_classic_recipes(
 )
 @inject
 async def run_fast_screen(
-    body: FastScreenRequestBody,
+    body: FastScreenRequest,
     service: Annotated[DualSpeedBacktestService, FromComponent()],
 ) -> APIResponse[FastScreenResponse]:
     """Run Track 1 vectorized fast-screen (<3s 10y full market) with DSR & tearsheet."""
@@ -124,7 +134,7 @@ async def run_fast_screen(
         max_adv_participation=body.max_adv_participation,
         is_etf=(body.asset_class == "etf"),
     )
-    req = FastScreenRequest(
+    req = AppFastScreenRequest(
         expression=body.expression,
         clock=clock,
         start_date=body.start_date,
@@ -152,16 +162,16 @@ async def run_fast_screen(
             strategy_family=out.strategy_family,
             trial_count=out.trial_count,
             elapsed_ms=out.elapsed_ms,
-            total_return_pct=res.total_return * 100.0,
-            annual_return_pct=res.annual_return * 100.0,
-            annual_volatility_pct=res.annual_volatility * 100.0,
+            total_return_rate=res.total_return,
+            annual_return_rate=res.annual_return,
+            annual_volatility_rate=res.annual_volatility,
             sharpe=res.sharpe,
             calmar=res.calmar,
-            max_drawdown_pct=res.max_drawdown * 100.0,
+            max_drawdown_rate=res.max_drawdown,
             total_turnover=res.total_turnover,
             total_fees=res.total_fees,
             total_slippage=res.total_slippage,
-            cost_drag_pct=res.cost_drag_pct,
+            cost_drag_rate=pct_to_rate_required(res.cost_drag_pct),
             adv_capped_orders=res.adv_capped_orders,
             blocked_orders=res.blocked_buys + res.blocked_sells,
             nav_series=list(zip(res.dates, res.nav, strict=True)),
@@ -185,7 +195,7 @@ async def run_fast_screen(
 )
 @inject
 async def run_parameter_sweep(
-    body: ParameterSweepRequestBody,
+    body: ParameterSweepRequest,
     service: Annotated[DualSpeedBacktestService, FromComponent()],
 ) -> APIResponse[ParameterSweepResponse]:
     """Run Track 1 2D parameter plateau heatmap with cumulative DSR & CSCV PBO."""
@@ -199,7 +209,7 @@ async def run_parameter_sweep(
         max_adv_participation=body.max_adv_participation,
         is_etf=(body.asset_class == "etf"),
     )
-    req = ParameterSweepRequest(
+    req = AppParameterSweepRequest(
         expression_template=body.expression_template,
         clock=clock,
         start_date=body.start_date,
@@ -246,8 +256,8 @@ async def run_parameter_sweep(
                     param_x=c.x_value,
                     param_y=c.y_value,
                     sharpe=c.sharpe,
-                    annual_return_pct=c.annual_return * 100.0,
-                    max_drawdown_pct=c.max_drawdown * 100.0,
+                    annual_return_rate=c.annual_return,
+                    max_drawdown_rate=c.max_drawdown,
                     calmar=c.calmar,
                     total_turnover=c.total_turnover,
                     nav_preview=list(c.nav_preview),
@@ -278,7 +288,7 @@ async def run_parameter_sweep(
 )
 @inject
 async def run_walk_forward(
-    body: WalkForwardRequestBody,
+    body: WalkForwardRequest,
     service: Annotated[DualSpeedBacktestService, FromComponent()],
 ) -> APIResponse[WalkForwardResponse]:
     """Run flexible Walk-Forward validation with Purge & Embargo."""
@@ -292,7 +302,7 @@ async def run_walk_forward(
         max_adv_participation=body.max_adv_participation,
         is_etf=(body.asset_class == "etf"),
     )
-    req = WalkForwardRequest(
+    req = AppWalkForwardRequest(
         expression_template=body.expression_template,
         clock=clock,
         start_date=body.start_date,
@@ -333,8 +343,12 @@ async def run_walk_forward(
                     test_end=f.test_end,
                     in_sample_sharpe=f.in_sample_sharpe,
                     out_of_sample_sharpe=f.out_of_sample_sharpe,
-                    out_of_sample_annual_return_pct=f.out_of_sample_annual_return_pct,
-                    out_of_sample_max_drawdown_pct=f.out_of_sample_max_drawdown_pct,
+                    out_of_sample_annual_return_rate=pct_to_rate_required(
+                        f.out_of_sample_annual_return_pct
+                    ),
+                    out_of_sample_max_drawdown_rate=pct_to_rate_required(
+                        f.out_of_sample_max_drawdown_pct
+                    ),
                     best_params=dict(f.best_params),
                 )
                 for f in s.folds
@@ -343,7 +357,7 @@ async def run_walk_forward(
             oos_sharpe_median=s.oos_sharpe_median,
             oos_positive_fold_ratio=s.oos_positive_fold_ratio,
             is_oos_sharpe_ratio=s.is_oos_sharpe_ratio,
-            combined_oos_return_pct=s.combined_oos_return_pct,
+            combined_oos_return_rate=pct_to_rate_required(s.combined_oos_return_pct),
             combined_oos_sharpe=s.combined_oos_sharpe,
             dsr=DeflatedSharpeResponse.model_validate(out.dsr).model_copy(
                 update={
@@ -366,7 +380,7 @@ async def run_walk_forward(
 )
 @inject
 async def compute_capacity_curve_route(
-    body: CapacityCurveRequestBody,
+    body: CapacityCurveRequest,
     service: Annotated[DualSpeedBacktestService, FromComponent()],
 ) -> APIResponse[CapacityCurveResponse]:
     """Compute strategy capacity curve across capital tiers (e.g. 500k/5M/20M CNY)."""
@@ -379,7 +393,7 @@ async def compute_capacity_curve_route(
         max_adv_participation=body.max_adv_participation,
         is_etf=(body.asset_class == "etf"),
     )
-    req = CapacityCurveRequest(
+    req = AppCapacityCurveRequest(
         expression=body.expression,
         clock=clock,
         start_date=body.start_date,

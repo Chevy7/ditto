@@ -9,8 +9,8 @@ const identity: ModelHistoryIdentity = {
 	start_date: "2026-03-02",
 	end_date: "2026-03-04",
 	initial_capital: "100",
-	knowledge_cutoff: "2026-03-04T08:00:00Z",
-	publication_cutoff: "2026-03-04T08:00:00Z",
+	as_of_date: "2026-03-04",
+	phase: "POST_CLOSE",
 };
 
 function historyPayload(overrides?: Record<string, unknown>) {
@@ -21,8 +21,8 @@ function historyPayload(overrides?: Record<string, unknown>) {
 		start_date: identity.start_date,
 		end_date: identity.end_date,
 		initial_capital: "100.00",
-		knowledge_cutoff: identity.knowledge_cutoff,
-		publication_cutoff: identity.publication_cutoff,
+		knowledge_cutoff: "2026-03-04T08:00:00Z",
+		publication_cutoff: "2026-03-04T08:00:00Z",
 		empty_reason: null,
 		targets: [
 			{

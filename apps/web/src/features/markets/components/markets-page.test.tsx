@@ -67,7 +67,9 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 	});
 
 	it("separates failed context loading from connection state and can retry", async () => {
-		server.use(http.get("/api/v1/market/context", () => HttpResponse.json({ detail: "unavailable" }, { status: 422 })));
+		server.use(
+			http.get("/api/v1/markets/context", () => HttpResponse.json({ detail: "unavailable" }, { status: 422 })),
+		);
 		const user = userEvent.setup();
 		render(<MarketsPage />, { wrapper: wrapper() });
 		await expect(screen.findByText("市场上下文加载失败")).resolves.toBeInTheDocument();
@@ -79,7 +81,7 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 
 	it("uses server-side exchange summary counts so exchange totals match total catalog denominator", async () => {
 		server.use(
-			http.get("/api/v1/metadata/instruments/summary", () =>
+			http.get("/api/v1/instruments/summary", () =>
 				HttpResponse.json({
 					data: {
 						total: 5300,
@@ -99,7 +101,7 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 
 	it("shows independent A-share and ETF latest publishable dates when they diverge (local-129)", async () => {
 		server.use(
-			http.get("/api/v1/ingestion/close-readiness", () =>
+			http.get("/api/v1/system/close-readiness", () =>
 				HttpResponse.json({
 					data: {
 						datasets: [],
@@ -122,7 +124,7 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 
 	it("收盘基线不可得时最新行情日如实显示未解析，页面其余事实不受阻断", async () => {
 		server.use(
-			http.get("/api/v1/ingestion/close-readiness", () => HttpResponse.json({ detail: "boom" }, { status: 500 })),
+			http.get("/api/v1/system/close-readiness", () => HttpResponse.json({ detail: "boom" }, { status: 500 })),
 		);
 		render(<MarketsPage />, { wrapper: wrapper() });
 		const item = await screen.findByText("最新行情日");
@@ -134,7 +136,7 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 
 	it("renders degraded and blocked MarketContext statuses honestly", async () => {
 		server.use(
-			http.get("/api/v1/market/context", () =>
+			http.get("/api/v1/markets/context", () =>
 				HttpResponse.json({
 					data: {
 						status: "degraded",
@@ -152,7 +154,7 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 		unmount();
 
 		server.use(
-			http.get("/api/v1/market/context", () =>
+			http.get("/api/v1/markets/context", () =>
 				HttpResponse.json({
 					data: {
 						status: "blocked",
@@ -172,7 +174,7 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 
 	it("shows historical QueryClock label in ContextBar instead of leaking future live close-readiness dates", async () => {
 		server.use(
-			http.get("/api/v1/ingestion/close-readiness", () =>
+			http.get("/api/v1/system/close-readiness", () =>
 				HttpResponse.json({
 					data: {
 						datasets: [],

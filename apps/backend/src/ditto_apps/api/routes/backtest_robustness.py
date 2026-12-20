@@ -10,9 +10,13 @@ from dishka.integrations.fastapi import inject
 from ditto_application.exceptions import AppError, AppNotFoundError, AppValidationError
 from ditto_application.processes.execution.backtest_robustness import (
     BacktestRobustnessService,
-    BlockBootstrapRequest,
-    CostSensitivityRequest,
     RebalanceTimingRequest,
+)
+from ditto_application.processes.execution.backtest_robustness import (
+    BlockBootstrapRequest as AppBlockBootstrapRequest,
+)
+from ditto_application.processes.execution.backtest_robustness import (
+    CostSensitivityRequest as AppCostSensitivityRequest,
 )
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedScreenConfig,
@@ -29,31 +33,45 @@ from ditto_apps.api.routes._factor_common import (
     resolve_window_clock,
 )
 from ditto_apps.models.backtest_robustness import (
-    BlockBootstrapRequestBody,
+    BlockBootstrapRequest,
     BlockBootstrapResponse,
     BootstrapQuantilesResponse,
     CostSensitivityPointResponse,
-    CostSensitivityRequestBody,
+    CostSensitivityRequest,
     CostSensitivityResponse,
-    RebalanceTimingSensitivityRequestBody,
+    RebalanceTimingSensitivityRequest,
     RebalanceTimingSensitivityResponse,
     RebalanceTimingSlotResponse,
 )
 from ditto_apps.models.common import APIResponse
+from ditto_apps.models.unit_normalization import pct_to_rate_required
 
 __all__ = ["router"]
 
 router = APIRouter(prefix="/backtests", tags=["backtests"])
 
 
+def _scale_quantiles_pct_to_rate(raw: object) -> BootstrapQuantilesResponse:
+    q = BootstrapQuantilesResponse.model_validate(raw)
+    return BootstrapQuantilesResponse(
+        p01=pct_to_rate_required(q.p01),
+        p05=pct_to_rate_required(q.p05),
+        p50=pct_to_rate_required(q.p50),
+        p95=pct_to_rate_required(q.p95),
+        p99=pct_to_rate_required(q.p99),
+        mean=pct_to_rate_required(q.mean),
+        std=pct_to_rate_required(q.std),
+    )
+
+
 @router.post(
     "/rebalance-timing-sensitivity",
     response_model=APIResponse[RebalanceTimingSensitivityResponse],
-    operation_id="backtest_rebalance_timing_sensitivity",
+    operation_id="backtests_run_rebalance_timing_sensitivity",
 )
 @inject
 async def run_rebalance_timing_sensitivity_route(
-    body: RebalanceTimingSensitivityRequestBody,
+    body: RebalanceTimingSensitivityRequest,
     service: Annotated[BacktestRobustnessService, FromComponent()],
 ) -> APIResponse[RebalanceTimingSensitivityResponse]:
     """Evaluate 5-slot weekday rebalance-timing luck dispersion under PIT clock."""
@@ -109,10 +127,10 @@ async def run_rebalance_timing_sensitivity_route(
             sharpe_min=res.sharpe_min,
             sharpe_max=res.sharpe_max,
             sharpe_range=res.sharpe_range,
-            annual_return_mean_pct=res.annual_return_mean_pct,
-            annual_return_std_pct=res.annual_return_std_pct,
-            annual_return_range_pct=res.annual_return_range_pct,
-            max_drawdown_worst_pct=res.max_drawdown_worst_pct,
+            annual_return_mean_rate=pct_to_rate_required(res.annual_return_mean_pct),
+            annual_return_std_rate=pct_to_rate_required(res.annual_return_std_pct),
+            annual_return_range_rate=pct_to_rate_required(res.annual_return_range_pct),
+            max_drawdown_worst_rate=pct_to_rate_required(res.max_drawdown_worst_pct),
             best_slot_index=res.best_slot_index,
             worst_slot_index=res.worst_slot_index,
             robustness_grade=res.robustness_grade,
@@ -126,11 +144,11 @@ async def run_rebalance_timing_sensitivity_route(
 @router.post(
     "/cost-sensitivity",
     response_model=APIResponse[CostSensitivityResponse],
-    operation_id="backtest_cost_sensitivity",
+    operation_id="backtests_run_cost_sensitivity",
 )
 @inject
 async def run_cost_sensitivity_route(
-    body: CostSensitivityRequestBody,
+    body: CostSensitivityRequest,
     service: Annotated[BacktestRobustnessService, FromComponent()],
 ) -> APIResponse[CostSensitivityResponse]:
     """Evaluate strategy return/Sharpe/drawdown across slippage & impact multipliers."""
@@ -149,7 +167,7 @@ async def run_cost_sensitivity_route(
         max_adv_participation=body.max_adv_participation,
         is_etf=(body.asset_class == "etf"),
     )
-    req = CostSensitivityRequest(
+    req = AppCostSensitivityRequest(
         clock=clock,
         start_date=body.start_date,
         end_date=body.end_date,
@@ -193,15 +211,15 @@ async def run_cost_sensitivity_route(
 @router.post(
     "/block-bootstrap",
     response_model=APIResponse[BlockBootstrapResponse],
-    operation_id="backtest_block_bootstrap",
+    operation_id="backtests_run_block_bootstrap",
 )
 @inject
 async def run_block_bootstrap_route(
-    body: BlockBootstrapRequestBody,
+    body: BlockBootstrapRequest,
     service: Annotated[BacktestRobustnessService, FromComponent()],
 ) -> APIResponse[BlockBootstrapResponse]:
     """Run deterministic 10-day Block Bootstrap Monte Carlo drawdown & NAV CIs."""
-    req = BlockBootstrapRequest(
+    req = AppBlockBootstrapRequest(
         run_id=body.run_id,
         daily_returns=(
             tuple(float(r) for r in body.daily_returns)
@@ -233,19 +251,19 @@ async def run_block_bootstrap_route(
             n_samples=res.n_samples,
             n_observations=res.n_observations,
             initial_nav=res.initial_nav,
-            observed_max_drawdown_pct=res.observed_max_drawdown_pct,
-            observed_terminal_return_pct=res.observed_terminal_return_pct,
+            observed_max_drawdown_rate=pct_to_rate_required(
+                res.observed_max_drawdown_pct
+            ),
+            observed_terminal_return_rate=pct_to_rate_required(
+                res.observed_terminal_return_pct
+            ),
             observed_terminal_nav=res.observed_terminal_nav,
             observed_sharpe=res.observed_sharpe,
             observed_lag1_autocorr=res.observed_lag1_autocorr,
             bootstrap_mean_lag1_autocorr=res.bootstrap_mean_lag1_autocorr,
             prob_loss=res.prob_loss,
-            max_drawdown_pct=BootstrapQuantilesResponse.model_validate(
-                res.max_drawdown_pct
-            ),
-            terminal_return_pct=BootstrapQuantilesResponse.model_validate(
-                res.terminal_return_pct
-            ),
+            max_drawdown_rate=_scale_quantiles_pct_to_rate(res.max_drawdown_pct),
+            terminal_return_rate=_scale_quantiles_pct_to_rate(res.terminal_return_pct),
             terminal_nav=BootstrapQuantilesResponse.model_validate(res.terminal_nav),
             sharpe=BootstrapQuantilesResponse.model_validate(res.sharpe),
             elapsed_ms=out.elapsed_ms,

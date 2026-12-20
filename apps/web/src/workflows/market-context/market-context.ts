@@ -28,8 +28,6 @@ export async function fetchCurrentMarketContext(
 	// 空快照集合法：服务端解析 observed 快照集。
 	return fetchMarketContext({
 		asOf,
-		knowledgeCutoff: asOf,
-		publicationCutoff: asOf,
 		sourceSnapshotIds: [],
 		...(clock ? { asOfDate: clock.asOfDate, phase: clock.phase } : {}),
 	});

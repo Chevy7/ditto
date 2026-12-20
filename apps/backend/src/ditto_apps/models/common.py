@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Generic, Literal, TypeVar
 
 from ditto_application.queries.dataset_coverage import DatasetCoverageView
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, computed_field
 
 T = TypeVar("T")
 
@@ -64,6 +65,17 @@ class DataCoverageInfo(BaseModel):
             measured_at=view.measured_at.isoformat(),
             knowledge_axis=view.knowledge_axis,
         )
+
+
+class DeleteReceipt(BaseModel):
+    """Unified receipt returned by every HTTP DELETE operation."""
+
+    deleted_id: str = Field(description="Deleted resource identifier")
+    deleted: Literal[True] = Field(
+        default=True, description="Deletion confirmation flag"
+    )
+
+    model_config = ConfigDict(strict=True, extra="ignore")
 
 
 class PaginationRequest(BaseModel):
@@ -143,25 +155,42 @@ class APIResponse(BaseModel, Generic[T]):  # noqa: UP046  # Pydantic requires Ge
     )
 
 
+class ValidationFieldError(BaseModel):
+    """RFC 9457 / RFC 6901 structured field-level validation error."""
+
+    pointer: str = Field(
+        description=(
+            "RFC 6901 JSON Pointer (e.g. #/allocation/max_single_weight) "
+            "or non-body locator (e.g. query.as_of_date, header.Idempotency-Key)"
+        )
+    )
+    code: str = Field(description="SCREAMING_SNAKE_CASE validation error code")
+    detail: str = Field(description="Human-readable validation message")
+
+    model_config = ConfigDict(strict=True, extra="ignore")
+
+
 class ErrorResponse(BaseModel):
     """
-    Standard error response model for API errors.
+    RFC 9457-compatible standard error response model for API errors.
 
-    Used for external API responses, so using Pydantic BaseModel (not frozen dataclass).
+    Always populates a SCREAMING_SNAKE_CASE ``error_code``, human-readable
+    ``detail``, ISO-8601 ``timestamp``, and (on 422 validation failures)
+    structured RFC 6901 JSON Pointer items in ``errors``.
     """
 
     success: Literal[False] = False
     status_code: int
     error: str
-    detail: str | None = None
-    error_code: str | None = None
-    details: dict[str, object] | None = None
+    error_code: str
+    detail: str
+    errors: list[ValidationFieldError] = Field(default_factory=list)
+    details: dict[str, JsonValue] | None = None
     request_id: str | None = None
-    timestamp: float | None = None
+    trace_id: str | None = None
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     model_config = ConfigDict(
-        # API 响应模型: 必须 strict=True 防止类型强制转换
         strict=True,
-        # 忽略额外字段, 确保向后兼容
         extra="ignore",
     )

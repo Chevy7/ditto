@@ -79,7 +79,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 								signal_date: "2026-10-15",
 								intended_trade_date: "2026-10-16",
 								instrument_id: 1000001,
-								ts_code: "600519.SH",
+								ticker: "600519.SH",
 								name: "贵州茅台",
 								industry: "食品饮料",
 								direction: "buy",
@@ -100,8 +100,9 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 					},
 				}),
 			),
-			http.post("/api/v1/manual/accounts/:accountId/events", async ({ request }) => {
-				postedFills.push(await request.json());
+			http.post("/api/v1/portfolio/accounts/:accountId/events", async ({ request }) => {
+				const body = (await request.json()) as Record<string, unknown>;
+				postedFills.push({ ...body, idempotency_key: request.headers.get("Idempotency-Key") });
 				return HttpResponse.json(
 					{ data: { account: { account_id: "manual-a" }, event: { event_id: "evt-1" }, status: "created" } },
 					{ status: 201 },
@@ -118,7 +119,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 							account_id: "manual-a",
 							signal_date: "2026-10-15",
 							instrument_id: 1000001,
-							ts_code: "600519.SH",
+							ticker: "600519.SH",
 							direction: "buy",
 							signal_weight: 0.25,
 							reference_price: 1520,
@@ -184,7 +185,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 	it("UnifiedAccountsPage switches tabs zero-refresh and manages Paper Wave 2 auto-follow", async () => {
 		const onTabChange = vi.fn();
 		server.use(
-			http.get("/api/v1/paper/accounts", () =>
+			http.get("/api/v1/portfolio/paper/accounts", () =>
 				HttpResponse.json({
 					data: {
 						accounts: [
@@ -233,7 +234,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 		vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 
 		server.use(
-			http.get("/api/v1/portfolio/review/cockpit", () =>
+			http.get("/api/v1/portfolio/reviews/cockpit", () =>
 				HttpResponse.json({
 					data: {
 						account_id: "manual-a",
@@ -310,7 +311,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 							],
 						},
 						brinson: {
-							benchmark_index_code: "000300.SH",
+							benchmark_code: "000300.SH",
 							benchmark_caliber: "index_weights",
 							benchmark_fallback_reason: null,
 							portfolio_return: 0.027,
@@ -338,7 +339,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 						top_contributors: [
 							{
 								instrument_id: 1000001,
-								ts_code: "600519.SH",
+								ticker: "600519.SH",
 								name: "贵州茅台",
 								industry: "食品饮料",
 								pnl_amount: 3200,
@@ -384,7 +385,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 					},
 				}),
 			),
-			http.get("/api/v1/portfolio/review/trades", () =>
+			http.get("/api/v1/portfolio/reviews/trades", () =>
 				HttpResponse.json({
 					data: {
 						account_id: "manual-a",
@@ -394,7 +395,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 							{
 								trade_id: "trd-1",
 								instrument_id: 1000001,
-								ts_code: "600519.SH",
+								ticker: "600519.SH",
 								name: "贵州茅台",
 								entry_date: "2026-10-08",
 								exit_date: "2026-10-14",
@@ -403,11 +404,11 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 								quantity: 100,
 								is_closed: true,
 								net_pnl: 3200,
-								return_pct: 0.0213,
-								mae_pct: -0.012,
+								return_rate: 0.0213,
+								mae_rate: -0.012,
 								mae_price: 1482,
 								mae_r: -0.9,
-								mfe_pct: 0.031,
+								mfe_rate: 0.031,
 								mfe_price: 1546.5,
 								mfe_r: 2.3,
 								planned_stop: 1480,
@@ -517,32 +518,30 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 						account_id: "manual-a",
 						account_state: "ready",
 						total_equity: 248_000,
-						cash_weight_pct: 18.5,
+						cash_weight: 0.185,
 						position_count: 4,
-						top1_weight_pct: 28.0,
-						top3_weight_pct: 68.0,
-						top5_weight_pct: 81.5,
+						top1_weight: 0.28,
+						top3_weight: 0.68,
+						top5_weight: 0.815,
 						hhi: 0.22,
-						var_95_daily_pct: 1.85,
-						annualized_volatility_pct: 17.4,
-						max_drawdown_pct: -6.4,
-						realized_account_max_drawdown: -4.2,
+						var_95_daily_rate: 0.0185,
+						annualized_volatility_rate: 0.174,
+						max_drawdown_rate: -0.064,
+						realized_account_max_drawdown_rate: -0.042,
 						realized_account_observation_days: 60,
 						current_holdings_simulated_120d_risk: {
 							label: "120d_current_holdings_simulation",
 							window_days: 120,
 							sample_days: 120,
-							max_drawdown_pct: -6.4,
-							annualized_volatility_pct: 17.4,
-							var_95_daily_pct: 1.85,
+							max_drawdown_rate: -0.064,
+							annualized_volatility_rate: 0.174,
+							var_95_daily_rate: 0.0185,
 						},
 						industry_exposures: [
-							{ label: "食品饮料", market_value: 69_440, weight_pct: 28.0, position_count: 1 },
-							{ label: "电子", market_value: 59_520, weight_pct: 24.0, position_count: 1 },
+							{ label: "食品饮料", market_value: 69_440, weight: 0.28, position_count: 1 },
+							{ label: "电子", market_value: 59_520, weight: 0.24, position_count: 1 },
 						],
-						market_cap_exposures: [
-							{ label: "大盘 (>500亿)", market_value: 153_760, weight_pct: 62.0, position_count: 2 },
-						],
+						market_cap_exposures: [{ label: "大盘 (>500亿)", market_value: 153_760, weight: 0.62, position_count: 2 }],
 						factor_health: [
 							{
 								strategy_id: "strat-v3-1",
@@ -636,7 +635,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 		});
 
 		server.use(
-			http.get("/api/v1/portfolio/review/cockpit", () =>
+			http.get("/api/v1/portfolio/reviews/cockpit", () =>
 				HttpResponse.json({
 					data: {
 						account_id: "manual-a",
@@ -664,7 +663,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 						},
 						alpha_waterfall: null,
 						brinson: {
-							benchmark_index_code: "000300.SH",
+							benchmark_code: "000300.SH",
 							benchmark_caliber: "equal_weight_fallback",
 							benchmark_fallback_reason: "no_index_weights",
 							portfolio_return: 0,
@@ -722,7 +721,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 								signal_date: "2026-10-15",
 								intended_trade_date: "2026-10-16",
 								instrument_id: 1000002,
-								ts_code: "000001.SZ",
+								ticker: "000001.SZ",
 								name: "平安银行",
 								industry: "银行",
 								direction: "sell",
@@ -746,7 +745,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 								signal_date: "2026-10-15",
 								intended_trade_date: "2026-10-16",
 								instrument_id: 1000003,
-								ts_code: "510300.SH",
+								ticker: "510300.SH",
 								name: "沪深300ETF",
 								industry: "",
 								direction: "hold",
@@ -806,7 +805,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 								signal_date: "2026-10-15",
 								intended_trade_date: "2026-10-16",
 								instrument_id: 689009,
-								ts_code: "689009.SH",
+								ticker: "689009.SH",
 								name: "九号公司",
 								industry: "电子",
 								direction: "buy",
@@ -827,7 +826,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 					},
 				}),
 			),
-			http.post("/api/v1/manual/accounts/:accountId/events", async ({ request }) => {
+			http.post("/api/v1/portfolio/accounts/:accountId/events", async ({ request }) => {
 				const body = (await request.json()) as { idempotency_key: string };
 				seenKeys.push(body.idempotency_key);
 				if (failOnce) {
@@ -857,7 +856,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 		// PaperAutoFollowCard preserves 0 bps slippage and renders return-to-review banner
 		let savedSlippage: number | null = null;
 		server.use(
-			http.get("/api/v1/paper/accounts", () =>
+			http.get("/api/v1/portfolio/paper/accounts", () =>
 				HttpResponse.json({
 					data: {
 						accounts: [
@@ -872,7 +871,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 					},
 				}),
 			),
-			http.put("/api/v1/paper/accounts/:accountId/auto-follow", async ({ request }) => {
+			http.put("/api/v1/portfolio/paper/accounts/:accountId/auto-follow", async ({ request }) => {
 				const body = (await request.json()) as {
 					strategy_id: string;
 					auto_follow: boolean;
@@ -912,9 +911,9 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 		fireEvent.click(screen.getByRole("button", { name: "保存绑定" }));
 		await waitFor(() => expect(savedSlippage).toBe(0));
 
-		// ReviewCockpitPage scales fractional mae_pct (-0.012 -> −1.20%) & mfe_pct (0.031 -> +3.10%) and defaults replay overlays OFF
+		// ReviewCockpitPage scales fractional mae_rate (-0.012 -> −1.20%) & mfe_rate (0.031 -> +3.10%) and defaults replay overlays OFF
 		server.use(
-			http.get("/api/v1/portfolio/review/trades", () =>
+			http.get("/api/v1/portfolio/reviews/trades", () =>
 				HttpResponse.json({
 					data: {
 						account_id: "manual-a",
@@ -924,7 +923,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 							{
 								trade_id: "trd-scale-1",
 								instrument_id: 1000001,
-								ts_code: "600519.SH",
+								ticker: "600519.SH",
 								name: "贵州茅台",
 								entry_date: "2026-10-08",
 								exit_date: "2026-10-14",
@@ -933,11 +932,11 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 								quantity: 100,
 								is_closed: true,
 								net_pnl: 3200,
-								return_pct: 0.0213,
-								mae_pct: -0.05,
+								return_rate: 0.0213,
+								mae_rate: -0.05,
 								mae_price: 1425,
 								mae_r: -0.9,
-								mfe_pct: 0.2,
+								mfe_rate: 0.2,
 								mfe_price: 1800,
 								mfe_r: 2.3,
 								planned_stop: 1480,

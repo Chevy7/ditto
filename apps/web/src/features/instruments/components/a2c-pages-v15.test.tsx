@@ -38,7 +38,7 @@ describe("Stage A2C V15 Page Redesign & Data Viz Craft Checks", () => {
 
 	it("renders InstrumentMetaStrip with live/close price and zero raw internal ID, and lifts ChartCockpit to >=560px with watchlist quick-switcher", async () => {
 		server.use(
-			http.get("*/api/v1/market/watchlist/items", () =>
+			http.get("*/api/v1/markets/watchlist/items", () =>
 				HttpResponse.json({
 					data: {
 						items: [

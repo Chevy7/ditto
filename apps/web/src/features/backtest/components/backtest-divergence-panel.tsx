@@ -521,8 +521,8 @@ export function BacktestDivergencePanel({
 								{analysis.post_5d_impact_contributors.slice(0, 4).map((c) => (
 									<li key={c.instrument_id} className="flex items-center justify-between text-(--text-secondary)">
 										<span>
-											{c.symbol ?? `#${c.instrument_id}`} {c.name ?? ""}（权重差 {c.weight_diff_pct >= 0 ? "+" : "−"}
-											{Math.abs(c.weight_diff_pct).toFixed(1)}%）
+											{c.symbol ?? `#${c.instrument_id}`} {c.name ?? ""}（权重差 {c.weight_diff >= 0 ? "+" : "−"}
+											{(Math.abs(c.weight_diff) * 100).toFixed(1)}%）
 										</span>
 										<strong className="text-(--text-primary)">{fmtSignedPp(c.impact_pp)}</strong>
 									</li>

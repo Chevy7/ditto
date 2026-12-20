@@ -2,7 +2,7 @@
 Macro 域 API 模型.
 
 包含:
-- IndicatorQuery: 查询参数模型
+- IndicatorRequest: 查询参数模型
 - Indicator: 响应模型
 - to_indicator: 转换函数
 - to_indicator_list: 批量转换函数
@@ -44,7 +44,7 @@ CategoryField = Annotated[MacroCategory | None, BeforeValidator(_parse_category)
 FrequencyField = Annotated[MacroFrequency | None, BeforeValidator(_parse_frequency)]
 
 
-class IndicatorQuery(BaseModel):
+class IndicatorRequest(BaseModel):
     """
     宏观指标查询参数模型.
 
@@ -185,7 +185,7 @@ def to_indicator_list(df: pl.DataFrame) -> list[Indicator]:
 
 __all__ = [
     "Indicator",
-    "IndicatorQuery",
+    "IndicatorRequest",
     "to_indicator",
     "to_indicator_list",
 ]

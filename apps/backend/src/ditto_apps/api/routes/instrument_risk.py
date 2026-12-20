@@ -30,7 +30,7 @@ from ditto_apps.models.system_ops import QueryClockBoundaryResponse
 
 __all__ = ["router"]
 
-router = APIRouter(prefix="/metadata", tags=["metadata"])
+router = APIRouter(prefix="/instruments", tags=["instruments"])
 
 
 def _iso_opt(value: date | None) -> str | None:
@@ -52,15 +52,14 @@ def _to_risk_profile_response(
         data_available=view.data_available,
         window_days=view.window_days,
         instrument_id=view.instrument_id,
-        ts_code=view.ts_code,
-        ticker=view.ticker,
+        ticker=view.ts_code,
         name=view.name,
         asset_class=view.asset_class,
         exchange=view.exchange,
         board=view.board,
         etf_category=view.etf_category,
         settlement_cycle=view.settlement_cycle,
-        limit_pct=view.limit_pct,
+        price_limit_rate=view.limit_pct,
         nav_lag_days=view.nav_lag_days,
         nav_as_of_date=_iso_opt(view.nav_as_of_date),
         nav_premium_rate=view.nav_premium_rate,
@@ -145,9 +144,9 @@ def _to_risk_profile_response(
 
 
 @router.get(
-    "/instruments/{instrument_id}/risk-profile",
+    "/{instrument_id}/risk-profile",
     response_model=APIResponse[InstrumentRiskProfileResponse],
-    operation_id="get_instrument_risk_profile",
+    operation_id="instruments_get_risk_profile",
 )
 @inject
 async def get_instrument_risk_profile(

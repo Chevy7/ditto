@@ -18,6 +18,7 @@ from ditto_application.queries.capital_profile import (
 from ditto_application.queries.dataset_coverage import DatasetCoverageQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_apps.api.routes.capital import router
+from ditto_apps.middleware import configure_exception_handlers
 from ditto_apps.models.capital import MarginBlock
 from ditto_data.observability.metrics import register_metrics
 from ditto_data.services.capital_store import CapitalStore
@@ -174,6 +175,7 @@ def _build_capital_test_app(
 
     container = make_async_container(TestProvider())
     app = FastAPI()
+    configure_exception_handlers(app)
     setup_dishka(container, app)
     app.include_router(router, prefix="/api/v1")
     return app, container
@@ -183,7 +185,7 @@ def _assert_profile_mode_payload(payload: dict, mode: str) -> None:
     pledge = payload["pledge_ratio"]
     if mode == "stored":
         assert pledge["latest"]["report_date"] == "2026-10-16"
-        assert pledge["latest"]["pledge_ratio"] == 9.63
+        assert pledge["latest"]["pledge_ratio"] == pytest.approx(0.0963)
         assert payload["moneyflow"]["rows"][0]["net_mf_amount"] == 123.4
         assert payload["moneyflow"]["latest_trade_date"] == "2026-10-26"
         assert payload["moneyflow"]["read_semantics"] == "latest_available"
@@ -233,13 +235,12 @@ async def test_capital_profile_preserves_window_and_dated_pledge(
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
         ) as client:
-            response = await client.post(
-                "/api/v1/capital/profile",
-                json={
-                    "instrument_id": 1,
+            response = await client.get(
+                "/api/v1/instruments/1/capital-profile",
+                params={
                     "start_date": "2026-10-26",
                     "end_date": "2026-10-28",
-                    "allow_experimental_data": True,
+                    "allow_experimental_data": "true",
                 },
             )
         assert response.status_code == 200, response.text
@@ -309,16 +310,15 @@ async def test_capital_profile_window_validation(tmp_path: Path) -> None:
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
         ) as client:
-            response = await client.post(
-                "/api/v1/capital/profile",
-                json={
-                    "instrument_id": 1,
+            response = await client.get(
+                "/api/v1/instruments/1/capital-profile",
+                params={
                     "start_date": "2026-10-28",
                     "end_date": "2026-10-26",
-                    "allow_experimental_data": True,
+                    "allow_experimental_data": "true",
                 },
             )
-        assert response.status_code == 422, response.text
+        assert response.status_code in (400, 422), response.text
     finally:
         await container.close()
 

@@ -13,12 +13,14 @@ export type CapitalProfileRange = {
 };
 
 export function fetchCapitalProfile(instrumentId: number, range: CapitalProfileRange): Promise<CapitalProfile> {
-	return apiClient.post("/api/v1/capital/profile", {
-		body: {
-			allow_experimental_data: range.allowExperimental,
-			end_date: range.endDate,
-			instrument_id: instrumentId,
-			start_date: range.startDate,
+	return apiClient.get("/api/v1/instruments/{instrument_id}/capital-profile", {
+		params: {
+			path: { instrument_id: instrumentId },
+			query: {
+				allow_experimental_data: range.allowExperimental,
+				end_date: range.endDate,
+				start_date: range.startDate,
+			},
 		},
 	});
 }

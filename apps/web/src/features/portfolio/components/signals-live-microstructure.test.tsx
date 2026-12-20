@@ -64,7 +64,7 @@ describe("SignalsPage historical live microstructure guard (#18)", () => {
 					},
 				});
 			}),
-			http.post("/api/v1/market/live/microstructure", () =>
+			http.post("/api/v1/markets/live/microstructure", () =>
 				HttpResponse.json({
 					data: {
 						clock_mode: "live",

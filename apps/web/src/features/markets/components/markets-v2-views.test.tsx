@@ -254,7 +254,7 @@ describe("Markets v2 three views", () => {
 								industry_name: "未归类",
 								total_amount: 1.5e12,
 								total_circ_mv: 50000,
-								weighted_pct_change: null,
+								weighted_change_rate: null,
 								industry_net_flow: -2500,
 								up_count: 0,
 								down_count: 1,
@@ -265,11 +265,11 @@ describe("Markets v2 three views", () => {
 								constituents: [
 									{
 										instrument_id: 9001,
-										ts_code: "900001.BJ",
+										ticker: "900001.BJ",
 										name: "异常样本股",
 										status: "unclassified",
 										close: 12.3,
-										pct_change: -0.02,
+										change_rate: -0.02,
 										amount: 15000,
 										circ_mv: 50000,
 										industry_net_flow: -2500,

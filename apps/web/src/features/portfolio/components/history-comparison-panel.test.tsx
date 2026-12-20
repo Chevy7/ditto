@@ -113,20 +113,19 @@ function stubApi(
 		requests.push(href);
 		const url = new URL(href);
 		if (url.pathname === "/api/v1/strategies") {
-			// The real endpoint unwraps to a bare StrategyResponse[] array.
-			return jsonResponse([
-				{
-					strategy_id: "strategy-compare",
-					name: "比较策略",
-					version: 1,
-					status: "active",
-					lifecycle_state: "active",
-					created_at: "2026-01-01T00:00:00Z",
-					tags: [],
-				},
-			]);
+			return jsonResponse({
+				strategies: [
+					{
+						strategy_id: "strategy-compare",
+						name: "比较策略",
+						version: 1,
+						state: "active",
+					},
+				],
+				total: 1,
+			});
 		}
-		if (url.pathname === "/api/v1/manual/accounts") {
+		if (url.pathname === "/api/v1/portfolio/accounts") {
 			return jsonResponse({
 				accounts: [
 					{
@@ -139,7 +138,7 @@ function stubApi(
 				],
 			});
 		}
-		if (url.pathname === "/api/v1/paper/accounts") {
+		if (url.pathname === "/api/v1/portfolio/paper/accounts") {
 			return jsonResponse({
 				accounts: [
 					{
@@ -152,7 +151,7 @@ function stubApi(
 				],
 			});
 		}
-		if (url.pathname === "/api/v1/paper/accounts/paper-1/sessions") {
+		if (url.pathname === "/api/v1/portfolio/paper/accounts/paper-1/sessions") {
 			return jsonResponse({
 				sessions: [
 					{
@@ -327,7 +326,7 @@ describe("HistoryComparisonPanel", () => {
 
 		await screen.findByTestId("history-comparison-result");
 		const url = new URL(requests.filter((href) => href.includes("/portfolio/history-comparison")).at(-1) ?? "");
-		expect(url.searchParams.get("benchmark_symbol")).toBe("510300");
+		expect(url.searchParams.get("benchmark_code")).toBe("510300");
 		expect(url.searchParams.get("benchmark_type")).toBe("price");
 
 		const summary = screen.getByTestId("history-comparison-benchmark-summary");
@@ -427,8 +426,8 @@ describe("HistoryComparisonPanel", () => {
 			start_date: "2026-03-02",
 			end_date: "2026-03-04",
 			model_initial_capital: 100000,
-			knowledge_cutoff: "2026-03-04T08:00:00Z",
-			publication_cutoff: "2026-03-04T08:00:00Z",
+			as_of_date: "2026-03-04",
+			phase: "POST_CLOSE",
 			data_version_ids: ["snapshot:stock_daily:1"],
 			origin_version_id: "v1",
 			paper_ledger_event_count: 3,
@@ -564,7 +563,7 @@ describe("HistoryComparisonPanel", () => {
 			const href = input instanceof Request ? input.url : String(input);
 			const url = new URL(href);
 			// 该环境没有任何实盘账户：Manual 目录为空，其余目录照常。
-			if (url.pathname === "/api/v1/manual/accounts") {
+			if (url.pathname === "/api/v1/portfolio/accounts") {
 				return jsonResponse({ accounts: [] });
 			}
 			return base.fetchMock(input);

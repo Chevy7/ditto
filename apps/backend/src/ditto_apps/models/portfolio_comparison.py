@@ -6,6 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
+from ditto_kernel.query_clock import QueryPhase
 from pydantic import BaseModel, ConfigDict, Field
 
 from ditto_apps.models.account_ledger import (
@@ -30,8 +31,8 @@ __all__ = [
     "NormalizedPortfolioResponse",
     "PortfolioComparisonQueryParams",
     "PortfolioComparisonResponse",
-    "PortfolioScenarioBody",
     "PortfolioScenarioPreviewResponse",
+    "PortfolioScenarioRequest",
 ]
 
 _REQUEST_CONFIG = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
@@ -150,14 +151,13 @@ class PortfolioComparisonQueryParams(BaseModel):
     paper_account_id: str = Field(min_length=1)
     manual_account_id: str = Field(min_length=1)
     paper_session_id: str = Field(min_length=1)
-    as_of: date
-    knowledge_cutoff: datetime
-    publication_cutoff: datetime
+    as_of_date: date
+    phase: QueryPhase = "POST_CLOSE"
     data_version_ids: tuple[str, ...] = Field(min_length=1)
     valuation_snapshot_id: str | None = None
 
 
-class PortfolioScenarioBody(BaseModel):
+class PortfolioScenarioRequest(BaseModel):
     """Exact comparison identity plus user-owned constraints and shocks."""
 
     model_config = _REQUEST_CONFIG
@@ -167,9 +167,8 @@ class PortfolioScenarioBody(BaseModel):
     paper_account_id: str = Field(min_length=1)
     manual_account_id: str = Field(min_length=1)
     paper_session_id: str = Field(min_length=1)
-    as_of: date = Field(strict=False)
-    knowledge_cutoff: datetime = Field(strict=False)
-    publication_cutoff: datetime = Field(strict=False)
+    as_of_date: date = Field(strict=False)
+    phase: QueryPhase = "POST_CLOSE"
     data_version_ids: tuple[str, ...] = Field(strict=False, min_length=1)
     valuation_snapshot_id: str | None = None
     baseline_kind: Literal["model", "paper", "manual"]
@@ -232,8 +231,8 @@ class ModelHistoryQueryParams(BaseModel):
     start_date: date = Field(strict=False)
     end_date: date = Field(strict=False)
     initial_capital: Decimal = Field(gt=0, strict=False)
-    knowledge_cutoff: datetime = Field(strict=False)
-    publication_cutoff: datetime = Field(strict=False)
+    as_of_date: date | None = Field(default=None, strict=False)
+    phase: QueryPhase = "POST_CLOSE"
     data_version_ids: tuple[str, ...] = Field(min_length=1, strict=False)
     artifact_ids: tuple[str, ...] = Field(default=(), strict=False)
 
@@ -298,8 +297,8 @@ class HistoryComparisonQueryParams(BaseModel):
     start_date: date = Field(strict=False)
     end_date: date = Field(strict=False)
     model_initial_capital: Decimal = Field(gt=0, strict=False)
-    knowledge_cutoff: datetime = Field(strict=False)
-    publication_cutoff: datetime = Field(strict=False)
+    as_of_date: date | None = Field(default=None, strict=False)
+    phase: QueryPhase = "POST_CLOSE"
     data_version_ids: tuple[str, ...] = Field(strict=False, min_length=1)
     model_artifact_ids: tuple[str, ...] = Field(default=(), strict=False)
     origin_version_id: str | None = Field(default=None, min_length=1)
@@ -307,7 +306,7 @@ class HistoryComparisonQueryParams(BaseModel):
     paper_ledger_hash: str | None = Field(default=None, min_length=1)
     manual_ledger_event_count: int | None = Field(default=None, ge=1, strict=False)
     manual_ledger_hash: str | None = Field(default=None, min_length=1)
-    benchmark_symbol: str | None = Field(default=None, min_length=1)
+    benchmark_code: str | None = Field(default=None, min_length=1)
     benchmark_type: str | None = Field(default=None, min_length=1)
 
 

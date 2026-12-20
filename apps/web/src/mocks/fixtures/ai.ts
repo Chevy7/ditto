@@ -1,25 +1,14 @@
-import type {
-	AiPulseResponse,
-	CopilotMessage,
-	GetAgentFindingsResponse,
-	GetAgentPlansResponse,
-	GetAgentQuickViewResponse,
-	GetAgentRunsResponse,
-	GetCopilotQuickViewResponse,
-	GetCopilotSessionsResponse,
-} from "@/types";
-
 // === AI 脉动 ===
 
-export const mockAiPulse: AiPulseResponse = {
+export const mockAiPulse = {
 	runningPlans: 3,
 	pendingApprovals: 2,
 	activeCopilotSessions: 5,
-} as const satisfies AiPulseResponse;
+} as const;
 
 // === Agent 快览 ===
 
-export const mockAgentQuickView: GetAgentQuickViewResponse = {
+export const mockAgentQuickView = {
 	plans: [
 		{
 			id: "plan-001",
@@ -62,11 +51,11 @@ export const mockAgentQuickView: GetAgentQuickViewResponse = {
 			resultSummary: "科技板块贡献 62% 超额收益，消费板块拖累 -1.2%",
 		},
 	] as const,
-} as const satisfies GetAgentQuickViewResponse;
+} as const;
 
 // === Copilot 快览 ===
 
-export const mockCopilotQuickView: GetCopilotQuickViewResponse = {
+export const mockCopilotQuickView = {
 	sessions: [
 		{
 			id: "session-001",
@@ -114,11 +103,11 @@ export const mockCopilotQuickView: GetCopilotQuickViewResponse = {
 			createdAt: "2026-04-08T09:22:00Z",
 		},
 	] as const,
-} as const satisfies GetCopilotQuickViewResponse;
+} as const;
 
 // === Copilot 会话列表 ===
 
-export const mockCopilotSessions: GetCopilotSessionsResponse = {
+export const mockCopilotSessions = {
 	sessions: [
 		{
 			id: "session-001",
@@ -145,11 +134,11 @@ export const mockCopilotSessions: GetCopilotSessionsResponse = {
 			updatedAt: "2026-04-07T17:00:00Z",
 		},
 	] as const,
-} as const satisfies GetCopilotSessionsResponse;
+} as const;
 
 // === Copilot 消息 ===
 
-export const mockCopilotMessages: readonly CopilotMessage[] = [
+export const mockCopilotMessages = [
 	{
 		id: "msg-001",
 		role: "user",
@@ -182,11 +171,11 @@ export const mockCopilotMessages: readonly CopilotMessage[] = [
 		content: "把这个分析保存为笔记，标题用「因子衰减应对策略」",
 		createdAt: "2026-04-08T09:10:00Z",
 	},
-] as const satisfies readonly CopilotMessage[];
+] as const;
 
 // === Agent 计划 ===
 
-export const mockAgentPlans: GetAgentPlansResponse = {
+export const mockAgentPlans = {
 	items: [
 		{
 			id: "plan-001",
@@ -222,11 +211,11 @@ export const mockAgentPlans: GetAgentPlansResponse = {
 	total: 3,
 	page: 1,
 	pageSize: 20,
-} as const satisfies GetAgentPlansResponse;
+} as const;
 
 // === Agent 运行 ===
 
-export const mockAgentRuns: GetAgentRunsResponse = {
+export const mockAgentRuns = {
 	items: [
 		{
 			id: "run-001",
@@ -263,11 +252,11 @@ export const mockAgentRuns: GetAgentRunsResponse = {
 	total: 3,
 	page: 1,
 	pageSize: 20,
-} as const satisfies GetAgentRunsResponse;
+} as const;
 
 // === Agent 发现 ===
 
-export const mockAgentFindings: GetAgentFindingsResponse = {
+export const mockAgentFindings = {
 	items: [
 		{
 			id: "finding-001",
@@ -303,4 +292,4 @@ export const mockAgentFindings: GetAgentFindingsResponse = {
 	total: 3,
 	page: 1,
 	pageSize: 20,
-} as const satisfies GetAgentFindingsResponse;
+} as const;

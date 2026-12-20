@@ -141,7 +141,7 @@ def _to_macro_quadrants_response(
                 FuturesBasisLatestResponse(
                     product=b.product,
                     trade_date=b.trade_date.isoformat(),
-                    ts_code=b.ts_code,
+                    ticker=b.ts_code,
                     spot_index_code=b.spot_index_code,
                     futures_close=b.futures_close,
                     spot_close=b.spot_close,
@@ -216,7 +216,7 @@ def _to_industry_heatmap_response(
                 industry_name=g.industry_name,
                 total_amount=g.total_amount,
                 total_circ_mv=g.total_circ_mv,
-                weighted_pct_change=g.weighted_pct_change,
+                weighted_change_rate=g.weighted_pct_change,
                 industry_net_flow=g.industry_net_flow,
                 up_count=g.up_count,
                 down_count=g.down_count,
@@ -227,14 +227,14 @@ def _to_industry_heatmap_response(
                 constituents=[
                     IndustryHeatmapConstituentResponse(
                         instrument_id=c.instrument_id,
-                        ts_code=c.ts_code,
+                        ticker=c.ts_code,
                         name=c.name,
                         industry_code=c.industry_code,
                         industry_name=c.industry_name,
                         status=c.status,
                         close=c.close,
                         pre_close=c.pre_close,
-                        pct_change=c.pct_change,
+                        change_rate=c.pct_change,
                         amount=c.amount,
                         circ_mv=c.circ_mv,
                         industry_net_flow=c.industry_net_flow,
@@ -267,13 +267,13 @@ def _to_etf_rotation_response(view: ETFRotationView) -> ETFRotationResponse:
                 items=[
                     ETFRotationItemResponse(
                         instrument_id=it.instrument_id,
-                        ts_code=it.ts_code,
+                        ticker=it.ts_code,
                         name=it.name,
                         asset_class_group=it.asset_class_group,
                         raw_etf_category=it.raw_etf_category,
                         trade_date=_iso_opt(it.trade_date),
                         close=it.close,
-                        pct_change=it.pct_change,
+                        change_rate=it.pct_change,
                         amount=it.amount,
                         return_5d=it.return_5d,
                         return_20d=it.return_20d,
@@ -288,7 +288,7 @@ def _to_etf_rotation_response(view: ETFRotationView) -> ETFRotationResponse:
                         nav_lag_days=it.nav_lag_days,
                         nav_as_of_date=_iso_opt(it.nav_as_of_date),
                         settlement_cycle=it.settlement_cycle,
-                        limit_pct=it.limit_pct,
+                        price_limit_rate=it.limit_pct,
                         adj_status=it.adj_status,
                     )
                     for it in grp.items
@@ -302,7 +302,7 @@ def _to_etf_rotation_response(view: ETFRotationView) -> ETFRotationResponse:
 @router.get(
     "/macro-quadrants",
     response_model=APIResponse[MacroQuadrantsResponse],
-    operation_id="get_markets_macro_quadrants",
+    operation_id="markets_get_macro_quadrants",
 )
 @inject
 async def get_markets_macro_quadrants(
@@ -328,7 +328,7 @@ async def get_markets_macro_quadrants(
 @router.get(
     "/industry-heatmap",
     response_model=APIResponse[IndustryHeatmapResponse],
-    operation_id="get_markets_industry_heatmap",
+    operation_id="markets_get_industry_heatmap",
 )
 @inject
 async def get_markets_industry_heatmap(
@@ -349,7 +349,7 @@ async def get_markets_industry_heatmap(
 @router.get(
     "/etf-rotation",
     response_model=APIResponse[ETFRotationResponse],
-    operation_id="get_markets_etf_rotation",
+    operation_id="markets_get_etf_rotation",
 )
 @inject
 async def get_markets_etf_rotation(

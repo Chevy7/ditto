@@ -50,7 +50,6 @@ from ditto_apps.api.routes.system import (
     get_status,
     health_check,
     readiness_check,
-    root,
 )
 from ditto_apps.api.static_web import configure_static_web
 from ditto_apps.config.runtime import (
@@ -82,7 +81,7 @@ T = TypeVar("T")
 _generate_stable_operation_id = generate_stable_operation_id
 ditto_version = APP_VERSION
 
-__all__ = ["app", "get_status", "health_check", "readiness_check", "root"]
+__all__ = ["app", "get_status", "health_check", "readiness_check"]
 
 
 class AsyncContainerProtocol(Protocol):

@@ -10,8 +10,8 @@ from ditto_application.processes.strategy.inputs import (
 )
 
 from ditto_apps.models.strategy_v3 import (
-    AlphaRankingBlockBody,
-    UniverseMaskBlockBody,
+    AlphaRankingBlockRequest,
+    UniverseMaskBlockRequest,
 )
 
 __all__ = [
@@ -20,7 +20,7 @@ __all__ = [
 ]
 
 
-def to_universe_input(body: UniverseMaskBlockBody) -> UniverseMaskInput:
+def to_universe_input(body: UniverseMaskBlockRequest) -> UniverseMaskInput:
     """Convert Block 1 HTTP request payload into Application input DTO."""
     return UniverseMaskInput(
         asset_class=body.asset_class,
@@ -44,7 +44,7 @@ def to_universe_input(body: UniverseMaskBlockBody) -> UniverseMaskInput:
     )
 
 
-def to_alpha_input(body: AlphaRankingBlockBody) -> AlphaRankingInput:
+def to_alpha_input(body: AlphaRankingBlockRequest) -> AlphaRankingInput:
     """Convert Block 2 HTTP request payload into Application input DTO."""
     return AlphaRankingInput(
         factors=tuple(

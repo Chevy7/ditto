@@ -115,8 +115,8 @@ export function FactorResearchQuestionsPanel({
 				preset_key: presetKey || "custom-factor",
 				formula: result.expression,
 				universe_scope: universeScope || "csi800",
-				date_start: startDate,
-				date_end: endDate,
+				start_date: startDate,
+				end_date: endDate,
 				cost_bps: 15,
 				question_type: ablationActive ? "concentration" : "crash_breadth",
 				regime_highlight: regimeHighlight,
@@ -148,8 +148,8 @@ export function FactorResearchQuestionsPanel({
 		if (detected) {
 			return {
 				month: detected.month,
-				q4Pct: detected.q4_return_pct,
-				q5Pct: detected.q5_return_pct,
+				q4Pct: detected.q4_return_rate * 100,
+				q5Pct: detected.q5_return_rate * 100,
 				gapPp: detected.inversion_gap_pp,
 			};
 		}
@@ -370,13 +370,13 @@ export function FactorResearchQuestionsPanel({
 							>
 								<div>已剔除最佳 2 月：{ablationResult.ablation.ablated_months.join("、") || "—"}</div>
 								<div>
-									全样本 {ablationResult.ablation.full_total_return_pct.toFixed(2)}% → 压力{" "}
-									{ablationResult.ablation.ablated_total_return_pct.toFixed(2)}%
+									全样本 {(ablationResult.ablation.full_total_return_rate * 100).toFixed(2)}% → 压力{" "}
+									{(ablationResult.ablation.ablated_total_return_rate * 100).toFixed(2)}%
 								</div>
 								<div className="font-semibold text-(--status-warn-fg)">
 									收益缩水 −{Math.abs(ablationResult.ablation.return_reduction_pp).toFixed(2)} pp
-									{ablationResult.ablation.concentration_share_pct !== null
-										? `（集中度占比 ${ablationResult.ablation.concentration_share_pct.toFixed(1)}%）`
+									{ablationResult.ablation.concentration_share_ratio !== null
+										? `（集中度占比 ${(ablationResult.ablation.concentration_share_ratio * 100).toFixed(1)}%）`
 										: ""}
 								</div>
 							</div>

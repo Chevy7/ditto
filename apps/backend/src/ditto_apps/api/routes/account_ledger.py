@@ -38,6 +38,7 @@ from ditto_application.queries.portfolio_history import (
     AccountHistoryRequest,
     GetManualHistoryQuery,
 )
+from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Path, Query, status
 
 from ditto_apps.api.errors import (
@@ -45,34 +46,38 @@ from ditto_apps.api.errors import (
     NotFoundError,
     UnprocessableEntityError,
 )
+from ditto_apps.api.query_clock import (
+    IdempotencyKeyHeader,
+    OptionalIdempotencyKeyHeader,
+    clock_daily_end_bound,
+    clock_to_shanghai_cutoff,
+)
 from ditto_apps.models.account_ledger import (
     AccountCommandReceiptResponse,
     AccountLedgerResponse,
     AccountResponse,
     AccountSnapshotReconciliationResponse,
-    CorrectManualEventBody,
-    CreateManualAccountBody,
+    CorrectManualEventRequest,
+    CreateManualAccountRequest,
     CsvImportResponse,
-    ImportManualCsvBody,
+    ImportManualCsvRequest,
     ManualAccountCatalogResponse,
     ManualAttachmentResponse,
-    ManualEventBody,
+    ManualEventRequest,
     ManualHistoryQueryParams,
     ManualHistoryResponse,
-    PreviewReversalBody,
-    PreviewStatementImportBody,
-    ReconcileAccountSnapshotBody,
-    RenameManualAccountBody,
+    PreviewReversalRequest,
+    PreviewStatementImportRequest,
+    ReconcileAccountSnapshotRequest,
+    RenameManualAccountRequest,
     ReversalPreviewResponse,
-    ReverseManualEventBody,
+    ReverseManualEventRequest,
     StatementImportPreviewResponse,
-    UploadManualAttachmentBody,
+    UploadManualAttachmentRequest,
 )
 from ditto_apps.models.common import APIResponse
 
-router = APIRouter(prefix="/manual/accounts", tags=["manual"])
-statement_router = APIRouter(prefix="/portfolio/manual-accounts", tags=["portfolio"])
-reconcile_router = APIRouter(prefix="/portfolio/accounts", tags=["portfolio"])
+router = APIRouter(prefix="/portfolio/accounts", tags=["portfolio"])
 
 
 def _decode_statement_payload(
@@ -115,12 +120,16 @@ def _raise_query_error(exc: AppQueryError) -> Never:
     raise UnprocessableEntityError(str(exc), error_code=code) from exc
 
 
-def _event_input(body: ManualEventBody) -> ManualEventInput:
+def _event_input(
+    body: ManualEventRequest,
+    *,
+    idempotency_key: str,
+) -> ManualEventInput:
     return ManualEventInput(
         event_type=ManualEventInput.parse_business_event_type(body.event_type),
         trade_date=body.trade_date.isoformat(),
         settlement_date=body.settlement_date.isoformat(),
-        idempotency_key=body.idempotency_key,
+        idempotency_key=idempotency_key,
         actor=body.actor,
         instrument_id=body.instrument_id,
         quantity=body.quantity,
@@ -151,11 +160,11 @@ def _event_input(body: ManualEventBody) -> ManualEventInput:
     "",
     response_model=APIResponse[AccountCommandReceiptResponse],
     status_code=status.HTTP_201_CREATED,
-    operation_id="manual_create_account",
+    operation_id="portfolio_create_account",
 )
 @inject
 async def create_manual_account(
-    body: CreateManualAccountBody,
+    body: CreateManualAccountRequest,
     handler: Annotated[CreateAccountHandler, FromComponent()],
 ) -> APIResponse[AccountCommandReceiptResponse]:
     """Create or exactly replay one permanently MANUAL account identity."""
@@ -177,11 +186,11 @@ async def create_manual_account(
 @router.patch(
     "/{account_id}",
     response_model=APIResponse[AccountResponse],
-    operation_id="manual_rename_account",
+    operation_id="portfolio_rename_account",
 )
 @inject
 async def rename_manual_account(
-    body: RenameManualAccountBody,
+    body: RenameManualAccountRequest,
     handler: Annotated[ManualAccountCommandHandler, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[AccountResponse]:
@@ -200,7 +209,7 @@ async def rename_manual_account(
 @router.get(
     "",
     response_model=APIResponse[ManualAccountCatalogResponse],
-    operation_id="manual_list_accounts",
+    operation_id="portfolio_list_accounts",
 )
 @inject
 async def list_manual_accounts(
@@ -214,6 +223,7 @@ async def list_manual_accounts(
     )
     return APIResponse(
         data=ManualAccountCatalogResponse.model_validate({"accounts": accounts}),
+        read_semantics="latest_available",
     )
 
 
@@ -221,19 +231,23 @@ async def list_manual_accounts(
     "/{account_id}/events",
     response_model=APIResponse[AccountCommandReceiptResponse],
     status_code=status.HTTP_201_CREATED,
-    operation_id="manual_record_event",
+    operation_id="portfolio_record_account_event",
 )
 @inject
 async def record_manual_event(
-    body: ManualEventBody,
+    body: ManualEventRequest,
     handler: Annotated[ManualAccountCommandHandler, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
+    idempotency_key: IdempotencyKeyHeader,
 ) -> APIResponse[AccountCommandReceiptResponse]:
     """Append one immutable MANUAL account business event."""
     try:
         receipt = await asyncio.to_thread(
             handler.record,
-            RecordManualEventCommand(account_id=account_id, event=_event_input(body)),
+            RecordManualEventCommand(
+                account_id=account_id,
+                event=_event_input(body, idempotency_key=idempotency_key),
+            ),
         )
     except AppCommandError as exc:
         _raise_command_error(exc)
@@ -244,13 +258,14 @@ async def record_manual_event(
     "/{account_id}/corrections",
     response_model=APIResponse[AccountCommandReceiptResponse],
     status_code=status.HTTP_201_CREATED,
-    operation_id="manual_correct_event",
+    operation_id="portfolio_correct_account_event",
 )
 @inject
 async def correct_manual_event(
-    body: CorrectManualEventBody,
+    body: CorrectManualEventRequest,
     handler: Annotated[ManualAccountCommandHandler, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
+    idempotency_key: IdempotencyKeyHeader,
 ) -> APIResponse[AccountCommandReceiptResponse]:
     """Append a correction while retaining the original event."""
     try:
@@ -259,7 +274,9 @@ async def correct_manual_event(
             CorrectManualEventCommand(
                 account_id=account_id,
                 corrects_event_id=body.corrects_event_id,
-                replacement=_event_input(body.replacement),
+                replacement=_event_input(
+                    body.replacement, idempotency_key=idempotency_key
+                ),
             ),
         )
     except AppCommandError as exc:
@@ -271,13 +288,14 @@ async def correct_manual_event(
     "/{account_id}/reversals",
     response_model=APIResponse[AccountCommandReceiptResponse],
     status_code=status.HTTP_201_CREATED,
-    operation_id="manual_reverse_event",
+    operation_id="portfolio_reverse_account_event",
 )
 @inject
 async def reverse_manual_event(
-    body: ReverseManualEventBody,
+    body: ReverseManualEventRequest,
     handler: Annotated[ManualAccountCommandHandler, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
+    idempotency_key: IdempotencyKeyHeader,
 ) -> APIResponse[AccountCommandReceiptResponse]:
     """Append a reversal while retaining the referenced event."""
     try:
@@ -288,7 +306,7 @@ async def reverse_manual_event(
                 reverses_event_id=body.reverses_event_id,
                 trade_date=body.trade_date.isoformat(),
                 settlement_date=body.settlement_date.isoformat(),
-                idempotency_key=body.idempotency_key,
+                idempotency_key=idempotency_key,
                 actor=body.actor,
                 note=body.note,
             ),
@@ -299,43 +317,48 @@ async def reverse_manual_event(
 
 
 @router.post(
-    "/{account_id}/reversals:preview",
+    "/{account_id}/reversals/preview",
     response_model=APIResponse[ReversalPreviewResponse],
-    operation_id="manual_preview_reversal",
+    operation_id="portfolio_preview_account_reversal",
 )
 @inject
 async def preview_manual_reversal(
-    body: PreviewReversalBody,
+    body: PreviewReversalRequest,
     query: Annotated[AccountLedgerQuery, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[ReversalPreviewResponse]:
     """Dry-run reversing one manual event and show before/after cash & holdings diff."""
+    effective_date = clock_daily_end_bound(body.as_of_date, body.phase).isoformat()
     try:
         preview = await asyncio.to_thread(
             query.preview_reversal,
             account_id=account_id,
             reverses_event_id=body.reverses_event_id,
-            trade_date=body.as_of.isoformat(),
-            settlement_date=body.as_of.isoformat(),
+            trade_date=effective_date,
+            settlement_date=effective_date,
         )
     except AppCommandError as exc:
         _raise_command_error(exc)
     except AppQueryError as exc:
         _raise_query_error(exc)
-    return APIResponse(data=ReversalPreviewResponse.model_validate(preview))
+    return APIResponse(
+        data=ReversalPreviewResponse.model_validate(preview),
+        read_semantics="pit_asof",
+    )
 
 
 @router.post(
     "/{account_id}/import-csv",
     response_model=APIResponse[CsvImportResponse],
     status_code=status.HTTP_201_CREATED,
-    operation_id="manual_import_csv",
+    operation_id="portfolio_import_account_csv",
 )
 @inject
 async def import_manual_csv(
-    body: ImportManualCsvBody,
+    body: ImportManualCsvRequest,
     handler: Annotated[ManualAccountCommandHandler, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
+    idempotency_key: OptionalIdempotencyKeyHeader = None,
 ) -> APIResponse[CsvImportResponse]:
     """Import broker statement CSV/TSV/Tonghuashun rows into MANUAL journal."""
     csv_text, raw_bytes = _decode_statement_payload(
@@ -348,7 +371,7 @@ async def import_manual_csv(
             account_id=account_id,
             csv_text=csv_text,
             actor=body.actor,
-            batch_idempotency_key=body.batch_id,
+            batch_idempotency_key=idempotency_key or body.batch_id,
             parser_format=body.parser_format,
             merge_same_order=body.merge_same_order,
             raw_bytes=raw_bytes,
@@ -358,14 +381,14 @@ async def import_manual_csv(
     return APIResponse(data=CsvImportResponse.model_validate(result))
 
 
-@statement_router.post(
-    "/{account_id}/import-statement/preview",
+@router.post(
+    "/{account_id}/statement-imports/preview",
     response_model=APIResponse[StatementImportPreviewResponse],
-    operation_id="portfolio_manual_preview_statement_import",
+    operation_id="portfolio_preview_statement_import",
 )
 @inject
 async def preview_manual_statement_import(
-    body: PreviewStatementImportBody,
+    body: PreviewStatementImportRequest,
     handler: Annotated[ManualAccountCommandHandler, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[StatementImportPreviewResponse]:
@@ -390,32 +413,33 @@ async def preview_manual_statement_import(
     return APIResponse(data=StatementImportPreviewResponse.model_validate(preview))
 
 
-@reconcile_router.post(
-    "/{account_id}/reconcile-snapshot",
+@router.post(
+    "/{account_id}/snapshot-reconciliations",
     response_model=APIResponse[AccountSnapshotReconciliationResponse],
     operation_id="portfolio_reconcile_account_snapshot",
 )
 @inject
 async def reconcile_account_snapshot_route(
-    body: ReconcileAccountSnapshotBody,
+    body: ReconcileAccountSnapshotRequest,
     handler: Annotated[ManualAccountCommandHandler, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[AccountSnapshotReconciliationResponse]:
     """Diff broker holdings & cash snapshot vs Ditto ledger and propose drafts."""
     positions = tuple(
         BrokerPositionSnapshotInput(
-            symbol_or_id=item.symbol_or_id,
+            symbol_or_id=item.ticker,
             quantity=item.quantity,
             avg_cost=item.avg_cost,
             name=item.name,
         )
         for item in body.broker_positions
     )
+    effective_as_of = clock_daily_end_bound(body.as_of_date, body.phase).isoformat()
     try:
         result = await asyncio.to_thread(
             handler.reconcile_snapshot,
             account_id=account_id,
-            as_of=body.as_of.isoformat(),
+            as_of=effective_as_of,
             broker_cash=body.broker_cash,
             broker_positions=positions,
             snapshot_text=body.snapshot_text,
@@ -423,7 +447,8 @@ async def reconcile_account_snapshot_route(
     except AppCommandError as exc:
         _raise_command_error(exc)
     return APIResponse(
-        data=AccountSnapshotReconciliationResponse.model_validate(result)
+        data=AccountSnapshotReconciliationResponse.model_validate(result),
+        read_semantics="pit_asof",
     )
 
 
@@ -431,11 +456,11 @@ async def reconcile_account_snapshot_route(
     "/{account_id}/attachments",
     response_model=APIResponse[ManualAttachmentResponse],
     status_code=status.HTTP_201_CREATED,
-    operation_id="manual_upload_attachment",
+    operation_id="portfolio_upload_account_attachment",
 )
 @inject
 async def upload_manual_attachment(
-    body: UploadManualAttachmentBody,
+    body: UploadManualAttachmentRequest,
     handler: Annotated[ManualAttachmentCommandHandler, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[ManualAttachmentResponse]:
@@ -458,34 +483,39 @@ async def upload_manual_attachment(
 @router.get(
     "/{account_id}/ledger",
     response_model=APIResponse[AccountLedgerResponse],
-    operation_id="manual_get_ledger",
+    operation_id="portfolio_get_account_ledger",
 )
 @inject
 async def get_manual_account_ledger(
     query: Annotated[AccountLedgerQuery, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
-    as_of: Annotated[date, Query()],
+    as_of_date: Annotated[date, Query()],
+    phase: Annotated[QueryPhase, Query()] = "POST_CLOSE",
     recorded_through: Annotated[datetime | None, Query()] = None,
     consolidated_manual: Annotated[bool, Query()] = False,
 ) -> APIResponse[AccountLedgerResponse]:
     """Rebuild one MANUAL account view (or virtual ALL_MANUAL aggregate)."""
+    effective_as_of = clock_daily_end_bound(as_of_date, phase).isoformat()
     target_account_id = "ALL_MANUAL" if consolidated_manual else account_id
     try:
         result = await asyncio.to_thread(
             query.get_manual,
             account_id=target_account_id,
-            as_of=as_of.isoformat(),
+            as_of=effective_as_of,
             recorded_through=recorded_through,
         )
     except AppQueryError as exc:
         _raise_query_error(exc)
-    return APIResponse(data=AccountLedgerResponse.model_validate(result))
+    return APIResponse(
+        data=AccountLedgerResponse.model_validate(result),
+        read_semantics="pit_asof",
+    )
 
 
 @router.get(
     "/{account_id}/history",
     response_model=APIResponse[ManualHistoryResponse],
-    operation_id="manual_get_history",
+    operation_id="portfolio_get_account_history",
 )
 @inject
 async def get_manual_account_history(
@@ -496,6 +526,9 @@ async def get_manual_account_history(
 ) -> APIResponse[ManualHistoryResponse]:
     """Replay one ledger revision (or ALL_MANUAL aggregate) into a return series."""
     target_account_id = "ALL_MANUAL" if consolidated_manual else account_id
+    cutoff = clock_to_shanghai_cutoff(
+        params.as_of_date or params.end_date, params.phase
+    )
     try:
         result = await asyncio.to_thread(
             query.history,
@@ -503,8 +536,8 @@ async def get_manual_account_history(
                 account_id=target_account_id,
                 start_date=params.start_date.isoformat(),
                 end_date=params.end_date.isoformat(),
-                knowledge_cutoff=params.knowledge_cutoff,
-                publication_cutoff=params.publication_cutoff,
+                knowledge_cutoff=cutoff,
+                publication_cutoff=cutoff,
                 data_version_ids=tuple(params.data_version_ids),
                 ledger_event_count=params.ledger_event_count,
                 ledger_hash=params.ledger_hash,
@@ -517,4 +550,7 @@ async def get_manual_account_history(
             if isinstance(exc, AppQueryError)
             else "MANUAL_HISTORY_INVALID",
         ) from exc
-    return APIResponse(data=ManualHistoryResponse.model_validate(result))
+    return APIResponse(
+        data=ManualHistoryResponse.model_validate(result),
+        read_semantics="pit_asof",
+    )

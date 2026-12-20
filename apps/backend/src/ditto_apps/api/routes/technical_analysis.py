@@ -10,44 +10,50 @@ from dishka.integrations.fastapi import inject
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.technical_analysis import (
     TechnicalAnalysisFacade,
-    TechnicalAnalysisRequest,
     TechnicalAnalysisSpecDraft,
 )
-from fastapi import APIRouter
+from ditto_application.queries.technical_analysis import (
+    TechnicalAnalysisRequest as AppTechnicalAnalysisRequest,
+)
+from ditto_kernel.identity import InstrumentId
+from fastapi import APIRouter, Path
 
 from ditto_apps.api.errors import UnprocessableEntityError
+from ditto_apps.api.query_clock import clock_to_shanghai_cutoff
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.technical_analysis import (
-    TechnicalAnalysisQueryBody,
+    TechnicalAnalysisRequest,
     TechnicalAnalysisSnapshotResponse,
 )
 
-router = APIRouter(prefix="/technical-analysis", tags=["technical-analysis"])
+router = APIRouter(prefix="/instruments", tags=["instruments"])
 
 
 @router.post(
-    "/snapshots/query",
+    "/{instrument_id}/technical-analysis",
     response_model=APIResponse[TechnicalAnalysisSnapshotResponse],
-    operation_id="technical_analysis_query",
+    operation_id="instruments_query_technical_analysis",
 )
 @inject
 async def query_technical_analysis(
-    body: TechnicalAnalysisQueryBody,
+    instrument_id: Annotated[InstrumentId, Path(gt=0, description="标的 ID")],
+    body: TechnicalAnalysisRequest,
     facade: Annotated[TechnicalAnalysisFacade, FromComponent()],
 ) -> APIResponse[TechnicalAnalysisSnapshotResponse]:
     """Compute one exact snapshot from retained, Lake v2 server-resolved data."""
     spec = body.spec
     source_snapshot_ids = body.source_snapshot_ids
+    cutoff = clock_to_shanghai_cutoff(body.as_of_date, body.phase)
     try:
         snapshot = await asyncio.to_thread(
             facade.get_snapshot,
-            TechnicalAnalysisRequest(
-                instrument_id=body.instrument_id,
+            AppTechnicalAnalysisRequest(
+                instrument_id=instrument_id,
                 instrument_name=body.instrument_name,
-                instrument_code=body.instrument_code,
-                as_of=body.as_of,
-                knowledge_cutoff=body.knowledge_cutoff,
-                publication_cutoff=body.publication_cutoff,
+                instrument_code=body.ticker,
+                as_of=cutoff,
+                knowledge_cutoff=cutoff,
+                publication_cutoff=cutoff,
                 source_snapshot_ids=source_snapshot_ids or (),
                 spec=TechnicalAnalysisSpecDraft(
                     spec_id=spec.spec_id,
@@ -77,4 +83,7 @@ async def query_technical_analysis(
             str(error),
             error_code="TECHNICAL_ANALYSIS_INVALID",
         ) from error
-    return APIResponse(data=TechnicalAnalysisSnapshotResponse.model_validate(snapshot))
+    return APIResponse(
+        data=TechnicalAnalysisSnapshotResponse.model_validate(snapshot),
+        read_semantics="pit_asof",
+    )

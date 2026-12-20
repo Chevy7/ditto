@@ -1,21 +1,22 @@
-"""元数据 API 路由."""
+"""Instruments & ETF reference catalog API routes."""
 
 from __future__ import annotations
 
 import asyncio
 from dataclasses import asdict
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_kernel.instrument import AssetClass
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Path, Query
 
 from ditto_apps.api.deps import paginate, pagination_params
 from ditto_apps.api.errors import BadRequestError, NotFoundError
+from ditto_apps.api.query_clock import clock_daily_end_bound, clock_to_shanghai_cutoff
 from ditto_apps.models._date_helpers import format_utc_timestamp
 from ditto_apps.models.common import (
     APIResponse,
@@ -24,20 +25,20 @@ from ditto_apps.models.common import (
 from ditto_apps.models.metadata import (
     ETFCandidateQueryParams,
     ETFCandidateResponse,
-    IndustryClassificationResponse,
     Instrument,
     InstrumentCatalogSummaryResponse,
     to_instrument,
     to_instrument_list,
 )
 
-router = APIRouter(prefix="/metadata", tags=["metadata"])
+markets_router = APIRouter(prefix="/markets", tags=["markets"])
+router = APIRouter(prefix="/instruments", tags=["instruments"])
 
 
-@router.get(
+@markets_router.get(
     "/etf-reference-snapshots",
     response_model=APIResponse[list[str]],
-    operation_id="metadata_list_etf_reference_snapshots",
+    operation_id="markets_list_etf_reference_snapshots",
 )
 @inject
 async def list_etf_reference_snapshots(
@@ -55,13 +56,13 @@ async def list_etf_reference_snapshots(
         )
     except (AppQueryError, ValueError) as exc:
         raise BadRequestError(str(exc)) from exc
-    return APIResponse(data=snapshots)
+    return APIResponse(data=snapshots, read_semantics="pit_asof")
 
 
-@router.get(
+@markets_router.get(
     "/etf-candidates",
     response_model=APIResponse[list[ETFCandidateResponse]],
-    operation_id="metadata_list_etf_candidates",
+    operation_id="markets_list_etf_candidates",
 )
 @inject
 async def list_etf_candidates(
@@ -69,13 +70,17 @@ async def list_etf_candidates(
     query: Annotated[ETFCandidateQueryParams, Query()],
 ) -> APIResponse[list[ETFCandidateResponse]]:
     """Compare ETFs by exposure using one explicit published reference snapshot."""
-    if query.cutoff.tzinfo is None:
+    effective_cutoff = query.cutoff or clock_to_shanghai_cutoff(
+        query.as_of_date, query.phase
+    )
+    if effective_cutoff.tzinfo is None:
         raise BadRequestError("knowledge cutoff must include a UTC offset")
+    effective_asof = clock_daily_end_bound(query.as_of_date, query.phase)
     try:
-        formatted_cutoff = format_utc_timestamp(query.cutoff)
+        formatted_cutoff = format_utc_timestamp(effective_cutoff)
         rows = await asyncio.to_thread(
             facade.list_etf_candidates,
-            asof=query.asof.isoformat(),
+            asof=effective_asof.isoformat(),
             cutoff=formatted_cutoff,
             source_snapshot_id=query.source_snapshot_id,
             exposure=query.exposure,
@@ -86,14 +91,15 @@ async def list_etf_candidates(
     except (AppQueryError, ValueError) as exc:
         raise BadRequestError(str(exc)) from exc
     return APIResponse(
-        data=[ETFCandidateResponse.model_validate(asdict(row)) for row in rows]
+        data=[ETFCandidateResponse.model_validate(asdict(row)) for row in rows],
+        read_semantics="pit_asof",
     )
 
 
 @router.get(
-    "/instruments/summary",
+    "/summary",
     response_model=APIResponse[InstrumentCatalogSummaryResponse],
-    operation_id="metadata_get_instruments_summary",
+    operation_id="instruments_get_summary",
 )
 @inject
 async def get_instruments_summary(
@@ -116,45 +122,32 @@ async def get_instruments_summary(
         data=InstrumentCatalogSummaryResponse(
             total=total,
             exchange_counts=counts,
-        )
+        ),
+        read_semantics="latest_available",
     )
 
 
 @router.get(
-    "/instruments/{instrument_id}",
+    "/{instrument_id}",
     response_model=APIResponse[Instrument],
-    operation_id="metadata_get_instrument",
+    operation_id="instruments_get_instrument",
 )
 @inject
 async def get_instrument(
-    instrument_id: int,
+    instrument_id: Annotated[int, Path(gt=0)],
     facade: Annotated[MetadataQueryFacade, FromComponent()],
 ) -> APIResponse[Instrument]:
-    """
-    获取单个标的详情.
-
-    Args:
-        instrument_id: 标的 ID
-        facade: MetadataQueryFacade 依赖注入
-
-    Returns:
-        APIResponse 包含 Instrument 标的信息
-
-    Raises:
-        NotFoundError: 404 如果标的不存在
-
-    """
-    # 调用 facade（在线程池中执行，避免阻塞事件循环）
+    """获取单个标的详情."""
     row = await asyncio.to_thread(facade.get_instrument, instrument_id)
     if row is None:
         raise NotFoundError("Instrument not found")
-    return APIResponse(data=to_instrument(row))
+    return APIResponse(data=to_instrument(row), read_semantics="latest_available")
 
 
 @router.get(
-    "/instruments",
+    "",
     response_model=APIResponse[list[Instrument]],
-    operation_id="metadata_list_instruments",
+    operation_id="instruments_list_instruments",
 )
 @inject
 async def list_instruments(
@@ -165,25 +158,8 @@ async def list_instruments(
     search: str | None = None,
     pagination: PaginationRequest = Depends(pagination_params),
 ) -> APIResponse[list[Instrument]]:
-    """
-    查询标的列表.
-
-    Args:
-        asset_class: 资产类别过滤 (可选)
-        exchange: 交易所过滤 (可选)
-        is_active: 活跃状态过滤 (可选)
-        search: 名称/代码子串检索 (可选，默认不过滤)
-        pagination: 分页参数
-        facade: MetadataQueryFacade 依赖注入
-
-    Returns:
-        APIResponse 包含 Instrument 列表 + 分页信息
-
-    """
-    # 构建查询参数
+    """查询标的列表."""
     asset_class_str = asset_class.value if asset_class else None
-
-    # 调用 facade（在线程池中执行，避免阻塞事件循环）
     df = await asyncio.to_thread(
         facade.find_securities,
         asset_class=asset_class_str,
@@ -191,34 +167,6 @@ async def list_instruments(
         is_active=is_active,
         search=search,
     )
-
-    # 转换为模型列表
     all_instruments = to_instrument_list(df)
-
-    return paginate(all_instruments, pagination)
-
-
-@router.get(
-    "/industries",
-    response_model=APIResponse[list[IndustryClassificationResponse]],
-    operation_id="metadata_list_industries",
-)
-@inject
-async def list_industries(
-    facade: Annotated[MetadataQueryFacade, FromComponent()],
-    is_active: bool = True,
-    industry_level: str | None = None,
-    source: Literal["sw", "csrc"] | None = None,
-) -> APIResponse[list[IndustryClassificationResponse]]:
-    """行业分类目录。日常更新申万 2021 三级分类，可按级别与来源筛选。"""
-    df = await asyncio.to_thread(
-        facade.list_industries,
-        is_active=is_active,
-        industry_level=industry_level,
-        source=source,
-    )
-    return APIResponse(
-        data=[
-            IndustryClassificationResponse.model_validate(row) for row in df.to_dicts()
-        ]
-    )
+    resp = paginate(all_instruments, pagination)
+    return resp.model_copy(update={"read_semantics": "latest_available"})

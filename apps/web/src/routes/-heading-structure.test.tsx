@@ -100,7 +100,7 @@ describe.each(PAGES)("%s", (route, path) => {
 // A page whose own data fails must still say what it is: the title survives failure.
 describe.each([
 	["/", "/", "/api/v1/today/summary"],
-	["/instruments/$id", "/instruments/600519", "/api/v1/metadata/instruments/:id"],
+	["/instruments/$id", "/instruments/600519", "/api/v1/instruments/:id"],
 ] as const)("%s (data failed)", (_route, path, endpoint) => {
 	afterEach(() => {
 		server.resetHandlers();

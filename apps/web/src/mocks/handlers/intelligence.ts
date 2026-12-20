@@ -1,7 +1,7 @@
 import { HttpResponse, http, type RequestHandler } from "msw";
 
 export const intelligenceHandlers: RequestHandler[] = [
-	http.get("/api/v1/macro/indicators/metadata", ({ request }) => {
+	http.get("/api/v1/markets/macro/indicators/metadata", ({ request }) => {
 		const query = new URL(request.url).searchParams;
 		if (query.get("allow_experimental_data") !== "true") {
 			return HttpResponse.json({ detail: "experimental dataset requires explicit opt-in" }, { status: 409 });

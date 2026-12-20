@@ -258,7 +258,7 @@ def _exercise_strategy_v3(client: TestClient, days: list[date]) -> None:
 
     # 2. Strategy v3: update -> activate -> reject edit -> clone -> diff -> backtest
     r_upd = client.put(
-        "/api/v1/strategies/v3/specs/strat-from-scr",
+        "/api/v1/strategies/strat-from-scr",
         json={
             "allocation": {
                 "enter_rank": 2,
@@ -271,7 +271,7 @@ def _exercise_strategy_v3(client: TestClient, days: list[date]) -> None:
     assert r_upd.json()["data"]["allocation"]["exit_rank"] == 4
 
     r_act = client.post(
-        "/api/v1/strategies/v3/specs/strat-from-scr/activate",
+        "/api/v1/strategies/strat-from-scr/activate",
         json={"auto_follow_paper": True, "paper_price_mode": "next_open"},
     )
     assert r_act.status_code == 200, r_act.text
@@ -279,14 +279,14 @@ def _exercise_strategy_v3(client: TestClient, days: list[date]) -> None:
 
     # Active strategy cannot be edited in place
     r_edit_active = client.put(
-        "/api/v1/strategies/v3/specs/strat-from-scr",
+        "/api/v1/strategies/strat-from-scr",
         json={"name": "Illegal Edit"},
     )
     assert r_edit_active.status_code == 409
 
     # Clone -> Draft v2 -> edit -> parent diff
     r_clone = client.post(
-        "/api/v1/strategies/v3/specs/strat-from-scr/clone",
+        "/api/v1/strategies/strat-from-scr/clone",
         json={"new_name": "Cloned V2"},
     )
     assert r_clone.status_code == 201, r_clone.text
@@ -294,17 +294,17 @@ def _exercise_strategy_v3(client: TestClient, days: list[date]) -> None:
     assert r_clone.json()["data"]["state"] == "draft"
 
     client.put(
-        "/api/v1/strategies/v3/specs/strat-from-scr",
+        "/api/v1/strategies/strat-from-scr",
         json={"allocation": {"enter_rank": 3, "exit_rank": 5}},
     )
-    r_diff = client.get("/api/v1/strategies/v3/specs/strat-from-scr/diff")
+    r_diff = client.get("/api/v1/strategies/strat-from-scr/diff")
     assert r_diff.status_code == 200, r_diff.text
     diff_pairs = {(d["block"], d["path"]) for d in r_diff.json()["data"]["diffs"]}
     assert ("allocation", "enter_rank") in diff_pairs
     assert ("allocation", "exit_rank") in diff_pairs
 
     r_screen = client.post(
-        "/api/v1/strategies/v3/specs/strat-from-scr/fast-screen",
+        "/api/v1/strategies/strat-from-scr/fast-screen",
         json={
             "start_date": days[5].isoformat(),
             "end_date": d_last,
@@ -315,7 +315,7 @@ def _exercise_strategy_v3(client: TestClient, days: list[date]) -> None:
     assert "sharpe" in r_screen.json()["data"]
 
     r_full = client.post(
-        "/api/v1/strategies/v3/specs/strat-from-scr/full-backtest",
+        "/api/v1/strategies/strat-from-scr/full-backtest",
         json={
             "start_date": days[5].isoformat(),
             "end_date": d_last,
@@ -327,7 +327,7 @@ def _exercise_strategy_v3(client: TestClient, days: list[date]) -> None:
     assert r_full.status_code == 200, r_full.text
     assert r_full.json()["data"]["capacity"] is not None
 
-    r_arch = client.post("/api/v1/strategies/v3/specs/strat-from-scr/archive")
+    r_arch = client.post("/api/v1/strategies/strat-from-scr/archive")
     assert r_arch.status_code == 200
     assert r_arch.json()["data"]["state"] == "archived"
 
@@ -337,7 +337,7 @@ def _exercise_manual_ledger_and_signals(client: TestClient, days: list[date]) ->
 
     # 3. Manual Account v2: 1R/tags, negative-cash reject, attachments, reversal, CSV
     r_acct = client.post(
-        "/api/v1/manual/accounts",
+        "/api/v1/portfolio/accounts",
         json={
             "account_id": "manual-p3",
             "name": "Phase3 Manual",
@@ -348,7 +348,7 @@ def _exercise_manual_ledger_and_signals(client: TestClient, days: list[date]) ->
 
     # Safe attachment upload (valid PNG + rejected traversal / bad ext)
     r_att = client.post(
-        "/api/v1/manual/accounts/manual-p3/attachments",
+        "/api/v1/portfolio/accounts/manual-p3/attachments",
         json={"filename": "setup.png", "content_base64": _PNG_B64},
     )
     assert r_att.status_code == 201, r_att.text
@@ -356,19 +356,19 @@ def _exercise_manual_ledger_and_signals(client: TestClient, days: list[date]) ->
     assert not att_ref.startswith("/")
 
     r_att_bad = client.post(
-        "/api/v1/manual/accounts/manual-p3/attachments",
+        "/api/v1/portfolio/accounts/manual-p3/attachments",
         json={"filename": "../evil.png", "content_base64": _PNG_B64},
     )
     assert r_att_bad.status_code == 422
 
     # Opening cash
     r_open = client.post(
-        "/api/v1/manual/accounts/manual-p3/events",
+        "/api/v1/portfolio/accounts/manual-p3/events",
+        headers={"Idempotency-Key": "m-open-1"},
         json={
             "event_type": "opening_cash",
             "trade_date": days[0].isoformat(),
             "settlement_date": days[0].isoformat(),
-            "idempotency_key": "m-open-1",
             "actor": "user",
             "gross_amount": "100000",
             "net_cash": "100000",
@@ -378,12 +378,12 @@ def _exercise_manual_ledger_and_signals(client: TestClient, days: list[date]) ->
 
     # Negative cash withdrawal MUST fail closed with 422
     r_overdraw = client.post(
-        "/api/v1/manual/accounts/manual-p3/events",
+        "/api/v1/portfolio/accounts/manual-p3/events",
+        headers={"Idempotency-Key": "m-overdraw-1"},
         json={
             "event_type": "withdrawal",
             "trade_date": days[1].isoformat(),
             "settlement_date": days[1].isoformat(),
-            "idempotency_key": "m-overdraw-1",
             "actor": "user",
             "gross_amount": "250000",
             "net_cash": "-250000",
@@ -401,12 +401,12 @@ def _exercise_manual_ledger_and_signals(client: TestClient, days: list[date]) ->
         [att_ref, att_ref, att_ref, att_ref],
     ):
         r_bad_ev = client.post(
-            "/api/v1/manual/accounts/manual-p3/events",
+            "/api/v1/portfolio/accounts/manual-p3/events",
+            headers={"Idempotency-Key": f"m-bad-att-{len(bad_refs)}-{bad_refs[0]}"},
             json={
                 "event_type": "deposit",
                 "trade_date": days[5].isoformat(),
                 "settlement_date": days[5].isoformat(),
-                "idempotency_key": f"m-bad-att-{len(bad_refs)}-{bad_refs[0]}",
                 "actor": "user",
                 "gross_amount": "100",
                 "net_cash": "100",
@@ -416,12 +416,12 @@ def _exercise_manual_ledger_and_signals(client: TestClient, days: list[date]) ->
         assert r_bad_ev.status_code == 422
 
     r_buy = client.post(
-        "/api/v1/manual/accounts/manual-p3/events",
+        "/api/v1/portfolio/accounts/manual-p3/events",
+        headers={"Idempotency-Key": "m-buy-1"},
         json={
             "event_type": "buy",
             "trade_date": days[5].isoformat(),
             "settlement_date": days[6].isoformat(),
-            "idempotency_key": "m-buy-1",
             "actor": "user",
             "instrument_id": 1,
             "quantity": "1000",
@@ -446,30 +446,36 @@ def _exercise_manual_ledger_and_signals(client: TestClient, days: list[date]) ->
 
     # Reversal preview dry-run does NOT mutate ledger
     r_prev = client.post(
-        "/api/v1/manual/accounts/manual-p3/reversals:preview",
-        json={"reverses_event_id": buy_evt["event_id"], "as_of": days[7].isoformat()},
+        "/api/v1/portfolio/accounts/manual-p3/reversals/preview",
+        json={
+            "reverses_event_id": buy_evt["event_id"],
+            "as_of_date": days[7].isoformat(),
+        },
     )
     assert r_prev.status_code == 200, r_prev.text
     prev_data = r_prev.json()["data"]
     assert prev_data["can_reverse"] is True
     assert prev_data["cash_delta"] == "12005.00"
 
-    # Backdated reversal preview (as_of < target.trade_date) returns can_reverse=False
+    # Backdated reversal preview (as_of_date < trade_date) returns can_reverse=False
     r_prev_back = client.post(
-        "/api/v1/manual/accounts/manual-p3/reversals:preview",
-        json={"reverses_event_id": buy_evt["event_id"], "as_of": days[2].isoformat()},
+        "/api/v1/portfolio/accounts/manual-p3/reversals/preview",
+        json={
+            "reverses_event_id": buy_evt["event_id"],
+            "as_of_date": days[2].isoformat(),
+        },
     )
     assert r_prev_back.status_code == 200, r_prev_back.text
     assert r_prev_back.json()["data"]["can_reverse"] is False
 
     # Record SELL to close the trade for Review Cockpit replay
     r_sell = client.post(
-        "/api/v1/manual/accounts/manual-p3/events",
+        "/api/v1/portfolio/accounts/manual-p3/events",
+        headers={"Idempotency-Key": "m-sell-1"},
         json={
             "event_type": "sell",
             "trade_date": days[12].isoformat(),
             "settlement_date": days[12].isoformat(),
-            "idempotency_key": "m-sell-1",
             "actor": "user",
             "instrument_id": 1,
             "quantity": "1000",
@@ -489,13 +495,13 @@ def _exercise_manual_ledger_and_signals(client: TestClient, days: list[date]) ->
         f"deposit,{days[15].isoformat()},{days[15].isoformat()},,,,5000,0,0,5000,追加资金\n"
     )
     r_csv1 = client.post(
-        "/api/v1/manual/accounts/manual-p3/import-csv",
+        "/api/v1/portfolio/accounts/manual-p3/import-csv",
         json={"csv_text": csv_payload, "actor": "csv-test", "batch_id": "b1"},
     )
     assert r_csv1.status_code == 201, r_csv1.text
     assert r_csv1.json()["data"]["imported_count"] == 1
     r_csv2 = client.post(
-        "/api/v1/manual/accounts/manual-p3/import-csv",
+        "/api/v1/portfolio/accounts/manual-p3/import-csv",
         json={"csv_text": csv_payload, "actor": "csv-test", "batch_id": "b1"},
     )
     assert r_csv2.status_code == 201
@@ -511,11 +517,11 @@ def _exercise_manual_ledger_and_signals(client: TestClient, days: list[date]) ->
         f"deposit,{days[17].isoformat()},{days[17].isoformat()},2000,2000,NO_BATCH_2\n"
     )
     r_nb1 = client.post(
-        "/api/v1/manual/accounts/manual-p3/import-csv",
+        "/api/v1/portfolio/accounts/manual-p3/import-csv",
         json={"csv_text": csv_no_batch_1, "actor": "csv-test"},
     )
     r_nb2 = client.post(
-        "/api/v1/manual/accounts/manual-p3/import-csv",
+        "/api/v1/portfolio/accounts/manual-p3/import-csv",
         json={"csv_text": csv_no_batch_2, "actor": "csv-test"},
     )
     assert r_nb1.status_code == 201
@@ -540,10 +546,10 @@ def _exercise_signals_and_next_day_plan(
         "/api/v1/portfolio/signals/size-1r",
         json={
             "total_capital": "100000",
-            "risk_pct": "0.01",
+            "risk_rate": "0.01",
             "entry_price": "50.00",
             "stop_price": "47.14",
-            "instrument_code": "688981.SH",
+            "ticker": "688981.SH",
             "account_id": "manual-p3",
             "as_of_date": d_curr,
         },
@@ -578,7 +584,7 @@ def _exercise_signals_and_next_day_plan(
 
     # 5. Extended NextDayPlan with account_id, screener_sources, 1R & tags
     r_plan = client.post(
-        "/api/v1/market/next-day-plans",
+        "/api/v1/markets/next-day-plans",
         json={
             "observation_date": days[4].isoformat(),
             "candidate_notes": [{"instrument_id": 1, "reason": "ICT FVG 回踩"}],
@@ -615,23 +621,23 @@ def _exercise_paper_and_review_cockpit(client: TestClient, days: list[date]) -> 
 
     # 6. Paper Auto-Follow routes
     r_paper = client.post(
-        "/api/v1/paper/accounts",
+        "/api/v1/portfolio/paper/accounts",
+        headers={"Idempotency-Key": "p-open-1"},
         json={
             "account_id": "paper-p3",
             "name": "Phase3 Paper",
             "opened_at": f"{days[0].isoformat()}T09:00:00+08:00",
             "trade_date": days[0].isoformat(),
             "initial_cash": "100000",
-            "idempotency_key": "p-open-1",
         },
     )
     assert r_paper.status_code == 201, r_paper.text
-    r_af_get = client.get("/api/v1/paper/accounts/paper-p3/auto-follow")
+    r_af_get = client.get("/api/v1/portfolio/paper/accounts/paper-p3/auto-follow")
     assert r_af_get.status_code == 200
     assert r_af_get.json()["data"]["auto_follow"] is False
 
     r_af_put = client.put(
-        "/api/v1/paper/accounts/paper-p3/auto-follow",
+        "/api/v1/portfolio/paper/accounts/paper-p3/auto-follow",
         json={
             "strategy_id": "strat-from-scr",
             "auto_follow": True,
@@ -643,7 +649,7 @@ def _exercise_paper_and_review_cockpit(client: TestClient, days: list[date]) -> 
     assert r_af_put.json()["data"]["price_mode"] == "next_vwap"
 
     r_af_run = client.post(
-        "/api/v1/paper/accounts/paper-p3/auto-follow/run",
+        "/api/v1/portfolio/paper/accounts/paper-p3/auto-follow/run",
         json={"trade_date": d_last},
     )
     assert r_af_run.status_code == 200, r_af_run.text
@@ -651,7 +657,7 @@ def _exercise_paper_and_review_cockpit(client: TestClient, days: list[date]) -> 
 
     # 7. Review Cockpit (cockpit, trades, tag-stats, calendar) & Risk Overview v2
     r_cockpit = client.get(
-        "/api/v1/portfolio/review/cockpit",
+        "/api/v1/portfolio/reviews/cockpit",
         params={
             "account_id": "manual-p3",
             "start_date": days[1].isoformat(),
@@ -671,7 +677,7 @@ def _exercise_paper_and_review_cockpit(client: TestClient, days: list[date]) -> 
     assert cockpit["r_sample_count"] == 1
 
     r_trades = client.get(
-        "/api/v1/portfolio/review/trades",
+        "/api/v1/portfolio/reviews/trades",
         params={
             "account_id": "manual-p3",
             "start_date": days[1].isoformat(),
@@ -685,7 +691,7 @@ def _exercise_paper_and_review_cockpit(client: TestClient, days: list[date]) -> 
     assert len(trades_data["overlays_by_instrument"]) == 1
 
     r_tags = client.get(
-        "/api/v1/portfolio/review/tag-stats",
+        "/api/v1/portfolio/reviews/tag-stats",
         params={
             "account_id": "manual-p3",
             "start_date": days[1].isoformat(),
@@ -698,7 +704,7 @@ def _exercise_paper_and_review_cockpit(client: TestClient, days: list[date]) -> 
     assert tag_rows["ICT_FVG"]["r_sample_count"] == 1
 
     r_cal = client.get(
-        "/api/v1/portfolio/review/calendar",
+        "/api/v1/portfolio/reviews/calendar",
         params={"account_id": "manual-p3", "year": 2025, "month": 1},
     )
     assert r_cal.status_code == 200, r_cal.text

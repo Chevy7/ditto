@@ -111,7 +111,7 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 	it("closes local-129: handles 3-instrument mixed dates (Wed stock / Tue ETF / Mon-only ETF) and common-date switching without zero-fill or backfill", async () => {
 		// 2026-10-14 = Wed (周三), 2026-10-13 = Tue (周二), 2026-10-12 = Mon (周一)
 		server.use(
-			http.post("/api/v1/market/watchlist-quotes", async ({ request }) => {
+			http.post("/api/v1/markets/watchlist/quotes", async ({ request }) => {
 				const body = (await request.json()) as { mode: "latest" | "common_date" };
 				if (body.mode === "common_date") {
 					return HttpResponse.json({
@@ -129,7 +129,7 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 									close: 1730.0,
 									prev_close: 1720.0,
 									change: 10.0,
-									change_pct: 10.0 / 1720.0,
+									change_rate: 10.0 / 1720.0,
 									waiting_update: false,
 									missing_reason: null,
 								},
@@ -142,7 +142,7 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 									close: 4.12,
 									prev_close: 4.08,
 									change: 0.04,
-									change_pct: 0.04 / 4.08,
+									change_rate: 0.04 / 4.08,
 									waiting_update: false,
 									missing_reason: null,
 								},
@@ -155,7 +155,7 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 									close: null,
 									prev_close: null,
 									change: null,
-									change_pct: null,
+									change_rate: null,
 									waiting_update: false,
 									missing_reason: "NO_QUOTE_ON_DATE",
 								},
@@ -178,7 +178,7 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 								close: 1750.2,
 								prev_close: 1730.0,
 								change: 20.2,
-								change_pct: 20.2 / 1730.0,
+								change_rate: 20.2 / 1730.0,
 								waiting_update: false,
 								missing_reason: null,
 							},
@@ -191,7 +191,7 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 								close: 4.12,
 								prev_close: 4.08,
 								change: 0.04,
-								change_pct: 0.04 / 4.08,
+								change_rate: 0.04 / 4.08,
 								waiting_update: true,
 								missing_reason: null,
 							},
@@ -204,7 +204,7 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 								close: 5.8,
 								prev_close: 5.75,
 								change: 0.05,
-								change_pct: 0.05 / 5.75,
+								change_rate: 0.05 / 5.75,
 								waiting_update: true,
 								missing_reason: null,
 							},
@@ -270,7 +270,7 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 
 	it("行情读取失败时行内明确失败并可重试恢复", async () => {
 		server.use(
-			http.post("/api/v1/market/watchlist-quotes", () => HttpResponse.json({ detail: "boom" }, { status: 500 })),
+			http.post("/api/v1/markets/watchlist/quotes", () => HttpResponse.json({ detail: "boom" }, { status: 500 })),
 		);
 		localStorage.setItem("ditto.market-watchlist.v1", "[1000001]");
 		const user = userEvent.setup();
@@ -299,7 +299,7 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 		useQueryClockStore.getState().setLiveBoundary("2026-12-11", "POST_CLOSE");
 		useQueryClockStore.getState().enterHistorical("2026-06-01", "POST_CLOSE");
 		server.use(
-			http.get("/api/v1/ingestion/close-readiness", () =>
+			http.get("/api/v1/system/close-readiness", () =>
 				HttpResponse.json({
 					data: {
 						workstation_baseline: {
@@ -309,7 +309,7 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 					},
 				}),
 			),
-			http.post("/api/v1/market/watchlist-quotes", () =>
+			http.post("/api/v1/markets/watchlist/quotes", () =>
 				HttpResponse.json({
 					data: {
 						mode: "latest",
@@ -325,7 +325,7 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 								close: 1600.0,
 								prev_close: 1590.0,
 								change: 10.0,
-								change_pct: 10.0 / 1590.0,
+								change_rate: 10.0 / 1590.0,
 								waiting_update: false,
 								missing_reason: null,
 							},

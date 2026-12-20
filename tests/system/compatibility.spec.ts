@@ -8,7 +8,7 @@ test("production Web rejects a real backend with an incompatible contract versio
 	request,
 }) => {
 	if (!apiOrigin) throw new Error("DITTO_SYSTEM_API_ORIGIN is required");
-	const status = await request.get(`${apiOrigin}/api/v1/status`);
+	const status = await request.get(`${apiOrigin}/api/v1/system/status`);
 	expect(status.status()).toBe(200);
 	await expect(status.json()).resolves.toMatchObject({
 		status: "running",

@@ -9,10 +9,18 @@ from typing import Any, Literal, cast
 import orjson
 from ditto_application.config import DEFAULT_INITIAL_CASH
 from ditto_kernel.strategy import ImpactModel
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    field_validator,
+    model_validator,
+)
 
 from ditto_apps.models._date_helpers import DateField
 from ditto_apps.models.backtest_dual_speed import TearsheetAnalyticsResponse
+from ditto_apps.models.unit_normalization import map_domain_payload
 
 # Local defaults avoid repeated literal magic numbers.
 # Commission defaults mirror ditto_kernel.trading constants.
@@ -102,7 +110,9 @@ class RunResponse(BaseModel):
     completed_at: str = Field(default="", description="完成时间 (ISO 8601)")
     error_message: str = Field(default="", description="错误信息")
     parent_run_id: str = Field(default="", description="父运行 ID (重试场景)")
-    benchmark_return: float | None = Field(default=None, description="基准收益率 (%)")
+    benchmark_return: float | None = Field(
+        default=None, description="基准收益率 (0..1 小数)"
+    )
     progress_pct: float = Field(default=0.0, description="运行进度百分比")
     current_step: str = Field(default="", description="当前步骤描述")
     completed_days: int = Field(default=0, description="已完成交易日数")
@@ -201,7 +211,9 @@ class BenchmarkNavResponse(BaseModel):
     run_id: str = Field(description="运行 ID")
     dates: list[str] = Field(default_factory=list, description="日期序列 (YYYY-MM-DD)")
     navs: list[float] = Field(default_factory=list, description="净值序列")
-    benchmark_return: float | None = Field(default=None, description="基准收益率(%)")
+    benchmark_return: float | None = Field(
+        default=None, description="基准收益率 (0..1 小数)"
+    )
 
     model_config = ConfigDict(strict=True, extra="ignore")
 
@@ -384,9 +396,17 @@ class AggregatedTradeStatsResponse(BaseModel):
     median_holding_days: float = Field(default=0.0)
     best_trade: float = Field(default=0.0)
     worst_trade: float = Field(default=0.0)
-    avg_trade_return_pct: float = Field(default=0.0)
+    avg_trade_return_rate: float = Field(default=0.0)
 
     model_config = ConfigDict(strict=True, extra="ignore")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={"avg_trade_return_pct": "avg_trade_return_rate"},
+        )
 
     @field_validator("profit_factor", "avg_win_loss_ratio", mode="before")
     @classmethod
@@ -562,10 +582,21 @@ class YearlyPerformanceResponse(BaseModel):
     year: int
     start_nav: float
     end_nav: float
-    period_return_pct: float
-    max_drawdown_pct: float
+    period_return_rate: float
+    max_drawdown_rate: float
     trade_count: int
     total_fees: float
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={
+                "period_return_pct": "period_return_rate",
+                "max_drawdown_pct": "max_drawdown_rate",
+            },
+        )
 
 
 class RetainedDelistedPositionResponse(BaseModel):
@@ -608,10 +639,21 @@ class PaidRightsDecisionResponse(BaseModel):
 class BacktestBenchmarkGapResponse(BaseModel):
     """Missing report-only index closes in the frozen account run."""
 
-    benchmark_id: int = Field(gt=0)
-    benchmark_ticker: str | None = Field(default=None, min_length=1)
+    benchmark_instrument_id: int = Field(gt=0)
+    benchmark_code: str | None = Field(default=None, min_length=1)
     missing_dates: list[str] = Field(min_length=1)
     reason: Literal["missing_benchmark_close"]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            renames={
+                "benchmark_id": "benchmark_instrument_id",
+                "benchmark_ticker": "benchmark_code",
+            },
+        )
 
 
 class BacktestRunCoverageResponse(BaseModel):
@@ -840,10 +882,18 @@ class ParticipationSummaryResponse(BaseModel):
 
     identity: str
     rows: int
-    start: str | None
-    end: str | None
+    start_date: str | None
+    end_date: str | None
     statuses: dict[str, int]
     model_config = ConfigDict(strict=True, extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            renames={"start": "start_date", "end": "end_date"},
+        )
 
 
 class ParticipationPageResponse(BaseModel):

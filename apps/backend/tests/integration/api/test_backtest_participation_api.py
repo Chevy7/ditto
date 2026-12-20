@@ -642,8 +642,8 @@ def _assert_saved_report_readback(client: TestClient, nav: Path, evidence: str) 
             archived = client.get(f"{url}/report").json()["data"]
             assert archived["benchmark_status"] == "unavailable"
             assert archived["benchmark_gap"]["missing_dates"] == ["2026-11-17"]
-            assert archived["benchmark_gap"]["benchmark_id"] == 2000001
-            assert archived["benchmark_gap"]["benchmark_ticker"] == "000300.SH"
+            assert archived["benchmark_gap"]["benchmark_instrument_id"] == 2000001
+            assert archived["benchmark_gap"]["benchmark_code"] == "000300.SH"
             assert benchmark.status_code == 200
             assert benchmark.json()["data"]["navs"] == []
             assert benchmark.json()["data"]["benchmark_return"] is None

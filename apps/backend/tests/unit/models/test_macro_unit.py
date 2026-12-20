@@ -1,6 +1,6 @@
 """Tests for Macro domain models.
 
-MacroCategory, MacroFrequency, IndicatorQuery, Indicator,
+MacroCategory, MacroFrequency, IndicatorRequest, Indicator,
 to_indicator, to_indicator_list.
 """
 
@@ -72,13 +72,13 @@ class TestMacroFrequency:
 
 @pytest.mark.unit
 class TestIndicatorQuery:
-    """测试 IndicatorQuery 查询参数模型."""
+    """测试 IndicatorRequest 查询参数模型."""
 
     def test_default_values(self) -> None:
         """验证默认值: indicators=None, start_date=None, end_date=None, category=None, frequency=None."""  # noqa: E501
-        from ditto_apps.models.macro import IndicatorQuery
+        from ditto_apps.models.macro import IndicatorRequest
 
-        query = IndicatorQuery()
+        query = IndicatorRequest()
         assert query.indicators is None
         assert query.start_date is None
         assert query.end_date is None
@@ -88,12 +88,12 @@ class TestIndicatorQuery:
     def test_custom_values_with_indicator_ids(self) -> None:
         """验证自定义查询参数（使用 ID 列表）."""
         from ditto_apps.models.macro import (
-            IndicatorQuery,
+            IndicatorRequest,
             MacroCategory,
             MacroFrequency,
         )
 
-        query = IndicatorQuery(
+        query = IndicatorRequest(
             indicators=[1, 2, 3],
             start_date=date(2024, 1, 1),
             end_date=date(2024, 12, 31),
@@ -108,9 +108,9 @@ class TestIndicatorQuery:
 
     def test_custom_values_with_indicator_codes(self) -> None:
         """验证自定义查询参数（使用代码列表）."""
-        from ditto_apps.models.macro import IndicatorQuery
+        from ditto_apps.models.macro import IndicatorRequest
 
-        query = IndicatorQuery(
+        query = IndicatorRequest(
             indicators=["GDP", "CPI", "PPI"],
             start_date=date(2024, 1, 1),
             end_date=date(2024, 12, 31),
@@ -119,10 +119,10 @@ class TestIndicatorQuery:
 
     def test_date_range_validation_success(self) -> None:
         """验证日期范围校验成功: start_date <= end_date."""
-        from ditto_apps.models.macro import IndicatorQuery
+        from ditto_apps.models.macro import IndicatorRequest
 
         # start_date == end_date 应该有效
-        query = IndicatorQuery(
+        query = IndicatorRequest(
             start_date=date(2024, 6, 15),
             end_date=date(2024, 6, 15),
         )
@@ -130,7 +130,7 @@ class TestIndicatorQuery:
         assert query.end_date == date(2024, 6, 15)
 
         # start_date < end_date 应该有效
-        query2 = IndicatorQuery(
+        query2 = IndicatorRequest(
             start_date=date(2024, 1, 1),
             end_date=date(2024, 12, 31),
         )
@@ -139,10 +139,10 @@ class TestIndicatorQuery:
 
     def test_date_range_validation_failure(self) -> None:
         """验证日期范围校验失败: start_date > end_date."""
-        from ditto_apps.models.macro import IndicatorQuery
+        from ditto_apps.models.macro import IndicatorRequest
 
         with pytest.raises(ValidationError) as exc_info:
-            IndicatorQuery(
+            IndicatorRequest(
                 start_date=date(2024, 12, 31),
                 end_date=date(2024, 1, 1),
             )
@@ -151,17 +151,17 @@ class TestIndicatorQuery:
 
     def test_only_start_date_provided(self) -> None:
         """验证只提供 start_date 时校验通过."""
-        from ditto_apps.models.macro import IndicatorQuery
+        from ditto_apps.models.macro import IndicatorRequest
 
-        query = IndicatorQuery(start_date=date(2024, 1, 1))
+        query = IndicatorRequest(start_date=date(2024, 1, 1))
         assert query.start_date == date(2024, 1, 1)
         assert query.end_date is None
 
     def test_only_end_date_provided(self) -> None:
         """验证只提供 end_date 时校验通过."""
-        from ditto_apps.models.macro import IndicatorQuery
+        from ditto_apps.models.macro import IndicatorRequest
 
-        query = IndicatorQuery(end_date=date(2024, 12, 31))
+        query = IndicatorRequest(end_date=date(2024, 12, 31))
         assert query.start_date is None
         assert query.end_date == date(2024, 12, 31)
 

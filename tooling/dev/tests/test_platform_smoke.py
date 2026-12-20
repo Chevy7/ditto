@@ -78,7 +78,7 @@ def test_live_smoke_cleanup_and_response_validation(
     ps.run_platform_smoke(tmp_path, timeout=3.0)
     assert (seen_cmd, waited, terminated) == (
         ps.sup.backend_command(18731),
-        ["/healthz", "/readyz", "/api/v1/status"],
+        ["/healthz", "/readyz", "/api/v1/system/status"],
         [proc],
     )
     assert "TUSHARE_TOKEN" not in seen_env
@@ -111,8 +111,8 @@ def test_live_smoke_cleanup_and_response_validation(
             "missing checks",
         ),
         (
-            "/api/v1/status",
-            {**_payload("/api/v1/status"), "product_version": "bad"},
+            "/api/v1/system/status",
+            {**_payload("/api/v1/system/status"), "product_version": "bad"},
             "cohort mismatch",
         ),
     ):

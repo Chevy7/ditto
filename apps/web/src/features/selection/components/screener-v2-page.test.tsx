@@ -26,7 +26,7 @@ describe("ScreenerV2Page", () => {
 			items: [
 				{
 					instrument_id: 600519,
-					ts_code: "600519.SH",
+					ticker: "600519.SH",
 					name: "贵州茅台",
 					close: 1520.5,
 					sparkline_10d: [1480, 1490, 1500, 1510, 1520.5],
@@ -149,7 +149,7 @@ describe("ScreenerV2Page", () => {
 			candidates: [
 				{
 					instrument_id: 510300,
-					ts_code: "510300.SH",
+					ticker: "510300.SH",
 					name: "沪深300ETF",
 					rank: 1,
 					score: 0.91,
@@ -268,7 +268,7 @@ describe("ScreenerV2Page", () => {
 			items: [
 				{
 					instrument_id: 600519,
-					ts_code: "600519.SH",
+					ticker: "600519.SH",
 					name: "贵州茅台",
 					close: 1520,
 					sparkline_10d: [1500, 1510, 1520],
@@ -350,7 +350,7 @@ describe("ScreenerV2Page", () => {
 			candidates: [
 				{
 					instrument_id: 600519,
-					ts_code: "600519.SH",
+					ticker: "600519.SH",
 					name: "贵州茅台",
 					rank: 1,
 					score: 1.8234,
@@ -364,7 +364,7 @@ describe("ScreenerV2Page", () => {
 				},
 				{
 					instrument_id: 300750,
-					ts_code: "300750.SZ",
+					ticker: "300750.SZ",
 					name: "宁德时代",
 					rank: 2,
 					score: 0.9123,

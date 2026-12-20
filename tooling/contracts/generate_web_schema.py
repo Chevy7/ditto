@@ -28,7 +28,7 @@ _GEN_CLI = _ROOT / "node_modules/openapi-typescript/bin/cli.js"
 _TS6_LOADER = _ROOT / "tooling/contracts/openapi-typescript-compat-loader.mjs"
 _TS6_ENTRY = _ROOT / "node_modules/@typescript/typescript6/lib/typescript.js"
 EXPECTED_GENERATOR_VERSION = "7.13.0"
-OPERATION_CONTRACT_GENERATOR_VERSION = "4"
+OPERATION_CONTRACT_GENERATOR_VERSION = "5"
 _METHODS_S = "delete,get,head,options,patch,post,put,trace"
 _METHODS = frozenset(_METHODS_S.split(","))
 _STATUS_RE = re.compile(r"^(?:[1-5][0-9]{2}|[1-5]XX|default)$")
@@ -199,54 +199,16 @@ def _js(val: object) -> str:
     return json.dumps(val, ensure_ascii=False, separators=(", ", ": "))
 
 
-def _proj_event(
-    schema: Mapping[str, object], raw: object, op: str
-) -> dict[str, object] | None:
-    if not isinstance(raw, Mapping):
-        return None
-    proj: dict[str, object] | None = None
-    for st, rv in cast("Mapping[object, object]", raw).items():
-        if isinstance(st, str) and st.startswith("x-"):
-            continue
-        cnt = _resolve(schema, rv, f"{op} {st}").get("content")
-        if not isinstance(cnt, Mapping):
-            continue
-        for mt, med in cast("Mapping[object, object]", cnt).items():
-            if (
-                not isinstance(mt, str)
-                or _norm_media(mt, f"{op} {st}") != "text/event-stream"
-            ):
-                continue
-            if proj is not None:
-                raise CodegenError(f"multiple SSE contracts: {op}")
-            dref = (
-                med.get("x-ditto-sse-data-schema") if isinstance(med, Mapping) else None
-            )
-            ref = dref.get("$ref") if isinstance(dref, Mapping) else None
-            if not isinstance(ref, str):
-                raise CodegenError(f"SSE contract missing $ref: {op} {st}")
-            props = _resolve(schema, dref, f"{op} {st}").get("properties")
-            flds = tuple(sorted(map(str, props))) if isinstance(props, Mapping) else ()
-            proj = {
-                "dataSchema": ref,
-                "fields": flds,
-                "mediaType": "text/event-stream",
-                "responseStatus": str(st),
-            }
-    return proj
-
-
 def _collect_ops(
     schema: Mapping[str, object],
 ) -> tuple[
     dict[str, dict[str, tuple[str, ...]]],
     dict[str, dict[str, tuple[str, ...]]],
-    dict[str, dict[str, object]],
 ]:
     raw_paths = schema.get("paths")
     if not isinstance(raw_paths, Mapping):
         raise CodegenError("OpenAPI paths must be an object")
-    resps, reqs, evts = {}, {}, {}
+    resps, reqs = {}, {}
     for pv, iv in cast("Mapping[object, object]", raw_paths).items():
         if isinstance(pv, str) and pv.startswith("x-"):
             continue
@@ -264,13 +226,11 @@ def _collect_ops(
             reqs[name] = _proj_params(
                 schema, (item.get("parameters"), op.get("parameters")), name
             )
-            if (ev := _proj_event(schema, r_raw, name)) is not None:
-                evts[name] = ev
-    return resps, reqs, evts
+    return resps, reqs
 
 
 def _op_contracts_bytes(schema: Mapping[str, object], payload: bytes) -> bytes:
-    resps, reqs, evts = _collect_ops(schema)
+    resps, reqs = _collect_ops(schema)
     sha = hashlib.sha256(payload).hexdigest()
     hdr = generated_operation_contracts_header(schema_sha256=sha).rstrip()
     j = json.dumps
@@ -289,8 +249,6 @@ def _op_contracts_bytes(schema: Mapping[str, object], payload: bytes) -> bytes:
             lines.extend(f"      {j(loc)}: {_js(list(ps[loc]))}," for loc in sorted(ps))
             lines.append("    },")
         lines.append("  },")
-    lines.extend(("} as const;", "", "export const operationEventContracts = {"))
-    lines.extend(f"  {j(op)}: {_js(evts[op])}," for op in sorted(evts))
     lines.extend(("} as const;", ""))
     return "\n".join(lines).encode()
 

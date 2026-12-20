@@ -51,7 +51,7 @@ beforeEach(() => {
 	useUIPreferences.setState({ defaultHomeAccount: "model" });
 	server.use(
 		todaySummaryHandler,
-		http.get("*/api/v1/manual/accounts", () =>
+		http.get("*/api/v1/portfolio/accounts", () =>
 			HttpResponse.json({
 				success: true,
 				data: {
@@ -67,7 +67,7 @@ beforeEach(() => {
 				},
 			}),
 		),
-		http.get("*/api/v1/paper/accounts", () =>
+		http.get("*/api/v1/portfolio/paper/accounts", () =>
 			HttpResponse.json({
 				success: true,
 				data: {
@@ -98,7 +98,7 @@ describe("Home dashboard workflow", () => {
 	});
 
 	it("surfaces an explicit degraded notice when account directory fetch fails", async () => {
-		server.use(http.get("*/api/v1/manual/accounts", () => HttpResponse.json({ detail: "boom" }, { status: 500 })));
+		server.use(http.get("*/api/v1/portfolio/accounts", () => HttpResponse.json({ detail: "boom" }, { status: 500 })));
 		render(<HomePage />, { wrapper: wrapper() });
 
 		expect(await screen.findByTestId("today-accounts-degraded")).toBeInTheDocument();

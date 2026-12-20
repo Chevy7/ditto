@@ -5,9 +5,9 @@ export type MarketsCalendarResponse = components["schemas"]["MarketsCalendarResp
 export type CalendarEventItemResponse = components["schemas"]["CalendarEventItemResponse"];
 export type CalendarPlanProgressResponse = components["schemas"]["CalendarPlanProgressResponse"];
 export type CalendarCustomEventResponse = components["schemas"]["CalendarCustomEventResponse"];
-export type CreateCalendarCustomEventBody = components["schemas"]["CreateCalendarCustomEventBody"];
-export type UpdateCalendarCustomEventBody = components["schemas"]["UpdateCalendarCustomEventBody"];
-export type DeleteCalendarCustomEventResponse = components["schemas"]["DeleteCalendarCustomEventResponse"];
+export type CreateCalendarCustomEventRequest = components["schemas"]["CreateCalendarCustomEventRequest"];
+export type UpdateCalendarCustomEventRequest = components["schemas"]["UpdateCalendarCustomEventRequest"];
+export type DeleteReceipt = components["schemas"]["DeleteReceipt"];
 
 export interface FetchMarketsCalendarParams {
 	readonly startDate: string;
@@ -41,12 +41,12 @@ export async function fetchMarketsCalendar(params: FetchMarketsCalendarParams): 
 }
 
 export async function createCalendarCustomEvent(
-	body: CreateCalendarCustomEventBody,
+	body: CreateCalendarCustomEventRequest,
 ): Promise<CalendarCustomEventResponse> {
 	return apiClient.post("/api/v1/markets/calendar/events", { body });
 }
 
-export type UpdateCalendarCustomEventInput = Omit<UpdateCalendarCustomEventBody, "clear_instrument_id"> & {
+export type UpdateCalendarCustomEventInput = Omit<UpdateCalendarCustomEventRequest, "clear_instrument_id"> & {
 	readonly clear_instrument_id?: boolean;
 };
 
@@ -60,7 +60,7 @@ export async function updateCalendarCustomEvent(
 	});
 }
 
-export async function deleteCalendarCustomEvent(eventId: string): Promise<DeleteCalendarCustomEventResponse> {
+export async function deleteCalendarCustomEvent(eventId: string): Promise<DeleteReceipt> {
 	return apiClient.delete("/api/v1/markets/calendar/events/{event_id}", {
 		params: { path: { event_id: eventId } },
 	});

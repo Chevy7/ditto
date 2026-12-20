@@ -440,8 +440,8 @@ describe("backtest API view-model boundaries", () => {
 				year: 2014,
 				start_nav: 1.0,
 				end_nav: 1.1,
-				period_return_pct: 10.0,
-				max_drawdown_pct: -8.33,
+				period_return_rate: 0.1,
+				max_drawdown_rate: -0.0833,
 				trade_count: 2,
 				total_fees: 12.5,
 			},
@@ -472,8 +472,8 @@ describe("backtest API view-model boundaries", () => {
 			year: 2014,
 			start_nav: 1.0,
 			end_nav: 1.1,
-			period_return_pct: 10.0,
-			max_drawdown_pct: -8.33,
+			period_return_rate: 0.1,
+			max_drawdown_rate: -0.0833,
 			trade_count: 2,
 			total_fees: 12.5,
 		};
@@ -498,7 +498,7 @@ describe("backtest API view-model boundaries", () => {
 		expect(() =>
 			mapBacktestReport({
 				...mockBacktestReport,
-				yearly_performance: [{ ...valid, max_drawdown_pct: 1.0 }],
+				yearly_performance: [{ ...valid, max_drawdown_rate: 0.01 }],
 			} as unknown as BacktestReportResponse),
 		).toThrow("年度表现响应无效");
 	});

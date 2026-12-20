@@ -6,26 +6,25 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ditto_apps.models.system_ops import QueryClockBoundaryResponse
+from ditto_apps.models.unit_normalization import map_domain_payload
 
 __all__ = [
-    "BatchUpsertWatchlistBody",
-    "CreateObservationBody",
-    "DeleteObservationResponse",
-    "DeleteWatchlistItemResponse",
+    "BatchUpsertWatchlistRequest",
+    "CreateObservationRequest",
     "DualContextCandidateResponse",
     "DualContextPlanProgressResponse",
     "DualContextTemporalTriadResponse",
     "DualContextTodayPlanResponse",
-    "ImportLegacyWatchlistBody",
-    "ImportLegacyWatchlistItemBody",
+    "ImportLegacyWatchlistItemRequest",
+    "ImportLegacyWatchlistRequest",
     "ImportLegacyWatchlistResponse",
     "InstrumentDualContextResponse",
     "InstrumentObservationListResponse",
     "InstrumentObservationResponse",
-    "UpsertWatchlistItemBody",
+    "UpsertWatchlistItemRequest",
     "WatchlistItemListResponse",
     "WatchlistItemResponse",
 ]
@@ -58,7 +57,7 @@ class WatchlistItemResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     asset_class: str
     sort_order: int
@@ -71,6 +70,11 @@ class WatchlistItemResponse(BaseModel):
     updated_at: datetime = Field(strict=False)
     today_plan_progress: DualContextPlanProgressResponse | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(data, renames={"ts_code": "ticker"})
+
 
 class WatchlistItemListResponse(BaseModel):
     """List of persisted SQLite watchlist items."""
@@ -80,7 +84,7 @@ class WatchlistItemListResponse(BaseModel):
     items: tuple[WatchlistItemResponse, ...]
 
 
-class UpsertWatchlistItemBody(BaseModel):
+class UpsertWatchlistItemRequest(BaseModel):
     """Upsert one watchlist item's price ruler, thesis & invalidation condition."""
 
     model_config = _REQUEST_CONFIG
@@ -93,7 +97,7 @@ class UpsertWatchlistItemBody(BaseModel):
     invalidation_condition: str = Field(default="", max_length=2000)
 
 
-class ImportLegacyWatchlistItemBody(BaseModel):
+class ImportLegacyWatchlistItemRequest(BaseModel):
     """One browser ``localStorage`` watchlist item for idempotent migration."""
 
     model_config = _REQUEST_CONFIG
@@ -107,20 +111,20 @@ class ImportLegacyWatchlistItemBody(BaseModel):
     invalidation_condition: str = Field(default="", max_length=2000)
 
 
-class BatchUpsertWatchlistBody(BaseModel):
+class BatchUpsertWatchlistRequest(BaseModel):
     """Batch upsert / sort-order update for watchlist items."""
 
     model_config = _REQUEST_CONFIG
 
-    items: list[ImportLegacyWatchlistItemBody] = Field(min_length=1, max_length=500)
+    items: list[ImportLegacyWatchlistItemRequest] = Field(min_length=1, max_length=500)
 
 
-class ImportLegacyWatchlistBody(BaseModel):
+class ImportLegacyWatchlistRequest(BaseModel):
     """Payload for idempotent browser ``localStorage`` -> SQLite migration."""
 
     model_config = _REQUEST_CONFIG
 
-    items: list[ImportLegacyWatchlistItemBody] = Field(
+    items: list[ImportLegacyWatchlistItemRequest] = Field(
         default_factory=list, max_length=500
     )
 
@@ -135,16 +139,7 @@ class ImportLegacyWatchlistResponse(BaseModel):
     items: tuple[WatchlistItemResponse, ...]
 
 
-class DeleteWatchlistItemResponse(BaseModel):
-    """Confirmation payload after deleting a watchlist item."""
-
-    model_config = _RESPONSE_CONFIG
-
-    instrument_id: int
-    deleted: bool
-
-
-class CreateObservationBody(BaseModel):
+class CreateObservationRequest(BaseModel):
     """Create an independent dual-temporal instrument observation."""
 
     model_config = _REQUEST_CONFIG
@@ -179,15 +174,6 @@ class InstrumentObservationListResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     observations: tuple[InstrumentObservationResponse, ...]
-
-
-class DeleteObservationResponse(BaseModel):
-    """Confirmation payload after deleting an observation."""
-
-    model_config = _RESPONSE_CONFIG
-
-    observation_id: str
-    deleted: bool
 
 
 class DualContextTemporalTriadResponse(BaseModel):
@@ -250,7 +236,7 @@ class InstrumentDualContextResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     asset_class: str
     is_suspended: bool

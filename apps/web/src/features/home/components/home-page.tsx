@@ -128,7 +128,7 @@ export function HomePage({
 		for (const item of summary.account_pnl?.contributions ?? []) {
 			if (seen.has(item.instrument_id)) continue;
 			seen.add(item.instrument_id);
-			const labels = instrumentFallbackLabels(item.instrument_id, item.ts_code);
+			const labels = instrumentFallbackLabels(item.instrument_id, item.ticker);
 			list.push({
 				instrumentId: item.instrument_id,
 				ticker: labels.tsCode,
@@ -141,7 +141,7 @@ export function HomePage({
 			seen.add(alert.instrument_id);
 			list.push({
 				instrumentId: alert.instrument_id,
-				ticker: alert.ts_code,
+				ticker: alert.ticker,
 				name: alert.name,
 				observeDate: alert.trade_date ?? summary.market_breadth.trade_date ?? null,
 			});
@@ -361,8 +361,8 @@ export function HomePage({
 														<span className="text-sm font-medium text-(--color-foreground)">
 															{idx.close !== null && idx.close !== undefined ? idx.close.toFixed(2) : "—"}
 														</span>
-														<span className={`text-xs font-medium ${pctDirectionClass(idx.pct_change)}`}>
-															{formatSignedPct(idx.pct_change)}
+														<span className={`text-xs font-medium ${pctDirectionClass(idx.change_rate)}`}>
+															{formatSignedPct(idx.change_rate)}
 														</span>
 													</div>
 												</div>
@@ -476,7 +476,7 @@ export function HomePage({
 																	>
 																		{alert.name}
 																	</Link>{" "}
-																	<span className="font-data text-(--color-foreground-tertiary)">{alert.ts_code}</span>
+																	<span className="font-data text-(--color-foreground-tertiary)">{alert.ticker}</span>
 																</>
 															),
 														},
@@ -502,10 +502,10 @@ export function HomePage({
 															header: "涨跌幅",
 															numeric: true,
 															sortable: true,
-															sortKey: "pct_change",
+															sortKey: "change_rate",
 															render: (alert) => (
-																<span className={`font-data font-medium ${pctDirectionClass(alert.pct_change)}`}>
-																	{formatSignedPct(alert.pct_change)}
+																<span className={`font-data font-medium ${pctDirectionClass(alert.change_rate)}`}>
+																	{formatSignedPct(alert.change_rate)}
 																</span>
 															),
 														},
@@ -534,7 +534,7 @@ export function HomePage({
 													openQuickChartFor(
 														{
 															instrumentId: alert.instrument_id,
-															ticker: alert.ts_code,
+															ticker: alert.ticker,
 															name: alert.name,
 															observeDate: alert.trade_date ?? summary?.market_breadth.trade_date ?? null,
 														},

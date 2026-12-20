@@ -64,7 +64,7 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 
 	it("renders lazy-loaded Live/Paper vs Backtest Daily Drift Reconciliation panel with dual NAV SVG chart and 3-way drift decomposition", async () => {
 		server.use(
-			http.get("/api/v1/paper/accounts", () =>
+			http.get("/api/v1/portfolio/paper/accounts", () =>
 				HttpResponse.json({
 					data: {
 						accounts: [
@@ -96,7 +96,7 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 		await screen.findByTestId("review-cash-identity");
 		const driftRequests: string[] = [];
 		const onRequest = ({ request }: { request: Request }) => {
-			if (new URL(request.url).pathname === "/api/v1/portfolio/review/live-backtest-drift") {
+			if (new URL(request.url).pathname === "/api/v1/portfolio/reviews/live-backtest-drift") {
 				driftRequests.push(new URL(request.url).searchParams.get("strategy_id") ?? "");
 			}
 		};
@@ -138,7 +138,7 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 
 	it("skips a Paper account whose bound strategy is gone from the catalog and follows one still listed", async () => {
 		server.use(
-			http.get("/api/v1/paper/accounts", () =>
+			http.get("/api/v1/portfolio/paper/accounts", () =>
 				HttpResponse.json({
 					data: {
 						accounts: [
@@ -197,7 +197,7 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 		const driftRequests: string[] = [];
 		const onRequest = ({ request }: { request: Request }) => {
 			const url = new URL(request.url);
-			if (url.pathname === "/api/v1/portfolio/review/live-backtest-drift") {
+			if (url.pathname === "/api/v1/portfolio/reviews/live-backtest-drift") {
 				driftRequests.push(`${url.searchParams.get("paper_account_id")}:${url.searchParams.get("strategy_id")}`);
 			}
 		};
@@ -222,7 +222,7 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 
 	it("keeps reconciling a Paper account bound to an archived strategy without offering it as a comparator", async () => {
 		server.use(
-			http.get("/api/v1/paper/accounts", () =>
+			http.get("/api/v1/portfolio/paper/accounts", () =>
 				HttpResponse.json({
 					data: {
 						accounts: [
@@ -256,7 +256,7 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 		const driftRequests: string[] = [];
 		const onRequest = ({ request }: { request: Request }) => {
 			const url = new URL(request.url);
-			if (url.pathname === "/api/v1/portfolio/review/live-backtest-drift") {
+			if (url.pathname === "/api/v1/portfolio/reviews/live-backtest-drift") {
 				driftRequests.push(`${url.searchParams.get("paper_account_id")}:${url.searchParams.get("strategy_id")}`);
 			}
 		};
@@ -276,7 +276,7 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 		}
 	});
 
-	it("fetches GET /api/v1/portfolio/review/report-markdown on click, opens preview modal with copy-to-clipboard and .md download", async () => {
+	it("fetches GET /api/v1/portfolio/reviews/report-markdown on click, opens preview modal with copy-to-clipboard and .md download", async () => {
 		const createUrlSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:report-md");
 		const revokeUrlSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
 		vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
@@ -288,7 +288,7 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 
 		const requestedUrls: string[] = [];
 		server.use(
-			http.get("/api/v1/portfolio/review/report-markdown", ({ request }) => {
+			http.get("/api/v1/portfolio/reviews/report-markdown", ({ request }) => {
 				requestedUrls.push(request.url);
 				return HttpResponse.json({
 					data: {
@@ -335,7 +335,7 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 		expect(screen.queryByTestId("review-markdown-report-modal")).not.toBeInTheDocument();
 
 		server.use(
-			http.get("/api/v1/portfolio/review/report-markdown", () =>
+			http.get("/api/v1/portfolio/reviews/report-markdown", () =>
 				HttpResponse.json({ detail: "markdown export unavailable" }, { status: 500 }),
 			),
 		);
@@ -374,7 +374,7 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 	});
 
 	const unboundPaperAccounts = () =>
-		http.get("/api/v1/paper/accounts", () =>
+		http.get("/api/v1/portfolio/paper/accounts", () =>
 			HttpResponse.json({
 				data: {
 					accounts: [
@@ -395,7 +395,7 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 		const strategyRequests: string[] = [];
 		const onRequest = ({ request }: { request: Request }) => {
 			const url = new URL(request.url);
-			if (url.pathname.startsWith("/api/v1/portfolio/review/")) {
+			if (url.pathname.startsWith("/api/v1/portfolio/reviews/")) {
 				strategyRequests.push(`${url.pathname.split("/").at(-1)}:${url.searchParams.get("strategy_id") ?? "-"}`);
 			}
 		};
@@ -450,7 +450,7 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 			/>
 		);
 		// Pending: "no bound strategy" is not a conclusion yet.
-		server.use(http.get("/api/v1/paper/accounts", () => new Promise(() => {})));
+		server.use(http.get("/api/v1/portfolio/paper/accounts", () => new Promise(() => {})));
 		const pending = render(page([{ strategyId: "strat-v3-1", name: "趋势动量 v3" }]), { wrapper: createWrapper() });
 		await pending.findByTestId("review-cash-identity");
 		await expect(pending.findByTestId("review-drift-needs-strategy", {}, { timeout: 800 })).rejects.toThrow(
@@ -463,7 +463,7 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 		let failAccounts = true;
 		server.resetHandlers();
 		server.use(
-			http.get("/api/v1/paper/accounts", () =>
+			http.get("/api/v1/portfolio/paper/accounts", () =>
 				failAccounts ? HttpResponse.json({ detail: "accounts unavailable" }, { status: 500 }) : undefined,
 			),
 			unboundPaperAccounts(),

@@ -134,7 +134,7 @@ export async function fetchInstrumentRiskProfile(
 		asOfDate: request.asOfDate ?? null,
 		phase: request.phase ?? null,
 	});
-	return apiClient.get("/api/v1/metadata/instruments/{instrument_id}/risk-profile", {
+	return apiClient.get("/api/v1/instruments/{instrument_id}/risk-profile", {
 		params: {
 			path: { instrument_id: instrumentId },
 			query: {
@@ -150,10 +150,10 @@ export async function fetchInstrumentIndicators(
 	request: FundamentalIndicatorsRequest,
 ): Promise<FundamentalDisclosureRows> {
 	const instrumentId = parseInstrumentId(value);
-	return apiClient.get("/api/v1/fundamental/indicators", {
+	return apiClient.get("/api/v1/instruments/{instrument_id}/fundamentals", {
 		params: {
+			path: { instrument_id: instrumentId },
 			query: {
-				instrument_id: instrumentId,
 				start_date: request.startDate,
 				end_date: request.endDate,
 				...(request.asOfDate ? { as_of_date: request.asOfDate } : {}),

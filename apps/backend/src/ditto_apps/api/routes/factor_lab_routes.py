@@ -25,23 +25,22 @@ from ditto_apps.api.routes._factor_common import (
     raise_factor_validation_error,
     resolve_window_clock,
 )
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.common import APIResponse, DeleteReceipt
 from ditto_apps.models.factor_lab import (
     AnnualIcRowResponse,
     AssetClassParam,
     CrossSectionEntryResponse,
     CustomFactorLibraryItemResponse,
-    CustomFactorUpsertRequestBody,
-    DeleteResearchItemResponse,
+    CustomFactorUpsertRequest,
     DeviationBarItemResponse,
     DropOneContributionResponse,
-    ExternalAlphaSignalRegisterRequestBody,
+    ExternalAlphaSignalRegisterRequest,
     ExternalAlphaSignalResponse,
-    FactorCombineRequestBody,
+    FactorCombineRequest,
     FactorCombineResponse,
     FactorCorrelationMatrixResponse,
-    FactorCorrelationRequestBody,
-    FactorEvaluateRequestBody,
+    FactorCorrelationRequest,
+    FactorEvaluateRequest,
     FactorEvaluateResponse,
     FactorLabPresetResponse,
     FactorSchemaDictionaryResponse,
@@ -79,23 +78,25 @@ async def get_factor_schema_dictionary(
         data=FactorSchemaDictionaryResponse(
             fields=tuple(SchemaFieldDocResponse.model_validate(f) for f in fields),
             operators=tuple(OperatorDocResponse.model_validate(o) for o in operators),
-        )
+        ),
+        read_semantics="frozen_snapshot",
     )
 
 
 @router.get(
     "/presets",
-    response_model=APIResponse[tuple[FactorLabPresetResponse, ...]],
+    response_model=APIResponse[list[FactorLabPresetResponse]],
     operation_id="research_list_factor_presets",
 )
 @inject
 async def list_factor_presets(
     service: Annotated[FactorLabApplicationService, FromComponent()],
-) -> APIResponse[tuple[FactorLabPresetResponse, ...]]:
+) -> APIResponse[list[FactorLabPresetResponse]]:
     """Return built-in cold-start Factor Lab expression presets."""
     presets = await asyncio.to_thread(service.get_presets)
     return APIResponse(
-        data=tuple(FactorLabPresetResponse.model_validate(p) for p in presets)
+        data=[FactorLabPresetResponse.model_validate(p) for p in presets],
+        read_semantics="frozen_snapshot",
     )
 
 
@@ -106,7 +107,7 @@ async def list_factor_presets(
 )
 @inject
 async def evaluate_factor_expression(
-    body: FactorEvaluateRequestBody,
+    body: FactorEvaluateRequest,
     service: Annotated[FactorLabApplicationService, FromComponent()],
 ) -> APIResponse[FactorEvaluateResponse]:
     """Compile and evaluate a factor DSL expression in memory."""
@@ -220,7 +221,7 @@ async def evaluate_factor_expression(
 )
 @inject
 async def compute_factor_correlation_matrix(
-    body: FactorCorrelationRequestBody,
+    body: FactorCorrelationRequest,
     service: Annotated[FactorLabApplicationService, FromComponent()],
 ) -> APIResponse[FactorCorrelationMatrixResponse]:
     """Compute cross-sectional Spearman rank correlation matrix across factors."""
@@ -260,7 +261,7 @@ async def compute_factor_correlation_matrix(
 )
 @inject
 async def combine_factors(
-    body: FactorCombineRequestBody,
+    body: FactorCombineRequest,
     service: Annotated[FactorLabApplicationService, FromComponent()],
 ) -> APIResponse[FactorCombineResponse]:
     """Combine 2-6 factors with Drop-One marginal attribution and Block 2 draft."""
@@ -325,18 +326,19 @@ async def combine_factors(
 
 @library_router.get(
     "/custom-factors",
-    response_model=APIResponse[tuple[CustomFactorLibraryItemResponse, ...]],
+    response_model=APIResponse[list[CustomFactorLibraryItemResponse]],
     operation_id="research_list_custom_factors",
 )
 @inject
 async def list_custom_factors(
     service: Annotated[FactorLabApplicationService, FromComponent()],
     asset_class: Annotated[AssetClassParam | None, Query()] = None,
-) -> APIResponse[tuple[CustomFactorLibraryItemResponse, ...]]:
+) -> APIResponse[list[CustomFactorLibraryItemResponse]]:
     """List persistent custom factors stored in workstation.sqlite."""
     rows = await asyncio.to_thread(service.list_custom_factors, asset_class=asset_class)
     return APIResponse(
-        data=tuple(CustomFactorLibraryItemResponse.model_validate(r) for r in rows)
+        data=[CustomFactorLibraryItemResponse.model_validate(r) for r in rows],
+        read_semantics="latest_available",
     )
 
 
@@ -347,7 +349,7 @@ async def list_custom_factors(
 )
 @inject
 async def upsert_custom_factor(
-    body: CustomFactorUpsertRequestBody,
+    body: CustomFactorUpsertRequest,
     service: Annotated[FactorLabApplicationService, FromComponent()],
 ) -> APIResponse[CustomFactorLibraryItemResponse]:
     """Validate and persist a custom factor expression into workstation.sqlite."""
@@ -375,36 +377,37 @@ async def upsert_custom_factor(
 
 @library_router.delete(
     "/custom-factors/{factor_id}",
-    response_model=APIResponse[DeleteResearchItemResponse],
+    response_model=APIResponse[DeleteReceipt],
     operation_id="research_delete_custom_factor",
 )
 @inject
 async def delete_custom_factor(
     factor_id: str,
     service: Annotated[FactorLabApplicationService, FromComponent()],
-) -> APIResponse[DeleteResearchItemResponse]:
+) -> APIResponse[DeleteReceipt]:
     """Delete one persisted custom factor by id."""
     deleted = await asyncio.to_thread(service.delete_custom_factor, factor_id)
     if not deleted:
         raise HTTPException(
             status_code=404, detail=f"custom factor not found: {factor_id}"
         )
-    return APIResponse(data=DeleteResearchItemResponse(deleted=True, item_id=factor_id))
+    return APIResponse(data=DeleteReceipt(deleted_id=factor_id))
 
 
 @library_router.get(
     "/external-signals",
-    response_model=APIResponse[tuple[ExternalAlphaSignalResponse, ...]],
+    response_model=APIResponse[list[ExternalAlphaSignalResponse]],
     operation_id="research_list_external_signals",
 )
 @inject
 async def list_external_signals(
     service: Annotated[FactorLabApplicationService, FromComponent()],
-) -> APIResponse[tuple[ExternalAlphaSignalResponse, ...]]:
+) -> APIResponse[list[ExternalAlphaSignalResponse]]:
     """List PIT-validated external alpha signals registered in workstation.sqlite."""
     rows = await asyncio.to_thread(service.list_external_signals)
     return APIResponse(
-        data=tuple(ExternalAlphaSignalResponse.model_validate(r) for r in rows)
+        data=[ExternalAlphaSignalResponse.model_validate(r) for r in rows],
+        read_semantics="latest_available",
     )
 
 
@@ -415,7 +418,7 @@ async def list_external_signals(
 )
 @inject
 async def register_external_signal(
-    body: ExternalAlphaSignalRegisterRequestBody,
+    body: ExternalAlphaSignalRegisterRequest,
     service: Annotated[FactorLabApplicationService, FromComponent()],
 ) -> APIResponse[ExternalAlphaSignalResponse]:
     """Validate and register an external Parquet/CSV alpha signal file."""
@@ -436,20 +439,18 @@ async def register_external_signal(
 
 @library_router.delete(
     "/external-signals/{signal_name}",
-    response_model=APIResponse[DeleteResearchItemResponse],
+    response_model=APIResponse[DeleteReceipt],
     operation_id="research_delete_external_signal",
 )
 @inject
 async def delete_external_signal(
     signal_name: str,
     service: Annotated[FactorLabApplicationService, FromComponent()],
-) -> APIResponse[DeleteResearchItemResponse]:
+) -> APIResponse[DeleteReceipt]:
     """Unregister an external alpha signal without deleting user disk files."""
     deleted = await asyncio.to_thread(service.delete_external_signal, signal_name)
     if not deleted:
         raise HTTPException(
             status_code=404, detail=f"external signal not found: {signal_name}"
         )
-    return APIResponse(
-        data=DeleteResearchItemResponse(deleted=True, item_id=signal_name)
-    )
+    return APIResponse(data=DeleteReceipt(deleted_id=signal_name))

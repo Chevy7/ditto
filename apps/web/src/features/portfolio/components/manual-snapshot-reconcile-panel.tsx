@@ -3,7 +3,7 @@ import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import {
 	type AccountSnapshotReconciliationResponse,
-	type ManualEventBody,
+	type ManualEventRequest,
 	type PositionReconciliationDiffResponse,
 	type ReconciliationAdjustmentDraftResponse,
 	reconcileManualAccountSnapshot,
@@ -65,7 +65,8 @@ export function ManualSnapshotReconcilePanel({
 				return;
 			}
 			const report = await reconcileManualAccountSnapshot(accountId, {
-				as_of: asOf,
+				as_of_date: asOf,
+				phase: "POST_CLOSE",
 				broker_cash: brokerCash.trim() || "0",
 				broker_positions: [],
 				snapshot_text: snapshotText.trim() || null,
@@ -91,7 +92,7 @@ export function ManualSnapshotReconcilePanel({
 		setError(null);
 		setFeedback(null);
 		try {
-			const body: ManualEventBody = {
+			const body: ManualEventRequest = {
 				actor: "local-user",
 				attachment_refs: [],
 				event_type: draft.event_type,

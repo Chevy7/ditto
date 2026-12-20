@@ -39,9 +39,8 @@ export const tradingKeys = {
 		readonly paper_account_id: string;
 		readonly manual_account_id: string;
 		readonly paper_session_id: string;
-		readonly as_of: string;
-		readonly knowledge_cutoff: string;
-		readonly publication_cutoff: string;
+		readonly as_of_date: string;
+		readonly phase?: "PRE_OPEN" | "POST_CLOSE";
 		readonly data_version_ids: readonly string[];
 		readonly valuation_snapshot_id?: string | null;
 	}) =>
@@ -53,9 +52,8 @@ export const tradingKeys = {
 			identity.paper_account_id,
 			identity.manual_account_id,
 			identity.paper_session_id,
-			identity.as_of,
-			identity.knowledge_cutoff,
-			identity.publication_cutoff,
+			identity.as_of_date,
+			identity.phase ?? "POST_CLOSE",
 			[...identity.data_version_ids].sort().join("|"),
 			identity.valuation_snapshot_id ?? "valuation-unresolved",
 		] as const,
@@ -65,8 +63,8 @@ export const tradingKeys = {
 		readonly start_date: string;
 		readonly end_date: string;
 		readonly initial_capital: number | string;
-		readonly knowledge_cutoff: string;
-		readonly publication_cutoff: string;
+		readonly as_of_date?: string | null;
+		readonly phase?: "PRE_OPEN" | "POST_CLOSE";
 		readonly artifact_ids?: readonly string[];
 	}) =>
 		[
@@ -77,8 +75,8 @@ export const tradingKeys = {
 			identity.start_date,
 			identity.end_date,
 			String(identity.initial_capital),
-			identity.knowledge_cutoff,
-			identity.publication_cutoff,
+			identity.as_of_date ?? "",
+			identity.phase ?? "POST_CLOSE",
 			(identity.artifact_ids ?? []).join(","),
 		] as const,
 	manualLedger: (accountId: string, asOf: string) => [...tradingKeys.all, "manual-account", accountId, asOf] as const,
@@ -125,8 +123,8 @@ export const tradingKeys = {
 		readonly start_date: string;
 		readonly end_date: string;
 		readonly model_initial_capital: number | string;
-		readonly knowledge_cutoff: string;
-		readonly publication_cutoff: string;
+		readonly as_of_date?: string | null;
+		readonly phase?: "PRE_OPEN" | "POST_CLOSE";
 		readonly data_version_ids: readonly string[];
 		readonly model_artifact_ids?: readonly string[];
 		readonly origin_version_id?: string | null;
@@ -134,7 +132,7 @@ export const tradingKeys = {
 		readonly paper_ledger_hash?: string | null;
 		readonly manual_ledger_event_count?: number | null;
 		readonly manual_ledger_hash?: string | null;
-		readonly benchmark_symbol?: string | null;
+		readonly benchmark_code?: string | null;
 		readonly benchmark_type?: string | null;
 	}) =>
 		[
@@ -147,8 +145,8 @@ export const tradingKeys = {
 			identity.start_date,
 			identity.end_date,
 			String(identity.model_initial_capital),
-			identity.knowledge_cutoff,
-			identity.publication_cutoff,
+			identity.as_of_date ?? "",
+			identity.phase ?? "POST_CLOSE",
 			[...identity.data_version_ids].sort().join("|"),
 			(identity.model_artifact_ids ?? []).join(","),
 			identity.origin_version_id ?? "",
@@ -156,7 +154,7 @@ export const tradingKeys = {
 			identity.paper_ledger_hash ?? "",
 			identity.manual_ledger_event_count ?? "",
 			identity.manual_ledger_hash ?? "",
-			identity.benchmark_symbol ?? "",
+			identity.benchmark_code ?? "",
 			identity.benchmark_type ?? "",
 		] as const,
 } as const;

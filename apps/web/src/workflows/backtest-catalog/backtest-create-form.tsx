@@ -3,7 +3,7 @@ import { useState } from "react";
 import { ApiError } from "@/api/errors";
 import { Button } from "@/components/ui/button";
 import { createBacktestRun, fetchBacktestHistoricalPreview } from "@/features/backtest";
-import { useStrategies, useStrategyVersions } from "@/features/strategy";
+import { listStrategiesV3, strategyV3Keys } from "@/features/strategy";
 import { DATA_VERSION_ID_HTML_PATTERN, isValidDataVersionId } from "@/lib/data-version";
 
 interface BacktestCreateFormProps {
@@ -27,11 +27,21 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 			return new URLSearchParams();
 		}
 	});
-	const strategies = useStrategies();
+	const strategies = useQuery({
+		queryKey: strategyV3Keys.list(),
+		queryFn: () => listStrategiesV3(),
+		staleTime: 60_000,
+	});
 	const queryClient = useQueryClient();
 	const [strategyId, setStrategyId] = useState(initialStrategyId || saved.get("strategyId") || "");
 	const [strategyVersion, setStrategyVersion] = useState(Number(saved.get("strategyVersion") ?? version));
-	const versions = useStrategyVersions(strategyId);
+	const selectedStrategy = (strategies.data ?? []).find((entry) => entry.strategy_id === strategyId);
+	const availableVersions = selectedStrategy
+		? Array.from({ length: selectedStrategy.version }, (_, idx) => ({
+				version: selectedStrategy.version - idx,
+				lifecycleState: selectedStrategy.state,
+			}))
+		: [];
 	const [startDate, setStartDate] = useState(saved.get("startDate") ?? "");
 	const [endDate, setEndDate] = useState(saved.get("endDate") ?? "");
 	const [initialCash, setInitialCash] = useState(saved.get("initialCash") ?? "1000000");
@@ -156,7 +166,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 	const candidateOnly = coverage?.alternatives?.some((item) => item.data_version_id === coverage.data_version_id);
 	const coverageBlocked =
 		!key && !confirmation && (!coverage?.eligible || endOutsideCoverage || (fullCheckCurrent && fullCheck.isPending));
-	const published = (strategies.data ?? []).filter((entry) => entry.lifecycleState === "published");
+	const published = (strategies.data ?? []).filter((entry) => entry.state !== "archived");
 	const fieldClass = "mt-1 w-full rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-app) p-2";
 	return (
 		<form
@@ -242,16 +252,16 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 						onChange={(event) => {
 							const next = event.currentTarget.value;
 							setStrategyId(next);
-							setStrategyVersion(published.find((entry) => entry.strategyId === next)?.version ?? 0);
+							setStrategyVersion(published.find((entry) => entry.strategy_id === next)?.version ?? 0);
 						}}
 						required
 					>
 						{initialStrategyId ? <option value={initialStrategyId}>{initialStrategyId}</option> : null}
 						<option value="">{strategies.isLoading ? "正在加载策略…" : "选择已发布策略"}</option>
 						{published
-							.filter((entry) => entry.strategyId !== initialStrategyId)
+							.filter((entry) => entry.strategy_id !== initialStrategyId)
 							.map((entry) => (
-								<option key={entry.strategyId} value={entry.strategyId}>
+								<option key={entry.strategy_id} value={entry.strategy_id}>
 									{entry.name} · v{entry.version}
 								</option>
 							))}
@@ -266,24 +276,16 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 						onChange={(event) => setStrategyVersion(Number(event.currentTarget.value))}
 					>
 						<option value="">选择明确版本</option>
-						{strategyVersion > 0 && !versions.data?.some((entry) => entry.version === strategyVersion) ? (
+						{strategyVersion > 0 && !availableVersions.some((entry) => entry.version === strategyVersion) ? (
 							<option value={strategyVersion}>v{strategyVersion}</option>
 						) : null}
-						{(versions.data ?? []).map((entry) => (
+						{availableVersions.map((entry) => (
 							<option key={entry.version} value={entry.version}>
 								v{entry.version} · {entry.lifecycleState}
 							</option>
 						))}
 					</select>
 				</label>
-				{versions.error ? (
-					<p role="alert">
-						版本目录加载失败；已选版本保持不变。
-						<Button type="button" variant="outline" onClick={() => void versions.refetch()}>
-							重试版本目录
-						</Button>
-					</p>
-				) : null}
 				{!initialStrategyId && !strategies.isLoading && !strategies.error && published.length === 0 ? (
 					<p>尚无已发布策略，请先在策略目录完成发布。</p>
 				) : null}

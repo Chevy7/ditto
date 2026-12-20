@@ -19,7 +19,7 @@ function requiredString(record: Record<string, unknown>, key: string): string {
 }
 
 export async function fetchSystemRuntimeStatus(): Promise<SystemRuntimeStatus> {
-	const response = await apiClient.get("/api/v1/status");
+	const response = await apiClient.get("/api/v1/system/status");
 	if (!isRecord(response) || !isRecord(response.features) || !isRecord(response.observability)) {
 		throw new Error("status response is incomplete");
 	}

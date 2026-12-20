@@ -34,7 +34,7 @@ from ditto_apps.models.review_cockpit import (
     TagExpectancyRowResponse,
 )
 
-router = APIRouter(prefix="/portfolio/review", tags=["portfolio"])
+router = APIRouter(prefix="/portfolio/reviews", tags=["portfolio"])
 
 
 def _raise_review_error(exc: Exception) -> Never:
@@ -65,7 +65,7 @@ async def get_review_cockpit(
     query: Annotated[ReviewCockpitQueryService, FromComponent()],
     paper_account_id: Annotated[str | None, Query(min_length=1)] = None,
     strategy_id: Annotated[str | None, Query(min_length=1)] = None,
-    benchmark_index_code: Annotated[str | None, Query(min_length=1)] = None,
+    benchmark_code: Annotated[str | None, Query(min_length=1)] = None,
 ) -> APIResponse[ReviewCockpitResponse]:
     """Return Weekly Review identity, 8-step Alpha Waterfall, Carino Brinson & plans."""
     try:
@@ -76,7 +76,7 @@ async def get_review_cockpit(
             end_date=end_date,
             paper_account_id=paper_account_id,
             strategy_id=strategy_id,
-            benchmark_index_code=benchmark_index_code,
+            benchmark_index_code=benchmark_code,
         )
     except (AppError, ValueError) as exc:
         _raise_review_error(exc)
@@ -240,7 +240,7 @@ async def export_review_markdown(
                 end_date=params.end_date,
                 paper_account_id=params.paper_account_id,
                 strategy_id=params.strategy_id,
-                benchmark_index_code=params.benchmark_index_code,
+                benchmark_index_code=params.benchmark_code,
             ),
         )
     except (AppError, ValueError) as exc:

@@ -278,20 +278,24 @@ def test_n4cd_openapi_operations_registered() -> None:
 
     expected = {
         ("/api/v1/backtests/rebalance-timing-sensitivity", "post"): (
-            "backtest_rebalance_timing_sensitivity"
+            "backtests_run_rebalance_timing_sensitivity"
         ),
-        ("/api/v1/backtests/cost-sensitivity", "post"): "backtest_cost_sensitivity",
-        ("/api/v1/backtests/block-bootstrap", "post"): "backtest_block_bootstrap",
-        ("/api/v1/portfolio/review/live-backtest-drift", "get"): (
+        ("/api/v1/backtests/cost-sensitivity", "post"): (
+            "backtests_run_cost_sensitivity"
+        ),
+        ("/api/v1/backtests/block-bootstrap", "post"): (
+            "backtests_run_block_bootstrap"
+        ),
+        ("/api/v1/portfolio/reviews/live-backtest-drift", "get"): (
             "portfolio_review_live_backtest_drift"
         ),
-        ("/api/v1/portfolio/review/report-markdown", "get"): (
+        ("/api/v1/portfolio/reviews/report-markdown", "get"): (
             "portfolio_review_export_markdown"
         ),
         (
-            "/api/v1/portfolio/manual-accounts/{account_id}/import-statement/preview",
+            "/api/v1/portfolio/accounts/{account_id}/statement-imports/preview",
             "post",
-        ): "portfolio_manual_preview_statement_import",
+        ): "portfolio_preview_statement_import",
     }
     for (path, method), op_id in expected.items():
         assert path in paths, f"missing OpenAPI path: {path}"
@@ -393,7 +397,7 @@ def test_n4c_robustness_3pack_and_pit_future_sentinel(
     assert cs_res.status_code == 200, cs_res.text
     cs_data = cs_res.json()["data"]
     assert [p["multiplier"] for p in cs_data["points"]] == [1.0, 1.5, 2.0, 3.0]
-    rets = [p["total_return_pct"] for p in cs_data["points"]]
+    rets = [p["total_return_rate"] for p in cs_data["points"]]
     for prev_r, next_r in pairwise(rets):
         assert next_r <= prev_r + 1e-6
 
@@ -409,16 +413,16 @@ def test_n4c_robustness_3pack_and_pit_future_sentinel(
     assert bb1.status_code == 200, bb1.text
     d1, d2 = bb1.json()["data"], bb2.json()["data"]
     assert d1["source"] == "daily_returns"
-    assert d1["max_drawdown_pct"] == d2["max_drawdown_pct"]
-    assert d1["terminal_return_pct"] == d2["terminal_return_pct"]
-    dd = d1["max_drawdown_pct"]
+    assert d1["max_drawdown_rate"] == d2["max_drawdown_rate"]
+    assert d1["terminal_return_rate"] == d2["terminal_return_rate"]
+    dd = d1["max_drawdown_rate"]
     assert dd["p50"] <= dd["p95"] <= dd["p99"]
-    tr = d1["terminal_return_pct"]
+    tr = d1["terminal_return_rate"]
     assert tr["p01"] <= tr["p05"] <= tr["p50"] <= tr["p95"] <= tr["p99"]
 
     # 4. Create StrategySpec -> Track 2 full-backtest -> Block Bootstrap via run_id
     strat_res = client.post(
-        "/api/v1/strategies/v3/specs",
+        "/api/v1/strategies",
         json={
             "strategy_id": "strat-n4c-robust",
             "name": "N4C Robustness Strategy",
@@ -429,7 +433,7 @@ def test_n4c_robustness_3pack_and_pit_future_sentinel(
     )
     assert strat_res.status_code in (200, 201), strat_res.text
     full_bt = client.post(
-        "/api/v1/strategies/v3/specs/strat-n4c-robust/full-backtest",
+        "/api/v1/strategies/strat-n4c-robust/full-backtest",
         json={
             "start_date": days[15].isoformat(),
             "end_date": days[50].isoformat(),
@@ -449,9 +453,9 @@ def test_n4c_robustness_3pack_and_pit_future_sentinel(
     assert bb_run_data["source"] == "run_id"
     assert bb_run_data["run_id"] == run_id
     assert (
-        bb_run_data["max_drawdown_pct"]["p50"]
-        <= bb_run_data["max_drawdown_pct"]["p95"]
-        <= bb_run_data["max_drawdown_pct"]["p99"]
+        bb_run_data["max_drawdown_rate"]["p50"]
+        <= bb_run_data["max_drawdown_rate"]["p95"]
+        <= bb_run_data["max_drawdown_rate"]["p99"]
     )
 
 
@@ -465,17 +469,17 @@ def _seed_two_manual_accounts(
         ("manual-beta", "实盘账户B", "80000"),
     ):
         r = client.post(
-            "/api/v1/manual/accounts",
+            "/api/v1/portfolio/accounts",
             json={"account_id": acct_id, "name": name, "opened_at": opened_at},
         )
         assert r.status_code == 201, r.text
         ev = client.post(
-            f"/api/v1/manual/accounts/{acct_id}/events",
+            f"/api/v1/portfolio/accounts/{acct_id}/events",
+            headers={"Idempotency-Key": f"{acct_id}-open"},
             json={
                 "event_type": "opening_cash",
                 "trade_date": d_open,
                 "settlement_date": d_open,
-                "idempotency_key": f"{acct_id}-open",
                 "actor": "user",
                 "gross_amount": cash,
             },
@@ -490,12 +494,12 @@ def _seed_two_manual_accounts(
     )
     for acct_id, iid, qty, px, idem in trades:
         r = client.post(
-            f"/api/v1/manual/accounts/{acct_id}/events",
+            f"/api/v1/portfolio/accounts/{acct_id}/events",
+            headers={"Idempotency-Key": idem},
             json={
                 "event_type": "buy",
                 "trade_date": d_open,
                 "settlement_date": d_open,
-                "idempotency_key": idem,
                 "actor": "user",
                 "instrument_id": iid,
                 "quantity": qty,
@@ -514,67 +518,71 @@ def _assert_all_manual_writes_rejected(
     opened_at: str,
 ) -> None:
     sample_csv = "event_type,trade_date,gross_amount\ndeposit,2025-01-02,100\n"
-    write_probes: list[tuple[str, str, dict[str, object]]] = [
+    write_probes: list[tuple[str, str, dict[str, object], dict[str, str]]] = [
         (
             "POST",
-            "/api/v1/manual/accounts/ALL_MANUAL/events",
+            "/api/v1/portfolio/accounts/ALL_MANUAL/events",
             {
                 "event_type": "deposit",
                 "trade_date": d_asof,
                 "settlement_date": d_asof,
-                "idempotency_key": "bad-ev",
                 "actor": "user",
                 "gross_amount": "100",
             },
+            {"Idempotency-Key": "bad-ev"},
         ),
         (
             "POST",
-            "/api/v1/manual/accounts/ALL_MANUAL/corrections",
+            "/api/v1/portfolio/accounts/ALL_MANUAL/corrections",
             {
                 "corrects_event_id": "fake-id",
                 "replacement": {
                     "event_type": "deposit",
                     "trade_date": d_asof,
                     "settlement_date": d_asof,
-                    "idempotency_key": "bad-corr",
                     "actor": "user",
                     "gross_amount": "100",
                 },
             },
+            {"Idempotency-Key": "bad-corr"},
         ),
         (
             "POST",
-            "/api/v1/manual/accounts/ALL_MANUAL/reversals",
+            "/api/v1/portfolio/accounts/ALL_MANUAL/reversals",
             {
                 "reverses_event_id": "fake-id",
                 "trade_date": d_asof,
                 "settlement_date": d_asof,
-                "idempotency_key": "bad-rev",
                 "actor": "user",
             },
+            {"Idempotency-Key": "bad-rev"},
         ),
         (
             "POST",
-            "/api/v1/manual/accounts/ALL_MANUAL/reversals:preview",
-            {"reverses_event_id": "fake-id", "as_of": d_asof},
+            "/api/v1/portfolio/accounts/ALL_MANUAL/reversals/preview",
+            {"reverses_event_id": "fake-id", "as_of_date": d_asof},
+            {},
         ),
         (
             "POST",
-            "/api/v1/manual/accounts/ALL_MANUAL/import-csv",
+            "/api/v1/portfolio/accounts/ALL_MANUAL/import-csv",
             {"csv_text": sample_csv},
+            {},
         ),
         (
             "POST",
-            "/api/v1/manual/accounts/ALL_MANUAL/attachments",
+            "/api/v1/portfolio/accounts/ALL_MANUAL/attachments",
             {
                 "filename": "note.md",
                 "content_base64": base64.b64encode(b"hello").decode("ascii"),
             },
+            {},
         ),
         (
             "POST",
-            "/api/v1/portfolio/manual-accounts/ALL_MANUAL/import-statement/preview",
+            "/api/v1/portfolio/accounts/ALL_MANUAL/statement-imports/preview",
             {"csv_text": sample_csv},
+            {},
         ),
     ]
     for variant in ("ALL_MANUAL", "all_manual", "  ALL_MANUAL  "):
@@ -582,20 +590,21 @@ def _assert_all_manual_writes_rejected(
             [
                 (
                     "POST",
-                    "/api/v1/manual/accounts",
+                    "/api/v1/portfolio/accounts",
                     {"account_id": variant, "name": "Bad", "opened_at": opened_at},
+                    {},
                 ),
                 (
                     "POST",
-                    "/api/v1/paper/accounts",
+                    "/api/v1/portfolio/paper/accounts",
                     {
                         "account_id": variant,
                         "name": "Bad Paper",
                         "opened_at": opened_at,
                         "trade_date": d_asof,
                         "initial_cash": "100000",
-                        "idempotency_key": f"bad-paper-{variant}",
                     },
+                    {"Idempotency-Key": f"bad-paper-{variant.strip()}"},
                 ),
                 (
                     "POST",
@@ -611,6 +620,7 @@ def _assert_all_manual_writes_rejected(
                         "veto_reason_code": "WYCKOFF_UTAD",
                         "account_id": variant,
                     },
+                    {},
                 ),
                 (
                     "POST",
@@ -626,6 +636,7 @@ def _assert_all_manual_writes_rejected(
                         "planned_shares": 100,
                         "plan_price": "10.00",
                     },
+                    {},
                 ),
                 (
                     "POST",
@@ -637,10 +648,11 @@ def _assert_all_manual_writes_rejected(
                         "items": [],
                         "cash_summary": {},
                     },
+                    {},
                 ),
                 (
                     "POST",
-                    "/api/v1/portfolio/review/blind-replay/sessions",
+                    "/api/v1/portfolio/reviews/blind-replay/sessions",
                     {
                         "account_id": variant,
                         "trade_ref": "t-bad",
@@ -658,11 +670,12 @@ def _assert_all_manual_writes_rejected(
                             }
                         ],
                     },
+                    {},
                 ),
             ]
         )
-    for method, url, payload in write_probes:
-        resp = client.request(method, url, json=payload)
+    for method, url, payload, headers in write_probes:
+        resp = client.request(method, url, json=payload, headers=headers)
         assert resp.status_code in (400, 422), (
             f"{url} unexpectedly returned {resp.status_code}: {resp.text}"
         )
@@ -681,22 +694,25 @@ def test_n4c_all_manual_consolidated_view_and_fail_closed_write_guard(
     _seed_two_manual_accounts(client, d_open, opened_at)
 
     # 1. Catalog: default omits ALL_MANUAL; include_consolidated=true includes it
-    cat_default = client.get("/api/v1/manual/accounts").json()["data"]["accounts"]
+    cat_default = client.get("/api/v1/portfolio/accounts").json()["data"]["accounts"]
     assert [a["account_id"] for a in cat_default] == ["manual-alpha", "manual-beta"]
     cat_all = client.get(
-        "/api/v1/manual/accounts", params={"include_consolidated": "true"}
+        "/api/v1/portfolio/accounts", params={"include_consolidated": "true"}
     ).json()["data"]["accounts"]
     assert cat_all[0]["account_id"] == "ALL_MANUAL"
 
     # 2. Ledger: ALL_MANUAL equals sum of alpha + beta
     led_a = client.get(
-        "/api/v1/manual/accounts/manual-alpha/ledger", params={"as_of": d_asof}
+        "/api/v1/portfolio/accounts/manual-alpha/ledger",
+        params={"as_of_date": d_asof},
     ).json()["data"]
     led_b = client.get(
-        "/api/v1/manual/accounts/manual-beta/ledger", params={"as_of": d_asof}
+        "/api/v1/portfolio/accounts/manual-beta/ledger",
+        params={"as_of_date": d_asof},
     ).json()["data"]
     led_all = client.get(
-        "/api/v1/manual/accounts/ALL_MANUAL/ledger", params={"as_of": d_asof}
+        "/api/v1/portfolio/accounts/ALL_MANUAL/ledger",
+        params={"as_of_date": d_asof},
     )
     assert led_all.status_code == 200, led_all.text
     all_data = led_all.json()["data"]
@@ -715,14 +731,14 @@ def test_n4c_all_manual_consolidated_view_and_fail_closed_write_guard(
     # 3. Consolidated History via ALL_MANUAL revision
     eq_gen = store.latest_generation_id("eq_bars_daily")
     rev = all_data["ledger_revision"]
-    cutoff_iso = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
+    cutoff_date = (datetime.now(UTC).date() + timedelta(days=1)).isoformat()
     hist_res = client.get(
-        "/api/v1/manual/accounts/ALL_MANUAL/history",
+        "/api/v1/portfolio/accounts/ALL_MANUAL/history",
         params={
             "start_date": d_open,
             "end_date": d_asof,
-            "knowledge_cutoff": cutoff_iso,
-            "publication_cutoff": cutoff_iso,
+            "as_of_date": cutoff_date,
+            "phase": "POST_CLOSE",
             "data_version_ids": [f"lake-v2:eq_bars_daily:g{eq_gen}"],
             "ledger_event_count": rev["event_count"],
             "ledger_hash": rev["ledger_hash"],
@@ -753,14 +769,15 @@ def test_n4c_all_manual_consolidated_view_and_fail_closed_write_guard(
     assert rk1["correlation_matrix_120d"] is not None
     assert len(rk1["correlation_matrix_120d"]["instrument_ids"]) == 3
     assert rk1["liquidity_days_to_liquidate"] is not None
-    assert rk1["var_95_daily_pct"] is not None
+    assert rk1["var_95_daily_rate"] is not None
 
     # 5. FAIL-CLOSED WRITE GUARD: 100% rejection with CONSOLIDATED_ACCOUNT_READ_ONLY
     _assert_all_manual_writes_rejected(client, d_asof, opened_at)
 
     # Verify zero mutations occurred to underlying accounts
     led_a_after = client.get(
-        "/api/v1/manual/accounts/manual-alpha/ledger", params={"as_of": d_asof}
+        "/api/v1/portfolio/accounts/manual-alpha/ledger",
+        params={"as_of_date": d_asof},
     ).json()["data"]
     assert led_a_after["ledger_revision"] == led_a["ledger_revision"]
 
@@ -776,7 +793,7 @@ def test_n4c_live_backtest_drift_and_markdown_export_end_to_end(
 
     # 1. Create StrategySpec & Activate with dedicated Paper account
     create_s = client.post(
-        "/api/v1/strategies/v3/specs",
+        "/api/v1/strategies",
         json={
             "strategy_id": "strat-n4c-drift",
             "name": "N4C Drift Strategy",
@@ -787,16 +804,16 @@ def test_n4c_live_backtest_drift_and_markdown_export_end_to_end(
     )
     assert create_s.status_code in (200, 201), create_s.text
 
-    # Create Paper account with opening cash via /api/v1/paper/accounts
+    # Create Paper account with opening cash via /api/v1/portfolio/paper/accounts
     p_res = client.post(
-        "/api/v1/paper/accounts",
+        "/api/v1/portfolio/paper/accounts",
+        headers={"Idempotency-Key": "p-drift-open"},
         json={
             "account_id": "paper-n4c-drift",
             "name": "N4C Drift Paper",
             "opened_at": opened_at,
             "trade_date": win_start.isoformat(),
             "initial_cash": "500000",
-            "idempotency_key": "p-drift-open",
         },
     )
     assert p_res.status_code == 201, p_res.text
@@ -863,7 +880,7 @@ def test_n4c_live_backtest_drift_and_markdown_export_end_to_end(
     runs_before = client.get("/api/v1/backtests/runs").json()["data"]
 
     drift_res = client.get(
-        "/api/v1/portfolio/review/live-backtest-drift",
+        "/api/v1/portfolio/reviews/live-backtest-drift",
         params={
             "paper_account_id": "paper-n4c-drift",
             "strategy_id": "strat-n4c-drift",
@@ -890,7 +907,7 @@ def test_n4c_live_backtest_drift_and_markdown_export_end_to_end(
 
     # 2. Export Structured Markdown Periodic Review Report (Paper account + drift)
     md_res = client.get(
-        "/api/v1/portfolio/review/report-markdown",
+        "/api/v1/portfolio/reviews/report-markdown",
         params={
             "account_id": "paper-n4c-drift",
             "strategy_id": "strat-n4c-drift",
@@ -942,7 +959,7 @@ def test_n4d_tonghuashun_gbk_preview_import_and_idempotent_reimport(
     client, days, _store, _writer = n4cd_env
     opened_at = f"{days[10].isoformat()}T08:30:00+08:00"
     r_acct = client.post(
-        "/api/v1/manual/accounts",
+        "/api/v1/portfolio/accounts",
         json={
             "account_id": "manual-ths",
             "name": "同花顺实盘",
@@ -954,7 +971,7 @@ def test_n4d_tonghuashun_gbk_preview_import_and_idempotent_reimport(
 
     # 1. Dry-run preview BEFORE commit
     prev1 = client.post(
-        "/api/v1/portfolio/manual-accounts/manual-ths/import-statement/preview",
+        "/api/v1/portfolio/accounts/manual-ths/statement-imports/preview",
         json={
             "content_base64": gbk_b64,
             "parser_format": "auto",
@@ -971,14 +988,14 @@ def test_n4d_tonghuashun_gbk_preview_import_and_idempotent_reimport(
 
     # Confirm preview mutated ZERO events in the ledger
     led_pre = client.get(
-        "/api/v1/manual/accounts/manual-ths/ledger",
-        params={"as_of": days[13].isoformat()},
+        "/api/v1/portfolio/accounts/manual-ths/ledger",
+        params={"as_of_date": days[13].isoformat()},
     ).json()["data"]
     assert led_pre["ledger_revision"]["event_count"] == 0
 
     # 2. Commit import
     imp1 = client.post(
-        "/api/v1/manual/accounts/manual-ths/import-csv",
+        "/api/v1/portfolio/accounts/manual-ths/import-csv",
         json={
             "content_base64": gbk_b64,
             "parser_format": "auto",
@@ -994,8 +1011,8 @@ def test_n4d_tonghuashun_gbk_preview_import_and_idempotent_reimport(
 
     # Check resulting position: 500 bought (200+300) + 100 bonus = 600 shares
     led_post = client.get(
-        "/api/v1/manual/accounts/manual-ths/ledger",
-        params={"as_of": days[13].isoformat()},
+        "/api/v1/portfolio/accounts/manual-ths/ledger",
+        params={"as_of_date": days[13].isoformat()},
     ).json()["data"]
     assert led_post["ledger_revision"]["event_count"] == 6
     assert led_post["cash_flow"]["reconciles"] is True
@@ -1005,14 +1022,14 @@ def test_n4d_tonghuashun_gbk_preview_import_and_idempotent_reimport(
 
     # 3. Preview again -> 0 new, 6 duplicates
     p2 = client.post(
-        "/api/v1/portfolio/manual-accounts/manual-ths/import-statement/preview",
+        "/api/v1/portfolio/accounts/manual-ths/statement-imports/preview",
         json={"content_base64": gbk_b64, "parser_format": "tonghuashun"},
     ).json()["data"]
     assert (p2["new_count"], p2["duplicate_count"]) == (0, 6)
 
     # 4. Re-import with DIFFERENT batch_id -> 0 new, 6 replayed, ZERO duplicates
     imp2 = client.post(
-        "/api/v1/manual/accounts/manual-ths/import-csv",
+        "/api/v1/portfolio/accounts/manual-ths/import-csv",
         json={
             "content_base64": gbk_b64,
             "parser_format": "auto",
@@ -1025,7 +1042,7 @@ def test_n4d_tonghuashun_gbk_preview_import_and_idempotent_reimport(
     assert (i2["imported_count"], i2["replayed_count"], i2["failed_count"]) == (0, 6, 0)
 
     led_final = client.get(
-        "/api/v1/manual/accounts/manual-ths/ledger",
-        params={"as_of": days[13].isoformat()},
+        "/api/v1/portfolio/accounts/manual-ths/ledger",
+        params={"as_of_date": days[13].isoformat()},
     ).json()["data"]
     assert led_final["ledger_revision"] == led_post["ledger_revision"]

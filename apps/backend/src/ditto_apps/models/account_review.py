@@ -44,7 +44,7 @@ class AccountReviewSummaryResponse(BaseModel):
     judgment: str = Field(min_length=1)
 
 
-class CreateAccountReviewBody(BaseModel):
+class CreateAccountReviewRequest(BaseModel):
     """User record of one account window review with cited evidence."""
 
     model_config = ConfigDict(extra="forbid")
@@ -63,5 +63,5 @@ class CreateAccountReviewBody(BaseModel):
 __all__ = [
     "AccountReviewResponse",
     "AccountReviewSummaryResponse",
-    "CreateAccountReviewBody",
+    "CreateAccountReviewRequest",
 ]

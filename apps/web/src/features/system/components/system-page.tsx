@@ -1313,10 +1313,10 @@ export function SystemPage() {
 												{
 													id: "instrument",
 													header: "标的",
-													accessor: (a) => a.ts_code ?? (a.instrument_id ? `#${a.instrument_id}` : ""),
+													accessor: (a) => a.ticker ?? (a.instrument_id ? `#${a.instrument_id}` : ""),
 													render: (a) => (
 														<span className="font-data text-(--color-foreground-secondary)">
-															{a.ts_code ?? (a.instrument_id ? `#${a.instrument_id}` : "—")}
+															{a.ticker ?? (a.instrument_id ? `#${a.instrument_id}` : "—")}
 														</span>
 													),
 												},

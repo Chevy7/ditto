@@ -7,17 +7,17 @@ export type SignalPlanProgressResponse = components["schemas"]["SignalPlanProgre
 export type ConfirmedPendingLegResponse = components["schemas"]["ConfirmedPendingLegResponse"];
 export type SignalPlanSideLiteral = components["schemas"]["SignalPlanSideLiteral"];
 export type SignalPlanStatusLiteral = components["schemas"]["SignalPlanStatusLiteral"];
-export type UpsertSignalPlanBody = components["schemas"]["UpsertSignalPlanBody"];
-export type ConfirmSignalPlanLegBody = components["schemas"]["ConfirmSignalPlanLegBody"];
+export type UpsertSignalPlanRequest = components["schemas"]["UpsertSignalPlanRequest"];
+export type ConfirmSignalPlanLegRequest = components["schemas"]["ConfirmSignalPlanLegRequest"];
 export type WithdrawSignalPlanConfirmResponse = components["schemas"]["WithdrawSignalPlanConfirmResponse"];
-export type BookSignalPlanLegBody = components["schemas"]["BookSignalPlanLegBody"];
+export type BookSignalPlanLegRequest = components["schemas"]["BookSignalPlanLegRequest"];
 export type BookSignalPlanLegResponse = components["schemas"]["BookSignalPlanLegResponse"];
-export type UndoLastSignalPlanLegBody = components["schemas"]["UndoLastSignalPlanLegBody"];
+export type UndoLastSignalPlanLegRequest = components["schemas"]["UndoLastSignalPlanLegRequest"];
 export type UndoLastSignalPlanLegResponse = components["schemas"]["UndoLastSignalPlanLegResponse"];
 export type RestoredLegDraftResponse = components["schemas"]["RestoredLegDraftResponse"];
-export type BatchSignalItemBody = components["schemas"]["BatchSignalItemBody"];
-export type BatchHoldingBody = components["schemas"]["BatchHoldingBody"];
-export type BatchSimulateBody = components["schemas"]["BatchSimulateBody"];
+export type BatchSignalItemRequest = components["schemas"]["BatchSignalItemRequest"];
+export type BatchHoldingRequest = components["schemas"]["BatchHoldingRequest"];
+export type BatchSimulateRequest = components["schemas"]["BatchSimulateRequest"];
 export type BatchSimulateResponse = components["schemas"]["BatchSimulateResponse"];
 export type LeaveOneOutCashOptionResponse = components["schemas"]["LeaveOneOutCashOptionResponse"];
 export type SinglePositionRiskCheckResponse = components["schemas"]["SinglePositionRiskCheckResponse"];
@@ -25,10 +25,10 @@ export type IndustryExposureDeltaResponse = components["schemas"]["IndustryExpos
 export type SameOriginComparisonResponse = components["schemas"]["SameOriginComparisonResponse"];
 export type MutuallyExclusiveScenarioLegResponse = components["schemas"]["MutuallyExclusiveScenarioLegResponse"];
 export type VetoPreviewModeLiteral = components["schemas"]["VetoPreviewModeLiteral"];
-export type VetoPreviewBody = components["schemas"]["VetoPreviewBody"];
+export type VetoPreviewRequest = components["schemas"]["VetoPreviewRequest"];
 export type VetoPreviewResponse = components["schemas"]["VetoPreviewResponse"];
 export type OrderDraftBatchResponse = components["schemas"]["OrderDraftBatchResponse"];
-export type SaveOrderDraftBatchBody = components["schemas"]["SaveOrderDraftBatchBody"];
+export type SaveOrderDraftBatchRequest = components["schemas"]["SaveOrderDraftBatchRequest"];
 
 export interface ListSignalPlansParams {
 	readonly accountId?: string | undefined;
@@ -49,22 +49,27 @@ export const signalPlanKeys = {
 	batches: (params: ListOrderDraftBatchesParams = {}) => [...signalPlanKeys.all, "batches", params] as const,
 };
 
-export type UpsertSignalPlanInput = Omit<UpsertSignalPlanBody, "status"> & {
-	readonly status?: UpsertSignalPlanBody["status"] | undefined;
+export type UpsertSignalPlanInput = Omit<UpsertSignalPlanRequest, "status"> & {
+	readonly status?: UpsertSignalPlanRequest["status"] | undefined;
 };
-export type BookSignalPlanLegInput = Omit<BookSignalPlanLegBody, "fees" | "tax" | "note"> & {
-	readonly fees?: BookSignalPlanLegBody["fees"] | undefined;
-	readonly tax?: BookSignalPlanLegBody["tax"] | undefined;
-	readonly note?: BookSignalPlanLegBody["note"] | undefined;
+export type DeleteReceipt = components["schemas"]["DeleteReceipt"];
+
+export type BookSignalPlanLegInput = Omit<BookSignalPlanLegRequest, "fees" | "tax" | "note"> & {
+	readonly fees?: BookSignalPlanLegRequest["fees"] | undefined;
+	readonly tax?: BookSignalPlanLegRequest["tax"] | undefined;
+	readonly note?: BookSignalPlanLegRequest["note"] | undefined;
+	readonly idempotency_key?: string | undefined;
 };
-export type UndoLastSignalPlanLegInput = Partial<UndoLastSignalPlanLegBody>;
-export type BatchSimulateInput = Omit<BatchSimulateBody, "max_industry_weight" | "single_risk_1r_budget_pct"> & {
+export type UndoLastSignalPlanLegInput = Partial<UndoLastSignalPlanLegRequest> & {
+	readonly idempotency_key?: string | undefined;
+};
+export type BatchSimulateInput = Omit<BatchSimulateRequest, "max_industry_weight" | "single_risk_1r_budget_rate"> & {
 	readonly max_industry_weight?: number | undefined;
-	readonly single_risk_1r_budget_pct?: number | undefined;
+	readonly single_risk_1r_budget_rate?: number | undefined;
 };
-export type VetoPreviewInput = Omit<VetoPreviewBody, "max_industry_weight" | "single_risk_1r_budget_pct"> & {
+export type VetoPreviewInput = Omit<VetoPreviewRequest, "max_industry_weight" | "single_risk_1r_budget_rate"> & {
 	readonly max_industry_weight?: number | undefined;
-	readonly single_risk_1r_budget_pct?: number | undefined;
+	readonly single_risk_1r_budget_rate?: number | undefined;
 };
 
 export interface FormatPlanProgressInput {
@@ -115,13 +120,13 @@ export async function listSignalPlans(
 
 export async function upsertSignalPlan(body: UpsertSignalPlanInput): Promise<SignalPlanDetailResponse> {
 	return apiClient.post("/api/v1/portfolio/signal-plans", {
-		body: { status: "pending", ...body } as UpsertSignalPlanBody,
+		body: { status: "pending", ...body } as UpsertSignalPlanRequest,
 	});
 }
 
 export async function confirmSignalPlanLeg(
 	planId: string,
-	body: ConfirmSignalPlanLegBody,
+	body: ConfirmSignalPlanLegRequest,
 ): Promise<SignalPlanDetailResponse> {
 	return apiClient.post("/api/v1/portfolio/signal-plans/{plan_id}/confirm", {
 		params: { path: { plan_id: planId } },
@@ -139,9 +144,13 @@ export async function bookSignalPlanLeg(
 	planId: string,
 	body?: BookSignalPlanLegInput,
 ): Promise<BookSignalPlanLegResponse> {
+	const { idempotency_key: idempotencyKey, ...rest } = body ?? {};
 	return apiClient.post("/api/v1/portfolio/signal-plans/{plan_id}/book", {
-		params: { path: { plan_id: planId } },
-		body: body ? ({ fees: 0, tax: 0, note: "", ...body } as BookSignalPlanLegBody) : null,
+		params: {
+			path: { plan_id: planId },
+			...(idempotencyKey ? { header: { "Idempotency-Key": idempotencyKey } } : {}),
+		},
+		body: body ? ({ fees: 0, tax: 0, note: "", ...rest } as BookSignalPlanLegRequest) : null,
 	});
 }
 
@@ -149,9 +158,13 @@ export async function undoLastSignalPlanLeg(
 	planId: string,
 	body?: UndoLastSignalPlanLegInput,
 ): Promise<UndoLastSignalPlanLegResponse> {
+	const { idempotency_key: idempotencyKey, ...rest } = body ?? {};
 	return apiClient.post("/api/v1/portfolio/signal-plans/{plan_id}/undo-last-leg", {
-		params: { path: { plan_id: planId } },
-		body: body ? ({ actor: "trader", note: "", ...body } as UndoLastSignalPlanLegBody) : null,
+		params: {
+			path: { plan_id: planId },
+			...(idempotencyKey ? { header: { "Idempotency-Key": idempotencyKey } } : {}),
+		},
+		body: body ? ({ actor: "trader", note: "", ...rest } as UndoLastSignalPlanLegRequest) : null,
 	});
 }
 
@@ -167,7 +180,7 @@ export async function unvetoSignalPlan(planId: string): Promise<SignalPlanDetail
 	});
 }
 
-export async function deleteSignalPlan(planId: string): Promise<boolean> {
+export async function deleteSignalPlan(planId: string): Promise<DeleteReceipt> {
 	return apiClient.delete("/api/v1/portfolio/signal-plans/{plan_id}", {
 		params: { path: { plan_id: planId } },
 	});
@@ -175,13 +188,13 @@ export async function deleteSignalPlan(planId: string): Promise<boolean> {
 
 export async function batchSimulateSignals(body: BatchSimulateInput): Promise<BatchSimulateResponse> {
 	return apiClient.post("/api/v1/portfolio/signals/batch-simulate", {
-		body: { max_industry_weight: 0.3, single_risk_1r_budget_pct: 0.01, ...body } as BatchSimulateBody,
+		body: { max_industry_weight: 0.3, single_risk_1r_budget_rate: 0.01, ...body } as BatchSimulateRequest,
 	});
 }
 
 export async function previewSignalVeto(body: VetoPreviewInput): Promise<VetoPreviewResponse> {
-	return apiClient.post("/api/v1/portfolio/signals/veto-preview", {
-		body: { max_industry_weight: 0.3, single_risk_1r_budget_pct: 0.01, ...body } as VetoPreviewBody,
+	return apiClient.post("/api/v1/portfolio/signals/veto/preview", {
+		body: { max_industry_weight: 0.3, single_risk_1r_budget_rate: 0.01, ...body } as VetoPreviewRequest,
 	});
 }
 
@@ -200,6 +213,6 @@ export async function listOrderDraftBatches(
 	return data.batches;
 }
 
-export async function saveOrderDraftBatch(body: SaveOrderDraftBatchBody): Promise<OrderDraftBatchResponse> {
+export async function saveOrderDraftBatch(body: SaveOrderDraftBatchRequest): Promise<OrderDraftBatchResponse> {
 	return apiClient.post("/api/v1/portfolio/order-draft-batches", { body });
 }

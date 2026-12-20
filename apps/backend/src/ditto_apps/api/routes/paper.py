@@ -52,24 +52,30 @@ from ditto_application.queries.portfolio_history import (
 from ditto_application.queries.strategy_signal_suggestions import (
     StrategySignalSuggestionQuery,
 )
-from fastapi import APIRouter, Path, Query, status
+from ditto_kernel.query_clock import QueryPhase
+from fastapi import APIRouter, Header, Path, Query, status
 
 from ditto_apps.api.errors import (
     ConflictError,
     NotFoundError,
     UnprocessableEntityError,
 )
+from ditto_apps.api.query_clock import (
+    clock_daily_end_bound,
+    clock_to_close_cutoff,
+    clock_to_shanghai_cutoff,
+)
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.paper import (
-    CreatePaperAccountBody,
-    CreatePaperSessionBody,
-    OperatePaperOrderBody,
+    CreatePaperAccountRequest,
+    CreatePaperSessionRequest,
+    OperatePaperOrderRequest,
     PaperAccountCatalogResponse,
     PaperAccountLedgerResponse,
     PaperAccountReceiptResponse,
-    PaperAutoFollowBody,
+    PaperAutoFollowRequest,
     PaperAutoFollowResponse,
-    PaperAutoFollowRunBody,
+    PaperAutoFollowRunRequest,
     PaperAutoFollowRunResponse,
     PaperExecutionReceiptResponse,
     PaperHistoryQueryParams,
@@ -81,12 +87,10 @@ from ditto_apps.models.paper import (
     PaperSessionReadResponse,
     PaperSessionResponse,
     PaperSignalSuggestionsResponse,
-    PausePaperSessionBody,
-    ReconcilePaperSessionBody,
-    RecoverPaperSessionBody,
+    PausePaperSessionRequest,
 )
 
-router = APIRouter(prefix="/paper", tags=["paper"])
+router = APIRouter(prefix="/portfolio/paper", tags=["portfolio"])
 
 
 def _raise_error(exc: Exception) -> Never:
@@ -113,12 +117,15 @@ def _raise_error(exc: Exception) -> Never:
     "/accounts",
     response_model=APIResponse[PaperAccountReceiptResponse],
     status_code=status.HTTP_201_CREATED,
-    operation_id="paper_create_account",
+    operation_id="portfolio_create_paper_account",
 )
 @inject
 async def create_paper_account(
-    body: CreatePaperAccountBody,
+    body: CreatePaperAccountRequest,
     handler: Annotated[CreatePaperAccountHandler, FromComponent()],
+    idempotency_key: Annotated[
+        str, Header(alias="Idempotency-Key", min_length=1, max_length=256)
+    ],
 ) -> APIResponse[PaperAccountReceiptResponse]:
     """Create or replay a PAPER account with immutable opening cash."""
     try:
@@ -130,7 +137,7 @@ async def create_paper_account(
                 opened_at=body.opened_at,
                 trade_date=body.trade_date.isoformat(),
                 initial_cash=body.initial_cash,
-                idempotency_key=body.idempotency_key,
+                idempotency_key=idempotency_key,
                 currency=body.currency,
             ),
         )
@@ -142,32 +149,37 @@ async def create_paper_account(
 @router.get(
     "/accounts/{account_id}/ledger",
     response_model=APIResponse[PaperAccountLedgerResponse],
-    operation_id="paper_get_account_ledger",
+    operation_id="portfolio_get_paper_account_ledger",
 )
 @inject
 async def get_paper_account_ledger(
     account_id: Annotated[str, Path(min_length=1)],
-    as_of: Annotated[date, Query()],
+    as_of_date: Annotated[date, Query()],
     query: Annotated[AccountLedgerQuery, FromComponent()],
+    phase: Annotated[QueryPhase, Query()] = "POST_CLOSE",
     recorded_through: Annotated[datetime | None, Query()] = None,
 ) -> APIResponse[PaperAccountLedgerResponse]:
     """Rebuild one exact PAPER account ledger at the requested date."""
+    effective_as_of = clock_daily_end_bound(as_of_date, phase).isoformat()
     try:
         result = await asyncio.to_thread(
             query.get_paper,
             account_id=account_id,
-            as_of=as_of.isoformat(),
+            as_of=effective_as_of,
             recorded_through=recorded_through,
         )
     except AppQueryError as exc:
         _raise_error(exc)
-    return APIResponse(data=PaperAccountLedgerResponse.model_validate(result))
+    return APIResponse(
+        data=PaperAccountLedgerResponse.model_validate(result),
+        read_semantics="pit_asof",
+    )
 
 
 @router.get(
     "/accounts/{account_id}/history",
     response_model=APIResponse[PaperHistoryResponse],
-    operation_id="paper_get_account_history",
+    operation_id="portfolio_get_paper_account_history",
 )
 @inject
 async def get_paper_account_history(
@@ -176,11 +188,15 @@ async def get_paper_account_history(
     account_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[PaperHistoryResponse]:
     """Replay one session-bound PAPER revision into a return series."""
+    cutoff = (
+        clock_to_shanghai_cutoff(params.as_of_date or params.end_date, params.phase)
+        if params.as_of_date is not None or params.phase == "PRE_OPEN"
+        else None
+    )
     try:
         if (
             params.session_id is not None
-            and params.knowledge_cutoff is not None
-            and params.publication_cutoff is not None
+            and cutoff is not None
             and params.data_version_ids is not None
             and params.ledger_event_count is not None
             and params.ledger_hash is not None
@@ -192,8 +208,8 @@ async def get_paper_account_history(
                     session_id=params.session_id,
                     start_date=params.start_date.isoformat(),
                     end_date=params.end_date.isoformat(),
-                    knowledge_cutoff=params.knowledge_cutoff,
-                    publication_cutoff=params.publication_cutoff,
+                    knowledge_cutoff=cutoff,
+                    publication_cutoff=cutoff,
                     data_version_ids=tuple(params.data_version_ids),
                     ledger_event_count=params.ledger_event_count,
                     ledger_hash=params.ledger_hash,
@@ -207,8 +223,8 @@ async def get_paper_account_history(
                     start_date=params.start_date.isoformat(),
                     end_date=params.end_date.isoformat(),
                     session_id=params.session_id,
-                    knowledge_cutoff=params.knowledge_cutoff,
-                    publication_cutoff=params.publication_cutoff,
+                    knowledge_cutoff=cutoff,
+                    publication_cutoff=cutoff,
                     data_version_ids=(
                         tuple(params.data_version_ids)
                         if params.data_version_ids is not None
@@ -230,13 +246,16 @@ async def get_paper_account_history(
             if isinstance(exc, AppQueryError)
             else "PAPER_HISTORY_INVALID",
         ) from exc
-    return APIResponse(data=PaperHistoryResponse.model_validate(result))
+    return APIResponse(
+        data=PaperHistoryResponse.model_validate(result),
+        read_semantics="pit_asof",
+    )
 
 
 @router.get(
     "/accounts",
     response_model=APIResponse[PaperAccountCatalogResponse],
-    operation_id="paper_list_accounts",
+    operation_id="portfolio_list_paper_accounts",
 )
 @inject
 async def list_paper_accounts(
@@ -246,13 +265,14 @@ async def list_paper_accounts(
     accounts = await asyncio.to_thread(query.list)
     return APIResponse(
         data=PaperAccountCatalogResponse.model_validate({"accounts": accounts}),
+        read_semantics="latest_available",
     )
 
 
 @router.get(
     "/accounts/{account_id}/sessions",
     response_model=APIResponse[PaperSessionCatalogResponse],
-    operation_id="paper_list_account_sessions",
+    operation_id="portfolio_list_paper_account_sessions",
 )
 @inject
 async def list_paper_account_sessions(
@@ -263,13 +283,14 @@ async def list_paper_account_sessions(
     sessions = await asyncio.to_thread(query.list, account_id)
     return APIResponse(
         data=PaperSessionCatalogResponse.model_validate({"sessions": sessions}),
+        read_semantics="latest_available",
     )
 
 
 @router.get(
     "/accounts/{account_id}/auto-follow",
     response_model=APIResponse[PaperAutoFollowResponse],
-    operation_id="paper_get_auto_follow",
+    operation_id="portfolio_get_paper_auto_follow",
 )
 @inject
 async def get_paper_auto_follow(
@@ -291,7 +312,8 @@ async def get_paper_auto_follow(
                 price_mode="next_open",
                 slippage_bps=2.0,
                 updated_at=None,
-            )
+            ),
+            read_semantics="latest_available",
         )
     portfolio_id = (
         binding.strategy_id.removeprefix("portfolio:")
@@ -307,19 +329,20 @@ async def get_paper_auto_follow(
             price_mode=binding.price_mode,
             slippage_bps=binding.slippage_bps,
             updated_at=binding.updated_at,
-        )
+        ),
+        read_semantics="latest_available",
     )
 
 
 @router.put(
     "/accounts/{account_id}/auto-follow",
     response_model=APIResponse[PaperAutoFollowResponse],
-    operation_id="paper_configure_auto_follow",
+    operation_id="portfolio_configure_paper_auto_follow",
 )
 @inject
 async def configure_paper_auto_follow(
     account_id: Annotated[str, Path(min_length=1)],
-    body: PaperAutoFollowBody,
+    body: PaperAutoFollowRequest,
     automation: Annotated[Wave2EodSignalAutomation, FromComponent()],
 ) -> APIResponse[PaperAutoFollowResponse]:
     """Bind or toggle mechanical Wave 2 auto-follow for one PAPER account."""
@@ -360,12 +383,12 @@ async def configure_paper_auto_follow(
 @router.post(
     "/accounts/{account_id}/auto-follow/run",
     response_model=APIResponse[PaperAutoFollowRunResponse],
-    operation_id="paper_run_auto_follow",
+    operation_id="portfolio_run_paper_auto_follow",
 )
 @inject
 async def run_paper_auto_follow(
     account_id: Annotated[str, Path(min_length=1)],
-    body: PaperAutoFollowRunBody,
+    body: PaperAutoFollowRunRequest,
     automation: Annotated[Wave2EodSignalAutomation, FromComponent()],
 ) -> APIResponse[PaperAutoFollowRunResponse]:
     """Deterministically execute due target signals for one auto-follow account."""
@@ -390,12 +413,15 @@ async def run_paper_auto_follow(
     "/sessions",
     response_model=APIResponse[PaperSessionCommandResponse],
     status_code=status.HTTP_201_CREATED,
-    operation_id="paper_create_session",
+    operation_id="portfolio_create_paper_session",
 )
 @inject
 async def create_paper_session(
-    body: CreatePaperSessionBody,
+    body: CreatePaperSessionRequest,
     handler: Annotated[PaperSessionCommandHandler, FromComponent()],
+    idempotency_key: Annotated[
+        str | None, Header(alias="Idempotency-Key", min_length=1, max_length=256)
+    ] = None,
 ) -> APIResponse[PaperSessionCommandResponse]:
     """Create and optionally start one formal paper session."""
     try:
@@ -403,20 +429,20 @@ async def create_paper_session(
         if (
             body.session_id is None
             or body.strategy_id is None
-            or body.idempotency_key is None
+            or idempotency_key is None
         ):
-            session_id, strategy_id, idempotency_key = await asyncio.to_thread(
+            session_id, strategy_id, resolved_key = await asyncio.to_thread(
                 handler.resolve_session_defaults,
                 account_id=body.account_id,
                 trade_date=trade_date_s,
                 session_id=body.session_id,
                 strategy_id=body.strategy_id,
-                idempotency_key=body.idempotency_key,
+                idempotency_key=idempotency_key,
             )
         else:
             session_id = body.session_id
             strategy_id = body.strategy_id
-            idempotency_key = body.idempotency_key
+            resolved_key = idempotency_key
         receipt = await asyncio.to_thread(
             handler.create,
             CreatePaperSessionCommand(
@@ -424,7 +450,7 @@ async def create_paper_session(
                 account_id=body.account_id,
                 strategy_id=strategy_id,
                 trade_date=trade_date_s,
-                idempotency_key=idempotency_key,
+                idempotency_key=resolved_key,
             ),
         )
         if body.start_immediately:
@@ -432,7 +458,7 @@ async def create_paper_session(
                 handler.start,
                 StartPaperSessionCommand(
                     session_id=session_id,
-                    idempotency_key=f"{idempotency_key}:start",
+                    idempotency_key=f"{resolved_key}:start",
                 ),
             )
     except (AppCommandError, ValueError) as exc:
@@ -443,7 +469,7 @@ async def create_paper_session(
 @router.get(
     "/sessions/{session_id}",
     response_model=APIResponse[PaperSessionReadResponse],
-    operation_id="paper_get_session",
+    operation_id="portfolio_get_paper_session",
 )
 @inject
 async def get_paper_session(
@@ -460,6 +486,7 @@ async def get_paper_session(
         for execution in result.executions
     )
     return APIResponse(
+        read_semantics="latest_available",
         data=PaperSessionReadResponse(
             session=PaperSessionResponse.model_validate(result.session),
             executions=executions,
@@ -468,14 +495,14 @@ async def get_paper_session(
                 if result.latest_reconciliation is not None
                 else None
             ),
-        )
+        ),
     )
 
 
 @router.get(
     "/sessions/{session_id}/signal-suggestions",
     response_model=APIResponse[PaperSignalSuggestionsResponse],
-    operation_id="paper_get_session_signal_suggestions",
+    operation_id="portfolio_get_paper_session_signal_suggestions",
 )
 @inject
 async def get_paper_session_signal_suggestions(
@@ -492,25 +519,30 @@ async def get_paper_session_signal_suggestions(
         )
     except (AppQueryError, AppConflictError) as exc:
         _raise_error(exc)
-    # 与既有读路由同构：from_attributes 直接从冻结 read model 校验构造。
-    return APIResponse(data=PaperSignalSuggestionsResponse.model_validate(result))
+    return APIResponse(
+        data=PaperSignalSuggestionsResponse.model_validate(result),
+        read_semantics="pit_asof",
+    )
 
 
 @router.post(
     "/sessions/{session_id}/orders",
     response_model=APIResponse[PaperExecutionReceiptResponse],
     status_code=status.HTTP_201_CREATED,
-    operation_id="paper_operate_order",
+    operation_id="portfolio_operate_paper_order",
 )
 @inject
 async def operate_paper_order(
-    body: OperatePaperOrderBody,
+    body: OperatePaperOrderRequest,
     process: Annotated[OperatePaperSession, FromComponent()],
     session_id: Annotated[str, Path(min_length=1)],
+    idempotency_key: Annotated[
+        str, Header(alias="Idempotency-Key", min_length=1, max_length=256)
+    ],
 ) -> APIResponse[PaperExecutionReceiptResponse]:
     """Execute or replay one complete deterministic paper-order input."""
     try:
-        command = _operate_command(session_id, body)
+        command = _operate_command(session_id, body, idempotency_key=idempotency_key)
         receipt = await asyncio.to_thread(process.execute, command)
     except (AppCommandError, AppProcessError, ValueError) as exc:
         _raise_error(exc)
@@ -525,13 +557,16 @@ async def operate_paper_order(
 @router.post(
     "/sessions/{session_id}/pause",
     response_model=APIResponse[PaperSessionCommandResponse],
-    operation_id="paper_pause_session",
+    operation_id="portfolio_pause_paper_session",
 )
 @inject
 async def pause_paper_session(
-    body: PausePaperSessionBody,
+    body: PausePaperSessionRequest,
     handler: Annotated[PaperSessionCommandHandler, FromComponent()],
     session_id: Annotated[str, Path(min_length=1)],
+    idempotency_key: Annotated[
+        str, Header(alias="Idempotency-Key", min_length=1, max_length=256)
+    ],
 ) -> APIResponse[PaperSessionCommandResponse]:
     """Pause or replay one formal paper session transition."""
     try:
@@ -539,7 +574,7 @@ async def pause_paper_session(
             handler.pause,
             PausePaperSessionCommand(
                 session_id=session_id,
-                idempotency_key=body.idempotency_key,
+                idempotency_key=idempotency_key,
                 reason=body.reason,
             ),
         )
@@ -551,13 +586,15 @@ async def pause_paper_session(
 @router.post(
     "/sessions/{session_id}/reconcile",
     response_model=APIResponse[PaperReconciliationResponse],
-    operation_id="paper_reconcile_session",
+    operation_id="portfolio_reconcile_paper_session",
 )
 @inject
 async def reconcile_paper_session(
-    body: ReconcilePaperSessionBody,
     handler: Annotated[PaperSessionCommandHandler, FromComponent()],
     session_id: Annotated[str, Path(min_length=1)],
+    idempotency_key: Annotated[
+        str, Header(alias="Idempotency-Key", min_length=1, max_length=256)
+    ],
 ) -> APIResponse[PaperReconciliationResponse]:
     """Create or replay a fill-to-ledger EOD checksum."""
     try:
@@ -565,7 +602,7 @@ async def reconcile_paper_session(
             handler.reconcile,
             ReconcilePaperSessionCommand(
                 session_id=session_id,
-                idempotency_key=body.idempotency_key,
+                idempotency_key=idempotency_key,
             ),
         )
     except AppCommandError as exc:
@@ -576,13 +613,15 @@ async def reconcile_paper_session(
 @router.post(
     "/sessions/{session_id}/recover",
     response_model=APIResponse[PaperRecoverResponse],
-    operation_id="paper_recover_session",
+    operation_id="portfolio_recover_paper_session",
 )
 @inject
 async def recover_paper_session(
-    body: RecoverPaperSessionBody,
     process: Annotated[OperatePaperSession, FromComponent()],
     session_id: Annotated[str, Path(min_length=1)],
+    idempotency_key: Annotated[
+        str, Header(alias="Idempotency-Key", min_length=1, max_length=256)
+    ],
 ) -> APIResponse[PaperRecoverResponse]:
     """Repair ledger markers after an interrupted paper operation."""
     try:
@@ -591,7 +630,7 @@ async def recover_paper_session(
         _raise_error(exc)
     return APIResponse(
         data=PaperRecoverResponse(
-            idempotency_key=body.idempotency_key,
+            idempotency_key=idempotency_key,
             recovered_execution_count=len(recovered),
         )
     )
@@ -599,11 +638,13 @@ async def recover_paper_session(
 
 def _operate_command(
     session_id: str,
-    body: OperatePaperOrderBody,
+    body: OperatePaperOrderRequest,
+    *,
+    idempotency_key: str,
 ) -> OperatePaperOrderCommand:
     return OperatePaperOrderCommand(
         session_id=session_id,
-        idempotency_key=body.idempotency_key,
+        idempotency_key=idempotency_key,
         order_id=body.order_id,
         instrument_id=body.instrument_id,
         side=body.side,
@@ -619,7 +660,9 @@ def _operate_command(
             source=body.market.source,
             source_snapshot_id=body.market.source_snapshot_id,
             observed_at=body.market.observed_at,
-            publication_cutoff=body.market.publication_cutoff,
+            publication_cutoff=clock_to_close_cutoff(
+                body.market.as_of_date, body.market.phase
+            ),
             open=body.market.open,
             high=body.market.high,
             low=body.market.low,
@@ -643,7 +686,7 @@ def _operate_command(
             board_segment=body.rules.board_segment,
             lifecycle_state=body.rules.lifecycle_state,
             settlement_cycle=body.rules.settlement_cycle,
-            price_limit_pct=body.rules.price_limit_pct,
+            price_limit_pct=body.rules.price_limit_rate,
             order_types_supported=tuple(body.rules.order_types_supported),
             max_limit_order_quantity=body.rules.max_limit_order_quantity,
             max_market_order_quantity=body.rules.max_market_order_quantity,

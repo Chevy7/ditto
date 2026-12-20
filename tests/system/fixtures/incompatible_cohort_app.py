@@ -45,7 +45,7 @@ async def readyz() -> dict[str, str]:
     return {"status": "ready"}
 
 
-@app.get("/api/v1/status")
+@app.get("/api/v1/system/status")
 async def status() -> dict[str, object]:
     return {
         "status": "running",

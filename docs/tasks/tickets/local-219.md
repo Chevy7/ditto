@@ -1,14 +1,14 @@
 # local-219 · Phase G3：Pre-`v0.1.0` `/api/v1` 接口契约一次性净化（44 个零消费端点清退、Google AIP-140 量纲统一、URL 资源树去版本化、RFC 9457 错误明细与统一 `Idempotency-Key`）
 
 - 本地 ID：`local-219`
-- 状态：`ready-for-agent`
-- 标签：`ready-for-agent`
-- 负责人：未认领
+- 状态：`in-review`（G3A/G3B/G3C 及三轴评审修复已全部完成，准备合入 `main`；待维护者最终确认后统一执行本机服务发布与升级）
+- 标签：`in-review`
+- 负责人：Antigravity（`feat/local-219-phase-g3`）
 - 父票：无（全栈命名、Schema、API 与架构治理 Phase G3，卡在 `v0.1.0` 首次打 Tag 与 [local-202](local-202.md) `Stage S2` 前端大重构之前）
 - 权威规范：[全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [OpenAPI 契约与兼容性](../../../contracts/openapi/README.md)
-- 关联：[contracts/AGENTS.md](../../../contracts/AGENTS.md) · [local-218](local-218.md)（上游） · [local-202](local-202.md)（下游 `Stage S2`） · [local-203](local-203.md) · [local-204](local-204.md)
-- Blocked by：[local-218](local-218.md)
-- 创建：2026-12-19 · 更新：2026-12-19
+- 关联：[contracts/AGENTS.md](../../../contracts/AGENTS.md) · [local-218](local-218.md)（上游，已于 PR #85 `f720cbe7a` 合入） · [local-202](local-202.md)（下游 `Stage S2`） · [local-203](local-203.md) · [local-204](local-204.md)
+- Blocked by：无（前置 [local-218](local-218.md) 代码已于 PR #85 `f720cbe7a` 合入 `main`）
+- 创建：2026-12-19 · 更新：2026-12-21（G3A/G3B/G3C 实现、永久守门测试与三轴评审修复完成，准备合入）
 - GitHub 同步：无
 
 ## Problem Statement
@@ -132,3 +132,14 @@
 | **`G3A` · 44 个零消费端点、僵尸 `src/types` 清退与 `GET /` 修复** | 1. 修复 `portfolio-comparison.ts` 切向 5 积木策略接口；下线 `routes/strategy.py` 及全部 44 个零消费 `/api/v1/*` 端点与孤儿 DTO<br>2. 删除 `apps/web/src/types/`（2,590 行）、旧 v1 策略前端文件以及零消费的 `preserveExactJson` 与 SSE 传输/生成桩<br>3. 从 OpenAPI 移除 `GET /`（保留静态 SPA 托管），为 `/healthz`、`/readyz` 补 `"system"` tag 并隐藏空 `"debug"` tag | - `contracts/openapi/v1.json` 操作数由 255 精简至 ~210 个 100% 活跃操作<br>- `apps/web/src/types/` 彻底清空；单进程 `ditto serve` 访问 `/` 与 `/api/v1/system/status` 零契约冲突<br>- `task check-contract` + `task web-ci` 全绿 |
 | **`G3B` · AIP-140 量纲后缀、身份 `(instrument_id, ticker)` 与 DTO 命名统一** | 1. 清空紧随前批已消费的 `approved-breaks.yaml`；将全契约金融比例字段统一为 `0..1` 小数 `*_rate`/`*_ratio`/`*_weight`/`*_yield`（消除 `change_pct` 与 `breadth_min_pct` 100× 碰撞），信号计划与 `1R` 金额统一为 `Decimal` 字符串<br>2. 全接口将 `ts_code`/`standard_ticker`/`instrument_code` 统一为 `instrument_id` + `ticker`，基准统一为 `benchmark_code`<br>3. 请求/响应 DTO 统一正名为 `*Request`/`*Response`（去 `V2`/`V3`、`tuple` 改 `list`）并同步前端适配器 | - `v1.json` 中 `ts_code`、`*Body`、`*V2*`/`*V3*`、`APIResponse_tuple_*` 出现次数全部 `== 0`；除 `progress_pct` 外 `*_pct` 出现次数 `== 0`<br>- 自选、实时盘口、策略配置与风险页比例数值端到端核验零 100× 偏差 |
 | **`G3C` · URL 资源树正交去版本化、`QueryClock`、RFC 9457 `422` 与 `Idempotency-Key` 收口** | 1. 折叠 `/strategies/v3/specs -> /strategies`、`/strategies/v3/portfolios -> /strategy-portfolios`；合并 `/market`+`/markets -> /markets` 与 `/instruments/{id}/*`；合并手工账户三前缀至 `/portfolio/accounts/{id}/*` 与 `/portfolio/reviews/*`；统一 `/preview`、`GET` 单读、`201`/`202`/`DeleteReceipt` 与 `<tag>_*` `operationId`<br>2. 为全部 PIT 读取端点补齐 `QueryClockParams(as_of_date, phase)` 与非空 `read_semantics`<br>3. 升级 `ErrorResponse` 输出 RFC 9457 `422` `errors[{pointer, code, detail}]`、全分支 `SCREAMING_SNAKE_CASE` `error_code`、声明 `X-Request-ID`/`X-Trace-ID`；写幂等统一至 HTTP `Idempotency-Key` Header；上线 `test_openapi_naming_and_aip140_standards.py` 永久契约守门测试 | - `test_openapi_naming_and_aip140_standards.py` 100% 绿灯锁死契约规范<br>- `422` 请求实测返回精确 JSON Pointer `errors` 且前端 `ApiError` 捕获字段明细与 `requestId`<br>- `task check-contract`、`task test-system`、`task verify-push -- --full` 全绿，正式解锁 [local-202](local-202.md) `Stage S2` |
+
+### 实施与交接记录（2026-12-21）
+
+- **分支与基线**：`feat/local-219-phase-g3`（基于 `origin/main` `f720cbe7a`）
+- **契约量化收敛结果**：
+  - `contracts/openapi/v1.json`：路径 **217 → 174**（-43）、操作 **255 → 208**（-47，清退 46 个零消费端点 + 移除 `GET /` 公开契约）、Schema **901 → 768**（-133）。
+  - 永久守门测试 `apps/backend/tests/contract/test_openapi_naming_and_aip140_standards.py` 已接入 `Taskfile.yml` `contract-conformance`：`v1.json` 中 `/v2/`/`/v3/`、`ts_code`、`*Body`/`*V2*`/`*V3*`、`APIResponse_tuple_*` 及除 `progress_pct` 外的 `*_pct` 均为 `0`，RFC 9457 `422` `errors[{pointer, code, detail}]`、`Retry-After` 与 `X-Request-ID`/`X-Trace-ID` 响应头运行时核验通过。
+  - `contracts/openapi/approved-breaks.yaml` 已精确核销相对 `origin/main` 的全部 1,131 条 `oasdiff` breaking 变更（0 漏登、0 过期；下个落地 PR 需按 `contracts/openapi/README.md` 规则清空）。
+- **三轴预审（Standards / Spec / Adversarial Correctness）修复**：
+  - 修正实时盘口竞价 `open_change_rate` 遗漏 `pct_to_rate` 缩放、`PRE_OPEN` `phase` 在 8 条路由未生效、`strategy_portfolios` 缺省 `read_semantics`、Paper `POST_CLOSE` 15:00 CST 收盘截止语义（拆出 `clock_to_close_cutoff`）、`capital-profile` 366 天窗口与 `PRE_OPEN` 倒挂窗口 fail-closed、Paper 历史 `PRE_OPEN` 截止透传、指标/ETF 净值 `start_date > end_date` 校验、`PledgeProfileRow.pledge_ratio` 0..1 收紧、`benchmark_return` 0..1 归一化、`import-csv` 可选 `Idempotency-Key` Header、`unit_normalization.py` 公开模块命名与去重，并补齐 7 项专项回归单测（`test_local_219_correctness_regressions_unit.py`）。
+- **后续动作**：合入 `main` 后，等待维护者最终确认再统一执行本机 `org.ditto.workstation` 升级、`workstation.sqlite` `v6` 迁移签收及 `local-218`/`local-219` 票据归档核销。

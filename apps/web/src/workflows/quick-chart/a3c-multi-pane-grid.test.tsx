@@ -85,7 +85,7 @@ describe("Stage A3C Ultra-Compact 28px Density & 2x2 Linked Multi-Pane Chart Gri
 					},
 				}),
 			),
-			http.get("/api/v1/metadata/instruments", () =>
+			http.get("/api/v1/instruments", () =>
 				HttpResponse.json({
 					data: [
 						{

@@ -53,11 +53,11 @@ describe("Phase 3 portfolio API adapters (signals-v2, review-cockpit, risk-v2)",
 
 		const sized = await sizePreTrade1R({
 			total_capital: 200_000,
-			risk_pct: 0.01,
+			risk_rate: 0.01,
 			entry_price: 20,
 			stop_price: 18,
 			max_position_weight: 0.25,
-			instrument_code: "688001.SH",
+			ticker: "688001.SH",
 		});
 		expect(sized.is_star_board).toBe(true);
 		expect(sized.lot_step).toBe(200);
@@ -67,7 +67,7 @@ describe("Phase 3 portfolio API adapters (signals-v2, review-cockpit, risk-v2)",
 			strategy_id: "strat-1",
 			signal_date: "2026-10-15",
 			instrument_id: 1000001,
-			ts_code: "600519.SH",
+			ticker: "600519.SH",
 			direction: "buy",
 			signal_weight: 0.2,
 			reference_price: 1520,
@@ -101,7 +101,7 @@ describe("Phase 3 portfolio API adapters (signals-v2, review-cockpit, risk-v2)",
 	it("covers all query branches of review-cockpit endpoints and query keys", async () => {
 		const seenUrls: string[] = [];
 		server.use(
-			http.get("/api/v1/portfolio/review/cockpit", ({ request }) => {
+			http.get("/api/v1/portfolio/reviews/cockpit", ({ request }) => {
 				seenUrls.push(request.url);
 				return HttpResponse.json({
 					data: {
@@ -167,7 +167,7 @@ describe("Phase 3 portfolio API adapters (signals-v2, review-cockpit, risk-v2)",
 					},
 				});
 			}),
-			http.get("/api/v1/portfolio/review/trades", ({ request }) => {
+			http.get("/api/v1/portfolio/reviews/trades", ({ request }) => {
 				seenUrls.push(request.url);
 				return HttpResponse.json({
 					data: {
@@ -233,24 +233,24 @@ describe("Phase 3 portfolio API adapters (signals-v2, review-cockpit, risk-v2)",
 						account_id: "manual-a",
 						account_state: "ready",
 						total_equity: 248_000,
-						cash_weight_pct: 20,
+						cash_weight: 0.2,
 						position_count: 2,
-						top1_weight_pct: 40,
-						top3_weight_pct: 80,
-						top5_weight_pct: 80,
+						top1_weight: 0.4,
+						top3_weight: 0.8,
+						top5_weight: 0.8,
 						hhi: 0.32,
-						var_95_daily_pct: 1.9,
-						annualized_volatility_pct: 18,
-						max_drawdown_pct: -5,
-						realized_account_max_drawdown: -3.5,
+						var_95_daily_rate: 0.019,
+						annualized_volatility_rate: 0.18,
+						max_drawdown_rate: -0.05,
+						realized_account_max_drawdown_rate: -0.035,
 						realized_account_observation_days: 45,
 						current_holdings_simulated_120d_risk: {
 							label: "120d_current_holdings_simulation",
 							window_days: 120,
 							sample_days: 120,
-							max_drawdown_pct: -5,
-							annualized_volatility_pct: 18,
-							var_95_daily_pct: 1.9,
+							max_drawdown_rate: -0.05,
+							annualized_volatility_rate: 0.18,
+							var_95_daily_rate: 0.019,
 						},
 						industry_exposures: [],
 						market_cap_exposures: [],

@@ -84,12 +84,12 @@ const MOCK_NETTED: StrategyPortfolioNettedSignalsResponse = {
 	saved_turnover: 0.16,
 	netting_saved_cny: 160_000,
 	netting_saved_cost_cny: 160,
-	netting_efficiency_pct: 38.1,
+	netting_efficiency_ratio: 0.381,
 	items: [
 		{
 			signal_id: "sig-1",
 			instrument_id: 1,
-			ts_code: "600519.SH",
+			ticker: "600519.SH",
 			name: "贵州茅台",
 			direction: "buy",
 			target_weight: 0.12,
@@ -105,7 +105,7 @@ const MOCK_NETTED: StrategyPortfolioNettedSignalsResponse = {
 	symbol_details: [
 		{
 			instrument_id: 1,
-			ts_code: "600519.SH",
+			ticker: "600519.SH",
 			name: "贵州茅台",
 			current_net_weight: 0.08,
 			target_net_weight: 0.12,
@@ -148,21 +148,19 @@ describe("strategy-portfolios API adapter (through real apiClient + MSW)", () =>
 		let capturedNettedBody: Record<string, unknown> | null = null;
 
 		server.use(
-			http.get("*/api/v1/strategies/v3/portfolios", ({ request }) => {
+			http.get("*/api/v1/strategy-portfolios", ({ request }) => {
 				capturedStatus = new URL(request.url).searchParams.get("status");
 				return HttpResponse.json({ data: { portfolios: [MOCK_PORTFOLIO] } });
 			}),
-			http.post("*/api/v1/strategies/v3/portfolios", () =>
-				HttpResponse.json({ data: MOCK_PORTFOLIO }, { status: 201 }),
-			),
-			http.get("*/api/v1/strategies/v3/portfolios/:portfolioId", () => HttpResponse.json({ data: MOCK_PORTFOLIO })),
-			http.put("*/api/v1/strategies/v3/portfolios/:portfolioId", () =>
+			http.post("*/api/v1/strategy-portfolios", () => HttpResponse.json({ data: MOCK_PORTFOLIO }, { status: 201 })),
+			http.get("*/api/v1/strategy-portfolios/:portfolioId", () => HttpResponse.json({ data: MOCK_PORTFOLIO })),
+			http.put("*/api/v1/strategy-portfolios/:portfolioId", () =>
 				HttpResponse.json({ data: { ...MOCK_PORTFOLIO, name: "更新后组合" } }),
 			),
-			http.delete("*/api/v1/strategies/v3/portfolios/:portfolioId", ({ params }) =>
+			http.delete("*/api/v1/strategy-portfolios/:portfolioId", ({ params }) =>
 				HttpResponse.json({ data: { portfolio_id: String(params["portfolioId"]), deleted: true } }),
 			),
-			http.get("*/api/v1/strategies/v3/portfolios/:portfolioId/analytics", ({ request }) => {
+			http.get("*/api/v1/strategy-portfolios/:portfolioId/analytics", ({ request }) => {
 				const sp = new URL(request.url).searchParams;
 				capturedAnalyticsQuery = {
 					as_of_date: sp.get("as_of_date"),
@@ -171,7 +169,7 @@ describe("strategy-portfolios API adapter (through real apiClient + MSW)", () =>
 				};
 				return HttpResponse.json({ data: MOCK_ANALYTICS });
 			}),
-			http.post("*/api/v1/strategies/v3/portfolios/:portfolioId/netted-signals", async ({ request }) => {
+			http.post("*/api/v1/strategy-portfolios/:portfolioId/netted-signals", async ({ request }) => {
 				capturedNettedBody = (await request.json()) as Record<string, unknown>;
 				return HttpResponse.json({ data: MOCK_NETTED });
 			}),
@@ -369,8 +367,7 @@ describe("strategy-portfolios API adapter (through real apiClient + MSW)", () =>
 		expect(nettedCustom.total_capital_cny).toBe(2_000_000);
 
 		const deleted = await deleteStrategyPortfolio("sp-msw-temp");
-		expect(deleted.deleted).toBe(true);
-		const deletedAgain = await deleteStrategyPortfolio("sp-msw-temp");
-		expect(deletedAgain.deleted).toBe(false);
+		expect(deleted).toEqual({ deleted_id: "sp-msw-temp", deleted: true });
+		await expect(deleteStrategyPortfolio("sp-msw-temp")).rejects.toThrow();
 	});
 });

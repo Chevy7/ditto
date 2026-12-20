@@ -10,7 +10,7 @@ import pytest
 from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
 from ditto_application.queries.market import MarketQueryFacade
-from ditto_apps.api.routes.market import router
+from ditto_apps.api.routes.market import instruments_router
 from ditto_data.services.market_service import MarketService
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -89,16 +89,15 @@ async def test_nav_api_reads_lake_unit_nav(
     container = make_async_container(TestProvider())
     app = FastAPI()
     setup_dishka(container, app)
-    app.include_router(router, prefix="/api/v1")
+    app.include_router(instruments_router, prefix="/api/v1")
     try:
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
         ) as client:
             # T1.8: 2026-09-30 domestic ETF NAV becomes visible at PRE_OPEN(2026-10-01).
-            response = await client.post(
-                "/api/v1/market/etf-nav",
-                json={
-                    "instrument_id": 1,
+            response = await client.get(
+                "/api/v1/instruments/1/etf-nav",
+                params={
                     "start_date": "2026-09-29",
                     "end_date": "2026-10-01",
                 },

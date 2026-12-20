@@ -253,8 +253,8 @@ export function InstrumentFundamentalsView({ id, observeDate }: InstrumentFundam
 							],
 							[
 								"涨跌幅限制",
-								risk?.limit_pct !== null && risk?.limit_pct !== undefined
-									? `${(risk.limit_pct * 100).toFixed(0)}%`
+								risk?.price_limit_rate !== null && risk?.price_limit_rate !== undefined
+									? `${(risk.price_limit_rate * 100).toFixed(0)}%`
 									: "—",
 							],
 							["复权状态", risk?.adj_status ?? "OK"],

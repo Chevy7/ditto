@@ -312,7 +312,7 @@ def n4a_client(
 def _seed_manual_n4a_account(client: TestClient, days: list[date]) -> None:
     assert (
         client.post(
-            "/api/v1/manual/accounts",
+            "/api/v1/portfolio/accounts",
             json={
                 "account_id": "manual-n4a",
                 "name": "Manual N4A",
@@ -323,12 +323,12 @@ def _seed_manual_n4a_account(client: TestClient, days: list[date]) -> None:
     )
     assert (
         client.post(
-            "/api/v1/manual/accounts/manual-n4a/events",
+            "/api/v1/portfolio/accounts/manual-n4a/events",
+            headers={"Idempotency-Key": "n4a-open"},
             json={
                 "event_type": "opening_cash",
                 "trade_date": days[30].isoformat(),
                 "settlement_date": days[30].isoformat(),
-                "idempotency_key": "n4a-open",
                 "actor": "tester",
                 "gross_amount": "1500000",
                 "net_cash": "1500000",
@@ -341,12 +341,12 @@ def _seed_manual_n4a_account(client: TestClient, days: list[date]) -> None:
     ):
         gross = float(qty) * float(price)
         r_buy = client.post(
-            "/api/v1/manual/accounts/manual-n4a/events",
+            "/api/v1/portfolio/accounts/manual-n4a/events",
+            headers={"Idempotency-Key": f"n4a-buy-{idx}"},
             json={
                 "event_type": "buy",
                 "trade_date": days[30].isoformat(),
                 "settlement_date": days[31].isoformat(),
-                "idempotency_key": f"n4a-buy-{idx}",
                 "actor": "tester",
                 "instrument_id": iid,
                 "quantity": qty,
@@ -424,12 +424,12 @@ def test_n4a_review_style_and_risk_scenario_recompute_asgi(
 
     # 1. Review Cockpit 6-style Carino Attribution closure
     r_cockpit = client.get(
-        "/api/v1/portfolio/review/cockpit",
+        "/api/v1/portfolio/reviews/cockpit",
         params={
             "account_id": "manual-n4a",
             "start_date": days[40].isoformat(),
             "end_date": days[-1].isoformat(),
-            "benchmark_index_code": "000300.SH",
+            "benchmark_code": "000300.SH",
         },
     )
     assert r_cockpit.status_code == 200, r_cockpit.text
@@ -489,9 +489,9 @@ def test_n4a_review_style_and_risk_scenario_recompute_asgi(
     assert scen["status"] == "computed"
     assert scen["covariance_method_used"] == "cne6_lite"
     assert scen["min_covariance_eigenvalue"] > 0.0
-    assert scen["baseline"]["var_95_daily_pct"] < 0.0
-    assert scen["scenario"]["var_95_daily_pct"] < scen["baseline"]["var_95_daily_pct"]
-    assert scen["delta_var_95_daily_pct"] < 0.0
+    assert scen["baseline"]["var_95_daily_rate"] < 0.0
+    assert scen["scenario"]["var_95_daily_rate"] < scen["baseline"]["var_95_daily_rate"]
+    assert scen["delta_var_95_daily_rate"] < 0.0
     assert len(scen["scenario"]["stress_shocks"]) == 3
 
     # Explicit target_weights + ledoit_wolf method
@@ -508,7 +508,7 @@ def test_n4a_review_style_and_risk_scenario_recompute_asgi(
     lw_data = r_lw.json()["data"]
     assert lw_data["status"] == "computed"
     assert lw_data["covariance_method_used"] == "ledoit_wolf"
-    assert lw_data["scenario"]["cash_weight_pct"] == pytest.approx(50.0, abs=0.1)
+    assert lw_data["scenario"]["cash_weight"] == pytest.approx(0.50, abs=0.001)
     assert lw_data["min_covariance_eigenvalue"] > 0.0
 
     # Verify operation_id registered cleanly in OpenAPI schema

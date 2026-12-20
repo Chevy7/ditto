@@ -578,29 +578,34 @@ def test_openapi_declares_all_eight_intraday_operations_and_maturity() -> None:
     paths = schema["paths"]
 
     expected = [
-        ("/api/v1/market/live/quotes", "post", "market_live_quotes", "initial-focus"),
         (
-            "/api/v1/market/intraday/bars",
+            "/api/v1/markets/live/quotes",
             "post",
-            "market_intraday_bars",
+            "markets_query_live_quotes",
             "initial-focus",
         ),
         (
-            "/api/v1/market/intraday/volume-profile",
-            "post",
-            "market_intraday_volume_profile",
-            "initial-focus",
-        ),
-        (
-            "/api/v1/market/live/microstructure",
-            "post",
-            "market_live_microstructure",
-            "initial-focus",
-        ),
-        (
-            "/api/v1/portfolio/review/intraday-tca",
+            "/api/v1/instruments/{instrument_id}/intraday/bars",
             "get",
-            "portfolio_review_intraday_tca",
+            "instruments_get_intraday_bars",
+            "initial-focus",
+        ),
+        (
+            "/api/v1/instruments/{instrument_id}/intraday/volume-profile",
+            "get",
+            "instruments_get_intraday_volume_profile",
+            "initial-focus",
+        ),
+        (
+            "/api/v1/markets/live/microstructure",
+            "post",
+            "markets_query_live_microstructure",
+            "initial-focus",
+        ),
+        (
+            "/api/v1/portfolio/reviews/intraday-tca",
+            "get",
+            "portfolio_reviews_get_intraday_tca",
             "initial-focus",
         ),
         (
@@ -609,11 +614,11 @@ def test_openapi_declares_all_eight_intraday_operations_and_maturity() -> None:
             "portfolio_signals_pre_open_check",
             "initial-focus",
         ),
-        ("/api/v1/today/live-pulse", "get", "today_live_pulse", "initial-focus"),
+        ("/api/v1/today/live-pulse", "get", "today_get_live_pulse", "initial-focus"),
         (
-            "/api/v1/system/intraday-cache/prune",
+            "/api/v1/system/actions/prune-intraday-cache",
             "post",
-            "system_prune_intraday_cache",
+            "system_action_prune_intraday_cache",
             "infrastructure",
         ),
     ]
@@ -632,7 +637,7 @@ def test_historical_short_circuit_and_market_intraday_endpoints(
     try:
         # 1. Historical mode short-circuits ALL live endpoints with ZERO network calls!
         r_hq = client.post(
-            "/api/v1/market/live/quotes",
+            "/api/v1/markets/live/quotes",
             json={
                 "instrument_ids": [101],
                 "clock_mode": "historical",
@@ -645,7 +650,7 @@ def test_historical_short_circuit_and_market_intraday_endpoints(
         assert r_hq.json()["data"]["freshness_semantics"] == "intraday_live_ephemeral"
 
         r_hm = client.post(
-            "/api/v1/market/live/microstructure",
+            "/api/v1/markets/live/microstructure",
             json={
                 "instrument_ids": [101],
                 "clock_mode": "historical",
@@ -679,26 +684,25 @@ def test_historical_short_circuit_and_market_intraday_endpoints(
 
         # 2. Live quotes (success + >120 validation)
         r_lq = client.post(
-            "/api/v1/market/live/quotes",
+            "/api/v1/markets/live/quotes",
             json={"instrument_ids": [101], "clock_mode": "live"},
         )
         assert r_lq.status_code == 200, r_lq.text
         lq_data = r_lq.json()["data"]
         assert lq_data["short_circuited"] is False
         assert lq_data["freshness_semantics"] == "intraday_live_ephemeral"
-        assert lq_data["items"][0]["ts_code"] == "000001.SZ"
+        assert lq_data["items"][0]["ticker"] == "000001.SZ"
 
         r_lq_over = client.post(
-            "/api/v1/market/live/quotes",
+            "/api/v1/markets/live/quotes",
             json={"instrument_ids": list(range(1, 122))},
         )
         assert r_lq_over.status_code == 422
 
         # 3. Intraday bars (historical hard truncation + overlays)
-        r_bars = client.post(
-            "/api/v1/market/intraday/bars",
-            json={
-                "instrument_id": 101,
+        r_bars = client.get(
+            "/api/v1/instruments/101/intraday/bars",
+            params={
                 "period": "15m",
                 "adjustment": "none",
                 "as_of_date": "2026-12-10",
@@ -714,9 +718,9 @@ def test_historical_short_circuit_and_market_intraday_endpoints(
         assert len(bars_data["vwap_bands"]) == 1
 
         # 4. Volume profile (32-bin 70% VPOC + future trade_date rejected)
-        r_vp = client.post(
-            "/api/v1/market/intraday/volume-profile",
-            json={"instrument_id": 101, "trade_date": "2026-12-10", "num_bins": 32},
+        r_vp = client.get(
+            "/api/v1/instruments/101/intraday/volume-profile",
+            params={"trade_date": "2026-12-10", "num_bins": 32},
         )
         assert r_vp.status_code == 200, r_vp.text
         vp_data = r_vp.json()["data"]
@@ -724,10 +728,9 @@ def test_historical_short_circuit_and_market_intraday_endpoints(
         assert vp_data["profile"]["num_bins"] == 32
         assert vp_data["profile"]["tick_vwap"] == pytest.approx(10.12)
 
-        r_vp_future = client.post(
-            "/api/v1/market/intraday/volume-profile",
-            json={
-                "instrument_id": 101,
+        r_vp_future = client.get(
+            "/api/v1/instruments/101/intraday/volume-profile",
+            params={
                 "trade_date": "2026-12-11",
                 "as_of_date": "2026-12-10",
             },
@@ -745,7 +748,7 @@ def test_microstructure_precheck_pulse_and_system_ops_endpoints(
     try:
         # 5. Live microstructure (<=30 + spread/OBI_5/liquidity warning)
         r_micro = client.post(
-            "/api/v1/market/live/microstructure",
+            "/api/v1/markets/live/microstructure",
             json={
                 "instrument_ids": [101],
                 "planned_order_cny_by_id": {"101": 15000.0},
@@ -759,7 +762,7 @@ def test_microstructure_precheck_pulse_and_system_ops_endpoints(
         assert micro_data["items"][0]["spread_bps"] > 30.0
 
         r_micro_over = client.post(
-            "/api/v1/market/live/microstructure",
+            "/api/v1/markets/live/microstructure",
             json={"instrument_ids": list(range(1, 32))},
         )
         assert r_micro_over.status_code == 422
@@ -799,7 +802,7 @@ def test_microstructure_precheck_pulse_and_system_ops_endpoints(
 
         # 8. System prune + data-health intraday diagnostics
         r_prune = client.post(
-            "/api/v1/system/intraday-cache/prune",
+            "/api/v1/system/actions/prune-intraday-cache",
             json={"blocking": True},
         )
         assert r_prune.status_code == 200, r_prune.text
@@ -829,7 +832,7 @@ def test_manual_ledger_executed_at_api_and_intraday_tca_endpoint(
     try:
         # Manual ledger executed_at API + future-time guard + Intraday TCA
         r_acct = client.post(
-            "/api/v1/manual/accounts",
+            "/api/v1/portfolio/accounts",
             json={
                 "account_id": "manual-api-1",
                 "name": "Live API Manual",
@@ -840,12 +843,12 @@ def test_manual_ledger_executed_at_api_and_intraday_tca_endpoint(
         assert r_acct.status_code == 201, r_acct.text
 
         r_fund = client.post(
-            "/api/v1/manual/accounts/manual-api-1/events",
+            "/api/v1/portfolio/accounts/manual-api-1/events",
+            headers={"Idempotency-Key": "fund-1"},
             json={
                 "event_type": "opening_cash",
                 "trade_date": "2026-12-10",
                 "settlement_date": "2026-12-10",
-                "idempotency_key": "fund-1",
                 "actor": "trader",
                 "gross_amount": "100000",
                 "net_cash": "100000",
@@ -855,12 +858,12 @@ def test_manual_ledger_executed_at_api_and_intraday_tca_endpoint(
 
         # Historical day buy WITH executed_at -> 201 and echoed back
         r_buy_ts = client.post(
-            "/api/v1/manual/accounts/manual-api-1/events",
+            "/api/v1/portfolio/accounts/manual-api-1/events",
+            headers={"Idempotency-Key": "buy-ts-1"},
             json={
                 "event_type": "buy",
                 "trade_date": "2026-12-10",
                 "settlement_date": "2026-12-10",
-                "idempotency_key": "buy-ts-1",
                 "actor": "trader",
                 "instrument_id": 101,
                 "quantity": "1000",
@@ -875,12 +878,12 @@ def test_manual_ledger_executed_at_api_and_intraday_tca_endpoint(
 
         # Historical day buy WITHOUT executed_at -> 201 and null
         r_buy_nots = client.post(
-            "/api/v1/manual/accounts/manual-api-1/events",
+            "/api/v1/portfolio/accounts/manual-api-1/events",
+            headers={"Idempotency-Key": "buy-nots-1"},
             json={
                 "event_type": "buy",
                 "trade_date": "2026-12-10",
                 "settlement_date": "2026-12-10",
-                "idempotency_key": "buy-nots-1",
                 "actor": "trader",
                 "instrument_id": 101,
                 "quantity": "1000",
@@ -894,12 +897,12 @@ def test_manual_ledger_executed_at_api_and_intraday_tca_endpoint(
 
         # Same-day (2026-12-11, clock=10:30) future executed_at 14:00:00 -> HTTP 422!
         r_future = client.post(
-            "/api/v1/manual/accounts/manual-api-1/events",
+            "/api/v1/portfolio/accounts/manual-api-1/events",
+            headers={"Idempotency-Key": "buy-future-1"},
             json={
                 "event_type": "buy",
                 "trade_date": "2026-12-11",
                 "settlement_date": "2026-12-11",
-                "idempotency_key": "buy-future-1",
                 "actor": "trader",
                 "instrument_id": 101,
                 "quantity": "100",
@@ -913,16 +916,16 @@ def test_manual_ledger_executed_at_api_and_intraday_tca_endpoint(
 
         # Ledger read echoes executed_at
         r_ledger = client.get(
-            "/api/v1/manual/accounts/manual-api-1/ledger",
-            params={"as_of": "2026-12-11"},
+            "/api/v1/portfolio/accounts/manual-api-1/ledger",
+            params={"as_of_date": "2026-12-11"},
         )
         assert r_ledger.status_code == 200
         exec_times = [e["executed_at"] for e in r_ledger.json()["data"]["events"]]
         assert "09:35:00" in exec_times
 
-        # GET /api/v1/portfolio/review/intraday-tca
+        # GET /api/v1/portfolio/reviews/intraday-tca
         r_tca = client.get(
-            "/api/v1/portfolio/review/intraday-tca",
+            "/api/v1/portfolio/reviews/intraday-tca",
             params={
                 "account_id": "manual-api-1",
                 "start_date": "2026-12-01",
@@ -951,7 +954,7 @@ def test_closed_session_zero_network_and_degraded_bars_fallback(tmp_path: Path) 
     )
     try:
         r_q = closed_client.post(
-            "/api/v1/market/live/quotes",
+            "/api/v1/markets/live/quotes",
             json={"instrument_ids": [101], "clock_mode": "live"},
         )
         assert r_q.status_code == 200
@@ -965,9 +968,9 @@ def test_closed_session_zero_network_and_degraded_bars_fallback(tmp_path: Path) 
         assert r_p.json()["data"]["short_circuited"] is True
         assert live_spy.calls == []
 
-        r_b = closed_client.post(
-            "/api/v1/market/intraday/bars",
-            json={"instrument_id": 101, "period": "5m", "adjustment": "none"},
+        r_b = closed_client.get(
+            "/api/v1/instruments/101/intraday/bars",
+            params={"period": "5m", "adjustment": "none"},
         )
         assert r_b.status_code == 200
         b_data = r_b.json()["data"]

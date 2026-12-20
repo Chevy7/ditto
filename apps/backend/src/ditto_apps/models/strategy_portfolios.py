@@ -5,36 +5,37 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from ditto_apps.models.unit_normalization import map_domain_payload
 
 __all__ = [
-    "CreateStrategyPortfolioBody",
-    "DeleteStrategyPortfolioResponse",
-    "GenerateNettedSignalsBody",
+    "CreateStrategyPortfolioRequest",
+    "GenerateNettedSignalsRequest",
     "JointCashSimulationResponse",
     "MemberSymbolContributionResponse",
     "NettedSignalItemResponse",
     "NettedSymbolDetailResponse",
-    "PortfolioMemberBody",
+    "PortfolioMemberRequest",
     "PortfolioMemberResponse",
     "RollingCorrelationResponse",
-    "SimulateJointCashBody",
+    "SimulateJointCashRequest",
     "StrategyPortfolioAnalyticsResponse",
     "StrategyPortfolioListResponse",
     "StrategyPortfolioNettedSignalsResponse",
     "StrategyPortfolioResponse",
-    "UpdateStrategyPortfolioBody",
+    "UpdateStrategyPortfolioRequest",
 ]
 
 _REQUEST_CONFIG = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
 _RESPONSE_CONFIG = ConfigDict(strict=True, frozen=True, from_attributes=True)
 
-type WeightingModeDTO = Literal["fixed", "inverse_vol", "risk_parity"]
-type RebalanceSyncModeDTO = Literal["unified", "independent"]
-type PortfolioStatusDTO = Literal["active", "paused", "archived"]
+type WeightingMode = Literal["fixed", "inverse_vol", "risk_parity"]
+type RebalanceSyncMode = Literal["unified", "independent"]
+type PortfolioStatus = Literal["active", "paused", "archived"]
 
 
-class PortfolioMemberBody(BaseModel):
+class PortfolioMemberRequest(BaseModel):
     """Single member strategy entry when creating or updating a portfolio."""
 
     model_config = _REQUEST_CONFIG
@@ -44,31 +45,31 @@ class PortfolioMemberBody(BaseModel):
     enabled: bool = True
 
 
-class CreateStrategyPortfolioBody(BaseModel):
+class CreateStrategyPortfolioRequest(BaseModel):
     """Request body for POST /api/v1/strategies/v3/portfolios."""
 
     model_config = _REQUEST_CONFIG
 
     portfolio_id: str | None = Field(default=None, min_length=1, max_length=128)
     name: str = Field(min_length=1, max_length=256)
-    weighting_mode: WeightingModeDTO = "fixed"
-    rebalance_sync_mode: RebalanceSyncModeDTO = "unified"
-    members: list[PortfolioMemberBody] = Field(min_length=2, max_length=5)
+    weighting_mode: WeightingMode = "fixed"
+    rebalance_sync_mode: RebalanceSyncMode = "unified"
+    members: list[PortfolioMemberRequest] = Field(min_length=2, max_length=5)
 
 
-class UpdateStrategyPortfolioBody(BaseModel):
+class UpdateStrategyPortfolioRequest(BaseModel):
     """Request body for PUT /api/v1/strategies/v3/portfolios/{portfolio_id}."""
 
     model_config = _REQUEST_CONFIG
 
     name: str = Field(min_length=1, max_length=256)
-    weighting_mode: WeightingModeDTO = "fixed"
-    rebalance_sync_mode: RebalanceSyncModeDTO = "unified"
-    status: PortfolioStatusDTO = "active"
-    members: list[PortfolioMemberBody] = Field(min_length=2, max_length=5)
+    weighting_mode: WeightingMode = "fixed"
+    rebalance_sync_mode: RebalanceSyncMode = "unified"
+    status: PortfolioStatus = "active"
+    members: list[PortfolioMemberRequest] = Field(min_length=2, max_length=5)
 
 
-class GenerateNettedSignalsBody(BaseModel):
+class GenerateNettedSignalsRequest(BaseModel):
     """Request body for generating cross-strategy netted signals."""
 
     model_config = _REQUEST_CONFIG
@@ -97,9 +98,9 @@ class StrategyPortfolioResponse(BaseModel):
 
     portfolio_id: str
     name: str
-    weighting_mode: WeightingModeDTO
-    rebalance_sync_mode: RebalanceSyncModeDTO
-    status: PortfolioStatusDTO
+    weighting_mode: WeightingMode
+    rebalance_sync_mode: RebalanceSyncMode
+    status: PortfolioStatus
     members: tuple[PortfolioMemberResponse, ...]
     created_at: datetime
     updated_at: datetime
@@ -111,15 +112,6 @@ class StrategyPortfolioListResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     portfolios: tuple[StrategyPortfolioResponse, ...]
-
-
-class DeleteStrategyPortfolioResponse(BaseModel):
-    """Delete receipt for StrategyPortfolio."""
-
-    model_config = _RESPONSE_CONFIG
-
-    portfolio_id: str
-    deleted: bool
 
 
 class RollingCorrelationResponse(BaseModel):
@@ -139,7 +131,7 @@ class StrategyPortfolioAnalyticsResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     portfolio_id: str
-    weighting_mode: WeightingModeDTO
+    weighting_mode: WeightingMode
     as_of_date: date
     lookback_days: int
     rolling_window: int
@@ -177,7 +169,7 @@ class NettedSymbolDetailResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     current_net_weight: float
     target_net_weight: float
@@ -191,6 +183,11 @@ class NettedSymbolDetailResponse(BaseModel):
     saved_notional_cny: float
     contributions: tuple[MemberSymbolContributionResponse, ...]
 
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(data, renames={"ts_code": "ticker"})
+
 
 class NettedSignalItemResponse(BaseModel):
     """Unified netted signal item for next-session execution."""
@@ -199,7 +196,7 @@ class NettedSignalItemResponse(BaseModel):
 
     signal_id: str
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     direction: Literal["buy", "sell", "hold"]
     target_weight: float
@@ -210,6 +207,11 @@ class NettedSignalItemResponse(BaseModel):
     is_suspended: bool
     has_recent_unlock_30d: bool
     industry: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(data, renames={"ts_code": "ticker"})
 
 
 class StrategyPortfolioNettedSignalsResponse(BaseModel):
@@ -222,7 +224,7 @@ class StrategyPortfolioNettedSignalsResponse(BaseModel):
     package_id: str
     signal_date: date
     intended_trade_date: date
-    weighting_mode: WeightingModeDTO
+    weighting_mode: WeightingMode
     total_capital_cny: float
     member_weights: dict[str, float]
     gross_turnover: float
@@ -230,12 +232,20 @@ class StrategyPortfolioNettedSignalsResponse(BaseModel):
     saved_turnover: float
     netting_saved_cny: float
     netting_saved_cost_cny: float = 0.0
-    netting_efficiency_pct: float
+    netting_efficiency_ratio: float
     items: tuple[NettedSignalItemResponse, ...]
     symbol_details: tuple[NettedSymbolDetailResponse, ...]
 
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={"netting_efficiency_pct": "netting_efficiency_ratio"},
+        )
 
-class SimulateJointCashBody(BaseModel):
+
+class SimulateJointCashRequest(BaseModel):
     """Request body for true joint-cash multi-strategy Track 2 netting simulation."""
 
     model_config = _REQUEST_CONFIG
@@ -266,7 +276,7 @@ class JointCashSimulationResponse(BaseModel):
     gross_turnover: float
     net_turnover: float
     saved_turnover: float
-    netting_efficiency_pct: float
+    netting_efficiency_ratio: float
     unnetted_total_cost_cny: float
     netted_total_cost_cny: float
     realized_netting_savings_cny: float
@@ -282,3 +292,11 @@ class JointCashSimulationResponse(BaseModel):
     netted_max_drawdown: float
     netted_order_count: int
     unnetted_order_count: int
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={"netting_efficiency_pct": "netting_efficiency_ratio"},
+        )

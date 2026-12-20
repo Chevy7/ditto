@@ -11,8 +11,8 @@ const identity: HistoryComparisonIdentity = {
 	start_date: "2026-03-02",
 	end_date: "2026-03-04",
 	model_initial_capital: 100,
-	knowledge_cutoff: "2026-03-04T08:00:00Z",
-	publication_cutoff: "2026-03-04T08:00:00Z",
+	as_of_date: "2026-03-04",
+	phase: "POST_CLOSE",
 	data_version_ids: ["snapshot:stock_daily:1"],
 };
 
@@ -107,8 +107,8 @@ function comparisonPayload(overrides?: Record<string, unknown>) {
 		empty_reason: null,
 		start_date: identity.start_date,
 		end_date: identity.end_date,
-		knowledge_cutoff: identity.knowledge_cutoff,
-		publication_cutoff: identity.publication_cutoff,
+		knowledge_cutoff: "2026-03-04T08:00:00Z",
+		publication_cutoff: "2026-03-04T08:00:00Z",
 		runs: [runPayload()],
 		legs: legPayload(),
 		benchmark: null,
@@ -317,7 +317,7 @@ describe("history comparison API", () => {
 		expect(url.searchParams.has("paper_ledger_hash")).toBe(false);
 		expect(url.searchParams.has("manual_ledger_event_count")).toBe(false);
 		expect(url.searchParams.has("manual_ledger_hash")).toBe(false);
-		expect(url.searchParams.has("benchmark_symbol")).toBe(false);
+		expect(url.searchParams.has("benchmark_code")).toBe(false);
 		expect(url.searchParams.has("benchmark_type")).toBe(false);
 	});
 
@@ -327,12 +327,12 @@ describe("history comparison API", () => {
 
 		const comparison = await fetchHistoryComparison({
 			...identity,
-			benchmark_symbol: "510300",
+			benchmark_code: "510300",
 			benchmark_type: "price",
 		});
 
 		const url = new URL(capturedRequest(fetchMock.mock.calls).url);
-		expect(url.searchParams.get("benchmark_symbol")).toBe("510300");
+		expect(url.searchParams.get("benchmark_code")).toBe("510300");
 		expect(url.searchParams.get("benchmark_type")).toBe("price");
 
 		expect(comparison.benchmark).not.toBeNull();
@@ -352,7 +352,7 @@ describe("history comparison API", () => {
 		await expect(
 			fetchHistoryComparison({
 				...identity,
-				benchmark_symbol: "510300",
+				benchmark_code: "510300",
 				benchmark_type: "price",
 			}),
 		).rejects.toThrow(/benchmark/);
@@ -373,7 +373,7 @@ describe("history comparison API", () => {
 		await expect(
 			fetchHistoryComparison({
 				...identity,
-				benchmark_symbol: "510300",
+				benchmark_code: "510300",
 				benchmark_type: "price",
 			}),
 		).rejects.toThrow(/must match the comparison run bounds/);
@@ -393,7 +393,7 @@ describe("history comparison API", () => {
 		await expect(
 			fetchHistoryComparison({
 				...identity,
-				benchmark_symbol: "510300",
+				benchmark_code: "510300",
 				benchmark_type: "price",
 			}),
 		).rejects.toThrow(/must align with the comparison run point/);
@@ -412,7 +412,7 @@ describe("history comparison API", () => {
 		await expect(
 			fetchHistoryComparison({
 				...identity,
-				benchmark_symbol: "510300",
+				benchmark_code: "510300",
 				benchmark_type: "price",
 			}),
 		).rejects.toThrow(/growth/);
@@ -423,7 +423,7 @@ describe("history comparison API", () => {
 		await expect(
 			fetchHistoryComparison({
 				...identity,
-				benchmark_symbol: "510500",
+				benchmark_code: "510500",
 				benchmark_type: "price",
 			}),
 		).rejects.toThrow(/symbol/);
@@ -436,18 +436,17 @@ describe("strategy options API", () => {
 			async () =>
 				new Response(
 					JSON.stringify({
-						data: [
-							{
-								strategy_id: "strategy-compare",
-								name: "比较策略",
-								version: 1,
-								status: "active",
-								lifecycle_state: "active",
-								created_at: "2026-01-01T00:00:00Z",
-								tags: [],
-							},
-						],
-						pagination: { total: 1, limit: 100, offset: 0 },
+						data: {
+							strategies: [
+								{
+									strategy_id: "strategy-compare",
+									name: "比较策略",
+									version: 1,
+									state: "active",
+								},
+							],
+							total: 1,
+						},
 					}),
 					{ status: 200, headers: { "Content-Type": "application/json" } },
 				),
@@ -459,7 +458,6 @@ describe("strategy options API", () => {
 		const request = capturedRequest(fetchMock.mock.calls);
 		const url = new URL(request.url);
 		expect(url.pathname).toBe("/api/v1/strategies");
-		expect(url.searchParams.get("limit")).toBe("100");
 		expect(options).toEqual([{ strategy_id: "strategy-compare", name: "比较策略" }]);
 	});
 
@@ -468,7 +466,7 @@ describe("strategy options API", () => {
 			"fetch",
 			vi.fn<typeof fetch>(
 				async () =>
-					new Response(JSON.stringify({ data: [{ strategy_id: "strategy-compare" }] }), {
+					new Response(JSON.stringify({ data: { strategies: [{ strategy_id: "strategy-compare" }], total: 1 } }), {
 						status: 200,
 						headers: { "Content-Type": "application/json" },
 					}),
@@ -485,8 +483,8 @@ it.each(["model", "paper", "manual"] as const)(
 			data_version_ids: identity.data_version_ids,
 			start_date: identity.start_date,
 			end_date: identity.end_date,
-			knowledge_cutoff: identity.knowledge_cutoff,
-			publication_cutoff: identity.publication_cutoff,
+			as_of_date: identity.as_of_date ?? null,
+			phase: identity.phase ?? "POST_CLOSE",
 			model_initial_capital: identity.model_initial_capital,
 			...(kind === "model" ? { strategy_id: identity.strategy_id } : {}),
 			...(kind === "paper"

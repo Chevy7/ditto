@@ -187,7 +187,7 @@ describe("signal-plans API adapter", () => {
 				{
 					plan_id: "plan-1",
 					instrument_id: 1000001,
-					ts_code: "600519.SH",
+					ticker: "600519.SH",
 					name: "贵州茅台",
 					side: "sell",
 					planned_shares: 700,
@@ -211,7 +211,7 @@ describe("signal-plans API adapter", () => {
 			total_equity: 250_000,
 			target: {
 				instrument_id: 1000002,
-				ts_code: "300750.SZ",
+				ticker: "300750.SZ",
 				name: "宁德时代",
 				side: "buy",
 				planned_shares: 200,

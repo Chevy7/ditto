@@ -66,7 +66,7 @@ export function MarketsETFView({ onToggleQuickChart, onActiveInstrumentChange }:
 						>
 							{row.name}
 						</Link>
-						<span className="font-data text-(--color-foreground-tertiary)">{row.ts_code}</span>
+						<span className="font-data text-(--color-foreground-tertiary)">{row.ticker}</span>
 					</div>
 				),
 			},
@@ -91,9 +91,11 @@ export function MarketsETFView({ onToggleQuickChart, onActiveInstrumentChange }:
 				id: "pct_change",
 				header: "当日",
 				numeric: true,
-				accessor: (row) => row.pct_change,
+				accessor: (row) => row.change_rate,
 				render: (row) => (
-					<span className={`font-medium ${pctDirectionClass(row.pct_change)}`}>{formatSignedPct(row.pct_change)}</span>
+					<span className={`font-medium ${pctDirectionClass(row.change_rate)}`}>
+						{formatSignedPct(row.change_rate)}
+					</span>
 				),
 			},
 			{
@@ -264,7 +266,7 @@ export function MarketsETFView({ onToggleQuickChart, onActiveInstrumentChange }:
 					onActiveRowChange={(row) =>
 						onActiveInstrumentChange?.({
 							instrumentId: row.instrument_id,
-							ticker: row.ts_code,
+							ticker: row.ticker,
 							name: row.name,
 							observeDate: row.trade_date ?? data?.trade_date ?? null,
 						})
@@ -284,7 +286,7 @@ export function MarketsETFView({ onToggleQuickChart, onActiveInstrumentChange }:
 						onToggleQuickChart?.(
 							{
 								instrumentId: row.instrument_id,
-								ticker: row.ts_code,
+								ticker: row.ticker,
 								name: row.name,
 								observeDate: row.trade_date ?? data?.trade_date ?? null,
 							},

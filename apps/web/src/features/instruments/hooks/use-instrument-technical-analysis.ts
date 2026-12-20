@@ -4,7 +4,7 @@ import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { type InstrumentIdentity, parseInstrumentId } from "../api/instrument-workspace";
 import {
 	queryTechnicalAnalysis,
-	type TechnicalAnalysisQueryBody,
+	type TechnicalAnalysisRequest,
 	type TechnicalAnalysisSpecRequest,
 } from "../api/technical-analysis";
 import { instrumentKeys, useInstrumentDetail } from "./use-instrument-workspace";
@@ -60,26 +60,20 @@ export function useInstrumentTechnicalAnalysis(id: string, observeDate: string |
 		effectiveDate = explicitDate;
 		effectivePhase = "POST_CLOSE";
 	}
-	const cutoffIso = effectiveDate
-		? `${effectiveDate}T${effectivePhase === "PRE_OPEN" ? "09:00:00" : "15:00:00"}+08:00`
-		: null;
-
 	let instrumentId: number | null = null;
 	try {
 		instrumentId = parseInstrumentId(id);
 	} catch {
 		instrumentId = null;
 	}
-	const body: TechnicalAnalysisQueryBody | null =
-		identity.data && cutoffIso !== null && instrumentId !== null
+	const body: TechnicalAnalysisRequest | null =
+		identity.data && effectiveDate !== null && instrumentId !== null
 			? {
-					as_of: cutoffIso,
-					instrument_code: instrumentCode(identity.data),
-					instrument_id: instrumentId,
+					as_of_date: effectiveDate,
+					phase: effectivePhase,
+					ticker: instrumentCode(identity.data),
 					instrument_name: identity.data.name,
-					knowledge_cutoff: cutoffIso,
 					portfolio_snapshot_id: null,
-					publication_cutoff: cutoffIso,
 					research_case_id: null,
 					selection_run_id: null,
 					// 空快照集由服务端解析 observed Lake v2 快照集。
@@ -91,8 +85,10 @@ export function useInstrumentTechnicalAnalysis(id: string, observeDate: string |
 	const analysis = useQuery({
 		queryKey: [...instrumentKeys.all, id, "technical-analysis", effectiveDate ?? "none", effectivePhase, body],
 		queryFn: () => {
-			if (!body) throw new Error("technical analysis requires an explicit observation date context");
-			return queryTechnicalAnalysis(body);
+			if (!body || instrumentId === null) {
+				throw new Error("technical analysis requires an explicit observation date context");
+			}
+			return queryTechnicalAnalysis(instrumentId, body);
 		},
 		enabled: body !== null,
 		staleTime: Number.POSITIVE_INFINITY,

@@ -1,11 +1,4 @@
-import type {
-	GetRiskBreachesResponse,
-	GetRiskDrawdownResponse,
-	GetRiskExposureResponse,
-	GetRiskVarResponse,
-} from "@/types";
-
-export const mockRiskVar: GetRiskVarResponse = {
+export const mockRiskVar = {
 	series: [
 		{ date: "2026-03-20", var95: -1.8, var99: -2.9 },
 		{ date: "2026-03-21", var95: -1.6, var99: -2.7 },
@@ -25,7 +18,7 @@ export const mockRiskVar: GetRiskVarResponse = {
 	] as const,
 } as const;
 
-export const mockRiskDrawdown: GetRiskDrawdownResponse = {
+export const mockRiskDrawdown = {
 	series: [
 		{ date: "2026-03-20", drawdown: -0.5, maxDD: -2.1 },
 		{ date: "2026-03-21", drawdown: -0.2, maxDD: -2.1 },
@@ -45,7 +38,7 @@ export const mockRiskDrawdown: GetRiskDrawdownResponse = {
 	] as const,
 } as const;
 
-export const mockRiskExposure: GetRiskExposureResponse = {
+export const mockRiskExposure = {
 	grossExposure: 185,
 	netExposure: 62,
 	bySector: [
@@ -67,7 +60,7 @@ export const mockRiskExposure: GetRiskExposureResponse = {
 	] as const,
 } as const;
 
-export const mockRiskBreaches: GetRiskBreachesResponse = {
+export const mockRiskBreaches = {
 	items: [
 		{
 			id: "rb-001",

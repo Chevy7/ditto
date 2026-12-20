@@ -10,9 +10,9 @@ export type BlindReplayStepViewResponse = components["schemas"]["BlindReplayStep
 export type BlindReplaySessionSummaryResponse = components["schemas"]["BlindReplaySessionSummaryResponse"];
 export type BlindReplaySessionListResponse = components["schemas"]["BlindReplaySessionListResponse"];
 export type BlindReplaySessionDetailResponse = components["schemas"]["BlindReplaySessionDetailResponse"];
-export type CreateBlindReplaySessionBody = components["schemas"]["CreateBlindReplaySessionBody"];
-export type StepBlindReplayBody = components["schemas"]["StepBlindReplayBody"];
-export type LockBlindReplayBody = components["schemas"]["LockBlindReplayBody"];
+export type CreateBlindReplaySessionRequest = components["schemas"]["CreateBlindReplaySessionRequest"];
+export type StepBlindReplayRequest = components["schemas"]["StepBlindReplayRequest"];
+export type LockBlindReplayRequest = components["schemas"]["LockBlindReplayRequest"];
 
 export const BLIND_REPLAY_CALIBER_LABELS: Readonly<Record<BlindReplayCaliberLiteral, string>> = {
 	first_observation: "首次盲测",
@@ -44,17 +44,17 @@ export function listBlindReplaySessions(
 	const query: { account_id?: string; instrument_id?: number } = {};
 	if (params?.accountId) query.account_id = params.accountId;
 	if (params?.instrumentId !== undefined) query.instrument_id = params.instrumentId;
-	return apiClient.get("/api/v1/portfolio/review/blind-replay/sessions", {
+	return apiClient.get("/api/v1/portfolio/reviews/blind-replay/sessions", {
 		...(Object.keys(query).length > 0 ? { params: { query } } : {}),
 		...(signal ? { signal } : {}),
 	});
 }
 
 export function createBlindReplaySession(
-	body: CreateBlindReplaySessionBody,
+	body: CreateBlindReplaySessionRequest,
 	signal?: AbortSignal,
 ): Promise<BlindReplaySessionDetailResponse> {
-	return apiClient.post("/api/v1/portfolio/review/blind-replay/sessions", {
+	return apiClient.post("/api/v1/portfolio/reviews/blind-replay/sessions", {
 		body,
 		...(signal ? { signal } : {}),
 	});
@@ -62,10 +62,10 @@ export function createBlindReplaySession(
 
 export function stepBlindReplaySession(
 	sessionId: string,
-	body: StepBlindReplayBody,
+	body: StepBlindReplayRequest,
 	signal?: AbortSignal,
 ): Promise<BlindReplaySessionDetailResponse> {
-	return apiClient.post("/api/v1/portfolio/review/blind-replay/sessions/{session_id}/step", {
+	return apiClient.post("/api/v1/portfolio/reviews/blind-replay/sessions/{session_id}/step", {
 		params: { path: { session_id: sessionId } },
 		body,
 		...(signal ? { signal } : {}),
@@ -74,10 +74,10 @@ export function stepBlindReplaySession(
 
 export function lockBlindReplaySession(
 	sessionId: string,
-	body: LockBlindReplayBody,
+	body: LockBlindReplayRequest,
 	signal?: AbortSignal,
 ): Promise<BlindReplaySessionDetailResponse> {
-	return apiClient.post("/api/v1/portfolio/review/blind-replay/sessions/{session_id}/lock", {
+	return apiClient.post("/api/v1/portfolio/reviews/blind-replay/sessions/{session_id}/lock", {
 		params: { path: { session_id: sessionId } },
 		body,
 		...(signal ? { signal } : {}),
@@ -88,7 +88,7 @@ export function retryBlindReplaySession(
 	sessionId: string,
 	signal?: AbortSignal,
 ): Promise<BlindReplaySessionDetailResponse> {
-	return apiClient.post("/api/v1/portfolio/review/blind-replay/sessions/{session_id}/retry", {
+	return apiClient.post("/api/v1/portfolio/reviews/blind-replay/sessions/{session_id}/retry", {
 		params: { path: { session_id: sessionId } },
 		...(signal ? { signal } : {}),
 	});

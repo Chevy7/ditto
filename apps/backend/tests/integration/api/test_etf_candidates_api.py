@@ -11,7 +11,7 @@ import pytest
 from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
 from ditto_application.queries.metadata import MetadataQueryFacade
-from ditto_apps.api.routes.metadata import router
+from ditto_apps.api.routes.metadata import markets_router, router
 from ditto_apps.middleware import configure_exception_handlers
 from ditto_data.services.metadata_service import MetadataService
 from ditto_kernel.reference import InstrumentMasterRow
@@ -200,6 +200,7 @@ def _setup_etf_app(
     app = FastAPI()
     configure_exception_handlers(app)
     app.include_router(router, prefix="/api/v1")
+    app.include_router(markets_router, prefix="/api/v1")
     setup_dishka(make_async_container(_Provider()), app)
     return app, fx, pool, version_id
 
@@ -212,7 +213,7 @@ def test_etf_candidate_snapshot_and_20_session_comparison(tmp_path: Path) -> Non
     try:
         with TestClient(app) as client:
             snap_resp = client.get(
-                "/api/v1/metadata/etf-reference-snapshots",
+                "/api/v1/markets/etf-reference-snapshots",
                 params={"cutoff": "2026-09-30T10:00:00Z"},
             )
             assert snap_resp.status_code == 200, snap_resp.text
@@ -221,15 +222,15 @@ def test_etf_candidate_snapshot_and_20_session_comparison(tmp_path: Path) -> Non
 
             # Naive cutoff is rejected.
             naive = client.get(
-                "/api/v1/metadata/etf-reference-snapshots",
+                "/api/v1/markets/etf-reference-snapshots",
                 params={"cutoff": "2026-09-30T10:00:00"},
             )
             assert naive.status_code == 400
 
             resp = client.get(
-                "/api/v1/metadata/etf-candidates",
+                "/api/v1/markets/etf-candidates",
                 params={
-                    "asof": "2026-09-30",
+                    "as_of_date": "2026-09-30",
                     "cutoff": "2026-09-30T10:00:00Z",
                     "source_snapshot_id": version_id,
                     "sort_field": "ticker",
@@ -299,9 +300,9 @@ def test_etf_candidates_pit_pre_open_excludes_same_day_close(tmp_path: Path) -> 
         with TestClient(app) as client:
             # 01:00 UTC == 09:00 CST (PRE_OPEN): must NOT see last_day's close=9.99.
             pre_open = client.get(
-                "/api/v1/metadata/etf-candidates",
+                "/api/v1/markets/etf-candidates",
                 params={
-                    "asof": last_day.isoformat(),
+                    "as_of_date": last_day.isoformat(),
                     "cutoff": f"{last_day.isoformat()}T01:00:00Z",
                     "source_snapshot_id": version_id,
                 },
@@ -313,9 +314,9 @@ def test_etf_candidates_pit_pre_open_excludes_same_day_close(tmp_path: Path) -> 
 
             # 09:00 UTC == 17:00 CST (POST_CLOSE): sees last_day's close=9.99.
             post_close = client.get(
-                "/api/v1/metadata/etf-candidates",
+                "/api/v1/markets/etf-candidates",
                 params={
-                    "asof": last_day.isoformat(),
+                    "as_of_date": last_day.isoformat(),
                     "cutoff": f"{last_day.isoformat()}T09:00:00Z",
                     "source_snapshot_id": version_id,
                 },
@@ -341,9 +342,9 @@ def test_etf_candidates_filtering_sorting_and_validation(tmp_path: Path) -> None
         with TestClient(app) as client:
             # Filter by asset_exposure=qdii.
             qdii = client.get(
-                "/api/v1/metadata/etf-candidates",
+                "/api/v1/markets/etf-candidates",
                 params={
-                    "asof": "2026-09-30",
+                    "as_of_date": "2026-09-30",
                     "cutoff": "2026-09-30T10:00:00Z",
                     "source_snapshot_id": version_id,
                     "asset_exposure": "qdii",
@@ -354,9 +355,9 @@ def test_etf_candidates_filtering_sorting_and_validation(tmp_path: Path) -> None
 
             # Search by name substring.
             searched = client.get(
-                "/api/v1/metadata/etf-candidates",
+                "/api/v1/markets/etf-candidates",
                 params={
-                    "asof": "2026-09-30",
+                    "as_of_date": "2026-09-30",
                     "cutoff": "2026-09-30T10:00:00Z",
                     "source_snapshot_id": version_id,
                     "search": "沪深300乙",
@@ -367,9 +368,9 @@ def test_etf_candidates_filtering_sorting_and_validation(tmp_path: Path) -> None
 
             # Sort by AUM desc: 510310 (10M) > 510300 (4M) > 513100 (2.3M).
             by_aum = client.get(
-                "/api/v1/metadata/etf-candidates",
+                "/api/v1/markets/etf-candidates",
                 params={
-                    "asof": "2026-09-30",
+                    "as_of_date": "2026-09-30",
                     "cutoff": "2026-09-30T10:00:00Z",
                     "source_snapshot_id": version_id,
                     "sort_field": "aum",
@@ -384,9 +385,9 @@ def test_etf_candidates_filtering_sorting_and_validation(tmp_path: Path) -> None
 
             # Cutoff preceding asof -> 400.
             bad_cutoff = client.get(
-                "/api/v1/metadata/etf-candidates",
+                "/api/v1/markets/etf-candidates",
                 params={
-                    "asof": "2026-09-30",
+                    "as_of_date": "2026-09-30",
                     "cutoff": "2026-09-29T10:00:00Z",
                     "source_snapshot_id": version_id,
                 },
@@ -395,9 +396,9 @@ def test_etf_candidates_filtering_sorting_and_validation(tmp_path: Path) -> None
 
             # Invalid sort_field -> 400/422.
             bad_sort = client.get(
-                "/api/v1/metadata/etf-candidates",
+                "/api/v1/markets/etf-candidates",
                 params={
-                    "asof": "2026-09-30",
+                    "as_of_date": "2026-09-30",
                     "cutoff": "2026-09-30T10:00:00Z",
                     "source_snapshot_id": version_id,
                     "sort_field": "nonexistent",

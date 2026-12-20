@@ -118,8 +118,8 @@ function createWrapper() {
 
 function useReadHandlers() {
 	server.use(
-		http.get("/api/v1/paper/sessions/paper-s-1", () => HttpResponse.json({ data: sessionRead })),
-		http.get("/api/v1/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
+		http.get("/api/v1/portfolio/paper/sessions/paper-s-1", () => HttpResponse.json({ data: sessionRead })),
+		http.get("/api/v1/portfolio/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
 	);
 }
 
@@ -146,19 +146,19 @@ describe("PaperAccountWorkspace", () => {
 		const calls = { pause: vi.fn(), recover: vi.fn(), reconcile: vi.fn() };
 		useReadHandlers();
 		server.use(
-			http.post("/api/v1/paper/sessions/paper-s-1/pause", async ({ request }) => {
+			http.post("/api/v1/portfolio/paper/sessions/paper-s-1/pause", async ({ request }) => {
 				calls.pause(await request.json());
 				return HttpResponse.json({
 					data: { action: "pause", session: { ...sessionRead.session, status: "paused" }, status: "created" },
 				});
 			}),
-			http.post("/api/v1/paper/sessions/paper-s-1/recover", async ({ request }) => {
-				const body = (await request.json()) as { idempotency_key: string };
-				calls.recover(body);
-				return HttpResponse.json({ data: { idempotency_key: body.idempotency_key, recovered_execution_count: 2 } });
+			http.post("/api/v1/portfolio/paper/sessions/paper-s-1/recover", ({ request }) => {
+				const idempotencyKey = request.headers.get("Idempotency-Key") ?? "";
+				calls.recover({ idempotency_key: idempotencyKey });
+				return HttpResponse.json({ data: { idempotency_key: idempotencyKey, recovered_execution_count: 2 } });
 			}),
-			http.post("/api/v1/paper/sessions/paper-s-1/reconcile", async ({ request }) => {
-				calls.reconcile(await request.json());
+			http.post("/api/v1/portfolio/paper/sessions/paper-s-1/reconcile", ({ request }) => {
+				calls.reconcile({ idempotency_key: request.headers.get("Idempotency-Key") ?? "" });
 				return HttpResponse.json({ data: sessionRead.latest_reconciliation });
 			}),
 		);
@@ -182,7 +182,7 @@ describe("PaperAccountWorkspace", () => {
 		let posted: unknown;
 		useReadHandlers();
 		server.use(
-			http.post("/api/v1/paper/sessions/paper-s-1/orders", async ({ request }) => {
+			http.post("/api/v1/portfolio/paper/sessions/paper-s-1/orders", async ({ request }) => {
 				const body = (await request.json()) as {
 					idempotency_key: string;
 					instrument_id: number;
@@ -243,7 +243,7 @@ describe("PaperAccountWorkspace", () => {
 		let posted: unknown;
 		useReadHandlers();
 		server.use(
-			http.post("/api/v1/paper/sessions/paper-s-1/orders", async ({ request }) => {
+			http.post("/api/v1/portfolio/paper/sessions/paper-s-1/orders", async ({ request }) => {
 				const body = (await request.json()) as {
 					idempotency_key: string;
 					instrument_id: number;
@@ -301,7 +301,7 @@ describe("PaperAccountWorkspace", () => {
 		let historyHref: string | undefined;
 		useReadHandlers();
 		server.use(
-			http.get("/api/v1/paper/accounts/paper-a/history", ({ request }) => {
+			http.get("/api/v1/portfolio/paper/accounts/paper-a/history", ({ request }) => {
 				const url = new URL(request.url);
 				historyHref = url.toString();
 				const query = (key: string) => url.searchParams.get(key) ?? "";
@@ -423,8 +423,8 @@ describe("PaperAccountWorkspace", () => {
 			})),
 		};
 		server.use(
-			http.get("/api/v1/paper/sessions/paper-s-1", () => HttpResponse.json({ data: governedRead })),
-			http.get("/api/v1/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.get("/api/v1/portfolio/paper/sessions/paper-s-1", () => HttpResponse.json({ data: governedRead })),
+			http.get("/api/v1/portfolio/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
 		);
 		render(<PaperAccountWorkspace accountId="paper-a" sessionId="paper-s-1" asOf="2026-08-31" />, {
 			wrapper: createWrapper(),
@@ -453,8 +453,8 @@ describe("PaperAccountWorkspace", () => {
 			executions: [],
 		};
 		server.use(
-			http.get("/api/v1/paper/sessions/paper-s-1", () => HttpResponse.json({ data: emptyRead })),
-			http.get("/api/v1/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.get("/api/v1/portfolio/paper/sessions/paper-s-1", () => HttpResponse.json({ data: emptyRead })),
+			http.get("/api/v1/portfolio/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
 		);
 		render(<PaperAccountWorkspace accountId="paper-a" sessionId="paper-s-1" asOf="2026-08-31" />, {
 			wrapper: createWrapper(),
@@ -488,8 +488,8 @@ describe("PaperAccountWorkspace", () => {
 			],
 		};
 		server.use(
-			http.get("/api/v1/paper/sessions/paper-s-1", () => HttpResponse.json({ data: mixedRead })),
-			http.get("/api/v1/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.get("/api/v1/portfolio/paper/sessions/paper-s-1", () => HttpResponse.json({ data: mixedRead })),
+			http.get("/api/v1/portfolio/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
 		);
 		render(<PaperAccountWorkspace accountId="paper-a" sessionId="paper-s-1" asOf="2026-08-31" />, {
 			wrapper: createWrapper(),
@@ -514,9 +514,10 @@ describe("PaperAccountWorkspace", () => {
 		let attempts = 0;
 		useReadHandlers();
 		server.use(
-			http.post("/api/v1/paper/sessions/paper-s-1/orders", async ({ request }) => {
-				const body = (await request.json()) as { idempotency_key: string; order_id: string };
-				postedKeys.push(body);
+			http.post("/api/v1/portfolio/paper/sessions/paper-s-1/orders", async ({ request }) => {
+				const body = (await request.json()) as { order_id: string };
+				const idempotencyKey = request.headers.get("Idempotency-Key") ?? "";
+				postedKeys.push({ idempotency_key: idempotencyKey, order_id: body.order_id });
 				attempts += 1;
 				if (attempts === 1) {
 					return HttpResponse.json({ error: "Internal Server Error", detail: "写入中途失败" }, { status: 500 });
@@ -529,7 +530,7 @@ describe("PaperAccountWorkspace", () => {
 								? { ...sessionRead.executions[0].fill, order_id: body.order_id }
 								: null,
 							status: attempts === 2 ? "replayed" : "created",
-							idempotency_key: body.idempotency_key,
+							idempotency_key: idempotencyKey,
 							order_id: body.order_id,
 						},
 					},
@@ -573,7 +574,7 @@ describe("PaperAccountWorkspace", () => {
 		const selected = vi.fn();
 		const bodies: unknown[] = [];
 		server.use(
-			http.post("/api/v1/paper/accounts", async ({ request }) => {
+			http.post("/api/v1/portfolio/paper/accounts", async ({ request }) => {
 				bodies.push(await request.json());
 				return HttpResponse.json(
 					{
@@ -588,7 +589,7 @@ describe("PaperAccountWorkspace", () => {
 					{ status: 201 },
 				);
 			}),
-			http.post("/api/v1/paper/sessions", async ({ request }) => {
+			http.post("/api/v1/portfolio/paper/sessions", async ({ request }) => {
 				bodies.push(await request.json());
 				return HttpResponse.json(
 					{ data: { action: "start", session: sessionRead.session, status: "created" } },
@@ -631,8 +632,8 @@ describe("PaperAccountWorkspace", () => {
 			session: { ...sessionRead.session, strategy_id: "strategy:momentum:v3" },
 		};
 		server.use(
-			http.get("/api/v1/paper/sessions/paper-s-1", () => HttpResponse.json({ data: strategyRead })),
-			http.get("/api/v1/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.get("/api/v1/portfolio/paper/sessions/paper-s-1", () => HttpResponse.json({ data: strategyRead })),
+			http.get("/api/v1/portfolio/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
 		);
 		render(<PaperAccountWorkspace accountId="paper-a" sessionId="paper-s-1" asOf="2026-08-31" />, {
 			wrapper: createWrapper(),
@@ -685,8 +686,8 @@ describe("PaperAccountWorkspace", () => {
 			latest_reconciliation: null,
 		};
 		server.use(
-			http.get("/api/v1/paper/sessions/paper-s-1", () => HttpResponse.json({ data: unledgered })),
-			http.get("/api/v1/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.get("/api/v1/portfolio/paper/sessions/paper-s-1", () => HttpResponse.json({ data: unledgered })),
+			http.get("/api/v1/portfolio/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
 		);
 		render(<PaperAccountWorkspace accountId="paper-a" sessionId="paper-s-1" asOf="2026-08-31" />, {
 			wrapper: createWrapper(),
@@ -707,7 +708,7 @@ describe("PaperAccountWorkspace", () => {
 		const user = userEvent.setup();
 		useReadHandlers();
 		server.use(
-			http.post("/api/v1/paper/sessions/paper-s-1/orders", () =>
+			http.post("/api/v1/portfolio/paper/sessions/paper-s-1/orders", () =>
 				HttpResponse.json(
 					{
 						success: false,
@@ -744,7 +745,7 @@ describe("PaperAccountWorkspace", () => {
 		const user = userEvent.setup();
 		const selected = vi.fn();
 		server.use(
-			http.get("/api/v1/paper/accounts", () =>
+			http.get("/api/v1/portfolio/paper/accounts", () =>
 				HttpResponse.json({
 					data: {
 						accounts: [
@@ -759,7 +760,7 @@ describe("PaperAccountWorkspace", () => {
 					},
 				}),
 			),
-			http.get("/api/v1/paper/accounts/paper-a/sessions", () =>
+			http.get("/api/v1/portfolio/paper/accounts/paper-a/sessions", () =>
 				HttpResponse.json({
 					data: {
 						sessions: [
@@ -806,9 +807,11 @@ describe("PaperAccountWorkspace", () => {
 
 	function useStrategySessionHandlers(suggestions: unknown) {
 		server.use(
-			http.get("/api/v1/paper/sessions/paper-s-1", () => HttpResponse.json({ data: strategySessionRead })),
-			http.get("/api/v1/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
-			http.get("/api/v1/paper/sessions/paper-s-1/signal-suggestions", () => HttpResponse.json({ data: suggestions })),
+			http.get("/api/v1/portfolio/paper/sessions/paper-s-1", () => HttpResponse.json({ data: strategySessionRead })),
+			http.get("/api/v1/portfolio/paper/accounts/paper-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.get("/api/v1/portfolio/paper/sessions/paper-s-1/signal-suggestions", () =>
+				HttpResponse.json({ data: suggestions }),
+			),
 		);
 	}
 
@@ -857,17 +860,17 @@ describe("PaperAccountWorkspace", () => {
 		});
 		const postedKeys: string[] = [];
 		server.use(
-			http.post("/api/v1/paper/sessions/paper-s-1/orders", async ({ request }) => {
+			http.post("/api/v1/portfolio/paper/sessions/paper-s-1/orders", async ({ request }) => {
 				const body = (await request.json()) as {
-					idempotency_key: string;
 					instrument_id: number;
 					order_id: string;
 					settlement_date: string;
 					side: "buy" | "sell";
 					trade_date: string;
 				};
-				posted = body;
-				postedKeys.push(body.idempotency_key);
+				const idempotencyKey = request.headers.get("Idempotency-Key") ?? "";
+				posted = { ...body, idempotency_key: idempotencyKey };
+				postedKeys.push(idempotencyKey);
 				return HttpResponse.json(
 					{
 						data: {
@@ -880,7 +883,7 @@ describe("PaperAccountWorkspace", () => {
 								settlement_date: body.settlement_date,
 								trade_date: body.trade_date,
 							},
-							idempotency_key: body.idempotency_key,
+							idempotency_key: idempotencyKey,
 							order_id: body.order_id,
 						},
 					},
@@ -959,7 +962,7 @@ describe("PaperAccountWorkspace", () => {
 			],
 		});
 		server.use(
-			http.get("/api/v1/paper/sessions/paper-s-2", () =>
+			http.get("/api/v1/portfolio/paper/sessions/paper-s-2", () =>
 				HttpResponse.json({
 					data: {
 						...sessionRead,
@@ -970,16 +973,16 @@ describe("PaperAccountWorkspace", () => {
 					},
 				}),
 			),
-			http.post("/api/v1/paper/sessions/paper-s-2/orders", async ({ request }) => {
+			http.post("/api/v1/portfolio/paper/sessions/paper-s-2/orders", async ({ request }) => {
 				const body = (await request.json()) as {
-					idempotency_key: string;
 					instrument_id: number;
 					order_id: string;
 					settlement_date: string;
 					side: "buy" | "sell";
 					trade_date: string;
 				};
-				switchPosted = body;
+				const idempotencyKey = request.headers.get("Idempotency-Key") ?? "";
+				switchPosted = { ...body, idempotency_key: idempotencyKey };
 				return HttpResponse.json(
 					{
 						data: {
@@ -992,7 +995,7 @@ describe("PaperAccountWorkspace", () => {
 								settlement_date: body.settlement_date,
 								trade_date: body.trade_date,
 							},
-							idempotency_key: body.idempotency_key,
+							idempotency_key: idempotencyKey,
 							order_id: body.order_id,
 						},
 					},
