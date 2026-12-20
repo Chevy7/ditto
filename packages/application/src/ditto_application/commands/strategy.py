@@ -7,18 +7,18 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import cast
 
+from ditto_strategy.alpha.spec_deserialization import (
+    canonical_spec_hash_for_record,
+)
 from ditto_strategy.contracts import StrategyCatalogRepository
 from ditto_strategy.errors import CorruptMutationReceiptError
 from ditto_strategy.models import StrategyMutationReceipt, StrategySpecRecord
 
-from ditto_application.contracts import StrategySpecInfo, to_spec_info
+from ditto_application.contracts.core import StrategySpecInfo, to_spec_info
 from ditto_application.exceptions import AppCommandError
-from ditto_application.mutation_idempotency import (
+from ditto_application.runtime.mutation_idempotency import (
     MutationIdempotency,
     mutation_event_id,
-)
-from ditto_application.strategy_spec_deserialization import (
-    canonical_spec_hash_for_record,
 )
 
 __all__ = [

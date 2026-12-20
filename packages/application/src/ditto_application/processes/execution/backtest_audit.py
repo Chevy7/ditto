@@ -39,16 +39,16 @@ from ditto_platform.foundation import atomic_bytes_write, logger
 from ditto_platform.foundation.util.io import sha256_file
 from ditto_strategy.alpha.parameters import EffectiveParameter
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
+from ditto_strategy.runs.artifact_evidence import (
+    ArtifactFileLayout,
+    save_participation_file,
+)
 from ditto_strategy.runs.models import StrategyRunRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 from pydantic import BaseModel, ConfigDict
 
-from ditto_application.artifact_evidence import (
-    ArtifactFileLayout,
-    save_participation_file,
-)
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution.strategy_input import (
     BacktestArtifactWriteOptions,

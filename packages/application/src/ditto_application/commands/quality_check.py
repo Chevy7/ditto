@@ -5,6 +5,13 @@ from __future__ import annotations
 from datetime import date
 
 import polars as pl
+from ditto_data.catalog.lake_catalog_store import (
+    DQAnomalyInput,
+    DQAnomalyRow,
+    DQDisposition,
+    DQSeverity,
+    LakeCatalogStore,
+)
 from ditto_data.quality import QualityEngine
 from ditto_data.quality.quality_types import (
     DQIssue,
@@ -13,16 +20,9 @@ from ditto_data.quality.quality_types import (
 from ditto_data.quality.quality_types import (
     DQSeverity as QualitySeverity,
 )
-from ditto_data.state.control_store import (
-    DQAnomalyInput,
-    DQAnomalyRow,
-    DQDisposition,
-    DQSeverity,
-    StateControlStore,
-)
 from ditto_platform.foundation import logger
 
-from ditto_application.contracts import CheckDataQualityCommand
+from ditto_application.contracts.core import CheckDataQualityCommand
 from ditto_application.exceptions import AppCommandError
 
 __all__ = [
@@ -63,17 +63,17 @@ class CheckDataQualityHandler:
     """
     数据质量检查 Command Handler — L1/L2 检查 + Tier 2 异常记录写入.
 
-    直接依赖 ditto_data 层服务（QualityEngine + StateControlStore），
+    直接依赖 ditto_data 层服务（QualityEngine + LakeCatalogStore），
     编排 check -> dq_anomalies 写入与查询流程。
     """
 
     def __init__(
         self,
         engine: QualityEngine,
-        control_store: StateControlStore | None = None,
+        catalog_store: LakeCatalogStore | None = None,
     ) -> None:
         self._engine = engine
-        self._control_store = control_store
+        self._catalog_store = catalog_store
 
     def handle(self, cmd: CheckDataQualityCommand) -> tuple[pl.DataFrame, DQResult]:
         """执行 L1/L2 质量检查，必要时向 Tier 2 ``dq_anomalies`` 记录异常."""
@@ -105,10 +105,10 @@ class CheckDataQualityHandler:
         disposition: DQDisposition | None = None,
         limit: int = 200,
     ) -> list[DQAnomalyRow]:
-        """从 Tier 2 ``StateControlStore`` 查询已记录的 DQ 异常."""
-        if self._control_store is None:
+        """从 ``LakeCatalogStore`` 查询已记录的 DQ 异常."""
+        if self._catalog_store is None:
             return []
-        return self._control_store.list_dq_anomalies(
+        return self._catalog_store.list_dq_anomalies(
             dataset_key=dataset_key,
             disposition=disposition,
             limit=limit,
@@ -140,9 +140,9 @@ class CheckDataQualityHandler:
 
     def _record_anomalies(self, result: DQResult, dataset: str) -> None:
         """将存在质量问题的 findings 写入 Tier 2 ``dq_anomalies``."""
-        if self._control_store is None:
+        if self._catalog_store is None:
             logger.info(
-                "StateControlStore not configured, skipping DQ anomaly recording",
+                "LakeCatalogStore not configured, skipping DQ anomaly recording",
                 event="dq_quarantine_skipped",
                 dataset=dataset,
                 issue_count=len(result.issues),
@@ -156,15 +156,15 @@ class CheckDataQualityHandler:
 
     def _save_anomaly(self, dataset: str, issue: DQIssue) -> None:
         """保存单个 issue 到 ``dq_anomalies``."""
-        if self._control_store is None:
-            raise AppCommandError("control_store 未初始化")
+        if self._catalog_store is None:
+            raise AppCommandError("catalog_store 未初始化")
         trade_date, instrument_id, ts_code = _extract_sample_fields(issue)
         severity = _SEVERITY_MAP.get(issue.severity, "L2_QUARANTINE_ROW")
         disposition: DQDisposition = (
             "open" if severity == "L3_DEGRADE_WITH_BADGE" else "quarantined"
         )
         try:
-            self._control_store.record_dq_anomaly(
+            self._catalog_store.record_dq_anomaly(
                 DQAnomalyInput(
                     dataset_key=dataset,
                     severity=severity,

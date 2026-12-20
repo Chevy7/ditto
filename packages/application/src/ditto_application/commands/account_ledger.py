@@ -11,6 +11,17 @@ from pathlib import PurePosixPath
 from typing import Final, Literal, cast
 from zoneinfo import ZoneInfo
 
+from ditto_execution.statements import (
+    BrokerTemplate,
+    ParsedStatementEvent,
+    ParsedStatementItem,
+    StatementFormat,
+    StatementParseResult,
+    StatementParserFormat,
+    StatementParseValidationError,
+    SymbolResolver,
+    parse_statement,
+)
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
@@ -30,7 +41,6 @@ from ditto_portfolio.account_projection import (
     resolve_control_state,
 )
 
-from ditto_application.attachment_contracts import AttachmentStorePort
 from ditto_application.commands.account_reconciliation import (
     AccountSnapshotReconciliationResult,
     BrokerPositionSnapshotInput,
@@ -38,16 +48,7 @@ from ditto_application.commands.account_reconciliation import (
     ReconciliationLookups,
     reconcile_account_snapshot,
 )
-from ditto_application.commands.statement_parsers import (
-    BrokerTemplate,
-    ParsedStatementEvent,
-    ParsedStatementItem,
-    StatementFormat,
-    StatementParseResult,
-    StatementParserFormat,
-    SymbolResolver,
-    parse_statement,
-)
+from ditto_application.contracts.attachment import AttachmentStorePort
 from ditto_application.exceptions import (
     AppCommandError,
     AppConflictError,
@@ -746,14 +747,17 @@ class ManualAccountCommandHandler:
             if batch_idempotency_key is not None and batch_idempotency_key.strip()
             else f"csv:{sha256(raw_bytes).hexdigest()[:16]}"
         )
-        parsed = parse_statement(
-            raw_content,
-            parser_format=parser_format,
-            actor=actor,
-            batch_key=resolved_batch_key,
-            symbol_resolver=self._symbol_resolver,
-            merge_same_order=merge_same_order,
-        )
+        try:
+            parsed = parse_statement(
+                raw_content,
+                parser_format=parser_format,
+                actor=actor,
+                batch_key=resolved_batch_key,
+                symbol_resolver=self._symbol_resolver,
+                merge_same_order=merge_same_order,
+            )
+        except StatementParseValidationError as exc:
+            raise AppCommandError(str(exc)) from exc
 
         existing_events = tuple(self._journal.list_events(account_id))
         now = self._clock()
@@ -853,14 +857,17 @@ class ManualAccountCommandHandler:
             raw_bytes=raw_bytes,
             batch_idempotency_key=batch_idempotency_key,
         )
-        parsed = parse_statement(
-            raw_input,
-            parser_format=parser_format,
-            actor=actor,
-            batch_key=resolved_batch_key,
-            symbol_resolver=self._symbol_resolver,
-            merge_same_order=merge_same_order,
-        )
+        try:
+            parsed = parse_statement(
+                raw_input,
+                parser_format=parser_format,
+                actor=actor,
+                batch_key=resolved_batch_key,
+                symbol_resolver=self._symbol_resolver,
+                merge_same_order=merge_same_order,
+            )
+        except StatementParseValidationError as exc:
+            raise AppCommandError(str(exc)) from exc
         # Validate the entire chronologically sorted batch before committing any row
         # so reverse-ordered or partially invalid files never leave partial writes.
         candidate_new_events, replayed_event_ids, errors = self._validate_import_batch(

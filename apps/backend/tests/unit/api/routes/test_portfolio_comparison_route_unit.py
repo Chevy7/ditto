@@ -11,6 +11,7 @@ from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
+from ditto_application.contracts.signal_package import compute_signal_package_checksum
 from ditto_application.queries.history_comparison import GetHistoryComparisonQuery
 from ditto_application.queries.model_history import GetModelHistoryQuery
 from ditto_application.queries.portfolio_comparison import (
@@ -19,7 +20,6 @@ from ditto_application.queries.portfolio_comparison import (
     PortfolioComparisonSource,
 )
 from ditto_application.queries.portfolio_scenario import PreviewPortfolioScenarioQuery
-from ditto_application.signal_package_contract import compute_signal_package_checksum
 from ditto_apps.api.routes.portfolio_comparison import (
     get_history_comparison,
     get_model_history,

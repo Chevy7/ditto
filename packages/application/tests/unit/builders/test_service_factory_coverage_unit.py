@@ -10,18 +10,17 @@ from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
-from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders import service_factory as mod
 from ditto_application.builders.runtime_builder import StrategyRuntimeBuilder
 from ditto_application.builders.service_factory import (
     BacktestRuntimeBuilder,
     StrategyServiceFactory,
 )
-from ditto_application.exceptions import AppBuilderError, AppQueryError
-from ditto_application.processes.execution._lake_backtest_provider import (
-    LakeBacktestDataProvider,
-    ShareConversionsSourceMeta,
+from ditto_application.contracts.published_history import (
+    BacktestPublicationCoverage,
+    BacktestPublicationRequest,
 )
+from ditto_application.exceptions import AppBuilderError, AppQueryError
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
     BacktestServiceOptions,
@@ -34,9 +33,9 @@ from ditto_application.processes.execution.strategy_runtime import (
     PublishedStrategyRuntime,
 )
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
-from ditto_application.published_history import (
-    BacktestPublicationCoverage,
-    BacktestPublicationRequest,
+from ditto_backtest.lake_provider import (
+    LakeBacktestDataProvider,
+    ShareConversionsSourceMeta,
 )
 from ditto_backtest.result import (
     BacktestAccountStateSnapshot,
@@ -45,13 +44,14 @@ from ditto_backtest.result import (
     BacktestSettlementStateSnapshot,
     BacktestStrategyContextSnapshot,
 )
+from ditto_data.catalog.lake_catalog_store import LakeCommitRecord
 from ditto_data.services.metadata_service import MetadataService
-from ditto_data.state.control_store import InstrumentMasterRow, LakeCommitRecord
 from ditto_execution.audit import ExecutionAuditService
 from ditto_execution.reality import AShareFeeModel
 from ditto_execution.rules import InMemoryRuleProvider
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_portfolio.accounting import Account, CashBook, Position
 from ditto_portfolio.accounting.dividends import DividendBook
 from ditto_strategy.alpha.parameters import ParameterBinder
@@ -62,7 +62,8 @@ from ditto_strategy.models import (
     StrategyArtifactRecord,
     StrategySpecRecord,
 )
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.runs.artifact_evidence import ArtifactFileLayout
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 from packages.application.tests.lake_v2_test_support import (
@@ -277,7 +278,7 @@ def test_resume_state_loaders_hash_pool_calendar_and_replay_guards(
     fx = build_lake_fixture(tmp_path, name="settle_cal")
     all_tail = pl.date_range(date(2026, 5, 9), date(2026, 6, 15), eager=True).to_list()
     seed_weekday_calendar(
-        fx.store,
+        fx.reference_store,
         date(2026, 5, 4),
         date(2026, 6, 15),
         closed_days=set(all_tail),
@@ -361,8 +362,8 @@ def test_intersect_roster_missing_datasets_bounds_sources_and_financial_coverage
     )
 
     fx = build_lake_fixture(tmp_path, name="bounds_sources")
-    seed_weekday_calendar(fx.store, date(2026, 5, 1), date(2026, 5, 31))
-    seed_instruments(fx.store, [100001], asset_class="stock")
+    seed_weekday_calendar(fx.reference_store, date(2026, 5, 1), date(2026, 5, 31))
+    seed_instruments(fx.reference_store, [100001], asset_class="stock")
 
     # _missing_lake_datasets includes financial & classification tables when missing.
     fin_cls_rt = _make_runtime(
@@ -370,7 +371,7 @@ def test_intersect_roster_missing_datasets_bounds_sources_and_financial_coverage
         required_datasets=("balance_sheet", "industry_mapping"),
     )
     missing = mod._missing_lake_datasets(
-        fx.store, primary_dataset="eq_bars_daily", runtime=fin_cls_rt
+        fx.catalog_store, primary_dataset="eq_bars_daily", runtime=fin_cls_rt
     )
     assert missing == [
         "eq_bars_daily",
@@ -500,7 +501,7 @@ def test_intersect_roster_missing_datasets_bounds_sources_and_financial_coverage
             }
         ),
     )
-    fx.store.commit_lake_write(
+    fx.catalog_store.commit_lake_write(
         LakeCommitRecord(
             dataset_key="etf_reference",
             partition_key="all",
@@ -567,7 +568,7 @@ def test_intersect_roster_missing_datasets_bounds_sources_and_financial_coverage
 
 def test_evaluate_lake_window_warmup_planned_sessions_and_gaps(tmp_path: Path) -> None:
     fx = build_lake_fixture(tmp_path, name="win_gaps")
-    seed_weekday_calendar(fx.store, date(2026, 5, 4), date(2026, 5, 22))
+    seed_weekday_calendar(fx.reference_store, date(2026, 5, 4), date(2026, 5, 22))
     rt = _make_runtime(asset_class="stock")
     cov = BacktestPublicationCoverage(
         data_version_id="lake-v2:equity_daily:gen-1",
@@ -851,9 +852,14 @@ def test_backtest_runtime_builder_qualify_publication_and_suggestions(
 ) -> None:
     fx = build_lake_fixture(tmp_path, name="qualify_pub")
     # Seed 2026-01-01 .. 2026-07-31 so 31-day buffer leaves through around 2026-05-29.
-    open_days = seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 7, 31))
+    open_days = seed_weekday_calendar(
+        fx.reference_store, date(2026, 1, 1), date(2026, 7, 31)
+    )
     seed_instruments(
-        fx.store, [100001], asset_class="stock", ts_codes={100001: "600001.SH"}
+        fx.reference_store,
+        [100001],
+        asset_class="stock",
+        ts_codes={100001: "600001.SH"},
     )
     bar_days = [d for d in open_days if d <= date(2026, 5, 29)]
     write_equity_bars(
@@ -1074,8 +1080,8 @@ def test_qualify_publication_short_calendar_and_insufficient_warmup(
 
     # Short calendar where through < max(cal_min, data_min).
     fx_short = build_lake_fixture(tmp_path, name="short_cal")
-    seed_weekday_calendar(fx_short.store, date(2026, 5, 4), date(2026, 5, 15))
-    seed_instruments(fx_short.store, [100001], asset_class="stock")
+    seed_weekday_calendar(fx_short.reference_store, date(2026, 5, 4), date(2026, 5, 15))
+    seed_instruments(fx_short.reference_store, [100001], asset_class="stock")
     write_equity_bars(
         fx_short.writer,
         pl.DataFrame(
@@ -1101,8 +1107,8 @@ def test_qualify_publication_short_calendar_and_insufficient_warmup(
     # Calendar with buffer (31 days after May 4) but only 2 trading days before through
     # -> first_eligible is None.
     fx_tiny = build_lake_fixture(tmp_path, name="tiny_warmup")
-    seed_weekday_calendar(fx_tiny.store, date(2026, 5, 4), date(2026, 6, 8))
-    seed_instruments(fx_tiny.store, [100001], asset_class="stock")
+    seed_weekday_calendar(fx_tiny.reference_store, date(2026, 5, 4), date(2026, 6, 8))
+    seed_instruments(fx_tiny.reference_store, [100001], asset_class="stock")
     write_equity_bars(
         fx_tiny.writer,
         pl.DataFrame(
@@ -1129,16 +1135,21 @@ def test_backtest_runtime_builder_guards_universe_resume_and_execution_gap(
     tmp_path: Path,
 ) -> None:
     fx = build_lake_fixture(tmp_path, name="builder_guards")
-    open_days = seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 7, 31))
+    open_days = seed_weekday_calendar(
+        fx.reference_store, date(2026, 1, 1), date(2026, 7, 31)
+    )
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [100001],
         asset_class="stock",
         list_dates={100001: date(2020, 1, 2)},
         ts_codes={100001: "600001.SH"},
     )
     seed_instruments(
-        fx.store, [300001], asset_class="index", ts_codes={300001: "000300.SH"}
+        fx.reference_store,
+        [300001],
+        asset_class="index",
+        ts_codes={300001: "000300.SH"},
     )
     # Seed stock bars with a disputed price limit on 2026-05-05 so execution_gap
     # triggers!
@@ -1367,9 +1378,9 @@ def test_backtest_runtime_builder_resume_order_universe_and_brokerage_rules(
     tmp_path: Path,
 ) -> None:
     fx = build_lake_fixture(tmp_path, name="builder_universe_rules")
-    seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 7, 31))
+    seed_weekday_calendar(fx.reference_store, date(2026, 1, 1), date(2026, 7, 31))
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [100001],
         asset_class="stock",
         list_dates={100001: date(2020, 1, 2)},

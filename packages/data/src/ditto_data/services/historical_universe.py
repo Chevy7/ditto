@@ -12,9 +12,9 @@ from collections.abc import Sequence
 
 import polars as pl
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 
 __all__ = [
     "MASTER_FIELDS",
@@ -188,7 +188,7 @@ def _master_frame_from_rows(rows: Sequence[InstrumentMasterRow]) -> pl.DataFrame
 def project_historical_universe_from_lake(
     *,
     lake_query: LakeQueryService,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
     clock: QueryClock,
     asset_class: str = "stock",
     index_id: str | None = None,
@@ -202,7 +202,7 @@ def project_historical_universe_from_lake(
     - Index constituents from ``index_weights`` at ``clock`` (latest visible obs_date)
     """
     validated_clock = _require_clock(clock)
-    instruments = control_store.list_instruments(asset_class=asset_class)
+    instruments = reference_store.list_instruments(asset_class=asset_class)
     master = _master_frame_from_rows(
         [r for r in instruments if r.list_date is not None]
     )

@@ -9,15 +9,16 @@ from unittest.mock import MagicMock
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.index_weights import visible_index_weight_basket
 from ditto_application.queries.market import MarketQueryFacade
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_data.services.market_types import AdjType
-from ditto_data.state.control_store import StateControlStore
 from ditto_kernel.query_clock import QueryClock
 
 
@@ -138,8 +139,9 @@ class TestMarketQueryFacadeGetIndexWeights:
     def test_index_weight_selects_latest_pit_visible_basket(
         self, tmp_path: Path
     ) -> None:
-        store = StateControlStore(tmp_path / "state.sqlite")
-        store.upsert_trading_calendar(
+        ref_store = ReferenceStore(tmp_path / "state")
+        cat_store = LakeCatalogStore(tmp_path / "state")
+        ref_store.upsert_trading_calendar(
             "SSE",
             [
                 (date(2026, 10, 30), True),
@@ -148,7 +150,9 @@ class TestMarketQueryFacadeGetIndexWeights:
                 (date(2026, 12, 1), True),
             ],
         )
-        writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+        writer = LakePartitionWriter(
+            lake_root=tmp_path / "lake", catalog_store=cat_store
+        )
         writer.write_partition(
             "idx_constituent_weights_monthly",
             pl.DataFrame(
@@ -168,11 +172,12 @@ class TestMarketQueryFacadeGetIndexWeights:
             partition_key="2026",
         )
         cache = LakeHotCache(
-            reader=LakePartitionReader(tmp_path / "lake"), control_store=store
+            reader=LakePartitionReader(tmp_path / "lake"), catalog_store=cat_store
         )
         lake_market = LakeMarketReader(
-            lake_query=LakeQueryService(cache=cache, control_store=store),
-            control_store=store,
+            lake_query=LakeQueryService(cache=cache, reference_store=ref_store),
+            reference_store=ref_store,
+            catalog_store=cat_store,
         )
         facade = MarketQueryFacade(
             market_service=_mock_market_service(), lake_market=lake_market

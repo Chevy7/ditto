@@ -9,15 +9,15 @@ from typing import cast
 import orjson
 import polars as pl
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
-    StrategyArtifactService,
-)
-
-from ditto_application.artifact_evidence import (
+from ditto_strategy.runs.artifact_evidence import (
     ArtifactFileLayout,
     backtest_report_source,
     resolve_artifact,
 )
+from ditto_strategy.services.strategy_artifact_service import (
+    StrategyArtifactService,
+)
+
 from ditto_application.queries.artifact_utils import find_artifact
 
 __all__ = ["BacktestTradeQueryFacade", "TradeRecord"]

@@ -26,6 +26,11 @@ from ditto_analysis.research.specs import (
 from ditto_data.services.historical_universe import (
     project_historical_universe_from_lake,
 )
+from ditto_data.services.lake_market import (
+    LakeMarketReader,
+    clock_from_cutoff,
+    open_trading_schedule,
+)
 from ditto_features.errors import DerivedNotFoundError
 from ditto_features.materialization.time_evidence import requires_membership_evidence
 from ditto_features.services import (
@@ -37,8 +42,8 @@ from ditto_kernel.exceptions import DittoError
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.config import now_iso
+from ditto_application.contracts.dataset_inputs import validate_research_input_versions
 from ditto_application.exceptions import AppProcessError, AppQueryError
-from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_application.processes.research_dataset_helpers import (
     _attach_known_at,
     _build_dataset_report,
@@ -49,8 +54,6 @@ from ditto_application.processes.research_dataset_helpers import (
     _parse_cutoff,
     _pit_join,
 )
-from ditto_application.published_history import open_trading_schedule
-from ditto_application.research_dataset_inputs import validate_research_input_versions
 
 __all__ = ["ResearchDatasetBuildProcess"]
 
@@ -344,7 +347,7 @@ class ResearchDatasetBuildProcess:
             )
             projected = project_historical_universe_from_lake(
                 lake_query=self._lake_market.lake_query,
-                control_store=self._lake_market.control_store,
+                reference_store=self._lake_market.reference_store,
                 clock=clock,
                 asset_class=params.asset_kind,
                 index_id=params.index_id,

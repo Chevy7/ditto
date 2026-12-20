@@ -50,17 +50,17 @@ from ditto_portfolio.account_ledger import (
 )
 from ditto_portfolio.account_projection import AccountLedgerRebuilder
 
-from ditto_application.exceptions import (
-    AppConflictError,
-    AppNotFoundError,
-    AppProcessError,
-)
-from ditto_application.paper_contracts import (
+from ditto_application.contracts.paper import (
     PaperExecutionInfo,
     PaperFillAssumptionInput,
     PaperInstrumentRulesInput,
     PaperMarketSnapshotInput,
     to_paper_execution_info,
+)
+from ditto_application.exceptions import (
+    AppConflictError,
+    AppNotFoundError,
+    AppProcessError,
 )
 
 __all__ = [

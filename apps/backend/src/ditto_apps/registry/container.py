@@ -10,7 +10,7 @@ from dishka import (
     make_container,
 )
 from ditto_analysis.di import get_analysis_providers
-from ditto_application.providers import get_app_providers
+from ditto_application.providers.bundle import get_app_providers
 from ditto_data.di import get_data_providers
 from ditto_execution.di import get_execution_providers
 from ditto_features.di import get_features_providers
@@ -20,7 +20,7 @@ from .account_review import AccountPeriodReviewCompositionProvider
 from .infra._factory import get_infra_providers
 from .infra.intraday import IntradayCompositionProvider, IntradayProvider
 from .infra.risk_persistence import RiskPersistenceProvider
-from .infra.trading_storage import TradingStorageProvider
+from .infra.workstation_storage import WorkstationStorageProvider
 from .manual_attachments import (
     ManualAccountAttachmentWiringProvider,
     ManualAttachmentStorageProvider,
@@ -34,19 +34,17 @@ from .validation import ValidationCompositionProvider
 __all__ = ["Container", "make_app_container", "make_async_app_container"]
 
 
-def _get_base_providers(*, read_only_metadata: bool = False) -> tuple[Provider, ...]:
+def _get_base_providers(*, read_only_workstation: bool = False) -> tuple[Provider, ...]:
     """获取所有 Provider（按层级组装）."""
     return (
         *get_infra_providers(),  # Infrastructure 层
-        *get_data_providers(
-            read_only_metadata=read_only_metadata
-        ),  # Data 层（含原 Core + Data DQ）
+        *get_data_providers(),  # Data 层（含原 Core + Data DQ）
         *get_strategy_providers(),  # Strategy 存储层
         *get_features_providers(),  # Features 存储层
         *get_analysis_providers(),  # Analysis 存储层
         *get_execution_providers(),  # Execution 存储层
-        TradingStorageProvider(
-            read_only=read_only_metadata
+        WorkstationStorageProvider(
+            read_only=read_only_workstation
         ),  # 将业务控制面与交易账本统一绑定到 RPO=0 workstation.sqlite
         IntradayProvider(),  # 绑定隔离的 eltdx/Tencent 源与 Tier-2.5/3 日内缓存
         NextDayPlanCompositionProvider(),  # Analysis→Application 计划记录适配
@@ -66,9 +64,11 @@ def _get_base_providers(*, read_only_metadata: bool = False) -> tuple[Provider, 
     )
 
 
-def make_app_container(*, read_only_metadata: bool = False) -> Container:
+def make_app_container(*, read_only_workstation: bool = False) -> Container:
     """创建同步容器."""
-    return make_container(*_get_base_providers(read_only_metadata=read_only_metadata))
+    return make_container(
+        *_get_base_providers(read_only_workstation=read_only_workstation)
+    )
 
 
 def make_async_app_container() -> AsyncContainer:

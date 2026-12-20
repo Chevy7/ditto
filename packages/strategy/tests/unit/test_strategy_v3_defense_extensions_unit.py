@@ -1,4 +1,4 @@
-"""Unit tests for backward-compatible StrategySpecV3 Block 3 & 4 defense extensions."""
+"""Unit tests for backward-compatible StrategySpec Block 3 & 4 defense extensions."""
 
 from __future__ import annotations
 
@@ -8,18 +8,18 @@ from typing import Any, cast
 
 import pytest
 from ditto_platform.foundation import SQLitePool
-from ditto_strategy.spec_v3.diff import compute_spec_diff
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.diff import compute_spec_diff
+from ditto_strategy.specs.models import (
     AllocationRebalanceBlock,
     AlphaFactorTerm,
     AlphaRankingBlock,
     ExecutionAssumptionsBlock,
     RegimeExitBlock,
-    StrategySpecV3,
-    StrategySpecV3Error,
+    StrategySpec,
+    StrategySpecValidationError,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.store import SQLiteStrategySpecV3Store
+from ditto_strategy.specs.store import SQLiteStrategySpecStore
 
 _NOW = datetime(2026, 12, 13, 16, 0, tzinfo=UTC)
 _GOLDEN_BASELINE_HASH = (
@@ -32,8 +32,8 @@ def _baseline_spec(
     *,
     regime: RegimeExitBlock | None = None,
     allocation: AllocationRebalanceBlock | None = None,
-) -> StrategySpecV3:
-    return StrategySpecV3(
+) -> StrategySpec:
+    return StrategySpec(
         strategy_id="baseline-hash-check",
         version=1,
         name="Baseline Spec",
@@ -168,7 +168,7 @@ def test_non_default_block3_and_block4_fields_affect_hash_diff_and_sqlite_roundt
 
     pool = SQLitePool(str(tmp_path / "spec_v3_defense.sqlite"))
     try:
-        store = SQLiteStrategySpecV3Store(pool)
+        store = SQLiteStrategySpecStore(pool)
         store.init_schema()
         store.create_draft(enhanced)
         loaded = store.get(enhanced.strategy_id)
@@ -211,8 +211,8 @@ def test_regime_exit_block_validation_rejects_invalid_defense_fields(
     kwargs: dict[str, object],
     match: str,
 ) -> None:
-    """Invalid Block 3 defense values raise StrategySpecV3Error."""
-    with pytest.raises(StrategySpecV3Error, match=match):
+    """Invalid Block 3 defense values raise StrategySpecValidationError."""
+    with pytest.raises(StrategySpecValidationError, match=match):
         RegimeExitBlock(**cast(dict[str, Any], kwargs))
 
 
@@ -228,6 +228,6 @@ def test_allocation_block_validation_rejects_invalid_cvxpy_fields(
     kwargs: dict[str, object],
     match: str,
 ) -> None:
-    """Invalid Block 4 turnover/industry cap values raise StrategySpecV3Error."""
-    with pytest.raises(StrategySpecV3Error, match=match):
+    """Invalid Block 4 turnover/industry cap values raise validation error."""
+    with pytest.raises(StrategySpecValidationError, match=match):
         AllocationRebalanceBlock(**cast(dict[str, Any], kwargs))

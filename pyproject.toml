@@ -386,7 +386,7 @@ filterwarnings = [
     "ignore:In Polars 2\\.0, the default behavior for `empty_as_null` will change to `False`\\.:DeprecationWarning",
     "ignore:Solution may be inaccurate\\. Try another solver:UserWarning",
     # Intentional legacy-migration warning emitted when older strategy specs omit required_datasets
-    "ignore:Strategy .* missing required_datasets; using template migration default:UserWarning:ditto_application\\.strategy_spec_deserialization",
+    "ignore:Strategy .* missing required_datasets; using template migration default:UserWarning:ditto_strategy\\.alpha\\.spec_deserialization",
 ]
 
 markers = [
@@ -409,7 +409,9 @@ asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "function"
 
 # pytest-timeout 兜底防挂死；合法慢测试打 slow/capacity 标记进慢车道，不调大此值
+# 使用 thread 看门狗而非默认 signal，防止 C 扩展 / SQLite 锁死等阻塞屏蔽 SIGALRM 导致无限挂死
 timeout = 600
+timeout_method = "thread"
 
 addopts = [
     "-ra",

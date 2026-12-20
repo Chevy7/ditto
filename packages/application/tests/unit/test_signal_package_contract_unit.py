@@ -5,7 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 
 import pytest
-from ditto_application.signal_package_contract import (
+from ditto_application.contracts.signal_package import (
     canonical_signal_package_metadata,
     compute_signal_package_checksum,
     verify_signal_package_metadata,

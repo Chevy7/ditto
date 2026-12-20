@@ -12,17 +12,23 @@ from typing import Final, Literal, Protocol
 
 import polars as pl
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import (
-    InstrumentMasterRow,
-    SignalVetoRow,
-    StateControlStore,
+from ditto_data.services.lake_market_lookup import (
+    latest_series_value_on_or_before,
+    load_adjusted_close_series,
+    load_cne6_lite_market_panel,
+    load_index_weights_history,
+    load_industry_history_intervals,
+    load_raw_close_series,
+    resolve_industry_on,
 )
+from ditto_execution.signal_vetoes import SignalVetoRow
 from ditto_features.risk_estimation.cne6_lite import (
     CNE6_STYLE_NAMES,
     CNE6LiteConfig,
     estimate_cne6_lite_model,
 )
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEvent,
@@ -32,24 +38,15 @@ from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
     PortfolioSnapshot,
 )
-from ditto_strategy.spec_v3.store import EodSignalPackageV3, EodSignalV3StorePort
+from ditto_strategy.specs.store import EodSignalPackage, EodSignalStorePort
 
-from ditto_application.lake_market_lookup import (
-    latest_series_value_on_or_before,
-    load_adjusted_close_series,
-    load_cne6_lite_market_panel,
-    load_index_weights_history,
-    load_industry_history_intervals,
-    load_raw_close_series,
-    resolve_industry_on,
-)
-from ditto_application.queries._lake_v2_helpers import shift_date_clamped
-from ditto_application.review_cockpit_contracts import (
+from ditto_application.contracts.review_cockpit import (
     AppBrinsonBucketInput,
     AppBrinsonPeriodInput,
     AppStyleAttributionPeriodInput,
     AppVetoSignalInput,
 )
+from ditto_application.queries._lake_helpers import shift_date_clamped
 
 __all__ = [
     "BrinsonAssemblyContext",
@@ -92,7 +89,7 @@ class _ExecutionLike(Protocol):
 
 
 class ReviewStrategySpecLike(Protocol):
-    """Narrow structural view of a StrategySpecV3 for review attribution."""
+    """Narrow structural view of a StrategySpec for review attribution."""
 
     @property
     def universe(self) -> _UniverseLike: ...
@@ -152,7 +149,7 @@ class BrinsonAssemblyContext:
     effective_visible: tuple[AccountEvent, ...]
     rebuilder: AccountLedgerRebuilder
     lake_query: LakeQueryService
-    control_store: StateControlStore
+    reference_store: ReferenceReaderPort
     start_date: date
     end_date: date
     benchmark_index_code: str
@@ -242,12 +239,12 @@ def resolve_veto_policy(
 
 def _build_model_segments(
     *,
-    prior_pkg: EodSignalPackageV3 | None,
-    in_period_pkgs: tuple[EodSignalPackageV3, ...],
+    prior_pkg: EodSignalPackage | None,
+    in_period_pkgs: tuple[EodSignalPackage, ...],
     prior_day: date,
     end_date: date,
-) -> list[tuple[date, date, EodSignalPackageV3]]:
-    milestones: list[tuple[date, EodSignalPackageV3]] = []
+) -> list[tuple[date, date, EodSignalPackage]]:
+    milestones: list[tuple[date, EodSignalPackage]] = []
     if prior_pkg is not None:
         milestones.append((prior_day, prior_pkg))
     for pkg in in_period_pkgs:
@@ -260,7 +257,7 @@ def _build_model_segments(
     if not milestones:
         return []
 
-    segments: list[tuple[date, date, EodSignalPackageV3]] = []
+    segments: list[tuple[date, date, EodSignalPackage]] = []
     for idx, (seg_start, pkg) in enumerate(milestones):
         seg_end = milestones[idx + 1][0] if idx + 1 < len(milestones) else end_date
         if seg_start < seg_end:
@@ -272,7 +269,7 @@ def _evaluate_model_segment(
     *,
     seg_start: date,
     seg_end: date,
-    pkg: EodSignalPackageV3,
+    pkg: EodSignalPackage,
     adj_closes: Mapping[int, Sequence[tuple[date, float]]],
 ) -> float | None:
     positive_items = [item for item in pkg.items if item.target_weight > _EPS]
@@ -297,7 +294,7 @@ def _evaluate_model_segment(
 
 def compute_rebalancing_model_return(
     *,
-    signal_store: EodSignalV3StorePort,
+    signal_store: EodSignalStorePort,
     lake_query: LakeQueryService,
     strategy_id: str,
     start_date: date,
@@ -386,7 +383,7 @@ def _resolve_veto_exit_price(
 def build_veto_counterfactual_inputs(
     *,
     veto_rows: Sequence[SignalVetoRow],
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
     lake_query: LakeQueryService,
     end_date: date,
     inst_meta: Mapping[int, InstrumentMasterRow],
@@ -400,7 +397,7 @@ def build_veto_counterfactual_inputs(
         )
 
     min_sig_date = min(v.signal_date for v in veto_rows)
-    cal_days = control_store.list_trading_days(min_sig_date, end_date)
+    cal_days = reference_store.list_trading_days(min_sig_date, end_date)
     veto_iids = sorted({v.instrument_id for v in veto_rows})
     lookback_start = shift_date_clamped(min_sig_date, -_PRICE_LOOKBACK_DAYS)
     adj_closes = load_adjusted_close_series(
@@ -463,12 +460,12 @@ def build_veto_counterfactual_inputs(
 def _index_baskets_by_visibility(
     *,
     iw_history: Mapping[date, dict[int, float]],
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
 ) -> list[tuple[date, date, dict[int, float]]]:
     entries: list[tuple[date, date, dict[int, float]]] = []
     for obs_date, basket in sorted(iw_history.items()):
         try:
-            next_open = control_store.next_trading_day(obs_date)
+            next_open = reference_store.next_trading_day(obs_date)
         except LookupError:
             continue
         entries.append((next_open, obs_date, basket))
@@ -749,7 +746,7 @@ def build_multi_period_brinson_inputs(
         end_date=ctx.end_date,
     )
     visible_baskets = _index_baskets_by_visibility(
-        iw_history=iw_history, control_store=ctx.control_store
+        iw_history=iw_history, reference_store=ctx.reference_store
     )
     lookback_start = shift_date_clamped(ctx.start_date, -_PRICE_LOOKBACK_DAYS)
     adj_closes = load_adjusted_close_series(
@@ -775,7 +772,7 @@ def build_multi_period_brinson_inputs(
         if acct_iids
         else {}
     )
-    trading_days = ctx.control_store.list_trading_days(ctx.start_date, ctx.end_date)
+    trading_days = ctx.reference_store.list_trading_days(ctx.start_date, ctx.end_date)
     pairs = _build_subperiod_pairs(
         trading_days=trading_days,
         adj_closes=adj_closes,
@@ -1088,7 +1085,7 @@ def build_multi_period_style_attribution_inputs(
         end_date=ctx.end_date,
     )
     visible_baskets = _index_baskets_by_visibility(
-        iw_history=iw_history, control_store=ctx.control_store
+        iw_history=iw_history, reference_store=ctx.reference_store
     )
     lookback_start = shift_date_clamped(ctx.start_date, -_PRICE_LOOKBACK_DAYS)
     adj_closes = load_adjusted_close_series(
@@ -1115,7 +1112,9 @@ def build_multi_period_style_attribution_inputs(
         else {}
     )
     pairs = _build_subperiod_pairs(
-        trading_days=ctx.control_store.list_trading_days(ctx.start_date, ctx.end_date),
+        trading_days=ctx.reference_store.list_trading_days(
+            ctx.start_date, ctx.end_date
+        ),
         adj_closes=adj_closes,
         start_date=ctx.start_date,
         end_date=ctx.end_date,

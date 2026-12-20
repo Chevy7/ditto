@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Literal
 
-from ditto_application.catalog_maturity import catalog_dataset_asset_class
 from ditto_application.config import get_all_datasets
+from ditto_application.contracts.catalog_maturity import catalog_dataset_asset_class
 from ditto_application.exceptions import AppProcessError
 
 type QualityAssetClass = Literal["stock", "etf", "index", "fx", "commodity"]

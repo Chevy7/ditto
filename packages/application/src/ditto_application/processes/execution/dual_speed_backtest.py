@@ -12,6 +12,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Literal, Protocol
 
 import numpy as np
@@ -46,11 +47,6 @@ from ditto_backtest.vectorized.parameter_sweep import (
     apply_named_param,
     run_parameter_sweep_2d,
 )
-from ditto_data.state.control_store import (
-    StateControlStore,
-    WorkstationResearchStatePort,
-    workstation_research_state_for_root,
-)
 from ditto_features.derived_types import (
     DerivedRole,
     DerivedSpec,
@@ -60,26 +56,26 @@ from ditto_features.expression.aliases import normalize_dsl_column_name
 from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_features.expression.contracts import CompiledDerivedExpression
 from ditto_features.expression.diagnostics import ExpressionCompileError
-from ditto_kernel.query_clock import QueryClock
-from ditto_strategy.spec_v3.models import ScreenerFilterRule
-
-from ditto_application.exceptions import AppCommandError
-from ditto_application.factor_engine.panel_builder import (
+from ditto_features.panel.panel_builder import (
     AssetClass,
     FactorPanelBuilder,
     PanelBuildRequest,
 )
-from ditto_application.factor_engine.pipeline import (
+from ditto_features.panel.pipeline import (
     PreprocessConfig,
     apply_factor_preprocessing,
     wrap_compile_error,
 )
-from ditto_application.factor_engine.tradable_mask import (
+from ditto_features.panel.tradable_mask import (
     TRADABLE_MASK_COL,
     TradableMaskConfig,
     apply_tradable_mask,
 )
-from ditto_application.validation_contracts import (
+from ditto_kernel.query_clock import QueryClock
+from ditto_strategy.specs.models import ScreenerFilterRule
+from ditto_strategy.trial_counter import StrategyTrialCounterStorePort
+
+from ditto_application.contracts.validation import (
     CscvPboView,
     DeflatedSharpeView,
     ValidationToolsPort,
@@ -87,6 +83,7 @@ from ditto_application.validation_contracts import (
     WalkForwardSummaryView,
     WalkForwardVerificationStatus,
 )
+from ditto_application.exceptions import AppCommandError, AppValidationError
 
 __all__ = [
     "CapacityCurveOutput",
@@ -1111,26 +1108,19 @@ class DualSpeedBacktestService:
         self,
         *,
         panel_builder: FactorPanelBuilder,
-        control_store: StateControlStore,
         validation: ValidationToolsPort,
+        trial_counter_store: StrategyTrialCounterStorePort | None = None,
+        state_root: Path | None = None,
         compiler: ExpressionCompiler | None = None,
-        workstation_state: WorkstationResearchStatePort | None = None,
     ) -> None:
         self._panel_builder = panel_builder
-        self._control_store = control_store
-        self._workstation_state: WorkstationResearchStatePort = (
-            workstation_state
-            if workstation_state is not None
-            else workstation_research_state_for_root(control_store.state_root)
-            if hasattr(control_store, "state_root")
-            else panel_builder.workstation_state
-        )
+        self._trial_counter_store = trial_counter_store
         self._validation = validation
         self._compiler = compiler if compiler is not None else ExpressionCompiler()
         self._engine = VectorizedBacktestEngine()
         self._trial_dedup_path = (
-            control_store.state_root / "workstation" / "trial_dedup_keys.json"
-            if hasattr(control_store, "state_root")
+            state_root / "workstation" / "trial_dedup_keys.json"
+            if state_root is not None
             else None
         )
         self._recorded_trial_keys: set[str] = self._load_persisted_trial_keys()
@@ -1262,7 +1252,12 @@ class DualSpeedBacktestService:
                 membership_column=TRADABLE_MASK_COL,
             )
         except ExpressionCompileError as exc:
-            raise wrap_compile_error(exc) from exc
+            err = wrap_compile_error(exc)
+            raise AppValidationError(
+                str(err),
+                error_code=err.error_code,
+                details=err.details,
+            ) from exc
 
     def _load_evaluated_panel(
         self,
@@ -1535,12 +1530,18 @@ class DualSpeedBacktestService:
         min_count: int = 1,
     ) -> tuple[int, tuple[float, ...]]:
         if record:
-            counter = self._workstation_state.record_strategy_trials(
+            if self._trial_counter_store is None:
+                return max(min_count, len(sharpes)), tuple(sharpes)
+            counter = self._trial_counter_store.record_strategy_trials(
                 strategy_family,
                 sharpes,
             )
             return max(min_count, counter.trial_count), counter.sharpe_samples
-        existing = self._workstation_state.get_strategy_trial_counter(strategy_family)
+        existing = (
+            self._trial_counter_store.get_strategy_trial_counter(strategy_family)
+            if self._trial_counter_store is not None
+            else None
+        )
         if existing is not None:
             return max(min_count, existing.trial_count), existing.sharpe_samples
         return max(min_count, len(sharpes)), tuple(sharpes)

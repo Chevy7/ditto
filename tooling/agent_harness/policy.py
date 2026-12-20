@@ -190,13 +190,13 @@ _HR_PREFIXES = (
     *_csv("builders,processes,queries", _D_APP, "/"),
     *_csv(
         "_strategy_v3_mappers,account_ledger,account_review,backtest,factor_lab,"
-        "instrument_risk,markets_v2,paper,portfolio_,review_cockpit,risk_v2,"
-        "screener_v2,signals_v2,strategy,today",
+        "instrument_risk,markets,paper,portfolio_,review_cockpit,risk,"
+        "screener,signals,strategy,today",
         f"{_D_API}api/routes/",
     ),
     *_csv(
-        "account_ledger,account_review,backtest,factor_lab,markets_v2,paper,"
-        "portfolio_,review_cockpit,signals_v2,strategy,today_v2",
+        "account_ledger,account_review,backtest,factor_lab,markets,paper,"
+        "portfolio_,review_cockpit,signals,strategy,today",
         f"{_D_API}models/",
     ),
 )
@@ -205,7 +205,7 @@ _HR_EXACT = frozenset(
         *_csv(
             "account_ledger,backtest,data_product_operations,ingestion,"
             "manual_attachments,mutation_idempotency,paper_account,paper_session,"
-            "quality_check,quality_reconciliation,signals_v2,strategy,universe",
+            "quality_check,quality_reconciliation,signals,strategy,universe",
             f"{_D_APP}commands/",
             ".py",
         ),

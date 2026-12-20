@@ -1,19 +1,21 @@
 """Tests for App 层 DI Provider 结构和容器集成."""
 
 import inspect
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, get_type_hints
 from unittest.mock import MagicMock
 
 import pytest
 from dishka import Provider, Scope, make_container, provide
-from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders import (
     BacktestRuntimeBuilder,
     StrategyRuntimeBuilder,
     StrategyServiceFactory,
 )
 from ditto_application.commands.quality_check import CheckDataQualityHandler
+from ditto_application.config.settings import ResearchExecutionSettings, TradingSettings
+from ditto_application.contracts.validation import ValidationToolsPort
 from ditto_application.processes.execution.prepare_strategy_inputs import (
     PrepareStrategyInputs,
 )
@@ -30,7 +32,7 @@ from ditto_application.processes.quality import (
     QualityCompletenessService,
     QualityPatrolService,
 )
-from ditto_application.providers import (
+from ditto_application.providers.bundle import (
     AppAccountLedgerProvider,
     AppBuilderFactory,
     AppCommandProvider,
@@ -38,21 +40,19 @@ from ditto_application.providers import (
     AppProcessProvider,
     get_app_providers,
 )
-from ditto_application.providers_market import AppMarketQueryProvider
-from ditto_application.providers_portfolio import AppPortfolioQueryProvider
-from ditto_application.providers_strategy import AppStrategyQueryProvider
+from ditto_application.providers.market import AppMarketQueryProvider
+from ditto_application.providers.portfolio import AppPortfolioQueryProvider
+from ditto_application.providers.strategy import AppStrategyQueryProvider
 from ditto_application.queries.catalog import CatalogQueryFacade
 from ditto_application.queries.derived import DerivedQueryFacade
 from ditto_application.queries.ingestion_status import IngestionStatusQueryFacade
 from ditto_application.queries.lineage import LineageQueryFacade
 from ditto_application.queries.source import SourceDataPort
-from ditto_application.settings import ResearchExecutionSettings, TradingSettings
-from ditto_application.validation_contracts import ValidationToolsPort
 from ditto_data.catalog import InMemoryDataCatalog
 from ditto_data.config.data_source import DataSourceSettings
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.di import (
-    LakeV2DataProvider,
+    LakeDataProvider,
     QualityProvider,
     RuntimeProvider,
 )
@@ -73,8 +73,15 @@ from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
 from ditto_data.sources.source import DataSources
-from ditto_platform.foundation import DataCache, Environment
+from ditto_platform.foundation import (
+    DataCache,
+    Environment,
+    LegacyCompatDatabase,
+    SQLitePool,
+    WorkstationDatabase,
+)
 from ditto_platform.services.notification import AlertManager
+from ditto_strategy.runs.artifact_evidence import ArtifactFileLayout
 
 _secondary_mock = MagicMock(spec=SecondaryBarsSourceProtocol)
 
@@ -136,6 +143,30 @@ class _TestConfigProvider(Provider):
     def data_cache(self) -> DataCache[Any]:  # type: ignore[misc]
         """提供测试用内存缓存."""
         return DataCache(ttl_seconds=300, max_size=100)
+
+
+class _TestWorkstationStorageProvider(Provider):
+    """测试用 Workstation SQLite Provider — 替代 backend WorkstationStorageProvider."""
+
+    scope = Scope.APP
+
+    @provide
+    def sqlite_pool(self, settings: DataStoreSettings) -> Iterator[SQLitePool]:
+        database = settings.resolved_workstation_sqlite_path
+        database.parent.mkdir(parents=True, exist_ok=True)
+        pool = SQLitePool(str(database))
+        try:
+            yield pool
+        finally:
+            pool.close_all()
+
+    @provide
+    def workstation_database(self, sqlite_pool: SQLitePool) -> WorkstationDatabase:
+        return WorkstationDatabase(sqlite_pool)
+
+    @provide
+    def legacy_compat_database(self, sqlite_pool: SQLitePool) -> LegacyCompatDatabase:
+        return LegacyCompatDatabase(sqlite_pool)
 
 
 def _sources_provider() -> Provider:
@@ -294,7 +325,7 @@ class TestAppProviderStructure:
         assert "AppAccountLedgerProvider" in names
         assert "AppPaperProvider" in names
         assert "AppCommandProvider" in names
-        assert "AppLakeV2Provider" in names
+        assert "AppLakeProvider" in names
         assert "AppMarketQueryProvider" in names
         assert "AppStrategyQueryProvider" in names
         assert "AppPortfolioQueryProvider" in names
@@ -519,11 +550,12 @@ class TestAppProviderIntegration:
 
         container = make_container(
             _TestConfigProvider(tmp_path),
+            _TestWorkstationStorageProvider(),
             QualityProvider(),
             _sources_provider(),
             _GoldenNoneProvider(),
             RuntimeProvider(),
-            LakeV2DataProvider(),
+            LakeDataProvider(),
             FeaturesStorageProvider(),
             AnalysisStorageProvider(),
             ExecutionStorageProvider(),
@@ -594,7 +626,7 @@ class TestTradingCalendarRange:
 
     def test_default_values(self) -> None:
         """默认 TradingSettings 应返回默认日期范围."""
-        from ditto_application.providers import get_trading_calendar_range
+        from ditto_application.providers.bundle import get_trading_calendar_range
 
         settings = TradingSettings()
         start, end = get_trading_calendar_range(settings)
@@ -603,7 +635,7 @@ class TestTradingCalendarRange:
 
     def test_custom_values(self) -> None:
         """自定义 TradingSettings 应返回自定义日期范围."""
-        from ditto_application.providers import get_trading_calendar_range
+        from ditto_application.providers.bundle import get_trading_calendar_range
 
         settings = TradingSettings(
             trading_calendar_start="2019-06-01",
@@ -615,7 +647,7 @@ class TestTradingCalendarRange:
 
     def test_only_start_customized(self) -> None:
         """仅自定义 START 时 END 应保持默认值."""
-        from ditto_application.providers import get_trading_calendar_range
+        from ditto_application.providers.bundle import get_trading_calendar_range
 
         settings = TradingSettings(trading_calendar_start="2018-01-01")
         start, end = get_trading_calendar_range(settings)

@@ -168,12 +168,12 @@ class TestInterfacesMerge:
     """Interfaces 层异常清理验证."""
 
     def test_ditto_exception_removed(self) -> None:
-        import ditto_apps.exceptions as m
+        import ditto_apps.errors as m
 
         assert not hasattr(m, "DittoException")
 
     def test_dead_subclasses_removed(self) -> None:
-        import ditto_apps.exceptions as m
+        import ditto_apps.errors as m
 
         for name in (
             "DataNotFoundError",
@@ -184,8 +184,9 @@ class TestInterfacesMerge:
             assert not hasattr(m, name), f"{name} should be removed"
 
     def test_route_validation_error_inherits_ditto_error(self) -> None:
-        from ditto_apps.exceptions import RouteValidationError
+        from ditto_apps.errors import AppsError, RouteValidationError
 
+        assert issubclass(RouteValidationError, AppsError)
         assert issubclass(RouteValidationError, DittoError)
 
     def test_api_error_inherits_ditto_error(self) -> None:

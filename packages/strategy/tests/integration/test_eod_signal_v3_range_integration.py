@@ -1,4 +1,4 @@
-"""Integration tests for EodSignalV3StorePort range queries."""
+"""Integration tests for EodSignalStorePort range queries."""
 
 from __future__ import annotations
 
@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 from ditto_platform.foundation import SQLitePool
-from ditto_strategy.spec_v3.store import (
-    EodSignalItemV3,
-    EodSignalPackageV3,
-    SQLiteEodSignalV3Store,
+from ditto_strategy.specs.store import (
+    EodSignalItem,
+    EodSignalPackage,
+    SQLiteEodSignalStore,
 )
 
 _NOW = datetime(2026, 3, 20, 16, 0, tzinfo=UTC)
@@ -22,8 +22,8 @@ def _pkg(
     signal_date: date,
     intended_trade_date: date,
     weight: float,
-) -> EodSignalPackageV3:
-    return EodSignalPackageV3(
+) -> EodSignalPackage:
+    return EodSignalPackage(
         package_id=f"pkg-{strategy_id}-v{version}-{signal_date.isoformat()}",
         strategy_id=strategy_id,
         strategy_version=version,
@@ -33,7 +33,7 @@ def _pkg(
         spec_hash="strategy-spec-v3:sha256:" + "a" * 64,
         created_at=_NOW,
         items=(
-            EodSignalItemV3(
+            EodSignalItem(
                 signal_id=f"sig-{strategy_id}-v{version}-{signal_date.isoformat()}",
                 instrument_id=1,
                 ts_code="000001.SZ",
@@ -55,7 +55,7 @@ def test_eod_signal_v3_store_list_for_strategy_range_orders_dedups_and_truncates
     """Range query orders ascending, picks max version per date, excludes future."""
     pool = SQLitePool(str(tmp_path / "signals.sqlite"))
     try:
-        store = SQLiteEodSignalV3Store(pool)
+        store = SQLiteEodSignalStore(pool)
         store.init_schema()
         store.save_package(_pkg("s1", 1, date(2026, 3, 1), date(2026, 3, 2), 0.4))
         store.save_package(_pkg("s1", 1, date(2026, 3, 3), date(2026, 3, 4), 0.5))

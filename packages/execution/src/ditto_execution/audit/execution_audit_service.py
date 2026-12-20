@@ -18,6 +18,7 @@ from typing import Any, cast
 import orjson
 from ditto_platform.foundation import SQLitePool, logger, traced
 
+from ditto_execution._schema import EXECUTION_AUDIT_DDL
 from ditto_execution.audit.models import (
     AccountBaselineAuditPayload,
     ExecutionTimelineEntry,
@@ -45,68 +46,11 @@ __all__ = [
 # SQL constants
 # ---------------------------------------------------------------------------
 
-_CREATE_TABLE = """
-CREATE TABLE IF NOT EXISTS execution_audit (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    run_id      TEXT    NOT NULL,
-    trade_date  TEXT    NOT NULL,
-    record_type TEXT    NOT NULL,
-    instrument_id INTEGER NULL,
-    instrument_scope TEXT NOT NULL DEFAULT 'instrument',
-    correlation_id TEXT NULL,
-    order_id TEXT NULL,
-    fill_id TEXT NULL,
-    payload     TEXT    NOT NULL,
-    created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
-);
-"""
-
-_CREATE_BACKTEST_AUDIT_BATCH = """
-CREATE TABLE IF NOT EXISTS backtest_audit_batch (
-    run_id TEXT PRIMARY KEY,
-    payload_sha256 TEXT NOT NULL
-);
-"""
-
-_CREATE_INDEX_RUN_DATE = (
-    "CREATE INDEX IF NOT EXISTS idx_audit_run_date "
-    "ON execution_audit(run_id, trade_date);"
-)
-
-_CREATE_INDEX_RUN_TYPE = (
-    "CREATE INDEX IF NOT EXISTS idx_audit_run_type "
-    "ON execution_audit(run_id, record_type);"
-)
-
-_CREATE_INDEX_RUN_CORRELATION = (
-    "CREATE INDEX IF NOT EXISTS idx_audit_run_correlation "
-    "ON execution_audit(run_id, correlation_id);"
-)
-
-_CREATE_INDEX_RUN_ORDER = (
-    "CREATE INDEX IF NOT EXISTS idx_audit_run_order "
-    "ON execution_audit(run_id, order_id);"
-)
-
-_CREATE_INDEX_RUN_FILL = (
-    "CREATE INDEX IF NOT EXISTS idx_audit_run_fill ON execution_audit(run_id, fill_id);"
-)
-
-EXECUTION_AUDIT_DDL = (
-    _CREATE_TABLE
-    + _CREATE_BACKTEST_AUDIT_BATCH
-    + _CREATE_INDEX_RUN_DATE
-    + _CREATE_INDEX_RUN_TYPE
-    + _CREATE_INDEX_RUN_CORRELATION
-    + _CREATE_INDEX_RUN_ORDER
-    + _CREATE_INDEX_RUN_FILL
-)
-
 _INSERT_SQL = """
 INSERT INTO execution_audit
     (run_id, trade_date, record_type, instrument_id, instrument_scope,
-     correlation_id, order_id, fill_id, payload)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     correlation_id, order_id, fill_id, payload, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 """
 
 _BASE_SELECT = """
@@ -151,16 +95,8 @@ class ExecutionAuditService:
     def init_schema(self) -> None:
         """创建 execution_audit 表和索引（幂等操作）。"""
         conn = self._pool.get_connection()
-        conn.execute(_CREATE_TABLE)
+        conn.executescript(EXECUTION_AUDIT_DDL)
         self._ensure_link_columns(conn)
-        conn.executescript(
-            _CREATE_BACKTEST_AUDIT_BATCH
-            + _CREATE_INDEX_RUN_DATE
-            + _CREATE_INDEX_RUN_TYPE
-            + _CREATE_INDEX_RUN_CORRELATION
-            + _CREATE_INDEX_RUN_ORDER
-            + _CREATE_INDEX_RUN_FILL
-        )
         self._pool.commit()
         logger.debug(
             "execution_audit schema initialized",

@@ -18,10 +18,9 @@ from ditto_application.commands.account_ledger import (
 )
 from ditto_application.commands.backtest import CancelRunHandler
 from ditto_application.exceptions import AppCommandError, AppProcessError
-from ditto_application.processes.ingestion.system_v2_actions import (
-    SystemV2OperatorActions,
+from ditto_application.processes.ingestion.system_actions import (
+    SystemOperatorActions,
 )
-from ditto_application.processes.ingestion.wave_scheduler import WaveTaskOutcome
 from ditto_application.processes.portfolio.signal_plans import (
     SignalExecutionPlanService,
     UpsertSignalPlanCommand,
@@ -39,31 +38,33 @@ from ditto_apps.models.paper import PaperAutoFollowBody
 from ditto_data.config.data_source import DataSourceSettings
 from ditto_data.config.intraday_cache import IntradayCacheSettings
 from ditto_data.errors import SourceFetchError
+from ditto_data.ingestion.wave_scheduler import WaveTaskOutcome
 from ditto_data.intraday_cache.ephemeral_live import EphemeralLiveStore
 from ditto_data.lake.schemas import LAKE_SCHEMAS
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.sources.tencent.intraday_fallback import (
     TENCENT_QT_LIVE_SOURCE_NAME,
     TencentIfzqFallbackSource,
 )
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation.db import SQLitePool
 from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
-from ditto_strategy.spec_v3.lifecycle import StrategyLifecycleError
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.lifecycle import StrategyLifecycleError
+from ditto_strategy.specs.models import (
     AllocationRebalanceBlock,
     AlphaFactorTerm,
     AlphaRankingBlock,
     ExecutionAssumptionsBlock,
     RegimeExitBlock,
-    StrategySpecV3,
+    StrategySpec,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.screener import ScreenerSpec
-from ditto_strategy.spec_v3.store import (
-    SQLiteScreenerV2Store,
-    SQLiteStrategySpecV3Store,
+from ditto_strategy.specs.screener import ScreenerSpec
+from ditto_strategy.specs.store import (
+    SQLiteScreenerStore,
+    SQLiteStrategySpecStore,
 )
 from pydantic import ValidationError
 
@@ -116,8 +117,8 @@ def test_tencent_qt_live_quote_http_fallback_and_market_query_degradation(
     assert q_mt.change_pct == pytest.approx(1.25)
 
     # Wire into IntradayMarketQueryService where primary eltdx fails
-    control_store = StateControlStore(tmp_path / "state")
-    control_store.upsert_instruments(
+    reference_store = ReferenceStore(tmp_path / "state")
+    reference_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=101,
@@ -129,7 +130,7 @@ def test_tencent_qt_live_quote_http_fallback_and_market_query_degradation(
                 board="MAIN",
                 list_date=date(2001, 8, 27),
                 is_active=True,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             )
         ]
     )
@@ -145,7 +146,7 @@ def test_tencent_qt_live_quote_http_fallback_and_market_query_degradation(
         bar_store=MagicMock(),
         tick_store=MagicMock(),
         live_store=live_store,
-        control_store=control_store,
+        reference_store=reference_store,
         lake_query=MagicMock(),
         fallback_quote_source=fb,
         cst_clock=lambda: datetime(2026, 6, 3, 10, 15, tzinfo=SH_TZ),
@@ -226,7 +227,7 @@ def test_setup_cli_tier_matrix_probe_and_26_table_bootstrap(tmp_path: Path) -> N
             error_message="mock upstream error",
         ),
     ]
-    actions = SystemV2OperatorActions(
+    actions = SystemOperatorActions(
         wave_scheduler=scheduler,
         doctor=MagicMock(),
         backup_service=MagicMock(),
@@ -273,12 +274,12 @@ def test_paper_portfolio_binding_and_a3b_crud_operations(tmp_path: Path) -> None
 
     # 2) Draft strategy delete (refuses active) + watched screener delete
     pool = SQLitePool(str(tmp_path / "ditto.sqlite"))
-    strat_store = SQLiteStrategySpecV3Store(pool)
+    strat_store = SQLiteStrategySpecStore(pool)
     strat_store.init_schema()
     now = datetime(2026, 6, 3, 9, 0, tzinfo=UTC)
 
-    def _spec(sid: str) -> StrategySpecV3:
-        return StrategySpecV3(
+    def _spec(sid: str) -> StrategySpec:
+        return StrategySpec(
             strategy_id=sid,
             version=1,
             name=f"Name {sid}",
@@ -305,7 +306,7 @@ def test_paper_portfolio_binding_and_a3b_crud_operations(tmp_path: Path) -> None
     with pytest.raises(StrategyLifecycleError, match="cannot delete non-draft"):
         strat_store.delete_draft_strategy("s-active")
 
-    scr_store = SQLiteScreenerV2Store(pool)
+    scr_store = SQLiteScreenerStore(pool)
     scr_store.init_schema()
     scr_store.upsert_watched_filter(
         ScreenerSpec(

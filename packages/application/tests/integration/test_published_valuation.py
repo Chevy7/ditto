@@ -9,6 +9,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from ditto_application.contracts.signal_package import compute_signal_package_checksum
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.history_comparison import (
     GetHistoryComparisonQuery,
@@ -24,7 +25,6 @@ from ditto_application.queries.portfolio_history import (
     GetPaperHistoryQuery,
 )
 from ditto_application.queries.published_valuation import PublishedValuation
-from ditto_application.signal_package_contract import compute_signal_package_checksum
 from ditto_execution.paper.session import InMemoryPaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
@@ -72,18 +72,20 @@ def _seed_valuation_lake(
             for day in all_days
             if day != date(2014, 10, 14)
         ]
-        fx.store.upsert_trading_calendar("SSE", entries)
+        fx.reference_store.upsert_trading_calendar("SSE", entries)
         open_days = [day for day, is_open in entries if is_open]
     else:
         open_days = seed_weekday_calendar(
-            fx.store, date(2014, 10, 9), date(2014, 10, 22)
+            fx.reference_store, date(2014, 10, 9), date(2014, 10, 22)
         )
         open_days = [day for day in open_days if day <= date(2014, 10, 17)]
 
     seed_instruments(
-        fx.store, [1], asset_class="stock", list_dates={1: date(2010, 1, 1)}
+        fx.reference_store, [1], asset_class="stock", list_dates={1: date(2010, 1, 1)}
     )
-    seed_instruments(fx.store, [2], asset_class="etf", list_dates={2: date(2010, 1, 1)})
+    seed_instruments(
+        fx.reference_store, [2], asset_class="etf", list_dates={2: date(2010, 1, 1)}
+    )
 
     stock_rows = []
     for day in open_days:
@@ -122,7 +124,7 @@ def _seed_valuation_lake(
 
     if include_index:
         seed_instruments(
-            fx.store,
+            fx.reference_store,
             [3],
             asset_class="index",
             list_dates={3: date(2010, 1, 1)},

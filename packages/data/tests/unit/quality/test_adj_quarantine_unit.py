@@ -7,6 +7,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
@@ -17,11 +18,11 @@ from ditto_data.quality.adj_quarantine import (
     quarantine_adj_factor_jumps,
 )
 from ditto_data.quality.lake_dq_gate import LakeDQGateError, LakeDQGateService
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_kernel.query_clock import QueryClock
 
 
-def _seed_calendar(store: StateControlStore, start: date, end: date) -> None:
+def _seed_calendar(store: ReferenceStore, start: date, end: date) -> None:
     days: list[tuple[date, bool]] = []
     cur = start
     while cur <= end:
@@ -86,8 +87,9 @@ def test_bse_adj_jump_refetch_heals_one_and_quarantines_persistent_without_block
     tmp_path: Path,
 ) -> None:
     """local-154: refetch heals 920145.BJ; persistent 920627.BJ is quarantined."""
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store, date(2026, 5, 25), date(2026, 6, 15))
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    _seed_calendar(ref_store, date(2026, 5, 25), date(2026, 6, 15))
     frame = _make_equity_daily_frame()
     d1, d2, d3 = date(2026, 6, 1), date(2026, 6, 2), date(2026, 6, 3)
 
@@ -112,7 +114,7 @@ def test_bse_adj_jump_refetch_heals_one_and_quarantines_persistent_without_block
         dataset_key="eq_bars_daily",
         dividend_ex_dates=ex_divs,
         refetch_instrument=_refetch,
-        control_store=store,
+        catalog_store=cat_store,
     )
 
     # Healthy stock never refetched; both BSE anomalies refetched once
@@ -130,7 +132,7 @@ def test_bse_adj_jump_refetch_heals_one_and_quarantines_persistent_without_block
     assert by_key[("920627.BJ", d3)] == ADJ_STATUS_SUSPECT_JUMP
 
     # Recorded in dq_anomalies as L2_QUARANTINE_ROW / ADJ_SUSPECT_JUMP
-    anomalies = store.list_dq_anomalies(
+    anomalies = cat_store.list_dq_anomalies(
         dataset_key="eq_bars_daily", disposition="quarantined"
     )
     assert len(anomalies) == 2
@@ -141,10 +143,10 @@ def test_bse_adj_jump_refetch_heals_one_and_quarantines_persistent_without_block
     # Write full frame to Tier 1 Lake: default query excludes SUSPECT_JUMP rows,
     # while healthy stocks and healed BSE stock remain visible!
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    qsvc = LakeQueryService(cache=cache, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    qsvc = LakeQueryService(cache=cache, reference_store=ref_store)
     writer.write_partition("eq_bars_daily", result.frame, partition_key="2026")
 
     default_view = qsvc.query("eq_bars_daily", clock=QueryClock.post_close(d3))
@@ -166,8 +168,8 @@ def test_bse_adj_jump_refetch_heals_one_and_quarantines_persistent_without_block
 @pytest.mark.unit
 def test_lake_dq_gate_enforces_three_levels_l1_l2_l3(tmp_path: Path) -> None:
     """L1 rejects write, L2 quarantines rows, L3 degrades with badge."""
-    store = StateControlStore(tmp_path / "state")
-    gate = LakeDQGateService(control_store=store)
+    store = LakeCatalogStore(tmp_path / "state")
+    gate = LakeDQGateService(catalog_store=store)
 
     # L1 reject: missing required columns
     with pytest.raises(LakeDQGateError):
@@ -202,7 +204,7 @@ def test_prior_frame_detects_single_day_jump_alternating_and_infers_ex_dividend(
     tmp_path: Path,
 ) -> None:
     """Correctness #9a: single-day batch compares vs prior_frame & infers ex-div."""
-    store = StateControlStore(tmp_path / "state")
+    store = LakeCatalogStore(tmp_path / "state")
     d1, d2, d3 = date(2026, 6, 1), date(2026, 6, 2), date(2026, 6, 3)
 
     prior = pl.DataFrame(
@@ -262,7 +264,7 @@ def test_prior_frame_detects_single_day_jump_alternating_and_infers_ex_dividend(
         }
     )
 
-    gate = LakeDQGateService(control_store=store)
+    gate = LakeDQGateService(catalog_store=store)
     outcome = gate.evaluate(
         "eq_bars_daily",
         incoming,
@@ -294,8 +296,8 @@ def test_lake_dq_gate_loads_default_yaml_l2_business_rules_when_none(
     tmp_path: Path,
 ) -> None:
     """Correctness #9c / Spec c1: default YAML L2 rules run when business_rules=None."""
-    store = StateControlStore(tmp_path / "state")
-    gate = LakeDQGateService(control_store=store)
+    store = LakeCatalogStore(tmp_path / "state")
+    gate = LakeDQGateService(catalog_store=store)
     bad_ohlc = (
         _make_equity_daily_frame()
         .filter(pl.col("ticker") == "000001.SZ")

@@ -154,7 +154,7 @@ def test_save_rejects_a_row_that_breaks_content_addressing(
     # 不同内容，重放必须 fail closed 而不是静默覆盖。
     other = _review(judgment="被篡改的判断正文")
     store._sqlite_client.execute(
-        "UPDATE account_period_review SET payload_json = ? WHERE review_id = ?",
+        "UPDATE account_period_reviews SET payload_json = ? WHERE review_id = ?",
         (
             orjson.dumps(
                 {**other.canonical_payload, "created_at": "2026-11-10T15:05:00Z"}
@@ -179,7 +179,7 @@ def test_reopen_fails_closed_on_a_poisoned_evidence_identity(
     poisoned = _review(judgment="被注入自由文本身份的正文")
     # 保持 review_id 一致仅定位行：decode 在身份比对前先按族校验证据身份。
     store._sqlite_client.execute(
-        "UPDATE account_period_review SET payload_json = ? WHERE review_id = ?",
+        "UPDATE account_period_reviews SET payload_json = ? WHERE review_id = ?",
         (
             orjson.dumps(
                 {
@@ -224,7 +224,7 @@ def test_legacy_free_text_evidence_row_fails_closed_on_decode(
     ).hexdigest()
     legacy_id = f"account-review:sha256:{digest}"
     store._sqlite_client.execute(
-        "INSERT INTO account_period_review"
+        "INSERT INTO account_period_reviews"
         " (review_id, created_at, payload_json) VALUES (?, ?, ?)",
         (
             legacy_id,

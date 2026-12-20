@@ -13,6 +13,7 @@ from ditto_execution.reconciliation.types import (
     RepairActionType,
     RepairPlan,
 )
+from ditto_execution.storage.sqlite.schema import REPAIR_WORKFLOW_DDL
 
 __all__ = ["REPAIR_WORKFLOW_DDL", "SQLiteRepairWorkflowStore"]
 
@@ -20,59 +21,6 @@ _PRIORITIES: tuple[Literal["low", "medium", "high"], ...] = (
     "low",
     "medium",
     "high",
-)
-
-_CREATE_REPAIR_ACTIONS_TABLE = """
-CREATE TABLE IF NOT EXISTS reconciliation_repair_actions (
-    action_id              TEXT PRIMARY KEY,
-    report_id              TEXT    NOT NULL,
-    account_id             TEXT    NOT NULL,
-    trade_date             TEXT    NOT NULL,
-    action_index           INTEGER NOT NULL,
-    action_type            TEXT    NOT NULL,
-    mismatch_type          TEXT    NOT NULL,
-    status                 TEXT    NOT NULL,
-    order_id               TEXT    NOT NULL,
-    fill_id                TEXT,
-    client_order_id        TEXT,
-    broker_order_id        TEXT,
-    priority               TEXT    NOT NULL,
-    requires_manual_review INTEGER NOT NULL,
-    reason                 TEXT    NOT NULL,
-    reviewer               TEXT,
-    review_reason          TEXT,
-    reviewed_at            TEXT,
-    executor               TEXT,
-    claimed_at             TEXT,
-    execution_result       TEXT,
-    executed_at            TEXT,
-    created_at             TEXT    NOT NULL,
-    UNIQUE(report_id, action_index)
-);
-"""
-
-_CREATE_IDX_REPAIR_ACTIONS_REPORT = (
-    "CREATE INDEX IF NOT EXISTS idx_reconciliation_repair_actions_report "
-    "ON reconciliation_repair_actions(report_id, action_index);"
-)
-
-_CREATE_IDX_REPAIR_ACTIONS_STATUS = (
-    "CREATE INDEX IF NOT EXISTS idx_reconciliation_repair_actions_status "
-    "ON reconciliation_repair_actions(status, trade_date);"
-)
-
-_CREATE_IDX_REPAIR_ACTIONS_FILL_MUTATION_CLAIM = (
-    "CREATE INDEX IF NOT EXISTS idx_reconciliation_repair_actions_fill_mutation_claim "
-    "ON reconciliation_repair_actions("
-    "action_type, status, account_id, trade_date, fill_id"
-    ");"
-)
-
-REPAIR_WORKFLOW_DDL = (
-    _CREATE_REPAIR_ACTIONS_TABLE
-    + _CREATE_IDX_REPAIR_ACTIONS_REPORT
-    + _CREATE_IDX_REPAIR_ACTIONS_STATUS
-    + _CREATE_IDX_REPAIR_ACTIONS_FILL_MUTATION_CLAIM
 )
 
 _INSERT_REPAIR_ACTION = """

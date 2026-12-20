@@ -8,6 +8,11 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import polars as pl
+from ditto_data.services.lake_market import (
+    LakeMarketReader,
+    open_trading_schedule,
+    parse_lake_version_id,
+)
 from ditto_data.services.market_adjustment import apply_lake_adjustment
 from ditto_data.services.market_types import AdjType
 from ditto_features.materialization.dependency_registry import dependency_contracts
@@ -24,7 +29,6 @@ from ditto_features.services.derived_catalog_service import DerivedCatalogServic
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppProcessError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.materialization.dependencies import (
     classify_dependencies,
     join_frames,
@@ -33,8 +37,6 @@ from ditto_application.processes.materialization.dependencies import (
     resolve_adj_type,
 )
 from ditto_application.processes.materialization.types import DerivedInput, InputContext
-from ditto_application.published_history import open_trading_schedule
-from ditto_application.research_dataset_inputs import parse_lake_version_id
 
 __all__ = [
     "LAST_SECTION_DECISION",
@@ -96,7 +98,7 @@ class RuntimeDerivedInputProvider:
         asset_class = "etf" if dataset_key == "etf_bars_nav_daily" else "stock"
         active_ids = sorted(
             row.instrument_id
-            for row in self._lake_market.control_store.list_instruments(
+            for row in self._lake_market.reference_store.list_instruments(
                 asset_class=asset_class
             )
             if (row.list_date is None or row.list_date <= day)
@@ -139,7 +141,7 @@ class RuntimeDerivedInputProvider:
         data_version_id, dataset_key = self._resolve_input_version(
             context, primary_dataset
         )
-        min_open, _max_open = self._lake_market.control_store.calendar_bounds()
+        min_open, _max_open = self._lake_market.reference_store.calendar_bounds()
         warmup_start = self._resolve_warmup_start(
             req_start, lookback=context.plan.lookback
         )
@@ -215,7 +217,7 @@ class RuntimeDerivedInputProvider:
     def _active_instrument_ids(self, asset_class: str, end: date) -> list[int]:
         return sorted(
             row.instrument_id
-            for row in self._lake_market.control_store.list_instruments(
+            for row in self._lake_market.reference_store.list_instruments(
                 asset_class=asset_class
             )
             if row.list_date is None or row.list_date <= end
@@ -258,7 +260,7 @@ class RuntimeDerivedInputProvider:
         return frames, identities
 
     def _resolve_knowledge_cutoff_iso(self, dataset_key: str, end: date) -> str:
-        wm = self._lake_market.control_store.get_watermark(dataset_key)
+        wm = self._lake_market.catalog_store.get_watermark(dataset_key)
         cutoff_day = (
             wm.latest_business_date
             if wm is not None and wm.latest_business_date is not None
@@ -288,7 +290,7 @@ class RuntimeDerivedInputProvider:
             )
             raise AppProcessError(msg)
         dataset_key, pinned_gen = parsed
-        wm = self._lake_market.control_store.get_watermark(dataset_key)
+        wm = self._lake_market.catalog_store.get_watermark(dataset_key)
         if wm is None:
             raise AppProcessError(
                 f"Lake v2 dataset watermark not found for {dataset_key!r}"
@@ -298,7 +300,7 @@ class RuntimeDerivedInputProvider:
                 f"Lake v2 dataset {dataset_key!r} is in failed status"
             )
         current_gen = max(
-            self._lake_market.control_store.latest_generation_id(dataset_key),
+            self._lake_market.catalog_store.latest_generation_id(dataset_key),
             wm.lake_generation_id,
         )
         if current_gen != pinned_gen:
@@ -340,9 +342,11 @@ class RuntimeDerivedInputProvider:
         if lookback <= 0:
             return start
         try:
-            return self._lake_market.control_store.offset_trading_days(start, -lookback)
+            return self._lake_market.reference_store.offset_trading_days(
+                start, -lookback
+            )
         except LookupError:
-            min_open, _max_open = self._lake_market.control_store.calendar_bounds()
+            min_open, _max_open = self._lake_market.reference_store.calendar_bounds()
             fallback = start - timedelta(days=lookback * 2 + 31)
             return max(min_open, fallback) if min_open is not None else fallback
 
@@ -560,7 +564,7 @@ class RuntimeDerivedInputProvider:
     def _attach_listing_membership(
         self, frame: pl.DataFrame, *, asset_class: str
     ) -> pl.DataFrame:
-        instruments = self._lake_market.control_store.list_instruments(
+        instruments = self._lake_market.reference_store.list_instruments(
             asset_class=asset_class
         )
         bounds = pl.DataFrame(

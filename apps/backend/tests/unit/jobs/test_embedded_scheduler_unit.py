@@ -12,11 +12,6 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from ditto_application.data_lake_waves import WaveName
-from ditto_application.processes.ingestion.wave_catchup import (
-    SHANGHAI_TZ,
-    WaveCatchupProbe,
-)
 from ditto_apps.jobs.scheduler import (
     EmbeddedWaveScheduler,
     SchedulerOptions,
@@ -26,10 +21,18 @@ from ditto_apps.jobs.subprocess_executor import (
     BoundedSubprocessExecutor,
     shutdown_subprocess_executor,
 )
-from ditto_data.state.control_store import (
+from ditto_data.catalog.lake_catalog_store import (
     DQAnomalyInput,
-    StateControlStore,
+    IngestionRunInput,
+    LakeCatalogStore,
+    LakeCommitRecord,
 )
+from ditto_data.ingestion.wave_catchup import (
+    SHANGHAI_TZ,
+    WaveCatchupProbe,
+)
+from ditto_data.ingestion.waves import WaveName
+from ditto_data.reference.store import ReferenceStore
 from ditto_platform.services import (
     AlertManager,
     Notification,
@@ -49,7 +52,7 @@ def _sleep_worker(seconds: float, ready_file: str | None = None) -> str:
     return "slept"
 
 
-def _seed_calendar(store: StateControlStore) -> None:
+def _seed_calendar(store: ReferenceStore) -> None:
     store.upsert_trading_calendar(
         "SSE",
         [
@@ -105,9 +108,10 @@ def _slow_subprocess_wave(wave: WaveName, target_date: date) -> WaveExecutionOut
 async def test_sleep_wakeup_catches_up_missed_waves_in_order_and_is_idempotent(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store)
-    probe = WaveCatchupProbe(store)
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    _seed_calendar(ref_store)
+    probe = WaveCatchupProbe(ref_store, cat_store)
 
     # Start at 09:00 on trading day 2026-06-12 (wave4 already done via state)
     current_time = [datetime(2026, 6, 12, 9, 0, tzinfo=SHANGHAI_TZ)]
@@ -168,9 +172,10 @@ async def test_sleep_wakeup_catches_up_missed_waves_in_order_and_is_idempotent(
 
 @pytest.mark.asyncio
 async def test_scheduler_skips_weekends_and_a_share_holidays(tmp_path: Path) -> None:
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store)
-    probe = WaveCatchupProbe(store)
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    _seed_calendar(ref_store)
+    probe = WaveCatchupProbe(ref_store, cat_store)
     executed: list[WaveName] = []
 
     def _runner(wave: WaveName, day: date) -> WaveExecutionOutcome:
@@ -223,9 +228,10 @@ async def test_scheduler_skips_weekends_and_a_share_holidays(tmp_path: Path) -> 
 async def test_heavy_wave_runs_in_subprocess_without_blocking_event_loop(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store)
-    probe = WaveCatchupProbe(store)
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    _seed_calendar(ref_store)
+    probe = WaveCatchupProbe(ref_store, cat_store)
     executor = BoundedSubprocessExecutor(max_workers=1)
     scheduler = EmbeddedWaveScheduler(
         state_root=tmp_path,
@@ -261,9 +267,10 @@ async def test_heavy_wave_runs_in_subprocess_without_blocking_event_loop(
 async def test_failure_dq_and_backup_alerts_emit_receipts_without_retry_storm(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store)
-    probe = WaveCatchupProbe(store)
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    _seed_calendar(ref_store)
+    probe = WaveCatchupProbe(ref_store, cat_store)
     alert_manager, sender = _make_alert_manager()
 
     calls = 0
@@ -321,7 +328,7 @@ async def test_failure_dq_and_backup_alerts_emit_receipts_without_retry_storm(
         assert calls == 2
 
         # Record a severe L1 DQ anomaly -> next patrol dispatches dq_severe_anomaly once
-        store.record_dq_anomaly(
+        cat_store.record_dq_anomaly(
             DQAnomalyInput(
                 dataset_key="eq_bars_daily",
                 trade_date=date(2026, 6, 12),
@@ -355,9 +362,10 @@ async def test_scheduler_state_interleaving_future_date_prior_dq_and_heartbeat(
     tmp_path: Path,
 ) -> None:
     """Concurrent wave + DQ patrol must preserve both state keys & live heartbeat."""
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store)
-    probe = WaveCatchupProbe(store)
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    _seed_calendar(ref_store)
+    probe = WaveCatchupProbe(ref_store, cat_store)
     alert_manager, sender = _make_alert_manager()
     now_dt = datetime(2026, 6, 12, 22, 30, tzinfo=SHANGHAI_TZ)
 
@@ -395,7 +403,7 @@ async def test_scheduler_state_interleaving_future_date_prior_dq_and_heartbeat(
         await asyncio.sleep(0.12)
 
         # Record a PRIOR-DATE (T-1) severe DQ anomaly while wave3 is in flight.
-        store.record_dq_anomaly(
+        cat_store.record_dq_anomaly(
             DQAnomalyInput(
                 dataset_key="etf_bars_nav_daily",
                 trade_date=date(2026, 6, 11),
@@ -598,8 +606,9 @@ async def test_scheduler_state_file_lifecycle_and_dispatch_edges(
     state_file.parent.mkdir(parents=True, exist_ok=True)
 
     # Seed pre-existing last_alert + historical DQ anomaly before scheduler.start().
-    store = StateControlStore(tmp_path)
-    store.record_dq_anomaly(
+    ref_store = ReferenceStore(tmp_path)
+    cat_store = LakeCatalogStore(tmp_path)
+    cat_store.record_dq_anomaly(
         DQAnomalyInput(
             dataset_key="etf_bars_nav_daily",
             trade_date=date(2026, 6, 11),
@@ -624,7 +633,7 @@ async def test_scheduler_state_file_lifecycle_and_dispatch_edges(
         encoding="utf-8",
     )
 
-    probe = WaveCatchupProbe(store)
+    probe = WaveCatchupProbe(ref_store, cat_store)
     alerts, sender = _make_alert_manager()
 
     def _local_unpicklable_runner(wave: WaveName, day: date) -> WaveExecutionOutcome:
@@ -659,15 +668,13 @@ async def test_scheduler_state_file_lifecycle_and_dispatch_edges(
     scheduler.start()
     try:
         scheduler.start()
-        last_alert = scheduler.snapshot().last_alert
-        assert last_alert is not None
-        assert last_alert["summary"] == "prior alert"
+        assert (scheduler.snapshot().last_alert or {})["summary"] == "prior alert"
 
         await asyncio.sleep(0.05)
         assert await scheduler.reconcile_due_waves(reason="test") == ()
         assert await scheduler._run_scheduled_wave("wave1") is None
 
-        _seed_calendar(store)
+        _seed_calendar(ref_store)
         now_naive[0] = datetime(2026, 6, 13, 16, 0)  # Saturday
         assert await scheduler._run_scheduled_wave("wave1") is None
 
@@ -683,7 +690,7 @@ async def test_scheduler_state_file_lifecycle_and_dispatch_edges(
         assert "runner exploded" in (fail_res.error_message or "")
 
         for idx in range(6):
-            store.record_dq_anomaly(
+            cat_store.record_dq_anomaly(
                 DQAnomalyInput(
                     dataset_key="etf_bars_nav_daily",
                     trade_date=date(2026, 6, 12),
@@ -725,8 +732,9 @@ async def test_scheduler_default_dispatch_and_cursor_error_fallback(
     """Cover default wave_runner=None dispatch paths and startup cursor fallback."""
     from ditto_apps.jobs import scheduler as sched_mod
 
-    store = StateControlStore(tmp_path / "state")
-    probe = WaveCatchupProbe(store)
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    probe = WaveCatchupProbe(ref_store, cat_store)
     fake_outcome = WaveExecutionOutcome(
         wave="wave1",
         target_date="2026-06-12",
@@ -861,13 +869,9 @@ def test_wave_catchup_probe_backup_receipt_and_failure_edges(
     tmp_path: Path,
 ) -> None:
     """Cover WaveCatchupProbe unseeded calendar, backup receipt parsing & DQ wrapper."""
-    from ditto_data.state.control_store import (
-        IngestionRunInput,
-        LakeCommitRecord,
-    )
-
-    store = StateControlStore(tmp_path / "state")
-    probe_no_root = WaveCatchupProbe(store)
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    probe_no_root = WaveCatchupProbe(ref_store, cat_store)
     assert probe_no_root.is_trading_day(date(2026, 6, 12)) is None
     assert probe_no_root._backup_receipt_ok_for_date(date(2026, 6, 12)) is True
     unseeded_plan = probe_no_root.plan_catchup(
@@ -875,7 +879,7 @@ def test_wave_catchup_probe_backup_receipt_and_failure_edges(
     )
     assert unseeded_plan.calendar_seeded is False
 
-    probe = WaveCatchupProbe(store, state_root=tmp_path)
+    probe = WaveCatchupProbe(ref_store, cat_store, state_root=tmp_path)
     receipt_path = tmp_path / "backups" / "workstation" / "latest-receipt.json"
     receipt_path.parent.mkdir(parents=True, exist_ok=True)
     # Missing receipt -> False.
@@ -902,10 +906,10 @@ def test_wave_catchup_probe_backup_receipt_and_failure_edges(
     assert probe._backup_receipt_ok_for_date(date(2026, 6, 12)) is True
 
     # Watermark-ready fast path for wave4 (non-backup wave).
-    from ditto_application.data_lake_waves import WAVE_DEFINITIONS
+    from ditto_data.ingestion.waves import WAVE_DEFINITIONS
 
     for ds in WAVE_DEFINITIONS["wave4"].datasets:
-        store.commit_lake_write(
+        cat_store.commit_lake_write(
             LakeCommitRecord(
                 dataset_key=ds,
                 partition_key="2026",
@@ -920,7 +924,7 @@ def test_wave_catchup_probe_backup_receipt_and_failure_edges(
 
     # Run-history path with other target dates + failed attempt + wave1 complete.
     for ds in WAVE_DEFINITIONS["wave1"].datasets:
-        store.record_ingestion_run(
+        cat_store.record_ingestion_run(
             IngestionRunInput(
                 run_id=f"other-{ds}",
                 wave="wave1",
@@ -930,7 +934,7 @@ def test_wave_catchup_probe_backup_receipt_and_failure_edges(
                 rows_written=0,
             )
         )
-        store.record_ingestion_run(
+        cat_store.record_ingestion_run(
             IngestionRunInput(
                 run_id=f"ok-{ds}",
                 wave="wave1",
@@ -946,7 +950,7 @@ def test_wave_catchup_probe_backup_receipt_and_failure_edges(
 
     # Running non-ready status for wave2 returns False.
     for ds in WAVE_DEFINITIONS["wave2"].datasets:
-        store.record_ingestion_run(
+        cat_store.record_ingestion_run(
             IngestionRunInput(
                 run_id=f"fail-{ds}",
                 wave="wave2",
@@ -959,7 +963,7 @@ def test_wave_catchup_probe_backup_receipt_and_failure_edges(
     assert probe.is_wave_complete("wave2", date(2026, 6, 12)) is False
 
     # Non-severe DQ row ignored; severe DQ row returned via severe_dq_anomalies().
-    store.record_dq_anomaly(
+    cat_store.record_dq_anomaly(
         DQAnomalyInput(
             dataset_key="etf_bars_nav_daily",
             trade_date=date(2026, 6, 12),
@@ -969,7 +973,7 @@ def test_wave_catchup_probe_backup_receipt_and_failure_edges(
             disposition="open",
         )
     )
-    store.record_dq_anomaly(
+    cat_store.record_dq_anomaly(
         DQAnomalyInput(
             dataset_key="etf_bars_nav_daily",
             trade_date=date(2026, 6, 12),
@@ -1053,8 +1057,8 @@ async def test_system_v2_action_trigger_wave_live_and_fallback(tmp_path: Path) -
     """Cover POST /system/actions/trigger-wave both with live scheduler and fallback."""
     from types import SimpleNamespace
 
-    from ditto_apps.api.routes.system_v2 import action_trigger_wave
-    from ditto_apps.models.system_v2 import TriggerWaveActionRequest
+    from ditto_apps.api.routes.system_ops import action_trigger_wave
+    from ditto_apps.models.system_ops import TriggerWaveActionRequest
 
     class _FakeDishkaContainer:
         def __init__(self, actions_obj: object) -> None:
@@ -1063,8 +1067,9 @@ async def test_system_v2_action_trigger_wave_live_and_fallback(tmp_path: Path) -
         async def get(self, *_args: object, **_kw: object) -> object:
             return self._actions
 
-    store = StateControlStore(tmp_path / "state")
-    probe = WaveCatchupProbe(store)
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    probe = WaveCatchupProbe(ref_store, cat_store)
     scheduler = EmbeddedWaveScheduler(
         state_root=tmp_path,
         catchup_probe=probe,
@@ -1130,11 +1135,10 @@ async def test_transient_wakeup_network_failure_recovers_via_bounded_backoff_ret
     """Wakeup transient failures retry with bounded backoff before alerting."""
     from datetime import timedelta
 
-    from ditto_data.state.control_store import IngestionRunInput
-
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store)
-    probe = WaveCatchupProbe(store)
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    _seed_calendar(ref_store)
+    probe = WaveCatchupProbe(ref_store, cat_store)
     alerts, sender = _make_alert_manager()
 
     attempts: dict[str, int] = {"wave4": 0, "wave1": 0}
@@ -1155,7 +1159,7 @@ async def test_transient_wakeup_network_failure_recovers_via_bounded_backoff_ret
             )
         # Also record failed ingestion_runs in ditto.sqlite to prove retryable_waves
         # bypasses has_failed_attempt() until retry budget is exhausted.
-        store.record_ingestion_run(
+        cat_store.record_ingestion_run(
             IngestionRunInput(
                 run_id=f"{wave}-attempt-{attempts[wave]}",
                 wave=wave,
@@ -1228,9 +1232,10 @@ async def test_overnight_wakeup_catches_up_previous_closed_trading_day_post_clos
     tmp_path: Path,
 ) -> None:
     """Fri 16:30 lid-close -> Sat/Tue wakeup catches up Fri post-close waves."""
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store)
-    probe = WaveCatchupProbe(store)
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    _seed_calendar(ref_store)
+    probe = WaveCatchupProbe(ref_store, cat_store)
 
     executed: list[tuple[WaveName, date]] = []
     now = [datetime(2026, 6, 16, 9, 0, tzinfo=SHANGHAI_TZ)]  # Tue 09:00
@@ -1272,9 +1277,10 @@ async def test_overnight_wakeup_catches_up_previous_closed_trading_day_post_clos
 
     # Saturday 09:00 wakeup catches up Friday post-close waves + Saturday 07:00 weekly.
     sat_root = tmp_path / "sat_case"
-    sat_store = StateControlStore(sat_root / "state")
-    _seed_calendar(sat_store)
-    sat_probe = WaveCatchupProbe(sat_store)
+    sat_ref_store = ReferenceStore(sat_root / "state")
+    sat_cat_store = LakeCatalogStore(sat_root / "state")
+    _seed_calendar(sat_ref_store)
+    sat_probe = WaveCatchupProbe(sat_ref_store, sat_cat_store)
     sat_now = [datetime(2026, 6, 13, 9, 0, tzinfo=SHANGHAI_TZ)]  # Sat 09:00
     sat_sched = EmbeddedWaveScheduler(
         state_root=sat_root,
@@ -1302,16 +1308,16 @@ async def test_prior_day_wave1_catchup_not_masked_by_today_watermark(
     tmp_path: Path,
 ) -> None:
     """Today's wave1 watermark (> prev_day) must NOT mask a missed prior day."""
-    from ditto_application.data_lake_waves import WAVE_DEFINITIONS
-    from ditto_data.state.control_store import IngestionRunInput, LakeCommitRecord
+    from ditto_data.ingestion.waves import WAVE_DEFINITIONS
 
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store)
-    probe = WaveCatchupProbe(store)
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    _seed_calendar(ref_store)
+    probe = WaveCatchupProbe(ref_store, cat_store)
 
     # Commit watermarks and ingestion_runs ONLY for Tue 2026-06-16 (Fri skipped).
     for ds in WAVE_DEFINITIONS["wave1"].datasets:
-        store.commit_lake_write(
+        cat_store.commit_lake_write(
             LakeCommitRecord(
                 dataset_key=ds,
                 partition_key="2026",
@@ -1322,7 +1328,7 @@ async def test_prior_day_wave1_catchup_not_masked_by_today_watermark(
                 status="ready",
             )
         )
-        store.record_ingestion_run(
+        cat_store.record_ingestion_run(
             IngestionRunInput(
                 run_id=f"tue-wave1-{ds}",
                 wave="wave1",
@@ -1379,12 +1385,13 @@ async def test_prior_day_catchup_bounded_by_state_retention_prevents_retry_storm
     """A prev_trading_day older than 14-day retention must not retry infinitely."""
     from datetime import timedelta
 
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     days: list[tuple[date, bool]] = [(date(2026, 1, 1), True)]
     for offset in range(1, 20):
         days.append((date(2026, 1, 1) + timedelta(days=offset), False))
-    store.upsert_trading_calendar("SSE", days)
-    probe = WaveCatchupProbe(store)
+    ref_store.upsert_trading_calendar("SSE", days)
+    probe = WaveCatchupProbe(ref_store, cat_store)
 
     now = datetime(2026, 1, 20, 10, 0, tzinfo=SHANGHAI_TZ)
     plan = probe.plan_catchup(now)
@@ -1482,11 +1489,11 @@ def test_execute_wave_in_subprocess_uses_real_container_with_override_state_root
     """Real make_app_container() in execute_wave_in_subprocess uses override root."""
     from types import SimpleNamespace
 
-    from ditto_application.processes.ingestion.wave_scheduler import (
-        DataLakeWaveScheduler,
-    )
     from ditto_apps.jobs import scheduler as sched_mod
     from ditto_data.config.data_store import DataStoreSettings
+    from ditto_data.ingestion.wave_scheduler import (
+        DataLakeWaveScheduler,
+    )
 
     override_root = tmp_path / "wave-state"
     conflicting_root = tmp_path / "conflicting-state"
@@ -1516,7 +1523,7 @@ def test_execute_wave_in_subprocess_uses_real_container_with_override_state_root
         only_datasets: tuple[str, ...] | None = None,
     ) -> object:
         del wave, target_date, only_datasets
-        observed["store_db_path"] = self._store.db_path
+        observed["store_db_path"] = self._catalog_store.db_path
         return SimpleNamespace(
             started_at="2026-06-12T15:00:00+08:00",
             finished_at="2026-06-12T15:00:01+08:00",
@@ -1649,9 +1656,10 @@ def test_reconcile_due_waves_defers_wave2_when_same_day_wave1_fails_or_cools_dow
     tmp_path: Path,
 ) -> None:
     """Transient wave1 failure must defer same-day wave2 until wave1 succeeds."""
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store)
-    probe = WaveCatchupProbe(store, state_root=tmp_path)
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    _seed_calendar(ref_store)
+    probe = WaveCatchupProbe(ref_store, cat_store, state_root=tmp_path)
 
     clock = [datetime(2026, 6, 16, 21, 0, tzinfo=SHANGHAI_TZ)]
     dispatched: list[tuple[WaveName, date]] = []

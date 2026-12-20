@@ -2,33 +2,39 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from dishka import Provider, Scope, alias, provide
-from ditto_platform.foundation import SQLitePool
+from ditto_platform.foundation import (
+    LegacyCompatDatabase,
+    SQLitePool,
+    WorkstationDatabase,
+)
 
 from ditto_strategy.contracts import StrategyCatalogReader
-from ditto_strategy.spec_v3.portfolio_store import (
-    SQLiteStrategyPortfolioStore,
-    StrategyPortfolioStorePort,
-)
-from ditto_strategy.spec_v3.store import (
-    EodSignalV3StorePort,
-    ScreenerV2StorePort,
-    SQLiteEodSignalV3Store,
-    SQLiteScreenerV2Store,
-    SQLiteStrategySpecV3Store,
-    StrategySpecV3StorePort,
-)
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
-from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
+from ditto_strategy.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
-from ditto_strategy.storage.sqlite.services.strategy_run_service import (
+from ditto_strategy.services.strategy_run_service import (
     StrategyRunCheckpointStore,
     StrategyRunCheckpointWriterProtocol,
     StrategyRunLifecycleStore,
     StrategyRunWriterProtocol,
+)
+from ditto_strategy.specs.portfolio_store import (
+    SQLiteStrategyPortfolioStore,
+    StrategyPortfolioStorePort,
+)
+from ditto_strategy.specs.store import (
+    EodSignalStorePort,
+    ScreenerStorePort,
+    SQLiteEodSignalStore,
+    SQLiteScreenerStore,
+    SQLiteStrategySpecStore,
+    StrategySpecStorePort,
 )
 from ditto_strategy.storage.sqlite.strategy_artifact_store import (
     SQLiteStrategyArtifactReader,
@@ -44,8 +50,15 @@ from ditto_strategy.storage.sqlite.strategy_spec_store import (
     SQLiteStrategySpecReader,
     SQLiteStrategySpecWriter,
 )
+from ditto_strategy.storage.sqlite.trial_counter import (
+    SQLiteStrategyTrialCounterStore,
+)
+from ditto_strategy.trial_counter import StrategyTrialCounterStorePort
 
-__all__ = ["StrategyStorageProvider"]
+__all__ = [
+    "StrategyStorageProvider",
+    "open_strategy_trial_counter_store",
+]
 
 
 class StrategyStorageProvider(Provider):
@@ -56,73 +69,77 @@ class StrategyStorageProvider(Provider):
     @provide
     def strategy_spec_reader(
         self,
-        sqlite_pool: SQLitePool,
+        legacy_db: LegacyCompatDatabase,
     ) -> SQLiteStrategySpecReader:
-        """提供策略规格读取器."""
-        return SQLiteStrategySpecReader(sqlite_pool)
+        """Legacy v1 strategy spec reader isolated from ``workstation.sqlite``."""
+        return SQLiteStrategySpecReader(legacy_db.pool)
 
     @provide
     def strategy_spec_writer(
         self,
-        sqlite_pool: SQLitePool,
+        legacy_db: LegacyCompatDatabase,
     ) -> SQLiteStrategySpecWriter:
-        """提供策略规格写入器（含 schema 初始化）."""
-        writer = SQLiteStrategySpecWriter(sqlite_pool)
+        """Legacy v1 strategy spec writer isolated from ``workstation.sqlite``."""
+        writer = SQLiteStrategySpecWriter(legacy_db.pool)
         writer.init_schema()
         return writer
 
     @provide
     def strategy_artifact_reader(
         self,
-        sqlite_pool: SQLitePool,
+        workstation_db: WorkstationDatabase,
     ) -> SQLiteStrategyArtifactReader:
         """提供策略工件读取器."""
-        return SQLiteStrategyArtifactReader(sqlite_pool)
+        return SQLiteStrategyArtifactReader(workstation_db.pool)
 
     @provide
     def strategy_artifact_writer(
         self,
-        sqlite_pool: SQLitePool,
+        workstation_db: WorkstationDatabase,
     ) -> SQLiteStrategyArtifactWriter:
         """提供策略工件写入器."""
-        return SQLiteStrategyArtifactWriter(sqlite_pool)
+        return SQLiteStrategyArtifactWriter(workstation_db.pool)
 
     @provide
     def strategy_run_reader(
         self,
-        sqlite_pool: SQLitePool,
+        workstation_db: WorkstationDatabase,
     ) -> SQLiteStrategyRunReader:
         """提供策略运行读取器."""
-        SQLiteStrategyRunWriter(sqlite_pool).init_schema()
-        return SQLiteStrategyRunReader(sqlite_pool)
+        if not workstation_db.schema_initialized:
+            SQLiteStrategyRunWriter(workstation_db.pool).init_schema()
+        return SQLiteStrategyRunReader(workstation_db.pool)
 
     @provide
     def strategy_run_checkpoint_reader(
         self,
-        sqlite_pool: SQLitePool,
+        workstation_db: WorkstationDatabase,
     ) -> SQLiteStrategyRunCheckpointReader:
         """提供策略运行 checkpoint 读取器."""
-        SQLiteStrategyRunCheckpointWriter(sqlite_pool).init_schema()
-        return SQLiteStrategyRunCheckpointReader(sqlite_pool)
+        if not workstation_db.schema_initialized:
+            SQLiteStrategyRunCheckpointWriter(workstation_db.pool).init_schema()
+        return SQLiteStrategyRunCheckpointReader(workstation_db.pool)
 
     @provide
     def strategy_run_writer(
         self,
-        sqlite_pool: SQLitePool,
+        workstation_db: WorkstationDatabase,
     ) -> StrategyRunWriterProtocol:
         """提供策略运行写入器."""
-        writer = SQLiteStrategyRunWriter(sqlite_pool)
-        writer.init_schema()
+        writer = SQLiteStrategyRunWriter(workstation_db.pool)
+        if not workstation_db.schema_initialized:
+            writer.init_schema()
         return writer
 
     @provide
     def strategy_run_checkpoint_writer(
         self,
-        sqlite_pool: SQLitePool,
+        workstation_db: WorkstationDatabase,
     ) -> StrategyRunCheckpointWriterProtocol:
         """提供策略运行 checkpoint 写入器."""
-        writer = SQLiteStrategyRunCheckpointWriter(sqlite_pool)
-        writer.init_schema()
+        writer = SQLiteStrategyRunCheckpointWriter(workstation_db.pool)
+        if not workstation_db.schema_initialized:
+            writer.init_schema()
         return writer
 
     @provide
@@ -184,56 +201,84 @@ class StrategyStorageProvider(Provider):
     @provide
     def strategy_spec_v3_store(
         self,
-        sqlite_pool: SQLitePool,
-    ) -> SQLiteStrategySpecV3Store:
-        """Provide 5-block StrategySpecV3 SQLite store."""
-        store = SQLiteStrategySpecV3Store(sqlite_pool)
-        store.init_schema()
+        workstation_db: WorkstationDatabase,
+    ) -> SQLiteStrategySpecStore:
+        """Provide 5-block StrategySpec SQLite store."""
+        store = SQLiteStrategySpecStore(workstation_db.pool)
+        if not workstation_db.schema_initialized:
+            store.init_schema()
         return store
 
     @provide
     def screener_v2_store(
         self,
-        sqlite_pool: SQLitePool,
-    ) -> SQLiteScreenerV2Store:
+        workstation_db: WorkstationDatabase,
+    ) -> SQLiteScreenerStore:
         """Provide Screener v2 watched filters & daily runs SQLite store."""
-        store = SQLiteScreenerV2Store(sqlite_pool)
-        store.init_schema()
+        store = SQLiteScreenerStore(
+            workstation_db.pool, filters_pool=workstation_db.pool
+        )
+        if not workstation_db.schema_initialized:
+            store.init_schema()
         return store
 
     @provide
     def eod_signal_v3_store(
         self,
-        sqlite_pool: SQLitePool,
-    ) -> SQLiteEodSignalV3Store:
+        workstation_db: WorkstationDatabase,
+    ) -> SQLiteEodSignalStore:
         """Provide Wave 2 Active-strategy EOD signal package store."""
-        store = SQLiteEodSignalV3Store(sqlite_pool)
-        store.init_schema()
+        store = SQLiteEodSignalStore(workstation_db.pool)
+        if not workstation_db.schema_initialized:
+            store.init_schema()
         return store
 
     @provide
     def strategy_portfolio_store(
         self,
-        sqlite_pool: SQLitePool,
+        workstation_db: WorkstationDatabase,
     ) -> SQLiteStrategyPortfolioStore:
         """Provide N4B multi-strategy StrategyPortfolio SQLite store."""
-        store = SQLiteStrategyPortfolioStore(sqlite_pool)
-        store.init_schema()
+        store = SQLiteStrategyPortfolioStore(workstation_db.pool)
+        if not workstation_db.schema_initialized:
+            store.init_schema()
+        return store
+
+    @provide
+    def strategy_trial_counter_store(
+        self,
+        workstation_db: WorkstationDatabase,
+    ) -> SQLiteStrategyTrialCounterStore:
+        """Bind DSR ``strategy_trial_counter`` store to ``workstation.sqlite``."""
+        store = SQLiteStrategyTrialCounterStore(workstation_db.pool)
+        if not workstation_db.schema_initialized:
+            store.init_schema()
         return store
 
     strategy_spec_v3_store_port = alias(
-        source=SQLiteStrategySpecV3Store,
-        provides=StrategySpecV3StorePort,
+        source=SQLiteStrategySpecStore,
+        provides=StrategySpecStorePort,
     )
     screener_v2_store_port = alias(
-        source=SQLiteScreenerV2Store,
-        provides=ScreenerV2StorePort,
+        source=SQLiteScreenerStore,
+        provides=ScreenerStorePort,
     )
     eod_signal_v3_store_port = alias(
-        source=SQLiteEodSignalV3Store,
-        provides=EodSignalV3StorePort,
+        source=SQLiteEodSignalStore,
+        provides=EodSignalStorePort,
     )
     strategy_portfolio_store_port = alias(
         source=SQLiteStrategyPortfolioStore,
         provides=StrategyPortfolioStorePort,
     )
+    strategy_trial_counter_store_port = alias(
+        source=SQLiteStrategyTrialCounterStore,
+        provides=StrategyTrialCounterStorePort,
+    )
+
+
+def open_strategy_trial_counter_store(
+    pool: SQLitePool | Path,
+) -> StrategyTrialCounterStorePort:
+    """Construct a workstation-backed trial counter store for SDK usage."""
+    return SQLiteStrategyTrialCounterStore(pool)

@@ -7,13 +7,14 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import polars as pl
-from ditto_application.processes.ingestion.wave_scheduler import (
+from ditto_data.catalog.lake_catalog_store import IngestionRunInput
+from ditto_data.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
+    WaveSchedulerHooks,
     WaveTaskPayload,
 )
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.quality.lake_dq_gate import LakeDQGateError, LakeDQGateService
-from ditto_data.state.control_store import IngestionRunInput
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupService,
 )
@@ -61,15 +62,16 @@ def _equity_frame(
 
 def test_prior_bar_helper_edges_and_multi_partition_scan(tmp_path: Path) -> None:
     fx = build_lake_fixture(tmp_path, name="ws_prior")
-    seed_weekday_calendar(fx.store, date(2025, 12, 1), date(2026, 2, 10))
-    seed_instruments(fx.store, [100001, 100002], asset_class="stock")
+    seed_weekday_calendar(fx.reference_store, date(2025, 12, 1), date(2026, 2, 10))
+    seed_instruments(fx.reference_store, [100001, 100002], asset_class="stock")
 
     # _resolve_lake_reader returns None when writer lacks a Path lake_root.
     stub_writer = MagicMock(spec=LakePartitionWriter)
     stub_writer.lake_root = None
     stub_writer._lake_root = None
     no_reader_sched = DataLakeWaveScheduler(
-        control_store=fx.store,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
         lake_writer=stub_writer,
         task_handlers={},
         lake_reader=None,
@@ -164,7 +166,8 @@ def test_prior_bar_helper_edges_and_multi_partition_scan(tmp_path: Path) -> None
         ),
     )
     sched = DataLakeWaveScheduler(
-        control_store=fx.store,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
         lake_writer=fx.writer,
         task_handlers={},
         lake_reader=None,  # exercises _resolve_lake_reader from writer.lake_root
@@ -196,11 +199,11 @@ def test_wave_retry_callbacks_backup_failure_dq_gate_error_and_date_range(
     tmp_path: Path,
 ) -> None:
     fx = build_lake_fixture(tmp_path, name="ws_waves")
-    seed_weekday_calendar(fx.store, date(2026, 5, 1), date(2026, 5, 15))
-    seed_instruments(fx.store, [100001], asset_class="stock")
+    seed_weekday_calendar(fx.reference_store, date(2026, 5, 1), date(2026, 5, 15))
+    seed_instruments(fx.reference_store, [100001], asset_class="stock")
 
     # Seed a failed daily watermark for equity_daily so wave3 retries it (line 220).
-    fx.store.record_ingestion_run(
+    fx.catalog_store.record_ingestion_run(
         IngestionRunInput(
             wave="wave1",
             dataset_key="eq_bars_daily",
@@ -217,7 +220,8 @@ def test_wave_retry_callbacks_backup_failure_dq_gate_error_and_date_range(
     # Wave 3 retries failed equity_daily and isolates backup failure (lines 220,
     # 243-249).
     sched_w3 = DataLakeWaveScheduler(
-        control_store=fx.store,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
         lake_writer=fx.writer,
         task_handlers={
             "eq_bars_daily": lambda d: WaveTaskPayload(
@@ -237,7 +241,8 @@ def test_wave_retry_callbacks_backup_failure_dq_gate_error_and_date_range(
 
     # Wave 3 without backup_service returns (False, None) (line 239).
     sched_no_backup = DataLakeWaveScheduler(
-        control_store=fx.store,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
         lake_writer=fx.writer,
         task_handlers={},
         backup_service=None,
@@ -250,7 +255,8 @@ def test_wave_retry_callbacks_backup_failure_dq_gate_error_and_date_range(
     # Wave 2 without on_eod_signal_ready returns triggered_downstream_signal=False (line
     # 225).
     sched_w2 = DataLakeWaveScheduler(
-        control_store=fx.store,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
         lake_writer=fx.writer,
         task_handlers={},
         on_eod_signal_ready=None,
@@ -266,7 +272,8 @@ def test_wave_retry_callbacks_backup_failure_dq_gate_error_and_date_range(
         "eq_bars_daily", "synthetic L1 DQ block"
     )
     sched_dq = DataLakeWaveScheduler(
-        control_store=fx.store,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
         lake_writer=fx.writer,
         task_handlers={
             "eq_bars_daily": lambda d: WaveTaskPayload(
@@ -274,13 +281,12 @@ def test_wave_retry_callbacks_backup_failure_dq_gate_error_and_date_range(
                 partition_key=str(d.year),
             )
         },
-        dq_gate=blocking_gate,
-    )
+    ).with_hooks(WaveSchedulerHooks(dq_gate=blocking_gate))
     dq_out = sched_dq.run_single_dataset("eq_bars_daily", target_date=date(2026, 5, 5))
     assert dq_out.status == "failed"
     assert dq_out.error_message is not None
     assert "synthetic L1 DQ block" in dq_out.error_message
-    wm = fx.store.get_watermark("eq_bars_daily")
+    wm = fx.catalog_store.get_watermark("eq_bars_daily")
     assert wm is not None
     assert wm.status == "failed"
 
@@ -307,7 +313,8 @@ def test_wave_retry_callbacks_backup_failure_dq_gate_error_and_date_range(
         raise RuntimeError("boom on day 4")
 
     sched_range = DataLakeWaveScheduler(
-        control_store=fx.store,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
         lake_writer=fx.writer,
         task_handlers={"eq_bars_daily": _range_handler},
     )
@@ -321,7 +328,8 @@ def test_wave_retry_callbacks_backup_failure_dq_gate_error_and_date_range(
 
     # May 4 (success) + May 6 (degraded) -> test 2-day success + degraded directly.
     sched_deg = DataLakeWaveScheduler(
-        control_store=fx.store,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
         lake_writer=fx.writer,
         task_handlers={
             "eq_bars_daily": lambda d: WaveTaskPayload(

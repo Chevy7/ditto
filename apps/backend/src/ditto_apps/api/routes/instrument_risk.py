@@ -17,7 +17,7 @@ from fastapi import APIRouter, Path, Query
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.models.common import APIResponse
-from ditto_apps.models.markets_v2 import (
+from ditto_apps.models.markets import (
     EarningsEventResponse,
     HolderTradeEventResponse,
     InstrumentDQAnomalyResponse,
@@ -26,7 +26,7 @@ from ditto_apps.models.markets_v2 import (
     RepurchaseEventResponse,
     ShareFloatEventResponse,
 )
-from ditto_apps.models.system_v2 import QueryClockBoundaryResponse
+from ditto_apps.models.system_ops import QueryClockBoundaryResponse
 
 __all__ = ["router"]
 

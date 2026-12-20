@@ -9,6 +9,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.financial_ttm import (
     _as_float,
@@ -18,11 +19,11 @@ from ditto_data.lake.financial_ttm import (
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_kernel.query_clock import QueryClock
 
 
-def _seed_calendar(store: StateControlStore, start: date, end: date) -> None:
+def _seed_calendar(store: ReferenceStore, start: date, end: date) -> None:
     days: list[tuple[date, bool]] = []
     cur = start
     while cur <= end:
@@ -35,7 +36,7 @@ def _seed_calendar(store: StateControlStore, start: date, end: date) -> None:
 @pytest.mark.pit
 def test_dedup_coalesces_late_nulls_and_records_dq_anomaly(tmp_path: Path) -> None:
     """local-162: late partial receipt must not erase prior non-null fields."""
-    store = StateControlStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     raw = pl.DataFrame(
         {
             "instrument_id": [1, 1, 1],
@@ -58,7 +59,7 @@ def test_dedup_coalesces_late_nulls_and_records_dq_anomaly(tmp_path: Path) -> No
         }
     )
 
-    result = deduplicate_financial_disclosures(raw, control_store=store)
+    result = deduplicate_financial_disclosures(raw, catalog_store=cat_store)
 
     assert result.frame.height == 1
     row = result.frame.to_dicts()[0]
@@ -75,7 +76,7 @@ def test_dedup_coalesces_late_nulls_and_records_dq_anomaly(tmp_path: Path) -> No
         "basic_eps": 1,
     }
 
-    anomalies = store.list_dq_anomalies(dataset_key="fin_statements_pit", limit=20)
+    anomalies = cat_store.list_dq_anomalies(dataset_key="fin_statements_pit", limit=20)
     assert len(anomalies) == 1
     assert anomalies[0].rule_code == "FINANCIAL_NULL_ERASE_BACKFILLED"
     assert "3" in anomalies[0].reason
@@ -87,7 +88,8 @@ def test_financial_ttm_causal_decomposition_and_future_restatement_sentinel(
     tmp_path: Path,
 ) -> None:
     """Single-quarter Q(q), TTM(q), and YoY must never leak future restatements."""
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     _seed_calendar(store, date(2024, 1, 1), date(2026, 6, 30))
 
     # 2024 Q1..FY + 2025 Q1..Q2 normal disclosures + a FUTURE restatement of 2025 Q1
@@ -236,12 +238,16 @@ def test_financial_ttm_causal_decomposition_and_future_restatement_sentinel(
     )
 
     clean = build_financial_ttm(
-        _make_raw(base_rows), fina_indicator=fina_ind, control_store=store
+        _make_raw(base_rows),
+        fina_indicator=fina_ind,
+        reference_store=store,
+        catalog_store=cat_store,
     ).frame
     with_sentinel = build_financial_ttm(
         _make_raw([*base_rows, sentinel_row]),
         fina_indicator=fina_ind,
-        control_store=store,
+        reference_store=store,
+        catalog_store=cat_store,
     ).frame
 
     q2_clean = clean.filter(
@@ -286,10 +292,10 @@ def test_financial_ttm_causal_decomposition_and_future_restatement_sentinel(
 
     # Verify round-trip write + QueryClock single business-time anchor (no double lag)
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    qsvc = LakeQueryService(cache=cache, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    qsvc = LakeQueryService(cache=cache, reference_store=store)
     writer.write_partition("fin_metrics_ttm", with_sentinel, partition_key="all")
 
     # Trading day 2025-04-28 (Mon): hidden at PRE_OPEN & POST_CLOSE (T1.8),
@@ -344,7 +350,8 @@ def test_prior_period_restatement_refreshes_latest_active_ttm_without_reverting(
     tmp_path: Path,
 ) -> None:
     """Correctness #8a: restating FY2023 after Q1 2024 refreshes Q1 2024 TTM."""
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     _seed_calendar(store, date(2023, 1, 1), date(2025, 12, 31))
 
     raw = pl.DataFrame(
@@ -384,13 +391,13 @@ def test_prior_period_restatement_refreshes_latest_active_ttm_without_reverting(
         }
     )
 
-    ttm = build_financial_ttm(raw, control_store=store).frame
+    ttm = build_financial_ttm(raw, reference_store=store, catalog_store=cat_store).frame
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
     qsvc = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=store,
     )
     writer.write_partition("fin_metrics_ttm", ttm, partition_key="all")
 
@@ -421,7 +428,8 @@ def test_standalone_late_fina_indicator_is_drained_and_emitted_causally(
     tmp_path: Path,
 ) -> None:
     """Correctness #8b: fina_indicator announced after last raw statement is emitted."""
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     _seed_calendar(store, date(2024, 1, 1), date(2025, 12, 31))
 
     raw = pl.DataFrame(
@@ -459,13 +467,15 @@ def test_standalone_late_fina_indicator_is_drained_and_emitted_causally(
         }
     )
 
-    ttm = build_financial_ttm(raw, fina_indicator=fina, control_store=store).frame
+    ttm = build_financial_ttm(
+        raw, fina_indicator=fina, reference_store=store, catalog_store=cat_store
+    ).frame
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
     qsvc = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=store,
     )
     writer.write_partition("fin_metrics_ttm", ttm, partition_key="all")
 

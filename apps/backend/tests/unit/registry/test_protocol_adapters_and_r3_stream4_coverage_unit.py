@@ -16,10 +16,11 @@ from ditto_apps.registry.infra.protocol_adapters import (
     LakeInstrumentStore,
     ProtocolAdapterProvider,
 )
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.source_accessor import SourceAccessor
 from ditto_data.sources.fuyao.source import FuyaoSource
-from ditto_data.state.control_store import StateControlStore
 from packages.application.tests.lake_v2_test_support import (
     build_lake_fixture,
     seed_instruments,
@@ -32,9 +33,9 @@ class TestLakeFinancialReconcileContext:
 
     def _seed_financial_lake(self, tmp_path: Path):
         fx = build_lake_fixture(tmp_path, name="fin_reconcile")
-        seed_weekday_calendar(fx.store, date(2025, 4, 1), date(2025, 5, 10))
+        seed_weekday_calendar(fx.reference_store, date(2025, 4, 1), date(2025, 5, 10))
         seed_instruments(
-            fx.store,
+            fx.reference_store,
             [1, 2],
             ts_codes={1: "000001.SH", 2: "000002.SH"},
         )
@@ -82,7 +83,7 @@ class TestLakeFinancialReconcileContext:
 
     def test_rejects_unsupported_financial_dataset(self, tmp_path: Path) -> None:
         fx = build_lake_fixture(tmp_path, name="fin_unsupported")
-        ctx = LakeFinancialReconcileContext(fx.lake_query, fx.store)
+        ctx = LakeFinancialReconcileContext(fx.lake_query, fx.reference_store)
 
         with pytest.raises(RuntimeError, match="unsupported financial dataset"):
             ctx.latest_statements("unknown_statement", "2025-05-01")
@@ -92,7 +93,7 @@ class TestLakeFinancialReconcileContext:
         tmp_path: Path,
     ) -> None:
         fx = self._seed_financial_lake(tmp_path)
-        ctx = LakeFinancialReconcileContext(fx.lake_query, fx.store)
+        ctx = LakeFinancialReconcileContext(fx.lake_query, fx.reference_store)
 
         all_income = ctx.latest_statements("income_statement", "2025-04-30")
         assert sorted(all_income["instrument_id"].to_list()) == [1, 2]
@@ -111,7 +112,7 @@ class TestLakeFinancialReconcileContext:
         tmp_path: Path,
     ) -> None:
         fx = self._seed_financial_lake(tmp_path)
-        ctx = LakeFinancialReconcileContext(fx.lake_query, fx.store)
+        ctx = LakeFinancialReconcileContext(fx.lake_query, fx.reference_store)
 
         unresolved = ctx.latest_statements(
             "cash_flow",
@@ -145,7 +146,7 @@ class TestLakeFinancialReconcileContext:
 
         ctx = LakeFinancialReconcileContext(
             cast(LakeQueryService, _StubLakeQuery()),
-            fx.store,
+            fx.reference_store,
         )
         result = ctx.latest_statements("income_statement", "2025-04-30")
 
@@ -159,7 +160,7 @@ class TestLakeComparisonAndInstrumentStores:
         self,
         tmp_path: Path,
     ) -> None:
-        store = StateControlStore(tmp_path / "state")
+        store = LakeCatalogStore(tmp_path / "state")
         adapter = LakeComparisonStore(store)
 
         adapter.write_comparison("2025-05-01", pl.DataFrame(), "eq_bars_daily")
@@ -180,7 +181,7 @@ class TestLakeComparisonAndInstrumentStores:
         self,
         tmp_path: Path,
     ) -> None:
-        store = StateControlStore(tmp_path / "state")
+        store = ReferenceStore(tmp_path / "state")
         seed_instruments(store, [101], ts_codes={101: "600519.SH"})
         adapter = LakeInstrumentStore(store)
 
@@ -234,15 +235,15 @@ class TestProtocolAdapterProvider:
         provider = ProtocolAdapterProvider()
 
         assert isinstance(
-            provider.financial_reconcile_context(fx.lake_query, fx.store),
+            provider.financial_reconcile_context(fx.lake_query, fx.reference_store),
             LakeFinancialReconcileContext,
         )
         assert isinstance(
-            provider.comparison_store_protocol(fx.store),
+            provider.comparison_store_protocol(fx.catalog_store),
             LakeComparisonStore,
         )
         assert isinstance(
-            provider.instrument_store_protocol(fx.store),
+            provider.instrument_store_protocol(fx.reference_store),
             LakeInstrumentStore,
         )
 

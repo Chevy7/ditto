@@ -8,6 +8,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from ditto_platform.exceptions import PlatformError
 from ditto_platform.foundation.observability import logger
 
 __all__ = [
@@ -25,7 +26,7 @@ _NON_TX_PRAGMA = re.compile(
 )
 
 
-class SQLiteMigrationError(RuntimeError):
+class SQLiteMigrationError(PlatformError):
     """Raised when sequential SQLite schema migration fails or is unsafe."""
 
 

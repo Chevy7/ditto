@@ -8,7 +8,6 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from ditto_application.factor_engine.panel_builder import FactorPanelBuilder
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperSession,
 )
@@ -16,13 +15,16 @@ from ditto_application.processes.execution.wave2_signal_automation import (
     Wave2AutomationStores,
     Wave2EodSignalAutomation,
 )
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_features.panel.panel_builder import FactorPanelBuilder
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
@@ -33,15 +35,15 @@ from ditto_portfolio.account_ledger import (
     create_account_event,
 )
 from ditto_portfolio.account_projection import AccountLedgerRebuilder
-from ditto_strategy.spec_v3 import (
+from ditto_strategy.specs import (
     AllocationRebalanceBlock,
     AlphaFactorTerm,
     AlphaRankingBlock,
     ExecutionAssumptionsBlock,
     RegimeExitBlock,
-    SQLiteEodSignalV3Store,
-    SQLiteStrategySpecV3Store,
-    StrategySpecV3,
+    SQLiteEodSignalStore,
+    SQLiteStrategySpecStore,
+    StrategySpec,
     UniverseMaskBlock,
     activate_strategy,
 )
@@ -66,21 +68,22 @@ def _build_env(
     mutate_future_day: date | None = None,
 ) -> tuple[
     Wave2EodSignalAutomation,
-    SQLiteStrategySpecV3Store,
-    SQLiteEodSignalV3Store,
+    SQLiteStrategySpecStore,
+    SQLiteEodSignalStore,
     SqliteAccountEventJournal,
     SqlitePaperSessionStore,
     list[SQLitePool],
 ]:
     state_dir = tmp_path / "state"
     lake_dir = tmp_path / "lake"
-    store = StateControlStore(state_dir)
-    writer = LakePartitionWriter(lake_root=lake_dir, control_store=store)
+    ref_store = ReferenceStore(state_dir)
+    cat_store = LakeCatalogStore(state_dir)
+    writer = LakePartitionWriter(lake_root=lake_dir, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_dir)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    lake_query = LakeQueryService(cache=cache, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    lake_query = LakeQueryService(cache=cache, reference_store=ref_store)
 
-    store.upsert_trading_calendar("SSE", [(d, True) for d in days])
+    ref_store.upsert_trading_calendar("SSE", [(d, True) for d in days])
     masters = [
         InstrumentMasterRow(
             instrument_id=i,
@@ -95,7 +98,7 @@ def _build_env(
         )
         for i in range(1, 5)
     ]
-    store.upsert_instruments(masters)
+    ref_store.upsert_instruments(masters)
 
     eq_rows: list[dict[str, object]] = []
     for i in range(1, 5):
@@ -161,9 +164,9 @@ def _build_env(
     )
 
     strat_pool = SQLitePool(str(tmp_path / "strategy.sqlite"))
-    strategy_store = SQLiteStrategySpecV3Store(strat_pool)
+    strategy_store = SQLiteStrategySpecStore(strat_pool)
     strategy_store.init_schema()
-    signal_store = SQLiteEodSignalV3Store(strat_pool)
+    signal_store = SQLiteEodSignalStore(strat_pool)
     signal_store.init_schema()
 
     trading_pool = SQLitePool(str(tmp_path / "trading.sqlite"))
@@ -174,12 +177,14 @@ def _build_env(
         store=paper_store,
         account_journal=account_journal,
     )
-    panel_builder = FactorPanelBuilder(lake_query=lake_query, control_store=store)
+    panel_builder = FactorPanelBuilder(
+        lake_query=lake_query, reference_store=ref_store, catalog_store=cat_store
+    )
     automation = Wave2EodSignalAutomation(
         stores=Wave2AutomationStores(
             strategy_store=strategy_store,
             signal_store=signal_store,
-            control_store=store,
+            reference_store=ref_store,
             paper_store=paper_store,
             account_journal=account_journal,
         ),
@@ -234,8 +239,8 @@ def _active_strategy(
     strategy_id: str = "strat-mom-v3",
     *,
     april_empty: bool = False,
-) -> StrategySpecV3:
-    draft = StrategySpecV3(
+) -> StrategySpec:
+    draft = StrategySpec(
         strategy_id=strategy_id,
         version=1,
         name="Momentum V3",
@@ -387,7 +392,7 @@ def test_wave2_full_allocation_cost_reserve_and_risk_parity_overlay(
         tmp_path, days=days
     )
     try:
-        erc_spec = StrategySpecV3(
+        erc_spec = StrategySpec(
             strategy_id="strat-erc-full",
             version=1,
             name="ERC Full Allocation",
@@ -480,7 +485,7 @@ def test_wave2_full_allocation_cost_reserve_and_risk_parity_overlay(
         assert len(paper_store.list_executions(run1.session_id)) == execs_after_run1
 
         # Block 3 defensive_cash emits empty risk-off package.
-        def_spec = StrategySpecV3(
+        def_spec = StrategySpec(
             strategy_id="strat-defensive",
             version=1,
             name="Defensive Cash",

@@ -9,14 +9,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import orjson
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config.data_store import DataStoreSettings
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_platform.foundation import (
     ConfigInitCoordinator,
     DataRootInitProvider,
     InitScope,
 )
 
+from ditto_apps.errors import AppsError
 from ditto_apps.registry.infra.config import (
     data_root_init_directories_from_data_store,
 )
@@ -26,7 +28,7 @@ from ditto_apps.registry.infra.init_providers import (
 )
 
 
-class FreshRuntimeNotEmptyError(ValueError):
+class FreshRuntimeNotEmptyError(AppsError):
     """Raised when greenfield creation would touch pre-existing content."""
 
 
@@ -113,7 +115,8 @@ def create_fresh_runtime(data_root: Path) -> FreshRuntimeManifest:
     coordinator.register(R4RiskSchemaInitProvider(db_path=workstation_db_path))
     coordinator.initialize(scope=InitScope.STARTUP, data_root=root)
 
-    StateControlStore(root)
+    ReferenceStore(root)
+    LakeCatalogStore(root)
 
     schemas = tuple(
         _schema_record(root, relative_path)

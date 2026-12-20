@@ -29,7 +29,7 @@ from ditto_application.commands.paper_session import (
     ReconcilePaperSessionCommand,
     StartPaperSessionCommand,
 )
-from ditto_application.paper_contracts import (
+from ditto_application.contracts.paper import (
     PaperFillAssumptionInput,
     PaperInstrumentRulesInput,
     PaperMarketSnapshotInput,

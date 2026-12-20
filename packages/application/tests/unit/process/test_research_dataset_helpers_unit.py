@@ -307,11 +307,11 @@ class TestResearchDatasetSpineExplicitCutoffPit:
         fx = build_lake_fixture(tmp_path)
         d0 = date(2026, 3, 9)
         d1, d2, d3 = date(2026, 3, 10), date(2026, 3, 11), date(2026, 3, 12)
-        seed_weekday_calendar(fx.store, date(2026, 3, 1), date(2026, 3, 20))
+        seed_weekday_calendar(fx.reference_store, date(2026, 3, 1), date(2026, 3, 20))
         # Inst 1 delists on d3 (investable on d1 & d2); Inst 2 lists on d2
         # (not yet listed on d1, becomes investable at PRE_OPEN(d3) after d2 bar).
         seed_instruments(
-            fx.store,
+            fx.reference_store,
             [1, 2],
             asset_class="stock",
             list_dates={1: date(2020, 1, 1), 2: d2},

@@ -49,27 +49,9 @@ from ditto_analysis.review_cockpit.trade_replay import (
     detect_ict_fvg,
     detect_swing_points,
 )
-from ditto_application.account_review_contracts import AccountPeriodReviewReader
-from ditto_application.next_day_plan_contracts import NextDayPlanReader
-from ditto_application.providers_lake_v2 import (
-    LiveBacktestDriftRuntimeDeps,
-    ReviewCockpitRuntimeDeps,
-)
-from ditto_application.queries.live_backtest_drift import (
-    DriftBacktestBackends,
-    LiveBacktestDriftQueryService,
-)
-from ditto_application.queries.portfolio_risk_v2 import (
-    PortfolioRiskOverviewQueryService,
-)
-from ditto_application.queries.review_cockpit import (
-    ReviewCockpitQueryService,
-    ReviewCockpitReaders,
-)
-from ditto_application.queries.review_markdown_export import (
-    ReviewMarkdownExportQueryService,
-)
-from ditto_application.review_cockpit_contracts import (
+from ditto_application.contracts.account_review import AccountPeriodReviewReader
+from ditto_application.contracts.next_day_plan import NextDayPlanReader
+from ditto_application.contracts.review_cockpit import (
     AppBrinsonBucketAttribution,
     AppBrinsonPeriodInput,
     AppBrinsonReport,
@@ -107,6 +89,24 @@ from ditto_application.review_cockpit_contracts import (
     IntradayTcaLoaderPort,
     LiveBacktestDriftMathPort,
     ReviewCockpitMathPort,
+)
+from ditto_application.providers.lake import (
+    LiveBacktestDriftRuntimeDeps,
+    ReviewCockpitRuntimeDeps,
+)
+from ditto_application.queries.live_backtest_drift import (
+    DriftBacktestBackends,
+    LiveBacktestDriftQueryService,
+)
+from ditto_application.queries.portfolio_risk import (
+    PortfolioRiskOverviewQueryService,
+)
+from ditto_application.queries.review_cockpit import (
+    ReviewCockpitQueryService,
+    ReviewCockpitReaders,
+)
+from ditto_application.queries.review_markdown_export import (
+    ReviewMarkdownExportQueryService,
 )
 
 __all__ = [
@@ -756,7 +756,7 @@ class ReviewCockpitCompositionProvider(Provider):
             journal=deps.journal,
             paper_store=drift_deps.paper_store,
             lake_query=deps.lake_query,
-            control_store=deps.control_store,
+            catalog_store=deps.catalog_store,
             strategy_store=deps.strategy_store,
             drift_math=drift_math,
             backends=DriftBacktestBackends(
@@ -778,13 +778,13 @@ class ReviewCockpitCompositionProvider(Provider):
         return ReviewCockpitQueryService(
             journal=deps.journal,
             lake_query=deps.lake_query,
-            control_store=deps.control_store,
+            reference_store=deps.reference_store,
             signal_store=deps.signal_store,
             strategy_store=deps.strategy_store,
             readers=ReviewCockpitReaders(
                 plan_reader=plan_reader,
                 review_reader=review_reader,
-                workstation_state=deps.workstation_state,
+                veto_store=deps.veto_store,
             ),
             math_port=math_port,
         )
@@ -818,7 +818,7 @@ class ReviewCockpitCompositionProvider(Provider):
         return PortfolioRiskOverviewQueryService(
             journal=deps.journal,
             lake_query=deps.lake_query,
-            control_store=deps.control_store,
+            reference_store=deps.reference_store,
             strategy_store=deps.strategy_store,
             math_port=math_port,
             factor_lab=deps.factor_lab,

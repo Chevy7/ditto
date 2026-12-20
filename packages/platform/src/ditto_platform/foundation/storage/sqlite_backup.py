@@ -10,8 +10,10 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
+from ditto_platform.exceptions import PlatformError
 
-class SQLiteBackupError(RuntimeError):
+
+class SQLiteBackupError(PlatformError):
     """Raised when an operational SQLite copy cannot be proven safe."""
 
 

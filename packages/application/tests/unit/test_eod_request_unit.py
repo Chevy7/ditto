@@ -1,7 +1,7 @@
 """EOD strategy request boundary safety tests."""
 
 import pytest
-from ditto_application.eod_request import eod_request_from_strategy_spec
+from ditto_application.builders.eod_request import eod_request_from_strategy_spec
 from ditto_strategy.models import StrategySpecRecord
 
 

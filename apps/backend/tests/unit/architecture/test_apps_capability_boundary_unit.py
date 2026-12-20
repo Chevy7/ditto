@@ -71,8 +71,9 @@ def test_tach_toml_enforces_exact_apps_host_and_registry_composition_boundaries(
     # Umbrella registry has ZERO direct capability deps; adapters own exact leaves
     assert _capability_deps(deps["ditto_apps.registry"]) == set()
     assert _capability_deps(deps["ditto_apps.registry.fresh_runtime"]) == {
+        "ditto_data.catalog.lake_catalog_store",
         "ditto_data.config.data_store",
-        "ditto_data.state.control_store",
+        "ditto_data.reference",
     }
     assert _capability_deps(deps["ditto_apps.registry.infra.config"]) == {
         "ditto_data.config",
@@ -80,13 +81,14 @@ def test_tach_toml_enforces_exact_apps_host_and_registry_composition_boundaries(
         "ditto_data.config.data_store",
         "ditto_data.quality.config",
         "ditto_features.config",
+        "ditto_strategy",
     }
     assert _capability_deps(deps["ditto_apps.registry.infra.protocol_adapters"]) == {
+        "ditto_data.catalog.lake_catalog_store",
         "ditto_data.lake.query_service",
         "ditto_data.quality.protocols",
         "ditto_data.services.source_accessor",
         "ditto_data.sources.fuyao.source",
-        "ditto_data.state.control_store",
     }
     assert _capability_deps(deps["ditto_apps.registry.infra.risk_persistence"]) == {
         "ditto_risk.continuous_gate",

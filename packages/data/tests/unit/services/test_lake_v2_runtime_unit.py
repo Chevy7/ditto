@@ -9,19 +9,21 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
-from ditto_data.services import lake_v2_runtime
-from ditto_data.services.lake_v2_runtime import (
-    build_lake_v2_bootstrap_fetchers,
-    build_lake_v2_runtime,
-    build_lake_v2_wave_handlers,
+from ditto_data.reference.store import ReferenceStore
+from ditto_data.services import lake_runtime
+from ditto_data.services.lake_runtime import (
+    build_lake_bootstrap_fetchers,
+    build_lake_runtime,
+    build_lake_wave_handlers,
     run_readonly_proxy_probe,
 )
 from ditto_data.sources.bond.cn_bond_yield import (
     CnBondYieldFetchResult,
     CnBondYieldProvider,
 )
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 class _StubCnBondProvider:
@@ -198,18 +200,19 @@ def test_build_lake_v2_wave_handlers_and_bootstrap_fetchers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.TushareClient", _StubTushareClient
+        "ditto_data.services.lake_runtime.TushareClient", _StubTushareClient
     )
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.MacroFredAdapter", _StubFredAdapter
+        "ditto_data.services.lake_runtime.MacroFredAdapter", _StubFredAdapter
     )
 
-    bundle = build_lake_v2_runtime(
+    bundle = build_lake_runtime(
         data_root=tmp_path / "data",
         state_root=tmp_path / "state",
     )
-    store: StateControlStore = bundle.control_store
-    store.upsert_instruments(
+    ref_store: ReferenceStore = bundle.reference_store
+    catalog_store: LakeCatalogStore = bundle.catalog_store
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=1001,
@@ -228,8 +231,9 @@ def test_build_lake_v2_wave_handlers_and_bootstrap_fetchers(
         fred_api_key="fred-demo",
     )
     bond_stub = cast(CnBondYieldProvider, _StubCnBondProvider())
-    handlers = build_lake_v2_wave_handlers(
-        control_store=store,
+    handlers = build_lake_wave_handlers(
+        reference_store=ref_store,
+        catalog_store=catalog_store,
         cn_bond_provider=bond_stub,
         source_settings=settings,
     )
@@ -259,20 +263,20 @@ def test_build_lake_v2_wave_handlers_and_bootstrap_fetchers(
 
     # Bootstrap fetchers require tushare_token
     with pytest.raises(ValueError, match="Tushare token"):
-        build_lake_v2_bootstrap_fetchers(
-            control_store=store,
+        build_lake_bootstrap_fetchers(
+            reference_store=ref_store,
+            catalog_store=catalog_store,
             cn_bond_provider=bond_stub,
             source_settings=DataSourceSettings(tushare_token=""),
-            start_year=2025,
-            end_year=2026,
+            year_range=(2025, 2026),
         )
 
-    fetchers = build_lake_v2_bootstrap_fetchers(
-        control_store=store,
+    fetchers = build_lake_bootstrap_fetchers(
+        reference_store=ref_store,
+        catalog_store=catalog_store,
         cn_bond_provider=bond_stub,
         source_settings=settings,
-        start_year=2025,
-        end_year=2026,
+        year_range=(2025, 2026),
     )
     assert "macro_cn_indicators_pit" in fetchers.dataset_keys
     assert "macro_us_indicators_pit" in fetchers.dataset_keys
@@ -313,10 +317,10 @@ def test_run_readonly_proxy_probe_requires_explicit_token(
             return _StubProbeReport()
 
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.TushareClient", _StubTushareClient
+        "ditto_data.services.lake_runtime.TushareClient", _StubTushareClient
     )
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.TushareProxyProbe", _StubProbe
+        "ditto_data.services.lake_runtime.TushareProxyProbe", _StubProbe
     )
 
     out = run_readonly_proxy_probe(
@@ -332,15 +336,17 @@ def test_fetch_equity_daily_infers_exchange_ex_dividend_and_catches_corrupt_jump
     tmp_path: Path,
 ) -> None:
     """Real ex-dividend pre_close passes without refetch; corrupt jump quarantines."""
-    from ditto_data.quality.lake_dq_gate import LakeDQGateService
-    from ditto_data.services._lake_v2_fetchers import (
+    from ditto_data.ingestion.fetchers.equities import (
         build_equity_adj_refetcher,
         fetch_equity_daily_dates,
     )
+    from ditto_data.quality.lake_dq_gate import LakeDQGateService
     from ditto_data.sources.tushare.client import TushareClient
 
-    store = StateControlStore(tmp_path / "ditto.sqlite")
-    store.upsert_instruments(
+    state_root = tmp_path / "state"
+    ref_store = ReferenceStore(state_root)
+    catalog_store = LakeCatalogStore(state_root)
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=101,
@@ -444,12 +450,13 @@ def test_fetch_equity_daily_infers_exchange_ex_dividend_and_catches_corrupt_jump
     adj_client = cast(TushareClient, _AdjClient())
     raw_frame = fetch_equity_daily_dates(
         client=adj_client,
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=catalog_store,
         trade_dates=(date(2014, 6, 19), date(2014, 6, 20)),
     )
     # local-214 D1.1: adj jump quarantine is converged at LakeDQGateService.
     gate = LakeDQGateService(
-        control_store=store,
+        catalog_store=catalog_store,
         refetch_instrument=build_equity_adj_refetcher(
             adj_client,
             start_date=date(2014, 6, 19),
@@ -471,10 +478,10 @@ def test_fetch_equity_financial_raw_preserves_report_type_priority_and_coalesces
     tmp_path: Path,
 ) -> None:
     """Correctness #5: field-level coalescing + report_type priority + update_flag."""
-    from ditto_data.services._lake_v2_fetchers import fetch_equity_financial_raw_year
+    from ditto_data.ingestion.fetchers.financials import fetch_equity_financial_raw_year
     from ditto_data.sources.tushare.client import TushareClient
 
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -541,7 +548,7 @@ def test_fetch_equity_financial_raw_preserves_report_type_priority_and_coalesces
 
     raw_df, fina_df = fetch_equity_financial_raw_year(
         client=cast(TushareClient, _FinClient()),
-        control_store=store,
+        reference_store=store,
         year=2024,
     )
     assert fina_fields_seen
@@ -570,11 +577,12 @@ def test_bootstrap_calendar_extends_end_year_plus_one_and_resumes_from_disk(
     """Correctness #6 & #7: trade_cal fetches end_year+1; resume reads Lake disks."""
     from datetime import timedelta
 
-    bundle = build_lake_v2_runtime(
+    bundle = build_lake_runtime(
         data_root=tmp_path / "data",
         state_root=tmp_path / "state",
     )
-    store = bundle.control_store
+    store = bundle.reference_store
+    catalog_store = bundle.catalog_store
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -683,22 +691,20 @@ def test_bootstrap_calendar_extends_end_year_plus_one_and_resumes_from_disk(
         basis_spot_rows.append(spot_index_daily.height)
         return pl.DataFrame()
 
+    monkeypatch.setattr("ditto_data.services.lake_runtime.TushareClient", _ResumeClient)
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.TushareClient", _ResumeClient
-    )
-    monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.fetch_index_futures_basis_range",
+        "ditto_data.services.lake_runtime.fetch_index_futures_basis_range",
         _stub_basis,
     )
 
     settings = DataSourceSettings(tushare_token="tok-resume")
     bond_stub = cast(CnBondYieldProvider, _StubCnBondProvider())
-    fetchers = build_lake_v2_bootstrap_fetchers(
-        control_store=store,
+    fetchers = build_lake_bootstrap_fetchers(
+        reference_store=store,
+        catalog_store=catalog_store,
         cn_bond_provider=bond_stub,
         source_settings=settings,
-        start_year=2024,
-        end_year=2024,
+        year_range=(2024, 2024),
         lake_reader=bundle.partition_reader,
     )
 
@@ -726,13 +732,15 @@ def test_fetch_equity_daily_pit_namechange_st_and_missing_adj_quarantine(
     tmp_path: Path,
 ) -> None:
     """Correctness #9b & #12: PIT is_st/limit_rule from namechange; no adj=1.0 fill."""
+    from ditto_data.ingestion.fetchers.equities import fetch_equity_daily_dates
     from ditto_data.quality.lake_dq_gate import LakeDQGateService
-    from ditto_data.services._lake_v2_fetchers import fetch_equity_daily_dates
     from ditto_data.sources.tushare.client import TushareClient
 
-    store = StateControlStore(tmp_path / "state")
+    state_root = tmp_path / "state"
+    ref_store = ReferenceStore(state_root)
+    catalog_store = LakeCatalogStore(state_root)
     extra_codes = [f"60{i:04d}.SH" for i in range(1, 101)]
-    store.upsert_instruments(
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=101,
@@ -829,11 +837,12 @@ def test_fetch_equity_daily_pit_namechange_st_and_missing_adj_quarantine(
 
     raw_frame = fetch_equity_daily_dates(
         client=cast(TushareClient, _PitClient()),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=catalog_store,
         trade_dates=(date(2024, 4, 29), date(2024, 5, 6)),
     )
     frame = (
-        LakeDQGateService(control_store=store)
+        LakeDQGateService(catalog_store=catalog_store)
         .evaluate("eq_bars_daily", raw_frame)
         .frame
     )
@@ -859,11 +868,13 @@ def test_fetch_etf_daily_computes_share_change_flow_and_quarantines_missing_adj(
     tmp_path: Path,
 ) -> None:
     """Correctness #9b & #19: ETF share_change_1d, est_net_flow_cny, adj null."""
-    from ditto_data.services._lake_v2_fetchers import fetch_etf_daily_dates
+    from ditto_data.ingestion.fetchers.etfs import fetch_etf_daily_dates
     from ditto_data.sources.tushare.client import TushareClient
 
-    store = StateControlStore(tmp_path / "state")
-    store.upsert_instruments(
+    state_root = tmp_path / "state"
+    ref_store = ReferenceStore(state_root)
+    catalog_store = LakeCatalogStore(state_root)
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=2001,
@@ -874,7 +885,7 @@ def test_fetch_etf_daily_computes_share_change_flow_and_quarantines_missing_adj(
                 exchange="SSE",
                 etf_category="broad_index",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=0,
             ),
             InstrumentMasterRow(
@@ -886,7 +897,7 @@ def test_fetch_etf_daily_computes_share_change_flow_and_quarantines_missing_adj(
                 exchange="SSE",
                 etf_category="broad_index",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=0,
             ),
         ]
@@ -953,11 +964,12 @@ def test_fetch_etf_daily_computes_share_change_flow_and_quarantines_missing_adj(
 
     raw_frame = fetch_etf_daily_dates(
         client=cast(TushareClient, _EtfClient()),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=catalog_store,
         trade_dates=(date(2026, 6, 4), date(2026, 6, 5)),
     )
     frame = (
-        LakeDQGateService(control_store=store)
+        LakeDQGateService(catalog_store=catalog_store)
         .evaluate("etf_bars_nav_daily", raw_frame)
         .frame
     )
@@ -1110,8 +1122,8 @@ class _EtfZoneClient:
         )
 
 
-def _etf_zone_store(tmp_path: Path) -> StateControlStore:
-    store = StateControlStore(tmp_path / "state")
+def _etf_zone_store(tmp_path: Path) -> ReferenceStore:
+    store = ReferenceStore(tmp_path / "state")
     rows = []
     for instrument_id, ts_code, lag in (
         (2001, "510300.SH", 0),
@@ -1128,7 +1140,7 @@ def _etf_zone_store(tmp_path: Path) -> StateControlStore:
                 exchange="SZ" if ts_code.endswith("SZ") else "SSE",
                 etf_category="sector_theme",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=lag,
             )
         )
@@ -1141,13 +1153,13 @@ def test_fetch_etf_daily_takes_nav_and_shares_from_etf_zone_with_fund_fallback(
     tmp_path: Path,
 ) -> None:
     """NAV/shares come from etf_share_size; fund interfaces fill the gaps only."""
-    from ditto_data.services._lake_v2_fetchers import fetch_etf_daily_dates
+    from ditto_data.ingestion.fetchers.etfs import fetch_etf_daily_dates
     from ditto_data.sources.tushare.client import TushareClient
 
     client = _EtfZoneClient()
     frame = fetch_etf_daily_dates(
         client=cast(TushareClient, client),
-        control_store=_etf_zone_store(tmp_path),
+        reference_store=_etf_zone_store(tmp_path),
         trade_dates=(date(2026, 6, 11), date(2026, 6, 12), date(2026, 6, 15)),
     )
     by_key = {(r["ticker"], r["trade_date"]): r for r in frame.to_dicts()}
@@ -1217,7 +1229,7 @@ def test_fetch_etf_daily_takes_nav_and_shares_from_etf_zone_with_fund_fallback(
 @pytest.mark.unit
 def test_fetch_etf_daily_keeps_bars_when_etf_zone_fails(tmp_path: Path) -> None:
     """A failing etf_share_size degrades to the by-date fund path, like other calls."""
-    from ditto_data.services._lake_v2_fetchers import fetch_etf_daily_dates
+    from ditto_data.ingestion.fetchers.etfs import fetch_etf_daily_dates
     from ditto_data.sources.tushare.client import TushareClient
 
     class _BrokenZoneClient(_EtfZoneClient):
@@ -1229,7 +1241,7 @@ def test_fetch_etf_daily_keeps_bars_when_etf_zone_fails(tmp_path: Path) -> None:
     client = _BrokenZoneClient()
     frame = fetch_etf_daily_dates(
         client=cast(TushareClient, client),
-        control_store=_etf_zone_store(tmp_path),
+        reference_store=_etf_zone_store(tmp_path),
         trade_dates=(date(2026, 6, 15),),
     )
     by_code = {r["ticker"]: r for r in frame.to_dicts()}
@@ -1245,7 +1257,7 @@ def test_fetch_etf_daily_keeps_bars_when_etf_zone_fails(tmp_path: Path) -> None:
 @pytest.mark.unit
 def test_fetch_etf_daily_propagates_etf_zone_permission_denied(tmp_path: Path) -> None:
     """A permission denial on etf_share_size is not hidden behind the slow path."""
-    from ditto_data.services._lake_v2_fetchers import fetch_etf_daily_dates
+    from ditto_data.ingestion.fetchers.etfs import fetch_etf_daily_dates
     from ditto_data.sources.tushare.client import TushareClient
 
     class _DeniedZoneClient(_EtfZoneClient):
@@ -1257,7 +1269,7 @@ def test_fetch_etf_daily_propagates_etf_zone_permission_denied(tmp_path: Path) -
     with pytest.raises(RuntimeError, match="403"):
         fetch_etf_daily_dates(
             client=cast(TushareClient, _DeniedZoneClient()),
-            control_store=_etf_zone_store(tmp_path),
+            reference_store=_etf_zone_store(tmp_path),
             trade_dates=(date(2026, 6, 12),),
         )
 
@@ -1267,7 +1279,7 @@ def test_fetch_etf_daily_f7_null_nav_ann_date_off_date_and_pending_permission(
     tmp_path: Path,
 ) -> None:
     """F7: Null NAV/shares omit PIT dates; ann_date orders ties; 403 propagates."""
-    from ditto_data.services._lake_v2_fetchers import fetch_etf_daily_dates
+    from ditto_data.ingestion.fetchers.etfs import fetch_etf_daily_dates
     from ditto_data.sources.tushare.client import TushareClient
 
     class _EdgeFallbackClient(_EtfZoneClient):
@@ -1309,7 +1321,7 @@ def test_fetch_etf_daily_f7_null_nav_ann_date_off_date_and_pending_permission(
 
     frame = fetch_etf_daily_dates(
         client=cast(TushareClient, _EdgeFallbackClient()),
-        control_store=_etf_zone_store(tmp_path),
+        reference_store=_etf_zone_store(tmp_path),
         trade_dates=(date(2026, 6, 11), date(2026, 6, 12), date(2026, 6, 15)),
     )
     by_key = {(r["ticker"], r["trade_date"]): r for r in frame.to_dicts()}
@@ -1347,7 +1359,7 @@ def test_fetch_etf_daily_f7_null_nav_ann_date_off_date_and_pending_permission(
         with pytest.raises(RuntimeError, match="403"):
             fetch_etf_daily_dates(
                 client=cast(TushareClient, _DeniedPendingClient(blocked_api)),
-                control_store=_etf_zone_store(tmp_path / blocked_api),
+                reference_store=_etf_zone_store(tmp_path / blocked_api),
                 trade_dates=(date(2026, 6, 15),),
             )
 
@@ -1357,14 +1369,14 @@ def test_smart_share_float_units_and_empty_smart_holder_schema(
     tmp_path: Path,
 ) -> None:
     """Correctness #10 & #11: share_float in shares; empty holder has lake schema."""
-    from ditto_data.lake.schemas import get_lake_schema, validate_and_align_frame
-    from ditto_data.services._lake_v2_fetchers import (
-        fetch_smart_holder_window,
+    from ditto_data.ingestion.fetchers.corporate_events import (
         fetch_smart_share_float_range,
     )
+    from ditto_data.ingestion.fetchers.holder_trades import fetch_smart_holder_window
+    from ditto_data.lake.schemas import get_lake_schema, validate_and_align_frame
     from ditto_data.sources.tushare.client import TushareClient
 
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -1403,7 +1415,7 @@ def test_smart_share_float_units_and_empty_smart_holder_schema(
 
     sf = fetch_smart_share_float_range(
         client=cast(TushareClient, _SmartClient()),
-        control_store=store,
+        reference_store=store,
         start_date=date(2026, 6, 1),
         end_date=date(2026, 6, 15),
     )
@@ -1419,7 +1431,7 @@ def test_smart_share_float_units_and_empty_smart_holder_schema(
         empty = fetch_smart_holder_window(
             settings=settings,
             client=cast(TushareClient, _SmartClient()),
-            control_store=store,
+            reference_store=store,
             target_date=date(2026, 6, 5),
             kind=kind,
         )
@@ -1442,5 +1454,5 @@ def test_today_follows_shanghai_wall_clock(monkeypatch: pytest.MonkeyPatch) -> N
                 frozen.astimezone(tz) if tz is not None else frozen.replace(tzinfo=None)
             )
 
-    monkeypatch.setattr(lake_v2_runtime, "datetime", _FrozenClock)
-    assert lake_v2_runtime._today() == date(2026, 12, 18)
+    monkeypatch.setattr(lake_runtime, "datetime", _FrozenClock)
+    assert lake_runtime._today() == date(2026, 12, 18)

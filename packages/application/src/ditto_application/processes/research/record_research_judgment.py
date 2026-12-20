@@ -6,15 +6,15 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Protocol
 
-from ditto_application.contracts import StrategySpecInfo
-from ditto_application.exceptions import AppCommandError
-from ditto_application.research_judgment_contracts import (
+from ditto_application.contracts.core import StrategySpecInfo
+from ditto_application.contracts.research_judgment import (
     JudgmentClock,
     ResearchJudgmentFactory,
     ResearchJudgmentMaterial,
     ResearchJudgmentRecorder,
     ResearchJudgmentView,
 )
+from ditto_application.exceptions import AppCommandError
 
 __all__ = [
     "JudgmentStrategyVersionReader",

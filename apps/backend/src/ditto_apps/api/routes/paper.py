@@ -19,17 +19,17 @@ from ditto_application.commands.paper_session import (
     ReconcilePaperSessionCommand,
     StartPaperSessionCommand,
 )
+from ditto_application.contracts.paper import (
+    PaperFillAssumptionInput,
+    PaperInstrumentRulesInput,
+    PaperMarketSnapshotInput,
+)
 from ditto_application.exceptions import (
     AppCommandError,
     AppConflictError,
     AppNotFoundError,
     AppProcessError,
     AppQueryError,
-)
-from ditto_application.paper_contracts import (
-    PaperFillAssumptionInput,
-    PaperInstrumentRulesInput,
-    PaperMarketSnapshotInput,
 )
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperOrderCommand,

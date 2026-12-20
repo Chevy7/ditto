@@ -16,8 +16,14 @@ from ditto_analysis.validation.walk_forward import (
     build_walk_forward_splits,
     summarize_walk_forward,
 )
-from ditto_application.factor_engine.panel_builder import FactorPanelBuilder
-from ditto_application.lake_market import LakeMarketReader
+from ditto_application.contracts.validation import (
+    CscvPboView,
+    DeflatedSharpeView,
+    WalkForwardFoldSpec,
+    WalkForwardSplitView,
+    WalkForwardSummaryView,
+    WalkForwardVerificationStatus,
+)
 from ditto_application.processes.execution.backtest_process import (
     BacktestServiceOptions,
 )
@@ -33,38 +39,34 @@ from ditto_application.processes.execution.wave2_signal_automation import (
     Wave2AutomationStores,
     Wave2EodSignalAutomation,
 )
-from ditto_application.processes.strategy_v3.track2_runner import (
-    Track2V3RunRequest,
-    run_strategy_v3_track2,
+from ditto_application.processes.strategy.track2_runner import (
+    Track2RunRequest,
+    run_strategy_track2,
 )
-from ditto_application.validation_contracts import (
-    CscvPboView,
-    DeflatedSharpeView,
-    WalkForwardFoldSpec,
-    WalkForwardSplitView,
-    WalkForwardSummaryView,
-    WalkForwardVerificationStatus,
-)
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
-from ditto_execution.di.storage import initialize_execution_storage
+from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_execution.storage.sqlite.schema import EXECUTION_V6_DDL
+from ditto_features.panel.panel_builder import FactorPanelBuilder
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_risk.kill_switch import KillSwitchLevel, KillSwitchPolicy
-from ditto_strategy.spec_v3 import (
+from ditto_strategy.specs import (
     AllocationRebalanceBlock,
     AlphaFactorTerm,
     AlphaRankingBlock,
     ExecutionAssumptionsBlock,
     RegimeExitBlock,
-    SQLiteEodSignalV3Store,
-    SQLiteStrategySpecV3Store,
-    StrategySpecV3,
+    SQLiteEodSignalStore,
+    SQLiteStrategySpecStore,
+    StrategySpec,
     UniverseMaskBlock,
     activate_strategy,
 )
@@ -184,14 +186,15 @@ def _trading_days(start: date, count: int) -> list[date]:
 @dataclass
 class _LakeFixture:
     days: list[date]
-    store: StateControlStore
+    reference_store: ReferenceStore
+    catalog_store: LakeCatalogStore
     lake_query: LakeQueryService
     lake_market: LakeMarketReader
     panel_builder: FactorPanelBuilder
     dual_speed: DualSpeedBacktestService
     wave2: Wave2EodSignalAutomation
-    strategy_store: SQLiteStrategySpecV3Store
-    signal_store: SQLiteEodSignalV3Store
+    strategy_store: SQLiteStrategySpecStore
+    signal_store: SQLiteEodSignalStore
     pools: list[SQLitePool]
 
     def close(self) -> None:
@@ -369,12 +372,15 @@ def _seed_cross_asset_lake(
 ) -> _LakeFixture:
     state_dir = tmp_path / "state"
     lake_dir = tmp_path / "lake"
-    store = StateControlStore(state_dir)
-    writer = LakePartitionWriter(lake_root=lake_dir, control_store=store)
+    ref_store = ReferenceStore(state_dir)
+    cat_store = LakeCatalogStore(state_dir)
+    writer = LakePartitionWriter(lake_root=lake_dir, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_dir)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    lake_query = LakeQueryService(cache=cache, control_store=store)
-    lake_market = LakeMarketReader(lake_query=lake_query, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    lake_query = LakeQueryService(cache=cache, reference_store=ref_store)
+    lake_market = LakeMarketReader(
+        lake_query=lake_query, reference_store=ref_store, catalog_store=cat_store
+    )
 
     days = _trading_days(start, num_days)
     open_set = set(days)
@@ -383,7 +389,7 @@ def _seed_cross_asset_lake(
     while cur <= days[-1]:
         cal_rows.append((cur, cur in open_set))
         cur += timedelta(days=1)
-    store.upsert_trading_calendar("SSE", cal_rows)
+    ref_store.upsert_trading_calendar("SSE", cal_rows)
 
     masters = [
         InstrumentMasterRow(
@@ -410,12 +416,12 @@ def _seed_cross_asset_lake(
             board="MAIN",
             etf_category="bond",
             settlement_cycle=0,
-            limit_pct=0.10,
+            price_limit_rate=0.10,
             list_date=date(2020, 1, 1),
             is_active=True,
         )
     )
-    store.upsert_instruments(masters)
+    ref_store.upsert_instruments(masters)
 
     eq_rows, basic_rows, ind_rows, etf_rows = _build_fixture_rows(
         days, mode=mode, mutate_after_date=mutate_after_date
@@ -431,21 +437,25 @@ def _seed_cross_asset_lake(
         "etf_bars_nav_daily", pl.DataFrame(etf_rows), partition_key="2025"
     )
 
-    panel_builder = FactorPanelBuilder(lake_query=lake_query, control_store=store)
+    panel_builder = FactorPanelBuilder(
+        lake_query=lake_query, reference_store=ref_store, catalog_store=cat_store
+    )
     dual_speed = DualSpeedBacktestService(
         panel_builder=panel_builder,
-        control_store=store,
         validation=_ValidationAdapter(),
+        state_root=state_dir,
     )
     strat_pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
     trading_pool = SQLitePool(str(tmp_path / "trading.sqlite"))
-    strategy_store = SQLiteStrategySpecV3Store(strat_pool)
+    strategy_store = SQLiteStrategySpecStore(strat_pool)
     strategy_store.init_schema()
-    signal_store = SQLiteEodSignalV3Store(strat_pool)
+    signal_store = SQLiteEodSignalStore(strat_pool)
     signal_store.init_schema()
-    initialize_execution_storage(trading_pool)
-    account_journal = SqliteAccountEventJournal(SQLiteClient(trading_pool))
-    paper_store = SqlitePaperSessionStore(SQLiteClient(trading_pool))
+    trading_client = SQLiteClient(trading_pool)
+    trading_client.executescript(EXECUTION_V6_DDL)
+    trading_client.commit()
+    account_journal = SqliteAccountEventJournal(trading_client)
+    paper_store = SqlitePaperSessionStore(trading_client)
     operate_paper = OperatePaperSession(
         store=paper_store,
         account_journal=account_journal,
@@ -454,7 +464,7 @@ def _seed_cross_asset_lake(
         stores=Wave2AutomationStores(
             strategy_store=strategy_store,
             signal_store=signal_store,
-            control_store=store,
+            reference_store=ref_store,
             paper_store=paper_store,
             account_journal=account_journal,
         ),
@@ -466,7 +476,8 @@ def _seed_cross_asset_lake(
     )
     return _LakeFixture(
         days=days,
-        store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_query=lake_query,
         lake_market=lake_market,
         panel_builder=panel_builder,
@@ -483,8 +494,8 @@ def _make_spec(
     *,
     regime: RegimeExitBlock | None = None,
     allocation: AllocationRebalanceBlock | None = None,
-) -> StrategySpecV3:
-    draft = StrategySpecV3(
+) -> StrategySpec:
+    draft = StrategySpec(
         strategy_id=strategy_id,
         version=1,
         name=strategy_id,
@@ -592,8 +603,8 @@ def test_cross_asset_defensive_etf_switching_track1_track2_and_pit_sentinel(
         assert t1_etf.result.nav[-1] > t1_cash.result.nav[-1] * 1.03
 
         # Track 2 comparison
-        t2_cash = run_strategy_v3_track2(
-            Track2V3RunRequest(
+        t2_cash = run_strategy_track2(
+            Track2RunRequest(
                 spec=spec_cash,
                 start_date=start_d,
                 end_date=end_d,
@@ -604,8 +615,8 @@ def test_cross_asset_defensive_etf_switching_track1_track2_and_pit_sentinel(
             dual_speed=fx.dual_speed,
             backtest_services=BacktestServiceOptions(),
         )
-        t2_etf = run_strategy_v3_track2(
-            Track2V3RunRequest(
+        t2_etf = run_strategy_track2(
+            Track2RunRequest(
                 spec=spec_etf,
                 start_date=start_d,
                 end_date=end_d,
@@ -621,8 +632,8 @@ def test_cross_asset_defensive_etf_switching_track1_track2_and_pit_sentinel(
 
         # PIT future-sentinel: mutate bars strictly after cutoff_d
         cutoff_d = fx.days[48]
-        t2_cut_clean = run_strategy_v3_track2(
-            Track2V3RunRequest(
+        t2_cut_clean = run_strategy_track2(
+            Track2RunRequest(
                 spec=spec_etf,
                 start_date=start_d,
                 end_date=cutoff_d,
@@ -637,8 +648,8 @@ def test_cross_asset_defensive_etf_switching_track1_track2_and_pit_sentinel(
             tmp_path / "mut", mode="april_defensive", mutate_after_date=cutoff_d
         )
         try:
-            t2_cut_mut = run_strategy_v3_track2(
-                Track2V3RunRequest(
+            t2_cut_mut = run_strategy_track2(
+                Track2RunRequest(
                     spec=spec_etf,
                     start_date=start_d,
                     end_date=cutoff_d,
@@ -715,8 +726,8 @@ def test_track2_hwm_atr_stops_cvxpy_and_industry_precheck(tmp_path: Path) -> Non
             ),
         )
 
-        r_no_stop = run_strategy_v3_track2(
-            Track2V3RunRequest(
+        r_no_stop = run_strategy_track2(
+            Track2RunRequest(
                 spec=spec_no_stop,
                 start_date=start_d,
                 end_date=end_d,
@@ -727,8 +738,8 @@ def test_track2_hwm_atr_stops_cvxpy_and_industry_precheck(tmp_path: Path) -> Non
             dual_speed=fx.dual_speed,
             backtest_services=BacktestServiceOptions(),
         )
-        r_hwm = run_strategy_v3_track2(
-            Track2V3RunRequest(
+        r_hwm = run_strategy_track2(
+            Track2RunRequest(
                 spec=spec_hwm,
                 start_date=start_d,
                 end_date=end_d,
@@ -739,8 +750,8 @@ def test_track2_hwm_atr_stops_cvxpy_and_industry_precheck(tmp_path: Path) -> Non
             dual_speed=fx.dual_speed,
             backtest_services=BacktestServiceOptions(),
         )
-        r_atr = run_strategy_v3_track2(
-            Track2V3RunRequest(
+        r_atr = run_strategy_track2(
+            Track2RunRequest(
                 spec=spec_atr,
                 start_date=start_d,
                 end_date=end_d,
@@ -751,8 +762,8 @@ def test_track2_hwm_atr_stops_cvxpy_and_industry_precheck(tmp_path: Path) -> Non
             dual_speed=fx.dual_speed,
             backtest_services=BacktestServiceOptions(),
         )
-        r_cvx = run_strategy_v3_track2(
-            Track2V3RunRequest(
+        r_cvx = run_strategy_track2(
+            Track2RunRequest(
                 spec=spec_cvx,
                 start_date=start_d,
                 end_date=end_d,
@@ -866,7 +877,7 @@ def test_track2_2_to_1_split_does_not_corrupt_vol_or_trigger_fake_trailing_stop(
     tmp_path: Path,
 ) -> None:
     """Regression (#5): 2:1 split mid-window must not inflate vol20 or fire HWM stop."""
-    from ditto_application.processes.strategy_v3.track2_runner import (
+    from ditto_application.processes.strategy.track2_runner import (
         _build_causal_context,
     )
 
@@ -901,7 +912,9 @@ def test_track2_2_to_1_split_does_not_corrupt_vol_or_trigger_fake_trailing_stop(
                 row["is_limit_down"] = False
                 row["is_one_word_limit"] = False
         eq_df = pl.DataFrame(rows, schema=raw_eq.schema)
-        writer = LakePartitionWriter(lake_root=root / "lake", control_store=fx.store)
+        writer = LakePartitionWriter(
+            lake_root=root / "lake", catalog_store=fx.catalog_store
+        )
         for yr in sorted({d.year for d in fx.days}):
             yr_df = eq_df.filter(pl.col("trade_date").dt.year() == yr)
             writer.write_partition("eq_bars_daily", yr_df, partition_key=str(yr))
@@ -947,8 +960,8 @@ def test_track2_2_to_1_split_does_not_corrupt_vol_or_trigger_fake_trailing_stop(
         )
 
         # Run full Track 2 backtest -> 2:1 split must cause ZERO trailing-stop exits!
-        res_split = run_strategy_v3_track2(
-            Track2V3RunRequest(
+        res_split = run_strategy_track2(
+            Track2RunRequest(
                 spec=spec,
                 start_date=start_d,
                 end_date=end_d,
@@ -968,7 +981,7 @@ def test_track2_2_to_1_split_does_not_corrupt_vol_or_trigger_fake_trailing_stop(
 @pytest.mark.integration
 def test_etf_fund_adj_applied_in_load_adjusted_close_series(tmp_path: Path) -> None:
     """Regression (#6): etf_daily.fund_adj must adjust ETF closes across 2:1 split."""
-    from ditto_application.lake_market_lookup import load_adjusted_close_series
+    from ditto_data.services.lake_market_lookup import load_adjusted_close_series
 
     fx = _seed_cross_asset_lake(tmp_path)
     try:
@@ -991,7 +1004,7 @@ def test_etf_fund_adj_applied_in_load_adjusted_close_series(tmp_path: Path) -> N
                 row["adj_factor"] = 2.0
         etf_df = pl.DataFrame(rows, schema=raw_etf.schema)
         writer = LakePartitionWriter(
-            lake_root=tmp_path / "lake", control_store=fx.store
+            lake_root=tmp_path / "lake", catalog_store=fx.catalog_store
         )
         writer.write_partition("etf_bars_nav_daily", etf_df, partition_key=str(d1.year))
 
@@ -1014,7 +1027,7 @@ def test_adjusted_close_series_leaves_out_a_bar_without_a_usable_factor(
     tmp_path: Path,
 ) -> None:
     """A raw price inside an adjusted series would read as a one-day crash."""
-    from ditto_application.lake_market_lookup import load_adjusted_close_series
+    from ditto_data.services.lake_market_lookup import load_adjusted_close_series
 
     fx = _seed_cross_asset_lake(tmp_path)
     try:
@@ -1039,7 +1052,7 @@ def test_adjusted_close_series_leaves_out_a_bar_without_a_usable_factor(
                 # A suspended valuation the supplier gave no factor for.
                 row["adj_factor"] = None
         writer = LakePartitionWriter(
-            lake_root=tmp_path / "lake", control_store=fx.store
+            lake_root=tmp_path / "lake", catalog_store=fx.catalog_store
         )
         writer.write_partition(
             "etf_bars_nav_daily",

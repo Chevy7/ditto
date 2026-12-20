@@ -1,4 +1,4 @@
-"""ETF exposure and comparable tool evidence from Lake v2 + StateControlStore."""
+"""ETF exposure and comparable tool evidence from Lake + LakeCatalogStore."""
 
 from __future__ import annotations
 
@@ -11,14 +11,14 @@ from statistics import median
 from typing import NamedTuple
 
 import polars as pl
-from ditto_backtest.statistics_alpha import compute_total_return_tracking
+from ditto_backtest.statistics.alpha import compute_total_return_tracking
+from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_data.services.market_types import AdjType
 from ditto_data.services.metadata_service import MetadataService
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
-from ditto_application.queries._lake_v2_helpers import shift_date_clamped
+from ditto_application.queries._lake_helpers import shift_date_clamped
 
 __all__ = [
     "ETFCandidate",
@@ -275,7 +275,7 @@ def _load_reference_observations(
 ) -> pl.DataFrame | None:
     if lake_market is None:
         return None
-    root = lake_market.control_store.state_root
+    root = lake_market.catalog_store.state_root
     path = root / "fixture_meta" / "etf_reference.parquet"
     if not path.is_file():
         path = root.parent / "fixture_meta" / "etf_reference.parquet"
@@ -736,7 +736,7 @@ class ETFCandidateQuery:
         recorded_ids = [snap_id for _ts, snap_id in recorded]
 
         if self._lake_market is not None:
-            wm = self._lake_market.control_store.get_watermark("etf_bars_nav_daily")
+            wm = self._lake_market.catalog_store.get_watermark("etf_bars_nav_daily")
             lake_ids: list[str] = []
             if wm is not None and wm.lake_generation_id > 0:
                 floor = max(0, wm.lake_generation_id - 20)

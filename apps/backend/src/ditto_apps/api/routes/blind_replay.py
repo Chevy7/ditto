@@ -7,6 +7,7 @@ from typing import Annotated, Never
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
+from ditto_application.contracts.research_workspace import AppBlindReplayBar
 from ditto_application.exceptions import (
     AppCommandError,
     AppConflictError,
@@ -20,7 +21,6 @@ from ditto_application.processes.research.workspace import (
     ResearchWorkspaceService,
     StepBlindReplayCommand,
 )
-from ditto_application.research_workspace_contracts import AppBlindReplayBar
 from fastapi import APIRouter, Path, Query, status
 
 from ditto_apps.api.errors import (

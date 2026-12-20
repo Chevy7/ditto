@@ -6,8 +6,7 @@ from dataclasses import dataclass
 
 from ditto_execution.paper.session import PaperSessionStorePort
 
-from ditto_application.exceptions import AppQueryError
-from ditto_application.paper_contracts import (
+from ditto_application.contracts.paper import (
     PaperExecutionInfo,
     PaperReconciliationInfo,
     PaperSessionInfo,
@@ -15,6 +14,7 @@ from ditto_application.paper_contracts import (
     to_paper_reconciliation_info,
     to_paper_session_info,
 )
+from ditto_application.exceptions import AppQueryError
 
 __all__ = ["GetPaperSessionQuery", "PaperSessionReadModel"]
 

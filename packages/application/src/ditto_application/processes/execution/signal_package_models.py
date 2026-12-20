@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ditto_application.execution_dto import TradeIntent
+from ditto_application.contracts.execution import TradeIntent
 
 __all__ = ["SelectionReason", "SignalPackage"]
 

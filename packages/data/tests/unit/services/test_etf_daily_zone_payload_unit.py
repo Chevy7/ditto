@@ -9,9 +9,10 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
-from ditto_data.services._lake_v2_fetchers import fetch_etf_daily_dates
+from ditto_data.ingestion.fetchers.etfs import fetch_etf_daily_dates
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_kernel.reference import InstrumentMasterRow
 
 _PAYLOAD = Path(__file__).parent / "fixtures" / "etf_zone_20260612.json"
 _DAY = date(2026, 6, 12)
@@ -50,7 +51,7 @@ class _RetainedClient:
 def test_fetch_etf_daily_on_retained_real_payload(tmp_path: Path) -> None:
     """Real 2026-06-12 answers: zone NAV/share for plain ETFs, fund fills the rest."""
     payload = json.loads(_PAYLOAD.read_text(encoding="utf-8"))
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
     rows = []
     # instrument_id, ts_code, category and nav lag as in the production master.
     for instrument_id, ts_code, name, category, lag in (
@@ -69,7 +70,7 @@ def test_fetch_etf_daily_on_retained_real_payload(tmp_path: Path) -> None:
                 exchange="SZ" if ts_code.endswith("SZ") else "SSE",
                 etf_category=category,
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=lag,
             )
         )
@@ -77,7 +78,7 @@ def test_fetch_etf_daily_on_retained_real_payload(tmp_path: Path) -> None:
     client = _RetainedClient(payload)
 
     frame = fetch_etf_daily_dates(
-        client=cast(TushareClient, client), control_store=store, trade_dates=(_DAY,)
+        client=cast(TushareClient, client), reference_store=store, trade_dates=(_DAY,)
     )
     by_code = {r["ticker"]: r for r in frame.to_dicts()}
     assert set(by_code) == {"510300.SH", "513010.SH", "159501.SZ", "180101.SZ"}

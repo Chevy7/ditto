@@ -73,11 +73,30 @@ def test_tach_toml_replaces_importlinter_with_strict_global_invariants() -> None
 
     interfaces = cfg["interfaces"]
     assert isinstance(interfaces, list)
-    assert any(
-        iface.get("from") == [".*"]
-        and any("^[A-Za-z]" in pat for pat in iface.get("expose", []))
+    assert not any(".*" in (iface.get("from") or ()) for iface in interfaces), (
+        "Global from=['.*'] interface must use explicit per-package interfaces"
+    )
+    public_private_guarded_roots = {
+        entry.split(".", 1)[0]
         for iface in interfaces
-    ), "Global cross-package _private interface guard must be configured"
+        if "visibility" not in iface
+        and any("^[A-Za-z]" in pat for pat in iface.get("expose", []))
+        for entry in (iface.get("from") or ())
+    }
+    assert public_private_guarded_roots >= {
+        "ditto_kernel",
+        "ditto_platform",
+        "ditto_portfolio",
+        "ditto_risk",
+        "ditto_analysis",
+        "ditto_features",
+        "ditto_strategy",
+        "ditto_execution",
+        "ditto_data",
+        "ditto_backtest",
+        "ditto_application",
+        "ditto_apps",
+    }, "Every workspace package must have an explicit public _private interface guard"
 
     # Every explicit non-regex module in [[interfaces]] must exist in [[modules]]
     _, direct, _ = _load_tach_graph()
@@ -210,12 +229,16 @@ def test_tach_toml_enforces_r8_cqrs_and_data_internal_isolation() -> None:
     for mod in (
         m
         for m in direct
-        if _matches(m, "ditto_data.lake") or _matches(m, "ditto_data.state")
+        if _matches(m, "ditto_data.lake")
+        or _matches(m, "ditto_data.reference")
+        or _matches(m, "ditto_data.catalog.lake_catalog_store")
     ):
         assert not any(_matches(t, "ditto_data.sources") for t in reachable[mod]), mod
     for mod in (m for m in direct if _matches(m, "ditto_data.sources")):
         assert not any(
-            _matches(t, "ditto_data.lake") or _matches(t, "ditto_data.state")
+            _matches(t, "ditto_data.lake")
+            or _matches(t, "ditto_data.reference")
+            or _matches(t, "ditto_data.catalog.lake_catalog_store")
             for t in reachable[mod]
         ), mod
     providers = (

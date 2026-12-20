@@ -17,8 +17,12 @@ import numpy as np
 import polars as pl
 from ditto_backtest.vectorized.models import TRADING_DAYS_PER_YEAR
 from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.services.lake_market import adjusted_closes
+from ditto_data.services.lake_market_lookup import (
+    load_close_prices_on,
+    load_industry_map,
+)
 from ditto_data.services.market_types import AdjType
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_execution.paper.session import (
     PaperAutoFollowBinding,
     PaperAutoFollowPriceMode,
@@ -34,8 +38,29 @@ from ditto_features.derived_types import (
 )
 from ditto_features.expression.aliases import normalize_dsl_column_name
 from ditto_features.expression.compiler import ExpressionCompiler
+from ditto_features.panel.etf_price_limits import etf_price_limits
+from ditto_features.panel.panel_builder import (
+    FactorPanelBuilder,
+    PanelBuildRequest,
+)
+from ditto_features.panel.pipeline import (
+    PreprocessConfig,
+    apply_factor_preprocessing,
+)
+from ditto_features.panel.tradable_mask import (
+    TRADABLE_MASK_COL,
+    TradableMaskConfig,
+    apply_tradable_mask,
+)
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.microstructure import (
+    InstrumentMicrostructure,
+    resolve_instrument_microstructure,
+    round_order_quantity,
+)
+from ditto_kernel.order import OrderSide
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_portfolio.account_ledger import (
     AccountEvent,
     AccountEventJournalPort,
@@ -49,7 +74,6 @@ from ditto_portfolio.account_projection import (
 )
 from ditto_portfolio.accounting.account import AccountView
 from ditto_portfolio.accounting.cash import CashBook
-from ditto_portfolio.position_sizing import board_lot_step
 from ditto_portfolio.rebalancing.allocation import (
     InverseVolAllocator,
     RiskParityAllocator,
@@ -76,48 +100,29 @@ from ditto_risk.kill_switch import (
     KillSwitchLevel,
     KillSwitchPolicy,
 )
-from ditto_strategy.spec_v3.buffer import apply_buffer_selection, rank_scores
-from ditto_strategy.spec_v3.models import StrategySpecV3
-from ditto_strategy.spec_v3.portfolio_store import (
+from ditto_strategy.specs.buffer import apply_buffer_selection, rank_scores
+from ditto_strategy.specs.models import StrategySpec
+from ditto_strategy.specs.portfolio_store import (
     StrategyPortfolio,
     StrategyPortfolioStorePort,
 )
-from ditto_strategy.spec_v3.screener import (
+from ditto_strategy.specs.screener import (
     apply_filter_rules,
     apply_market_cap_bounds,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalItemV3,
-    EodSignalPackageV3,
-    EodSignalV3StorePort,
-    StrategySpecV3StorePort,
+from ditto_strategy.specs.store import (
+    EodSignalItem,
+    EodSignalPackage,
+    EodSignalStorePort,
+    StrategySpecStorePort,
 )
 
-from ditto_application.etf_price_limits import etf_price_limits
-from ditto_application.exceptions import AppConflictError, AppNotFoundError
-from ditto_application.factor_engine.panel_builder import (
-    FactorPanelBuilder,
-    PanelBuildRequest,
-)
-from ditto_application.factor_engine.pipeline import (
-    PreprocessConfig,
-    apply_factor_preprocessing,
-)
-from ditto_application.factor_engine.tradable_mask import (
-    TRADABLE_MASK_COL,
-    TradableMaskConfig,
-    apply_tradable_mask,
-)
-from ditto_application.lake_market import adjusted_closes
-from ditto_application.lake_market_lookup import (
-    load_close_prices_on,
-    load_industry_map,
-)
-from ditto_application.paper_contracts import (
+from ditto_application.contracts.paper import (
     PaperFillAssumptionInput,
     PaperInstrumentRulesInput,
     PaperMarketSnapshotInput,
 )
+from ditto_application.exceptions import AppConflictError, AppNotFoundError
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperOrderCommand,
     OperatePaperSession,
@@ -134,8 +139,8 @@ __all__ = [
     "carry_forward_signal_package",
     "default_wave2_kill_switch_policy",
     "is_strategy_rebalance_due",
-    "spec_v3_to_mask_config",
-    "spec_v3_to_preprocess_config",
+    "spec_to_mask_config",
+    "spec_to_preprocess_config",
 ]
 
 _LOGGER: Final = logging.getLogger(__name__)
@@ -156,12 +161,12 @@ _WEIGHT_DELTA_TOL: Final[float] = 1e-6
 
 @dataclass(frozen=True, slots=True)
 class NettedPortfolioPackageRequest:
-    """Bundled inputs for assembling a cross-strategy netted EodSignalPackageV3."""
+    """Bundled inputs for assembling a cross-strategy netted EodSignalPackage."""
 
     portfolio: StrategyPortfolio
     member_weights: dict[str, float]
-    member_packages: dict[str, EodSignalPackageV3]
-    prior_packages: dict[str, EodSignalPackageV3 | None]
+    member_packages: dict[str, EodSignalPackage]
+    prior_packages: dict[str, EodSignalPackage | None]
     signal_date: date
     intended_trade_date: date
     now: datetime
@@ -174,9 +179,9 @@ class NettedPortfolioPackageRequest:
 class Wave2AutomationStores:
     """Persisted store bundle consumed by Wave2EodSignalAutomation."""
 
-    strategy_store: StrategySpecV3StorePort
-    signal_store: EodSignalV3StorePort
-    control_store: StateControlStore
+    strategy_store: StrategySpecStorePort
+    signal_store: EodSignalStorePort
+    reference_store: ReferenceReaderPort
     paper_store: PaperSessionStorePort
     account_journal: AccountEventJournalPort
     portfolio_store: StrategyPortfolioStorePort | None = None
@@ -269,9 +274,9 @@ class Wave2SignalRunReceipt:
     """Outcome of running Wave 2 post-close signals and Paper auto-follow."""
 
     signal_date: date
-    generated_packages: tuple[EodSignalPackageV3, ...]
+    generated_packages: tuple[EodSignalPackage, ...]
     paper_receipts: tuple[PaperAutoFollowRunReceipt, ...]
-    portfolio_netted_packages: tuple[EodSignalPackageV3, ...] = ()
+    portfolio_netted_packages: tuple[EodSignalPackage, ...] = ()
     precheck_results: tuple[SignalPrecheckResult, ...] = ()
 
 
@@ -284,8 +289,8 @@ def default_wave2_kill_switch_policy() -> KillSwitchPolicy:
     )
 
 
-def spec_v3_to_mask_config(spec: StrategySpecV3) -> TradableMaskConfig:
-    """Translate StrategySpecV3 Block 1 into Factor Engine TradableMaskConfig."""
+def spec_to_mask_config(spec: StrategySpec) -> TradableMaskConfig:
+    """Translate StrategySpec Block 1 into Factor Engine TradableMaskConfig."""
     u = spec.universe
     return TradableMaskConfig(
         exclude_st=u.exclude_st,
@@ -302,8 +307,8 @@ def spec_v3_to_mask_config(spec: StrategySpecV3) -> TradableMaskConfig:
     )
 
 
-def spec_v3_to_preprocess_config(spec: StrategySpecV3) -> PreprocessConfig:
-    """Translate StrategySpecV3 Block 2 preprocessing knobs."""
+def spec_to_preprocess_config(spec: StrategySpec) -> PreprocessConfig:
+    """Translate StrategySpec Block 2 preprocessing knobs."""
     a = spec.alpha
     return PreprocessConfig(
         winsorize_mad=a.winsorize_mad is not None,
@@ -318,9 +323,9 @@ class Wave2EodSignalAutomation:
     Hooked into ``DataLakeWaveScheduler._on_eod_signal_ready``.
 
     Strictly respects PIT causality:
-    1. At ``POST_CLOSE(target_date)``, evaluates every Active ``StrategySpecV3``
+    1. At ``POST_CLOSE(target_date)``, evaluates every Active ``StrategySpec``
        strictly on data visible at ``POST_CLOSE(target_date)`` and persists its
-       next-day ``EodSignalPackageV3`` (with limit/suspension/30d-unlock flags).
+       next-day ``EodSignalPackage`` (with limit/suspension/30d-unlock flags).
     2. For Paper accounts with ``auto_follow=True``, settles any prior signal
        package whose ``intended_trade_date == target_date`` using day
        ``target_date``'s mechanical ``open`` (``next_open``) or ``vwap``
@@ -340,7 +345,7 @@ class Wave2EodSignalAutomation:
     ) -> None:
         self._strategy_store = stores.strategy_store
         self._signal_store = stores.signal_store
-        self._control_store = stores.control_store
+        self._reference_store = stores.reference_store
         self._paper_store = stores.paper_store
         self._account_journal = stores.account_journal
         self._portfolio_store = stores.portfolio_store
@@ -355,7 +360,7 @@ class Wave2EodSignalAutomation:
 
     def evaluate_signal_precheck(
         self,
-        pkg: EodSignalPackageV3,
+        pkg: EodSignalPackage,
         *,
         current_drawdown: float = 0.0,
         signal_date: date | None = None,
@@ -519,9 +524,9 @@ class Wave2EodSignalAutomation:
 
     @staticmethod
     def _apply_kill_switch_to_package(
-        pkg: EodSignalPackageV3,
+        pkg: EodSignalPackage,
         precheck: SignalPrecheckResult,
-    ) -> EodSignalPackageV3:
+    ) -> EodSignalPackage:
         decision = precheck.kill_switch_decision
         if precheck.passed or decision is None:
             return pkg
@@ -559,9 +564,9 @@ class Wave2EodSignalAutomation:
                 )
             )
 
-        packages: list[EodSignalPackageV3] = []
+        packages: list[EodSignalPackage] = []
         precheck_results: list[SignalPrecheckResult] = []
-        pkg_by_strategy: dict[str, EodSignalPackageV3] = {}
+        pkg_by_strategy: dict[str, EodSignalPackage] = {}
         for spec in self._strategy_store.list_active():
             pkg = self.generate_signal_package(spec, signal_date=target_date)
             if normalized_degraded and pkg.degraded_datasets != normalized_degraded:
@@ -612,18 +617,18 @@ class Wave2EodSignalAutomation:
         self,
         *,
         target_date: date,
-        pkg_by_strategy: dict[str, EodSignalPackageV3],
+        pkg_by_strategy: dict[str, EodSignalPackage],
         degraded_datasets: tuple[str, ...] = (),
-    ) -> tuple[EodSignalPackageV3, ...]:
+    ) -> tuple[EodSignalPackage, ...]:
         if self._portfolio_store is None:
             return ()
         intended_date = self._next_session_date(target_date)
         now = self._clock_fn()
         inst_meta = {
-            row.instrument_id: row for row in self._control_store.list_instruments()
+            row.instrument_id: row for row in self._reference_store.list_instruments()
         }
         ind_map = load_industry_map(self._lake_query, target_date)
-        netted_packages: list[EodSignalPackageV3] = []
+        netted_packages: list[EodSignalPackage] = []
         for portfolio in self._portfolio_store.list_all(status="active"):
             enabled_sids = tuple(m.strategy_id for m in portfolio.enabled_members)
             member_pkgs, prior_pkgs = self._collect_portfolio_member_packages(
@@ -719,10 +724,10 @@ class Wave2EodSignalAutomation:
         target_date: date,
         intended_date: date,
         now: datetime,
-        pkg_by_strategy: dict[str, EodSignalPackageV3],
-    ) -> tuple[dict[str, EodSignalPackageV3], dict[str, EodSignalPackageV3 | None]]:
-        member_pkgs: dict[str, EodSignalPackageV3] = {}
-        prior_pkgs: dict[str, EodSignalPackageV3 | None] = {}
+        pkg_by_strategy: dict[str, EodSignalPackage],
+    ) -> tuple[dict[str, EodSignalPackage], dict[str, EodSignalPackage | None]]:
+        member_pkgs: dict[str, EodSignalPackage] = {}
+        prior_pkgs: dict[str, EodSignalPackage | None] = {}
         for sid in enabled_sids:
             prior_p = self._signal_store.latest_for_strategy(
                 sid, on_or_before=target_date - timedelta(days=1)
@@ -754,11 +759,11 @@ class Wave2EodSignalAutomation:
 
     def generate_signal_package(
         self,
-        spec: StrategySpecV3,
+        spec: StrategySpec,
         *,
         signal_date: date,
-    ) -> EodSignalPackageV3:
-        """Evaluate one Active StrategySpecV3 at POST_CLOSE(signal_date)."""
+    ) -> EodSignalPackage:
+        """Evaluate one Active StrategySpec at POST_CLOSE(signal_date)."""
         now = self._clock_fn()
         intended_trade_date = self._next_session_date(signal_date)
         prior_pkg = self._signal_store.latest_for_strategy(
@@ -815,7 +820,7 @@ class Wave2EodSignalAutomation:
             ),
             membership_column=TRADABLE_MASK_COL,
         )
-        mask_cfg = spec_v3_to_mask_config(spec)
+        mask_cfg = spec_to_mask_config(spec)
         # Keep PIT clock strictly POST_CLOSE(signal_date).
         clock = QueryClock.post_close(signal_date)
         lookback, deps = _resolve_signal_lookback_and_deps(
@@ -880,7 +885,7 @@ class Wave2EodSignalAutomation:
         preprocessed = apply_factor_preprocessing(
             evaluated,
             factor_col="__alpha_score__",
-            config=spec_v3_to_preprocess_config(spec),
+            config=spec_to_preprocess_config(spec),
         )
         day_df = preprocessed.filter(pl.col("trade_date") == signal_date)
         if day_df.is_empty():
@@ -908,7 +913,7 @@ class Wave2EodSignalAutomation:
             prior_weights=prior_weights,
             stopped_ids=stopped_ids,
         )
-        pkg = EodSignalPackageV3(
+        pkg = EodSignalPackage(
             package_id=_package_id(spec.strategy_id, spec.version, signal_date),
             strategy_id=spec.strategy_id,
             strategy_version=spec.version,
@@ -929,7 +934,7 @@ class Wave2EodSignalAutomation:
     def _evaluate_bound_paper_trailing_stops(
         self,
         *,
-        spec: StrategySpecV3,
+        spec: StrategySpec,
         signal_date: date,
         masked_panel: pl.DataFrame,
     ) -> set[int]:
@@ -971,7 +976,7 @@ class Wave2EodSignalAutomation:
     def _resolve_bound_paper_open_entries(
         self,
         *,
-        spec: StrategySpecV3,
+        spec: StrategySpec,
         signal_date: date,
     ) -> dict[int, date]:
         bindings = self._paper_store.list_auto_follow_bindings(
@@ -1130,19 +1135,19 @@ class Wave2EodSignalAutomation:
     def _build_defensive_item(
         self,
         *,
-        spec: StrategySpecV3,
+        spec: StrategySpec,
         signal_date: date,
         def_id: int,
         weight: float,
         prior_holdings: set[int],
         inst_meta: dict[int, InstrumentMasterRow],
-    ) -> EodSignalItemV3:
+    ) -> EodSignalItem:
         meta = inst_meta.get(def_id)
         ref_price = self._load_latest_close(def_id, signal_date)
         direction: Literal["buy", "sell", "hold"] = (
             "hold" if def_id in prior_holdings else "buy"
         )
-        return EodSignalItemV3(
+        return EodSignalItem(
             signal_id=_signal_id(
                 spec.strategy_id, spec.version, signal_date, def_id, direction
             ),
@@ -1167,13 +1172,13 @@ class Wave2EodSignalAutomation:
     def _defensive_or_empty_package(
         self,
         *,
-        spec: StrategySpecV3,
+        spec: StrategySpec,
         signal_date: date,
         intended_trade_date: date,
         now: datetime,
         prior_holdings: set[int],
         regime_note: str,
-    ) -> EodSignalPackageV3:
+    ) -> EodSignalPackage:
         def_id = spec.regime.defensive_asset_instrument_id
         if def_id is None:
             return _empty_package(
@@ -1185,10 +1190,10 @@ class Wave2EodSignalAutomation:
                 regime_note=regime_note,
             )
         inst_meta = {
-            row.instrument_id: row for row in self._control_store.list_instruments()
+            row.instrument_id: row for row in self._reference_store.list_instruments()
         }
         investable = max(0.0, 1.0 - spec.allocation.cash_target)
-        items: list[EodSignalItemV3] = []
+        items: list[EodSignalItem] = []
         if investable > _EPS:
             items.append(
                 self._build_defensive_item(
@@ -1207,7 +1212,7 @@ class Wave2EodSignalAutomation:
             meta = inst_meta.get(iid)
             ref_price = self._load_latest_close(iid, signal_date)
             items.append(
-                EodSignalItemV3(
+                EodSignalItem(
                     signal_id=_signal_id(
                         spec.strategy_id, spec.version, signal_date, iid, "sell"
                     ),
@@ -1225,7 +1230,7 @@ class Wave2EodSignalAutomation:
                     industry=ind_map.get(iid, "Unclassified"),
                 )
             )
-        return EodSignalPackageV3(
+        return EodSignalPackage(
             package_id=_package_id(spec.strategy_id, spec.version, signal_date),
             strategy_id=spec.strategy_id,
             strategy_version=spec.version,
@@ -1242,14 +1247,14 @@ class Wave2EodSignalAutomation:
     def _build_signal_items(
         self,
         *,
-        spec: StrategySpecV3,
+        spec: StrategySpec,
         signal_date: date,
         masked_panel: pl.DataFrame,
         day_df: pl.DataFrame,
         prior_holdings: set[int],
         prior_weights: dict[int, float] | None = None,
         stopped_ids: set[int] | None = None,
-    ) -> tuple[EodSignalItemV3, ...]:
+    ) -> tuple[EodSignalItem, ...]:
         stopped_set = stopped_ids or set()
         eligible_df = day_df.filter(pl.col(TRADABLE_MASK_COL).fill_null(False))
         eligible_df = apply_market_cap_bounds(
@@ -1291,7 +1296,7 @@ class Wave2EodSignalAutomation:
         rank_by_id = {c.instrument_id: c.rank for c in ranked}
         selected = buffer_res.selected
         inst_meta = {
-            row.instrument_id: row for row in self._control_store.list_instruments()
+            row.instrument_id: row for row in self._reference_store.list_instruments()
         }
         ind_map = load_industry_map(self._lake_query, signal_date)
         weights_by_id = _compute_target_weights(
@@ -1313,7 +1318,7 @@ class Wave2EodSignalAutomation:
             prior_weights=prior_weights,
         )
 
-        items: list[EodSignalItemV3] = [
+        items: list[EodSignalItem] = [
             _build_equity_signal_item(
                 spec=spec,
                 signal_date=signal_date,
@@ -1373,14 +1378,14 @@ class Wave2EodSignalAutomation:
     def _build_defensive_exit_item(
         self,
         *,
-        spec: StrategySpecV3,
+        spec: StrategySpec,
         signal_date: date,
         def_id: int,
         inst_meta: dict[int, InstrumentMasterRow],
-    ) -> EodSignalItemV3:
+    ) -> EodSignalItem:
         meta = inst_meta.get(def_id)
         ref_price = self._load_latest_close(def_id, signal_date)
-        return EodSignalItemV3(
+        return EodSignalItem(
             signal_id=_signal_id(
                 spec.strategy_id, spec.version, signal_date, def_id, "sell"
             ),
@@ -1548,7 +1553,7 @@ class Wave2EodSignalAutomation:
 
         bars = self._load_execution_bars(trade_date, all_iids)
         inst_meta = {
-            row.instrument_id: row for row in self._control_store.list_instruments()
+            row.instrument_id: row for row in self._reference_store.list_instruments()
         }
         equity = self._estimate_auto_follow_equity(
             snapshot, current_qty, bars, binding.price_mode
@@ -1644,11 +1649,31 @@ class Wave2EodSignalAutomation:
         return equity
 
     @staticmethod
+    def _resolve_rebalance_micro(
+        meta: InstrumentMasterRow | None,
+    ) -> tuple[InstrumentMicrostructure, bool]:
+        is_etf = meta is not None and meta.asset_class == "etf"
+        micro = resolve_instrument_microstructure(
+            asset_class="etf" if is_etf else "stock",
+            board=meta.board if meta is not None else None,
+            ticker=meta.ts_code if meta is not None else "",
+            exchange=meta.exchange if meta is not None else None,
+            etf_category=meta.etf_category if meta is not None else None,
+            settlement_days=(
+                int(meta.settlement_cycle)
+                if (meta is not None and meta.settlement_cycle is not None)
+                else None
+            ),
+        )
+        return micro, is_etf
+
+    @classmethod
     def _plan_rebalance_orders(
+        cls,
         plan: _RebalancePlanRequest,
     ) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
         sells: list[tuple[int, int]] = []
-        raw_buys: list[tuple[int, int, float, int, bool]] = []
+        raw_buys: list[tuple[int, int, float, InstrumentMicrostructure, bool]] = []
         slip = plan.binding.slippage_bps / 10_000.0
         projected_cash = plan.available_cash
 
@@ -1659,45 +1684,44 @@ class Wave2EodSignalAutomation:
             ref_px = _pick_bar_price(bar, plan.binding.price_mode)
             if ref_px <= 0.0:
                 continue
-            meta = plan.inst_meta.get(iid)
-            is_etf = meta is not None and meta.asset_class == "etf"
-            lot, _ = board_lot_step(
-                instrument_code=meta.ts_code if meta is not None else "",
-                board=meta.board if meta is not None else None,
-            )
+            micro, is_etf = cls._resolve_rebalance_micro(plan.inst_meta.get(iid))
             cur = plan.current_qty.get(iid, 0)
             tgt_w = plan.target_weights.get(iid, 0.0)
             xfer_rate = 0.0 if is_etf else _STOCK_TRANSFER_FEE
             buy_unit_cost = ref_px * (1.0 + slip + _STOCK_COMMISSION_RATE + xfer_rate)
-            if tgt_w > 0.0:
-                raw_tgt_qty = int((plan.equity * tgt_w) // max(buy_unit_cost, _EPS))
-                tgt_qty = (raw_tgt_qty // lot) * lot
-            else:
-                tgt_qty = 0
+            raw_tgt_qty = (
+                int((plan.equity * tgt_w) // max(buy_unit_cost, _EPS))
+                if tgt_w > 0.0
+                else 0
+            )
+            tgt_qty = round_order_quantity(OrderSide.BUY, raw_tgt_qty, 0, micro)
             delta = tgt_qty - cur
             if delta < 0:
-                sell_qty = abs(delta)
-                sells.append((iid, sell_qty))
-                sell_px = ref_px * max(0.0, 1.0 - slip)
-                gross_proceeds = sell_qty * sell_px
-                comm = max(
-                    0.0 if is_etf else _STOCK_MIN_COMMISSION,
-                    gross_proceeds * _STOCK_COMMISSION_RATE,
-                )
-                tax = 0.0 if is_etf else gross_proceeds * _STOCK_STAMP_DUTY
-                xfer = 0.0 if is_etf else gross_proceeds * _STOCK_TRANSFER_FEE
-                projected_cash += max(0.0, gross_proceeds - comm - tax - xfer)
-            elif delta >= lot:
-                raw_buys.append((iid, (delta // lot) * lot, ref_px, lot, is_etf))
+                sell_qty = round_order_quantity(OrderSide.SELL, abs(delta), cur, micro)
+                if sell_qty > 0:
+                    sells.append((iid, sell_qty))
+                    sell_px = ref_px * max(0.0, 1.0 - slip)
+                    gross_proceeds = sell_qty * sell_px
+                    comm = max(
+                        0.0 if is_etf else _STOCK_MIN_COMMISSION,
+                        gross_proceeds * _STOCK_COMMISSION_RATE,
+                    )
+                    tax = 0.0 if is_etf else gross_proceeds * _STOCK_STAMP_DUTY
+                    xfer = 0.0 if is_etf else gross_proceeds * _STOCK_TRANSFER_FEE
+                    projected_cash += max(0.0, gross_proceeds - comm - tax - xfer)
+            else:
+                buy_qty = round_order_quantity(OrderSide.BUY, delta, 0, micro)
+                if buy_qty > 0:
+                    raw_buys.append((iid, buy_qty, ref_px, micro, is_etf))
 
         buys: list[tuple[int, int]] = []
-        for iid, desired_qty, ref_px, lot, is_etf in raw_buys:
+        for iid, desired_qty, ref_px, micro, is_etf in raw_buys:
             buy_px = ref_px * (1.0 + slip)
             min_comm = 0.0 if is_etf else _STOCK_MIN_COMMISSION
             rate = _STOCK_COMMISSION_RATE + (0.0 if is_etf else _STOCK_TRANSFER_FEE)
             # Cap desired_qty to what projected_cash can genuinely fund after fees.
             affordable_qty = desired_qty
-            while affordable_qty >= lot:
+            while affordable_qty >= micro.min_buy_qty:
                 gross = affordable_qty * buy_px
                 fee = max(min_comm, gross * _STOCK_COMMISSION_RATE) + (
                     0.0 if is_etf else gross * _STOCK_TRANSFER_FEE
@@ -1707,13 +1731,17 @@ class Wave2EodSignalAutomation:
                     projected_cash -= total_need
                     buys.append((iid, affordable_qty))
                     break
-                # Step down by lots rather than looping one lot at a time.
+                # Step down by buy_step_qty while preserving min_buy_qty.
                 max_gross = max(0.0, (projected_cash - min_comm) / (1.0 + rate))
-                next_qty = (int(max_gross // max(buy_px, _EPS)) // lot) * lot
+                next_qty = round_order_quantity(
+                    OrderSide.BUY,
+                    int(max_gross // max(buy_px, _EPS)),
+                    0,
+                    micro,
+                )
+                stepped = affordable_qty - micro.buy_step_qty
                 affordable_qty = (
-                    min(affordable_qty - lot, next_qty)
-                    if next_qty < affordable_qty
-                    else affordable_qty - lot
+                    min(stepped, next_qty) if next_qty < affordable_qty else stepped
                 )
         return sells, buys
 
@@ -1757,9 +1785,12 @@ class Wave2EodSignalAutomation:
                     continue
                 meta = inst_meta.get(iid)
                 is_etf = meta is not None and meta.asset_class == "etf"
-                lot, is_star = board_lot_step(
-                    instrument_code=meta.ts_code if meta is not None else "",
+                micro = resolve_instrument_microstructure(
+                    asset_class="etf" if is_etf else "stock",
                     board=meta.board if meta is not None else None,
+                    ticker=meta.ts_code if meta is not None else "",
+                    exchange=meta.exchange if meta is not None else None,
+                    etf_category=meta.etf_category if meta is not None else None,
                 )
                 idem = _auto_order_idem(session_id, side, iid, binding.price_mode)
                 cmd = OperatePaperOrderCommand(
@@ -1795,9 +1826,10 @@ class Wave2EodSignalAutomation:
                     rules=PaperInstrumentRulesInput(
                         asset_class="etf" if is_etf else "stock",
                         exchange=meta.exchange if meta is not None else "SSE",
-                        tick_size=0.001 if is_etf else 0.01,
-                        lot_size=lot,
-                        board_segment="star" if is_star else "main",
+                        tick_size=float(micro.price_increment),
+                        lot_size=micro.buy_step_qty,
+                        board_segment=micro.board,
+                        min_order_quantity=micro.min_buy_qty,
                         settlement_cycle=(
                             int(meta.settlement_cycle)
                             if (meta is not None and meta.settlement_cycle is not None)
@@ -1861,7 +1893,7 @@ class Wave2EodSignalAutomation:
 
     def _next_session_date(self, day: date) -> date:
         try:
-            return self._control_store.next_trading_day(day)
+            return self._reference_store.next_trading_day(day)
         except LookupError:
             nxt = day + timedelta(days=1)
             while nxt.weekday() >= _WEEKEND_WEEKDAY:
@@ -1921,14 +1953,14 @@ class Wave2EodSignalAutomation:
 
 def _empty_package(
     *,
-    spec: StrategySpecV3,
+    spec: StrategySpec,
     signal_date: date,
     intended_trade_date: date,
     now: datetime,
     regime_active: bool,
     regime_note: str,
-) -> EodSignalPackageV3:
-    return EodSignalPackageV3(
+) -> EodSignalPackage:
+    return EodSignalPackage(
         package_id=_package_id(spec.strategy_id, spec.version, signal_date),
         strategy_id=spec.strategy_id,
         strategy_version=spec.version,
@@ -1944,7 +1976,7 @@ def _empty_package(
 
 
 def _summarize_package_weights(
-    pkg: EodSignalPackageV3,
+    pkg: EodSignalPackage,
 ) -> tuple[list[str], float, str | None, float]:
     ind_weights: dict[str, float] = {}
     max_single = 0.0
@@ -2219,7 +2251,7 @@ def _compute_atr20_by_iid(
 
 def _is_trailing_stop_breached(
     *,
-    spec: StrategySpecV3,
+    spec: StrategySpec,
     peak_px: float,
     cur_px: float,
     atr_v: float,
@@ -2246,7 +2278,7 @@ def _is_trailing_stop_breached(
 def _apply_defensive_and_vol_target(
     *,
     weights_by_id: dict[int, float],
-    spec: StrategySpecV3,
+    spec: StrategySpec,
     masked_panel: pl.DataFrame,
     signal_date: date,
     stopped_set: set[int],
@@ -2293,12 +2325,12 @@ class _EquitySignalRowInput:
 
 def _build_equity_signal_item(
     *,
-    spec: StrategySpecV3,
+    spec: StrategySpec,
     signal_date: date,
     data: _EquitySignalRowInput,
-) -> EodSignalItemV3:
+) -> EodSignalItem:
     ref_price = _row_float(data.row, "close", _row_float(data.row, "adj_close", 1.0))
-    return EodSignalItemV3(
+    return EodSignalItem(
         signal_id=_signal_id(
             spec.strategy_id, spec.version, signal_date, data.iid, data.direction
         ),
@@ -2397,7 +2429,7 @@ def _check_index_below_ma(
 def _evaluate_regime_overlay(
     panel: pl.DataFrame,
     *,
-    spec: StrategySpecV3,
+    spec: StrategySpec,
     signal_date: date,
     benchmark_vals: Sequence[float] | None = None,
 ) -> str | None:
@@ -2472,7 +2504,7 @@ def _compute_target_weights(
     scores: dict[int, float],
     panel: pl.DataFrame,
     signal_date: date,
-    spec: StrategySpecV3,
+    spec: StrategySpec,
     prior_weights: dict[int, float] | None = None,
     industry_map: dict[int, str] | None = None,
 ) -> dict[int, float]:
@@ -2542,7 +2574,7 @@ def _compute_cvxpy_turnover_weights(
     scores: dict[int, float],
     panel: pl.DataFrame,
     signal_date: date,
-    spec: StrategySpecV3,
+    spec: StrategySpec,
     prior_weights: dict[int, float],
     industry_map: dict[int, str],
 ) -> dict[int, float]:
@@ -2809,7 +2841,7 @@ def _signal_id(
 
 
 def _resolve_signal_lookback_and_deps(
-    spec: StrategySpecV3,
+    spec: StrategySpec,
     *,
     expr_lookback: int,
     expr_deps: tuple[str, ...],
@@ -2879,12 +2911,12 @@ def _extract_netting_weight_maps(
 ) -> tuple[
     dict[str, dict[int, float]],
     dict[str, dict[int, float]],
-    dict[int, EodSignalItemV3],
+    dict[int, EodSignalItem],
     dict[int, float],
 ]:
     strategy_targets: dict[str, dict[int, float]] = {}
     strategy_currents: dict[str, dict[int, float]] = {}
-    sample_item_by_iid: dict[int, EodSignalItemV3] = {}
+    sample_item_by_iid: dict[int, EodSignalItem] = {}
     weighted_scores: dict[int, float] = {}
 
     for sid, w_s in req.member_weights.items():
@@ -2943,12 +2975,12 @@ def is_strategy_rebalance_due(
 
 
 def carry_forward_signal_package(
-    prior_pkg: EodSignalPackageV3,
+    prior_pkg: EodSignalPackage,
     *,
     signal_date: date,
     intended_trade_date: date,
     now: datetime,
-) -> EodSignalPackageV3:
+) -> EodSignalPackage:
     """Hold prior weights unchanged on non-rebalance days (independent sync)."""
     held_items = tuple(
         replace(
@@ -2965,7 +2997,7 @@ def carry_forward_signal_package(
         for item in prior_pkg.items
         if item.target_weight > _EPS
     )
-    return EodSignalPackageV3(
+    return EodSignalPackage(
         package_id=_package_id(
             prior_pkg.strategy_id, prior_pkg.strategy_version, signal_date
         ),
@@ -2984,8 +3016,8 @@ def carry_forward_signal_package(
 
 def build_netted_portfolio_package(
     req: NettedPortfolioPackageRequest,
-) -> tuple[EodSignalPackageV3, StrategyPortfolioNettingResult]:
-    """Assemble a unified cross-strategy netted EodSignalPackageV3 for a portfolio."""
+) -> tuple[EodSignalPackage, StrategyPortfolioNettingResult]:
+    """Assemble a unified cross-strategy netted EodSignalPackage for a portfolio."""
     strategy_targets, strategy_currents, sample_by_iid, weighted_scores = (
         _extract_netting_weight_maps(req)
     )
@@ -3003,7 +3035,7 @@ def build_netted_portfolio_package(
     )
     rank_map = {iid: idx + 1 for idx, iid in enumerate(ranked_iids)}
 
-    items: list[EodSignalItemV3] = []
+    items: list[EodSignalItem] = []
     for detail in netting.symbol_details:
         iid = detail.instrument_id
         if detail.target_net_weight <= _EPS and detail.current_net_weight <= _EPS:
@@ -3027,7 +3059,7 @@ def build_netted_portfolio_package(
             else req.industry_map.get(iid, "Unclassified")
         )
         items.append(
-            EodSignalItemV3(
+            EodSignalItem(
                 signal_id=_signal_id(synthetic_sid, 1, req.signal_date, iid, direction),
                 instrument_id=iid,
                 ts_code=ts_code,
@@ -3050,7 +3082,7 @@ def build_netted_portfolio_package(
             )
         )
 
-    pkg = EodSignalPackageV3(
+    pkg = EodSignalPackage(
         package_id=_package_id(synthetic_sid, 1, req.signal_date),
         strategy_id=synthetic_sid,
         strategy_version=1,

@@ -28,12 +28,13 @@ from ditto_application.processes.portfolio.signal_plans import (
     UndoLastBookedLegCommand,
     UpsertSignalPlanCommand,
 )
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.state.control_store import StateControlStore
-from ditto_execution.di.storage import initialize_execution_storage
+from ditto_data.reference.store import ReferenceStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_execution.storage.sqlite.schema import EXECUTION_V6_DDL
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
 from ditto_kernel.identity import InstrumentId
 from ditto_platform.foundation import SQLiteClient, SQLitePool
@@ -59,8 +60,9 @@ def _seed_trading_runtime(
     SignalExecutionPlanService,
 ]:
     pool = SQLitePool(str(db_path))
-    initialize_execution_storage(pool)
     client = SQLiteClient(pool)
+    client.executescript(EXECUTION_V6_DDL)
+    client.commit()
     journal = SqliteAccountEventJournal(client, ensure_schema=False)
     plan_store = SqliteSignalExecutionPlanStore(client, ensure_schema=False)
 
@@ -305,11 +307,12 @@ def test_batch_simulation_service_hydrates_persisted_plan_and_account(
         initial_shares=Decimal("700"),
         initial_price=Decimal("100.00"),
     )
-    control_store = StateControlStore(tmp_path / "state")
+    reference_store = ReferenceStore(tmp_path / "state")
+    catalog_store = LakeCatalogStore(tmp_path / "state")
     reader = LakePartitionReader(tmp_path / "lake")
     lake_query = LakeQueryService(
-        control_store=control_store,
-        cache=LakeHotCache(reader=reader, control_store=control_store),
+        reference_store=reference_store,
+        cache=LakeHotCache(reader=reader, catalog_store=catalog_store),
     )
     try:
         plan_service.upsert_plan(
@@ -338,7 +341,7 @@ def test_batch_simulation_service_hydrates_persisted_plan_and_account(
             plan_store=plan_store,
             account_journal=journal,
             lake_query=lake_query,
-            control_store=control_store,
+            reference_store=reference_store,
         )
         res = sim_svc.simulate(
             BatchSimulateAppRequest(

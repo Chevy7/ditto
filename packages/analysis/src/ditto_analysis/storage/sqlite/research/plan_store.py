@@ -8,7 +8,7 @@ from typing import Literal, cast
 
 import orjson
 from ditto_kernel.identity import InstrumentId
-from ditto_platform.foundation import SQLiteClient
+from ditto_platform.foundation import SQLiteClient, format_utc_iso
 
 from ditto_analysis.errors import NextDayPlanIntegrityError
 from ditto_analysis.research.plans import (
@@ -16,46 +16,28 @@ from ditto_analysis.research.plans import (
     PlanCandidateNote,
     PlanScreenerSource,
 )
+from ditto_analysis.storage.sqlite.research.schema import NEXT_DAY_PLANS_DDL
 
 __all__ = ["SQLiteNextDayPlanStore"]
 
-_CREATE_TABLE = """
-CREATE TABLE IF NOT EXISTS next_day_plan (
-    plan_id           TEXT PRIMARY KEY,
-    observation_date  TEXT NOT NULL,
-    created_at        TEXT NOT NULL,
-    payload_json      TEXT NOT NULL
-);
-"""
-
-_CREATE_RECENT_INDEX = (
-    "CREATE INDEX IF NOT EXISTS idx_next_day_plan_recent "
-    "ON next_day_plan(created_at DESC, plan_id DESC);"
-)
-
-_CREATE_OBSERVATION_INDEX = (
-    "CREATE INDEX IF NOT EXISTS idx_next_day_plan_observation "
-    "ON next_day_plan(observation_date DESC, created_at DESC, plan_id DESC);"
-)
-
 _INSERT = """
-INSERT INTO next_day_plan (plan_id, observation_date, created_at, payload_json)
+INSERT INTO next_day_plans (plan_id, observation_date, created_at, payload_json)
 VALUES (?, ?, ?, ?)
 ON CONFLICT(plan_id) DO NOTHING
 """
 
-_GET_PAYLOAD = "SELECT payload_json FROM next_day_plan WHERE plan_id = ?"
+_GET_PAYLOAD = "SELECT payload_json FROM next_day_plans WHERE plan_id = ?"
 
 _LIST_RECENT = """
 SELECT plan_id, payload_json
-FROM next_day_plan
+FROM next_day_plans
 ORDER BY created_at DESC, plan_id DESC
 LIMIT ?
 """
 
 _LIST_BY_OBSERVATION = """
 SELECT plan_id, payload_json
-FROM next_day_plan
+FROM next_day_plans
 WHERE observation_date = ?
 ORDER BY created_at DESC, plan_id DESC
 LIMIT ?
@@ -171,10 +153,8 @@ class SQLiteNextDayPlanStore:
         self._sqlite_client = sqlite_client
 
     def init_schema(self) -> None:
-        """Create the immutable next_day_plan table and query indexes."""
-        self._sqlite_client.executescript(
-            _CREATE_TABLE + _CREATE_RECENT_INDEX + _CREATE_OBSERVATION_INDEX
-        )
+        """Create the immutable next_day_plans table and query indexes."""
+        self._sqlite_client.executescript(NEXT_DAY_PLANS_DDL)
         self._sqlite_client.commit()
 
     def save(self, value: NextDayPlan) -> NextDayPlan:
@@ -257,7 +237,7 @@ class SQLiteNextDayPlanStore:
 
 def _created_at_text(value: NextDayPlan) -> str:
     """Render the recording instant in canonical sortable UTC form."""
-    return value.created_at.isoformat()
+    return format_utc_iso(value.created_at)
 
 
 def _positive_limit(limit: int) -> int:

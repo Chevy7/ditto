@@ -9,18 +9,18 @@ from datetime import date
 from typing import Final, cast
 
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 
-from ditto_application.exceptions import AppNotFoundError, AppQueryError
-from ditto_application.queries.backtest import BacktestQueryFacade
-from ditto_application.research_workspace_contracts import (
+from ditto_application.contracts.research_workspace import (
     AppBacktestDivergenceAnalysis,
     AppDailyHoldingImpactInput,
     AppNavPointInput,
     AppTradeCostInput,
     ResearchMathPort,
 )
+from ditto_application.exceptions import AppNotFoundError, AppQueryError
+from ditto_application.queries.backtest import BacktestQueryFacade
 
 __all__ = [
     "BacktestDivergenceComparisonView",
@@ -227,12 +227,12 @@ class BacktestDivergenceQueryService:
         backtest_query: BacktestQueryFacade,
         math_port: ResearchMathPort,
         lake_query: LakeQueryService | None = None,
-        control_store: StateControlStore | None = None,
+        reference_store: ReferenceReaderPort | None = None,
     ) -> None:
         self._backtest_query = backtest_query
         self._math = math_port
         self._lake_query = lake_query
-        self._control_store = control_store
+        self._reference_store = reference_store
 
     def _compute_holding_impacts(
         self,
@@ -271,8 +271,8 @@ class BacktestDivergenceQueryService:
         if not closes:
             return ()
         inst_meta: dict[int, InstrumentMasterRow] = (
-            {r.instrument_id: r for r in self._control_store.list_instruments()}
-            if self._control_store is not None
+            {r.instrument_id: r for r in self._reference_store.list_instruments()}
+            if self._reference_store is not None
             else {}
         )
         impacts: list[AppDailyHoldingImpactInput] = []

@@ -149,5 +149,5 @@ def test_sqlite_ledger_persistence_reopen_matches_memory_ledger_hash(
     assert decompose_cash_flow(reloaded, disk_snap).reconciles is True
 
     with sqlite3.connect(db_path) as conn:
-        cols = conn.execute("PRAGMA table_info(account_journal_events)").fetchall()
+        cols = conn.execute("PRAGMA table_info(ledger_events)").fetchall()
         assert all("BLOB" not in str(col[2]).upper() for col in cols)

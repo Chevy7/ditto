@@ -7,11 +7,6 @@ from datetime import date, datetime
 from pathlib import Path
 
 import pytest
-from ditto_application.data_lake_waves import WaveName
-from ditto_application.processes.ingestion.wave_catchup import (
-    SHANGHAI_TZ,
-    WaveCatchupProbe,
-)
 from ditto_apps.jobs.scheduler import (
     EmbeddedWaveScheduler,
     SchedulerOptions,
@@ -24,7 +19,13 @@ from ditto_apps.jobs.subprocess_executor import (
     get_wave_subprocess_executor,
     shutdown_subprocess_executor,
 )
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.ingestion.wave_catchup import (
+    SHANGHAI_TZ,
+    WaveCatchupProbe,
+)
+from ditto_data.ingestion.waves import WaveName
+from ditto_data.reference.store import ReferenceStore
 
 
 def _worker_pid() -> int:
@@ -69,9 +70,10 @@ async def test_scheduler_dispatches_waves_to_dedicated_wave_executor(
             called_with.append((str(args[0]), args[1]))
             return fn(*args, **kwargs)
 
-    control_store = StateControlStore(tmp_path / "state")
-    control_store.upsert_trading_calendar("SSE", [(date(2026, 6, 1), True)])
-    probe = WaveCatchupProbe(control_store)
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    ref_store.upsert_trading_calendar("SSE", [(date(2026, 6, 1), True)])
+    probe = WaveCatchupProbe(ref_store, cat_store)
 
     def _runner(wave: WaveName, target_date: date) -> WaveExecutionOutcome:
         now_iso = datetime(2026, 6, 1, 17, 30, tzinfo=SHANGHAI_TZ).isoformat()

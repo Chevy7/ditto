@@ -10,7 +10,7 @@ Protocol (ADR 0021):
    ``fsync`` file, verify readback, then atomically swap via POSIX ``os.replace``
    plus parent directory ``fsync`` (preserving open reader inodes with zero error).
 5. Commit watermark + monotonic ``lake_generation_id`` + drift counts in one
-   atomic SQLite WAL transaction on :class:`StateControlStore`.
+   atomic SQLite WAL transaction on :class:`LakeCatalogStore`.
 """
 
 from __future__ import annotations
@@ -27,6 +27,12 @@ from pathlib import Path
 import polars as pl
 from ditto_platform.foundation.concurrency.filelock import FileLockManager
 
+from ditto_data.catalog.lake_catalog_store import (
+    IngestionRunInput,
+    LakeCatalogStore,
+    LakeCommitRecord,
+    WatermarkStatus,
+)
 from ditto_data.lake.contracts import (
     build_parquet_lineage_metadata,
     validate_parquet_lineage_metadata,
@@ -40,12 +46,6 @@ from ditto_data.lake.layout import (
     validate_lake_root,
 )
 from ditto_data.lake.schemas import validate_and_align_frame
-from ditto_data.state.control_store import (
-    IngestionRunInput,
-    LakeCommitRecord,
-    StateControlStore,
-    WatermarkStatus,
-)
 
 __all__ = [
     "DEFAULT_BOOTSTRAP_LOCK_TIMEOUT",
@@ -269,16 +269,16 @@ class LakePartitionWriter:
         self,
         *,
         lake_root: Path,
-        control_store: StateControlStore,
+        catalog_store: LakeCatalogStore,
         lock_timeout: float = DEFAULT_WAVE_LOCK_TIMEOUT,
     ) -> None:
         self._lake_root = validate_lake_root(lake_root)
         self._lake_root.mkdir(parents=True, exist_ok=True)
-        self._control_store = control_store
+        self._catalog_store = catalog_store
         self._lock_timeout = lock_timeout
         self._lock_manager = FileLockManager(self._lake_root)
         self._lock_path = self._lake_root / ".writer.lock"
-        self._partition_locks_dir = self._control_store.state_root / "runtime" / "locks"
+        self._partition_locks_dir = self._catalog_store.state_root / "runtime" / "locks"
         self._partition_lock_manager = FileLockManager(self._partition_locks_dir)
 
     @property
@@ -315,8 +315,8 @@ class LakePartitionWriter:
         rows_fetched: int,
         opts: LakeWriteOptions,
     ) -> LakeWriteReceipt | None:
-        wm = self._control_store.get_watermark(spec.dataset_key)
-        latest_gen = self._control_store.latest_partition_generation(
+        wm = self._catalog_store.get_watermark(spec.dataset_key)
+        latest_gen = self._catalog_store.latest_partition_generation(
             spec.dataset_key, partition_key
         )
         if (
@@ -337,7 +337,7 @@ class LakePartitionWriter:
         ):
             return None
         if opts.run_id is not None:
-            self._control_store.record_ingestion_run(
+            self._catalog_store.record_ingestion_run(
                 IngestionRunInput(
                     run_id=opts.run_id,
                     wave=opts.wave or spec.wave,
@@ -538,7 +538,7 @@ class LakePartitionWriter:
                 target_path=target_path,
             )
 
-            generation_id = self._control_store.commit_lake_write(
+            generation_id = self._catalog_store.commit_lake_write(
                 LakeCommitRecord(
                     dataset_key=dataset_key,
                     partition_key=partition_key,

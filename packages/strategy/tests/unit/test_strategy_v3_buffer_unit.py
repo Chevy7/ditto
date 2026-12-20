@@ -1,4 +1,4 @@
-"""Unit tests for StrategySpecV3, Buffer rebalance, lifecycle & Screener v2."""
+"""Unit tests for StrategySpec, Buffer rebalance, lifecycle & Screener v2."""
 
 from __future__ import annotations
 
@@ -6,19 +6,19 @@ from datetime import UTC, date, datetime
 
 import polars as pl
 import pytest
-from ditto_strategy.spec_v3.buffer import (
+from ditto_strategy.specs.buffer import (
     apply_buffer_selection,
     rank_scores,
     simulate_buffer_turnover,
 )
-from ditto_strategy.spec_v3.diff import compute_spec_diff
-from ditto_strategy.spec_v3.lifecycle import (
+from ditto_strategy.specs.diff import compute_spec_diff
+from ditto_strategy.specs.lifecycle import (
     StrategyLifecycleError,
     activate_strategy,
     archive_strategy,
     clone_to_draft,
 )
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.models import (
     AllocationRebalanceBlock,
     AlphaFactorTerm,
     AlphaRankingBlock,
@@ -26,11 +26,11 @@ from ditto_strategy.spec_v3.models import (
     RegimeExitBlock,
     ScreenerFilterRule,
     StrategyDraftPatch,
-    StrategySpecV3,
-    StrategySpecV3Error,
+    StrategySpec,
+    StrategySpecValidationError,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.screener import (
+from ditto_strategy.specs.screener import (
     ScreenerBlockRunner,
     ScreenerSpec,
 )
@@ -43,8 +43,8 @@ def _sample_spec(
     strategy_id: str = "strat-mom-v3",
     enter_rank: int = 10,
     exit_rank: int = 15,
-) -> StrategySpecV3:
-    return StrategySpecV3(
+) -> StrategySpec:
+    return StrategySpec(
         strategy_id=strategy_id,
         version=1,
         name="A股动量低波策略",
@@ -117,7 +117,7 @@ def test_strategy_spec_v3_hash_determinism_and_validation() -> None:
     active = activate_strategy(s1, now=_NOW, auto_follow_paper=True)
     assert active.spec_hash == s1.spec_hash
 
-    with pytest.raises(StrategySpecV3Error, match="exit_rank"):
+    with pytest.raises(StrategySpecValidationError, match="exit_rank"):
         AllocationRebalanceBlock(enter_rank=15, exit_rank=10)
 
     block2 = AlphaRankingBlock.from_factor_lab_block2(
@@ -148,7 +148,7 @@ def test_three_state_lifecycle_and_field_level_diff() -> None:
     assert active.auto_follow_paper is True
     assert active.paper_price_mode == "next_vwap"
 
-    with pytest.raises(StrategySpecV3Error, match="only draft"):
+    with pytest.raises(StrategySpecValidationError, match="only draft"):
         active.with_updates(StrategyDraftPatch(name="Illegal Edit"), updated_at=_NOW)
 
     archived = archive_strategy(active, now=_NOW)
@@ -347,7 +347,7 @@ def test_screener_block_runner_changes_aggregation_and_lossless_draft() -> None:
         == "no_comparable_prior"
     )
 
-    # 100% lossless conversion to StrategySpecV3 draft (preserving filter_rules).
+    # 100% lossless conversion to StrategySpec draft (preserving filter_rules).
     draft = runner.to_strategy_draft(scr_mom, strategy_id="from-scr-mom", now=_NOW)
     assert draft.state == "draft"
     assert draft.universe == scr_mom.universe
@@ -385,7 +385,7 @@ def test_screener_block_runner_changes_aggregation_and_lossless_draft() -> None:
         created_at=_NOW,
     )
     assert [c.instrument_id for c in cap_run.candidates] == [101, 103]
-    with pytest.raises(StrategySpecV3Error, match="total_market_cap"):
+    with pytest.raises(StrategySpecValidationError, match="total_market_cap"):
         runner.run_on_panel(
             spec=cap_spec,
             scored_panel=panel_d1,
@@ -404,7 +404,9 @@ def test_screener_block_runner_changes_aggregation_and_lossless_draft() -> None:
             ScreenerFilterRule(column="does_not_exist", operator="gt", threshold=0.0),
         ),
     )
-    with pytest.raises(StrategySpecV3Error, match="unknown screener filter column"):
+    with pytest.raises(
+        StrategySpecValidationError, match="unknown screener filter column"
+    ):
         runner.run_on_panel(
             spec=bad_rule_spec,
             scored_panel=panel_d1,

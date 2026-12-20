@@ -9,6 +9,7 @@ from ditto_execution.reality.order import order_rule_rejection
 from ditto_execution.reality.ordinary_equity import (
     CashEquityListing,
     ExecutionDistribution,
+    ExecutionInputConflict,
     cash_stock_board,
     ordinary_execution_fields,
     stock_rule_history,
@@ -89,7 +90,7 @@ def test_reform_does_not_rewrite_prior_bands_fees_or_transition_exceptions() -> 
             "limit_down": lower,
         }
         assert ordinary_execution_fields(row, rules, start_date="2014-01-01") == {}
-        with pytest.raises(ValueError, match="disagrees with dated rule"):
+        with pytest.raises(ExecutionInputConflict, match="disagrees with dated rule"):
             ordinary_execution_fields(
                 {**row, "limit_up": 11.0 if upper == 12.0 else 12.0},
                 rules,
@@ -181,7 +182,7 @@ def test_differential_dividend_checks_reference_and_native_factors() -> None:
         "limit_up": 34.20,
         "limit_down": 22.80,
     }
-    with pytest.raises(ValueError, match="corporate action"):
+    with pytest.raises(ExecutionInputConflict, match="corporate action"):
         ordinary_execution_fields(
             row, rules, start_date=day, distribution=ExecutionDistribution(0.55, 0.4)
         )
@@ -198,7 +199,7 @@ def test_differential_dividend_checks_reference_and_native_factors() -> None:
         {"is_suspended": True},
         {"amount": 0},
     ):
-        with pytest.raises(ValueError, match="corporate action"):
+        with pytest.raises(ExecutionInputConflict, match="corporate action"):
             ordinary_execution_fields(
                 {**row, **invalid},
                 rules,
@@ -226,7 +227,7 @@ def test_issuer_opening_reference_explains_trading_without_a_distribution() -> N
         "limit_up": 3.46,
         "limit_down": 2.30,
     }
-    with pytest.raises(ValueError, match="corporate action"):
+    with pytest.raises(ExecutionInputConflict, match="corporate action"):
         ordinary_execution_fields(row, rules, start_date=day)
     assert (
         ordinary_execution_fields(
@@ -241,5 +242,5 @@ def test_issuer_opening_reference_explains_trading_without_a_distribution() -> N
         ExecutionDistribution(0, exchange_reference=2.87),
         ExecutionDistribution(0.3, exchange_reference=2.88),
     ):
-        with pytest.raises(ValueError, match="corporate action"):
+        with pytest.raises(ExecutionInputConflict, match="corporate action"):
             ordinary_execution_fields(row, rules, start_date=day, distribution=terms)

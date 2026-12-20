@@ -40,7 +40,7 @@ from ditto_apps.registry.contexts.strategy import create_strategy_bundle
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
 from ditto_apps.registry.runtime_handles import RuntimeDatabaseHandles
 from ditto_data.models.metadata import InstrumentRegistration
-from ditto_data.state.universe_store import UniverseWriter
+from ditto_data.services.universe_store import UniverseWriter
 from ditto_platform.foundation import (
     DataCache,
     Environment,

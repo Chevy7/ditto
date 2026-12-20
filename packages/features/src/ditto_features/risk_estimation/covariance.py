@@ -9,6 +9,8 @@ import numpy as np
 import polars as pl
 from ditto_kernel.identity import InstrumentId
 
+from ditto_features.errors import FeaturesError
+
 __all__ = [
     "ReturnMatrixRequest",
     "ReturnRiskEstimate",
@@ -29,7 +31,7 @@ _MINIMUM_COVARIANCE_OBSERVATIONS = 2
 _MINIMUM_COVARIANCE_EIGENVALUE = 1e-12
 
 
-class RiskEstimationError(ValueError):
+class RiskEstimationError(FeaturesError):
     """Raised when a PIT-sensitive risk estimate cannot be produced safely."""
 
 

@@ -15,9 +15,9 @@ from datetime import date
 import polars as pl
 from ditto_kernel.query_clock import QueryClock
 
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.holder_trade import classify_holder_trade_stage
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import StateControlStore
 
 __all__ = ["CapitalStore"]
 
@@ -37,10 +37,10 @@ class CapitalStore:
         self,
         *,
         lake_query: LakeQueryService,
-        control_store: StateControlStore,
+        catalog_store: LakeCatalogStore,
     ) -> None:
         self._lake = lake_query
-        self._store = control_store
+        self._store = catalog_store
 
     def _resolve_clock(
         self,

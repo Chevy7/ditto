@@ -10,7 +10,18 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
+from ditto_data.ingestion.fetchers.corporate_events import (
+    fetch_corp_equity_pledge_weekly_dates,
+)
+from ditto_data.ingestion.fetchers.equities_pit import (
+    _attach_pit_names,
+    _price_limit_rule_expr,
+)
+from ditto_data.ingestion.fetchers.equities_smart import fetch_eq_margin_daily_dates
+from ditto_data.ingestion.fetchers.etfs import fetch_etf_daily_dates
+from ditto_data.ingestion.fetchers.indices_futures import fetch_ref_industry_member
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.financial_ttm import (
     build_financial_ttm,
@@ -20,15 +31,8 @@ from ditto_data.lake.layout import LAKE_DATASET_SPECS, get_lake_dataset_spec
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.services._lake_v2_fetchers import (
-    _attach_pit_names,
-    _price_limit_rule_expr,
-    fetch_corp_equity_pledge_weekly_dates,
-    fetch_eq_margin_daily_dates,
-    fetch_etf_daily_dates,
-    fetch_ref_industry_member,
-)
-from ditto_data.services.lake_v2_runtime import (
+from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_runtime import (
     _build_bootstrap_dispatch,
     _concat_or_empty,
     _fetch_bootstrap_instruments,
@@ -38,11 +42,11 @@ from ditto_data.sources.bond.cn_bond_yield import (
     CnBondYieldProvider,
 )
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 
-def _seed_cal(store: StateControlStore, start: date, end: date) -> None:
+def _seed_cal(store: ReferenceStore, start: date, end: date) -> None:
     days: list[tuple[date, bool]] = []
     cur = start
     while cur <= end:
@@ -80,7 +84,8 @@ def test_financial_restatement_later_ann_date_does_not_leak_into_prior_pit(
     tmp_path: Path,
 ) -> None:
     """Restated filing (ann_date > f_ann_date) stays invisible before ann_date."""
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     _seed_cal(store, date(2024, 1, 1), date(2025, 12, 31))
 
     raw = pl.DataFrame(
@@ -104,15 +109,15 @@ def test_financial_restatement_later_ann_date_does_not_leak_into_prior_pit(
         }
     )
 
-    dedup = deduplicate_financial_disclosures(raw, control_store=store)
+    dedup = deduplicate_financial_disclosures(raw, catalog_store=cat_store)
     assert dedup.frame.height == 2
 
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=cat_store)
     writer.write_partition("fin_statements_pit", dedup.frame, partition_key="2024")
     reader = LakePartitionReader(tmp_path / "lake")
     lake = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=store,
     )
 
     vis_2024 = lake.query(
@@ -129,7 +134,7 @@ def test_financial_restatement_later_ann_date_does_not_leak_into_prior_pit(
         [1000.0, 9999.0]
     )
 
-    ttm = build_financial_ttm(raw, control_store=store).frame
+    ttm = build_financial_ttm(raw, reference_store=store, catalog_store=cat_store).frame
     rev_2024 = ttm.filter(pl.col("available_date") <= date(2024, 6, 3))[
         "revenue_ttm"
     ].to_list()
@@ -140,11 +145,12 @@ def test_financial_restatement_later_ann_date_does_not_leak_into_prior_pit(
 def test_lake_query_service_fails_closed_on_unknown_visibility_rule(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     reader = LakePartitionReader(tmp_path / "lake")
     lake = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=store,
     )
     bad_spec = replace(
         get_lake_dataset_spec("eq_bars_daily"), visibility_rule="unknown_rule"
@@ -223,7 +229,7 @@ def test_attach_pit_names_does_not_leak_live_st_when_missing_from_namechange() -
 def test_fetch_ref_industry_member_fetches_historical_and_current(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -268,7 +274,7 @@ def test_fetch_ref_industry_member_fetches_historical_and_current(
 
     client = _Client()
     frame = fetch_ref_industry_member(
-        client=cast(TushareClient, client), control_store=store
+        client=cast(TushareClient, client), reference_store=store
     ).sort("effective_from")
     assert client.flags_seen == ["Y", "N"]
     assert frame.height == 2
@@ -281,7 +287,8 @@ def test_fetch_ref_industry_member_fetches_historical_and_current(
 def test_single_day_etf_wave_uses_prior_share_and_causal_qdii_lagged_premium(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     _seed_cal(store, date(2025, 1, 1), date(2025, 1, 31))
     store.upsert_instruments(
         [
@@ -295,12 +302,12 @@ def test_single_day_etf_wave_uses_prior_share_and_causal_qdii_lagged_premium(
                 is_active=True,
                 etf_category="cross_border",
                 settlement_cycle=0,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=2,
             )
         ]
     )
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=cat_store)
     prior_day = pl.DataFrame(
         {
             "instrument_id": [2_000_001],
@@ -382,7 +389,8 @@ def test_single_day_etf_wave_uses_prior_share_and_causal_qdii_lagged_premium(
 
     out = fetch_etf_daily_dates(
         client=cast(TushareClient, _EtfClient()),
-        control_store=store,
+        reference_store=store,
+        catalog_store=cat_store,
         trade_dates=(date(2025, 1, 3),),
         lake_reader=reader,
     )
@@ -397,7 +405,7 @@ def test_single_day_etf_wave_uses_prior_share_and_causal_qdii_lagged_premium(
 
 @pytest.mark.unit
 def test_pledge_margin_fetches_both_margin_and_pledge_stat(tmp_path: Path) -> None:
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -439,7 +447,7 @@ def test_pledge_margin_fetches_both_margin_and_pledge_stat(tmp_path: Path) -> No
 
     margin_df = fetch_eq_margin_daily_dates(
         client=cast(TushareClient, _Client()),
-        control_store=store,
+        reference_store=store,
         trade_dates=(date(2025, 5, 6),),
     )
     assert margin_df.height == 1
@@ -447,7 +455,7 @@ def test_pledge_margin_fetches_both_margin_and_pledge_stat(tmp_path: Path) -> No
 
     pledge_df = fetch_corp_equity_pledge_weekly_dates(
         client=cast(TushareClient, _Client()),
-        control_store=store,
+        reference_store=store,
         trade_dates=(date(2025, 5, 6),),
     )
     assert pledge_df.height == 1
@@ -461,7 +469,8 @@ def test_pledge_margin_fetches_both_margin_and_pledge_stat(tmp_path: Path) -> No
 def test_bootstrap_instrument_ids_do_not_collide_and_all_26_tables_registered(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -523,7 +532,7 @@ def test_bootstrap_instrument_ids_do_not_collide_and_all_26_tables_registered(
                 )
             return pl.DataFrame()
 
-    monkeypatch.setattr("ditto_data.services.lake_v2_runtime.TushareClient", _Client)
+    monkeypatch.setattr("ditto_data.services.lake_runtime.TushareClient", _Client)
     settings = DataSourceSettings(tushare_token="test-token")
     rows = _fetch_bootstrap_instruments(store, settings)
     by_code = {r.ts_code: r.instrument_id for r in rows}
@@ -532,7 +541,8 @@ def test_bootstrap_instrument_ids_do_not_collide_and_all_26_tables_registered(
     assert by_code["510999.SH"] == 2_000_002
 
     dispatch = _build_bootstrap_dispatch(
-        control_store=store,
+        reference_store=store,
+        catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubBondProvider()),
         source_settings=settings,
         start_year=2025,
@@ -548,7 +558,8 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
     tmp_path: Path,
 ) -> None:
     """Single-day QDII Wave 2 loads prior NAV & LakeQuery masks est_net_flow_cny."""
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     _seed_cal(store, date(2025, 1, 1), date(2025, 1, 31))
     store.upsert_instruments(
         [
@@ -562,12 +573,12 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
                 is_active=True,
                 etf_category="cross_border",
                 settlement_cycle=0,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=2,
             )
         ]
     )
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=cat_store)
     prior_rows = pl.DataFrame(
         {
             "instrument_id": [2_000_001, 2_000_001],
@@ -652,7 +663,8 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
 
     out = fetch_etf_daily_dates(
         client=cast(TushareClient, _QdiiClient()),
-        control_store=store,
+        reference_store=store,
+        catalog_store=cat_store,
         trade_dates=(date(2025, 1, 3),),
         lake_reader=reader,
     )
@@ -675,8 +687,8 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
         partition_key="2025",
     )
     query_svc = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=store,
     )
     bar_day = query_svc.query(
         "etf_bars_nav_daily",
@@ -720,7 +732,8 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
 @pytest.mark.unit
 def test_etf_prior_share_fallback_restricted_to_first_row_only(tmp_path: Path) -> None:
     """Missing middle session fund_shares must not reuse batch-start _prior_share."""
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     _seed_cal(store, date(2025, 1, 1), date(2025, 1, 31))
     store.upsert_instruments(
         [
@@ -734,12 +747,12 @@ def test_etf_prior_share_fallback_restricted_to_first_row_only(tmp_path: Path) -
                 is_active=True,
                 etf_category="broad_equity",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=1,
             )
         ]
     )
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=cat_store)
     writer.write_partition(
         "etf_bars_nav_daily",
         pl.DataFrame(
@@ -831,7 +844,8 @@ def test_etf_prior_share_fallback_restricted_to_first_row_only(tmp_path: Path) -
 
     out = fetch_etf_daily_dates(
         client=cast(TushareClient, _GapShareClient()),
-        control_store=store,
+        reference_store=store,
+        catalog_store=cat_store,
         trade_dates=(date(2025, 1, 3), date(2025, 1, 6), date(2025, 1, 7)),
         lake_reader=reader,
     ).sort("trade_date")
@@ -847,7 +861,7 @@ def test_pledge_ratio_preserves_monotonic_percentage_points_and_concat_empty(
     tmp_path: Path,
 ) -> None:
     """pledge_ratio keeps percentage points monotonically; empty concat keeps schema."""
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -879,7 +893,7 @@ def test_pledge_ratio_preserves_monotonic_percentage_points_and_concat_empty(
 
     df = fetch_corp_equity_pledge_weekly_dates(
         client=cast(TushareClient, _PledgeClient()),
-        control_store=store,
+        reference_store=store,
         trade_dates=(date(2025, 5, 6),),
     ).sort("instrument_id")
     ratios = df["pledge_ratio"].to_list()
@@ -895,7 +909,8 @@ def test_pledge_ratio_preserves_monotonic_percentage_points_and_concat_empty(
 @pytest.mark.pit
 def test_etf_zone_nav_keeps_qdii_visibility_lag_pit(tmp_path: Path) -> None:
     """A zone-sourced NAV still becomes visible only at trade_date + nav_lag_days."""
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     _seed_cal(store, date(2026, 6, 1), date(2026, 6, 30))
     store.upsert_instruments(
         [
@@ -909,7 +924,7 @@ def test_etf_zone_nav_keeps_qdii_visibility_lag_pit(tmp_path: Path) -> None:
                 is_active=True,
                 etf_category="cross_border",
                 settlement_cycle=0,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=2,
             )
         ]
@@ -959,7 +974,7 @@ def test_etf_zone_nav_keeps_qdii_visibility_lag_pit(tmp_path: Path) -> None:
 
     out = fetch_etf_daily_dates(
         client=cast(TushareClient, _ZoneClient()),
-        control_store=store,
+        reference_store=store,
         trade_dates=(date(2026, 6, 11), date(2026, 6, 12)),
     ).sort("trade_date")
     assert out["unit_nav"].to_list() == pytest.approx([0.618, 0.619])
@@ -970,13 +985,13 @@ def test_etf_zone_nav_keeps_qdii_visibility_lag_pit(tmp_path: Path) -> None:
         date(2026, 6, 16),
     ]
 
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=cat_store)
     writer.write_partition("etf_bars_nav_daily", out, partition_key="2026")
     query_svc = LakeQueryService(
         cache=LakeHotCache(
-            reader=LakePartitionReader(tmp_path / "lake"), control_store=store
+            reader=LakePartitionReader(tmp_path / "lake"), catalog_store=cat_store
         ),
-        control_store=store,
+        reference_store=store,
     )
 
     def unit_nav(clock: QueryClock, day: date) -> list[float | None]:

@@ -29,11 +29,11 @@ from ditto_analysis.research.concentration_ablation import (
     evaluate_study_validation_scope,
 )
 from ditto_analysis.research.specs import DatasetSnapshot, KnownAtPolicy
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_features.errors import DerivedNotFoundError
 
-from ditto_application.lake_market import LakeMarketReader
-from ditto_application.research_dataset_inputs import validate_research_input_versions
-from ditto_application.research_workspace_contracts import (
+from ditto_application.contracts.dataset_inputs import validate_research_input_versions
+from ditto_application.contracts.research_workspace import (
     AppBacktestCostBreakdown,
     AppBacktestCostComparison,
     AppBacktestDivergenceAnalysis,

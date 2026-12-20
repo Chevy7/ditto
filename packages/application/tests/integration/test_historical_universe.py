@@ -36,9 +36,11 @@ def _seed_universe_lake(
     suspended_days: set[tuple[int, date]] | None = None,
 ):
     fx = build_lake_fixture(tmp_path)
-    days = seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 3, 20))
+    days = seed_weekday_calendar(
+        fx.reference_store, date(2026, 1, 1), date(2026, 3, 20)
+    )
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         ids,
         asset_class="etf" if asset_kind == "etf" else "stock",
         list_dates=list_dates or {iid: date(2020, 1, 1) for iid in ids},

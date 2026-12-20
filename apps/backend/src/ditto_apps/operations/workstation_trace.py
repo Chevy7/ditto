@@ -11,12 +11,14 @@ from typing import Literal, cast
 import orjson
 from ditto_platform.foundation import Metrics, SafeCounter, SafeHistogram, span
 
+from ditto_apps.errors import AppsError
+
 type WorkstationTraceStageName = Literal["ingest", "agent", "ledger"]
 
 _MAX_CORRELATION_ID_LENGTH = 256
 
 
-class WorkstationTraceError(RuntimeError):
+class WorkstationTraceError(AppsError):
     """Raised when the correlated chain cannot finish in exact order."""
 
 

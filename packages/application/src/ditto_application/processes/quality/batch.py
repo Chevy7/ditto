@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from datetime import date
 
+from ditto_data.catalog.lake_catalog_store import DQAnomalyInput
 from ditto_data.quality.quality_types import DQIssue
-from ditto_data.state.control_store import DQAnomalyInput
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_platform.foundation import logger
 from ditto_platform.services import AlertManager, NotificationLevel
 
 from ditto_application.exceptions import AppProcessError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.quality.batch_policy import (
     DEFAULT_QUALITY_DATASETS,
     quality_asset_class,
@@ -101,7 +101,7 @@ class QualityBatchCoordinator:
         market_wide: bool,
     ) -> tuple[QualityBatchDatasetResult, tuple[DQIssue, ...]]:
         lake_key = _DATASET_TO_LAKE_KEY.get(dataset, dataset)
-        store = self._lake_market.control_store
+        store = self._lake_market.catalog_store
         target_day = date.fromisoformat(trade_date)
         try:
             watermark = store.get_watermark(lake_key)

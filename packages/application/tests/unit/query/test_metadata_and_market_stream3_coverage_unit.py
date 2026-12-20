@@ -9,11 +9,11 @@ from unittest.mock import MagicMock
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.market import MarketQueryFacade, _parse_optional_date
 from ditto_application.queries.metadata import MetadataQueryFacade, _standard_to_ts_code
-from ditto_data.state.control_store import InstrumentMasterRow
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 from packages.application.tests.lake_v2_test_support import (
     build_lake_fixture,
     seed_instruments,
@@ -91,7 +91,7 @@ def test_metadata_list_industries_filters_and_service_enrichment() -> None:
 @pytest.mark.unit
 def test_metadata_list_industries_from_lake_variants(tmp_path: Path) -> None:
     fx = build_lake_fixture(tmp_path, name="meta_ind")
-    seed_weekday_calendar(fx.store, date(2026, 5, 25), date(2026, 6, 10))
+    seed_weekday_calendar(fx.reference_store, date(2026, 5, 25), date(2026, 6, 10))
     service = MagicMock()
     facade = MetadataQueryFacade(metadata_service=service, lake_market=fx.lake_market)
 
@@ -344,7 +344,7 @@ def test_metadata_last_trading_day_and_summarize_instruments(tmp_path: Path) -> 
     assert no_lake.get_last_trading_day(asof="2026-06-04") == "2026-06-04"
     assert facade.get_last_trading_day() is None
 
-    seed_weekday_calendar(fx.store, date(2026, 6, 1), date(2026, 6, 5))
+    seed_weekday_calendar(fx.reference_store, date(2026, 6, 1), date(2026, 6, 5))
     assert facade.get_last_trading_day() == "2026-06-05"
 
     mock_lake = MagicMock(spec=LakeMarketReader)
@@ -380,19 +380,19 @@ def test_market_parse_date_and_bar_routing_and_error_wrapping(tmp_path: Path) ->
 
     fx = build_lake_fixture(tmp_path, name="mkt_route")
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [3_000_001],
         asset_class="index",
         ts_codes={3_000_001: "000300.SH"},
     )
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [2_000_001],
         asset_class="etf",
         ts_codes={2_000_001: "510300.SH"},
     )
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [1_000_001],
         asset_class="stock",
         ts_codes={1_000_001: "600001.SH"},
@@ -558,8 +558,8 @@ def test_market_preflight_constituents_weights_overlays_and_etf_nav(
     tmp_path: Path,
 ) -> None:
     fx = build_lake_fixture(tmp_path, name="mkt_full")
-    seed_weekday_calendar(fx.store, date(2026, 5, 25), date(2026, 6, 10))
-    fx.store.upsert_instruments(
+    seed_weekday_calendar(fx.reference_store, date(2026, 5, 25), date(2026, 6, 10))
+    fx.reference_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=3_000_001,

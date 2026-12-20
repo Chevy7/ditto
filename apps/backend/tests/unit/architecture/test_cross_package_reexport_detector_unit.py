@@ -103,16 +103,16 @@ def test_detector_covers_apps_backend_cross_package_exports(tmp_path: Path) -> N
     src = tmp_path / "apps" / "backend" / "src" / "ditto_apps" / "shim.py"
     src.parent.mkdir(parents=True)
     src.write_text(
-        "from ditto_data.state.control_store import StateControlStore\n"
-        "__all__ = ['StateControlStore']\n",
+        "from ditto_data.reference.store import ReferenceStore\n"
+        "__all__ = ['ReferenceStore']\n",
         encoding="utf-8",
     )
 
     assert find_cross_package_exports(tmp_path) == [
         CrossPackageExport(
             path=src.relative_to(tmp_path).as_posix(),
-            exported_name="StateControlStore",
-            imported_from="ditto_data.state.control_store",
+            exported_name="ReferenceStore",
+            imported_from="ditto_data.reference.store",
             owner_package="apps",
             source_package="data",
         )

@@ -23,16 +23,17 @@ from ditto_application.commands.account_reconciliation import (
     parse_broker_snapshot_text,
     reconcile_account_snapshot,
 )
-from ditto_application.commands.statement_parsers import (
+from ditto_application.exceptions import AppCommandError
+from ditto_execution.statements.parsers import (
     _XLS_MAGIC,
     _XLSX_MAGIC,
+    StatementParseValidationError,
     _classify_cn_operation,
     _detect_cn_broker_template,
     _stringify_excel_cell,
     decode_statement_bytes,
     parse_statement,
 )
-from ditto_application.exceptions import AppCommandError
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_ledger import (
@@ -151,11 +152,11 @@ def test_decode_real_binary_xlsx_and_excel_cell_types() -> None:
     assert _stringify_excel_cell(True) == "True"
     assert _stringify_excel_cell(100) == "100"
 
-    with pytest.raises(AppCommandError, match=r"invalid \.xlsx workbook"):
+    with pytest.raises(StatementParseValidationError, match=r"invalid \.xlsx workbook"):
         decode_statement_bytes(_XLSX_MAGIC + b"corrupt-zip")
 
     empty_xlsx = _build_xlsx_bytes([[None, ""]])
-    with pytest.raises(AppCommandError, match="no non-empty rows"):
+    with pytest.raises(StatementParseValidationError, match="no non-empty rows"):
         decode_statement_bytes(empty_xlsx)
 
 
@@ -203,7 +204,7 @@ def test_decode_binary_xls_happy_and_error_paths() -> None:
     ]
     fake_book = _FakeBook([_FakeSheet([header_row, data_row])])
     with patch(
-        "ditto_application.commands.statement_parsers.xlrd.open_workbook",
+        "ditto_execution.statements.parsers.xlrd.open_workbook",
         return_value=fake_book,
     ):
         text, enc = decode_statement_bytes(_XLS_MAGIC + b"dummy-xls-payload")
@@ -213,14 +214,16 @@ def test_decode_binary_xls_happy_and_error_paths() -> None:
     empty_book = _FakeBook([_FakeSheet([[_FakeCell(xlrd.XL_CELL_EMPTY, "")]])])
     with (
         patch(
-            "ditto_application.commands.statement_parsers.xlrd.open_workbook",
+            "ditto_execution.statements.parsers.xlrd.open_workbook",
             return_value=empty_book,
         ),
-        pytest.raises(AppCommandError, match="no non-empty rows"),
+        pytest.raises(StatementParseValidationError, match="no non-empty rows"),
     ):
         decode_statement_bytes(_XLS_MAGIC + b"empty-xls")
 
-    with pytest.raises(AppCommandError, match=r"invalid binary \.xls workbook"):
+    with pytest.raises(
+        StatementParseValidationError, match=r"invalid binary \.xls workbook"
+    ):
         decode_statement_bytes(_XLS_MAGIC + b"not-a-valid-ole-stream")
 
 
@@ -299,9 +302,9 @@ def test_five_cn_broker_templates_and_special_asset_events() -> None:
     assert _classify_cn_operation("卖出", raw_symbol="204001.SH")[0] is None
     assert _classify_cn_operation("B")[0] is AccountEventType.BUY
     assert _classify_cn_operation("S")[0] is AccountEventType.SELL
-    with pytest.raises(AppCommandError, match="missing"):
+    with pytest.raises(StatementParseValidationError, match="missing"):
         _classify_cn_operation("")
-    with pytest.raises(AppCommandError, match="unsupported"):
+    with pytest.raises(StatementParseValidationError, match="unsupported"):
         _classify_cn_operation("未知业务XYZ")
 
     # Explicit citic/cms parser_format override

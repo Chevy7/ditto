@@ -24,7 +24,7 @@ from datetime import date
 import polars as pl
 from ditto_platform.foundation import logger
 
-from ditto_data.ingestion.disclosure_windows import (
+from ditto_data.models.disclosure_windows import (
     DISCLOSURE_PERIOD_WINDOW,
     max_quarters_in_range,
     recent_quarter_ends,

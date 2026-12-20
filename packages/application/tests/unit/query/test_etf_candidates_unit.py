@@ -10,7 +10,7 @@ import pytest
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.etf_candidates import ETFCandidateQuery
 from ditto_data.services.metadata_service import MetadataService
-from ditto_data.state.control_store import InstrumentMasterRow
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
 from packages.application.tests.lake_v2_test_support import (
     LakeV2Fixture,
@@ -22,8 +22,8 @@ from packages.application.tests.lake_v2_test_support import (
 
 def _setup_query(tmp_path: Path) -> tuple[ETFCandidateQuery, LakeV2Fixture, SQLitePool]:
     fx = build_lake_fixture(tmp_path, name="etf_candidates_unit")
-    seed_weekday_calendar(fx.store, date(2025, 5, 1), date(2026, 9, 30))
-    fx.store.upsert_instruments(
+    seed_weekday_calendar(fx.reference_store, date(2025, 5, 1), date(2026, 9, 30))
+    fx.reference_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=2_000_001,
@@ -36,7 +36,7 @@ def _setup_query(tmp_path: Path) -> tuple[ETFCandidateQuery, LakeV2Fixture, SQLi
                 is_active=True,
                 etf_category="A股宽基",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             ),
             InstrumentMasterRow(
                 instrument_id=2_000_002,
@@ -49,7 +49,7 @@ def _setup_query(tmp_path: Path) -> tuple[ETFCandidateQuery, LakeV2Fixture, SQLi
                 is_active=True,
                 etf_category="跨境股票",
                 settlement_cycle=0,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             ),
         ]
     )
@@ -72,7 +72,8 @@ def _setup_query(tmp_path: Path) -> tuple[ETFCandidateQuery, LakeV2Fixture, SQLi
     )
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
     metadata = MetadataService(
-        control_store=fx.store,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
         lake_query=fx.lake_query,
         sqlite_client=SQLiteClient(pool),
         cache=DataCache(),
@@ -322,8 +323,8 @@ def test_etf_candidates_validate_cutoff_handles_sub_1000_years_and_overflow() ->
     from datetime import UTC, datetime
 
     from ditto_application.exceptions import AppQueryError
-    from ditto_application.lake_market import clock_from_cutoff
     from ditto_application.queries.etf_candidates import _validate_cutoff
+    from ditto_data.services.lake_market import clock_from_cutoff
 
     parsed = _validate_cutoff("0907-02-25T16:35:07Z")
     assert parsed == datetime(907, 2, 25, 16, 35, 7, tzinfo=UTC)

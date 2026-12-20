@@ -15,15 +15,15 @@ class TestCheckDataQualityHandlerInit:
         assert handler._engine is mock_quality_engine
 
     def test_init_with_quarantine_writer(self, mock_quality_engine) -> None:
-        """带 control_store 初始化."""
+        """带 catalog_store 初始化."""
         from unittest.mock import MagicMock
 
-        control_store = MagicMock()
+        catalog_store = MagicMock()
         handler = CheckDataQualityHandler(
-            engine=mock_quality_engine, control_store=control_store
+            engine=mock_quality_engine, catalog_store=catalog_store
         )
         assert handler._engine is mock_quality_engine
-        assert handler._control_store is control_store
+        assert handler._catalog_store is catalog_store
 
 
 @pytest.mark.unit
@@ -38,7 +38,7 @@ class TestCheckAndQuarantine:
         handler = CheckDataQualityHandler(engine=mock_quality_engine)
         mock_quality_engine.check.return_value = sample_dq_result_passed
 
-        from ditto_application.contracts import CheckDataQualityCommand
+        from ditto_application.contracts.core import CheckDataQualityCommand
 
         cmd = CheckDataQualityCommand(df=sample_primary_df, dataset="stock_daily")
 
@@ -72,7 +72,7 @@ class TestCheckAndQuarantine:
             issues=[sample_dq_issue_warning],
         )
 
-        from ditto_application.contracts import CheckDataQualityCommand
+        from ditto_application.contracts.core import CheckDataQualityCommand
 
         cmd = CheckDataQualityCommand(df=sample_primary_df, dataset="stock_daily")
 
@@ -101,7 +101,7 @@ class TestCheckAndQuarantine:
             issues=[sample_dq_issue_error],
         )
 
-        from ditto_application.contracts import CheckDataQualityCommand
+        from ditto_application.contracts.core import CheckDataQualityCommand
 
         cmd = CheckDataQualityCommand(df=sample_primary_df, dataset="stock_daily")
 
@@ -118,7 +118,7 @@ class TestCheckAndQuarantine:
         empty_df = pl.DataFrame()
         handler = CheckDataQualityHandler(engine=mock_quality_engine)
 
-        from ditto_application.contracts import CheckDataQualityCommand
+        from ditto_application.contracts.core import CheckDataQualityCommand
 
         cmd = CheckDataQualityCommand(df=empty_df, dataset="stock_daily")
 
@@ -138,7 +138,7 @@ class TestCheckAndQuarantine:
         handler = CheckDataQualityHandler(engine=mock_quality_engine)
         context = {"reference_values": [1000001, 1000002]}
 
-        from ditto_application.contracts import CheckDataQualityCommand
+        from ditto_application.contracts.core import CheckDataQualityCommand
 
         cmd = CheckDataQualityCommand(
             df=sample_primary_df, dataset="stock_daily", context=context
@@ -171,7 +171,7 @@ class TestQuarantineData:
         handler = CheckDataQualityHandler(engine=mock_quality_engine)
         mock_quality_engine.check.return_value = sample_dq_result_with_issues
 
-        from ditto_application.contracts import CheckDataQualityCommand
+        from ditto_application.contracts.core import CheckDataQualityCommand
 
         cmd = CheckDataQualityCommand(df=sample_primary_df, dataset="stock_daily")
 
@@ -187,21 +187,21 @@ class TestQuarantineData:
         sample_primary_df,
         sample_dq_result_with_issues,
     ) -> None:
-        """测试 control_store.record_dq_anomaly 被调用."""
+        """测试 catalog_store.record_dq_anomaly 被调用."""
         from unittest.mock import MagicMock
 
-        control_store = MagicMock()
+        catalog_store = MagicMock()
         handler = CheckDataQualityHandler(
-            engine=mock_quality_engine, control_store=control_store
+            engine=mock_quality_engine, catalog_store=catalog_store
         )
         mock_quality_engine.check.return_value = sample_dq_result_with_issues
 
-        from ditto_application.contracts import CheckDataQualityCommand
+        from ditto_application.contracts.core import CheckDataQualityCommand
 
         cmd = CheckDataQualityCommand(df=sample_primary_df, dataset="stock_daily")
 
         handler.handle(cmd)
 
-        assert control_store.record_dq_anomaly.call_count == len(
+        assert catalog_store.record_dq_anomaly.call_count == len(
             sample_dq_result_with_issues.issues
         )

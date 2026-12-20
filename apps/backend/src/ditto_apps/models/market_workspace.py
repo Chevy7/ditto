@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ditto_apps.models.system_v2 import QueryClockBoundaryResponse
+from ditto_apps.models.system_ops import QueryClockBoundaryResponse
 
 __all__ = [
     "BatchUpsertWatchlistBody",

@@ -27,9 +27,9 @@ from typing import Final, Protocol, runtime_checkable
 
 import polars as pl
 
+from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.lake.corporate_events import filter_implemented_etf_dividends
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.state.control_store import DQAnomalyInput, StateControlStore
 
 __all__ = [
     "AdjResidualAuditOptions",
@@ -369,7 +369,7 @@ def _verify_refetched_adj_jump(
 def audit_adj_factor_residuals_with_eltdx(
     *,
     lake_reader: LakePartitionReader,
-    control_store: StateControlStore,
+    catalog_store: LakeCatalogStore,
     xdxr_fetcher: EldtxXdxrFetcherProtocol,
     target_date: date | None = None,
     equity_refetch_instrument: Callable[[str], pl.DataFrame] | None = None,
@@ -430,7 +430,7 @@ def audit_adj_factor_residuals_with_eltdx(
                 refetch_triggered=False,
             )
             classified.append(finding)
-            control_store.record_dq_anomaly(
+            catalog_store.record_dq_anomaly(
                 DQAnomalyInput(
                     dataset_key=ds,
                     trade_date=td,
@@ -499,7 +499,7 @@ def audit_adj_factor_residuals_with_eltdx(
             refetch_resolved=refetch_resolved,
         )
         unexplained.append(finding)
-        control_store.record_dq_anomaly(
+        catalog_store.record_dq_anomaly(
             DQAnomalyInput(
                 dataset_key=ds,
                 trade_date=td,

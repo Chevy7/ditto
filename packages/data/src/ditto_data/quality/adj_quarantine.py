@@ -30,7 +30,7 @@ from typing import Final
 import polars as pl
 from ditto_platform.foundation import logger
 
-from ditto_data.state.control_store import DQAnomalyInput, StateControlStore
+from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 
 __all__ = [
     "ADJ_JUMP_TOLERANCE",
@@ -536,7 +536,7 @@ def quarantine_adj_factor_jumps(
     dividend_ex_dates: pl.DataFrame | Iterable[tuple[int, date]] | None = None,
     adj_col: str = "adj_factor",
     refetch_instrument: Callable[[str], pl.DataFrame] | None = None,
-    control_store: StateControlStore | None = None,
+    catalog_store: LakeCatalogStore | None = None,
 ) -> AdjQuarantineResult:
     """
     Detect unexplained ``adj_factor`` jumps and quarantine persistent anomalies.
@@ -632,9 +632,9 @@ def quarantine_adj_factor_jumps(
     else:
         working = working.with_columns(resolved_non_suspect.alias(status_col))
 
-    if control_store is not None:
+    if catalog_store is not None:
         for anomaly in final_anomalies:
-            control_store.record_dq_anomaly(
+            catalog_store.record_dq_anomaly(
                 DQAnomalyInput(
                     dataset_key=dataset_key,
                     trade_date=anomaly.trade_date,

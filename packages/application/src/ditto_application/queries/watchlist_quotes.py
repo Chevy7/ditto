@@ -8,10 +8,10 @@ from datetime import date, timedelta
 from typing import Literal
 
 import polars as pl
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_data.services.market_types import AdjType
 from ditto_kernel.query_clock import POST_CLOSE, QueryClock
 
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.metadata import MetadataQueryFacade
 
 __all__ = [
@@ -91,7 +91,7 @@ class WatchlistQuotesQueryService:
 
         masters = {
             row.instrument_id: row
-            for row in self._lake_market.control_store.list_instruments(
+            for row in self._lake_market.reference_store.list_instruments(
                 instrument_ids=ordered_ids
             )
         }

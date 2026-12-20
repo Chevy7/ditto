@@ -8,19 +8,19 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
-from ditto_application.account_review_contracts import AccountPeriodReviewView
-from ditto_application.exceptions import AppCommandError
-from ditto_application.next_day_plan_contracts import (
+from ditto_application.contracts.account_review import AccountPeriodReviewView
+from ditto_application.contracts.next_day_plan import (
     NextDayPlanMaterial,
     NextDayPlanView,
     PlanCandidateNoteView,
     PlanScreenerSourceView,
 )
+from ditto_application.contracts.research_judgment import ResearchJudgmentView
+from ditto_application.exceptions import AppCommandError
 from ditto_application.processes.markets.record_next_day_plan import (
     RecordNextDayPlan,
     RecordNextDayPlanRequest,
 )
-from ditto_application.research_judgment_contracts import ResearchJudgmentView
 
 _CREATED = datetime(2026, 11, 10, 15, 5, tzinfo=UTC)
 _SAVED_JUDGMENT_ID = "research-judgment:sha256:" + "3" * 64

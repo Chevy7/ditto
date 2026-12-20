@@ -6,16 +6,16 @@ from unittest.mock import MagicMock
 
 from dishka import Provider, Scope, make_container, provide
 from ditto_analysis.di import AnalysisStorageProvider
+from ditto_application.contracts.validation import ValidationToolsPort
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
 )
 from ditto_application.queries.derived import DerivedQueryFacade
 from ditto_application.queries.source import SourceDataPort
-from ditto_application.validation_contracts import ValidationToolsPort
 from ditto_apps.registry.infra.config import ConfigProvider
 from ditto_apps.registry.infra.notification import NotificationProvider
 from ditto_data.di import (
-    LakeV2DataProvider,
+    LakeDataProvider,
     QualityProvider,
     RuntimeProvider,
 )
@@ -115,7 +115,10 @@ class _ProtocolAdapterProvider(Provider):
 
 def _make_full_container():
     """构建包含 Data + App 层 Provider 的完整容器。"""
-    from ditto_application.providers import get_app_providers
+    from ditto_application.providers.bundle import get_app_providers
+    from ditto_apps.registry.infra.workstation_storage import (
+        WorkstationStorageProvider,
+    )
     from ditto_execution.di import ExecutionStorageProvider
     from ditto_strategy.di import StrategyStorageProvider
 
@@ -125,8 +128,9 @@ def _make_full_container():
         _sources_provider(),
         _GoldenNoneProvider(),
         _ProtocolAdapterProvider(),
+        WorkstationStorageProvider(),
         RuntimeProvider(),
-        LakeV2DataProvider(),
+        LakeDataProvider(),
         FeaturesStorageProvider(),
         AnalysisStorageProvider(),
         ExecutionStorageProvider(),
@@ -183,6 +187,11 @@ class TestStorageProviderWiring:
             "derived_catalog_writer",
             "derived_catalog_service",
             "factor_evaluation_run_store",
+            "factor_evaluation_run_store_port",
+            "custom_factor_store",
+            "custom_factor_store_port",
+            "external_alpha_signal_store",
+            "external_alpha_signal_store_port",
         }
         assert expected == provide_methods
 
@@ -203,9 +212,13 @@ class TestStorageProviderWiring:
             "research_catalog_writer",
             "research_catalog_service",
             "research_artifact_service",
+            "research_workspace_store",
             "next_day_plan_store",
+            "next_day_plan_store_port",
             "research_judgment_store",
+            "research_judgment_store_port",
             "account_period_review_store",
+            "account_period_review_store_port",
         }
         assert expected == provide_methods
 

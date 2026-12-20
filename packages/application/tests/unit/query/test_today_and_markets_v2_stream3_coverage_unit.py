@@ -1,4 +1,4 @@
-"""Stream 3 coverage tests for TodaySummaryQueryService and MarketsV2QueryService."""
+"""Stream 3 coverage tests for TodaySummaryQueryService and MarketsQueryFacade."""
 
 from __future__ import annotations
 
@@ -15,9 +15,9 @@ import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries import today_summary as today_summary_mod
-from ditto_application.queries.markets_v2 import (
+from ditto_application.queries.markets import (
     IndustryHeatmapConstituentView,
-    MarketsV2QueryService,
+    MarketsQueryFacade,
     _align_series_backward,
     _cn_yield_points,
     _compute_annualized_vol_20d,
@@ -31,9 +31,10 @@ from ditto_application.queries.markets_v2 import (
     _pick_first_matching_symbol,
 )
 from ditto_application.queries.today_summary import TodaySummaryQueryService
-from ditto_data.state.control_store import DQAnomalyInput, InstrumentMasterRow
+from ditto_data.catalog.lake_catalog_store import DQAnomalyInput
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEvent,
@@ -49,7 +50,7 @@ from ditto_strategy.models import (
     StrategySpecRecord,
 )
 from ditto_strategy.runs.models import StrategyRunRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 from packages.application.tests.lake_v2_test_support import (
@@ -204,11 +205,13 @@ def test_today_breadth_fallback_limits_suspended_and_core_indices(
 ) -> None:
     fx = build_lake_fixture(tmp_path, name="today_breadth")
     d2 = date(2026, 6, 2)
-    seed_weekday_calendar(fx.store, date(2026, 6, 1), date(2026, 6, 5))
+    seed_weekday_calendar(fx.reference_store, date(2026, 6, 1), date(2026, 6, 5))
 
     # Empty lake with clock=None fails closed to data_available=False
     empty_svc = TodaySummaryQueryService(
-        lake_query=fx.lake_query, control_store=fx.store
+        lake_query=fx.lake_query,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
     )
     empty_view = empty_svc.get_summary()
     assert empty_view.clock is None
@@ -268,14 +271,18 @@ def test_today_breadth_fallback_limits_suspended_and_core_indices(
 
     # Non-core index only + empty equity_daily -> empty core_indices & trade_date=None
     fx2 = build_lake_fixture(tmp_path, name="today_non_core")
-    seed_weekday_calendar(fx2.store, date(2026, 6, 1), date(2026, 6, 5))
+    seed_weekday_calendar(fx2.reference_store, date(2026, 6, 1), date(2026, 6, 5))
     write_index_bars(
         fx2.writer,
         pl.DataFrame(
             {"index_code": ["000016.SH"], "trade_date": [d2], "close": [2500.0]}
         ),
     )
-    svc2 = TodaySummaryQueryService(lake_query=fx2.lake_query, control_store=fx2.store)
+    svc2 = TodaySummaryQueryService(
+        lake_query=fx2.lake_query,
+        reference_store=fx2.reference_store,
+        catalog_store=fx2.catalog_store,
+    )
     s2 = svc2.get_summary(clock=QueryClock.post_close(d2))
     assert s2.market_breadth.trade_date is None
     assert s2.market_breadth.core_indices == ()
@@ -289,7 +296,8 @@ def test_today_account_pnl_edge_paths_and_carry_forward(tmp_path: Path) -> None:
     empty_journal = _StubAccountJournal()
     svc_empty = TodaySummaryQueryService(
         lake_query=fx.lake_query,
-        control_store=fx.store,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
         account_journal=empty_journal,
     )
     assert svc_empty.get_summary(clock=QueryClock.post_close(d2)).account_pnl is None
@@ -310,7 +318,10 @@ def test_today_account_pnl_edge_paths_and_carry_forward(tmp_path: Path) -> None:
         )
     )
     svc = TodaySummaryQueryService(
-        lake_query=fx.lake_query, control_store=fx.store, account_journal=journal
+        lake_query=fx.lake_query,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
+        account_journal=journal,
     )
     assert svc.get_summary(clock=QueryClock.pre_open(d2)).account_pnl is None
 
@@ -322,7 +333,7 @@ def test_today_account_pnl_edge_paths_and_carry_forward(tmp_path: Path) -> None:
     assert pnl_cash.prev_as_of is None
     assert pnl_cash.curr_equity == Decimal("5000")
 
-    seed_weekday_calendar(fx.store, date(2025, 11, 1), date(2026, 6, 5))
+    seed_weekday_calendar(fx.reference_store, date(2025, 11, 1), date(2026, 6, 5))
     pnl_pre = svc.get_summary(clock=QueryClock.pre_open(d2)).account_pnl
     assert pnl_pre is not None
     assert pnl_pre.as_of == "2026-06-01"
@@ -404,8 +415,8 @@ def test_today_account_pnl_edge_paths_and_carry_forward(tmp_path: Path) -> None:
 def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None:
     fx = build_lake_fixture(tmp_path, name="today_macro_wl")
     d1, d2 = date(2026, 6, 1), date(2026, 6, 2)
-    seed_weekday_calendar(fx.store, date(2026, 5, 25), date(2026, 6, 10))
-    seed_instruments(fx.store, [1_000_001, 1_000_002, 1_000_003, 1_000_004])
+    seed_weekday_calendar(fx.reference_store, date(2026, 5, 25), date(2026, 6, 10))
+    seed_instruments(fx.reference_store, [1_000_001, 1_000_002, 1_000_003, 1_000_004])
 
     # Non-matching indicator & index codes first
     fx.writer.write_partition(
@@ -501,7 +512,7 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
             }
         ),
     )
-    fx.store.record_dq_anomaly(
+    fx.catalog_store.record_dq_anomaly(
         DQAnomalyInput(
             dataset_key="eq_bars_daily",
             trade_date=d2,
@@ -514,7 +525,11 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
         )
     )
 
-    svc = TodaySummaryQueryService(lake_query=fx.lake_query, control_store=fx.store)
+    svc = TodaySummaryQueryService(
+        lake_query=fx.lake_query,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
+    )
     summary = svc.get_summary(
         clock=QueryClock.post_close(d2),
         watchlist_ids=[1_000_001, 1_000_002, 1_000_003, 1_000_004],
@@ -537,8 +552,8 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
 def test_today_macro_pulse_full_and_nan_yield(tmp_path: Path) -> None:
     fx = build_lake_fixture(tmp_path, name="today_macro_full")
     d1, d2 = date(2026, 6, 1), date(2026, 6, 2)
-    seed_weekday_calendar(fx.store, date(2026, 5, 25), date(2026, 6, 10))
-    seed_instruments(fx.store, [1_000_001])
+    seed_weekday_calendar(fx.reference_store, date(2026, 5, 25), date(2026, 6, 10))
+    seed_instruments(fx.reference_store, [1_000_001])
     write_equity_bars(
         fx.writer,
         pl.DataFrame(
@@ -601,7 +616,11 @@ def test_today_macro_pulse_full_and_nan_yield(tmp_path: Path) -> None:
         ),
         partition_key="2026",
     )
-    svc = TodaySummaryQueryService(lake_query=fx.lake_query, control_store=fx.store)
+    svc = TodaySummaryQueryService(
+        lake_query=fx.lake_query,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
+    )
     s = svc.get_summary(clock=QueryClock.post_close(d2), watchlist_ids=[1_000_001])
     assert s.macro_pulse.fed_net_liquidity_bn_usd == pytest.approx(6200.0)
     assert s.macro_pulse.csi300_erp == pytest.approx(0.06)
@@ -635,7 +654,7 @@ def test_today_active_strategy_signals_config_fallbacks_and_dedup(
 ) -> None:
     fx = build_lake_fixture(tmp_path, name="today_signals")
     d2 = date(2026, 6, 2)
-    seed_weekday_calendar(fx.store, date(2026, 5, 25), date(2026, 6, 10))
+    seed_weekday_calendar(fx.reference_store, date(2026, 5, 25), date(2026, 6, 10))
     # Use stdlib json.loads to avoid Python 3.13 + coverage + orjson C-exception bug
     monkeypatch.setattr(today_summary_mod, "orjson", SimpleNamespace(loads=json.loads))
 
@@ -646,7 +665,8 @@ def test_today_active_strategy_signals_config_fallbacks_and_dedup(
     ]
     svc_none = TodaySummaryQueryService(
         lake_query=fx.lake_query,
-        control_store=fx.store,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
         strategy_run_store=_StubRunStore(ineligible),
     )
     assert (
@@ -695,7 +715,8 @@ def test_today_active_strategy_signals_config_fallbacks_and_dedup(
     ]
     svc_no_art = TodaySummaryQueryService(
         lake_query=fx.lake_query,
-        control_store=fx.store,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
         strategy_run_store=_StubRunStore(runs),
     )
     sigs = svc_no_art.get_summary(
@@ -745,7 +766,8 @@ def test_today_active_strategy_signals_config_fallbacks_and_dedup(
     )
     svc_with_art = TodaySummaryQueryService(
         lake_query=fx.lake_query,
-        control_store=fx.store,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
         strategy_run_store=_StubRunStore([runs[0], runs[2]]),
         strategy_artifacts=mock_artifacts,
         strategy_catalog=catalog,
@@ -760,7 +782,7 @@ def test_today_active_strategy_signals_config_fallbacks_and_dedup(
 
 
 # ---------------------------------------------------------------------------
-# MarketsV2QueryService — Pure Helpers
+# MarketsQueryFacade — Pure Helpers
 # ---------------------------------------------------------------------------
 
 
@@ -906,7 +928,7 @@ def test_markets_v2_pure_stat_alignment_and_classification_helpers() -> None:
 
 
 # ---------------------------------------------------------------------------
-# MarketsV2QueryService — Macro Q1-Q4, Heatmap, ETF Rotation
+# MarketsQueryFacade — Macro Q1-Q4, Heatmap, ETF Rotation
 # ---------------------------------------------------------------------------
 
 
@@ -916,9 +938,12 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
 ) -> None:
     fx = build_lake_fixture(tmp_path, name="mkt_macro_fb")
     d1, d2 = date(2026, 6, 1), date(2026, 6, 2)
-    seed_weekday_calendar(fx.store, date(2026, 5, 25), date(2026, 6, 10))
-    svc = MarketsV2QueryService(
-        lake_query=fx.lake_query, control_store=fx.store, lake_reader=fx.reader
+    seed_weekday_calendar(fx.reference_store, date(2026, 5, 25), date(2026, 6, 10))
+    svc = MarketsQueryFacade(
+        lake_query=fx.lake_query,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
+        lake_reader=fx.reader,
     )
 
     # Empty lake fail-closed views
@@ -1069,10 +1094,15 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
     tmp_path: Path,
 ) -> None:
     fx = build_lake_fixture(tmp_path, name="mkt_q4")
-    open_days = seed_weekday_calendar(fx.store, date(2026, 3, 1), date(2026, 6, 15))
+    open_days = seed_weekday_calendar(
+        fx.reference_store, date(2026, 3, 1), date(2026, 6, 15)
+    )
     d1, d2, d3 = date(2026, 6, 1), date(2026, 6, 2), date(2026, 6, 3)
-    svc = MarketsV2QueryService(
-        lake_query=fx.lake_query, control_store=fx.store, lake_reader=fx.reader
+    svc = MarketsQueryFacade(
+        lake_query=fx.lake_query,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
+        lake_reader=fx.reader,
     )
 
     fx.writer.write_partition(
@@ -1178,7 +1208,11 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
         ),
     )
     # Also exercise lake_reader=None path (reads via self._lake._cache)
-    svc_cache = MarketsV2QueryService(lake_query=fx.lake_query, control_store=fx.store)
+    svc_cache = MarketsQueryFacade(
+        lake_query=fx.lake_query,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
+    )
     quad1 = svc_cache.get_macro_quadrants(
         clock=QueryClock.post_close(d2), lookback_years=1
     )
@@ -1239,8 +1273,12 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
 def test_markets_v2_heatmap_and_etf_rotation_edge_cases(tmp_path: Path) -> None:
     fx = build_lake_fixture(tmp_path, name="mkt_hm_etf")
     d1, d2 = date(2026, 6, 1), date(2026, 6, 2)
-    seed_weekday_calendar(fx.store, date(2026, 5, 25), date(2026, 6, 10))
-    svc = MarketsV2QueryService(lake_query=fx.lake_query, control_store=fx.store)
+    seed_weekday_calendar(fx.reference_store, date(2026, 5, 25), date(2026, 6, 10))
+    svc = MarketsQueryFacade(
+        lake_query=fx.lake_query,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
+    )
 
     # Explicit clock on empty equity_daily -> trade_date=None
     empty_hm = svc.get_industry_heatmap(clock=QueryClock.post_close(d2))
@@ -1346,7 +1384,7 @@ def test_markets_v2_heatmap_and_etf_rotation_edge_cases(tmp_path: Path) -> None:
     }
 
     # ETF rotation: no bars, invalid closes, null fund_adj, mixed fund_adj suffix
-    fx.store.upsert_instruments(
+    fx.reference_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 2_000_001, "510300.SH", "510300", "沪深300ETF", "etf", "SSE"

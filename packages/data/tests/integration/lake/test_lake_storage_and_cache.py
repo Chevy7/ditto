@@ -9,11 +9,11 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import StateControlStore
 
 
 @pytest.mark.integration
@@ -26,9 +26,9 @@ def test_lake_layout_covers_18_families_and_26_physical_paths() -> None:
 @pytest.mark.integration
 @pytest.mark.pit
 def test_lake_writer_atomic_replace_and_concurrent_reads(tmp_path: Path) -> None:
-    store = StateControlStore(tmp_path / "state")
+    store = LakeCatalogStore(tmp_path / "state")
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=store)
     reader = LakePartitionReader(lake_root=lake_root)
 
     def _make_daily(close_value: float) -> pl.DataFrame:
@@ -119,9 +119,9 @@ def test_lake_writer_atomic_replace_and_concurrent_reads(tmp_path: Path) -> None
 def test_hot_cache_incrementally_reloads_only_changed_year_partition(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "state")
+    store = LakeCatalogStore(tmp_path / "state")
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=store)
 
     read_log: list[tuple[str, str]] = []
 
@@ -137,7 +137,7 @@ def test_hot_cache_incrementally_reloads_only_changed_year_partition(
             return super().read_partition(dataset_key, partition_key, columns=columns)
 
     counting_reader = _CountingReader(lake_root=lake_root)
-    cache = LakeHotCache(reader=counting_reader, control_store=store)
+    cache = LakeHotCache(reader=counting_reader, catalog_store=store)
 
     def _row(day: date, close: float) -> pl.DataFrame:
         return pl.DataFrame(
@@ -199,9 +199,9 @@ def test_lake_writer_nullable_f_ann_date_yearly_and_idempotent_merge(
     tmp_path: Path,
 ) -> None:
     """Nullable f_ann_date coalesces to ann_date with zero drift on re-write."""
-    store = StateControlStore(tmp_path / "state")
+    store = LakeCatalogStore(tmp_path / "state")
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=store)
     reader = LakePartitionReader(lake_root=lake_root)
 
     frame = pl.DataFrame(
@@ -252,11 +252,11 @@ def test_hot_cache_concurrent_reloads_keep_consistent_generations(
     tmp_path: Path,
 ) -> None:
     """Concurrent readers + writers must never regress or corrupt cached generations."""
-    store = StateControlStore(tmp_path / "state")
+    store = LakeCatalogStore(tmp_path / "state")
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=store)
     reader = LakePartitionReader(lake_root=lake_root)
-    cache = LakeHotCache(reader=reader, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=store)
 
     def _row(close: float) -> pl.DataFrame:
         return pl.DataFrame(

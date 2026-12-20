@@ -17,10 +17,10 @@ from dataclasses import dataclass
 
 import polars as pl
 
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.layout import get_lake_dataset_spec
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import empty_lake_frame
-from ditto_data.state.control_store import StateControlStore
 
 __all__ = [
     "DEFAULT_HOT_TAIL_YEARS",
@@ -61,12 +61,12 @@ class LakeHotCache:
         self,
         *,
         reader: LakePartitionReader,
-        control_store: StateControlStore,
+        catalog_store: LakeCatalogStore,
         max_memory_bytes: int | None = None,
         hot_tail_years: int = DEFAULT_HOT_TAIL_YEARS,
     ) -> None:
         self._reader = reader
-        self._control_store = control_store
+        self._catalog_store = catalog_store
         self._max_memory_bytes = (
             max(1, int(max_memory_bytes))
             if max_memory_bytes is not None
@@ -187,7 +187,7 @@ class LakeHotCache:
             if not target_partitions:
                 return empty_lake_frame(dataset_key)
 
-            latest_gens = self._control_store.partition_generations(dataset_key)
+            latest_gens = self._catalog_store.partition_generations(dataset_key)
             frames = self._sync_cached_partitions(
                 dataset_key=dataset_key,
                 disk_partitions=disk_partitions,

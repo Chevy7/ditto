@@ -35,9 +35,9 @@ def _seed_market(
     delist_id2_on_day2: bool = False,
 ):
     fx = build_lake_fixture(tmp_path)
-    seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 1, 15))
+    seed_weekday_calendar(fx.reference_store, date(2026, 1, 1), date(2026, 1, 15))
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [1, 2],
         asset_class=asset_class,
         delist_dates={2: _DAYS[2]} if delist_id2_on_day2 else None,

@@ -52,15 +52,15 @@ from ditto_risk.post_trade import PostTradeRiskGuard
 from ditto_risk.pre_trade import CompositePreTradeCheck
 from ditto_strategy.alpha.parameters import CandidateParameter, EffectiveParameter
 from ditto_strategy.alpha.pipeline import StrategyInputBundle, StrategyPipeline
+from ditto_strategy.runs.artifact_evidence import ArtifactFileLayout
 from ditto_strategy.runs.models import StrategyRunCheckpointRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
-from ditto_strategy.storage.sqlite.services.strategy_run_service import (
+from ditto_strategy.services.strategy_run_service import (
     StrategyRunCheckpointWriterProtocol,
 )
 
-from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.config import DEFAULT_INITIAL_CASH
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution.backtest_audit import (

@@ -742,10 +742,11 @@ def test_single_package_manifest_and_offline_wheel_contents(tmp_path: Path) -> N
     )
     assert all(f"ditto_{p}/py.typed" in names for p in p_s.split())
     assert {
-        "ditto_data/scripts/schema.sql",
-        "ditto_data/state/reference_schema.sql",
-        "ditto_data/state/catalog_schema.sql",
-        "ditto_execution/di/workstation_v5_schema.sql",
+        "ditto_data/reference/reference_schema.sql",
+        "ditto_data/reference/reference_v2_schema.sql",
+        "ditto_data/catalog/catalog_schema.sql",
+        "ditto_apps/registry/infra/workstation_v5_schema.sql",
+        "ditto_apps/registry/infra/workstation_v6_schema.sql",
     } <= names
     tdir = ROOT / "apps/backend/src/ditto_apps/registry/infra/notification_templates"
     j2 = {

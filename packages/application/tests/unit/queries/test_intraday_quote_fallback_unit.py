@@ -39,9 +39,10 @@ from ditto_data.intraday_cache import (
     LiveVolumeComparison,
 )
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEventDraft,
@@ -50,10 +51,10 @@ from ditto_portfolio.account_ledger import (
     AccountKind,
     create_account_event,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalItemV3,
-    EodSignalPackageV3,
-    EodSignalV3StorePort,
+from ditto_strategy.specs.store import (
+    EodSignalItem,
+    EodSignalPackage,
+    EodSignalStorePort,
 )
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -178,7 +179,7 @@ class _NoLake:
 
 def _stop_journal(
     tmp_path: Path,
-) -> tuple[SqliteAccountEventJournal, StateControlStore]:
+) -> tuple[SqliteAccountEventJournal, ReferenceStore]:
     """One MANUAL account holding 100 shares of 600519.SH with a stop at 1450."""
     journal = SqliteAccountEventJournal(str(tmp_path / "alerts.sqlite"))
     account = AccountDefinition(
@@ -220,17 +221,17 @@ def _stop_journal(
     ]
     for draft in drafts:
         journal.append(create_account_event(account=account, draft=draft))
-    return journal, cast(StateControlStore, _Store())
+    return journal, cast(ReferenceStore, _Store())
 
 
 def _stop_breaches(
     journal: SqliteAccountEventJournal,
-    store: StateControlStore,
+    store: ReferenceStore,
     fallback: _Fallback | None,
 ) -> tuple[LiveStopBreachFinding, ...]:
     return evaluate_live_intraday_stop_breaches(
         account_journal=journal,
-        control_store=store,
+        reference_store=store,
         live_store=cast(EphemeralLiveStore, _DeadPrimary()),
         trade_date=date(2026, 12, 18),
         fallback_quote_source=_port(fallback),
@@ -399,7 +400,7 @@ def test_full_quotes_report_both_sources_down() -> None:
 def _preopen_service(fallback: _Fallback | None) -> PreOpenCheckQueryService:
     return PreOpenCheckQueryService(
         live_store=cast(EphemeralLiveStore, _DeadPrimary()),
-        control_store=cast(StateControlStore, _Store()),
+        reference_store=cast(ReferenceStore, _Store()),
         lake_query=cast(LakeQueryService, _NoLake()),
         fallback_quote_source=_port(fallback),
         cst_clock=lambda: datetime(2026, 12, 18, 9, 24, tzinfo=SHANGHAI),
@@ -458,7 +459,7 @@ def test_microstructure_serves_fallback_prices_and_marks_missing_depth() -> None
         bar_store=cast(Any, None),
         tick_store=cast(Any, None),
         live_store=cast(EphemeralLiveStore, dead),
-        control_store=cast(StateControlStore, _Store()),
+        reference_store=cast(ReferenceStore, _Store()),
         lake_query=cast(LakeQueryService, _NoLake()),
         fallback_quote_source=_port(_Fallback({"600519.SH": _quote(1495.0)})),
         cst_clock=lambda: datetime(2026, 12, 18, 10, 0, tzinfo=SHANGHAI),
@@ -485,9 +486,9 @@ def test_microstructure_serves_fallback_prices_and_marks_missing_depth() -> None
 
 class _SignalStore:
     @staticmethod
-    def list_by_date(day: date) -> tuple[EodSignalPackageV3, ...]:
+    def list_by_date(day: date) -> tuple[EodSignalPackage, ...]:
         return (
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id="pkg-1",
                 strategy_id="strat-1",
                 strategy_version=1,
@@ -497,7 +498,7 @@ class _SignalStore:
                 spec_hash="hash-1",
                 created_at=datetime(2026, 12, 17, 20, 20, tzinfo=SHANGHAI),
                 items=(
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-1",
                         instrument_id=1,
                         ts_code="600519.SH",
@@ -517,8 +518,8 @@ def _preopen_findings(
     fallback: _Fallback | None, dead: _DeadPrimary | None = None
 ) -> tuple[LivePreopenAnomalyFinding, ...]:
     return evaluate_live_preopen_anomalies(
-        signal_store=cast(EodSignalV3StorePort, _SignalStore()),
-        control_store=cast(StateControlStore, _Store()),
+        signal_store=cast(EodSignalStorePort, _SignalStore()),
+        reference_store=cast(ReferenceStore, _Store()),
         lake_query=cast(LakeQueryService, _NoLake()),
         live_store=cast(EphemeralLiveStore, dead or _DeadPrimary()),
         trade_date=TRADE_DATE,

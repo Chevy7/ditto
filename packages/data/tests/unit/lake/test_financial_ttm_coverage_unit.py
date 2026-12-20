@@ -7,6 +7,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.financial_ttm import (
     _as_float,
     _as_int,
@@ -20,7 +21,6 @@ from ditto_data.lake.financial_ttm import (
     build_financial_ttm,
     deduplicate_financial_disclosures,
 )
-from ditto_data.state.control_store import StateControlStore
 
 
 class TestFinancialTtmHelpers:
@@ -129,7 +129,7 @@ class TestDeduplicateAndBuildFinancialTtmEdgeCases:
 
         # Two instruments with erasures: inst 1 has LATER ann_date than inst 2,
         # and ann_date is None on best row (backfilled from first_ann_date).
-        store = StateControlStore(tmp_path / "state")
+        store = LakeCatalogStore(tmp_path / "state")
         erased_df = pl.DataFrame(
             {
                 "instrument_id": [1, 1, 2, 2],
@@ -147,7 +147,7 @@ class TestDeduplicateAndBuildFinancialTtmEdgeCases:
                 "total_revenue": [100.0, None, 200.0, None],
             }
         )
-        res = deduplicate_financial_disclosures(erased_df, control_store=store)
+        res = deduplicate_financial_disclosures(erased_df, catalog_store=store)
         assert res.erased_field_count == 2
         assert res.frame.filter(pl.col("instrument_id") == 1)["ann_date"][0] == date(
             2025, 4, 25
@@ -283,7 +283,8 @@ class TestDeduplicateAndBuildFinancialTtmEdgeCases:
         result = build_financial_ttm(
             pl.DataFrame(rows),
             fina_indicator=fina_df,
-            control_store=None,
+            reference_store=None,
+            catalog_store=None,
         )
 
         assert result.erased_field_count == 1

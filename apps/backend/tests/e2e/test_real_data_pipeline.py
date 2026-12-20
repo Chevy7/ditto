@@ -33,7 +33,12 @@ def fred_source():
         pytest.skip("FRED API key 未配置 (keyring fred/api_key 或 FRED_API_KEY)")
     from ditto_data.sources.fred.fred_source import FredSource
 
-    return FredSource(api_key=api_key)
+    source = FredSource(api_key=api_key)
+    try:
+        yield source
+    finally:
+        for adapter in (source._macro, source._commodity):
+            adapter.close()
 
 
 @pytest.mark.e2e

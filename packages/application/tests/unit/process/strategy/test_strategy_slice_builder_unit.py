@@ -13,7 +13,7 @@ from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.execution.prepare_strategy_inputs import (
     PrepareStrategyInputs,
 )
-from ditto_data.state.control_store import LakeCommitRecord
+from ditto_data.catalog.lake_catalog_store import LakeCommitRecord
 from ditto_kernel.identity import InstrumentId
 from ditto_strategy.alpha.context import StrategyContext
 from packages.application.tests.lake_v2_test_support import build_lake_fixture
@@ -96,7 +96,7 @@ def test_single_day_rejects_unavailable_lake_state(tmp_path, scenario):
         empty=scenario == "empty",
     )
     if scenario == "failed":
-        fx.store.commit_lake_write(
+        fx.catalog_store.commit_lake_write(
             LakeCommitRecord(
                 dataset_key="etf_bars_nav_daily",
                 partition_key="2026",
@@ -139,10 +139,10 @@ def test_daily_signal_records_lake_version_and_persists(tmp_path):
     )
     from ditto_platform.foundation import SQLitePool
     from ditto_strategy.alpha.pipeline import StrategyPipeline
-    from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+    from ditto_strategy.services.strategy_artifact_service import (
         StrategyArtifactService,
     )
-    from ditto_strategy.storage.sqlite.services.strategy_run_service import (
+    from ditto_strategy.services.strategy_run_service import (
         StrategyRunLifecycleStore,
     )
     from ditto_strategy.storage.sqlite.strategy_artifact_store import (
@@ -209,8 +209,8 @@ def test_suspended_marks_remain_visible_but_do_not_become_new_signals(tmp_path):
 
 @pytest.mark.pit
 def test_daily_strategy_prepares_the_compiled_factor_columns(tmp_path):
-    from ditto_application.factor_signal_spec import factor_value_column
     from ditto_application.processes.execution.factor_bridge import FactorBridge
+    from ditto_features.factor_signal_spec import factor_value_column
 
     builder, fx, runtime = _published(tmp_path)
     runtime.build_published_runtime.return_value = replace(

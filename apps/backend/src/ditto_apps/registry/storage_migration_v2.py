@@ -29,18 +29,23 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from ditto_data.state.control_store import (
+from ditto_data.catalog.lake_catalog_store import (
     CATALOG_TABLE_NAMES,
-    REFERENCE_TABLE_NAMES,
     lake_catalog_migrations,
+)
+from ditto_data.reference.store import (
+    REFERENCE_TABLE_NAMES,
     reference_store_migrations,
 )
-from ditto_execution.di import (
-    LEGACY_USER_BACKFILL_MARKER,
-    initialize_workstation_storage,
+from ditto_platform.foundation import SQLiteMigration, SQLitePool, run_sqlite_migrations
+
+from ditto_apps.errors import AppsError
+from ditto_apps.registry.infra.workstation_storage import (
+    WORKSTATION_SQLITE_MIGRATIONS,
     record_workstation_maintenance_marker,
 )
-from ditto_platform.foundation import SQLiteMigration, SQLitePool, run_sqlite_migrations
+
+_LEGACY_USER_BACKFILL_MARKER: Final[str] = "legacy_user_backfill_v1"
 
 __all__ = [
     "DITTO_TO_WORKSTATION_TABLES",
@@ -72,7 +77,7 @@ _INTERNAL_WORKSTATION_TABLES: Final[frozenset[str]] = frozenset(
 )
 
 
-class StorageMigrationError(RuntimeError):
+class StorageMigrationError(AppsError):
     """Base error for ADR 0024 stop-window storage migration."""
 
 
@@ -182,7 +187,7 @@ def _count_rows(conn: sqlite3.Connection, table_name: str) -> int:
 def _canonical_workstation_tables() -> frozenset[str]:
     pool = SQLitePool(":memory:")
     try:
-        initialize_workstation_storage(pool)
+        run_sqlite_migrations(pool.get_connection(), WORKSTATION_SQLITE_MIGRATIONS[:5])
         return (
             frozenset(_list_tables(pool.get_connection()))
             - _INTERNAL_WORKSTATION_TABLES
@@ -630,8 +635,8 @@ def _stage_workstation_db(
 
     pool = SQLitePool(str(stage_ws))
     try:
-        initialize_workstation_storage(pool)
         dst_conn = pool.get_connection()
+        run_sqlite_migrations(dst_conn, WORKSTATION_SQLITE_MIGRATIONS[:5])
         target_tables = _list_tables(dst_conn)
         existing_portfolio_ids = frozenset(
             str(row[0])
@@ -645,16 +650,22 @@ def _stage_workstation_db(
             existing_portfolio_ids=existing_portfolio_ids,
         )
         with dst_conn:
-            record_workstation_maintenance_marker(dst_conn, LEGACY_USER_BACKFILL_MARKER)
-        ws_rows = {
+            record_workstation_maintenance_marker(
+                dst_conn, _LEGACY_USER_BACKFILL_MARKER
+            )
+        v5_rows = {
             tbl: _count_rows(dst_conn, tbl) for tbl in sorted(_list_tables(dst_conn))
         }
         for tbl, expected in expected_trading_counts.items():
-            if ws_rows.get(tbl, 0) < expected:
+            if v5_rows.get(tbl, 0) < expected:
                 raise StorageMigrationError(
                     f"Row-count loss for workstation.sqlite.{tbl}: "
-                    f"expected >= {expected}, got {ws_rows.get(tbl, 0)}"
+                    f"expected >= {expected}, got {v5_rows.get(tbl, 0)}"
                 )
+        run_sqlite_migrations(dst_conn, WORKSTATION_SQLITE_MIGRATIONS)
+        ws_rows = {
+            tbl: _count_rows(dst_conn, tbl) for tbl in sorted(_list_tables(dst_conn))
+        }
         dst_conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     finally:
         pool.close_all()
@@ -677,7 +688,9 @@ def _stage_split_ditto_db(
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
         conn.execute("PRAGMA foreign_keys = ON")
-        run_sqlite_migrations(conn, migrations)
+        # Legacy ditto.sqlite predates v2+ renames (e.g. limit_pct -> price_limit_rate):
+        # stage at v1, copy rows verbatim, then apply any subsequent migrations.
+        run_sqlite_migrations(conn, migrations[:1])
 
         expected_counts: dict[str, int] = {}
         if legacy_ditto.exists():
@@ -699,6 +712,9 @@ def _stage_split_ditto_db(
                                 expected_counts[tbl] = 0
                 finally:
                     conn.execute("PRAGMA foreign_keys = ON")
+
+        if len(migrations) > 1:
+            run_sqlite_migrations(conn, migrations)
 
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         actual_counts = {tbl: _count_rows(conn, tbl) for tbl in sorted(expected_tables)}
@@ -827,17 +843,17 @@ def execute_storage_migration_v2(state_root: Path) -> StorageMigrationReport:
             stage_ref = stage_dir / "reference.sqlite"
             stage_cat = stage_dir / "lake_catalog.sqlite"
 
-            ws_rows, skipped_meta = _stage_workstation_db(
-                stage_ws=stage_ws,
-                legacy_trading=legacy_trading,
-                legacy_ditto=legacy_ditto,
-                legacy_meta=legacy_meta,
-            )
             ref_rows = _stage_split_ditto_db(
                 stage_db=stage_ref,
                 legacy_ditto=legacy_ditto,
                 expected_tables=REFERENCE_TABLE_NAMES,
                 migrations=reference_store_migrations(),
+            )
+            ws_rows, skipped_meta = _stage_workstation_db(
+                stage_ws=stage_ws,
+                legacy_trading=legacy_trading,
+                legacy_ditto=legacy_ditto,
+                legacy_meta=legacy_meta,
             )
             cat_rows = _stage_split_ditto_db(
                 stage_db=stage_cat,

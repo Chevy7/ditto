@@ -10,6 +10,7 @@ import pytest
 from ditto_data.sources.bond.cn_bond_yield import (
     CN_BOND_YIELD_CODES,
     CnBondYieldProvider,
+    EmptyLakeBondCurveUnavailableError,
     cross_check_with_fred_monthly,
 )
 
@@ -351,7 +352,7 @@ def test_cn_bond_yield_auto_complement_fallback_and_validation(respx_mock) -> No
     yc_provider = CnBondYieldProvider(
         provider_mode="tushare_yc_cb", min_request_interval=0.0
     )
-    with pytest.raises(RuntimeError):
+    with pytest.raises(EmptyLakeBondCurveUnavailableError):
         yc_provider.fetch(start_date=date(2026, 6, 5), end_date=date(2026, 6, 5))
 
     # 4) Auto mode: Eastmoney ok, ChinaBond 1Y complement errors -> keeps eastmoney
@@ -385,5 +386,5 @@ def test_cn_bond_yield_auto_complement_fallback_and_validation(respx_mock) -> No
     respx_mock.get("https://datacenter-web.eastmoney.com/api/data/v1/get").mock(
         return_value=httpx.Response(200, json={"success": True, "result": None})
     )
-    with pytest.raises(RuntimeError):
+    with pytest.raises(EmptyLakeBondCurveUnavailableError):
         auto_provider.fetch(start_date=date(2026, 6, 5), end_date=date(2026, 6, 5))

@@ -38,7 +38,7 @@ _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _JPEG_MAGIC = b"\xff\xd8\xff"
 
 
-class AttachmentValidationError(ExecutionError, ValueError):
+class AttachmentValidationError(ExecutionError):
     """Raised when an attachment upload or path reference violates safety rules."""
 
 

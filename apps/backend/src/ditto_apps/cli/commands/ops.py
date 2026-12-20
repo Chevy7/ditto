@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import os
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
@@ -15,12 +16,11 @@ from ditto_application.commands.quality_reconciliation import (
     ReconcileSourcesHandler,
 )
 from ditto_application.config import get_all_datasets
-from ditto_application.processes.ingestion.lake_schema_migration import (
-    LakeSchemaMigrationError,
-    LakeSchemaMigrationLockError,
-    LakeSchemaMigrationSpaceError,
-    dry_run_lake_schema_migration,
-    execute_lake_schema_migration,
+from ditto_application.config.backup_spec import ditto_backup_layout
+from ditto_application.processes.ingestion.wave_facade import (
+    LakeSchemaMigrationAppError,
+    dry_run_lake_schema_migration_app,
+    execute_lake_schema_migration_app,
 )
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
@@ -128,11 +128,21 @@ def _resolve_workstation_db_overrides(
         return {"workstation": ws_override}
     settings = load_data_store_settings()
     default_ws = (
-        settings.data_root / "workstation" / "workstation.sqlite"
+        settings.resolved_state_root / "workstation" / "workstation.sqlite"
     ).expanduser()
     if settings.resolved_workstation_sqlite_path != default_ws:
         return {"workstation": settings.resolved_workstation_sqlite_path}
     return None
+
+
+def _resolve_workstation_lake_root(
+    state_root: Path | None,
+    resolved_root: Path,
+) -> Path:
+    """Resolve the active Data Lake root, honoring decoupled ``DITTO_DATA_ROOT``."""
+    if state_root is None or os.environ.get("DITTO_DATA_ROOT"):
+        return load_data_store_settings().resolved_lake_root
+    return resolved_root / "lake"
 
 
 def _dispatch_cli_backup_alert(summary: str, detail: str) -> None:
@@ -226,8 +236,9 @@ def backup_workstation(  # noqa: PLR0913 — CLI 命令回调，参数由 Typer 
 
     typed_profile: BackupProfile = "full" if profile == "full" else "core"
     resolved_root = _resolve_workstation_state_root(state_root)
+    resolved_lake_root = _resolve_workstation_lake_root(state_root, resolved_root)
     service = WorkstationBackupService(
-        resolved_root,
+        ditto_backup_layout(resolved_root, lake_root=resolved_lake_root),
         policy=WorkstationBackupPolicy(
             max_dir_bytes=max_dir_bytes,
             min_free_bytes=min_free_bytes,
@@ -297,8 +308,9 @@ def restore_workstation(
 ) -> None:
     """校验完整性并检测活跃写锁后安全恢复工作站备份 (存在活锁时 fail-closed 拒写)."""
     resolved_root = _resolve_workstation_state_root(state_root)
+    resolved_lake_root = _resolve_workstation_lake_root(state_root, resolved_root)
     service = WorkstationBackupService(
-        resolved_root,
+        ditto_backup_layout(resolved_root, lake_root=resolved_lake_root),
         db_paths=_resolve_workstation_db_overrides(state_root),
     )
     try:
@@ -446,24 +458,17 @@ def migrate_lake_schema_cmd(
     resolved_root = _resolve_workstation_state_root(state_root)
     try:
         if dry_run:
-            report = dry_run_lake_schema_migration(resolved_root)
-            output_json_dict(report.to_dict())
+            output_json_dict(dry_run_lake_schema_migration_app(resolved_root))
             return
         if not yes:
-            inventory = dry_run_lake_schema_migration(resolved_root).to_dict()
+            inventory = dry_run_lake_schema_migration_app(resolved_root)
             output_json_dict({**inventory, "status": "confirmation_required"})
             raise typer.Exit(2)
-        report = execute_lake_schema_migration(resolved_root)
-    except LakeSchemaMigrationLockError as exc:
-        _output_sqlite_failure("LAKE_SCHEMA_MIGRATION_ACTIVE_LOCK", exc)
+        report_dict = execute_lake_schema_migration_app(resolved_root)
+    except LakeSchemaMigrationAppError as exc:
+        _output_sqlite_failure(exc.reason_code, exc)
         return
-    except LakeSchemaMigrationSpaceError as exc:
-        _output_sqlite_failure("LAKE_SCHEMA_MIGRATION_INSUFFICIENT_SPACE", exc)
-        return
-    except (LakeSchemaMigrationError, OSError) as exc:
-        _output_sqlite_failure("LAKE_SCHEMA_MIGRATION_FAILED", exc)
-        return
-    output_json_dict(report.to_dict())
+    output_json_dict(report_dict)
 
 
 @app.command("verify-publications")

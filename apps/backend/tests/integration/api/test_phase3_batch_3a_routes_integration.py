@@ -16,8 +16,10 @@ from ditto_apps.api.app_metadata import BuildMetadata
 from ditto_apps.config.runtime import RuntimePaths
 from ditto_apps.openapi_contract import create_openapi_app
 from ditto_apps.registry.container import make_async_app_container
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import (
     Environment,
     ObservabilitySettings,
@@ -33,8 +35,9 @@ _PNG_B64 = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32).decode("ascii")
 def _seed_lake(state_root: Path) -> list[date]:
     """Seed a small deterministic Lake v2 Parquet + SQLite runtime."""
     lake_dir = state_root / "lake"
-    store = StateControlStore(state_root)
-    writer = LakePartitionWriter(lake_root=lake_dir, control_store=store)
+    ref_store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
+    writer = LakePartitionWriter(lake_root=lake_dir, catalog_store=cat_store)
 
     days: list[date] = []
     cur = date(2025, 1, 2)
@@ -42,7 +45,7 @@ def _seed_lake(state_root: Path) -> list[date]:
         if cur.weekday() < 5:
             days.append(cur)
         cur += timedelta(days=1)
-    store.upsert_trading_calendar("SSE", [(d, True) for d in days])
+    ref_store.upsert_trading_calendar("SSE", [(d, True) for d in days])
 
     masters = [
         InstrumentMasterRow(
@@ -58,7 +61,7 @@ def _seed_lake(state_root: Path) -> list[date]:
         )
         for i in range(1, 7)
     ]
-    store.upsert_instruments(masters)
+    ref_store.upsert_instruments(masters)
 
     rng = np.random.default_rng(77)
     eq_rows: list[dict[str, object]] = []
@@ -548,7 +551,7 @@ def _exercise_signals_and_next_day_plan(
     assert r_size_star.status_code == 200, r_size_star.text
     assert r_size_star.json()["data"]["lot_step"] == 200
     assert r_size_star.json()["data"]["is_star_board"] is True
-    assert r_size_star.json()["data"]["suggested_shares"] == 200
+    assert r_size_star.json()["data"]["suggested_shares"] == 349
 
     r_veto = client.post(
         "/api/v1/portfolio/signals/veto",

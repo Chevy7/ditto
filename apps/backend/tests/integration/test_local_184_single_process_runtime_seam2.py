@@ -25,14 +25,8 @@ from typing import Any, NamedTuple
 import httpx
 import polars as pl
 import pytest
-from ditto_application.data_lake_waves import WaveName
-from ditto_application.processes.ingestion.wave_catchup import (
-    SHANGHAI_TZ,
-    WaveCatchupProbe,
-)
-from ditto_application.processes.ingestion.wave_scheduler import (
-    DataLakeWaveScheduler,
-    WaveTaskPayload,
+from ditto_application.config.backup_spec import (
+    ditto_backup_layout,
 )
 from ditto_apps.cli.main import app as cli_app
 from ditto_apps.config.runtime import RuntimePaths
@@ -45,11 +39,23 @@ from ditto_apps.jobs.subprocess_executor import BoundedSubprocessExecutor
 from ditto_apps.main import app as fastapi_app
 from ditto_apps.main import lifespan as fastapi_lifespan
 from ditto_apps.registry.container import make_async_app_container
+from ditto_apps.registry.infra.workstation_storage import (
+    initialize_workstation_storage,
+)
 from ditto_apps.registry.runtime_handles import RuntimeDatabaseHandles
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.ingestion.wave_catchup import (
+    SHANGHAI_TZ,
+    WaveCatchupProbe,
+)
+from ditto_data.ingestion.wave_scheduler import (
+    DataLakeWaveScheduler,
+    WaveTaskPayload,
+)
+from ditto_data.ingestion.waves import WaveName
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import StateControlStore
-from ditto_execution.di import initialize_execution_storage
+from ditto_data.reference.store import ReferenceStore
 from ditto_platform.foundation import (
     SQLiteMigration,
     SQLiteMigrationError,
@@ -160,7 +166,7 @@ def _seed_three_workstation_dbs(state_root: Path) -> None:
         (state_root / sub).mkdir(parents=True, exist_ok=True)
 
     ws_pool = SQLitePool(str(state_root / "workstation" / "workstation.sqlite"))
-    initialize_execution_storage(ws_pool)
+    initialize_workstation_storage(ws_pool)
     with ws_pool.get_connection() as conn:
         conn.execute(
             "CREATE TABLE IF NOT EXISTS seam2_marker ("
@@ -170,8 +176,9 @@ def _seed_three_workstation_dbs(state_root: Path) -> None:
         conn.commit()
     ws_pool.close_all()
 
-    state_store = StateControlStore(state_root)
-    state_store.upsert_trading_calendar("SSE", [(date(2026, 6, 12), True)])
+    ref_store = ReferenceStore(state_root)
+    ref_store.upsert_trading_calendar("SSE", [(date(2026, 6, 12), True)])
+    LakeCatalogStore(state_root)
 
     (state_root / "workstation" / "attachments" / "acc1" / "slip.txt").write_text(
         "order-fill-slip-001\n", encoding="utf-8"
@@ -186,7 +193,7 @@ def _verify_gfs_cap_and_low_space_breaker(state_root: Path, tmp_path: Path) -> N
     )
     try:
         low_space_svc = WorkstationBackupService(
-            state_root,
+            ditto_backup_layout(state_root),
             disk_usage_fn=lambda _: _FakeDiskUsage(
                 100 * 1024**3, 99 * 1024**3, 1 * 1024**3
             ),
@@ -210,7 +217,7 @@ def _verify_gfs_cap_and_low_space_breaker(state_root: Path, tmp_path: Path) -> N
         gfs_dir = tmp_path / "gfs_backups"
         fake_now = [datetime(2026, 5, 1, 22, 15, tzinfo=UTC)]
         gfs_svc = WorkstationBackupService(
-            state_root,
+            ditto_backup_layout(state_root),
             backup_dir=gfs_dir,
             clock=lambda: fake_now[0],
             disk_usage_fn=lambda _: _FakeDiskUsage(10**12, 10**11, 50 * 1024**3),
@@ -234,16 +241,18 @@ def _verify_gfs_cap_and_low_space_breaker(state_root: Path, tmp_path: Path) -> N
 
 def _assert_restored_state_matches(state_root: Path) -> None:
     reopened_ws = SQLitePool(str(state_root / "workstation" / "workstation.sqlite"))
-    reopened_state = StateControlStore(state_root)
+    reopened_ref = ReferenceStore(state_root)
+    reopened_cat = LakeCatalogStore(state_root)
     try:
         assert reopened_ws.ping() is True
-        assert reopened_ws.user_version() == 5
+        assert reopened_ws.user_version() == 6
         with reopened_ws.get_connection() as conn:
             row = conn.execute("SELECT note FROM seam2_marker").fetchone()
             assert row is not None
             assert row[0] == "ledger-truth-v1"
-        assert reopened_state.is_trading_day(date(2026, 6, 12)) is True
-        assert reopened_state.user_version() == 1
+        assert reopened_ref.is_trading_day(date(2026, 6, 12)) is True
+        assert reopened_ref.db.user_version() == 2
+        assert reopened_cat.db.user_version() == 1
         slip = (
             state_root / "workstation" / "attachments" / "acc1" / "slip.txt"
         ).read_text(encoding="utf-8")
@@ -305,9 +314,10 @@ async def test_seam2_part1_scheduler_catchup_holiday_skip_readyz_and_webhook_ale
     workstation_pool = SQLitePool(
         str(state_root / "workstation" / "workstation.sqlite")
     )
-    initialize_execution_storage(workstation_pool)
-    state_store = StateControlStore(state_root)
-    state_store.upsert_trading_calendar(
+    initialize_workstation_storage(workstation_pool)
+    ref_store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
+    ref_store.upsert_trading_calendar(
         "SSE",
         [
             (date(2026, 6, 12), True),
@@ -315,7 +325,7 @@ async def test_seam2_part1_scheduler_catchup_holiday_skip_readyz_and_webhook_ale
             (date(2026, 6, 15), False),
         ],
     )
-    probe = WaveCatchupProbe(state_store)
+    probe = WaveCatchupProbe(ref_store, cat_store)
 
     webhook_server, webhook_url, webhook_receipts = _start_local_webhook_server()
     alert_manager = AlertManager(
@@ -324,7 +334,8 @@ async def test_seam2_part1_scheduler_catchup_holiday_skip_readyz_and_webhook_ale
     )
     handles = RuntimeDatabaseHandles(
         workstation_pool=workstation_pool,
-        state_store=state_store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         catchup_probe=probe,
         alert_manager=alert_manager,
     )
@@ -354,8 +365,7 @@ async def test_seam2_part1_scheduler_catchup_holiday_skip_readyz_and_webhook_ale
         assert [o.wave for o in first] == ["wave4"]
 
         clock_now[0] = datetime(2026, 6, 12, 21, 0, tzinfo=SHANGHAI_TZ)
-        caught = await scheduler.patrol_tick()
-        assert [o.wave for o in caught] == ["wave1", "wave2"]
+        assert [o.wave for o in await scheduler.patrol_tick()] == ["wave1", "wave2"]
         assert await scheduler.patrol_tick() == ()
         assert ran_waves == ["wave4", "wave1", "wave2"]
 
@@ -367,10 +377,10 @@ async def test_seam2_part1_scheduler_catchup_holiday_skip_readyz_and_webhook_ale
             (datetime(2026, 6, 12, 23, 13, tzinfo=SHANGHAI_TZ), True),
         ):
             clock_now[0] = retry_dt
-            failed = await scheduler.patrol_tick()
-            assert [o.wave for o in failed] == ["wave3"]
-            has_alert = any(r["category"] == "backup_failure" for r in webhook_receipts)
-            assert has_alert is expect_alert
+            assert [o.wave for o in await scheduler.patrol_tick()] == ["wave3"]
+            assert any(r["category"] == "backup_failure" for r in webhook_receipts) is (
+                expect_alert
+            )
 
         # Monday holiday wakes up after missed Sat 07:00 weekly -> catches up once,
         # then subsequent holiday & Saturday ticks skip cleanly (zero daily waves).
@@ -403,12 +413,13 @@ def test_seam2_part2_sqlite_sequential_migrations_upgrade_and_atomic_rollback(
     ws_db.parent.mkdir(parents=True, exist_ok=True)
 
     ws_pool = SQLitePool(str(ws_db))
-    initialize_execution_storage(ws_pool)
-    state_store = StateControlStore(tmp_path)
+    initialize_workstation_storage(ws_pool)
+    ref_store = ReferenceStore(tmp_path)
+    cat_store = LakeCatalogStore(tmp_path)
     try:
-        assert ws_pool.user_version() == 5
-        assert state_store.reference_db.user_version() == 1
-        assert state_store.catalog_db.user_version() == 1
+        assert ws_pool.user_version() == 6
+        assert ref_store.db.user_version() == 2
+        assert cat_store.db.user_version() == 1
     finally:
         ws_pool.close_all()
 
@@ -667,8 +678,8 @@ def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
 
     legacy_pool = SQLitePool(str(legacy_trading))
     try:
-        initialize_execution_storage(legacy_pool)
-        assert legacy_pool.user_version() == 5
+        initialize_workstation_storage(legacy_pool)
+        assert legacy_pool.user_version() == 6
         cols = {
             str(row[1])
             for row in legacy_pool.get_connection().execute(
@@ -684,12 +695,13 @@ def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
     ws_root = tmp_path / "wave_ws"
     lake_root = ws_root / "lake"
     (ws_root / "workstation").mkdir(parents=True, exist_ok=True)
-    store = StateControlStore(ws_root)
+    ref_store = ReferenceStore(ws_root)
+    cat_store = LakeCatalogStore(ws_root)
     ws_pool = SQLitePool(str(ws_root / "workstation" / "workstation.sqlite"))
-    initialize_execution_storage(ws_pool)
+    initialize_workstation_storage(ws_pool)
     ws_pool.close_all()
 
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
     target = date(2026, 6, 12)
 
@@ -755,11 +767,12 @@ def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
         )
 
     backup_svc = WorkstationBackupService(
-        ws_root,
+        ditto_backup_layout(ws_root),
         disk_usage_fn=lambda _: _FakeDiskUsage(10**12, 10**11, 50 * 1024**3),
     )
     failing_scheduler = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         lake_reader=reader,
         backup_service=lambda: (_ for _ in ()).throw(RuntimeError("disk offline")),
@@ -768,12 +781,12 @@ def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
             "macro_cn_indicators_pit": _cn_macro_handler,
         },
     )
-    probe = WaveCatchupProbe(store, state_root=ws_root)
+    probe = WaveCatchupProbe(ref_store, cat_store, state_root=ws_root)
 
     fail_report = failing_scheduler.run_wave("wave3", target_date=target)
     assert fail_report.failed_datasets == ()
     assert fail_report.backup_status == "failed"
-    runs_w3 = store.list_ingestion_runs(wave="wave3", limit=10)
+    runs_w3 = cat_store.list_ingestion_runs(wave="wave3", limit=10)
     assert any(
         r.dataset_key == "etf_bars_nav_daily"
         and r.wave == "wave3"
@@ -785,7 +798,8 @@ def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
 
     # Now run wave3 with real WorkstationBackupService -> wave3 completes cleanly!
     ok_scheduler = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         lake_reader=reader,
         backup_service=lambda: backup_svc.backup(profile="core"),
@@ -814,8 +828,8 @@ async def _assert_live_lifespan_readyz_v1() -> None:
             assert body["status"] == "ready"
             checks = body["checks"]
             expected_details = {
-                "workstation_db": "ok (v5)",
-                "reference_db": "ok (v1)",
+                "workstation_db": "ok (v6)",
+                "reference_db": "ok (v2)",
                 "lake_catalog_db": "ok (v1)",
             }
             for key, expected_detail in expected_details.items():
@@ -855,7 +869,7 @@ async def test_seam2_real_lifespan_boot_all_three_dbs_and_post_restore_boot(
         # Verify R4 risk tables are enrolled in workstation.sqlite v5 baseline!
         ws_conn = sqlite3.connect(state_root / "workstation" / "workstation.sqlite")
         try:
-            assert read_sqlite_user_version(ws_conn) == 5
+            assert read_sqlite_user_version(ws_conn) == 6
             tables = {
                 str(row[0])
                 for row in ws_conn.execute(

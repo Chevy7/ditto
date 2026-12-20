@@ -23,77 +23,8 @@ from ditto_backtest.delisting_valuation import (
     RetainedDelistedPosition,
 )
 from ditto_backtest.engine_steps import is_rebalance_day
-from ditto_backtest.participation import apply_market_participation, daily_participation
-from ditto_backtest.result import (
-    BacktestAccountStateSnapshot,
-    BacktestPendingOrderSnapshot,
-    BacktestRuntimeStateSnapshot,
-    BacktestSettlementStateSnapshot,
-)
-from ditto_backtest.simulation import BrokerageModel
-from ditto_backtest.simulation.fill import AShareFillModel
-from ditto_backtest.simulation.settlement import AShareSettlementModel
-from ditto_backtest.simulation.slippage import SlippageModel
-from ditto_data.provider import BarQuery, DataProvider
-from ditto_data.services.market_types import AdjType
-from ditto_data.services.metadata_service import MetadataService
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
-from ditto_execution.brokerage import Brokerage
-from ditto_execution.orders.book import OrderBook
-from ditto_execution.orders.ids import ClientOrderId
-from ditto_execution.orders.journal import InMemoryOrderEventJournal
-from ditto_execution.orders.model import Order
-from ditto_execution.orders.status import OrderStatus
-from ditto_execution.orders.ticket import OrderTicket
-from ditto_execution.planner import ExecutionPlanner, SimpleExecutionPlanner
-from ditto_execution.reality import AShareFeeModel
-from ditto_execution.reality.ordinary_equity import cash_stock_board
-from ditto_execution.rules import InMemoryRuleProvider
-from ditto_kernel.identity import InstrumentId
-from ditto_kernel.order import OrderSide, OrderType
-from ditto_kernel.query_clock import QueryClock
-from ditto_kernel.trading import FeeModel, InstrumentRuleProvider, InstrumentRules
-from ditto_portfolio.accounting import Account, CashBook, Position
-from ditto_portfolio.accounting.account import AccountView
-from ditto_portfolio.accounting.conversions import ShareConversion
-from ditto_portfolio.accounting.dividends import Distribution
-from ditto_risk.pre_trade import (
-    BuyingPowerCheck,
-    CompositePreTradeCheck,
-    LotSizeCheck,
-    NoShortSellCheck,
-    PriceValidityCheck,
-)
-from ditto_strategy.alpha.parameters import EffectiveParameter
-from ditto_strategy.alpha.pipeline import StrategyPipeline
-from ditto_strategy.alpha.specs import StrategySpec
-from ditto_strategy.models import (
-    ArtifactKind,
-    StrategyArtifactRecord,
-    StrategySpecRecord,
-)
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
-    StrategyArtifactService,
-)
-
-from ditto_application.artifact_evidence import (
-    ArtifactFileLayout,
-    save_historical_inputs_files,
-    verify_historical_inputs_files,
-)
-from ditto_application.builders._resolution import ResolutionResult
-from ditto_application.builders.exit_valuation import exit_held_valuation_notes
-from ditto_application.builders.runtime_builder import StrategyRuntimeBuilder
-from ditto_application.catalog_maturity import assert_strategy_runtime_data_allowed
-from ditto_application.contracts import (
-    BACKTEST_DATA_BASELINE,
-    REGIME_DEFAULT_LOOKBACK,
-    CostConfig,
-)
-from ditto_application.exceptions import AppBuilderError, AppError, AppQueryError
-from ditto_application.lake_market import LakeMarketReader
-from ditto_application.processes.execution._factor_bundle import factor_history_days
-from ditto_application.processes.execution._lake_backtest_provider import (
+from ditto_backtest.errors import BacktestError
+from ditto_backtest.lake_provider import (
     FULL_MARKET_UNIVERSES,
     LakeBacktestDataProvider,
     ShareConversionsSourceMeta,
@@ -111,6 +42,87 @@ from ditto_application.processes.execution._lake_backtest_provider import (
     resolve_lake_benchmark,
     resolve_lake_roster,
 )
+from ditto_backtest.participation import apply_market_participation, daily_participation
+from ditto_backtest.result import (
+    BacktestAccountStateSnapshot,
+    BacktestPendingOrderSnapshot,
+    BacktestRuntimeStateSnapshot,
+    BacktestSettlementStateSnapshot,
+)
+from ditto_backtest.simulation import BrokerageModel
+from ditto_backtest.simulation.fill import AShareFillModel
+from ditto_backtest.simulation.settlement import AShareSettlementModel
+from ditto_backtest.simulation.slippage import SlippageModel
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.provider import BarQuery, DataProvider
+from ditto_data.services.lake_market import LakeMarketReader
+from ditto_data.services.market_types import AdjType
+from ditto_data.services.metadata_service import MetadataService
+from ditto_execution.brokerage import Brokerage
+from ditto_execution.orders.book import OrderBook
+from ditto_execution.orders.ids import ClientOrderId
+from ditto_execution.orders.journal import InMemoryOrderEventJournal
+from ditto_execution.orders.model import Order
+from ditto_execution.orders.status import OrderStatus
+from ditto_execution.orders.ticket import OrderTicket
+from ditto_execution.planner import ExecutionPlanner, SimpleExecutionPlanner
+from ditto_execution.reality import AShareFeeModel
+from ditto_execution.reality.ordinary_equity import cash_stock_board
+from ditto_execution.rules import InMemoryRuleProvider
+from ditto_kernel.identity import InstrumentId
+from ditto_kernel.order import OrderSide, OrderType
+from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
+from ditto_kernel.trading import FeeModel, InstrumentRuleProvider, InstrumentRules
+from ditto_portfolio.accounting import Account, CashBook, Position
+from ditto_portfolio.accounting.account import AccountView
+from ditto_portfolio.accounting.conversions import ShareConversion
+from ditto_portfolio.accounting.dividends import Distribution
+from ditto_risk.pre_trade import (
+    BuyingPowerCheck,
+    CompositePreTradeCheck,
+    LotSizeCheck,
+    NoShortSellCheck,
+    PriceValidityCheck,
+)
+from ditto_strategy.alpha.parameters import EffectiveParameter
+from ditto_strategy.alpha.pipeline import StrategyPipeline
+from ditto_strategy.alpha.spec_deserialization import (
+    ordinary_rebalance_frequency,
+)
+from ditto_strategy.alpha.specs import StrategySpec
+from ditto_strategy.models import (
+    ArtifactKind,
+    StrategyArtifactRecord,
+    StrategySpecRecord,
+)
+from ditto_strategy.runs.artifact_evidence import (
+    ArtifactFileLayout,
+    save_historical_inputs_files,
+    verify_historical_inputs_files,
+)
+from ditto_strategy.services.strategy_artifact_service import (
+    StrategyArtifactService,
+)
+
+from ditto_application.builders._resolution import ResolutionResult
+from ditto_application.builders.exit_valuation import exit_held_valuation_notes
+from ditto_application.builders.runtime_builder import StrategyRuntimeBuilder
+from ditto_application.contracts.catalog_maturity import (
+    assert_strategy_runtime_data_allowed,
+)
+from ditto_application.contracts.core import (
+    BACKTEST_DATA_BASELINE,
+    REGIME_DEFAULT_LOOKBACK,
+    CostConfig,
+)
+from ditto_application.contracts.published_history import (
+    BacktestPublicationCoverage,
+    BacktestPublicationRequest,
+    BacktestWindowSuggestion,
+)
+from ditto_application.exceptions import AppBuilderError, AppError, AppQueryError
+from ditto_application.processes.execution._factor_bundle import factor_history_days
 from ditto_application.processes.execution.backtest_audit import resolve_run_id
 from ditto_application.processes.execution.backtest_process import (
     DEFAULT_KNOWLEDGE_LAG_DAYS,
@@ -131,14 +143,6 @@ from ditto_application.processes.execution.strategy_runtime import (
     financial_dependencies,
     requires_classification,
     uses_only_stock_momentum,
-)
-from ditto_application.published_history import (
-    BacktestPublicationCoverage,
-    BacktestPublicationRequest,
-    BacktestWindowSuggestion,
-)
-from ditto_application.strategy_spec_deserialization import (
-    ordinary_rebalance_frequency,
 )
 
 __all__ = [
@@ -696,7 +700,7 @@ def _missing_canonical_message(scope_key: str) -> str:
 
 
 def _missing_lake_datasets(
-    store: StateControlStore,
+    store: LakeCatalogStore,
     *,
     primary_dataset: str,
     runtime: PublishedStrategyRuntime,
@@ -795,7 +799,7 @@ def _build_lake_sources(
     conversions_meta: ShareConversionsSourceMeta | None = None,
 ) -> list[dict[str, object]]:
     data_start_date, end_date = window
-    store = lake_market.control_store
+    store = lake_market.catalog_store
     sources: list[dict[str, object]] = []
 
     def _append_dataset(
@@ -893,7 +897,7 @@ def _evaluate_lake_financial_coverage(
         evidence_rows.append(row)
         if not members:
             continue
-        clock = financial_knowledge_clock(lake_market.control_store, cutoff)
+        clock = financial_knowledge_clock(lake_market.reference_store, cutoff)
         frame = lake_market.query_dataset(
             "fin_metrics_ttm",
             clock=clock,
@@ -948,7 +952,7 @@ def _evaluate_lake_window(
         req_end = request.end_date or through
         if req_start > req_end:
             raise AppBuilderError("开始日期不能晚于结束日期。")
-        _, cal_max = lake_market.control_store.calendar_bounds()
+        _, cal_max = lake_market.reference_store.calendar_bounds()
         if cal_max is not None and req_end > cal_max:
             raise AppBuilderError(
                 f"请求结束日 {req_end.isoformat()} 超出交易日历范围。"
@@ -1015,7 +1019,7 @@ def _resolve_lake_warmup_start(
     lag_days: int,
 ) -> str:
     try:
-        warmup_start_date = lake_market.control_store.offset_trading_days(
+        warmup_start_date = lake_market.reference_store.offset_trading_days(
             start_d, -(warmup + lag_days)
         )
     except LookupError:
@@ -1365,7 +1369,7 @@ class BacktestRuntimeBuilder:
         if request.data_version_id is not None:
             try:
                 assert_lake_version_usable(lake_market, request.data_version_id)
-            except AppError as exc:
+            except (AppError, BacktestError) as exc:
                 raise AppBuilderError(str(exc)) from exc
 
         if request.confirmed_window is not None:
@@ -1480,11 +1484,11 @@ class BacktestRuntimeBuilder:
         runtime: PublishedStrategyRuntime,
         request: BacktestPublicationRequest,
     ) -> BacktestPublicationCoverage:
-        store = lake_market.control_store
+        store = lake_market.catalog_store
         frequency = ordinary_rebalance_frequency(
             runtime.record, runtime.spec, runtime.effective_parameters
         )
-        cal_min, cal_max = store.calendar_bounds()
+        cal_min, cal_max = lake_market.reference_store.calendar_bounds()
         primary_wm = store.get_watermark(primary_dataset)
         if (
             primary_wm is None
@@ -1644,7 +1648,7 @@ class BacktestRuntimeBuilder:
         version_id = requested_version or lake_market.version_id(primary_dataset)
         try:
             assert_lake_version_usable(lake_market, version_id)
-        except AppError as exc:
+        except (AppError, BacktestError) as exc:
             raise AppBuilderError(str(exc)) from exc
 
         config = replace(
@@ -1875,13 +1879,16 @@ class BacktestRuntimeBuilder:
             runtime, start_date=history_start, end_date=end_date
         )
         scoped_ids = sorted(membership_by_id) if membership_by_id is not None else None
-        raw_roster_rows = resolve_lake_roster(
-            lake_market,
-            asset_class=asset_class,
-            start=date.fromisoformat(history_start),
-            end=date.fromisoformat(end_date),
-            instrument_ids=scoped_ids,
-        )
+        try:
+            raw_roster_rows = resolve_lake_roster(
+                lake_market,
+                asset_class=asset_class,
+                start=date.fromisoformat(history_start),
+                end=date.fromisoformat(end_date),
+                instrument_ids=scoped_ids,
+            )
+        except BacktestError as exc:
+            raise AppBuilderError(str(exc)) from exc
         roster_rows, participation_roster, membership_intervals = (
             _intersect_universe_roster(
                 raw_roster_rows,

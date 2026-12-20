@@ -43,7 +43,7 @@ from ditto_analysis.review_cockpit.trade_replay import (
     detect_ict_fvg,
     detect_swing_points,
 )
-from ditto_application.review_cockpit_contracts import (
+from ditto_application.contracts.review_cockpit import (
     AppBrinsonBucketAttribution,
     AppBrinsonPeriodInput,
     AppBrinsonReport,

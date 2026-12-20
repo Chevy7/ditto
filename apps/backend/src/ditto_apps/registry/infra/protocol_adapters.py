@@ -13,6 +13,7 @@ from pathlib import Path
 import polars as pl
 from dishka import Provider, Scope, provide
 from ditto_application.queries.source import SourceDataPort
+from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.quality.protocols import (
     ComparisonStoreProtocol,
@@ -26,8 +27,8 @@ from ditto_data.quality.protocols import (
 )
 from ditto_data.services.source_accessor import SourceAccessor
 from ditto_data.sources.fuyao.source import FuyaoSource
-from ditto_data.state.control_store import DQAnomalyInput, StateControlStore
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import ReferenceReaderPort
 from ditto_platform.foundation import logger
 
 __all__ = [
@@ -92,10 +93,10 @@ class LakeFinancialReconcileContext:
     def __init__(
         self,
         lake_query: LakeQueryService,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
     ) -> None:
         self._lake = lake_query
-        self._store = control_store
+        self._store = reference_store
 
     def latest_statements(
         self, dataset: str, as_of: str, tickers: list[str] | None = None
@@ -140,8 +141,8 @@ class LakeFinancialReconcileContext:
 class LakeComparisonStore:
     """Persist cross-source reconciliation anomalies into Tier 2 ``dq_anomalies``."""
 
-    def __init__(self, control_store: StateControlStore) -> None:
-        self._store = control_store
+    def __init__(self, catalog_store: LakeCatalogStore) -> None:
+        self._store = catalog_store
 
     def write_comparison(
         self,
@@ -168,8 +169,8 @@ class LakeComparisonStore:
 class LakeInstrumentStore:
     """Enrich frames with ``ticker`` from Tier 2 ``instrument_master``."""
 
-    def __init__(self, control_store: StateControlStore) -> None:
-        self._store = control_store
+    def __init__(self, reference_store: ReferenceReaderPort) -> None:
+        self._store = reference_store
 
     def enrich_with_ticker(self, df: pl.DataFrame) -> pl.DataFrame:
         """Attach ``ticker`` column via ``instrument_id`` lookup."""
@@ -247,26 +248,26 @@ class ProtocolAdapterProvider(Provider):
     def financial_reconcile_context(
         self,
         lake_query: LakeQueryService,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
     ) -> FinancialReconcileContextProtocol:
         """财务对账主源上下文（Tier 1 Lake）."""
-        return LakeFinancialReconcileContext(lake_query, control_store)
+        return LakeFinancialReconcileContext(lake_query, reference_store)
 
     @provide
     def comparison_store_protocol(
         self,
-        control_store: StateControlStore,
+        catalog_store: LakeCatalogStore,
     ) -> ComparisonStoreProtocol:
-        """对账结果持久化协议 → Tier 2 StateControlStore."""
-        return LakeComparisonStore(control_store)
+        """对账结果持久化协议 → LakeCatalogStore."""
+        return LakeComparisonStore(catalog_store)
 
     @provide
     def instrument_store_protocol(
         self,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
     ) -> InstrumentStoreProtocol:
-        """证券代码补充协议 → Tier 2 StateControlStore."""
-        return LakeInstrumentStore(control_store)
+        """证券代码补充协议 → ReferenceReaderPort."""
+        return LakeInstrumentStore(reference_store)
 
     @provide
     def source_data_port(self, accessor: SourceAccessor) -> SourceDataPort:

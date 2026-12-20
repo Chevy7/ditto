@@ -7,7 +7,7 @@ from typing import Any, TypedDict, Unpack, cast
 
 import pytest
 from ditto_strategy.models import StrategySpecRecord
-from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
+from ditto_strategy.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
 from pytest_mock import MockerFixture

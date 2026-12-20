@@ -10,10 +10,14 @@ from ditto_application.commands.account_ledger import (
     CreateAccountHandler,
     ManualAccountCommandHandler,
 )
-from ditto_application.providers_account_ledger import AppAccountLedgerProvider
+from ditto_application.providers.account_ledger import AppAccountLedgerProvider
 from ditto_application.queries.account_ledger import AccountLedgerQuery
 from ditto_execution.di import ExecutionStorageProvider
-from ditto_platform.foundation import SQLitePool
+from ditto_platform.foundation import (
+    LegacyCompatDatabase,
+    SQLitePool,
+    WorkstationDatabase,
+)
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 
 
@@ -31,6 +35,14 @@ class _TestSqliteProvider(Provider):
             yield pool
         finally:
             pool.close_all()
+
+    @provide
+    def workstation_database(self, sqlite_pool: SQLitePool) -> WorkstationDatabase:
+        return WorkstationDatabase(sqlite_pool)
+
+    @provide
+    def legacy_compat_database(self, sqlite_pool: SQLitePool) -> LegacyCompatDatabase:
+        return LegacyCompatDatabase(sqlite_pool)
 
 
 def test_account_ledger_port_and_application_handlers_share_one_lifetime(

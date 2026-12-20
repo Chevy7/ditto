@@ -8,7 +8,7 @@ from ditto_application.commands import (
     CommandHandler,
     IngestRangeCommand,
 )
-from ditto_application.contracts import IngestDateCommand
+from ditto_application.contracts.core import IngestDateCommand
 
 
 class TestIngestDateCommand:

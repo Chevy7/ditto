@@ -9,7 +9,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import cast
 
-import ditto_apps.models.markets_v2 as markets_v2_models
+import ditto_apps.models.markets as markets_v2_models
 import polars as pl
 import pytest
 from dishka import Provider, Scope, make_async_container, provide
@@ -17,31 +17,29 @@ from dishka.integrations.fastapi import setup_dishka
 from ditto_application.queries.instrument_risk_profile import (
     InstrumentRiskProfileQueryService,
 )
-from ditto_application.queries.markets_v2 import MarketsV2QueryService
+from ditto_application.queries.markets import MarketsQueryFacade
 from ditto_application.queries.today_summary import (
     MacroSentimentPulseView,
     MarketBreadthView,
     TodaySummaryQueryService,
 )
-from ditto_apps.api.routes import instrument_risk, markets_v2, today
+from ditto_apps.api.routes import instrument_risk, markets, today
 from ditto_apps.middleware import configure_exception_handlers
-from ditto_apps.models.markets_v2 import (
+from ditto_apps.models.markets import (
     ETFRotationGroupResponse,
     ETFRotationItemResponse,
     ETFRotationResponse,
 )
-from ditto_apps.models.today_v2 import TodayStrategySignalItem, TodaySummaryResponse
+from ditto_apps.models.today import TodayStrategySignalItem, TodaySummaryResponse
+from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import (
-    DQAnomalyInput,
-    InstrumentMasterRow,
-    StateControlStore,
-)
+from ditto_data.reference.store import ReferenceStore
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEvent,
@@ -124,23 +122,25 @@ class _MemoryJournal:
 
 
 def _seed_app(tmp_path: Path) -> FastAPI:
-    store = StateControlStore(tmp_path / "state")
+    state_root = tmp_path / "state"
+    ref_store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
     days: list[tuple[date, bool]] = []
     curr = date(2026, 5, 1)
     while curr <= date(2026, 6, 15):
         days.append((curr, curr.weekday() < 5))
         curr += timedelta(days=1)
-    store.upsert_trading_calendar("SSE", days)
+    ref_store.upsert_trading_calendar("SSE", days)
 
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    lake_query = LakeQueryService(cache=cache, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    lake_query = LakeQueryService(cache=cache, reference_store=ref_store)
 
     d1, d2, d3 = date(2026, 6, 1), date(2026, 6, 2), date(2026, 6, 3)
 
-    store.upsert_instruments(
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 100001, "000001.SZ", "000001", "平安银行", "stock", "SZSE"
@@ -163,7 +163,7 @@ def _seed_app(tmp_path: Path) -> FastAPI:
                 "SSE",
                 etf_category="broad_equity",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=0,
             ),
         ]
@@ -346,7 +346,7 @@ def _seed_app(tmp_path: Path) -> FastAPI:
             }
         ),
     )
-    store.record_dq_anomaly(
+    cat_store.record_dq_anomaly(
         DQAnomalyInput(
             dataset_key="eq_bars_daily",
             trade_date=d2,
@@ -455,16 +455,19 @@ def _seed_app(tmp_path: Path) -> FastAPI:
 
     today_svc = TodaySummaryQueryService(
         lake_query=lake_query,
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         account_journal=journal,
     )
-    markets_svc = MarketsV2QueryService(
+    markets_svc = MarketsQueryFacade(
         lake_query=lake_query,
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
     )
     risk_svc = InstrumentRiskProfileQueryService(
         lake_query=lake_query,
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
     )
 
     class _TestProvider(Provider):
@@ -475,7 +478,7 @@ def _seed_app(tmp_path: Path) -> FastAPI:
             return today_svc
 
         @provide
-        def provide_markets(self) -> MarketsV2QueryService:
+        def provide_markets(self) -> MarketsQueryFacade:
             return markets_svc
 
         @provide
@@ -485,7 +488,7 @@ def _seed_app(tmp_path: Path) -> FastAPI:
     app = FastAPI()
     configure_exception_handlers(app)
     app.include_router(today.router, prefix="/api/v1")
-    app.include_router(markets_v2.router, prefix="/api/v1")
+    app.include_router(markets.router, prefix="/api/v1")
     app.include_router(instrument_risk.router, prefix="/api/v1")
     setup_dishka(make_async_container(_TestProvider()), app)
     return app

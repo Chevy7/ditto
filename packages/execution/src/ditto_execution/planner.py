@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 from typing import Protocol
 
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.microstructure import normalize_board
 from ditto_kernel.order import OrderSide, OrderType
 from ditto_kernel.tracing import traced
 from ditto_kernel.trading import (
@@ -180,7 +181,7 @@ class SimpleExecutionPlanner:
             if (
                 order.order_type is OrderType.MARKET
                 and rule
-                and rule[0].board_segment == "beijing"
+                and normalize_board(rule[0].board_segment) == "bse"
             ):
                 snapshot = market.get(order.instrument_id)
                 if snapshot is not None:

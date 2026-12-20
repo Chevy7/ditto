@@ -8,7 +8,7 @@ from typing import Protocol
 
 from ditto_data.models.ingestion import IngestionResult
 
-from ditto_application.contracts import IngestDateCommand
+from ditto_application.contracts.core import IngestDateCommand
 from ditto_application.exceptions import AppCommandError, AppProcessError
 
 __all__ = [

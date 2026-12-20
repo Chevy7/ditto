@@ -10,12 +10,12 @@ from zoneinfo import ZoneInfo
 import polars as pl
 from ditto_data.models import InstrumentIdRange
 from ditto_data.query.contracts import PITQueryContext
+from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_data.services.market_types import AdjType
 from ditto_features.technical_analysis.contracts import TechnicalBar
 from ditto_kernel.identity import InstrumentId
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
 
 __all__ = [
     "AdjustmentFactor",
@@ -157,7 +157,7 @@ class PublishedTechnicalAnalysisSource:
         return tuple(bars)
 
     def _resolve_asset_class(self, instrument_id: int) -> Literal["stock", "etf"]:
-        master = self._lake_market.control_store.get_instrument(instrument_id)
+        master = self._lake_market.reference_store.get_instrument(instrument_id)
         if master is not None:
             return "etf" if master.asset_class == "etf" else "stock"
         try:

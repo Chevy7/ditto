@@ -7,8 +7,8 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from ditto_application.exceptions import AppProcessError
-from ditto_application.processes.execution._lake_backtest_provider import (
+from ditto_backtest.errors import BacktestError
+from ditto_backtest.lake_provider import (
     assert_lake_version_usable,
     load_lake_cash_dividends,
 )
@@ -28,8 +28,8 @@ def test_load_lake_cash_dividends_filters_implemented_and_deduplicates_latest_an
 ) -> None:
     """Proposals are ignored and duplicate implemented rows keep latest ann_date."""
     fx = build_lake_fixture(tmp_path)
-    seed_weekday_calendar(fx.store, date(2026, 3, 1), date(2026, 6, 30))
-    seed_instruments(fx.store, [100001], asset_class="stock")
+    seed_weekday_calendar(fx.reference_store, date(2026, 3, 1), date(2026, 6, 30))
+    seed_instruments(fx.reference_store, [100001], asset_class="stock")
 
     ex_d = date(2026, 5, 20)
     rec_d = date(2026, 5, 19)
@@ -95,8 +95,8 @@ def test_assert_lake_version_usable_rejects_both_directions_of_generation_drift(
 ) -> None:
     """In-place mutable Lake partitions must fail closed on any gen != pinned_gen."""
     fx = build_lake_fixture(tmp_path)
-    seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 1, 15))
-    seed_instruments(fx.store, [1], asset_class="stock")
+    seed_weekday_calendar(fx.reference_store, date(2026, 1, 1), date(2026, 1, 15))
+    seed_instruments(fx.reference_store, [1], asset_class="stock")
 
     write_equity_bars(
         fx.writer,
@@ -108,7 +108,7 @@ def test_assert_lake_version_usable_rejects_both_directions_of_generation_drift(
     assert assert_lake_version_usable(fx.lake_market, gen1) == ("eq_bars_daily", 1)
 
     # Future pinned generation (> current) -> fail closed
-    with pytest.raises(AppProcessError, match="drifted"):
+    with pytest.raises(BacktestError, match="drifted"):
         assert_lake_version_usable(fx.lake_market, "lake-v2:eq_bars_daily:gen-99")
 
     # Overwrite in place -> advances current_gen to 2; gen-1 pin MUST now fail closed!
@@ -121,7 +121,7 @@ def test_assert_lake_version_usable_rejects_both_directions_of_generation_drift(
     gen2 = fx.lake_market.version_id("eq_bars_daily")
     assert gen2 == "lake-v2:eq_bars_daily:gen-2"
     assert assert_lake_version_usable(fx.lake_market, gen2) == ("eq_bars_daily", 2)
-    with pytest.raises(AppProcessError, match="drifted"):
+    with pytest.raises(BacktestError, match="drifted"):
         assert_lake_version_usable(fx.lake_market, gen1)
 
 
@@ -133,14 +133,14 @@ def test_fundamental_snapshot_handles_holiday_announcements_without_lookahead(
     """Holiday announcement is visible on next open; later holiday day never leaks."""
     from datetime import timedelta
 
-    from ditto_application.processes.execution._lake_backtest_provider import (
+    from ditto_backtest.lake_provider import (
         LakeBacktestDataProvider,
     )
     from ditto_kernel.identity import InstrumentId
 
     fx = build_lake_fixture(tmp_path, name="fund_pit")
     all_days = [date(2026, 10, 1) + timedelta(days=i) for i in range(30)]
-    fx.store.upsert_trading_calendar(
+    fx.reference_store.upsert_trading_calendar(
         "SSE",
         [
             (d, d.weekday() < 5 and not (date(2026, 10, 1) <= d <= date(2026, 10, 7)))
@@ -148,7 +148,7 @@ def test_fundamental_snapshot_handles_holiday_announcements_without_lookahead(
         ],
     )
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [100001],
         asset_class="stock",
         ts_codes={100001: "000001.SZ"},
@@ -227,9 +227,9 @@ def test_load_lake_cash_dividends_applies_bonus_share_tax_and_listing_date(
 ) -> None:
     """Bonus shares (stk_bo_rate) are taxable at face value; stk_co_rate is exempt."""
     fx = build_lake_fixture(tmp_path, name="bonus_div")
-    seed_weekday_calendar(fx.store, date(2014, 1, 1), date(2014, 2, 28))
+    seed_weekday_calendar(fx.reference_store, date(2014, 1, 1), date(2014, 2, 28))
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [100001],
         asset_class="stock",
         ts_codes={100001: "600000.SH"},
@@ -282,7 +282,7 @@ def test_load_lake_etf_share_conversions_respects_fixture_precedence_and_pit(
     tmp_path: Path,
 ) -> None:
     """Fixture conversions override config JSON and exclude future announcements."""
-    from ditto_application.processes.execution._lake_backtest_provider import (
+    from ditto_backtest.lake_provider import (
         load_lake_etf_share_conversions,
     )
     from ditto_kernel.identity import InstrumentId
@@ -347,7 +347,7 @@ def test_provider_suspension_carry_marks_and_rule_descriptions_and_limits(
     tmp_path: Path,
 ) -> None:
     """Verify backward carry valuation, STAR/ETF dated rules, and limit conflicts."""
-    from ditto_application.processes.execution._lake_backtest_provider import (
+    from ditto_backtest.lake_provider import (
         LakeBacktestDataProvider,
         attach_ordinary_rule_descriptions,
         build_lake_etf_instrument_rules,
@@ -355,11 +355,11 @@ def test_provider_suspension_carry_marks_and_rule_descriptions_and_limits(
         build_lake_market_transform,
     )
     from ditto_data.provider import BarQuery
-    from ditto_data.state.control_store import InstrumentMasterRow
     from ditto_kernel.identity import InstrumentId
+    from ditto_kernel.reference import InstrumentMasterRow
 
     fx = build_lake_fixture(tmp_path, name="parity_rules")
-    seed_weekday_calendar(fx.store, date(2019, 6, 1), date(2020, 9, 1))
+    seed_weekday_calendar(fx.reference_store, date(2019, 6, 1), date(2020, 9, 1))
     star_row = InstrumentMasterRow(
         instrument_id=1006881,
         ts_code="688001.SH",
@@ -385,9 +385,9 @@ def test_provider_suspension_carry_marks_and_rule_descriptions_and_limits(
         is_active=True,
         etf_category="bond",
         settlement_cycle=0,
-        limit_pct=0.10,
+        price_limit_rate=0.10,
     )
-    fx.store.upsert_instruments([star_row, sse_etf])
+    fx.reference_store.upsert_instruments([star_row, sse_etf])
 
     # Seed 2019-07-22 (12.0), omit 07-23 (suspended), seed 07-29 (bad limit 13.2).
     write_equity_bars(

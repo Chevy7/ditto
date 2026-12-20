@@ -1,11 +1,10 @@
-"""Read PIT-visible ETF listings from Tier 2 StateControlStore under QueryClock."""
+"""Read PIT-visible ETF listings from ``ReferenceReaderPort`` under QueryClock."""
 
 from __future__ import annotations
 
 import polars as pl
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_kernel.query_clock import QueryClock
-
-from ditto_application.lake_market import LakeMarketReader
 
 __all__ = ["read_etf_listings"]
 
@@ -39,7 +38,7 @@ def read_etf_listings(
     ``list_date <= clock.as_of_date`` and active listing status at ``clock``.
     """
     as_of = clock.as_of_date
-    rows = lake_market.control_store.list_instruments(asset_class="etf")
+    rows = lake_market.reference_store.list_instruments(asset_class="etf")
     version_id = lake_market.version_id("etf_bars_nav_daily")
     records = [
         {
@@ -54,7 +53,7 @@ def read_etf_listings(
             "is_active": row.delist_date is None or row.delist_date > as_of,
             "etf_category": row.etf_category,
             "settlement_cycle": row.settlement_cycle,
-            "limit_pct": row.limit_pct,
+            "limit_pct": row.price_limit_rate,
             "nav_lag_days": row.nav_lag_days,
             "data_version_id": version_id,
         }

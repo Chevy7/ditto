@@ -16,12 +16,13 @@ def sqlite_memory_pool() -> Generator[SQLitePool]:
     """
     schema_path = (
         Path(__file__).resolve().parents[6]
-        / "packages"
-        / "data"
+        / "apps"
+        / "backend"
         / "src"
-        / "ditto_data"
-        / "scripts"
-        / "schema.sql"
+        / "ditto_apps"
+        / "registry"
+        / "infra"
+        / "workstation_v5_schema.sql"
     )
     pool = SQLitePool(":memory:", schema_path=schema_path)
     pool.init_schema()

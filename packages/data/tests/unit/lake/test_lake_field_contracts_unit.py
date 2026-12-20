@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import polars as pl
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.contracts import (
     LAKE_FIELD_CONTRACTS,
     LakeFieldContract,
@@ -17,7 +18,6 @@ from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import LAKE_SCHEMAS, empty_lake_frame
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import StateControlStore
 
 EXPECTED_27_DATASETS: frozenset[str] = frozenset(
     {
@@ -205,8 +205,8 @@ def test_parquet_writer_stamps_lineage_metadata_for_all_27_tables(
     tmp_path: Path,
 ) -> None:
     lake_root = tmp_path / "lake"
-    store = StateControlStore(tmp_path)
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    store = LakeCatalogStore(tmp_path)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=store)
     reader = LakePartitionReader(lake_root=lake_root)
 
     for dataset_key, spec in LAKE_DATASET_SPECS.items():

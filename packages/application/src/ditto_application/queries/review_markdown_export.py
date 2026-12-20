@@ -8,6 +8,12 @@ from datetime import date
 
 from ditto_portfolio.account_projection import is_consolidated_manual_account_id
 
+from ditto_application.contracts.review_cockpit import (
+    AppTagExpectancyRow,
+    IntradayTcaBucketLike,
+    IntradayTcaLoaderPort,
+    IntradayTcaReportLike,
+)
 from ditto_application.exceptions import AppError
 from ditto_application.queries.live_backtest_drift import (
     LiveBacktestDriftQueryService,
@@ -16,12 +22,6 @@ from ditto_application.queries.live_backtest_drift import (
 from ditto_application.queries.review_cockpit import (
     ReviewCockpitQueryService,
     ReviewCockpitView,
-)
-from ditto_application.review_cockpit_contracts import (
-    AppTagExpectancyRow,
-    IntradayTcaBucketLike,
-    IntradayTcaLoaderPort,
-    IntradayTcaReportLike,
 )
 
 __all__ = [

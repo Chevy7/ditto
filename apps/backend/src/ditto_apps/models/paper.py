@@ -6,7 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal, Self
 
-from ditto_application.paper_contracts import PaperExecutionInfo
+from ditto_application.contracts.paper import PaperExecutionInfo
 from ditto_kernel.identity import InstrumentId
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 

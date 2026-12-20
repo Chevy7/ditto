@@ -15,7 +15,7 @@ from typing import ClassVar
 import orjson
 import polars as pl
 import pytest
-from ditto_application.exceptions import AppProcessError
+from ditto_backtest.errors import BacktestError
 from ditto_backtest.manifest import RunManifest, RunMode
 from ditto_backtest.statistics import (
     AggregatedTradeStatistics,
@@ -143,7 +143,7 @@ class TestPeriodFormat:
 
     def test_period_is_dict_not_list(self) -> None:
         """序列化后 period 应为 dict，replay 按 .get('start') 读取."""
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_report,
         )
 
@@ -160,7 +160,7 @@ class TestPeriodFormat:
 
     def test_period_dict_keys_match_tuple(self) -> None:
         """period dict 的 start/end 应与 report.period 元组对应."""
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_report,
         )
 
@@ -182,7 +182,7 @@ class TestRebalanceFreq:
 
     def test_rebalance_freq_present(self) -> None:
         """序列化后 JSON 应包含 rebalance_freq 字段."""
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_report,
         )
 
@@ -194,7 +194,7 @@ class TestRebalanceFreq:
 
     def test_rebalance_freq_default_daily(self) -> None:
         """默认 rebalance_freq 应为 'daily'."""
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_report,
         )
 
@@ -210,7 +210,7 @@ class TestPitPolicyReporting:
 
     def test_report_includes_pit_policy_from_manifest(self) -> None:
         """When a manifest is available, report JSON mirrors its PIT policy."""
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_report,
         )
 
@@ -282,7 +282,7 @@ class TestEngineVersionReporting:
         )
 
     def test_report_carries_the_manifest_engine_version(self) -> None:
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_report,
         )
 
@@ -294,7 +294,7 @@ class TestEngineVersionReporting:
 
     def test_unversioned_and_manifest_free_reports_read_null(self) -> None:
         """旧清单不带版本时记为空；没有清单的报告不写该键，响应读成空。"""
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_report,
         )
 
@@ -312,7 +312,7 @@ class TestFinalAccountStateReporting:
 
     def test_report_includes_final_account_state_payload(self) -> None:
         """When report has final account state, JSON contains stable payload."""
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_report,
         )
 
@@ -344,7 +344,7 @@ class TestResumeProvenanceReporting:
 
     def test_report_includes_resume_provenance_when_provided(self) -> None:
         """Resume child reports should say which checkpoint restored them."""
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_report,
         )
 
@@ -389,7 +389,7 @@ class TestNavSeries:
 
     def test_nav_series_present(self) -> None:
         """序列化后 JSON 应包含 nav_series 字段."""
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_report,
         )
 
@@ -401,7 +401,7 @@ class TestNavSeries:
 
     def test_nav_series_values_match_report(self) -> None:
         """nav_series 应只包含数值列表（不含日期）."""
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_report,
         )
 
@@ -419,7 +419,7 @@ class TestNavSeries:
 
     def test_nav_series_none_when_empty(self) -> None:
         """nav_series 为空时，JSON 中应为 None."""
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_report,
         )
 
@@ -440,7 +440,7 @@ class TestRoundTripCompatibility:
 
     def test_replay_can_extract_start_end_from_period(self) -> None:
         """replay._build_config 通过 period.get('start') 读取日期."""
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_report,
         )
 
@@ -458,7 +458,7 @@ class TestRoundTripCompatibility:
 
     def test_replay_can_extract_rebalance_freq(self) -> None:
         """replay._extract_rebalance_freq 通过 report.get('rebalance_freq') 读取."""
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_report,
         )
 
@@ -473,7 +473,7 @@ class TestRoundTripCompatibility:
 
     def test_replay_can_extract_nav_series(self) -> None:
         """replay._extract_nav 通过 report.get('nav_series') 读取."""
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_report,
         )
 
@@ -567,7 +567,7 @@ class TestSelectionEvidenceTables:
     def test_public_serializer_emits_exactly_five_empty_existing_tables(
         self,
     ) -> None:
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_selection_evidence,
         )
 
@@ -584,7 +584,7 @@ class TestSelectionEvidenceTables:
     def test_exposure_table_serializes_stock_rows_and_etf_not_applicable_sentinel(
         self,
     ) -> None:
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_selection_evidence,
         )
 
@@ -836,33 +836,33 @@ class TestSelectionEvidenceTables:
         field_name: str,
         poisoned_value: object,
     ) -> None:
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_selection_evidence,
         )
 
         log = self._single_event_log(event)
         object.__setattr__(event, field_name, poisoned_value)
 
-        with pytest.raises(AppProcessError) as exc_info:
+        with pytest.raises(BacktestError) as exc_info:
             serialize_selection_evidence("test-run-001", log)
 
         assert exc_info.value.details["reason"] == "invalid_selection_evidence_log"
 
     def test_public_serializer_rejects_poisoned_log_collections(self) -> None:
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_selection_evidence,
         )
 
         log = SelectionEvidenceLog()
         object.__setattr__(log, "selections", (object(),))
 
-        with pytest.raises(AppProcessError) as exc_info:
+        with pytest.raises(BacktestError) as exc_info:
             serialize_selection_evidence("test-run-001", log)
 
         assert exc_info.value.details["reason"] == "invalid_selection_evidence_log"
 
     def test_public_serializer_rebuilds_log_level_invariants(self) -> None:
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_selection_evidence,
         )
 
@@ -885,13 +885,13 @@ class TestSelectionEvidenceTables:
         )
         object.__setattr__(selection, "selected", True)
 
-        with pytest.raises(AppProcessError) as exc_info:
+        with pytest.raises(BacktestError) as exc_info:
             serialize_selection_evidence("test-run-001", log)
 
         assert exc_info.value.details["reason"] == "invalid_selection_evidence_log"
 
     def test_empty_evidence_log_emits_all_stable_empty_schemas(self) -> None:
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_report,
         )
 
@@ -906,7 +906,7 @@ class TestSelectionEvidenceTables:
             assert tables[table_name].schema == expected_schema
 
     def test_omitted_evidence_preserves_existing_table_surface(self) -> None:
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_report,
         )
 
@@ -916,7 +916,7 @@ class TestSelectionEvidenceTables:
         assert not (set(tables) & set(self._EXPECTED_SCHEMAS))
 
     def test_multi_day_evidence_serializes_trade_date_in_every_table(self) -> None:
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_report,
         )
 
@@ -982,7 +982,7 @@ class TestSelectionEvidenceTables:
     def test_populated_evidence_uses_stable_names_without_overwriting_report_tables(
         self,
     ) -> None:
-        from ditto_application.processes.execution.backtest_serialization import (
+        from ditto_backtest.serialization import (
             serialize_report,
         )
 

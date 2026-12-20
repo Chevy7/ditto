@@ -6,9 +6,8 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from ditto_application.account_review_contracts import AccountPeriodReviewReader
-from ditto_application.exceptions import AppCommandError
-from ditto_application.next_day_plan_contracts import (
+from ditto_application.contracts.account_review import AccountPeriodReviewReader
+from ditto_application.contracts.next_day_plan import (
     NextDayPlanFactory,
     NextDayPlanMaterial,
     NextDayPlanRecorder,
@@ -16,7 +15,8 @@ from ditto_application.next_day_plan_contracts import (
     NextDayPlanView,
     PlanClock,
 )
-from ditto_application.research_judgment_contracts import ResearchJudgmentReader
+from ditto_application.contracts.research_judgment import ResearchJudgmentReader
+from ditto_application.exceptions import AppCommandError
 
 __all__ = ["RecordNextDayPlan", "RecordNextDayPlanRequest"]
 

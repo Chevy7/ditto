@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
 import pytest
-from ditto_application.account_review_contracts import AccountPeriodReviewView
+from ditto_application.contracts.account_review import AccountPeriodReviewView
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.account_reviews import (
     AccountPeriodReviewQueryService,

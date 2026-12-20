@@ -17,8 +17,8 @@ from ditto_application.processes.risk.persistence import (
     RiskPersistenceConflict,
 )
 from ditto_application.processes.risk.projection_types import (
-    DailyDecisionV3Projection,
-    DailyDecisionV3ProjectionReader,
+    DailyDecisionProjection,
+    DailyDecisionProjectionReader,
     FactorRiskSection,
     PortfolioConstructionSection,
     ProvenanceSection,
@@ -42,27 +42,27 @@ CREATE TABLE IF NOT EXISTS risk_events (
     sleeve_id TEXT NOT NULL,
     event_sequence INTEGER NOT NULL,
     event_type TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
+    payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
     occurred_at TEXT NOT NULL,
     UNIQUE(account_id, sleeve_id, event_sequence)
-);
+) STRICT;
 CREATE TABLE IF NOT EXISTS risk_state_snapshots (
     snapshot_version INTEGER PRIMARY KEY AUTOINCREMENT,
     account_id TEXT NOT NULL,
     sleeve_id TEXT NOT NULL,
     event_sequence INTEGER NOT NULL,
-    snapshot_json TEXT NOT NULL,
+    snapshot_json TEXT NOT NULL CHECK (json_valid(snapshot_json)),
     UNIQUE(account_id, sleeve_id, event_sequence)
-);
+) STRICT;
 CREATE TABLE IF NOT EXISTS daily_risk_reports (
     report_id TEXT PRIMARY KEY,
     strategy_id TEXT NOT NULL,
     account_id TEXT NOT NULL,
     sleeve_id TEXT NOT NULL,
     trade_date TEXT NOT NULL,
-    projection_json TEXT NOT NULL,
+    projection_json TEXT NOT NULL CHECK (json_valid(projection_json)),
     created_at TEXT NOT NULL
-);
+) STRICT;
 CREATE INDEX IF NOT EXISTS idx_daily_risk_report_identity
 ON daily_risk_reports(strategy_id, trade_date, account_id, created_at, report_id);
 """
@@ -283,7 +283,7 @@ class SQLiteRiskPersistence:
         trade_date: str | None,
         account_id: str | None,
         sleeve_id: str | None,
-    ) -> DailyDecisionV3Projection | None:
+    ) -> DailyDecisionProjection | None:
         """Read the latest projection matching every provided identity field."""
         with self._borrow_connection() as connection:
             try:
@@ -323,12 +323,12 @@ class RiskPersistenceProvider(Provider):
     def daily_decision_v3_projection_reader(
         self,
         sqlite_pool: SQLitePool,
-    ) -> DailyDecisionV3ProjectionReader:
+    ) -> DailyDecisionProjectionReader:
         """Bind metadata SQLite pool without implicitly creating R4 schema."""
         return SQLiteRiskPersistence(sqlite_pool)
 
 
-def _projection_from_json(payload: str) -> DailyDecisionV3Projection:
+def _projection_from_json(payload: str) -> DailyDecisionProjection:
     data = _mapping(json.loads(payload))
     portfolio = _mapping(data["portfolio_construction"])
     tail = _mapping(data["tail_risk"])
@@ -336,7 +336,7 @@ def _projection_from_json(payload: str) -> DailyDecisionV3Projection:
     stress = _mapping(data["stress_tests"])
     reconciliation = _mapping(data["reconciliation"])
     provenance = _mapping(data["provenance"])
-    return DailyDecisionV3Projection(
+    return DailyDecisionProjection(
         portfolio_construction=PortfolioConstructionSection(
             status=_required_str(portfolio, "status"),
             mode=_optional_str(portfolio.get("mode")),

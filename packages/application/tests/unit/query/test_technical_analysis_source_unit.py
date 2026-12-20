@@ -9,11 +9,11 @@ from unittest.mock import MagicMock
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.technical_analysis_source import (
     PublishedTechnicalAnalysisSource,
 )
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_kernel.identity import InstrumentId
 from packages.application.tests.lake_v2_test_support import (
     build_lake_fixture,
@@ -45,8 +45,8 @@ def test_source_reads_only_exact_instrument_and_pit_visible_rows(
     tmp_path: Path,
 ) -> None:
     fx = build_lake_fixture(tmp_path)
-    seed_weekday_calendar(fx.store, date(2026, 9, 1), date(2026, 9, 10))
-    seed_instruments(fx.store, [1_000_001, 1_000_002], asset_class="stock")
+    seed_weekday_calendar(fx.reference_store, date(2026, 9, 1), date(2026, 9, 10))
+    seed_instruments(fx.reference_store, [1_000_001, 1_000_002], asset_class="stock")
     write_equity_bars(
         fx.writer,
         pl.DataFrame(
@@ -89,8 +89,8 @@ def test_source_routes_etf_instruments_and_respects_pre_open_cutoff(
     tmp_path: Path,
 ) -> None:
     fx = build_lake_fixture(tmp_path)
-    seed_weekday_calendar(fx.store, date(2026, 9, 1), date(2026, 9, 10))
-    seed_instruments(fx.store, [2_000_001], asset_class="etf")
+    seed_weekday_calendar(fx.reference_store, date(2026, 9, 1), date(2026, 9, 10))
+    seed_instruments(fx.reference_store, [2_000_001], asset_class="etf")
     write_etf_bars(
         fx.writer,
         pl.DataFrame(
@@ -120,8 +120,8 @@ def test_source_routes_etf_instruments_and_respects_pre_open_cutoff(
 @pytest.mark.pit
 def test_source_filters_window_and_skips_non_positive_ohlc(tmp_path: Path) -> None:
     fx = build_lake_fixture(tmp_path)
-    seed_weekday_calendar(fx.store, date(2026, 9, 1), date(2026, 9, 10))
-    seed_instruments(fx.store, [1_000_001], asset_class="stock")
+    seed_weekday_calendar(fx.reference_store, date(2026, 9, 1), date(2026, 9, 10))
+    seed_instruments(fx.reference_store, [1_000_001], asset_class="stock")
     write_equity_bars(
         fx.writer,
         pl.DataFrame(
@@ -153,7 +153,7 @@ def test_source_filters_window_and_skips_non_positive_ohlc(tmp_path: Path) -> No
 @pytest.mark.pit
 def test_source_wraps_lake_failure_as_app_query_error() -> None:
     lake_market = MagicMock(spec=LakeMarketReader)
-    lake_market.control_store.get_instrument.return_value = None
+    lake_market.reference_store.get_instrument.return_value = None
     lake_market.bars.side_effect = OSError("lake unreachable")
 
     with pytest.raises(AppQueryError, match="lake query failed"):

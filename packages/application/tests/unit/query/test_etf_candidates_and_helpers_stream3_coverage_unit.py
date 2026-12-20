@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
-from ditto_application.queries._lake_v2_helpers import (
+from ditto_application.queries._lake_helpers import (
     _coerce_dq_disposition,
     _coerce_dq_severity,
     _coerce_optional_date,
@@ -44,9 +44,10 @@ from ditto_application.queries.etf_candidates import (
     _sort_candidates,
     _tracking_units,
 )
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.services.metadata_service import MetadataService
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
 from packages.application.tests.lake_v2_test_support import (
     LakeV2Fixture,
@@ -75,8 +76,8 @@ def _setup_etf_env(
     tmp_path: Path, name: str = "etf_s3"
 ) -> tuple[ETFCandidateQuery, LakeV2Fixture, SQLitePool]:
     fx = build_lake_fixture(tmp_path, name=name)
-    seed_weekday_calendar(fx.store, date(2025, 4, 1), date(2026, 9, 30))
-    fx.store.upsert_instruments(
+    seed_weekday_calendar(fx.reference_store, date(2025, 4, 1), date(2026, 9, 30))
+    fx.reference_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=2_000_001,
@@ -89,7 +90,7 @@ def _setup_etf_env(
                 is_active=True,
                 etf_category="A股宽基",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             ),
             InstrumentMasterRow(
                 instrument_id=2_000_002,
@@ -102,7 +103,7 @@ def _setup_etf_env(
                 is_active=True,
                 etf_category="A股宽基",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             ),
             InstrumentMasterRow(
                 instrument_id=2_000_003,
@@ -120,7 +121,8 @@ def _setup_etf_env(
     )
     pool = SQLitePool(str(tmp_path / f"{name}_meta.sqlite"))
     metadata = MetadataService(
-        control_store=fx.store,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
         lake_query=fx.lake_query,
         sqlite_client=SQLiteClient(pool),
         cache=DataCache(),
@@ -234,16 +236,20 @@ def test_lake_helpers_scalar_date_and_unit_normalizers() -> None:
 def test_lake_helpers_clocks_dq_nav_limits_dates_and_fallback(tmp_path: Path) -> None:
     fx = build_lake_fixture(tmp_path, name="helpers_lake")
     d1, d2 = date(2026, 1, 5), date(2026, 6, 2)
-    seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 6, 10))
-    seed_instruments(fx.store, [1_000_001])
+    seed_weekday_calendar(fx.reference_store, date(2026, 1, 1), date(2026, 6, 10))
+    seed_instruments(fx.reference_store, [1_000_001])
 
-    assert get_instrument_master(fx.store, 1_000_001) is not None
-    assert len(load_instrument_master(fx.store, instrument_ids=[1_000_001])) == 1
+    assert get_instrument_master(fx.reference_store, 1_000_001) is not None
+    assert (
+        len(load_instrument_master(fx.reference_store, instrument_ids=[1_000_001])) == 1
+    )
 
-    assert resolve_default_clock(fx.store, ("eq_bars_daily",), clock=None) is None
+    assert (
+        resolve_default_clock(fx.catalog_store, ("eq_bars_daily",), clock=None) is None
+    )
     assert (
         resolve_latest_watermark_clock(
-            fx.store, ("eq_bars_daily", "etf_bars_nav_daily"), clock=None
+            fx.catalog_store, ("eq_bars_daily", "etf_bars_nav_daily"), clock=None
         )
         is None
     )
@@ -260,14 +266,18 @@ def test_lake_helpers_clocks_dq_nav_limits_dates_and_fallback(tmp_path: Path) ->
         ),
     )
     assert resolve_default_clock(
-        fx.store, ("missing_ds", "eq_bars_daily"), clock=None
+        fx.catalog_store, ("missing_ds", "eq_bars_daily"), clock=None
     ) == QueryClock.post_close(d1)
     assert resolve_latest_watermark_clock(
-        fx.store, ("eq_bars_daily", "etf_bars_nav_daily", "missing_ds"), clock=None
+        fx.catalog_store,
+        ("eq_bars_daily", "etf_bars_nav_daily", "missing_ds"),
+        clock=None,
     ) == QueryClock.post_close(d2)
     explicit = QueryClock.pre_open(d2)
     assert (
-        resolve_latest_watermark_clock(fx.store, ("eq_bars_daily",), clock=explicit)
+        resolve_latest_watermark_clock(
+            fx.catalog_store, ("eq_bars_daily",), clock=explicit
+        )
         == explicit
     )
 
@@ -280,7 +290,7 @@ def test_lake_helpers_clocks_dq_nav_limits_dates_and_fallback(tmp_path: Path) ->
     assert fallback_df.height == 1
 
     # DQ anomalies: PRE_OPEN hides same-day, POST_CLOSE hides future, bad ids skipped
-    stub_store = MagicMock(spec=StateControlStore)
+    stub_store = MagicMock(spec=LakeCatalogStore)
     stub_store.list_instrument_dq_anomalies.return_value = [
         {
             "anomaly_id": 1,

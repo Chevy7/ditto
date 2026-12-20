@@ -7,13 +7,15 @@ import tempfile
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Final
 from urllib.parse import urlsplit
 
 from ditto_platform.foundation import Environment
+
+from ditto_apps.errors import AppsError
 
 __all__ = [
     "DEFAULT_WORKSTATION_PORT",
@@ -24,10 +26,12 @@ __all__ = [
     "RuntimePaths",
     "configured_cache_root",
     "configured_config_root",
+    "configured_data_root",
     "configured_state_root",
     "evaluate_runtime_readiness",
     "load_runtime_paths",
     "margin_first_fetch_effective_on",
+    "override_data_root",
     "override_state_root",
     "resolve_cors_origins",
     "resolve_runtime_paths",
@@ -44,6 +48,10 @@ _STATE_ROOT_OVERRIDE: ContextVar[Path | None] = ContextVar(
     "ditto_state_root_override",
     default=None,
 )
+_DATA_ROOT_OVERRIDE: ContextVar[Path | None] = ContextVar(
+    "ditto_data_root_override",
+    default=None,
+)
 
 _DEFAULT_CORS_ORIGINS = (
     "http://127.0.0.1:5173",
@@ -51,7 +59,7 @@ _DEFAULT_CORS_ORIGINS = (
 )
 
 
-class RuntimeConfigurationError(RuntimeError):
+class RuntimeConfigurationError(AppsError):
     """Raised when the deployment runtime path contract is incomplete."""
 
 
@@ -62,6 +70,12 @@ class RuntimePaths:
     config_root: Path
     state_root: Path
     cache_root: Path
+    data_root: Path = field(default_factory=Path)
+
+    def __post_init__(self) -> None:
+        """Default ``data_root`` to ``state_root`` when not explicitly provided."""
+        if not self.data_root.parts:
+            object.__setattr__(self, "data_root", self.state_root)
 
     @property
     def intraday_cache_root(self) -> Path:
@@ -104,11 +118,14 @@ def resolve_runtime_paths(
     values = os.environ if environ is None else environ
     config_root = _configured_path(values, "DITTO_CONFIG_ROOT")
     cache_root = _configured_path(values, "DITTO_CACHE_ROOT")
+    explicit_data_root = configured_data_root(environ)
 
     if fallback is not None and environment is not Environment.PRODUCTION:
         config_root = config_root or fallback.config_root
         state_root = state_root or fallback.state_root
         cache_root = cache_root or fallback.cache_root
+        if explicit_data_root is None and fallback.data_root != fallback.state_root:
+            explicit_data_root = fallback.data_root
 
     missing: list[str] = []
     if config_root is None:
@@ -121,19 +138,21 @@ def resolve_runtime_paths(
         names = ", ".join(missing)
         raise RuntimeConfigurationError(f"Missing required runtime path(s): {names}")
 
-    resolved = RuntimePaths(
-        config_root=config_root,
-        state_root=state_root,
-        cache_root=cache_root,
-    )
+    data_root = explicit_data_root if explicit_data_root is not None else state_root
     for name, path in (
-        ("DITTO_CONFIG_ROOT", resolved.config_root),
-        ("DITTO_STATE_ROOT", resolved.state_root),
-        ("DITTO_CACHE_ROOT", resolved.cache_root),
+        ("DITTO_CONFIG_ROOT", config_root),
+        ("DITTO_STATE_ROOT", state_root),
+        ("DITTO_CACHE_ROOT", cache_root),
+        ("DITTO_DATA_ROOT", data_root),
     ):
         if not path.is_absolute():
             raise RuntimeConfigurationError(f"{name} must be an absolute path")
-    return resolved
+    return RuntimePaths(
+        config_root=config_root,
+        state_root=state_root,
+        cache_root=cache_root,
+        data_root=data_root,
+    )
 
 
 def configured_cache_root() -> Path | None:
@@ -158,6 +177,30 @@ def override_state_root(state_root: Path | str) -> Generator[Path]:
         yield resolved
     finally:
         _STATE_ROOT_OVERRIDE.reset(token)
+
+
+@contextmanager
+def override_data_root(data_root: Path | str) -> Generator[Path]:
+    """Scope a thread/task-local Parquet data root override without mutating env."""
+    resolved = Path(data_root).expanduser().resolve(strict=False)
+    token = _DATA_ROOT_OVERRIDE.set(resolved)
+    try:
+        yield resolved
+    finally:
+        _DATA_ROOT_OVERRIDE.reset(token)
+
+
+def configured_data_root(
+    environ: Mapping[str, str] | None = None,
+) -> Path | None:
+    """Return explicit Parquet data root (``DITTO_DATA_ROOT`` / ``DATA_ROOT``)."""
+    if environ is None and (override := _DATA_ROOT_OVERRIDE.get()) is not None:
+        return override
+    values = os.environ if environ is None else environ
+    for name in ("DITTO_DATA_ROOT", "DATA_ROOT"):
+        if configured := _configured_path(values, name):
+            return configured
+    return None
 
 
 def configured_state_root(
@@ -325,6 +368,8 @@ def evaluate_runtime_readiness(
     checks["config_root"] = _check_directory(paths.config_root, writable=False)
     checks["state_root"] = _check_directory(paths.state_root, writable=True)
     checks["cache_root"] = _check_directory(paths.cache_root, writable=True)
+    if paths.data_root != paths.state_root:
+        checks["data_root"] = _check_directory(paths.data_root, writable=True)
     return checks
 
 

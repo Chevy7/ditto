@@ -145,7 +145,7 @@ def test_load_watchlist_targets_prefers_sqlite_watchlist_items_before_plans() ->
     from unittest.mock import MagicMock
 
     from ditto_apps.registry.infra.intraday import _load_watchlist_targets
-    from ditto_data.state.control_store import InstrumentMasterRow
+    from ditto_kernel.reference import InstrumentMasterRow
 
     instruments = {
         603501: InstrumentMasterRow(

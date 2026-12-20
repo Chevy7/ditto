@@ -6,8 +6,17 @@ from datetime import UTC, datetime
 from typing import cast
 
 from dishka import Provider, Scope, provide
-from ditto_analysis.research.judgments import ResearchJudgment
-from ditto_analysis.storage.sqlite.research import SQLiteResearchJudgmentStore
+from ditto_analysis.research.judgments import (
+    ResearchJudgment,
+    ResearchJudgmentStorePort,
+)
+from ditto_application.contracts.research_judgment import (
+    ResearchJudgmentFactory,
+    ResearchJudgmentMaterial,
+    ResearchJudgmentReader,
+    ResearchJudgmentRecorder,
+    ResearchJudgmentView,
+)
 from ditto_application.processes.research.record_research_judgment import (
     JudgmentStrategyVersionReader,
     RecordResearchJudgment,
@@ -16,13 +25,6 @@ from ditto_application.queries.research_judgments import (
     ResearchJudgmentQueryService,
 )
 from ditto_application.queries.strategy import StrategyQueryFacade
-from ditto_application.research_judgment_contracts import (
-    ResearchJudgmentFactory,
-    ResearchJudgmentMaterial,
-    ResearchJudgmentReader,
-    ResearchJudgmentRecorder,
-    ResearchJudgmentView,
-)
 
 __all__ = [
     "AnalysisResearchJudgmentFactory",
@@ -52,7 +54,7 @@ class AnalysisResearchJudgmentFactory:
 class AnalysisResearchJudgmentStoreAdapter:
     """Bind the Analysis store to the application-owned persistence ports."""
 
-    def __init__(self, store: SQLiteResearchJudgmentStore) -> None:
+    def __init__(self, store: ResearchJudgmentStorePort) -> None:
         self._store = store
 
     def save(self, judgment: ResearchJudgmentView) -> ResearchJudgmentView:
@@ -80,14 +82,14 @@ class ResearchJudgmentCompositionProvider(Provider):
 
     @provide
     def research_judgment_recorder(
-        self, store: SQLiteResearchJudgmentStore
+        self, store: ResearchJudgmentStorePort
     ) -> ResearchJudgmentRecorder:
         """Bind append-only persistence to the application write port."""
         return AnalysisResearchJudgmentStoreAdapter(store)
 
     @provide
     def research_judgment_reader(
-        self, store: SQLiteResearchJudgmentStore
+        self, store: ResearchJudgmentStorePort
     ) -> ResearchJudgmentReader:
         """Bind exact judgment reads to the application read port."""
         return AnalysisResearchJudgmentStoreAdapter(store)

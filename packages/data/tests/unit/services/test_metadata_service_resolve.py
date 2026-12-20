@@ -7,21 +7,23 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.errors import IdentifierNotFoundError
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.metadata_service import MetadataService
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel import AmbiguousTickerError
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 @pytest.fixture
-def control_store(tmp_path: Path) -> StateControlStore:
-    """Create a real tmp StateControlStore seeded with test instruments."""
-    store = StateControlStore(tmp_path / "state")
+def reference_store(tmp_path: Path) -> ReferenceStore:
+    """Create a real tmp ReferenceStore seeded with test instruments."""
+    store = ReferenceStore(tmp_path / "state")
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -50,9 +52,9 @@ def control_store(tmp_path: Path) -> StateControlStore:
 
 
 @pytest.fixture
-def service(control_store: StateControlStore) -> MetadataService:
-    """Build MetadataService backed by real StateControlStore."""
-    return MetadataService(control_store=control_store)
+def service(reference_store: ReferenceStore) -> MetadataService:
+    """Build MetadataService backed by real ReferenceStore."""
+    return MetadataService(reference_store=reference_store)
 
 
 @pytest.mark.unit
@@ -93,11 +95,11 @@ class TestResolveSourceTicker:
 
     def test_resolve_by_ticker_ambiguous_raises_error(
         self,
-        control_store: StateControlStore,
+        reference_store: ReferenceStore,
         service: MetadataService,
     ) -> None:
         """歧义 ticker 应抛出 AmbiguousTickerError."""
-        control_store.upsert_instruments(
+        reference_store.upsert_instruments(
             [
                 InstrumentMasterRow(
                     instrument_id=1_000_099,
@@ -161,13 +163,15 @@ def test_find_industries_reads_canonical_ref_industry_member_columns(
     tmp_path: Path,
 ) -> None:
     """Correctness #24: find_industries selects industry_code and industry_name."""
-    store = StateControlStore(tmp_path / "state")
+    state_root = tmp_path / "state"
+    ref_store = ReferenceStore(state_root)
+    catalog_store = LakeCatalogStore(state_root)
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=catalog_store)
     reader = LakePartitionReader(lake_root=lake_root)
     query_svc = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=catalog_store),
+        reference_store=ref_store,
     )
     writer.write_partition(
         "ref_industry_membership_intervals",
@@ -184,7 +188,11 @@ def test_find_industries_reads_canonical_ref_industry_member_columns(
         ),
         partition_key="all",
     )
-    svc = MetadataService(control_store=store, lake_query=query_svc)
+    svc = MetadataService(
+        reference_store=ref_store,
+        catalog_store=catalog_store,
+        lake_query=query_svc,
+    )
     industries = svc.instrument.find_industries(
         clock=QueryClock.post_close(date(2026, 6, 1))
     )
@@ -200,7 +208,7 @@ def test_find_securities_handles_sparse_nullable_columns_beyond_100_rows(
     tmp_path: Path,
 ) -> None:
     """Regression: >100 rows with delist_date=None before row 105 must not crash."""
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
     rows: list[InstrumentMasterRow] = []
     for idx in range(1, 111):
         is_delisted = idx == 105
@@ -219,12 +227,12 @@ def test_find_securities_handles_sparse_nullable_columns_beyond_100_rows(
                 is_active=not is_delisted,
                 etf_category="broad_index" if is_etf else None,
                 settlement_cycle=1 if is_etf else None,
-                limit_pct=0.10 if is_etf else None,
+                price_limit_rate=0.10 if is_etf else None,
                 nav_lag_days=0 if is_etf else None,
             )
         )
     store.upsert_instruments(rows)
-    svc = MetadataService(control_store=store)
+    svc = MetadataService(reference_store=store)
 
     all_sec = svc.find_securities()
     assert all_sec.height == 110

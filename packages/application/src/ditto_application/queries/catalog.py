@@ -1,4 +1,4 @@
-"""DataCatalog query facade backed by DataCatalogReader + StateControlStore."""
+"""DataCatalog query facade backed by DataCatalogReader + LakeMarketReader."""
 
 from __future__ import annotations
 
@@ -12,11 +12,11 @@ from ditto_data.catalog import (
     DataCatalogReader,
     default_dataset_metadata,
 )
+from ditto_data.catalog.lake_catalog_store import DatasetWatermarkRow
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
-from ditto_data.state.control_store import DatasetWatermarkRow
+from ditto_data.services.lake_market import LakeMarketReader
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.catalog_source_health import (
     CatalogCoverageReason,
     CatalogFreshnessStatus,
@@ -135,7 +135,7 @@ class CatalogAsset:
 
 
 class CatalogQueryFacade:
-    """Read-only catalog & source-health facade backed by Tier 2 StateControlStore."""
+    """Read-only catalog & source-health facade backed by LakeMarketReader."""
 
     def __init__(
         self,
@@ -184,7 +184,7 @@ class CatalogQueryFacade:
             wm_day = self._lake_market.latest_business_date("eq_bars_daily")
             if wm_day is not None:
                 return wm_day.isoformat()
-            _min_d, max_d = self._lake_market.control_store.calendar_bounds()
+            _min_d, max_d = self._lake_market.reference_store.calendar_bounds()
             if max_d is not None:
                 return max_d.isoformat()
         raise AppQueryError(
@@ -265,7 +265,7 @@ class CatalogQueryFacade:
         )
         lake_key = _resolve_lake_key(dataset_id)
         watermark = (
-            self._lake_market.control_store.get_watermark(lake_key)
+            self._lake_market.catalog_store.get_watermark(lake_key)
             if self._lake_market is not None and lake_key is not None
             else None
         )
@@ -325,7 +325,7 @@ class CatalogQueryFacade:
         if self._lake_market is None:
             return False
         try:
-            return not self._lake_market.control_store.is_trading_day(target_day)
+            return not self._lake_market.reference_store.is_trading_day(target_day)
         except LookupError:
             return False
 

@@ -9,30 +9,33 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import IngestionRunInput, LakeCatalogStore
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors import SourceFetchError
+from ditto_data.ingestion.fetchers.corporate_events import (
+    ShareFloatFetchOptions,
+    fetch_corp_equity_pledge_weekly_dates,
+    fetch_ref_dividend_range,
+    fetch_smart_share_float_range,
+)
+from ditto_data.ingestion.fetchers.equities import fetch_equity_daily_dates
+from ditto_data.ingestion.fetchers.equities_smart import fetch_smart_industry_flow_dates
+from ditto_data.ingestion.fetchers.financials import fetch_equity_financial_raw_year
+from ditto_data.ingestion.fetchers.financials_incremental import (
+    fetch_equity_financial_raw_window,
+)
 from ditto_data.lake.financial_ttm import deduplicate_financial_disclosures
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.services import lake_v2_runtime
-from ditto_data.services._lake_v2_extended_fetchers import (
-    fetch_equity_financial_raw_window,
-)
-from ditto_data.services._lake_v2_fetchers import (
-    fetch_corp_equity_pledge_weekly_dates,
-    fetch_equity_daily_dates,
-    fetch_equity_financial_raw_year,
-    fetch_ref_dividend_range,
-    fetch_smart_industry_flow_dates,
-    fetch_smart_share_float_range,
-)
+from ditto_data.reference.store import ReferenceStore
+from ditto_data.services import lake_runtime
 from ditto_data.sources.bond.cn_bond_yield import (
     CnBondYieldProvider,
     EmptyLakeBondCurveUnavailableError,
 )
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 class _StubClient:
@@ -53,7 +56,7 @@ class _StubClient:
         return [query_one(self, item) for item in items]
 
 
-def _seed_calendar(store: StateControlStore, start: date, end: date) -> None:
+def _seed_calendar(store: ReferenceStore, start: date, end: date) -> None:
     days: list[tuple[date, bool]] = []
     cur = start
     while cur <= end:
@@ -67,7 +70,7 @@ def test_local209_etf_basic_upsert_preserves_reits_and_b22_fails_closed(
     tmp_path: Path,
 ) -> None:
     """local-209 D1/D3 + B22: etf_basic keeps REITs; upstream errors raise."""
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
     # Pre-existing REIT outside etf_basic must remain intact after refresh!
     store.upsert_instruments(
         [
@@ -114,7 +117,7 @@ def test_local209_etf_basic_upsert_preserves_reits_and_b22_fails_closed(
         return pl.DataFrame()
 
     client = _StubClient(_handler)
-    rows = lake_v2_runtime._fetch_bootstrap_instruments(
+    rows = lake_runtime._fetch_bootstrap_instruments(
         store,
         DataSourceSettings(tushare_token="tok"),
         client=cast(TushareClient, client),
@@ -139,7 +142,7 @@ def test_local209_etf_basic_upsert_preserves_reits_and_b22_fails_closed(
         return pl.DataFrame()
 
     with pytest.raises(SourceFetchError, match="etf_basic down"):
-        lake_v2_runtime._fetch_bootstrap_instruments(
+        lake_runtime._fetch_bootstrap_instruments(
             store,
             DataSourceSettings(tushare_token="tok"),
             client=cast(TushareClient, _StubClient(_failing)),
@@ -151,8 +154,10 @@ def test_local209_bse_alias_sync_normalizes_old_codes_and_flags_unmapped(
     tmp_path: Path,
 ) -> None:
     """local-209 D1: bse_mapping aliases 43/83/87->920 without overriding master."""
-    store = StateControlStore(tmp_path / "state")
-    store.upsert_instruments(
+    state_root = tmp_path / "state"
+    ref_store = ReferenceStore(state_root)
+    catalog_store = LakeCatalogStore(state_root)
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=101,
@@ -213,11 +218,11 @@ def test_local209_bse_alias_sync_normalizes_old_codes_and_flags_unmapped(
         return pl.DataFrame()
 
     client = _StubClient(_bse_handler)
-    synced = lake_v2_runtime.sync_bse_code_aliases(
-        control_store=store, client=cast(TushareClient, client)
+    synced = lake_runtime.sync_bse_code_aliases(
+        reference_store=ref_store, client=cast(TushareClient, client)
     )
     assert synced == 1
-    alias_map = store.list_alias_map(source="tushare")
+    alias_map = ref_store.list_alias_map(source="tushare")
     assert alias_map == {"830799.BJ": "920799.BJ"}
     assert "833874.BJ" not in alias_map
 
@@ -225,7 +230,8 @@ def test_local209_bse_alias_sync_normalizes_old_codes_and_flags_unmapped(
     # 900901.SH (B-share) ignored; 609999.SH (unmapped A-share) logs DQ anomaly.
     df = fetch_ref_dividend_range(
         client=cast(TushareClient, client),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=catalog_store,
         target_date=date(2025, 5, 10),
         since=date(2025, 5, 10),
     )
@@ -235,7 +241,9 @@ def test_local209_bse_alias_sync_normalizes_old_codes_and_flags_unmapped(
         (101, "920799.BJ"),
         (102, "833874.BJ"),
     ]
-    anomalies = store.list_dq_anomalies(dataset_key="corp_dividend_events", limit=10)
+    anomalies = catalog_store.list_dq_anomalies(
+        dataset_key="corp_dividend_events", limit=10
+    )
     assert len(anomalies) == 1
     assert anomalies[0].rule_code == "UNMAPPED_TS_CODE_DROPPED"
     assert "609999.SH" in anomalies[0].reason
@@ -247,7 +255,7 @@ def test_probe_fixes_share_float_ann_date_report_type_1_and_fanout(
     tmp_path: Path,
 ) -> None:
     """PR-2 probe fixes: share_float ann_date, financial report_type=1, query_each."""
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -267,10 +275,10 @@ def test_probe_fixes_share_float_ann_date_report_type_1_and_fanout(
     float_client = _StubClient(lambda _api, _p: pl.DataFrame())
     fetch_smart_share_float_range(
         client=cast(TushareClient, float_client),
-        control_store=store,
+        reference_store=store,
         start_date=date(2026, 6, 1),
         end_date=date(2026, 6, 2),
-        by_ann_date=True,
+        options=ShareFloatFetchOptions(by_ann_date=True),
     )
     assert [p for _, p in float_client.calls] == [
         {"ann_date": "20260601"},
@@ -280,10 +288,10 @@ def test_probe_fixes_share_float_ann_date_report_type_1_and_fanout(
     boot_float_client = _StubClient(lambda _api, _p: pl.DataFrame())
     fetch_smart_share_float_range(
         client=cast(TushareClient, boot_float_client),
-        control_store=store,
+        reference_store=store,
         start_date=date(2026, 6, 1),
         end_date=date(2026, 6, 5),
-        by_ann_date=False,
+        options=ShareFloatFetchOptions(by_ann_date=False),
     )
     assert boot_float_client.calls[0][1] == {
         "start_date": "20260601",
@@ -296,7 +304,7 @@ def test_probe_fixes_share_float_ann_date_report_type_1_and_fanout(
     fin_client = _StubClient(lambda _api, _p: pl.DataFrame())
     fetch_equity_financial_raw_year(
         client=cast(TushareClient, fin_client),
-        control_store=store,
+        reference_store=store,
         year=2025,
     )
     vip_calls = [
@@ -310,7 +318,7 @@ def test_probe_fixes_share_float_ann_date_report_type_1_and_fanout(
     win_client = _StubClient(lambda _api, _p: pl.DataFrame())
     fetch_equity_financial_raw_window(
         client=cast(TushareClient, win_client),
-        control_store=store,
+        reference_store=store,
         start_date=date(2025, 4, 1),
         end_date=date(2025, 4, 2),
     )
@@ -349,7 +357,7 @@ def test_probe_fixes_share_float_ann_date_report_type_1_and_fanout(
     )
     fetch_corp_equity_pledge_weekly_dates(
         client=cast(TushareClient, fan_client),
-        control_store=store,
+        reference_store=store,
         trade_dates=(date(2026, 6, 1), date(2026, 6, 2)),
     )
     assert fan_client.query_each_calls >= 2
@@ -358,7 +366,7 @@ def test_probe_fixes_share_float_ann_date_report_type_1_and_fanout(
     eq_client = _StubClient(lambda _api, _p: pl.DataFrame())
     fetch_equity_daily_dates(
         client=cast(TushareClient, eq_client),
-        control_store=store,
+        reference_store=store,
         trade_dates=(date(2026, 6, 1),),
     )
     apis_called = {api for api, _ in eq_client.calls}
@@ -376,18 +384,20 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
     )
     assert LAKE_DATASET_SPECS["eq_chip_dist_daily"].available_from == date(2018, 1, 2)
     assert (
-        lake_v2_runtime._clamped_bootstrap_range(
+        lake_runtime._clamped_bootstrap_range(
             "idx_ths_sector_moneyflow_daily", date(2015, 1, 1), date(2024, 9, 10)
         )
         is None
     )
-    assert lake_v2_runtime._clamped_bootstrap_range(
+    assert lake_runtime._clamped_bootstrap_range(
         "idx_ths_sector_moneyflow_daily", date(2024, 1, 1), date(2025, 12, 31)
     ) == (date(2024, 9, 11), date(2025, 12, 31))
 
     # Wave 4 etf_daily re-reads previous 3 trading days.
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store, date(2026, 6, 1), date(2026, 6, 30))
+    state_root = tmp_path / "state"
+    ref_store = ReferenceStore(state_root)
+    catalog_store = LakeCatalogStore(state_root)
+    _seed_calendar(ref_store, date(2026, 6, 1), date(2026, 6, 30))
     seen_dates: list[tuple[date, ...]] = []
 
     class _NullClient:
@@ -400,14 +410,15 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
         def __exit__(self, *_exc: Any) -> None:
             pass
 
-    monkeypatch.setattr(lake_v2_runtime, "TushareClient", _NullClient)
+    monkeypatch.setattr(lake_runtime, "TushareClient", _NullClient)
     monkeypatch.setattr(
-        lake_v2_runtime,
+        lake_runtime,
         "fetch_etf_daily_dates",
         lambda **kw: seen_dates.append(tuple(kw["trade_dates"])) or pl.DataFrame(),
     )
-    w4 = lake_v2_runtime.build_lake_v2_wave4_handlers(
-        control_store=store,
+    w4 = lake_runtime.build_lake_wave4_handlers(
+        reference_store=ref_store,
+        catalog_store=catalog_store,
         source_settings=DataSourceSettings(tushare_token="tok"),
     )
     w4["etf_bars_nav_daily"](date(2026, 6, 10))
@@ -441,11 +452,12 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
             )()
 
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=catalog_store)
     reader = LakePartitionReader(lake_root=lake_root)
     bond = _EmptyLakeBondProvider()
-    handlers = lake_v2_runtime.build_lake_v2_wave_handlers(
-        control_store=store,
+    handlers = lake_runtime.build_lake_wave_handlers(
+        reference_store=ref_store,
+        catalog_store=catalog_store,
         cn_bond_provider=cast(CnBondYieldProvider, bond),
         lake_reader=reader,
     )
@@ -457,7 +469,7 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
     )
 
     # Spec (c)3: Wave 3 override does NOT skip on empty lake (fails closed).
-    w3 = lake_v2_runtime.build_lake_v2_wave3_handlers(
+    w3 = lake_runtime.build_lake_wave3_handlers(
         cn_bond_provider=cast(CnBondYieldProvider, bond),
         lake_reader=reader,
     )
@@ -491,7 +503,7 @@ def test_correctness_stock_st_never_leaks_live_master_name_into_history(
     tmp_path: Path,
 ) -> None:
     """Correctness #4: empty stock_st on pre-2016 date must NOT copy live *ST name."""
-    store = StateControlStore(tmp_path / "st_state")
+    store = ReferenceStore(tmp_path / "st_state")
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -544,7 +556,7 @@ def test_correctness_stock_st_never_leaks_live_master_name_into_history(
 
     df = fetch_equity_daily_dates(
         client=cast(TushareClient, _StubClient(_hist_handler)),
-        control_store=store,
+        reference_store=store,
         trade_dates=(date(2015, 6, 1),),
     )
     assert df.height == 1
@@ -556,10 +568,9 @@ def test_correctness_ref_dividend_window_ignores_older_historical_refetch(
     tmp_path: Path,
 ) -> None:
     """Correctness #7: historical refetch must not regress ref_dividend cursor."""
-    from ditto_data.services._lake_v2_fetchers import ref_dividend_window_start
-    from ditto_data.state.control_store import IngestionRunInput
+    from ditto_data.ingestion.fetchers.corporate_events import ref_dividend_window_start
 
-    store = StateControlStore(tmp_path / "cursor_state")
+    store = LakeCatalogStore(tmp_path / "cursor_state")
     store.record_ingestion_run(
         IngestionRunInput(
             run_id="daily-2026",

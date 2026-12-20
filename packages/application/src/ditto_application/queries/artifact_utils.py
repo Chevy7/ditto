@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.quality.adj_quarantine import (
     ADJ_STATUS_OK,
     ADJ_STATUS_SUSPECT_JUMP,
@@ -23,7 +24,6 @@ from ditto_data.quality.checkers.business import (
     _ExprParseError,
     _SafeRuleExprParser,
 )
-from ditto_data.state.control_store import StateControlStore
 
 
 class TestSafeRuleExprParserAndBusinessChecker:
@@ -377,12 +377,12 @@ class TestAdjQuarantineEdgeCases:
                 )
             raise RuntimeError("transient tushare timeout")
 
-        # Run without control_store (tests control_store=None branch too)
+        # Run without catalog_store (tests catalog_store=None branch too)
         result = quarantine_adj_factor_jumps(
             incoming,
             prior_frame=prior,
             refetch_instrument=_refetch,
-            control_store=None,
+            catalog_store=None,
         )
         assert result.refetched_ts_codes == ("920145.BJ", "920627.BJ")
         assert result.healed_ts_codes == ("920145.BJ",)
@@ -395,13 +395,13 @@ class TestAdjQuarantineEdgeCases:
             "920627.BJ": ADJ_STATUS_SUSPECT_JUMP,
         }
 
-        # Run with control_store to confirm anomaly persisted
-        store = StateControlStore(tmp_path / "state")
+        # Run with catalog_store to confirm anomaly persisted
+        store = LakeCatalogStore(tmp_path / "state")
         quarantine_adj_factor_jumps(
             incoming,
             prior_frame=prior,
             refetch_instrument=_refetch,
-            control_store=store,
+            catalog_store=store,
         )
         recorded = store.list_dq_anomalies(dataset_key="eq_bars_daily")
         assert len(recorded) == 1

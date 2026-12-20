@@ -10,6 +10,7 @@ from hashlib import sha256
 from typing import Protocol, cast
 
 import orjson
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_projection import PortfolioSnapshot
@@ -20,8 +21,11 @@ from ditto_portfolio.portfolio_comparison import (
 )
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 
+from ditto_application.contracts.signal_package import (
+    canonical_signal_package_metadata,
+    verify_signal_package_metadata,
+)
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.account_ledger import AccountLedgerQuery
 from ditto_application.queries.history_valuation import PricedBar, price_at
 from ditto_application.queries.portfolio_comparison import (
@@ -31,10 +35,6 @@ from ditto_application.queries.portfolio_comparison import (
 from ditto_application.queries.published_valuation import (
     PublishedValuation,
     target_publication_version,
-)
-from ditto_application.signal_package_contract import (
-    canonical_signal_package_metadata,
-    verify_signal_package_metadata,
 )
 
 __all__ = ["LivePortfolioComparisonSource"]

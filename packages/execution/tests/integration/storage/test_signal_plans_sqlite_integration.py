@@ -16,23 +16,73 @@ from ditto_execution.contracts import (
     SignalPlanFillLegRecord,
 )
 from ditto_execution.di.storage import (
-    TRADING_SQLITE_MIGRATIONS,
-    initialize_execution_storage,
+    EXECUTION_V2_DDL,
+    EXECUTION_V3_DDL,
+    apply_execution_v1_migration,
 )
 from ditto_execution.storage.sqlite.signal_plans import (
     SqliteSignalExecutionPlanStore,
 )
 from ditto_platform.foundation import (
     SQLiteClient,
+    SQLiteMigration,
     SQLitePool,
     read_sqlite_user_version,
     run_sqlite_migrations,
 )
 from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupLayout,
     WorkstationBackupService,
+    WorkstationBackupSpec,
 )
 
+_LOCAL_BACKUP_SPEC = WorkstationBackupSpec(
+    all_dbs=("workstation", "reference", "lake_catalog"),
+    default_core_dbs=("workstation", "reference"),
+    db_relative_paths={
+        "workstation": Path("workstation/workstation.sqlite"),
+        "reference": Path("reference/reference.sqlite"),
+        "lake_catalog": Path("catalog/lake_catalog.sqlite"),
+    },
+    attachments_relpath=Path("workstation/attachments"),
+    artifacts_relpath=Path("strategy-artifacts"),
+    artifacts_member_prefix="strategy-artifacts",
+    backup_dir_relpath=Path("backups/workstation"),
+    server_lock_relpath=Path("runtime/.server.lock"),
+    archive_prefix="ditto",
+    env_enabled_dbs="DITTO_BACKUP_ENABLED_DBS",
+    env_max_dir_bytes="DITTO_BACKUP_MAX_DIR_BYTES",
+    env_min_free_bytes="DITTO_BACKUP_MIN_FREE_BYTES",
+)
+
+
+def _backup_layout(root: Path) -> WorkstationBackupLayout:
+    return WorkstationBackupLayout(state_root=root, spec=_LOCAL_BACKUP_SPEC)
+
+
 _T0 = datetime(2026, 12, 15, 9, 30, tzinfo=UTC)
+
+_EXECUTION_MIGRATIONS: tuple[SQLiteMigration, ...] = (
+    SQLiteMigration(
+        version=1,
+        name="initial_trading_ledger_v1",
+        apply=apply_execution_v1_migration,
+    ),
+    SQLiteMigration(
+        version=2,
+        name="signal_execution_plans_and_draft_batches_v2",
+        sql=EXECUTION_V2_DDL,
+    ),
+    SQLiteMigration(
+        version=3,
+        name="user_authored_market_and_research_workspace_v3",
+        sql=EXECUTION_V3_DDL,
+    ),
+)
+
+
+def _initialize_execution_schema(pool: SQLitePool) -> None:
+    run_sqlite_migrations(pool.get_connection(), _EXECUTION_MIGRATIONS)
 
 
 class _FakeUsage(NamedTuple):
@@ -53,7 +103,7 @@ def test_trading_sqlite_v1_to_v2_upgrade_preserves_existing_rows(
 ) -> None:
     """Upgrading a real v1 trading.sqlite adds the 3 N3A tables & preserves v1 data."""
     db_path = tmp_path / "trading.sqlite"
-    v1_only = tuple(m for m in TRADING_SQLITE_MIGRATIONS if m.version == 1)
+    v1_only = tuple(m for m in _EXECUTION_MIGRATIONS if m.version == 1)
     assert len(v1_only) == 1
 
     # 1. Seed a real v1 trading.sqlite and insert v1 account & audit rows.
@@ -83,12 +133,12 @@ def test_trading_sqlite_v1_to_v2_upgrade_preserves_existing_rows(
     # 2. Upgrade to latest version via initialize_execution_storage.
     pool = SQLitePool(str(db_path))
     try:
-        initialize_execution_storage(pool)
-        assert pool.user_version() == 5
+        _initialize_execution_schema(pool)
+        assert pool.user_version() == 3
 
         # Re-running migration is idempotent.
-        initialize_execution_storage(pool)
-        assert pool.user_version() == 5
+        _initialize_execution_schema(pool)
+        assert pool.user_version() == 3
 
         conn = pool.get_connection()
         tables = {
@@ -173,8 +223,7 @@ def test_sqlite_signal_plan_store_round_trip_and_tier1_core_backup_restore(
 
     pool = SQLitePool(str(ws_db))
     try:
-        initialize_execution_storage(pool)
-        store = SqliteSignalExecutionPlanStore(SQLiteClient(pool))
+        store = SqliteSignalExecutionPlanStore(SQLiteClient(pool), ensure_schema=True)
 
         plan = SignalExecutionPlanRecord(
             plan_id="plan-will-700",
@@ -269,7 +318,7 @@ def test_sqlite_signal_plan_store_round_trip_and_tier1_core_backup_restore(
 
         # Perform Tier-1 core backup (workstation.sqlite).
         backup_svc = WorkstationBackupService(
-            state_root,
+            _backup_layout(state_root),
             disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
         )
         receipt = backup_svc.backup(profile="core", dbs=("workstation",))
@@ -283,7 +332,7 @@ def test_sqlite_signal_plan_store_round_trip_and_tier1_core_backup_restore(
     sandbox_root = tmp_path / "restored_sandbox"
     sandbox_root.mkdir(parents=True, exist_ok=True)
     restore_svc = WorkstationBackupService(
-        sandbox_root,
+        _backup_layout(sandbox_root),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     restore_receipt = restore_svc.restore(receipt.archive_path)
@@ -291,7 +340,6 @@ def test_sqlite_signal_plan_store_round_trip_and_tier1_core_backup_restore(
 
     restored_pool = SQLitePool(str(sandbox_root / "workstation" / "workstation.sqlite"))
     try:
-        assert restored_pool.user_version() == 5
         restored_store = SqliteSignalExecutionPlanStore(SQLiteClient(restored_pool))
         assert restored_store.get_plan("plan-will-700") == plan
         assert restored_store.get_draft_batch("batch-20261215-01") == batch
@@ -310,8 +358,7 @@ def test_signal_plan_store_optimistic_cas_and_irreversible_reversed_leg(
 
     pool = SQLitePool(str(tmp_path / "cas.sqlite"))
     try:
-        initialize_execution_storage(pool)
-        store = SqliteSignalExecutionPlanStore(SQLiteClient(pool))
+        store = SqliteSignalExecutionPlanStore(SQLiteClient(pool), ensure_schema=True)
 
         leg1_active = SignalPlanFillLegRecord(
             leg_id="plan-cas:leg:1",

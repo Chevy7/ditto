@@ -6,7 +6,8 @@ Replaces the legacy 12-ETF manual whitelist by deriving market-wide:
   ``gold_commodity``, ``cross_border_qdii``, ``hk_connect``, ``money_market``)
 - ``settlement_cycle`` (``0`` for bond/gold/cross-border/money-market/HK,
   ``1`` for A-share equity)
-- ``limit_pct`` (``0.20`` for ChiNext/STAR/double-innovation ETFs, ``0.10`` default)
+- ``price_limit_rate`` (``0.20`` for ChiNext/STAR/double-innovation ETFs,
+  ``0.10`` default)
 - ``nav_lag_days`` (``2`` conservative default for cross-border QDII, ``0`` domestic)
 and filtering out non-ETF instruments such as LOFs.
 """
@@ -165,7 +166,7 @@ class ETFRuleClassification:
 
     etf_category: ETFCategory
     settlement_cycle: Literal[0, 1]
-    limit_pct: float
+    price_limit_rate: float
     nav_lag_days: int
 
 
@@ -199,7 +200,7 @@ def classify_etf_record(
     index_code: str | None = None,
     index_publisher: str | None = None,
 ) -> ETFRuleClassification:
-    """Derive category, T+0/T+1 settlement, limit_pct, and QDII NAV lag for one ETF."""
+    """Derive category, T+0/T+1, price_limit_rate, and QDII NAV lag for one ETF."""
     combined = f"{name} {index_name or ''}".upper()
     etf_type_upper = (etf_type or "").strip().upper()
     pub_upper = (index_publisher or "").strip().upper()
@@ -213,7 +214,7 @@ def classify_etf_record(
         return ETFRuleClassification(
             etf_category="money_market",
             settlement_cycle=0,
-            limit_pct=0.10,
+            price_limit_rate=0.10,
             nav_lag_days=0,
         )
 
@@ -226,7 +227,7 @@ def classify_etf_record(
         return ETFRuleClassification(
             etf_category="bond",
             settlement_cycle=0,
-            limit_pct=0.10,
+            price_limit_rate=0.10,
             nav_lag_days=0,
         )
 
@@ -242,7 +243,7 @@ def classify_etf_record(
         return ETFRuleClassification(
             etf_category="gold_commodity",
             settlement_cycle=0,
-            limit_pct=0.10,
+            price_limit_rate=0.10,
             nav_lag_days=0,
         )
 
@@ -255,7 +256,7 @@ def classify_etf_record(
         return ETFRuleClassification(
             etf_category="hk_connect",
             settlement_cycle=0,
-            limit_pct=0.10,
+            price_limit_rate=0.10,
             nav_lag_days=0,
         )
 
@@ -275,11 +276,11 @@ def classify_etf_record(
         return ETFRuleClassification(
             etf_category="cross_border_qdii",
             settlement_cycle=0,
-            limit_pct=0.10,
+            price_limit_rate=0.10,
             nav_lag_days=DEFAULT_QDII_NAV_LAG_DAYS,
         )
 
-    limit_pct = (
+    price_limit_rate = (
         0.20
         if (
             any(kw.upper() in combined for kw in _TWENTY_PCT_KEYWORDS)
@@ -302,18 +303,18 @@ def classify_etf_record(
     return ETFRuleClassification(
         etf_category=category,
         settlement_cycle=1,
-        limit_pct=limit_pct,
+        price_limit_rate=price_limit_rate,
         nav_lag_days=0,
     )
 
 
 def classify_etf_rules(etf_basic: pl.DataFrame) -> pl.DataFrame:
-    """Filter LOFs and add etf_category, settlement_cycle, limit_pct, nav_lag_days."""
+    """Filter LOFs and add etf_category, settlement_cycle, price_limit_rate & lag."""
     if etf_basic.is_empty():
         return etf_basic.with_columns(
             pl.lit(None, dtype=pl.String).alias("etf_category"),
             pl.lit(None, dtype=pl.Int64).alias("settlement_cycle"),
-            pl.lit(None, dtype=pl.Float64).alias("limit_pct"),
+            pl.lit(None, dtype=pl.Float64).alias("price_limit_rate"),
             pl.lit(None, dtype=pl.Int64).alias("nav_lag_days"),
         )
 
@@ -365,20 +366,20 @@ def classify_etf_rules(etf_basic: pl.DataFrame) -> pl.DataFrame:
         keep_mask.append(True)
         categories.append(classified.etf_category)
         cycles.append(classified.settlement_cycle)
-        limits.append(classified.limit_pct)
+        limits.append(classified.price_limit_rate)
         lags.append(classified.nav_lag_days)
 
     if not categories:
         return etf_basic.head(0).with_columns(
             pl.lit(None, dtype=pl.String).alias("etf_category"),
             pl.lit(None, dtype=pl.Int64).alias("settlement_cycle"),
-            pl.lit(None, dtype=pl.Float64).alias("limit_pct"),
+            pl.lit(None, dtype=pl.Float64).alias("price_limit_rate"),
             pl.lit(None, dtype=pl.Int64).alias("nav_lag_days"),
         )
 
     return etf_basic.filter(pl.Series(keep_mask)).with_columns(
         pl.Series("etf_category", categories, dtype=pl.String),
         pl.Series("settlement_cycle", cycles, dtype=pl.Int64),
-        pl.Series("limit_pct", limits, dtype=pl.Float64),
+        pl.Series("price_limit_rate", limits, dtype=pl.Float64),
         pl.Series("nav_lag_days", lags, dtype=pl.Int64),
     )

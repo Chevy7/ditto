@@ -13,6 +13,12 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from math import isfinite
 
 from ditto_kernel.identity import InstrumentId as _InstrumentId
+from ditto_kernel.microstructure import (
+    classify_a_share_board as _classify_a_share_board,
+)
+from ditto_kernel.microstructure import (
+    resolve_instrument_microstructure as _resolve_instrument_microstructure,
+)
 from ditto_kernel.trading import (
     FeeSchedule as _FeeSchedule,
 )
@@ -26,6 +32,7 @@ from ditto_kernel.trading import (
     TradingRuleSet as _TradingRuleSet,
 )
 
+from ditto_execution.errors import ExecutionError as _ExecutionError
 from ditto_execution.reality.price import round_to_tick
 
 __all__ = [
@@ -98,37 +105,14 @@ def is_mainboard_stock(asset_class: str, exchange: str, ticker: str) -> bool:
 
 
 def cash_stock_board(asset_class: str, exchange: str, ticker: str) -> str | None:
-    """Verified domestic stock code ranges; exclude CDRs and index identities."""
-    if is_mainboard_stock(asset_class, exchange, ticker):
-        return "main"
-    if (
-        asset_class == "stock"
-        and exchange == "SZSE"
-        and len(ticker) == _A_SHARE_CODE_LENGTH
-        and ticker.isascii()
-        and ticker.isdigit()
-        and "300000" <= ticker <= "309799"
-    ):
-        return "chinext"
-    if (
-        asset_class == "stock"
-        and exchange == "SSE"
-        and len(ticker) == _A_SHARE_CODE_LENGTH
-        and ticker.isascii()
-        and ticker.isdigit()
-        and ticker.startswith("688")
-    ):
-        return "star"
-    if (
-        asset_class == "stock"
-        and exchange == "BSE"
-        and len(ticker) == _A_SHARE_CODE_LENGTH
-        and ticker.isascii()
-        and ticker.isdigit()
-        and ticker.startswith(("43", "83", "87", "920"))
-    ):
-        return "beijing"
-    return None
+    """Verified domestic stock code ranges; exclude CDRs (689*) and index identities."""
+    if asset_class != "stock":
+        return None
+    if exchange not in {"SSE", "SZSE", "BSE"}:
+        return None
+    if exchange == "SSE" and ticker.startswith("689"):
+        return None
+    return _classify_a_share_board(ticker, exchange=exchange)
 
 
 def stock_rule_history(
@@ -292,7 +276,7 @@ def stock_trading_history(
         raise ValueError("stock trading rules start on 2014-01-01")
     _validate_stock_calendar(listing, start, trading_days)
     board = cash_stock_board(listing.asset_class, listing.exchange, listing.ticker)
-    if board == "beijing":
+    if board == "bse":
         return _beijing_trading_history(listing, trading_days, end, risk_warning or {})
     chinext, star = board == "chinext", board == "star"
     if star and (listing.list_date < "2019-07-22" or end < listing.list_date):
@@ -329,7 +313,7 @@ def stock_trading_history(
                 order_types_supported=_stock_order_types(
                     listing.exchange, effective, band, closing_auction, star=star
                 ),
-                min_order_quantity=200 if star else 1,
+                min_order_quantity=200 if star else 100,
                 max_limit_order_quantity=100_000
                 if star
                 else (300_000 if reformed_chinext else 1_000_000),
@@ -584,15 +568,21 @@ def ordinary_equity_rules(
         raise ValueError("commission_rate must be finite and non-negative")
     stock = listing.asset_class == "stock"
     iid = listing.instrument_id
+    micro = _resolve_instrument_microstructure(
+        asset_class=listing.asset_class,
+        board=board,
+        ticker=listing.ticker,
+        exchange=listing.exchange,
+    )
     return (
         _InstrumentDefinition(
             instrument_id=iid,
             asset_class=listing.asset_class,
             exchange={"SSE": "XSHG", "SZSE": "XSHE", "BSE": "XBSE"}[listing.exchange],
             currency="CNY",
-            tick_size=0.01 if stock else 0.001,
-            lot_size=1 if board in {"star", "beijing"} else 100,
-            multiplier=1.0,
+            tick_size=float(micro.price_increment),
+            lot_size=micro.buy_step_qty,
+            multiplier=float(micro.contract_multiplier),
             board_segment=(board or "main") if stock else "domestic_equity_etf",
             lifecycle_state="normal",
             ipo_date=listing.list_date,
@@ -601,11 +591,12 @@ def ordinary_equity_rules(
         _TradingRuleSet(
             instrument_id=iid,
             as_of_date=effective_from,
-            settlement_cycle=1,
+            settlement_cycle=micro.settlement_days,
             fund_settlement_cycle=0,
             price_limit_pct=0.10 if historical_stock else _COVERAGE[key],
             order_types_supported=("market", "limit", "market_on_close"),
             call_auction_sessions=("09:15-09:25", "14:57-15:00"),
+            min_order_quantity=micro.min_buy_qty,
         ),
         max(
             (
@@ -715,7 +706,7 @@ def _conversion_factor_matches(
     return abs(current - previous * conversion_ratio) <= tolerance
 
 
-class ExecutionInputConflict(ValueError):
+class ExecutionInputConflict(_ExecutionError):
     """A security session where retained execution facts contradict each other."""
 
     def __init__(self, reason: str, message: str) -> None:
@@ -963,10 +954,8 @@ def stock_execution_bounds(
         if definition.board_segment == "main"
         else _GROWTH_BOARD_BAND
     )
-    expected_st_band = {"beijing": 0.30}.get(definition.board_segment, expected_st_band)
-    beijing_exempt = (
-        definition.board_segment == "beijing" and rule.price_limit_pct is None
-    )
+    expected_st_band = {"bse": 0.30}.get(definition.board_segment, expected_st_band)
+    beijing_exempt = definition.board_segment == "bse" and rule.price_limit_pct is None
     delisting_exempt = rule.delisting_first_session and rule.as_of_date == day
     if (
         row.get("is_st")
@@ -1025,7 +1014,7 @@ def _band_tick(
     previous: float, band: Decimal, direction: int, definition: _InstrumentDefinition
 ) -> float:
     raw = Decimal(str(previous)) * (1 + direction * band)
-    if definition.board_segment == "beijing":
+    if definition.board_segment == "bse":
         return float(
             raw.quantize(
                 Decimal(str(definition.tick_size)),

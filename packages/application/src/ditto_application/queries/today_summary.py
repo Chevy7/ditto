@@ -10,11 +10,12 @@ from typing import Final, Protocol, cast
 
 import orjson
 import polars as pl
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.holder_trade import filter_active_reduction_risk
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import POST_CLOSE, QueryClock
+from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEventJournalPort,
@@ -24,12 +25,12 @@ from ditto_portfolio.daily_pnl import compute_daily_pnl_reconciliation
 from ditto_strategy.contracts import StrategyCatalogReader
 from ditto_strategy.models import ArtifactKind
 from ditto_strategy.runs.models import StrategyRunRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.queries._lake_v2_helpers import (
+from ditto_application.queries._lake_helpers import (
     count_limit_list_on_date,
     extract_fred_series,
     latest_visible_date,
@@ -340,20 +341,21 @@ class TodaySummaryQueryService:
         self,
         *,
         lake_query: LakeQueryService,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
+        catalog_store: LakeCatalogStore,
         account_journal: AccountEventJournalPort | None = None,
         strategy_run_store: _StrategyRunListPort | None = None,
         strategy_artifacts: StrategyArtifactService | None = None,
         strategy_catalog: StrategyCatalogReader | None = None,
-        exchange: str = "SSE",
     ) -> None:
         self._lake = lake_query
-        self._store = control_store
+        self._reference_store = reference_store
+        self._catalog_store = catalog_store
         self._journal = account_journal
         self._strategy_runs = strategy_run_store
         self._strategy_artifacts = strategy_artifacts
         self._strategy_catalog = strategy_catalog
-        self._exchange = exchange
+        self._exchange = lake_query.exchange
 
     def get_summary(
         self,
@@ -364,7 +366,7 @@ class TodaySummaryQueryService:
     ) -> TodaySummaryView:
         """Assemble Market Breadth, Account P&L, Macro Pulse, Alerts, and Signals."""
         resolved_clock = resolve_default_clock(
-            self._store,
+            self._catalog_store,
             _DEFAULT_CLOCK_DATASETS,
             clock=clock,
         )
@@ -564,7 +566,7 @@ class TodaySummaryQueryService:
         if clock.phase == POST_CLOSE:
             return clock.as_of_date
         try:
-            return self._store.prev_trading_day(
+            return self._reference_store.prev_trading_day(
                 clock.as_of_date, exchange=self._exchange
             )
         except LookupError:
@@ -672,7 +674,7 @@ class TodaySummaryQueryService:
             return None
 
         try:
-            prev_as_of_day: date | None = self._store.prev_trading_day(
+            prev_as_of_day: date | None = self._reference_store.prev_trading_day(
                 as_of_day, exchange=self._exchange
             )
         except LookupError:
@@ -707,7 +709,7 @@ class TodaySummaryQueryService:
         meta_map: dict[int, InstrumentMasterRow] = {
             row.instrument_id: row
             for row in load_instrument_master(
-                self._store,
+                self._reference_store,
                 instrument_ids=[int(c.instrument_id) for c in rec.contributions],
             )
         }
@@ -896,7 +898,7 @@ class TodaySummaryQueryService:
 
         for iid in ordered_ids:
             if list_visible_instrument_dq_anomalies(
-                self._store,
+                self._catalog_store,
                 iid,
                 clock=clock,
                 dispositions=_OPEN_DQ_DISPOSITIONS,
@@ -1033,7 +1035,9 @@ class TodaySummaryQueryService:
 
         meta_map: Mapping[int, InstrumentMasterRow] = {
             row.instrument_id: row
-            for row in load_instrument_master(self._store, instrument_ids=ordered_ids)
+            for row in load_instrument_master(
+                self._reference_store, instrument_ids=ordered_ids
+            )
         }
         latest_bars: dict[int, dict[str, object]] = {}
         for dataset_key in ("eq_bars_daily", "etf_bars_nav_daily"):

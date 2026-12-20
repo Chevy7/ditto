@@ -14,13 +14,13 @@ from ditto_application.processes.execution import factor_bridge as factor_bridge
 from ditto_application.processes.execution.factor_bridge import (
     CompiledExpressions,
     FactorBridge,
-    build_signal_spec,
     compiled_expressions_execution_hash,
 )
 from ditto_features.derived_types import (
     DerivedRole,
     MaterializationProfile,
 )
+from ditto_features.factor_signal_spec import build_signal_spec
 from ditto_features.factors.spec import FactorSpec
 
 # ===========================================================================

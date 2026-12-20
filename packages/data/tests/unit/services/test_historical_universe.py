@@ -8,19 +8,21 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.historical_universe import (
     project_historical_universe,
     project_historical_universe_from_lake,
 )
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 
-def _seed_calendar(store: StateControlStore) -> None:
+def _seed_calendar(store: ReferenceStore) -> None:
     days: list[tuple[date, bool]] = []
     for day_num in range(1, 32):
         d = date(2026, 1, day_num)
@@ -30,14 +32,16 @@ def _seed_calendar(store: StateControlStore) -> None:
 
 def _build_env(
     tmp_path: Path,
-) -> tuple[StateControlStore, LakePartitionWriter, LakeQueryService]:
-    store = StateControlStore(tmp_path / "state")
+) -> tuple[ReferenceStore, LakePartitionWriter, LakeQueryService]:
+    state_root = tmp_path / "state"
+    store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
     _seed_calendar(store)
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    query_service = LakeQueryService(cache=cache, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    query_service = LakeQueryService(cache=cache, reference_store=store)
     return store, writer, query_service
 
 
@@ -185,7 +189,7 @@ def test_delisting_boundary_retains_observation_and_future_revision_does_not_lea
     # Day before delisting: both securities investable
     before = project_historical_universe_from_lake(
         lake_query=lake_query,
-        control_store=store,
+        reference_store=store,
         clock=QueryClock.post_close(date(2026, 1, 14)),
     )
     assert before["investable"].to_list() == [True, True]
@@ -193,7 +197,7 @@ def test_delisting_boundary_retains_observation_and_future_revision_does_not_lea
     # Delisting date: security 1 retained (DELISTED); Jan 16 suspension must not leak
     on_delist = project_historical_universe_from_lake(
         lake_query=lake_query,
-        control_store=store,
+        reference_store=store,
         clock=QueryClock.post_close(date(2026, 1, 15)),
     )
     assert on_delist.select(
@@ -206,7 +210,7 @@ def test_delisting_boundary_retains_observation_and_future_revision_does_not_lea
     # Jan 16 PRE_OPEN: Jan 16 bar still hidden; security 2 still investable
     pre_open_16 = project_historical_universe_from_lake(
         lake_query=lake_query,
-        control_store=store,
+        reference_store=store,
         clock=QueryClock.pre_open(date(2026, 1, 16)),
     )
     assert pre_open_16.filter(pl.col("instrument_id") == 1_000_002)[
@@ -216,7 +220,7 @@ def test_delisting_boundary_retains_observation_and_future_revision_does_not_lea
     # Jan 16 POST_CLOSE: Jan 16 suspension becomes visible
     post_close_16 = project_historical_universe_from_lake(
         lake_query=lake_query,
-        control_store=store,
+        reference_store=store,
         clock=QueryClock.post_close(date(2026, 1, 16)),
     )
     assert post_close_16.filter(pl.col("instrument_id") == 1_000_002)[
@@ -288,7 +292,7 @@ def test_index_intervals_and_future_members_do_not_rewrite_observation_roster(
 
     day14 = project_historical_universe_from_lake(
         lake_query=lake_query,
-        control_store=store,
+        reference_store=store,
         clock=QueryClock.post_close(date(2026, 1, 14)),
         index_id="csi300",
     )
@@ -298,7 +302,7 @@ def test_index_intervals_and_future_members_do_not_rewrite_observation_roster(
     # both securities remain in the observation roster with NOT_INDEX_MEMBER.
     boundary = project_historical_universe_from_lake(
         lake_query=lake_query,
-        control_store=store,
+        reference_store=store,
         clock=QueryClock.post_close(date(2026, 1, 15)),
         index_id="csi300",
     )
@@ -311,7 +315,7 @@ def test_index_intervals_and_future_members_do_not_rewrite_observation_roster(
     # On Jan 16 PRE_OPEN, Jan 15 obs_date ({2}) becomes visible.
     day16 = project_historical_universe_from_lake(
         lake_query=lake_query,
-        control_store=store,
+        reference_store=store,
         clock=QueryClock.pre_open(date(2026, 1, 16)),
         index_id="csi300",
     )
@@ -365,7 +369,7 @@ def test_unknown_status_is_excluded_and_unproven_history_is_rejected(
 
     result = project_historical_universe_from_lake(
         lake_query=lake_query,
-        control_store=store,
+        reference_store=store,
         clock=QueryClock.post_close(date(2026, 1, 15)),
     )
     assert result["exclusion_reasons"].to_list() == [[], ["TRADING_STATUS_MISSING"]]
@@ -447,7 +451,7 @@ def test_master_gap_cannot_silently_remove_a_failed_security(tmp_path: Path) -> 
 
     before_delist = project_historical_universe_from_lake(
         lake_query=lake_query,
-        control_store=store,
+        reference_store=store,
         clock=QueryClock.post_close(date(2026, 1, 15)),
     )
     assert before_delist["instrument_id"].to_list() == [1_000_001, 1_000_002]
@@ -587,7 +591,7 @@ def test_etf_tracking_change_obeys_effective_and_knowledge_boundaries(
     # PRE_OPEN(Jan 15): Jan 15 bars not visible yet -> TRADING_STATUS_MISSING
     pre_open = project_historical_universe_from_lake(
         lake_query=lake_query,
-        control_store=store,
+        reference_store=store,
         clock=QueryClock.pre_open(date(2026, 1, 15)),
         asset_class="etf",
     )
@@ -599,7 +603,7 @@ def test_etf_tracking_change_obeys_effective_and_knowledge_boundaries(
     # POST_CLOSE(Jan 15): 510300 investable, zero-volume 510500 excluded as SUSPENDED
     post_close = project_historical_universe_from_lake(
         lake_query=lake_query,
-        control_store=store,
+        reference_store=store,
         clock=QueryClock.post_close(date(2026, 1, 15)),
         asset_class="etf",
     )

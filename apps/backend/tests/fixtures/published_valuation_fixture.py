@@ -6,23 +6,30 @@ from datetime import date, datetime
 from pathlib import Path
 
 import polars as pl
-from ditto_application.lake_market import LakeMarketReader, lake_version_id
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market import LakeMarketReader, lake_version_id
+from ditto_kernel.reference import InstrumentMasterRow
 
 _FRIDAY = 5
 
 
 def open_fixture_lake_market(root: Path) -> LakeMarketReader:
     """Open a read-only LakeMarketReader over an isolated fixture root."""
-    store = StateControlStore(root)
+    reference_store = ReferenceStore(root)
+    catalog_store = LakeCatalogStore(root)
     reader = LakePartitionReader(root / "lake")
-    cache = LakeHotCache(reader=reader, control_store=store)
-    lake_query = LakeQueryService(cache=cache, control_store=store)
-    return LakeMarketReader(lake_query=lake_query, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=catalog_store)
+    lake_query = LakeQueryService(cache=cache, reference_store=reference_store)
+    return LakeMarketReader(
+        lake_query=lake_query,
+        reference_store=reference_store,
+        catalog_store=catalog_store,
+    )
 
 
 _CANONICAL_EQUITY_COLUMNS: tuple[str, ...] = (
@@ -137,25 +144,26 @@ def publish_fixture_prices(
 ) -> str:
     """Seed isolated Lake v2 bars, instrument master, and calendar."""
     _ = (source_id, cutoff)
-    store = StateControlStore(root)
-    writer = LakePartitionWriter(lake_root=root / "lake", control_store=store)
+    reference_store = ReferenceStore(root)
+    catalog_store = LakeCatalogStore(root)
+    writer = LakePartitionWriter(lake_root=root / "lake", catalog_store=catalog_store)
     clean = _normalize_fixture_bars(payload)
 
     start = date.fromisoformat(str(clean["trade_date"].min()))
     end = date.fromisoformat(str(clean["trade_date"].max()))
     cal_days = pl.date_range(start, end, eager=True).to_list()
-    store.upsert_trading_calendar(
+    reference_store.upsert_trading_calendar(
         "SSE",
         [(day, day.isoweekday() <= _FRIDAY) for day in cal_days],
     )
 
     instruments = _build_fixture_instruments(clean)
     if instruments:
-        store.upsert_instruments(instruments)
+        reference_store.upsert_instruments(instruments)
 
     years = sorted({int(d.year) for d in clean["trade_date"].to_list()})
     for year in years:
         part = clean.filter(pl.col("trade_date").dt.year() == year)
         writer.write_partition("eq_bars_daily", part, partition_key=str(year))
 
-    return lake_version_id(store, "eq_bars_daily")
+    return lake_version_id(catalog_store, "eq_bars_daily")

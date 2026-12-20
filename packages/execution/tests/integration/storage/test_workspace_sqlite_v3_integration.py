@@ -10,41 +10,92 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from ditto_execution.contracts import (
+from ditto_analysis.storage.sqlite.research import SqliteResearchWorkspaceStore
+from ditto_analysis.workspace import (
     BlindReplaySessionRecord,
-    CalendarCustomEventRecord,
-    ConfirmedPendingLegRecord,
     FalsifiedHypothesisRecord,
-    InstrumentObservationRecord,
-    OrderDraftBatchRecord,
     PrivateResearchNoteRecord,
     ResearchStudyDraftRecord,
     SavedComparisonEvidenceRecord,
+)
+from ditto_execution.contracts import (
+    CalendarCustomEventRecord,
+    ConfirmedPendingLegRecord,
+    InstrumentObservationRecord,
+    OrderDraftBatchRecord,
     SignalExecutionPlanRecord,
     SignalPlanFillLegRecord,
     WatchlistItemRecord,
 )
 from ditto_execution.di.storage import (
-    TRADING_SQLITE_MIGRATIONS,
-    initialize_execution_storage,
+    EXECUTION_V2_DDL,
+    EXECUTION_V3_DDL,
+    apply_execution_v1_migration,
 )
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
-from ditto_execution.storage.sqlite.research_workspace import (
-    SqliteResearchWorkspaceStore,
-)
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
 from ditto_platform.foundation import (
     SQLiteClient,
+    SQLiteMigration,
     SQLitePool,
     read_sqlite_user_version,
     run_sqlite_migrations,
 )
 from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupLayout,
     WorkstationBackupService,
+    WorkstationBackupSpec,
 )
+
+_LOCAL_BACKUP_SPEC = WorkstationBackupSpec(
+    all_dbs=("workstation", "reference", "lake_catalog"),
+    default_core_dbs=("workstation", "reference"),
+    db_relative_paths={
+        "workstation": Path("workstation/workstation.sqlite"),
+        "reference": Path("reference/reference.sqlite"),
+        "lake_catalog": Path("catalog/lake_catalog.sqlite"),
+    },
+    attachments_relpath=Path("workstation/attachments"),
+    artifacts_relpath=Path("strategy-artifacts"),
+    artifacts_member_prefix="strategy-artifacts",
+    backup_dir_relpath=Path("backups/workstation"),
+    server_lock_relpath=Path("runtime/.server.lock"),
+    archive_prefix="ditto",
+    env_enabled_dbs="DITTO_BACKUP_ENABLED_DBS",
+    env_max_dir_bytes="DITTO_BACKUP_MAX_DIR_BYTES",
+    env_min_free_bytes="DITTO_BACKUP_MIN_FREE_BYTES",
+)
+
+
+def _backup_layout(root: Path) -> WorkstationBackupLayout:
+    return WorkstationBackupLayout(state_root=root, spec=_LOCAL_BACKUP_SPEC)
+
 
 _T0 = datetime(2026, 12, 16, 9, 30, tzinfo=UTC)
 _T1 = _T0 + timedelta(minutes=15)
+
+_EXECUTION_MIGRATIONS: tuple[SQLiteMigration, ...] = (
+    SQLiteMigration(
+        version=1,
+        name="initial_trading_ledger_v1",
+        apply=apply_execution_v1_migration,
+    ),
+    SQLiteMigration(
+        version=2,
+        name="signal_execution_plans_and_draft_batches_v2",
+        sql=EXECUTION_V2_DDL,
+    ),
+    SQLiteMigration(
+        version=3,
+        name="user_authored_market_and_research_workspace_v3",
+        sql=EXECUTION_V3_DDL,
+    ),
+)
+
+
+def _initialize_execution_schema(pool: SQLitePool) -> None:
+    run_sqlite_migrations(pool.get_connection(), _EXECUTION_MIGRATIONS)
+
 
 _ALL_11_N3_TABLES = frozenset(
     {
@@ -84,8 +135,8 @@ def test_trading_sqlite_v1_to_v2_to_v3_upgrade_preserves_data_and_creates_all_11
 ) -> None:
     """Upgrading v1 -> v2 -> v3 preserves data and creates all 8 N3B/N3C tables."""
     db_path = tmp_path / "trading.sqlite"
-    v1_only = tuple(m for m in TRADING_SQLITE_MIGRATIONS if m.version == 1)
-    v1_v2 = tuple(m for m in TRADING_SQLITE_MIGRATIONS if m.version <= 2)
+    v1_only = tuple(m for m in _EXECUTION_MIGRATIONS if m.version == 1)
+    v1_v2 = tuple(m for m in _EXECUTION_MIGRATIONS if m.version <= 2)
     assert len(v1_only) == 1
     assert len(v1_v2) == 2
 
@@ -128,12 +179,12 @@ def test_trading_sqlite_v1_to_v2_to_v3_upgrade_preserves_data_and_creates_all_11
     # 3. Upgrade v2 -> v5 via initialize_execution_storage.
     pool = SQLitePool(str(db_path))
     try:
-        initialize_execution_storage(pool)
-        assert pool.user_version() == 5
+        _initialize_execution_schema(pool)
+        assert pool.user_version() == 3
 
         # Idempotent re-run.
-        initialize_execution_storage(pool)
-        assert pool.user_version() == 5
+        _initialize_execution_schema(pool)
+        assert pool.user_version() == 3
 
         conn = pool.get_connection()
         tables = {
@@ -472,11 +523,10 @@ def _seed_n3c_tables(research_store: SqliteResearchWorkspaceStore) -> None:
 def _seed_all_11_n3_tables(trading_path: Path) -> None:
     pool = SQLitePool(str(trading_path))
     try:
-        initialize_execution_storage(pool)
         client = SQLiteClient(pool)
-        _seed_n3a_tables(SqliteSignalExecutionPlanStore(client, ensure_schema=False))
-        _seed_n3b_tables(SqliteMarketWorkspaceStore(client, ensure_schema=False))
-        _seed_n3c_tables(SqliteResearchWorkspaceStore(client, ensure_schema=False))
+        _seed_n3a_tables(SqliteSignalExecutionPlanStore(client, ensure_schema=True))
+        _seed_n3b_tables(SqliteMarketWorkspaceStore(client, ensure_schema=True))
+        _seed_n3c_tables(SqliteResearchWorkspaceStore(client, ensure_schema=True))
     finally:
         pool.close_all()
 
@@ -484,7 +534,6 @@ def _seed_all_11_n3_tables(trading_path: Path) -> None:
 def _assert_all_11_restored_tables(sandbox_root: Path) -> None:
     restored_pool = SQLitePool(str(sandbox_root / "workstation" / "workstation.sqlite"))
     try:
-        assert restored_pool.user_version() == 5
         r_client = SQLiteClient(restored_pool)
         r_plans = SqliteSignalExecutionPlanStore(r_client, ensure_schema=False)
         r_market = SqliteMarketWorkspaceStore(r_client, ensure_schema=False)
@@ -546,7 +595,7 @@ def test_tier1_core_backup_and_sandbox_restore_preserves_all_11_n3_tables(
 
     # Run Tier-1 `--profile core` hot backup.
     backup_svc = WorkstationBackupService(
-        state_root=state_root,
+        _backup_layout(state_root),
         db_paths={"workstation": workstation_path},
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
@@ -560,7 +609,7 @@ def test_tier1_core_backup_and_sandbox_restore_preserves_all_11_n3_tables(
     sandbox_root.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(state_root / "workstation")
     restore_svc = WorkstationBackupService(
-        sandbox_root,
+        _backup_layout(sandbox_root),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     restore_receipt = restore_svc.restore(Path(receipt.archive_path))

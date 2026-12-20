@@ -8,21 +8,23 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.ingestion.fetchers.corporate_events import (
+    fetch_corp_equity_pledge_weekly_dates,
+    fetch_ref_dividend_range,
+)
+from ditto_data.ingestion.fetchers.equities import fetch_equity_moneyflow_dates
+from ditto_data.ingestion.fetchers.etfs import fetch_etf_daily_dates
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.quality.lake_dq_gate import LakeDQGateService
-from ditto_data.services._lake_v2_fetchers import (
-    fetch_corp_equity_pledge_weekly_dates,
-    fetch_equity_moneyflow_dates,
-    fetch_etf_daily_dates,
-    fetch_ref_dividend_range,
-)
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.fundamental_store import FundamentalStore
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 class _StubClient:
@@ -46,8 +48,10 @@ class _StubClient:
         return [fn(self, item) for item in items]
 
 
-def _seed_store(tmp_path: Path) -> StateControlStore:
-    store = StateControlStore(tmp_path / "control.sqlite")
+def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
+    state_root = tmp_path / "state"
+    store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -75,7 +79,7 @@ def _seed_store(tmp_path: Path) -> StateControlStore:
                 is_active=True,
                 etf_category="money_market",
                 settlement_cycle=0,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=0,
             ),
             InstrumentMasterRow(
@@ -91,7 +95,7 @@ def _seed_store(tmp_path: Path) -> StateControlStore:
                 is_active=True,
                 etf_category="money_market",
                 settlement_cycle=0,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=0,
             ),
         ]
@@ -102,11 +106,11 @@ def _seed_store(tmp_path: Path) -> StateControlStore:
         days.append((cur, cur.weekday() < 5))
         cur += timedelta(days=1)
     store.upsert_trading_calendar("SSE", days)
-    return store
+    return store, cat_store
 
 
 def test_pledge_ratio_decimal_and_passes_dq_gate(tmp_path: Path) -> None:
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     fri = date(2026, 5, 15)
     client = _StubClient(
         {
@@ -122,19 +126,19 @@ def test_pledge_ratio_decimal_and_passes_dq_gate(tmp_path: Path) -> None:
     )
     df = fetch_corp_equity_pledge_weekly_dates(
         client=cast("TushareClient", client),
-        control_store=store,
+        reference_store=ref_store,
         trade_dates=[fri],
     )
     assert df.height == 1
     assert df["pledge_ratio"].item() == pytest.approx(0.185)
-    gate = LakeDQGateService(control_store=store)
+    gate = LakeDQGateService(catalog_store=cat_store)
     outcome = gate.evaluate("corp_equity_pledge_weekly", df)
     assert outcome.status == "ready"
     assert outcome.business_issues == ()
 
 
 def test_ref_dividend_base_share_scales_wan_shares_to_shares(tmp_path: Path) -> None:
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     client = _StubClient(
         {
             "dividend": pl.DataFrame(
@@ -160,7 +164,8 @@ def test_ref_dividend_base_share_scales_wan_shares_to_shares(tmp_path: Path) -> 
     )
     df = fetch_ref_dividend_range(
         client=cast("TushareClient", client),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         target_date=date(2026, 6, 1),
     )
     assert df.height == 1
@@ -168,7 +173,7 @@ def test_ref_dividend_base_share_scales_wan_shares_to_shares(tmp_path: Path) -> 
 
 
 def test_money_market_etf_100_yuan_quote_premium_normalized(tmp_path: Path) -> None:
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     day = date(2026, 5, 11)
     client = _StubClient(
         {
@@ -212,7 +217,8 @@ def test_money_market_etf_100_yuan_quote_premium_normalized(tmp_path: Path) -> N
     )
     df = fetch_etf_daily_dates(
         client=cast("TushareClient", client),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         trade_dates=[day],
     )
     by_code = {r["ticker"]: r for r in df.to_dicts()}
@@ -227,7 +233,7 @@ def test_money_market_etf_100_yuan_quote_premium_normalized(tmp_path: Path) -> N
 
 
 def test_equity_moneyflow_computes_real_net_amount_rate(tmp_path: Path) -> None:
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     day = date(2026, 5, 11)
     client = _StubClient(
         {
@@ -252,7 +258,8 @@ def test_equity_moneyflow_computes_real_net_amount_rate(tmp_path: Path) -> None:
     )
     df = fetch_equity_moneyflow_dates(
         client=cast("TushareClient", client),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         trade_dates=[day],
     )
     assert df.height == 1
@@ -262,9 +269,9 @@ def test_equity_moneyflow_computes_real_net_amount_rate(tmp_path: Path) -> None:
 def test_fundamental_store_accepts_both_balance_and_balancesheet(
     tmp_path: Path,
 ) -> None:
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     writer.write_partition(
         "fin_statements_pit",
         pl.DataFrame(
@@ -291,10 +298,10 @@ def test_fundamental_store_accepts_both_balance_and_balancesheet(
     )
     reader = LakePartitionReader(lake_root=lake_root)
     query = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
     )
-    fstore = FundamentalStore(lake_query=query, control_store=store)
+    fstore = FundamentalStore(lake_query=query, catalog_store=cat_store)
     clock = QueryClock.pre_open(date(2026, 5, 5))
     assert fstore.get_financial_raw(clock=clock, statement_type="balance").height == 1
     assert (

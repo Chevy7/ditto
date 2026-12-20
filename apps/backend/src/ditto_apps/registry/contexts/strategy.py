@@ -11,14 +11,14 @@ from ditto_application.processes.execution.backtest_audit import (
 )
 from ditto_application.processes.execution.strategy_run_process import StrategyFacade
 from ditto_application.processes.strategy.seed_bootstrap import SeedStrategyBootstrap
-from ditto_application.strategy_spec_deserialization import (
+from ditto_strategy.alpha.spec_deserialization import (
     canonical_spec_hash_for_record,
 )
 from ditto_strategy.models import StrategySpecRecord
-from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
+from ditto_strategy.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
-from ditto_strategy.storage.sqlite.services.strategy_run_service import (
+from ditto_strategy.services.strategy_run_service import (
     StrategyRunLifecycleStore,
     StrategyRunWriterProtocol,
 )

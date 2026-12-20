@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.microstructure import round_order_quantity
 from ditto_kernel.order import OrderSide
 from ditto_kernel.trading import InstrumentRules, MarketSnapshot, SizingPriceField
 from ditto_portfolio.accounting import AccountView
@@ -16,7 +17,7 @@ from ditto_execution.orders.book import OrderBookReadOnly
 from ditto_execution.orders.model import Order
 from ditto_execution.quantity_rounding import (
     get_lot_size,
-    round_buy_qty,
+    get_microstructure,
     sell_quantities,
     target_quantity,
 )
@@ -126,7 +127,8 @@ def _handle_buy(
     if dr.target_qty == 0 and dr.effective_qty <= 0:
         return
 
-    rounded = round_buy_qty(dr.diff_qty, dr.lot_size)
+    micro = get_microstructure(ctx.instrument_rules, iid, ctx.default_lot_size)
+    rounded = round_order_quantity(OrderSide.BUY, dr.diff_qty, 0, micro)
     if iid in ctx.locked_instruments:
         blocked.append(
             BlockedOrder(
@@ -145,7 +147,9 @@ def _handle_buy(
                 instrument_id=iid,
                 direction=OrderSide.BUY,
                 intended_quantity=dr.diff_qty,
-                reason="below_board_lot",
+                reason="order_quantity_below_dated_minimum"
+                if micro.min_buy_qty > micro.buy_step_qty
+                else "below_board_lot",
                 severity=BlockSeverity.DEFER,
             )
         )

@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config.intraday_cache import IntradayCacheSettings
 from ditto_data.intraday_cache import (
     EphemeralLiveStore,
@@ -31,7 +32,7 @@ from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_kernel.query_clock import QueryClock
 
 CST = ZoneInfo("Asia/Shanghai")
@@ -75,10 +76,11 @@ def test_intraday_cache_and_live_ops_zero_mutation_to_tier1_lake_and_pit_cutoff(
     lake_root = tmp_path / "data" / "lake"
     cache_root = tmp_path / "cache" / "intraday"
 
-    control = StateControlStore(state_root)
+    reference = ReferenceStore(state_root)
+    catalog = LakeCatalogStore(state_root)
     d1, d2 = date(2026, 12, 10), date(2026, 12, 11)
-    control.upsert_trading_calendar("SSE", [(d1, True), (d2, True)])
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=control)
+    reference.upsert_trading_calendar("SSE", [(d1, True), (d2, True)])
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=catalog)
     daily_df = pl.DataFrame(
         {
             "instrument_id": [510300, 510300],
@@ -106,16 +108,16 @@ def test_intraday_cache_and_live_ops_zero_mutation_to_tier1_lake_and_pit_cutoff(
         }
     )
     writer.write_partition("eq_bars_daily", daily_df, partition_key="2026")
-    gen_before = control.latest_generation_id("eq_bars_daily")
-    part_gens_before = control.partition_generations("eq_bars_daily")
+    gen_before = catalog.latest_generation_id("eq_bars_daily")
+    part_gens_before = catalog.partition_generations("eq_bars_daily")
     hashes_before = _lake_file_hashes(lake_root)
     assert hashes_before
     assert gen_before > 0
 
     reader = LakePartitionReader(lake_root=lake_root)
     lake_query = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=control),
-        control_store=control,
+        cache=LakeHotCache(reader=reader, catalog_store=catalog),
+        reference_store=reference,
     )
 
     class _ReadOnlyAdjBridge:
@@ -273,5 +275,5 @@ def test_intraday_cache_and_live_ops_zero_mutation_to_tier1_lake_and_pit_cutoff(
 
     # Assert ZERO mutation to Tier-1 Lake SHA-256 and lake_generation_id!
     assert _lake_file_hashes(lake_root) == hashes_before
-    assert control.latest_generation_id("eq_bars_daily") == gen_before
-    assert control.partition_generations("eq_bars_daily") == part_gens_before
+    assert catalog.latest_generation_id("eq_bars_daily") == gen_before
+    assert catalog.partition_generations("eq_bars_daily") == part_gens_before

@@ -36,7 +36,7 @@ from packages.application.tests.lake_v2_test_support import (
 def sqlite_client():
     schema = (
         Path(__file__).resolve().parents[5]
-        / "packages/data/src/ditto_data/scripts/schema.sql"
+        / "apps/backend/src/ditto_apps/registry/infra/workstation_v5_schema.sql"
     )
     pool = SQLitePool(":memory:", schema_path=schema)
     pool.init_schema()
@@ -47,8 +47,8 @@ def sqlite_client():
 def _seed_evaluation_lake(tmp_path: Path):
     fx = build_lake_fixture(tmp_path)
     days = [date(2026, 1, day) for day in (2, 5, 6, 7, 8, 9, 12)]
-    seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 1, 15))
-    seed_instruments(fx.store, [1, 2, 3], asset_class="stock")
+    seed_weekday_calendar(fx.reference_store, date(2026, 1, 1), date(2026, 1, 15))
+    seed_instruments(fx.reference_store, [1, 2, 3], asset_class="stock")
     bars = pl.DataFrame(
         {
             "instrument_id": [1] * 7 + [2] * 7 + [3] * 7,

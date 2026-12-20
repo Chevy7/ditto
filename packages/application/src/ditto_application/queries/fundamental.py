@@ -6,10 +6,10 @@ from datetime import date
 
 import polars as pl
 from ditto_data.services.fundamental_store import FundamentalStore
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries._financial_history import read_financial_history
 from ditto_application.queries._maturity_gate import assert_query_datasets_allowed
 from ditto_application.queries.financial_indicators import financial_indicators_as_of
@@ -258,7 +258,7 @@ class FundamentalQueryFacade:
     ) -> pl.DataFrame:
         instrument_ids: list[int] | None = None
         if self._lake_market is not None:
-            resolved = self._lake_market.control_store.resolve_instrument_id(
+            resolved = self._lake_market.reference_store.resolve_instrument_id(
                 source_ticker
             )
             if resolved is not None:

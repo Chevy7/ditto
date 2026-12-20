@@ -6,15 +6,17 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.metadata_service import MetadataService
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel import AmbiguousTickerError, NoIdentifierProvidedError
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 @pytest.fixture
-def control_store(tmp_path: Path) -> StateControlStore:
-    """Create a real tmp StateControlStore seeded with test instruments."""
-    store = StateControlStore(tmp_path / "state")
+def reference_store(tmp_path: Path) -> ReferenceStore:
+    """Create a real tmp ReferenceStore seeded with test instruments."""
+    store = ReferenceStore(tmp_path / "state")
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -43,9 +45,21 @@ def control_store(tmp_path: Path) -> StateControlStore:
 
 
 @pytest.fixture
-def service(control_store: StateControlStore) -> MetadataService:
-    """Build MetadataService backed by real StateControlStore."""
-    return MetadataService(control_store=control_store)
+def catalog_store(tmp_path: Path) -> LakeCatalogStore:
+    """Create a real tmp LakeCatalogStore."""
+    return LakeCatalogStore(tmp_path / "state")
+
+
+@pytest.fixture
+def service(
+    reference_store: ReferenceStore,
+    catalog_store: LakeCatalogStore,
+) -> MetadataService:
+    """Build MetadataService backed by real ReferenceStore and LakeCatalogStore."""
+    return MetadataService(
+        reference_store=reference_store,
+        catalog_store=catalog_store,
+    )
 
 
 @pytest.mark.unit
@@ -53,7 +67,7 @@ class TestResolveInstrumentIdentifier:
     """测试 resolve_instrument_identifier 统一入口."""
 
     def test_instrument_id_queries_existence(self, service: MetadataService) -> None:
-        """传入 instrument_id 时应查询 StateControlStore，存在则返回 int."""
+        """传入 instrument_id 时应查询 ReferenceStore，存在则返回 int."""
         result = service.instrument.resolve_instrument_identifier(
             instrument_id=1_000_001,
             source="tushare",
@@ -137,11 +151,11 @@ class TestResolveInstrumentIdentifier:
 
     def test_asof_passed_to_resolve_instrument_id(
         self,
-        control_store: StateControlStore,
+        reference_store: ReferenceStore,
         service: MetadataService,
     ) -> None:
-        """asof 参数应按半开区间在 StateControlStore.instrument_alias 上解析."""
-        control_store.upsert_instruments(
+        """asof 参数应按半开区间在 ReferenceStore.instrument_alias 上解析."""
+        reference_store.upsert_instruments(
             [
                 InstrumentMasterRow(
                     instrument_id=1_000_003,
@@ -155,14 +169,14 @@ class TestResolveInstrumentIdentifier:
                 )
             ]
         )
-        control_store.upsert_alias(
+        reference_store.upsert_alias(
             instrument_id=1_000_001,
             source="tushare",
             alias_code="000001.SZ",
             effective_from=date(2020, 1, 1),
             effective_to=date(2025, 1, 1),
         )
-        control_store.upsert_alias(
+        reference_store.upsert_alias(
             instrument_id=1_000_003,
             source="tushare",
             alias_code="000001.SZ",
@@ -186,11 +200,11 @@ class TestResolveInstrumentIdentifier:
 
     def test_ambiguous_ticker_raises_error(
         self,
-        control_store: StateControlStore,
+        reference_store: ReferenceStore,
         service: MetadataService,
     ) -> None:
         """多只标的共享同一裸 ticker 时应抛出 AmbiguousTickerError."""
-        control_store.upsert_instruments(
+        reference_store.upsert_instruments(
             [
                 InstrumentMasterRow(
                     instrument_id=3_000_001,
@@ -227,21 +241,22 @@ class TestResolveInstrumentIdentifier:
 
     def test_out_of_int64_range_returns_none_or_empty(
         self,
-        control_store: StateControlStore,
+        reference_store: ReferenceStore,
+        catalog_store: LakeCatalogStore,
         service: MetadataService,
     ) -> None:
         """Out-of-range int64 bounds fail closed without SQLite OverflowError."""
         huge = 1 << 80
-        assert control_store.get_instrument(huge) is None
-        assert control_store.get_instrument(-huge) is None
-        assert control_store.list_instruments(limit=10, offset=huge) == []
-        assert control_store.list_instruments(limit=10, offset=-huge) == []
-        assert control_store.list_instruments(limit=huge, offset=0) == []
-        assert control_store.list_instruments(limit=-huge, offset=0) == []
+        assert reference_store.get_instrument(huge) is None
+        assert reference_store.get_instrument(-huge) is None
+        assert reference_store.list_instruments(limit=10, offset=huge) == []
+        assert reference_store.list_instruments(limit=10, offset=-huge) == []
+        assert reference_store.list_instruments(limit=huge, offset=0) == []
+        assert reference_store.list_instruments(limit=-huge, offset=0) == []
         # When limit is None, offset is ignored consistently even for huge offsets.
-        all_rows = control_store.list_instruments(limit=None, offset=10)
-        assert control_store.list_instruments(limit=None, offset=huge) == all_rows
-        assert control_store.list_instrument_dq_anomalies(huge) == []
-        assert control_store.list_instrument_dq_anomalies(-huge) == []
-        assert control_store.list_instrument_dq_anomalies(1_000_001, limit=huge) == []
+        all_rows = reference_store.list_instruments(limit=None, offset=10)
+        assert reference_store.list_instruments(limit=None, offset=huge) == all_rows
+        assert catalog_store.list_instrument_dq_anomalies(huge) == []
+        assert catalog_store.list_instrument_dq_anomalies(-huge) == []
+        assert catalog_store.list_instrument_dq_anomalies(1_000_001, limit=huge) == []
         assert service.instrument.resolve_instrument_identifier(huge) is None

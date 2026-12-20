@@ -1,9 +1,9 @@
 """Public import stability for the StrategySpec decoder boundaries."""
 
-from ditto_application import strategy_spec_canonical_diff as canonical_diff
-from ditto_application import strategy_spec_deserialization as public
-from ditto_application import (
-    strategy_spec_deserialization_components as components,
+from ditto_strategy.alpha import spec_canonical_diff as canonical_diff
+from ditto_strategy.alpha import spec_deserialization as public
+from ditto_strategy.alpha import (
+    spec_deserialization_components as components,
 )
 
 
@@ -33,7 +33,7 @@ def test_public_facade_reexports_the_exact_leaf_function_objects() -> None:
 
 
 def test_public_facade_preserves_exported_default_values() -> None:
-    assert public._DEFAULT_SLIPPAGE_BPS == components._DEFAULT_SLIPPAGE_BPS
-    assert public._DEFAULT_TRAILING_STOP_PCT == 0.08
-    assert public._DEFAULT_MAX_WEIGHT == 0.15
-    assert public._DEFAULT_TOP_K == 10
+    assert public.DEFAULT_TOP_K == components.DEFAULT_TOP_K
+    assert public.DEFAULT_TRAILING_STOP_PCT == 0.08
+    assert public.DEFAULT_MAX_WEIGHT == 0.15
+    assert public.DEFAULT_TOP_K == 10

@@ -9,7 +9,7 @@ from ditto_application.exceptions import AppProcessError
 __all__ = ["RunLifecycleTransitionError", "failure_outcome"]
 
 
-class RunLifecycleTransitionError(RuntimeError):
+class RunLifecycleTransitionError(AppProcessError):
     """A lifecycle write failed, so completion must not be exposed."""
 
 

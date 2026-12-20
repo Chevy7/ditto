@@ -29,6 +29,11 @@ from ditto_features.expression.contracts import (
 )
 from ditto_features.expression.diagnostics import ExpressionCompileError
 from ditto_features.expression.lexer import tokenize
+from ditto_features.factor_signal_spec import (
+    build_signal_spec,
+    factor_normalized_column,
+    factor_value_column,
+)
 from ditto_features.factors.factor_registry import (
     ALL_FACTOR_SPECS,
     BUILTIN_FACTOR_VERSIONS,
@@ -41,11 +46,6 @@ from ditto_strategy.alpha.selection_evidence import (
 )
 
 from ditto_application.exceptions import AppProcessError
-from ditto_application.factor_signal_spec import (
-    build_signal_spec,
-    factor_normalized_column,
-    factor_value_column,
-)
 from ditto_application.processes.execution._factor_bundle import (
     build_exposure_aware_bundle_builder as _build_exposure_aware_bundle_builder,
 )
@@ -66,11 +66,8 @@ __all__ = [
     "build_exposure_aware_bundle_builder",
     "build_factor_aware_bundle_builder",
     "build_factor_bundle",
-    "build_signal_spec",
     "compiled_expressions_actual_max_lookback",
     "compiled_expressions_execution_hash",
-    "factor_normalized_column",
-    "factor_value_column",
 ]
 
 build_exposure_aware_bundle_builder = _build_exposure_aware_bundle_builder

@@ -6,13 +6,16 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.lineage import LineageQueryFacade
 from ditto_data.catalog import (
     DataAssetRef,
     DataCatalogEntry,
     DataSchemaFingerprint,
     InMemoryDataCatalog,
+)
+from ditto_data.catalog.lake_catalog_store import (
+    IngestionRunInput,
+    LakeCatalogStore,
 )
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
@@ -23,7 +26,8 @@ from ditto_data.lineage import (
     LineageInputRef,
     LineageOutputRef,
 )
-from ditto_data.state.control_store import IngestionRunInput, StateControlStore
+from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_kernel.strategy import RunStatus
 from ditto_strategy.runs.models import StrategyRunRecord
 
@@ -552,8 +556,9 @@ def _lake_market_with_run(
     dataset_key: str = "equity_daily",
     target_date: date = date(2026, 1, 5),
 ) -> LakeMarketReader:
-    store = StateControlStore(tmp_path / "state")
-    store.record_ingestion_run(
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    cat_store.record_ingestion_run(
         IngestionRunInput(
             wave="wave1",
             dataset_key=dataset_key,
@@ -567,9 +572,11 @@ def _lake_market_with_run(
     )
     lake_root = tmp_path / "lake"
     lake_root.mkdir(parents=True, exist_ok=True)
-    cache = LakeHotCache(reader=LakePartitionReader(lake_root), control_store=store)
-    query = LakeQueryService(cache=cache, control_store=store)
-    return LakeMarketReader(lake_query=query, control_store=store)
+    cache = LakeHotCache(reader=LakePartitionReader(lake_root), catalog_store=cat_store)
+    query = LakeQueryService(cache=cache, reference_store=ref_store)
+    return LakeMarketReader(
+        lake_query=query, reference_store=ref_store, catalog_store=cat_store
+    )
 
 
 class TestLakeV2IngestEvents:

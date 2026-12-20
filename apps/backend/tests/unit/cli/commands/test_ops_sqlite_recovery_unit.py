@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from ditto_application.config.backup_spec import ditto_backup_layout
 from ditto_apps.cli.commands.ops import app
 from typer.testing import CliRunner
 
@@ -209,7 +210,9 @@ def test_workstation_cli_backup_restore_and_error_paths(
     ok_backup = runner.invoke(app, ["backup-workstation", "--min-free-bytes", "0"])
     assert ok_backup.exit_code == 0, ok_backup.stdout
     archive_path = next(
-        WorkstationBackupService(state_root).backup_dir.glob("ditto-core-*.tar.gz")
+        WorkstationBackupService(ditto_backup_layout(state_root)).backup_dir.glob(
+            "ditto-core-*.tar.gz"
+        )
     )
     ok_restore = runner.invoke(
         app, ["restore-workstation", "--archive", str(archive_path)]
@@ -251,7 +254,9 @@ def test_cli_backup_commands_honor_sqlite_path_override_without_decoy_db(
     assert not (state_root / "workstation" / "workstation.sqlite").exists()
 
     archive_path = next(
-        WorkstationBackupService(state_root).backup_dir.glob("ditto-core-*.tar.gz")
+        WorkstationBackupService(ditto_backup_layout(state_root)).backup_dir.glob(
+            "ditto-core-*.tar.gz"
+        )
     )
     extract_dir = tmp_path / "extracted_ops"
     extract_dir.mkdir()

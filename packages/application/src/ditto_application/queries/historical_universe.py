@@ -12,11 +12,11 @@ import polars as pl
 from ditto_data.services.historical_universe import (
     project_historical_universe_from_lake,
 )
+from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_kernel.query_clock import QueryClock
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
 
 __all__ = [
     "CANONICAL_MEMBERSHIP_PREFIX",
@@ -186,7 +186,7 @@ class PinnedHistoricalUniverse:
             if self.sources.asset_kind == "etf"
             else "eq_bars_daily"
         )
-        wm = self.lake_market.control_store.get_watermark(dataset_key)
+        wm = self.lake_market.catalog_store.get_watermark(dataset_key)
         if wm is not None and wm.status == "failed":
             raise AppQueryError(
                 f"HISTORY_DATASET_FAILED: {dataset_key} watermark is in failed status"
@@ -197,7 +197,7 @@ class PinnedHistoricalUniverse:
         try:
             frame = project_historical_universe_from_lake(
                 lake_query=self.lake_market.lake_query,
-                control_store=self.lake_market.control_store,
+                reference_store=self.lake_market.reference_store,
                 clock=effective_clock,
                 asset_class=self.sources.asset_kind,
                 index_id=self.sources.index_id,
@@ -284,7 +284,7 @@ class HistoricalUniverseQuery:
         try:
             frame = project_historical_universe_from_lake(
                 lake_query=self._lake_market.lake_query,
-                control_store=self._lake_market.control_store,
+                reference_store=self._lake_market.reference_store,
                 clock=effective_clock,
                 asset_class="stock",
             )

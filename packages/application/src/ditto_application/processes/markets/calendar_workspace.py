@@ -18,7 +18,7 @@ from ditto_data.lake.dividends import resolve_implemented_dividends
 from ditto_data.lake.holder_trade import classify_holder_trade_stage
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.reference.macro_calendar import list_macro_calendar_events
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.services.lake_market import clock_from_cutoff
 from ditto_execution.contracts import (
     CalendarCustomEventRecord,
     MarketWorkspaceStorePort,
@@ -26,6 +26,7 @@ from ditto_execution.contracts import (
     SignalExecutionPlanStorePort,
 )
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_portfolio.account_ledger import AccountEventJournalPort, AccountKind
 from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
@@ -44,7 +45,6 @@ from ditto_application.exceptions import (
     AppNotFoundError,
     AppQueryError,
 )
-from ditto_application.lake_market import clock_from_cutoff
 
 __all__ = [
     "CalendarEventItemView",
@@ -245,14 +245,14 @@ class MarketsCalendarService:
         self,
         *,
         lake_query: LakeQueryService,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
         account_journal: AccountEventJournalPort,
         plan_store: SignalExecutionPlanStorePort,
         market_store: MarketWorkspaceStorePort,
         clock_fn: Callable[[], datetime] | None = None,
     ) -> None:
         self._lake = lake_query
-        self._control = control_store
+        self._control = reference_store
         self._journal = account_journal
         self._plans = plan_store
         self._market_store = market_store
@@ -448,7 +448,7 @@ class MarketsCalendarService:
         div_df = resolve_implemented_dividends(
             raw_div_df,
             clock=ctx.clock,
-            control_store=self._control,
+            reference_store=self._control,
         ).frame
         if div_df.is_empty():
             return []
@@ -913,12 +913,17 @@ class MarketsCalendarService:
         event_date = _validate_iso_date(command.event_date, "event_date")
         now = self._clock_fn()
         event_id = (command.event_id or f"cal-custom:{uuid4().hex[:16]}").strip()
+        ticker = None
+        if command.instrument_id is not None:
+            meta = self._control.get_instrument(command.instrument_id)
+            ticker = meta.ts_code if meta is not None else None
         record = CalendarCustomEventRecord(
             event_id=event_id,
             event_date=event_date,
             title=title,
             category=category,
             instrument_id=command.instrument_id,
+            ticker=ticker,
             notes=command.notes.strip(),
             created_at=now,
             updated_at=now,
@@ -958,6 +963,10 @@ class MarketsCalendarService:
                 else existing.instrument_id
             )
         )
+        ticker: str | None = None
+        if instrument_id is not None:
+            meta = self._control.get_instrument(instrument_id)
+            ticker = meta.ts_code if meta is not None else existing.ticker
         notes = command.notes.strip() if command.notes is not None else existing.notes
         updated = CalendarCustomEventRecord(
             event_id=existing.event_id,
@@ -965,6 +974,7 @@ class MarketsCalendarService:
             title=title,
             category=category,
             instrument_id=instrument_id,
+            ticker=ticker,
             notes=notes,
             created_at=existing.created_at,
             updated_at=self._clock_fn(),

@@ -4,11 +4,11 @@ from datetime import UTC, date, datetime
 
 import polars as pl
 import pytest
-from ditto_application.exceptions import AppBuilderError
-from ditto_application.financial_disclosures import (
+from ditto_data.services.financial_disclosures import (
     FINANCIAL_DISCLOSURE_COLUMN,
     resolve_financial_disclosures,
 )
+from ditto_kernel.exceptions import DataError
 
 pytestmark = pytest.mark.pit
 
@@ -64,7 +64,7 @@ def test_two_values_observed_together_are_refused() -> None:
         pl.lit(_RECEIPTS["a"]).alias("_observed_at")
     )
 
-    with pytest.raises(AppBuilderError, match="conflicting values at one receipt time"):
+    with pytest.raises(DataError, match="conflicting values at one receipt time"):
         resolve_financial_disclosures(statements, date(2026, 12, 8))
 
 

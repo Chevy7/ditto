@@ -13,8 +13,8 @@ import polars as pl
 from ditto_analysis.intraday import DailyReferenceBar, IntradayBar, IntradayTick
 from ditto_data.intraday_cache.protocols import IntradayFreshnessSemantics
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 
 __all__ = [
     "SHANGHAI_TZ",
@@ -100,9 +100,9 @@ def map_bar_freshness(raw: IntradayFreshnessSemantics) -> ApiIntradayFreshness:
     return raw
 
 
-def _is_trading_day(control_store: StateControlStore, day: date) -> bool:
+def _is_trading_day(reference_store: ReferenceReaderPort, day: date) -> bool:
     try:
-        return bool(control_store.is_trading_day(day))
+        return bool(reference_store.is_trading_day(day))
     except LookupError:
         return day.weekday() < _WEEKEND_FIRST_DAY
 
@@ -124,7 +124,7 @@ def _classify_open_session(now_t: time) -> LiveSessionGate:
 
 
 def evaluate_live_session_gate(
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
     *,
     now_cst: datetime,
     clock_mode: ClockMode = "live",
@@ -144,7 +144,7 @@ def evaluate_live_session_gate(
             market_session="HISTORICAL",
             short_circuit_reason="historical_as_of_date",
         )
-    if not _is_trading_day(control_store, local.date()):
+    if not _is_trading_day(reference_store, local.date()):
         return LiveSessionGate(
             allow_live_network=False,
             market_session="CLOSED",
@@ -159,10 +159,10 @@ class LakeAdjFactorReader:
     def __init__(
         self,
         lake_query: LakeQueryService,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
     ) -> None:
         self._lake = lake_query
-        self._store = control_store
+        self._store = reference_store
 
     def read_adj_factors(
         self,
@@ -402,7 +402,7 @@ def ticks_df_to_domain(frame: pl.DataFrame) -> tuple[IntradayTick, ...]:
 
 
 def resolve_instruments_by_ids_or_symbols(
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
     *,
     instrument_ids: Sequence[int] = (),
     symbols: Sequence[str] = (),
@@ -411,7 +411,7 @@ def resolve_instruments_by_ids_or_symbols(
     resolved: list[InstrumentMasterRow] = []
     seen: set[int] = set()
     for iid in instrument_ids:
-        row = control_store.get_instrument(int(iid))
+        row = reference_store.get_instrument(int(iid))
         if row is not None and row.instrument_id not in seen:
             seen.add(row.instrument_id)
             resolved.append(row)
@@ -419,10 +419,10 @@ def resolve_instruments_by_ids_or_symbols(
         cleaned = sym.strip().upper()
         if not cleaned:
             continue
-        resolved_id = control_store.resolve_instrument_id(cleaned)
+        resolved_id = reference_store.resolve_instrument_id(cleaned)
         if resolved_id is None:
             continue
-        row = control_store.get_instrument(resolved_id)
+        row = reference_store.get_instrument(resolved_id)
         if row is not None and row.instrument_id not in seen:
             seen.add(row.instrument_id)
             resolved.append(row)

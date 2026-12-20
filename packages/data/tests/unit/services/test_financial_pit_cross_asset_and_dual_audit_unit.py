@@ -9,8 +9,31 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors.network import PaginationCorruptionError
+from ditto_data.ingestion.fetchers._common import _query_range_with_bisection
+from ditto_data.ingestion.fetchers.cn_macro import (
+    CN_MACRO_INDICATOR_METADATA,
+    fetch_cn_macro_series_range,
+)
+from ditto_data.ingestion.fetchers.corporate_events import (
+    fetch_corp_equity_pledge_weekly_dates,
+)
+from ditto_data.ingestion.fetchers.equities import fetch_equity_daily_dates
+from ditto_data.ingestion.fetchers.equities_smart import fetch_eq_margin_daily_dates
+from ditto_data.ingestion.fetchers.etfs import build_etf_adj_refetcher
+from ditto_data.ingestion.fetchers.financials import fetch_equity_earnings_events_range
+from ditto_data.ingestion.fetchers.financials_incremental import (
+    fetch_equity_financial_raw_recent_periods,
+    fetch_equity_financial_raw_window,
+)
+from ditto_data.ingestion.fetchers.indices_futures import (
+    CORE_GLOBAL_INDICES,
+    fetch_index_daily_range,
+    fetch_index_valuation_range,
+    fetch_index_weights_range,
+)
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.financial_ttm import build_financial_ttm
 from ditto_data.lake.layout import get_lake_dataset_spec
@@ -25,32 +48,15 @@ from ditto_data.quality.eltdx_market_sample_audit import (
     audit_market_sample_with_eltdx,
 )
 from ditto_data.quality.lake_dq_gate import LakeDQGateService
-from ditto_data.services._lake_v2_extended_fetchers import (
-    CN_MACRO_INDICATOR_METADATA,
-    fetch_cn_macro_series_range,
-    fetch_equity_financial_raw_recent_periods,
-    fetch_equity_financial_raw_window,
-    fetch_index_weights_range,
-)
-from ditto_data.services._lake_v2_fetchers import (
-    CORE_GLOBAL_INDICES,
-    _query_range_with_bisection,
-    build_etf_adj_refetcher,
-    fetch_corp_equity_pledge_weekly_dates,
-    fetch_eq_margin_daily_dates,
-    fetch_equity_daily_dates,
-    fetch_equity_earnings_events_range,
-    fetch_index_daily_range,
-    fetch_index_valuation_range,
-)
-from ditto_data.services.lake_v2_runtime import (
+from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_runtime import (
     _DEFAULT_BOOTSTRAP_DATASETS,
     _borrow_tushare_client,
     build_etf_adj_refetcher_for_settings,
-    build_lake_v2_monthly_handlers,
-    build_lake_v2_runtime,
-    build_lake_v2_wave4_handlers,
-    build_lake_v2_weekly_handlers,
+    build_lake_monthly_handlers,
+    build_lake_runtime,
+    build_lake_wave4_handlers,
+    build_lake_weekly_handlers,
     build_weekly_dual_source_auditor,
     refresh_trading_calendar,
     shared_tushare_wave_client,
@@ -65,8 +71,8 @@ from ditto_data.sources.tushare.utils.pagination import (
     NO_OFFSET_ENDPOINTS,
     supports_offset_pagination,
 )
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 from eltdx.models import KlineBar
 
 
@@ -90,13 +96,16 @@ class _StubClient:
         return self._handler(api_name, rec)
 
 
-def _seed_store_and_calendar(tmp_path: Path) -> tuple[StateControlStore, Path]:
-    bundle = build_lake_v2_runtime(
+def _seed_stores_and_calendar(
+    tmp_path: Path,
+) -> tuple[ReferenceStore, LakeCatalogStore, Path]:
+    bundle = build_lake_runtime(
         data_root=tmp_path / "data",
         state_root=tmp_path / "state",
     )
-    store = bundle.control_store
-    store.upsert_instruments(
+    ref_store = bundle.reference_store
+    cat_store = bundle.catalog_store
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=1,
@@ -144,8 +153,8 @@ def _seed_store_and_calendar(tmp_path: Path) -> tuple[StateControlStore, Path]:
         (date(2026, 4, 24), True),
         (date(2026, 4, 27), True),
     ]
-    store.upsert_trading_calendar("SSE", cal)
-    return store, bundle.lake_root
+    ref_store.upsert_trading_calendar("SSE", cal)
+    return ref_store, cat_store, bundle.lake_root
 
 
 # ---------------------------------------------------------------------------
@@ -159,9 +168,11 @@ def test_financial_raw_preserves_report_types_coalesces_nulls_and_monthly_rescan
     tmp_path: Path,
 ) -> None:
     """5-col PK keeps report_type 1/4/5, coalesces NULL restatements, keeps uf=0."""
-    store, lake_root = _seed_store_and_calendar(tmp_path)
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
-    reader = LakePartitionReader(lake_root=lake_root)
+    ref_store, cat_store, lake_root = _seed_stores_and_calendar(tmp_path)
+    writer, reader = (
+        LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store),
+        LakePartitionReader(lake_root=lake_root),
+    )
 
     # Initial Wave 2 disclosure with update_flag=0 (100% retained).
     initial_df = pl.DataFrame(
@@ -224,7 +235,8 @@ def test_financial_raw_preserves_report_types_coalesces_nulls_and_monthly_rescan
 
     out = fetch_equity_financial_raw_window(
         client=cast(TushareClient, _StubClient(_window_handler)),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         start_date=date(2025, 4, 25),
         end_date=date(2025, 4, 30),
         lake_reader=reader,
@@ -240,14 +252,15 @@ def test_financial_raw_preserves_report_types_coalesces_nulls_and_monthly_rescan
     assert by_rt[4]["update_flag"] == 0
     assert by_rt[4]["total_revenue"] == pytest.approx(980.0)
 
-    anomalies = store.list_dq_anomalies(dataset_key="fin_statements_pit", limit=20)
+    anomalies = cat_store.list_dq_anomalies(dataset_key="fin_statements_pit", limit=20)
     assert any(a.rule_code == "FINANCIAL_NULL_ERASE_BACKFILLED" for a in anomalies)
 
     # Monthly 8-period rescan queries 8 periods * 3 report types * 3 statements.
     monthly_stub = _StubClient(lambda _api, _p: pl.DataFrame())
     fetch_equity_financial_raw_recent_periods(
         client=cast(TushareClient, monthly_stub),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         target_date=date(2025, 5, 6),
         lake_reader=reader,
     )
@@ -377,7 +390,7 @@ def test_earnings_events_hidden_cols_audit_and_disclosure_date_5col_pk(
     tmp_path: Path,
 ) -> None:
     """forecast/express/fina_audit/disclosure_date map cleanly onto 5-col PK."""
-    store, _ = _seed_store_and_calendar(tmp_path)
+    ref_store, cat_store, _ = _seed_stores_and_calendar(tmp_path)
 
     def _handler(api: str, _params: dict[str, Any]) -> pl.DataFrame:
         if api == "forecast_vip":
@@ -435,7 +448,8 @@ def test_earnings_events_hidden_cols_audit_and_disclosure_date_5col_pk(
 
     df = fetch_equity_earnings_events_range(
         client=cast(TushareClient, _StubClient(_handler)),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         start_date=date(2025, 4, 1),
         end_date=date(2025, 4, 30),
     )
@@ -468,12 +482,14 @@ def test_global_20_no_hscei_and_sw_single_fetch_yearly_valuation(
     assert "HSCEI" not in CORE_GLOBAL_INDICES
     assert get_lake_dataset_spec("idx_valuation_daily").partitioned_by_year is True
 
-    store, lake_root = _seed_store_and_calendar(tmp_path)
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
-    reader = LakePartitionReader(lake_root=lake_root)
+    ref_store, cat_store, lake_root = _seed_stores_and_calendar(tmp_path)
+    writer, reader = (
+        LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store),
+        LakePartitionReader(lake_root=lake_root),
+    )
     query = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
     )
 
     sw_calls = 0
@@ -568,14 +584,14 @@ def test_global_20_no_hscei_and_sw_single_fetch_yearly_valuation(
         end_date=date(2026, 4, 20),
         include_sw_daily=True,
         include_global=True,
-        control_store=store,
+        reference_store=ref_store,
     )
     val_df = fetch_index_valuation_range(
         client=client,
         start_date=date(2026, 4, 20),
         end_date=date(2026, 4, 20),
         include_sw_daily=True,
-        control_store=store,
+        reference_store=ref_store,
     )
     # sw_daily was fetched ONCE and reused for BOTH index_daily & index_valuation!
     assert sw_calls == 1
@@ -670,7 +686,7 @@ def test_pagination_decoupling_probe_and_weight_sum_dq(
     tmp_path: Path,
 ) -> None:
     """Verify decoupled pagination, probe_offset_echo, and weight-sum DQ."""
-    store, _ = _seed_store_and_calendar(tmp_path)
+    ref_store, cat_store, _ = _seed_stores_and_calendar(tmp_path)
 
     # 1. share_float stays in NO_OFFSET_ENDPOINTS; index_weight uses offset pagination.
     assert "share_float" in NO_OFFSET_ENDPOINTS
@@ -707,7 +723,8 @@ def test_pagination_decoupling_probe_and_weight_sum_dq(
 
     wt_df = fetch_index_weights_range(
         client=_OffsetClient(),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         start_date=date(2025, 1, 1),
         end_date=date(2025, 12, 31),
         index_codes=("000300.SH",),
@@ -740,7 +757,7 @@ def test_pagination_decoupling_probe_and_weight_sum_dq(
     )
 
     # 4. idx_constituent_weights_monthly weight-sum DQ flags out-of-[0.95, 1.05] sums.
-    gate = LakeDQGateService(control_store=store)
+    gate = LakeDQGateService(catalog_store=cat_store)
     bad_wt = wt_df.with_columns(pl.lit(0.10).alias("weight"))
     bad_outcome = gate.evaluate(
         "idx_constituent_weights_monthly", bad_wt, target_date=date(2025, 4, 28)
@@ -748,7 +765,7 @@ def test_pagination_decoupling_probe_and_weight_sum_dq(
     assert bad_outcome.status == "degraded"
     assert any(
         a.rule_code == "INDEX_WEIGHT_SUM_OUT_OF_RANGE"
-        for a in store.list_dq_anomalies(
+        for a in cat_store.list_dq_anomalies(
             dataset_key="idx_constituent_weights_monthly", limit=10
         )
     )
@@ -759,7 +776,7 @@ def test_delisting_consolidation_english_cols_calendar_and_suspend_timing(
     tmp_path: Path,
 ) -> None:
     """Verify 15d delisting rule, English pledge cols, calendar refresh, suspend."""
-    store, _ = _seed_store_and_calendar(tmp_path)
+    ref_store, cat_store, _ = _seed_stores_and_calendar(tmp_path)
 
     # 5. 15-trading-day delisting consolidation period detection.
     #    Day 1 of consolidation is "unrestricted"; days 2..15 are "delisting_period".
@@ -768,7 +785,7 @@ def test_delisting_consolidation_english_cols_calendar_and_suspend_timing(
         date(2026, 4, d)
         for d in (1, 2, 3, 7, 8, 9, 10, 13, 14, 15, 16, 17, 20, 21, 22, 23, 24, 27)
     ]
-    store.upsert_trading_calendar("SSE", [(d, True) for d in trading_15])
+    ref_store.upsert_trading_calendar("SSE", [(d, True) for d in trading_15])
     # delist_date = 2026-04-27 -> consolidation window covers 15 sessions ending 4/24
     # (starting at index -16 = 2026-04-03 as day 1, 2026-04-07..4/24 as days 2..15).
     delist_ctx = DelistingContext(delist_date=delist_d, open_dates_sorted=trading_15)
@@ -822,7 +839,7 @@ def test_delisting_consolidation_english_cols_calendar_and_suspend_timing(
 
     margin_df = fetch_eq_margin_daily_dates(
         client=cast(TushareClient, _StubClient(_pm_handler)),
-        control_store=store,
+        reference_store=ref_store,
         trade_dates=(date(2026, 4, 24),),
     )
     margin_row = margin_df.to_dicts()[0]
@@ -831,7 +848,7 @@ def test_delisting_consolidation_english_cols_calendar_and_suspend_timing(
     assert margin_row["total_margin_short_balance"] == pytest.approx(1.2e8)
     pledge_df = fetch_corp_equity_pledge_weekly_dates(
         client=cast(TushareClient, _StubClient(_pm_handler)),
-        control_store=store,
+        reference_store=ref_store,
         trade_dates=(date(2026, 4, 24),),
     )
     pledge_row = pledge_df.to_dicts()[0]
@@ -854,16 +871,16 @@ def test_delisting_consolidation_english_cols_calendar_and_suspend_timing(
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(
-            "ditto_data.services.lake_v2_runtime._make_tushare_client",
+            "ditto_data.services.lake_runtime._make_tushare_client",
             lambda _s: _CtxStubClient(_cal_handler),
         )
         inserted = refresh_trading_calendar(
-            control_store=store,
+            reference_store=ref_store,
             source_settings=DataSourceSettings(tushare_token="tok"),
             target_date=date(2026, 4, 20),
         )
     assert inserted >= 1
-    assert store.is_trading_day(date(2027, 1, 4)) is True
+    assert ref_store.is_trading_day(date(2027, 1, 4)) is True
 
     # 8. suspend_timing preserved on equity_daily.
     def _eq_handler(api: str, _p: dict[str, Any]) -> pl.DataFrame:
@@ -902,7 +919,8 @@ def test_delisting_consolidation_english_cols_calendar_and_suspend_timing(
 
     eq_df = fetch_equity_daily_dates(
         client=cast(TushareClient, _StubClient(_eq_handler)),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         trade_dates=(date(2025, 4, 28),),
     )
     assert eq_df["is_suspended"].to_list() == [True]
@@ -917,8 +935,8 @@ def test_delisting_consolidation_english_cols_calendar_and_suspend_timing(
 @pytest.mark.unit
 def test_eltdx_xdxr_residual_audit_and_market_sample_audit(tmp_path: Path) -> None:
     """Classify rights/ETF-split via eltdx xdxr, refetch unexplained, audit quotes."""
-    store, lake_root = _seed_store_and_calendar(tmp_path)
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    _, cat_store, lake_root = _seed_stores_and_calendar(tmp_path)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
 
     # Stock 1: rights issue jump (1.0 -> 1.15); Stock 2: unexplained jump (1.0 -> 1.50).
@@ -1085,7 +1103,7 @@ def test_eltdx_xdxr_residual_audit_and_market_sample_audit(tmp_path: Path) -> No
 
     report = audit_adj_factor_residuals_with_eltdx(
         lake_reader=reader,
-        control_store=store,
+        catalog_store=cat_store,
         xdxr_fetcher=_FakeEldtx(),
         target_date=date(2026, 4, 21),
         equity_refetch_instrument=_refetch,
@@ -1101,7 +1119,7 @@ def test_eltdx_xdxr_residual_audit_and_market_sample_audit(tmp_path: Path) -> No
 
     sample_report = audit_market_sample_with_eltdx(
         lake_reader=reader,
-        control_store=store,
+        catalog_store=cat_store,
         eltdx_adapter=_FakeEldtx(),
         target_date=date(2026, 4, 21),
         priority_ts_codes=("000001.SZ",),
@@ -1119,8 +1137,8 @@ def test_writer_zero_change_short_circuit_preserves_generation_and_mtime(
     tmp_path: Path,
 ) -> None:
     """Identical repeat partition write short-circuits without bumping generation."""
-    store, lake_root = _seed_store_and_calendar(tmp_path)
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    _, cat_store, lake_root = _seed_stores_and_calendar(tmp_path)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     frame = pl.DataFrame(
         {
             "index_code": ["000300.SH"],
@@ -1153,11 +1171,13 @@ def test_16_year_scan_parquet_projection_does_not_evict_2yr_hot_cache(
     tmp_path: Path,
 ) -> None:
     """16-year projected scan reads via scan_parquet without polluting 2yr hot LRU."""
-    store, lake_root = _seed_store_and_calendar(tmp_path)
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
-    reader = LakePartitionReader(lake_root=lake_root)
-    cache = LakeHotCache(reader=reader, control_store=store, hot_tail_years=2)
-    query = LakeQueryService(cache=cache, control_store=store)
+    ref_store, cat_store, lake_root = _seed_stores_and_calendar(tmp_path)
+    writer, reader = (
+        LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store),
+        LakePartitionReader(lake_root=lake_root),
+    )
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store, hot_tail_years=2)
+    query = LakeQueryService(cache=cache, reference_store=ref_store)
 
     for year in range(2010, 2026):
         writer.write_partition(
@@ -1232,14 +1252,15 @@ def test_monthly_ttm_coalesce_eltdx_kline_and_delist_pit(
 ) -> None:
     """Verify monthly TTM coalesce, real KlineBar parsing & delist PIT isolation."""
     # 1. Monthly TTM wave preserves >3yr persisted fina_indicator columns via coalesce.
-    bundle = build_lake_v2_runtime(
+    bundle = build_lake_runtime(
         data_root=tmp_path / "data",
         state_root=tmp_path / "state",
     )
-    store = bundle.control_store
+    ref_store = bundle.reference_store
+    cat_store = bundle.catalog_store
     writer = bundle.partition_writer
     reader = bundle.partition_reader
-    store.upsert_instruments(
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=1,
@@ -1255,7 +1276,7 @@ def test_monthly_ttm_coalesce_eltdx_kline_and_delist_pit(
             )
         ]
     )
-    store.upsert_trading_calendar(
+    ref_store.upsert_trading_calendar(
         "SSE",
         [(date(2018, 5, 10), True), (date(2026, 4, 20), True)],
     )
@@ -1307,13 +1328,14 @@ def test_monthly_ttm_coalesce_eltdx_kline_and_delist_pit(
         ),
         partition_key="all",
     )
-    monthly = build_lake_v2_monthly_handlers(
-        control_store=store,
+    monthly = build_lake_monthly_handlers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
         source_settings=DataSourceSettings(tushare_token="tok"),
         lake_reader=reader,
     )
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime._borrow_tushare_client",
+        "ditto_data.services.lake_runtime._borrow_tushare_client",
         lambda _s: _NullClientCtx(_StubClient(lambda _a, _p: pl.DataFrame())),
     )
     ttm_batch = monthly["fin_metrics_ttm"](date(2026, 4, 20))
@@ -1414,7 +1436,8 @@ def test_monthly_ttm_coalesce_eltdx_kline_and_delist_pit(
 
     hist_eq = fetch_equity_daily_dates(
         client=cast(TushareClient, _StubClient(_hist_daily_handler)),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         trade_dates=(date(2018, 5, 10),),
     )
     assert hist_eq["limit_rule"].item() == "main_10pct"
@@ -1427,15 +1450,16 @@ def test_cn_schedule_pmi_pre_open_offset_echo_and_priority_audit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify cn_schedule PMI/margin PRE_OPEN, offset echo bisection & priority."""
-    bundle = build_lake_v2_runtime(
+    bundle = build_lake_runtime(
         data_root=tmp_path / "data",
         state_root=tmp_path / "state",
     )
-    store = bundle.control_store
+    ref_store = bundle.reference_store
+    cat_store = bundle.catalog_store
     writer = bundle.partition_writer
     reader = bundle.partition_reader
     query = bundle.query_service
-    store.upsert_instruments(
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=1,
@@ -1451,7 +1475,7 @@ def test_cn_schedule_pmi_pre_open_offset_echo_and_priority_audit(
             )
         ]
     )
-    store.upsert_trading_calendar(
+    ref_store.upsert_trading_calendar(
         "SSE",
         [
             (date(2025, 1, 3), True),
@@ -1596,7 +1620,7 @@ def test_cn_schedule_pmi_pre_open_offset_echo_and_priority_audit(
     )
     auditor = build_weekly_dual_source_auditor(
         lake_reader=reader,
-        control_store=store,
+        catalog_store=cat_store,
         eltdx_adapter=_ProtoAdapter(),
         priority_ts_codes_provider=lambda: ("000001.SZ",),
     )
@@ -1623,15 +1647,16 @@ def test_dual_source_audit_etf_xdxr_refetch_verification_and_adapter_edges(
     tmp_path: Path,
 ) -> None:
     """Cover ETF xdxr classification, refetch verification, and eltdx xdxr parsing."""
-    bundle = build_lake_v2_runtime(
+    bundle = build_lake_runtime(
         data_root=tmp_path / "data",
         state_root=tmp_path / "state",
     )
-    store = bundle.control_store
+    ref_store = bundle.reference_store
+    cat_store = bundle.catalog_store
     writer = bundle.partition_writer
     reader = bundle.partition_reader
     d1, d2 = date(2026, 5, 11), date(2026, 5, 12)
-    store.upsert_trading_calendar("SSE", [(d1, True), (d2, True)])
+    ref_store.upsert_trading_calendar("SSE", [(d1, True), (d2, True)])
 
     # Seed etf_bars_nav_daily: 510300.SH (split cat 11) & 510500.SH (unexplained).
     writer.write_partition(
@@ -1703,7 +1728,7 @@ def test_dual_source_audit_etf_xdxr_refetch_verification_and_adapter_edges(
     resolved_df = pl.DataFrame({"trade_date": [d1, d2], "adj_factor": [1.0, 1.0]})
     rep = audit_adj_factor_residuals_with_eltdx(
         lake_reader=reader,
-        control_store=store,
+        catalog_store=cat_store,
         xdxr_fetcher=_EtfXdxrStub(),
         target_date=None,
         etf_refetch_instrument=lambda _code: resolved_df,
@@ -1718,7 +1743,7 @@ def test_dual_source_audit_etf_xdxr_refetch_verification_and_adapter_edges(
     persisted_df = pl.DataFrame({"trade_date": [d1, d2], "adj_factor": [1.0, 1.5]})
     rep2 = audit_adj_factor_residuals_with_eltdx(
         lake_reader=reader,
-        control_store=store,
+        catalog_store=cat_store,
         xdxr_fetcher=_EtfXdxrStub(),
         target_date=d2,
         etf_refetch_instrument=lambda _code: persisted_df,
@@ -1730,7 +1755,7 @@ def test_dual_source_audit_etf_xdxr_refetch_verification_and_adapter_edges(
 
     rep3 = audit_adj_factor_residuals_with_eltdx(
         lake_reader=reader,
-        control_store=store,
+        catalog_store=cat_store,
         xdxr_fetcher=_EtfXdxrStub(),
         target_date=d2,
         etf_refetch_instrument=_boom,
@@ -1795,15 +1820,16 @@ def test_runtime_shared_client_weekly_wave4_and_refetcher_factories(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Cover shared_tushare_wave_client, weekly/wave4 handlers & error guards."""
-    bundle = build_lake_v2_runtime(
+    bundle = build_lake_runtime(
         data_root=tmp_path / "data",
         state_root=tmp_path / "state",
     )
-    store = bundle.control_store
+    ref_store = bundle.reference_store
+    cat_store = bundle.catalog_store
     reader = bundle.partition_reader
     mon = date(2026, 5, 11)
     sat = date(2026, 5, 16)
-    store.upsert_trading_calendar("SSE", [(mon, True), (sat, False)])
+    ref_store.upsert_trading_calendar("SSE", [(mon, True), (sat, False)])
 
     # shared_tushare_wave_client: None/empty yields None; nested reuses same client.
     with shared_tushare_wave_client(None) as c_none:
@@ -1817,7 +1843,7 @@ def test_runtime_shared_client_weekly_wave4_and_refetcher_factories(
         return obj
 
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime._make_tushare_client", _fake_make
+        "ditto_data.services.lake_runtime._make_tushare_client", _fake_make
     )
     settings = DataSourceSettings(tushare_token="tok")
     with shared_tushare_wave_client(settings) as outer:
@@ -1835,28 +1861,38 @@ def test_runtime_shared_client_weekly_wave4_and_refetcher_factories(
 
     # Weekly & Wave 4 handler empty / non-empty paths.
     assert (
-        build_lake_v2_weekly_handlers(control_store=store, source_settings=None) == {}
+        build_lake_weekly_handlers(
+            reference_store=ref_store,
+            catalog_store=cat_store,
+            source_settings=None,
+        )
+        == {}
     )
-    weekly_h = build_lake_v2_weekly_handlers(
-        control_store=store, source_settings=settings
+    weekly_h = build_lake_weekly_handlers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        source_settings=settings,
     )
     assert weekly_h["idx_bars_daily"](sat).optional_skip is True
 
-    wave4_h = build_lake_v2_wave4_handlers(
-        control_store=store, source_settings=settings, lake_reader=reader
+    wave4_h = build_lake_wave4_handlers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        source_settings=settings,
+        lake_reader=reader,
     )
     assert wave4_h["idx_bars_daily"](mon).optional_skip is True
 
     # build_weekly_dual_source_auditor handles None / non-protocol / raising provider.
     assert (
         build_weekly_dual_source_auditor(
-            lake_reader=reader, control_store=store, eltdx_adapter=None
+            lake_reader=reader, catalog_store=cat_store, eltdx_adapter=None
         )
         is None
     )
     assert (
         build_weekly_dual_source_auditor(
-            lake_reader=reader, control_store=store, eltdx_adapter=object()
+            lake_reader=reader, catalog_store=cat_store, eltdx_adapter=object()
         )
         is None
     )
@@ -1876,7 +1912,7 @@ def test_runtime_shared_client_weekly_wave4_and_refetcher_factories(
 
     auditor = build_weekly_dual_source_auditor(
         lake_reader=reader,
-        control_store=store,
+        catalog_store=cat_store,
         eltdx_adapter=_BarsOnly(),
         priority_ts_codes_provider=_bad_priority,
     )
@@ -1890,7 +1926,7 @@ def test_runtime_shared_client_weekly_wave4_and_refetcher_factories(
 @pytest.mark.unit
 def test_t35_index_ohlc_envelope_and_causal_tsf_yoy() -> None:
     """Drop null-close sw_daily ghosts, clamp OHLC, and derive CN_TSF_YOY causally."""
-    from ditto_data.services._lake_v2_fetchers import (
+    from ditto_data.ingestion.fetchers.indices_futures import (
         fetch_index_global_range,
         fetch_sw_daily_and_valuation_range,
     )
@@ -2022,17 +2058,19 @@ def test_t35_exchange_coverage_undated_etf_suspension_wave_prelisting_bse_and_ip
     tmp_path: Path,
 ) -> None:
     """Verify undated ETFs, 2015 suspension wave, pre-BSE OTC, and ipo_44pct fixes."""
-    from ditto_data.ingestion.guards import EmptySuspectError
-    from ditto_data.quality.checkers.business import BusinessChecker
-    from ditto_data.services._lake_v2_fetchers import (
-        assert_exchange_coverage,
+    from ditto_data.ingestion.fetchers._common import assert_exchange_coverage
+    from ditto_data.ingestion.fetchers.equities import (
         fetch_equity_daily_basic_dates,
         fetch_equity_daily_dates,
     )
+    from ditto_data.ingestion.guards import EmptySuspectError
+    from ditto_data.quality.checkers.business import BusinessChecker
 
-    store, lake_root = _seed_store_and_calendar(tmp_path)
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
-    reader = LakePartitionReader(lake_root=lake_root)
+    ref_store, cat_store, lake_root = _seed_stores_and_calendar(tmp_path)
+    writer, reader = (
+        LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store),
+        LakePartitionReader(lake_root=lake_root),
+    )
 
     # 1. Undated (list_date=None) pending-IPO ETFs must NOT inflate 2014 denominator.
     day_2014 = date(2014, 1, 2)
@@ -2063,7 +2101,7 @@ def test_t35_exchange_coverage_undated_etf_suspension_wave_prelisting_bse_and_ip
         )
         for i in range(45)
     ]
-    store.upsert_instruments([*dated_etfs, *undated_pending])
+    ref_store.upsert_instruments([*dated_etfs, *undated_pending])
     etf_frame = pl.DataFrame(
         {
             "trade_date": [day_2014] * 33,
@@ -2073,7 +2111,7 @@ def test_t35_exchange_coverage_undated_etf_suspension_wave_prelisting_bse_and_ip
     assert_exchange_coverage(
         etf_frame,
         dataset_key="etf_bars_nav_daily",
-        control_store=store,
+        reference_store=ref_store,
         asset_class="etf",
         min_coverage=0.50,
     )
@@ -2087,7 +2125,7 @@ def test_t35_exchange_coverage_undated_etf_suspension_wave_prelisting_bse_and_ip
     assert_exchange_coverage(
         etf_illiquid,
         dataset_key="etf_bars_nav_daily",
-        control_store=store,
+        reference_store=ref_store,
         asset_class="etf",
         min_coverage=0.50,
     )
@@ -2100,7 +2138,7 @@ def test_t35_exchange_coverage_undated_etf_suspension_wave_prelisting_bse_and_ip
                 }
             ),
             dataset_key="etf_bars_nav_daily",
-            control_store=store,
+            reference_store=ref_store,
             asset_class="etf",
             min_coverage=0.50,
         )
@@ -2131,7 +2169,7 @@ def test_t35_exchange_coverage_undated_etf_suspension_wave_prelisting_bse_and_ip
         board="bse",
         list_date=date(2022, 10, 14),
     )
-    store.upsert_instruments([*sz_stocks, bse_stock])
+    ref_store.upsert_instruments([*sz_stocks, bse_stock])
     writer.write_partition(
         "eq_bars_daily",
         pl.DataFrame(
@@ -2221,7 +2259,8 @@ def test_t35_exchange_coverage_undated_etf_suspension_wave_prelisting_bse_and_ip
 
     basic_df = fetch_equity_daily_basic_dates(
         client=cast("Any", _BasicAndPreBseClient()),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         trade_dates=[day_2015],
         lake_reader=reader,
     )
@@ -2231,17 +2270,18 @@ def test_t35_exchange_coverage_undated_etf_suspension_wave_prelisting_bse_and_ip
         assert_exchange_coverage(
             pl.DataFrame({"trade_date": [day_2015], "ticker": ["600000.SH"]}),
             dataset_key="eq_valuation_daily",
-            control_store=store,
+            reference_store=ref_store,
             asset_class="stock",
             excluded_codes_by_date={day_2015: {r.ts_code for r in sz_stocks[30:]}},
         )
 
     # 3. Pre-listing BSE/NEEQ OTC row (trade_date < list_date) is excluded.
-    bse_store, _ = _seed_store_and_calendar(tmp_path / "bse_only")
-    bse_store.upsert_instruments([sz_stocks[0], bse_stock])
+    bse_ref, bse_cat, _ = _seed_stores_and_calendar(tmp_path / "bse_only")
+    bse_ref.upsert_instruments([sz_stocks[0], bse_stock])
     eq_2014 = fetch_equity_daily_dates(
         client=cast("Any", _BasicAndPreBseClient()),
-        control_store=bse_store,
+        reference_store=bse_ref,
+        catalog_store=bse_cat,
         trade_dates=[date(2014, 4, 18)],
         namechange=pl.DataFrame(),
     )

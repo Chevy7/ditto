@@ -8,10 +8,10 @@ from typing import Any
 
 import orjson
 import pytest
-from ditto_application.processes.execution.backtest_serialization import (
+from ditto_backtest.audit.records import PreTradeDecisionRecord, RiskScanRecord
+from ditto_backtest.serialization import (
     serialize_report,
 )
-from ditto_backtest.audit.records import PreTradeDecisionRecord, RiskScanRecord
 from ditto_backtest.statistics import (
     AggregatedTradeStatistics,
     AlphaStatistics,

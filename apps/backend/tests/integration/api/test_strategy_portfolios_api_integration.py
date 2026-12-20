@@ -19,18 +19,20 @@ from ditto_apps.api.app_metadata import BuildMetadata
 from ditto_apps.config.runtime import RuntimePaths
 from ditto_apps.openapi_contract import create_openapi_app
 from ditto_apps.registry.container import make_async_app_container
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import (
     Environment,
     ObservabilitySettings,
     Settings,
     SystemSettings,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalItemV3,
-    EodSignalPackageV3,
-    SQLiteEodSignalV3Store,
+from ditto_strategy.specs.store import (
+    EodSignalItem,
+    EodSignalPackage,
+    SQLiteEodSignalStore,
 )
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -47,10 +49,10 @@ def _trading_days(start: date, count: int) -> list[date]:
 
 
 def _seed_lake(state_root: Path) -> list[date]:
-    state_dir = state_root / "state"
     lake_dir = state_root / "lake"
-    store = StateControlStore(state_dir)
-    writer = LakePartitionWriter(lake_root=lake_dir, control_store=store)
+    ref_store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
+    writer = LakePartitionWriter(lake_root=lake_dir, catalog_store=cat_store)
 
     days = _trading_days(date(2025, 2, 10), 45)
     open_set = set(days)
@@ -59,7 +61,7 @@ def _seed_lake(state_root: Path) -> list[date]:
     while cur <= days[-1]:
         cal_rows.append((cur, cur in open_set))
         cur += timedelta(days=1)
-    store.upsert_trading_calendar("SSE", cal_rows)
+    ref_store.upsert_trading_calendar("SSE", cal_rows)
 
     masters = [
         InstrumentMasterRow(
@@ -75,7 +77,7 @@ def _seed_lake(state_root: Path) -> list[date]:
         )
         for i in range(1, 5)
     ]
-    store.upsert_instruments(masters)
+    ref_store.upsert_instruments(masters)
 
     eq_rows: list[dict[str, object]] = []
     basic_rows: list[dict[str, object]] = []
@@ -306,11 +308,11 @@ async def _seed_offsetting_packages(
     sig_d: date,
     next_d: date,
 ) -> None:
-    sig_store = await container.get(SQLiteEodSignalV3Store)
+    sig_store = await container.get(SQLiteEodSignalStore)
     now = datetime(2025, 4, 1, 16, 0, tzinfo=UTC)
 
-    def _item(sid: str, iid: int, w: float, d_str: str) -> EodSignalItemV3:
-        return EodSignalItemV3(
+    def _item(sid: str, iid: int, w: float, d_str: str) -> EodSignalItem:
+        return EodSignalItem(
             signal_id=f"sig:{sid}:{d_str}:{iid}",
             instrument_id=iid,
             ts_code=f"60000{iid}.SH",
@@ -324,7 +326,7 @@ async def _seed_offsetting_packages(
         )
 
     for pkg in (
-        EodSignalPackageV3(
+        EodSignalPackage(
             package_id=f"pkg:mom:{prior_d.isoformat()}",
             strategy_id="strat-mom",
             strategy_version=1,
@@ -335,7 +337,7 @@ async def _seed_offsetting_packages(
             created_at=now,
             items=(_item("strat-mom", 1, 1.0, prior_d.isoformat()),),
         ),
-        EodSignalPackageV3(
+        EodSignalPackage(
             package_id=f"pkg:rev:{prior_d.isoformat()}",
             strategy_id="strat-rev",
             strategy_version=1,
@@ -346,7 +348,7 @@ async def _seed_offsetting_packages(
             created_at=now,
             items=(_item("strat-rev", 2, 1.0, prior_d.isoformat()),),
         ),
-        EodSignalPackageV3(
+        EodSignalPackage(
             package_id=f"pkg:mom:{sig_d.isoformat()}",
             strategy_id="strat-mom",
             strategy_version=1,
@@ -360,7 +362,7 @@ async def _seed_offsetting_packages(
                 _item("strat-mom", 1, 0.0, sig_d.isoformat()),
             ),
         ),
-        EodSignalPackageV3(
+        EodSignalPackage(
             package_id=f"pkg:rev:{sig_d.isoformat()}",
             strategy_id="strat-rev",
             strategy_version=1,

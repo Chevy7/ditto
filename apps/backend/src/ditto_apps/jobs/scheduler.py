@@ -21,29 +21,29 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final, Literal
+from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
-from ditto_application.data_lake_waves import (
-    WAVE_DEFINITIONS,
-    WEEKLY_SCHEDULE_HOUR_SHANGHAI,
-    WaveName,
-    wave1_failure_blocks_wave2,
-)
 from ditto_application.exceptions import IntradayQuotesUnavailableError
 from ditto_application.processes.alerts import (
     AlertDispatchOutcome,
     SchedulerAlertEvaluators,
     TieredAlertService,
 )
-from ditto_application.processes.ingestion.wave_catchup import (
-    DAILY_WAVE_SCHEDULE,
-    DEFAULT_PRIOR_DAY_LOOKBACK_DAYS,
-    SHANGHAI_TZ,
-    WaveCatchupProbe,
+from ditto_application.processes.ingestion.wave_facade import (
+    WaveCatchupProbePort,
+    WaveSchedulerFacade,
+    get_daily_wave_schedule,
+    get_prior_day_lookback_days,
+    get_wave_label,
+    get_weekly_schedule_hour,
+    is_wave1_failure_blocking_wave2,
 )
-from ditto_application.processes.ingestion.wave_scheduler import DataLakeWaveScheduler
+from ditto_application.processes.ingestion.wave_facade import (
+    WaveKind as WaveName,
+)
 from ditto_platform.foundation import FileLockManager, logger
 from ditto_platform.services import AlertManager, NotificationLevel
 
@@ -73,7 +73,8 @@ DEFAULT_RETRY_BACKOFF_SECONDS: Final[tuple[float, ...]] = (300.0, 900.0, 1800.0)
 
 _CLOCK_DRIFT_WAKEUP_SECONDS: Final[float] = 60.0
 _MAX_ALERT_DQ_ITEMS: Final[int] = 5
-_STATE_RETENTION_DAYS: Final[int] = DEFAULT_PRIOR_DAY_LOOKBACK_DAYS
+_SHANGHAI_TZ: Final[ZoneInfo] = ZoneInfo("Asia/Shanghai")
+_STATE_RETENTION_DAYS: Final[int] = get_prior_day_lookback_days()
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,7 +168,7 @@ def execute_wave_in_subprocess(
 ) -> WaveExecutionOutcome:
     """Execute one Data Layer v2 wave inside an isolated ``spawn`` child process."""
     target_day = date.fromisoformat(target_date_iso)
-    started_at = datetime.now(SHANGHAI_TZ).isoformat()
+    started_at = datetime.now(_SHANGHAI_TZ).isoformat()
     started_mono = time.monotonic()
 
     locks = FileLockManager(Path(state_root) / "runtime")
@@ -178,7 +179,7 @@ def execute_wave_in_subprocess(
         ):
             container = make_app_container()
             try:
-                wave_scheduler = container.get(DataLakeWaveScheduler)
+                wave_scheduler = container.get(WaveSchedulerFacade)
                 report = wave_scheduler.run_wave(wave, target_date=target_day)
                 backup_status = getattr(report, "backup_status", None)
                 backup_error = getattr(report, "backup_error", None)
@@ -224,7 +225,7 @@ def execute_wave_in_subprocess(
             target_date=target_date_iso,
             status="failed",
             started_at=started_at,
-            finished_at=datetime.now(SHANGHAI_TZ).isoformat(),
+            finished_at=datetime.now(_SHANGHAI_TZ).isoformat(),
             duration_ms=elapsed_ms,
             error_message=f"{type(exc).__name__}: {exc}",
         )
@@ -322,7 +323,7 @@ def _collect_blocked_wave2_dates(
             failed_ds = (
                 entry.get("failed_datasets") if isinstance(entry, dict) else None
             )
-            if wave1_failure_blocks_wave2(failed_ds):
+            if is_wave1_failure_blocking_wave2(failed_ds):
                 blocked_dates.add(target_iso)
     return blocked_dates
 
@@ -334,7 +335,7 @@ class EmbeddedWaveScheduler:
         self,
         *,
         state_root: Path,
-        catchup_probe: WaveCatchupProbe,
+        catchup_probe: WaveCatchupProbePort,
         alert_manager: AlertManager | None = None,
         clock: Callable[[], datetime] | None = None,
         subprocess_executor: BoundedSubprocessExecutor | None = None,
@@ -352,7 +353,7 @@ class EmbeddedWaveScheduler:
         self._corporate_events_evaluator = evaluators.corporate_events_3d
         self._intraday_stop_evaluator = evaluators.intraday_stop_breaches
         self._watchlist_breakout_evaluator = evaluators.watchlist_breakouts
-        self._clock = clock or (lambda: datetime.now(SHANGHAI_TZ))
+        self._clock = clock or (lambda: datetime.now(_SHANGHAI_TZ))
         self._executor = subprocess_executor
         self._wave_runner = wave_runner
         self._auto_catchup = cfg.auto_catchup
@@ -388,8 +389,8 @@ class EmbeddedWaveScheduler:
     def _now(self) -> datetime:
         current = self._clock()
         if current.tzinfo is None:
-            return current.replace(tzinfo=SHANGHAI_TZ)
-        return current.astimezone(SHANGHAI_TZ)
+            return current.replace(tzinfo=_SHANGHAI_TZ)
+        return current.astimezone(_SHANGHAI_TZ)
 
     def _touch_heartbeat(self, now: datetime | None = None) -> None:
         ts = now or self._now()
@@ -446,24 +447,24 @@ class EmbeddedWaveScheduler:
                 self._mutate_state(_seed_cursor)
 
         scheduler = AsyncIOScheduler(
-            timezone=SHANGHAI_TZ,
+            timezone=_SHANGHAI_TZ,
             job_defaults={
                 "coalesce": True,
                 "max_instances": 1,
                 "misfire_grace_time": 3600,
             },
         )
-        for wave, hour, minute in DAILY_WAVE_SCHEDULE:
+        for wave, hour, minute in get_daily_wave_schedule():
             scheduler.add_job(
                 self._run_scheduled_wave,
                 trigger=CronTrigger(
                     day_of_week="mon-fri",
                     hour=hour,
                     minute=minute,
-                    timezone=SHANGHAI_TZ,
+                    timezone=_SHANGHAI_TZ,
                 ),
                 id=f"ditto_{wave}",
-                name=WAVE_DEFINITIONS[wave].label,
+                name=get_wave_label(wave),
                 args=[wave],
                 replace_existing=True,
             )
@@ -472,12 +473,12 @@ class EmbeddedWaveScheduler:
             self._run_scheduled_wave,
             trigger=CronTrigger(
                 day_of_week="sat",
-                hour=WEEKLY_SCHEDULE_HOUR_SHANGHAI,
+                hour=get_weekly_schedule_hour(),
                 minute=0,
-                timezone=SHANGHAI_TZ,
+                timezone=_SHANGHAI_TZ,
             ),
             id="ditto_weekly",
-            name=WAVE_DEFINITIONS["weekly"].label,
+            name=get_wave_label("weekly"),
             args=["weekly"],
             replace_existing=True,
         )
@@ -488,10 +489,10 @@ class EmbeddedWaveScheduler:
                 day_of_week="sat",
                 hour=4,
                 minute=0,
-                timezone=SHANGHAI_TZ,
+                timezone=_SHANGHAI_TZ,
             ),
             id="ditto_monthly",
-            name=WAVE_DEFINITIONS["monthly"].label,
+            name=get_wave_label("monthly"),
             args=["monthly"],
             replace_existing=True,
         )
@@ -504,7 +505,7 @@ class EmbeddedWaveScheduler:
             self._heartbeat_tick,
             trigger=IntervalTrigger(
                 seconds=heartbeat_interval,
-                timezone=SHANGHAI_TZ,
+                timezone=_SHANGHAI_TZ,
             ),
             id="ditto_scheduler_heartbeat",
             name="Embedded scheduler liveness heartbeat",
@@ -514,7 +515,7 @@ class EmbeddedWaveScheduler:
             self.patrol_tick,
             trigger=IntervalTrigger(
                 seconds=self._wakeup_interval_seconds,
-                timezone=SHANGHAI_TZ,
+                timezone=_SHANGHAI_TZ,
             ),
             id="ditto_wakeup_patrol",
             name="Sleep-wakeup watermark catch-up patrol",
@@ -526,7 +527,7 @@ class EmbeddedWaveScheduler:
                 day_of_week="mon-fri",
                 hour=9,
                 minute=24,
-                timezone=SHANGHAI_TZ,
+                timezone=_SHANGHAI_TZ,
             ),
             id="ditto_preopen_auction_check",
             name="Pre-open 09:24 auction anomaly check",
@@ -538,7 +539,7 @@ class EmbeddedWaveScheduler:
                 day_of_week="mon-fri",
                 hour=8,
                 minute=55,
-                timezone=SHANGHAI_TZ,
+                timezone=_SHANGHAI_TZ,
             ),
             id="ditto_corporate_events_3d_check",
             name="Upcoming 3-trading-day corporate events check",
@@ -548,7 +549,7 @@ class EmbeddedWaveScheduler:
             self._run_scheduled_intraday_alert_check,
             trigger=IntervalTrigger(
                 minutes=5,
-                timezone=SHANGHAI_TZ,
+                timezone=_SHANGHAI_TZ,
             ),
             id="ditto_intraday_alert_check",
             name="Intraday 1R stop-loss & watchlist breakout check (09:30-15:00 CST)",
@@ -561,7 +562,7 @@ class EmbeddedWaveScheduler:
             self.run_disk_space_patrol,
             trigger=IntervalTrigger(
                 minutes=DEFAULT_DISK_PATROL_INTERVAL_MINUTES,
-                timezone=SHANGHAI_TZ,
+                timezone=_SHANGHAI_TZ,
             ),
             id="ditto_disk_space_patrol",
             name="Workstation free-disk-space <2 GiB circuit-breaker patrol",
@@ -576,7 +577,7 @@ class EmbeddedWaveScheduler:
         logger.info(
             "Embedded APScheduler started",
             event="scheduler_started",
-            timezone=str(SHANGHAI_TZ),
+            timezone=str(_SHANGHAI_TZ),
             auto_catchup=self._auto_catchup,
             wakeup_interval_seconds=self._wakeup_interval_seconds,
         )
@@ -619,13 +620,13 @@ class EmbeddedWaveScheduler:
             if self._scheduler is not None:
                 job = self._scheduler.get_job(f"ditto_{wave}")
                 if job is not None and job.next_run_time is not None:
-                    next_iso = job.next_run_time.astimezone(SHANGHAI_TZ).isoformat()
+                    next_iso = job.next_run_time.astimezone(_SHANGHAI_TZ).isoformat()
             next_run_by_wave[wave] = next_iso
 
         return SchedulerRuntimeSnapshot(
             running=running,
             alive=self.is_alive(),
-            timezone=str(SHANGHAI_TZ),
+            timezone=str(_SHANGHAI_TZ),
             heartbeat_at=self._heartbeat_at,
             started_at=self._started_at,
             active_wave=self._active_wave,
@@ -772,8 +773,9 @@ class EmbeddedWaveScheduler:
                     outcomes.append(outcome)
                     caught_up.append(wave)
                     if wave == "wave1":
-                        if outcome.status == "failed" and wave1_failure_blocks_wave2(
-                            outcome.failed_datasets
+                        if (
+                            outcome.status == "failed"
+                            and is_wave1_failure_blocking_wave2(outcome.failed_datasets)
                         ):
                             blocked_wave2_dates.add(item_iso)
                         else:
@@ -1285,7 +1287,7 @@ class EmbeddedWaveScheduler:
     @staticmethod
     def _is_a_share_live_session(now: datetime) -> bool:
         """Return True strictly during A-share continuous trading hours (CST)."""
-        cst = now.astimezone(SHANGHAI_TZ)
+        cst = now.astimezone(_SHANGHAI_TZ)
         hm = (cst.hour, cst.minute)
         return ((9, 30) <= hm <= (11, 30)) or ((13, 0) <= hm <= (15, 0))
 
@@ -1489,7 +1491,7 @@ def _partition_retry_keys(
         return frozenset(), frozenset()
     cooling_down: set[tuple[str, str]] = set()
     ready: set[tuple[str, str]] = set()
-    now_shanghai = now.astimezone(SHANGHAI_TZ)
+    now_shanghai = now.astimezone(_SHANGHAI_TZ)
     for key, info in raw_map.items():
         if not isinstance(key, str) or "::" not in key:
             continue
@@ -1500,8 +1502,8 @@ def _partition_retry_keys(
             try:
                 next_dt = datetime.fromisoformat(next_raw)
                 if next_dt.tzinfo is None:
-                    next_dt = next_dt.replace(tzinfo=SHANGHAI_TZ)
-                if now_shanghai < next_dt.astimezone(SHANGHAI_TZ):
+                    next_dt = next_dt.replace(tzinfo=_SHANGHAI_TZ)
+                if now_shanghai < next_dt.astimezone(_SHANGHAI_TZ):
                     cooling_down.add(wave_pair)
                     continue
             except ValueError:

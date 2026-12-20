@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from ditto_application.paper_contracts import (
+from ditto_application.contracts.paper import (
     PaperFillAssumptionInput,
     PaperInstrumentRulesInput,
     PaperMarketSnapshotInput,

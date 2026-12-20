@@ -8,6 +8,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.ingestion.guards import (
     EmptySuspectError,
     EmptySuspectRetryConfig,
@@ -15,7 +16,6 @@ from ditto_data.ingestion.guards import (
     run_with_empty_suspect_retries,
 )
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import StateControlStore
 
 
 @pytest.mark.integration
@@ -23,9 +23,9 @@ from ditto_data.state.control_store import StateControlStore
 def test_empty_suspect_refuses_to_advance_watermark_and_records_l1_anomaly(
     tmp_path: Path,
 ) -> None:
-    store = StateControlStore(tmp_path / "state")
+    catalog_store = LakeCatalogStore(tmp_path / "state")
     writer = LakePartitionWriter(
-        lake_root=tmp_path / "data" / "lake", control_store=store
+        lake_root=tmp_path / "data" / "lake", catalog_store=catalog_store
     )
 
     good_day = pl.DataFrame(
@@ -55,7 +55,7 @@ def test_empty_suspect_refuses_to_advance_watermark_and_records_l1_anomaly(
         }
     )
     writer.write_partition("eq_bars_daily", good_day, partition_key="2026")
-    initial_gen = store.latest_generation_id("eq_bars_daily")
+    initial_gen = catalog_store.latest_generation_id("eq_bars_daily")
 
     attempts = 0
 
@@ -77,23 +77,23 @@ def test_empty_suspect_refuses_to_advance_watermark_and_records_l1_anomaly(
                 max_attempts=3,
                 backoff_seconds=0.0,
             ),
-            control_store=store,
+            catalog_store=catalog_store,
         )
 
     assert attempts == 3
     assert exc_info.value.recorded_in_store is True
     assert exc_info.value.source == "fuyao_fallback"
 
-    wm = store.get_watermark("eq_bars_daily")
+    wm = catalog_store.get_watermark("eq_bars_daily")
     assert wm is not None
     assert wm.latest_business_date == date(2026, 6, 4)
     assert wm.lake_generation_id == initial_gen
     assert wm.status == "empty_suspect"
     assert wm.source == "fuyao_fallback"
 
-    runs = store.list_ingestion_runs(dataset_key="eq_bars_daily")
+    runs = catalog_store.list_ingestion_runs(dataset_key="eq_bars_daily")
     assert runs[0].status == "empty_suspect"
-    anomalies = store.list_dq_anomalies(dataset_key="eq_bars_daily")
+    anomalies = catalog_store.list_dq_anomalies(dataset_key="eq_bars_daily")
     assert len(anomalies) == 1
     assert anomalies[0].severity == "L1_REJECT_WRITE"
     assert anomalies[0].rule_code == "EMPTY_SUSPECT"

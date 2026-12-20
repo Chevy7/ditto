@@ -24,7 +24,8 @@ from ditto_application.queries.intraday.session import (
     to_cst,
 )
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 class _FakeLake:
@@ -43,8 +44,8 @@ class _FakeLake:
         return self._frames.get(dataset_key, pl.DataFrame())
 
 
-def _seed_store(tmp_path: Path) -> StateControlStore:
-    store = StateControlStore(tmp_path / "state")
+def _seed_store(tmp_path: Path) -> ReferenceStore:
+    store = ReferenceStore(tmp_path / "state")
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -57,7 +58,7 @@ def _seed_store(tmp_path: Path) -> StateControlStore:
                 board="MAIN",
                 list_date=date(2001, 8, 27),
                 is_active=True,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             ),
             InstrumentMasterRow(
                 instrument_id=201,
@@ -69,7 +70,7 @@ def _seed_store(tmp_path: Path) -> StateControlStore:
                 board="ETF",
                 list_date=date(2012, 5, 28),
                 is_active=True,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             ),
         ]
     )

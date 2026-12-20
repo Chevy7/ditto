@@ -12,12 +12,11 @@ from unittest.mock import MagicMock
 import orjson
 import polars as pl
 import pytest
-from ditto_application.artifact_evidence import ArtifactFileLayout
-from ditto_application.exceptions import AppQueryError
-from ditto_application.published_history import (
+from ditto_application.contracts.published_history import (
     BacktestPublicationCoverage,
     BacktestPublicationRequest,
 )
+from ditto_application.exceptions import AppQueryError
 from ditto_application.queries import (
     forward_return_service as fwd_mod,
 )
@@ -53,7 +52,7 @@ from ditto_data.catalog import (
     InMemoryDataCatalog,
     default_dataset_metadata,
 )
-from ditto_data.state.control_store import (
+from ditto_data.catalog.lake_catalog_store import (
     DatasetWatermarkRow,
     IngestionRunInput,
     LakeCommitRecord,
@@ -61,6 +60,7 @@ from ditto_data.state.control_store import (
 from ditto_features.materialization.time_evidence import REFUSED_MEMBERSHIP_INPUT
 from ditto_kernel.query_clock import QueryClock
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
+from ditto_strategy.runs.artifact_evidence import ArtifactFileLayout
 from ditto_strategy.runs.models import StrategyRunRecord
 from packages.application.tests.lake_v2_test_support import (
     build_lake_fixture,
@@ -206,8 +206,10 @@ class TestBacktestHistoricalCoverageQuery:
         self, tmp_path: Path
     ) -> None:
         fx = build_lake_fixture(tmp_path, name="bt_cov_ready")
-        open_days = seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 1, 20))
-        seed_instruments(fx.store, [1])
+        open_days = seed_weekday_calendar(
+            fx.reference_store, date(2026, 1, 1), date(2026, 1, 20)
+        )
+        seed_instruments(fx.reference_store, [1])
         bars = pl.DataFrame(
             {
                 "instrument_id": [1] * 5,
@@ -300,8 +302,8 @@ class TestBacktestQueryFacadeEdges:
         tmp_path: Path,
     ) -> None:
         fx = build_lake_fixture(tmp_path, name="bt_req_lake")
-        seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 1, 10))
-        seed_instruments(fx.store, [1])
+        seed_weekday_calendar(fx.reference_store, date(2026, 1, 1), date(2026, 1, 10))
+        seed_instruments(fx.reference_store, [1])
         write_equity_bars(
             fx.writer,
             pl.DataFrame(
@@ -694,7 +696,7 @@ class TestIngestionStatusCoverage:
     ) -> None:
         fx = build_lake_fixture(tmp_path, name="ing_wm")
         # 1. ready watermark with NO ingestion runs (direct commit)
-        fx.store.commit_lake_write(
+        fx.catalog_store.commit_lake_write(
             LakeCommitRecord(
                 dataset_key="eq_bars_daily",
                 partition_key="2026",
@@ -706,7 +708,7 @@ class TestIngestionStatusCoverage:
             )
         )
         # 2. degraded watermark + failed ingestion run
-        fx.store.record_ingestion_run(
+        fx.catalog_store.record_ingestion_run(
             IngestionRunInput(
                 wave="daily",
                 dataset_key="etf_bars_nav_daily",
@@ -717,7 +719,7 @@ class TestIngestionStatusCoverage:
             )
         )
         # 3. optional_skip watermark
-        fx.store.record_ingestion_run(
+        fx.catalog_store.record_ingestion_run(
             IngestionRunInput(
                 wave="daily",
                 dataset_key="idx_bars_daily",
@@ -728,7 +730,7 @@ class TestIngestionStatusCoverage:
             )
         )
         # 4. failed watermark -> freshness "missing"
-        fx.store.record_ingestion_run(
+        fx.catalog_store.record_ingestion_run(
             IngestionRunInput(
                 wave="daily",
                 dataset_key="fin_statements_pit",
@@ -771,7 +773,7 @@ class TestIngestionStatusCoverage:
 
         # Watermark with no runs + unparseable updated_at -> hits 225->226 & 263-264
         mock_market = MagicMock()
-        mock_market.control_store.get_watermark.return_value = DatasetWatermarkRow(
+        mock_market.catalog_store.get_watermark.return_value = DatasetWatermarkRow(
             dataset_key="eq_bars_daily",
             wave="daily",
             latest_business_date=date(2026, 6, 1),
@@ -783,7 +785,7 @@ class TestIngestionStatusCoverage:
             optional_skip=False,
             updated_at="not-an-iso-timestamp",
         )
-        mock_market.control_store.list_ingestion_runs.return_value = []
+        mock_market.catalog_store.list_ingestion_runs.return_value = []
         wm_only_status = IngestionStatusQueryFacade(
             lake_market=mock_market, data_catalog_reader=None
         ).get_status(["stock_daily"])[0]
@@ -810,8 +812,8 @@ class TestIngestionStatusCoverage:
             )
         )
         mock_market = MagicMock()
-        mock_market.control_store.get_watermark.return_value = None
-        mock_market.control_store.list_ingestion_runs.return_value = []
+        mock_market.catalog_store.get_watermark.return_value = None
+        mock_market.catalog_store.list_ingestion_runs.return_value = []
 
         # Default now=_utcnow exercised when catalog_entry is present
         reserved_meta = replace(
@@ -836,7 +838,7 @@ class TestIngestionStatusCoverage:
         self, tmp_path: Path
     ) -> None:
         fx = build_lake_fixture(tmp_path, name="ing_hist")
-        fx.store.record_ingestion_run(
+        fx.catalog_store.record_ingestion_run(
             IngestionRunInput(
                 wave="daily",
                 dataset_key="eq_bars_daily",
@@ -845,7 +847,7 @@ class TestIngestionStatusCoverage:
                 rows_written=100,
             )
         )
-        fx.store.record_ingestion_run(
+        fx.catalog_store.record_ingestion_run(
             IngestionRunInput(
                 wave="daily",
                 dataset_key="eq_bars_daily",
@@ -855,7 +857,7 @@ class TestIngestionStatusCoverage:
                 error_message="network timeout",
             )
         )
-        fx.store.record_ingestion_run(
+        fx.catalog_store.record_ingestion_run(
             IngestionRunInput(
                 wave="daily",
                 dataset_key="eq_bars_daily",
@@ -928,8 +930,8 @@ class TestHistoricalUniverseCoverage:
 
     def test_resolve_clock_cutoff_variants_and_errors(self, tmp_path: Path) -> None:
         fx = build_lake_fixture(tmp_path, name="hu_clock")
-        seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 1, 15))
-        seed_instruments(fx.store, [1, 2])
+        seed_weekday_calendar(fx.reference_store, date(2026, 1, 1), date(2026, 1, 15))
+        seed_instruments(fx.reference_store, [1, 2])
         write_equity_bars(
             fx.writer,
             pl.DataFrame(
@@ -1001,8 +1003,8 @@ class TestHistoricalUniverseCoverage:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         fx = build_lake_fixture(tmp_path, name="hu_reg")
-        seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 1, 10))
-        seed_instruments(fx.store, [1, 2])
+        seed_weekday_calendar(fx.reference_store, date(2026, 1, 1), date(2026, 1, 10))
+        seed_instruments(fx.reference_store, [1, 2])
         write_equity_bars(
             fx.writer,
             pl.DataFrame(
@@ -1031,7 +1033,9 @@ class TestHistoricalUniverseCoverage:
 
         # Empty published stock scope -> HISTORY_SCOPE_EMPTY
         fx_empty = build_lake_fixture(tmp_path, name="hu_empty")
-        seed_weekday_calendar(fx_empty.store, date(2026, 1, 1), date(2026, 1, 10))
+        seed_weekday_calendar(
+            fx_empty.reference_store, date(2026, 1, 1), date(2026, 1, 10)
+        )
         with pytest.raises(AppQueryError, match="HISTORY_SCOPE_EMPTY"):
             HistoricalUniverseQuery(fx_empty.lake_market).resolve_published_stock(
                 as_of=date(2026, 1, 5),
@@ -1078,9 +1082,9 @@ def _seed_fwd_lake(
     suspend_id2_on_day2: bool = False,
 ):
     fx = build_lake_fixture(tmp_path, name=name)
-    seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 1, 15))
+    seed_weekday_calendar(fx.reference_store, date(2026, 1, 1), date(2026, 1, 15))
     if with_instruments:
-        seed_instruments(fx.store, [1, 2])
+        seed_instruments(fx.reference_store, [1, 2])
     if with_bars:
         bars = pl.DataFrame(
             {

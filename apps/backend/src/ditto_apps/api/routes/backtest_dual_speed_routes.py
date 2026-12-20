@@ -17,14 +17,16 @@ from ditto_application.processes.execution.dual_speed_backtest import (
     TearsheetAnalyticsView,
     WalkForwardRequest,
 )
+from ditto_application.processes.research.factor_lab import (
+    build_preprocess_config,
+    build_tradable_mask_config,
+)
 from fastapi import APIRouter
 
 from ditto_apps.api.errors import raise_business_error
 from ditto_apps.api.routes._factor_common import (
     raise_factor_validation_error,
     resolve_window_clock,
-    to_mask_config,
-    to_preprocess_config,
 )
 from ditto_apps.models.backtest_dual_speed import (
     CapacityCurvePointResponse,
@@ -132,8 +134,8 @@ async def run_fast_screen(
         instrument_ids=(
             tuple(body.instrument_ids) if body.instrument_ids is not None else None
         ),
-        mask=to_mask_config(body.mask),
-        preprocess=to_preprocess_config(body.preprocess),
+        mask=build_tradable_mask_config(body.mask),
+        preprocess=build_preprocess_config(body.preprocess),
         config=cfg,
         record_trial=body.record_trial,
     )
@@ -211,8 +213,8 @@ async def run_parameter_sweep(
         instrument_ids=(
             tuple(body.instrument_ids) if body.instrument_ids is not None else None
         ),
-        mask=to_mask_config(body.mask),
-        preprocess=to_preprocess_config(body.preprocess),
+        mask=build_tradable_mask_config(body.mask),
+        preprocess=build_preprocess_config(body.preprocess),
         base_config=cfg,
         record_trials=body.record_trials,
     )
@@ -308,8 +310,8 @@ async def run_walk_forward(
         purge_days=body.purge_days,
         embargo_days=body.embargo_days,
         expanding=body.expanding,
-        mask=to_mask_config(body.mask),
-        preprocess=to_preprocess_config(body.preprocess),
+        mask=build_tradable_mask_config(body.mask),
+        preprocess=build_preprocess_config(body.preprocess),
         base_config=cfg,
     )
     try:
@@ -387,8 +389,8 @@ async def compute_capacity_curve_route(
             tuple(body.instrument_ids) if body.instrument_ids is not None else None
         ),
         capital_levels=tuple(float(x) for x in body.capital_levels),
-        mask=to_mask_config(body.mask),
-        preprocess=to_preprocess_config(body.preprocess),
+        mask=build_tradable_mask_config(body.mask),
+        preprocess=build_preprocess_config(body.preprocess),
         base_config=cfg,
     )
     try:

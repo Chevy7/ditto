@@ -8,18 +8,18 @@ from math import isfinite
 from zoneinfo import ZoneInfo
 
 import polars as pl
+from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_data.services.market_types import AdjType
-from ditto_data.state.control_store import InstrumentMasterRow
+from ditto_features.panel.etf_price_limits import etf_limit_pct, etf_price_limits
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
-from ditto_application.etf_price_limits import etf_limit_pct, etf_price_limits
-from ditto_application.exceptions import AppProcessError
-from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
-from ditto_application.paper_contracts import (
+from ditto_application.contracts.paper import (
     PaperInstrumentRulesInput,
     PaperMarketSnapshotInput,
 )
+from ditto_application.exceptions import AppProcessError
 
 __all__ = ["PublishedPaperInputs"]
 
@@ -84,7 +84,7 @@ class PublishedPaperInputs:
         self._version_id = data_version_id or lake_market.version_id(
             "etf_bars_nav_daily"
         )
-        etfs = lake_market.control_store.list_instruments(asset_class="etf")
+        etfs = lake_market.reference_store.list_instruments(asset_class="etf")
         if not etfs:
             raise AppProcessError("Control store lacks ETF instrument identities")
         self._roster: dict[int, InstrumentMasterRow] = {
@@ -115,7 +115,7 @@ class PublishedPaperInputs:
 
     def assert_usable(self) -> None:
         """Verify pinned Lake v2 dataset is usable and not drifted before writing."""
-        wm = self._lake_market.control_store.get_watermark("etf_bars_nav_daily")
+        wm = self._lake_market.catalog_store.get_watermark("etf_bars_nav_daily")
         if wm is not None and wm.status == "failed":
             raise AppProcessError(
                 "Paper input dataset etf_bars_nav_daily is failed or revoked"
@@ -133,7 +133,7 @@ class PublishedPaperInputs:
                 raise AppProcessError(
                     f"Malformed Lake v2 data_version_id: {self._version_id!r}"
                 ) from exc
-            pinned_wm = self._lake_market.control_store.get_watermark(ds_key)
+            pinned_wm = self._lake_market.catalog_store.get_watermark(ds_key)
             if pinned_wm is None:
                 msg = (
                     f"Lake v2 dataset {ds_key!r} has no watermark for "
@@ -206,7 +206,7 @@ class PublishedPaperInputs:
             if master.settlement_cycle is not None
             else _DEFAULT_ETF_SETTLEMENT_CYCLE
         )
-        limit_pct = etf_limit_pct(None, master.limit_pct)
+        limit_pct = etf_limit_pct(None, master.price_limit_rate)
         closing_auction = exchange_mic == "XSHE" or self.day.isoformat() >= "2026-07-06"
         category = master.etf_category or "broad_equity"
         return PaperInstrumentRulesInput(
@@ -255,7 +255,7 @@ class PublishedPaperInputs:
             limit_up, limit_down = float(raw_up), float(raw_down)
         else:
             limit_up, limit_down = etf_price_limits(
-                pre_close, row.get("price_limit_rate"), master.limit_pct
+                pre_close, row.get("price_limit_rate"), master.price_limit_rate
             )
         volume = _number(row.get("volume"), "volume")
         source = str(row.get("source") or "tushare")

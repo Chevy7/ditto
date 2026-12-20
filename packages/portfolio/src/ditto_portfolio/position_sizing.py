@@ -14,6 +14,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
+from ditto_kernel.microstructure import (
+    resolve_instrument_microstructure,
+    round_order_quantity,
+)
+from ditto_kernel.order import OrderSide
+
 from ditto_portfolio.errors import PortfolioError
 
 __all__ = [
@@ -99,11 +105,13 @@ class PreTrade1RResult:
 def board_lot_step(
     *, instrument_code: str = "", board: str | None = None
 ) -> tuple[int, bool]:
-    """Return ``(lot_step, is_star_board)`` under confirmed A-share 1R rules."""
-    normalized_board = (board or "").strip().upper()
-    code_digits = instrument_code.strip().split(".")[0]
-    is_star = normalized_board == "STAR" or code_digits.startswith(("688", "689"))
-    return (200, True) if is_star else (100, False)
+    """Return ``(min_buy_qty, is_star_board)`` via ``InstrumentMicrostructure``."""
+    micro = resolve_instrument_microstructure(
+        asset_class="stock",
+        board=board,
+        ticker=instrument_code,
+    )
+    return (micro.min_buy_qty, micro.board == "star")
 
 
 def _q(value: Decimal, quantum: Decimal) -> Decimal:
@@ -157,10 +165,13 @@ def calculate_pre_trade_1r(request: PreTrade1RRequest) -> PreTrade1RResult:
         _validate_sizing_request(request)
     )
 
-    lot_step, is_star = board_lot_step(
-        instrument_code=request.instrument_code,
+    micro = resolve_instrument_microstructure(
+        asset_class="stock",
         board=request.board,
+        ticker=request.instrument_code,
     )
+    lot_step = micro.min_buy_qty
+    is_star = micro.board == "star"
     risk_budget = _q(total_capital * risk_pct, _MONEY_Q)
     risk_per_share = entry_price - stop_price
     raw_by_risk = int(risk_budget // risk_per_share)
@@ -182,7 +193,7 @@ def calculate_pre_trade_1r(request: PreTrade1RRequest) -> PreTrade1RResult:
             capped_by_cash = True
 
     effective_raw = max(0, effective_raw)
-    suggested_shares = (effective_raw // lot_step) * lot_step
+    suggested_shares = round_order_quantity(OrderSide.BUY, effective_raw, 0, micro)
     shares_dec = Decimal(suggested_shares)
 
     notional_amount = _q(shares_dec * entry_price, _MONEY_Q)

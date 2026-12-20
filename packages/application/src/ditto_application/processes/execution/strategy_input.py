@@ -17,6 +17,9 @@ import orjson
 import polars as pl
 from ditto_backtest.data_feed import Slice
 from ditto_backtest.manifest import RunManifest, serialize_manifest
+from ditto_backtest.serialization import (
+    serialize_report,
+)
 from ditto_backtest.statistics import (
     BacktestReport,
     PreTradeDecisionRecord,
@@ -25,10 +28,6 @@ from ditto_backtest.statistics import (
 from ditto_kernel.identity import InstrumentId
 from ditto_platform.foundation import atomic_bytes_write, atomic_write
 from ditto_strategy.alpha.pipeline import StrategyInputBundle
-
-from ditto_application.processes.execution.backtest_serialization import (
-    serialize_report,
-)
 
 __all__ = [
     "BacktestArtifactWriteOptions",

@@ -27,7 +27,7 @@ from ditto_application.commands.strategy import (
     UpdateStrategyCommand,
     UpdateStrategyHandler,
 )
-from ditto_application.contracts import (
+from ditto_application.contracts.core import (
     StrategyActiveInfo,
     StrategySpecInfo,
     StrategySpecValidationInfo,
@@ -36,8 +36,8 @@ from ditto_application.contracts import (
     StrategyVersionInfo,
 )
 from ditto_application.exceptions import AppError
-from ditto_application.mutation_idempotency import canonical_resource_id
 from ditto_application.queries.strategy import StrategyQueryFacade
+from ditto_application.runtime.mutation_idempotency import canonical_resource_id
 from fastapi import APIRouter, Depends, Path
 
 from ditto_apps.api.deps import paginate, pagination_params

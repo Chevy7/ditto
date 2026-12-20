@@ -11,7 +11,7 @@ from typing import Any, Literal, cast
 from uuid import uuid4
 
 import orjson
-from ditto_platform.foundation import SQLiteClient
+from ditto_platform.foundation import SQLiteClient, format_utc_iso
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_execution.contracts import (
@@ -21,6 +21,7 @@ from ditto_execution.contracts import (
     SignalPlanFillLegRecord,
 )
 from ditto_execution.errors import ExecutionError, SignalPlanConflictError
+from ditto_execution.storage.sqlite.schema import SIGNAL_EXECUTION_PLANS_DDL
 
 __all__ = [
     "SIGNAL_EXECUTION_PLANS_DDL",
@@ -33,96 +34,13 @@ class SignalPlanStorageError(ExecutionError):
     """Raised when signal execution plan persistence or deserialization fails."""
 
 
-_CREATE_SIGNAL_EXECUTION_PLANS = """
-CREATE TABLE IF NOT EXISTS signal_execution_plans (
-    plan_id                  TEXT    PRIMARY KEY,
-    account_id               TEXT    NOT NULL,
-    signal_date              TEXT    NOT NULL,
-    basis_close_date         TEXT    NOT NULL,
-    earliest_executable_date TEXT    NOT NULL,
-    instrument_id            INTEGER NOT NULL CHECK (instrument_id > 0),
-    side                     TEXT    NOT NULL CHECK (side IN ('buy', 'sell')),
-    planned_shares           INTEGER NOT NULL CHECK (planned_shares > 0),
-    plan_price               TEXT    NOT NULL,
-    stop_price               TEXT    NULL,
-    target_price             TEXT    NULL,
-    risk_1r                  TEXT    NULL,
-    plan_version             INTEGER NOT NULL DEFAULT 1 CHECK (plan_version >= 1),
-    status                   TEXT    NOT NULL CHECK (
-        status IN ('pending', 'partially_booked', 'fully_booked', 'vetoed', 'blocked')
-    ),
-    confirmed_pending_json   TEXT    NULL,
-    created_at               TEXT    NOT NULL,
-    updated_at               TEXT    NOT NULL
-);
-"""
-
-_CREATE_IDX_SIGNAL_PLANS_ACCOUNT_DATE = (
-    "CREATE INDEX IF NOT EXISTS idx_signal_execution_plans_account_date "
-    "ON signal_execution_plans(account_id, signal_date);"
-)
-
-_CREATE_IDX_SIGNAL_PLANS_INSTRUMENT_DATE = (
-    "CREATE INDEX IF NOT EXISTS idx_signal_execution_plans_instrument_date "
-    "ON signal_execution_plans(instrument_id, signal_date);"
-)
-
-_CREATE_SIGNAL_PLAN_FILL_LEGS = """
-CREATE TABLE IF NOT EXISTS signal_plan_fill_legs (
-    leg_id            TEXT    PRIMARY KEY,
-    plan_id           TEXT    NOT NULL,
-    leg_seq           INTEGER NOT NULL CHECK (leg_seq >= 1),
-    manual_entry_id   TEXT    NOT NULL,
-    shares            INTEGER NOT NULL CHECK (shares > 0),
-    price             TEXT    NOT NULL,
-    executed_at       TEXT    NOT NULL,
-    status            TEXT    NOT NULL CHECK (status IN ('active', 'reversed')),
-    reversal_entry_id TEXT    NULL,
-    created_at        TEXT    NOT NULL,
-    FOREIGN KEY (plan_id) REFERENCES signal_execution_plans(plan_id),
-    UNIQUE (plan_id, leg_seq)
-);
-"""
-
-_CREATE_IDX_SIGNAL_PLAN_LEGS_PLAN_SEQ = (
-    "CREATE INDEX IF NOT EXISTS idx_signal_plan_fill_legs_plan_seq "
-    "ON signal_plan_fill_legs(plan_id, leg_seq);"
-)
-
-_CREATE_ORDER_DRAFT_BATCHES = """
-CREATE TABLE IF NOT EXISTS order_draft_batches (
-    batch_id          TEXT PRIMARY KEY,
-    account_id        TEXT NOT NULL,
-    signal_date       TEXT NOT NULL,
-    items_json        TEXT NOT NULL,
-    cash_summary_json TEXT NOT NULL,
-    created_at        TEXT NOT NULL,
-    updated_at        TEXT NOT NULL
-);
-"""
-
-_CREATE_IDX_ORDER_DRAFT_BATCHES_ACCOUNT_DATE = (
-    "CREATE INDEX IF NOT EXISTS idx_order_draft_batches_account_date "
-    "ON order_draft_batches(account_id, signal_date, updated_at DESC);"
-)
-
-SIGNAL_EXECUTION_PLANS_DDL = (
-    _CREATE_SIGNAL_EXECUTION_PLANS
-    + _CREATE_IDX_SIGNAL_PLANS_ACCOUNT_DATE
-    + _CREATE_IDX_SIGNAL_PLANS_INSTRUMENT_DATE
-    + _CREATE_SIGNAL_PLAN_FILL_LEGS
-    + _CREATE_IDX_SIGNAL_PLAN_LEGS_PLAN_SEQ
-    + _CREATE_ORDER_DRAFT_BATCHES
-    + _CREATE_IDX_ORDER_DRAFT_BATCHES_ACCOUNT_DATE
-)
-
 _INSERT_PLAN = """
 INSERT INTO signal_execution_plans (
     plan_id, account_id, signal_date, basis_close_date, earliest_executable_date,
-    instrument_id, side, planned_shares, plan_price, stop_price, target_price,
+    instrument_id, ticker, side, planned_shares, plan_price, stop_price, target_price,
     risk_1r, plan_version, status, confirmed_pending_json, created_at, updated_at
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 _UPDATE_PLAN_CAS = """
@@ -133,6 +51,7 @@ SET
     basis_close_date = ?,
     earliest_executable_date = ?,
     instrument_id = ?,
+    ticker = ?,
     side = ?,
     planned_shares = ?,
     plan_price = ?,
@@ -173,7 +92,7 @@ WHERE signal_plan_fill_legs.status != 'reversed'
 _SELECT_PLAN = """
 SELECT
     plan_id, account_id, signal_date, basis_close_date, earliest_executable_date,
-    instrument_id, side, planned_shares, plan_price, stop_price, target_price,
+    instrument_id, ticker, side, planned_shares, plan_price, stop_price, target_price,
     risk_1r, plan_version, status, confirmed_pending_json, created_at, updated_at
 FROM signal_execution_plans
 WHERE plan_id = ?
@@ -182,7 +101,7 @@ WHERE plan_id = ?
 _LIST_PLANS = """
 SELECT
     plan_id, account_id, signal_date, basis_close_date, earliest_executable_date,
-    instrument_id, side, planned_shares, plan_price, stop_price, target_price,
+    instrument_id, ticker, side, planned_shares, plan_price, stop_price, target_price,
     risk_1r, plan_version, status, confirmed_pending_json, created_at, updated_at
 FROM signal_execution_plans
 WHERE (? IS NULL OR account_id = ?)
@@ -292,6 +211,8 @@ def _row_to_plan(
     row: tuple[Any, ...],
     legs: tuple[SignalPlanFillLegRecord, ...],
 ) -> SignalExecutionPlanRecord:
+    raw_ticker = str(row[6])
+    ticker = "" if raw_ticker.startswith("UNKNOWN:") else raw_ticker
     return SignalExecutionPlanRecord(
         plan_id=str(row[0]),
         account_id=str(row[1]),
@@ -299,23 +220,24 @@ def _row_to_plan(
         basis_close_date=str(row[3]),
         earliest_executable_date=str(row[4]),
         instrument_id=int(row[5]),
-        side=cast(Literal["buy", "sell"], str(row[6])),
-        planned_shares=int(row[7]),
-        plan_price=Decimal(str(row[8])),
-        stop_price=_optional_decimal(row[9]),
-        target_price=_optional_decimal(row[10]),
-        risk_1r=_optional_decimal(row[11]),
-        plan_version=int(row[12]),
+        ticker=ticker,
+        side=cast(Literal["buy", "sell"], str(row[7])),
+        planned_shares=int(row[8]),
+        plan_price=Decimal(str(row[9])),
+        stop_price=_optional_decimal(row[10]),
+        target_price=_optional_decimal(row[11]),
+        risk_1r=_optional_decimal(row[12]),
+        plan_version=int(row[13]),
         status=cast(
             Literal["pending", "partially_booked", "fully_booked", "vetoed", "blocked"],
-            str(row[13]),
+            str(row[14]),
         ),
         confirmed_pending=_deserialize_confirmed_pending(
-            str(row[14]) if row[14] is not None else None
+            str(row[15]) if row[15] is not None else None
         ),
         legs=legs,
-        created_at=datetime.fromisoformat(str(row[15])),
-        updated_at=datetime.fromisoformat(str(row[16])),
+        created_at=datetime.fromisoformat(str(row[16])),
+        updated_at=datetime.fromisoformat(str(row[17])),
     )
 
 
@@ -512,7 +434,7 @@ class SqliteSignalExecutionPlanStore:
                     leg.executed_at,
                     leg.status,
                     leg.reversal_entry_id,
-                    leg.created_at.isoformat(),
+                    format_utc_iso(leg.created_at),
                 ),
             )
 
@@ -521,6 +443,7 @@ class SqliteSignalExecutionPlanStore:
         conn: sqlite3.Connection,
         plan: SignalExecutionPlanRecord,
     ) -> sqlite3.Cursor:
+        ticker = plan.ticker.strip() or f"UNKNOWN:{plan.instrument_id}"
         return conn.execute(
             _INSERT_PLAN,
             (
@@ -530,6 +453,7 @@ class SqliteSignalExecutionPlanStore:
                 plan.basis_close_date,
                 plan.earliest_executable_date,
                 plan.instrument_id,
+                ticker,
                 plan.side,
                 plan.planned_shares,
                 format(plan.plan_price, "f"),
@@ -539,8 +463,8 @@ class SqliteSignalExecutionPlanStore:
                 plan.plan_version,
                 plan.status,
                 _serialize_confirmed_pending(plan.confirmed_pending),
-                plan.created_at.isoformat(),
-                plan.updated_at.isoformat(),
+                format_utc_iso(plan.created_at),
+                format_utc_iso(plan.updated_at),
             ),
         )
 
@@ -551,6 +475,7 @@ class SqliteSignalExecutionPlanStore:
         *,
         expected_version: int,
     ) -> sqlite3.Cursor:
+        ticker = plan.ticker.strip() or f"UNKNOWN:{plan.instrument_id}"
         return conn.execute(
             _UPDATE_PLAN_CAS,
             (
@@ -559,6 +484,7 @@ class SqliteSignalExecutionPlanStore:
                 plan.basis_close_date,
                 plan.earliest_executable_date,
                 plan.instrument_id,
+                ticker,
                 plan.side,
                 plan.planned_shares,
                 format(plan.plan_price, "f"),
@@ -568,7 +494,7 @@ class SqliteSignalExecutionPlanStore:
                 plan.plan_version,
                 plan.status,
                 _serialize_confirmed_pending(plan.confirmed_pending),
-                plan.updated_at.isoformat(),
+                format_utc_iso(plan.updated_at),
                 plan.plan_id,
                 expected_version,
             ),
@@ -621,8 +547,8 @@ class SqliteSignalExecutionPlanStore:
                     batch.signal_date,
                     orjson.dumps(list(batch.items)).decode("utf-8"),
                     orjson.dumps(batch.cash_summary).decode("utf-8"),
-                    batch.created_at.isoformat(),
-                    batch.updated_at.isoformat(),
+                    format_utc_iso(batch.created_at),
+                    format_utc_iso(batch.updated_at),
                 ),
             )
             conn.commit()

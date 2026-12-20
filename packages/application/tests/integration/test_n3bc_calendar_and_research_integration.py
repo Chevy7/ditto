@@ -8,6 +8,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from ditto_analysis.storage.sqlite.research import SqliteResearchWorkspaceStore
 from ditto_application.commands.account_ledger import (
     CreateAccountCommand,
     CreateAccountHandler,
@@ -15,8 +16,10 @@ from ditto_application.commands.account_ledger import (
     ManualEventInput,
     RecordManualEventCommand,
 )
-from ditto_application.factor_engine.panel_builder import FactorPanelBuilder
-from ditto_application.factor_engine.pipeline import FactorLabService
+from ditto_application.contracts.research_workspace import (
+    AppBlindReplayBar,
+    AppMonthlyReturnPoint,
+)
 from ditto_application.processes.markets.calendar_workspace import (
     CreateCalendarCustomEventCommand,
     MarketsCalendarService,
@@ -40,45 +43,42 @@ from ditto_application.processes.research.workspace import (
     UpdateStudyDraftCommand,
 )
 from ditto_application.queries.research import AnalysisResearchMathAdapter
-from ditto_application.research_workspace_contracts import (
-    AppBlindReplayBar,
-    AppMonthlyReturnPoint,
-)
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_execution.contracts import (
     ConfirmedPendingLegRecord,
     SignalExecutionPlanRecord,
     SignalPlanFillLegRecord,
 )
-from ditto_execution.di.storage import initialize_execution_storage
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
-from ditto_execution.storage.sqlite.research_workspace import (
-    SqliteResearchWorkspaceStore,
-)
+from ditto_execution.storage.sqlite.schema import EXECUTION_V6_DDL
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
+from ditto_features.panel.panel_builder import FactorPanelBuilder
+from ditto_features.panel.pipeline import FactorLabService
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_portfolio.account_ledger import AccountEventType
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.models import (
     AlphaFactorTerm,
     AlphaRankingBlock,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.screener import (
+from ditto_strategy.specs.screener import (
     ScreenerCandidate,
     ScreenerRunSnapshot,
     ScreenerSpec,
     ScreenerTemporalContext,
 )
-from ditto_strategy.spec_v3.store import (
-    SQLiteEodSignalV3Store,
-    SQLiteScreenerV2Store,
+from ditto_strategy.specs.store import (
+    SQLiteEodSignalStore,
+    SQLiteScreenerStore,
 )
 
 _NOW = datetime(2026, 12, 16, 7, 0, tzinfo=UTC)  # 15:00 CST
@@ -86,21 +86,23 @@ _NOW = datetime(2026, 12, 16, 7, 0, tzinfo=UTC)  # 15:00 CST
 
 def _seed_workspace(tmp_path: Path):
     trading_pool = SQLitePool(str(tmp_path / "trading.sqlite"))
-    initialize_execution_storage(trading_pool)
     trading_client = SQLiteClient(trading_pool)
+    trading_client.executescript(EXECUTION_V6_DDL)
+    trading_client.commit()
     journal = SqliteAccountEventJournal(trading_client, ensure_schema=False)
     plan_store = SqliteSignalExecutionPlanStore(trading_client, ensure_schema=False)
     market_store = SqliteMarketWorkspaceStore(trading_client, ensure_schema=False)
-    research_store = SqliteResearchWorkspaceStore(trading_client, ensure_schema=False)
+    research_store = SqliteResearchWorkspaceStore(trading_client, ensure_schema=True)
 
     meta_pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
-    screener_store = SQLiteScreenerV2Store(meta_pool)
+    screener_store = SQLiteScreenerStore(meta_pool)
     screener_store.init_schema()
-    signal_store = SQLiteEodSignalV3Store(meta_pool)
+    signal_store = SQLiteEodSignalStore(meta_pool)
     signal_store.init_schema()
 
-    control_store = StateControlStore(tmp_path / "state")
-    control_store.upsert_trading_calendar(
+    reference_store = ReferenceStore(tmp_path / "state")
+    catalog_store = LakeCatalogStore(tmp_path / "state")
+    reference_store.upsert_trading_calendar(
         "SSE",
         [
             (date(2026, 12, 11), True),
@@ -112,7 +114,7 @@ def _seed_workspace(tmp_path: Path):
             (date(2026, 12, 21), True),
         ],
     )
-    control_store.upsert_instruments(
+    reference_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=603501,
@@ -138,11 +140,11 @@ def _seed_workspace(tmp_path: Path):
     )
 
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=control_store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=catalog_store)
     reader = LakePartitionReader(lake_root=lake_root)
     lake_query = LakeQueryService(
-        control_store=control_store,
-        cache=LakeHotCache(reader=reader, control_store=control_store),
+        reference_store=reference_store,
+        cache=LakeHotCache(reader=reader, catalog_store=catalog_store),
     )
 
     # Seed PIT-visible & future-sentinel corporate events in Lake v2.
@@ -268,7 +270,8 @@ def _seed_workspace(tmp_path: Path):
         "research_store": research_store,
         "screener_store": screener_store,
         "signal_store": signal_store,
-        "control_store": control_store,
+        "reference_store": reference_store,
+        "catalog_store": catalog_store,
         "lake_query": lake_query,
     }
 
@@ -283,7 +286,7 @@ def test_calendar_3source_pit_dividend_payout_and_exited_holding_transition(
     try:
         cal_svc = MarketsCalendarService(
             lake_query=ctx["lake_query"],
-            control_store=ctx["control_store"],
+            reference_store=ctx["reference_store"],
             account_journal=ctx["journal"],
             plan_store=ctx["plan_store"],
             market_store=ctx["market_store"],
@@ -430,7 +433,7 @@ def test_watchlist_import_legacy_observations_and_instrument_dual_context(
             plan_store=ctx["plan_store"],
             screener_store=ctx["screener_store"],
             signal_store=ctx["signal_store"],
-            control_store=ctx["control_store"],
+            catalog_store=ctx["catalog_store"],
             lake_query=ctx["lake_query"],
             clock_fn=lambda: _NOW,
         )
@@ -605,10 +608,13 @@ def _make_research_service(
     *,
     research_store: SqliteResearchWorkspaceStore,
     lake_query: LakeQueryService,
-    control_store: StateControlStore,
+    reference_store: ReferenceStore,
+    catalog_store: LakeCatalogStore,
 ) -> ResearchWorkspaceService:
     panel_builder = FactorPanelBuilder(
-        lake_query=lake_query, control_store=control_store
+        lake_query=lake_query,
+        reference_store=reference_store,
+        catalog_store=catalog_store,
     )
     factor_lab = FactorLabService(panel_builder=panel_builder)
     return ResearchWorkspaceService(
@@ -616,7 +622,7 @@ def _make_research_service(
         math_port=AnalysisResearchMathAdapter(),
         factor_lab=factor_lab,
         lake_query=lake_query,
-        control_store=control_store,
+        catalog_store=catalog_store,
         clock_fn=lambda: _NOW,
     )
 
@@ -631,7 +637,8 @@ def test_research_study_drafts_scope_search_notes_and_ablation(
         svc = _make_research_service(
             research_store=ctx["research_store"],
             lake_query=ctx["lake_query"],
-            control_store=ctx["control_store"],
+            reference_store=ctx["reference_store"],
+            catalog_store=ctx["catalog_store"],
         )
 
         # 1. Study draft with 3 crash months -> switch 3/3 to 2/3 & search by '26-09'.
@@ -760,7 +767,8 @@ def test_blind_replay_anti_peeking_watermark_and_calibers(tmp_path: Path) -> Non
         svc = _make_research_service(
             research_store=ctx["research_store"],
             lake_query=ctx["lake_query"],
-            control_store=ctx["control_store"],
+            reference_store=ctx["reference_store"],
+            catalog_store=ctx["catalog_store"],
         )
         bars = tuple(
             AppBlindReplayBar(
@@ -840,9 +848,9 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
     tmp_path: Path,
 ) -> None:
     """Regression (#4): PRE_OPEN(D) must not leak POST_CLOSE(D) screener or signals."""
-    from ditto_strategy.spec_v3.store import (
-        EodSignalItemV3,
-        EodSignalPackageV3,
+    from ditto_strategy.specs.store import (
+        EodSignalItem,
+        EodSignalPackage,
     )
 
     ctx = _seed_workspace(tmp_path)
@@ -852,7 +860,7 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
             plan_store=ctx["plan_store"],
             screener_store=ctx["screener_store"],
             signal_store=ctx["signal_store"],
-            control_store=ctx["control_store"],
+            catalog_store=ctx["catalog_store"],
             lake_query=ctx["lake_query"],
             clock_fn=lambda: _NOW,
         )
@@ -903,7 +911,7 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
             )
         )
         ctx["signal_store"].save_package(
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id="pkg-prev",
                 strategy_id="strat-1",
                 strategy_version=1,
@@ -913,7 +921,7 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
                 spec_hash="hash-1",
                 created_at=_NOW,
                 items=(
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-prev-603501",
                         instrument_id=603501,
                         ts_code="603501.SH",
@@ -983,7 +991,7 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
             )
         )
         ctx["signal_store"].save_package(
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id="pkg-sentinel-d",
                 strategy_id="strat-1",
                 strategy_version=1,
@@ -993,7 +1001,7 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
                 spec_hash="hash-1",
                 created_at=_NOW,
                 items=(
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-d-688981",
                         instrument_id=688981,
                         ts_code="688981.SH",
@@ -1060,7 +1068,7 @@ def test_watchlist_batch_upsert_is_atomic_on_invalid_item(
             plan_store=ctx["plan_store"],
             screener_store=ctx["screener_store"],
             signal_store=ctx["signal_store"],
-            control_store=ctx["control_store"],
+            catalog_store=ctx["catalog_store"],
             lake_query=ctx["lake_query"],
             clock_fn=lambda: _NOW,
         )
@@ -1100,7 +1108,8 @@ def test_blind_replay_rejects_duplicate_session_and_enforces_monotonic_watermark
         svc = _make_research_service(
             research_store=ctx["research_store"],
             lake_query=ctx["lake_query"],
-            control_store=ctx["control_store"],
+            reference_store=ctx["reference_store"],
+            catalog_store=ctx["catalog_store"],
         )
         bars = tuple(
             AppBlindReplayBar(
@@ -1162,12 +1171,13 @@ def test_blind_replay_supports_etf_daily_and_prefers_5m_intraday_bars(
 ) -> None:
     """Regression (#17 & C3-backend): supports etf_daily & prefers 5m intraday bars."""
     from ditto_data.lake.writer import LakePartitionWriter
-    from ditto_data.state.control_store import InstrumentMasterRow
+    from ditto_kernel.reference import InstrumentMasterRow
 
     ctx = _seed_workspace(tmp_path)
     try:
-        control = ctx["control_store"]
-        control.upsert_instruments(
+        ref_store = ctx["reference_store"]
+        cat_store = ctx["catalog_store"]
+        ref_store.upsert_instruments(
             [
                 InstrumentMasterRow(
                     instrument_id=510300,
@@ -1183,7 +1193,7 @@ def test_blind_replay_supports_etf_daily_and_prefers_5m_intraday_bars(
         )
         writer = LakePartitionWriter(
             lake_root=tmp_path / "lake",
-            control_store=control,
+            catalog_store=cat_store,
         )
         etf_days = [
             date(2026, 12, 10),
@@ -1234,7 +1244,8 @@ def test_blind_replay_supports_etf_daily_and_prefers_5m_intraday_bars(
         svc_daily = _make_research_service(
             research_store=ctx["research_store"],
             lake_query=ctx["lake_query"],
-            control_store=control,
+            reference_store=ref_store,
+            catalog_store=cat_store,
         )
         etf_daily_sess = svc_daily.create_blind_replay_session(
             CreateBlindReplaySessionCommand(
@@ -1281,11 +1292,13 @@ def test_blind_replay_supports_etf_daily_and_prefers_5m_intraday_bars(
             math_port=AnalysisResearchMathAdapter(),
             factor_lab=FactorLabService(
                 panel_builder=FactorPanelBuilder(
-                    lake_query=ctx["lake_query"], control_store=control
+                    lake_query=ctx["lake_query"],
+                    reference_store=ref_store,
+                    catalog_store=cat_store,
                 )
             ),
             lake_query=ctx["lake_query"],
-            control_store=control,
+            catalog_store=cat_store,
             clock_fn=lambda: _NOW,
             intraday_bar_loader=_fake_5m_loader,
         )

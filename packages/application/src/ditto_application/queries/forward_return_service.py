@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 import orjson
 import polars as pl
+from ditto_data.services.lake_market import LakeMarketReader, open_trading_schedule
 from ditto_data.services.market_types import AdjType
 from ditto_features.evaluation.research_labels import priced_forward_return
 from ditto_features.evaluation.sample import (
@@ -23,8 +24,6 @@ from ditto_kernel.query_clock import POST_CLOSE, QueryClock
 from ditto_platform.foundation import get_environment
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
-from ditto_application.published_history import open_trading_schedule
 
 __all__ = ["ForwardReturnOptions", "ForwardReturnService"]
 
@@ -221,7 +220,7 @@ class ForwardReturnService:
 
     def _eligible_counts(self, first: date, last: date) -> pl.DataFrame | None:
         """Count active listed instruments of ``asset_class`` per open session."""
-        instruments = self._lake_market.control_store.list_instruments(
+        instruments = self._lake_market.reference_store.list_instruments(
             asset_class=self.asset_class
         )
         if not instruments:
@@ -327,7 +326,7 @@ class ForwardReturnService:
             digest.update(orjson.dumps(batch.rows(), option=orjson.OPT_APPEND_NEWLINE))
 
         ids = candidates["instrument_id"].unique().to_list()
-        ts_map = self._lake_market.control_store.get_ts_codes_by_ids(ids)
+        ts_map = self._lake_market.reference_store.get_ts_codes_by_ids(ids)
         finite = int(candidates["finite"].sum())
         missing = int(candidates["missing"].sum())
         labeled = (
@@ -551,7 +550,7 @@ class ForwardReturnService:
                 validate="m:1",
             )
         ids = rejected["instrument_id"].unique().to_list()
-        masters = self._lake_market.control_store.list_instruments(instrument_ids=ids)
+        masters = self._lake_market.reference_store.list_instruments(instrument_ids=ids)
         delisting_dates = {
             row.instrument_id: row.delist_date
             for row in masters

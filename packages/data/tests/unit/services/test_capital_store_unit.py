@@ -7,12 +7,13 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.capital_store import CapitalStore
-from ditto_data.state.control_store import StateControlStore
 from ditto_kernel.query_clock import QueryClock
 
 
@@ -20,20 +21,21 @@ from ditto_kernel.query_clock import QueryClock
 @pytest.mark.pit
 def test_capital_store_margin_and_pledge_sorted_newest_first(tmp_path: Path) -> None:
     """Margin trading and pledge ratio rows must be ordered newest trade_date first."""
-    store = StateControlStore(tmp_path / "state")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     cal_days: list[tuple[date, bool]] = []
     cur = date(2026, 10, 1)
     while cur <= date(2026, 11, 15):
         cal_days.append((cur, cur.weekday() < 5))
         cur += timedelta(days=1)
-    store.upsert_trading_calendar("SSE", cal_days)
+    ref_store.upsert_trading_calendar("SSE", cal_days)
 
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
     query_svc = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
     )
 
     margin_days = [
@@ -77,7 +79,7 @@ def test_capital_store_margin_and_pledge_sorted_newest_first(tmp_path: Path) -> 
         "corp_equity_pledge_weekly", pledge_frame, partition_key="2026"
     )
 
-    capital_store = CapitalStore(lake_query=query_svc, control_store=store)
+    capital_store = CapitalStore(lake_query=query_svc, catalog_store=cat_store)
     clock = QueryClock.post_close(date(2026, 11, 6))
 
     margin_df = capital_store.get_margin_trading(

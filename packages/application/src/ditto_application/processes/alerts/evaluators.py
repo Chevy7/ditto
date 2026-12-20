@@ -11,11 +11,11 @@ import polars as pl
 from ditto_data.lake.corporate_events import aggregate_share_float_by_unlock_date
 from ditto_data.lake.dividends import resolve_implemented_dividends
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_portfolio.account_ledger import AccountEventJournalPort, AccountKind
 from ditto_portfolio.account_projection import AccountLedgerRebuilder
-from ditto_strategy.spec_v3.store import EodSignalV3StorePort
+from ditto_strategy.specs.store import EodSignalStorePort
 
 from ditto_application.processes.alerts.service import (
     IntradayStopBreachCandidate,
@@ -47,7 +47,7 @@ class SchedulerAlertEvaluators:
 
 def summarize_wave2_signals(
     *,
-    signal_store: EodSignalV3StorePort,
+    signal_store: EodSignalStorePort,
     signal_date: date,
 ) -> Wave2SignalSummary | None:
     """Aggregate Wave 2 buy/sell/screened counts across active strategy packages."""
@@ -80,8 +80,8 @@ def summarize_wave2_signals(
 
 def evaluate_lake_preopen_signal_anomalies(
     *,
-    signal_store: EodSignalV3StorePort,
-    control_store: StateControlStore,
+    signal_store: EodSignalStorePort,
+    reference_store: ReferenceReaderPort,
     trade_date: date,
 ) -> tuple[PreopenAuctionAnomaly, ...]:
     """
@@ -91,7 +91,7 @@ def evaluate_lake_preopen_signal_anomalies(
     with live ``Gap_ATR`` readings when available.
     """
     try:
-        prev_day = control_store.prev_trading_day(trade_date)
+        prev_day = reference_store.prev_trading_day(trade_date)
     except LookupError:
         prev_day = trade_date - timedelta(days=1)
 
@@ -138,11 +138,11 @@ def _active_manual_holding_ids(
 
 
 def _resolve_3_trading_day_window_end(
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
     trade_date: date,
 ) -> date:
     try:
-        return control_store.offset_trading_days(trade_date, 3)
+        return reference_store.offset_trading_days(trade_date, 3)
     except LookupError:
         return trade_date + timedelta(days=5)
 
@@ -216,15 +216,15 @@ def _extract_dividend_rows(
     frame: pl.DataFrame,
     *,
     clock: QueryClock | None = None,
-    control_store: StateControlStore | None = None,
+    reference_store: ReferenceReaderPort | None = None,
     instrument_ids: Sequence[int] | None = None,
 ) -> list[tuple[int, _CorporateEventType, date, str]]:
-    if frame.is_empty() and control_store is None:
+    if frame.is_empty() and reference_store is None:
         return []
     resolved = resolve_implemented_dividends(
         frame,
         clock=clock,
-        control_store=control_store,
+        reference_store=reference_store,
         instrument_ids=instrument_ids,
     ).frame
     if resolved.is_empty():
@@ -270,7 +270,7 @@ def _extract_earnings_rows(
 
 def evaluate_upcoming_corporate_events_3d(
     *,
-    control_store: StateControlStore,
+    reference_store: ReferenceReaderPort,
     lake_query: LakeQueryService,
     account_journal: AccountEventJournalPort,
     trade_date: date,
@@ -280,9 +280,9 @@ def evaluate_upcoming_corporate_events_3d(
     if not holding_ids:
         return ()
 
-    window_end = _resolve_3_trading_day_window_end(control_store, trade_date)
+    window_end = _resolve_3_trading_day_window_end(reference_store, trade_date)
     clock = QueryClock.pre_open(trade_date)
-    meta_by_id = {row.instrument_id: row for row in control_store.list_instruments()}
+    meta_by_id = {row.instrument_id: row for row in reference_store.list_instruments()}
 
     raw_rows: list[tuple[int, _CorporateEventType, date, str]] = []
     raw_rows.extend(
@@ -304,7 +304,7 @@ def evaluate_upcoming_corporate_events_3d(
                 instrument_ids=holding_ids,
             ),
             clock=clock,
-            control_store=control_store,
+            reference_store=reference_store,
             instrument_ids=holding_ids,
         )
     )

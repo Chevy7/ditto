@@ -150,7 +150,7 @@ def test_save_rejects_a_row_that_breaks_content_addressing(
     # 不同内容，重放必须 fail closed 而不是静默覆盖。
     other = _plan(next_day_plan="被篡改的计划正文")
     store._sqlite_client.execute(
-        "UPDATE next_day_plan SET payload_json = ? WHERE plan_id = ?",
+        "UPDATE next_day_plans SET payload_json = ? WHERE plan_id = ?",
         (
             orjson.dumps(other.canonical_payload).decode(),
             plan.plan_id,
@@ -260,7 +260,7 @@ def test_a_legacy_row_without_the_source_key_keeps_its_exact_identity(
         {**legacy_payload, "created_at": _CREATED.isoformat()}
     ).decode()
     store._sqlite_client.execute(
-        "INSERT INTO next_day_plan "
+        "INSERT INTO next_day_plans "
         "(plan_id, observation_date, created_at, payload_json) "
         "VALUES (?, ?, ?, ?)",
         (legacy_id, "2026-11-10", _CREATED.isoformat(), encoded_row),
@@ -326,7 +326,7 @@ def test_a_legacy_row_without_the_review_source_key_keeps_its_exact_identity(
         {**legacy_payload, "created_at": _CREATED.isoformat()}
     ).decode()
     store._sqlite_client.execute(
-        "INSERT INTO next_day_plan "
+        "INSERT INTO next_day_plans "
         "(plan_id, observation_date, created_at, payload_json) "
         "VALUES (?, ?, ?, ?)",
         (legacy_id, "2026-11-10", _CREATED.isoformat(), encoded_row),

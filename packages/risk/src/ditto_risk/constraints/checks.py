@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
+from ditto_kernel.microstructure import is_valid_order_quantity
 from ditto_kernel.order import OrderSide, OrderType
 
 from ditto_risk._validation import validate_weight
@@ -128,20 +129,42 @@ class PriceValidityCheck:
 
 
 class LotSizeCheck:
-    """手数校验 — BUY quantity 必须是 lot_size 整数倍。"""
+    """手数校验 — 基于 InstrumentMicrostructure 校验 BUY 最小申报量与步长。"""
 
     def check_order(
         self,
         order: PreTradeOrder,
         context: PreTradeContext,
     ) -> OrderCheckResult:
-        """检查数量是否满足手数要求，不满足则 resize。"""
+        """检查数量是否满足最小申报量与手数步长要求，不满足则 resize。"""
         if order.direction == OrderSide.SELL:
             return accept_order(order.order_id)
 
         lot_size = context.lot_size_for(order.instrument_id)
         if lot_size <= 0:
             return accept_order(order.order_id)
+
+        micro = context.microstructure_for(order.instrument_id)
+        if micro is not None:
+            valid, _ = is_valid_order_quantity(OrderSide.BUY, order.quantity, 0, micro)
+            if valid:
+                return accept_order(order.order_id)
+            if order.quantity < micro.min_buy_qty:
+                resized = micro.min_buy_qty
+            else:
+                offset = order.quantity - micro.min_buy_qty
+                steps = (offset + micro.buy_step_qty - 1) // micro.buy_step_qty
+                resized = micro.min_buy_qty + steps * micro.buy_step_qty
+            return OrderCheckResult(
+                decision=Decision.RESIZE,
+                order_id=order.order_id,
+                resized_quantity=resized,
+                reason=(
+                    f"lot_size: {order.quantity} violates min={micro.min_buy_qty}/"
+                    f"step={micro.buy_step_qty}, resize to {resized}"
+                ),
+                triggered_checks=("lot_size",),
+            )
 
         if order.quantity > 0 and order.quantity % lot_size == 0:
             return accept_order(order.order_id)

@@ -11,14 +11,11 @@ import polars as pl
 import pytest
 from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
-from ditto_application.lake_market import LakeMarketReader
-from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
-from ditto_application.processes.ingestion.system_v2_actions import (
-    SystemV2OperatorActions,
+from ditto_application.config.backup_spec import (
+    ditto_backup_layout,
 )
-from ditto_application.processes.ingestion.wave_scheduler import (
-    DataLakeWaveScheduler,
-    WaveTaskPayload,
+from ditto_application.processes.ingestion.system_actions import (
+    SystemOperatorActions,
 )
 from ditto_application.queries.dataset_coverage import DatasetCoverageView
 from ditto_application.queries.etf_nav import EtfNavDisplay
@@ -40,12 +37,19 @@ from ditto_application.queries.system_data_health import SystemDataHealthQuerySe
 from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryService
 from ditto_apps.cli.commands.data import app as data_cli_app
 from ditto_apps.openapi_contract import create_openapi_app
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.ingestion.doctor import DataLakeDoctor
 from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
+from ditto_data.ingestion.wave_scheduler import (
+    DataLakeWaveScheduler,
+    WaveTaskPayload,
+)
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_kernel.query_clock import QueryClock
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupPolicy,
@@ -198,7 +202,7 @@ class _RecordingChartFacade:
         self.requests: list[MarketChartRequest] = []
 
     def get_chart(self, request: MarketChartRequest) -> MarketChartView:
-        from ditto_application.lake_market import clock_from_cutoff
+        from ditto_data.services.lake_market import clock_from_cutoff
 
         self.requests.append(request)
         cutoff = request.now.astimezone(UTC)
@@ -265,13 +269,14 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    store = StateControlStore(tmp_path)
-    store.upsert_trading_calendar(
+    ref_store = ReferenceStore(tmp_path)
+    cat_store = LakeCatalogStore(tmp_path)
+    ref_store.upsert_trading_calendar(
         "SSE",
         [(date(2026, 6, 8), True), (date(2026, 6, 9), True), (date(2026, 6, 10), True)],
     )
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
     ws_db = tmp_path / "workstation" / "workstation.sqlite"
     ws_db.parent.mkdir(parents=True, exist_ok=True)
@@ -282,12 +287,15 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
         conn.execute("CREATE TABLE account_events (id INTEGER PRIMARY KEY)")
         conn.commit()
     backup = WorkstationBackupService(
-        tmp_path,
+        ditto_backup_layout(tmp_path),
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
     fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path)
-    doctor = DataLakeDoctorV2(
-        lake_reader=reader, control_store=store, backup_service=backup
+    doctor = DataLakeDoctor(
+        lake_reader=reader,
+        catalog_store=cat_store,
+        reference_store=ref_store,
+        backup_service=backup,
     )
 
     def _cn_bond_handler(day: date) -> WaveTaskPayload:
@@ -308,19 +316,22 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
         )
 
     scheduler = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         backup_service=backup,
         task_handlers={"macro_cn_indicators_pit": _cn_bond_handler},
     )
-    operator_actions = SystemV2OperatorActions(
+    operator_actions = SystemOperatorActions(
         wave_scheduler=scheduler,
         doctor=doctor,
         backup_service=backup,
         fallback_guard=fallback_guard,
     )
     health_service = SystemDataHealthQueryService(
-        control_store=store, fallback_guard=fallback_guard
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        fallback_guard=fallback_guard,
     )
 
     inst_rows = [
@@ -387,18 +398,22 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
     )
     market_facade = _FakeMarketFacade(bars_df, etf_nav_df)
     chart_facade = _RecordingChartFacade(bars_df)
-    seed_instruments(store, [1], asset_class="stock", ts_codes={1: "600000.SH"})
+    seed_instruments(ref_store, [1], asset_class="stock", ts_codes={1: "600000.SH"})
     seed_instruments(
-        store,
+        ref_store,
         [2_000_001, 2_000_002],
         asset_class="etf",
         ts_codes={2_000_001: "510300.SH", 2_000_002: "513100.SH"},
     )
     write_equity_bars(writer, bars_df.filter(pl.col("instrument_id") == 1))
     write_etf_bars(writer, bars_df.filter(pl.col("instrument_id") >= 2_000_000))
-    lake_cache = LakeHotCache(reader=reader, control_store=store)
-    lake_query = LakeQueryService(cache=lake_cache, control_store=store)
-    lake_market = LakeMarketReader(lake_query=lake_query, control_store=store)
+    lake_cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    lake_query = LakeQueryService(cache=lake_cache, reference_store=ref_store)
+    lake_market = LakeMarketReader(
+        lake_query=lake_query,
+        reference_store=ref_store,
+        catalog_store=cat_store,
+    )
     watchlist_service = WatchlistQuotesQueryService(
         lake_market=lake_market,
         metadata_facade=cast(MetadataQueryFacade, meta_facade),
@@ -436,7 +451,7 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
             return None
 
         @provide
-        def actions(self) -> SystemV2OperatorActions:
+        def actions(self) -> SystemOperatorActions:
             return operator_actions
 
         @provide

@@ -5,7 +5,7 @@ Seeds isolated Data Lake v2 Parquet partitions (85 trading days spanning 2024–
 (1, 2), low-ADV stock 1, index_daily/index_weights/index_valuation/macro_cn_macro,
 and an upstream historical_drift_log commit), 2 Manual accounts for ALL_MANUAL &
 Tonghuashun GBK import, 1 Paper account bound to an Active strategy for Live vs
-Backtest drift, 3 Active + 1 Draft StrategySpecV3 with offsetting EOD packages for
+Backtest drift, 3 Active + 1 Draft StrategySpec with offsetting EOD packages for
 StrategyPortfolio netting, and a completed Backtest run for Robustness 3-Pack.
 """
 
@@ -23,13 +23,12 @@ import numpy as np
 import orjson
 import polars as pl
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
-from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import (
-    InstrumentMasterRow,
-    LakeCommitRecord,
-    StateControlStore,
+from ditto_apps.registry.infra.workstation_storage import (
+    initialize_workstation_storage,
 )
-from ditto_execution.di.storage import initialize_execution_storage
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore, LakeCommitRecord
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.reference.store import ReferenceStore
 from ditto_execution.paper.session import (
     PaperAutoFollowBinding,
     PaperSession,
@@ -39,6 +38,7 @@ from ditto_execution.paper.session import (
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLitePool
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
@@ -51,20 +51,20 @@ from ditto_portfolio.account_ledger import (
 )
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.runs.models import StrategyRunRecord
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.models import (
     AllocationRebalanceBlock,
     AlphaFactorTerm,
     AlphaRankingBlock,
     ExecutionAssumptionsBlock,
     RegimeExitBlock,
-    StrategySpecV3,
+    StrategySpec,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalItemV3,
-    EodSignalPackageV3,
-    SQLiteEodSignalV3Store,
-    SQLiteStrategySpecV3Store,
+from ditto_strategy.specs.store import (
+    EodSignalItem,
+    EodSignalPackage,
+    SQLiteEodSignalStore,
+    SQLiteStrategySpecStore,
 )
 from ditto_strategy.storage.sqlite.strategy_artifact_store import (
     SQLiteStrategyArtifactWriter,
@@ -105,7 +105,7 @@ def _write_yearly(
 
 
 def _seed_macro_and_defensive_etf(
-    store: StateControlStore,
+    catalog_store: LakeCatalogStore,
     writer: LakePartitionWriter,
     days: list[date],
     eq_row_count: int,
@@ -194,7 +194,7 @@ def _seed_macro_and_defensive_etf(
     ]
     _write_yearly(writer, "etf_bars_nav_daily", etf_rows)
     # Record upstream historical_drift_log commit for Live-vs-Backtest Drift.
-    store.commit_lake_write(
+    catalog_store.commit_lake_write(
         LakeCommitRecord(
             dataset_key="eq_bars_daily",
             partition_key="2025",
@@ -209,7 +209,11 @@ def _seed_macro_and_defensive_etf(
     )
 
 
-def _seed_lake(store: StateControlStore, writer: LakePartitionWriter) -> list[date]:
+def _seed_lake(
+    store: ReferenceStore,
+    catalog_store: LakeCatalogStore,
+    writer: LakePartitionWriter,
+) -> list[date]:
     # 145 trading days (2024-07-15..2025-01-31): 2 years + >=120d + >=3 Ridge folds.
     days: list[date] = []
     cal_rows: list[tuple[date, bool]] = []
@@ -237,7 +241,7 @@ def _seed_lake(store: StateControlStore, writer: LakePartitionWriter) -> list[da
             board="MAIN",
             list_date=date(2020, 1, 1),
             is_active=True,
-            limit_pct=0.10,
+            price_limit_rate=0.10,
         )
         for i in range(1, N_STOCKS + 1)
     ]
@@ -384,7 +388,7 @@ def _seed_lake(store: StateControlStore, writer: LakePartitionWriter) -> list[da
     _write_yearly(writer, "idx_bars_daily", idx_rows)
     writer.write_partition("ref_industry_membership_intervals", pl.DataFrame(ind_rows))
     writer.write_partition("fin_metrics_ttm", pl.DataFrame(fin_rows))
-    _seed_macro_and_defensive_etf(store, writer, days, len(eq_rows))
+    _seed_macro_and_defensive_etf(catalog_store, writer, days, len(eq_rows))
     return days
 
 
@@ -438,7 +442,7 @@ def _seed_strategies_and_backtest(
     meta_pool = SQLitePool(str(state_root / "workstation/workstation.sqlite"))
     try:
         now = datetime(2025, 2, 11, 8, 0, tzinfo=UTC)
-        strat_store = SQLiteStrategySpecV3Store(meta_pool)
+        strat_store = SQLiteStrategySpecStore(meta_pool)
         strat_store.init_schema()
 
         def _spec(
@@ -447,8 +451,8 @@ def _seed_strategies_and_backtest(
             expr: str,
             *,
             state: Literal["draft", "active", "archived"] = "active",
-        ) -> StrategySpecV3:
-            return StrategySpecV3(
+        ) -> StrategySpec:
+            return StrategySpec(
                 strategy_id=sid,
                 version=1,
                 name=name,
@@ -509,15 +513,15 @@ def _seed_strategies_and_backtest(
         )
 
         # Offsetting EOD signal packages for StrategyPortfolio Wave 2 netting.
-        sig_store = SQLiteEodSignalV3Store(meta_pool)
+        sig_store = SQLiteEodSignalStore(meta_pool)
         sig_store.init_schema()
         prior_d, sig_d = days[-2], days[-1]
         next_d = sig_d + timedelta(days=1)
         if next_d.weekday() >= 5:
             next_d += timedelta(days=(7 - next_d.weekday()))
 
-        def _sig(sid: str, iid: int, w: float, d_str: str) -> EodSignalItemV3:
-            return EodSignalItemV3(
+        def _sig(sid: str, iid: int, w: float, d_str: str) -> EodSignalItem:
+            return EodSignalItem(
                 signal_id=f"sig:{sid}:{d_str}:{iid}",
                 instrument_id=iid,
                 ts_code=f"6001{iid:02d}.SH",
@@ -531,7 +535,7 @@ def _seed_strategies_and_backtest(
             )
 
         for pkg in (
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id=f"pkg:mom:{prior_d.isoformat()}",
                 strategy_id="strat-n4-mom",
                 strategy_version=1,
@@ -542,7 +546,7 @@ def _seed_strategies_and_backtest(
                 created_at=now,
                 items=(_sig("strat-n4-mom", 1, 1.0, prior_d.isoformat()),),
             ),
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id=f"pkg:rev:{prior_d.isoformat()}",
                 strategy_id="strat-n4-rev",
                 strategy_version=1,
@@ -553,7 +557,7 @@ def _seed_strategies_and_backtest(
                 created_at=now,
                 items=(_sig("strat-n4-rev", 2, 1.0, prior_d.isoformat()),),
             ),
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id=f"pkg:mom:{sig_d.isoformat()}",
                 strategy_id="strat-n4-mom",
                 strategy_version=1,
@@ -567,7 +571,7 @@ def _seed_strategies_and_backtest(
                     _sig("strat-n4-mom", 1, 0.0, sig_d.isoformat()),
                 ),
             ),
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id=f"pkg:rev:{sig_d.isoformat()}",
                 strategy_id="strat-n4-rev",
                 strategy_version=1,
@@ -671,7 +675,7 @@ def _seed_accounts(state_root: Path, days: list[date]) -> None:
     trading_db = state_root / "workstation/workstation.sqlite"
     trading_db.parent.mkdir(parents=True, exist_ok=True)
     pool = SQLitePool(str(trading_db))
-    initialize_execution_storage(pool)
+    initialize_workstation_storage(pool)
     pool.close_all()
 
     d_open = days[90]
@@ -825,9 +829,10 @@ def _seed_accounts(state_root: Path, days: list[date]) -> None:
 def _seed(root: Path) -> None:
     state = root / "state"
     create_fresh_runtime(state)
-    store = StateControlStore(state)
-    writer = LakePartitionWriter(lake_root=state / "lake", control_store=store)
-    days = _seed_lake(store, writer)
+    ref_store = ReferenceStore(state)
+    catalog_store = LakeCatalogStore(state)
+    writer = LakePartitionWriter(lake_root=state / "lake", catalog_store=catalog_store)
+    days = _seed_lake(ref_store, catalog_store, writer)
     _seed_strategies_and_backtest(state, days, root / "artifacts")
     _seed_accounts(state, days)
 

@@ -9,12 +9,20 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
+from ditto_data.ingestion.fetchers.corporate_events import (
+    fetch_corp_equity_pledge_weekly_dates,
+    fetch_smart_share_float_range,
+)
+from ditto_data.ingestion.fetchers.equities_smart import (
+    fetch_eq_margin_daily_dates,
+)
 from ditto_data.lake.schemas import empty_lake_frame
-from ditto_data.services import _lake_v2_fetchers as fx
-from ditto_data.services import lake_v2_runtime
+from ditto_data.reference.store import ReferenceStore
+from ditto_data.services import lake_runtime
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_kernel.reference import InstrumentMasterRow
 
 _Handler = Callable[[str, dict[str, Any]], pl.DataFrame]
 
@@ -43,8 +51,8 @@ def _as_client(stub: Any) -> TushareClient:
 
 def _store(
     tmp_path: Path, *, calendar: list[tuple[date, bool]] | None = None
-) -> StateControlStore:
-    store = StateControlStore(tmp_path / "state")
+) -> ReferenceStore:
+    store = ReferenceStore(tmp_path / "state")
     if calendar is not None:
         store.upsert_trading_calendar("SSE", calendar)
     store.upsert_instruments(
@@ -68,7 +76,7 @@ def _store(
                 exchange="SSE",
                 etf_category="broad_index",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=0,
                 is_active=True,
             ),
@@ -92,9 +100,9 @@ class TestShareFloat:
         # A whole-year range made the proxy echo an earlier page instead of
         # advancing, so no call may span more than a day.
         client = _RecordingClient(lambda _api, _params: pl.DataFrame())
-        fx.fetch_smart_share_float_range(
+        fetch_smart_share_float_range(
             client=_as_client(client),
-            control_store=_store(tmp_path),
+            reference_store=_store(tmp_path),
             start_date=date(2026, 12, 10),
             end_date=date(2026, 12, 17),
         )
@@ -128,9 +136,9 @@ class TestShareFloat:
             )
 
         client = _RecordingClient(handler)
-        out = fx.fetch_smart_share_float_range(
+        out = fetch_smart_share_float_range(
             client=_as_client(client),
-            control_store=_store(tmp_path),
+            reference_store=_store(tmp_path),
             start_date=date(2026, 12, 15),
             end_date=date(2026, 12, 16),
         )
@@ -168,11 +176,11 @@ class TestPledgeMargin:
             for day, is_open in _december()
             if is_open and date(2026, 12, 7) <= day <= date(2026, 12, 18)
         ]
-        out_pledge = fx.fetch_corp_equity_pledge_weekly_dates(
-            client=_as_client(client), control_store=store, trade_dates=open_days
+        out_pledge = fetch_corp_equity_pledge_weekly_dates(
+            client=_as_client(client), reference_store=store, trade_dates=open_days
         )
-        out_margin = fx.fetch_eq_margin_daily_dates(
-            client=_as_client(client), control_store=store, trade_dates=open_days
+        out_margin = fetch_eq_margin_daily_dates(
+            client=_as_client(client), reference_store=store, trade_dates=open_days
         )
         # Friday 12-11 is closed, so Thursday 12-10 closes that week.
         assert asked == ["20261210", "20261218"]
@@ -183,9 +191,9 @@ class TestPledgeMargin:
         self, tmp_path: Path
     ) -> None:
         client = _RecordingClient(lambda _api, _params: pl.DataFrame())
-        fx.fetch_corp_equity_pledge_weekly_dates(
+        fetch_corp_equity_pledge_weekly_dates(
             client=_as_client(client),
-            control_store=_store(tmp_path),
+            reference_store=_store(tmp_path),
             trade_dates=[date(2026, 12, 15), date(2026, 12, 16)],
         )
         assert [
@@ -213,16 +221,17 @@ def test_wave4_margin_is_fetched_for_the_previous_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[tuple[date, ...]] = []
-    monkeypatch.setattr(lake_v2_runtime, "TushareClient", _NullClient)
+    monkeypatch.setattr(lake_runtime, "TushareClient", _NullClient)
     monkeypatch.setattr(
-        lake_v2_runtime,
+        lake_runtime,
         "fetch_eq_margin_daily_dates",
         lambda **kwargs: (
             seen.append(kwargs["trade_dates"]) or empty_lake_frame("eq_margin_daily")
         ),
     )
-    handlers = lake_v2_runtime.build_lake_v2_wave_handlers(
-        control_store=_store(tmp_path / "cal", calendar=_december()),
+    handlers = lake_runtime.build_lake_wave_handlers(
+        reference_store=_store(tmp_path / "cal", calendar=_december()),
+        catalog_store=LakeCatalogStore(tmp_path / "cal" / "state"),
         cn_bond_provider=cast(Any, object()),
         source_settings=DataSourceSettings(tushare_token="tok"),
     )
@@ -233,8 +242,9 @@ def test_wave4_margin_is_fetched_for_the_previous_session(
     assert seen == [(date(2026, 12, 8), date(2026, 12, 9), date(2026, 12, 10))]
 
     # Without a calendar nothing can say which session was the previous one.
-    handlers = lake_v2_runtime.build_lake_v2_wave_handlers(
-        control_store=_store(tmp_path / "nocal"),
+    handlers = lake_runtime.build_lake_wave_handlers(
+        reference_store=_store(tmp_path / "nocal"),
+        catalog_store=LakeCatalogStore(tmp_path / "nocal" / "state"),
         cn_bond_provider=cast(Any, object()),
         source_settings=DataSourceSettings(tushare_token="tok"),
     )

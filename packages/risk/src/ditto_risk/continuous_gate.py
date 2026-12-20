@@ -15,6 +15,7 @@ from ditto_portfolio.accounting import AccountView, FillEvent
 from ditto_risk._turnover import pending_order_notional
 from ditto_risk.constraints.context import Decision, PreTradeContext
 from ditto_risk.contracts import PreTradeOrder
+from ditto_risk.errors import RiskError
 from ditto_risk.kill_switch import (
     KillSwitchDecision,
     KillSwitchLevel,
@@ -39,7 +40,7 @@ __all__ = [
 _RISK_STATE_SCHEMA_VERSION = 1
 
 
-class RiskStateError(ValueError):
+class RiskStateError(RiskError):
     """Raised for corrupt, out-of-order, or identity-inconsistent risk state."""
 
 

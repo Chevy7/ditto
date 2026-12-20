@@ -24,13 +24,22 @@ from ditto_platform.foundation.config import (
 )
 from ditto_platform.foundation.config.providers import DataRootInitProvider
 from ditto_platform.foundation.db import (
+    DEFAULT_STATE_SQLITE_BUDGET_BYTES,
+    LegacyCompatDatabase,
+    SQLiteDbHandle,
     SQLiteMigration,
     SQLiteMigrationError,
     SQLiteMigrationResult,
     SQLitePool,
+    SQLiteSizeBudgetStatus,
+    WorkstationDatabase,
+    format_utc_iso,
+    open_sqlite_path,
     read_sqlite_user_version,
     run_sqlite_migrations,
     split_sql_statements,
+    sqlite_sidecar_bytes,
+    utc_iso_now,
 )
 from ditto_platform.foundation.json_types import (
     JsonDict,
@@ -87,6 +96,7 @@ from ditto_platform.foundation.util import (
 )
 
 __all__ = [
+    "DEFAULT_STATE_SQLITE_BUDGET_BYTES",
     "CacheStats",
     "ChecksumCompute",
     "ConfigInitCoordinator",
@@ -106,6 +116,7 @@ __all__ = [
     "JsonDict",
     "JsonPrimitive",
     "JsonValue",
+    "LegacyCompatDatabase",
     "LockAcquisitionError",
     "MergeResult",
     "Metrics",
@@ -116,10 +127,12 @@ __all__ = [
     "PartitionStrategy",
     "PathResolver",
     "SQLiteClient",
+    "SQLiteDbHandle",
     "SQLiteMigration",
     "SQLiteMigrationError",
     "SQLiteMigrationResult",
     "SQLitePool",
+    "SQLiteSizeBudgetStatus",
     "SafeCounter",
     "SafeGauge",
     "SafeHistogram",
@@ -128,6 +141,7 @@ __all__ = [
     "SqliteReader",
     "SqliteWriter",
     "SystemSettings",
+    "WorkstationDatabase",
     "WriteResult",
     "WriteStoreResult",
     "XDGPaths",
@@ -136,6 +150,7 @@ __all__ = [
     "atomic_write",
     "compute_checksum",
     "file_md5",
+    "format_utc_iso",
     "get_environment",
     "get_recorded_metrics",
     "get_recorded_spans",
@@ -145,6 +160,7 @@ __all__ = [
     "latest_workstation_backup_receipt",
     "logger",
     "normalize_date",
+    "open_sqlite_path",
     "read_sqlite_user_version",
     "register_metric_definitions",
     "require_bool",
@@ -156,6 +172,8 @@ __all__ = [
     "shutdown",
     "span",
     "split_sql_statements",
+    "sqlite_sidecar_bytes",
     "traced",
+    "utc_iso_now",
     "writer_unique_tmp",
 ]

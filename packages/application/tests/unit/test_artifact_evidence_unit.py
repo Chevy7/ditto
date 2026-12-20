@@ -10,7 +10,9 @@ from unittest.mock import MagicMock
 import orjson
 import polars as pl
 import pytest
-from ditto_application.artifact_evidence import (
+from ditto_strategy.errors import StrategyError
+from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
+from ditto_strategy.runs.artifact_evidence import (
     ArtifactFileLayout,
     backtest_report_file,
     backtest_report_source,
@@ -20,9 +22,7 @@ from ditto_application.artifact_evidence import (
     save_historical_inputs_files,
     save_participation_file,
 )
-from ditto_application.exceptions import AppBuilderError
-from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 from ditto_strategy.storage.sqlite.strategy_artifact_store import (
@@ -122,14 +122,14 @@ def test_checksum_mismatch_fails_closed(tmp_path: Path) -> None:
     record = _record(tmp_path)
     roster_path = Path(record.file_path) / "roster.json"
     roster_path.write_bytes(orjson.dumps([]))
-    with pytest.raises(AppBuilderError, match="checksum mismatch: roster"):
+    with pytest.raises(StrategyError, match="checksum mismatch: roster"):
         load_historical_inputs_scope(record)
 
 
 def test_missing_evidence_file_fails_closed(tmp_path: Path) -> None:
     record = _record(tmp_path)
     (Path(record.file_path) / "membership_intervals.json").unlink()
-    with pytest.raises(AppBuilderError, match="checksum mismatch"):
+    with pytest.raises(StrategyError, match="checksum mismatch"):
         load_historical_inputs_scope(record)
 
 
@@ -238,13 +238,13 @@ def test_daily_participation_summary_pages_and_tampering(tmp_path: Path) -> None
         == _PARTICIPATION[1:]
     )
     assert participation_page(record, identity=identity, status="absent")["total"] == 0
-    with pytest.raises(AppBuilderError, match="changed"):
+    with pytest.raises(StrategyError, match="changed"):
         participation_page(record, identity="0" * 64)
-    with pytest.raises(AppBuilderError, match="limit"):
+    with pytest.raises(StrategyError, match="limit"):
         participation_page(record, identity=identity, limit=501)
     # 篡改文件后查询 fail-closed，不回退空行冒充证据。
     (directory / "participation.parquet").write_bytes(b"tampered")
-    with pytest.raises(AppBuilderError, match="daily participation"):
+    with pytest.raises(StrategyError, match="daily participation"):
         participation_summary(record)
 
 

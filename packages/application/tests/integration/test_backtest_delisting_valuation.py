@@ -6,13 +6,13 @@ from dataclasses import replace
 
 import orjson
 import pytest
-from ditto_application.processes.execution.backtest_serialization import (
-    serialize_report,
-)
 from ditto_backtest.audit import ExecutionAuditCollector
 from ditto_backtest.delisting_valuation import (
     DelistingValuation,
     RetainedDelistedPosition,
+)
+from ditto_backtest.serialization import (
+    serialize_report,
 )
 from ditto_backtest.statistics import build_report
 from ditto_kernel.identity import InstrumentId

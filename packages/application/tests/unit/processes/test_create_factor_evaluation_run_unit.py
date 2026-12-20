@@ -11,14 +11,17 @@ from unittest.mock import MagicMock
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppCommandError, AppQueryError
-from ditto_application.lake_market import LakeMarketReader
-from ditto_application.mutation_idempotency import build_mutation_idempotency
 from ditto_application.processes.research.create_factor_evaluation_run import (
     CreateFactorEvaluationRun,
     CreateFactorEvaluationRunRequest,
 )
 from ditto_application.queries.evaluation import FactorEvaluationFacade
-from ditto_data.state.control_store import DatasetWatermarkRow, StateControlStore
+from ditto_application.runtime.mutation_idempotency import build_mutation_idempotency
+from ditto_data.catalog.lake_catalog_store import (
+    DatasetWatermarkRow,
+    LakeCatalogStore,
+)
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_features.evaluation.input_identity import FactorEvaluationInput
 from ditto_features.evaluation.sample import (
     FactorEvaluationSample,
@@ -38,7 +41,7 @@ _VERSION_ID = "lake-v2:equity_daily:gen-1"
 
 
 def _lake_market() -> MagicMock:
-    store = MagicMock(spec=StateControlStore)
+    store = MagicMock(spec=LakeCatalogStore)
     store.get_watermark.return_value = DatasetWatermarkRow(
         dataset_key="equity_daily",
         wave="wave1",
@@ -53,7 +56,7 @@ def _lake_market() -> MagicMock:
     )
     store.latest_generation_id.return_value = 1
     lake = MagicMock(spec=LakeMarketReader)
-    lake.control_store = store
+    lake.catalog_store = store
     lake.version_id.return_value = _VERSION_ID
     return lake
 

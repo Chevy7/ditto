@@ -8,6 +8,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from ditto_application.contracts.signal_package import compute_signal_package_checksum
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.account_ledger import LedgerRevision
 from ditto_application.queries.history_comparison import (
@@ -19,7 +20,6 @@ from ditto_application.queries.portfolio_history import (
     GetManualHistoryQuery,
     GetPaperHistoryQuery,
 )
-from ditto_application.signal_package_contract import compute_signal_package_checksum
 from ditto_execution.paper.session import (
     InMemoryPaperSessionStore,
     PaperSession,

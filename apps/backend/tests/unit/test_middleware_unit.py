@@ -206,7 +206,7 @@ class TestAPIErrorHandler:
     @pytest.mark.asyncio
     async def test_ditto_error_non_api_uses_400(self):
         """非 APIError 的 DittoError（如 RouteValidationError）仍返回 400."""
-        from ditto_apps.exceptions import RouteValidationError
+        from ditto_apps.errors import RouteValidationError
         from ditto_apps.middleware import ditto_error_handler
 
         request = create_mock_request()

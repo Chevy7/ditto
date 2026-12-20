@@ -7,15 +7,15 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 import pytest
-from ditto_application.contracts import StrategySpecInfo
+from ditto_application.contracts.core import StrategySpecInfo
+from ditto_application.contracts.research_judgment import (
+    ResearchJudgmentMaterial,
+    ResearchJudgmentView,
+)
 from ditto_application.exceptions import AppCommandError
 from ditto_application.processes.research.record_research_judgment import (
     RecordResearchJudgment,
     RecordResearchJudgmentRequest,
-)
-from ditto_application.research_judgment_contracts import (
-    ResearchJudgmentMaterial,
-    ResearchJudgmentView,
 )
 
 _CREATED = datetime(2026, 11, 10, 15, 5, tzinfo=UTC)

@@ -9,8 +9,8 @@ from decimal import Decimal
 from typing import Literal
 from uuid import uuid4
 
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import StateControlStore
 from ditto_execution.contracts import (
     InstrumentObservationRecord,
     MarketWorkspaceStorePort,
@@ -26,9 +26,9 @@ from ditto_portfolio.signal_execution_plan import (
     SignalPlanProgress,
     compute_plan_progress,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalV3StorePort,
-    ScreenerV2StorePort,
+from ditto_strategy.specs.store import (
+    EodSignalStorePort,
+    ScreenerStorePort,
 )
 
 from ditto_application.exceptions import AppCommandError, AppNotFoundError
@@ -280,9 +280,9 @@ class MarketWorkspaceService:
         *,
         market_store: MarketWorkspaceStorePort,
         plan_store: SignalExecutionPlanStorePort,
-        screener_store: ScreenerV2StorePort,
-        signal_store: EodSignalV3StorePort,
-        control_store: StateControlStore,
+        screener_store: ScreenerStorePort,
+        signal_store: EodSignalStorePort,
+        catalog_store: LakeCatalogStore,
         lake_query: LakeQueryService,
         clock_fn: Callable[[], datetime] | None = None,
     ) -> None:
@@ -290,13 +290,14 @@ class MarketWorkspaceService:
         self._plans = plan_store
         self._screeners = screener_store
         self._signals = signal_store
-        self._control = control_store
+        self._reference_store = lake_query.reference_store
+        self._catalog_store = catalog_store
         self._lake = lake_query
         self._clock_fn = clock_fn if clock_fn is not None else lambda: datetime.now(UTC)
 
     def _next_trading_day(self, day: date) -> date:
         try:
-            return self._control.next_trading_day(day)
+            return self._reference_store.next_trading_day(day)
         except LookupError:
             cur = day + timedelta(days=1)
             while cur.weekday() >= _WEEKEND_START:
@@ -305,7 +306,7 @@ class MarketWorkspaceService:
 
     def _prev_trading_day(self, day: date) -> date:
         try:
-            return self._control.prev_trading_day(day)
+            return self._reference_store.prev_trading_day(day)
         except LookupError:
             cur = day - timedelta(days=1)
             while cur.weekday() >= _WEEKEND_START:
@@ -316,7 +317,7 @@ class MarketWorkspaceService:
         if clock is not None:
             return clock
         for key in ("eq_bars_daily", "etf_bars_nav_daily"):
-            wm = self._control.get_watermark(key)
+            wm = self._catalog_store.get_watermark(key)
             if wm is not None and wm.latest_business_date is not None:
                 return QueryClock.post_close(wm.latest_business_date)
         return QueryClock.post_close(self._clock_fn().date())
@@ -331,7 +332,7 @@ class MarketWorkspaceService:
             return ()
         meta_by_id = {
             row.instrument_id: row
-            for row in self._control.list_instruments(
+            for row in self._reference_store.list_instruments(
                 instrument_ids=[r.instrument_id for r in records]
             )
         }
@@ -374,10 +375,14 @@ class MarketWorkspaceService:
         rows = self._market_store.list_watchlist_items()
         return self._hydrate_watchlist(rows, account_id=account_id)
 
+    def _resolve_ticker(self, instrument_id: int) -> str:
+        meta = self._reference_store.get_instrument(instrument_id)
+        return meta.ts_code if meta is not None else ""
+
     def upsert_watchlist_item(
         self, command: UpsertWatchlistItemCommand
     ) -> WatchlistItemView:
-        """Insert or update one watchlist item in ``trading.sqlite``."""
+        """Insert or update one watchlist item in ``workstation.sqlite``."""
         if command.instrument_id <= 0:
             raise AppCommandError(
                 "instrument_id must be positive", code="WATCHLIST_INVALID"
@@ -386,6 +391,7 @@ class MarketWorkspaceService:
         saved = self._market_store.upsert_watchlist_item(
             WatchlistItemRecord(
                 instrument_id=command.instrument_id,
+                ticker=self._resolve_ticker(command.instrument_id),
                 sort_order=command.sort_order,
                 planned_entry=command.planned_entry,
                 planned_stop=command.planned_stop,
@@ -412,6 +418,7 @@ class MarketWorkspaceService:
             records.append(
                 WatchlistItemRecord(
                     instrument_id=cmd.instrument_id,
+                    ticker=self._resolve_ticker(cmd.instrument_id),
                     sort_order=cmd.sort_order,
                     planned_entry=cmd.planned_entry,
                     planned_stop=cmd.planned_stop,
@@ -446,6 +453,7 @@ class MarketWorkspaceService:
             records.append(
                 WatchlistItemRecord(
                     instrument_id=item.instrument_id,
+                    ticker=self._resolve_ticker(item.instrument_id),
                     sort_order=item.sort_order if item.sort_order >= 0 else idx,
                     planned_entry=item.planned_entry,
                     planned_stop=item.planned_stop,
@@ -493,6 +501,7 @@ class MarketWorkspaceService:
         record = InstrumentObservationRecord(
             observation_id=obs_id,
             instrument_id=command.instrument_id,
+            ticker=self._resolve_ticker(command.instrument_id),
             observation_ts=self._clock_fn(),
             basis_close_date=basis,
             earliest_executable_date=earliest,
@@ -749,7 +758,7 @@ class MarketWorkspaceService:
             )
         resolved_clock = self._resolve_clock(clock)
 
-        meta = self._control.get_instrument(instrument_id)
+        meta = self._reference_store.get_instrument(instrument_id)
         ts_code = meta.ts_code if meta is not None else f"{instrument_id:06d}"
         name = meta.name if meta is not None else ts_code
         asset_class = meta.asset_class if meta is not None else "stock"

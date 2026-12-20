@@ -282,7 +282,7 @@ class PathGroups:
                 "catalog",
                 "lake",
                 "runtime",
-                "locks",
+                "runtime/locks",
             )
         )
         return dirs
@@ -313,7 +313,14 @@ class DataStoreSettings(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     # ========== 根配置 ==========
-    data_root: Path = Field(default=Path("data"), description="数据根目录")
+    data_root: Path = Field(default=Path("data"), description="Parquet 数据湖根目录")
+    state_root: Path | None = Field(
+        default=None,
+        description=(
+            "SQLite/运行态根目录 (默认等于 data_root; "
+            "--data-root 与 --state-root 分离时独立指定)"
+        ),
+    )
 
     # ========== 数据库路径（可选覆盖）==========
     workstation_sqlite_path: Path | None = Field(
@@ -338,7 +345,22 @@ class DataStoreSettings(BaseModel):
     @property
     def paths(self) -> PathGroups:
         """按子域分组的路径集合."""
-        return PathGroups(self.data_root, self.logs_path_override)
+        return PathGroups(self.resolved_state_root, self.logs_path_override)
+
+    @property
+    def resolved_state_root(self) -> Path:
+        """解析后的 SQLite/运行态根目录（本地高速 SSD）."""
+        return (self.state_root or self.data_root).expanduser()
+
+    @property
+    def resolved_data_root(self) -> Path:
+        """解析后的 Parquet 数据湖父目录（可挂载外置大容量盘）."""
+        return self.data_root.expanduser()
+
+    @property
+    def resolved_lake_root(self) -> Path:
+        """解析后的 Tier 1 Parquet 数据湖目录（``<data_root>/lake``）."""
+        return (self.resolved_data_root / "lake").expanduser()
 
     # ========== 解析后的数据库路径（ADR 0024 三纯净 SQLite + 五域唯一真源）==========
 
@@ -350,27 +372,38 @@ class DataStoreSettings(BaseModel):
         )
         if override is not None:
             return override.expanduser()
-        return (self.data_root / "workstation" / "workstation.sqlite").expanduser()
+        return (
+            self.resolved_state_root / "workstation" / "workstation.sqlite"
+        ).expanduser()
 
     @property
     def resolved_reference_sqlite_path(self) -> Path:
         """解析后的 Reference RPO=0 主数据与交易日历 SQLite 路径。"""
-        return (self.data_root / "reference" / "reference.sqlite").expanduser()
+        return (
+            self.resolved_state_root / "reference" / "reference.sqlite"
+        ).expanduser()
 
     @property
     def resolved_catalog_sqlite_path(self) -> Path:
         """解析后的可重建数据湖编目 SQLite 路径。"""
-        return (self.data_root / "catalog" / "lake_catalog.sqlite").expanduser()
+        return (
+            self.resolved_state_root / "catalog" / "lake_catalog.sqlite"
+        ).expanduser()
 
     @property
     def resolved_runtime_dir(self) -> Path:
         """解析后的纯临时运行态目录（锁文件与调度防抖态）。"""
-        return (self.data_root / "runtime").expanduser()
+        return (self.resolved_state_root / "runtime").expanduser()
+
+    @property
+    def resolved_locks_dir(self) -> Path:
+        """解析后的跨进程文件锁目录（``<state_root>/runtime/locks``）。"""
+        return (self.resolved_runtime_dir / "locks").expanduser()
 
     @property
     def resolved_workstation_attachments_dir(self) -> Path:
         """解析后的手工账户轻量附件目录。"""
-        return (self.data_root / "workstation" / "attachments").expanduser()
+        return (self.resolved_state_root / "workstation" / "attachments").expanduser()
 
     @property
     def resolved_sqlite_path(self) -> Path:

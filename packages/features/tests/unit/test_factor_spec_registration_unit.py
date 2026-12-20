@@ -28,12 +28,13 @@ def derived_sqlite_client() -> Generator[SQLiteClient]:
     """Provide an in-memory SQLite client with the derived schema loaded."""
     schema_path = (
         Path(__file__).resolve().parents[4]
-        / "packages"
-        / "data"
+        / "apps"
+        / "backend"
         / "src"
-        / "ditto_data"
-        / "scripts"
-        / "schema.sql"
+        / "ditto_apps"
+        / "registry"
+        / "infra"
+        / "workstation_v5_schema.sql"
     )
     pool = SQLitePool(":memory:", schema_path=schema_path)
     pool.init_schema()

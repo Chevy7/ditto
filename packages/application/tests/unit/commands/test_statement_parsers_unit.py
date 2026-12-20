@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from ditto_application.commands.statement_parsers import (
+from ditto_data.reference.store import ReferenceStore
+from ditto_execution.statements import StatementParseValidationError
+from ditto_execution.statements.parsers import (
     DittoStandardCsvParser,
     TonghuashunStatementParser,
     _classify_ths_operation,
@@ -21,13 +23,12 @@ from ditto_application.commands.statement_parsers import (
     _parse_business_event_type,
     _parse_decimal,
     _parse_flow_position,
-    build_control_store_symbol_resolver,
+    build_reference_symbol_resolver,
     decode_statement_bytes,
     parse_statement,
 )
-from ditto_application.exceptions import AppCommandError
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_portfolio.account_ledger import AccountEventType, FlowPosition
 
 
@@ -311,42 +312,42 @@ def test_statement_parser_helpers_and_error_branches() -> None:
     text_str_bom, enc_str_bom = decode_statement_bytes("\ufeffa,b\n1,2")
     assert enc_str_bom == "utf-8-sig"
     assert text_str_bom == "a,b\n1,2"
-    with pytest.raises(AppCommandError, match="non-empty"):
+    with pytest.raises(StatementParseValidationError, match="non-empty"):
         decode_statement_bytes(b"")
-    with pytest.raises(AppCommandError, match="utf-8-sig"):
+    with pytest.raises(StatementParseValidationError, match="utf-8-sig"):
         decode_statement_bytes(b"\xef\xbb\xbf\xff\xfe")
-    with pytest.raises(AppCommandError, match="unable to decode"):
+    with pytest.raises(StatementParseValidationError, match="unable to decode"):
         decode_statement_bytes(b"\x80")
 
     assert _clean_cell('"quoted"') == "quoted"
     assert _clean_cell(None) == ""
 
-    with pytest.raises(AppCommandError, match="non-empty"):
+    with pytest.raises(StatementParseValidationError, match="non-empty"):
         _detect_delimiter_and_headers("   \n  ")
     delim, hdrs, idx = _detect_delimiter_and_headers("title line\na,b\n1,2")
     assert (delim, hdrs, idx) == (",", ["a", "b"], 1)
-    with pytest.raises(AppCommandError, match="header"):
+    with pytest.raises(StatementParseValidationError, match="header"):
         _detect_delimiter_and_headers("singlecol\nanother")
 
-    with pytest.raises(AppCommandError, match="invalid instrument_id"):
+    with pytest.raises(StatementParseValidationError, match="invalid instrument_id"):
         _instrument_id_int(cast(InstrumentId, "bad"))
 
-    with pytest.raises(AppCommandError, match="executed_at"):
+    with pytest.raises(StatementParseValidationError, match="executed_at"):
         _normalize_executed_at("not-a-time")
-    with pytest.raises(AppCommandError, match="executed_at"):
+    with pytest.raises(StatementParseValidationError, match="executed_at"):
         _normalize_executed_at("25:99:99")
 
-    with pytest.raises(AppCommandError, match="missing trade_date"):
+    with pytest.raises(StatementParseValidationError, match="missing trade_date"):
         _normalize_trade_date("")
     assert _normalize_trade_date("2025-01-03 09:30:00") == "2025-01-03"
     assert _normalize_trade_date("2025-01-03T14:00:00") == "2025-01-03"
-    with pytest.raises(AppCommandError, match="invalid trade_date"):
+    with pytest.raises(StatementParseValidationError, match="invalid trade_date"):
         _normalize_trade_date("2025-13-45")
 
     assert _parse_decimal("--", field_name="qty", allow_empty=True) == Decimal("0")
-    with pytest.raises(AppCommandError, match="missing qty"):
+    with pytest.raises(StatementParseValidationError, match="missing qty"):
         _parse_decimal("N/A", field_name="qty", allow_empty=False)
-    with pytest.raises(AppCommandError, match="invalid qty"):
+    with pytest.raises(StatementParseValidationError, match="invalid qty"):
         _parse_decimal("notnum", field_name="qty")
 
     assert _infer_cn_ts_code("") == ()
@@ -359,7 +360,7 @@ def test_statement_parser_symbol_resolver_and_op_classification(
 ) -> None:
     """Cover control-store symbol resolver fallback and operation classification."""
 
-    store = StateControlStore(tmp_path / "state")
+    store = ReferenceStore(tmp_path / "state")
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -372,33 +373,33 @@ def test_statement_parser_symbol_resolver_and_op_classification(
                 board="MAIN",
                 list_date=date(2001, 8, 27),
                 is_active=True,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             )
         ]
     )
-    resolver = build_control_store_symbol_resolver(store)
+    resolver = build_reference_symbol_resolver(store)
     assert resolver("600519", date(2026, 6, 1)) == 501
     assert resolver("999999", date(2026, 6, 1)) is None
 
-    with pytest.raises(AppCommandError, match="unknown account event"):
+    with pytest.raises(StatementParseValidationError, match="unknown account event"):
         _parse_business_event_type("mystery")
-    with pytest.raises(AppCommandError, match="control event"):
+    with pytest.raises(StatementParseValidationError, match="control event"):
         _parse_business_event_type("reversal")
-    with pytest.raises(AppCommandError, match="flow position"):
+    with pytest.raises(StatementParseValidationError, match="flow position"):
         _parse_flow_position("middle_of_day")
 
-    with pytest.raises(AppCommandError, match="missing"):
+    with pytest.raises(StatementParseValidationError, match="missing"):
         _classify_ths_operation("")
     assert _classify_ths_operation("B") is AccountEventType.BUY
     assert _classify_ths_operation("S") is AccountEventType.SELL
-    with pytest.raises(AppCommandError, match="unsupported"):
+    with pytest.raises(StatementParseValidationError, match="unsupported"):
         _classify_ths_operation("融资融券划转")
 
 
 def test_ditto_csv_and_ths_parser_validation_and_format_selection() -> None:
     """Cover DittoStandardCsvParser & TonghuashunStatementParser row error paths."""
     ditto_parser = DittoStandardCsvParser()
-    with pytest.raises(AppCommandError, match="non-empty"):
+    with pytest.raises(StatementParseValidationError, match="non-empty"):
         ditto_parser.parse("   ", actor="a", batch_key="b")
 
     bad_ditto_csv = "\n".join(
@@ -417,7 +418,7 @@ def test_ditto_csv_and_ths_parser_validation_and_format_selection() -> None:
     assert len(res_ditto.errors) == 2
 
     ths_parser = TonghuashunStatementParser()
-    with pytest.raises(AppCommandError, match="non-empty"):
+    with pytest.raises(StatementParseValidationError, match="non-empty"):
         ths_parser.parse("  ", actor="a", batch_key="b")
 
     # Exercise blank row skip, missing symbol, missing resolver, price/gross derivation,
@@ -456,9 +457,9 @@ def test_ditto_csv_and_ths_parser_validation_and_format_selection() -> None:
     assert len(res_no_res.items) == 1
     assert len(res_no_res.errors) == 1
 
-    with pytest.raises(AppCommandError, match="auto-detect"):
+    with pytest.raises(StatementParseValidationError, match="auto-detect"):
         parse_statement("foo,bar\n1,2\n", actor="a", batch_key="b")
-    with pytest.raises(AppCommandError, match="unsupported"):
+    with pytest.raises(StatementParseValidationError, match="unsupported"):
         parse_statement(
             "foo,bar\n1,2\n",
             parser_format="ditto_csv",

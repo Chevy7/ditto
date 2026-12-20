@@ -10,6 +10,7 @@ from typing import Literal
 
 import polars as pl
 from ditto_data.errors.integrity import AdjustmentFactorMissingError
+from ditto_data.services.lake_market import LakeMarketReader, parse_lake_version_id
 from ditto_features.errors import DerivedError, DerivedNotFoundError
 from ditto_features.evaluation.evaluator import (
     EvaluationConfig,
@@ -26,12 +27,10 @@ from ditto_features.materialization.time_evidence import requires_membership_evi
 from ditto_features.services import DerivedArtifactReader
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.forward_return_service import (
     ForwardReturnOptions,
     ForwardReturnService,
 )
-from ditto_application.research_dataset_inputs import parse_lake_version_id
 
 __all__ = [
     "EvaluationOptions",
@@ -371,7 +370,7 @@ def validate_evaluation_input(
         if parsed is None:
             return
         dataset_key, pinned_gen = parsed
-        wm = lake_market.control_store.get_watermark(dataset_key)
+        wm = lake_market.catalog_store.get_watermark(dataset_key)
         if wm is None:
             raise AppQueryError(
                 f"Lake v2 dataset watermark missing for {dataset_key!r}"
@@ -380,7 +379,7 @@ def validate_evaluation_input(
             raise AppQueryError(
                 f"Lake v2 dataset watermark is failed for {dataset_key!r}"
             )
-        current_gen = lake_market.control_store.latest_generation_id(dataset_key)
+        current_gen = lake_market.catalog_store.latest_generation_id(dataset_key)
         if pinned_gen > 0 and max(current_gen, wm.lake_generation_id) < pinned_gen:
             raise AppQueryError(
                 f"Lake v2 generation {pinned_gen} missing for {dataset_key!r}"

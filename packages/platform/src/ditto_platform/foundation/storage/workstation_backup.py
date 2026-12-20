@@ -1,26 +1,9 @@
 """
-Tiered storage-budget workstation hot backup & fail-closed restore service.
+Generic tiered storage-budget SQLite hot backup & fail-closed restore service.
 
-Implements ADR 0022 & ADR 0024 / local-211:
-- ``core`` profile (default): backs up both RPO=0 databases (``workstation.sqlite``
-  and ``reference.sqlite``) fail-closed to guarantee self-contained recovery
-  within a small disk budget. ``lake_catalog`` is rebuildable and opt-in through
-  ``--dbs`` or ``DITTO_BACKUP_ENABLED_DBS``; once selected it is required, fail-closed.
-- ``full`` profile (manual on-demand): backs up all 3 active SQLite DBs +
-  ``workstation/attachments/`` + optional ``--include-artifacts``
-  (``strategy-artifacts/``), and supports ``--dest <external_path>``.
-- Online consistency via SQLite Online Backup API + ``PRAGMA integrity_check`` +
-  logical content SHA-256 + stdlib ``tarfile`` + ``gzip`` (100% restorable inside
-  shell-less distroless containers).
-- Four local storage guardrails:
-  1. Content-hash dedup (skip-if-unchanged -> 0 incremental bytes).
-  2. GFS slim rotation (last 7 daily + last 4 ISO weekly, max 11 archives).
-  3. Hard backup directory space cap (default 500 MiB, always keeping >= 2 archives).
-  4. Free-space pre-flight circuit breaker (< 2 GiB or < 2x estimated -> fail-closed
-     + alert callback).
-- Safe restore gate: verifies sidecar checksum + manifest + per-DB integrity &
-  logical SHA-256, and probes active SQLite write locks / runtime locks before
-  touching target files (never unlinks ``-wal``/``-shm`` over an active writer).
+All domain-specific database lists, relative state paths, archive filename
+prefixes, and environment variable names are injected via
+:class:`WorkstationBackupSpec`, keeping ``ditto_platform`` 100% domain-agnostic.
 """
 
 from __future__ import annotations
@@ -45,6 +28,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Literal
 
+from ditto_platform.exceptions import PlatformError
 from ditto_platform.foundation.concurrency.filelock import FileLockManager
 from ditto_platform.foundation.observability import logger
 from ditto_platform.foundation.storage.sqlite_backup import (
@@ -54,8 +38,6 @@ from ditto_platform.foundation.storage.sqlite_backup import (
 )
 
 __all__ = [
-    "ALL_WORKSTATION_DBS",
-    "DEFAULT_CORE_DBS",
     "DEFAULT_GFS_DAILY_KEEP",
     "DEFAULT_GFS_WEEKLY_KEEP",
     "DEFAULT_MAX_DIR_BYTES",
@@ -65,10 +47,12 @@ __all__ = [
     "BackupProfile",
     "DatabaseBackupEntry",
     "WorkstationBackupError",
+    "WorkstationBackupLayout",
     "WorkstationBackupPolicy",
     "WorkstationBackupReceipt",
     "WorkstationBackupService",
     "WorkstationBackupSpaceError",
+    "WorkstationBackupSpec",
     "WorkstationDbName",
     "WorkstationRestoreLockError",
     "WorkstationRestoreReceipt",
@@ -79,14 +63,8 @@ __all__ = [
 ]
 
 type BackupProfile = Literal["core", "full"]
-type WorkstationDbName = Literal["workstation", "reference", "lake_catalog"]
+type WorkstationDbName = str
 
-ALL_WORKSTATION_DBS: Final[tuple[WorkstationDbName, ...]] = (
-    "workstation",
-    "reference",
-    "lake_catalog",
-)
-DEFAULT_CORE_DBS: Final[tuple[WorkstationDbName, ...]] = ("workstation", "reference")
 DEFAULT_GFS_DAILY_KEEP: Final[int] = 7
 DEFAULT_GFS_WEEKLY_KEEP: Final[int] = 4
 DEFAULT_MAX_DIR_BYTES: Final[int] = 500 * 1024 * 1024  # 500 MiB
@@ -95,19 +73,10 @@ DEFAULT_MIN_KEEP_ARCHIVES: Final[int] = 2
 _MANIFEST_SCHEMA_VERSION: Final[int] = 1
 _RECEIPT_FILENAME: Final[str] = "latest-receipt.json"
 _SHA256_HEX_LENGTH: Final[int] = 64
-_ARCHIVE_RE = re.compile(
-    r"^ditto-(?P<profile>core|full)-(?P<stamp>\d{8}T\d{6}(?:\d{6})?Z)\.tar\.gz$"
-)
-
-_DB_RELATIVE_PATHS: Final[dict[WorkstationDbName, Path]] = {
-    "workstation": Path("workstation/workstation.sqlite"),
-    "reference": Path("reference/reference.sqlite"),
-    "lake_catalog": Path("catalog/lake_catalog.sqlite"),
-}
 SERVER_RUNTIME_LOCK_RELPATH: Final[Path] = Path("runtime/.server.lock")
 
 
-class WorkstationBackupError(RuntimeError):
+class WorkstationBackupError(PlatformError):
     """Base fail-closed error for workstation backup/restore operations."""
 
 
@@ -124,6 +93,42 @@ type AlertCallback = Callable[[str, str], object]
 
 
 @dataclass(frozen=True, slots=True)
+class WorkstationBackupSpec:
+    """Domain-injected database manifest, relative paths, and archive naming."""
+
+    all_dbs: tuple[str, ...]
+    default_core_dbs: tuple[str, ...]
+    db_relative_paths: Mapping[str, Path]
+    attachments_relpath: Path = Path("attachments")
+    artifacts_relpath: Path = Path("artifacts")
+    artifacts_member_prefix: str = "artifacts"
+    backup_dir_relpath: Path = Path("backups")
+    backup_workspace_relpath: Path = Path("backups")
+    server_lock_relpath: Path = SERVER_RUNTIME_LOCK_RELPATH
+    archive_prefix: str = "backup"
+    env_enabled_dbs: str = "BACKUP_ENABLED_DBS"
+    env_max_dir_bytes: str = "BACKUP_MAX_DIR_BYTES"
+    env_min_free_bytes: str = "BACKUP_MIN_FREE_BYTES"
+
+    def archive_pattern(self) -> re.Pattern[str]:
+        """Compile regex matching archives produced under this specification."""
+        escaped = re.escape(self.archive_prefix)
+        return re.compile(
+            rf"^{escaped}-(?P<profile>core|full)"
+            r"-(?P<stamp>\d{8}T\d{6}(?:\d{6})?Z)\.tar\.gz$"
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class WorkstationBackupLayout:
+    """Explicit state/lake root and domain specification for backup & restore."""
+
+    state_root: Path
+    spec: WorkstationBackupSpec
+    lake_root: Path | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class WorkstationBackupPolicy:
     """Retention and storage-budget guardrails for workstation backups."""
 
@@ -134,13 +139,9 @@ class WorkstationBackupPolicy:
     min_keep_archives: int = DEFAULT_MIN_KEEP_ARCHIVES
 
 
-def _as_workstation_db_name(name: str) -> WorkstationDbName:
-    if name == "workstation":
-        return "workstation"
-    if name == "reference":
-        return "reference"
-    if name == "lake_catalog":
-        return "lake_catalog"
+def _validate_db_name(name: str, spec: WorkstationBackupSpec) -> WorkstationDbName:
+    if name in spec.all_dbs:
+        return name
     raise WorkstationBackupError(f"Unknown DB in manifest: {name!r}")
 
 
@@ -285,6 +286,7 @@ class _VerifiedRestorePlan:
 def resolve_enabled_dbs(
     profile: BackupProfile,
     *,
+    spec: WorkstationBackupSpec,
     dbs: Sequence[str] | None = None,
     env_enabled_dbs: str | None = None,
 ) -> tuple[WorkstationDbName, ...]:
@@ -298,31 +300,31 @@ def resolve_enabled_dbs(
             if token.strip()
         ]
     elif profile == "full":
-        return ALL_WORKSTATION_DBS
+        return spec.all_dbs
     else:
         raw_env = (
             env_enabled_dbs
             if env_enabled_dbs is not None
-            else os.getenv("DITTO_BACKUP_ENABLED_DBS", "")
+            else os.getenv(spec.env_enabled_dbs, "")
         )
         raw_items = [
             token.strip().lower() for token in raw_env.split(",") if token.strip()
         ]
         if not raw_items:
-            return DEFAULT_CORE_DBS
+            return spec.default_core_dbs
 
     if not raw_items:
         raise WorkstationBackupError("At least one database must be enabled for backup")
 
-    unknown = [name for name in raw_items if name not in ALL_WORKSTATION_DBS]
+    unknown = [name for name in raw_items if name not in spec.all_dbs]
     if unknown:
-        allowed = ", ".join(ALL_WORKSTATION_DBS)
+        allowed = ", ".join(spec.all_dbs)
         raise WorkstationBackupError(
             f"Unknown backup database(s): {', '.join(unknown)} (allowed: {allowed})"
         )
 
     selected = set(raw_items)
-    return tuple(name for name in ALL_WORKSTATION_DBS if name in selected)
+    return tuple(name for name in spec.all_dbs if name in selected)
 
 
 def _env_int(name: str, default: int) -> int:
@@ -336,8 +338,8 @@ def _env_int(name: str, default: int) -> int:
     return parsed if parsed >= 0 else default
 
 
-def _default_backup_dir(state_root: Path) -> Path:
-    return state_root / "backups" / "workstation"
+def _default_backup_dir(state_root: Path, spec: WorkstationBackupSpec) -> Path:
+    return state_root / spec.backup_dir_relpath
 
 
 def _required_free_bytes(raw_bytes_total: int, min_free_bytes: int) -> int:
@@ -345,22 +347,30 @@ def _required_free_bytes(raw_bytes_total: int, min_free_bytes: int) -> int:
     return max(min_free_bytes, raw_bytes_total * 2)
 
 
-def server_runtime_lock_path(state_root: Path) -> Path:
-    """Return the runtime lock file path marking an active Ditto API process."""
-    return state_root.expanduser().resolve(strict=False) / SERVER_RUNTIME_LOCK_RELPATH
+def server_runtime_lock_path(
+    state_root: Path,
+    *,
+    lock_relpath: Path = SERVER_RUNTIME_LOCK_RELPATH,
+) -> Path:
+    """Return the runtime lock file path marking an active server process."""
+    return state_root.expanduser().resolve(strict=False) / lock_relpath
 
 
 @contextmanager
-def acquire_server_runtime_lock(state_root: Path) -> Generator[Path]:
+def acquire_server_runtime_lock(
+    state_root: Path,
+    *,
+    lock_relpath: Path = SERVER_RUNTIME_LOCK_RELPATH,
+) -> Generator[Path]:
     """
-    Hold a shared non-blocking flock while a Ditto API server is running.
+    Hold a shared non-blocking flock while a server process is running.
 
     ``WorkstationBackupService.restore()`` acquires ``LOCK_EX | LOCK_NB`` on the
-    same file, failing closed whenever any server process (even an idle one with
-    no open ``ditto.sqlite`` handle) is alive. The kernel automatically releases
-    ``flock`` on process crash/``SIGKILL``, avoiding stale-PID false positives.
+    same file, failing closed whenever any server process is alive. The kernel
+    automatically releases ``flock`` on process crash/``SIGKILL``, avoiding
+    stale-PID false positives.
     """
-    lock_path = server_runtime_lock_path(state_root)
+    lock_path = server_runtime_lock_path(state_root, lock_relpath=lock_relpath)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+", encoding="utf-8") as fh:
         try:
@@ -380,13 +390,17 @@ def latest_workstation_backup_receipt(
     state_root: Path,
     *,
     backup_dir: Path | None = None,
+    spec: WorkstationBackupSpec | None = None,
 ) -> dict[str, Any] | None:
     """Read the persisted ``latest-receipt.json`` for ``state_root`` if present."""
-    resolved_dir = (
-        backup_dir.expanduser().resolve(strict=False)
-        if backup_dir is not None
-        else _default_backup_dir(state_root.expanduser().resolve(strict=False))
-    )
+    if backup_dir is not None:
+        resolved_dir = backup_dir.expanduser().resolve(strict=False)
+    elif spec is not None:
+        resolved_dir = _default_backup_dir(
+            state_root.expanduser().resolve(strict=False), spec
+        )
+    else:
+        resolved_dir = state_root.expanduser().resolve(strict=False) / "backups"
     path = resolved_dir / _RECEIPT_FILENAME
     if not path.is_file():
         return None
@@ -402,7 +416,7 @@ class WorkstationBackupService:
 
     def __init__(
         self,
-        state_root: Path,
+        layout: WorkstationBackupLayout,
         *,
         backup_dir: Path | None = None,
         policy: WorkstationBackupPolicy | None = None,
@@ -412,9 +426,17 @@ class WorkstationBackupService:
         on_failure_alert: AlertCallback | None = None,
     ) -> None:
         cfg = policy or WorkstationBackupPolicy()
-        self._state_root = state_root.expanduser().resolve(strict=False)
+        self._spec = layout.spec
+        self._archive_re = layout.spec.archive_pattern()
+        self._state_root = layout.state_root.expanduser().resolve(strict=False)
+        self._lake_root = (
+            layout.lake_root.expanduser().resolve(strict=False)
+            if layout.lake_root is not None
+            else self._state_root / "lake"
+        )
         self._db_paths: dict[WorkstationDbName, Path] = {
-            name: self._state_root / rel for name, rel in _DB_RELATIVE_PATHS.items()
+            name: self._state_root / rel
+            for name, rel in self._spec.db_relative_paths.items()
         }
         if db_paths:
             for name, override in db_paths.items():
@@ -422,15 +444,15 @@ class WorkstationBackupService:
         self._default_backup_dir = (
             backup_dir.expanduser().resolve(strict=False)
             if backup_dir is not None
-            else _default_backup_dir(self._state_root)
+            else _default_backup_dir(self._state_root, self._spec)
         )
         self._max_dir_bytes = (
-            _env_int("DITTO_BACKUP_MAX_DIR_BYTES", DEFAULT_MAX_DIR_BYTES)
+            _env_int(self._spec.env_max_dir_bytes, DEFAULT_MAX_DIR_BYTES)
             if cfg.max_dir_bytes is None
             else cfg.max_dir_bytes
         )
         self._min_free_bytes = (
-            _env_int("DITTO_BACKUP_MIN_FREE_BYTES", DEFAULT_MIN_FREE_BYTES)
+            _env_int(self._spec.env_min_free_bytes, DEFAULT_MIN_FREE_BYTES)
             if cfg.min_free_bytes is None
             else cfg.min_free_bytes
         )
@@ -457,7 +479,7 @@ class WorkstationBackupService:
 
     def core_backup_outlook(self) -> tuple[int, int, int]:
         """Size, required free space and free space of a ``core`` backup now."""
-        selected = resolve_enabled_dbs("core")
+        selected = resolve_enabled_dbs("core", spec=self._spec)
         sources: list[tuple[WorkstationDbName, Path]] = []
         missing: list[str] = []
         for name in selected:
@@ -533,6 +555,10 @@ class WorkstationBackupService:
             return False
         return True
 
+    def _backup_workspace_dir(self) -> Path:
+        """Return the single authoritative directory for backup locks and staging."""
+        return self._state_root / self._spec.backup_workspace_relpath
+
     def backup(
         self,
         *,
@@ -572,7 +598,7 @@ class WorkstationBackupService:
             target_dir=target_dir,
             now_iso=now_iso,
         )
-        ws_backup_lock = self._state_root / "backups" / "workstation_backup.lock"
+        ws_backup_lock = self._backup_workspace_dir() / "workstation_backup.lock"
         with ExitStack() as lock_stack:
             # Shared non-blocking flock allows concurrent backups to serialize on
             # ``target_dir`` while failing closed immediately if ``restore()`` holds
@@ -598,7 +624,7 @@ class WorkstationBackupService:
 
             explicit_db_selection = dbs is not None or (
                 profile == "core"
-                and bool(os.getenv("DITTO_BACKUP_ENABLED_DBS", "").strip())
+                and bool(os.getenv(self._spec.env_enabled_dbs, "").strip())
             )
             db_sources, missing_dbs = self._resolve_source_dbs(
                 profile=profile,
@@ -674,6 +700,7 @@ class WorkstationBackupService:
                         now=now,
                         staged=staged,
                         db_stage_dir=db_stage_dir,
+                        archive_prefix=self._spec.archive_prefix,
                     )
             except WorkstationBackupError:
                 raise
@@ -748,10 +775,12 @@ class WorkstationBackupService:
         _verify_archive_sidecar(resolved_archive, require_sidecar=require_sidecar)
 
         requested_db_filter = (
-            set(resolve_enabled_dbs("full", dbs=dbs)) if dbs is not None else None
+            set(resolve_enabled_dbs("full", spec=self._spec, dbs=dbs))
+            if dbs is not None
+            else None
         )
 
-        staging_parent = self._state_root / "backups"
+        staging_parent = self._backup_workspace_dir()
         staging_parent.mkdir(parents=True, exist_ok=True)
         self._check_restore_free_space(
             target_dir=staging_parent,
@@ -801,7 +830,7 @@ class WorkstationBackupService:
                     attachments_restored = (
                         _restore_extra_tree(
                             staging,
-                            self._state_root / "workstation" / "attachments",
+                            self._state_root / self._spec.attachments_relpath,
                             plan.manifest_attachments,
                             rollback_dir=rollback_dir / "attachments",
                             replaced_files=replaced_extras,
@@ -812,7 +841,7 @@ class WorkstationBackupService:
                     artifacts_restored = (
                         _restore_extra_tree(
                             staging,
-                            self._state_root / "strategy-artifacts",
+                            self._state_root / self._spec.artifacts_relpath,
                             plan.manifest_artifacts,
                             rollback_dir=rollback_dir / "artifacts",
                             replaced_files=replaced_extras,
@@ -868,9 +897,7 @@ class WorkstationBackupService:
             restored_dbs=restored_names,
         )
         restored_set = set(restored_names)
-        untouched_dbs = tuple(
-            db for db in ALL_WORKSTATION_DBS if db not in restored_set
-        )
+        untouched_dbs = tuple(db for db in self._spec.all_dbs if db not in restored_set)
         return WorkstationRestoreReceipt(
             status="completed",
             profile=plan.profile,
@@ -894,7 +921,7 @@ class WorkstationBackupService:
         now_iso: str,
     ) -> tuple[WorkstationDbName, ...]:
         try:
-            return resolve_enabled_dbs(profile, dbs=dbs)
+            return resolve_enabled_dbs(profile, spec=self._spec, dbs=dbs)
         except WorkstationBackupError as exc:
             self._record_failure(
                 target_dir=target_dir,
@@ -929,7 +956,7 @@ class WorkstationBackupService:
             else [
                 name
                 for name in missing_dbs
-                if profile == "core" and name in DEFAULT_CORE_DBS
+                if profile == "core" and name in self._spec.default_core_dbs
             ]
         )
         if required_missing:
@@ -974,9 +1001,11 @@ class WorkstationBackupService:
                 except OSError:
                     continue
         if profile == "full":
-            total += _tree_total_bytes(self._state_root / "workstation" / "attachments")
+            total += _tree_total_bytes(
+                self._state_root / self._spec.attachments_relpath
+            )
         if include_artifacts:
-            total += _tree_total_bytes(self._state_root / "strategy-artifacts")
+            total += _tree_total_bytes(self._state_root / self._spec.artifacts_relpath)
         return total
 
     def _stage_backup_payload(
@@ -1000,7 +1029,7 @@ class WorkstationBackupService:
         att_files: list[tuple[str, Path]] = []
         if profile == "full":
             att_entries, att_files, att_bytes = _collect_extra_tree(
-                self._state_root / "workstation" / "attachments",
+                self._state_root / self._spec.attachments_relpath,
                 member_prefix="attachments",
                 stage_root=stage_root,
             )
@@ -1010,8 +1039,8 @@ class WorkstationBackupService:
         art_files: list[tuple[str, Path]] = []
         if include_artifacts:
             art_entries, art_files, art_bytes = _collect_extra_tree(
-                self._state_root / "strategy-artifacts",
-                member_prefix="strategy-artifacts",
+                self._state_root / self._spec.artifacts_relpath,
+                member_prefix=self._spec.artifacts_member_prefix,
                 stage_root=stage_root,
             )
             raw_bytes_total += art_bytes
@@ -1075,7 +1104,9 @@ class WorkstationBackupService:
             dir_total_bytes=_archives_total_bytes(retained),
             free_bytes_before=free_bytes_before,
             duration_ms=(time.perf_counter() - started) * 1000.0,
-            created_at=_extract_archive_iso(existing_archive) or now_iso,
+            created_at=(
+                _extract_archive_iso(existing_archive, self._archive_re) or now_iso
+            ),
             checked_at=now_iso,
         )
         self._write_latest_receipt(target_dir, receipt)
@@ -1161,7 +1192,7 @@ class WorkstationBackupService:
         staged_dbs: list[tuple[WorkstationDbName, Path, Path, str]] = []
         present_names: set[WorkstationDbName] = set()
         for item in raw_dbs:
-            entry, member_path = _verify_one_staged_db(staging, item)
+            entry, member_path = _verify_one_staged_db(staging, item, self._spec)
             verified_entries.append(entry)
             present_names.add(entry.name)
             if requested_db_filter is None or entry.name in requested_db_filter:
@@ -1243,7 +1274,7 @@ class WorkstationBackupService:
 
         return DatabaseBackupEntry(
             name=db_name,
-            relative_path=_DB_RELATIVE_PATHS[db_name].as_posix(),
+            relative_path=self._spec.db_relative_paths[db_name].as_posix(),
             archive_member=f"dbs/{db_name}.sqlite",
             raw_bytes=staged.stat().st_size,
             file_sha256=_sha256(staged),
@@ -1304,7 +1335,7 @@ class WorkstationBackupService:
         return [
             path
             for path in self._list_all_archives(target_dir)
-            if (m := _ARCHIVE_RE.match(path.name)) is not None
+            if (m := self._archive_re.match(path.name)) is not None
             and m.group("profile") == profile
         ]
 
@@ -1315,7 +1346,7 @@ class WorkstationBackupService:
         for path in target_dir.iterdir():
             if not path.is_file():
                 continue
-            match = _ARCHIVE_RE.match(path.name)
+            match = self._archive_re.match(path.name)
             if match is None:
                 continue
             try:
@@ -1348,6 +1379,7 @@ class WorkstationBackupService:
             daily_keep=self._gfs_daily_keep,
             weekly_keep=self._gfs_weekly_keep,
             min_keep=self._min_keep_archives,
+            archive_re=self._archive_re,
         )
         if len(keep) < len(archives):
             _protect_uncovered_sets(archives, keep)
@@ -1374,7 +1406,7 @@ class WorkstationBackupService:
         stack = ExitStack()
         locked_conns: dict[Path, sqlite3.Connection] = {}
         try:
-            lock_root = self._state_root / "backups"
+            lock_root = self._backup_workspace_dir()
             lock_root.mkdir(parents=True, exist_ok=True)
             stack.enter_context(
                 FileLockManager(lock_root).acquire("workstation_restore", timeout=5.0)
@@ -1390,17 +1422,19 @@ class WorkstationBackupService:
                 ),
             )
 
-            server_lock = server_runtime_lock_path(self._state_root)
+            server_lock = server_runtime_lock_path(
+                self._state_root,
+                lock_relpath=self._spec.server_lock_relpath,
+            )
             _acquire_nonblocking_exclusive_lock(
                 stack,
                 server_lock,
                 error_message=(
-                    "Refusing restore: active Ditto server runtime lock held "
-                    f"({server_lock})"
+                    f"Refusing restore: active server runtime lock held ({server_lock})"
                 ),
             )
 
-            lake_lock = self._state_root / "lake" / ".writer.lock"
+            lake_lock = self._lake_root / ".writer.lock"
             _acquire_nonblocking_exclusive_lock(
                 stack,
                 lake_lock,
@@ -1620,10 +1654,11 @@ def _write_tar_gz_archive(
     now: datetime,
     staged: _StagedBackupPayload,
     db_stage_dir: Path,
+    archive_prefix: str,
 ) -> tuple[Path, Path, str]:
     now_iso = now.isoformat()
     stamp = now.strftime("%Y%m%dT%H%M%S%fZ")
-    archive_name = f"ditto-{profile}-{stamp}.tar.gz"
+    archive_name = f"{archive_prefix}-{profile}-{stamp}.tar.gz"
     archive_path = target_dir / archive_name
     tmp_archive = target_dir / f".{archive_name}.tmp"
     checksum_path = Path(f"{archive_path}.sha256")
@@ -1692,12 +1727,13 @@ def _select_gfs_archives(
     daily_keep: int,
     weekly_keep: int,
     min_keep: int,
+    archive_re: re.Pattern[str],
 ) -> set[Path]:
     keep: set[Path] = {newest_archive}
     seen_days: set[tuple[int, int, int]] = set()
     daily_weeks: set[tuple[int, int]] = set()
     for path in archives:
-        ts = _extract_archive_dt(path)
+        ts = _extract_archive_dt(path, archive_re)
         day_key = (ts.year, ts.month, ts.day)
         if day_key not in seen_days and len(seen_days) < daily_keep:
             seen_days.add(day_key)
@@ -1709,7 +1745,7 @@ def _select_gfs_archives(
     for path in archives:
         if path in keep:
             continue
-        ts = _extract_archive_dt(path)
+        ts = _extract_archive_dt(path, archive_re)
         iso = ts.isocalendar()
         week_key = (iso.year, iso.week)
         if week_key in daily_weeks or week_key in seen_extra_weeks:
@@ -1834,9 +1870,10 @@ def _require_manifest_str(
 def _verify_one_staged_db(
     staging: Path,
     item: object,
+    spec: WorkstationBackupSpec,
 ) -> tuple[DatabaseBackupEntry, Path]:
     raw_name = _require_manifest_str(item, "name", context="database entry")
-    typed_name = _as_workstation_db_name(raw_name)
+    typed_name = _validate_db_name(raw_name, spec)
     entry_ctx = f"database entry {typed_name!r}"
     member_name = _require_manifest_str(item, "archive_member", context=entry_ctx)
     expected_file_sha = _require_manifest_str(item, "file_sha256", context=entry_ctx)
@@ -2266,8 +2303,8 @@ def _parse_stamp(stamp: str) -> datetime | None:
     return None
 
 
-def _extract_archive_dt(path: Path) -> datetime:
-    match = _ARCHIVE_RE.match(path.name)
+def _extract_archive_dt(path: Path, archive_re: re.Pattern[str]) -> datetime:
+    match = archive_re.match(path.name)
     if match is not None:
         parsed = _parse_stamp(match.group("stamp"))
         if parsed is not None:
@@ -2275,8 +2312,8 @@ def _extract_archive_dt(path: Path) -> datetime:
     return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
 
 
-def _extract_archive_iso(path: Path) -> str | None:
-    match = _ARCHIVE_RE.match(path.name)
+def _extract_archive_iso(path: Path, archive_re: re.Pattern[str]) -> str | None:
+    match = archive_re.match(path.name)
     if match is None:
         return None
     parsed = _parse_stamp(match.group("stamp"))

@@ -3,17 +3,46 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from decimal import Decimal
 
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.microstructure import (
+    InstrumentMicrostructure,
+    microstructure_from_rules,
+    round_order_quantity,
+)
+from ditto_kernel.order import OrderSide
 from ditto_kernel.trading import InstrumentRules
 
 __all__ = [
     "affordable_buy_quantity",
     "get_lot_size",
+    "get_microstructure",
     "round_buy_qty",
     "sell_quantities",
     "target_quantity",
 ]
+
+
+def get_microstructure(
+    instrument_rules: dict[InstrumentId, InstrumentRules],
+    iid: InstrumentId,
+    default_lot_size: int,
+) -> InstrumentMicrostructure:
+    """Resolve ``InstrumentMicrostructure`` from rules or default board lot."""
+    if iid in instrument_rules:
+        definition, trading_rule, _ = instrument_rules[iid]
+        return microstructure_from_rules(definition, trading_rule)
+    lot = max(1, int(default_lot_size))
+    return InstrumentMicrostructure(
+        asset_class="stock",
+        board="main",
+        price_increment=Decimal("0.01"),
+        min_buy_qty=lot,
+        buy_step_qty=lot,
+        sell_odd_lot_must_clear=True,
+        settlement_days=1,
+    )
 
 
 def get_lot_size(
@@ -27,11 +56,27 @@ def get_lot_size(
     return default_lot_size
 
 
-def round_buy_qty(raw_qty: int, lot_size: int) -> int:
-    """买入数量向下取整到整手；不足一手不强行交易。"""
+def round_buy_qty(
+    raw_qty: int,
+    lot_size: int,
+    *,
+    min_buy_qty: int | None = None,
+) -> int:
+    """买入数量按 ``InstrumentMicrostructure`` 向下取整；不足最小申报量返回 0。"""
     if raw_qty <= 0:
         return 0
-    return (raw_qty // lot_size) * lot_size
+    step = max(1, int(lot_size))
+    min_qty = step if min_buy_qty is None else max(step, int(min_buy_qty))
+    micro = InstrumentMicrostructure(
+        asset_class="stock",
+        board="main",
+        price_increment=Decimal("0.01"),
+        min_buy_qty=min_qty,
+        buy_step_qty=step,
+        sell_odd_lot_must_clear=True,
+        settlement_days=1,
+    )
+    return round_order_quantity(OrderSide.BUY, raw_qty, 0, micro)
 
 
 def affordable_buy_quantity(
@@ -60,7 +105,11 @@ def affordable_buy_quantity(
     reachable = (
         min(quantity, int(available / unit_price)) if unit_price > 0 else quantity
     )
-    candidate = round_buy_qty(reachable, lot_size)
+    candidate = round_buy_qty(
+        reachable,
+        lot_size,
+        min_buy_qty=truncated_minimum if truncated_minimum > 0 else None,
+    )
     while candidate and exceeds(candidate):
         candidate -= lot_size
     return candidate if candidate >= truncated_minimum else 0

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from ditto_application.settings import TradingSettings
+from ditto_application.config.settings import TradingSettings
 
 
 class TestTradingSettings:

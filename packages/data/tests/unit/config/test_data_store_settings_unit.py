@@ -56,10 +56,10 @@ class TestDataStoreSettingsAllDirectories:
         assert "state" not in dirs
 
     def test_includes_generic_dirs(self) -> None:
-        """应包含 logs, backups, temp, locks."""
+        """应包含 logs, backups, temp, runtime/locks."""
         settings = DataStoreSettings()
         dirs = settings.all_directories()
-        for d in ("logs", "backups", "temp", "locks"):
+        for d in ("logs", "backups", "temp", "runtime/locks"):
             assert d in dirs, f"Missing directory: {d}"
 
     def test_no_duplicates(self) -> None:
@@ -199,7 +199,8 @@ class TestPathGroupsStructure:
         assert "lake" in dirs
         assert "runtime" in dirs
         assert "metadata" not in dirs
-        assert "locks" in dirs
+        assert "runtime/locks" in dirs
+        assert "locks" not in dirs
         for retired in (
             "capital/hk_hold",
             "capital/hsgt_top10",

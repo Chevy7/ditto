@@ -9,28 +9,27 @@ from pathlib import Path
 from typing import Literal
 
 import polars as pl
-from ditto_application.lake_market import LakeMarketReader
+from ditto_data.catalog.lake_catalog_store import IngestionRunInput, LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import (
-    IngestionRunInput,
-    InstrumentMasterRow,
-    StateControlStore,
-)
+from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market import LakeMarketReader
+from ditto_kernel.reference import InstrumentMasterRow
 
 _FRIDAY = 5
 
 
 @dataclass(frozen=True, slots=True)
 class LakeV2Fixture:
-    """Self-contained temporary Tier 1 Lake + Tier 2 SQLite Control Store."""
+    """Self-contained temporary Tier 1 Lake + ReferenceStore + LakeCatalogStore."""
 
     root: Path
     lake_root: Path
     state_root: Path
-    store: StateControlStore
+    reference_store: ReferenceStore
+    catalog_store: LakeCatalogStore
     writer: LakePartitionWriter
     reader: LakePartitionReader
     cache: LakeHotCache
@@ -44,17 +43,23 @@ def build_lake_fixture(tmp_path: Path, name: str = "lake_v2") -> LakeV2Fixture:
     lake_root = root / "lake"
     state_root = root / "state"
     lake_root.mkdir(parents=True, exist_ok=True)
-    store = StateControlStore(state_root)
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reference_store = ReferenceStore(state_root)
+    catalog_store = LakeCatalogStore(state_root)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=catalog_store)
     reader = LakePartitionReader(lake_root)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    lake_query = LakeQueryService(cache=cache, control_store=store)
-    lake_market = LakeMarketReader(lake_query=lake_query, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=catalog_store)
+    lake_query = LakeQueryService(cache=cache, reference_store=reference_store)
+    lake_market = LakeMarketReader(
+        lake_query=lake_query,
+        reference_store=reference_store,
+        catalog_store=catalog_store,
+    )
     return LakeV2Fixture(
         root=root,
         lake_root=lake_root,
         state_root=state_root,
-        store=store,
+        reference_store=reference_store,
+        catalog_store=catalog_store,
         writer=writer,
         reader=reader,
         cache=cache,
@@ -64,7 +69,7 @@ def build_lake_fixture(tmp_path: Path, name: str = "lake_v2") -> LakeV2Fixture:
 
 
 def seed_weekday_calendar(
-    store: StateControlStore,
+    store: ReferenceStore,
     start: date,
     end: date,
     *,
@@ -82,7 +87,7 @@ def seed_weekday_calendar(
 
 
 def seed_instruments(
-    store: StateControlStore,
+    store: ReferenceStore,
     instrument_ids: Sequence[int],
     *,
     asset_class: Literal["stock", "etf", "index"] = "stock",
@@ -341,7 +346,7 @@ def materialize_lake_factor(
             updated_at=None,
         )
     )
-    from ditto_application.research_dataset_inputs import verify_lake_input_version
+    from ditto_application.contracts.dataset_inputs import verify_lake_input_version
 
     version_id = lake_market.version_id(dataset_key)
     reader = DerivedArtifactReader(
@@ -378,9 +383,9 @@ def materialize_lake_factor(
 
 def fail_lake_dataset(fx: LakeV2Fixture, dataset_key: str = "eq_bars_daily") -> None:
     """Mark one Lake v2 dataset watermark as failed (simulating source withdrawal)."""
-    wm = fx.store.get_watermark(dataset_key)
+    wm = fx.catalog_store.get_watermark(dataset_key)
     assert wm is not None
-    fx.store.record_ingestion_run(
+    fx.catalog_store.record_ingestion_run(
         IngestionRunInput(
             wave=wm.wave,
             dataset_key=dataset_key,
@@ -394,9 +399,9 @@ def fail_lake_dataset(fx: LakeV2Fixture, dataset_key: str = "eq_bars_daily") -> 
 
 def restore_lake_dataset(fx: LakeV2Fixture, dataset_key: str = "eq_bars_daily") -> None:
     """Restore one Lake v2 dataset watermark to ready status."""
-    wm = fx.store.get_watermark(dataset_key)
+    wm = fx.catalog_store.get_watermark(dataset_key)
     assert wm is not None
-    fx.store.record_ingestion_run(
+    fx.catalog_store.record_ingestion_run(
         IngestionRunInput(
             wave=wm.wave,
             dataset_key=dataset_key,

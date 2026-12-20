@@ -8,7 +8,6 @@ from unittest.mock import MagicMock
 
 import pytest
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.technical_analysis import (
     TechnicalAnalysisFacade,
     TechnicalAnalysisQueryService,
@@ -17,6 +16,7 @@ from ditto_application.queries.technical_analysis import (
     TechnicalAnalysisSpecDraft,
 )
 from ditto_data.query.contracts import PITQueryContext
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_features.technical_analysis.contracts import TechnicalBar
 from ditto_features.technical_analysis.service import TechnicalAnalysisService
 from ditto_kernel.identity import InstrumentId
@@ -93,8 +93,8 @@ class _Source:
 
 def _mock_lake_market() -> MagicMock:
     lake_market = MagicMock(spec=LakeMarketReader)
-    lake_market.control_store = MagicMock()
-    lake_market.control_store.get_instrument.return_value = None
+    lake_market.reference_store = MagicMock()
+    lake_market.reference_store.get_instrument.return_value = None
     lake_market.version_id.return_value = _SNAP
     return lake_market
 

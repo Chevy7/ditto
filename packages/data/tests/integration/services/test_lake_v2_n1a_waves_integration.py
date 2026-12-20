@@ -9,22 +9,24 @@ from typing import Any, Self, cast
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
+from ditto_data.ingestion.fetchers.equities import fetch_equity_daily_dates
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.quality.lake_dq_gate import LakeDQGateService
-from ditto_data.services._lake_v2_fetchers import fetch_equity_daily_dates
-from ditto_data.services.lake_v2_runtime import build_lake_v2_wave_handlers
+from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_runtime import build_lake_wave_handlers
 from ditto_data.sources.bond.cn_bond_yield import (
     CnBondYieldFetchResult,
     CnBondYieldProvider,
 )
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 class _StubCnBondProvider:
@@ -76,15 +78,17 @@ class _DispatchTushareClient:
         return [query_one(self, item) for item in items]
 
 
-def _seed_store(tmp_path: Path) -> StateControlStore:
-    store = StateControlStore(tmp_path / "state")
+def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
+    state_root = tmp_path / "state"
+    ref_store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
     days: list[tuple[date, bool]] = []
     cur = date(2025, 1, 1)
     while cur <= date(2026, 12, 31):
         days.append((cur, cur.weekday() < 5))
         cur += timedelta(days=1)
-    store.upsert_trading_calendar("SSE", days)
-    store.upsert_instruments(
+    ref_store.upsert_trading_calendar("SSE", days)
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=1_000_001,
@@ -125,13 +129,13 @@ def _seed_store(tmp_path: Path) -> StateControlStore:
                 exchange="SSE",
                 etf_category="broad_index",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=0,
                 is_active=True,
             ),
         ]
     )
-    return store
+    return ref_store, cat_store
 
 
 @pytest.mark.integration
@@ -139,7 +143,7 @@ def test_equity_daily_combines_suspend_d_announcements_with_volume_and_passes_dq
     tmp_path: Path,
 ) -> None:
     """suspend_d marks intraday halts, adds full-day halts, keeps resumptions active."""
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     day = date(2026, 6, 5)
 
     def _handler(api_name: str, params: dict[str, Any]) -> pl.DataFrame:
@@ -192,7 +196,8 @@ def test_equity_daily_combines_suspend_d_announcements_with_volume_and_passes_dq
     client = cast(TushareClient, _DispatchTushareClient(_handler))
     frame = fetch_equity_daily_dates(
         client=client,
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         trade_dates=(day,),
         namechange=pl.DataFrame(),
     )
@@ -207,7 +212,7 @@ def test_equity_daily_combines_suspend_d_announcements_with_volume_and_passes_dq
     assert by_code["000002.SZ"]["close"] is None
 
     # Full-day suspended rows must NOT cause false-positive L3 DQ degradation
-    dq_gate = LakeDQGateService(control_store=store)
+    dq_gate = LakeDQGateService(catalog_store=cat_store)
     outcome = dq_gate.evaluate("eq_bars_daily", frame, target_date=day)
     assert outcome.status == "ready"
     assert outcome.degraded_reason is None
@@ -220,8 +225,8 @@ def test_macro_cn_macro_wave_fetches_bond_plus_6_cn_series_with_empirical_lags(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """macro_cn_macro wave covers bond curve + 6 CN series with empirical PIT lags."""
-    store = _seed_store(tmp_path)
-    store.upsert_trading_calendar(
+    ref_store, cat_store = _seed_stores(tmp_path)
+    ref_store.upsert_trading_calendar(
         "SSE",
         [
             (date(2014, 1, 15), True),
@@ -230,10 +235,10 @@ def test_macro_cn_macro_wave_fetches_bond_plus_6_cn_series_with_empirical_lags(
         ],
     )
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    lake_query = LakeQueryService(cache=cache, control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    lake_query = LakeQueryService(cache=cache, reference_store=ref_store)
 
     cn_responses: dict[str, pl.DataFrame] = {
         "cn_cpi": pl.DataFrame({"month": ["202605"], "nt_yoy": [0.4]}),
@@ -248,12 +253,13 @@ def test_macro_cn_macro_wave_fetches_bond_plus_6_cn_series_with_empirical_lags(
         return cn_responses.get(api_name, pl.DataFrame())
 
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.TushareClient",
+        "ditto_data.services.lake_runtime.TushareClient",
         lambda **_kw: _DispatchTushareClient(_handler),
     )
 
-    handlers = build_lake_v2_wave_handlers(
-        control_store=store,
+    handlers = build_lake_wave_handlers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
         source_settings=DataSourceSettings(tushare_token="tok"),
         lake_reader=reader,
@@ -456,8 +462,8 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """All 26/26 golden lake datasets are registered; financial + event waves pass."""
-    store = _seed_store(tmp_path)
-    store.upsert_trading_calendar(
+    ref_store, cat_store = _seed_stores(tmp_path)
+    ref_store.upsert_trading_calendar(
         "SSE",
         [
             (date(2014, 1, 15), True),
@@ -466,9 +472,9 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
         ],
     )
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
-    dq_gate = LakeDQGateService(control_store=store)
+    dq_gate = LakeDQGateService(catalog_store=cat_store)
 
     writer.write_partition(
         "fin_statements_pit",
@@ -511,12 +517,13 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
     )
 
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.TushareClient",
+        "ditto_data.services.lake_runtime.TushareClient",
         lambda **_kw: _DispatchTushareClient(_seven_new_tables_stub_handler),
     )
 
-    handlers = build_lake_v2_wave_handlers(
-        control_store=store,
+    handlers = build_lake_wave_handlers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
         source_settings=DataSourceSettings(tushare_token="tok", fred_api_key="fred"),
         lake_reader=reader,
@@ -585,8 +592,8 @@ def test_index_weights_and_macro_fx_commodity_handlers_enforce_units_and_pit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """index_weights and macro_fx_commodity normalize units and obey next PRE_OPEN."""
-    store = _seed_store(tmp_path)
-    store.upsert_trading_calendar(
+    ref_store, cat_store = _seed_stores(tmp_path)
+    ref_store.upsert_trading_calendar(
         "SSE",
         [
             (date(2014, 1, 15), True),
@@ -595,19 +602,20 @@ def test_index_weights_and_macro_fx_commodity_handlers_enforce_units_and_pit(
         ],
     )
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    lake_query = LakeQueryService(cache=cache, control_store=store)
-    dq_gate = LakeDQGateService(control_store=store)
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    lake_query = LakeQueryService(cache=cache, reference_store=ref_store)
+    dq_gate = LakeDQGateService(catalog_store=cat_store)
 
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.TushareClient",
+        "ditto_data.services.lake_runtime.TushareClient",
         lambda **_kw: _DispatchTushareClient(_seven_new_tables_stub_handler),
     )
 
-    handlers = build_lake_v2_wave_handlers(
-        control_store=store,
+    handlers = build_lake_wave_handlers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
         source_settings=DataSourceSettings(tushare_token="tok", fred_api_key="fred"),
         lake_reader=reader,
@@ -685,7 +693,7 @@ def test_fuyao_fallback_toggle_switches_equity_and_index_daily_live(
     """Enabling FuyaoEmergencyFallbackGuard live routes equity & index to Fuyao."""
     from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
 
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     fb_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path / "state")
     day = date(2026, 6, 5)
     tushare_calls: list[str] = []
@@ -775,18 +783,19 @@ def test_fuyao_fallback_toggle_switches_equity_and_index_daily_live(
             )
 
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.TushareClient",
+        "ditto_data.services.lake_runtime.TushareClient",
         lambda **_kw: _DispatchTushareClient(_ts_handler),
     )
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.FuyaoClient", _StubFuyaoClient
+        "ditto_data.services.lake_runtime.FuyaoClient", _StubFuyaoClient
     )
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.FuyaoSource", _StubFuyaoSource
+        "ditto_data.services.lake_runtime.FuyaoSource", _StubFuyaoSource
     )
 
-    handlers = build_lake_v2_wave_handlers(
-        control_store=store,
+    handlers = build_lake_wave_handlers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
         source_settings=DataSourceSettings(tushare_token="tok", fuyao_api_key="fy"),
         fallback_guard=fb_guard,
@@ -830,12 +839,10 @@ def test_bisection_guard_splits_range_fetcher_hitting_page_cap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Range fetchers hitting DEFAULT_PROVIDER_PAGE_CAPS bisect without truncation."""
+    from ditto_data.ingestion.fetchers.indices_futures import fetch_index_weights_range
     from ditto_data.ingestion.guards import DEFAULT_PROVIDER_PAGE_CAPS
-    from ditto_data.services._lake_v2_extended_fetchers import (
-        fetch_index_weights_range,
-    )
 
-    store = _seed_store(tmp_path)
+    ref_store, _cat_store = _seed_stores(tmp_path)
     monkeypatch.setitem(DEFAULT_PROVIDER_PAGE_CAPS, "index_weight", 2)
 
     all_rows = [
@@ -866,7 +873,7 @@ def test_bisection_guard_splits_range_fetcher_hitting_page_cap(
 
     out = fetch_index_weights_range(
         client=cast(TushareClient, _DispatchTushareClient(_capped_handler)),
-        control_store=store,
+        reference_store=ref_store,
         start_date=date(2026, 4, 1),
         end_date=date(2026, 4, 4),
         index_codes=("000300.SH",),
@@ -889,7 +896,7 @@ def test_auxiliary_table_permission_denied_degrades_to_optional_skip(
     """403/points restriction on auxiliary tables returns optional_skip with reason."""
     from ditto_data.errors.network import SourceAuthenticationError, SourceFetchError
 
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     day = date(2026, 6, 5)
 
     def _perm_handler(api_name: str, _params: dict[str, Any]) -> pl.DataFrame:
@@ -909,12 +916,13 @@ def test_auxiliary_table_permission_denied_degrades_to_optional_skip(
         return pl.DataFrame()
 
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.TushareClient",
+        "ditto_data.services.lake_runtime.TushareClient",
         lambda **_kw: _DispatchTushareClient(_perm_handler),
     )
 
-    handlers = build_lake_v2_wave_handlers(
-        control_store=store,
+    handlers = build_lake_wave_handlers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
         source_settings=DataSourceSettings(tushare_token="tok"),
     )
@@ -942,12 +950,12 @@ def test_incremental_ttm_preserves_historical_rows_and_handles_no_reader(
     tmp_path: Path,
 ) -> None:
     """Incremental TTM does not overwrite pre-window rows and works without reader."""
-    from ditto_data.services._lake_v2_extended_fetchers import (
+    from ditto_data.ingestion.fetchers.financials_incremental import (
         fetch_equity_financial_ttm_incremental,
     )
 
-    store = _seed_store(tmp_path)
-    store.upsert_trading_calendar(
+    ref_store, cat_store = _seed_stores(tmp_path)
+    ref_store.upsert_trading_calendar(
         "SSE",
         [
             (date(2014, 1, 15), True),
@@ -956,14 +964,15 @@ def test_incremental_ttm_preserves_historical_rows_and_handles_no_reader(
         ],
     )
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
     client = cast(TushareClient, _DispatchTushareClient(_seven_new_tables_stub_handler))
 
     # 1. Without lake_reader, falls back to direct raw window fetch
     standalone = fetch_equity_financial_ttm_incremental(
         client=client,
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         target_date=date(2026, 4, 20),
         lake_reader=None,
     )
@@ -1019,7 +1028,8 @@ def test_incremental_ttm_preserves_historical_rows_and_handles_no_reader(
     )
     inc = fetch_equity_financial_ttm_incremental(
         client=client,
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         target_date=date(2026, 4, 20),
         lake_reader=reader,
     )
@@ -1038,23 +1048,29 @@ def test_extended_fetchers_empty_malformed_and_permission_classifier_edges(
 ) -> None:
     """Empty stores, empty/malformed responses, and permission classifier edges."""
     from ditto_data.errors.network import DataSourceError
-    from ditto_data.services._lake_v2_extended_fetchers import (
-        fetch_cn_macro_series_range,
+    from ditto_data.ingestion.fetchers.cn_macro import fetch_cn_macro_series_range
+    from ditto_data.ingestion.fetchers.equities import (
         fetch_equity_cyq_perf_dates,
         fetch_equity_daily_fuyao,
-        fetch_equity_financial_raw_window,
-        fetch_equity_financial_ttm_incremental,
-        fetch_etf_dividend_range,
-        fetch_index_daily_fuyao,
-        fetch_index_weights_range,
-        fetch_macro_fx_commodity_range,
+    )
+    from ditto_data.ingestion.fetchers.equities_smart import (
         fetch_smart_top_list_inst_dates,
     )
+    from ditto_data.ingestion.fetchers.etfs import fetch_etf_dividend_range
+    from ditto_data.ingestion.fetchers.financials_incremental import (
+        fetch_equity_financial_raw_window,
+        fetch_equity_financial_ttm_incremental,
+    )
+    from ditto_data.ingestion.fetchers.indices_futures import (
+        fetch_index_daily_fuyao,
+        fetch_index_weights_range,
+    )
+    from ditto_data.ingestion.fetchers.macro_fx import fetch_macro_fx_commodity_range
     from ditto_data.sources.fuyao.source import FuyaoSource
     from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
 
-    empty_store = StateControlStore(tmp_path / "empty_state")
-    store = _seed_store(tmp_path / "pop_state")
+    empty_ref = ReferenceStore(tmp_path / "empty_state")
+    ref_store, _cat_store = _seed_stores(tmp_path / "pop_state")
     day = date(2026, 4, 20)
     empty_client = cast(
         TushareClient, _DispatchTushareClient(lambda _a, _p: pl.DataFrame())
@@ -1093,55 +1109,55 @@ def test_extended_fetchers_empty_malformed_and_permission_classifier_edges(
 
     # Empty store + empty API + unmatched ts_code branches
     assert fetch_equity_financial_raw_window(
-        client=empty_client, control_store=empty_store, start_date=day, end_date=day
+        client=empty_client, reference_store=empty_ref, start_date=day, end_date=day
     ).is_empty()
     assert fetch_equity_financial_raw_window(
-        client=empty_client, control_store=store, start_date=day, end_date=day
+        client=empty_client, reference_store=ref_store, start_date=day, end_date=day
     ).is_empty()
     assert fetch_equity_financial_raw_window(
-        client=unk_client, control_store=store, start_date=day, end_date=day
+        client=unk_client, reference_store=ref_store, start_date=day, end_date=day
     ).is_empty()
     assert fetch_equity_financial_ttm_incremental(
-        client=empty_client, control_store=empty_store, target_date=day
+        client=empty_client, reference_store=empty_ref, target_date=day
     ).is_empty()
     assert fetch_equity_financial_ttm_incremental(
-        client=empty_client, control_store=store, target_date=day
+        client=empty_client, reference_store=ref_store, target_date=day
     ).is_empty()
     assert fetch_smart_top_list_inst_dates(
-        client=empty_client, control_store=empty_store, trade_dates=(day,)
+        client=empty_client, reference_store=empty_ref, trade_dates=(day,)
     ).is_empty()
     assert fetch_smart_top_list_inst_dates(
-        client=empty_client, control_store=store, trade_dates=(day,)
+        client=empty_client, reference_store=ref_store, trade_dates=(day,)
     ).is_empty()
     assert fetch_smart_top_list_inst_dates(
-        client=unk_client, control_store=store, trade_dates=(day,)
+        client=unk_client, reference_store=ref_store, trade_dates=(day,)
     ).is_empty()
     assert fetch_equity_cyq_perf_dates(
-        client=empty_client, control_store=empty_store, trade_dates=(day,)
+        client=empty_client, reference_store=empty_ref, trade_dates=(day,)
     ).is_empty()
     assert fetch_equity_cyq_perf_dates(
-        client=empty_client, control_store=store, trade_dates=(day,)
+        client=empty_client, reference_store=ref_store, trade_dates=(day,)
     ).is_empty()
     assert fetch_equity_cyq_perf_dates(
-        client=unk_client, control_store=store, trade_dates=(day,)
+        client=unk_client, reference_store=ref_store, trade_dates=(day,)
     ).is_empty()
     assert fetch_etf_dividend_range(
-        client=empty_client, control_store=empty_store, start_date=day, end_date=day
+        client=empty_client, reference_store=empty_ref, start_date=day, end_date=day
     ).is_empty()
     assert fetch_etf_dividend_range(
-        client=empty_client, control_store=store, start_date=day, end_date=day
+        client=empty_client, reference_store=ref_store, start_date=day, end_date=day
     ).is_empty()
     assert fetch_etf_dividend_range(
-        client=unk_client, control_store=store, start_date=day, end_date=day
+        client=unk_client, reference_store=ref_store, start_date=day, end_date=day
     ).is_empty()
     assert fetch_index_weights_range(
-        client=empty_client, control_store=empty_store, start_date=day, end_date=day
+        client=empty_client, reference_store=empty_ref, start_date=day, end_date=day
     ).is_empty()
     assert fetch_index_weights_range(
-        client=empty_client, control_store=store, start_date=day, end_date=day
+        client=empty_client, reference_store=ref_store, start_date=day, end_date=day
     ).is_empty()
     assert fetch_index_weights_range(
-        client=unk_client, control_store=store, start_date=day, end_date=day
+        client=unk_client, reference_store=ref_store, start_date=day, end_date=day
     ).is_empty()
     assert fetch_macro_fx_commodity_range(
         client=empty_client, start_date=day, end_date=day
@@ -1188,12 +1204,12 @@ def test_extended_fetchers_empty_malformed_and_permission_classifier_edges(
 
     assert fetch_equity_daily_fuyao(
         fuyao_source=cast(FuyaoSource, _EmptyFuyao(pl.DataFrame())),
-        control_store=empty_store,
+        reference_store=empty_ref,
         target_date=day,
     ).is_empty()
     assert fetch_equity_daily_fuyao(
         fuyao_source=cast(FuyaoSource, _EmptyFuyao(pl.DataFrame())),
-        control_store=store,
+        reference_store=ref_store,
         target_date=day,
     ).is_empty()
     assert fetch_equity_daily_fuyao(
@@ -1201,7 +1217,7 @@ def test_extended_fetchers_empty_malformed_and_permission_classifier_edges(
             FuyaoSource,
             _EmptyFuyao(pl.DataFrame({"ts_code": ["999999.SZ"], "trade_date": [day]})),
         ),
-        control_store=store,
+        reference_store=ref_store,
         target_date=day,
     ).is_empty()
     assert fetch_index_daily_fuyao(
@@ -1222,12 +1238,12 @@ def test_financial_raw_cross_wave_null_erasure_coalesces_and_logs_anomaly(
     tmp_path: Path,
 ) -> None:
     """Correctness #4: partial-NULL revision preserves prior non-null fields."""
-    from ditto_data.services._lake_v2_extended_fetchers import (
+    from ditto_data.ingestion.fetchers.financials_incremental import (
         fetch_equity_financial_raw_window,
     )
 
-    store = _seed_store(tmp_path)
-    store.upsert_trading_calendar(
+    ref_store, cat_store = _seed_stores(tmp_path)
+    ref_store.upsert_trading_calendar(
         "SSE",
         [
             (date(2014, 1, 15), True),
@@ -1236,7 +1252,7 @@ def test_financial_raw_cross_wave_null_erasure_coalesces_and_logs_anomaly(
         ],
     )
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
 
     writer.write_partition(
@@ -1284,7 +1300,8 @@ def test_financial_raw_cross_wave_null_erasure_coalesces_and_logs_anomaly(
 
     out = fetch_equity_financial_raw_window(
         client=cast(TushareClient, _DispatchTushareClient(_partial_null_handler)),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         start_date=date(2026, 4, 7),
         end_date=date(2026, 4, 21),
         lake_reader=reader,
@@ -1293,7 +1310,7 @@ def test_financial_raw_cross_wave_null_erasure_coalesces_and_logs_anomaly(
     assert out["total_revenue"][0] == pytest.approx(1150.0)
     assert out["operating_profit"][0] == pytest.approx(350.0)
     assert out["net_profit_parent"][0] == pytest.approx(260.0)
-    anomalies = store.list_dq_anomalies(dataset_key="fin_statements_pit")
+    anomalies = cat_store.list_dq_anomalies(dataset_key="fin_statements_pit")
     assert any(a.rule_code == "FINANCIAL_NULL_ERASE_BACKFILLED" for a in anomalies)
 
 
@@ -1303,12 +1320,12 @@ def test_incremental_ttm_queries_fina_indicator_by_period_and_fails_closed(
     tmp_path: Path,
 ) -> None:
     """Correctness #5 & Spec (c).1: trailing periods compute TTM and fail closed."""
-    from ditto_data.services._lake_v2_extended_fetchers import (
+    from ditto_data.ingestion.fetchers.financials_incremental import (
         fetch_equity_financial_ttm_incremental,
     )
 
-    store = _seed_store(tmp_path)
-    store.upsert_trading_calendar(
+    ref_store, cat_store = _seed_stores(tmp_path)
+    ref_store.upsert_trading_calendar(
         "SSE",
         [
             (date(2014, 1, 15), True),
@@ -1317,7 +1334,7 @@ def test_incremental_ttm_queries_fina_indicator_by_period_and_fails_closed(
         ],
     )
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
 
     writer.write_partition(
@@ -1401,7 +1418,8 @@ def test_incremental_ttm_queries_fina_indicator_by_period_and_fails_closed(
 
     rebuilt = fetch_equity_financial_ttm_incremental(
         client=cast(TushareClient, _DispatchTushareClient(_period_handler)),
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         target_date=date(2026, 4, 20),
         lake_reader=reader,
     )
@@ -1421,7 +1439,8 @@ def test_incremental_ttm_queries_fina_indicator_by_period_and_fails_closed(
     with pytest.raises(RuntimeError, match="fina_indicator_vip timeout"):
         fetch_equity_financial_ttm_incremental(
             client=cast(TushareClient, _DispatchTushareClient(_failing_handler)),
-            control_store=store,
+            reference_store=ref_store,
+            catalog_store=cat_store,
             target_date=date(2026, 4, 25),
             lake_reader=reader,
         )
@@ -1434,8 +1453,8 @@ def test_etf_dividend_catches_weekend_and_imp_anndate_without_pit_leak(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Correctness #8: weekend announcements, imp_anndate finalization, and PIT lag."""
-    store = _seed_store(tmp_path)
-    store.upsert_trading_calendar(
+    ref_store, cat_store = _seed_stores(tmp_path)
+    ref_store.upsert_trading_calendar(
         "SSE",
         [
             (date(2014, 1, 15), True),
@@ -1444,11 +1463,11 @@ def test_etf_dividend_catches_weekend_and_imp_anndate_without_pit_leak(
         ],
     )
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
     lake_query = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
     )
 
     def _fund_div_handler(api_name: str, params: dict[str, Any]) -> pl.DataFrame:
@@ -1497,11 +1516,12 @@ def test_etf_dividend_catches_weekend_and_imp_anndate_without_pit_leak(
         return pl.DataFrame()
 
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.TushareClient",
+        "ditto_data.services.lake_runtime.TushareClient",
         lambda **_kw: _DispatchTushareClient(_fund_div_handler),
     )
-    handlers = build_lake_v2_wave_handlers(
-        control_store=store,
+    handlers = build_lake_wave_handlers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
         source_settings=DataSourceSettings(tushare_token="tok"),
     )
@@ -1538,7 +1558,7 @@ def test_fuyao_only_handlers_fail_closed_while_guard_is_standby(
     from ditto_data.errors.network import DataSourceError
     from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
 
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     fb_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path / "state")
     day = date(2026, 6, 5)
     fuyao_called = False
@@ -1592,14 +1612,15 @@ def test_fuyao_only_handlers_fail_closed_while_guard_is_standby(
             )
 
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.FuyaoClient", _StubFuyaoClient
+        "ditto_data.services.lake_runtime.FuyaoClient", _StubFuyaoClient
     )
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.FuyaoSource", _StubFuyaoSource
+        "ditto_data.services.lake_runtime.FuyaoSource", _StubFuyaoSource
     )
 
-    handlers = build_lake_v2_wave_handlers(
-        control_store=store,
+    handlers = build_lake_wave_handlers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
         source_settings=DataSourceSettings(tushare_token="", fuyao_api_key="fy-key"),
         fallback_guard=fb_guard,
@@ -1624,7 +1645,7 @@ def test_wave4_rereads_a_previous_session_whose_margin_was_published_late(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """margin_detail can publish after 08:45: one empty answer is not final."""
-    store = _seed_store(tmp_path)
+    ref_store, cat_store = _seed_stores(tmp_path)
     asked: list[str] = []
 
     def _handler(api_name: str, params: dict[str, Any]) -> pl.DataFrame:
@@ -1640,11 +1661,12 @@ def test_wave4_rereads_a_previous_session_whose_margin_was_published_late(
         )
 
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.TushareClient",
+        "ditto_data.services.lake_runtime.TushareClient",
         lambda **_kw: _DispatchTushareClient(_handler),
     )
-    handler = build_lake_v2_wave_handlers(
-        control_store=store,
+    handler = build_lake_wave_handlers(
+        reference_store=ref_store,
+        catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
         source_settings=DataSourceSettings(tushare_token="tok"),
     )["eq_margin_daily"]

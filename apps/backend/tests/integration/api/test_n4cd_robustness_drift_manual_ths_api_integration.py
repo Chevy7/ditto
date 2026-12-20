@@ -17,19 +17,17 @@ from ditto_apps.api.app_metadata import BuildMetadata
 from ditto_apps.config.runtime import RuntimePaths
 from ditto_apps.openapi_contract import create_openapi_app
 from ditto_apps.registry.container import make_async_app_container
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore, LakeCommitRecord
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import (
-    InstrumentMasterRow,
-    LakeCommitRecord,
-    StateControlStore,
-    workstation_research_state_for_root,
-)
+from ditto_data.reference.store import ReferenceStore
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import (
     Environment,
     ObservabilitySettings,
     Settings,
     SystemSettings,
 )
+from ditto_strategy.storage.sqlite.trial_counter import SQLiteStrategyTrialCounterStore
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -53,10 +51,11 @@ def _write_yearly_partitions(
 
 def _seed_n4cd_lake(
     state_root: Path,
-) -> tuple[list[date], StateControlStore, LakePartitionWriter]:
+) -> tuple[list[date], LakeCatalogStore, LakePartitionWriter]:
     lake_dir = state_root / "lake"
-    store = StateControlStore(state_root)
-    writer = LakePartitionWriter(lake_root=lake_dir, control_store=store)
+    ref_store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
+    writer = LakePartitionWriter(lake_root=lake_dir, catalog_store=cat_store)
 
     # 75 trading days spanning late 2024 into early 2025
     days: list[date] = []
@@ -68,11 +67,11 @@ def _seed_n4cd_lake(
         if is_open:
             days.append(cur)
         cur += timedelta(days=1)
-    store.upsert_trading_calendar("SSE", cal_rows)
+    ref_store.upsert_trading_calendar("SSE", cal_rows)
 
     n_stocks = 10
     industries = ("银行", "电子", "医药生物")
-    store.upsert_instruments(
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=i,
@@ -84,7 +83,7 @@ def _seed_n4cd_lake(
                 board="MAIN",
                 list_date=date(2020, 1, 1),
                 is_active=True,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             )
             for i in range(1, n_stocks + 1)
         ]
@@ -206,14 +205,14 @@ def _seed_n4cd_lake(
         ),
         partition_key="2024",
     )
-    return days, store, writer
+    return days, cat_store, writer
 
 
 @pytest.fixture
 def n4cd_env(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-) -> Iterator[tuple[TestClient, list[date], StateControlStore, LakePartitionWriter]]:
+) -> Iterator[tuple[TestClient, list[date], LakeCatalogStore, LakePartitionWriter]]:
     """Isolated FastAPI ASGI client backed by real Lake v2 + SQLite state."""
     state_root = tmp_path / "ditto-n4cd-state"
     config_root = tmp_path / "ditto-n4cd-config"
@@ -303,7 +302,7 @@ def test_n4cd_openapi_operations_registered() -> None:
 
 @pytest.mark.pit
 def test_n4c_robustness_3pack_and_pit_future_sentinel(
-    n4cd_env: tuple[TestClient, list[date], StateControlStore, LakePartitionWriter],
+    n4cd_env: tuple[TestClient, list[date], LakeCatalogStore, LakePartitionWriter],
 ) -> None:
     """Rebalance-timing, cost-sensitivity, block-bootstrap & PIT future sentinel."""
     client, days, _store, writer = n4cd_env
@@ -417,7 +416,7 @@ def test_n4c_robustness_3pack_and_pit_future_sentinel(
     tr = d1["terminal_return_pct"]
     assert tr["p01"] <= tr["p05"] <= tr["p50"] <= tr["p95"] <= tr["p99"]
 
-    # 4. Create StrategySpecV3 -> Track 2 full-backtest -> Block Bootstrap via run_id
+    # 4. Create StrategySpec -> Track 2 full-backtest -> Block Bootstrap via run_id
     strat_res = client.post(
         "/api/v1/strategies/v3/specs",
         json={
@@ -672,7 +671,7 @@ def _assert_all_manual_writes_rejected(
 
 
 def test_n4c_all_manual_consolidated_view_and_fail_closed_write_guard(
-    n4cd_env: tuple[TestClient, list[date], StateControlStore, LakePartitionWriter],
+    n4cd_env: tuple[TestClient, list[date], LakeCatalogStore, LakePartitionWriter],
 ) -> None:
     """ALL_MANUAL consolidates 2 MANUAL accounts and rejects all write routes."""
     client, days, store, _writer = n4cd_env
@@ -767,7 +766,7 @@ def test_n4c_all_manual_consolidated_view_and_fail_closed_write_guard(
 
 
 def test_n4c_live_backtest_drift_and_markdown_export_end_to_end(
-    n4cd_env: tuple[TestClient, list[date], StateControlStore, LakePartitionWriter],
+    n4cd_env: tuple[TestClient, list[date], LakeCatalogStore, LakePartitionWriter],
 ) -> None:
     """Live/Paper vs Backtest drift detects revision without mutating runs & exports."""
     client, days, store, _writer = n4cd_env
@@ -775,7 +774,7 @@ def test_n4c_live_backtest_drift_and_markdown_export_end_to_end(
     win_end = days[40]
     opened_at = f"{win_start.isoformat()}T09:00:00+08:00"
 
-    # 1. Create StrategySpecV3 & Activate with dedicated Paper account
+    # 1. Create StrategySpec & Activate with dedicated Paper account
     create_s = client.post(
         "/api/v1/strategies/v3/specs",
         json={
@@ -857,8 +856,10 @@ def test_n4c_live_backtest_drift_and_markdown_export_end_to_end(
     )
 
     # Snapshot trial counter before calling drift endpoint (prove strict isolation!)
-    ws_state = workstation_research_state_for_root(store.state_root)
-    trial_before = ws_state.get_strategy_trial_counter("strat-n4c-drift")
+    trial_store = SQLiteStrategyTrialCounterStore(
+        store.state_root / "workstation" / "workstation.sqlite"
+    )
+    trial_before = trial_store.get_strategy_trial_counter("strat-n4c-drift")
     runs_before = client.get("/api/v1/backtests/runs").json()["data"]
 
     drift_res = client.get(
@@ -883,7 +884,7 @@ def test_n4c_live_backtest_drift_and_markdown_export_end_to_end(
     assert any(pt["has_data_revision"] for pt in rep["daily_points"])
 
     # Verify strict isolation: ZERO trial counter or persisted run mutations
-    assert ws_state.get_strategy_trial_counter("strat-n4c-drift") == trial_before
+    assert trial_store.get_strategy_trial_counter("strat-n4c-drift") == trial_before
     runs_after = client.get("/api/v1/backtests/runs").json()["data"]
     assert len(runs_after) == len(runs_before)
 
@@ -935,7 +936,7 @@ def _sample_ths_gbk_b64(days: list[date]) -> str:
 
 
 def test_n4d_tonghuashun_gbk_preview_import_and_idempotent_reimport(
-    n4cd_env: tuple[TestClient, list[date], StateControlStore, LakePartitionWriter],
+    n4cd_env: tuple[TestClient, list[date], LakeCatalogStore, LakePartitionWriter],
 ) -> None:
     """Tonghuashun GBK TSV preview, split-order merge, corp actions & idempotency."""
     client, days, _store, _writer = n4cd_env

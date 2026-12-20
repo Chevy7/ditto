@@ -9,7 +9,6 @@ from unittest.mock import patch
 
 import ditto_platform.services.notification.channels.email as email_module
 import pytest
-from ditto_application.data_lake_waves import WaveName
 from ditto_application.exceptions import IntradayQuotesUnavailableError
 from ditto_application.processes.alerts import (
     AlertManagerTransport,
@@ -21,16 +20,18 @@ from ditto_application.processes.alerts import (
     WatchlistBreakoutCandidate,
     Wave2SignalSummary,
 )
-from ditto_application.processes.ingestion.wave_catchup import (
-    SHANGHAI_TZ,
-    WaveCatchupProbe,
-)
 from ditto_apps.jobs.scheduler import (
     EmbeddedWaveScheduler,
     SchedulerOptions,
     WaveExecutionOutcome,
 )
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.ingestion.wave_catchup import (
+    SHANGHAI_TZ,
+    WaveCatchupProbe,
+)
+from ditto_data.ingestion.waves import WaveName
+from ditto_data.reference.store import ReferenceStore
 from ditto_platform.services.notification import (
     AlertManager,
     EmailSender,
@@ -40,7 +41,7 @@ from ditto_platform.services.notification import (
 )
 
 
-def _seed_calendar(store: StateControlStore) -> None:
+def _seed_calendar(store: ReferenceStore) -> None:
     store.upsert_trading_calendar(
         "SSE",
         [
@@ -55,9 +56,13 @@ def _seed_calendar(store: StateControlStore) -> None:
 def _make_alert_stack(
     tmp_path: Path,
     clock_box: list[datetime],
-) -> tuple[TieredAlertService, AlertManager, StateControlStore, list[list[str]]]:
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store)
+) -> tuple[
+    TieredAlertService, AlertManager, ReferenceStore, LakeCatalogStore, list[list[str]]
+]:
+    state_root = tmp_path / "state"
+    ref_store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
+    _seed_calendar(ref_store)
     macos_calls: list[list[str]] = []
     settings = NotificationSettings(
         macos_notification_enabled=True,
@@ -89,11 +94,11 @@ def _make_alert_stack(
         ],
     )
     service = TieredAlertService(
-        control_store=store,
+        catalog_store=cat_store,
         transport=AlertManagerTransport(manager),
         clock=lambda: clock_box[0],
     )
-    return service, manager, store, macos_calls
+    return service, manager, ref_store, cat_store, macos_calls
 
 
 @pytest.mark.asyncio
@@ -101,8 +106,10 @@ async def test_scheduler_routes_ops_alerts_through_tiered_service_with_cooldown(
     tmp_path: Path,
 ) -> None:
     clock = [datetime(2026, 6, 12, 18, 0, tzinfo=SHANGHAI_TZ)]
-    service, manager, store, macos_calls = _make_alert_stack(tmp_path, clock)
-    probe = WaveCatchupProbe(store)
+    service, manager, ref_store, cat_store, macos_calls = _make_alert_stack(
+        tmp_path, clock
+    )
+    probe = WaveCatchupProbe(ref_store, cat_store)
 
     def _failing_runner(wave: WaveName, day: date) -> WaveExecutionOutcome:
         iso = clock[0].isoformat()
@@ -151,8 +158,10 @@ async def test_scheduler_emits_wave2_signal_summary_and_registers_q11_cron_jobs(
     tmp_path: Path,
 ) -> None:
     clock = [datetime(2026, 6, 12, 20, 20, tzinfo=SHANGHAI_TZ)]
-    service, manager, store, macos_calls = _make_alert_stack(tmp_path, clock)
-    probe = WaveCatchupProbe(store)
+    service, manager, ref_store, cat_store, macos_calls = _make_alert_stack(
+        tmp_path, clock
+    )
+    probe = WaveCatchupProbe(ref_store, cat_store)
 
     def _ok_runner(wave: WaveName, day: date) -> WaveExecutionOutcome:
         iso = clock[0].isoformat()
@@ -278,8 +287,10 @@ async def test_scheduled_intraday_alert_check_strictly_gated_to_a_share_session(
 ) -> None:
     """Regression (Spec A1): scheduled 5m intraday job only runs 09:30-15:00 trading."""
     clock = [datetime(2026, 6, 12, 9, 0, tzinfo=SHANGHAI_TZ)]
-    service, manager, store, _macos_calls = _make_alert_stack(tmp_path, clock)
-    probe = WaveCatchupProbe(store)
+    service, manager, ref_store, cat_store, _macos_calls = _make_alert_stack(
+        tmp_path, clock
+    )
+    probe = WaveCatchupProbe(ref_store, cat_store)
     invocations: list[datetime] = []
 
     scheduler = EmbeddedWaveScheduler(
@@ -325,8 +336,10 @@ async def test_blind_intraday_quotes_fire_a_p0_alert_instead_of_a_quiet_empty_ru
     tmp_path: Path,
 ) -> None:
     clock = [datetime(2026, 6, 12, 10, 15, tzinfo=SHANGHAI_TZ)]
-    service, manager, store, macos_calls = _make_alert_stack(tmp_path, clock)
-    probe = WaveCatchupProbe(store)
+    service, manager, ref_store, cat_store, macos_calls = _make_alert_stack(
+        tmp_path, clock
+    )
+    probe = WaveCatchupProbe(ref_store, cat_store)
 
     def blind(_trade_date: date) -> tuple[IntradayStopBreachCandidate, ...]:
         raise IntradayQuotesUnavailableError(
@@ -370,8 +383,10 @@ async def test_scheduler_disk_space_patrol_fires_p0_below_threshold_and_handles_
 
     disk_usage_tuple = namedtuple("usage", ["total", "used", "free"])
     clock = [datetime(2026, 6, 12, 18, 0, tzinfo=SHANGHAI_TZ)]
-    service, manager, store, macos_calls = _make_alert_stack(tmp_path, clock)
-    probe = WaveCatchupProbe(store)
+    service, manager, ref_store, cat_store, macos_calls = _make_alert_stack(
+        tmp_path, clock
+    )
+    probe = WaveCatchupProbe(ref_store, cat_store)
 
     # 1. Without alert_service -> short-circuits None
     sched_no_alert = EmbeddedWaveScheduler(

@@ -8,6 +8,11 @@ from hashlib import sha256
 from zoneinfo import ZoneInfo
 
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.microstructure import (
+    is_valid_order_quantity,
+    microstructure_from_rules,
+    normalize_board,
+)
 from ditto_kernel.order import OrderSide, OrderType
 from ditto_kernel.trading import InstrumentRules
 
@@ -88,13 +93,18 @@ class ASharePaperReality:
             order, trading_rules, position_quantity=context.position_quantity
         ):
             return self._reject(paper_order, reason, context.execution_at)
-        lot_reason = self._lot_reason(
-            side=order.direction,
-            quantity=order.quantity,
-            lot_size=definition.lot_size,
-            position_quantity=context.position_quantity,
+        if definition.lot_size <= 0:
+            raise ValueError("lot_size must be positive")
+        if definition.tick_size <= 0:
+            raise ValueError("tick_size must be positive")
+        micro = microstructure_from_rules(definition, trading_rules)
+        valid_qty, lot_reason = is_valid_order_quantity(
+            order.direction,
+            order.quantity,
+            context.position_quantity,
+            micro,
         )
-        if lot_reason is not None:
+        if not valid_qty and lot_reason is not None:
             return self._reject(paper_order, lot_reason, context.execution_at)
         if (
             order.direction is OrderSide.SELL
@@ -386,7 +396,9 @@ def _limit_order_outcome(
     order = paper_order.order
     if order.price is None or (
         order.order_type is not OrderType.LIMIT
-        and not (board == "beijing" and order.order_type is OrderType.MARKET)
+        and not (
+            normalize_board(board) == "bse" and order.order_type is OrderType.MARKET
+        )
     ):
         return None
     not_marketable = (

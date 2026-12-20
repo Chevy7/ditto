@@ -8,15 +8,15 @@ from typing import cast
 from unittest.mock import MagicMock
 
 import pytest
+from ditto_application.contracts.signal_package import compute_signal_package_checksum
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.account_ledger import AccountLedgerQuery
 from ditto_application.queries.portfolio_comparison import PortfolioComparisonRequest
 from ditto_application.queries.portfolio_comparison_source import (
     LivePortfolioComparisonSource,
 )
-from ditto_application.signal_package_contract import compute_signal_package_checksum
 from ditto_data.query.contracts import PITQueryContext
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_execution.paper.session import (
     InMemoryPaperSessionStore,
     PaperSession,

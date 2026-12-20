@@ -7,30 +7,33 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from ditto_application.factor_engine.panel_builder import (
-    FactorPanelBuilder,
-    PanelBuildRequest,
-)
-from ditto_application.lake_market_lookup import load_cne6_lite_market_panel
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market_lookup import load_cne6_lite_market_panel
+from ditto_features.panel.panel_builder import (
+    FactorPanelBuilder,
+    PanelBuildRequest,
+)
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 def _seed_store(
     tmp_path: Path,
-) -> tuple[LakeQueryService, StateControlStore, LakePartitionWriter]:
-    store = StateControlStore(tmp_path / "state")
+) -> tuple[LakeQueryService, ReferenceStore, LakeCatalogStore, LakePartitionWriter]:
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     days: list[tuple[date, bool]] = []
     cur = date(2025, 1, 1)
     while cur <= date(2025, 1, 31):
         days.append((cur, cur.weekday() < 5))
         cur += timedelta(days=1)
-    store.upsert_trading_calendar("SSE", days)
-    store.upsert_instruments(
+    ref_store.upsert_trading_calendar("SSE", days)
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=101,
@@ -52,13 +55,13 @@ def _seed_store(
             ),
         ]
     )
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=cat_store)
     reader = LakePartitionReader(tmp_path / "lake")
     lake = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
     )
-    return lake, store, writer
+    return lake, ref_store, cat_store, writer
 
 
 @pytest.mark.unit
@@ -66,7 +69,7 @@ def _seed_store(
 def test_panel_builder_fails_closed_missing_adj_and_resolves_cn_bond_10y(
     tmp_path: Path,
 ) -> None:
-    lake, store, writer = _seed_store(tmp_path)
+    lake, ref_store, cat_store, writer = _seed_store(tmp_path)
     d1, d2 = date(2025, 1, 2), date(2025, 1, 3)
 
     eq_df = pl.DataFrame(
@@ -127,7 +130,9 @@ def test_panel_builder_fails_closed_missing_adj_and_resolves_cn_bond_10y(
     writer.write_dataset_frame("idx_valuation_daily", idx_val)
     lake._cache.invalidate()
 
-    builder = FactorPanelBuilder(lake_query=lake, control_store=store)
+    builder = FactorPanelBuilder(
+        lake_query=lake, reference_store=ref_store, catalog_store=cat_store
+    )
     panel = builder.build_panel(
         PanelBuildRequest(
             clock=QueryClock.post_close(d2),

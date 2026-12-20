@@ -66,12 +66,12 @@ def test_etf_rule_engine_classifies_all_categories_and_filters_lof() -> None:
     # Broad A-share equity: T+1, 10%, nav_lag=0
     assert by_code["510300.SH"]["etf_category"] == "broad_equity"
     assert by_code["510300.SH"]["settlement_cycle"] == 1
-    assert by_code["510300.SH"]["limit_pct"] == pytest.approx(0.10)
+    assert by_code["510300.SH"]["price_limit_rate"] == pytest.approx(0.10)
     assert by_code["510300.SH"]["nav_lag_days"] == 0
 
     # ChiNext & STAR: T+1, 20%
-    assert by_code["159915.SZ"]["limit_pct"] == pytest.approx(0.20)
-    assert by_code["588000.SH"]["limit_pct"] == pytest.approx(0.20)
+    assert by_code["159915.SZ"]["price_limit_rate"] == pytest.approx(0.20)
+    assert by_code["588000.SH"]["price_limit_rate"] == pytest.approx(0.20)
 
     # Bond, gold, QDII, money market, HK: T+0
     assert by_code["511010.SH"]["etf_category"] == "bond"
@@ -160,9 +160,9 @@ def test_etf_rules_excludes_10pct_csi_sector_indices_from_20pct_prefixes() -> No
         ("159623.SZ", "博时中证成渝地区双城经济圈成份ETF", "931695.CSI"),
     ):
         res = classify_etf_record(ts_code=ts_code, name=name, index_code=idx_code)
-        assert res.limit_pct == pytest.approx(0.10)
+        assert res.price_limit_rate == pytest.approx(0.10)
 
     double_innov = classify_etf_record(
         ts_code="588330.SH", name="双创50ETF", index_code="931643.CSI"
     )
-    assert double_innov.limit_pct == pytest.approx(0.20)
+    assert double_innov.price_limit_rate == pytest.approx(0.20)

@@ -5,12 +5,12 @@ from __future__ import annotations
 from dataclasses import asdict
 from unittest.mock import MagicMock
 
-from ditto_application.builders.deserialization import deserialize_strategy_spec
 from ditto_application.processes.strategy.seed_bootstrap import (
     SeedBootstrapStatus,
     SeedStrategyBootstrap,
 )
 from ditto_strategy.alpha.seeds import SEED_STRATEGY_SPECS
+from ditto_strategy.alpha.spec_deserialization import deserialize_strategy_spec
 from ditto_strategy.alpha.validation import validate_spec_params
 from ditto_strategy.models import StrategySpecRecord
 

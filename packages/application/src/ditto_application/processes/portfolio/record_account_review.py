@@ -7,15 +7,15 @@ from datetime import date
 
 from ditto_portfolio.account_projection import is_consolidated_manual_account_id
 
-from ditto_application.account_review_contracts import (
+from ditto_application.contracts.account_review import (
     AccountPeriodReviewFactory,
     AccountPeriodReviewMaterial,
     AccountPeriodReviewRecorder,
     AccountPeriodReviewView,
     ReviewClock,
 )
+from ditto_application.contracts.research_judgment import ResearchJudgmentReader
 from ditto_application.exceptions import AppCommandError
-from ditto_application.research_judgment_contracts import ResearchJudgmentReader
 
 __all__ = ["RecordAccountPeriodReview", "RecordAccountPeriodReviewRequest"]
 

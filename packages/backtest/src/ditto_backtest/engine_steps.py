@@ -26,6 +26,7 @@ from ditto_strategy.alpha.context import StrategyContext
 from ditto_strategy.alpha.pipeline import StrategyInputBundle, StrategyPipeline
 from loguru import logger
 
+from ditto_backtest.audit import ExecutionAuditCollector
 from ditto_backtest.audit.records import DecisionCoverageRecord
 from ditto_backtest.config import (
     EngineConfig,
@@ -42,7 +43,6 @@ from ditto_backtest.result import (
     EngineResult,
 )
 from ditto_backtest.risk_runtime import BacktestRiskRuntime
-from ditto_backtest.statistics import ExecutionAuditCollector
 from ditto_backtest.steps import (
     AuditStep,
     DailyContinuousRiskStep,

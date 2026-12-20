@@ -2,7 +2,7 @@
 -> Unified 3-Account Ledger (Model/Paper/Manual) -> Review Cockpit -> Portfolio Risk v2.
 
 Runs the real production FastAPI app over isolated Data Layer v2 Parquet partitions,
-Tier 2 SQLite control store, SQLite StrategySpecV3/ScreenerV2/EodSignalV3/NextDayPlan
+Tier 2 SQLite control store, SQLite StrategySpec/ScreenerV2/EodSignalV3/NextDayPlan
 stores, and SQLite Paper/Manual event journals (zero mocks).
 """
 
@@ -22,6 +22,7 @@ from ditto_analysis.research.plans import (
 )
 from ditto_analysis.storage.sqlite.research import SQLiteNextDayPlanStore
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.intraday_cache.protocols import (
     LiveAuctionData,
     LiveAuctionPoint,
@@ -29,12 +30,7 @@ from ditto_data.intraday_cache.protocols import (
     OrderBookLevel,
 )
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import (
-    InstrumentMasterRow,
-    SignalVetoInput,
-    StateControlStore,
-    workstation_research_state_for_root,
-)
+from ditto_data.reference.store import ReferenceStore
 from ditto_execution.paper.session import (
     PaperAutoFollowBinding,
     PaperSession,
@@ -42,8 +38,11 @@ from ditto_execution.paper.session import (
     PaperSessionStatus,
 )
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
+from ditto_execution.signal_vetoes import SignalVetoInput
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_execution.storage.sqlite.signal_vetoes import SQLiteSignalVetoStore
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
@@ -54,27 +53,27 @@ from ditto_portfolio.account_ledger import (
     AccountKind,
     create_account_event,
 )
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.models import (
     AllocationRebalanceBlock,
     AlphaFactorTerm,
     AlphaRankingBlock,
     ExecutionAssumptionsBlock,
     RegimeExitBlock,
     ScreenerFilterRule,
-    StrategySpecV3,
+    StrategySpec,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.screener import (
+from ditto_strategy.specs.screener import (
     ScreenerCandidate,
     ScreenerRunSnapshot,
     ScreenerSpec,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalItemV3,
-    EodSignalPackageV3,
-    SQLiteEodSignalV3Store,
-    SQLiteScreenerV2Store,
-    SQLiteStrategySpecV3Store,
+from ditto_strategy.specs.store import (
+    EodSignalItem,
+    EodSignalPackage,
+    SQLiteEodSignalStore,
+    SQLiteScreenerStore,
+    SQLiteStrategySpecStore,
 )
 
 from tests.system.fixtures.intraday_stub_provider import (
@@ -185,7 +184,7 @@ _IND_CODE = {
 }
 
 
-def _seed_calendar(store: StateControlStore) -> list[date]:
+def _seed_calendar(store: ReferenceStore) -> list[date]:
     days: list[tuple[date, bool]] = []
     open_days: list[date] = []
     cur = date(2025, 11, 3)
@@ -208,7 +207,7 @@ def _limit_rule(board: str) -> tuple[str, float]:
 
 
 def _seed_lake(
-    store: StateControlStore,
+    store: ReferenceStore,
     writer: LakePartitionWriter,
     open_days: list[date],
 ) -> None:
@@ -439,24 +438,24 @@ def _seed_lake(
 
 
 def _seed_strategies_screeners_and_signals(
-    state_root: Path, store: StateControlStore
+    state_root: Path, store: ReferenceStore
 ) -> None:
     del store
     workstation_db = state_root / "workstation/workstation.sqlite"
     pool = SQLitePool(str(workstation_db))
     client = SQLiteClient(pool)
     try:
-        strategy_store = SQLiteStrategySpecV3Store(pool)
+        strategy_store = SQLiteStrategySpecStore(pool)
         strategy_store.init_schema()
-        screener_store = SQLiteScreenerV2Store(pool)
+        screener_store = SQLiteScreenerStore(pool)
         screener_store.init_schema()
-        signal_store = SQLiteEodSignalV3Store(pool)
+        signal_store = SQLiteEodSignalStore(pool)
         signal_store.init_schema()
         plan_store = SQLiteNextDayPlanStore(client)
         plan_store.init_schema()
 
         created_ts = datetime(2026, 5, 25, 8, 0, tzinfo=UTC)
-        live_spec = StrategySpecV3(
+        live_spec = StrategySpec(
             strategy_id="strat-v3-live",
             version=1,
             name="A股动量精选 Live",
@@ -497,7 +496,7 @@ def _seed_strategies_screeners_and_signals(
         )
         strategy_store.save(live_spec)
 
-        draft_spec = StrategySpecV3(
+        draft_spec = StrategySpec(
             strategy_id="strat-v3-draft",
             version=1,
             name="趋势反转观察 Draft",
@@ -737,7 +736,7 @@ def _seed_strategies_screeners_and_signals(
 
         # Wave 2 EOD signals for D_START (waterfall) and D_END (Signals Workbench)
         signal_store.save_package(
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id="pkg-strat-v3-live-2026-06-01",
                 strategy_id="strat-v3-live",
                 strategy_version=1,
@@ -747,7 +746,7 @@ def _seed_strategies_screeners_and_signals(
                 spec_hash=live_spec.spec_hash,
                 created_at=datetime(2026, 6, 1, 15, 30, tzinfo=UTC),
                 items=(
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-2026-06-01-100001",
                         instrument_id=PINGAN_ID,
                         ts_code="000001.SZ",
@@ -759,7 +758,7 @@ def _seed_strategies_screeners_and_signals(
                         reference_price=10.00,
                         industry="银行",
                     ),
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-2026-06-01-100004",
                         instrument_id=VETO_ID,
                         ts_code="600036.SH",
@@ -775,7 +774,7 @@ def _seed_strategies_screeners_and_signals(
             )
         )
         signal_store.save_package(
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id="pkg-strat-v3-live-2026-06-05",
                 strategy_id="strat-v3-live",
                 strategy_version=1,
@@ -785,7 +784,7 @@ def _seed_strategies_screeners_and_signals(
                 spec_hash=live_spec.spec_hash,
                 created_at=datetime(2026, 6, 5, 15, 30, tzinfo=UTC),
                 items=(
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-2026-06-05-100001",
                         instrument_id=PINGAN_ID,
                         ts_code="000001.SZ",
@@ -797,7 +796,7 @@ def _seed_strategies_screeners_and_signals(
                         reference_price=12.00,
                         industry="银行",
                     ),
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-2026-06-05-100003",
                         instrument_id=STAR_ID,
                         ts_code="688001.SH",
@@ -814,7 +813,9 @@ def _seed_strategies_screeners_and_signals(
         )
 
         # Persisted signal veto so the 4-leg waterfall has an explicit Veto leg
-        workstation_research_state_for_root(state_root).record_signal_veto(
+        veto_store = SQLiteSignalVetoStore(pool)
+        veto_store.init_schema()
+        veto_store.record_signal_veto(
             SignalVetoInput(
                 veto_id="veto-2026-06-02-100004",
                 signal_id="sig-2026-06-01-100004",
@@ -1174,11 +1175,12 @@ def _seed_accounts(state_root: Path) -> None:
 def _seed(root: Path) -> None:
     state = root / "state"
     create_fresh_runtime(state)
-    store = StateControlStore(state)
-    writer = LakePartitionWriter(lake_root=state / "lake", control_store=store)
-    open_days = _seed_calendar(store)
-    _seed_lake(store, writer, open_days)
-    _seed_strategies_screeners_and_signals(state, store)
+    ref_store = ReferenceStore(state)
+    catalog_store = LakeCatalogStore(state)
+    writer = LakePartitionWriter(lake_root=state / "lake", catalog_store=catalog_store)
+    open_days = _seed_calendar(ref_store)
+    _seed_lake(ref_store, writer, open_days)
+    _seed_strategies_screeners_and_signals(state, ref_store)
     _seed_accounts(state)
 
 

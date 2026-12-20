@@ -10,6 +10,10 @@ from enum import StrEnum
 from ditto_kernel.identity import (
     InstrumentId as _InstrumentId,
 )
+from ditto_kernel.microstructure import (
+    InstrumentMicrostructure,
+    microstructure_from_rules,
+)
 from ditto_kernel.order import OrderSide
 from ditto_kernel.trading import (
     DEFAULT_COMMISSION_RATE,
@@ -121,6 +125,16 @@ class PreTradeContext:
         if instrument_rules is None:
             return DEFAULT_LOT_SIZE
         return instrument_rules[0].lot_size
+
+    def microstructure_for(self, iid: _InstrumentId) -> InstrumentMicrostructure | None:
+        """从 rules[iid] 派生标的微观交易结构；若规则缺失或 lot_size <= 0 返回 None。"""
+        instrument_rules = self.rules.get(iid)
+        if instrument_rules is None:
+            return None
+        definition, trading_rule, _ = instrument_rules
+        if definition.lot_size <= 0:
+            return None
+        return microstructure_from_rules(definition, trading_rule)
 
     def fee_schedule_for(self, iid: _InstrumentId) -> FeeSchedule:
         """从 rules[iid][2] 获取。"""

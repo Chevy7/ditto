@@ -614,19 +614,44 @@ def test_pre_trade_1r_board_lot_rules_mainboard_vs_star() -> None:
     assert main_res.capped_by_cash is False
     assert main_res.capped_by_weight is False
 
-    # STAR board with raw=349 -> floor(349/200)*200 = 200
+    # STAR board 200+1 rule: raw=349 (>=200) -> 349 shares
     star_res = calculate_pre_trade_1r(
         PreTrade1RRequest(
             total_capital=Decimal("100000"),
             risk_pct=Decimal("0.01"),
             entry_price=Decimal("50.00"),
-            stop_price=Decimal("47.14"),  # risk/sh = 2.86 -> raw = 349 -> 200
+            stop_price=Decimal("47.14"),  # risk/sh = 2.86 -> raw = 349 -> 349
             instrument_code="688981.SH",
         )
     )
     assert star_res.lot_step == 200
     assert star_res.is_star_board is True
-    assert star_res.suggested_shares == 200
+    assert star_res.suggested_shares == 349
+
+    # BSE 100+1 rule: raw=101 (>=100) -> 101 shares; raw=99 (<100) -> 0 shares
+    bse_res = calculate_pre_trade_1r(
+        PreTrade1RRequest(
+            total_capital=Decimal("100000"),
+            risk_pct=Decimal("0.01"),
+            entry_price=Decimal("10.00"),
+            stop_price=Decimal("0.10"),  # risk/sh = 9.90 -> raw = 101 -> 101
+            instrument_code="920001.BJ",
+        )
+    )
+    assert bse_res.lot_step == 100
+    assert bse_res.is_star_board is False
+    assert bse_res.suggested_shares == 101
+
+    bse_zero = calculate_pre_trade_1r(
+        PreTrade1RRequest(
+            total_capital=Decimal("99000"),
+            risk_pct=Decimal("0.01"),  # 990 risk budget
+            entry_price=Decimal("20.00"),
+            stop_price=Decimal("10.00"),  # risk/sh = 10 -> raw = 99 < 100 -> 0
+            instrument_code="920001.BJ",
+        )
+    )
+    assert bse_zero.suggested_shares == 0
 
     # STAR board with raw=166 (< 200) -> 0 shares
     star_zero = calculate_pre_trade_1r(

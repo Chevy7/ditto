@@ -41,12 +41,12 @@ from ditto_kernel.trading import (
     MarketSnapshot,
     TradingRuleSet,
 )
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.models import (
     AllocationRebalanceBlock,
     AlphaRankingBlock,
     ExecutionAssumptionsBlock,
     RegimeExitBlock,
-    StrategySpecV3,
+    StrategySpec,
     UniverseMaskBlock,
 )
 
@@ -361,7 +361,7 @@ def test_wave2_weights_and_vol_use_adj_close_immune_to_stock_split() -> None:
     # Constant +0.5% daily return yields near-zero realized vol
     assert ann_vol < 0.01
 
-    spec = StrategySpecV3(
+    spec = StrategySpec(
         strategy_id="s1",
         name="SplitTest",
         version=1,

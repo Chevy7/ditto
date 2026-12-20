@@ -17,14 +17,16 @@ from ditto_application.processes.execution.backtest_robustness import (
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedScreenConfig,
 )
+from ditto_application.processes.research.factor_lab import (
+    build_preprocess_config,
+    build_tradable_mask_config,
+)
 from fastapi import APIRouter
 
 from ditto_apps.api.errors import NotFoundError, raise_business_error
 from ditto_apps.api.routes._factor_common import (
     raise_factor_validation_error,
     resolve_window_clock,
-    to_mask_config,
-    to_preprocess_config,
 )
 from ditto_apps.models.backtest_robustness import (
     BlockBootstrapRequestBody,
@@ -80,8 +82,8 @@ async def run_rebalance_timing_sensitivity_route(
         instrument_ids=(
             tuple(body.instrument_ids) if body.instrument_ids is not None else None
         ),
-        mask=to_mask_config(body.mask),
-        preprocess=to_preprocess_config(body.preprocess),
+        mask=build_tradable_mask_config(body.mask),
+        preprocess=build_preprocess_config(body.preprocess),
         config=cfg,
         slots=tuple(body.slots),
     )
@@ -157,8 +159,8 @@ async def run_cost_sensitivity_route(
         instrument_ids=(
             tuple(body.instrument_ids) if body.instrument_ids is not None else None
         ),
-        mask=to_mask_config(body.mask),
-        preprocess=to_preprocess_config(body.preprocess),
+        mask=build_tradable_mask_config(body.mask),
+        preprocess=build_preprocess_config(body.preprocess),
         config=cfg,
         multipliers=tuple(float(m) for m in body.multipliers),
     )

@@ -42,8 +42,8 @@ from packages.application.tests.lake_v2_test_support import (
 def _seed_materialization_lake(tmp_path: Path):
     fx = build_lake_fixture(tmp_path)
     days = [date(2026, 1, day) for day in (2, 5, 6, 7)]
-    seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 1, 10))
-    seed_instruments(fx.store, [1], list_dates={1: date(2020, 1, 1)})
+    seed_weekday_calendar(fx.reference_store, date(2026, 1, 1), date(2026, 1, 10))
+    seed_instruments(fx.reference_store, [1], list_dates={1: date(2020, 1, 1)})
     frame = pl.DataFrame(
         {
             "instrument_id": [1] * 4,

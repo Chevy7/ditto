@@ -27,12 +27,12 @@ from ditto_portfolio.portfolio_comparison import (
     PortfolioHoldingInput,
     PortfolioValuationInput,
 )
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.models import (
     AlphaFactorTerm,
     AlphaRankingBlock,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.screener import ScreenerBlockRunner, ScreenerSpec
+from ditto_strategy.specs.screener import ScreenerBlockRunner, ScreenerSpec
 
 from ditto_apps.operations.workstation_performance import PerformanceCase
 

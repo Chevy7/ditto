@@ -111,7 +111,7 @@ class TestTradeIntent:
     """TradeIntent — 交易意图 app 层 DTO."""
 
     def test_construction_with_defaults(self) -> None:
-        from ditto_application.execution_dto import TradeIntent
+        from ditto_application.contracts.execution import TradeIntent
 
         intent = TradeIntent(
             intent_id="intent-1",
@@ -136,7 +136,7 @@ class TestTradeIntent:
         assert intent.status == "pending"
 
     def test_frozen_immutability(self) -> None:
-        from ditto_application.execution_dto import TradeIntent
+        from ditto_application.contracts.execution import TradeIntent
 
         intent = TradeIntent(
             intent_id="intent-1",
@@ -156,7 +156,7 @@ class TestManualExecutionFill:
     """ManualExecutionFill — 人工成交 app 层 DTO."""
 
     def test_construction_with_defaults(self) -> None:
-        from ditto_application.execution_dto import ManualExecutionFill
+        from ditto_application.contracts.execution import ManualExecutionFill
 
         fill = ManualExecutionFill(
             fill_id="fill-1",
@@ -178,7 +178,7 @@ class TestActualPositionSnapshot:
     """ActualPositionSnapshot — 实际持仓快照 app 层 DTO."""
 
     def test_construction(self) -> None:
-        from ditto_application.execution_dto import ActualPositionSnapshot
+        from ditto_application.contracts.execution import ActualPositionSnapshot
 
         snapshot = ActualPositionSnapshot(
             snapshot_id="snap-1",
@@ -206,7 +206,7 @@ class TestDtoRecordMapping:
     """DTO ↔ Record 跨层映射."""
 
     def test_intent_to_record(self) -> None:
-        from ditto_application.execution_dto import TradeIntent, intent_to_record
+        from ditto_application.contracts.execution import TradeIntent, intent_to_record
 
         intent = TradeIntent(
             intent_id="intent-1",
@@ -226,7 +226,7 @@ class TestDtoRecordMapping:
         assert record.delta_weight == 0.2
 
     def test_fill_to_record(self) -> None:
-        from ditto_application.execution_dto import (
+        from ditto_application.contracts.execution import (
             ManualExecutionFill,
             fill_to_record,
         )
@@ -249,7 +249,7 @@ class TestDtoRecordMapping:
         assert record.quantity == 1000
 
     def test_snapshot_to_record(self) -> None:
-        from ditto_application.execution_dto import (
+        from ditto_application.contracts.execution import (
             ActualPositionSnapshot,
             snapshot_to_record,
         )
@@ -273,7 +273,7 @@ class TestDtoRecordMapping:
         assert record.instrument_id == 1
 
     def test_record_to_intent(self) -> None:
-        from ditto_application.execution_dto import record_to_intent
+        from ditto_application.contracts.execution import record_to_intent
         from ditto_execution.models import SignalRecord
 
         record = SignalRecord(
@@ -293,7 +293,7 @@ class TestDtoRecordMapping:
         assert intent.direction == "buy"
 
     def test_record_to_fill(self) -> None:
-        from ditto_application.execution_dto import record_to_fill
+        from ditto_application.contracts.execution import record_to_fill
         from ditto_execution.models import FillRecord
 
         record = FillRecord(
@@ -314,7 +314,7 @@ class TestDtoRecordMapping:
         assert fill.quantity == 1000
 
     def test_record_to_snapshot(self) -> None:
-        from ditto_application.execution_dto import record_to_snapshot
+        from ditto_application.contracts.execution import record_to_snapshot
         from ditto_execution.models import PositionRecord
 
         record = PositionRecord(
@@ -337,7 +337,7 @@ class TestDtoRecordMapping:
 
     def test_roundtrip_intent(self) -> None:
         """DTO → Record → DTO 往返映射保持一致性."""
-        from ditto_application.execution_dto import (
+        from ditto_application.contracts.execution import (
             TradeIntent,
             intent_to_record,
             record_to_intent,
@@ -368,7 +368,7 @@ class TestDtoRecordMapping:
         self,
     ) -> None:
         """Sizing evidence stays in package metadata; intent rows remain compatible."""
-        from ditto_application.execution_dto import (
+        from ditto_application.contracts.execution import (
             TradeIntent,
             intent_to_record,
             record_to_intent,
@@ -405,7 +405,7 @@ class TestDtoRecordMapping:
 
     def test_roundtrip_fill(self) -> None:
         """Fill DTO → Record → DTO 往返映射保持一致性."""
-        from ditto_application.execution_dto import (
+        from ditto_application.contracts.execution import (
             ManualExecutionFill,
             fill_to_record,
             record_to_fill,
@@ -434,7 +434,7 @@ class TestDtoRecordMapping:
 
     def test_roundtrip_snapshot(self) -> None:
         """Snapshot DTO → Record → DTO 往返映射保持一致性."""
-        from ditto_application.execution_dto import (
+        from ditto_application.contracts.execution import (
             ActualPositionSnapshot,
             record_to_snapshot,
             snapshot_to_record,

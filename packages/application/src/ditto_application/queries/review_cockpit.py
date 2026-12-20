@@ -9,14 +9,17 @@ from decimal import Decimal
 from typing import Final, Literal
 
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import (
-    InstrumentMasterRow,
-    StateControlStore,
-    WorkstationResearchStatePort,
-    workstation_research_state_for_root,
+from ditto_data.services.lake_market_lookup import (
+    latest_series_value_on_or_before,
+    load_close_prices_on,
+    load_industry_map,
+    load_market_cap_cny_map,
+    load_raw_close_series,
 )
+from ditto_execution.signal_vetoes import SignalVetoStorePort
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEvent,
@@ -41,35 +44,11 @@ from ditto_portfolio.account_returns import (
     compute_return_series,
 )
 from ditto_risk.portfolio_risk import classify_market_cap_cny
-from ditto_strategy.spec_v3.store import EodSignalV3StorePort, StrategySpecV3StorePort
+from ditto_strategy.specs.store import EodSignalStorePort, StrategySpecStorePort
 
-from ditto_application.account_review_contracts import AccountPeriodReviewReader
-from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market_lookup import (
-    latest_series_value_on_or_before,
-    load_close_prices_on,
-    load_industry_map,
-    load_market_cap_cny_map,
-    load_raw_close_series,
-)
-from ditto_application.next_day_plan_contracts import NextDayPlanReader
-from ditto_application.queries._lake_v2_helpers import shift_date_clamped
-from ditto_application.queries._review_cockpit_attribution import (
-    BrinsonAssemblyContext,
-    ReviewStrategySpecLike,
-    build_multi_period_brinson_inputs,
-    build_multi_period_style_attribution_inputs,
-    build_veto_counterfactual_inputs,
-    compute_rebalancing_model_return,
-    resolve_benchmark_index_code,
-    resolve_veto_policy,
-)
-from ditto_application.queries.portfolio_risk_v2 import (
-    ExposureBarItem,
-    PortfolioRiskOverviewQueryService,
-    PortfolioRiskOverviewView,
-)
-from ditto_application.review_cockpit_contracts import (
+from ditto_application.contracts.account_review import AccountPeriodReviewReader
+from ditto_application.contracts.next_day_plan import NextDayPlanReader
+from ditto_application.contracts.review_cockpit import (
     AppBrinsonReport,
     AppCalendarDayCell,
     AppCalendarFillInput,
@@ -91,6 +70,23 @@ from ditto_application.review_cockpit_contracts import (
     AppTradeReplayInput,
     AppTradeReplayMetrics,
     ReviewCockpitMathPort,
+)
+from ditto_application.exceptions import AppQueryError
+from ditto_application.queries._lake_helpers import shift_date_clamped
+from ditto_application.queries._review_cockpit_attribution import (
+    BrinsonAssemblyContext,
+    ReviewStrategySpecLike,
+    build_multi_period_brinson_inputs,
+    build_multi_period_style_attribution_inputs,
+    build_veto_counterfactual_inputs,
+    compute_rebalancing_model_return,
+    resolve_benchmark_index_code,
+    resolve_veto_policy,
+)
+from ditto_application.queries.portfolio_risk import (
+    ExposureBarItem,
+    PortfolioRiskOverviewQueryService,
+    PortfolioRiskOverviewView,
 )
 
 __all__ = [
@@ -248,7 +244,7 @@ class ReviewCockpitReaders:
 
     plan_reader: NextDayPlanReader
     review_reader: AccountPeriodReviewReader | None = None
-    workstation_state: WorkstationResearchStatePort | None = None
+    veto_store: SignalVetoStorePort | None = None
 
 
 class _ConsolidatedManualRebuilder(AccountLedgerRebuilder):
@@ -300,20 +296,16 @@ class ReviewCockpitQueryService:
         *,
         journal: AccountEventJournalPort,
         lake_query: LakeQueryService,
-        control_store: StateControlStore,
-        signal_store: EodSignalV3StorePort,
+        reference_store: ReferenceReaderPort,
+        signal_store: EodSignalStorePort,
         math_port: ReviewCockpitMathPort,
         readers: ReviewCockpitReaders,
-        strategy_store: StrategySpecV3StorePort | None = None,
+        strategy_store: StrategySpecStorePort | None = None,
     ) -> None:
         self._journal = journal
         self._lake_query = lake_query
-        self._control_store = control_store
-        self._workstation_state: WorkstationResearchStatePort = (
-            readers.workstation_state
-            if readers.workstation_state is not None
-            else workstation_research_state_for_root(control_store.state_root)
-        )
+        self._reference_store = reference_store
+        self._veto_store: SignalVetoStorePort | None = readers.veto_store
         self._signal_store = signal_store
         self._plan_reader = readers.plan_reader
         self._math = math_port
@@ -945,13 +937,17 @@ class ReviewCockpitQueryService:
         veto_policy = resolve_veto_policy(ctx.strategy_spec)
         if is_consolidated_manual_account_id(ctx.account_id):
             target_ids = self._resolve_target_account_ids(ctx.account_id)
-            all_vetoes = self._workstation_state.list_signal_vetoes(
-                start_date=ctx.start_date,
-                end_date=ctx.end_date,
-                strategy_id=ctx.strategy_id,
-                account_id=None,
-                include_unscoped=True,
-                limit=500,
+            all_vetoes = (
+                self._veto_store.list_signal_vetoes(
+                    start_date=ctx.start_date,
+                    end_date=ctx.end_date,
+                    strategy_id=ctx.strategy_id,
+                    account_id=None,
+                    include_unscoped=True,
+                    limit=500,
+                )
+                if self._veto_store is not None
+                else []
             )
             veto_rows = [
                 row
@@ -959,17 +955,23 @@ class ReviewCockpitQueryService:
                 if row.account_id is None or row.account_id in target_ids
             ]
         else:
-            veto_rows = self._workstation_state.list_signal_vetoes(
-                start_date=ctx.start_date,
-                end_date=ctx.end_date,
-                strategy_id=ctx.strategy_id,
-                account_id=ctx.account_id,
-                include_unscoped=True,
+            veto_rows = (
+                self._veto_store.list_signal_vetoes(
+                    start_date=ctx.start_date,
+                    end_date=ctx.end_date,
+                    strategy_id=ctx.strategy_id,
+                    account_id=ctx.account_id,
+                    include_unscoped=True,
+                )
+                if self._veto_store is not None
+                else []
             )
-        inst_meta = {r.instrument_id: r for r in self._control_store.list_instruments()}
+        inst_meta = {
+            r.instrument_id: r for r in self._reference_store.list_instruments()
+        }
         veto_eval = build_veto_counterfactual_inputs(
             veto_rows=veto_rows,
-            control_store=self._control_store,
+            reference_store=self._reference_store,
             lake_query=self._lake_query,
             end_date=ctx.end_date,
             inst_meta=inst_meta,
@@ -1049,7 +1051,9 @@ class ReviewCockpitQueryService:
     ]:
         ind_map = load_industry_map(self._lake_query, ctx.end_date)
         mv_map = load_market_cap_cny_map(self._lake_query, ctx.end_date)
-        inst_meta = {r.instrument_id: r for r in self._control_store.list_instruments()}
+        inst_meta = {
+            r.instrument_id: r for r in self._reference_store.list_instruments()
+        }
         ending_eq = float(ctx.ending_snap.total_value)
         denom = (
             ctx.nav_basis
@@ -1106,7 +1110,7 @@ class ReviewCockpitQueryService:
             effective_visible=ctx.effective_visible,
             rebuilder=rebuilder or self._rebuilder,
             lake_query=self._lake_query,
-            control_store=self._control_store,
+            reference_store=self._reference_store,
             start_date=ctx.start_date,
             end_date=ctx.end_date,
             benchmark_index_code=ctx.benchmark_index_code,
@@ -1148,7 +1152,9 @@ class ReviewCockpitQueryService:
                 ).append(ev)
 
         items: list[PlanDeviationItem] = []
-        inst_meta = {r.instrument_id: r for r in self._control_store.list_instruments()}
+        inst_meta = {
+            r.instrument_id: r for r in self._reference_store.list_instruments()
+        }
         for plan in self._plan_reader.list_recent(limit=200):
             if not (start_date <= plan.observation_date <= end_date):
                 continue
@@ -1393,7 +1399,9 @@ class ReviewCockpitQueryService:
         end_date: date,
         end_prices: dict[InstrumentId, Decimal],
     ) -> tuple[AppTradeReplayMetrics, ...]:
-        inst_meta = {r.instrument_id: r for r in self._control_store.list_instruments()}
+        inst_meta = {
+            r.instrument_id: r for r in self._reference_store.list_instruments()
+        }
         # Key FIFO open lots by (account_id, instrument_id) so ALL_MANUAL never
         # cross-matches sells in Manual-B against opening lots in Manual-A.
         open_lots: dict[tuple[str, int], list[_OpenLot]] = {}
@@ -1505,7 +1513,7 @@ class ReviewCockpitQueryService:
         if not has_mid_flow:
             return None
 
-        cal_days = self._control_store.list_trading_days(start_date, end_date)
+        cal_days = self._reference_store.list_trading_days(start_date, end_date)
         ev_days = {
             date.fromisoformat(ev.trade_date)
             for ev in eff

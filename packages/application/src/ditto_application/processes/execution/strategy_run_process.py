@@ -17,22 +17,22 @@ from typing import Protocol
 
 import orjson
 from ditto_backtest.data_feed import Slice
+from ditto_backtest.lake_provider import (
+    assert_lake_version_usable,
+)
 from ditto_backtest.statistics import BacktestReport
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_strategy.alpha.context import StrategyContext
 from ditto_strategy.alpha.models import TargetPortfolio
 from ditto_strategy.alpha.pipeline import StrategyInputBundle, StrategyPipeline
 from ditto_strategy.alpha.specs import StrategySpec
 from ditto_strategy.alpha.validation import validate_spec_params
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 
 from ditto_application.exceptions import AppProcessError
-from ditto_application.lake_market import LakeMarketReader
-from ditto_application.processes.execution._lake_backtest_provider import (
-    assert_lake_version_usable,
-)
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
     BacktestService,

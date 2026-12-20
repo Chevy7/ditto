@@ -26,6 +26,7 @@ from hashlib import sha256
 from typing import Protocol, cast
 
 import orjson
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_portfolio.account_ledger import AccountLedgerError, ledger_parse_date
 from ditto_portfolio.account_returns import (
     ReturnSeries,
@@ -35,8 +36,11 @@ from ditto_portfolio.account_returns import (
 from ditto_portfolio.errors import PortfolioError
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 
+from ditto_application.contracts.signal_package import (
+    canonical_signal_package_metadata,
+    verify_signal_package_metadata,
+)
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.account_risk import (
     RISK_POLICY_VERSION,
     AccountRiskView,
@@ -56,10 +60,6 @@ from ditto_application.queries.published_valuation import (
     PublishedValuation,
     ValuationBar,
     target_publication_version,
-)
-from ditto_application.signal_package_contract import (
-    canonical_signal_package_metadata,
-    verify_signal_package_metadata,
 )
 
 __all__ = [

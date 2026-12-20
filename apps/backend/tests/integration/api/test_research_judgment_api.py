@@ -23,7 +23,7 @@ from ditto_apps.registry.research_judgment import (
 )
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_strategy.models import StrategySpecRecord
-from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
+from ditto_strategy.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
 from ditto_strategy.storage.sqlite.strategy_spec_store import (

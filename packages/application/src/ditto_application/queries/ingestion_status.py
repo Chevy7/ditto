@@ -1,4 +1,4 @@
-"""摄取状态查询 Facade (Data Layer v2 StateControlStore watermarks & runs)."""
+"""摄取状态查询 Facade (Data Layer v2 LakeCatalogStore watermarks & runs)."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from ditto_data.catalog import (
     default_dataset_metadata,
 )
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
+from ditto_data.services.lake_market import LakeMarketReader
 
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.catalog_source_health import (
     CatalogFreshnessStatus,
     assess_catalog_freshness,
@@ -179,7 +179,7 @@ def summarize_status_by_maturity(
 
 
 class IngestionStatusQueryFacade:
-    """摄取状态查询编排（基于 Tier 2 ``StateControlStore`` watermarks & runs）。"""
+    """摄取状态查询编排（基于 Tier 2 ``LakeCatalogStore`` watermarks & runs）。"""
 
     def __init__(
         self,
@@ -196,7 +196,7 @@ class IngestionStatusQueryFacade:
         """获取各数据集的最新 Lake v2 水位与摄取状态."""
         results: list[DatasetStatus] = []
         dataset_metadata = default_dataset_metadata()
-        store = self._lake_market.control_store
+        store = self._lake_market.catalog_store
         for dataset in datasets:
             metadata = dataset_metadata.get(dataset)
             lake_key = (
@@ -300,7 +300,7 @@ class IngestionStatusQueryFacade:
             if dataset in LAKE_DATASET_SPECS
             else _LEGACY_TO_LAKE_KEY.get(dataset, dataset)
         )
-        runs = self._lake_market.control_store.list_ingestion_runs(
+        runs = self._lake_market.catalog_store.list_ingestion_runs(
             dataset_key=lake_key,
             limit=limit,
         )

@@ -10,6 +10,7 @@ from typing import Any, ClassVar
 import polars as pl
 from ditto_platform.foundation import logger
 
+from ditto_data.errors.persistence import ValidationError
 from ditto_data.quality.quality_types import DQIssue, DQLevel, DQSeverity
 
 __all__ = ["BusinessChecker"]
@@ -37,7 +38,7 @@ _TOKEN_RE = re.compile(
 )
 
 
-class _ExprParseError(ValueError):
+class _ExprParseError(ValidationError):
     """Internal parse error for unsupported L2 YAML expressions."""
 
 

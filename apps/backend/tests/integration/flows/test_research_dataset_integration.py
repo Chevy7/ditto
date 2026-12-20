@@ -22,22 +22,21 @@ from ditto_analysis.research.domain import (
     ResearchSpineSpecRecord,
 )
 from ditto_application.exceptions import AppProcessError, AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.research_dataset import ResearchDatasetBuildProcess
 from ditto_application.queries.historical_universe import HistoricalUniverseSources
 from ditto_application.queries.research import ResearchDatasetQuery
-from ditto_application.research_dataset_inputs import parse_lake_version_id
 from ditto_apps.registry.contexts.bundle import MaterializationBundle
 from ditto_apps.registry.infra.config import ConfigProvider
+from ditto_data.catalog.lake_catalog_store import (
+    IngestionRunInput,
+    LakeCatalogStore,
+)
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market import LakeMarketReader, parse_lake_version_id
 from ditto_data.services.metadata_service import MetadataService
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
 from ditto_data.sources.source import DataSources
-from ditto_data.state.control_store import (
-    IngestionRunInput,
-    InstrumentMasterRow,
-    StateControlStore,
-)
 from ditto_features.derived_types import (
     DerivedRole,
     DerivedSpec,
@@ -53,6 +52,7 @@ from ditto_features.models.derived import (
 )
 from ditto_features.services import DerivedCatalogService
 from ditto_features.services.derived.artifact_reader import DerivedArtifactReader
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLiteClient
 from packages.application.tests.lake_v2_test_support import (
     write_equity_bars,
@@ -99,7 +99,8 @@ def _seed_lake_history(
     source: str | None = None,
 ) -> HistoricalUniverseSources:
     """Seed Tier 2 instruments and Tier 1 bars for a Lake v2 historical universe."""
-    store = container.get(StateControlStore)
+    ref_store = container.get(ReferenceStore)
+    cat_store = container.get(LakeCatalogStore)
     writer = container.get(LakePartitionWriter)
     lake_market = container.get(LakeMarketReader)
     is_etf = asset_kind == "etf"
@@ -120,7 +121,7 @@ def _seed_lake_history(
         )
         for iid in instrument_ids
     ]
-    store.upsert_instruments(rows)
+    ref_store.upsert_instruments(rows)
 
     bar_days = (date(2026, 3, 9), date(2026, 3, 10), date(2026, 3, 11))
     bar_rows: list[dict[str, object]] = []
@@ -144,9 +145,9 @@ def _seed_lake_history(
         write_equity_bars(writer, pl.DataFrame(bar_rows))
 
     if source is not None:
-        wm = store.get_watermark(dataset_key)
+        wm = cat_store.get_watermark(dataset_key)
         assert wm is not None
-        store.record_ingestion_run(
+        cat_store.record_ingestion_run(
             IngestionRunInput(
                 wave=wm.wave,
                 dataset_key=dataset_key,
@@ -170,7 +171,7 @@ def _fail_lake_dataset(container, data_version_id: str) -> None:
     parsed = parse_lake_version_id(data_version_id.removeprefix("canonical:"))
     assert parsed is not None, f"not a Lake v2 version id: {data_version_id!r}"
     dataset_key, _gen = parsed
-    store = container.get(StateControlStore)
+    store = container.get(LakeCatalogStore)
     wm = store.get_watermark(dataset_key)
     assert wm is not None
     store.record_ingestion_run(
@@ -214,12 +215,12 @@ def _invoke_research_build_flow(**kwargs: Any) -> dict[str, Any]:
 
 
 def _seed_calendar(container, dates: list[date]) -> None:
-    store = container.get(StateControlStore)
+    store = container.get(ReferenceStore)
     store.upsert_trading_calendar("SSE", [(day, True) for day in dates])
 
 
 def _seed_universe(container) -> None:
-    store = container.get(StateControlStore)
+    store = container.get(ReferenceStore)
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -1064,7 +1065,7 @@ def test_research_uses_published_calendar_after_live_calendar_changes(research_s
         dataset_id="research.alpha_flow", start="2026-03-10", end="2026-03-11"
     )
     with closing(_make_test_container()) as container:
-        store = container.get(StateControlStore)
+        store = container.get(ReferenceStore)
         store.upsert_trading_calendar("SSE", [(date(2026, 3, 11), False)])
         # Previously saved 2-day snapshot remains immutable and verifiable
         # even after calendar edit.
@@ -1133,7 +1134,7 @@ def test_research_build_does_not_mix_a_new_factor_run_during_spine_read(
 
 def test_research_rejects_incomplete_published_calendar(research_state):
     with closing(_make_test_container()) as container:
-        store = container.get(StateControlStore)
+        store = container.get(ReferenceStore)
         store.upsert_trading_calendar(
             "SSE", [(date(2026, 3, 10), False), (date(2026, 3, 11), False)]
         )

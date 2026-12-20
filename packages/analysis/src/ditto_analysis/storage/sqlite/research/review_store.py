@@ -5,37 +5,25 @@ from __future__ import annotations
 from datetime import date, datetime
 
 import orjson
-from ditto_platform.foundation import SQLiteClient
+from ditto_platform.foundation import SQLiteClient, format_utc_iso
 
 from ditto_analysis.errors import AccountPeriodReviewIntegrityError
 from ditto_analysis.research.reviews import AccountPeriodReview
+from ditto_analysis.storage.sqlite.research.schema import ACCOUNT_PERIOD_REVIEWS_DDL
 
 __all__ = ["SQLiteAccountPeriodReviewStore"]
 
-_CREATE_TABLE = """
-CREATE TABLE IF NOT EXISTS account_period_review (
-    review_id    TEXT PRIMARY KEY,
-    created_at   TEXT NOT NULL,
-    payload_json TEXT NOT NULL
-);
-"""
-
-_CREATE_RECENT_INDEX = (
-    "CREATE INDEX IF NOT EXISTS idx_account_period_review_recent "
-    "ON account_period_review(created_at DESC, review_id DESC);"
-)
-
 _INSERT = """
-INSERT INTO account_period_review (review_id, created_at, payload_json)
+INSERT INTO account_period_reviews (review_id, created_at, payload_json)
 VALUES (?, ?, ?)
 ON CONFLICT(review_id) DO NOTHING
 """
 
-_GET_PAYLOAD = "SELECT payload_json FROM account_period_review WHERE review_id = ?"
+_GET_PAYLOAD = "SELECT payload_json FROM account_period_reviews WHERE review_id = ?"
 
 _LIST_RECENT = """
 SELECT review_id, payload_json
-FROM account_period_review
+FROM account_period_reviews
 ORDER BY created_at DESC, review_id DESC
 LIMIT ?
 """
@@ -91,8 +79,8 @@ class SQLiteAccountPeriodReviewStore:
         self._sqlite_client = sqlite_client
 
     def init_schema(self) -> None:
-        """Create the immutable account_period_review table and query index."""
-        self._sqlite_client.executescript(_CREATE_TABLE + _CREATE_RECENT_INDEX)
+        """Create the immutable account_period_reviews table and query index."""
+        self._sqlite_client.executescript(ACCOUNT_PERIOD_REVIEWS_DDL)
         self._sqlite_client.commit()
 
     def save(self, value: AccountPeriodReview) -> AccountPeriodReview:
@@ -112,7 +100,7 @@ class SQLiteAccountPeriodReviewStore:
             _INSERT,
             (
                 value.review_id,
-                value.created_at.isoformat(),
+                format_utc_iso(value.created_at),
                 encoded,
             ),
         )

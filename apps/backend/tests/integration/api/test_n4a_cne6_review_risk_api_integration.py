@@ -15,8 +15,10 @@ from ditto_apps.api.app_metadata import BuildMetadata
 from ditto_apps.config.runtime import RuntimePaths
 from ditto_apps.openapi_contract import create_openapi_app
 from ditto_apps.registry.container import make_async_app_container
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import (
     Environment,
     ObservabilitySettings,
@@ -109,8 +111,9 @@ def _seed_n4a_reference_and_macro(
 
 def _seed_n4a_lake(state_root: Path) -> list[date]:
     lake_dir = state_root / "lake"
-    store = StateControlStore(state_root)
-    writer = LakePartitionWriter(lake_root=lake_dir, control_store=store)
+    ref_store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
+    writer = LakePartitionWriter(lake_root=lake_dir, catalog_store=cat_store)
 
     # 85 trading days spanning late 2024 into early 2025 for multi-year annual IC matrix
     days: list[date] = []
@@ -119,11 +122,11 @@ def _seed_n4a_lake(state_root: Path) -> list[date]:
         if cur.weekday() < 5:
             days.append(cur)
         cur += timedelta(days=1)
-    store.upsert_trading_calendar("SSE", [(d, True) for d in days])
+    ref_store.upsert_trading_calendar("SSE", [(d, True) for d in days])
 
     n_stocks = 12
     industries = ("银行", "电子", "医药生物")
-    store.upsert_instruments(
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=i,

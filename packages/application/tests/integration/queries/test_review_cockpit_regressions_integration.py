@@ -49,21 +49,8 @@ from ditto_analysis.review_cockpit.trade_replay import (
     detect_ict_fvg,
     detect_swing_points,
 )
-from ditto_application.factor_engine.pipeline import FactorEvaluationRequest
-from ditto_application.next_day_plan_contracts import NextDayPlanView
-from ditto_application.queries.portfolio_risk_v2 import (
-    PortfolioRiskOverviewQueryService,
-)
-from ditto_application.queries.review_cockpit import (
-    ReviewCockpitQueryService,
-    ReviewCockpitReaders,
-    ReviewCockpitView,
-)
-from ditto_application.queries.signals_v2 import (
-    SignalsV2QueryService,
-    Size1RQueryRequest,
-)
-from ditto_application.review_cockpit_contracts import (
+from ditto_application.contracts.next_day_plan import NextDayPlanView
+from ditto_application.contracts.review_cockpit import (
     AppBrinsonBucketAttribution,
     AppBrinsonPeriodInput,
     AppBrinsonReport,
@@ -94,18 +81,30 @@ from ditto_application.review_cockpit_contracts import (
     AppWaterfallLeg,
     AppWaterfallStep,
 )
+from ditto_application.queries.portfolio_risk import (
+    PortfolioRiskOverviewQueryService,
+)
+from ditto_application.queries.review_cockpit import (
+    ReviewCockpitQueryService,
+    ReviewCockpitReaders,
+    ReviewCockpitView,
+)
+from ditto_application.queries.signals import (
+    SignalsQueryFacade,
+    Size1RQueryRequest,
+)
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import (
-    InstrumentMasterRow,
-    SignalVetoInput,
-    StateControlStore,
-    workstation_research_state_for_root,
-)
+from ditto_data.reference.store import ReferenceStore
+from ditto_execution.signal_vetoes import SignalVetoInput
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_execution.storage.sqlite.signal_vetoes import SQLiteSignalVetoStore
+from ditto_features.panel.pipeline import FactorEvaluationRequest
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLitePool
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
@@ -115,20 +114,20 @@ from ditto_portfolio.account_ledger import (
     AccountKind,
     create_account_event,
 )
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.models import (
     AllocationRebalanceBlock,
     AlphaFactorTerm,
     AlphaRankingBlock,
     ExecutionAssumptionsBlock,
     RegimeExitBlock,
-    StrategySpecV3,
+    StrategySpec,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalItemV3,
-    EodSignalPackageV3,
-    SQLiteEodSignalV3Store,
-    SQLiteStrategySpecV3Store,
+from ditto_strategy.specs.store import (
+    EodSignalItem,
+    EodSignalPackage,
+    SQLiteEodSignalStore,
+    SQLiteStrategySpecStore,
 )
 
 _NOW = datetime(2026, 3, 20, 16, 0, tzinfo=UTC)
@@ -645,10 +644,11 @@ class _StubFactorLab:
         return _FakeEvalOut(diagnostics=_FakeDiag(ic_series=pts))
 
 
-def _seed_lake(tmp_path: Path) -> tuple[StateControlStore, LakeQueryService]:
+def _seed_lake(tmp_path: Path) -> tuple[ReferenceStore, LakeQueryService]:
     state_root = tmp_path / "state"
     lake_root = tmp_path / "lake"
-    control = StateControlStore(state_root)
+    control = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
     days = [date(2026, 3, 2) + timedelta(days=i) for i in range(15)]
     control.upsert_trading_calendar("SSE", [(d, True) for d in days])
     control.upsert_instruments(
@@ -675,7 +675,7 @@ def _seed_lake(tmp_path: Path) -> tuple[StateControlStore, LakeQueryService]:
             ),
         ]
     )
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=control)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     eq_rows: list[dict[str, object]] = []
     basic_rows: list[dict[str, object]] = []
     for idx, d in enumerate(days):
@@ -801,8 +801,8 @@ def _seed_lake(tmp_path: Path) -> tuple[StateControlStore, LakeQueryService]:
         ),
     )
     reader = LakePartitionReader(lake_root=lake_root)
-    cache = LakeHotCache(reader=reader, control_store=control)
-    lake_query = LakeQueryService(cache=cache, control_store=control)
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    lake_query = LakeQueryService(cache=cache, reference_store=control)
     return control, lake_query
 
 
@@ -856,7 +856,7 @@ def _make_ev(
 
 def _seed_cockpit_ledger_and_metadata(
     journal: SqliteAccountEventJournal,
-    control: StateControlStore,
+    control: ReferenceStore,
 ) -> tuple[AccountDefinition, NextDayPlan, NextDayPlan, AccountPeriodReview]:
     acct = AccountDefinition(
         account_id="manual-reg",
@@ -1015,7 +1015,7 @@ def _seed_cockpit_ledger_and_metadata(
             ),
         )
     )
-    workstation_research_state_for_root(control.state_root).record_signal_veto(
+    SQLiteSignalVetoStore(control.state_root / "vetoes.sqlite").record_signal_veto(
         SignalVetoInput(
             signal_id="sig-unscoped",
             strategy_id="s1",
@@ -1058,11 +1058,11 @@ def _seed_cockpit_ledger_and_metadata(
 
 
 def _seed_regression_model_strategy(
-    strat_store: SQLiteStrategySpecV3Store,
-    sig_store: SQLiteEodSignalV3Store,
+    strat_store: SQLiteStrategySpecStore,
+    sig_store: SQLiteEodSignalStore,
 ) -> None:
     strat_store.save(
-        StrategySpecV3(
+        StrategySpec(
             strategy_id="s1",
             version=1,
             name="Regression Model",
@@ -1080,7 +1080,7 @@ def _seed_regression_model_strategy(
         )
     )
     sig_store.save_package(
-        EodSignalPackageV3(
+        EodSignalPackage(
             package_id="pkg-s1-2026-03-02",
             strategy_id="s1",
             strategy_version=1,
@@ -1090,7 +1090,7 @@ def _seed_regression_model_strategy(
             spec_hash="strategy-spec-v3:sha256:" + "a" * 64,
             created_at=_NOW,
             items=(
-                EodSignalItemV3(
+                EodSignalItem(
                     signal_id="sig-unscoped",
                     instrument_id=1,
                     ts_code="000001.SZ",
@@ -1136,9 +1136,9 @@ def test_review_cockpit_fifo_pit_reversals_transfers_brinson_and_plans(
     journal = SqliteAccountEventJournal(str(tmp_path / "trading.sqlite"))
     pool = SQLitePool(str(tmp_path / "strat.sqlite"))
     try:
-        strat_store = SQLiteStrategySpecV3Store(pool)
+        strat_store = SQLiteStrategySpecStore(pool)
         strat_store.init_schema()
-        sig_store = SQLiteEodSignalV3Store(pool)
+        sig_store = SQLiteEodSignalStore(pool)
         sig_store.init_schema()
         _seed_regression_model_strategy(strat_store, sig_store)
         acct, pure_obs_plan, manual_plan, saved_review = (
@@ -1147,12 +1147,13 @@ def test_review_cockpit_fifo_pit_reversals_transfers_brinson_and_plans(
         svc = ReviewCockpitQueryService(
             journal=journal,
             lake_query=lake_query,
-            control_store=control,
+            reference_store=control,
             signal_store=sig_store,
             strategy_store=strat_store,
             readers=ReviewCockpitReaders(
                 plan_reader=_MemPlanReader((pure_obs_plan, manual_plan)),
                 review_reader=_MemReviewReader((saved_review,)),
+                veto_store=SQLiteSignalVetoStore(control.state_root / "vetoes.sqlite"),
             ),
             math_port=_DirectMathAdapter(),
         )
@@ -1253,14 +1254,14 @@ def test_risk_overview_and_signals_use_market_valuation_and_asc_ic_sign(
     journal = SqliteAccountEventJournal(str(tmp_path / "trading.sqlite"))
     pool = SQLitePool(str(tmp_path / "strat.sqlite"))
     try:
-        strat_store = SQLiteStrategySpecV3Store(pool)
+        strat_store = SQLiteStrategySpecStore(pool)
         strat_store.init_schema()
-        sig_store = SQLiteEodSignalV3Store(pool)
+        sig_store = SQLiteEodSignalStore(pool)
         sig_store.init_schema()
 
         # Active strategy with direction="asc" small-cap factor
         strat_store.save(
-            StrategySpecV3(
+            StrategySpec(
                 strategy_id="strat-asc",
                 version=1,
                 name="Asc Size",
@@ -1351,7 +1352,7 @@ def test_risk_overview_and_signals_use_market_valuation_and_asc_ic_sign(
         risk_svc = PortfolioRiskOverviewQueryService(
             journal=journal,
             lake_query=lake_query,
-            control_store=control,
+            reference_store=control,
             strategy_store=strat_store,
             math_port=_DirectMathAdapter(),
             factor_lab=stub_lab,
@@ -1378,10 +1379,10 @@ def test_risk_overview_and_signals_use_market_valuation_and_asc_ic_sign(
         assert overview.factor_health[0].rolling_ic_60d == pytest.approx(0.08)
 
         # Signals v2 1R sizing uses live market value (29,500) for SW L1 concentration!
-        sig_svc = SignalsV2QueryService(
+        sig_svc = SignalsQueryFacade(
             strategy_store=strat_store,
             signal_store=sig_store,
-            control_store=control,
+            reference_store=control,
             account_journal=journal,
             lake_query=lake_query,
         )
@@ -1560,7 +1561,7 @@ def test_all_manual_isolates_fifo_handles_transfer_out_and_expands_metadata(
     plan_store = SqliteSignalExecutionPlanStore(client, ensure_schema=True)
     market_store = SqliteMarketWorkspaceStore(client, ensure_schema=True)
     meta_pool = SQLitePool(str(tmp_path / "meta.sqlite"))
-    sig_store = SQLiteEodSignalV3Store(meta_pool)
+    sig_store = SQLiteEodSignalStore(meta_pool)
     sig_store.init_schema()
     try:
         _seed_two_manual_accounts_with_transfer_out(journal)
@@ -1586,7 +1587,8 @@ def test_all_manual_isolates_fifo_handles_transfer_out_and_expands_metadata(
             created_at=_NOW,
             evidence_ids=(f"manual-history:sha256:{'a' * 64}",),
         )
-        workstation_research_state_for_root(control.state_root).record_signal_veto(
+        veto_store = SQLiteSignalVetoStore(control.state_root / "vetoes.sqlite")
+        veto_store.record_signal_veto(
             SignalVetoInput(
                 signal_id="sig-ma-1",
                 strategy_id="strat-1",
@@ -1626,12 +1628,13 @@ def test_all_manual_isolates_fifo_handles_transfer_out_and_expands_metadata(
         cockpit_svc = ReviewCockpitQueryService(
             journal=journal,
             lake_query=lake_query,
-            control_store=control,
+            reference_store=control,
             signal_store=sig_store,
             math_port=_DirectMathAdapter(),
             readers=ReviewCockpitReaders(
                 plan_reader=_MemPlanReader((plan,)),
                 review_reader=_MemReviewReader((review,)),
+                veto_store=veto_store,
             ),
         )
         trades_view = cockpit_svc.list_trades(
@@ -1670,7 +1673,7 @@ def test_all_manual_isolates_fifo_handles_transfer_out_and_expands_metadata(
         # MarketsCalendarService under ALL_MANUAL aggregates holdings & sell plans.
         mkt_cal = MarketsCalendarService(
             lake_query=lake_query,
-            control_store=control,
+            reference_store=control,
             account_journal=journal,
             plan_store=plan_store,
             market_store=market_store,

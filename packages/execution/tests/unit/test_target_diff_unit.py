@@ -523,3 +523,97 @@ def test_buy_below_board_lot_is_deferred_with_reason() -> None:
     assert len(blocked) == 1
     assert blocked[0].reason == "below_board_lot"
     assert blocked[0].intended_quantity == 50
+
+
+def test_star_and_bse_buy_min_qty_enforced_and_step1_allowed() -> None:
+    """STAR (<200 -> blocked, 201 -> ok) and BSE (<100 -> blocked, 101 -> ok)."""
+    star_rules = (
+        InstrumentDefinition(
+            instrument_id=_iid(1),
+            asset_class="stock",
+            exchange="XSHG",
+            currency="CNY",
+            tick_size=0.01,
+            lot_size=1,
+            multiplier=1.0,
+            board_segment="star",
+            lifecycle_state="normal",
+        ),
+        TradingRuleSet(
+            instrument_id=_iid(1),
+            as_of_date="2026-01-05",
+            settlement_cycle=1,
+            fund_settlement_cycle=0,
+            price_limit_pct=0.20,
+            order_types_supported=("market", "limit"),
+            call_auction_sessions=("09:15-09:25",),
+            min_order_quantity=200,
+        ),
+        FeeSchedule(
+            instrument_id=_iid(1),
+            as_of_date="2026-01-05",
+            commission_rate=0.0003,
+            min_commission=5.0,
+            stamp_duty_rate=0.0005,
+            transfer_fee_rate=0.00001,
+        ),
+    )
+    bse_rules = (
+        InstrumentDefinition(
+            instrument_id=_iid(2),
+            asset_class="stock",
+            exchange="XBSE",
+            currency="CNY",
+            tick_size=0.01,
+            lot_size=1,
+            multiplier=1.0,
+            board_segment="bse",
+            lifecycle_state="normal",
+        ),
+        TradingRuleSet(
+            instrument_id=_iid(2),
+            as_of_date="2026-01-05",
+            settlement_cycle=1,
+            fund_settlement_cycle=0,
+            price_limit_pct=0.30,
+            order_types_supported=("market", "limit"),
+            call_auction_sessions=("09:15-09:25",),
+            min_order_quantity=100,
+        ),
+        FeeSchedule(
+            instrument_id=_iid(2),
+            as_of_date="2026-01-05",
+            commission_rate=0.0003,
+            min_commission=5.0,
+            stamp_duty_rate=0.0005,
+            transfer_fee_rate=0.00001,
+        ),
+    )
+
+    # STAR 199 shares -> blocked below_min_buy_qty; BSE 99 shares -> blocked
+    ctx_below = _ctx(
+        target_positions={1: 0.0199, 2: 0.0099},
+        snaps_map={1: _snap(close=10.0), 2: _snap(close=10.0)},
+        rules_map={1: star_rules, 2: bse_rules},
+        nav=100_000.0,
+    )
+    orders_below, blocked_below = compute_diff(ctx_below, _make_order)
+    assert orders_below == []
+    assert {b.instrument_id: b.reason for b in blocked_below} == {
+        _iid(1): "order_quantity_below_dated_minimum",
+        _iid(2): "order_quantity_below_dated_minimum",
+    }
+
+    # STAR 201 shares & BSE 101 shares -> both legal!
+    ctx_valid = _ctx(
+        target_positions={1: 0.0201, 2: 0.0101},
+        snaps_map={1: _snap(close=10.0), 2: _snap(close=10.0)},
+        rules_map={1: star_rules, 2: bse_rules},
+        nav=100_000.0,
+    )
+    orders_valid, blocked_valid = compute_diff(ctx_valid, _make_order)
+    assert blocked_valid == []
+    assert {o.instrument_id: o.quantity for o in orders_valid} == {
+        _iid(1): 201,
+        _iid(2): 101,
+    }

@@ -9,11 +9,13 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore, LakeCommitRecord
 from ditto_data.errors import IdentifierNotFoundError
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.capital_store import CapitalStore
 from ditto_data.services.fundamental_store import FundamentalStore
 from ditto_data.services.market_service import MarketService
@@ -22,16 +24,12 @@ from ditto_data.services.metadata_service import (
     CalendarSessionQuery,
     MetadataService,
 )
-from ditto_data.state.control_store import (
-    InstrumentMasterRow,
-    LakeCommitRecord,
-    StateControlStore,
-)
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLiteClient
 
 
-def _seed_calendar(store: StateControlStore, start: date, end: date) -> None:
+def _seed_calendar(store: ReferenceStore, start: date, end: date) -> None:
     days: list[tuple[date, bool]] = []
     cur = start
     while cur <= end:
@@ -42,17 +40,19 @@ def _seed_calendar(store: StateControlStore, start: date, end: date) -> None:
 
 def _make_lake(
     tmp_path: Path,
-) -> tuple[StateControlStore, LakePartitionWriter, LakeQueryService]:
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store, date(2025, 1, 1), date(2025, 12, 31))
+) -> tuple[ReferenceStore, LakeCatalogStore, LakePartitionWriter, LakeQueryService]:
+    state_root = tmp_path / "state"
+    reference_store = ReferenceStore(state_root)
+    catalog_store = LakeCatalogStore(state_root)
+    _seed_calendar(reference_store, date(2025, 1, 1), date(2025, 12, 31))
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=catalog_store)
     reader = LakePartitionReader(lake_root=lake_root)
     query_svc = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=catalog_store),
+        reference_store=reference_store,
     )
-    return store, writer, query_svc
+    return reference_store, catalog_store, writer, query_svc
 
 
 class _StubLakeQuery:
@@ -83,8 +83,8 @@ class TestFundamentalStoreCoverage:
     def test_clock_resolution_watermark_fallback_and_missing_error(
         self, tmp_path: Path
     ) -> None:
-        store, writer, lake_query = _make_lake(tmp_path)
-        fstore = FundamentalStore(lake_query=lake_query, control_store=store)
+        _, catalog_store, writer, lake_query = _make_lake(tmp_path)
+        fstore = FundamentalStore(lake_query=lake_query, catalog_store=catalog_store)
 
         with pytest.raises(ValueError, match="Cannot resolve QueryClock"):
             fstore.get_financial_raw()
@@ -126,7 +126,7 @@ class TestFundamentalStoreCoverage:
             partition_key="2025",
         )
         # Advance dataset watermark past 2025-04-18 announcement date (T1.8 PRE_OPEN)
-        store.commit_lake_write(
+        catalog_store.commit_lake_write(
             LakeCommitRecord(
                 dataset_key="fin_statements_pit",
                 partition_key="2025",
@@ -234,8 +234,10 @@ class TestCapitalStoreCoverage:
     def test_capital_store_endpoints_watermark_fallback_and_empty_branches(
         self, tmp_path: Path
     ) -> None:
-        store = StateControlStore(tmp_path / "state")
-        _seed_calendar(store, date(2025, 1, 1), date(2025, 12, 31))
+        state_root = tmp_path / "state"
+        reference_store = ReferenceStore(state_root)
+        catalog_store = LakeCatalogStore(state_root)
+        _seed_calendar(reference_store, date(2025, 1, 1), date(2025, 12, 31))
         d1 = date(2025, 5, 6)
         clock = QueryClock.post_close(d1)
 
@@ -277,7 +279,7 @@ class TestCapitalStoreCoverage:
         stub_lake = _StubLakeQuery(stub_frames)
         cstore = CapitalStore(
             lake_query=cast(LakeQueryService, stub_lake),
-            control_store=store,
+            catalog_store=catalog_store,
         )
 
         # Missing watermark + no clock/end raises ValueError
@@ -285,7 +287,7 @@ class TestCapitalStoreCoverage:
             cstore.get_valuation_metrics()
 
         # Commit watermark so clock resolves from watermark
-        store.commit_lake_write(
+        catalog_store.commit_lake_write(
             LakeCommitRecord(
                 dataset_key="eq_valuation_daily",
                 partition_key="2025",
@@ -338,8 +340,10 @@ class TestMarketServiceCoverage:
     def test_market_service_clock_resolution_and_all_endpoints(
         self, tmp_path: Path
     ) -> None:
-        store = StateControlStore(tmp_path / "state")
-        _seed_calendar(store, date(2025, 1, 1), date(2025, 12, 31))
+        state_root = tmp_path / "state"
+        reference_store = ReferenceStore(state_root)
+        catalog_store = LakeCatalogStore(state_root)
+        _seed_calendar(reference_store, date(2025, 1, 1), date(2025, 12, 31))
         d1 = date(2025, 5, 6)
         clock = QueryClock.post_close(d1)
 
@@ -410,7 +414,7 @@ class TestMarketServiceCoverage:
         stub_lake = _StubLakeQuery(stub_frames)
         svc = MarketService(
             lake_query=cast(LakeQueryService, stub_lake),
-            control_store=store,
+            catalog_store=catalog_store,
         )
 
         # Clock resolution: missing watermark & no clock/end raises ValueError
@@ -422,7 +426,7 @@ class TestMarketServiceCoverage:
         assert svc.get_stock_bars(start="2025-05-01", end="2025-05-06").is_empty()
 
         # Clock resolution from watermark
-        store.commit_lake_write(
+        catalog_store.commit_lake_write(
             LakeCommitRecord(
                 dataset_key="eq_limit_hit_daily",
                 partition_key="2025",
@@ -463,7 +467,7 @@ class TestMetadataServiceCoverage:
     """Behavioral coverage for Calendar, Instrument, and Universe facades."""
 
     def test_calendar_session_query_and_facade_boundaries(self, tmp_path: Path) -> None:
-        store = StateControlStore(tmp_path / "state")
+        store = ReferenceStore(tmp_path / "state")
         # Sun 05-04 (closed, no prior open), Mon open, Tue closed, Wed open
         store.upsert_trading_calendar(
             "SSE",
@@ -474,7 +478,7 @@ class TestMetadataServiceCoverage:
                 (date(2025, 5, 7), True),
             ],
         )
-        svc = MetadataService(control_store=store)
+        svc = MetadataService(reference_store=store)
         session_q = CalendarSessionQuery(store)
 
         assert session_q.calendar_status(date(2025, 5, 5)) == "open"
@@ -525,11 +529,11 @@ class TestMetadataServiceCoverage:
     def test_instrument_facade_resolution_st_industries_and_etf_snapshots(
         self, tmp_path: Path
     ) -> None:
-        store = StateControlStore(tmp_path / "state")
+        store = ReferenceStore(tmp_path / "state")
         d1 = date(2025, 5, 6)
 
         # Without sqlite_client, accessing .universe raises RuntimeError
-        bare_svc = MetadataService(control_store=store)
+        bare_svc = MetadataService(reference_store=store)
         with pytest.raises(RuntimeError, match="sqlite_client"):
             _ = bare_svc.universe
         # Without lake_query, find_industries returns empty DF
@@ -670,7 +674,9 @@ class TestMetadataServiceCoverage:
     def test_instrument_facade_st_batch_and_industry_level_variants(
         self, tmp_path: Path
     ) -> None:
-        store = StateControlStore(tmp_path / "state")
+        state_root = tmp_path / "state"
+        store = ReferenceStore(state_root)
+        catalog_store = LakeCatalogStore(state_root)
         d1 = date(2025, 5, 6)
         clock = QueryClock.post_close(d1)
         store.upsert_instruments(
@@ -708,7 +714,8 @@ class TestMetadataServiceCoverage:
             "ref_industry_membership_intervals": pl.DataFrame(),
         }
         lake_svc = MetadataService(
-            control_store=store,
+            reference_store=store,
+            catalog_store=catalog_store,
             lake_query=cast(LakeQueryService, _StubLakeQuery(stub_frames)),
         )
         assert lake_svc.instrument.get_st_status_batch(
@@ -722,7 +729,7 @@ class TestMetadataServiceCoverage:
 
         # find_industries: missing watermark -> empty; watermark + empty frame -> empty
         assert lake_svc.instrument.find_industries().is_empty()
-        store.commit_lake_write(
+        catalog_store.commit_lake_write(
             LakeCommitRecord(
                 dataset_key="ref_industry_membership_intervals",
                 partition_key="all",
@@ -765,8 +772,8 @@ class TestMetadataServiceCoverage:
     def test_universe_facade_crud_constituents_and_rebalances(
         self, tmp_path: Path, sqlite_client: SQLiteClient
     ) -> None:
-        store = StateControlStore(tmp_path / "state")
-        svc = MetadataService(control_store=store, sqlite_client=sqlite_client)
+        store = ReferenceStore(tmp_path / "state")
+        svc = MetadataService(reference_store=store, sqlite_client=sqlite_client)
         uf = svc.universe
 
         uf.create_universe("u_demo", "Demo Universe", description="initial")

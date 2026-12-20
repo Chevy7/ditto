@@ -13,22 +13,23 @@ from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.instrument_risk_profile import (
     InstrumentRiskProfileQueryService,
 )
-from ditto_application.queries.markets_v2 import (
+from ditto_application.queries.markets import (
     CANONICAL_ETF_ASSET_CLASSES,
-    MarketsV2QueryService,
+    MarketsQueryFacade,
 )
 from ditto_application.queries.today_summary import TodaySummaryQueryService
+from ditto_data.catalog.lake_catalog_store import (
+    DQAnomalyInput,
+    LakeCatalogStore,
+)
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import (
-    DQAnomalyInput,
-    InstrumentMasterRow,
-    StateControlStore,
-)
+from ditto_data.reference.store import ReferenceStore
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEvent,
@@ -93,18 +94,19 @@ class _InMemoryAccountJournal:
 
 def _build_lake(
     tmp_path: Path,
-) -> tuple[StateControlStore, LakePartitionWriter, LakeQueryService]:
-    store = StateControlStore(tmp_path / "state")
+) -> tuple[ReferenceStore, LakeCatalogStore, LakePartitionWriter, LakeQueryService]:
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     lake_root = tmp_path / "data" / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    query_svc = LakeQueryService(cache=cache, control_store=store)
-    return store, writer, query_svc
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    query_svc = LakeQueryService(cache=cache, reference_store=ref_store)
+    return ref_store, cat_store, writer, query_svc
 
 
 def _seed_weekdays_calendar(
-    store: StateControlStore,
+    store: ReferenceStore,
     start: date,
     end: date,
 ) -> list[date]:
@@ -266,7 +268,7 @@ def test_empty_lake_returns_data_available_false_without_date_today(
     tmp_path: Path,
 ) -> None:
     """All v2 query services fail closed to data_available=False on empty lake."""
-    store, _writer, lake_query = _build_lake(tmp_path)
+    store, cat_store, _writer, lake_query = _build_lake(tmp_path)
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -280,14 +282,18 @@ def test_empty_lake_returns_data_available_false_without_date_today(
         ]
     )
 
-    today_svc = TodaySummaryQueryService(lake_query=lake_query, control_store=store)
+    today_svc = TodaySummaryQueryService(
+        lake_query=lake_query, reference_store=store, catalog_store=cat_store
+    )
     summary = today_svc.get_summary()
     assert summary.clock is None
     assert summary.data_available is False
     assert summary.market_breadth.valid_count == 0
     assert summary.account_pnl is None
 
-    markets_svc = MarketsV2QueryService(lake_query=lake_query, control_store=store)
+    markets_svc = MarketsQueryFacade(
+        lake_query=lake_query, reference_store=store, catalog_store=cat_store
+    )
     macro = markets_svc.get_macro_quadrants()
     assert macro.clock is None
     assert macro.data_available is False
@@ -302,7 +308,7 @@ def test_empty_lake_returns_data_available_false_without_date_today(
     )
 
     risk_svc = InstrumentRiskProfileQueryService(
-        lake_query=lake_query, control_store=store
+        lake_query=lake_query, reference_store=store, catalog_store=cat_store
     )
     profile = risk_svc.get_risk_profile(100001)
     assert profile.clock is None
@@ -313,7 +319,7 @@ def test_empty_lake_returns_data_available_false_without_date_today(
 
 
 def _seed_today_summary_lake(
-    store: StateControlStore,
+    store: ReferenceStore,
     writer: LakePartitionWriter,
     d1: date,
     d2: date,
@@ -505,14 +511,15 @@ def test_today_summary_390_reconciliation_macro_alerts_and_pit_sentinel(
     tmp_path: Path,
 ) -> None:
     """Verify Today v2 +390 vs +1,390 reconciliation, breadth, macro, and PIT."""
-    store, writer, lake_query = _build_lake(tmp_path)
+    store, cat_store, writer, lake_query = _build_lake(tmp_path)
     d1, d2, d3 = date(2026, 6, 1), date(2026, 6, 2), date(2026, 6, 3)
     _seed_today_summary_lake(store, writer, d1, d2, d3)
 
     journal = _seed_390_account_journal()
     svc = TodaySummaryQueryService(
         lake_query=lake_query,
-        control_store=store,
+        reference_store=store,
+        catalog_store=cat_store,
         account_journal=journal,
     )
 
@@ -563,7 +570,7 @@ def test_markets_macro_quadrants_unit_normalization_and_alfred_vintages(
     tmp_path: Path,
 ) -> None:
     """Verify Q1-Q4 math, Fed liquidity unit normalization, and ALFRED PIT vintages."""
-    store, writer, lake_query = _build_lake(tmp_path)
+    store, cat_store, writer, lake_query = _build_lake(tmp_path)
     _seed_weekdays_calendar(store, date(2026, 4, 1), date(2026, 7, 10))
 
     d1, d2, d3, d4 = (
@@ -748,7 +755,9 @@ def test_markets_macro_quadrants_unit_normalization_and_alfred_vintages(
         ),
     )
 
-    svc = MarketsV2QueryService(lake_query=lake_query, control_store=store)
+    svc = MarketsQueryFacade(
+        lake_query=lake_query, reference_store=store, catalog_store=cat_store
+    )
     quad = svc.get_macro_quadrants(clock=QueryClock.post_close(d3), lookback_years=10)
     assert quad.data_available is True
 
@@ -792,7 +801,7 @@ def test_industry_heatmap_explicit_statuses_and_half_open_membership(
     tmp_path: Path,
 ) -> None:
     """Verify all 5 heatmap statuses, dual metrics, concentration, and half-open PIT."""
-    store, writer, lake_query = _build_lake(tmp_path)
+    store, cat_store, writer, lake_query = _build_lake(tmp_path)
     _seed_weekdays_calendar(store, date(2026, 6, 1), date(2026, 6, 5))
     d2 = date(2026, 6, 2)
 
@@ -892,7 +901,9 @@ def test_industry_heatmap_explicit_statuses_and_half_open_membership(
         partition_key="2026",
     )
 
-    svc = MarketsV2QueryService(lake_query=lake_query, control_store=store)
+    svc = MarketsQueryFacade(
+        lake_query=lake_query, reference_store=store, catalog_store=cat_store
+    )
     hm = svc.get_industry_heatmap(clock=QueryClock.post_close(d2))
     assert hm.data_available is True
     assert hm.trade_date == d2
@@ -932,7 +943,7 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
     tmp_path: Path,
 ) -> None:
     """Verify ETF 6 buckets, slope*R^2, vol, QDII NAV lag, and share T+1 PIT."""
-    store, writer, lake_query = _build_lake(tmp_path)
+    store, cat_store, writer, lake_query = _build_lake(tmp_path)
     open_days = _seed_weekdays_calendar(store, date(2025, 12, 20), date(2026, 6, 15))
     # Pick 65 consecutive open days ending in 2026
     series_days = [d for d in open_days if d >= date(2025, 12, 29)][:65]
@@ -951,7 +962,7 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
                 "SSE",
                 etf_category="broad_equity",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=0,
             ),
             InstrumentMasterRow(
@@ -963,7 +974,7 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
                 "SSE",
                 etf_category="cross_border_qdii",
                 settlement_cycle=0,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=2,
             ),
             InstrumentMasterRow(
@@ -975,7 +986,7 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
                 "SSE",
                 etf_category="gold_commodity",
                 settlement_cycle=0,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=0,
             ),
         ]
@@ -1091,7 +1102,9 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
 
     writer.write_yearly_frame("etf_bars_nav_daily", pl.DataFrame(rows))
 
-    svc = MarketsV2QueryService(lake_query=lake_query, control_store=store)
+    svc = MarketsQueryFacade(
+        lake_query=lake_query, reference_store=store, catalog_store=cat_store
+    )
     rot = svc.get_etf_rotation(clock=QueryClock.post_close(last_day))
     assert rot.data_available is True
     assert tuple(g.asset_class_group for g in rot.groups) == CANONICAL_ETF_ASSET_CLASSES
@@ -1128,7 +1141,7 @@ def test_instrument_risk_profile_pit_and_quarantine_disclosure(
     tmp_path: Path,
 ) -> None:
     """Verify PIT truncation of minefield events, adj quarantine, and QDII NAV lag."""
-    store, writer, lake_query = _build_lake(tmp_path)
+    store, cat_store, writer, lake_query = _build_lake(tmp_path)
     _seed_weekdays_calendar(store, date(2026, 5, 1), date(2026, 7, 15))
     d_cut = date(2026, 6, 5)
     d_future = date(2026, 6, 8)
@@ -1153,7 +1166,7 @@ def test_instrument_risk_profile_pit_and_quarantine_disclosure(
                 "SSE",
                 etf_category="cross_border_qdii",
                 settlement_cycle=0,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=2,
             ),
         ]
@@ -1175,7 +1188,7 @@ def test_instrument_risk_profile_pit_and_quarantine_disclosure(
         ),
         partition_key="2026",
     )
-    store.record_dq_anomaly(
+    cat_store.record_dq_anomaly(
         DQAnomalyInput(
             dataset_key="eq_bars_daily",
             trade_date=d_cut,
@@ -1188,7 +1201,7 @@ def test_instrument_risk_profile_pit_and_quarantine_disclosure(
         )
     )
     # Future anomaly must NOT leak at d_cut
-    store.record_dq_anomaly(
+    cat_store.record_dq_anomaly(
         DQAnomalyInput(
             dataset_key="eq_bars_daily",
             trade_date=d_future,
@@ -1272,7 +1285,9 @@ def test_instrument_risk_profile_pit_and_quarantine_disclosure(
         ),
     )
 
-    svc = InstrumentRiskProfileQueryService(lake_query=lake_query, control_store=store)
+    svc = InstrumentRiskProfileQueryService(
+        lake_query=lake_query, reference_store=store, catalog_store=cat_store
+    )
     prof = svc.get_risk_profile(
         100010, clock=QueryClock.post_close(d_cut), window_days=30
     )
@@ -1371,7 +1386,7 @@ def test_lake_v2_instrument_helpers_delegate_to_control_store() -> None:
     """get_instrument_master / load_instrument_master never open raw sqlite3."""
     from unittest.mock import MagicMock
 
-    from ditto_application.queries._lake_v2_helpers import (
+    from ditto_application.queries._lake_helpers import (
         get_instrument_master,
         load_instrument_master,
     )
@@ -1384,7 +1399,7 @@ def test_lake_v2_instrument_helpers_delegate_to_control_store() -> None:
         asset_class="stock",
         exchange="SZSE",
     )
-    store = MagicMock(spec=StateControlStore)
+    store = MagicMock(spec=ReferenceStore)
     store.get_instrument.return_value = row
     store.list_instruments.return_value = [row]
 
@@ -1406,7 +1421,7 @@ def test_today_pnl_includes_quarantined_and_carries_forward_suspended_closes(
     tmp_path: Path,
 ) -> None:
     """Neither SUSPECT_JUMP nor suspension falls back to average_cost."""
-    store, writer, lake_query = _build_lake(tmp_path)
+    store, cat_store, writer, lake_query = _build_lake(tmp_path)
     d0, d1, d2 = date(2026, 5, 29), date(2026, 6, 1), date(2026, 6, 2)
     _seed_weekdays_calendar(store, date(2026, 5, 25), date(2026, 6, 10))
     store.upsert_instruments(
@@ -1509,7 +1524,8 @@ def test_today_pnl_includes_quarantined_and_carries_forward_suspended_closes(
 
     svc = TodaySummaryQueryService(
         lake_query=lake_query,
-        control_store=store,
+        reference_store=store,
+        catalog_store=cat_store,
         account_journal=journal,
     )
     summary = svc.get_summary(clock=QueryClock.post_close(d2), account_id="acct-susp")
@@ -1531,7 +1547,7 @@ def test_dq_anomalies_enforce_pre_open_phase_undated_exclusion_and_per_instrumen
     tmp_path: Path,
 ) -> None:
     """PRE_OPEN hides same-day anomalies; undated excluded; >500 noise safe."""
-    store, writer, lake_query = _build_lake(tmp_path)
+    store, cat_store, writer, lake_query = _build_lake(tmp_path)
     d1, d2 = date(2026, 6, 4), date(2026, 6, 5)
     _seed_weekdays_calendar(store, date(2026, 6, 1), date(2026, 6, 10))
     store.upsert_instruments(
@@ -1553,7 +1569,7 @@ def test_dq_anomalies_enforce_pre_open_phase_undated_exclusion_and_per_instrumen
     )
 
     # Record d2 dated anomaly + undated anomaly for target 100010 FIRST...
-    store.record_dq_anomaly(
+    cat_store.record_dq_anomaly(
         DQAnomalyInput(
             dataset_key="eq_bars_daily",
             trade_date=d2,
@@ -1565,7 +1581,7 @@ def test_dq_anomalies_enforce_pre_open_phase_undated_exclusion_and_per_instrumen
             disposition="open",
         )
     )
-    store.record_dq_anomaly(
+    cat_store.record_dq_anomaly(
         DQAnomalyInput(
             dataset_key="eq_bars_daily",
             trade_date=None,
@@ -1580,7 +1596,7 @@ def test_dq_anomalies_enforce_pre_open_phase_undated_exclusion_and_per_instrumen
     # ...then insert 505 newer anomalies for another instrument so a global
     # list_dq_anomalies(limit=500) would silently drop 100010's anomalies!
     for idx in range(505):
-        store.record_dq_anomaly(
+        cat_store.record_dq_anomaly(
             DQAnomalyInput(
                 dataset_key="eq_bars_daily",
                 trade_date=d2,
@@ -1593,9 +1609,11 @@ def test_dq_anomalies_enforce_pre_open_phase_undated_exclusion_and_per_instrumen
             )
         )
 
-    today_svc = TodaySummaryQueryService(lake_query=lake_query, control_store=store)
+    today_svc = TodaySummaryQueryService(
+        lake_query=lake_query, reference_store=store, catalog_store=cat_store
+    )
     risk_svc = InstrumentRiskProfileQueryService(
-        lake_query=lake_query, control_store=store
+        lake_query=lake_query, reference_store=store, catalog_store=cat_store
     )
 
     # At PRE_OPEN(d2): d2 anomaly and undated anomaly MUST BOTH be hidden!
@@ -1632,16 +1650,18 @@ def test_today_summary_active_strategy_signals_respect_query_clock(
         StrategySpecRecord,
     )
     from ditto_strategy.runs.models import StrategyRunRecord
-    from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+    from ditto_strategy.services.strategy_artifact_service import (
         StrategyArtifactService,
     )
 
-    store, writer, lake_query = _build_lake(tmp_path)
+    store, cat_store, writer, lake_query = _build_lake(tmp_path)
     d1, d2, d3 = date(2026, 6, 1), date(2026, 6, 2), date(2026, 6, 3)
     _seed_today_summary_lake(store, writer, d1, d2, d3)
 
     # Unwired -> returns () cleanly
-    unwired_svc = TodaySummaryQueryService(lake_query=lake_query, control_store=store)
+    unwired_svc = TodaySummaryQueryService(
+        lake_query=lake_query, reference_store=store, catalog_store=cat_store
+    )
     assert (
         unwired_svc.get_summary(clock=QueryClock.post_close(d2)).active_strategy_signals
         == ()
@@ -1707,7 +1727,8 @@ def test_today_summary_active_strategy_signals_respect_query_clock(
 
     svc = TodaySummaryQueryService(
         lake_query=lake_query,
-        control_store=store,
+        reference_store=store,
+        catalog_store=cat_store,
         strategy_run_store=run_store,
         strategy_artifacts=artifacts,
         strategy_catalog=catalog,
@@ -1736,7 +1757,7 @@ def test_markets_etf_rotation_no_adj_scale_mixing_and_alfred_cn_holiday_vintages
     tmp_path: Path,
 ) -> None:
     """Verify ETF renamed symbols, no mixed adj scale, and ALFRED holidays."""
-    from ditto_application.queries.markets_v2 import (
+    from ditto_application.queries.markets import (
         ETFAssetClassGroup,
         ETFRotationGroupView,
         ETFRotationItemView,
@@ -1747,7 +1768,7 @@ def test_markets_etf_rotation_no_adj_scale_mixing_and_alfred_cn_holiday_vintages
     assert ETFRotationItemView is not None
     assert ETFRotationGroupView is not None
 
-    store, writer, lake_query = _build_lake(tmp_path)
+    store, cat_store, writer, lake_query = _build_lake(tmp_path)
     # Seed CN Golden Week holiday: May 1..May 5 closed, May 6 open!
     all_days: list[tuple[date, bool]] = []
     curr = date(2026, 4, 1)
@@ -1834,7 +1855,9 @@ def test_markets_etf_rotation_no_adj_scale_mixing_and_alfred_cn_holiday_vintages
         ),
     )
 
-    svc = MarketsV2QueryService(lake_query=lake_query, control_store=store)
+    svc = MarketsQueryFacade(
+        lake_query=lake_query, reference_store=store, catalog_store=cat_store
+    )
     rot = svc.get_etf_rotation(clock=QueryClock.post_close(last_etf_day))
     assert isinstance(rot, ETFRotationView)
     item = next(

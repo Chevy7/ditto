@@ -9,15 +9,16 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Final, Literal, Protocol
 
+from ditto_data.catalog.lake_catalog_store import HistoricalDriftRow, LakeCatalogStore
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import (
-    HistoricalDriftRow,
-    InstrumentMasterRow,
-    StateControlStore,
+from ditto_data.services.lake_market_lookup import (
+    latest_series_value_on_or_before,
+    load_raw_close_series,
 )
 from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEvent,
@@ -29,19 +30,12 @@ from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
     resolve_effective_events,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalV3StorePort,
-    StrategySpecV3StorePort,
+from ditto_strategy.specs.store import (
+    EodSignalStorePort,
+    StrategySpecStorePort,
 )
 
-from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market_lookup import (
-    latest_series_value_on_or_before,
-    load_raw_close_series,
-)
-from ditto_application.queries._lake_v2_helpers import shift_date_clamped
-from ditto_application.queries.backtest import BacktestQueryFacade
-from ditto_application.review_cockpit_contracts import (
+from ditto_application.contracts.review_cockpit import (
     AppDataRevisionLogInput,
     AppDriftBlockedOrder,
     AppDriftDailyNavInput,
@@ -51,6 +45,9 @@ from ditto_application.review_cockpit_contracts import (
     IsolatedTrack2Snapshot,
     LiveBacktestDriftMathPort,
 )
+from ditto_application.exceptions import AppQueryError
+from ditto_application.queries._lake_helpers import shift_date_clamped
+from ditto_application.queries.backtest import BacktestQueryFacade
 
 __all__ = [
     "DriftBacktestBackends",
@@ -149,7 +146,7 @@ class DriftBacktestBackends:
 
     isolated_track2_runner: IsolatedTrack2RunnerFn | None = None
     backtest_query: BacktestQueryFacade | None = None
-    signal_store: EodSignalV3StorePort | None = None
+    signal_store: EodSignalStorePort | None = None
 
 
 class LiveBacktestDriftQueryService:
@@ -161,15 +158,16 @@ class LiveBacktestDriftQueryService:
         journal: AccountEventJournalPort,
         paper_store: PaperSessionStorePort,
         lake_query: LakeQueryService,
-        control_store: StateControlStore,
-        strategy_store: StrategySpecV3StorePort,
+        catalog_store: LakeCatalogStore,
+        strategy_store: StrategySpecStorePort,
         drift_math: LiveBacktestDriftMathPort,
         backends: DriftBacktestBackends | None = None,
     ) -> None:
         self._journal = journal
         self._paper_store = paper_store
         self._lake_query = lake_query
-        self._control_store = control_store
+        self._reference_store = lake_query.reference_store
+        self._catalog_store = catalog_store
         self._strategy_store = strategy_store
         self._drift_math = drift_math
         resolved_backends = backends or DriftBacktestBackends()
@@ -268,7 +266,9 @@ class LiveBacktestDriftQueryService:
             ev for ev in all_events if ev.trade_date <= win_end.isoformat()
         )
         effective_events = resolve_effective_events(visible_events)
-        inst_meta = {r.instrument_id: r for r in self._control_store.list_instruments()}
+        inst_meta = {
+            r.instrument_id: r for r in self._reference_store.list_instruments()
+        }
 
         # Build Paper daily NAV curve and initial capital basis
         trading_days = self._resolve_trading_days(win_start, win_end, effective_events)
@@ -425,7 +425,7 @@ class LiveBacktestDriftQueryService:
             meta = inst_meta.get(iid)
             if meta is not None and meta.ts_code:
                 touched_tokens.add(meta.ts_code.upper())
-        raw_drifts = self._control_store.list_drift_logs(limit=5000)
+        raw_drifts = self._catalog_store.list_drift_logs(limit=5000)
 
         def _matches_touched(sample_keys: tuple[str, ...]) -> bool:
             if not sample_keys or not touched_tokens:
@@ -516,7 +516,7 @@ class LiveBacktestDriftQueryService:
 
         resolved_end = end_date
         if resolved_end is None:
-            wm = self._control_store.get_watermark("eq_bars_daily")
+            wm = self._catalog_store.get_watermark("eq_bars_daily")
             wm_date = wm.latest_business_date if wm is not None else None
             candidates = list(all_dates)
             if wm_date is not None:
@@ -541,7 +541,7 @@ class LiveBacktestDriftQueryService:
         win_end: date,
         effective_events: tuple[AccountEvent, ...],
     ) -> list[date]:
-        cal_days = self._control_store.list_trading_days(win_start, win_end)
+        cal_days = self._reference_store.list_trading_days(win_start, win_end)
         if cal_days:
             return list(cal_days)
         ev_days = sorted(
@@ -897,7 +897,7 @@ class LiveBacktestDriftQueryService:
                 if not (start_date <= td_raw <= end_date):
                     continue
                 meta = inst_meta.get(iid)
-                limit_pct = float(getattr(meta, "limit_pct", None) or 0.10)
+                limit_pct = float(getattr(meta, "price_limit_rate", None) or 0.10)
                 if self._is_bar_halt_or_limit(r, cols, close_v, limit_pct):
                     halts.add((td_raw, iid))
         return prices, frozenset(halts)

@@ -12,7 +12,7 @@ import polars as pl
 import pytest
 from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
-from ditto_application.artifact_evidence import ArtifactFileLayout
+from ditto_analysis.storage.sqlite.research import SqliteResearchWorkspaceStore
 from ditto_application.commands.account_ledger import (
     CreateAccountCommand,
     CreateAccountHandler,
@@ -20,8 +20,6 @@ from ditto_application.commands.account_ledger import (
     ManualEventInput,
     RecordManualEventCommand,
 )
-from ditto_application.factor_engine.panel_builder import FactorPanelBuilder
-from ditto_application.factor_engine.pipeline import FactorLabService
 from ditto_application.processes.markets.calendar_workspace import (
     MarketsCalendarService,
 )
@@ -39,51 +37,55 @@ from ditto_application.queries.research import AnalysisResearchMathAdapter
 from ditto_application.queries.run import RunReadModel
 from ditto_apps.openapi_contract import create_openapi_app, iter_api_routes
 from ditto_apps.registry.container import make_async_app_container
+from ditto_apps.registry.infra.workstation_storage import (
+    initialize_workstation_storage,
+)
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
 from ditto_execution.contracts import (
     SignalExecutionPlanRecord,
     SignalPlanFillLegRecord,
 )
-from ditto_execution.di.storage import initialize_execution_storage
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
-from ditto_execution.storage.sqlite.research_workspace import (
-    SqliteResearchWorkspaceStore,
-)
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
+from ditto_features.panel.panel_builder import FactorPanelBuilder
+from ditto_features.panel.pipeline import FactorLabService
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_portfolio.account_ledger import AccountEventType
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
+from ditto_strategy.runs.artifact_evidence import ArtifactFileLayout
 from ditto_strategy.runs.models import StrategyRunRecord
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.services.backtest_artifact_reader import (
+    BacktestArtifactReader,
+)
+from ditto_strategy.services.strategy_artifact_service import (
+    StrategyArtifactService,
+)
+from ditto_strategy.services.strategy_run_service import (
+    StrategyRunLifecycleStore,
+)
+from ditto_strategy.specs.models import (
     AlphaFactorTerm,
     AlphaRankingBlock,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.screener import (
+from ditto_strategy.specs.screener import (
     ScreenerCandidate,
     ScreenerRunSnapshot,
     ScreenerSpec,
     ScreenerTemporalContext,
 )
-from ditto_strategy.spec_v3.store import (
-    SQLiteEodSignalV3Store,
-    SQLiteScreenerV2Store,
-)
-from ditto_strategy.storage.sqlite.services.backtest_artifact_reader import (
-    BacktestArtifactReader,
-)
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
-    StrategyArtifactService,
-)
-from ditto_strategy.storage.sqlite.services.strategy_run_service import (
-    StrategyRunLifecycleStore,
+from ditto_strategy.specs.store import (
+    SQLiteEodSignalStore,
+    SQLiteScreenerStore,
 )
 from ditto_strategy.storage.sqlite.strategy_artifact_store import (
     SQLiteStrategyArtifactReader,
@@ -183,7 +185,7 @@ def _seed_backtest_run(
 
 def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
     trading_pool = SQLitePool(str(tmp_path / "trading.sqlite"))
-    initialize_execution_storage(trading_pool)
+    initialize_workstation_storage(trading_pool)
     t_client = SQLiteClient(trading_pool)
     journal = SqliteAccountEventJournal(t_client, ensure_schema=False)
     plan_store = SqliteSignalExecutionPlanStore(t_client, ensure_schema=False)
@@ -191,9 +193,9 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
     research_store = SqliteResearchWorkspaceStore(t_client, ensure_schema=False)
 
     meta_pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
-    screener_store = SQLiteScreenerV2Store(meta_pool)
+    screener_store = SQLiteScreenerStore(meta_pool)
     screener_store.init_schema()
-    signal_store = SQLiteEodSignalV3Store(meta_pool)
+    signal_store = SQLiteEodSignalStore(meta_pool)
     signal_store.init_schema()
 
     run_writer = SQLiteStrategyRunWriter(meta_pool)
@@ -296,8 +298,10 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
         ],
     )
 
-    control_store = StateControlStore(tmp_path / "state")
-    control_store.upsert_trading_calendar(
+    state_root = tmp_path / "state"
+    ref_store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
+    ref_store.upsert_trading_calendar(
         "SSE",
         [
             (date(2026, 12, 11), True),
@@ -308,7 +312,7 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
             (date(2026, 12, 18), True),
         ],
     )
-    control_store.upsert_instruments(
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=603501,
@@ -334,11 +338,11 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
     )
 
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=control_store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
     lake_query = LakeQueryService(
-        control_store=control_store,
-        cache=LakeHotCache(reader=reader, control_store=control_store),
+        reference_store=ref_store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
     )
     writer.write_partition(
         "corp_dividend_events",
@@ -479,7 +483,7 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
     math_adapter = AnalysisResearchMathAdapter()
     cal_svc = MarketsCalendarService(
         lake_query=lake_query,
-        control_store=control_store,
+        reference_store=ref_store,
         account_journal=journal,
         plan_store=plan_store,
         market_store=market_store,
@@ -490,13 +494,15 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
         plan_store=plan_store,
         screener_store=screener_store,
         signal_store=signal_store,
-        control_store=control_store,
+        catalog_store=cat_store,
         lake_query=lake_query,
         clock_fn=lambda: _NOW,
     )
     factor_lab = FactorLabService(
         panel_builder=FactorPanelBuilder(
-            lake_query=lake_query, control_store=control_store
+            lake_query=lake_query,
+            reference_store=ref_store,
+            catalog_store=cat_store,
         )
     )
     research_ws = ResearchWorkspaceService(
@@ -504,7 +510,7 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
         math_port=math_adapter,
         factor_lab=factor_lab,
         lake_query=lake_query,
-        control_store=control_store,
+        catalog_store=cat_store,
         clock_fn=lambda: _NOW,
     )
     layout = ArtifactFileLayout(artifacts_root)

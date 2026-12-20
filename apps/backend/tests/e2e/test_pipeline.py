@@ -51,7 +51,7 @@ def _make_instrument_id(df: pl.DataFrame) -> pl.DataFrame:
 def pipeline_lake(tmp_path: Path) -> E2ELakeEnv:
     """创建隔离的流水线 Lake v2 环境."""
     env = build_e2e_lake(tmp_path / "pipeline")
-    seed_open_calendar(env.store, date(2024, 1, 1), date(2024, 1, 31))
+    seed_open_calendar(env.reference_store, date(2024, 1, 1), date(2024, 1, 31))
     return env
 
 

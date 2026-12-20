@@ -12,6 +12,8 @@ import ditto_application.processes.materialization.orchestrator as orchestrator_
 import orjson
 import polars as pl
 import pytest
+from ditto_application.config.settings import ResearchExecutionSettings
+from ditto_application.contracts.dataset_inputs import verify_lake_input_version
 from ditto_application.exceptions import AppProcessError, AppQueryError
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
@@ -22,11 +24,9 @@ from ditto_application.processes.materialization.types import (
     InMemoryDerivedInputProvider,
     InputContext,
 )
-from ditto_application.research_dataset_inputs import verify_lake_input_version
-from ditto_application.settings import ResearchExecutionSettings
 from ditto_data.catalog.contracts import DataAssetRef
+from ditto_data.catalog.lake_catalog_store import IngestionRunInput
 from ditto_data.lineage.sqlite_store import SQLiteDataLineage
-from ditto_data.state.control_store import IngestionRunInput
 from ditto_features.derived_types import (
     DerivedRole,
     DerivedSpec,
@@ -541,8 +541,8 @@ class TestDerivedMaterializationOrchestrator:
         catalog_service = _catalog_service(sqlite_client, tmp_path)
         _seed_spec(catalog_service, spec)
         fx = build_lake_fixture(tmp_path)
-        seed_weekday_calendar(fx.store, date(2026, 3, 1), date(2026, 3, 20))
-        seed_instruments(fx.store, [1], list_dates={1: date(2020, 1, 1)})
+        seed_weekday_calendar(fx.reference_store, date(2026, 3, 1), date(2026, 3, 20))
+        seed_instruments(fx.reference_store, [1], list_dates={1: date(2020, 1, 1)})
         write_equity_bars(
             fx.writer,
             pl.DataFrame(
@@ -649,8 +649,8 @@ class TestDerivedMaterializationOrchestrator:
         _seed_spec(catalog_service, spec)
         lineage = SQLiteDataLineage(sqlite_client)
         fx = build_lake_fixture(tmp_path)
-        seed_weekday_calendar(fx.store, date(2026, 3, 1), date(2026, 3, 20))
-        seed_instruments(fx.store, [1], list_dates={1: date(2020, 1, 1)})
+        seed_weekday_calendar(fx.reference_store, date(2026, 3, 1), date(2026, 3, 20))
+        seed_instruments(fx.reference_store, [1], list_dates={1: date(2020, 1, 1)})
         write_equity_bars(
             fx.writer,
             pl.DataFrame(
@@ -742,9 +742,11 @@ class TestDerivedMaterializationOrchestrator:
         _seed_spec(catalog_service, upstream)
         _seed_spec(catalog_service, downstream)
         fx = build_lake_fixture(tmp_path)
-        seed_weekday_calendar(fx.store, date(2026, 3, 1), date(2026, 3, 20))
+        seed_weekday_calendar(fx.reference_store, date(2026, 3, 1), date(2026, 3, 20))
         seed_instruments(
-            fx.store, [1, 2], list_dates={1: date(2020, 1, 1), 2: date(2020, 1, 1)}
+            fx.reference_store,
+            [1, 2],
+            list_dates={1: date(2020, 1, 1), 2: date(2020, 1, 1)},
         )
         write_equity_bars(fx.writer, _input_frame())
         data_version_id = fx.lake_market.version_id("eq_bars_daily")
@@ -1827,9 +1829,9 @@ def test_incremental_preserves_history_and_checks_every_input_identity(
 
 
 def _fail_lake_dataset(fx: LakeV2Fixture, dataset_key: str = "eq_bars_daily") -> None:
-    wm = fx.store.get_watermark(dataset_key)
+    wm = fx.catalog_store.get_watermark(dataset_key)
     assert wm is not None
-    fx.store.record_ingestion_run(
+    fx.catalog_store.record_ingestion_run(
         IngestionRunInput(
             wave=wm.wave,
             dataset_key=dataset_key,
@@ -1844,9 +1846,9 @@ def _fail_lake_dataset(fx: LakeV2Fixture, dataset_key: str = "eq_bars_daily") ->
 def _restore_lake_dataset(
     fx: LakeV2Fixture, dataset_key: str = "eq_bars_daily"
 ) -> None:
-    wm = fx.store.get_watermark(dataset_key)
+    wm = fx.catalog_store.get_watermark(dataset_key)
     assert wm is not None
-    fx.store.record_ingestion_run(
+    fx.catalog_store.record_ingestion_run(
         IngestionRunInput(
             wave=wm.wave,
             dataset_key=dataset_key,
@@ -1896,10 +1898,12 @@ def _lake_materializer(
     max_day = frame["trade_date"].max()
     assert isinstance(min_day, date)
     assert isinstance(max_day, date)
-    seed_weekday_calendar(fx.store, date(2026, 1, 1), max(max_day, date(2026, 1, 10)))
+    seed_weekday_calendar(
+        fx.reference_store, date(2026, 1, 1), max(max_day, date(2026, 1, 10))
+    )
     iids = sorted(int(v) for v in frame["instrument_id"].unique().to_list())
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         iids,
         asset_class="stock",
         list_dates=list_dates or {iid: date(2026, 1, 2) for iid in iids},

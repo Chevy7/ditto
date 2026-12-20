@@ -10,7 +10,6 @@ from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
-from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders.runtime_builder import (
     PublishedStrategyRuntime,
     StrategyRuntimeBuilder,
@@ -32,7 +31,8 @@ from ditto_strategy.alpha.parameters import canonical_parameter_hash
 from ditto_strategy.alpha.pipeline import StrategyPipeline
 from ditto_strategy.alpha.specs import StrategySpec
 from ditto_strategy.models import ArtifactKind, StrategySpecRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.runs.artifact_evidence import ArtifactFileLayout
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 from ditto_strategy.storage.sqlite.strategy_artifact_store import (
@@ -148,16 +148,18 @@ def _seed_backtest_lake(
     name: str = "bt_lake",
 ) -> LakeV2Fixture:
     fx = build_lake_fixture(tmp_path, name=name)
-    open_days = seed_weekday_calendar(fx.store, date(2025, 7, 1), date(2026, 3, 1))
+    open_days = seed_weekday_calendar(
+        fx.reference_store, date(2025, 7, 1), date(2026, 3, 1)
+    )
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [1_000_001, 1_000_002],
         asset_class="stock",
         list_dates={1_000_001: date(2015, 1, 1), 1_000_002: date(2015, 1, 1)},
         ts_codes={1_000_001: "000001.SZ", 1_000_002: "600000.SH"},
     )
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [3_000_300],
         asset_class="index",
         list_dates={3_000_300: date(2005, 1, 1)},

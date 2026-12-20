@@ -527,24 +527,32 @@ def test_real_manifest_tasks_pin_three_skills_base_and_patches_apply_cleanly(
         rev = task["base_commit"]
         assert len(rev) == 40
         assert all(c in "0123456789abcdef" for c in rev)
-        if not EV._git_commit_exists(REPO_ROOT, rev):
-            # Shallow CI checkout (e.g. fetch-depth: 1) lacks historical base_commit
-            rev = "HEAD"
+        has_pinned_base = EV._git_commit_exists(REPO_ROOT, rev)
+        skill_rev = rev if has_pinned_base else "HEAD"
         for skill_path in expected_skills:
-            assert EV._git_path_exists(REPO_ROOT, rev, skill_path), (
-                f"{task['id']} base_commit {rev} missing {skill_path}"
+            assert EV._git_path_exists(REPO_ROOT, skill_rev, skill_path), (
+                f"{task['id']} base_commit {skill_rev} missing {skill_path}"
             )
         patch_file = EV._patch_path(EV.DEFAULT_MANIFEST, task)
         assert patch_file.is_file()
-        # Extract only files touched by fault_patch and test apply/reverse
+        patch_lines = patch_file.read_text(encoding="utf-8").splitlines()
+        # Extract only files touched by fault_patch and validate unified diff headers
         touched = sorted(
             {
                 ln.removeprefix("--- a/").strip()
-                for ln in patch_file.read_text(encoding="utf-8").splitlines()
+                for ln in patch_lines
                 if ln.startswith("--- a/")
             }
         )
         assert touched, f"{task['id']} patch touches no files"
+        assert any(ln.startswith("@@ ") for ln in patch_lines), (
+            f"{task['id']} patch has no unified diff hunks"
+        )
+        if not has_pinned_base:
+            # Shallow CI checkout (e.g. fetch-depth: 1) lacks the pinned historical
+            # base_commit; historical fault patches are defined against base_commit
+            # and must not be forced onto refactored/repatriated HEAD paths.
+            continue
         stage = tmp_path / task["id"]
         stage.mkdir()
         for rel in touched:

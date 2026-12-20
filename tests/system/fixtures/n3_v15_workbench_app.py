@@ -18,14 +18,18 @@ from pathlib import Path
 
 import orjson
 import polars as pl
+from ditto_analysis.storage.sqlite.research import SqliteResearchWorkspaceStore
+from ditto_analysis.workspace import ResearchStudyDraftRecord
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
+from ditto_apps.registry.infra.workstation_storage import (
+    initialize_workstation_storage,
+)
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_execution.contracts import (
-    ResearchStudyDraftRecord,
     SignalExecutionPlanRecord,
 )
-from ditto_execution.di.storage import initialize_execution_storage
 from ditto_execution.paper.session import (
     PaperAutoFollowBinding,
     PaperSession,
@@ -34,11 +38,9 @@ from ditto_execution.paper.session import (
 )
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
-from ditto_execution.storage.sqlite.research_workspace import (
-    SqliteResearchWorkspaceStore,
-)
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
@@ -51,26 +53,26 @@ from ditto_portfolio.account_ledger import (
 )
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.runs.models import StrategyRunRecord
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.models import (
     AllocationRebalanceBlock,
     AlphaFactorTerm,
     AlphaRankingBlock,
     ExecutionAssumptionsBlock,
     RegimeExitBlock,
-    StrategySpecV3,
+    StrategySpec,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.screener import (
+from ditto_strategy.specs.screener import (
     ScreenerCandidate,
     ScreenerRunSnapshot,
     ScreenerSpec,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalItemV3,
-    EodSignalPackageV3,
-    SQLiteEodSignalV3Store,
-    SQLiteScreenerV2Store,
-    SQLiteStrategySpecV3Store,
+from ditto_strategy.specs.store import (
+    EodSignalItem,
+    EodSignalPackage,
+    SQLiteEodSignalStore,
+    SQLiteScreenerStore,
+    SQLiteStrategySpecStore,
 )
 from ditto_strategy.storage.sqlite.strategy_artifact_store import (
     SQLiteStrategyArtifactWriter,
@@ -177,7 +179,7 @@ _STOCKS: tuple[tuple[int, str, str, str, str, str, str, float, float], ...] = (
 _IND_CODE = {"银行": "801780.SI", "食品饮料": "801120.SI", "电子": "801080.SI"}
 
 
-def _seed_calendar(store: StateControlStore) -> list[date]:
+def _seed_calendar(store: ReferenceStore) -> list[date]:
     days: list[tuple[date, bool]] = []
     open_days: list[date] = []
     cur = date(2025, 11, 3)
@@ -205,7 +207,7 @@ def _write_yearly(
 
 
 def _seed_lake(
-    store: StateControlStore,
+    store: ReferenceStore,
     writer: LakePartitionWriter,
     open_days: list[date],
 ) -> list[date]:
@@ -724,10 +726,10 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
     meta_pool = SQLitePool(str(state_root / "workstation/workstation.sqlite"))
     try:
         now = datetime(2026, 6, 5, 8, 0, tzinfo=UTC)
-        strat_store = SQLiteStrategySpecV3Store(meta_pool)
+        strat_store = SQLiteStrategySpecStore(meta_pool)
         strat_store.init_schema()
         strat_store.save(
-            StrategySpecV3(
+            StrategySpec(
                 strategy_id="strat-n3-alpha",
                 version=1,
                 name="V15 核心质量动量策略",
@@ -768,7 +770,7 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
         )
 
         # Screener v2 with K1=10 / K2=30 crossings (600519 & 300750).
-        scr_store = SQLiteScreenerV2Store(meta_pool)
+        scr_store = SQLiteScreenerStore(meta_pool)
         scr_store.init_schema()
         scr_spec = ScreenerSpec(
             screener_id="scr-n3-mom",
@@ -878,10 +880,10 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
         # 1) Pre-window package (2026-05-29 -> 2026-06-01) so Review 3-track
         #    ExecutionAlphaWaterfall has a valid Model comparator over 2026-06-01..05.
         # 2) D_END package: SELL 600519 (700sh) + BUY 688981 (200sh 1R).
-        sig_store = SQLiteEodSignalV3Store(meta_pool)
+        sig_store = SQLiteEodSignalStore(meta_pool)
         sig_store.init_schema()
         sig_store.save_package(
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id="pkg-n3-d-start",
                 strategy_id="strat-n3-alpha",
                 strategy_version=1,
@@ -891,7 +893,7 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
                 spec_hash="n3-alpha-v1-hash",
                 created_at=now,
                 items=(
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-n3-start-maotai",
                         instrument_id=MAOTAI_ID,
                         ts_code="600519.SH",
@@ -906,7 +908,7 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
                         has_recent_unlock_30d=False,
                         industry="食品饮料",
                     ),
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-n3-start-catl",
                         instrument_id=CATL_ID,
                         ts_code="300750.SZ",
@@ -925,7 +927,7 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
             )
         )
         sig_store.save_package(
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id="pkg-n3-d-end",
                 strategy_id="strat-n3-alpha",
                 strategy_version=1,
@@ -935,7 +937,7 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
                 spec_hash="n3-alpha-v1-hash",
                 created_at=now,
                 items=(
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-n3-exit-700",
                         instrument_id=MAOTAI_ID,
                         ts_code="600519.SH",
@@ -950,7 +952,7 @@ def _seed_strategies_screeners_and_signals(state_root: Path) -> None:
                         has_recent_unlock_30d=False,
                         industry="食品饮料",
                     ),
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-n3-buy-smic",
                         instrument_id=SMIC_ID,
                         ts_code="688981.SH",
@@ -976,7 +978,7 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
     trading_db = state_root / "workstation/workstation.sqlite"
     trading_db.parent.mkdir(parents=True, exist_ok=True)
     pool = SQLitePool(str(trading_db))
-    initialize_execution_storage(pool)
+    initialize_workstation_storage(pool)
     pool.close_all()
 
     now = datetime(2026, 6, 5, 9, 0, tzinfo=UTC)
@@ -1223,10 +1225,11 @@ def _seed_trading_and_research_sqlite(state_root: Path) -> None:
 def _seed(root: Path) -> None:
     state = root / "state"
     create_fresh_runtime(state)
-    store = StateControlStore(state)
-    writer = LakePartitionWriter(lake_root=state / "lake", control_store=store)
-    open_days = _seed_calendar(store)
-    active_days = _seed_lake(store, writer, open_days)
+    ref_store = ReferenceStore(state)
+    catalog_store = LakeCatalogStore(state)
+    writer = LakePartitionWriter(lake_root=state / "lake", catalog_store=catalog_store)
+    open_days = _seed_calendar(ref_store)
+    active_days = _seed_lake(ref_store, writer, open_days)
     _seed_strategies_screeners_and_signals(state)
     _seed_backtest_runs(state, active_days, root / "artifacts")
     _seed_trading_and_research_sqlite(state)

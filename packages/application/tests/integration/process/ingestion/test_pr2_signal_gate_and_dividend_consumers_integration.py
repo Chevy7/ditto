@@ -8,40 +8,45 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from ditto_application.data_lake_waves import WAVE_DEFINITIONS
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.alerts.evaluators import (
     evaluate_upcoming_corporate_events_3d,
-)
-from ditto_application.processes.execution._lake_backtest_provider import (
-    load_lake_cash_dividends,
-)
-from ditto_application.processes.ingestion.signal_gate import (
-    evaluate_cross_wave_signal_gate,
-    extract_strategy_dsl_datasets,
-)
-from ditto_application.processes.ingestion.wave_scheduler import (
-    DataLakeWaveScheduler,
-    WaveSchedulerHooks,
-    WaveTaskPayload,
 )
 from ditto_application.processes.markets.calendar_workspace import (
     MarketsCalendarService,
 )
 from ditto_application.queries.fundamental import FundamentalQueryFacade
+from ditto_backtest.lake_provider import (
+    load_lake_cash_dividends,
+)
+from ditto_data.catalog.lake_catalog_store import (
+    IngestionRunInput,
+    LakeCatalogStore,
+)
+from ditto_data.ingestion.signal_gate import (
+    evaluate_cross_wave_signal_gate,
+    extract_strategy_dsl_datasets,
+)
+from ditto_data.ingestion.wave_scheduler import (
+    DataLakeWaveScheduler,
+    WaveSchedulerHooks,
+    WaveTaskPayload,
+)
+from ditto_data.ingestion.waves import WAVE_DEFINITIONS
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.fundamental_store import FundamentalStore
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
-from ditto_execution.di.storage import initialize_execution_storage
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
+from ditto_execution.storage.sqlite.schema import EXECUTION_V6_DDL
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
 from ditto_kernel import InstrumentId
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation.db.sqlite_pool import SQLitePool
 from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
 from ditto_portfolio.account_ledger import (
@@ -53,20 +58,20 @@ from ditto_portfolio.account_ledger import (
     FlowPosition,
     create_account_event,
 )
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.models import (
     AlphaFactorTerm,
     AlphaRankingBlock,
-    StrategySpecV3,
+    StrategySpec,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalItemV3,
-    EodSignalPackageV3,
-    SQLiteEodSignalV3Store,
+from ditto_strategy.specs.store import (
+    EodSignalItem,
+    EodSignalPackage,
+    SQLiteEodSignalStore,
 )
 
 
-def _seed_calendar(store: StateControlStore, start: date, end: date) -> None:
+def _seed_calendar(store: ReferenceStore, start: date, end: date) -> None:
     days: list[tuple[date, bool]] = []
     cur = start
     while cur <= end:
@@ -75,7 +80,7 @@ def _seed_calendar(store: StateControlStore, start: date, end: date) -> None:
     store.upsert_trading_calendar("SSE", days)
 
 
-def _seed_stock(store: StateControlStore, iid: int, ts_code: str) -> None:
+def _seed_stock(store: ReferenceStore, iid: int, ts_code: str) -> None:
     store.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -176,9 +181,10 @@ def test_b20_empty_master_and_open_day_zero_rows_never_succeed(
     tmp_path: Path,
 ) -> None:
     """B20: empty master or 0-row open-day daily table becomes empty_suspect."""
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store, date(2026, 6, 1), date(2026, 6, 30))
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    _seed_calendar(ref_store, date(2026, 6, 1), date(2026, 6, 30))
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=tmp_path / "lake")
 
     empty_limit = pl.DataFrame(
@@ -189,7 +195,8 @@ def test_b20_empty_master_and_open_day_zero_rows_never_succeed(
         }
     )
     scheduler = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={
@@ -211,7 +218,7 @@ def test_b20_empty_master_and_open_day_zero_rows_never_succeed(
     assert "empty_instrument_master" in r1.error_message
 
     # 2. Seed instrument_master -> still empty_suspect on open trading day!
-    _seed_stock(store, 1, "000001.SZ")
+    _seed_stock(ref_store, 1, "000001.SZ")
     r2 = scheduler.run_single_dataset(
         "eq_margin_daily", target_date=date(2026, 6, 5), wave="wave4"
     )
@@ -235,10 +242,11 @@ def test_cross_wave_tier1_blocks_tier2_degrades_wave3_recovers_wave4_never_trigg
     assert WAVE_DEFINITIONS["wave4"].triggers_eod_signal is False
     assert WAVE_DEFINITIONS["wave4"].can_recover_eod_signal is False
 
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store, date(2026, 6, 1), date(2026, 6, 30))
-    _seed_stock(store, 1, "000001.SZ")
-    store.upsert_instruments(
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    _seed_calendar(ref_store, date(2026, 6, 1), date(2026, 6, 30))
+    _seed_stock(ref_store, 1, "000001.SZ")
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=2,
@@ -252,7 +260,7 @@ def test_cross_wave_tier1_blocks_tier2_degrades_wave3_recovers_wave4_never_trigg
             )
         ]
     )
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=tmp_path / "lake")
 
     target = date(2026, 6, 5)
@@ -274,7 +282,8 @@ def test_cross_wave_tier1_blocks_tier2_degrades_wave3_recovers_wave4_never_trigg
         return WaveTaskPayload(frame=pl.DataFrame(), partition_key="all")
 
     scheduler = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={
@@ -323,7 +332,7 @@ def test_cross_wave_tier1_blocks_tier2_degrades_wave3_recovers_wave4_never_trigg
     assert "corp_dividend_events" in signals_emitted[0][1]
     assert len(tier2_alerts) == 1
     assert "corp_dividend_events" in tier2_alerts[0][1]
-    anomalies = store.list_dq_anomalies(dataset_key="eod_signal", limit=10)
+    anomalies = cat_store.list_dq_anomalies(dataset_key="eod_signal", limit=10)
     assert any(a.rule_code == "EOD_SIGNAL_TIER2_DEGRADED" for a in anomalies)
 
     # 4. Re-running Wave 3 on the same date MUST NOT re-trigger EOD signal (idempotent)!
@@ -344,7 +353,7 @@ def test_active_strategy_dsl_dependency_promotes_dataset_to_tier1_and_persists_d
 ) -> None:
     """Active strategy DSL expressions dynamically promote datasets to Tier 1."""
     now = datetime(2026, 6, 1, 9, 0, tzinfo=UTC)
-    spec = StrategySpecV3(
+    spec = StrategySpec(
         strategy_id="strat-flow",
         version=1,
         name="Moneyflow + Margin",
@@ -370,11 +379,11 @@ def test_active_strategy_dsl_dependency_promotes_dataset_to_tier1_and_persists_d
     deps = extract_strategy_dsl_datasets([spec])
     assert {"eq_moneyflow_daily", "corp_equity_pledge_weekly"}.issubset(deps)
 
-    # Verify EodSignalPackageV3 persists and round-trips degraded_datasets in SQLite.
+    # Verify EodSignalPackage persists and round-trips degraded_datasets in SQLite.
     pool = SQLitePool(str(tmp_path / "workstation.sqlite"))
-    sig_store = SQLiteEodSignalV3Store(pool)
+    sig_store = SQLiteEodSignalStore(pool)
     sig_store.init_schema()
-    pkg = EodSignalPackageV3(
+    pkg = EodSignalPackage(
         package_id="pkg-1",
         strategy_id="strat-flow",
         strategy_version=1,
@@ -384,7 +393,7 @@ def test_active_strategy_dsl_dependency_promotes_dataset_to_tier1_and_persists_d
         spec_hash="hash-1",
         created_at=now,
         items=(
-            EodSignalItemV3(
+            EodSignalItem(
                 signal_id="sig-1",
                 instrument_id=1,
                 ts_code="000001.SZ",
@@ -409,14 +418,16 @@ def test_wave1_master_refresh_hook_and_weekly_reconcile_isolation(
     tmp_path: Path,
 ) -> None:
     """Wave 1 refreshes master/aliases (fail-closed if empty); weekly isolated."""
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store, date(2026, 6, 1), date(2026, 6, 30))
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    _seed_calendar(ref_store, date(2026, 6, 1), date(2026, 6, 30))
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=tmp_path / "lake")
 
     # 1. Empty master + failing refresh -> aborts Wave 1 fail-closed!
     abort_sched = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={
@@ -436,10 +447,10 @@ def test_wave1_master_refresh_hook_and_weekly_reconcile_isolation(
     assert aborted.outcomes == ()
 
     # 2. Seed master -> failing refresh records DQ anomaly and continues Wave 1!
-    _seed_stock(store, 1, "000001.SZ")
+    _seed_stock(ref_store, 1, "000001.SZ")
     cont = abort_sched.run_wave("wave1", target_date=date(2026, 6, 5))
     assert "eq_bars_daily" not in cont.failed_datasets
-    anomalies = store.list_dq_anomalies(dataset_key="instrument_master", limit=10)
+    anomalies = cat_store.list_dq_anomalies(dataset_key="instrument_master", limit=10)
     assert any(a.rule_code == "MASTER_REFRESH_FAILED" for a in anomalies)
 
     # 3. Weekly reconcile exception is isolated and never crashes weekly wave.
@@ -450,7 +461,8 @@ def test_wave1_master_refresh_hook_and_weekly_reconcile_isolation(
         raise RuntimeError("eltdx offline")
 
     weekly_sched = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={},
@@ -465,18 +477,21 @@ def test_d7_unified_dividend_consumers_and_raw_annotated_inspection(
     tmp_path: Path,
 ) -> None:
     """D7: Backtest, Alerts, Calendar all resolve Shenhua [0.46,2.51,2.97] -> 2.97."""
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store, date(2017, 3, 1), date(2017, 7, 31))
-    _seed_stock(store, 601088, "601088.SH")
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    _seed_calendar(ref_store, date(2017, 3, 1), date(2017, 7, 31))
+    _seed_stock(ref_store, 601088, "601088.SH")
 
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
     lake_query = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
     )
-    lake_market = LakeMarketReader(lake_query=lake_query, control_store=store)
+    lake_market = LakeMarketReader(
+        lake_query=lake_query, reference_store=ref_store, catalog_store=cat_store
+    )
 
     # Seed stage row + China Shenhua 2017-07-10 component+total (0.46, 2.51, 2.97).
     writer.write_partition(
@@ -523,8 +538,10 @@ def test_d7_unified_dividend_consumers_and_raw_annotated_inspection(
 
     # 2. Alerts 3-day corporate event evaluator -> 1 event for 2.97 (holding 601088)
     trading_pool = SQLitePool(str(tmp_path / "trading.sqlite"))
-    initialize_execution_storage(trading_pool)
-    journal = SqliteAccountEventJournal(SQLiteClient(trading_pool))
+    trading_client = SQLiteClient(trading_pool)
+    trading_client.executescript(EXECUTION_V6_DDL)
+    trading_client.commit()
+    journal = SqliteAccountEventJournal(trading_client)
     acct = journal.create_account(
         AccountDefinition(
             account_id="manual-1",
@@ -571,7 +588,7 @@ def test_d7_unified_dividend_consumers_and_raw_annotated_inspection(
     )
     journal.append(buy_ev)
     alert_events = evaluate_upcoming_corporate_events_3d(
-        control_store=store,
+        reference_store=ref_store,
         lake_query=lake_query,
         account_journal=journal,
         trade_date=date(2017, 7, 6),
@@ -584,7 +601,7 @@ def test_d7_unified_dividend_consumers_and_raw_annotated_inspection(
     trading_client = SQLiteClient(trading_pool)
     cal_svc = MarketsCalendarService(
         lake_query=lake_query,
-        control_store=store,
+        reference_store=ref_store,
         account_journal=journal,
         plan_store=SqliteSignalExecutionPlanStore(trading_client, ensure_schema=False),
         market_store=SqliteMarketWorkspaceStore(trading_client, ensure_schema=False),
@@ -600,7 +617,7 @@ def test_d7_unified_dividend_consumers_and_raw_annotated_inspection(
     assert cal_divs[0].estimated_dividend_payout == pytest.approx(2970.0)
 
     # 4. FundamentalQueryFacade raw human inspection -> all 4 rows with annotations
-    fund_store = FundamentalStore(lake_query=lake_query, control_store=store)
+    fund_store = FundamentalStore(lake_query=lake_query, catalog_store=cat_store)
     facade = FundamentalQueryFacade(fund_store)
     raw_view = facade.get_dividend(
         instrument_id=601088,
@@ -620,10 +637,11 @@ def test_correctness_wave4_preopen_etf_refresh_cannot_bypass_tier1_eod_gate(
     tmp_path: Path,
 ) -> None:
     """Correctness #2: Wave 4 morning etf_daily refresh does not satisfy day-D gate."""
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store, date(2026, 6, 1), date(2026, 6, 30))
-    _seed_stock(store, 1, "000001.SZ")
-    store.upsert_instruments(
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    _seed_calendar(ref_store, date(2026, 6, 1), date(2026, 6, 30))
+    _seed_stock(ref_store, 1, "000001.SZ")
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=2,
@@ -637,12 +655,13 @@ def test_correctness_wave4_preopen_etf_refresh_cannot_bypass_tier1_eod_gate(
             )
         ]
     )
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=tmp_path / "lake")
 
     emitted: list[date] = []
     scheduler = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={
@@ -679,10 +698,11 @@ def test_correctness_weekly_strategy_dependency_and_partial_signal_recovery(
     tmp_path: Path,
 ) -> None:
     """Correctness #3/#8: weekly DSL dep does not deadlock; partial signal recovers."""
-    store = StateControlStore(tmp_path / "state")
-    _seed_calendar(store, date(2026, 6, 1), date(2026, 6, 30))
-    _seed_stock(store, 1, "000001.SZ")
-    writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    _seed_calendar(ref_store, date(2026, 6, 1), date(2026, 6, 30))
+    _seed_stock(ref_store, 1, "000001.SZ")
+    writer = LakePartitionWriter(lake_root=tmp_path / "lake", catalog_store=cat_store)
 
     # Seed healthy Saturday weekly smart_holder_number + Monday daily equity_daily.
     writer.write_partition(
@@ -712,7 +732,7 @@ def test_correctness_weekly_strategy_dependency_and_partial_signal_recovery(
     # Monday 2026-06-08 with active strategy referencing holder_num (weekly dataset):
     decision_ok = evaluate_cross_wave_signal_gate(
         target_date=date(2026, 6, 8),
-        control_store=store,
+        catalog_store=cat_store,
         registered_datasets=frozenset({"eq_bars_daily", "corp_holder_count_events"}),
         current_wave_statuses={},
         active_strategy_datasets=frozenset({"corp_holder_count_events"}),
@@ -720,9 +740,7 @@ def test_correctness_weekly_strategy_dependency_and_partial_signal_recovery(
     assert decision_ok.can_trigger is True
 
     # If weekly smart_holder_number watermark is failed -> MUST block!
-    from ditto_data.state.control_store import IngestionRunInput
-
-    store.record_ingestion_run(
+    cat_store.record_ingestion_run(
         IngestionRunInput(
             run_id="weekly-fail-1",
             wave="weekly",
@@ -738,7 +756,7 @@ def test_correctness_weekly_strategy_dependency_and_partial_signal_recovery(
     )
     decision_blocked = evaluate_cross_wave_signal_gate(
         target_date=date(2026, 6, 8),
-        control_store=store,
+        catalog_store=cat_store,
         registered_datasets=frozenset({"eq_bars_daily", "corp_holder_count_events"}),
         current_wave_statuses={},
         active_strategy_datasets=frozenset({"corp_holder_count_events"}),
@@ -747,16 +765,16 @@ def test_correctness_weekly_strategy_dependency_and_partial_signal_recovery(
     assert "corp_holder_count_events" in decision_blocked.blocked_tier1_datasets
 
     # Correctness #8: Partial emission across 2 active strategies S1 & S2.
-    from ditto_strategy.spec_v3.store import SQLiteStrategySpecV3Store
+    from ditto_strategy.specs.store import SQLiteStrategySpecStore
 
     now = datetime(2026, 6, 1, 9, 0, tzinfo=UTC)
     pool = SQLitePool(str(tmp_path / "ws_partial.sqlite"))
-    strat_store = SQLiteStrategySpecV3Store(pool)
+    strat_store = SQLiteStrategySpecStore(pool)
     strat_store.init_schema()
-    sig_store = SQLiteEodSignalV3Store(pool)
+    sig_store = SQLiteEodSignalStore(pool)
     sig_store.init_schema()
     for sid in ("strat-s1", "strat-s2"):
-        spec = StrategySpecV3(
+        spec = StrategySpec(
             strategy_id=sid,
             version=1,
             name=sid,
@@ -772,7 +790,7 @@ def test_correctness_weekly_strategy_dependency_and_partial_signal_recovery(
         strat_store.save(spec)
     # Only S1 emitted before Wave 2 crashed mid-loop.
     sig_store.save_package(
-        EodSignalPackageV3(
+        EodSignalPackage(
             package_id="pkg-s1",
             strategy_id="strat-s1",
             strategy_version=1,
@@ -793,7 +811,8 @@ def test_correctness_weekly_strategy_dependency_and_partial_signal_recovery(
     assert _all_active_emitted(date(2026, 6, 8)) is False
     recovered: list[date] = []
     fresh_sched = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         lake_reader=LakePartitionReader(lake_root=tmp_path / "lake"),
         task_handlers={
@@ -816,15 +835,15 @@ def test_signal_gate_dsl_extraction_wave4_fallbacks_and_reconcile_command(
     from ditto_application.commands.quality_reconciliation import (
         reconcile_lake_dividends,
     )
-    from ditto_application.processes.ingestion.wave_scheduler import (
+    from ditto_application.providers.lake import AppLakeProvider
+    from ditto_data.ingestion.wave_scheduler import (
         WaveSchedulerHooks,
     )
-    from ditto_application.providers_lake_v2 import AppLakeV2Provider
     from ditto_data.sources.eltdx.adapter import EldtxCapitalChangeRecord
-    from ditto_strategy.spec_v3.models import RegimeExitBlock, ScreenerFilterRule
+    from ditto_strategy.specs.models import RegimeExitBlock, ScreenerFilterRule
 
     now = datetime(2026, 6, 1, 9, 0, tzinfo=UTC)
-    etf_spec = StrategySpecV3(
+    etf_spec = StrategySpec(
         strategy_id="strat-etf-full",
         version=1,
         name="ETF Full Deps",
@@ -863,12 +882,13 @@ def test_signal_gate_dsl_extraction_wave4_fallbacks_and_reconcile_command(
     }.issubset(deps)
 
     # Older run on a prior date is skipped by _is_dataset_ready_on_date.
-    from ditto_data.state.control_store import IngestionRunInput
-
-    store = StateControlStore(tmp_path / "cov_state")
-    writer = LakePartitionWriter(lake_root=tmp_path / "cov_lake", control_store=store)
+    ref_store = ReferenceStore(tmp_path / "cov_state")
+    cat_store = LakeCatalogStore(tmp_path / "cov_state")
+    writer = LakePartitionWriter(
+        lake_root=tmp_path / "cov_lake", catalog_store=cat_store
+    )
     reader = LakePartitionReader(lake_root=tmp_path / "cov_lake")
-    store.record_ingestion_run(
+    cat_store.record_ingestion_run(
         IngestionRunInput(
             run_id="older-eq-1",
             wave="wave1",
@@ -893,7 +913,7 @@ def test_signal_gate_dsl_extraction_wave4_fallbacks_and_reconcile_command(
     )
     gate = evaluate_cross_wave_signal_gate(
         target_date=date(2026, 6, 8),
-        control_store=store,
+        catalog_store=cat_store,
         registered_datasets=frozenset({"eq_bars_daily"}),
         current_wave_statuses={},
     )
@@ -922,7 +942,8 @@ def test_signal_gate_dsl_extraction_wave4_fallbacks_and_reconcile_command(
         raise RuntimeError("alert failed")
 
     sched_override = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={
@@ -960,7 +981,8 @@ def test_signal_gate_dsl_extraction_wave4_fallbacks_and_reconcile_command(
     # Wave 4 fallback when trading calendar has no sessions at all.
     fallback_seen: list[date] = []
     sched_no_cal = DataLakeWaveScheduler(
-        control_store=store,
+        reference_store=ref_store,
+        catalog_store=cat_store,
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={
@@ -987,4 +1009,4 @@ def test_signal_gate_dsl_extraction_wave4_fallbacks_and_reconcile_command(
         eltdx_records=(EldtxCapitalChangeRecord("600519.SH", date(2026, 5, 20), 20.0),),
     )
     assert rep.passed is True
-    assert AppLakeV2Provider().optional_capital_change_fetcher() is None
+    assert AppLakeProvider().optional_capital_change_fetcher() is None

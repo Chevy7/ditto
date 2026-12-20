@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ditto_portfolio.errors import PortfolioError
 from ditto_portfolio.rebalancing.optimization_models import (
     OptimizationMethod,
     PortfolioOptimizationRequest,
@@ -23,7 +24,7 @@ _PSD_FLOOR = 1e-12
 _MATRIX_DIMENSIONS = 2
 
 
-class OptimizationInputError(ValueError):
+class OptimizationInputError(PortfolioError):
     """Structured invalid optimizer input."""
 
     def __init__(self, code: str, message: str) -> None:

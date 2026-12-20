@@ -49,15 +49,15 @@ def _ensure_data_metrics() -> None:
 
 def _seed_disclosure_lake(tmp_path: Path) -> LakeV2Fixture:
     fx = build_lake_fixture(tmp_path, name="disclosure_lake")
-    seed_weekday_calendar(fx.store, date(2025, 1, 1), date(2026, 12, 31))
+    seed_weekday_calendar(fx.reference_store, date(2025, 1, 1), date(2026, 12, 31))
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [1],
         asset_class="stock",
         ts_codes={1: "000001.SZ"},
     )
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [3_000_149],
         asset_class="index",
         ts_codes={3_000_149: "000300.SH"},
@@ -132,9 +132,11 @@ def _seed_disclosure_lake(tmp_path: Path) -> LakeV2Fixture:
 
 
 def _build_app(fx: LakeV2Fixture) -> tuple[FastAPI, AsyncContainer]:
-    capital_store = CapitalStore(lake_query=fx.lake_query, control_store=fx.store)
+    capital_store = CapitalStore(
+        lake_query=fx.lake_query, catalog_store=fx.catalog_store
+    )
     fundamental_store = FundamentalStore(
-        lake_query=fx.lake_query, control_store=fx.store
+        lake_query=fx.lake_query, catalog_store=fx.catalog_store
     )
     capital_facade = CapitalQueryFacade(
         capital_store=capital_store, lake_market=fx.lake_market

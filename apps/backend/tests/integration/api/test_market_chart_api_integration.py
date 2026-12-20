@@ -17,7 +17,7 @@ from ditto_apps.api.routes.market import router
 from ditto_apps.middleware import configure_exception_handlers
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
-from ditto_data.state.control_store import InstrumentMasterRow
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -43,7 +43,10 @@ def _build_chart_app(
     if calendar_range is not None:
         for exchange in calendar_exchanges:
             seed_weekday_calendar(
-                fx.store, calendar_range[0], calendar_range[1], exchange=exchange
+                fx.reference_store,
+                calendar_range[0],
+                calendar_range[1],
+                exchange=exchange,
             )
 
     default_instruments = [
@@ -68,7 +71,7 @@ def _build_chart_app(
             is_active=True,
         ),
     ]
-    fx.store.upsert_instruments(
+    fx.reference_store.upsert_instruments(
         instruments if instruments is not None else default_instruments
     )
     if stock_bars:
@@ -79,12 +82,13 @@ def _build_chart_app(
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
     client = SQLiteClient(pool)
     metadata_svc = MetadataService(
-        control_store=fx.store,
+        reference_store=fx.reference_store,
+        catalog_store=fx.catalog_store,
         lake_query=fx.lake_query,
         sqlite_client=client,
         cache=DataCache(),
     )
-    market_svc = MarketService(lake_query=fx.lake_query, control_store=fx.store)
+    market_svc = MarketService(lake_query=fx.lake_query, catalog_store=fx.catalog_store)
     metadata_facade = MetadataQueryFacade(metadata_svc, lake_market=fx.lake_market)
     market_facade = MarketQueryFacade(market_svc, fx.lake_market)
     chart_facade = MarketChartQueryFacade(

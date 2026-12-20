@@ -3,8 +3,8 @@
 from collections.abc import Mapping, Sequence
 from datetime import date
 
+from ditto_application.contracts.published_history import BacktestPublicationRequest
 from ditto_application.exceptions import AppError
-from ditto_application.published_history import BacktestPublicationRequest
 from ditto_application.queries.backtest import BacktestHistoricalCoverageQuery
 from ditto_application.queries.strategy import StrategyQueryFacade
 

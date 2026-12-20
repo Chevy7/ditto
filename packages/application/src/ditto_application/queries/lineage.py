@@ -10,19 +10,19 @@ from typing import Literal
 
 from ditto_data.catalog import DataAssetRef
 from ditto_data.catalog.contracts import DataCatalogEntry, DataCatalogReader
+from ditto_data.catalog.lake_catalog_store import IngestionRunRow
 from ditto_data.lineage import (
     DataLineageReader,
     LineageEvent,
     LineageInputRef,
     LineageOutputRef,
 )
-from ditto_data.state.control_store import IngestionRunRow
-from ditto_strategy.storage.sqlite.services.strategy_run_service import (
+from ditto_data.services.lake_market import LakeMarketReader
+from ditto_strategy.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.backtest import RunSummary, to_run_summary
 from ditto_application.queries.catalog_source_health import (
     CatalogFreshnessStatus,
@@ -420,7 +420,7 @@ def _lake_ingest_events_for_asset(
 ) -> tuple[LineageEvent, ...]:
     if lake_market is None:
         return ()
-    runs = lake_market.control_store.list_ingestion_runs(
+    runs = lake_market.catalog_store.list_ingestion_runs(
         dataset_key=asset.dataset_id,
         limit=100,
     )
@@ -439,7 +439,7 @@ def _lake_ingest_events_for_run(
 ) -> tuple[LineageEvent, ...]:
     if lake_market is None:
         return ()
-    runs = lake_market.control_store.list_ingestion_runs(limit=200)
+    runs = lake_market.catalog_store.list_ingestion_runs(limit=200)
     return tuple(_run_to_lineage_event(run) for run in runs if run.run_id == run_id)
 
 

@@ -10,6 +10,11 @@ from typing import cast
 
 import polars as pl
 import pytest
+from ditto_application.contracts.review_cockpit import (
+    AppLiveBacktestDriftInput,
+    AppLiveBacktestDriftReport,
+    IsolatedTrack2Snapshot,
+)
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.backtest import BacktestQueryFacade
 from ditto_application.queries.live_backtest_drift import (
@@ -18,18 +23,13 @@ from ditto_application.queries.live_backtest_drift import (
     _is_halt_limit_reason,
     _overlaps_window,
 )
-from ditto_application.review_cockpit_contracts import (
-    AppLiveBacktestDriftInput,
-    AppLiveBacktestDriftReport,
-    IsolatedTrack2Snapshot,
+from ditto_data.catalog.lake_catalog_store import (
+    HistoricalDriftRow,
+    LakeCatalogStore,
+    LakeCommitRecord,
 )
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import (
-    HistoricalDriftRow,
-    InstrumentMasterRow,
-    LakeCommitRecord,
-    StateControlStore,
-)
+from ditto_data.reference.store import ReferenceStore
 from ditto_execution.paper.session import (
     InMemoryPaperSessionStore,
     PaperAutoFollowBinding,
@@ -39,6 +39,7 @@ from ditto_execution.paper.session import (
 )
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation.db import SQLitePool
 from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
 from ditto_portfolio.account_ledger import (
@@ -49,17 +50,17 @@ from ditto_portfolio.account_ledger import (
     AccountKind,
     create_account_event,
 )
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.models import (
     AlphaFactorTerm,
     AlphaRankingBlock,
-    StrategySpecV3,
+    StrategySpec,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalItemV3,
-    EodSignalPackageV3,
-    SQLiteEodSignalV3Store,
-    SQLiteStrategySpecV3Store,
+from ditto_strategy.specs.store import (
+    EodSignalItem,
+    EodSignalPackage,
+    SQLiteEodSignalStore,
+    SQLiteStrategySpecStore,
 )
 
 NOW = datetime(2026, 5, 1, 9, 0, tzinfo=UTC)
@@ -91,8 +92,14 @@ class _StubDriftMath:
 
 
 class _StubLakeQuery:
-    def __init__(self, frames: dict[str, pl.DataFrame] | None = None) -> None:
+    def __init__(
+        self,
+        frames: dict[str, pl.DataFrame] | None = None,
+        *,
+        reference_store: object | None = None,
+    ) -> None:
         self._frames = frames or {}
+        self.reference_store = reference_store
 
     def query(
         self,
@@ -118,8 +125,8 @@ class _StubBacktestQuery:
         return self._trades
 
 
-def _make_spec(strategy_id: str, *, version: int = 1) -> StrategySpecV3:
-    return StrategySpecV3(
+def _make_spec(strategy_id: str, *, version: int = 1) -> StrategySpec:
+    return StrategySpec(
         strategy_id=strategy_id,
         version=version,
         name=f"Strat {strategy_id} v{version}",
@@ -137,14 +144,16 @@ def _make_spec(strategy_id: str, *, version: int = 1) -> StrategySpecV3:
 def _setup_stores(
     tmp_path: Path,
 ) -> tuple[
-    StateControlStore,
+    ReferenceStore,
+    LakeCatalogStore,
     SqliteAccountEventJournal,
     InMemoryPaperSessionStore,
-    SQLiteStrategySpecV3Store,
-    SQLiteEodSignalV3Store,
+    SQLiteStrategySpecStore,
+    SQLiteEodSignalStore,
     SQLitePool,
 ]:
-    control = StateControlStore(tmp_path / "state")
+    control = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
     control.upsert_instruments(
         [
             InstrumentMasterRow(
@@ -157,18 +166,18 @@ def _setup_stores(
                 board="MAIN",
                 list_date=date(2001, 8, 27),
                 is_active=True,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             )
         ]
     )
     pool = SQLitePool(str(tmp_path / "meta.sqlite"))
     journal = SqliteAccountEventJournal(SQLiteClient(pool))
     paper_store = InMemoryPaperSessionStore()
-    spec_store = SQLiteStrategySpecV3Store(pool)
+    spec_store = SQLiteStrategySpecStore(pool)
     spec_store.init_schema()
-    sig_store = SQLiteEodSignalV3Store(pool)
+    sig_store = SQLiteEodSignalStore(pool)
     sig_store.init_schema()
-    return control, journal, paper_store, spec_store, sig_store, pool
+    return control, cat_store, journal, paper_store, spec_store, sig_store, pool
 
 
 def test_drift_helpers_halt_keywords_and_overlap_window() -> None:
@@ -209,14 +218,16 @@ def test_drift_account_strategy_window_and_spec_resolution_errors(
     tmp_path: Path,
 ) -> None:
     """Cover non-paper account, missing strategy/spec, empty window, and bad range."""
-    control, journal, paper_store, spec_store, sig_store, pool = _setup_stores(tmp_path)
+    control, cat_store, journal, paper_store, spec_store, sig_store, pool = (
+        _setup_stores(tmp_path)
+    )
     try:
         math_port = _StubDriftMath()
         svc = LiveBacktestDriftQueryService(
             journal=journal,
             paper_store=paper_store,
-            lake_query=cast(LakeQueryService, _StubLakeQuery()),
-            control_store=control,
+            lake_query=cast(LakeQueryService, _StubLakeQuery(reference_store=control)),
+            catalog_store=cat_store,
             strategy_store=spec_store,
             drift_math=math_port,
             backends=DriftBacktestBackends(signal_store=sig_store),
@@ -359,14 +370,16 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
     tmp_path: Path,
 ) -> None:
     """Exercise persisted run, blocked orders, signal version fallback & halts."""
-    control, journal, paper_store, spec_store, sig_store, pool = _setup_stores(tmp_path)
+    control, cat_store, journal, paper_store, spec_store, sig_store, pool = (
+        _setup_stores(tmp_path)
+    )
     try:
         # Stale spec_hash forces fallback from get_by_spec_hash to get_version
         spec_v1 = _make_spec("s-live", version=1)
         spec_store.create_draft(spec_v1)
         spec_store.activate_version("s-live", now=NOW)
         sig_store.save_package(
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id="pkg-1",
                 strategy_id="s-live",
                 strategy_version=1,
@@ -376,7 +389,7 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
                 spec_hash="stale-hash-not-in-store",
                 created_at=NOW,
                 items=(
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-1",
                         instrument_id=101,
                         ts_code="600519.SH",
@@ -505,7 +518,7 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
                 "is_suspended": [True, False, False],
             }
         )
-        lake = _StubLakeQuery({"eq_bars_daily": eq_df})
+        lake = _StubLakeQuery({"eq_bars_daily": eq_df}, reference_store=control)
 
         # Empty persisted NAV raises BACKTEST_RUN_NOT_FOUND
         empty_bt = _StubBacktestQuery(nav_rows=[], trades=[])
@@ -514,7 +527,7 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
             journal=journal,
             paper_store=paper_store,
             lake_query=cast(LakeQueryService, lake),
-            control_store=control,
+            catalog_store=cat_store,
             strategy_store=spec_store,
             drift_math=math_port,
             backends=DriftBacktestBackends(
@@ -531,7 +544,7 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
             )
 
         # Persisted NAV rows (invalid + valid) & trades with inferred window
-        control.commit_lake_write(
+        cat_store.commit_lake_write(
             LakeCommitRecord(
                 dataset_key="eq_bars_daily",
                 partition_key="2026",
@@ -566,7 +579,7 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
             journal=journal,
             paper_store=paper_store,
             lake_query=cast(LakeQueryService, lake),
-            control_store=control,
+            catalog_store=cat_store,
             strategy_store=spec_store,
             drift_math=math_port,
             backends=DriftBacktestBackends(
@@ -596,7 +609,7 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
             journal=journal,
             paper_store=paper_store,
             lake_query=cast(LakeQueryService, lake),
-            control_store=control,
+            catalog_store=cat_store,
             strategy_store=spec_store,
             drift_math=math_port,
             backends=DriftBacktestBackends(

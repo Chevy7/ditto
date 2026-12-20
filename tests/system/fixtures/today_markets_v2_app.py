@@ -15,14 +15,12 @@ from pathlib import Path
 
 import polars as pl
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
+from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import (
-    DQAnomalyInput,
-    InstrumentMasterRow,
-    StateControlStore,
-)
+from ditto_data.reference.store import ReferenceStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEvent,
@@ -72,7 +70,7 @@ BULK_ELECTRONICS_COUNT = 5000
 BULK_START_ID = 500001
 
 
-def _seed_calendar(store: StateControlStore) -> list[date]:
+def _seed_calendar(store: ReferenceStore) -> list[date]:
     days: list[tuple[date, bool]] = []
     open_days: list[date] = []
     cur = date(2025, 12, 15)
@@ -238,7 +236,7 @@ def _seed_accounts(state_root: Path) -> None:
 
 
 def _seed_instruments_and_equity(
-    store: StateControlStore,
+    store: ReferenceStore,
     writer: LakePartitionWriter,
     open_days: list[date],
 ) -> None:
@@ -297,7 +295,7 @@ def _seed_instruments_and_equity(
             "SSE",
             etf_category="broad_equity",
             settlement_cycle=1,
-            limit_pct=0.10,
+            price_limit_rate=0.10,
             nav_lag_days=0,
         ),
         InstrumentMasterRow(
@@ -309,7 +307,7 @@ def _seed_instruments_and_equity(
             "SSE",
             etf_category="cross_border_qdii",
             settlement_cycle=0,
-            limit_pct=0.10,
+            price_limit_rate=0.10,
             nav_lag_days=2,
         ),
         InstrumentMasterRow(
@@ -321,7 +319,7 @@ def _seed_instruments_and_equity(
             "SSE",
             etf_category="gold_commodity",
             settlement_cycle=0,
-            limit_pct=0.10,
+            price_limit_rate=0.10,
             nav_lag_days=0,
         ),
     ]
@@ -841,7 +839,7 @@ def _seed_etfs(writer: LakePartitionWriter, open_days: list[date]) -> None:
 
 
 def _seed_risk_and_fundamentals(
-    store: StateControlStore, writer: LakePartitionWriter
+    store: LakeCatalogStore, writer: LakePartitionWriter
 ) -> None:
     store.record_dq_anomaly(
         DQAnomalyInput(
@@ -979,13 +977,14 @@ def _seed_risk_and_fundamentals(
 def _seed(root: Path) -> None:
     state = root / "state"
     create_fresh_runtime(state)
-    store = StateControlStore(state)
-    writer = LakePartitionWriter(lake_root=state / "lake", control_store=store)
-    open_days = _seed_calendar(store)
-    _seed_instruments_and_equity(store, writer, open_days)
+    ref_store = ReferenceStore(state)
+    catalog_store = LakeCatalogStore(state)
+    writer = LakePartitionWriter(lake_root=state / "lake", catalog_store=catalog_store)
+    open_days = _seed_calendar(ref_store)
+    _seed_instruments_and_equity(ref_store, writer, open_days)
     _seed_macro(writer)
     _seed_etfs(writer, open_days)
-    _seed_risk_and_fundamentals(store, writer)
+    _seed_risk_and_fundamentals(catalog_store, writer)
     _seed_accounts(state)
 
 

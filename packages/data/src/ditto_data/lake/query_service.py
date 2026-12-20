@@ -15,12 +15,13 @@ from typing import Final
 
 import polars as pl
 from ditto_kernel.query_clock import POST_CLOSE, QueryClock
+from ditto_kernel.reference import ReferenceReaderPort
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.holder_trade import classify_holder_trade_stage
 from ditto_data.lake.layout import LakeDatasetSpec, get_lake_dataset_spec
 from ditto_data.lake.schemas import empty_lake_frame, get_lake_schema
-from ditto_data.state.control_store import StateControlStore
 
 __all__ = ["LakeQueryService"]
 
@@ -195,12 +196,22 @@ class LakeQueryService:
         self,
         *,
         cache: LakeHotCache,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
         exchange: str = "SSE",
     ) -> None:
         self._cache = cache
-        self._control_store = control_store
+        self._reference_store = reference_store
         self._exchange = exchange
+
+    @property
+    def reference_store(self) -> ReferenceReaderPort:
+        """Read-only reference master/calendar store bound to this query facade."""
+        return self._reference_store
+
+    @property
+    def exchange(self) -> str:
+        """Default trading calendar exchange bound to this query facade."""
+        return self._exchange
 
     def _slot_for_announcement_date(self, ann_date: date) -> QueryClock:
         """Align disclosure visibility to live Wave 2: PRE_OPEN(next_open(A))."""
@@ -208,7 +219,7 @@ class LakeQueryService:
 
     def _slot_for_cn_macro_date(self, avail_date: date) -> QueryClock:
         """CN macro/bond slot: open day -> POST_CLOSE(D); closed -> next PRE_OPEN."""
-        is_open = self._control_store.is_trading_day(
+        is_open = self._reference_store.is_trading_day(
             avail_date, exchange=self._exchange
         )
         if is_open:
@@ -217,7 +228,7 @@ class LakeQueryService:
 
     def _next_cn_trading_day(self, day: date) -> date:
         """First CN trading day > ``day`` (fail-closed if calendar missing)."""
-        return self._control_store.next_trading_day(day, exchange=self._exchange)
+        return self._reference_store.next_trading_day(day, exchange=self._exchange)
 
     def _is_post_close_visible(
         self, business_day: date | None, clock: QueryClock
@@ -710,6 +721,10 @@ class LakeQueryService:
             .otherwise(pl.col("effective_to"))
             .alias("effective_to")
         )
+
+    def classify_holder_trade_stage(self, frame: pl.DataFrame) -> pl.DataFrame:
+        """Classify ``corp_insider_trade_events`` rows into plan/plan_summary/actual."""
+        return classify_holder_trade_stage(frame)
 
     def _apply_us_fred_alfred_visibility(
         self,

@@ -27,13 +27,13 @@
 | `kernel` | [packages/kernel/AGENTS.md](../../packages/kernel/AGENTS.md) | 零第三方依赖、零 I/O 共享原语与 Protocol |
 | `platform` | [packages/platform/AGENTS.md](../../packages/platform/AGENTS.md) | 横切技术基础设施（配置、SQLite 池、并发、日志观测） |
 | `data` | [packages/data/AGENTS.md](../../packages/data/AGENTS.md) | Data Lake v2 数据源、存储、分级 DQ 与 `QueryClock` PIT 查询 |
-| `features` | [packages/features/AGENTS.md](../../packages/features/AGENTS.md) | 跨表因子表达式 DSL、内存求值、预处理与统计诊断 |
-| `strategy` | [packages/strategy/AGENTS.md](../../packages/strategy/AGENTS.md) | 5 积木 `StrategySpecV3`、选股器与信号生成 |
+| `features` | [packages/features/AGENTS.md](../../packages/features/AGENTS.md) | 跨表因子表达式 DSL、内存面板引擎（`panel/`）、预处理与统计诊断 |
+| `strategy` | [packages/strategy/AGENTS.md](../../packages/strategy/AGENTS.md) | 5 积木 `StrategySpec`（`specs/`）、选股器与信号生成 |
 | `portfolio` | [packages/portfolio/AGENTS.md](../../packages/portfolio/AGENTS.md) | 组合会计、单事件账本投影、持仓估值与权重分配 |
 | `risk` | [packages/risk/AGENTS.md](../../packages/risk/AGENTS.md) | 事前 `1R`/盘前约束、CNE6-Lite 暴露、肥尾风险与连续门禁 |
-| `execution` | [packages/execution/AGENTS.md](../../packages/execution/AGENTS.md) | 执行计划、A 股交易现实规则、Paper 会话、单事件账本持久化与对账 |
+| `execution` | [packages/execution/AGENTS.md](../../packages/execution/AGENTS.md) | 执行计划、A 股交易现实规则、交割单解析（`statements/`）、Paper 会话、单事件账本持久化与对账 |
 | `backtest` | [packages/backtest/AGENTS.md](../../packages/backtest/AGENTS.md) | 双速回测引擎（Track 1 向量化 / Track 2 写实事件模拟）与绩效统计 |
-| `analysis` | [packages/analysis/AGENTS.md](../../packages/analysis/AGENTS.md) | 纯研究平面：防过拟合检验（Walk-Forward/DSR/PBO）、四腿复盘与研究判断 |
+| `analysis` | [packages/analysis/AGENTS.md](../../packages/analysis/AGENTS.md) | 纯研究平面：防过拟合检验（Walk-Forward/DSR/PBO）、四腿复盘、研究判断与研究工作区（`workspace/`） |
 | `application` | [packages/application/AGENTS.md](../../packages/application/AGENTS.md) | 跨能力 CQRS 用例编排（`commands` / `queries` / `processes`） |
 | `apps/backend` | [apps/backend/AGENTS.md](../../apps/backend/AGENTS.md) | 唯一 Python composition root（FastAPI / CLI / 嵌入式 APScheduler 作业） |
 | `apps/web` | [apps/web/AGENTS.md](../../apps/web/AGENTS.md) | Workstation V15 React SPA（17 权威路由，消费本地 OpenAPI 生成契约） |

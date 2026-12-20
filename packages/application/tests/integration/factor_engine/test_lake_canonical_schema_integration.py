@@ -7,11 +7,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from ditto_application.factor_engine.panel_builder import (
-    FactorPanelBuilder,
-    PanelBuildRequest,
-)
-from ditto_application.factor_engine.schema_dictionary import build_schema_dictionary
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.contracts import (
     LAKE_FIELD_CONTRACTS,
@@ -22,23 +18,30 @@ from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_data.reference.store import ReferenceStore
 from ditto_features.derived_types import (
     DerivedRole,
     DerivedSpec,
     MaterializationProfile,
 )
 from ditto_features.expression.compiler import ExpressionCompiler
+from ditto_features.panel.panel_builder import (
+    FactorPanelBuilder,
+    PanelBuildRequest,
+)
+from ditto_features.panel.schema_dictionary import build_schema_dictionary
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 def _setup_pit_env(
     tmp_path: Path,
-) -> tuple[StateControlStore, LakePartitionWriter, LakeQueryService]:
+) -> tuple[ReferenceStore, LakeCatalogStore, LakePartitionWriter, LakeQueryService]:
     lake_root = tmp_path / "lake"
     lake_root.mkdir(parents=True, exist_ok=True)
-    store = StateControlStore(tmp_path)
-    store.upsert_trading_calendar(
+    ref_store = ReferenceStore(tmp_path)
+    cat_store = LakeCatalogStore(tmp_path)
+    ref_store.upsert_trading_calendar(
         "SSE",
         [
             (date(2026, 3, 2), True),
@@ -48,7 +51,7 @@ def _setup_pit_env(
             (date(2026, 3, 6), True),
         ],
     )
-    store.upsert_instruments(
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=1,
@@ -74,11 +77,11 @@ def _setup_pit_env(
             ),
         ]
     )
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root)
-    cache = LakeHotCache(reader=reader, control_store=store)
-    query = LakeQueryService(cache=cache, control_store=store)
-    return store, writer, query
+    cache = LakeHotCache(reader=reader, catalog_store=cat_store)
+    query = LakeQueryService(cache=cache, reference_store=ref_store)
+    return ref_store, cat_store, writer, query
 
 
 @pytest.mark.pit
@@ -86,7 +89,7 @@ def test_split_margin_and_pledge_strict_next_pre_open_pit_future_sentinel(
     tmp_path: Path,
 ) -> None:
     """Split eq_margin_daily & corp_equity_pledge_weekly enforce D+1 PRE_OPEN."""
-    _, writer, query = _setup_pit_env(tmp_path)
+    _, _, writer, query = _setup_pit_env(tmp_path)
     d1, d2 = date(2026, 3, 2), date(2026, 3, 3)
 
     margin_frame = pl.DataFrame(
@@ -146,7 +149,7 @@ def test_legacy_dsl_aliases_and_canonical_formulas_evaluate_bit_identically(
     tmp_path: Path,
 ) -> None:
     """Seam 1: Legacy DSL aliases evaluate bit-identically to canonical formulas."""
-    store, writer, query = _setup_pit_env(tmp_path)
+    ref_store, cat_store, writer, query = _setup_pit_env(tmp_path)
     dates = [date(2026, 3, 2), date(2026, 3, 3), date(2026, 3, 4)]
 
     writer.write_yearly_frame(
@@ -274,7 +277,9 @@ def test_legacy_dsl_aliases_and_canonical_formulas_evaluate_bit_identically(
     c_canon = _compile(canonical_expr, "f_canon")
     assert set(c_legacy.analysis.dependencies) == set(c_canon.analysis.dependencies)
 
-    builder = FactorPanelBuilder(lake_query=query, control_store=store)
+    builder = FactorPanelBuilder(
+        lake_query=query, reference_store=ref_store, catalog_store=cat_store
+    )
     panel = builder.build_panel(
         PanelBuildRequest(
             asset_class="stock",
@@ -310,13 +315,13 @@ def test_screener_filter_rules_and_runner_accept_legacy_dsl_aliases() -> None:
     from datetime import UTC, datetime
 
     from ditto_features.expression.aliases import normalize_dsl_column_name
-    from ditto_strategy.spec_v3.models import (
+    from ditto_strategy.specs.models import (
         AlphaFactorTerm,
         AlphaRankingBlock,
         ScreenerFilterRule,
         UniverseMaskBlock,
     )
-    from ditto_strategy.spec_v3.screener import (
+    from ditto_strategy.specs.screener import (
         ScreenerBlockRunner,
         ScreenerSpec,
         apply_filter_rules,
@@ -367,13 +372,13 @@ def test_fundamental_earnings_and_etf_nav_retain_and_filter_canonical_ticker(
     tmp_path: Path,
 ) -> None:
     """FundamentalQueryFacade & read_etf_nav filter/project canonical ``ticker``."""
-    from ditto_application.lake_market import LakeMarketReader
     from ditto_application.queries.etf_nav import read_etf_nav
     from ditto_application.queries.fundamental import FundamentalQueryFacade
     from ditto_data.services.fundamental_store import FundamentalStore
+    from ditto_data.services.lake_market import LakeMarketReader
 
-    store, writer, query = _setup_pit_env(tmp_path)
-    store.upsert_instruments(
+    ref_store, cat_store, writer, query = _setup_pit_env(tmp_path)
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=101,
@@ -410,7 +415,7 @@ def test_fundamental_earnings_and_etf_nav_retain_and_filter_canonical_ticker(
         ),
         partition_key="all",
     )
-    fund_store = FundamentalStore(lake_query=query, control_store=store)
+    fund_store = FundamentalStore(lake_query=query, catalog_store=cat_store)
     facade = FundamentalQueryFacade(fund_store, lake_market=None)
     express_df = facade.get_earnings_express(
         "600519.SH",
@@ -455,6 +460,8 @@ def test_fundamental_earnings_and_etf_nav_retain_and_filter_canonical_ticker(
         ),
         partition_key="2026",
     )
-    lake_market = LakeMarketReader(lake_query=query, control_store=store)
+    lake_market = LakeMarketReader(
+        lake_query=query, reference_store=ref_store, catalog_store=cat_store
+    )
     nav_df = read_etf_nav(lake_market, clock=QueryClock.post_close(date(2026, 3, 4)))
     assert nav_df["ticker"].to_list() == ["510300.SH"]

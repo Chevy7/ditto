@@ -6,13 +6,13 @@ import hashlib
 from dataclasses import asdict
 
 import orjson
-from ditto_application.contracts import SpecChange
-from ditto_application.strategy_spec_deserialization import (
+from ditto_strategy.alpha.seeds import SEED_STRATEGY_SPECS
+from ditto_strategy.alpha.spec_canonical_diff import SpecChange
+from ditto_strategy.alpha.spec_deserialization import (
     canonical_spec_hash_for_record,
     canonical_spec_payload_for_record,
     diff_canonical_payloads,
 )
-from ditto_strategy.alpha.seeds import SEED_STRATEGY_SPECS
 from ditto_strategy.models import StrategySpecRecord
 
 

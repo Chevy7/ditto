@@ -49,10 +49,11 @@ from ditto_apps.registry.container import (
 from ditto_apps.registry.contexts.strategy import create_strategy_bundle
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
 from ditto_data.models.metadata import InstrumentRegistration
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
-from ditto_data.state.universe_store import UniverseReader, UniverseWriter
+from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.universe_store import UniverseReader, UniverseWriter
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
-from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
+from ditto_strategy.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
 from fastapi import FastAPI
@@ -407,7 +408,7 @@ class BacktestAsgiEnv:
         if not (start_d <= trading_d <= end_d):
             raise ValueError("preparation requires start <= trading_from <= end")
 
-        store = StateControlStore(self.state)
+        store = ReferenceStore(self.state)
         members = self._resolve_prepared_members(store, prep, start_d, end_d)
         open_days = store.list_trading_days(start_d, end_d)
         trading_days = [day for day in open_days if day >= trading_d]
@@ -467,7 +468,7 @@ class BacktestAsgiEnv:
 
     def _resolve_prepared_members(
         self,
-        store: StateControlStore,
+        store: ReferenceStore,
         prep: HistoryPreparation,
         start_d: date,
         end_d: date,

@@ -14,7 +14,7 @@ Phase G1 黄金湖封板票 `local-217` 已于 PR #83（`3be5894c5`）合入并�
 
 | 票号 | 标题 | 标签 / 当前状态 | 依赖与排期说明 |
 | --- | --- | --- | --- |
-| [local-218](tickets/local-218.md) | **Phase G2**：后端深模块归位、五域存储接缝正交拆分（拆 `StateControlStore`）、Nautilus 式 `InstrumentMicrostructure`（修科创 `200+1`/北交 `100+1`）与 `workstation.sqlite` `v6` `STRICT` 净化去版本化（`G2A → G2B → G2C`） | `ready-for-agent` · **当前 Frontier** | 无阻塞（前置 `local-217` 已完成合入与 T4 实机切表核销） |
+| [local-218](tickets/local-218.md) | **Phase G2**：后端深模块归位、五域存储接缝正交拆分（拆 `StateControlStore`）、Nautilus 式 `InstrumentMicrostructure`（修科创 `200+1`/北交 `100+1`）与 `workstation.sqlite` `v6` `STRICT` 净化去版本化（`G2A → G2B → G2C`） | `in-review` · **已实现待合入签收** | `feat/local-218-phase-g2` 全批次实现与三轴评审修复已完结；合入 `main` 并完成本机 `v6` 升库签收后核销解锁 `local-219` |
 | [local-219](tickets/local-219.md) | **Phase G3**：Pre-`v0.1.0` `/api/v1` 接口契约一次性净化 — 清退 44 个零消费端点与前端 2,590 行僵尸 `src/types`、Google AIP-140 量纲统一、正交 URL 资源树去版本化、统一 `QueryClock`/`Idempotency-Key` 与 RFC 9457 `422` 明细（`G3A → G3B → G3C`） | `ready-for-agent` · 待排期启动 | Blocked by [local-218](tickets/local-218.md)；完成后前端重构零契约返工 |
 
 ---

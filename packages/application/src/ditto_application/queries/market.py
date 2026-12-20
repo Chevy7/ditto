@@ -8,6 +8,7 @@ from pathlib import Path
 
 import polars as pl
 from ditto_data.models import InstrumentIdRange
+from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.market_types import AdjType
 from ditto_features.technical_analysis.series import (
@@ -16,9 +17,8 @@ from ditto_features.technical_analysis.series import (
 )
 from ditto_kernel.query_clock import QueryClock
 
-from ditto_application.catalog_maturity import blocked_catalog_datasets
+from ditto_application.contracts.catalog_maturity import blocked_catalog_datasets
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_application.queries._maturity_gate import assert_query_datasets_allowed
 from ditto_application.queries.etf_nav import EtfNavDisplay, read_etf_nav_display
 from ditto_application.queries.index_weights import (
@@ -582,7 +582,7 @@ class MarketQueryFacade:
         if asset_class is not None:
             return asset_class.lower()
         if instrument_ids and self._lake_market is not None:
-            rows = self._lake_market.control_store.list_instruments(
+            rows = self._lake_market.reference_store.list_instruments(
                 instrument_ids=instrument_ids
             )
             classes = {row.asset_class for row in rows}
@@ -596,7 +596,7 @@ class MarketQueryFacade:
     ) -> list[str] | None:
         if not instrument_ids or self._lake_market is None:
             return None
-        mapping = self._lake_market.control_store.get_ts_codes_by_ids(instrument_ids)
+        mapping = self._lake_market.reference_store.get_ts_codes_by_ids(instrument_ids)
         return list(mapping.values()) if mapping else None
 
     def _assert_market_bars_allowed(

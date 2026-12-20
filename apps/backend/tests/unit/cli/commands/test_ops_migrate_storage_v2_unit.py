@@ -9,8 +9,10 @@ from contextlib import closing
 from pathlib import Path
 
 from ditto_apps.cli.commands.ops import app as ops_app
-from ditto_execution.di import initialize_execution_storage
-from ditto_platform.foundation import SQLitePool
+from ditto_apps.registry.infra.workstation_storage import (
+    WORKSTATION_SQLITE_MIGRATIONS,
+)
+from ditto_platform.foundation import SQLitePool, run_sqlite_migrations
 from typer.testing import CliRunner
 
 _RUNNER = CliRunner()
@@ -23,8 +25,10 @@ def _seed_legacy_workstation(root: Path) -> None:
     trading_db.parent.mkdir(parents=True, exist_ok=True)
     pool = SQLitePool(str(trading_db))
     try:
-        initialize_execution_storage(pool)
         conn = pool.get_connection()
+        run_sqlite_migrations(
+            conn, tuple(m for m in WORKSTATION_SQLITE_MIGRATIONS if m.version <= 5)
+        )
         with conn:
             conn.execute(
                 "INSERT INTO account_journal_accounts "
@@ -370,29 +374,25 @@ def test_migrate_storage_v2_executes_losslessly_and_skips_v1_zombies(
     assert payload["skipped_legacy_metadata_tables"] == {"legacy_v1_zombie_bars": 25}
     assert payload["attachment_files_copied"] == 1
 
-    # Verify workstation.sqlite v5 has trading + repatriated + active metadata ONLY.
+    # Verify workstation.sqlite v6 has trading + repatriated + active metadata ONLY.
     ws_db = tmp_path / "workstation" / "workstation.sqlite"
     assert ws_db.is_file()
     with closing(sqlite3.connect(str(ws_db))) as conn:
-        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 5
+        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 6
         tables = {
             r[0]
             for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }
         assert "legacy_v1_zombie_bars" not in tables
-        assert (
-            conn.execute("SELECT COUNT(*) FROM account_journal_events").fetchone()[0]
-            == 1
-        )
+        assert conn.execute("SELECT COUNT(*) FROM ledger_events").fetchone()[0] == 1
         assert conn.execute("SELECT COUNT(*) FROM custom_factors").fetchone()[0] == 1
         assert (
             conn.execute("SELECT trial_count FROM strategy_trial_counter").fetchone()[0]
             == 7
         )
-        assert conn.execute("SELECT COUNT(*) FROM universe").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM universes").fetchone()[0] == 1
         assert (
-            conn.execute("SELECT COUNT(*) FROM eod_signal_packages_v3").fetchone()[0]
-            == 1
+            conn.execute("SELECT COUNT(*) FROM eod_signal_packages").fetchone()[0] == 1
         )
         # trading.sqlite alert_preferences row won over stale ditto.sqlite row
         cooldown = conn.execute(
@@ -405,7 +405,7 @@ def test_migrate_storage_v2_executes_losslessly_and_skips_v1_zombies(
     ref_db = tmp_path / "reference" / "reference.sqlite"
     assert ref_db.is_file()
     with closing(sqlite3.connect(str(ref_db))) as conn:
-        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 1
+        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 2
         row = conn.execute(
             "SELECT instrument_id, ts_code FROM instrument_master"
         ).fetchone()
@@ -465,8 +465,8 @@ def test_migrate_storage_v2_preserves_edited_portfolio_and_prevents_resurrection
 ) -> None:
     """F1: Migration keeps trading portfolio members and stamps backfill marker."""
     from ditto_apps.registry.container import make_app_container
-    from ditto_data.state.control_store import SQLiteWorkstationResearchStateStore
-    from ditto_strategy.spec_v3.portfolio_store import SQLiteStrategyPortfolioStore
+    from ditto_features.storage.sqlite.custom_factors import SQLiteCustomFactorStore
+    from ditto_strategy.specs.portfolio_store import SQLiteStrategyPortfolioStore
 
     _seed_legacy_workstation(tmp_path)
 
@@ -540,8 +540,8 @@ def test_migrate_storage_v2_preserves_edited_portfolio_and_prevents_resurrection
             ("s-2", 0.6),
             ("s-3", 0.4),
         ]
-        research_store = SQLiteWorkstationResearchStateStore(c1.get(SQLitePool))
-        assert research_store.delete_custom_factor("cf-1") is True
+        factor_store = SQLiteCustomFactorStore(c1.get(SQLitePool))
+        assert factor_store.delete_custom_factor("cf-1") is True
     finally:
         c1.close()
 
@@ -549,9 +549,7 @@ def test_migrate_storage_v2_preserves_edited_portfolio_and_prevents_resurrection
     c2 = make_app_container()
     try:
         assert (
-            SQLiteWorkstationResearchStateStore(c2.get(SQLitePool)).get_custom_factor(
-                "cf-1"
-            )
+            SQLiteCustomFactorStore(c2.get(SQLitePool)).get_custom_factor("cf-1")
             is None
         )
         portfolio_after = c2.get(SQLiteStrategyPortfolioStore).get("sp-1")

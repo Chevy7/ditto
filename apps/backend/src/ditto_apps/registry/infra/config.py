@@ -10,8 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from dishka import Provider, Scope, provide
-from ditto_application.artifact_evidence import ArtifactFileLayout
-from ditto_application.settings import ResearchExecutionSettings, TradingSettings
+from ditto_application.config.settings import ResearchExecutionSettings, TradingSettings
 from ditto_data.config import (
     DataSourceSettings,
     FileStorageSettings,
@@ -34,6 +33,7 @@ from ditto_platform.foundation import (
     logger,
 )
 from ditto_platform.services import NotificationSettings
+from ditto_strategy.runs.artifact_evidence import ArtifactFileLayout
 
 from ditto_apps.config import RuntimePaths, load_env_file, load_runtime_paths
 from ditto_apps.config.runtime import RuntimeConfigurationError
@@ -83,7 +83,8 @@ def load_data_store_settings(
     )
     values: dict[str, Any] = load_env_file(loader, "data_store")
 
-    values["data_root"] = paths.state_root
+    values["state_root"] = paths.state_root
+    values["data_root"] = paths.data_root
     if override := os.getenv("DITTO_WORKSTATION_SQLITE_PATH", "").strip():
         values["workstation_sqlite_path"] = override
     if override := os.getenv("DITTO_TRADING_SQLITE_PATH", "").strip():
@@ -240,13 +241,18 @@ def resolve_runtime_secret(
     key: str,
     *,
     data_root: Path | None = None,
+    state_root: Path | None = None,
 ) -> str | None:
     """Resolve one runtime secret via env var, keyring, or setup tushare.env."""
     resolved = os.getenv(env_var) or _load_keyring_secret(service, key)
     if resolved:
         return resolved
-    if env_var == "TUSHARE_TOKEN" and data_root is not None:
-        return read_local_tushare_env_token(data_root)
+    if env_var == "TUSHARE_TOKEN":
+        for root in (state_root, data_root):
+            if root is not None:
+                token = read_local_tushare_env_token(root)
+                if token:
+                    return token
     return None
 
 
@@ -269,9 +275,11 @@ def preload_runtime_secrets() -> None:
             # headless Keychain. Never log secret values or persist to disk.
             os.environ[env_var] = secret
         elif env_var == "TUSHARE_TOKEN":
-            if local_tok := read_local_tushare_env_token(
-                load_data_store_settings().data_root
-            ):
+            ds_settings = load_data_store_settings()
+            local_tok = read_local_tushare_env_token(
+                ds_settings.resolved_state_root
+            ) or read_local_tushare_env_token(ds_settings.resolved_data_root)
+            if local_tok:
                 os.environ[env_var] = local_tok
     if probed and raw_existing != "1":
         os.environ[_KEYRING_PRELOADED_ENV_VAR] = ",".join(sorted(probed))
@@ -416,8 +424,8 @@ class ConfigProvider(Provider):
 
     @provide
     def data_root(self, settings: _DataStoreSettings) -> Path:
-        """提供数据根目录路径。"""
-        return settings.data_root
+        """提供 Parquet 数据湖根目录路径（默认等于 state_root）."""
+        return settings.resolved_data_root
 
     @provide
     def data_source_settings(
@@ -434,10 +442,12 @@ class ConfigProvider(Provider):
 
         # Token 加载优先级：环境变量 > keyring > setup 本地 config/tushare.env
         # Tushare Token
+        ds_settings = load_data_store_settings()
         token: str | None = (
             os.getenv("TUSHARE_TOKEN")
             or _load_keyring_secret("tushare", "token")
-            or read_local_tushare_env_token(load_data_store_settings().data_root)
+            or read_local_tushare_env_token(ds_settings.resolved_state_root)
+            or read_local_tushare_env_token(ds_settings.resolved_data_root)
         )
         if token:
             data_source_values["tushare_token"] = token

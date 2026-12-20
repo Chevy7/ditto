@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ditto_features.factor_signal_spec import (
+    factor_normalized_column,
+    factor_value_column,
+)
 from ditto_strategy.alpha.builtins.scoring import FactorScoreColumnBinding
 from ditto_strategy.alpha.parameters import (
     CandidateParameter,
@@ -12,6 +16,7 @@ from ditto_strategy.alpha.parameters import (
 )
 from ditto_strategy.alpha.pipeline import StrategyPipeline
 from ditto_strategy.alpha.selection_evidence import SelectionEvidenceSink
+from ditto_strategy.alpha.spec_deserialization import deserialize_strategy_spec
 from ditto_strategy.alpha.specs import StrategyKind, StrategySpec
 from ditto_strategy.errors import StrategySpecError
 from ditto_strategy.models import StrategySpecRecord
@@ -27,10 +32,7 @@ from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.execution.factor_bridge import (
     CompiledExpressions,
     FactorBridge,
-    factor_normalized_column,
-    factor_value_column,
 )
-from ditto_application.strategy_spec_deserialization import deserialize_strategy_spec
 
 
 @dataclass(frozen=True)
@@ -56,8 +58,8 @@ def build_typed_legacy_runtime(
     factor_bridge: FactorBridge | None = None,
 ) -> TypedLegacyRuntime:
     """Bind one exact catalog record and compile its builtin DecisionStage pipeline."""
-    legacy_spec = deserialize_strategy_spec(record)
     try:
+        legacy_spec = deserialize_strategy_spec(record)
         binding = ParameterBinder().bind(
             legacy_spec,
             candidate_parameters=candidate_parameters,

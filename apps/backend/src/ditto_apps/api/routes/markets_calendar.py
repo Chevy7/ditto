@@ -32,7 +32,7 @@ from ditto_apps.models.markets_calendar import (
     MarketsCalendarResponse,
     UpdateCalendarCustomEventBody,
 )
-from ditto_apps.models.system_v2 import QueryClockBoundaryResponse
+from ditto_apps.models.system_ops import QueryClockBoundaryResponse
 
 __all__ = ["router"]
 

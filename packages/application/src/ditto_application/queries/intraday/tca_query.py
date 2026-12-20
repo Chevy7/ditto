@@ -19,7 +19,7 @@ from ditto_analysis.intraday import (
 from ditto_data.errors import SourceFetchError
 from ditto_data.intraday_cache import IntradayBarCacheStore, IntradayTickCacheStore
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_portfolio.account_ledger import (
     AccountEvent,
     AccountEventJournalPort,
@@ -172,14 +172,14 @@ class IntradayTcaQueryService:
         account_journal: AccountEventJournalPort,
         bar_store: IntradayBarCacheStore,
         tick_store: IntradayTickCacheStore,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
         lake_query: LakeQueryService,
         cst_clock: Callable[[], datetime] = default_cst_now,
     ) -> None:
         self._journal = account_journal
         self._bar_store = bar_store
         self._tick_store = tick_store
-        self._store = control_store
+        self._store = reference_store
         self._lake = lake_query
         self._cst_clock = cst_clock
 

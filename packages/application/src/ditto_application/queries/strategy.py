@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from ditto_strategy.alpha.spec_deserialization import (
+    canonical_spec_hash_for_record,
+    canonical_spec_payload_for_record,
+    diff_canonical_payloads,
+    matches_spec_hash_for_record,
+)
 from ditto_strategy.contracts import (
     StrategyCatalogDetailReader,
     StrategyCatalogReader,
@@ -9,7 +15,7 @@ from ditto_strategy.contracts import (
 from ditto_strategy.errors import StrategySpecError
 from ditto_strategy.models import StrategySpecRecord
 
-from ditto_application.contracts import (
+from ditto_application.contracts.core import (
     StrategyActiveInfo,
     StrategySpecInfo,
     StrategySpecValidationInfo,
@@ -19,12 +25,6 @@ from ditto_application.contracts import (
     to_spec_info,
 )
 from ditto_application.exceptions import AppBuilderError, AppQueryError
-from ditto_application.strategy_spec_deserialization import (
-    canonical_spec_hash_for_record,
-    canonical_spec_payload_for_record,
-    diff_canonical_payloads,
-    matches_spec_hash_for_record,
-)
 
 __all__ = ["StrategyQueryFacade"]
 

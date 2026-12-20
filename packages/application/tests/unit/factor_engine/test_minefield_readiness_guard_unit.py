@@ -7,29 +7,31 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from ditto_application.factor_engine.panel_builder import (
-    FactorPanelBuilder,
-    PanelBuildRequest,
+from ditto_data.catalog.lake_catalog_store import (
+    IngestionRunInput,
+    LakeCatalogStore,
 )
-from ditto_application.factor_engine.tradable_mask import TradableMaskConfig
-from ditto_data.errors.integrity import DatasetNotReadyError
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.state.control_store import (
-    IngestionRunInput,
-    InstrumentMasterRow,
-    StateControlStore,
+from ditto_data.reference.store import ReferenceStore
+from ditto_features.errors import PanelDatasetNotReadyError
+from ditto_features.panel.panel_builder import (
+    FactorPanelBuilder,
+    PanelBuildRequest,
 )
+from ditto_features.panel.tradable_mask import TradableMaskConfig
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import InstrumentMasterRow
 
 
 def _setup_lake(
     tmp_path: Path,
-) -> tuple[StateControlStore, LakeQueryService, LakePartitionWriter]:
-    store = StateControlStore(tmp_path / "control.sqlite")
-    store.upsert_instruments(
+) -> tuple[ReferenceStore, LakeCatalogStore, LakeQueryService, LakePartitionWriter]:
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    ref_store.upsert_instruments(
         [
             InstrumentMasterRow(
                 instrument_id=1,
@@ -50,10 +52,10 @@ def _setup_lake(
     while cur <= date(2026, 6, 30):
         days.append((cur, cur.weekday() < 5))
         cur += timedelta(days=1)
-    store.upsert_trading_calendar("SSE", days)
+    ref_store.upsert_trading_calendar("SSE", days)
 
     lake_root = tmp_path / "lake"
-    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     writer.write_partition(
         "eq_bars_daily",
         pl.DataFrame(
@@ -87,22 +89,24 @@ def _setup_lake(
     )
     reader = LakePartitionReader(lake_root=lake_root)
     query = LakeQueryService(
-        cache=LakeHotCache(reader=reader, control_store=store),
-        control_store=store,
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
     )
-    return store, query, writer
+    return ref_store, cat_store, query, writer
 
 
 def test_minefield_guard_raises_strict_and_degrades_in_signal_mode(
     tmp_path: Path,
 ) -> None:
-    store, query, _writer = _setup_lake(tmp_path)
-    builder = FactorPanelBuilder(lake_query=query, control_store=store)
+    ref_store, cat_store, query, _writer = _setup_lake(tmp_path)
+    builder = FactorPanelBuilder(
+        lake_query=query, reference_store=ref_store, catalog_store=cat_store
+    )
     clock = QueryClock.post_close(date(2026, 5, 11))
     mask_cfg = TradableMaskConfig(exclude_recent_holder_reduce_30d=True)
 
     # Strict mode: smart_holder_trade has 0 rows / no watermark -> DatasetNotReadyError
-    with pytest.raises(DatasetNotReadyError, match="corp_insider_trade_events"):
+    with pytest.raises(PanelDatasetNotReadyError, match="corp_insider_trade_events"):
         builder.build_panel(
             PanelBuildRequest(
                 clock=clock,
@@ -130,7 +134,7 @@ def test_minefield_guard_raises_strict_and_degrades_in_signal_mode(
 def test_minefield_guard_fails_closed_when_watermark_failed_despite_stale_parquet(
     tmp_path: Path,
 ) -> None:
-    store, query, writer = _setup_lake(tmp_path)
+    ref_store, cat_store, query, writer = _setup_lake(tmp_path)
     # Write a non-empty stale historical row to smart_holder_trade
     writer.write_partition(
         "corp_insider_trade_events",
@@ -156,7 +160,7 @@ def test_minefield_guard_fails_closed_when_watermark_failed_despite_stale_parque
         partition_key="all",
     )
     # Mark watermark failed -> must STILL fail closed despite non-empty stale Parquet!
-    store.record_ingestion_run(
+    cat_store.record_ingestion_run(
         IngestionRunInput(
             wave="wave3",
             dataset_key="corp_insider_trade_events",
@@ -165,11 +169,13 @@ def test_minefield_guard_fails_closed_when_watermark_failed_despite_stale_parque
             error_message="upstream timeout",
         )
     )
-    builder = FactorPanelBuilder(lake_query=query, control_store=store)
+    builder = FactorPanelBuilder(
+        lake_query=query, reference_store=ref_store, catalog_store=cat_store
+    )
     clock = QueryClock.post_close(date(2026, 5, 11))
     mask_cfg = TradableMaskConfig(exclude_recent_holder_reduce_30d=True)
 
-    with pytest.raises(DatasetNotReadyError, match="corp_insider_trade_events"):
+    with pytest.raises(PanelDatasetNotReadyError, match="corp_insider_trade_events"):
         builder.build_panel(
             PanelBuildRequest(
                 clock=clock,

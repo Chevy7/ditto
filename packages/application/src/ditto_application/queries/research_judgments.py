@@ -5,11 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from ditto_application.exceptions import AppQueryError
-from ditto_application.research_judgment_contracts import (
+from ditto_application.contracts.research_judgment import (
     ResearchJudgmentReader,
     ResearchJudgmentView,
 )
+from ditto_application.exceptions import AppQueryError
 
 __all__ = ["ResearchJudgmentQueryService", "ResearchJudgmentSummary"]
 

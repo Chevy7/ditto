@@ -20,9 +20,8 @@ from datetime import date
 from typing import Protocol
 
 import polars as pl
+from ditto_features.financial_factors import statement_factor_values
 from ditto_kernel.identity import InstrumentId
-
-from ditto_application.financial_factors import statement_factor_values
 
 __all__ = [
     "FundamentalReadFacade",

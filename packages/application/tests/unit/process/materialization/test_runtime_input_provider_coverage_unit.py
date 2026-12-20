@@ -138,8 +138,8 @@ def test_membership_evidence_guard_and_availability_helpers() -> None:
 
 def test_close_members_and_load_input_validation_errors(tmp_path: Path) -> None:
     fx = build_lake_fixture(tmp_path, name="rip_val")
-    seed_weekday_calendar(fx.store, date(2026, 5, 1), date(2026, 5, 15))
-    seed_instruments(fx.store, [100001], asset_class="stock")
+    seed_weekday_calendar(fx.reference_store, date(2026, 5, 1), date(2026, 5, 15))
+    seed_instruments(fx.reference_store, [100001], asset_class="stock")
     write_equity_bars(
         fx.writer,
         pl.DataFrame(
@@ -217,12 +217,15 @@ def test_prefix_start_and_contract_loaders_etf_status_valuation_and_generic(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fx = build_lake_fixture(tmp_path, name="rip_contracts")
-    seed_weekday_calendar(fx.store, date(2026, 5, 1), date(2026, 5, 15))
+    seed_weekday_calendar(fx.reference_store, date(2026, 5, 1), date(2026, 5, 15))
     seed_instruments(
-        fx.store, [100001], asset_class="stock", ts_codes={100001: "600001.SH"}
+        fx.reference_store,
+        [100001],
+        asset_class="stock",
+        ts_codes={100001: "600001.SH"},
     )
     seed_instruments(
-        fx.store, [200001], asset_class="etf", ts_codes={200001: "510300.SH"}
+        fx.reference_store, [200001], asset_class="etf", ts_codes={200001: "510300.SH"}
     )
     write_etf_bars(
         fx.writer,
@@ -544,16 +547,16 @@ def test_load_input_end_to_end_with_derived_membership_lookback_and_adj_factor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fx = build_lake_fixture(tmp_path, name="rip_e2e")
-    seed_weekday_calendar(fx.store, date(2026, 5, 1), date(2026, 5, 15))
+    seed_weekday_calendar(fx.reference_store, date(2026, 5, 1), date(2026, 5, 15))
     seed_instruments(
-        fx.store,
+        fx.reference_store,
         [100001],
         asset_class="stock",
         ts_codes={100001: "600001.SH"},
         list_dates={100001: date(2020, 1, 2)},
     )
     seed_instruments(
-        fx.store, [200001], asset_class="etf", ts_codes={200001: "510300.SH"}
+        fx.reference_store, [200001], asset_class="etf", ts_codes={200001: "510300.SH"}
     )
     write_equity_bars(
         fx.writer,

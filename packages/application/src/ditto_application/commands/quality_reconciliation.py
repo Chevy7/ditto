@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import date
 
 import polars as pl
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.quality.checkers.adjustment_events import (
     derive_event_adjustment_ratios,
     derive_factor_ratios,
@@ -31,7 +32,6 @@ from ditto_data.quality.protocols import (
     SecondaryIndexBarsSourceProtocol,
 )
 from ditto_data.quality.quality_types import DQResult
-from ditto_data.state.control_store import StateControlStore
 from ditto_platform.foundation import logger
 
 from ditto_application.exceptions import AppCommandError
@@ -1020,7 +1020,7 @@ def reconcile_lake_dividends(
     *,
     primary_frame: pl.DataFrame,
     eltdx_records: Sequence[CapitalChangeRecordLike],
-    control_store: StateControlStore | None = None,
+    catalog_store: LakeCatalogStore | None = None,
     max_ex_date: date | None = None,
     instrument_lifecycles: Mapping[str, tuple[date | None, date | None]] | None = None,
 ) -> DividendReconciliationReport:
@@ -1028,7 +1028,7 @@ def reconcile_lake_dividends(
     return reconcile_dividends_with_eltdx(
         primary_frame=primary_frame,
         eltdx_records=eltdx_records,
-        control_store=control_store,
+        catalog_store=catalog_store,
         max_ex_date=max_ex_date,
         instrument_lifecycles=instrument_lifecycles,
     )

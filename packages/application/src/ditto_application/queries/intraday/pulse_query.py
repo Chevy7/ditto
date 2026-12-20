@@ -8,7 +8,7 @@ from datetime import date, datetime
 
 from ditto_data.errors import SourceFetchError
 from ditto_data.intraday_cache import EphemeralLiveStore
-from ditto_data.state.control_store import StateControlStore
+from ditto_kernel.reference import ReferenceReaderPort
 
 from ditto_application.queries.intraday.session import (
     ApiIntradayFreshness,
@@ -52,11 +52,11 @@ class LivePulseQueryService:
         self,
         *,
         live_store: EphemeralLiveStore,
-        control_store: StateControlStore,
+        reference_store: ReferenceReaderPort,
         cst_clock: Callable[[], datetime] = default_cst_now,
     ) -> None:
         self._live_store = live_store
-        self._store = control_store
+        self._store = reference_store
         self._cst_clock = cst_clock
 
     def get_live_pulse(

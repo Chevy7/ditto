@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 from dishka import Container, Provider, Scope, make_container, provide
 from ditto_analysis.di import AnalysisStorageProvider
 from ditto_apps.registry.infra.config import ConfigProvider
+from ditto_apps.registry.infra.workstation_storage import WorkstationStorageProvider
 from ditto_data.di import RuntimeProvider
 from ditto_data.sources.source import DataSources
 from ditto_execution.audit import ExecutionAuditService
@@ -19,13 +20,13 @@ from ditto_strategy.models import (
     StrategyArtifactRecord,
     StrategySpecRecord,
 )
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
-from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
+from ditto_strategy.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
-from ditto_strategy.storage.sqlite.services.strategy_run_service import (
+from ditto_strategy.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
 
@@ -46,6 +47,7 @@ def _make_container() -> Container:
     return make_container(
         ConfigProvider(),
         _sources_provider(),
+        WorkstationStorageProvider(),
         RuntimeProvider(),
         FeaturesStorageProvider(),
         AnalysisStorageProvider(),
@@ -102,14 +104,14 @@ class TestCapabilityStorageProviderDerivedWiring:
         service.create_run(
             run_id="run-001",
             strategy_id="momentum-etf",
-            strategy_version="2026.03",
+            strategy_version="3",
         )
         service.mark_completed("run-001")
         record = service.get_run("run-001")
 
         assert isinstance(service, StrategyRunLifecycleStore)
         assert record is not None
-        assert record.strategy_version == "2026.03"
+        assert record.strategy_version == "3"
         assert record.status == "completed"
         assert record.started_at != ""
         assert record.completed_at != ""

@@ -6,11 +6,11 @@ from datetime import date, datetime
 from typing import Any, Literal
 
 import polars as pl
+from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_data.services.metadata_service import MetadataService
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_application.queries.etf_candidates import ETFCandidate, ETFCandidateQuery
 
 __all__ = ["MetadataQueryFacade"]
@@ -383,7 +383,7 @@ class MetadataQueryFacade:
             wm_day = self._lake_market.latest_business_date("eq_bars_daily")
             if wm_day is not None:
                 return self._service.get_last_trading_day(wm_day)
-            _min_d, max_d = self._lake_market.control_store.calendar_bounds()
+            _min_d, max_d = self._lake_market.reference_store.calendar_bounds()
             return max_d.isoformat() if max_d is not None else None
         return None
 
