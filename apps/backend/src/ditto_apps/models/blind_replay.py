@@ -5,10 +5,12 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from ditto_apps.models._rate_helpers import map_domain_payload
 
 __all__ = [
-    "BlindReplayBarBody",
+    "BlindReplayBarRequest",
     "BlindReplayBarResponse",
     "BlindReplayLockedDecisionResponse",
     "BlindReplayOutcomeResponse",
@@ -16,9 +18,9 @@ __all__ = [
     "BlindReplaySessionListResponse",
     "BlindReplaySessionSummaryResponse",
     "BlindReplayStepViewResponse",
-    "CreateBlindReplaySessionBody",
-    "LockBlindReplayBody",
-    "StepBlindReplayBody",
+    "CreateBlindReplaySessionRequest",
+    "LockBlindReplayRequest",
+    "StepBlindReplayRequest",
 ]
 
 _REQUEST_CONFIG = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
@@ -32,7 +34,7 @@ type BlindReplayCaliberLiteral = Literal[
 ]
 
 
-class BlindReplayBarBody(BaseModel):
+class BlindReplayBarRequest(BaseModel):
     """Single OHLCV bar inside a blind replay deck."""
 
     model_config = _REQUEST_CONFIG
@@ -81,9 +83,20 @@ class BlindReplayOutcomeResponse(BaseModel):
     final_price: float
     max_favorable_price: float
     max_adverse_price: float
-    subsequent_return_pct: float
-    action_return_pct: float
+    subsequent_return_rate: float
+    action_return_rate: float
     future_bars: tuple[BlindReplayBarResponse, ...]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={
+                "subsequent_return_pct": "subsequent_return_rate",
+                "action_return_pct": "action_return_rate",
+            },
+        )
 
 
 class BlindReplayStepViewResponse(BaseModel):
@@ -145,7 +158,7 @@ class BlindReplaySessionDetailResponse(BaseModel):
     updated_at: datetime = Field(strict=False)
 
 
-class CreateBlindReplaySessionBody(BaseModel):
+class CreateBlindReplaySessionRequest(BaseModel):
     """Create a new anti-peeking blind replay training session."""
 
     model_config = _REQUEST_CONFIG
@@ -155,13 +168,13 @@ class CreateBlindReplaySessionBody(BaseModel):
     trade_ref: str = Field(min_length=1, max_length=128)
     instrument_id: int = Field(gt=0)
     entry_bar_index: int = Field(default=0, ge=0)
-    bars: list[BlindReplayBarBody] | None = Field(default=None, max_length=500)
+    bars: list[BlindReplayBarRequest] | None = Field(default=None, max_length=500)
     start_date: date | None = Field(default=None, strict=False)
     end_date: date | None = Field(default=None, strict=False)
     as_of_date: date | None = Field(default=None, strict=False)
 
 
-class StepBlindReplayBody(BaseModel):
+class StepBlindReplayRequest(BaseModel):
     """Advance or rewind blind replay cursor, optionally saving per-step draft."""
 
     model_config = _REQUEST_CONFIG
@@ -172,7 +185,7 @@ class StepBlindReplayBody(BaseModel):
     draft_step_index: int | None = Field(default=None, ge=0)
 
 
-class LockBlindReplayBody(BaseModel):
+class LockBlindReplayRequest(BaseModel):
     """Lock final blind replay decision at ``decision_step`` and reveal outcome."""
 
     model_config = _REQUEST_CONFIG

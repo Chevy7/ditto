@@ -233,8 +233,8 @@ export function TodayAccountSection({
 														className="rounded-(--radius-2) bg-(--surface-canvas) px-1.5 py-0.5 font-data text-xs tabular-nums text-(--text-secondary)"
 													>
 														现 {liveQuotes.get(item.instrumentId)!.last_price.toFixed(2)}
-														{liveQuotes.get(item.instrumentId)!.change_pct != null
-															? ` (${liveQuotes.get(item.instrumentId)!.change_pct! > 0 ? "+" : liveQuotes.get(item.instrumentId)!.change_pct! < 0 ? "−" : ""}${Math.abs(liveQuotes.get(item.instrumentId)!.change_pct!).toFixed(2)}%)`
+														{liveQuotes.get(item.instrumentId)!.change_rate != null
+															? ` (${liveQuotes.get(item.instrumentId)!.change_rate! > 0 ? "+" : liveQuotes.get(item.instrumentId)!.change_rate! < 0 ? "−" : ""}${(Math.abs(liveQuotes.get(item.instrumentId)!.change_rate!) * 100).toFixed(2)}%)`
 															: ""}
 													</span>
 												)}

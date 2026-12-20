@@ -1,25 +1,25 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
 
-export type StrategyV3Response = components["schemas"]["StrategyV3Response"];
-export type StrategyV3ListResponse = components["schemas"]["StrategyV3ListResponse"];
-export type StrategyV3DiffResponse = components["schemas"]["StrategyV3DiffResponse"];
+export type StrategySpecResponse = components["schemas"]["StrategySpecResponse"];
+export type StrategySpecListResponse = components["schemas"]["StrategySpecListResponse"];
+export type StrategySpecDiffResponse = components["schemas"]["StrategySpecDiffResponse"];
 export type SpecFieldDiffResponse = components["schemas"]["SpecFieldDiffResponse"];
-export type CreateStrategyV3Body = components["schemas"]["CreateStrategyV3Body"];
-export type UpdateStrategyV3Body = components["schemas"]["UpdateStrategyV3Body"];
-export type ActivateStrategyV3Body = components["schemas"]["ActivateStrategyV3Body"];
-export type CloneStrategyV3Body = components["schemas"]["CloneStrategyV3Body"];
-export type RunStrategyV3FastScreenBody = components["schemas"]["RunStrategyV3FastScreenBody"];
-export type RunStrategyV3FullBacktestBody = components["schemas"]["RunStrategyV3FullBacktestBody"];
+export type CreateStrategyRequest = components["schemas"]["CreateStrategyRequest"];
+export type UpdateStrategyRequest = components["schemas"]["UpdateStrategyRequest"];
+export type ActivateStrategyRequest = components["schemas"]["ActivateStrategyRequest"];
+export type CloneStrategyRequest = components["schemas"]["CloneStrategyRequest"];
+export type RunStrategyFastScreenRequest = components["schemas"]["RunStrategyFastScreenRequest"];
+export type RunStrategyFullBacktestRequest = components["schemas"]["RunStrategyFullBacktestRequest"];
 export type FastScreenResponse = components["schemas"]["FastScreenResponse"];
-export type StrategyV3FullBacktestResponse = components["schemas"]["StrategyV3FullBacktestResponse"];
-export type StrategyLifecycleStateV3 = StrategyV3Response["state"];
+export type StrategyFullBacktestResponse = components["schemas"]["StrategyFullBacktestResponse"];
+export type StrategyLifecycleStateV3 = StrategySpecResponse["state"];
 
 export interface StrategyV3Recipe {
 	readonly id: string;
 	readonly title: string;
 	readonly summary: string;
-	readonly buildPayload: (suffix: string) => CreateStrategyV3Body;
+	readonly buildPayload: (suffix: string) => CreateStrategyRequest;
 }
 
 /** Built-in 3 starter recipes for 30-second cold-start validation (Blueprint §5.8). */
@@ -64,9 +64,9 @@ export const CLASSIC_STRATEGY_V3_RECIPES: readonly StrategyV3Recipe[] = [
 			},
 			regime: {
 				macro_regime_filter: "none",
-				breadth_min_pct: null,
+				breadth_min_ratio: null,
 				trailing_stop_mode: "none",
-				trailing_stop_pct: 0.08,
+				trailing_stop_rate: 0.08,
 				april_small_cap_empty: false,
 				benchmark_ma_window: 20,
 			},
@@ -130,9 +130,9 @@ export const CLASSIC_STRATEGY_V3_RECIPES: readonly StrategyV3Recipe[] = [
 			},
 			regime: {
 				macro_regime_filter: "none",
-				breadth_min_pct: 35,
+				breadth_min_ratio: 0.35,
 				trailing_stop_mode: "none",
-				trailing_stop_pct: 0.12,
+				trailing_stop_rate: 0.12,
 				april_small_cap_empty: true,
 				benchmark_ma_window: 60,
 			},
@@ -193,9 +193,9 @@ export const CLASSIC_STRATEGY_V3_RECIPES: readonly StrategyV3Recipe[] = [
 			},
 			regime: {
 				macro_regime_filter: "risk_on_only",
-				breadth_min_pct: 40,
+				breadth_min_ratio: 0.4,
 				trailing_stop_mode: "none",
-				trailing_stop_pct: 0.1,
+				trailing_stop_rate: 0.1,
 				april_small_cap_empty: false,
 				benchmark_ma_window: 60,
 			},
@@ -234,18 +234,18 @@ export const strategyV3Keys = {
 		[...strategyV3Keys.all, "diff", strategyId, version ?? "latest"] as const,
 };
 
-export async function listStrategiesV3(state?: StrategyLifecycleStateV3): Promise<readonly StrategyV3Response[]> {
+export async function listStrategiesV3(state?: StrategyLifecycleStateV3): Promise<readonly StrategySpecResponse[]> {
 	const data = await apiClient.get("/api/v1/strategies/v3/specs", {
 		params: state ? { query: { state } } : {},
 	});
 	return data.strategies;
 }
 
-export async function createStrategyV3(body: CreateStrategyV3Body): Promise<StrategyV3Response> {
+export async function createStrategyV3(body: CreateStrategyRequest): Promise<StrategySpecResponse> {
 	return apiClient.post("/api/v1/strategies/v3/specs", { body });
 }
 
-export async function getStrategyV3(strategyId: string, version?: number): Promise<StrategyV3Response> {
+export async function getStrategyV3(strategyId: string, version?: number): Promise<StrategySpecResponse> {
 	return apiClient.get("/api/v1/strategies/v3/specs/{strategy_id}", {
 		params: {
 			path: { strategy_id: strategyId },
@@ -254,14 +254,14 @@ export async function getStrategyV3(strategyId: string, version?: number): Promi
 	});
 }
 
-export async function updateStrategyV3(strategyId: string, body: UpdateStrategyV3Body): Promise<StrategyV3Response> {
+export async function updateStrategyV3(strategyId: string, body: UpdateStrategyRequest): Promise<StrategySpecResponse> {
 	return apiClient.put("/api/v1/strategies/v3/specs/{strategy_id}", {
 		params: { path: { strategy_id: strategyId } },
 		body,
 	});
 }
 
-export async function diffStrategyV3(strategyId: string, version?: number): Promise<StrategyV3DiffResponse> {
+export async function diffStrategyV3(strategyId: string, version?: number): Promise<StrategySpecDiffResponse> {
 	return apiClient.get("/api/v1/strategies/v3/specs/{strategy_id}/diff", {
 		params: {
 			path: { strategy_id: strategyId },
@@ -270,7 +270,7 @@ export async function diffStrategyV3(strategyId: string, version?: number): Prom
 	});
 }
 
-export type ActivateStrategyV3Input = Omit<ActivateStrategyV3Body, "initial_cash" | "confirm_rebind"> & {
+export type ActivateStrategyV3Input = Omit<ActivateStrategyRequest, "initial_cash" | "confirm_rebind"> & {
 	readonly initial_cash?: number;
 	readonly confirm_rebind?: boolean;
 };
@@ -278,7 +278,7 @@ export type ActivateStrategyV3Input = Omit<ActivateStrategyV3Body, "initial_cash
 export async function activateStrategyV3(
 	strategyId: string,
 	body: ActivateStrategyV3Input = {},
-): Promise<StrategyV3Response> {
+): Promise<StrategySpecResponse> {
 	const { initial_cash = 1_000_000, confirm_rebind = false, ...rest } = body;
 	return apiClient.post("/api/v1/strategies/v3/specs/{strategy_id}/activate", {
 		params: { path: { strategy_id: strategyId } },
@@ -290,7 +290,7 @@ export async function activateStrategyV3(
 	});
 }
 
-export async function archiveStrategyV3(strategyId: string): Promise<StrategyV3Response> {
+export async function archiveStrategyV3(strategyId: string): Promise<StrategySpecResponse> {
 	return apiClient.post("/api/v1/strategies/v3/specs/{strategy_id}/archive", {
 		params: { path: { strategy_id: strategyId } },
 	});
@@ -302,7 +302,10 @@ export async function deleteDraftStrategyV3(strategyId: string): Promise<boolean
 	});
 }
 
-export async function cloneStrategyV3(strategyId: string, body: CloneStrategyV3Body = {}): Promise<StrategyV3Response> {
+export async function cloneStrategyV3(
+	strategyId: string,
+	body: CloneStrategyRequest = {},
+): Promise<StrategySpecResponse> {
 	return apiClient.post("/api/v1/strategies/v3/specs/{strategy_id}/clone", {
 		params: { path: { strategy_id: strategyId } },
 		body,
@@ -311,7 +314,7 @@ export async function cloneStrategyV3(strategyId: string, body: CloneStrategyV3B
 
 export async function runStrategyV3FastScreen(
 	strategyId: string,
-	body: RunStrategyV3FastScreenBody,
+	body: RunStrategyFastScreenRequest,
 	signal?: AbortSignal,
 ): Promise<FastScreenResponse> {
 	return apiClient.post("/api/v1/strategies/v3/specs/{strategy_id}/fast-screen", {
@@ -323,9 +326,9 @@ export async function runStrategyV3FastScreen(
 
 export async function runStrategyV3FullBacktest(
 	strategyId: string,
-	body: RunStrategyV3FullBacktestBody,
+	body: RunStrategyFullBacktestRequest,
 	signal?: AbortSignal,
-): Promise<StrategyV3FullBacktestResponse> {
+): Promise<StrategyFullBacktestResponse> {
 	return apiClient.post("/api/v1/strategies/v3/specs/{strategy_id}/full-backtest", {
 		params: { path: { strategy_id: strategyId } },
 		body,

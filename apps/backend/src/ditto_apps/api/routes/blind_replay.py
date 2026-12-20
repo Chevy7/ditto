@@ -28,6 +28,7 @@ from ditto_apps.api.errors import (
     NotFoundError,
     UnprocessableEntityError,
 )
+from ditto_apps.models._rate_helpers import pct_to_rate_required
 from ditto_apps.models.blind_replay import (
     BlindReplayBarResponse,
     BlindReplayLockedDecisionResponse,
@@ -36,9 +37,9 @@ from ditto_apps.models.blind_replay import (
     BlindReplaySessionListResponse,
     BlindReplaySessionSummaryResponse,
     BlindReplayStepViewResponse,
-    CreateBlindReplaySessionBody,
-    LockBlindReplayBody,
-    StepBlindReplayBody,
+    CreateBlindReplaySessionRequest,
+    LockBlindReplayRequest,
+    StepBlindReplayRequest,
 )
 from ditto_apps.models.common import APIResponse
 
@@ -78,8 +79,12 @@ def _serialize_detail(
             final_price=sv.revealed_outcome.final_price,
             max_favorable_price=sv.revealed_outcome.max_favorable_price,
             max_adverse_price=sv.revealed_outcome.max_adverse_price,
-            subsequent_return_pct=sv.revealed_outcome.subsequent_return_pct,
-            action_return_pct=sv.revealed_outcome.action_return_pct,
+            subsequent_return_rate=pct_to_rate_required(
+                sv.revealed_outcome.subsequent_return_pct
+            ),
+            action_return_rate=pct_to_rate_required(
+                sv.revealed_outcome.action_return_pct
+            ),
             future_bars=tuple(
                 BlindReplayBarResponse.model_validate(fb)
                 for fb in sv.revealed_outcome.future_bars
@@ -150,7 +155,7 @@ async def list_blind_replay_sessions(
 )
 @inject
 async def create_blind_replay_session(
-    body: CreateBlindReplaySessionBody,
+    body: CreateBlindReplaySessionRequest,
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[BlindReplaySessionDetailResponse]:
     """Create a blind replay session strictly returning bars <= entry_bar_index."""
@@ -197,7 +202,7 @@ async def create_blind_replay_session(
 @inject
 async def step_blind_replay_session(
     session_id: Annotated[str, Path(min_length=1)],
-    body: StepBlindReplayBody,
+    body: StepBlindReplayRequest,
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[BlindReplaySessionDetailResponse]:
     """Step forward/rewind blind replay cursor; never leaks future bars before lock."""
@@ -225,7 +230,7 @@ async def step_blind_replay_session(
 @inject
 async def lock_blind_replay_session(
     session_id: Annotated[str, Path(min_length=1)],
-    body: LockBlindReplayBody,
+    body: LockBlindReplayRequest,
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[BlindReplaySessionDetailResponse]:
     """Lock blind replay decision, record judgment_caliber, and reveal outcome."""

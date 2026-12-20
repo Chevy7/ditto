@@ -40,6 +40,11 @@ from ditto_apps.api.routes._strategy_v3_mappers import (
     to_alpha_input,
     to_universe_input,
 )
+from ditto_apps.models._rate_helpers import (
+    pct_to_rate,
+    pct_to_rate_required,
+    rate_to_pct,
+)
 from ditto_apps.models.backtest_dual_speed import (
     CapacityCurvePointResponse,
     CapacityCurveResponse,
@@ -55,22 +60,22 @@ from ditto_apps.models.backtest_dual_speed import (
 )
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.strategy_v3 import (
-    ActivateStrategyV3Body,
-    AllocationRebalanceBlockBody,
-    CloneStrategyV3Body,
-    CreateStrategyV3Body,
-    ExecutionAssumptionsBlockBody,
-    RegimeExitBlockBody,
+    ActivateStrategyRequest,
+    AllocationRebalanceBlockRequest,
+    CloneStrategyRequest,
+    CreateStrategyRequest,
+    ExecutionAssumptionsBlockRequest,
+    RegimeExitBlockRequest,
     RuleTriggerSummaryResponse,
-    RunStrategyV3FastScreenBody,
-    RunStrategyV3FullBacktestBody,
+    RunStrategyFastScreenRequest,
+    RunStrategyFullBacktestRequest,
     SpecFieldDiffResponse,
+    StrategyFullBacktestResponse,
     StrategyPaperBindingReceiptResponse,
-    StrategyV3DiffResponse,
-    StrategyV3FullBacktestResponse,
-    StrategyV3ListResponse,
-    StrategyV3Response,
-    UpdateStrategyV3Body,
+    StrategySpecDiffResponse,
+    StrategySpecListResponse,
+    StrategySpecResponse,
+    UpdateStrategyRequest,
 )
 
 router = APIRouter(prefix="/strategies/v3/specs", tags=["strategies"])
@@ -94,8 +99,8 @@ def _raise_strategy_error(exc: Exception) -> Never:
 def _to_strategy_v3_response(
     spec: object,
     binding: StrategyPaperBindingReceipt | None = None,
-) -> StrategyV3Response:
-    base = StrategyV3Response.model_validate(spec)
+) -> StrategySpecResponse:
+    base = StrategySpecResponse.model_validate(spec)
     if binding is None:
         return base
     return base.model_copy(
@@ -105,11 +110,11 @@ def _to_strategy_v3_response(
     )
 
 
-def _to_regime(body: RegimeExitBlockBody) -> RegimeExitInput:
+def _to_regime(body: RegimeExitBlockRequest) -> RegimeExitInput:
     return RegimeExitInput(
         macro_regime_filter=body.macro_regime_filter,
-        breadth_min_pct=body.breadth_min_pct,
-        trailing_stop_pct=body.trailing_stop_pct,
+        breadth_min_pct=rate_to_pct(body.breadth_min_ratio),
+        trailing_stop_pct=body.trailing_stop_rate,
         april_small_cap_empty=body.april_small_cap_empty,
         benchmark_ma_window=body.benchmark_ma_window,
         trailing_stop_mode=body.trailing_stop_mode,
@@ -119,7 +124,7 @@ def _to_regime(body: RegimeExitBlockBody) -> RegimeExitInput:
     )
 
 
-def _to_allocation(body: AllocationRebalanceBlockBody) -> AllocationRebalanceInput:
+def _to_allocation(body: AllocationRebalanceBlockRequest) -> AllocationRebalanceInput:
     return AllocationRebalanceInput(
         allocation_method=body.allocation_method,
         rebalance_freq=body.rebalance_freq,
@@ -134,7 +139,7 @@ def _to_allocation(body: AllocationRebalanceBlockBody) -> AllocationRebalanceInp
     )
 
 
-def _to_execution(body: ExecutionAssumptionsBlockBody) -> ExecutionAssumptionsInput:
+def _to_execution(body: ExecutionAssumptionsBlockRequest) -> ExecutionAssumptionsInput:
     return ExecutionAssumptionsInput(
         price_mode=body.price_mode,
         commission_rate=body.commission_rate,
@@ -155,8 +160,8 @@ def _to_tearsheet(ts: TearsheetAnalyticsView) -> TearsheetAnalyticsResponse:
         monthly_returns=[
             MonthlyReturnRowResponse(
                 year=m.year,
-                months={str(k): v for k, v in m.months.items()},
-                ytd_pct=m.ytd_pct,
+                months={str(k): pct_to_rate(v) for k, v in m.months.items()},
+                ytd_rate=pct_to_rate_required(m.ytd_pct),
             )
             for m in ts.monthly_returns
         ],
@@ -179,16 +184,16 @@ def _to_fast_screen_response(out: FastScreenOutput) -> FastScreenResponse:
         strategy_family=out.strategy_family,
         trial_count=out.trial_count,
         elapsed_ms=out.elapsed_ms,
-        total_return_pct=res.total_return * 100.0,
-        annual_return_pct=res.annual_return * 100.0,
-        annual_volatility_pct=res.annual_volatility * 100.0,
+        total_return_rate=res.total_return,
+        annual_return_rate=res.annual_return,
+        annual_volatility_rate=res.annual_volatility,
         sharpe=res.sharpe,
         calmar=res.calmar,
-        max_drawdown_pct=res.max_drawdown * 100.0,
+        max_drawdown_rate=res.max_drawdown,
         total_turnover=res.total_turnover,
         total_fees=res.total_fees,
         total_slippage=res.total_slippage,
-        cost_drag_pct=res.cost_drag_pct,
+        cost_drag_rate=pct_to_rate_required(res.cost_drag_pct),
         adv_capped_orders=res.adv_capped_orders,
         blocked_orders=res.blocked_buys + res.blocked_sells,
         nav_series=list(zip(res.dates, res.nav, strict=True)),
@@ -216,8 +221,12 @@ def _to_walk_forward_response(out: WalkForwardOutput) -> WalkForwardResponse:
                 test_end=f.test_end,
                 in_sample_sharpe=f.in_sample_sharpe,
                 out_of_sample_sharpe=f.out_of_sample_sharpe,
-                out_of_sample_annual_return_pct=f.out_of_sample_annual_return_pct,
-                out_of_sample_max_drawdown_pct=f.out_of_sample_max_drawdown_pct,
+                out_of_sample_annual_return_rate=pct_to_rate_required(
+                    f.out_of_sample_annual_return_pct
+                ),
+                out_of_sample_max_drawdown_rate=pct_to_rate_required(
+                    f.out_of_sample_max_drawdown_pct
+                ),
                 best_params=dict(f.best_params),
             )
             for f in s.folds
@@ -226,7 +235,7 @@ def _to_walk_forward_response(out: WalkForwardOutput) -> WalkForwardResponse:
         oos_sharpe_median=s.oos_sharpe_median,
         oos_positive_fold_ratio=s.oos_positive_fold_ratio,
         is_oos_sharpe_ratio=s.is_oos_sharpe_ratio,
-        combined_oos_return_pct=s.combined_oos_return_pct,
+        combined_oos_return_rate=pct_to_rate_required(s.combined_oos_return_pct),
         combined_oos_sharpe=s.combined_oos_sharpe,
         dsr=DeflatedSharpeResponse.model_validate(out.dsr).model_copy(
             update={
@@ -243,19 +252,19 @@ def _to_walk_forward_response(out: WalkForwardOutput) -> WalkForwardResponse:
 
 @router.get(
     "",
-    response_model=APIResponse[StrategyV3ListResponse],
+    response_model=APIResponse[StrategySpecListResponse],
     operation_id="strategies_v3_list",
 )
 @inject
 async def list_strategies_v3(
     service: Annotated[StrategyService, FromComponent()],
     state: Annotated[Literal["draft", "active", "archived"] | None, Query()] = None,
-) -> APIResponse[StrategyV3ListResponse]:
+) -> APIResponse[StrategySpecListResponse]:
     """List latest StrategySpecV3 records optionally filtered by lifecycle state."""
     items = await asyncio.to_thread(service.list_strategies, state=state)
     bindings = await asyncio.to_thread(service.list_paper_bindings)
     return APIResponse(
-        data=StrategyV3ListResponse(
+        data=StrategySpecListResponse(
             strategies=tuple(
                 _to_strategy_v3_response(s, bindings.get(s.strategy_id)) for s in items
             )
@@ -265,15 +274,15 @@ async def list_strategies_v3(
 
 @router.post(
     "",
-    response_model=APIResponse[StrategyV3Response],
+    response_model=APIResponse[StrategySpecResponse],
     status_code=status.HTTP_201_CREATED,
     operation_id="strategies_v3_create",
 )
 @inject
 async def create_strategy_v3(
-    body: CreateStrategyV3Body,
+    body: CreateStrategyRequest,
     service: Annotated[StrategyService, FromComponent()],
-) -> APIResponse[StrategyV3Response]:
+) -> APIResponse[StrategySpecResponse]:
     """Create a fresh version-1 Draft 5-block StrategySpecV3."""
     try:
         created = await asyncio.to_thread(
@@ -302,12 +311,12 @@ async def create_strategy_v3(
         )
     except (AppError, ValueError) as exc:
         _raise_strategy_error(exc)
-    return APIResponse(data=StrategyV3Response.model_validate(created))
+    return APIResponse(data=StrategySpecResponse.model_validate(created))
 
 
 @router.get(
     "/{strategy_id}",
-    response_model=APIResponse[StrategyV3Response],
+    response_model=APIResponse[StrategySpecResponse],
     operation_id="strategies_v3_get",
 )
 @inject
@@ -315,7 +324,7 @@ async def get_strategy_v3(
     strategy_id: Annotated[str, Path(min_length=1)],
     service: Annotated[StrategyService, FromComponent()],
     version: Annotated[int | None, Query(ge=1)] = None,
-) -> APIResponse[StrategyV3Response]:
+) -> APIResponse[StrategySpecResponse]:
     """Read one exact 5-block StrategySpecV3 (latest or specific version)."""
     try:
         spec = await asyncio.to_thread(
@@ -329,15 +338,15 @@ async def get_strategy_v3(
 
 @router.put(
     "/{strategy_id}",
-    response_model=APIResponse[StrategyV3Response],
+    response_model=APIResponse[StrategySpecResponse],
     operation_id="strategies_v3_update",
 )
 @inject
 async def update_strategy_v3(
     strategy_id: Annotated[str, Path(min_length=1)],
-    body: UpdateStrategyV3Body,
+    body: UpdateStrategyRequest,
     service: Annotated[StrategyService, FromComponent()],
-) -> APIResponse[StrategyV3Response]:
+) -> APIResponse[StrategySpecResponse]:
     """Update a Draft 5-block StrategySpecV3 in place (rejects Active/Archived)."""
     try:
         updated = await asyncio.to_thread(
@@ -369,12 +378,12 @@ async def update_strategy_v3(
         )
     except (AppError, ValueError) as exc:
         _raise_strategy_error(exc)
-    return APIResponse(data=StrategyV3Response.model_validate(updated))
+    return APIResponse(data=StrategySpecResponse.model_validate(updated))
 
 
 @router.get(
     "/{strategy_id}/diff",
-    response_model=APIResponse[StrategyV3DiffResponse],
+    response_model=APIResponse[StrategySpecDiffResponse],
     operation_id="strategies_v3_diff",
 )
 @inject
@@ -382,7 +391,7 @@ async def diff_strategy_v3(
     strategy_id: Annotated[str, Path(min_length=1)],
     service: Annotated[StrategyService, FromComponent()],
     version: Annotated[int | None, Query(ge=1)] = None,
-) -> APIResponse[StrategyV3DiffResponse]:
+) -> APIResponse[StrategySpecDiffResponse]:
     """Compute field-level diff of a StrategySpecV3 relative to its parent version."""
     try:
         current, parent, diffs = await asyncio.to_thread(
@@ -391,7 +400,7 @@ async def diff_strategy_v3(
     except (AppError, ValueError) as exc:
         _raise_strategy_error(exc)
     return APIResponse(
-        data=StrategyV3DiffResponse(
+        data=StrategySpecDiffResponse(
             strategy_id=current.strategy_id,
             version=current.version,
             spec_hash=current.spec_hash,
@@ -404,15 +413,15 @@ async def diff_strategy_v3(
 
 @router.post(
     "/{strategy_id}/activate",
-    response_model=APIResponse[StrategyV3Response],
+    response_model=APIResponse[StrategySpecResponse],
     operation_id="strategies_v3_activate",
 )
 @inject
 async def activate_strategy_v3(
     strategy_id: Annotated[str, Path(min_length=1)],
-    body: ActivateStrategyV3Body,
+    body: ActivateStrategyRequest,
     service: Annotated[StrategyService, FromComponent()],
-) -> APIResponse[StrategyV3Response]:
+) -> APIResponse[StrategySpecResponse]:
     """Transition Draft -> Active (idempotent on Active; rejects Archived)."""
     try:
         outcome = await asyncio.to_thread(
@@ -434,20 +443,20 @@ async def activate_strategy_v3(
 
 @router.post(
     "/{strategy_id}/archive",
-    response_model=APIResponse[StrategyV3Response],
+    response_model=APIResponse[StrategySpecResponse],
     operation_id="strategies_v3_archive",
 )
 @inject
 async def archive_strategy_v3(
     strategy_id: Annotated[str, Path(min_length=1)],
     service: Annotated[StrategyService, FromComponent()],
-) -> APIResponse[StrategyV3Response]:
+) -> APIResponse[StrategySpecResponse]:
     """Transition Draft or Active -> Archived."""
     try:
         archived = await asyncio.to_thread(service.archive, strategy_id)
     except (AppError, ValueError) as exc:
         _raise_strategy_error(exc)
-    return APIResponse(data=StrategyV3Response.model_validate(archived))
+    return APIResponse(data=StrategySpecResponse.model_validate(archived))
 
 
 @router.delete(
@@ -470,16 +479,16 @@ async def delete_draft_strategy_v3(
 
 @router.post(
     "/{strategy_id}/clone",
-    response_model=APIResponse[StrategyV3Response],
+    response_model=APIResponse[StrategySpecResponse],
     status_code=status.HTTP_201_CREATED,
     operation_id="strategies_v3_clone",
 )
 @inject
 async def clone_strategy_v3(
     strategy_id: Annotated[str, Path(min_length=1)],
-    body: CloneStrategyV3Body,
+    body: CloneStrategyRequest,
     service: Annotated[StrategyService, FromComponent()],
-) -> APIResponse[StrategyV3Response]:
+) -> APIResponse[StrategySpecResponse]:
     """Clone any StrategySpecV3 state into a fresh Draft version."""
     try:
         cloned = await asyncio.to_thread(
@@ -490,7 +499,7 @@ async def clone_strategy_v3(
         )
     except (AppError, ValueError) as exc:
         _raise_strategy_error(exc)
-    return APIResponse(data=StrategyV3Response.model_validate(cloned))
+    return APIResponse(data=StrategySpecResponse.model_validate(cloned))
 
 
 @router.post(
@@ -501,7 +510,7 @@ async def clone_strategy_v3(
 @inject
 async def fast_screen_strategy_v3(
     strategy_id: Annotated[str, Path(min_length=1)],
-    body: RunStrategyV3FastScreenBody,
+    body: RunStrategyFastScreenRequest,
     service: Annotated[StrategyService, FromComponent()],
 ) -> APIResponse[FastScreenResponse]:
     """Run Track 1 vectorized fast-screen directly from a saved StrategySpecV3."""
@@ -527,15 +536,15 @@ async def fast_screen_strategy_v3(
 
 @router.post(
     "/{strategy_id}/full-backtest",
-    response_model=APIResponse[StrategyV3FullBacktestResponse],
+    response_model=APIResponse[StrategyFullBacktestResponse],
     operation_id="strategies_v3_full_backtest",
 )
 @inject
 async def full_backtest_strategy_v3(
     strategy_id: Annotated[str, Path(min_length=1)],
-    body: RunStrategyV3FullBacktestBody,
+    body: RunStrategyFullBacktestRequest,
     service: Annotated[StrategyService, FromComponent()],
-) -> APIResponse[StrategyV3FullBacktestResponse]:
+) -> APIResponse[StrategyFullBacktestResponse]:
     """Run Track-2 full backtest validation (impact + ADV + Buffer + WF + Capacity)."""
     if body.end_date < body.start_date:
         raise UnprocessableEntityError(
@@ -559,7 +568,7 @@ async def full_backtest_strategy_v3(
     except (AppValidationError, AppError, ValueError) as exc:
         _raise_strategy_error(exc)
     return APIResponse(
-        data=StrategyV3FullBacktestResponse(
+        data=StrategyFullBacktestResponse(
             strategy_id=out.strategy_id,
             strategy_version=out.strategy_version,
             spec_hash=out.spec_hash,

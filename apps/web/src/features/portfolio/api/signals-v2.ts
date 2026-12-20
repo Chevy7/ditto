@@ -3,9 +3,9 @@ import { apiClient } from "@/api/transport";
 
 export type TodaySignalRowResponse = components["schemas"]["TodaySignalRowResponse"];
 export type TodaySignalsResponse = components["schemas"]["TodaySignalsResponse"];
-export type PreTrade1RBody = components["schemas"]["PreTrade1RBody"];
+export type PreTrade1RRequest = components["schemas"]["PreTrade1RRequest"];
 export type PreTrade1RResponse = components["schemas"]["PreTrade1RResponse"];
-export type RecordSignalVetoBody = components["schemas"]["RecordSignalVetoBody"];
+export type RecordSignalVetoRequest = components["schemas"]["RecordSignalVetoRequest"];
 export type SignalVetoResponse = components["schemas"]["SignalVetoResponse"];
 export type PreOpenCheckRequest = components["schemas"]["PreOpenCheckRequest"];
 export type PreOpenCheckResponse = components["schemas"]["PreOpenCheckResponse"];
@@ -42,11 +42,11 @@ export async function fetchTodaySignals(params: {
 	});
 }
 
-export async function sizePreTrade1R(body: PreTrade1RBody): Promise<PreTrade1RResponse> {
+export async function sizePreTrade1R(body: PreTrade1RRequest): Promise<PreTrade1RResponse> {
 	return apiClient.post("/api/v1/portfolio/signals/size-1r", { body });
 }
 
-export async function recordSignalVeto(body: RecordSignalVetoBody): Promise<SignalVetoResponse> {
+export async function recordSignalVeto(body: RecordSignalVetoRequest): Promise<SignalVetoResponse> {
 	return apiClient.post("/api/v1/portfolio/signals/veto", { body });
 }
 

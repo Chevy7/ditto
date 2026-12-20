@@ -135,7 +135,7 @@ function buildMockIntradayBars(req: IntradayBarsRequest): IntradayBarsResponseMo
 
 	return {
 		instrument_id: req.instrument_id,
-		ts_code: req.instrument_id === 1 ? "600519.SH" : `000${String(req.instrument_id).padStart(3, "0")}.SZ`,
+		ticker: req.instrument_id === 1 ? "600519.SH" : `000${String(req.instrument_id).padStart(3, "0")}.SZ`,
 		name: req.instrument_id === 1 ? "贵州茅台" : `标的 ${req.instrument_id}`,
 		period: req.period,
 		adjustment: req.adjustment,
@@ -183,7 +183,7 @@ function buildMockVolumeProfile(req: IntradayVolumeProfileRequest): IntradayVolu
 	});
 	return {
 		instrument_id: req.instrument_id,
-		ts_code: req.instrument_id === 1 ? "600519.SH" : `000${String(req.instrument_id).padStart(3, "0")}.SZ`,
+		ticker: req.instrument_id === 1 ? "600519.SH" : `000${String(req.instrument_id).padStart(3, "0")}.SZ`,
 		name: req.instrument_id === 1 ? "贵州茅台" : `标的 ${req.instrument_id}`,
 		trade_date: req.trade_date,
 		freshness_semantics: "intraday_cached_non_pit",
@@ -199,7 +199,7 @@ function buildMockVolumeProfile(req: IntradayVolumeProfileRequest): IntradayVolu
 			vpoc_price: bins[vpocIndex]?.price_mid ?? 95.5,
 			vah_price: bins[Math.min(numBins - 1, vpocIndex + 6)]?.price_high ?? 96.2,
 			val_price: bins[Math.max(0, vpocIndex - 6)]?.price_low ?? 94.8,
-			value_area_pct: 0.7,
+			value_area_ratio: 0.7,
 			bins,
 		},
 	};
@@ -227,14 +227,14 @@ export const intradayHandlers: RequestHandler[] = [
 			const lastPrice = Number((preClose * (1 + (idx % 2 === 0 ? 0.0185 : -0.0082))).toFixed(2));
 			return {
 				instrument_id: id,
-				ts_code: id === 1 ? "600519.SH" : `000${String(id).padStart(3, "0")}.SZ`,
+				ticker: id === 1 ? "600519.SH" : `000${String(id).padStart(3, "0")}.SZ`,
 				name: id === 1 ? "贵州茅台" : `模拟标的 ${id}`,
 				last_price: lastPrice,
 				pre_close: preClose,
 				open_price: Number((preClose * 1.003).toFixed(2)),
 				high_price: Number((Math.max(preClose, lastPrice) * 1.012).toFixed(2)),
 				low_price: Number((Math.min(preClose, lastPrice) * 0.992).toFixed(2)),
-				change_pct: Number((((lastPrice - preClose) / preClose) * 100).toFixed(2)),
+				change_rate: Number(((lastPrice - preClose) / preClose).toFixed(4)),
 				volume_shares: 820_000 + idx * 50_000,
 				amount_cny: Number(((820_000 + idx * 50_000) * lastPrice).toFixed(2)),
 				inside_dish_shares: 380_000,
@@ -307,11 +307,11 @@ export const intradayHandlers: RequestHandler[] = [
 			if (spreadBps > 30) reasons.push("盘口点差超过 30 bps");
 			return {
 				instrument_id: id,
-				ts_code: id === 1 ? "600519.SH" : `000${String(id).padStart(3, "0")}.SZ`,
+				ticker: id === 1 ? "600519.SH" : `000${String(id).padStart(3, "0")}.SZ`,
 				name: id === 1 ? "贵州茅台" : `标的 ${id}`,
 				last_price: mid,
 				pre_close: 95.1,
-				change_pct: 1.37,
+				change_rate: 0.0137,
 				buy_levels: buyLevels,
 				sell_levels: sellLevels,
 				spread_bps: spreadBps,
@@ -331,7 +331,7 @@ export const intradayHandlers: RequestHandler[] = [
 					trade_date: "2026-10-16",
 					pre_close: 95.1,
 					open_price: 95.6,
-					open_change_pct: 0.53,
+					open_change_rate: 0.0053,
 					open_volume_shares: 48_000,
 					open_amount_cny: 4_588_800,
 					scale_normalized: 1,

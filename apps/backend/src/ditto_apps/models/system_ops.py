@@ -136,7 +136,7 @@ class DQAnomalyResponse(BaseModel):
     dataset_key: str
     trade_date: str | None = None
     instrument_id: int | None = None
-    ts_code: str | None = None
+    ticker: str | None = None
     severity: Literal["L1_REJECT_WRITE", "L2_QUARANTINE_ROW", "L3_DEGRADE_WITH_BADGE"]
     rule_code: str
     reason: str

@@ -22,15 +22,16 @@ export interface RiskScenarioRecomputePanelProps {
 	readonly onResultChange: (next: PortfolioRiskScenarioRecomputeResponse | null) => void;
 }
 
-function fmtSignedPct(val: number | null | undefined, digits = 2): string {
+function fmtSignedRatePct(val: number | null | undefined, digits = 2): string {
 	if (val === null || val === undefined || !Number.isFinite(val)) return "—";
-	const sign = val > 0 ? "+" : "";
-	return `${sign}${val.toFixed(digits)}%`;
+	const pct = val * 100;
+	const sign = pct > 0 ? "+" : "";
+	return `${sign}${pct.toFixed(digits)}%`;
 }
 
-function fmtPct(val: number | null | undefined, digits = 2): string {
+function fmtRatePct(val: number | null | undefined, digits = 2): string {
 	if (val === null || val === undefined || !Number.isFinite(val)) return "—";
-	return `${val.toFixed(digits)}%`;
+	return `${(val * 100).toFixed(digits)}%`;
 }
 
 function fmtSignedCny(val: number | null | undefined): string {
@@ -342,16 +343,16 @@ export function RiskScenarioRecomputePanel({
 						<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
 							<div className="font-sans text-(--color-foreground-secondary)">情景 95% 日 VaR</div>
 							<div className="mt-0.5 text-sm font-semibold text-(--color-foreground)">
-								{fmtPct(result.scenario.var_95_daily_pct)}
-								{result.delta_var_95_daily_pct !== null && (
+								{fmtRatePct(result.scenario.var_95_daily_rate)}
+								{result.delta_var_95_daily_rate !== null && (
 									<span className="ml-1.5 text-xs font-normal text-(--color-foreground-secondary)">
-										({fmtSignedPct(result.delta_var_95_daily_pct)})
+										({fmtSignedRatePct(result.delta_var_95_daily_rate)})
 									</span>
 								)}
 							</div>
 							{result.baseline && (
 								<div className="mt-0.5 text-xs text-(--color-foreground-tertiary)">
-									基线 {fmtPct(result.baseline.var_95_daily_pct)}
+									基线 {fmtRatePct(result.baseline.var_95_daily_rate)}
 								</div>
 							)}
 						</div>
@@ -359,16 +360,16 @@ export function RiskScenarioRecomputePanel({
 						<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
 							<div className="font-sans text-(--color-foreground-secondary)">情景年化波动率</div>
 							<div className="mt-0.5 text-sm font-semibold text-(--color-foreground)">
-								{fmtPct(result.scenario.annualized_volatility_pct)}
-								{result.delta_annualized_volatility_pct !== null && (
+								{fmtRatePct(result.scenario.annualized_volatility_rate)}
+								{result.delta_annualized_volatility_rate !== null && (
 									<span className="ml-1.5 text-xs font-normal text-(--color-foreground-secondary)">
-										({fmtSignedPct(result.delta_annualized_volatility_pct)})
+										({fmtSignedRatePct(result.delta_annualized_volatility_rate)})
 									</span>
 								)}
 							</div>
 							{result.baseline && (
 								<div className="mt-0.5 text-xs text-(--color-foreground-tertiary)">
-									基线 {fmtPct(result.baseline.annualized_volatility_pct)}
+									基线 {fmtRatePct(result.baseline.annualized_volatility_rate)}
 								</div>
 							)}
 						</div>
@@ -376,10 +377,10 @@ export function RiskScenarioRecomputePanel({
 						<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
 							<div className="font-sans text-(--color-foreground-secondary)">情景组合 Beta / 总敞口</div>
 							<div className="mt-0.5 text-sm font-semibold text-(--color-foreground)">
-								β {result.scenario.portfolio_beta.toFixed(2)} · {fmtPct(result.scenario.gross_exposure_pct, 1)}
+								β {result.scenario.portfolio_beta.toFixed(2)} · {fmtRatePct(result.scenario.gross_exposure_ratio, 1)}
 							</div>
 							<div className="mt-0.5 text-xs text-(--color-foreground-tertiary)">
-								现金占比 {fmtPct(result.scenario.cash_weight_pct, 1)}
+								现金占比 {fmtRatePct(result.scenario.cash_weight, 1)}
 							</div>
 						</div>
 
@@ -428,13 +429,13 @@ export function RiskScenarioRecomputePanel({
 										<tr key={shock.tier_id}>
 											<td className="px-3 py-1.5 font-sans font-medium text-(--color-foreground)">{shock.label}</td>
 											<td className="px-3 py-1.5 text-right text-(--color-foreground-secondary)">
-												{fmtSignedPct(shock.market_shock_pct, 1)}
+												{fmtSignedRatePct(shock.market_shock_rate, 1)}
 											</td>
 											<td className="px-3 py-1.5 text-right text-(--color-foreground-secondary)">
-												{baseShock ? fmtSignedPct(baseShock.estimated_return_pct) : "—"}
+												{baseShock ? fmtSignedRatePct(baseShock.estimated_return_rate) : "—"}
 											</td>
 											<td className="px-3 py-1.5 text-right font-semibold text-(--risk-critical-fg)">
-												{fmtSignedPct(shock.estimated_return_pct)}
+												{fmtSignedRatePct(shock.estimated_return_rate)}
 											</td>
 											<td className="px-3 py-1.5 text-right font-semibold text-(--color-foreground)">
 												{fmtSignedCny(shock.estimated_pnl_cny)}

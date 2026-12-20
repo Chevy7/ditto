@@ -68,7 +68,7 @@ async def get_indicators(
     resolved_id = resolve_identifier_or_404(
         metadata_facade,
         instrument_id=params.instrument_id,
-        standard_ticker=params.standard_ticker,
+        standard_ticker=None,
         ticker=params.ticker,
         as_of_date=params.end_date,
         domain="fundamental",

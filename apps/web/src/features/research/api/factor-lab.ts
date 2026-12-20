@@ -469,23 +469,23 @@ export async function evaluateFactorExpression(
 		regimeFallbackReason: dto.regime_fallback_reason ?? null,
 		topHoldings: dto.top_holdings.map((h) => ({
 			instrumentId: h.instrument_id,
-			tsCode: h.ts_code,
+			tsCode: h.ticker,
 			name: h.name,
 			industry: h.industry,
 			factorValue: h.factor_value,
 			close: h.close ?? null,
 			circMv: h.circ_mv ?? null,
-			pctChange: h.pct_change ?? null,
+			pctChange: h.change_rate ?? null,
 		})),
 		bottomHoldings: dto.bottom_holdings.map((h) => ({
 			instrumentId: h.instrument_id,
-			tsCode: h.ts_code,
+			tsCode: h.ticker,
 			name: h.name,
 			industry: h.industry,
 			factorValue: h.factor_value,
 			close: h.close ?? null,
 			circMv: h.circ_mv ?? null,
-			pctChange: h.pct_change ?? null,
+			pctChange: h.change_rate ?? null,
 		})),
 		industryDeviations: dto.industry_deviations.map((d) => ({
 			label: d.label,
@@ -617,9 +617,9 @@ export async function combineFactors(
 }
 
 export type CustomFactorLibraryItem = components["schemas"]["CustomFactorLibraryItemResponse"];
-export type CustomFactorUpsertInput = components["schemas"]["CustomFactorUpsertRequestBody"];
+export type CustomFactorUpsertInput = components["schemas"]["CustomFactorUpsertRequest"];
 export type ExternalAlphaSignalItem = components["schemas"]["ExternalAlphaSignalResponse"];
-export type ExternalAlphaSignalRegisterInput = components["schemas"]["ExternalAlphaSignalRegisterRequestBody"];
+export type ExternalAlphaSignalRegisterInput = components["schemas"]["ExternalAlphaSignalRegisterRequest"];
 
 export async function fetchCustomFactors(
 	assetClass?: AssetClassParam,

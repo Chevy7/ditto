@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from ditto_apps.models._rate_helpers import map_domain_payload
 
 __all__ = [
     "BrinsonAttributionResponse",
@@ -184,9 +186,17 @@ class BrinsonAttributionResponse(BaseModel):
     residual_error: float
     periods_count: int
     buckets: tuple[BrinsonBucketResponse, ...]
-    benchmark_index_code: str
+    benchmark_code: str
     benchmark_caliber: Literal["index_weights", "equal_weight_fallback"]
     benchmark_fallback_reason: str | None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            renames={"benchmark_index_code": "benchmark_code"},
+        )
 
 
 class ContributionItemResponse(BaseModel):
@@ -195,12 +205,17 @@ class ContributionItemResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     industry: str
     pnl_amount: float
     contribution_return: float
     contribution_bps: float
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(data, renames={"ts_code": "ticker"})
 
 
 class SegmentReturnSummaryResponse(BaseModel):
@@ -226,12 +241,17 @@ class PlanDeviationItemResponse(BaseModel):
     observation_date: date
     account_id: str | None
     instrument_id: int
-    ts_code: str | None = None
+    ticker: str | None = None
     instrument_name: str | None = None
     plan_text: str
     status: Literal["confirmed_deviation", "waiting_as_planned", "unlinked_record"]
     status_note: str
     matched_event_ids: tuple[str, ...]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(data, renames={"ts_code": "ticker"})
 
 
 class StyleContributionItemResponse(BaseModel):
@@ -288,7 +308,7 @@ class TradeReplayMetricsResponse(BaseModel):
 
     trade_id: str
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     entry_date: date
     exit_date: date | None
@@ -297,11 +317,11 @@ class TradeReplayMetricsResponse(BaseModel):
     exit_price: float
     quantity: float
     net_pnl: float
-    return_pct: float
+    return_rate: float
     mae_price: float
     mfe_price: float
-    mae_pct: float
-    mfe_pct: float
+    mae_rate: float
+    mfe_rate: float
     risk_1r: float | None
     mae_r: float | None
     mfe_r: float | None
@@ -311,6 +331,19 @@ class TradeReplayMetricsResponse(BaseModel):
     tags: tuple[str, ...]
     signal_id: str | None
     attachment_refs: tuple[str, ...]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            renames={
+                "ts_code": "ticker",
+                "return_pct": "return_rate",
+                "mae_pct": "mae_rate",
+                "mfe_pct": "mfe_rate",
+            },
+        )
 
 
 class OhlcBarResponse(BaseModel):
@@ -451,8 +484,16 @@ class ExposureBarItemResponse(BaseModel):
 
     label: str
     market_value: float
-    weight_pct: float
+    weight: float
     position_count: int
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={"weight_pct": "weight"},
+        )
 
 
 class FactorHealthLightResponse(BaseModel):
@@ -483,15 +524,31 @@ class SimulatedHoldingsRiskResponse(BaseModel):
     label: str
     window_days: int
     sample_days: int
-    max_drawdown_pct: float | None
-    annualized_volatility_pct: float | None
-    var_95_daily_pct: float | None
-    cvar_95_daily_pct: float | None = None
-    var_99_daily_pct: float | None = None
-    cvar_99_daily_pct: float | None = None
-    cornish_fisher_var_95_pct: float | None = None
+    max_drawdown_rate: float | None
+    annualized_volatility_rate: float | None
+    var_95_daily_rate: float | None
+    cvar_95_daily_rate: float | None = None
+    var_99_daily_rate: float | None = None
+    cvar_99_daily_rate: float | None = None
+    cornish_fisher_var_95_rate: float | None = None
     return_skewness: float | None = None
     return_excess_kurtosis: float | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={
+                "max_drawdown_pct": "max_drawdown_rate",
+                "annualized_volatility_pct": "annualized_volatility_rate",
+                "var_95_daily_pct": "var_95_daily_rate",
+                "cvar_95_daily_pct": "cvar_95_daily_rate",
+                "var_99_daily_pct": "var_99_daily_rate",
+                "cvar_99_daily_pct": "cvar_99_daily_rate",
+                "cornish_fisher_var_95_pct": "cornish_fisher_var_95_rate",
+            },
+        )
 
 
 class FactorCrowdingAlertResponse(BaseModel):
@@ -583,9 +640,20 @@ class MacroStressShockTierResponse(BaseModel):
 
     tier_id: str
     label: str
-    market_shock_pct: float
-    estimated_return_pct: float
+    market_shock_rate: float
+    estimated_return_rate: float
     estimated_pnl_cny: float
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={
+                "market_shock_pct": "market_shock_rate",
+                "estimated_return_pct": "estimated_return_rate",
+            },
+        )
 
 
 class ScenarioCovarianceRiskResponse(BaseModel):
@@ -593,13 +661,27 @@ class ScenarioCovarianceRiskResponse(BaseModel):
 
     model_config = _RESPONSE_CONFIG
 
-    gross_exposure_pct: float
-    cash_weight_pct: float
-    daily_volatility_pct: float
-    annualized_volatility_pct: float
-    var_95_daily_pct: float
+    gross_exposure_ratio: float
+    cash_weight: float
+    daily_volatility_rate: float
+    annualized_volatility_rate: float
+    var_95_daily_rate: float
     portfolio_beta: float
     stress_shocks: tuple[MacroStressShockTierResponse, ...]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={
+                "gross_exposure_pct": "gross_exposure_ratio",
+                "cash_weight_pct": "cash_weight",
+                "daily_volatility_pct": "daily_volatility_rate",
+                "annualized_volatility_pct": "annualized_volatility_rate",
+                "var_95_daily_pct": "var_95_daily_rate",
+            },
+        )
 
 
 class ScenarioTradeDraftRequest(BaseModel):
@@ -643,12 +725,23 @@ class PortfolioRiskScenarioRecomputeResponse(BaseModel):
     scenario_weights: dict[str, float]
     baseline: ScenarioCovarianceRiskResponse | None
     scenario: ScenarioCovarianceRiskResponse | None
-    delta_var_95_daily_pct: float | None
-    delta_annualized_volatility_pct: float | None
+    delta_var_95_daily_rate: float | None
+    delta_annualized_volatility_rate: float | None
     scenario_liquidity: PortfolioLiquiditySummaryResponse | None
     min_covariance_eigenvalue: float | None
     shrinkage: float | None
     note: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={
+                "delta_var_95_daily_pct": "delta_var_95_daily_rate",
+                "delta_annualized_volatility_pct": "delta_annualized_volatility_rate",
+            },
+        )
 
 
 class PortfolioRiskOverviewResponse(BaseModel):
@@ -665,16 +758,16 @@ class PortfolioRiskOverviewResponse(BaseModel):
     ]
     as_of_date: date
     total_equity: float
-    cash_weight_pct: float | None
+    cash_weight: float | None
     position_count: int
-    top1_weight_pct: float
-    top3_weight_pct: float
-    top5_weight_pct: float
+    top1_weight: float
+    top3_weight: float
+    top5_weight: float
     hhi: float
-    max_drawdown_pct: float | None
-    annualized_volatility_pct: float | None
-    var_95_daily_pct: float | None
-    realized_account_max_drawdown: float | None
+    max_drawdown_rate: float | None
+    annualized_volatility_rate: float | None
+    var_95_daily_rate: float | None
+    realized_account_max_drawdown_rate: float | None
     realized_account_observation_days: int
     current_holdings_simulated_120d_risk: SimulatedHoldingsRiskResponse
     industry_exposures: tuple[ExposureBarItemResponse, ...]
@@ -684,6 +777,23 @@ class PortfolioRiskOverviewResponse(BaseModel):
     liquidity_days_to_liquidate: PortfolioLiquiditySummaryResponse | None = None
     scenario_var_status: Literal["uncomputed"] = "uncomputed"
     crowding_alerts: tuple[FactorCrowdingAlertResponse, ...] = ()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={
+                "cash_weight_pct": "cash_weight",
+                "top1_weight_pct": "top1_weight",
+                "top3_weight_pct": "top3_weight",
+                "top5_weight_pct": "top5_weight",
+                "max_drawdown_pct": "max_drawdown_rate",
+                "annualized_volatility_pct": "annualized_volatility_rate",
+                "var_95_daily_pct": "var_95_daily_rate",
+                "realized_account_max_drawdown": "realized_account_max_drawdown_rate",
+            },
+        )
 
 
 class DataRevisionLogResponse(BaseModel):
@@ -733,7 +843,7 @@ class DriftTradeMismatchResponse(BaseModel):
 
     trade_date: date
     instrument_id: int
-    ts_code: str
+    ticker: str
     side: Literal["buy", "sell"]
     cause: Literal["fill_price_spread", "missed_fill_halt_limit", "unmatched_fill"]
     paper_quantity: float
@@ -743,6 +853,11 @@ class DriftTradeMismatchResponse(BaseModel):
     spread_bps: float | None
     estimated_drift_impact: float
     detail_note: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(data, renames={"ts_code": "ticker"})
 
 
 class LiveBacktestDriftReportResponse(BaseModel):
@@ -798,7 +913,7 @@ class ReviewMarkdownExportQueryParams(BaseModel):
     end_date: date
     paper_account_id: str | None = Field(default=None, min_length=1)
     strategy_id: str | None = Field(default=None, min_length=1)
-    benchmark_index_code: str | None = Field(default=None, min_length=1)
+    benchmark_code: str | None = Field(default=None, min_length=1)
 
 
 class ReviewMarkdownExportResponse(BaseModel):

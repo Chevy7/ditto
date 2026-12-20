@@ -16,7 +16,9 @@ from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.queries.capital_profile import (
     CapitalProfileQueryFacade,
-    CapitalProfileRequest,
+)
+from ditto_application.queries.capital_profile import (
+    CapitalProfileRequest as AppCapitalProfileRequest,
 )
 from ditto_application.queries.dataset_coverage import DatasetCoverageQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
@@ -26,7 +28,7 @@ from ditto_apps.api.utils.identifier import resolve_identifier_or_404
 from ditto_apps.config.runtime import margin_first_fetch_effective_on
 from ditto_apps.models.capital import (
     LEGACY_MARGIN_FRESHNESS,
-    CapitalProfileQuery,
+    CapitalProfileRequest,
     CapitalProfileResponse,
     MarginBlock,
     MoneyflowBlock,
@@ -68,7 +70,7 @@ def _block_sources(rows: pl.DataFrame) -> list[str]:
 )
 @inject
 async def post_capital_profile(
-    query: CapitalProfileQuery,
+    query: CapitalProfileRequest,
     profile_facade: Annotated[CapitalProfileQueryFacade, FromComponent()],
     coverage_facade: Annotated[DatasetCoverageQueryFacade, FromComponent()],
     metadata_facade: Annotated[MetadataQueryFacade, FromComponent()],
@@ -93,7 +95,7 @@ async def post_capital_profile(
     resolved_id = resolve_identifier_or_404(
         metadata_facade,
         instrument_id=query.instrument_id,
-        standard_ticker=query.standard_ticker,
+        standard_ticker=None,
         ticker=query.ticker,
         as_of_date=query.end_date,
         domain="capital",
@@ -108,7 +110,7 @@ async def post_capital_profile(
     )
     result = await asyncio.to_thread(
         profile_facade.get_profile,
-        CapitalProfileRequest(
+        AppCapitalProfileRequest(
             instrument_id=resolved_id,
             start=query.start_date,
             end=query.end_date,
@@ -159,24 +161,13 @@ async def post_capital_profile(
         pledge_ratio=PledgeProfileResponse(
             as_of_date=pledge.as_of_date,
             expected_report_date=pledge.expected_report_date,
-            latest=PledgeProfileRow.model_validate(
-                _to_pledge_display_row(pledge.rows.row(0, named=True))
-            )
+            latest=PledgeProfileRow.model_validate(pledge.rows.row(0, named=True))
             if pledge.rows.height
             else None,
             read_error=pledge.read_error,
         ),
     )
     return APIResponse(data=profile)
-
-
-def _to_pledge_display_row(raw: dict[str, object]) -> dict[str, object]:
-    """Convert canonical Lake v2 decimal ``pledge_ratio`` (0..1) to % for UI display."""
-    row = dict(raw)
-    ratio = row.get("pledge_ratio")
-    if isinstance(ratio, (int, float)) and not isinstance(ratio, bool):
-        row["pledge_ratio"] = round(float(ratio) * 100.0, 6)
-    return row
 
 
 def _margin_due_through(calendar: MetadataQueryFacade, now: datetime) -> date:

@@ -21,7 +21,7 @@ export interface SessionTimeBucketViewModel {
 export interface TradeIntradayTcaViewModel {
 	readonly trade_id: string;
 	readonly instrument_id: number;
-	readonly ts_code: string;
+	readonly ticker: string;
 	readonly name: string;
 	readonly side: "buy" | "sell";
 	readonly trade_date: string;
@@ -59,9 +59,9 @@ export interface IntradayTcaViewModel {
 	readonly value_weighted_vs_vwap_ci95?: BootstrapCi95ViewModel | null | undefined;
 	readonly avg_overnight_gap_bps?: number | null | undefined;
 	readonly avg_timing_vs_open_bps?: number | null | undefined;
-	readonly avg_t0_lockin_mae_pct?: number | null | undefined;
+	readonly avg_t0_lockin_mae_rate?: number | null | undefined;
 	readonly avg_t0_lockin_mae_r?: number | null | undefined;
-	readonly avg_t0_lockin_mfe_pct?: number | null | undefined;
+	readonly avg_t0_lockin_mfe_rate?: number | null | undefined;
 	readonly avg_t0_lockin_mfe_r?: number | null | undefined;
 	readonly t0_lockin_sample_count: number;
 	readonly total_price_diff_cny: number;
@@ -262,9 +262,9 @@ export function IntradayTcaCard({
 				<div className="rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-2.5">
 					<p className="text-xs text-(--text-tertiary)">T+0 锁仓期 5m MAE / MFE</p>
 					<p className="mt-1 font-data text-sm font-semibold tabular-nums text-(--text-primary)">
-						<span className="text-(--market-down-fg)">{fmtSignedPct(tca.avg_t0_lockin_mae_pct)}</span>
+						<span className="text-(--market-down-fg)">{fmtSignedPct(tca.avg_t0_lockin_mae_rate)}</span>
 						{" / "}
-						<span className="text-(--market-up-fg)">{fmtSignedPct(tca.avg_t0_lockin_mfe_pct)}</span>
+						<span className="text-(--market-up-fg)">{fmtSignedPct(tca.avg_t0_lockin_mfe_rate)}</span>
 					</p>
 					<p className="mt-0.5 font-data text-xs text-(--text-tertiary)">
 						{fmtSignedR(tca.avg_t0_lockin_mae_r)} / {fmtSignedR(tca.avg_t0_lockin_mfe_r)} (N=
@@ -379,11 +379,11 @@ export function IntradayTcaCard({
 															onClick={() => onSelectTrade(trade.trade_id)}
 															className="text-left font-medium text-(--brand-accent) underline-offset-2 hover:underline"
 														>
-															{trade.ts_code} {trade.name}
+															{trade.ticker} {trade.name}
 														</button>
 													) : (
 														<span className="font-medium text-(--text-primary)">
-															{trade.ts_code} {trade.name}
+															{trade.ticker} {trade.name}
 														</span>
 													)}
 													{onReturnToTag &&

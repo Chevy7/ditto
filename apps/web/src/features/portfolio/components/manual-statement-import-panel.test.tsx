@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { server } from "@/mocks/server";
-import type { PreviewStatementImportBody } from "../api/manual-accounts";
+import type { PreviewStatementImportRequest } from "../api/manual-accounts";
 import { IMPORT_COLUMNS } from "../lib/statement-import";
 import { ManualStatementImportPanel } from "./manual-statement-import-panel";
 
@@ -20,12 +20,12 @@ describe("ManualStatementImportPanel (Stage N4D Pluggable Tonghuashun & Ditto CS
 	it("uploads a binary GBK Tonghuashun statement as base64, previews merged rows/categories/duplicate fingerprints/warnings, and commits via importManualStatement", async () => {
 		const user = userEvent.setup();
 		const onImported = vi.fn();
-		const previewPayloads: PreviewStatementImportBody[] = [];
-		const importPayloads: PreviewStatementImportBody[] = [];
+		const previewPayloads: PreviewStatementImportRequest[] = [];
+		const importPayloads: PreviewStatementImportRequest[] = [];
 
 		server.use(
 			http.post("/api/v1/portfolio/manual-accounts/manual-a/import-statement/preview", async ({ request }) => {
-				const body = (await request.json()) as PreviewStatementImportBody;
+				const body = (await request.json()) as PreviewStatementImportRequest;
 				previewPayloads.push(body);
 				return HttpResponse.json({
 					data: {
@@ -93,7 +93,7 @@ describe("ManualStatementImportPanel (Stage N4D Pluggable Tonghuashun & Ditto CS
 				});
 			}),
 			http.post("/api/v1/manual/accounts/manual-a/import-csv", async ({ request }) => {
-				const body = (await request.json()) as PreviewStatementImportBody;
+				const body = (await request.json()) as PreviewStatementImportRequest;
 				importPayloads.push(body);
 				return HttpResponse.json(
 					{
@@ -166,11 +166,11 @@ describe("ManualStatementImportPanel (Stage N4D Pluggable Tonghuashun & Ditto CS
 
 	it("supports Ditto standard CSV paste with merge toggle disabled, blocks commit when can_commit is false, and resets cleanly", async () => {
 		const user = userEvent.setup();
-		const previewPayloads: PreviewStatementImportBody[] = [];
+		const previewPayloads: PreviewStatementImportRequest[] = [];
 
 		server.use(
 			http.post("/api/v1/portfolio/manual-accounts/manual-a/import-statement/preview", async ({ request }) => {
-				const body = (await request.json()) as PreviewStatementImportBody;
+				const body = (await request.json()) as PreviewStatementImportRequest;
 				previewPayloads.push(body);
 				return HttpResponse.json({
 					data: {

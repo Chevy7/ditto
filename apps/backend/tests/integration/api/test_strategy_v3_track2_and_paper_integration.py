@@ -279,7 +279,7 @@ def _strategy_payload(
     *,
     name: str,
     max_single_weight: float = 0.25,
-    breadth_min_pct: float | None = None,
+    breadth_min_ratio: float | None = None,
     april_small_cap_empty: bool = False,
     min_market_cap: float | None = None,
     filter_rules: list[dict[str, object]] | None = None,
@@ -307,7 +307,7 @@ def _strategy_payload(
         },
         "regime": {
             "macro_regime_filter": "none",
-            "breadth_min_pct": breadth_min_pct,
+            "breadth_min_ratio": breadth_min_ratio,
             "april_small_cap_empty": april_small_cap_empty,
         },
         "allocation": {
@@ -482,7 +482,7 @@ def test_strategy_v3_track2_breadth_100pct_april_and_filter_rules(
         json=_strategy_payload(
             "strat-breadth-100",
             name="Breadth 100%",
-            breadth_min_pct=100.0,
+            breadth_min_ratio=1.0,
         ),
     )
     assert r_c.status_code == 201, r_c.text
@@ -552,8 +552,8 @@ def test_strategy_v3_track2_breadth_100pct_april_and_filter_rules(
     )
     assert r_fs_flt.status_code == 200, r_fs_flt.text
     assert r_fs_base.status_code == 200, r_fs_base.text
-    assert r_fs_flt.json()["data"]["total_return_pct"] != pytest.approx(
-        r_fs_base.json()["data"]["total_return_pct"], rel=1e-4
+    assert r_fs_flt.json()["data"]["total_return_rate"] != pytest.approx(
+        r_fs_base.json()["data"]["total_return_rate"], rel=1e-4
     )
 
     r_t2_flt = client.post(

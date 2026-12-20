@@ -166,35 +166,35 @@ class TestBarsQuery:
 
 @pytest.mark.unit
 class TestIndicatorSeriesQuery:
-    """测试 IndicatorSeriesQuery 定界（#685 审计批C）."""
+    """测试 IndicatorSeriesRequest 定界（#685 审计批C）."""
 
     def test_ma_windows_defaults(self) -> None:
         """默认窗口 [5, 20, 60]."""
-        from ditto_apps.models.market import IndicatorSeriesQuery
+        from ditto_apps.models.market import IndicatorSeriesRequest
 
-        query = IndicatorSeriesQuery(instrument_id=1)
+        query = IndicatorSeriesRequest(instrument_id=1)
         assert query.ma_windows == [5, 20, 60]
 
     def test_ma_windows_count_bounded(self) -> None:
         """窗口数上限 16."""
-        from ditto_apps.models.market import IndicatorSeriesQuery
+        from ditto_apps.models.market import IndicatorSeriesRequest
 
-        query = IndicatorSeriesQuery(instrument_id=1, ma_windows=list(range(1, 17)))
+        query = IndicatorSeriesRequest(instrument_id=1, ma_windows=list(range(1, 17)))
         assert len(query.ma_windows) == 16
 
         with pytest.raises(ValidationError) as exc_info:
-            IndicatorSeriesQuery(instrument_id=1, ma_windows=list(range(1, 18)))
+            IndicatorSeriesRequest(instrument_id=1, ma_windows=list(range(1, 18)))
         assert "too_long" in str(exc_info.value)
 
     def test_ma_windows_item_range(self) -> None:
         """每窗口 1-500."""
-        from ditto_apps.models.market import IndicatorSeriesQuery
+        from ditto_apps.models.market import IndicatorSeriesRequest
 
         with pytest.raises(ValidationError, match="greater than or equal to 1"):
-            IndicatorSeriesQuery(instrument_id=1, ma_windows=[0])
+            IndicatorSeriesRequest(instrument_id=1, ma_windows=[0])
 
         with pytest.raises(ValidationError, match="less than or equal to 500"):
-            IndicatorSeriesQuery(instrument_id=1, ma_windows=[501])
+            IndicatorSeriesRequest(instrument_id=1, ma_windows=[501])
 
 
 @pytest.mark.unit

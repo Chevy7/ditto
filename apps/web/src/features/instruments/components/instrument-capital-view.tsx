@@ -115,7 +115,7 @@ function PledgeProfile({ profile }: { readonly profile: NonNullable<CapitalProfi
 				<>
 					<dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3">
 						<dt>质押比例</dt>
-						<dd>{latest.pledge_ratio.toFixed(2)}%</dd>
+						<dd>{(latest.pledge_ratio * 100).toFixed(2)}%</dd>
 						<dt>实际观察</dt>
 						<dd>
 							<time dateTime={latest.observed_at}>{pledgeClock.format(new Date(latest.observed_at))}</time>

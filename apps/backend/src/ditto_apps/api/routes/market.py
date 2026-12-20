@@ -21,7 +21,9 @@ from ditto_application.processes.markets.record_next_day_plan import (
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.market_chart import (
     MarketChartQueryFacade,
-    MarketChartRequest,
+)
+from ditto_application.queries.market_chart import (
+    MarketChartRequest as AppMarketChartRequest,
 )
 from ditto_application.queries.market_context import (
     MarketContextFacade,
@@ -37,14 +39,14 @@ from fastapi import APIRouter, Depends, Path, Query, status
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.models.common import APIResponse, DataCoverageInfo
 from ditto_apps.models.market import (
-    CreateNextDayPlanBody,
+    CreateNextDayPlanRequest,
     EtfNavPoint,
-    EtfNavQuery,
+    EtfNavRequest,
     EtfNavResponse,
     IndicatorSeriesColumn,
-    IndicatorSeriesQuery,
+    IndicatorSeriesRequest,
     IndicatorSeriesResponse,
-    MarketChartQuery,
+    MarketChartRequest,
     MarketChartResponse,
     MarketContextDriverResponse,
     MarketContextImpactResponse,
@@ -53,7 +55,7 @@ from ditto_apps.models.market import (
     NextDayPlanResponse,
     NextDayPlanSummaryResponse,
     WatchlistQuoteItemResponse,
-    WatchlistQuotesQuery,
+    WatchlistQuotesRequest,
     WatchlistQuotesResponse,
 )
 
@@ -82,7 +84,7 @@ def _clock_daily_end_bound(clock: QueryClock, requested_end: date | None) -> dat
 
 
 def _resolve_clock_chart_bounds(
-    query: MarketChartQuery,
+    query: MarketChartRequest,
     clock: QueryClock,
     now: datetime,
 ) -> tuple[date, datetime, bool]:
@@ -131,7 +133,7 @@ def _resolve_clock_chart_bounds(
 
 
 def _resolve_chart_request_bounds(
-    query: MarketChartQuery,
+    query: MarketChartRequest,
     now: datetime,
 ) -> tuple[date, datetime, bool, QueryClock | None]:
     """Resolve ``(end_date, effective_now, historical_cutoff, explicit_clock)``."""
@@ -174,7 +176,7 @@ def _resolve_chart_request_bounds(
 )
 @inject
 async def post_chart(
-    query: MarketChartQuery,
+    query: MarketChartRequest,
     chart: Annotated[MarketChartQueryFacade, FromComponent()],
     metadata: Annotated[MetadataQueryFacade, FromComponent()],
 ) -> APIResponse[MarketChartResponse]:
@@ -190,7 +192,7 @@ async def post_chart(
     try:
         view = await asyncio.to_thread(
             chart.get_chart,
-            MarketChartRequest(
+            AppMarketChartRequest(
                 instrument_id=query.instrument_id,
                 asset_class=str(instrument["asset_class"]),
                 start_date=query.start_date,
@@ -343,7 +345,7 @@ async def get_market_context(
 )
 @inject
 async def post_indicator_series(
-    query: IndicatorSeriesQuery,
+    query: IndicatorSeriesRequest,
     facade: Annotated[MarketQueryFacade, FromComponent()],
 ) -> APIResponse[IndicatorSeriesResponse]:
     """
@@ -394,7 +396,7 @@ async def post_indicator_series(
 )
 @inject
 async def post_etf_nav(
-    query: EtfNavQuery,
+    query: EtfNavRequest,
     facade: Annotated[MarketQueryFacade, FromComponent()],
 ) -> APIResponse[EtfNavResponse]:
     """查询同一标准发布的最新可见 ETF 单位净值和实际覆盖范围。"""
@@ -439,7 +441,7 @@ async def post_etf_nav(
 )
 @inject
 async def post_watchlist_quotes(
-    query: WatchlistQuotesQuery,
+    query: WatchlistQuotesRequest,
     service: Annotated[WatchlistQuotesQueryService, FromComponent()],
 ) -> APIResponse[WatchlistQuotesResponse]:
     """Query Watchlist quotes in mixed-date ``latest`` or exact ``common_date`` mode."""
@@ -476,7 +478,7 @@ async def post_watchlist_quotes(
                     close=item.close,
                     prev_close=item.prev_close,
                     change=item.change,
-                    change_pct=item.change_pct,
+                    change_rate=item.change_pct,
                     waiting_update=item.waiting_update,
                     missing_reason=item.missing_reason,
                 )
@@ -494,7 +496,7 @@ async def post_watchlist_quotes(
 )
 @inject
 async def record_next_day_plan(
-    body: CreateNextDayPlanBody,
+    body: CreateNextDayPlanRequest,
     process: Annotated[RecordNextDayPlan, FromComponent()],
 ) -> APIResponse[NextDayPlanResponse]:
     """Append one immutable post-market record of candidate reasons and plan."""
@@ -545,7 +547,7 @@ async def record_next_day_plan(
 
 @router.get(
     "/next-day-plans",
-    response_model=APIResponse[tuple[NextDayPlanSummaryResponse, ...]],
+    response_model=APIResponse[list[NextDayPlanSummaryResponse]],
     operation_id="market_list_next_day_plans",
 )
 @inject
@@ -553,7 +555,7 @@ async def list_next_day_plans(
     query: Annotated[NextDayPlanQueryService, FromComponent()],
     observation_date: Annotated[str | None, Query(min_length=10, max_length=10)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
-) -> APIResponse[tuple[NextDayPlanSummaryResponse, ...]]:
+) -> APIResponse[list[NextDayPlanSummaryResponse]]:
     """Reopen saved post-market plans by their original observation date."""
     try:
         summaries = (
@@ -566,9 +568,7 @@ async def list_next_day_plans(
     except AppQueryError as exc:
         _raise_plan_query_error(exc)
     return APIResponse(
-        data=tuple(
-            NextDayPlanSummaryResponse.model_validate(item) for item in summaries
-        )
+        data=[NextDayPlanSummaryResponse.model_validate(item) for item in summaries]
     )
 
 

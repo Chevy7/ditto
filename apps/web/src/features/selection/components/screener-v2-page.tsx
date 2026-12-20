@@ -22,7 +22,7 @@ import {
 	type ScreenerCandidateResponse,
 	type ScreenerChangeItemResponse,
 	type ScreenerChangeSourceResponse,
-	type ScreenerSpecBody,
+	type ScreenerSpecRequest,
 	screenerV2Keys,
 	upsertWatchedScreener,
 } from "../api/screener-v2";
@@ -198,7 +198,7 @@ export function ScreenerV2Page({
 		}
 	}, [clockAsOfDate, clockLiveDate, clockMode]);
 
-	const currentSpec = useMemo<ScreenerSpecBody>(
+	const currentSpec = useMemo<ScreenerSpecRequest>(
 		() => ({
 			screener_id: screenerId.trim() || "screener-custom",
 			name: screenerName.trim() || "未命名筛选器",
@@ -397,7 +397,7 @@ export function ScreenerV2Page({
 			const scroller = findScrollContainer(containerRef.current);
 			setPlanModal({
 				instrumentId: item.instrument_id,
-				tsCode: item.ts_code,
+				tsCode: item.ticker,
 				name: item.name,
 				allSources: item.sources,
 				// §1.4: default checks ONLY the currently expanded/clicked screener source.
@@ -476,7 +476,7 @@ export function ScreenerV2Page({
 		if (fromChanges) {
 			return {
 				instrumentId: fromChanges.instrument_id,
-				ticker: fromChanges.ts_code,
+				ticker: fromChanges.ticker,
 				name: fromChanges.name,
 				observeDate: observationDate,
 			};
@@ -485,7 +485,7 @@ export function ScreenerV2Page({
 		if (fromRun) {
 			return {
 				instrumentId: fromRun.instrument_id,
-				ticker: fromRun.ts_code,
+				ticker: fromRun.ticker,
 				name: fromRun.name,
 				observeDate: observationDate,
 			};
@@ -501,12 +501,12 @@ export function ScreenerV2Page({
 				sticky: true,
 				alwaysVisible: true,
 				sortable: true,
-				accessor: (row) => row.ts_code,
+				accessor: (row) => row.ticker,
 				render: (row) => {
 					const syncedPlan = signalPlans.byInstrumentId.get(row.instrument_id);
 					return (
 						<div className="flex flex-col gap-0.5">
-							<span className="font-data font-medium text-(--color-foreground)">{row.ts_code}</span>
+							<span className="font-data font-medium text-(--color-foreground)">{row.ticker}</span>
 							<span className="text-xs text-(--color-foreground-secondary)">{row.name}</span>
 							{syncedPlan && (
 								<span
@@ -533,7 +533,7 @@ export function ScreenerV2Page({
 							k1={fixedCrossingThresholds.k1}
 							k2={fixedCrossingThresholds.k2}
 							maxRank={fixedCrossingThresholds.maxRank}
-							instrumentName={`${row.ts_code} ${row.name}`}
+							instrumentName={`${row.ticker} ${row.name}`}
 						/>
 					);
 				},
@@ -670,12 +670,12 @@ export function ScreenerV2Page({
 				header: "标的",
 				alwaysVisible: true,
 				sortable: true,
-				accessor: (row) => row.ts_code,
+				accessor: (row) => row.ticker,
 				render: (row) => {
 					const syncedPlan = signalPlans.byInstrumentId.get(row.instrument_id);
 					return (
 						<div className="flex flex-col gap-0.5">
-							<span className="font-data font-medium text-(--color-foreground)">{row.ts_code}</span>
+							<span className="font-data font-medium text-(--color-foreground)">{row.ticker}</span>
 							<span className="text-xs text-(--color-foreground-secondary)">{row.name}</span>
 							{syncedPlan && (
 								<span
@@ -700,7 +700,7 @@ export function ScreenerV2Page({
 						k1={fixedCrossingThresholds.k1}
 						k2={fixedCrossingThresholds.k2}
 						maxRank={fixedCrossingThresholds.maxRank}
-						instrumentName={`${row.ts_code} ${row.name}`}
+						instrumentName={`${row.ticker} ${row.name}`}
 						stayDays={row.stay_days}
 					/>
 				),
@@ -1204,7 +1204,7 @@ export function ScreenerV2Page({
 								>
 									<div className="flex flex-wrap items-center justify-between gap-2">
 										<span className="font-semibold text-(--color-foreground)">
-											{row.ts_code} {row.name} · 多筛选器命中明细
+											{row.ticker} {row.name} · 多筛选器命中明细
 										</span>
 										<button
 											type="button"

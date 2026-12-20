@@ -71,7 +71,7 @@ def _to_account_pnl_response(
         contributions=[
             TodayHoldingContributionResponse(
                 instrument_id=c.instrument_id,
-                ts_code=c.ts_code,
+                ticker=c.ts_code,
                 name=c.name,
                 prev_quantity=c.prev_quantity,
                 curr_quantity=c.curr_quantity,
@@ -120,7 +120,7 @@ def _to_summary_response(view: TodaySummaryView) -> TodaySummaryResponse:
                     trade_date=_iso_opt(idx.trade_date),
                     close=idx.close,
                     pre_close=idx.pre_close,
-                    pct_change=idx.pct_change,
+                    change_rate=idx.pct_change,
                     amount=idx.amount,
                 )
                 for idx in b.core_indices
@@ -145,13 +145,13 @@ def _to_summary_response(view: TodaySummaryView) -> TodaySummaryResponse:
         watchlist_alerts=[
             WatchlistAlertResponse(
                 instrument_id=a.instrument_id,
-                ts_code=a.ts_code,
+                ticker=a.ts_code,
                 name=a.name,
                 asset_class=a.asset_class,
                 trade_date=_iso_opt(a.trade_date),
                 close=a.close,
                 pre_close=a.pre_close,
-                pct_change=a.pct_change,
+                change_rate=a.pct_change,
                 amount=a.amount,
                 adj_status=a.adj_status,
                 is_suspended=a.is_suspended,

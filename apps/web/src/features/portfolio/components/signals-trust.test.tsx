@@ -21,7 +21,7 @@ const SAMPLE_SIGNAL = {
 	signal_date: "2026-10-15",
 	intended_trade_date: "2026-10-16",
 	instrument_id: 1000012,
-	ts_code: "600036.SH",
+	ticker: "600036.SH",
 	name: "招商银行",
 	industry: "银行",
 	direction: "buy" as const,

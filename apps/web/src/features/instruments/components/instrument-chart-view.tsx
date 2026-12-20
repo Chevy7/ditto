@@ -836,7 +836,7 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 		const params = new URLSearchParams({
 			tab: "manual",
 			draft_instrument_id: String(numericInstrumentId),
-			draft_ts_code: detail.data?.ticker ?? dualContext?.ts_code ?? String(numericInstrumentId),
+			draft_ts_code: detail.data?.ticker ?? dualContext?.ticker ?? String(numericInstrumentId),
 			draft_name: detail.data?.name ?? dualContext?.name ?? String(numericInstrumentId),
 			draft_side: activeTodayPlanMeta?.side ?? "buy",
 		});
@@ -857,7 +857,7 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 		detail.data?.name,
 		detail.data?.ticker,
 		dualContext?.name,
-		dualContext?.ts_code,
+		dualContext?.ticker,
 		numericInstrumentId,
 	]);
 
@@ -1583,7 +1583,7 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 													tab: "manual",
 													...(activeTodayPlanAccountId ? { account_id: activeTodayPlanAccountId } : {}),
 													draft_instrument_id: numericInstrumentId,
-													draft_ts_code: detail.data?.ticker ?? dualContext.ts_code,
+													draft_ts_code: detail.data?.ticker ?? dualContext.ticker,
 													draft_name: detail.data?.name ?? dualContext.name,
 													draft_side: activeTodayPlanMeta?.side ?? "buy",
 													draft_price: activeTodayPlanMeta ? Number(activeTodayPlanMeta.plan_price) : undefined,
@@ -1646,7 +1646,7 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 															}`}
 														>
 															<span className="truncate">{item.name}</span>
-															<span className="shrink-0 font-data text-(--text-tertiary)">{item.ts_code}</span>
+															<span className="shrink-0 font-data text-(--text-tertiary)">{item.ticker}</span>
 														</Link>
 													) : (
 														<a
@@ -1658,7 +1658,7 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 															}`}
 														>
 															<span className="truncate">{item.name}</span>
-															<span className="shrink-0 font-data text-(--text-tertiary)">{item.ts_code}</span>
+															<span className="shrink-0 font-data text-(--text-tertiary)">{item.ticker}</span>
 														</a>
 													)}
 												</li>

@@ -19,14 +19,14 @@ export type ManualAccountEventType = ManualBusinessEventType | "reversal" | "cor
 
 export type ManualFlowPosition = "start_of_day" | "end_of_day" | "intraday";
 
-export interface CreateManualAccountBody {
+export interface CreateManualAccountRequest {
 	account_id: string;
 	currency: "CNY";
 	name: string;
 	opened_at: string;
 }
 
-export interface ManualEventBody {
+export interface ManualEventRequest {
 	actor: string;
 	attachment_refs: string[];
 	event_type: ManualBusinessEventType;
@@ -52,12 +52,12 @@ export interface ManualEventBody {
 	executed_at?: string | null;
 }
 
-export interface CorrectManualEventBody {
+export interface CorrectManualEventRequest {
 	corrects_event_id: string;
-	replacement: ManualEventBody;
+	replacement: ManualEventRequest;
 }
 
-export interface ReverseManualEventBody {
+export interface ReverseManualEventRequest {
 	actor: string;
 	idempotency_key: string;
 	note: string;
@@ -423,7 +423,7 @@ export interface ManualAccountReceipt {
 	readonly status: "created" | "replayed";
 }
 
-export interface CreatePaperAccountBody {
+export interface CreatePaperAccountRequest {
 	account_id: string;
 	currency: "CNY";
 	idempotency_key: string;
@@ -433,7 +433,7 @@ export interface CreatePaperAccountBody {
 	trade_date: string;
 }
 
-export interface CreatePaperSessionBody {
+export interface CreatePaperSessionRequest {
 	account_id: string;
 	idempotency_key?: string | null;
 	session_id?: string | null;
@@ -442,14 +442,14 @@ export interface CreatePaperSessionBody {
 	trade_date: string;
 }
 
-export interface PaperFillAssumptionBody {
+export interface PaperFillAssumptionRequest {
 	assumption_id: string;
 	reference_price_field: "open" | "close";
 	slippage_bps: number;
 	version: number;
 }
 
-export interface PaperMarketSnapshotBody {
+export interface PaperMarketSnapshotRequest {
 	amount: number;
 	avg_volume_20d?: number | null;
 	close: number;
@@ -468,7 +468,7 @@ export interface PaperMarketSnapshotBody {
 	volume: number;
 }
 
-export interface PaperInstrumentRulesBody {
+export interface PaperInstrumentRulesRequest {
 	asset_class: string;
 	board_segment: string;
 	commission_rate: number;
@@ -479,40 +479,40 @@ export interface PaperInstrumentRulesBody {
 	min_order_quantity: number;
 	min_commission: number;
 	multiplier: number;
-	price_limit_pct: number | null;
+	price_limit_rate: number | null;
 	settlement_cycle: number;
 	stamp_duty_rate: number;
 	tick_size: number;
 	transfer_fee_rate: number;
 }
 
-export interface OperatePaperOrderBody {
-	assumption: PaperFillAssumptionBody;
+export interface OperatePaperOrderRequest {
+	assumption: PaperFillAssumptionRequest;
 	decision_at: string;
 	execution_at: string;
 	idempotency_key: string;
 	instrument_id: number;
-	market: PaperMarketSnapshotBody;
+	market: PaperMarketSnapshotRequest;
 	order_id: string;
 	order_type: "market" | "limit";
 	price?: number | null;
 	quantity: number;
-	rules: PaperInstrumentRulesBody;
+	rules: PaperInstrumentRulesRequest;
 	settlement_date: string;
 	side: "buy" | "sell";
 	trade_date: string;
 }
 
-export interface PausePaperSessionBody {
+export interface PausePaperSessionRequest {
 	idempotency_key: string;
 	reason: string;
 }
 
-export interface ReconcilePaperSessionBody {
+export interface ReconcilePaperSessionRequest {
 	idempotency_key: string;
 }
 
-export interface RecoverPaperSessionBody {
+export interface RecoverPaperSessionRequest {
 	idempotency_key: string;
 }
 

@@ -7,14 +7,14 @@ from unittest.mock import MagicMock
 
 import polars as pl
 from ditto_apps.api.routes.macro import _find_indicators, _list_indicators
-from ditto_apps.models.macro import IndicatorQuery
+from ditto_apps.models.macro import IndicatorRequest
 
 
 def test_macro_post_indicators_passes_maturity_opt_in_to_facade() -> None:
     facade = MagicMock(spec=["find_indicators"])
     expected = pl.DataFrame()
     facade.find_indicators.return_value = expected
-    query = IndicatorQuery(
+    query = IndicatorRequest(
         start_date=date(2026, 1, 1),
         end_date=date(2026, 6, 1),
         allow_experimental_data=True,

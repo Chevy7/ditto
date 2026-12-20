@@ -12,7 +12,7 @@ import {
 	listStrategyPortfolios,
 	type NettedSignalItemResponse,
 	type NettedSymbolDetailResponse,
-	type PortfolioMemberBody,
+	type PortfolioMemberRequest,
 	type PortfolioRebalanceSyncMode,
 	type PortfolioStatus,
 	type PortfolioWeightingMode,
@@ -300,7 +300,7 @@ export function StrategyPortfolioWorkspace() {
 		});
 	};
 
-	const buildMembersPayload = (): PortfolioMemberBody[] => {
+	const buildMembersPayload = (): PortfolioMemberRequest[] => {
 		const equalWeight = Number((1 / Math.max(1, selectedMemberIds.length)).toFixed(4));
 		return selectedMemberIds.map((sid) => {
 			if (formWeightingMode !== "fixed") {
@@ -396,7 +396,7 @@ export function StrategyPortfolioWorkspace() {
 			setJointResult(res);
 			setFeedback({
 				kind: "ok",
-				text: `联合资金池 Track 2 轧差仿真完成：轧差效率 ${res.netting_efficiency_pct.toFixed(1)}%，真实省费 ¥${res.realized_netting_savings_cny.toLocaleString("en-US", { maximumFractionDigits: 2 })}（+${res.netting_alpha_bps.toFixed(1)} bps）。`,
+				text: `联合资金池 Track 2 轧差仿真完成：轧差效率 ${(res.netting_efficiency_ratio * 100).toFixed(1)}%，真实省费 ¥${res.realized_netting_savings_cny.toLocaleString("en-US", { maximumFractionDigits: 2 })}（+${res.netting_alpha_bps.toFixed(1)} bps）。`,
 			});
 		},
 		onError: (err) => {
@@ -419,7 +419,7 @@ export function StrategyPortfolioWorkspace() {
 			setNettedResult(res);
 			setFeedback({
 				kind: "ok",
-				text: `Wave 2 净额轧差信号包 ${res.package_id} 已生成：轧差效率 ${res.netting_efficiency_pct.toFixed(1)}%，对冲省下成交额 ¥${res.netting_saved_cny.toLocaleString("en-US")}（估算省下费税 ¥${res.netting_saved_cost_cny.toLocaleString("en-US", { maximumFractionDigits: 2 })}）。`,
+				text: `Wave 2 净额轧差信号包 ${res.package_id} 已生成：轧差效率 ${(res.netting_efficiency_ratio * 100).toFixed(1)}%，对冲省下成交额 ¥${res.netting_saved_cny.toLocaleString("en-US")}（估算省下费税 ¥${res.netting_saved_cost_cny.toLocaleString("en-US", { maximumFractionDigits: 2 })}）。`,
 			});
 		},
 		onError: (err) => {
@@ -434,10 +434,10 @@ export function StrategyPortfolioWorkspace() {
 				header: "标的",
 				alwaysVisible: true,
 				sortable: true,
-				sortKey: "ts_code",
+				sortKey: "ticker",
 				render: (r) => (
 					<div className="flex items-center gap-1.5">
-						<span className="font-data font-medium text-(--color-foreground)">{r.ts_code}</span>
+						<span className="font-data font-medium text-(--color-foreground)">{r.ticker}</span>
 						<span className="text-(--color-foreground-secondary)">{r.name}</span>
 					</div>
 				),
@@ -500,7 +500,7 @@ export function StrategyPortfolioWorkspace() {
 				alwaysVisible: true,
 				render: (r) => (
 					<div className="flex items-center gap-1.5">
-						<span className="font-data font-medium text-(--color-foreground)">{r.ts_code}</span>
+						<span className="font-data font-medium text-(--color-foreground)">{r.ticker}</span>
 						<span className="text-(--color-foreground-secondary)">{r.name}</span>
 					</div>
 				),
@@ -1030,7 +1030,7 @@ export function StrategyPortfolioWorkspace() {
 									<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
 										<dt className="font-sans text-(--color-foreground-secondary)">轧差效率</dt>
 										<dd className="mt-0.5 text-sm font-semibold text-(--brand-accent)">
-											{nettedResult.netting_efficiency_pct.toFixed(1)}%
+											{(nettedResult.netting_efficiency_ratio * 100).toFixed(1)}%
 										</dd>
 									</div>
 									<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">

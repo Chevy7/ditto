@@ -6,12 +6,11 @@ from pydantic import BaseModel, Field
 
 
 class InstrumentIdentifierQuery(BaseModel):
-    """标的标识符查询（三选一）."""
+    """标的标识符查询（二选一：instrument_id 或规范 ticker）."""
 
     instrument_id: int | None = Field(default=None, description="Canonical 标的 ID")
-    ticker: str | None = Field(default=None, description="裸代码, 如 000001")
-    standard_ticker: str | None = Field(
-        default=None, description="标准代码, 如 000001.XSHE"
+    ticker: str | None = Field(
+        default=None, description="规范代码, 如 000001.SZ 或 000001"
     )
 
     model_config = {"extra": "ignore"}

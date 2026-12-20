@@ -4,7 +4,7 @@ import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchLiveMicrostructure, type LiveMicrostructureItemResponse } from "@/api/intraday";
 import {
-	type BatchSignalItemBody,
+	type BatchSignalItemRequest,
 	type BatchSimulateResponse,
 	batchSimulateSignals,
 	formatPlanProgressShort,
@@ -439,7 +439,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 			entryPrice: Number.isFinite(entryNum) && entryNum > 0 ? entryNum : selectedSignal.reference_price || 10,
 			stopPrice: Number.isFinite(stopNum) && stopNum > 0 ? stopNum : (selectedSignal.reference_price || 10) * 0.92,
 			targetPrice: targetNum !== null && Number.isFinite(targetNum) ? targetNum : null,
-			instrumentCode: selectedSignal.ts_code,
+			instrumentCode: selectedSignal.ticker,
 		});
 		return local.valid && local.notionalAmount > 0 ? local.notionalAmount : null;
 	}, [activePlan, effectiveCapitalStr, riskPctStr, selectedSignal, serverSizeResult]);
@@ -511,7 +511,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 					riskPct: Number.isFinite(riskPctNum) && riskPctNum > 0 ? riskPctNum : DEFAULT_1R_RISK_PCT / 100,
 					entryPrice: entryNum,
 					stopPrice: stopNum,
-					instrumentCode: row.ts_code,
+					instrumentCode: row.ticker,
 				});
 				const side: "buy" | "sell" =
 					row.direction === "sell"
@@ -587,11 +587,11 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 			const reqSignalId = selectedSignal?.signal_id ?? null;
 			const payload: Parameters<typeof sizePreTrade1R>[0] = {
 				total_capital: input.totalCapital,
-				risk_pct: input.riskPct,
+				risk_rate: input.riskPct,
 				entry_price: input.entryPrice,
 				stop_price: input.stopPrice,
 				max_position_weight: 0.25,
-				instrument_code: selectedSignal?.ts_code ?? "",
+				ticker: selectedSignal?.ticker ?? "",
 				as_of_date: signalDate,
 			};
 			if (selectedSignal) payload.instrument_id = selectedSignal.instrument_id;
@@ -603,17 +603,17 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				isStarBoard: res.is_star_board,
 				suggestedShares: res.suggested_shares,
 				notionalAmount: Number(res.notional_amount),
-				positionWeightPct: Number(res.position_weight_pct),
+				positionWeightPct: Number(res.position_weight) * 100,
 				risk1r: Number(res.risk_1r),
-				actualRiskPct: Number(res.actual_risk_pct),
+				actualRiskPct: Number(res.actual_risk_rate) * 100,
 				rewardRiskRatio: res.reward_risk_ratio !== null ? Number(res.reward_risk_ratio) : null,
 				instrumentIndustry: res.instrument_industry,
-				preBuyIndustryWeightPct: Number(res.pre_buy_industry_weight_pct),
-				postBuyIndustryWeightPct: Number(res.post_buy_industry_weight_pct),
+				preBuyIndustryWeightPct: Number(res.pre_buy_industry_weight) * 100,
+				postBuyIndustryWeightPct: Number(res.post_buy_industry_weight) * 100,
 				postBuyIndustryBreakdown: res.post_buy_industry_breakdown.map((b) => ({
 					industry: b.industry,
-					preBuyWeightPct: Number(b.pre_buy_weight_pct),
-					postBuyWeightPct: Number(b.post_buy_weight_pct),
+					preBuyWeightPct: Number(b.pre_buy_weight) * 100,
+					postBuyWeightPct: Number(b.post_buy_weight) * 100,
 				})),
 			};
 			return { reqSeq, reqSignalId, mapped };
@@ -684,7 +684,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 			setFillDraft(null);
 			setFeedback({
 				kind: "ok",
-				text: `已记入 Manual 实盘账本（${draft.accountName}）：${draft.row.ts_code} ${draft.quantity} 股（含 1R 参数与 signal_id 追踪）。`,
+				text: `已记入 Manual 实盘账本（${draft.accountName}）：${draft.row.ticker} ${draft.quantity} 股（含 1R 参数与 signal_id 追踪）。`,
 			});
 			void queryClient.invalidateQueries({ queryKey: signalsV2Keys.all });
 			void queryClient.invalidateQueries({ queryKey: tradingKeys.all });
@@ -705,7 +705,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 	}, [effectiveCapitalNum, manualLedgerQuery.data?.snapshot.cash.available]);
 
 	const buildBatchItemForRow = useCallback(
-		(row: TodaySignalRowResponse): BatchSignalItemBody => {
+		(row: TodaySignalRowResponse): BatchSignalItemRequest => {
 			const plan = getPlanForSignal(row);
 			const localParams = getPlanForRow(row);
 			const entryNum = Number(localParams.entry) || row.reference_price || 10;
@@ -723,7 +723,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				return {
 					plan_id: plan.plan_id,
 					instrument_id: row.instrument_id,
-					ts_code: row.ts_code,
+					ticker: row.ticker,
 					name: row.name,
 					industry: row.industry || "未分类",
 					side,
@@ -741,12 +741,12 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				riskPct: (Number(riskPctStr) || DEFAULT_1R_RISK_PCT) / 100,
 				entryPrice: entryNum,
 				stopPrice: stopNum,
-				instrumentCode: row.ts_code,
+				instrumentCode: row.ticker,
 			});
 			const plannedShares = local1r.valid && local1r.suggestedShares > 0 ? local1r.suggestedShares : local1r.lotStep;
 			return {
 				instrument_id: row.instrument_id,
-				ts_code: row.ts_code,
+				ticker: row.ticker,
 				name: row.name,
 				industry: row.industry || "未分类",
 				side,
@@ -774,7 +774,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 	}, []);
 
 	const batchSimulateMutation = useMutation({
-		mutationFn: async (items: readonly BatchSignalItemBody[]) =>
+		mutationFn: async (items: readonly BatchSignalItemRequest[]) =>
 			batchSimulateSignals({
 				account_id: effectiveManualId || null,
 				as_of_date: signalDate,
@@ -857,7 +857,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				strategy_id: draft.row.strategy_id,
 				signal_date: draft.row.signal_date,
 				instrument_id: draft.row.instrument_id,
-				ts_code: draft.row.ts_code,
+				ticker: draft.row.ticker,
 				direction: draft.row.direction === "sell" ? "sell" : "buy",
 				signal_weight: Math.max(draft.row.target_weight, 0.0001),
 				reference_price: Math.max(draft.row.reference_price, 0.0001),
@@ -882,7 +882,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 			setVetoPreviewResult(null);
 			setFeedback({
 				kind: "ok",
-				text: `已记录信号否决 ${saved.ts_code || saved.instrument_id}（${saved.veto_reason_code}），将自动计入复盘驾驶舱 Veto Alpha 腿。`,
+				text: `已记录信号否决 ${saved.ticker || saved.instrument_id}（${saved.veto_reason_code}），将自动计入复盘驾驶舱 Veto Alpha 腿。`,
 			});
 			void queryClient.invalidateQueries({ queryKey: signalsV2Keys.all });
 			void queryClient.invalidateQueries({ queryKey: signalPlanKeys.all });
@@ -911,8 +911,8 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				kind: "ok",
 				text:
 					restoreInfo?.wasInBatch && restoreInfo.revision === batchRevision
-						? `已撤销 ${row.ts_code} 否决并自动恢复原批量勾选。`
-						: `已撤销 ${row.ts_code} 否决。`,
+						? `已撤销 ${row.ticker} 否决并自动恢复原批量勾选。`
+						: `已撤销 ${row.ticker} 否决。`,
 			});
 			void queryClient.invalidateQueries({ queryKey: signalsV2Keys.all });
 			void queryClient.invalidateQueries({ queryKey: signalPlanKeys.all });
@@ -954,7 +954,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 						entryPrice: refPrice,
 						stopPrice: defaultStop,
 						targetPrice: defaultTarget,
-						instrumentCode: row.ts_code,
+						instrumentCode: row.ticker,
 					});
 			const defaultQty = prefill
 				? prefill.suggestedShares
@@ -1028,7 +1028,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 					return (
 						<input
 							type="checkbox"
-							aria-label={`加入批量试算 ${row.ts_code}`}
+							aria-label={`加入批量试算 ${row.ticker}`}
 							data-testid={`signal-batch-check-${row.signal_id}`}
 							checked={batchSelectedIds.includes(row.signal_id)}
 							disabled={isRowVetoed}
@@ -1044,7 +1044,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				sticky: true,
 				alwaysVisible: true,
 				sortable: true,
-				accessor: (row) => row.ts_code,
+				accessor: (row) => row.ticker,
 				render: (row) => {
 					const plan = getPlanForSignal(row);
 					const progressLabel = plan ? formatPlanProgressShort(plan.progress) : null;
@@ -1068,7 +1068,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 							<div className="flex items-center gap-1.5">
 								<TriStateDecisionGlyph state={glyphState} />
 								<span className="font-data font-medium text-(--color-foreground)">
-									{row.ts_code} {row.name}
+									{row.ticker} {row.name}
 								</span>
 								{router ? (
 									<Link
@@ -1164,7 +1164,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 					if (!quote || quote.last_price == null) {
 						return <span className="font-data tabular-nums">{row.reference_price.toFixed(2)}</span>;
 					}
-					const pct = quote.change_pct ?? null;
+					const pct = quote.change_rate != null ? quote.change_rate * 100 : null;
 					const toneClass =
 						pct === null || pct === 0
 							? "text-(--text-secondary)"
@@ -1192,10 +1192,10 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 								<AuctionPrecheckBadge
 									verdict={precheck.verdict}
 									gapAtr={precheck.gap_atr}
-									gapPct={precheck.gap_pct}
+									gapPct={precheck.gap_rate}
 									auctionVolRatio={precheck.auction_vol_ratio}
 									auctionTrend={precheck.auction_trend_0920_0925}
-									auctionPriceChangePct={precheck.auction_price_change_0920_0925_pct}
+									auctionPriceChangePct={precheck.auction_price_change_0920_0925_rate}
 									isSuspended={precheck.is_suspended}
 									isSt={precheck.is_st}
 									isOneWordLimit={precheck.is_one_word_limit}
@@ -1305,7 +1305,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				const stopPriceNum = matchedPlan?.stop_price != null ? Number(matchedPlan.stop_price) : null;
 				return {
 					instrumentId: selectedSignal.instrument_id,
-					ticker: selectedSignal.ts_code,
+					ticker: selectedSignal.ticker,
 					name: selectedSignal.name,
 					observeDate: signalDate,
 					planPrice: Number.isFinite(planPriceNum) && planPriceNum > 0 ? planPriceNum : null,
@@ -1338,7 +1338,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				row.direction === "sell" || (row.direction !== "buy" && row.weight_delta_vs_manual < 0) ? "sell" : "buy";
 			return [
 				{
-					tsCode: row.ts_code,
+					tsCode: row.ticker,
 					name: row.name,
 					side,
 					quantity: shares,
@@ -1718,7 +1718,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 						}
 					>
 						<PreTrade1RCalculator
-							instrumentCode={selectedSignal.ts_code}
+							instrumentCode={selectedSignal.ticker}
 							instrumentName={selectedSignal.name}
 							capital={effectiveCapitalStr}
 							onCapitalChange={(val) => setCapitalOverride({ accountId: effectiveManualId, value: val })}
@@ -1897,7 +1897,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 					<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--color-border-subtle) pb-2">
 						<div className="flex flex-wrap items-center gap-2">
 							<h2 className="text-sm font-semibold text-(--color-foreground)">
-								记入实盘成交 · {fillDraft.row.ts_code} {fillDraft.row.name}（
+								记入实盘成交 · {fillDraft.row.ticker} {fillDraft.row.name}（
 								{fillDraft.side === "sell" ? "卖出" : "买入"}）
 							</h2>
 							<span
@@ -2122,7 +2122,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 					className="rounded-(--radius-md) border border-(--risk-medium-fg)/60 bg-(--color-surface-1) p-3 text-xs space-y-3"
 				>
 					<h2 className="text-sm font-semibold text-(--color-foreground)">
-						放弃信号并记录否决理由 · {vetoDraft.row.ts_code} {vetoDraft.row.name}
+						放弃信号并记录否决理由 · {vetoDraft.row.ticker} {vetoDraft.row.name}
 					</h2>
 					{vetoPreviewResult && (
 						<div

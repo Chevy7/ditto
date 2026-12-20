@@ -183,7 +183,7 @@ def _assert_profile_mode_payload(payload: dict, mode: str) -> None:
     pledge = payload["pledge_ratio"]
     if mode == "stored":
         assert pledge["latest"]["report_date"] == "2026-10-16"
-        assert pledge["latest"]["pledge_ratio"] == 9.63
+        assert pledge["latest"]["pledge_ratio"] == pytest.approx(0.0963)
         assert payload["moneyflow"]["rows"][0]["net_mf_amount"] == 123.4
         assert payload["moneyflow"]["latest_trade_date"] == "2026-10-26"
         assert payload["moneyflow"]["read_semantics"] == "latest_available"

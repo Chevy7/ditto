@@ -393,7 +393,7 @@ def test_n4c_robustness_3pack_and_pit_future_sentinel(
     assert cs_res.status_code == 200, cs_res.text
     cs_data = cs_res.json()["data"]
     assert [p["multiplier"] for p in cs_data["points"]] == [1.0, 1.5, 2.0, 3.0]
-    rets = [p["total_return_pct"] for p in cs_data["points"]]
+    rets = [p["total_return_rate"] for p in cs_data["points"]]
     for prev_r, next_r in pairwise(rets):
         assert next_r <= prev_r + 1e-6
 
@@ -409,11 +409,11 @@ def test_n4c_robustness_3pack_and_pit_future_sentinel(
     assert bb1.status_code == 200, bb1.text
     d1, d2 = bb1.json()["data"], bb2.json()["data"]
     assert d1["source"] == "daily_returns"
-    assert d1["max_drawdown_pct"] == d2["max_drawdown_pct"]
-    assert d1["terminal_return_pct"] == d2["terminal_return_pct"]
-    dd = d1["max_drawdown_pct"]
+    assert d1["max_drawdown_rate"] == d2["max_drawdown_rate"]
+    assert d1["terminal_return_rate"] == d2["terminal_return_rate"]
+    dd = d1["max_drawdown_rate"]
     assert dd["p50"] <= dd["p95"] <= dd["p99"]
-    tr = d1["terminal_return_pct"]
+    tr = d1["terminal_return_rate"]
     assert tr["p01"] <= tr["p05"] <= tr["p50"] <= tr["p95"] <= tr["p99"]
 
     # 4. Create StrategySpec -> Track 2 full-backtest -> Block Bootstrap via run_id
@@ -449,9 +449,9 @@ def test_n4c_robustness_3pack_and_pit_future_sentinel(
     assert bb_run_data["source"] == "run_id"
     assert bb_run_data["run_id"] == run_id
     assert (
-        bb_run_data["max_drawdown_pct"]["p50"]
-        <= bb_run_data["max_drawdown_pct"]["p95"]
-        <= bb_run_data["max_drawdown_pct"]["p99"]
+        bb_run_data["max_drawdown_rate"]["p50"]
+        <= bb_run_data["max_drawdown_rate"]["p95"]
+        <= bb_run_data["max_drawdown_rate"]["p99"]
     )
 
 
@@ -753,7 +753,7 @@ def test_n4c_all_manual_consolidated_view_and_fail_closed_write_guard(
     assert rk1["correlation_matrix_120d"] is not None
     assert len(rk1["correlation_matrix_120d"]["instrument_ids"]) == 3
     assert rk1["liquidity_days_to_liquidate"] is not None
-    assert rk1["var_95_daily_pct"] is not None
+    assert rk1["var_95_daily_rate"] is not None
 
     # 5. FAIL-CLOSED WRITE GUARD: 100% rejection with CONSOLIDATED_ACCOUNT_READ_ONLY
     _assert_all_manual_writes_rejected(client, d_asof, opened_at)

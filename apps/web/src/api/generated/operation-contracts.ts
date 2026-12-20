@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: b66cfec4540151fcf4447706b179bd00db64e3e7d458ad0f1f6509e15e8480f3
+ * Schema SHA-256: c208bd5aa8a77eafb8b8907c76d1c7008f7bfc4459b4c527b6093d4b74da77bf
  * Generator: ditto-operation-response-contracts 5
  */
 
@@ -2257,7 +2257,7 @@ export const operationRequestContracts = {
   "get /api/v1/fundamental/indicators": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
-      "query": ["allow_experimental_data", "as_of_date", "end_date", "instrument_id", "standard_ticker", "start_date", "ticker"],
+      "query": ["allow_experimental_data", "as_of_date", "end_date", "instrument_id", "start_date", "ticker"],
     },
   },
   "get /api/v1/ingestion/close-readiness": {
@@ -2269,7 +2269,7 @@ export const operationRequestContracts = {
   "get /api/v1/macro/indicators/metadata": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
-      "query": ["allow_experimental_data", "category", "end", "start"],
+      "query": ["allow_experimental_data", "category", "end_date", "start_date"],
     },
   },
   "get /api/v1/manual/accounts": {
@@ -2455,7 +2455,7 @@ export const operationRequestContracts = {
   "get /api/v1/portfolio/history-comparison": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
-      "query": ["benchmark_symbol", "benchmark_type", "data_version_ids", "end_date", "knowledge_cutoff", "manual_account_id", "manual_ledger_event_count", "manual_ledger_hash", "model_artifact_ids", "model_initial_capital", "origin_version_id", "paper_account_id", "paper_ledger_event_count", "paper_ledger_hash", "paper_session_id", "publication_cutoff", "start_date", "strategy_id"],
+      "query": ["benchmark_code", "benchmark_type", "data_version_ids", "end_date", "knowledge_cutoff", "manual_account_id", "manual_ledger_event_count", "manual_ledger_hash", "model_artifact_ids", "model_initial_capital", "origin_version_id", "paper_account_id", "paper_ledger_event_count", "paper_ledger_hash", "paper_session_id", "publication_cutoff", "start_date", "strategy_id"],
     },
   },
   "get /api/v1/portfolio/model-history": {
@@ -2485,7 +2485,7 @@ export const operationRequestContracts = {
   "get /api/v1/portfolio/review/cockpit": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
-      "query": ["account_id", "benchmark_index_code", "end_date", "paper_account_id", "start_date", "strategy_id"],
+      "query": ["account_id", "benchmark_code", "end_date", "paper_account_id", "start_date", "strategy_id"],
     },
   },
   "get /api/v1/portfolio/review/intraday-tca": {
@@ -2503,7 +2503,7 @@ export const operationRequestContracts = {
   "get /api/v1/portfolio/review/report-markdown": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
-      "query": ["account_id", "benchmark_index_code", "end_date", "paper_account_id", "start_date", "strategy_id"],
+      "query": ["account_id", "benchmark_code", "end_date", "paper_account_id", "start_date", "strategy_id"],
     },
   },
   "get /api/v1/portfolio/review/tag-stats": {

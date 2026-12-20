@@ -6,7 +6,7 @@ export type DualContextCandidateResponse = components["schemas"]["DualContextCan
 export type DualContextTodayPlanResponse = components["schemas"]["DualContextTodayPlanResponse"];
 export type DualContextPlanProgressResponse = components["schemas"]["DualContextPlanProgressResponse"];
 export type InstrumentObservationResponse = components["schemas"]["InstrumentObservationResponse"];
-export type CreateObservationBody = components["schemas"]["CreateObservationBody"];
+export type CreateObservationRequest = components["schemas"]["CreateObservationRequest"];
 export type DeleteObservationResponse = components["schemas"]["DeleteObservationResponse"];
 
 export interface FetchInstrumentDualContextParams {
@@ -57,7 +57,9 @@ export async function listInstrumentObservations(
 	return data.observations;
 }
 
-export async function createInstrumentObservation(body: CreateObservationBody): Promise<InstrumentObservationResponse> {
+export async function createInstrumentObservation(
+	body: CreateObservationRequest,
+): Promise<InstrumentObservationResponse> {
 	return apiClient.post("/api/v1/market/observations", { body });
 }
 

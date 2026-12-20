@@ -2,7 +2,7 @@ export {
 	type CalendarCustomEventResponse,
 	type CalendarEventItemResponse,
 	type CalendarPlanProgressResponse,
-	type CreateCalendarCustomEventBody,
+	type CreateCalendarCustomEventRequest,
 	createCalendarCustomEvent,
 	type DeleteCalendarCustomEventResponse,
 	deleteCalendarCustomEvent,
@@ -10,7 +10,7 @@ export {
 	fetchMarketsCalendar,
 	type MarketsCalendarResponse,
 	marketsCalendarKeys,
-	type UpdateCalendarCustomEventBody,
+	type UpdateCalendarCustomEventRequest,
 	updateCalendarCustomEvent,
 } from "./api/calendar";
 export {

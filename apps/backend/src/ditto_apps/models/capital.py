@@ -257,7 +257,7 @@ def to_top_list_rows(df: pl.DataFrame) -> list[TopListRow]:
             trade_date=_iso(row["trade_date"]),
             reason=str(row["reason"]),
             close=row.get("close"),
-            pct_change=_first_float(row, "change_rate", "pct_change"),
+            change_rate=_first_float(row, "change_rate", "pct_change"),
             turnover_rate=row.get("turnover_rate"),
             amount=row.get("amount"),
             l_buy=_first_float(row, "l_buy", "buy_amount"),
@@ -296,7 +296,7 @@ def to_top_inst_rows(df: pl.DataFrame) -> list[TopInstRow]:
 
 
 __all__ = [
-    "CapitalProfileQuery",
+    "CapitalProfileRequest",
     "CapitalProfileResponse",
     "Margin",
     "MarginBlock",
@@ -325,18 +325,15 @@ __all__ = [
 _MAX_PROFILE_WINDOW_DAYS = 366
 
 
-class CapitalProfileQuery(BaseModel):
+class CapitalProfileRequest(BaseModel):
     """个股资金画像查询参数，含窗口观察及截止日质押."""
 
     instrument_id: int | None = Field(
-        default=None, description="标的 ID(与 ticker/standard_ticker 三选一)"
+        default=None, description="标的 ID(与 ticker 二选一)"
     )
     ticker: str | None = Field(
-        default=None, description="内部代码(与 instrument_id/standard_ticker 三选一)"
-    )
-    standard_ticker: str | None = Field(
         default=None,
-        description="标准代码,如 000001.SZ(与 instrument_id/ticker 三选一)",
+        description="规范代码,如 000001.SZ 或 000001(与 instrument_id 二选一)",
     )
     start_date: date = Field(description="窗口起点")
     end_date: date = Field(description="窗口终点")
@@ -346,7 +343,7 @@ class CapitalProfileQuery(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _validate_window(self) -> CapitalProfileQuery:
+    def _validate_window(self) -> CapitalProfileRequest:
         if self.start_date > self.end_date:
             raise ValueError("start_date must not be after end_date")
         if (self.end_date - self.start_date).days > _MAX_PROFILE_WINDOW_DAYS:
@@ -386,8 +383,8 @@ class TopListRow(BaseModel):
     trade_date: str = Field(description="交易日期")
     reason: str = Field(description="上榜原因")
     close: float | None = Field(default=None, description="收盘价(元)")
-    pct_change: float | None = Field(default=None, description="涨跌幅(%)")
-    turnover_rate: float | None = Field(default=None, description="换手率(%)")
+    change_rate: float | None = Field(default=None, description="涨跌幅(0..1 小数)")
+    turnover_rate: float | None = Field(default=None, description="换手率(0..1 小数)")
     amount: float | None = Field(default=None, description="总成交额(元)")
     l_buy: float | None = Field(default=None, description="龙虎榜买入额(元)")
     l_sell: float | None = Field(default=None, description="龙虎榜卖出额(元)")

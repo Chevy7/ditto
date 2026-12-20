@@ -139,8 +139,8 @@ export function FactorLabPage({
 		studyHydratedRef.current = initialStudyId;
 		const draft = studyDraftQuery.data;
 		setExpression(draft.formula);
-		if (isValidIsoCalendarDate(draft.date_start)) setStartDate(draft.date_start);
-		if (isValidIsoCalendarDate(draft.date_end)) setEndDate(draft.date_end);
+		if (isValidIsoCalendarDate(draft.start_date)) setStartDate(draft.start_date);
+		if (isValidIsoCalendarDate(draft.end_date)) setEndDate(draft.end_date);
 		setRegimeHighlight(draft.regime_highlight ?? null);
 		setValidationScope(draft.validation_scope);
 		setObservationMonth(initialMonth ?? draft.active_month ?? draft.observation_months.at(-1) ?? null);

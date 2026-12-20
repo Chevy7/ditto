@@ -172,6 +172,22 @@ function mapQuantiles(dto: components["schemas"]["BootstrapQuantilesResponse"]):
 	};
 }
 
+function rateToPct(rate: number): number {
+	return Number((rate * 100).toFixed(6));
+}
+
+function mapRateQuantilesAsPct(dto: components["schemas"]["BootstrapQuantilesResponse"]): BootstrapQuantiles {
+	return {
+		p01: rateToPct(dto.p01),
+		p05: rateToPct(dto.p05),
+		p50: rateToPct(dto.p50),
+		p95: rateToPct(dto.p95),
+		p99: rateToPct(dto.p99),
+		mean: rateToPct(dto.mean),
+		std: rateToPct(dto.std),
+	};
+}
+
 export async function runRebalanceTimingSensitivity(
 	input: RebalanceTimingInput,
 	signal?: AbortSignal,
@@ -191,10 +207,10 @@ export async function runRebalanceTimingSensitivity(
 		slots: dto.slots.map((slot) => ({
 			slotIndex: slot.slot_index,
 			weekdayLabel: slot.weekday_label,
-			annualReturnPct: slot.annual_return_pct,
-			totalReturnPct: slot.total_return_pct,
+			annualReturnPct: rateToPct(slot.annual_return_rate),
+			totalReturnPct: rateToPct(slot.total_return_rate),
 			sharpe: slot.sharpe,
-			maxDrawdownPct: slot.max_drawdown_pct,
+			maxDrawdownPct: rateToPct(slot.max_drawdown_rate),
 			calmar: slot.calmar,
 			totalTurnover: slot.total_turnover,
 			rebalanceCount: slot.rebalance_count,
@@ -205,10 +221,10 @@ export async function runRebalanceTimingSensitivity(
 		sharpeMin: dto.sharpe_min,
 		sharpeMax: dto.sharpe_max,
 		sharpeRange: dto.sharpe_range,
-		annualReturnMeanPct: dto.annual_return_mean_pct,
-		annualReturnStdPct: dto.annual_return_std_pct,
-		annualReturnRangePct: dto.annual_return_range_pct,
-		maxDrawdownWorstPct: dto.max_drawdown_worst_pct,
+		annualReturnMeanPct: rateToPct(dto.annual_return_mean_rate),
+		annualReturnStdPct: rateToPct(dto.annual_return_std_rate),
+		annualReturnRangePct: rateToPct(dto.annual_return_range_rate),
+		maxDrawdownWorstPct: rateToPct(dto.max_drawdown_worst_rate),
 		bestSlotIndex: dto.best_slot_index,
 		worstSlotIndex: dto.worst_slot_index,
 		robustnessGrade: dto.robustness_grade,
@@ -236,15 +252,15 @@ export async function runCostSensitivity(
 			multiplier: pt.multiplier,
 			baseSlippageBps: pt.base_slippage_bps,
 			impactY: pt.impact_y,
-			totalReturnPct: pt.total_return_pct,
-			annualReturnPct: pt.annual_return_pct,
+			totalReturnPct: rateToPct(pt.total_return_rate),
+			annualReturnPct: rateToPct(pt.annual_return_rate),
 			sharpe: pt.sharpe,
-			maxDrawdownPct: pt.max_drawdown_pct,
+			maxDrawdownPct: rateToPct(pt.max_drawdown_rate),
 			calmar: pt.calmar,
 			totalTurnover: pt.total_turnover,
 			totalFees: pt.total_fees,
 			totalSlippage: pt.total_slippage,
-			costDragPct: pt.cost_drag_pct,
+			costDragPct: rateToPct(pt.cost_drag_rate),
 			navPreview: pt.nav_preview,
 		})),
 		breakevenCostMultiple: dto.breakeven_cost_multiple,
@@ -281,15 +297,15 @@ export async function runBlockBootstrap(
 		nSamples: dto.n_samples,
 		nObservations: dto.n_observations,
 		initialNav: dto.initial_nav,
-		observedMaxDrawdownPct: dto.observed_max_drawdown_pct,
-		observedTerminalReturnPct: dto.observed_terminal_return_pct,
+		observedMaxDrawdownPct: rateToPct(dto.observed_max_drawdown_rate),
+		observedTerminalReturnPct: rateToPct(dto.observed_terminal_return_rate),
 		observedTerminalNav: dto.observed_terminal_nav,
 		observedSharpe: dto.observed_sharpe,
 		observedLag1Autocorr: dto.observed_lag1_autocorr,
 		bootstrapMeanLag1Autocorr: dto.bootstrap_mean_lag1_autocorr,
 		probLoss: dto.prob_loss,
-		maxDrawdownPct: mapQuantiles(dto.max_drawdown_pct),
-		terminalReturnPct: mapQuantiles(dto.terminal_return_pct),
+		maxDrawdownPct: mapRateQuantilesAsPct(dto.max_drawdown_rate),
+		terminalReturnPct: mapRateQuantilesAsPct(dto.terminal_return_rate),
 		terminalNav: mapQuantiles(dto.terminal_nav),
 		sharpe: mapQuantiles(dto.sharpe),
 		elapsedMs: dto.elapsed_ms,

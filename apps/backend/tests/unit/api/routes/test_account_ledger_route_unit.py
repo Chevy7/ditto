@@ -30,12 +30,12 @@ from ditto_apps.api.routes.account_ledger import (
     router as account_ledger_router,
 )
 from ditto_apps.models.account_ledger import (
-    CorrectManualEventBody,
-    CreateManualAccountBody,
+    CorrectManualEventRequest,
+    CreateManualAccountRequest,
     ManualBusinessEventType,
-    ManualEventBody,
+    ManualEventRequest,
     ManualHistoryQueryParams,
-    ReverseManualEventBody,
+    ReverseManualEventRequest,
 )
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
@@ -61,8 +61,8 @@ def _original[T](
     )
 
 
-def _opening_body(*, idempotency_key: str = "opening") -> ManualEventBody:
-    return ManualEventBody(
+def _opening_body(*, idempotency_key: str = "opening") -> ManualEventRequest:
+    return ManualEventRequest(
         event_type="opening_cash",
         trade_date=date(2026, 8, 31),
         settlement_date=date(2026, 8, 31),
@@ -84,7 +84,7 @@ def test_manual_routes_create_append_correct_reverse_and_rebuild(tmp_path) -> No
     ):
         created = asyncio.run(
             _original(create_manual_account)(
-                body=CreateManualAccountBody(
+                body=CreateManualAccountRequest(
                     account_id="manual-main",
                     name="我的账户",
                     opened_at=NOW,
@@ -109,7 +109,7 @@ def test_manual_routes_create_append_correct_reverse_and_rebuild(tmp_path) -> No
         buy = asyncio.run(
             _original(record_manual_event)(
                 account_id="manual-main",
-                body=ManualEventBody(
+                body=ManualEventRequest(
                     event_type="buy",
                     trade_date=date(2026, 8, 31),
                     settlement_date=date(2026, 9, 1),
@@ -128,9 +128,9 @@ def test_manual_routes_create_append_correct_reverse_and_rebuild(tmp_path) -> No
         correction = asyncio.run(
             _original(correct_manual_event)(
                 account_id="manual-main",
-                body=CorrectManualEventBody(
+                body=CorrectManualEventRequest(
                     corrects_event_id=buy_event.event_id,
-                    replacement=ManualEventBody(
+                    replacement=ManualEventRequest(
                         event_type="buy",
                         trade_date=date(2026, 8, 31),
                         settlement_date=date(2026, 9, 1),
@@ -150,7 +150,7 @@ def test_manual_routes_create_append_correct_reverse_and_rebuild(tmp_path) -> No
         reversal = asyncio.run(
             _original(reverse_manual_event)(
                 account_id="manual-main",
-                body=ReverseManualEventBody(
+                body=ReverseManualEventRequest(
                     reverses_event_id=correction_event.event_id,
                     trade_date=date(2026, 8, 31),
                     settlement_date=date(2026, 8, 31),
@@ -209,8 +209,8 @@ def test_manual_ledger_route_decomposes_non_trade_cash_sources(tmp_path) -> None
         fees: Decimal = Decimal("0"),
         tax: Decimal = Decimal("0"),
         flow_position: Literal["start_of_day"] | None = None,
-    ) -> ManualEventBody:
-        return ManualEventBody(
+    ) -> ManualEventRequest:
+        return ManualEventRequest(
             event_type=event_type,
             trade_date=date(2026, 8, 31),
             settlement_date=date(2026, 8, 31),
@@ -231,7 +231,7 @@ def test_manual_ledger_route_decomposes_non_trade_cash_sources(tmp_path) -> None
     ):
         asyncio.run(
             _original(create_manual_account)(
-                body=CreateManualAccountBody(
+                body=CreateManualAccountRequest(
                     account_id="manual-cash",
                     name="我的账户",
                     opened_at=NOW,
@@ -365,7 +365,7 @@ def test_manual_query_maps_unknown_account_to_not_found(tmp_path) -> None:
 
 def test_manual_request_models_are_strict_and_exclude_control_events() -> None:
     with pytest.raises(ValidationError):
-        ManualEventBody.model_validate(
+        ManualEventRequest.model_validate(
             {
                 "event_type": "correction",
                 "trade_date": date(2026, 8, 31),
@@ -375,7 +375,7 @@ def test_manual_request_models_are_strict_and_exclude_control_events() -> None:
             }
         )
     with pytest.raises(ValidationError):
-        CreateManualAccountBody.model_validate(
+        CreateManualAccountRequest.model_validate(
             {
                 "account_id": "manual-main",
                 "name": "我的账户",
@@ -387,14 +387,14 @@ def test_manual_request_models_are_strict_and_exclude_control_events() -> None:
 
 def test_manual_request_models_accept_canonical_json_scalars() -> None:
     """HTTP JSON strings and arrays must survive the strict request boundary."""
-    account = CreateManualAccountBody.model_validate(
+    account = CreateManualAccountRequest.model_validate(
         {
             "account_id": "manual-main",
             "name": "我的账户",
             "opened_at": "2026-08-31T09:30:00+08:00",
         }
     )
-    event = ManualEventBody.model_validate(
+    event = ManualEventRequest.model_validate(
         {
             "event_type": "opening_cash",
             "trade_date": "2026-08-31",
@@ -424,7 +424,7 @@ def test_manual_ledger_route_binds_reads_to_the_recorded_cutoff(tmp_path) -> Non
     ):
         asyncio.run(
             _original(create_manual_account)(
-                body=CreateManualAccountBody(
+                body=CreateManualAccountRequest(
                     account_id="manual-main",
                     name="我的账户",
                     opened_at=NOW,
@@ -577,7 +577,7 @@ def test_manual_history_route_replays_cash_flow_adjusted_series(tmp_path) -> Non
     ):
         asyncio.run(
             _original(create_manual_account)(
-                body=CreateManualAccountBody(
+                body=CreateManualAccountRequest(
                     account_id="manual-history",
                     name="历史账户",
                     opened_at=NOW,
@@ -588,7 +588,7 @@ def test_manual_history_route_replays_cash_flow_adjusted_series(tmp_path) -> Non
         asyncio.run(
             _original(record_manual_event)(
                 account_id="manual-history",
-                body=ManualEventBody(
+                body=ManualEventRequest(
                     event_type="opening_cash",
                     trade_date=date(2026, 8, 31),
                     settlement_date=date(2026, 8, 31),
@@ -602,7 +602,7 @@ def test_manual_history_route_replays_cash_flow_adjusted_series(tmp_path) -> Non
         asyncio.run(
             _original(record_manual_event)(
                 account_id="manual-history",
-                body=ManualEventBody(
+                body=ManualEventRequest(
                     event_type="deposit",
                     trade_date=date(2026, 9, 1),
                     settlement_date=date(2026, 9, 1),
@@ -685,7 +685,7 @@ def test_manual_history_query_params_coerce_plain_query_strings() -> None:
 def test_manual_history_openapi_declares_flow_position_and_revision() -> None:
     schema = _manual_openapi_schema()
     schemas = schema["components"]["schemas"]
-    assert "flow_position" in schemas["ManualEventBody"]["properties"]
+    assert "flow_position" in schemas["ManualEventRequest"]["properties"]
     assert "ledger_revision" in schemas["AccountLedgerResponse"]["properties"]
     # 票 771: the ledger response carries the cash-source decomposition.
     assert "cash_flow" in schemas["AccountLedgerResponse"]["properties"]
@@ -701,7 +701,7 @@ def test_reconcile_account_snapshot_route_diffs_and_errors(tmp_path) -> None:
     )
     from ditto_apps.models.account_ledger import (
         BrokerPositionSnapshotItem,
-        ReconcileAccountSnapshotBody,
+        ReconcileAccountSnapshotRequest,
     )
 
     journal = SqliteAccountEventJournal(str(tmp_path / "reconcile-route.sqlite"))
@@ -714,7 +714,7 @@ def test_reconcile_account_snapshot_route_diffs_and_errors(tmp_path) -> None:
     ):
         asyncio.run(
             _original(create_manual_account)(
-                body=CreateManualAccountBody(
+                body=CreateManualAccountRequest(
                     account_id="manual-rec",
                     name="对账账户",
                     opened_at=NOW,
@@ -732,12 +732,12 @@ def test_reconcile_account_snapshot_route_diffs_and_errors(tmp_path) -> None:
         ok_resp = asyncio.run(
             _original(reconcile_account_snapshot_route)(
                 account_id="manual-rec",
-                body=ReconcileAccountSnapshotBody(
+                body=ReconcileAccountSnapshotRequest(
                     as_of=date(2026, 8, 31),
                     broker_cash=Decimal("100050.00"),
                     broker_positions=(
                         BrokerPositionSnapshotItem(
-                            symbol_or_id="42",
+                            ticker="42",
                             quantity=Decimal("100"),
                             avg_cost=Decimal("12.00"),
                             name="示例股",
@@ -756,7 +756,7 @@ def test_reconcile_account_snapshot_route_diffs_and_errors(tmp_path) -> None:
             asyncio.run(
                 _original(reconcile_account_snapshot_route)(
                     account_id="missing-account",
-                    body=ReconcileAccountSnapshotBody(
+                    body=ReconcileAccountSnapshotRequest(
                         as_of=date(2026, 8, 31),
                         broker_cash=Decimal("0"),
                     ),

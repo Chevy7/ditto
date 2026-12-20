@@ -34,15 +34,15 @@ from ditto_apps.api.routes._strategy_v3_mappers import (
 )
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.strategy_v3 import (
-    RunScreenerV2Body,
+    RunScreenerRequest,
     ScreenerChangeListResponse,
     ScreenerRunSnapshotResponse,
-    ScreenerSpecBody,
+    ScreenerSpecRequest,
     ScreenerSpecResponse,
-    ScreenerToStrategyDraftBody,
+    ScreenerToStrategyDraftRequest,
     ScreenerWatchedListResponse,
-    StrategyV3Response,
-    UpsertWatchedScreenerBody,
+    StrategySpecResponse,
+    UpsertWatchedScreenerRequest,
 )
 
 router = APIRouter(prefix="/markets/screener", tags=["markets"])
@@ -61,7 +61,7 @@ def _raise_screener_error(exc: Exception) -> Never:
     ) from exc
 
 
-def _to_screener_input(body: ScreenerSpecBody) -> ScreenerSpecInput:
+def _to_screener_input(body: ScreenerSpecRequest) -> ScreenerSpecInput:
     return ScreenerSpecInput(
         screener_id=body.screener_id,
         name=body.name,
@@ -87,7 +87,7 @@ def _to_screener_input(body: ScreenerSpecBody) -> ScreenerSpecInput:
 )
 @inject
 async def run_screener_v2(
-    body: RunScreenerV2Body,
+    body: RunScreenerRequest,
     service: Annotated[ScreenerService, FromComponent()],
 ) -> APIResponse[ScreenerRunSnapshotResponse]:
     """Execute Block 1+2 Screener v2 under an explicit PIT QueryClock."""
@@ -135,15 +135,15 @@ async def get_screener_daily_changes(
 
 @router.post(
     "/to-strategy-draft",
-    response_model=APIResponse[StrategyV3Response],
+    response_model=APIResponse[StrategySpecResponse],
     status_code=status.HTTP_201_CREATED,
     operation_id="markets_screener_to_strategy_draft",
 )
 @inject
 async def screener_to_strategy_draft(
-    body: ScreenerToStrategyDraftBody,
+    body: ScreenerToStrategyDraftRequest,
     service: Annotated[ScreenerService, FromComponent()],
-) -> APIResponse[StrategyV3Response]:
+) -> APIResponse[StrategySpecResponse]:
     """Losslessly convert Screener v2 Block 1+2 into a saved StrategySpecV3 Draft."""
     try:
         draft = await asyncio.to_thread(
@@ -155,7 +155,7 @@ async def screener_to_strategy_draft(
         )
     except (AppError, ValueError) as exc:
         _raise_screener_error(exc)
-    return APIResponse(data=StrategyV3Response.model_validate(draft))
+    return APIResponse(data=StrategySpecResponse.model_validate(draft))
 
 
 @router.get(
@@ -187,7 +187,7 @@ async def list_watched_screeners(
 )
 @inject
 async def upsert_watched_screener(
-    body: UpsertWatchedScreenerBody,
+    body: UpsertWatchedScreenerRequest,
     service: Annotated[ScreenerService, FromComponent()],
 ) -> APIResponse[ScreenerSpecResponse]:
     """Register or update a daily post-close watched screener."""

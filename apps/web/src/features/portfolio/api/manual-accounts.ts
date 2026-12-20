@@ -3,15 +3,15 @@ import { apiClient } from "@/api/transport";
 import {
 	type AccountCatalogEntry,
 	CONSOLIDATED_MANUAL_ACCOUNT_ID,
-	type CorrectManualEventBody,
-	type CreateManualAccountBody,
+	type CorrectManualEventRequest,
+	type CreateManualAccountRequest,
 	isConsolidatedManualAccountId,
 	type ManualAccountHistory,
 	type ManualAccountLedger,
 	type ManualAccountReceipt,
-	type ManualEventBody,
+	type ManualEventRequest,
 	type ManualHistoryQueryIdentity,
-	type ReverseManualEventBody,
+	type ReverseManualEventRequest,
 	sameInstant,
 	sameSnapshotSet,
 } from "./account-models";
@@ -21,8 +21,8 @@ export {
 	type AccountPositionSnapshot,
 	type CashFlowDecomposition,
 	CONSOLIDATED_MANUAL_ACCOUNT_ID,
-	type CorrectManualEventBody,
-	type CreateManualAccountBody,
+	type CorrectManualEventRequest,
+	type CreateManualAccountRequest,
 	isConsolidatedManualAccountId,
 	type ManualAccount,
 	type ManualAccountEvent,
@@ -30,21 +30,21 @@ export {
 	type ManualAccountLedger,
 	type ManualAccountReceipt,
 	type ManualBusinessEventType,
-	type ManualEventBody,
+	type ManualEventRequest,
 	type ManualFlowPosition,
 	type ManualHistoryQueryIdentity,
 	type ManualLedgerRevision,
-	type ReverseManualEventBody,
+	type ReverseManualEventRequest,
 } from "./account-models";
 
 export type ReversalPreviewResponse = components["schemas"]["ReversalPreviewResponse"];
 export type CsvImportResponse = components["schemas"]["CsvImportResponse"];
 export type ManualAttachmentResponse = components["schemas"]["ManualAttachmentResponse"];
-export type StatementParserFormat = components["schemas"]["PreviewStatementImportBody"]["parser_format"];
-export type PreviewStatementImportBody = components["schemas"]["PreviewStatementImportBody"];
+export type StatementParserFormat = components["schemas"]["PreviewStatementImportRequest"]["parser_format"];
+export type PreviewStatementImportRequest = components["schemas"]["PreviewStatementImportRequest"];
 export type StatementImportPreviewResponse = components["schemas"]["StatementImportPreviewResponse"];
 export type StatementPreviewRowResponse = components["schemas"]["StatementPreviewRowResponse"];
-export type ReconcileAccountSnapshotBody = components["schemas"]["ReconcileAccountSnapshotBody"];
+export type ReconcileAccountSnapshotRequest = components["schemas"]["ReconcileAccountSnapshotRequest"];
 export type AccountSnapshotReconciliationResponse = components["schemas"]["AccountSnapshotReconciliationResponse"];
 export type PositionReconciliationDiffResponse = components["schemas"]["PositionReconciliationDiffResponse"];
 export type ReconciliationAdjustmentDraftResponse = components["schemas"]["ReconciliationAdjustmentDraftResponse"];
@@ -58,7 +58,7 @@ export interface ManualStatementImportBody {
 	readonly batch_id?: string | null;
 }
 
-export async function createManualAccount(body: CreateManualAccountBody): Promise<ManualAccountReceipt> {
+export async function createManualAccount(body: CreateManualAccountRequest): Promise<ManualAccountReceipt> {
 	return (await apiClient.post("/api/v1/manual/accounts", { body })) as unknown as ManualAccountReceipt;
 }
 
@@ -143,7 +143,7 @@ export async function fetchManualAccountHistory(
 
 export async function recordManualAccountEvent(
 	accountId: string,
-	body: ManualEventBody,
+	body: ManualEventRequest,
 ): Promise<ManualAccountReceipt> {
 	return (await apiClient.post("/api/v1/manual/accounts/{account_id}/events", {
 		body,
@@ -153,7 +153,7 @@ export async function recordManualAccountEvent(
 
 export async function correctManualAccountEvent(
 	accountId: string,
-	body: CorrectManualEventBody,
+	body: CorrectManualEventRequest,
 ): Promise<ManualAccountReceipt> {
 	return (await apiClient.post("/api/v1/manual/accounts/{account_id}/corrections", {
 		body,
@@ -163,7 +163,7 @@ export async function correctManualAccountEvent(
 
 export async function reverseManualAccountEvent(
 	accountId: string,
-	body: ReverseManualEventBody,
+	body: ReverseManualEventRequest,
 ): Promise<ManualAccountReceipt> {
 	return (await apiClient.post("/api/v1/manual/accounts/{account_id}/reversals", {
 		body,
@@ -240,7 +240,7 @@ export async function uploadManualAttachment(
 
 export async function reconcileManualAccountSnapshot(
 	accountId: string,
-	body: ReconcileAccountSnapshotBody,
+	body: ReconcileAccountSnapshotRequest,
 ): Promise<AccountSnapshotReconciliationResponse> {
 	return apiClient.post("/api/v1/portfolio/accounts/{account_id}/reconcile-snapshot", {
 		params: { path: { account_id: accountId } },

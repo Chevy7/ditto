@@ -16,7 +16,9 @@ from typing import Any
 import polars as pl
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.instrument import AssetClass
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from ditto_apps.models._rate_helpers import map_domain_payload
 
 
 class InstrumentQuery(BaseModel):
@@ -139,16 +141,32 @@ class ETFTrackingResponse(BaseModel):
 
     status: str
     reason: str | None
-    tracking_deviation_pct: float | None = None
-    tracking_error_pct: float | None = None
+    tracking_deviation_rate: float | None = None
+    tracking_error_rate: float | None = None
     sample_count: int
-    start: str | None = None
-    end: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
     currency: str | None = None
-    benchmark_id: str | None = None
+    benchmark_code: str | None = None
     source_snapshot_id: str | None = None
     calendar_snapshot_ids: list[str]
     method: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            renames={
+                "start": "start_date",
+                "end": "end_date",
+                "benchmark_id": "benchmark_code",
+            },
+            pct_to_rate_fields={
+                "tracking_deviation_pct": "tracking_deviation_rate",
+                "tracking_error_pct": "tracking_error_rate",
+            },
+        )
 
 
 def to_instrument(row: dict[str, Any]) -> Instrument:

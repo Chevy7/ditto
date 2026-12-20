@@ -1,14 +1,14 @@
 import type {
 	ManualAccountEvent,
 	ManualBusinessEventType,
-	ManualEventBody,
+	ManualEventRequest,
 	ManualFlowPosition,
 } from "../api/manual-accounts";
 
 /**
  * 对账单流水导入（票 772）：CSV 一行 = 一条 Manual 事件。
  *
- * 列集与现有事件录入（ManualEventBody / manual-account-event-composer）一一对应，
+ * 列集与现有事件录入（ManualEventRequest / manual-account-event-composer）一一对应，
  * 不另造第二套流水词汇；模板 CSV 由同一份列定义生成，避免手维护模板字符串。
  * 校验镜像服务端账本规则（quantity/price/gross/fees/tax 非负、按类型必填
  * instrument/正数量/正总额），服务端重建仍是最终裁决。
@@ -536,7 +536,7 @@ export function importIdempotencyKey(fileHash: string, rowIndex: number): string
 }
 
 /** 导入行 → 现有 record-event 请求体（与手工录入完全同一载荷形状）。 */
-export function importRowToEventBody(row: ImportRowValid, idempotencyKey: string): ManualEventBody {
+export function importRowToEventBody(row: ImportRowValid, idempotencyKey: string): ManualEventRequest {
 	return {
 		actor: "local-user",
 		attachment_refs: [...row.attachmentRefs],

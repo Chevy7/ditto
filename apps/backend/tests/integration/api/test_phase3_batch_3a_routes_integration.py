@@ -540,10 +540,10 @@ def _exercise_signals_and_next_day_plan(
         "/api/v1/portfolio/signals/size-1r",
         json={
             "total_capital": "100000",
-            "risk_pct": "0.01",
+            "risk_rate": "0.01",
             "entry_price": "50.00",
             "stop_price": "47.14",
-            "instrument_code": "688981.SH",
+            "ticker": "688981.SH",
             "account_id": "manual-p3",
             "as_of_date": d_curr,
         },

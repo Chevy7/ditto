@@ -20,34 +20,34 @@ __all__ = [
     "BrokerPositionSnapshotItem",
     "CashFlowDecompositionResponse",
     "CashSnapshotResponse",
-    "CorrectManualEventBody",
-    "CreateManualAccountBody",
+    "CorrectManualEventRequest",
+    "CreateManualAccountRequest",
     "CsvImportErrorRowResponse",
     "CsvImportResponse",
     "HistoryPointResponse",
     "HistoryQualityResponse",
     "HistorySegmentResponse",
-    "ImportManualCsvBody",
+    "ImportManualCsvRequest",
     "LedgerRevisionResponse",
     "ManualAccountCatalogEntryResponse",
     "ManualAccountCatalogResponse",
     "ManualAttachmentResponse",
-    "ManualEventBody",
+    "ManualEventRequest",
     "ManualHistoryQueryParams",
     "ManualHistoryResponse",
     "PortfolioPositionSnapshotResponse",
     "PortfolioSnapshotResponse",
     "PositionReconciliationDiffResponse",
-    "PreviewReversalBody",
-    "PreviewStatementImportBody",
-    "ReconcileAccountSnapshotBody",
+    "PreviewReversalRequest",
+    "PreviewStatementImportRequest",
+    "ReconcileAccountSnapshotRequest",
     "ReconciliationAdjustmentDraftResponse",
     "ReversalPositionDeltaResponse",
     "ReversalPreviewResponse",
-    "ReverseManualEventBody",
+    "ReverseManualEventRequest",
     "StatementImportPreviewResponse",
     "StatementPreviewRowResponse",
-    "UploadManualAttachmentBody",
+    "UploadManualAttachmentRequest",
 ]
 
 _REQUEST_CONFIG = ConfigDict(strict=True, extra="forbid")
@@ -91,7 +91,7 @@ type AccountEventTypeResponse = Literal[
 ]
 
 
-class CreateManualAccountBody(BaseModel):
+class CreateManualAccountRequest(BaseModel):
     """Create one permanently MANUAL account identity."""
 
     model_config = _REQUEST_CONFIG
@@ -102,7 +102,7 @@ class CreateManualAccountBody(BaseModel):
     currency: Literal["CNY"] = "CNY"
 
 
-class RenameManualAccountBody(BaseModel):
+class RenameManualAccountRequest(BaseModel):
     """Update the display name of an existing MANUAL account."""
 
     model_config = _REQUEST_CONFIG
@@ -110,7 +110,7 @@ class RenameManualAccountBody(BaseModel):
     name: str = Field(min_length=1, max_length=128)
 
 
-class ManualEventBody(BaseModel):
+class ManualEventRequest(BaseModel):
     """One business event; control events use dedicated endpoints."""
 
     model_config = _REQUEST_CONFIG
@@ -140,16 +140,16 @@ class ManualEventBody(BaseModel):
     executed_at: str | None = Field(default=None, max_length=16)
 
 
-class CorrectManualEventBody(BaseModel):
+class CorrectManualEventRequest(BaseModel):
     """Append a correction that replaces one prior business event."""
 
     model_config = _REQUEST_CONFIG
 
     corrects_event_id: str = Field(min_length=1, max_length=256)
-    replacement: ManualEventBody
+    replacement: ManualEventRequest
 
 
-class ReverseManualEventBody(BaseModel):
+class ReverseManualEventRequest(BaseModel):
     """Append a zero-effect control event reversing one prior event."""
 
     model_config = _REQUEST_CONFIG
@@ -473,7 +473,7 @@ class ManualHistoryResponse(BaseModel):
     risk: AccountRiskResponse
 
 
-class PreviewReversalBody(BaseModel):
+class PreviewReversalRequest(BaseModel):
     """Dry-run reversal impact request."""
 
     model_config = _REQUEST_CONFIG
@@ -509,7 +509,7 @@ class ReversalPreviewResponse(BaseModel):
     position_deltas: tuple[ReversalPositionDeltaResponse, ...]
 
 
-class ImportManualCsvBody(BaseModel):
+class ImportManualCsvRequest(BaseModel):
     """Idempotent broker statement CSV/TSV/Tonghuashun import request."""
 
     model_config = _REQUEST_CONFIG
@@ -530,13 +530,13 @@ class ImportManualCsvBody(BaseModel):
     merge_same_order: bool = True
 
     @model_validator(mode="after")
-    def _validate_content(self) -> ImportManualCsvBody:
+    def _validate_content(self) -> ImportManualCsvRequest:
         if self.csv_text is None and self.content_base64 is None:
             raise ValueError("either csv_text or content_base64 must be provided")
         return self
 
 
-class PreviewStatementImportBody(BaseModel):
+class PreviewStatementImportRequest(BaseModel):
     """Dry-run broker statement parsing & idempotent deduplication preview request."""
 
     model_config = _REQUEST_CONFIG
@@ -557,7 +557,7 @@ class PreviewStatementImportBody(BaseModel):
     merge_same_order: bool = True
 
     @model_validator(mode="after")
-    def _validate_content(self) -> PreviewStatementImportBody:
+    def _validate_content(self) -> PreviewStatementImportRequest:
         if self.csv_text is None and self.content_base64 is None:
             raise ValueError("either csv_text or content_base64 must be provided")
         return self
@@ -655,7 +655,7 @@ class StatementImportPreviewResponse(BaseModel):
     warnings: tuple[str, ...]
 
 
-class UploadManualAttachmentBody(BaseModel):
+class UploadManualAttachmentRequest(BaseModel):
     """Safe local lightweight attachment upload (base64, max 5 MiB, whitelist only)."""
 
     model_config = _REQUEST_CONFIG
@@ -683,13 +683,13 @@ class BrokerPositionSnapshotItem(BaseModel):
 
     model_config = _REQUEST_CONFIG
 
-    symbol_or_id: str = Field(min_length=1, max_length=64)
+    ticker: str = Field(min_length=1, max_length=64)
     quantity: Decimal = Field(ge=0, strict=False)
     avg_cost: Decimal | None = Field(default=None, ge=0, strict=False)
     name: str | None = Field(default=None, max_length=128)
 
 
-class ReconcileAccountSnapshotBody(BaseModel):
+class ReconcileAccountSnapshotRequest(BaseModel):
     """Broker holdings & cash snapshot submitted for diffing against Ditto ledger."""
 
     model_config = _REQUEST_CONFIG

@@ -3,7 +3,7 @@ import { apiClient } from "@/api/transport";
 
 type ReviewDTO = components["schemas"]["AccountReviewResponse"];
 type SummaryDTO = components["schemas"]["AccountReviewSummaryResponse"];
-type RecordBody = components["schemas"]["CreateAccountReviewBody"];
+type RecordBody = components["schemas"]["CreateAccountReviewRequest"];
 
 export type AccountPeriodReview = {
 	readonly reviewId: string;

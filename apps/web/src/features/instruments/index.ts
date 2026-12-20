@@ -1,5 +1,5 @@
 export {
-	type CreateObservationBody,
+	type CreateObservationRequest,
 	createInstrumentObservation,
 	dualContextKeys,
 	fetchInstrumentDualContext,

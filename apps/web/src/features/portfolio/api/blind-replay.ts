@@ -10,9 +10,9 @@ export type BlindReplayStepViewResponse = components["schemas"]["BlindReplayStep
 export type BlindReplaySessionSummaryResponse = components["schemas"]["BlindReplaySessionSummaryResponse"];
 export type BlindReplaySessionListResponse = components["schemas"]["BlindReplaySessionListResponse"];
 export type BlindReplaySessionDetailResponse = components["schemas"]["BlindReplaySessionDetailResponse"];
-export type CreateBlindReplaySessionBody = components["schemas"]["CreateBlindReplaySessionBody"];
-export type StepBlindReplayBody = components["schemas"]["StepBlindReplayBody"];
-export type LockBlindReplayBody = components["schemas"]["LockBlindReplayBody"];
+export type CreateBlindReplaySessionRequest = components["schemas"]["CreateBlindReplaySessionRequest"];
+export type StepBlindReplayRequest = components["schemas"]["StepBlindReplayRequest"];
+export type LockBlindReplayRequest = components["schemas"]["LockBlindReplayRequest"];
 
 export const BLIND_REPLAY_CALIBER_LABELS: Readonly<Record<BlindReplayCaliberLiteral, string>> = {
 	first_observation: "首次盲测",
@@ -51,7 +51,7 @@ export function listBlindReplaySessions(
 }
 
 export function createBlindReplaySession(
-	body: CreateBlindReplaySessionBody,
+	body: CreateBlindReplaySessionRequest,
 	signal?: AbortSignal,
 ): Promise<BlindReplaySessionDetailResponse> {
 	return apiClient.post("/api/v1/portfolio/review/blind-replay/sessions", {
@@ -62,7 +62,7 @@ export function createBlindReplaySession(
 
 export function stepBlindReplaySession(
 	sessionId: string,
-	body: StepBlindReplayBody,
+	body: StepBlindReplayRequest,
 	signal?: AbortSignal,
 ): Promise<BlindReplaySessionDetailResponse> {
 	return apiClient.post("/api/v1/portfolio/review/blind-replay/sessions/{session_id}/step", {
@@ -74,7 +74,7 @@ export function stepBlindReplaySession(
 
 export function lockBlindReplaySession(
 	sessionId: string,
-	body: LockBlindReplayBody,
+	body: LockBlindReplayRequest,
 	signal?: AbortSignal,
 ): Promise<BlindReplaySessionDetailResponse> {
 	return apiClient.post("/api/v1/portfolio/review/blind-replay/sessions/{session_id}/lock", {

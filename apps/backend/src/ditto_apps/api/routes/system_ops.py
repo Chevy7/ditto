@@ -296,7 +296,7 @@ async def get_system_data_health(
                     dataset_key=a.dataset_key,
                     trade_date=a.trade_date.isoformat() if a.trade_date else None,
                     instrument_id=a.instrument_id,
-                    ts_code=a.ts_code,
+                    ticker=a.ts_code,
                     severity=a.severity,
                     rule_code=a.rule_code,
                     reason=a.reason,

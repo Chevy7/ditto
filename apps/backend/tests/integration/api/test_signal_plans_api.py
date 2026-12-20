@@ -364,7 +364,7 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
             {
                 "plan_id": "buy-smic",
                 "instrument_id": 688981,
-                "ts_code": "688981.SH",
+                "ticker": "688981.SH",
                 "name": "中芯国际",
                 "side": "buy",
                 "planned_shares": 1000,
@@ -376,7 +376,7 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
             {
                 "plan_id": "buy-other",
                 "instrument_id": 600519,
-                "ts_code": "600519.SH",
+                "ticker": "600519.SH",
                 "name": "贵州茅台",
                 "side": "buy",
                 "planned_shares": 100,
@@ -404,7 +404,7 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
                     {
                         "plan_id": "plan-will-700",
                         "instrument_id": 603501,
-                        "ts_code": "603501.SH",
+                        "ticker": "603501.SH",
                         "name": "韦尔股份",
                         "side": "sell",
                         "planned_shares": 700,
@@ -437,8 +437,8 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
         smic_risk = next(
             r for r in data["single_position_risks"] if r["plan_id"] == "buy-smic"
         )
-        assert smic_risk["risk_1r_pct"] == pytest.approx(0.010012, abs=1e-7)
-        assert smic_risk["risk_1r_excess_cny"] == pytest.approx(12.0, abs=0.01)
+        assert smic_risk["risk_1r_rate"] == pytest.approx(0.010012, abs=1e-7)
+        assert float(smic_risk["risk_1r_excess_cny"]) == pytest.approx(12.0, abs=0.01)
         assert smic_risk["exceeds_1r_budget"] is True
 
         cmp = data["same_origin_comparison"]

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
+
+from ditto_apps.models._rate_helpers import map_domain_payload
 
 __all__ = [
     "BacktestCostBreakdownResponse",
@@ -47,10 +49,18 @@ class Post5dImpactContributorResponse(BaseModel):
     symbol: str | None
     name: str | None
     impact_pp: float
-    weight_diff_pct: float
+    weight_diff: float
     window_start_date: str
     window_end_date: str
     includes_divergence_day: bool
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={"weight_diff_pct": "weight_diff"},
+        )
 
 
 class DivergencePointSeriesItemResponse(BaseModel):
@@ -61,10 +71,21 @@ class DivergencePointSeriesItemResponse(BaseModel):
     trade_date: str
     baseline_nav: float
     variant_nav: float
-    baseline_daily_return_pct: float
-    variant_daily_return_pct: float
+    baseline_daily_return_rate: float
+    variant_daily_return_rate: float
     daily_return_diff_pp: float
     cumulative_gap_pp: float
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={
+                "baseline_daily_return_pct": "baseline_daily_return_rate",
+                "variant_daily_return_pct": "variant_daily_return_rate",
+            },
+        )
 
 
 class BacktestDivergenceAnalysisResponse(BaseModel):

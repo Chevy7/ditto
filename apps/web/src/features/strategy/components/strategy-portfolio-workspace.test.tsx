@@ -42,7 +42,7 @@ function renderWithQuery(ui: ReactNode) {
 	return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
 }
 
-function makeActiveStrategy(id: string, name: string): strategyV3Api.StrategyV3Response {
+function makeActiveStrategy(id: string, name: string): strategyV3Api.StrategySpecResponse {
 	return {
 		strategy_id: id,
 		version: 1,
@@ -78,9 +78,9 @@ function makeActiveStrategy(id: string, name: string): strategyV3Api.StrategyV3R
 		},
 		regime: {
 			macro_regime_filter: "none",
-			breadth_min_pct: null,
+			breadth_min_ratio: null,
 			trailing_stop_mode: "none",
-			trailing_stop_pct: null,
+			trailing_stop_rate: null,
 			april_small_cap_empty: false,
 			benchmark_ma_window: null,
 		},
@@ -116,7 +116,7 @@ function makeActiveStrategy(id: string, name: string): strategyV3Api.StrategyV3R
 	};
 }
 
-const ACTIVE_STRATEGIES: readonly strategyV3Api.StrategyV3Response[] = [
+const ACTIVE_STRATEGIES: readonly strategyV3Api.StrategySpecResponse[] = [
 	makeActiveStrategy("strat-etf-rot", "核心 ETF 宏观轮动"),
 	makeActiveStrategy("strat-smallcap", "小市值多因子排雷"),
 	makeActiveStrategy("strat-dividend", "红利低波底仓"),
@@ -243,7 +243,7 @@ describe("Stage N4 StrategyPortfolio multi-strategy workspace inside /research/s
 			gross_turnover: 1.85,
 			net_turnover: 1.12,
 			saved_turnover: 0.73,
-			netting_efficiency_pct: 39.5,
+			netting_efficiency_ratio: 0.395,
 			unnetted_total_cost_cny: 12_400,
 			netted_total_cost_cny: 7_200,
 			realized_netting_savings_cny: 5_200,
@@ -274,12 +274,12 @@ describe("Stage N4 StrategyPortfolio multi-strategy workspace inside /research/s
 			saved_turnover: 0.16,
 			netting_saved_cny: 160_000,
 			netting_saved_cost_cny: 160,
-			netting_efficiency_pct: 38.1,
+			netting_efficiency_ratio: 0.381,
 			items: [
 				{
 					signal_id: "sig-1",
 					instrument_id: 1,
-					ts_code: "600519.SH",
+					ticker: "600519.SH",
 					name: "贵州茅台",
 					direction: "buy",
 					target_weight: 0.12,
@@ -295,7 +295,7 @@ describe("Stage N4 StrategyPortfolio multi-strategy workspace inside /research/s
 			symbol_details: [
 				{
 					instrument_id: 1,
-					ts_code: "600519.SH",
+					ticker: "600519.SH",
 					name: "贵州茅台",
 					current_net_weight: 0.08,
 					target_net_weight: 0.12,
@@ -388,7 +388,7 @@ describe("Stage N4 StrategyPortfolio multi-strategy workspace inside /research/s
 	});
 
 	it("handles fixed-weight mode, member cap, analytics/netted controls, warning flags, and empty/error states", async () => {
-		const sixStrategies: readonly strategyV3Api.StrategyV3Response[] = [
+		const sixStrategies: readonly strategyV3Api.StrategySpecResponse[] = [
 			...ACTIVE_STRATEGIES,
 			makeActiveStrategy("strat-4", "策略四"),
 			makeActiveStrategy("strat-5", "策略五"),
@@ -472,12 +472,12 @@ describe("Stage N4 StrategyPortfolio multi-strategy workspace inside /research/s
 				saved_turnover: 0.1,
 				netting_saved_cny: 200_000,
 				netting_saved_cost_cny: 200,
-				netting_efficiency_pct: 33.3,
+				netting_efficiency_ratio: 0.333,
 				items: [
 					{
 						signal_id: "sig-warn",
 						instrument_id: 2,
-						ts_code: "000001.SZ",
+						ticker: "000001.SZ",
 						name: "平安银行",
 						direction: "sell",
 						target_weight: 0.05,

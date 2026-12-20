@@ -10,15 +10,17 @@ from dishka.integrations.fastapi import inject
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.technical_analysis import (
     TechnicalAnalysisFacade,
-    TechnicalAnalysisRequest,
     TechnicalAnalysisSpecDraft,
+)
+from ditto_application.queries.technical_analysis import (
+    TechnicalAnalysisRequest as AppTechnicalAnalysisRequest,
 )
 from fastapi import APIRouter
 
 from ditto_apps.api.errors import UnprocessableEntityError
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.technical_analysis import (
-    TechnicalAnalysisQueryBody,
+    TechnicalAnalysisRequest,
     TechnicalAnalysisSnapshotResponse,
 )
 
@@ -32,7 +34,7 @@ router = APIRouter(prefix="/technical-analysis", tags=["technical-analysis"])
 )
 @inject
 async def query_technical_analysis(
-    body: TechnicalAnalysisQueryBody,
+    body: TechnicalAnalysisRequest,
     facade: Annotated[TechnicalAnalysisFacade, FromComponent()],
 ) -> APIResponse[TechnicalAnalysisSnapshotResponse]:
     """Compute one exact snapshot from retained, Lake v2 server-resolved data."""
@@ -41,10 +43,10 @@ async def query_technical_analysis(
     try:
         snapshot = await asyncio.to_thread(
             facade.get_snapshot,
-            TechnicalAnalysisRequest(
+            AppTechnicalAnalysisRequest(
                 instrument_id=body.instrument_id,
                 instrument_name=body.instrument_name,
-                instrument_code=body.instrument_code,
+                instrument_code=body.ticker,
                 as_of=body.as_of,
                 knowledge_cutoff=body.knowledge_cutoff,
                 publication_cutoff=body.publication_cutoff,

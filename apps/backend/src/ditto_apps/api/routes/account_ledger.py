@@ -50,23 +50,23 @@ from ditto_apps.models.account_ledger import (
     AccountLedgerResponse,
     AccountResponse,
     AccountSnapshotReconciliationResponse,
-    CorrectManualEventBody,
-    CreateManualAccountBody,
+    CorrectManualEventRequest,
+    CreateManualAccountRequest,
     CsvImportResponse,
-    ImportManualCsvBody,
+    ImportManualCsvRequest,
     ManualAccountCatalogResponse,
     ManualAttachmentResponse,
-    ManualEventBody,
+    ManualEventRequest,
     ManualHistoryQueryParams,
     ManualHistoryResponse,
-    PreviewReversalBody,
-    PreviewStatementImportBody,
-    ReconcileAccountSnapshotBody,
-    RenameManualAccountBody,
+    PreviewReversalRequest,
+    PreviewStatementImportRequest,
+    ReconcileAccountSnapshotRequest,
+    RenameManualAccountRequest,
     ReversalPreviewResponse,
-    ReverseManualEventBody,
+    ReverseManualEventRequest,
     StatementImportPreviewResponse,
-    UploadManualAttachmentBody,
+    UploadManualAttachmentRequest,
 )
 from ditto_apps.models.common import APIResponse
 
@@ -115,7 +115,7 @@ def _raise_query_error(exc: AppQueryError) -> Never:
     raise UnprocessableEntityError(str(exc), error_code=code) from exc
 
 
-def _event_input(body: ManualEventBody) -> ManualEventInput:
+def _event_input(body: ManualEventRequest) -> ManualEventInput:
     return ManualEventInput(
         event_type=ManualEventInput.parse_business_event_type(body.event_type),
         trade_date=body.trade_date.isoformat(),
@@ -155,7 +155,7 @@ def _event_input(body: ManualEventBody) -> ManualEventInput:
 )
 @inject
 async def create_manual_account(
-    body: CreateManualAccountBody,
+    body: CreateManualAccountRequest,
     handler: Annotated[CreateAccountHandler, FromComponent()],
 ) -> APIResponse[AccountCommandReceiptResponse]:
     """Create or exactly replay one permanently MANUAL account identity."""
@@ -181,7 +181,7 @@ async def create_manual_account(
 )
 @inject
 async def rename_manual_account(
-    body: RenameManualAccountBody,
+    body: RenameManualAccountRequest,
     handler: Annotated[ManualAccountCommandHandler, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[AccountResponse]:
@@ -225,7 +225,7 @@ async def list_manual_accounts(
 )
 @inject
 async def record_manual_event(
-    body: ManualEventBody,
+    body: ManualEventRequest,
     handler: Annotated[ManualAccountCommandHandler, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[AccountCommandReceiptResponse]:
@@ -248,7 +248,7 @@ async def record_manual_event(
 )
 @inject
 async def correct_manual_event(
-    body: CorrectManualEventBody,
+    body: CorrectManualEventRequest,
     handler: Annotated[ManualAccountCommandHandler, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[AccountCommandReceiptResponse]:
@@ -275,7 +275,7 @@ async def correct_manual_event(
 )
 @inject
 async def reverse_manual_event(
-    body: ReverseManualEventBody,
+    body: ReverseManualEventRequest,
     handler: Annotated[ManualAccountCommandHandler, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[AccountCommandReceiptResponse]:
@@ -305,7 +305,7 @@ async def reverse_manual_event(
 )
 @inject
 async def preview_manual_reversal(
-    body: PreviewReversalBody,
+    body: PreviewReversalRequest,
     query: Annotated[AccountLedgerQuery, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[ReversalPreviewResponse]:
@@ -333,7 +333,7 @@ async def preview_manual_reversal(
 )
 @inject
 async def import_manual_csv(
-    body: ImportManualCsvBody,
+    body: ImportManualCsvRequest,
     handler: Annotated[ManualAccountCommandHandler, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[CsvImportResponse]:
@@ -365,7 +365,7 @@ async def import_manual_csv(
 )
 @inject
 async def preview_manual_statement_import(
-    body: PreviewStatementImportBody,
+    body: PreviewStatementImportRequest,
     handler: Annotated[ManualAccountCommandHandler, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[StatementImportPreviewResponse]:
@@ -397,14 +397,14 @@ async def preview_manual_statement_import(
 )
 @inject
 async def reconcile_account_snapshot_route(
-    body: ReconcileAccountSnapshotBody,
+    body: ReconcileAccountSnapshotRequest,
     handler: Annotated[ManualAccountCommandHandler, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[AccountSnapshotReconciliationResponse]:
     """Diff broker holdings & cash snapshot vs Ditto ledger and propose drafts."""
     positions = tuple(
         BrokerPositionSnapshotInput(
-            symbol_or_id=item.symbol_or_id,
+            symbol_or_id=item.ticker,
             quantity=item.quantity,
             avg_cost=item.avg_cost,
             name=item.name,
@@ -435,7 +435,7 @@ async def reconcile_account_snapshot_route(
 )
 @inject
 async def upload_manual_attachment(
-    body: UploadManualAttachmentBody,
+    body: UploadManualAttachmentRequest,
     handler: Annotated[ManualAttachmentCommandHandler, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[ManualAttachmentResponse]:

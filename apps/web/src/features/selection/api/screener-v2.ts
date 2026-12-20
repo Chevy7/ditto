@@ -1,17 +1,17 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
 
-export type ScreenerSpecBody = components["schemas"]["ScreenerSpecBody"];
+export type ScreenerSpecRequest = components["schemas"]["ScreenerSpecRequest"];
 export type ScreenerSpecResponse = components["schemas"]["ScreenerSpecResponse"];
 export type ScreenerCandidateResponse = components["schemas"]["ScreenerCandidateResponse"];
 export type ScreenerRunSnapshotResponse = components["schemas"]["ScreenerRunSnapshotResponse"];
 export type ScreenerChangeSourceResponse = components["schemas"]["ScreenerChangeSourceResponse"];
 export type ScreenerChangeItemResponse = components["schemas"]["ScreenerChangeItemResponse"];
 export type ScreenerChangeListResponse = components["schemas"]["ScreenerChangeListResponse"];
-export type RunScreenerV2Body = components["schemas"]["RunScreenerV2Body"];
-export type ScreenerToStrategyDraftBody = components["schemas"]["ScreenerToStrategyDraftBody"];
-export type UpsertWatchedScreenerBody = components["schemas"]["UpsertWatchedScreenerBody"];
-export type StrategyV3DraftReceipt = components["schemas"]["StrategyV3Response"];
+export type RunScreenerRequest = components["schemas"]["RunScreenerRequest"];
+export type ScreenerToStrategyDraftRequest = components["schemas"]["ScreenerToStrategyDraftRequest"];
+export type UpsertWatchedScreenerRequest = components["schemas"]["UpsertWatchedScreenerRequest"];
+export type StrategyV3DraftReceipt = components["schemas"]["StrategySpecResponse"];
 
 export const screenerV2Keys = {
 	all: ["screener-v2"] as const,
@@ -20,7 +20,7 @@ export const screenerV2Keys = {
 		[...screenerV2Keys.all, "changes", observationDate, ...(screenerIds ?? [])] as const,
 };
 
-export async function runScreenerV2(body: RunScreenerV2Body): Promise<ScreenerRunSnapshotResponse> {
+export async function runScreenerV2(body: RunScreenerRequest): Promise<ScreenerRunSnapshotResponse> {
 	return apiClient.post("/api/v1/markets/screener/run", { body });
 }
 
@@ -39,7 +39,7 @@ export async function fetchScreenerDailyChanges(
 }
 
 export async function convertScreenerToStrategyDraft(
-	body: ScreenerToStrategyDraftBody,
+	body: ScreenerToStrategyDraftRequest,
 ): Promise<StrategyV3DraftReceipt> {
 	return apiClient.post("/api/v1/markets/screener/to-strategy-draft", { body });
 }
@@ -51,7 +51,7 @@ export async function listWatchedScreeners(enabledOnly = true): Promise<readonly
 	return data.screeners;
 }
 
-export async function upsertWatchedScreener(body: UpsertWatchedScreenerBody): Promise<ScreenerSpecResponse> {
+export async function upsertWatchedScreener(body: UpsertWatchedScreenerRequest): Promise<ScreenerSpecResponse> {
 	return apiClient.post("/api/v1/markets/screener/watched", { body });
 }
 

@@ -4,7 +4,7 @@ import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { type InstrumentIdentity, parseInstrumentId } from "../api/instrument-workspace";
 import {
 	queryTechnicalAnalysis,
-	type TechnicalAnalysisQueryBody,
+	type TechnicalAnalysisRequest,
 	type TechnicalAnalysisSpecRequest,
 } from "../api/technical-analysis";
 import { instrumentKeys, useInstrumentDetail } from "./use-instrument-workspace";
@@ -70,11 +70,11 @@ export function useInstrumentTechnicalAnalysis(id: string, observeDate: string |
 	} catch {
 		instrumentId = null;
 	}
-	const body: TechnicalAnalysisQueryBody | null =
+	const body: TechnicalAnalysisRequest | null =
 		identity.data && cutoffIso !== null && instrumentId !== null
 			? {
 					as_of: cutoffIso,
-					instrument_code: instrumentCode(identity.data),
+					ticker: instrumentCode(identity.data),
 					instrument_id: instrumentId,
 					instrument_name: identity.data.name,
 					knowledge_cutoff: cutoffIso,

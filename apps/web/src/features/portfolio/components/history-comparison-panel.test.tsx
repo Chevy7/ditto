@@ -326,7 +326,7 @@ describe("HistoryComparisonPanel", () => {
 
 		await screen.findByTestId("history-comparison-result");
 		const url = new URL(requests.filter((href) => href.includes("/portfolio/history-comparison")).at(-1) ?? "");
-		expect(url.searchParams.get("benchmark_symbol")).toBe("510300");
+		expect(url.searchParams.get("benchmark_code")).toBe("510300");
 		expect(url.searchParams.get("benchmark_type")).toBe("price");
 
 		const summary = screen.getByTestId("history-comparison-benchmark-summary");

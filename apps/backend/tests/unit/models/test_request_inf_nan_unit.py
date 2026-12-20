@@ -12,11 +12,11 @@ import pytest
 from ditto_apps.middleware import configure_exception_handlers
 from ditto_apps.models.backtest import CostConfigRequest, CreateBacktestRunRequest
 from ditto_apps.models.paper import (
-    CreatePaperAccountBody,
-    PaperInstrumentRulesBody,
-    PaperMarketSnapshotBody,
+    CreatePaperAccountRequest,
+    PaperInstrumentRulesRequest,
+    PaperMarketSnapshotRequest,
 )
-from ditto_apps.models.portfolio_comparison import PortfolioScenarioBody
+from ditto_apps.models.portfolio_comparison import PortfolioScenarioRequest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -111,19 +111,19 @@ class TestPaperRequestInfNan:
 
     def test_initial_cash_infinity_rejected(self) -> None:
         with pytest.raises(ValidationError):
-            CreatePaperAccountBody.model_validate(
+            CreatePaperAccountRequest.model_validate(
                 {**_PAPER_ACCOUNT_BODY, "initial_cash": math.inf}
             )
 
     def test_market_snapshot_price_infinity_rejected(self) -> None:
         with pytest.raises(ValidationError):
-            PaperMarketSnapshotBody.model_validate(
+            PaperMarketSnapshotRequest.model_validate(
                 {**_MARKET_SNAPSHOT_BODY, "open": math.inf}
             )
 
     def test_rules_tick_size_infinity_rejected(self) -> None:
         with pytest.raises(ValidationError):
-            PaperInstrumentRulesBody.model_validate(
+            PaperInstrumentRulesRequest.model_validate(
                 {**_RULES_BODY, "tick_size": math.inf}
             )
 
@@ -134,13 +134,13 @@ class TestPortfolioScenarioInfNan:
 
     def test_market_shock_infinity_rejected(self) -> None:
         with pytest.raises(ValidationError):
-            PortfolioScenarioBody.model_validate(
+            PortfolioScenarioRequest.model_validate(
                 {**_SCENARIO_BODY, "market_shock": math.inf}
             )
 
     def test_industry_shock_value_nan_rejected(self) -> None:
         with pytest.raises(ValidationError):
-            PortfolioScenarioBody.model_validate(
+            PortfolioScenarioRequest.model_validate(
                 {**_SCENARIO_BODY, "industry_shocks": {"801010": math.nan}}
             )
 

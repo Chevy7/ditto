@@ -61,15 +61,15 @@ from ditto_apps.api.errors import (
 )
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.paper import (
-    CreatePaperAccountBody,
-    CreatePaperSessionBody,
-    OperatePaperOrderBody,
+    CreatePaperAccountRequest,
+    CreatePaperSessionRequest,
+    OperatePaperOrderRequest,
     PaperAccountCatalogResponse,
     PaperAccountLedgerResponse,
     PaperAccountReceiptResponse,
-    PaperAutoFollowBody,
+    PaperAutoFollowRequest,
     PaperAutoFollowResponse,
-    PaperAutoFollowRunBody,
+    PaperAutoFollowRunRequest,
     PaperAutoFollowRunResponse,
     PaperExecutionReceiptResponse,
     PaperHistoryQueryParams,
@@ -81,9 +81,9 @@ from ditto_apps.models.paper import (
     PaperSessionReadResponse,
     PaperSessionResponse,
     PaperSignalSuggestionsResponse,
-    PausePaperSessionBody,
-    ReconcilePaperSessionBody,
-    RecoverPaperSessionBody,
+    PausePaperSessionRequest,
+    ReconcilePaperSessionRequest,
+    RecoverPaperSessionRequest,
 )
 
 router = APIRouter(prefix="/paper", tags=["paper"])
@@ -117,7 +117,7 @@ def _raise_error(exc: Exception) -> Never:
 )
 @inject
 async def create_paper_account(
-    body: CreatePaperAccountBody,
+    body: CreatePaperAccountRequest,
     handler: Annotated[CreatePaperAccountHandler, FromComponent()],
 ) -> APIResponse[PaperAccountReceiptResponse]:
     """Create or replay a PAPER account with immutable opening cash."""
@@ -319,7 +319,7 @@ async def get_paper_auto_follow(
 @inject
 async def configure_paper_auto_follow(
     account_id: Annotated[str, Path(min_length=1)],
-    body: PaperAutoFollowBody,
+    body: PaperAutoFollowRequest,
     automation: Annotated[Wave2EodSignalAutomation, FromComponent()],
 ) -> APIResponse[PaperAutoFollowResponse]:
     """Bind or toggle mechanical Wave 2 auto-follow for one PAPER account."""
@@ -365,7 +365,7 @@ async def configure_paper_auto_follow(
 @inject
 async def run_paper_auto_follow(
     account_id: Annotated[str, Path(min_length=1)],
-    body: PaperAutoFollowRunBody,
+    body: PaperAutoFollowRunRequest,
     automation: Annotated[Wave2EodSignalAutomation, FromComponent()],
 ) -> APIResponse[PaperAutoFollowRunResponse]:
     """Deterministically execute due target signals for one auto-follow account."""
@@ -394,7 +394,7 @@ async def run_paper_auto_follow(
 )
 @inject
 async def create_paper_session(
-    body: CreatePaperSessionBody,
+    body: CreatePaperSessionRequest,
     handler: Annotated[PaperSessionCommandHandler, FromComponent()],
 ) -> APIResponse[PaperSessionCommandResponse]:
     """Create and optionally start one formal paper session."""
@@ -504,7 +504,7 @@ async def get_paper_session_signal_suggestions(
 )
 @inject
 async def operate_paper_order(
-    body: OperatePaperOrderBody,
+    body: OperatePaperOrderRequest,
     process: Annotated[OperatePaperSession, FromComponent()],
     session_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[PaperExecutionReceiptResponse]:
@@ -529,7 +529,7 @@ async def operate_paper_order(
 )
 @inject
 async def pause_paper_session(
-    body: PausePaperSessionBody,
+    body: PausePaperSessionRequest,
     handler: Annotated[PaperSessionCommandHandler, FromComponent()],
     session_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[PaperSessionCommandResponse]:
@@ -555,7 +555,7 @@ async def pause_paper_session(
 )
 @inject
 async def reconcile_paper_session(
-    body: ReconcilePaperSessionBody,
+    body: ReconcilePaperSessionRequest,
     handler: Annotated[PaperSessionCommandHandler, FromComponent()],
     session_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[PaperReconciliationResponse]:
@@ -580,7 +580,7 @@ async def reconcile_paper_session(
 )
 @inject
 async def recover_paper_session(
-    body: RecoverPaperSessionBody,
+    body: RecoverPaperSessionRequest,
     process: Annotated[OperatePaperSession, FromComponent()],
     session_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[PaperRecoverResponse]:
@@ -599,7 +599,7 @@ async def recover_paper_session(
 
 def _operate_command(
     session_id: str,
-    body: OperatePaperOrderBody,
+    body: OperatePaperOrderRequest,
 ) -> OperatePaperOrderCommand:
     return OperatePaperOrderCommand(
         session_id=session_id,
@@ -643,7 +643,7 @@ def _operate_command(
             board_segment=body.rules.board_segment,
             lifecycle_state=body.rules.lifecycle_state,
             settlement_cycle=body.rules.settlement_cycle,
-            price_limit_pct=body.rules.price_limit_pct,
+            price_limit_pct=body.rules.price_limit_rate,
             order_types_supported=tuple(body.rules.order_types_supported),
             max_limit_order_quantity=body.rules.max_limit_order_quantity,
             max_market_order_quantity=body.rules.max_market_order_quantity,

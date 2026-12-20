@@ -226,10 +226,10 @@ describe("N3C default MSW handlers (research, backtest divergence, blind replay)
 			body: JSON.stringify({ decision_step: 3, action: "exit_all", rationale: "跌破支撑" }),
 		});
 		const lockJson = (await lockRes.json()) as {
-			data: { judgment_caliber: string; step_view: { revealed_outcome: { action_return_pct: number } } };
+			data: { judgment_caliber: string; step_view: { revealed_outcome: { action_return_rate: number } } };
 		};
 		expect(lockJson.data.judgment_caliber).toBe("first_observation");
-		expect(lockJson.data.step_view.revealed_outcome.action_return_pct).toBe(0);
+		expect(lockJson.data.step_view.revealed_outcome.action_return_rate).toBe(0);
 
 		const retryRes = await fetch("/api/v1/portfolio/review/blind-replay/sessions/br-msw-1/retry", { method: "POST" });
 		const retryJson = (await retryRes.json()) as { data: { judgment_caliber: string } };

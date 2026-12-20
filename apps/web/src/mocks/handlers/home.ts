@@ -56,7 +56,7 @@ export const todaySummaryHandler = http.get("/api/v1/today/summary", ({ request 
 						trade_date: asOfDate,
 						close: 3920.45,
 						pre_close: 3890.12,
-						pct_change: 0.0078,
+						change_rate: 0.0078,
 						amount: 312_000_000_000,
 					},
 					{
@@ -65,7 +65,7 @@ export const todaySummaryHandler = http.get("/api/v1/today/summary", ({ request 
 						trade_date: asOfDate,
 						close: 5810.2,
 						pre_close: 5762.5,
-						pct_change: 0.0083,
+						change_rate: 0.0083,
 						amount: 215_000_000_000,
 					},
 					{
@@ -74,7 +74,7 @@ export const todaySummaryHandler = http.get("/api/v1/today/summary", ({ request 
 						trade_date: asOfDate,
 						close: 6120.8,
 						pre_close: 6155.1,
-						pct_change: -0.0056,
+						change_rate: -0.0056,
 						amount: 268_000_000_000,
 					},
 					{
@@ -83,7 +83,7 @@ export const todaySummaryHandler = http.get("/api/v1/today/summary", ({ request 
 						trade_date: asOfDate,
 						close: 2180.35,
 						pre_close: 2154.0,
-						pct_change: 0.0122,
+						change_rate: 0.0122,
 						amount: 198_000_000_000,
 					},
 				],
@@ -110,7 +110,7 @@ export const todaySummaryHandler = http.get("/api/v1/today/summary", ({ request 
 				contributions: [
 					{
 						instrument_id: 1000001,
-						ts_code: "600519.SH",
+						ticker: "600519.SH",
 						name: "贵州茅台",
 						prev_quantity: "100",
 						curr_quantity: "0",
@@ -123,7 +123,7 @@ export const todaySummaryHandler = http.get("/api/v1/today/summary", ({ request 
 					},
 					{
 						instrument_id: 1000002,
-						ts_code: "300750.SZ",
+						ticker: "300750.SZ",
 						name: "宁德时代",
 						prev_quantity: "200",
 						curr_quantity: "200",
@@ -136,7 +136,7 @@ export const todaySummaryHandler = http.get("/api/v1/today/summary", ({ request 
 					},
 					{
 						instrument_id: 1000003,
-						ts_code: "002594.SZ",
+						ticker: "002594.SZ",
 						name: "比亚迪",
 						prev_quantity: "100",
 						curr_quantity: "100",
@@ -167,13 +167,13 @@ export const todaySummaryHandler = http.get("/api/v1/today/summary", ({ request 
 			watchlist_alerts: [
 				{
 					instrument_id: 1000001,
-					ts_code: "600519.SH",
+					ticker: "600519.SH",
 					name: "贵州茅台",
 					asset_class: "stock",
 					trade_date: asOfDate,
 					close: 1528.5,
 					pre_close: 1450.0,
-					pct_change: 0.0541,
+					change_rate: 0.0541,
 					amount: 5_200_000_000,
 					adj_status: "OK",
 					is_suspended: false,

@@ -18,7 +18,7 @@ from fastapi import APIRouter, Query
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.macro import (
     Indicator,
-    IndicatorQuery,
+    IndicatorRequest,
     to_indicator_list,
 )
 
@@ -37,7 +37,7 @@ def _experimental_kwargs(allow_experimental_data: bool) -> _ExperimentalKwargs:
 
 def _find_indicators(
     facade: MacroQueryFacade,
-    query: IndicatorQuery,
+    query: IndicatorRequest,
 ) -> pl.DataFrame:
     start_str = query.start_date.isoformat() if query.start_date else None
     end_str = query.end_date.isoformat() if query.end_date else None
@@ -74,7 +74,7 @@ def _list_indicators(
 )
 @inject
 async def post_indicators(
-    query: IndicatorQuery,
+    query: IndicatorRequest,
     facade: Annotated[MacroQueryFacade, FromComponent()],
 ) -> APIResponse[list[Indicator]]:
     """
@@ -113,8 +113,8 @@ async def post_indicators(
 @inject
 async def get_indicators_metadata(
     facade: Annotated[MacroQueryFacade, FromComponent()],
-    start: Annotated[str, Query(description="开始日期 (YYYY-MM-DD)")],
-    end: Annotated[str, Query(description="结束日期 (YYYY-MM-DD)")],
+    start_date: Annotated[str, Query(description="开始日期 (YYYY-MM-DD)")],
+    end_date: Annotated[str, Query(description="结束日期 (YYYY-MM-DD)")],
     category: Annotated[str | None, Query(description="类别过滤")] = None,
     allow_experimental_data: Annotated[
         bool,
@@ -126,8 +126,8 @@ async def get_indicators_metadata(
 
     Args:
         facade: MacroQueryFacade 依赖注入
-        start: 开始日期 (YYYY-MM-DD)
-        end: 结束日期 (YYYY-MM-DD)
+        start_date: 开始日期 (YYYY-MM-DD)
+        end_date: 结束日期 (YYYY-MM-DD)
         category: 类别过滤 (可选)
         allow_experimental_data: 显式允许 experimental 数据集进入研究态查询
 
@@ -139,8 +139,8 @@ async def get_indicators_metadata(
     df = await asyncio.to_thread(
         _list_indicators,
         facade,
-        start=start,
-        end=end,
+        start=start_date,
+        end=end_date,
         category=category,
         allow_experimental_data=allow_experimental_data,
     )

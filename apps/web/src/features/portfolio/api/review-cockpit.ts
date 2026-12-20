@@ -82,7 +82,7 @@ export async function fetchReviewCockpit(params: {
 				end_date: params.endDate,
 				...(params.paperAccountId ? { paper_account_id: params.paperAccountId } : {}),
 				...(params.strategyId ? { strategy_id: params.strategyId } : {}),
-				...(params.benchmarkIndexCode ? { benchmark_index_code: params.benchmarkIndexCode } : {}),
+				...(params.benchmarkIndexCode ? { benchmark_code: params.benchmarkIndexCode } : {}),
 			},
 		},
 	});
@@ -226,7 +226,7 @@ export async function exportReviewMarkdownReport(
 				end_date: params.endDate,
 				...(params.paperAccountId ? { paper_account_id: params.paperAccountId } : {}),
 				...(params.strategyId ? { strategy_id: params.strategyId } : {}),
-				...(params.benchmarkIndexCode ? { benchmark_index_code: params.benchmarkIndexCode } : {}),
+				...(params.benchmarkIndexCode ? { benchmark_code: params.benchmarkIndexCode } : {}),
 			},
 		},
 		...(signal ? { signal } : {}),

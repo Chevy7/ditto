@@ -51,7 +51,7 @@ it("展示降序响应中最新十条，显式刷新仅更新当前资金画像"
 						read_semantics: "pit_asof",
 						latest: {
 							report_date: "2026-11-27",
-							pledge_ratio: 9.63,
+							pledge_ratio: 0.0963,
 							observed_at: "2026-11-29T18:01:07Z",
 							available_at: "2026-11-29T18:02:00Z",
 							source_snapshot_id: "snapshot:pledge",

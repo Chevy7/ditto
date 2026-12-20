@@ -186,7 +186,7 @@ describe("Stage N4 Portfolio APIs & MSW Handlers", () => {
 			trades: [{ instrument_id: 1000001, side: "buy", amount_cny: 30_000 }],
 		});
 		expect(recomputed.status).toBe("computed");
-		expect(recomputed.scenario?.var_95_daily_pct).toBeGreaterThan(0);
+		expect(recomputed.scenario?.var_95_daily_rate).toBeGreaterThan(0);
 		expect(recomputed.scenario?.stress_shocks).toHaveLength(3);
 		expect(recomputed.covariance_method_used).toBe("cne6_lite");
 	});

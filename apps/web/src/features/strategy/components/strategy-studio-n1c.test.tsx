@@ -56,7 +56,7 @@ function renderWithClient(ui: ReactNode, qc = createQueryClient()) {
 	return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
 }
 
-const BASE_SPEC: strategyV3Api.StrategyV3Response = {
+const BASE_SPEC: strategyV3Api.StrategySpecResponse = {
 	strategy_id: "strat-n1c",
 	version: 1,
 	name: "核验动量策略",
@@ -91,9 +91,9 @@ const BASE_SPEC: strategyV3Api.StrategyV3Response = {
 	},
 	regime: {
 		macro_regime_filter: "none",
-		breadth_min_pct: null,
+		breadth_min_ratio: null,
 		trailing_stop_mode: "none",
-		trailing_stop_pct: 0.1,
+		trailing_stop_rate: 0.1,
 		april_small_cap_empty: true,
 		benchmark_ma_window: 60,
 	},
@@ -129,8 +129,8 @@ const BASE_SPEC: strategyV3Api.StrategyV3Response = {
 };
 
 function makeFullBacktestResponse(
-	overrides: Partial<strategyV3Api.StrategyV3FullBacktestResponse> = {},
-): strategyV3Api.StrategyV3FullBacktestResponse {
+	overrides: Partial<strategyV3Api.StrategyFullBacktestResponse> = {},
+): strategyV3Api.StrategyFullBacktestResponse {
 	return {
 		strategy_id: "strat-n1c",
 		strategy_version: 2,
@@ -160,16 +160,16 @@ function makeFullBacktestResponse(
 			trial_incremented: true,
 			trial_note: "新参数指纹，试验计数 +1",
 			elapsed_ms: 1200,
-			total_return_pct: 18.0,
-			annual_return_pct: 18.0,
-			annual_volatility_pct: 11.5,
+			total_return_rate: 0.18,
+			annual_return_rate: 0.18,
+			annual_volatility_rate: 0.115,
 			sharpe: 1.55,
 			calmar: 2.1,
-			max_drawdown_pct: -8.5,
+			max_drawdown_rate: -0.085,
 			total_turnover: 1.8,
 			total_fees: 850,
 			total_slippage: 410,
-			cost_drag_pct: 0.13,
+			cost_drag_rate: 0.0013,
 			adv_capped_orders: 0,
 			blocked_orders: 1,
 			nav_series: [
@@ -202,7 +202,7 @@ function makeFullBacktestResponse(
 			observed_days: 60,
 			required_min_days: 180,
 			folds: [],
-			combined_oos_return_pct: 0,
+			combined_oos_return_rate: 0,
 			combined_oos_sharpe: 0,
 			is_oos_sharpe_ratio: 0,
 			oos_sharpe_mean: 0,
@@ -248,7 +248,7 @@ describe("StrategyStudioV3Page Stage N1C Trust Fixes", () => {
 			parent_spec_hash: null,
 			diffs: [],
 		});
-		const savedV2: strategyV3Api.StrategyV3Response = {
+		const savedV2: strategyV3Api.StrategySpecResponse = {
 			...BASE_SPEC,
 			version: 2,
 			spec_hash: "hash-v2-05pct",

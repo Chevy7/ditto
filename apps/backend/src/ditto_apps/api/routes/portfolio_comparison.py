@@ -21,7 +21,9 @@ from ditto_application.queries.portfolio_comparison import (
     PortfolioComparisonRequest,
 )
 from ditto_application.queries.portfolio_scenario import (
-    PortfolioScenarioRequest,
+    PortfolioScenarioRequest as AppPortfolioScenarioRequest,
+)
+from ditto_application.queries.portfolio_scenario import (
     PreviewPortfolioScenarioQuery,
 )
 from fastapi import APIRouter, Query
@@ -35,15 +37,15 @@ from ditto_apps.models.portfolio_comparison import (
     ModelHistoryResponse,
     PortfolioComparisonQueryParams,
     PortfolioComparisonResponse,
-    PortfolioScenarioBody,
     PortfolioScenarioPreviewResponse,
+    PortfolioScenarioRequest,
 )
 
 router = APIRouter(prefix="/portfolio", tags=["portfolio"])
 
 
 def _request(
-    value: PortfolioComparisonQueryParams | PortfolioScenarioBody,
+    value: PortfolioComparisonQueryParams | PortfolioScenarioRequest,
 ) -> PortfolioComparisonRequest:
     return PortfolioComparisonRequest(
         strategy_id=value.strategy_id,
@@ -151,7 +153,7 @@ async def get_history_comparison(
                 paper_ledger_hash=params.paper_ledger_hash,
                 manual_ledger_event_count=params.manual_ledger_event_count,
                 manual_ledger_hash=params.manual_ledger_hash,
-                benchmark_symbol=params.benchmark_symbol,
+                benchmark_symbol=params.benchmark_code,
                 benchmark_type=params.benchmark_type,
             ),
         )
@@ -172,14 +174,14 @@ async def get_history_comparison(
 )
 @inject
 async def preview_portfolio_scenario(
-    body: PortfolioScenarioBody,
+    body: PortfolioScenarioRequest,
     query: Annotated[PreviewPortfolioScenarioQuery, FromComponent()],
 ) -> APIResponse[PortfolioScenarioPreviewResponse]:
     """Preview deterministic target/risk changes without writing any portfolio."""
     try:
         result = await asyncio.to_thread(
             query.preview,
-            PortfolioScenarioRequest(
+            AppPortfolioScenarioRequest(
                 comparison=_request(body),
                 baseline_kind=body.baseline_kind,
                 excluded_instrument_ids=frozenset(body.excluded_instrument_ids),

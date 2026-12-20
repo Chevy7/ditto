@@ -20,23 +20,23 @@ from ditto_apps.models.account_ledger import (
 )
 
 __all__ = [
-    "CreatePaperAccountBody",
-    "CreatePaperSessionBody",
-    "OperatePaperOrderBody",
+    "CreatePaperAccountRequest",
+    "CreatePaperSessionRequest",
+    "OperatePaperOrderRequest",
     "PaperAccountCatalogEntryResponse",
     "PaperAccountCatalogResponse",
     "PaperAccountLedgerResponse",
     "PaperAccountReceiptResponse",
-    "PaperAutoFollowBody",
+    "PaperAutoFollowRequest",
     "PaperAutoFollowResponse",
-    "PaperAutoFollowRunBody",
+    "PaperAutoFollowRunRequest",
     "PaperAutoFollowRunResponse",
     "PaperExecutionReceiptResponse",
-    "PaperFillAssumptionBody",
+    "PaperFillAssumptionRequest",
     "PaperHistoryQueryParams",
     "PaperHistoryResponse",
-    "PaperInstrumentRulesBody",
-    "PaperMarketSnapshotBody",
+    "PaperInstrumentRulesRequest",
+    "PaperMarketSnapshotRequest",
     "PaperReconciliationResponse",
     "PaperRecoverResponse",
     "PaperSessionCatalogEntryResponse",
@@ -45,16 +45,16 @@ __all__ = [
     "PaperSessionReadResponse",
     "PaperSignalSuggestionResponse",
     "PaperSignalSuggestionsResponse",
-    "PausePaperSessionBody",
-    "ReconcilePaperSessionBody",
-    "RecoverPaperSessionBody",
+    "PausePaperSessionRequest",
+    "ReconcilePaperSessionRequest",
+    "RecoverPaperSessionRequest",
 ]
 
 _REQUEST_CONFIG = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
 _RESPONSE_CONFIG = ConfigDict(strict=True, frozen=True, from_attributes=True)
 
 
-class CreatePaperAccountBody(BaseModel):
+class CreatePaperAccountRequest(BaseModel):
     """Create one permanently PAPER account with opening cash."""
 
     model_config = _REQUEST_CONFIG
@@ -68,7 +68,7 @@ class CreatePaperAccountBody(BaseModel):
     currency: Literal["CNY"] = "CNY"
 
 
-class CreatePaperSessionBody(BaseModel):
+class CreatePaperSessionRequest(BaseModel):
     """Create and optionally start one paper session."""
 
     model_config = _REQUEST_CONFIG
@@ -96,7 +96,7 @@ class CreatePaperSessionBody(BaseModel):
         return value
 
 
-class PausePaperSessionBody(BaseModel):
+class PausePaperSessionRequest(BaseModel):
     """Pause a running paper session."""
 
     model_config = _REQUEST_CONFIG
@@ -105,7 +105,7 @@ class PausePaperSessionBody(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)
 
 
-class ReconcilePaperSessionBody(BaseModel):
+class ReconcilePaperSessionRequest(BaseModel):
     """Request one exact EOD reconciliation."""
 
     model_config = _REQUEST_CONFIG
@@ -113,7 +113,7 @@ class ReconcilePaperSessionBody(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=256)
 
 
-class RecoverPaperSessionBody(BaseModel):
+class RecoverPaperSessionRequest(BaseModel):
     """Request repair of persisted fills missing ledger markers."""
 
     model_config = _REQUEST_CONFIG
@@ -121,7 +121,7 @@ class RecoverPaperSessionBody(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=256)
 
 
-class PaperMarketSnapshotBody(BaseModel):
+class PaperMarketSnapshotRequest(BaseModel):
     """One market payload with explicit PIT provenance."""
 
     model_config = _REQUEST_CONFIG
@@ -149,7 +149,7 @@ def _default_order_types_supported() -> list[Literal["market", "limit"]]:
     return ["market", "limit"]
 
 
-class PaperInstrumentRulesBody(BaseModel):
+class PaperInstrumentRulesRequest(BaseModel):
     """Exact static, trading, and fee rules used for one operation."""
 
     model_config = _REQUEST_CONFIG
@@ -167,7 +167,7 @@ class PaperInstrumentRulesBody(BaseModel):
     currency: Literal["CNY"] = "CNY"
     multiplier: float = Field(default=1.0, gt=0)
     lifecycle_state: str = "listed"
-    price_limit_pct: float | None = Field(default=0.1, gt=0)
+    price_limit_rate: float | None = Field(default=0.1, gt=0, le=1.0)
     order_types_supported: list[Literal["market", "limit"]] = Field(
         default_factory=_default_order_types_supported, min_length=1
     )
@@ -176,7 +176,7 @@ class PaperInstrumentRulesBody(BaseModel):
     min_order_quantity: int = Field(default=1, gt=0)
 
 
-class PaperFillAssumptionBody(BaseModel):
+class PaperFillAssumptionRequest(BaseModel):
     """Versioned price and slippage policy."""
 
     model_config = _REQUEST_CONFIG
@@ -187,7 +187,7 @@ class PaperFillAssumptionBody(BaseModel):
     slippage_bps: float = Field(ge=0)
 
 
-class OperatePaperOrderBody(BaseModel):
+class OperatePaperOrderRequest(BaseModel):
     """Complete deterministic order, market, rule, and assumption input."""
 
     model_config = _REQUEST_CONFIG
@@ -203,9 +203,9 @@ class OperatePaperOrderBody(BaseModel):
     settlement_date: date = Field(strict=False)
     decision_at: datetime = Field(strict=False)
     execution_at: datetime = Field(strict=False)
-    market: PaperMarketSnapshotBody
-    rules: PaperInstrumentRulesBody
-    assumption: PaperFillAssumptionBody
+    market: PaperMarketSnapshotRequest
+    rules: PaperInstrumentRulesRequest
+    assumption: PaperFillAssumptionRequest
 
 
 class PaperAccountReceiptResponse(BaseModel):
@@ -562,7 +562,7 @@ class PaperHistoryResponse(BaseModel):
     risk: AccountRiskResponse
 
 
-class PaperAutoFollowBody(BaseModel):
+class PaperAutoFollowRequest(BaseModel):
     """Configure mechanical auto-follow binding for one PAPER account."""
 
     model_config = _REQUEST_CONFIG
@@ -598,7 +598,7 @@ class PaperAutoFollowResponse(BaseModel):
     updated_at: datetime | None
 
 
-class PaperAutoFollowRunBody(BaseModel):
+class PaperAutoFollowRunRequest(BaseModel):
     """Trigger mechanical auto-follow execution for one PAPER account on a date."""
 
     model_config = _REQUEST_CONFIG

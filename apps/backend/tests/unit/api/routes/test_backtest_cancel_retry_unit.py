@@ -469,7 +469,7 @@ class TestGetReport:
         rows = response.data.yearly_performance
         assert rows is not None
         assert rows[0].year == 2014
-        assert rows[0].period_return_pct == 10.0
+        assert rows[0].period_return_rate == pytest.approx(0.1)
         assert rows[0].total_fees == 12.5
         mock_query_facade.get_report.assert_called_once_with(
             "run-001", include_yearly=True

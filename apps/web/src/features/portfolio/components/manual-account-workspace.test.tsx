@@ -6,10 +6,10 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { server } from "@/mocks/server";
 import type {
-	CorrectManualEventBody,
+	CorrectManualEventRequest,
 	ManualAccountLedger as Ledger,
-	ManualEventBody,
-	ReverseManualEventBody,
+	ManualEventRequest,
+	ReverseManualEventRequest,
 } from "../api/manual-accounts";
 import { ManualAccountWorkspace } from "./manual-account-workspace";
 
@@ -217,7 +217,7 @@ describe("ManualAccountWorkspace", () => {
 		server.use(
 			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
 			http.post("/api/v1/manual/accounts/manual-a/events", async ({ request }) => {
-				const body = (await request.json()) as ManualEventBody;
+				const body = (await request.json()) as ManualEventRequest;
 				posted = body;
 				return HttpResponse.json(
 					{
@@ -268,7 +268,7 @@ describe("ManualAccountWorkspace", () => {
 		server.use(
 			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
 			http.post("/api/v1/manual/accounts/manual-a/events", async ({ request }) => {
-				const body = (await request.json()) as ManualEventBody;
+				const body = (await request.json()) as ManualEventRequest;
 				attempts += 1;
 				return HttpResponse.json(
 					{
@@ -340,7 +340,7 @@ describe("ManualAccountWorkspace", () => {
 		server.use(
 			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
 			http.post("/api/v1/manual/accounts/manual-a/events", async ({ request }) => {
-				const body = (await request.json()) as ManualEventBody;
+				const body = (await request.json()) as ManualEventRequest;
 				postedKeys.push(body.idempotency_key);
 				attempts += 1;
 				if (attempts === 1) {
@@ -391,11 +391,11 @@ describe("ManualAccountWorkspace", () => {
 
 	it("shows available quantity beside sells, warns before an oversell, and still lets the ledger decide", async () => {
 		const user = userEvent.setup();
-		const posted: ManualEventBody[] = [];
+		const posted: ManualEventRequest[] = [];
 		server.use(
 			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
 			http.post("/api/v1/manual/accounts/manual-a/events", async ({ request }) => {
-				const body = (await request.json()) as ManualEventBody;
+				const body = (await request.json()) as ManualEventRequest;
 				posted.push(body);
 				return HttpResponse.json(
 					{ error: "Bad Request", detail: "insufficient available position for sell: 42" },
@@ -435,7 +435,7 @@ describe("ManualAccountWorkspace", () => {
 		server.use(
 			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
 			http.post("/api/v1/manual/accounts/manual-a/reversals", async ({ request }) => {
-				const body = (await request.json()) as ReverseManualEventBody;
+				const body = (await request.json()) as ReverseManualEventRequest;
 				reverseRequest(body);
 				return HttpResponse.json(
 					{
@@ -474,7 +474,7 @@ describe("ManualAccountWorkspace", () => {
 		server.use(
 			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
 			http.post("/api/v1/manual/accounts/manual-a/corrections", async ({ request }) => {
-				const body = (await request.json()) as CorrectManualEventBody;
+				const body = (await request.json()) as CorrectManualEventRequest;
 				correctionBody = body;
 				return HttpResponse.json(
 					{
@@ -539,7 +539,7 @@ describe("ManualAccountWorkspace", () => {
 				);
 			}),
 			http.post(/\/api\/v1\/manual\/accounts\/[^/]+\/events$/, async ({ request }) => {
-				const body = (await request.json()) as ManualEventBody;
+				const body = (await request.json()) as ManualEventRequest;
 				createdBodies.push(body);
 				const postedAccount = accountIdFromUrl(request.url);
 				return HttpResponse.json(
@@ -606,7 +606,7 @@ describe("ManualAccountWorkspace", () => {
 				);
 			}),
 			http.post(/\/api\/v1\/manual\/accounts\/[^/]+\/events$/, async ({ request }) => {
-				const body = (await request.json()) as ManualEventBody;
+				const body = (await request.json()) as ManualEventRequest;
 				eventKeys.push(body.idempotency_key);
 				openingAttempts += 1;
 				if (openingAttempts === 1) {
@@ -666,7 +666,7 @@ describe("ManualAccountWorkspace", () => {
 					return HttpResponse.json({ error: "Internal Server Error", detail: "写入中途失败" }, { status: 500 });
 				}
 				const postedAccount = accountIdFromUrl(request.url);
-				const body = (await request.json()) as ManualEventBody;
+				const body = (await request.json()) as ManualEventRequest;
 				return HttpResponse.json(
 					{
 						data: {
@@ -846,7 +846,7 @@ describe("ManualAccountWorkspace", () => {
 		server.use(
 			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
 			http.post("/api/v1/manual/accounts/manual-a/reversals", async ({ request }) => {
-				const body = (await request.json()) as ReverseManualEventBody;
+				const body = (await request.json()) as ReverseManualEventRequest;
 				postedKeys.push(body.idempotency_key);
 				attempts += 1;
 				if (attempts === 1) {
@@ -898,7 +898,7 @@ describe("ManualAccountWorkspace", () => {
 		server.use(
 			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
 			http.post("/api/v1/manual/accounts/manual-a/corrections", async ({ request }) => {
-				const body = (await request.json()) as CorrectManualEventBody;
+				const body = (await request.json()) as CorrectManualEventRequest;
 				postedKeys.push(body.replacement.idempotency_key);
 				attempts += 1;
 				if (attempts === 1) {
@@ -949,7 +949,7 @@ describe("ManualAccountWorkspace", () => {
 		server.use(
 			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
 			http.post("/api/v1/manual/accounts/manual-a/corrections", async ({ request }) => {
-				const body = (await request.json()) as CorrectManualEventBody;
+				const body = (await request.json()) as CorrectManualEventRequest;
 				return HttpResponse.json(
 					{
 						data: {
@@ -1021,7 +1021,7 @@ describe("ManualAccountWorkspace", () => {
 				HttpResponse.json({ data: committed ? correctedLedger : ledger }),
 			),
 			http.post("/api/v1/manual/accounts/manual-a/corrections", async ({ request }) => {
-				const body = (await request.json()) as CorrectManualEventBody;
+				const body = (await request.json()) as CorrectManualEventRequest;
 				committed = true;
 				return HttpResponse.json(
 					{
@@ -1095,7 +1095,7 @@ describe("ManualAccountWorkspace", () => {
 				HttpResponse.json({ data: committed ? reversedLedger : ledger }),
 			),
 			http.post("/api/v1/manual/accounts/manual-a/reversals", async ({ request }) => {
-				const body = (await request.json()) as ReverseManualEventBody;
+				const body = (await request.json()) as ReverseManualEventRequest;
 				committed = true;
 				return HttpResponse.json(
 					{
@@ -1188,7 +1188,7 @@ describe("ManualAccountWorkspace", () => {
 		server.use(
 			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: correctedLedger })),
 			http.post("/api/v1/manual/accounts/manual-a/reversals", async ({ request }) => {
-				const body = (await request.json()) as ReverseManualEventBody;
+				const body = (await request.json()) as ReverseManualEventRequest;
 				reverseRequest(body);
 				return HttpResponse.json(
 					{
@@ -1250,11 +1250,11 @@ describe("ManualAccountWorkspace", () => {
 
 	it("supports 1R fields, preset/custom PA tags, attachment upload, and reversals:preview before/after diff", async () => {
 		const user = userEvent.setup();
-		let postedEvent: ManualEventBody | undefined;
+		let postedEvent: ManualEventRequest | undefined;
 		server.use(
 			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
 			http.post("/api/v1/manual/accounts/manual-a/events", async ({ request }) => {
-				postedEvent = (await request.json()) as ManualEventBody;
+				postedEvent = (await request.json()) as ManualEventRequest;
 				return HttpResponse.json(
 					{
 						data: {

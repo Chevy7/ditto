@@ -54,8 +54,8 @@ export function fetchMacroEvidence(range: MacroEvidenceRange): Promise<readonly 
 		params: {
 			query: {
 				allow_experimental_data: true,
-				end: range.endDate,
-				start: range.startDate,
+				end_date: range.endDate,
+				start_date: range.startDate,
 			},
 		},
 	});

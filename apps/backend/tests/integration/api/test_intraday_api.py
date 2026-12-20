@@ -686,7 +686,7 @@ def test_historical_short_circuit_and_market_intraday_endpoints(
         lq_data = r_lq.json()["data"]
         assert lq_data["short_circuited"] is False
         assert lq_data["freshness_semantics"] == "intraday_live_ephemeral"
-        assert lq_data["items"][0]["ts_code"] == "000001.SZ"
+        assert lq_data["items"][0]["ticker"] == "000001.SZ"
 
         r_lq_over = client.post(
             "/api/v1/market/live/quotes",

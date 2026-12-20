@@ -317,7 +317,7 @@ describe("history comparison API", () => {
 		expect(url.searchParams.has("paper_ledger_hash")).toBe(false);
 		expect(url.searchParams.has("manual_ledger_event_count")).toBe(false);
 		expect(url.searchParams.has("manual_ledger_hash")).toBe(false);
-		expect(url.searchParams.has("benchmark_symbol")).toBe(false);
+		expect(url.searchParams.has("benchmark_code")).toBe(false);
 		expect(url.searchParams.has("benchmark_type")).toBe(false);
 	});
 
@@ -327,12 +327,12 @@ describe("history comparison API", () => {
 
 		const comparison = await fetchHistoryComparison({
 			...identity,
-			benchmark_symbol: "510300",
+			benchmark_code: "510300",
 			benchmark_type: "price",
 		});
 
 		const url = new URL(capturedRequest(fetchMock.mock.calls).url);
-		expect(url.searchParams.get("benchmark_symbol")).toBe("510300");
+		expect(url.searchParams.get("benchmark_code")).toBe("510300");
 		expect(url.searchParams.get("benchmark_type")).toBe("price");
 
 		expect(comparison.benchmark).not.toBeNull();
@@ -352,7 +352,7 @@ describe("history comparison API", () => {
 		await expect(
 			fetchHistoryComparison({
 				...identity,
-				benchmark_symbol: "510300",
+				benchmark_code: "510300",
 				benchmark_type: "price",
 			}),
 		).rejects.toThrow(/benchmark/);
@@ -373,7 +373,7 @@ describe("history comparison API", () => {
 		await expect(
 			fetchHistoryComparison({
 				...identity,
-				benchmark_symbol: "510300",
+				benchmark_code: "510300",
 				benchmark_type: "price",
 			}),
 		).rejects.toThrow(/must match the comparison run bounds/);
@@ -393,7 +393,7 @@ describe("history comparison API", () => {
 		await expect(
 			fetchHistoryComparison({
 				...identity,
-				benchmark_symbol: "510300",
+				benchmark_code: "510300",
 				benchmark_type: "price",
 			}),
 		).rejects.toThrow(/must align with the comparison run point/);
@@ -412,7 +412,7 @@ describe("history comparison API", () => {
 		await expect(
 			fetchHistoryComparison({
 				...identity,
-				benchmark_symbol: "510300",
+				benchmark_code: "510300",
 				benchmark_type: "price",
 			}),
 		).rejects.toThrow(/growth/);
@@ -423,7 +423,7 @@ describe("history comparison API", () => {
 		await expect(
 			fetchHistoryComparison({
 				...identity,
-				benchmark_symbol: "510500",
+				benchmark_code: "510500",
 				benchmark_type: "price",
 			}),
 		).rejects.toThrow(/symbol/);

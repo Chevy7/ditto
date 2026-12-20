@@ -88,10 +88,10 @@ export const strategyHandlers: RequestHandler[] = [
 						},
 						regime: {
 							macro_regime_filter: "none",
-							breadth_min_pct: null,
+							breadth_min_ratio: null,
 							trailing_stop_mode: "none",
 							trailing_stop_value: null,
-							trailing_stop_pct: null,
+							trailing_stop_rate: null,
 							target_vol_annual: null,
 							defensive_asset_instrument_id: null,
 							april_small_cap_empty: false,
@@ -170,10 +170,10 @@ export const strategyHandlers: RequestHandler[] = [
 				},
 				regime: {
 					macro_regime_filter: "none",
-					breadth_min_pct: null,
+					breadth_min_ratio: null,
 					trailing_stop_mode: "none",
 					trailing_stop_value: null,
-					trailing_stop_pct: null,
+					trailing_stop_rate: null,
 					target_vol_annual: null,
 					defensive_asset_instrument_id: null,
 					april_small_cap_empty: false,
@@ -393,12 +393,12 @@ export const strategyHandlers: RequestHandler[] = [
 				net_turnover: 0.26,
 				saved_turnover: 0.16,
 				netting_saved_cny: Number((capital * 0.16).toFixed(2)),
-				netting_efficiency_pct: 38.1,
+				netting_efficiency_ratio: 0.381,
 				items: [
 					{
 						signal_id: "net-sig-1",
 						instrument_id: 1,
-						ts_code: "600519.SH",
+						ticker: "600519.SH",
 						name: "贵州茅台",
 						direction: "buy",
 						target_weight: 0.12,
@@ -414,7 +414,7 @@ export const strategyHandlers: RequestHandler[] = [
 				symbol_details: [
 					{
 						instrument_id: 1,
-						ts_code: "600519.SH",
+						ticker: "600519.SH",
 						name: "贵州茅台",
 						current_net_weight: 0.08,
 						target_net_weight: 0.12,

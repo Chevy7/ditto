@@ -147,7 +147,7 @@ def test_parse_date_rejects_non_string_and_datetime_with_value_error() -> None:
     from datetime import date as _date
 
     from ditto_apps.models._date_helpers import parse_date
-    from ditto_apps.models.macro import IndicatorQuery
+    from ditto_apps.models.macro import IndicatorRequest
     from pydantic import ValidationError
 
     assert parse_date(None) is None
@@ -159,7 +159,7 @@ def test_parse_date_rejects_non_string_and_datetime_with_value_error() -> None:
             parse_date(bad_value)
 
     with pytest.raises(ValidationError):
-        IndicatorQuery.model_validate({"start_date": {"bad": [1]}})
+        IndicatorRequest.model_validate({"start_date": {"bad": [1]}})
 
 
 def test_format_utc_timestamp_pads_sub_1000_years_and_handles_overflow() -> None:

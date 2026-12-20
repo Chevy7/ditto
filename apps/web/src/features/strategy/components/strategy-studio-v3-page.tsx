@@ -28,10 +28,10 @@ import {
 	getStrategyV3,
 	runStrategyV3FastScreen,
 	runStrategyV3FullBacktest,
-	type StrategyV3FullBacktestResponse,
-	type StrategyV3Response,
+	type StrategyFullBacktestResponse,
+	type StrategySpecResponse,
 	strategyV3Keys,
-	type UpdateStrategyV3Body,
+	type UpdateStrategyRequest,
 	updateStrategyV3,
 } from "../api/strategy-v3";
 import { StrategyStudyDraftPanel } from "./strategy-study-draft-panel";
@@ -66,7 +66,7 @@ interface StoredStrategyDraft {
 	readonly savedAt: string;
 	readonly baseVersion: number;
 	readonly baseSpecHash: string;
-	readonly draft: StrategyV3Response;
+	readonly draft: StrategySpecResponse;
 }
 
 function readStoredDraft(strategyId: string): StoredStrategyDraft | null {
@@ -155,7 +155,7 @@ function isoDateToUnix(iso: string): number {
 	return Math.floor(Date.parse(`${iso}T00:00:00Z`) / 1000);
 }
 
-function buildUpdateBody(current: StrategyV3Response): UpdateStrategyV3Body {
+function buildUpdateBody(current: StrategySpecResponse): UpdateStrategyRequest {
 	return {
 		name: current.name,
 		description: current.description,
@@ -202,7 +202,7 @@ export function StrategyStudioV3Page({
 		enabled: Boolean(specQuery.data),
 	});
 
-	const [draft, setDraft] = useState<StrategyV3Response | null>(null);
+	const [draft, setDraft] = useState<StrategySpecResponse | null>(null);
 	const [dirty, setDirty] = useState(false);
 	const [pendingStoredDraft, setPendingStoredDraft] = useState<StoredStrategyDraft | null>(null);
 	const [confirmingArchive, setConfirmingArchive] = useState(false);
@@ -220,7 +220,7 @@ export function StrategyStudioV3Page({
 	const [runningKind, setRunningKind] = useState<"fast" | "full" | null>(null);
 	const [stageIndex, setStageIndex] = useState(0);
 	const [fastResult, setFastResult] = useState<FastScreenResponse | null>(null);
-	const [fullResult, setFullResult] = useState<StrategyV3FullBacktestResponse | null>(null);
+	const [fullResult, setFullResult] = useState<StrategyFullBacktestResponse | null>(null);
 	const [screenSpecHash, setScreenSpecHash] = useState<string | null>(null);
 	const [verifiedSpecHash, setVerifiedSpecHash] = useState<string | null>(null);
 	const checkedStoredDraftRef = useRef<string | null>(null);
@@ -278,7 +278,7 @@ export function StrategyStudioV3Page({
 	const isDraft = draft?.state === "draft";
 	const diffBlocks = useMemo(() => new Set((diffQuery.data?.diffs ?? []).map((d) => d.block)), [diffQuery.data?.diffs]);
 
-	const patchDraft = (updater: (prev: StrategyV3Response) => StrategyV3Response) => {
+	const patchDraft = (updater: (prev: StrategySpecResponse) => StrategySpecResponse) => {
 		setDraft((prev) => {
 			if (!prev) return prev;
 			const next = updater(prev);
@@ -295,7 +295,7 @@ export function StrategyStudioV3Page({
 	};
 
 	const saveMutation = useMutation({
-		mutationFn: async (current: StrategyV3Response) => updateStrategyV3(strategyId, buildUpdateBody(current)),
+		mutationFn: async (current: StrategySpecResponse) => updateStrategyV3(strategyId, buildUpdateBody(current)),
 		onSuccess: (updated) => {
 			clearStoredDraft(strategyId);
 			setPendingStoredDraft(null);
@@ -462,7 +462,7 @@ export function StrategyStudioV3Page({
 				setStageIndex(BACKTEST_EXECUTION_STAGES.length - 1);
 				setFeedback({
 					kind: "ok",
-					text: `极速初筛完成（${res.elapsed_ms.toFixed(0)}ms）：年化 ${res.annual_return_pct.toFixed(2)}% · Sharpe ${res.sharpe.toFixed(2)} · 回撤 ${res.max_drawdown_pct.toFixed(2)}%。`,
+					text: `极速初筛完成（${res.elapsed_ms.toFixed(0)}ms）：年化 ${(res.annual_return_rate * 100).toFixed(2)}% · Sharpe ${res.sharpe.toFixed(2)} · 回撤 ${(res.max_drawdown_rate * 100).toFixed(2)}%。`,
 				});
 			} else {
 				const res = await runStrategyV3FullBacktest(
@@ -487,7 +487,7 @@ export function StrategyStudioV3Page({
 				setStageIndex(BACKTEST_EXECUTION_STAGES.length - 1);
 				setFeedback({
 					kind: "ok",
-					text: `Track 2 写实终验完成（成交 ${res.total_trades} 笔）：年化 ${res.screen.annual_return_pct.toFixed(2)}% · Sharpe ${res.screen.sharpe.toFixed(2)} · DSR 显著概率 ${(res.screen.dsr.deflated_sharpe_prob * 100).toFixed(1)}%。`,
+					text: `Track 2 写实终验完成（成交 ${res.total_trades} 笔）：年化 ${(res.screen.annual_return_rate * 100).toFixed(2)}% · Sharpe ${res.screen.sharpe.toFixed(2)} · DSR 显著概率 ${(res.screen.dsr.deflated_sharpe_prob * 100).toFixed(1)}%。`,
 				});
 			}
 		} catch (err) {
@@ -1023,7 +1023,7 @@ export function StrategyStudioV3Page({
 									disabled={!isDraft}
 									value={draft.alpha.combine_method}
 									onChange={(e) => {
-										const method = e.currentTarget.value as StrategyV3Response["alpha"]["combine_method"];
+										const method = e.currentTarget.value as StrategySpecResponse["alpha"]["combine_method"];
 										patchDraft((p) => ({
 											...p,
 											alpha: {
@@ -1045,7 +1045,7 @@ export function StrategyStudioV3Page({
 									disabled={!isDraft}
 									value={draft.alpha.standardize}
 									onChange={(e) => {
-										const standardize = e.currentTarget.value as StrategyV3Response["alpha"]["standardize"];
+										const standardize = e.currentTarget.value as StrategySpecResponse["alpha"]["standardize"];
 										patchDraft((p) => ({
 											...p,
 											alpha: {
@@ -1133,7 +1133,7 @@ export function StrategyStudioV3Page({
 								disabled={!isDraft}
 								value={draft.regime.macro_regime_filter}
 								onChange={(e) => {
-									const filterVal = e.currentTarget.value as StrategyV3Response["regime"]["macro_regime_filter"];
+									const filterVal = e.currentTarget.value as StrategySpecResponse["regime"]["macro_regime_filter"];
 									patchDraft((p) => ({
 										...p,
 										regime: {
@@ -1155,14 +1155,18 @@ export function StrategyStudioV3Page({
 								disabled={!isDraft}
 								type="number"
 								placeholder="留空不限"
-								value={draft.regime.breadth_min_pct ?? ""}
+								value={
+									draft.regime.breadth_min_ratio != null
+										? Number((draft.regime.breadth_min_ratio * 100).toFixed(4))
+										: ""
+								}
 								onChange={(e) => {
 									const raw = e.currentTarget.value;
 									patchDraft((p) => ({
 										...p,
 										regime: {
 											...p.regime,
-											breadth_min_pct: raw === "" ? null : Number(raw),
+											breadth_min_ratio: raw === "" ? null : Number(raw) / 100,
 										},
 									}));
 								}}
@@ -1176,7 +1180,7 @@ export function StrategyStudioV3Page({
 								data-testid="strategy-v3-trailing-stop-mode"
 								value={draft.regime.trailing_stop_mode ?? "none"}
 								onChange={(e) => {
-									const mode = e.currentTarget.value as StrategyV3Response["regime"]["trailing_stop_mode"];
+									const mode = e.currentTarget.value as StrategySpecResponse["regime"]["trailing_stop_mode"];
 									patchDraft((p) => ({
 										...p,
 										regime: {
@@ -1282,14 +1286,14 @@ export function StrategyStudioV3Page({
 								type="number"
 								step="0.01"
 								placeholder="留空不启"
-								value={draft.regime.trailing_stop_pct ?? ""}
+								value={draft.regime.trailing_stop_rate ?? ""}
 								onChange={(e) => {
 									const raw = e.currentTarget.value;
 									patchDraft((p) => ({
 										...p,
 										regime: {
 											...p.regime,
-											trailing_stop_pct: raw === "" ? null : Number(raw),
+											trailing_stop_rate: raw === "" ? null : Number(raw),
 										},
 									}));
 								}}
@@ -1333,7 +1337,7 @@ export function StrategyStudioV3Page({
 								disabled={!isDraft}
 								value={draft.allocation.allocation_method}
 								onChange={(e) => {
-									const method = e.currentTarget.value as StrategyV3Response["allocation"]["allocation_method"];
+									const method = e.currentTarget.value as StrategySpecResponse["allocation"]["allocation_method"];
 									patchDraft((p) => ({
 										...p,
 										allocation: {
@@ -1359,7 +1363,7 @@ export function StrategyStudioV3Page({
 								disabled={!isDraft}
 								value={draft.allocation.rebalance_freq}
 								onChange={(e) => {
-									const freq = e.currentTarget.value as StrategyV3Response["allocation"]["rebalance_freq"];
+									const freq = e.currentTarget.value as StrategySpecResponse["allocation"]["rebalance_freq"];
 									patchDraft((p) => ({
 										...p,
 										allocation: {
@@ -1503,7 +1507,7 @@ export function StrategyStudioV3Page({
 								disabled={!isDraft}
 								value={draft.execution.price_mode}
 								onChange={(e) => {
-									const priceMode = e.currentTarget.value as StrategyV3Response["execution"]["price_mode"];
+									const priceMode = e.currentTarget.value as StrategySpecResponse["execution"]["price_mode"];
 									patchDraft((p) => ({
 										...p,
 										execution: {
@@ -1674,10 +1678,10 @@ export function StrategyStudioV3Page({
 
 					<div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6 text-xs">
 						{[
-							["累计收益", `${activeScreen.total_return_pct.toFixed(2)}%`],
-							["年化收益", `${activeScreen.annual_return_pct.toFixed(2)}%`],
+							["累计收益", `${(activeScreen.total_return_rate * 100).toFixed(2)}%`],
+							["年化收益", `${(activeScreen.annual_return_rate * 100).toFixed(2)}%`],
 							["Sharpe", activeScreen.sharpe.toFixed(2)],
-							["最大回撤", `${activeScreen.max_drawdown_pct.toFixed(2)}%`],
+							["最大回撤", `${(activeScreen.max_drawdown_rate * 100).toFixed(2)}%`],
 							["总换手", `${activeScreen.total_turnover.toFixed(2)}x`],
 						].map(([label, val]) => (
 							<div
@@ -1785,7 +1789,9 @@ export function StrategyStudioV3Page({
 									{" "}
 									· 容量曲线{" "}
 									{fullResult.capacity.points
-										.map((pt) => `${(pt.capital_cny / 10_000).toFixed(0)}万→${pt.annual_return_pct.toFixed(1)}%`)
+										.map(
+											(pt) => `${(pt.capital_cny / 10_000).toFixed(0)}万→${(pt.annual_return_rate * 100).toFixed(1)}%`,
+										)
 										.join(" / ")}
 								</>
 							)}

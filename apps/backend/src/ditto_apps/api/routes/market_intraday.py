@@ -15,6 +15,7 @@ from ditto_application.queries.intraday import (
 from fastapi import APIRouter
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
+from ditto_apps.models._rate_helpers import pct_to_rate
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.intraday import (
     DepthLevelResponse,
@@ -86,14 +87,14 @@ async def post_market_live_quotes(
             items=[
                 LiveQuoteItemResponse(
                     instrument_id=item.instrument_id,
-                    ts_code=item.ts_code,
+                    ticker=item.ts_code,
                     name=item.name,
                     last_price=item.last_price,
                     pre_close=item.pre_close,
                     open_price=item.open_price,
                     high_price=item.high_price,
                     low_price=item.low_price,
-                    change_pct=item.change_pct,
+                    change_rate=pct_to_rate(item.change_pct),
                     volume_shares=item.volume_shares,
                     amount_cny=item.amount_cny,
                     inside_dish_shares=item.inside_dish_shares,
@@ -188,7 +189,7 @@ async def post_market_intraday_bars(
     return APIResponse(
         data=IntradayBarsResponseModel(
             instrument_id=view.instrument_id,
-            ts_code=view.ts_code,
+            ticker=view.ts_code,
             name=view.name,
             period=view.period,
             adjustment=view.adjustment,
@@ -284,7 +285,7 @@ async def post_market_intraday_volume_profile(
     return APIResponse(
         data=IntradayVolumeProfileResponse(
             instrument_id=view.instrument_id,
-            ts_code=view.ts_code,
+            ticker=view.ts_code,
             name=view.name,
             trade_date=view.trade_date.isoformat(),
             freshness_semantics=view.freshness_semantics,
@@ -299,7 +300,7 @@ async def post_market_intraday_volume_profile(
                 vpoc_price=prof.vpoc_price,
                 vah_price=prof.vah_price,
                 val_price=prof.val_price,
-                value_area_pct=prof.value_area_pct,
+                value_area_ratio=prof.value_area_pct,
                 tick_count=prof.tick_count,
                 bins=[
                     VolumeProfileBinResponse(
@@ -355,11 +356,11 @@ async def post_market_live_microstructure(
             items=[
                 LiveMicrostructureItemResponse(
                     instrument_id=item.instrument_id,
-                    ts_code=item.ts_code,
+                    ticker=item.ts_code,
                     name=item.name,
                     last_price=item.last_price,
                     pre_close=item.pre_close,
-                    change_pct=item.change_pct,
+                    change_rate=pct_to_rate(item.change_pct),
                     buy_levels=[
                         DepthLevelResponse(
                             price=lvl.price,
@@ -400,7 +401,7 @@ async def post_market_live_microstructure(
                             open_price=item.auction_summary.open_price,
                             open_volume_shares=item.auction_summary.open_volume_shares,
                             open_amount_cny=item.auction_summary.open_amount_cny,
-                            open_change_pct=item.auction_summary.open_change_pct,
+                            open_change_rate=item.auction_summary.open_change_pct,
                             scale_normalized=item.auction_summary.scale_normalized,
                             frozen=item.auction_summary.frozen,
                         )

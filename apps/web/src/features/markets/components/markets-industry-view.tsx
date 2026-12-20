@@ -132,10 +132,10 @@ export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChan
 		if (drilledIndustry) {
 			return (drilledIndustry.constituents ?? []).map((c) => ({
 				id: String(c.instrument_id),
-				code: c.ts_code,
+				code: c.ticker,
 				name: c.name,
 				areaValue: Math.max(1, (areaMode === "amount" ? c.amount : c.circ_mv) ?? 1),
-				colorValue: colorMode === "pct_change" ? (c.pct_change ?? null) : (c.industry_net_flow ?? null),
+				colorValue: colorMode === "pct_change" ? (c.change_rate ?? null) : (c.industry_net_flow ?? null),
 				status: c.status,
 				subtitle:
 					colorMode === "industry_net_flow"
@@ -148,7 +148,7 @@ export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChan
 								? "停牌"
 								: c.status === "flat_zero"
 									? "0.00%"
-									: formatSignedPct(c.pct_change),
+									: formatSignedPct(c.change_rate),
 				groupName: drilledIndustry.industry_name,
 			}));
 		}
@@ -157,18 +157,18 @@ export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChan
 			code: group.industry_code,
 			name: group.industry_name,
 			areaValue: areaMode === "amount" ? group.total_amount : group.total_circ_mv,
-			colorValue: colorMode === "pct_change" ? (group.weighted_pct_change ?? null) : (group.industry_net_flow ?? null),
+			colorValue: colorMode === "pct_change" ? (group.weighted_change_rate ?? null) : (group.industry_net_flow ?? null),
 			status:
 				group.industry_code === "UNCLASSIFIED"
 					? "unclassified"
-					: group.weighted_pct_change === null || group.weighted_pct_change === undefined
+					: group.weighted_change_rate === null || group.weighted_change_rate === undefined
 						? "missing_quote"
-						: group.weighted_pct_change === 0
+						: group.weighted_change_rate === 0
 							? "flat_zero"
 							: "active",
 			subtitle:
 				colorMode === "pct_change"
-					? formatSignedPct(group.weighted_pct_change)
+					? formatSignedPct(group.weighted_change_rate)
 					: group.industry_net_flow === null || group.industry_net_flow === undefined
 						? "缺值"
 						: formatSignedCnyFlow(group.industry_net_flow),
@@ -201,7 +201,7 @@ export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChan
 						>
 							{row.name}
 						</Link>
-						<span className="font-data text-(--color-foreground-tertiary)">{row.ts_code}</span>
+						<span className="font-data text-(--color-foreground-tertiary)">{row.ticker}</span>
 					</div>
 				),
 			},
@@ -223,13 +223,13 @@ export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChan
 				id: "pct_change",
 				header: "涨跌幅",
 				numeric: true,
-				accessor: (row) => (row.status === "missing_quote" ? null : row.pct_change),
+				accessor: (row) => (row.status === "missing_quote" ? null : row.change_rate),
 				render: (row) => {
 					if (row.status === "missing_quote") return <span className="text-(--color-foreground-tertiary)">—</span>;
 					if (row.status === "flat_zero") return <span className="text-(--color-foreground-secondary)">0.00%</span>;
 					return (
-						<span className={`font-medium ${pctDirectionClass(row.pct_change)}`}>
-							{formatSignedPct(row.pct_change)}
+						<span className={`font-medium ${pctDirectionClass(row.change_rate)}`}>
+							{formatSignedPct(row.change_rate)}
 						</span>
 					);
 				},
@@ -345,7 +345,7 @@ export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChan
 						<button
 							type="button"
 							aria-pressed={colorMode === "pct_change"}
-							data-testid="industry-color-pct_change"
+							data-testid="industry-color-change_rate"
 							onClick={() => setColorMode("pct_change")}
 							className={
 								colorMode === "pct_change"
@@ -391,8 +391,8 @@ export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChan
 							← 返回全市场行业
 						</button>
 						<strong className="text-sm text-(--color-foreground)">{drilledIndustry.industry_name}</strong>
-						<span className={`font-data font-medium ${pctDirectionClass(drilledIndustry.weighted_pct_change)}`}>
-							{formatSignedPct(drilledIndustry.weighted_pct_change)}
+						<span className={`font-data font-medium ${pctDirectionClass(drilledIndustry.weighted_change_rate)}`}>
+							{formatSignedPct(drilledIndustry.weighted_change_rate)}
 						</span>
 					</div>
 					<div className="flex flex-wrap items-center gap-3 font-data text-(--color-foreground-secondary)">
@@ -462,8 +462,8 @@ export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChan
 							}
 						>
 							<span>{group.industry_name}</span>
-							<span className={`font-data ${pctDirectionClass(group.weighted_pct_change)}`}>
-								{formatSignedPct(group.weighted_pct_change)}
+							<span className={`font-data ${pctDirectionClass(group.weighted_change_rate)}`}>
+								{formatSignedPct(group.weighted_change_rate)}
 							</span>
 						</button>
 					))}
@@ -486,7 +486,7 @@ export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChan
 					onActiveRowChange={(row) =>
 						onActiveInstrumentChange?.({
 							instrumentId: row.instrument_id,
-							ticker: row.ts_code,
+							ticker: row.ticker,
 							name: row.name,
 							observeDate: data?.trade_date ?? null,
 						})
@@ -505,7 +505,7 @@ export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChan
 						onToggleQuickChart?.(
 							{
 								instrumentId: row.instrument_id,
-								ticker: row.ts_code,
+								ticker: row.ticker,
 								name: row.name,
 								observeDate: data?.trade_date ?? null,
 							},

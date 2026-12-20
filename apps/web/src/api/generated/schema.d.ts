@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: b66cfec4540151fcf4447706b179bd00db64e3e7d458ad0f1f6509e15e8480f3
+ * Schema SHA-256: c208bd5aa8a77eafb8b8907c76d1c7008f7bfc4459b4c527b6093d4b74da77bf
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -615,8 +615,8 @@ export interface paths {
          *
          *     Args:
          *         facade: MacroQueryFacade 依赖注入
-         *         start: 开始日期 (YYYY-MM-DD)
-         *         end: 结束日期 (YYYY-MM-DD)
+         *         start_date: 开始日期 (YYYY-MM-DD)
+         *         end_date: 结束日期 (YYYY-MM-DD)
          *         category: 类别过滤 (可选)
          *         allow_experimental_data: 显式允许 experimental 数据集进入研究态查询
          *
@@ -5598,6 +5598,18 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[StrategyFullBacktestResponse] */
+        APIResponse_StrategyFullBacktestResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["StrategyFullBacktestResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[StrategyPortfolioAnalyticsResponse] */
         APIResponse_StrategyPortfolioAnalyticsResponse_: {
             /** @description 响应数据 */
@@ -5646,10 +5658,10 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
-        /** APIResponse[StrategyV3DiffResponse] */
-        APIResponse_StrategyV3DiffResponse_: {
+        /** APIResponse[StrategySpecDiffResponse] */
+        APIResponse_StrategySpecDiffResponse_: {
             /** @description 响应数据 */
-            data: components["schemas"]["StrategyV3DiffResponse"];
+            data: components["schemas"]["StrategySpecDiffResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -5658,10 +5670,10 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
-        /** APIResponse[StrategyV3FullBacktestResponse] */
-        APIResponse_StrategyV3FullBacktestResponse_: {
+        /** APIResponse[StrategySpecListResponse] */
+        APIResponse_StrategySpecListResponse_: {
             /** @description 响应数据 */
-            data: components["schemas"]["StrategyV3FullBacktestResponse"];
+            data: components["schemas"]["StrategySpecListResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -5670,22 +5682,10 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
-        /** APIResponse[StrategyV3ListResponse] */
-        APIResponse_StrategyV3ListResponse_: {
+        /** APIResponse[StrategySpecResponse] */
+        APIResponse_StrategySpecResponse_: {
             /** @description 响应数据 */
-            data: components["schemas"]["StrategyV3ListResponse"];
-            /** @description 分页信息(可选) */
-            pagination?: components["schemas"]["PaginationResponse"] | null;
-            /**
-             * Read Semantics
-             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
-             */
-            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
-        };
-        /** APIResponse[StrategyV3Response] */
-        APIResponse_StrategyV3Response_: {
-            /** @description 响应数据 */
-            data: components["schemas"]["StrategyV3Response"];
+            data: components["schemas"]["StrategySpecResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -5877,6 +5877,21 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[list[AccountReviewSummaryResponse]] */
+        APIResponse_list_AccountReviewSummaryResponse__: {
+            /**
+             * Data
+             * @description 响应数据
+             */
+            data: components["schemas"]["AccountReviewSummaryResponse"][];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[list[AuditRecordResponse]] */
         APIResponse_list_AuditRecordResponse__: {
             /**
@@ -5884,6 +5899,36 @@ export interface components {
              * @description 响应数据
              */
             data: components["schemas"]["AuditRecordResponse"][];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[list[ClassicBacktestRecipeResponse]] */
+        APIResponse_list_ClassicBacktestRecipeResponse__: {
+            /**
+             * Data
+             * @description 响应数据
+             */
+            data: components["schemas"]["ClassicBacktestRecipeResponse"][];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[list[CustomFactorLibraryItemResponse]] */
+        APIResponse_list_CustomFactorLibraryItemResponse__: {
+            /**
+             * Data
+             * @description 响应数据
+             */
+            data: components["schemas"]["CustomFactorLibraryItemResponse"][];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -5907,6 +5952,21 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[list[ExternalAlphaSignalResponse]] */
+        APIResponse_list_ExternalAlphaSignalResponse__: {
+            /**
+             * Data
+             * @description 响应数据
+             */
+            data: components["schemas"]["ExternalAlphaSignalResponse"][];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[list[FactorDescriptorResponse]] */
         APIResponse_list_FactorDescriptorResponse__: {
             /**
@@ -5914,6 +5974,21 @@ export interface components {
              * @description 响应数据
              */
             data: components["schemas"]["FactorDescriptorResponse"][];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[list[FactorLabPresetResponse]] */
+        APIResponse_list_FactorLabPresetResponse__: {
+            /**
+             * Data
+             * @description 响应数据
+             */
+            data: components["schemas"]["FactorLabPresetResponse"][];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -5982,6 +6057,36 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[list[NextDayPlanSummaryResponse]] */
+        APIResponse_list_NextDayPlanSummaryResponse__: {
+            /**
+             * Data
+             * @description 响应数据
+             */
+            data: components["schemas"]["NextDayPlanSummaryResponse"][];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[list[ResearchJudgmentSummaryResponse]] */
+        APIResponse_list_ResearchJudgmentSummaryResponse__: {
+            /**
+             * Data
+             * @description 响应数据
+             */
+            data: components["schemas"]["ResearchJudgmentSummaryResponse"][];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[list[RunResponse]] */
         APIResponse_list_RunResponse__: {
             /**
@@ -6034,111 +6139,6 @@ export interface components {
              * @description 响应数据
              */
             data: string[];
-            /** @description 分页信息(可选) */
-            pagination?: components["schemas"]["PaginationResponse"] | null;
-            /**
-             * Read Semantics
-             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
-             */
-            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
-        };
-        /** APIResponse[tuple[AccountReviewSummaryResponse, ...]] */
-        APIResponse_tuple_AccountReviewSummaryResponse__________: {
-            /**
-             * Data
-             * @description 响应数据
-             */
-            data: components["schemas"]["AccountReviewSummaryResponse"][];
-            /** @description 分页信息(可选) */
-            pagination?: components["schemas"]["PaginationResponse"] | null;
-            /**
-             * Read Semantics
-             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
-             */
-            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
-        };
-        /** APIResponse[tuple[ClassicBacktestRecipeResponse, ...]] */
-        APIResponse_tuple_ClassicBacktestRecipeResponse__________: {
-            /**
-             * Data
-             * @description 响应数据
-             */
-            data: components["schemas"]["ClassicBacktestRecipeResponse"][];
-            /** @description 分页信息(可选) */
-            pagination?: components["schemas"]["PaginationResponse"] | null;
-            /**
-             * Read Semantics
-             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
-             */
-            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
-        };
-        /** APIResponse[tuple[CustomFactorLibraryItemResponse, ...]] */
-        APIResponse_tuple_CustomFactorLibraryItemResponse__________: {
-            /**
-             * Data
-             * @description 响应数据
-             */
-            data: components["schemas"]["CustomFactorLibraryItemResponse"][];
-            /** @description 分页信息(可选) */
-            pagination?: components["schemas"]["PaginationResponse"] | null;
-            /**
-             * Read Semantics
-             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
-             */
-            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
-        };
-        /** APIResponse[tuple[ExternalAlphaSignalResponse, ...]] */
-        APIResponse_tuple_ExternalAlphaSignalResponse__________: {
-            /**
-             * Data
-             * @description 响应数据
-             */
-            data: components["schemas"]["ExternalAlphaSignalResponse"][];
-            /** @description 分页信息(可选) */
-            pagination?: components["schemas"]["PaginationResponse"] | null;
-            /**
-             * Read Semantics
-             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
-             */
-            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
-        };
-        /** APIResponse[tuple[FactorLabPresetResponse, ...]] */
-        APIResponse_tuple_FactorLabPresetResponse__________: {
-            /**
-             * Data
-             * @description 响应数据
-             */
-            data: components["schemas"]["FactorLabPresetResponse"][];
-            /** @description 分页信息(可选) */
-            pagination?: components["schemas"]["PaginationResponse"] | null;
-            /**
-             * Read Semantics
-             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
-             */
-            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
-        };
-        /** APIResponse[tuple[NextDayPlanSummaryResponse, ...]] */
-        APIResponse_tuple_NextDayPlanSummaryResponse__________: {
-            /**
-             * Data
-             * @description 响应数据
-             */
-            data: components["schemas"]["NextDayPlanSummaryResponse"][];
-            /** @description 分页信息(可选) */
-            pagination?: components["schemas"]["PaginationResponse"] | null;
-            /**
-             * Read Semantics
-             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
-             */
-            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
-        };
-        /** APIResponse[tuple[ResearchJudgmentSummaryResponse, ...]] */
-        APIResponse_tuple_ResearchJudgmentSummaryResponse__________: {
-            /**
-             * Data
-             * @description 响应数据
-             */
-            data: components["schemas"]["ResearchJudgmentSummaryResponse"][];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -6443,10 +6443,10 @@ export interface components {
             warnings: string[];
         };
         /**
-         * ActivateStrategyV3Body
+         * ActivateStrategyRequest
          * @description Optional overrides and 1:1 Paper account binding on Draft activation.
          */
-        ActivateStrategyV3Body: {
+        ActivateStrategyRequest: {
             /** Auto Follow Paper */
             auto_follow_paper?: boolean | null;
             /**
@@ -6493,10 +6493,10 @@ export interface components {
              */
             avg_loss: number;
             /**
-             * Avg Trade Return Pct
+             * Avg Trade Return Rate
              * @default 0
              */
-            avg_trade_return_pct: number;
+            avg_trade_return_rate: number;
             /**
              * Avg Win
              * @default 0
@@ -6697,10 +6697,10 @@ export interface components {
             unit?: string | null;
         };
         /**
-         * AllocationRebalanceBlockBody
+         * AllocationRebalanceBlockRequest
          * @description Block 4 · Allocation & Buffer Rebalance request payload.
          */
-        AllocationRebalanceBlockBody: {
+        AllocationRebalanceBlockRequest: {
             /**
              * Allocation Method
              * @default equal_weight
@@ -6778,10 +6778,10 @@ export interface components {
             turnover_penalty_lambda?: number | null;
         };
         /**
-         * AlphaFactorTermBody
+         * AlphaFactorTermRequest
          * @description One named factor expression term in Block 2.
          */
-        AlphaFactorTermBody: {
+        AlphaFactorTermRequest: {
             /**
              * Direction
              * @default desc
@@ -6816,10 +6816,10 @@ export interface components {
             weight: number;
         };
         /**
-         * AlphaRankingBlockBody
+         * AlphaRankingBlockRequest
          * @description Block 2 · Alpha / Ranking request payload.
          */
-        AlphaRankingBlockBody: {
+        AlphaRankingBlockRequest: {
             /**
              * Combine Method
              * @default equal_weight
@@ -6832,9 +6832,9 @@ export interface components {
              */
             composite_expression: string;
             /** Factors */
-            factors?: components["schemas"]["AlphaFactorTermBody"][];
+            factors?: components["schemas"]["AlphaFactorTermRequest"][];
             /** Filter Rules */
-            filter_rules?: components["schemas"]["ScreenerFilterRuleBody"][] | null;
+            filter_rules?: components["schemas"]["ScreenerFilterRuleRequest"][] | null;
             /**
              * Holding Period
              * @default 5
@@ -7055,10 +7055,10 @@ export interface components {
          * @description Missing report-only index closes in the frozen account run.
          */
         BacktestBenchmarkGapResponse: {
-            /** Benchmark Id */
-            benchmark_id: number;
-            /** Benchmark Ticker */
-            benchmark_ticker?: string | null;
+            /** Benchmark Code */
+            benchmark_code?: string | null;
+            /** Benchmark Instrument Id */
+            benchmark_instrument_id: number;
             /** Missing Dates */
             missing_dates: string[];
             /**
@@ -7624,10 +7624,10 @@ export interface components {
             status: "completed" | "skipped_unchanged" | "failed" | "never_run";
         };
         /**
-         * BatchHoldingBody
+         * BatchHoldingRequest
          * @description Existing portfolio holding market value and SW L1 industry.
          */
-        BatchHoldingBody: {
+        BatchHoldingRequest: {
             /**
              * Industry
              * @default Unclassified
@@ -7639,10 +7639,10 @@ export interface components {
             market_value: number;
         };
         /**
-         * BatchSignalItemBody
+         * BatchSignalItemRequest
          * @description One persisted plan reference or custom draft signal item for simulation.
          */
-        BatchSignalItemBody: {
+        BatchSignalItemRequest: {
             /** Booked Shares */
             booked_shares?: number | null;
             /** Confirmed Pending Price */
@@ -7674,16 +7674,16 @@ export interface components {
             /** Stop Price */
             stop_price?: number | null;
             /**
-             * Ts Code
+             * Ticker
              * @default
              */
-            ts_code: string;
+            ticker: string;
         };
         /**
-         * BatchSimulateBody
+         * BatchSimulateRequest
          * @description Deterministic batch cash, leave-one-out, 4dp 1R, and SW L1 simulation request.
          */
-        BatchSimulateBody: {
+        BatchSimulateRequest: {
             /** Account Id */
             account_id?: string | null;
             /** As Of Date */
@@ -7693,19 +7693,19 @@ export interface components {
             /** Focus Plan Id */
             focus_plan_id?: string | null;
             /** Holdings */
-            holdings?: components["schemas"]["BatchHoldingBody"][] | null;
+            holdings?: components["schemas"]["BatchHoldingRequest"][] | null;
             /** Items */
-            items?: components["schemas"]["BatchSignalItemBody"][];
+            items?: components["schemas"]["BatchSignalItemRequest"][];
             /**
              * Max Industry Weight
              * @default 0.3
              */
             max_industry_weight: number;
             /**
-             * Single Risk 1R Budget Pct
+             * Single Risk 1R Budget Rate
              * @default 0.01
              */
-            single_risk_1r_budget_pct: number;
+            single_risk_1r_budget_rate: number;
             /** Starting Cash */
             starting_cash?: number | null;
             /** Starting Cash Includes Booked */
@@ -7754,12 +7754,12 @@ export interface components {
             var_value: null;
         };
         /**
-         * BatchUpsertWatchlistBody
+         * BatchUpsertWatchlistRequest
          * @description Batch upsert / sort-order update for watchlist items.
          */
-        BatchUpsertWatchlistBody: {
+        BatchUpsertWatchlistRequest: {
             /** Items */
-            items: components["schemas"]["ImportLegacyWatchlistItemBody"][];
+            items: components["schemas"]["ImportLegacyWatchlistItemRequest"][];
         };
         /**
          * BenchmarkNavResponse
@@ -7790,10 +7790,10 @@ export interface components {
         /** @enum {string} */
         BlindReplayActionLiteral: "hold" | "trim_half" | "exit_all";
         /**
-         * BlindReplayBarBody
+         * BlindReplayBarRequest
          * @description Single OHLCV bar inside a blind replay deck.
          */
-        BlindReplayBarBody: {
+        BlindReplayBarRequest: {
             /** Bar Index */
             bar_index: number;
             /** Close */
@@ -7852,8 +7852,8 @@ export interface components {
          * @description Post-decision outcome revealed STRICTLY AFTER lock.
          */
         BlindReplayOutcomeResponse: {
-            /** Action Return Pct */
-            action_return_pct: number;
+            /** Action Return Rate */
+            action_return_rate: number;
             /** Decision Price */
             decision_price: number;
             /** Decision Step */
@@ -7866,8 +7866,8 @@ export interface components {
             max_adverse_price: number;
             /** Max Favorable Price */
             max_favorable_price: number;
-            /** Subsequent Return Pct */
-            subsequent_return_pct: number;
+            /** Subsequent Return Rate */
+            subsequent_return_rate: number;
         };
         /**
          * BlindReplaySessionDetailResponse
@@ -7966,10 +7966,10 @@ export interface components {
             visible_bars: components["schemas"]["BlindReplayBarResponse"][];
         };
         /**
-         * BlockBootstrapRequestBody
+         * BlockBootstrapRequest
          * @description Deterministic Block Bootstrap Monte Carlo stress request.
          */
-        BlockBootstrapRequestBody: {
+        BlockBootstrapRequest: {
             /**
              * Block Size
              * @default 10
@@ -8010,21 +8010,21 @@ export interface components {
             elapsed_ms: number;
             /** Initial Nav */
             initial_nav: number;
-            max_drawdown_pct: components["schemas"]["BootstrapQuantilesResponse"];
+            max_drawdown_rate: components["schemas"]["BootstrapQuantilesResponse"];
             /** N Observations */
             n_observations: number;
             /** N Samples */
             n_samples: number;
             /** Observed Lag1 Autocorr */
             observed_lag1_autocorr: number;
-            /** Observed Max Drawdown Pct */
-            observed_max_drawdown_pct: number;
+            /** Observed Max Drawdown Rate */
+            observed_max_drawdown_rate: number;
             /** Observed Sharpe */
             observed_sharpe: number;
             /** Observed Terminal Nav */
             observed_terminal_nav: number;
-            /** Observed Terminal Return Pct */
-            observed_terminal_return_pct: number;
+            /** Observed Terminal Return Rate */
+            observed_terminal_return_rate: number;
             /** Prob Loss */
             prob_loss: number;
             /** Run Id */
@@ -8035,13 +8035,13 @@ export interface components {
             /** Source */
             source: string;
             terminal_nav: components["schemas"]["BootstrapQuantilesResponse"];
-            terminal_return_pct: components["schemas"]["BootstrapQuantilesResponse"];
+            terminal_return_rate: components["schemas"]["BootstrapQuantilesResponse"];
         };
         /**
-         * BookSignalPlanLegBody
+         * BookSignalPlanLegRequest
          * @description Book the currently confirmed pending leg into the immutable Manual ledger.
          */
-        BookSignalPlanLegBody: {
+        BookSignalPlanLegRequest: {
             /**
              * Actor
              * @default trader
@@ -8217,10 +8217,10 @@ export interface components {
              * @enum {string}
              */
             benchmark_caliber: "index_weights" | "equal_weight_fallback";
+            /** Benchmark Code */
+            benchmark_code: string;
             /** Benchmark Fallback Reason */
             benchmark_fallback_reason: string | null;
-            /** Benchmark Index Code */
-            benchmark_index_code: string;
             /** Benchmark Return */
             benchmark_return: number;
             /** Buckets */
@@ -8275,8 +8275,8 @@ export interface components {
             name?: string | null;
             /** Quantity */
             quantity: number | string;
-            /** Symbol Or Id */
-            symbol_or_id: string;
+            /** Ticker */
+            ticker: string;
         };
         /**
          * CalendarCustomEventResponse
@@ -8407,10 +8407,10 @@ export interface components {
             source: "lake_corporate" | "macro_calendar" | "custom";
             /** Summary */
             summary: string;
+            /** Ticker */
+            ticker?: string | null;
             /** Title */
             title: string;
-            /** Ts Code */
-            ts_code?: string | null;
         };
         /**
          * CalendarPlanProgressResponse
@@ -8457,22 +8457,22 @@ export interface components {
         CapacityCurvePointResponse: {
             /** Adv Capped Orders */
             adv_capped_orders: number;
-            /** Annual Return Pct */
-            annual_return_pct: number;
+            /** Annual Return Rate */
+            annual_return_rate: number;
             /** Capital Cny */
             capital_cny: number;
-            /** Cost Drag Pct */
-            cost_drag_pct: number;
-            /** Max Drawdown Pct */
-            max_drawdown_pct: number;
+            /** Cost Drag Rate */
+            cost_drag_rate: number;
+            /** Max Drawdown Rate */
+            max_drawdown_rate: number;
             /** Sharpe */
             sharpe: number;
         };
         /**
-         * CapacityCurveRequestBody
+         * CapacityCurveRequest
          * @description Strategy capacity curve stress-test request.
          */
-        CapacityCurveRequestBody: {
+        CapacityCurveRequest: {
             /** As Of Date */
             as_of_date?: string | null;
             /** @default stock */
@@ -8526,10 +8526,10 @@ export interface components {
             points: components["schemas"]["CapacityCurvePointResponse"][];
         };
         /**
-         * CapitalProfileQuery
+         * CapitalProfileRequest
          * @description 个股资金画像查询参数，含窗口观察及截止日质押.
          */
-        CapitalProfileQuery: {
+        CapitalProfileRequest: {
             /**
              * Allow Experimental Data
              * @description 显式允许资金画像使用 experimental 数据集
@@ -8544,14 +8544,9 @@ export interface components {
             end_date: string;
             /**
              * Instrument Id
-             * @description 标的 ID(与 ticker/standard_ticker 三选一)
+             * @description 标的 ID(与 ticker 二选一)
              */
             instrument_id?: number | null;
-            /**
-             * Standard Ticker
-             * @description 标准代码,如 000001.SZ(与 instrument_id/ticker 三选一)
-             */
-            standard_ticker?: string | null;
             /**
              * Start Date
              * Format: date
@@ -8560,7 +8555,7 @@ export interface components {
             start_date: string;
             /**
              * Ticker
-             * @description 内部代码(与 instrument_id/standard_ticker 三选一)
+             * @description 规范代码,如 000001.SZ 或 000001(与 instrument_id 二选一)
              */
             ticker?: string | null;
         };
@@ -8702,10 +8697,10 @@ export interface components {
         /** @enum {string} */
         ClockModeLiteral: "live" | "historical";
         /**
-         * CloneStrategyV3Body
+         * CloneStrategyRequest
          * @description Clone any StrategySpecV3 state into a fresh Draft.
          */
-        CloneStrategyV3Body: {
+        CloneStrategyRequest: {
             /** New Name */
             new_name?: string | null;
             /** New Strategy Id */
@@ -9177,10 +9172,26 @@ export interface components {
         /** @enum {string} */
         CombineMethodParam: "equal_weight" | "icir_weighted" | "sequential_orthogonalize" | "rolling_ridge";
         /**
-         * ConcentrationAblationBody
+         * ConcentrationAblationCurvePointResponse
+         * @description Aligned full-sample vs ablated Q5 NAV curve point.
+         */
+        ConcentrationAblationCurvePointResponse: {
+            /** Ablated Q5 Nav */
+            ablated_q5_nav: number;
+            /** Full Q5 Nav */
+            full_q5_nav: number;
+            /** Is Ablated */
+            is_ablated: boolean;
+            /** Month */
+            month: string;
+            /** Q5 Return Rate */
+            q5_return_rate: number;
+        };
+        /**
+         * ConcentrationAblationRequest
          * @description Request for Top-K concentration ablation & Q4/Q5 inversion detection.
          */
-        ConcentrationAblationBody: {
+        ConcentrationAblationRequest: {
             /** As Of Date */
             as_of_date?: string | null;
             /**
@@ -9201,7 +9212,7 @@ export interface components {
              */
             min_inversion_gap: number;
             /** Monthly Points */
-            monthly_points?: components["schemas"]["MonthlyReturnPointBody"][] | null;
+            monthly_points?: components["schemas"]["MonthlyReturnPointRequest"][] | null;
             /** Start Date */
             start_date?: string | null;
             /**
@@ -9209,22 +9220,6 @@ export interface components {
              * @default 2
              */
             top_k: number;
-        };
-        /**
-         * ConcentrationAblationCurvePointResponse
-         * @description Aligned full-sample vs ablated Q5 NAV curve point.
-         */
-        ConcentrationAblationCurvePointResponse: {
-            /** Ablated Q5 Nav */
-            ablated_q5_nav: number;
-            /** Full Q5 Nav */
-            full_q5_nav: number;
-            /** Is Ablated */
-            is_ablated: boolean;
-            /** Month */
-            month: string;
-            /** Q5 Return Pct */
-            q5_return_pct: number;
         };
         /**
          * ConcentrationAblationResponse
@@ -9242,24 +9237,24 @@ export interface components {
         ConcentrationAblationResultResponse: {
             /** Ablated Months */
             ablated_months: string[];
-            /** Ablated Total Return Pct */
-            ablated_total_return_pct: number;
-            /** Concentration Share Pct */
-            concentration_share_pct: number | null;
+            /** Ablated Total Return Rate */
+            ablated_total_return_rate: number;
+            /** Concentration Share Ratio */
+            concentration_share_ratio: number | null;
             /** Curve Points */
             curve_points: components["schemas"]["ConcentrationAblationCurvePointResponse"][];
-            /** Full Total Return Pct */
-            full_total_return_pct: number;
+            /** Full Total Return Rate */
+            full_total_return_rate: number;
             /** Return Reduction Pp */
             return_reduction_pp: number;
             /** Top K */
             top_k: number;
         };
         /**
-         * ConfirmSignalPlanLegBody
+         * ConfirmSignalPlanLegRequest
          * @description Confirm one executed leg into ``confirmed_pending`` without touching ledger.
          */
-        ConfirmSignalPlanLegBody: {
+        ConfirmSignalPlanLegRequest: {
             /** Executed At */
             executed_at: string;
             /** Price */
@@ -9301,8 +9296,8 @@ export interface components {
             name: string;
             /** Pnl Amount */
             pnl_amount: number;
-            /** Ts Code */
-            ts_code: string;
+            /** Ticker */
+            ticker: string;
         };
         /**
          * CoreIndexQuoteResponse
@@ -9311,27 +9306,27 @@ export interface components {
         CoreIndexQuoteResponse: {
             /** Amount */
             amount?: number | null;
+            /** Change Rate */
+            change_rate?: number | null;
             /** Close */
             close?: number | null;
             /** Index Code */
             index_code: string;
             /** Name */
             name: string;
-            /** Pct Change */
-            pct_change?: number | null;
             /** Pre Close */
             pre_close?: number | null;
             /** Trade Date */
             trade_date?: string | null;
         };
         /**
-         * CorrectManualEventBody
+         * CorrectManualEventRequest
          * @description Append a correction that replaces one prior business event.
          */
-        CorrectManualEventBody: {
+        CorrectManualEventRequest: {
             /** Corrects Event Id */
             corrects_event_id: string;
-            replacement: components["schemas"]["ManualEventBody"];
+            replacement: components["schemas"]["ManualEventRequest"];
         };
         /**
          * CorrelatedPairResponse
@@ -9410,18 +9405,18 @@ export interface components {
          * @description Strategy metrics at one slippage & market-impact cost multiplier.
          */
         CostSensitivityPointResponse: {
-            /** Annual Return Pct */
-            annual_return_pct: number;
+            /** Annual Return Rate */
+            annual_return_rate: number;
             /** Base Slippage Bps */
             base_slippage_bps: number;
             /** Calmar */
             calmar: number;
-            /** Cost Drag Pct */
-            cost_drag_pct: number;
+            /** Cost Drag Rate */
+            cost_drag_rate: number;
             /** Impact Y */
             impact_y: number;
-            /** Max Drawdown Pct */
-            max_drawdown_pct: number;
+            /** Max Drawdown Rate */
+            max_drawdown_rate: number;
             /** Multiplier */
             multiplier: number;
             /** Nav Preview */
@@ -9430,18 +9425,18 @@ export interface components {
             sharpe: number;
             /** Total Fees */
             total_fees: number;
-            /** Total Return Pct */
-            total_return_pct: number;
+            /** Total Return Rate */
+            total_return_rate: number;
             /** Total Slippage */
             total_slippage: number;
             /** Total Turnover */
             total_turnover: number;
         };
         /**
-         * CostSensitivityRequestBody
+         * CostSensitivityRequest
          * @description Transaction cost slippage & impact multiplier sensitivity request.
          */
-        CostSensitivityRequestBody: {
+        CostSensitivityRequest: {
             /** As Of Date */
             as_of_date?: string | null;
             /** @default stock */
@@ -9537,10 +9532,10 @@ export interface components {
             worst_sharpe: number;
         };
         /**
-         * CreateAccountReviewBody
+         * CreateAccountReviewRequest
          * @description User record of one account window review with cited evidence.
          */
-        CreateAccountReviewBody: {
+        CreateAccountReviewRequest: {
             /** Account Id */
             account_id: string;
             /** Account Kind */
@@ -9625,16 +9620,16 @@ export interface components {
             strategy_version?: number | null;
         };
         /**
-         * CreateBlindReplaySessionBody
+         * CreateBlindReplaySessionRequest
          * @description Create a new anti-peeking blind replay training session.
          */
-        CreateBlindReplaySessionBody: {
+        CreateBlindReplaySessionRequest: {
             /** Account Id */
             account_id: string;
             /** As Of Date */
             as_of_date?: string | null;
             /** Bars */
-            bars?: components["schemas"]["BlindReplayBarBody"][] | null;
+            bars?: components["schemas"]["BlindReplayBarRequest"][] | null;
             /** End Date */
             end_date?: string | null;
             /**
@@ -9652,10 +9647,10 @@ export interface components {
             trade_ref: string;
         };
         /**
-         * CreateCalendarCustomEventBody
+         * CreateCalendarCustomEventRequest
          * @description Create a user-authored personal calendar event.
          */
-        CreateCalendarCustomEventBody: {
+        CreateCalendarCustomEventRequest: {
             /**
              * Category
              * @default personal
@@ -9676,10 +9671,10 @@ export interface components {
             title: string;
         };
         /**
-         * CreateFalsifiedHypothesisBody
+         * CreateFalsifiedHypothesisRequest
          * @description Archive a falsified factor hypothesis.
          */
-        CreateFalsifiedHypothesisBody: {
+        CreateFalsifiedHypothesisRequest: {
             /** Archived Date */
             archived_date?: string | null;
             /** Evidence Summary */
@@ -9692,10 +9687,10 @@ export interface components {
             universe_scope: string;
         };
         /**
-         * CreateManualAccountBody
+         * CreateManualAccountRequest
          * @description Create one permanently MANUAL account identity.
          */
-        CreateManualAccountBody: {
+        CreateManualAccountRequest: {
             /** Account Id */
             account_id: string;
             /**
@@ -9713,10 +9708,10 @@ export interface components {
             opened_at: string;
         };
         /**
-         * CreateNextDayPlanBody
+         * CreateNextDayPlanRequest
          * @description User record for one post-market observation date.
          */
-        CreateNextDayPlanBody: {
+        CreateNextDayPlanRequest: {
             /** Account Id */
             account_id?: string | null;
             /** Candidate Notes */
@@ -9737,7 +9732,7 @@ export interface components {
             /** Risk 1R */
             risk_1r?: number | string | null;
             /** Screener Sources */
-            screener_sources?: components["schemas"]["NextDayPlanScreenerSourceBody"][] | null;
+            screener_sources?: components["schemas"]["NextDayPlanScreenerSourceRequest"][] | null;
             /** Signal Id */
             signal_id?: string | null;
             /** Source Judgment Id */
@@ -9750,10 +9745,10 @@ export interface components {
             tags?: string[] | null;
         };
         /**
-         * CreateObservationBody
+         * CreateObservationRequest
          * @description Create an independent dual-temporal instrument observation.
          */
-        CreateObservationBody: {
+        CreateObservationRequest: {
             /** Basis Close Date */
             basis_close_date: string;
             /** Earliest Executable Date */
@@ -9779,10 +9774,10 @@ export interface components {
             thesis: string;
         };
         /**
-         * CreatePaperAccountBody
+         * CreatePaperAccountRequest
          * @description Create one permanently PAPER account with opening cash.
          */
-        CreatePaperAccountBody: {
+        CreatePaperAccountRequest: {
             /** Account Id */
             account_id: string;
             /**
@@ -9809,10 +9804,10 @@ export interface components {
             trade_date: string;
         };
         /**
-         * CreatePaperSessionBody
+         * CreatePaperSessionRequest
          * @description Create and optionally start one paper session.
          */
-        CreatePaperSessionBody: {
+        CreatePaperSessionRequest: {
             /** Account Id */
             account_id: string;
             /** Idempotency Key */
@@ -9833,10 +9828,10 @@ export interface components {
             trade_date: string;
         };
         /**
-         * CreatePrivateNoteBody
+         * CreatePrivateNoteRequest
          * @description Create a snapshot-bound private note (allowed even in historical QueryClock).
          */
-        CreatePrivateNoteBody: {
+        CreatePrivateNoteRequest: {
             /** Content */
             content: string;
             /** Note Id */
@@ -9849,10 +9844,10 @@ export interface components {
             subject_type: string;
         };
         /**
-         * CreateResearchJudgmentBody
+         * CreateResearchJudgmentRequest
          * @description User record of one comparison conclusion with optional follow-up entry.
          */
-        CreateResearchJudgmentBody: {
+        CreateResearchJudgmentRequest: {
             /** Baseline Run Id */
             baseline_run_id?: string | null;
             /** Judgment */
@@ -9873,10 +9868,10 @@ export interface components {
             variant_run_id?: string | null;
         };
         /**
-         * CreateSavedComparisonEvidenceBody
+         * CreateSavedComparisonEvidenceRequest
          * @description Persist a multi-run comparison evidence snapshot.
          */
-        CreateSavedComparisonEvidenceBody: {
+        CreateSavedComparisonEvidenceRequest: {
             /**
              * Active Tab
              * @default overview
@@ -9905,28 +9900,28 @@ export interface components {
             zoom_start?: string | null;
         };
         /**
-         * CreateStrategyPortfolioBody
+         * CreateStrategyPortfolioRequest
          * @description Request body for POST /api/v1/strategies/v3/portfolios.
          */
-        CreateStrategyPortfolioBody: {
+        CreateStrategyPortfolioRequest: {
             /** Members */
-            members: components["schemas"]["PortfolioMemberBody"][];
+            members: components["schemas"]["PortfolioMemberRequest"][];
             /** Name */
             name: string;
             /** Portfolio Id */
             portfolio_id?: string | null;
             /** @default unified */
-            rebalance_sync_mode: components["schemas"]["RebalanceSyncModeDTO"];
+            rebalance_sync_mode: components["schemas"]["RebalanceSyncMode"];
             /** @default fixed */
-            weighting_mode: components["schemas"]["WeightingModeDTO"];
+            weighting_mode: components["schemas"]["WeightingMode"];
         };
         /**
-         * CreateStrategyV3Body
+         * CreateStrategyRequest
          * @description Create a fresh Draft 5-block StrategySpecV3.
          */
-        CreateStrategyV3Body: {
-            allocation?: components["schemas"]["AllocationRebalanceBlockBody"] | null;
-            alpha: components["schemas"]["AlphaRankingBlockBody"];
+        CreateStrategyRequest: {
+            allocation?: components["schemas"]["AllocationRebalanceBlockRequest"] | null;
+            alpha: components["schemas"]["AlphaRankingBlockRequest"];
             /**
              * Auto Follow Paper
              * @default false
@@ -9937,7 +9932,7 @@ export interface components {
              * @default
              */
             description: string;
-            execution?: components["schemas"]["ExecutionAssumptionsBlockBody"] | null;
+            execution?: components["schemas"]["ExecutionAssumptionsBlockRequest"] | null;
             /** Name */
             name: string;
             /**
@@ -9946,18 +9941,18 @@ export interface components {
              * @enum {string}
              */
             paper_price_mode: "next_open" | "next_vwap";
-            regime?: components["schemas"]["RegimeExitBlockBody"] | null;
+            regime?: components["schemas"]["RegimeExitBlockRequest"] | null;
             /** Source Screener Id */
             source_screener_id?: string | null;
             /** Strategy Id */
             strategy_id: string;
-            universe: components["schemas"]["UniverseMaskBlockBody"];
+            universe: components["schemas"]["UniverseMaskBlockRequest"];
         };
         /**
-         * CreateStudyDraftBody
+         * CreateStudyDraftRequest
          * @description Create a persisted research study draft.
          */
-        CreateStudyDraftBody: {
+        CreateStudyDraftRequest: {
             /** Ablated Months */
             ablated_months?: string[];
             /** Active Month */
@@ -9969,10 +9964,8 @@ export interface components {
              * @default 15
              */
             cost_bps: number;
-            /** Date End */
-            date_end: string;
-            /** Date Start */
-            date_start: string;
+            /** End Date */
+            end_date: string;
             /** Formula */
             formula: string;
             /** Observation Months */
@@ -9987,6 +9980,8 @@ export interface components {
             question_type: components["schemas"]["StudyQuestionTypeLiteral"];
             /** Regime Highlight */
             regime_highlight?: string | null;
+            /** Start Date */
+            start_date: string;
             /** Study Id */
             study_id?: string | null;
             /** Trial Max Weight */
@@ -10025,6 +10020,8 @@ export interface components {
          * @description Latest cross-section top/bottom ranked security.
          */
         CrossSectionEntryResponse: {
+            /** Change Rate */
+            change_rate?: number | null;
             /** Circ Mv */
             circ_mv?: number | null;
             /** Close */
@@ -10037,10 +10034,8 @@ export interface components {
             instrument_id: number;
             /** Name */
             name: string;
-            /** Pct Change */
-            pct_change?: number | null;
-            /** Ts Code */
-            ts_code: string;
+            /** Ticker */
+            ticker: string;
         };
         /**
          * CscvPboResponse
@@ -10151,10 +10146,10 @@ export interface components {
             updated_at: string;
         };
         /**
-         * CustomFactorUpsertRequestBody
+         * CustomFactorUpsertRequest
          * @description Create or update a persistent custom factor expression in workstation.sqlite.
          */
-        CustomFactorUpsertRequestBody: {
+        CustomFactorUpsertRequest: {
             /** @default stock */
             asset_class: components["schemas"]["AssetClassParam"];
             /**
@@ -10212,10 +10207,10 @@ export interface components {
              * @enum {string}
              */
             severity: "L1_REJECT_WRITE" | "L2_QUARANTINE_ROW" | "L3_DEGRADE_WITH_BADGE";
+            /** Ticker */
+            ticker?: string | null;
             /** Trade Date */
             trade_date?: string | null;
-            /** Ts Code */
-            ts_code?: string | null;
         };
         /**
          * DailyParticipationResponse
@@ -10536,8 +10531,8 @@ export interface components {
          * @description Aligned daily comparison series point.
          */
         DivergencePointSeriesItemResponse: {
-            /** Baseline Daily Return Pct */
-            baseline_daily_return_pct: number;
+            /** Baseline Daily Return Rate */
+            baseline_daily_return_rate: number;
             /** Baseline Nav */
             baseline_nav: number;
             /** Cumulative Gap Pp */
@@ -10546,8 +10541,8 @@ export interface components {
             daily_return_diff_pp: number;
             /** Trade Date */
             trade_date: string;
-            /** Variant Daily Return Pct */
-            variant_daily_return_pct: number;
+            /** Variant Daily Return Rate */
+            variant_daily_return_rate: number;
             /** Variant Nav */
             variant_nav: number;
         };
@@ -10752,8 +10747,8 @@ export interface components {
          * @description Top drawdown episode breakdown.
          */
         DrawdownAnatomyResponse: {
-            /** Depth Pct */
-            depth_pct: number;
+            /** Depth Rate */
+            depth_rate: number;
             /** Peak Date */
             peak_date: string;
             /** Rank */
@@ -10839,13 +10834,13 @@ export interface components {
             side: "buy" | "sell";
             /** Spread Bps */
             spread_bps: number | null;
+            /** Ticker */
+            ticker: string;
             /**
              * Trade Date
              * Format: date
              */
             trade_date: string;
-            /** Ts Code */
-            ts_code: string;
         };
         /**
          * DropOneContributionResponse
@@ -11086,14 +11081,14 @@ export interface components {
              * @enum {string}
              */
             asset_class_group: "broad_index" | "sector_theme" | "dividend" | "bond" | "gold_commodity" | "cross_border_qdii";
+            /** Change Rate */
+            change_rate?: number | null;
             /** Close */
             close?: number | null;
             /** Instrument Id */
             instrument_id: number;
             /** Lagged Premium Rate */
             lagged_premium_rate?: number | null;
-            /** Limit Pct */
-            limit_pct?: number | null;
             /** Name */
             name: string;
             /** Nav As Of Date */
@@ -11104,8 +11099,8 @@ export interface components {
             nav_premium_rate?: number | null;
             /** Net Flow 5D Cny */
             net_flow_5d_cny?: number | null;
-            /** Pct Change */
-            pct_change?: number | null;
+            /** Price Limit Rate */
+            price_limit_rate?: number | null;
             /** Raw Etf Category */
             raw_etf_category?: string | null;
             /** Return 20D */
@@ -11122,10 +11117,10 @@ export interface components {
             share_change_5d?: number | null;
             /** Slope R2 20D */
             slope_r2_20d?: number | null;
+            /** Ticker */
+            ticker: string;
             /** Trade Date */
             trade_date?: string | null;
-            /** Ts Code */
-            ts_code: string;
             /** Vol 20D */
             vol_20d?: number | null;
         };
@@ -11147,14 +11142,14 @@ export interface components {
          * @description PIT-bound NAV versus benchmark total-return evaluation.
          */
         ETFTrackingResponse: {
-            /** Benchmark Id */
-            benchmark_id?: string | null;
+            /** Benchmark Code */
+            benchmark_code?: string | null;
             /** Calendar Snapshot Ids */
             calendar_snapshot_ids: string[];
             /** Currency */
             currency?: string | null;
-            /** End */
-            end?: string | null;
+            /** End Date */
+            end_date?: string | null;
             /** Method */
             method: string;
             /** Reason */
@@ -11163,14 +11158,14 @@ export interface components {
             sample_count: number;
             /** Source Snapshot Id */
             source_snapshot_id?: string | null;
-            /** Start */
-            start?: string | null;
+            /** Start Date */
+            start_date?: string | null;
             /** Status */
             status: string;
-            /** Tracking Deviation Pct */
-            tracking_deviation_pct?: number | null;
-            /** Tracking Error Pct */
-            tracking_error_pct?: number | null;
+            /** Tracking Deviation Rate */
+            tracking_deviation_rate?: number | null;
+            /** Tracking Error Rate */
+            tracking_error_rate?: number | null;
         };
         /**
          * EarningsEventResponse
@@ -11289,10 +11284,10 @@ export interface components {
             nav_date: string;
         };
         /**
-         * EtfNavQuery
+         * EtfNavRequest
          * @description ETF 净值查询参数模型.
          */
-        EtfNavQuery: {
+        EtfNavRequest: {
             /**
              * As Of Date
              * @description 可选 QueryClock 观察日 (与 phase 成对提供, 启用 PIT 截断)
@@ -11436,10 +11431,10 @@ export interface components {
             total_gap_return: number;
         };
         /**
-         * ExecutionAssumptionsBlockBody
+         * ExecutionAssumptionsBlockRequest
          * @description Block 5 · Execution Assumptions request payload.
          */
-        ExecutionAssumptionsBlockBody: {
+        ExecutionAssumptionsBlockRequest: {
             /**
              * Base Slippage Bps
              * @default 2
@@ -11522,14 +11517,14 @@ export interface components {
             market_value: number;
             /** Position Count */
             position_count: number;
-            /** Weight Pct */
-            weight_pct: number;
+            /** Weight */
+            weight: number;
         };
         /**
-         * ExternalAlphaSignalRegisterRequestBody
+         * ExternalAlphaSignalRegisterRequest
          * @description Register a local PIT-validated Parquet/CSV external alpha signal table.
          */
-        ExternalAlphaSignalRegisterRequestBody: {
+        ExternalAlphaSignalRegisterRequest: {
             /** @default stock */
             asset_class: components["schemas"]["AssetClassParam"];
             /**
@@ -11587,10 +11582,10 @@ export interface components {
             name: string;
         };
         /**
-         * FactorCombineRequestBody
+         * FactorCombineRequest
          * @description Request to combine 2-6 factors with Drop-One marginal attribution.
          */
-        FactorCombineRequestBody: {
+        FactorCombineRequest: {
             /** As Of Date */
             as_of_date?: string | null;
             /** @default stock */
@@ -11684,10 +11679,10 @@ export interface components {
             n_dates: number;
         };
         /**
-         * FactorCorrelationRequestBody
+         * FactorCorrelationRequest
          * @description Request to compute pairwise Spearman factor correlation matrix.
          */
-        FactorCorrelationRequestBody: {
+        FactorCorrelationRequest: {
             /** As Of Date */
             as_of_date?: string | null;
             /** @default stock */
@@ -11743,10 +11738,10 @@ export interface components {
             };
         };
         /**
-         * FactorEvaluateRequestBody
+         * FactorEvaluateRequest
          * @description Request to evaluate a DSL factor expression strictly in memory.
          */
-        FactorEvaluateRequestBody: {
+        FactorEvaluateRequest: {
             /** As Of Date */
             as_of_date?: string | null;
             /** @default stock */
@@ -12197,10 +12192,10 @@ export interface components {
             r_squared_avg: number;
         };
         /**
-         * FastScreenRequestBody
+         * FastScreenRequest
          * @description Track 1 vectorized fast-screen request.
          */
-        FastScreenRequestBody: {
+        FastScreenRequest: {
             /** As Of Date */
             as_of_date?: string | null;
             /** @default stock */
@@ -12285,21 +12280,21 @@ export interface components {
         FastScreenResponse: {
             /** Adv Capped Orders */
             adv_capped_orders: number;
-            /** Annual Return Pct */
-            annual_return_pct: number;
-            /** Annual Volatility Pct */
-            annual_volatility_pct: number;
+            /** Annual Return Rate */
+            annual_return_rate: number;
+            /** Annual Volatility Rate */
+            annual_volatility_rate: number;
             /** Blocked Orders */
             blocked_orders: number;
             /** Calmar */
             calmar: number;
-            /** Cost Drag Pct */
-            cost_drag_pct: number;
+            /** Cost Drag Rate */
+            cost_drag_rate: number;
             dsr: components["schemas"]["DeflatedSharpeResponse"];
             /** Elapsed Ms */
             elapsed_ms: number;
-            /** Max Drawdown Pct */
-            max_drawdown_pct: number;
+            /** Max Drawdown Rate */
+            max_drawdown_rate: number;
             /** Nav Series */
             nav_series: [
                 string,
@@ -12312,8 +12307,8 @@ export interface components {
             tearsheet: components["schemas"]["TearsheetAnalyticsResponse"];
             /** Total Fees */
             total_fees: number;
-            /** Total Return Pct */
-            total_return_pct: number;
+            /** Total Return Rate */
+            total_return_rate: number;
             /** Total Slippage */
             total_slippage: number;
             /** Total Turnover */
@@ -12474,10 +12469,10 @@ export interface components {
             spot_close?: number | null;
             /** Spot Index Code */
             spot_index_code: string;
+            /** Ticker */
+            ticker: string;
             /** Trade Date */
             trade_date: string;
-            /** Ts Code */
-            ts_code: string;
         };
         /**
          * FuturesBasisPointResponse
@@ -12520,10 +12515,10 @@ export interface components {
             sentiment_series?: components["schemas"]["LimitSentimentPointResponse"][];
         };
         /**
-         * GenerateNettedSignalsBody
+         * GenerateNettedSignalsRequest
          * @description Request body for generating cross-strategy netted signals.
          */
-        GenerateNettedSignalsBody: {
+        GenerateNettedSignalsRequest: {
             /**
              * Persist
              * @default true
@@ -12988,18 +12983,10 @@ export interface components {
          */
         ImpactModel: "none" | "volume_share" | "square_root";
         /**
-         * ImportLegacyWatchlistBody
-         * @description Payload for idempotent browser ``localStorage`` -> SQLite migration.
-         */
-        ImportLegacyWatchlistBody: {
-            /** Items */
-            items?: components["schemas"]["ImportLegacyWatchlistItemBody"][];
-        };
-        /**
-         * ImportLegacyWatchlistItemBody
+         * ImportLegacyWatchlistItemRequest
          * @description One browser ``localStorage`` watchlist item for idempotent migration.
          */
-        ImportLegacyWatchlistItemBody: {
+        ImportLegacyWatchlistItemRequest: {
             /** Instrument Id */
             instrument_id: number;
             /**
@@ -13025,6 +13012,14 @@ export interface components {
             thesis: string;
         };
         /**
+         * ImportLegacyWatchlistRequest
+         * @description Payload for idempotent browser ``localStorage`` -> SQLite migration.
+         */
+        ImportLegacyWatchlistRequest: {
+            /** Items */
+            items?: components["schemas"]["ImportLegacyWatchlistItemRequest"][];
+        };
+        /**
          * ImportLegacyWatchlistResponse
          * @description Receipt of idempotent legacy watchlist import.
          */
@@ -13037,10 +13032,10 @@ export interface components {
             skipped_count: number;
         };
         /**
-         * ImportManualCsvBody
+         * ImportManualCsvRequest
          * @description Idempotent broker statement CSV/TSV/Tonghuashun import request.
          */
-        ImportManualCsvBody: {
+        ImportManualCsvRequest: {
             /**
              * Actor
              * @default csv-import
@@ -13115,7 +13110,7 @@ export interface components {
             value: number;
         };
         /**
-         * IndicatorQuery
+         * IndicatorRequest
          * @description 宏观指标查询参数模型.
          *
          *     Attributes:
@@ -13125,7 +13120,7 @@ export interface components {
          *         category: 类别过滤 (可选)
          *         frequency: 频率过滤 (可选)
          */
-        IndicatorQuery: {
+        IndicatorRequest: {
             /**
              * Allow Experimental Data
              * @description 显式允许 experimental 数据集进入研究态查询
@@ -13174,7 +13169,7 @@ export interface components {
             window?: number | null;
         };
         /**
-         * IndicatorSeriesQuery
+         * IndicatorSeriesRequest
          * @description 指标叠加序列查询参数模型.
          *
          *     Attributes:
@@ -13186,7 +13181,7 @@ export interface components {
          *         ma_windows: MA 窗口列表 (可选, 默认 [5, 20, 60])
          *         indicators: 请求的叠加类别, 取值 ma/donchian/macd/rsi/atr
          */
-        IndicatorSeriesQuery: {
+        IndicatorSeriesRequest: {
             /**
              * @description 复权类型
              * @default none
@@ -13261,12 +13256,12 @@ export interface components {
             industry: string;
             /** Post Buy Value */
             post_buy_value: string;
-            /** Post Buy Weight Pct */
-            post_buy_weight_pct: string;
+            /** Post Buy Weight */
+            post_buy_weight: string;
             /** Pre Buy Value */
             pre_buy_value: string;
-            /** Pre Buy Weight Pct */
-            pre_buy_weight_pct: string;
+            /** Pre Buy Weight */
+            pre_buy_weight: string;
         };
         /**
          * IndustryExposureDeltaResponse
@@ -13303,6 +13298,8 @@ export interface components {
             adj_status?: string | null;
             /** Amount */
             amount?: number | null;
+            /** Change Rate */
+            change_rate?: number | null;
             /** Circ Mv */
             circ_mv?: number | null;
             /** Close */
@@ -13317,8 +13314,6 @@ export interface components {
             instrument_id: number;
             /** Name */
             name: string;
-            /** Pct Change */
-            pct_change?: number | null;
             /** Pre Close */
             pre_close?: number | null;
             /**
@@ -13326,8 +13321,8 @@ export interface components {
              * @enum {string}
              */
             status: "active" | "suspended" | "unclassified" | "missing_quote" | "flat_zero";
-            /** Ts Code */
-            ts_code: string;
+            /** Ticker */
+            ticker: string;
         };
         /**
          * IndustryHeatmapGroupResponse
@@ -13358,8 +13353,8 @@ export interface components {
             total_circ_mv: number;
             /** Up Count */
             up_count: number;
-            /** Weighted Pct Change */
-            weighted_pct_change?: number | null;
+            /** Weighted Change Rate */
+            weighted_change_rate?: number | null;
         };
         /**
          * IndustryHeatmapResponse
@@ -13504,9 +13499,9 @@ export interface components {
             is_suspended: boolean;
             /** Name */
             name: string;
+            /** Ticker */
+            ticker: string;
             today_plan_object: components["schemas"]["DualContextTodayPlanResponse"] | null;
-            /** Ts Code */
-            ts_code: string;
         };
         /**
          * InstrumentObservationListResponse
@@ -13577,8 +13572,6 @@ export interface components {
             latest_close?: number | null;
             /** Latest Trade Date */
             latest_trade_date?: string | null;
-            /** Limit Pct */
-            limit_pct?: number | null;
             /** Name */
             name: string;
             /** Nav As Of Date */
@@ -13589,6 +13582,8 @@ export interface components {
             nav_premium_rate?: number | null;
             /** Open Dq Anomalies */
             open_dq_anomalies?: components["schemas"]["InstrumentDQAnomalyResponse"][];
+            /** Price Limit Rate */
+            price_limit_rate?: number | null;
             /** Quarantine Reasons */
             quarantine_reasons?: string[];
             /** Repurchase Events */
@@ -13606,8 +13601,6 @@ export interface components {
             share_float_events?: components["schemas"]["ShareFloatEventResponse"][];
             /** Ticker */
             ticker: string;
-            /** Ts Code */
-            ts_code: string;
             /** Window Days */
             window_days: number;
         };
@@ -13698,8 +13691,8 @@ export interface components {
             /** Source */
             source: string;
             structure_events?: components["schemas"]["IntradayStructureEventsResponse"] | null;
-            /** Ts Code */
-            ts_code: string;
+            /** Ticker */
+            ticker: string;
             /** Vwap Bands */
             vwap_bands?: components["schemas"]["VwapBandPointResponse"][];
         };
@@ -13827,14 +13820,14 @@ export interface components {
             as_of_date?: string | null;
             /** Avg Overnight Gap Bps */
             avg_overnight_gap_bps?: number | null;
-            /** Avg T0 Lockin Mae Pct */
-            avg_t0_lockin_mae_pct?: number | null;
             /** Avg T0 Lockin Mae R */
             avg_t0_lockin_mae_r?: number | null;
-            /** Avg T0 Lockin Mfe Pct */
-            avg_t0_lockin_mfe_pct?: number | null;
+            /** Avg T0 Lockin Mae Rate */
+            avg_t0_lockin_mae_rate?: number | null;
             /** Avg T0 Lockin Mfe R */
             avg_t0_lockin_mfe_r?: number | null;
+            /** Avg T0 Lockin Mfe Rate */
+            avg_t0_lockin_mfe_rate?: number | null;
             /** Avg Timing Vs Open Bps */
             avg_timing_vs_open_bps?: number | null;
             /** Degraded Trade Count */
@@ -13922,10 +13915,10 @@ export interface components {
             /** Name */
             name: string;
             profile: components["schemas"]["SessionVolumeProfileResponse"];
+            /** Ticker */
+            ticker: string;
             /** Trade Date */
             trade_date: string;
-            /** Ts Code */
-            ts_code: string;
         };
         /**
          * IssuerNoticeResponse
@@ -14026,8 +14019,8 @@ export interface components {
             netted_total_return: number;
             /** Netting Alpha Bps */
             netting_alpha_bps: number;
-            /** Netting Efficiency Pct */
-            netting_efficiency_pct: number;
+            /** Netting Efficiency Ratio */
+            netting_efficiency_ratio: number;
             /** Realized Hedged Beta */
             realized_hedged_beta?: number | null;
             /** Realized Netting Savings Cny */
@@ -14080,8 +14073,8 @@ export interface components {
             /** Shortfall Amount */
             shortfall_amount: number;
             side: components["schemas"]["SignalPlanSideLiteral"];
-            /** Ts Code */
-            ts_code: string;
+            /** Ticker */
+            ticker: string;
         };
         /**
          * LedgerRevisionResponse
@@ -14212,8 +14205,8 @@ export interface components {
             frozen: boolean;
             /** Open Amount Cny */
             open_amount_cny?: number | null;
-            /** Open Change Pct */
-            open_change_pct?: number | null;
+            /** Open Change Rate */
+            open_change_rate?: number | null;
             /** Open Price */
             open_price?: number | null;
             /** Open Volume Shares */
@@ -14237,8 +14230,8 @@ export interface components {
             bid_depth_5_cny: number;
             /** Buy Levels */
             buy_levels?: components["schemas"]["DepthLevelResponse"][];
-            /** Change Pct */
-            change_pct?: number | null;
+            /** Change Rate */
+            change_rate?: number | null;
             /** Fetched At */
             fetched_at: string;
             /** Instrument Id */
@@ -14261,8 +14254,8 @@ export interface components {
             sell_levels?: components["schemas"]["DepthLevelResponse"][];
             /** Spread Bps */
             spread_bps?: number | null;
-            /** Ts Code */
-            ts_code: string;
+            /** Ticker */
+            ticker: string;
             /** Volume Comparison Points */
             volume_comparison_points?: components["schemas"]["VolumeComparisonPointResponse"][];
             /** Volume Ratio */
@@ -14353,8 +14346,8 @@ export interface components {
         LiveQuoteItemResponse: {
             /** Amount Cny */
             amount_cny: number;
-            /** Change Pct */
-            change_pct?: number | null;
+            /** Change Rate */
+            change_rate?: number | null;
             /** Fetched At */
             fetched_at: string;
             /** High Price */
@@ -14381,8 +14374,8 @@ export interface components {
             outer_disc_shares: number;
             /** Pre Close */
             pre_close: number;
-            /** Ts Code */
-            ts_code: string;
+            /** Ticker */
+            ticker: string;
             /** Volume Shares */
             volume_shares: number;
         };
@@ -14419,10 +14412,10 @@ export interface components {
             short_circuited: boolean;
         };
         /**
-         * LockBlindReplayBody
+         * LockBlindReplayRequest
          * @description Lock final blind replay decision at ``decision_step`` and reveal outcome.
          */
-        LockBlindReplayBody: {
+        LockBlindReplayRequest: {
             action: components["schemas"]["BlindReplayActionLiteral"];
             /** Decision Step */
             decision_step: number;
@@ -14500,12 +14493,12 @@ export interface components {
         MacroStressShockTierResponse: {
             /** Estimated Pnl Cny */
             estimated_pnl_cny: number;
-            /** Estimated Return Pct */
-            estimated_return_pct: number;
+            /** Estimated Return Rate */
+            estimated_return_rate: number;
             /** Label */
             label: string;
-            /** Market Shock Pct */
-            market_shock_pct: number;
+            /** Market Shock Rate */
+            market_shock_rate: number;
             /** Tier Id */
             tier_id: string;
         };
@@ -14566,10 +14559,10 @@ export interface components {
         /** @enum {string} */
         ManualBusinessEventType: "opening_cash" | "opening_position" | "buy" | "sell" | "deposit" | "withdrawal" | "fee" | "tax" | "interest" | "dividend" | "transfer_in" | "transfer_out" | "split" | "merge" | "other_corporate_action";
         /**
-         * ManualEventBody
+         * ManualEventRequest
          * @description One business event; control events use dedicated endpoints.
          */
-        ManualEventBody: {
+        ManualEventRequest: {
             /** Actor */
             actor: string;
             /**
@@ -14845,10 +14838,10 @@ export interface components {
             week?: components["schemas"]["MarketChartWeekResponse"] | null;
         };
         /**
-         * MarketChartQuery
+         * MarketChartRequest
          * @description Chart read under an explicit historical cutoff or the server clock.
          */
-        MarketChartQuery: {
+        MarketChartRequest: {
             /** @default none */
             adjustment: components["schemas"]["Adjustment"];
             /**
@@ -15291,10 +15284,10 @@ export interface components {
             year: number;
         };
         /**
-         * MonthlyReturnPointBody
+         * MonthlyReturnPointRequest
          * @description One monthly quantile return observation for concentration ablation.
          */
-        MonthlyReturnPointBody: {
+        MonthlyReturnPointRequest: {
             /** Benchmark Return */
             benchmark_return?: number | null;
             /** Month */
@@ -15319,8 +15312,8 @@ export interface components {
             };
             /** Year */
             year: number;
-            /** Ytd Pct */
-            ytd_pct: number;
+            /** Ytd Rate */
+            ytd_rate: number;
         };
         /**
          * MutuallyExclusiveScenarioLegResponse
@@ -15388,8 +15381,8 @@ export interface components {
             signal_id: string;
             /** Target Weight */
             target_weight: number;
-            /** Ts Code */
-            ts_code: string;
+            /** Ticker */
+            ticker: string;
         };
         /**
          * NettedSymbolDetailResponse
@@ -15422,8 +15415,8 @@ export interface components {
             saved_turnover_weight: number;
             /** Target Net Weight */
             target_net_weight: number;
-            /** Ts Code */
-            ts_code: string;
+            /** Ticker */
+            ticker: string;
         };
         /** @enum {string} */
         NeutralizationModeParam: "none" | "industry_size" | "cne6_lite";
@@ -15474,7 +15467,7 @@ export interface components {
              * Screener Sources
              * @default []
              */
-            screener_sources: components["schemas"]["NextDayPlanScreenerSourceBody"][];
+            screener_sources: components["schemas"]["NextDayPlanScreenerSourceRequest"][];
             /** Signal Id */
             signal_id?: string | null;
             /** Source Judgment Id */
@@ -15490,10 +15483,10 @@ export interface components {
             tags: string[];
         };
         /**
-         * NextDayPlanScreenerSourceBody
+         * NextDayPlanScreenerSourceRequest
          * @description One screener change source cited by a next-day plan.
          */
-        NextDayPlanScreenerSourceBody: {
+        NextDayPlanScreenerSourceRequest: {
             /**
              * Change Kind
              * @default matched
@@ -15645,11 +15638,11 @@ export interface components {
             volume: number;
         };
         /**
-         * OperatePaperOrderBody
+         * OperatePaperOrderRequest
          * @description Complete deterministic order, market, rule, and assumption input.
          */
-        OperatePaperOrderBody: {
-            assumption: components["schemas"]["PaperFillAssumptionBody"];
+        OperatePaperOrderRequest: {
+            assumption: components["schemas"]["PaperFillAssumptionRequest"];
             /**
              * Decision At
              * Format: date-time
@@ -15664,7 +15657,7 @@ export interface components {
             idempotency_key: string;
             /** Instrument Id */
             instrument_id: number;
-            market: components["schemas"]["PaperMarketSnapshotBody"];
+            market: components["schemas"]["PaperMarketSnapshotRequest"];
             /** Order Id */
             order_id: string;
             /**
@@ -15676,7 +15669,7 @@ export interface components {
             price?: number | null;
             /** Quantity */
             quantity: number;
-            rules: components["schemas"]["PaperInstrumentRulesBody"];
+            rules: components["schemas"]["PaperInstrumentRulesRequest"];
             /**
              * Settlement Date
              * Format: date
@@ -15712,6 +15705,80 @@ export interface components {
             signature: string;
         };
         /**
+         * OrderDraftBatchItem
+         * @description Typed non-ledger order draft batch line item.
+         */
+        "OrderDraftBatchItem-Input": {
+            /** Booked Shares */
+            booked_shares?: number | null;
+            /** Confirmed Pending Price */
+            confirmed_pending_price?: number | string | null;
+            /** Confirmed Pending Shares */
+            confirmed_pending_shares?: number | null;
+            /** Draft Leg Price */
+            draft_leg_price?: number | string | null;
+            /** Draft Leg Shares */
+            draft_leg_shares?: number | null;
+            /** Industry */
+            industry?: string | null;
+            /** Instrument Id */
+            instrument_id?: number | null;
+            /** Name */
+            name?: string | null;
+            /** Plan Id */
+            plan_id?: string | null;
+            /** Plan Price */
+            plan_price?: number | string | null;
+            /** Planned Shares */
+            planned_shares?: number | null;
+            /** Remaining Unconfirmed Shares */
+            remaining_unconfirmed_shares?: number | null;
+            /** Shares */
+            shares?: number | null;
+            side?: components["schemas"]["SignalPlanSideLiteral"] | null;
+            /** Stop Price */
+            stop_price?: number | string | null;
+            /** Ticker */
+            ticker?: string | null;
+        };
+        /**
+         * OrderDraftBatchItem
+         * @description Typed non-ledger order draft batch line item.
+         */
+        "OrderDraftBatchItem-Output": {
+            /** Booked Shares */
+            booked_shares?: number | null;
+            /** Confirmed Pending Price */
+            confirmed_pending_price?: string | null;
+            /** Confirmed Pending Shares */
+            confirmed_pending_shares?: number | null;
+            /** Draft Leg Price */
+            draft_leg_price?: string | null;
+            /** Draft Leg Shares */
+            draft_leg_shares?: number | null;
+            /** Industry */
+            industry?: string | null;
+            /** Instrument Id */
+            instrument_id?: number | null;
+            /** Name */
+            name?: string | null;
+            /** Plan Id */
+            plan_id?: string | null;
+            /** Plan Price */
+            plan_price?: string | null;
+            /** Planned Shares */
+            planned_shares?: number | null;
+            /** Remaining Unconfirmed Shares */
+            remaining_unconfirmed_shares?: number | null;
+            /** Shares */
+            shares?: number | null;
+            side?: components["schemas"]["SignalPlanSideLiteral"] | null;
+            /** Stop Price */
+            stop_price?: string | null;
+            /** Ticker */
+            ticker?: string | null;
+        };
+        /**
          * OrderDraftBatchListResponse
          * @description List of saved non-ledger order draft batches.
          */
@@ -15728,19 +15795,14 @@ export interface components {
             account_id: string;
             /** Batch Id */
             batch_id: string;
-            /** Cash Summary */
-            cash_summary: {
-                [key: string]: unknown;
-            };
+            cash_summary: components["schemas"]["OrderDraftCashSummary-Output"];
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
             /** Items */
-            items: {
-                [key: string]: unknown;
-            }[];
+            items: components["schemas"]["OrderDraftBatchItem-Output"][];
             /** Signal Date */
             signal_date: string;
             /**
@@ -15748,6 +15810,50 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /**
+         * OrderDraftCashSummary
+         * @description Typed non-ledger batch cash simulation summary.
+         */
+        "OrderDraftCashSummary-Input": {
+            /** Baseline Confirmed Cash */
+            baseline_confirmed_cash?: number | string | null;
+            /** Conflict Count */
+            conflict_count?: number | null;
+            /** Full Batch Cash */
+            full_batch_cash?: number | string | null;
+            /** Full Batch Is Shortfall */
+            full_batch_is_shortfall?: boolean | null;
+            /** Full Batch Shortfall Amount */
+            full_batch_shortfall_amount?: number | string | null;
+            /** Starting Cash */
+            starting_cash?: number | string | null;
+            /** Stress Status */
+            stress_status?: "uncomputed" | null;
+            /** Var Status */
+            var_status?: "uncomputed" | null;
+        };
+        /**
+         * OrderDraftCashSummary
+         * @description Typed non-ledger batch cash simulation summary.
+         */
+        "OrderDraftCashSummary-Output": {
+            /** Baseline Confirmed Cash */
+            baseline_confirmed_cash?: string | null;
+            /** Conflict Count */
+            conflict_count?: number | null;
+            /** Full Batch Cash */
+            full_batch_cash?: string | null;
+            /** Full Batch Is Shortfall */
+            full_batch_is_shortfall?: boolean | null;
+            /** Full Batch Shortfall Amount */
+            full_batch_shortfall_amount?: string | null;
+            /** Starting Cash */
+            starting_cash?: string | null;
+            /** Stress Status */
+            stress_status?: "uncomputed" | null;
+            /** Var Status */
+            var_status?: "uncomputed" | null;
         };
         /**
          * PaginationResponse
@@ -15930,10 +16036,10 @@ export interface components {
             status: "created" | "replayed";
         };
         /**
-         * PaperAutoFollowBody
+         * PaperAutoFollowRequest
          * @description Configure mechanical auto-follow binding for one PAPER account.
          */
-        PaperAutoFollowBody: {
+        PaperAutoFollowRequest: {
             /** Auto Follow */
             auto_follow: boolean;
             /**
@@ -15976,10 +16082,10 @@ export interface components {
             updated_at: string | null;
         };
         /**
-         * PaperAutoFollowRunBody
+         * PaperAutoFollowRunRequest
          * @description Trigger mechanical auto-follow execution for one PAPER account on a date.
          */
-        PaperAutoFollowRunBody: {
+        PaperAutoFollowRunRequest: {
             /**
              * Trade Date
              * Format: date
@@ -16047,10 +16153,10 @@ export interface components {
             status: "created" | "replayed";
         };
         /**
-         * PaperFillAssumptionBody
+         * PaperFillAssumptionRequest
          * @description Versioned price and slippage policy.
          */
-        PaperFillAssumptionBody: {
+        PaperFillAssumptionRequest: {
             /** Assumption Id */
             assumption_id: string;
             /**
@@ -16157,10 +16263,10 @@ export interface components {
             valuation_policy_version: string;
         };
         /**
-         * PaperInstrumentRulesBody
+         * PaperInstrumentRulesRequest
          * @description Exact static, trading, and fee rules used for one operation.
          */
-        PaperInstrumentRulesBody: {
+        PaperInstrumentRulesRequest: {
             /** Asset Class */
             asset_class: string;
             /** Board Segment */
@@ -16201,10 +16307,10 @@ export interface components {
             /** Order Types Supported */
             order_types_supported?: ("market" | "limit")[];
             /**
-             * Price Limit Pct
+             * Price Limit Rate
              * @default 0.1
              */
-            price_limit_pct: number | null;
+            price_limit_rate: number | null;
             /** Settlement Cycle */
             settlement_cycle: number;
             /** Stamp Duty Rate */
@@ -16275,10 +16381,10 @@ export interface components {
             trade_date: string;
         };
         /**
-         * PaperMarketSnapshotBody
+         * PaperMarketSnapshotRequest
          * @description One market payload with explicit PIT provenance.
          */
-        PaperMarketSnapshotBody: {
+        PaperMarketSnapshotRequest: {
             /** Amount */
             amount: number;
             /** Avg Volume 20D */
@@ -16553,12 +16659,12 @@ export interface components {
          * @description Single cell in a 2D parameter plateau heatmap.
          */
         ParameterSweepCellResponse: {
-            /** Annual Return Pct */
-            annual_return_pct: number;
+            /** Annual Return Rate */
+            annual_return_rate: number;
             /** Calmar */
             calmar: number;
-            /** Max Drawdown Pct */
-            max_drawdown_pct: number;
+            /** Max Drawdown Rate */
+            max_drawdown_rate: number;
             /** Nav Preview */
             nav_preview: number[];
             param_x: components["schemas"]["NumericSweepParam"];
@@ -16573,10 +16679,10 @@ export interface components {
             y_index: number;
         };
         /**
-         * ParameterSweepRequestBody
+         * ParameterSweepRequest
          * @description 2D parameter plateau heatmap sweep request.
          */
-        ParameterSweepRequestBody: {
+        ParameterSweepRequest: {
             /** As Of Date */
             as_of_date?: string | null;
             /** @default stock */
@@ -16695,24 +16801,24 @@ export interface components {
          * @description Small, immutable-file-bound request summary.
          */
         ParticipationSummaryResponse: {
-            /** End */
-            end: string | null;
+            /** End Date */
+            end_date: string | null;
             /** Identity */
             identity: string;
             /** Rows */
             rows: number;
-            /** Start */
-            start: string | null;
+            /** Start Date */
+            start_date: string | null;
             /** Statuses */
             statuses: {
                 [key: string]: number;
             };
         };
         /**
-         * PausePaperSessionBody
+         * PausePaperSessionRequest
          * @description Pause a running paper session.
          */
-        PausePaperSessionBody: {
+        PausePaperSessionRequest: {
             /** Idempotency Key */
             idempotency_key: string;
             /** Reason */
@@ -16747,8 +16853,8 @@ export interface components {
             status: "confirmed_deviation" | "waiting_as_planned" | "unlinked_record";
             /** Status Note */
             status_note: string;
-            /** Ts Code */
-            ts_code?: string | null;
+            /** Ticker */
+            ticker?: string | null;
         };
         /**
          * PledgeProfileResponse
@@ -16903,10 +17009,10 @@ export interface components {
             portfolio_weighted_avg_days: number | null;
         };
         /**
-         * PortfolioMemberBody
+         * PortfolioMemberRequest
          * @description Single member strategy entry when creating or updating a portfolio.
          */
-        PortfolioMemberBody: {
+        PortfolioMemberRequest: {
             /**
              * Enabled
              * @default true
@@ -16969,15 +17075,15 @@ export interface components {
              * @enum {string}
              */
             account_state: "missing_account" | "empty_positions" | "insufficient_history" | "ready";
-            /** Annualized Volatility Pct */
-            annualized_volatility_pct: number | null;
+            /** Annualized Volatility Rate */
+            annualized_volatility_rate: number | null;
             /**
              * As Of Date
              * Format: date
              */
             as_of_date: string;
-            /** Cash Weight Pct */
-            cash_weight_pct: number | null;
+            /** Cash Weight */
+            cash_weight: number | null;
             correlation_matrix_120d?: components["schemas"]["HoldingsCorrelationMatrixResponse"] | null;
             /**
              * Crowding Alerts
@@ -16994,12 +17100,12 @@ export interface components {
             liquidity_days_to_liquidate?: components["schemas"]["PortfolioLiquiditySummaryResponse"] | null;
             /** Market Cap Exposures */
             market_cap_exposures: components["schemas"]["ExposureBarItemResponse"][];
-            /** Max Drawdown Pct */
-            max_drawdown_pct: number | null;
+            /** Max Drawdown Rate */
+            max_drawdown_rate: number | null;
             /** Position Count */
             position_count: number;
-            /** Realized Account Max Drawdown */
-            realized_account_max_drawdown: number | null;
+            /** Realized Account Max Drawdown Rate */
+            realized_account_max_drawdown_rate: number | null;
             /** Realized Account Observation Days */
             realized_account_observation_days: number;
             /**
@@ -17008,16 +17114,16 @@ export interface components {
              * @constant
              */
             scenario_var_status: "uncomputed";
-            /** Top1 Weight Pct */
-            top1_weight_pct: number;
-            /** Top3 Weight Pct */
-            top3_weight_pct: number;
-            /** Top5 Weight Pct */
-            top5_weight_pct: number;
+            /** Top1 Weight */
+            top1_weight: number;
+            /** Top3 Weight */
+            top3_weight: number;
+            /** Top5 Weight */
+            top5_weight: number;
             /** Total Equity */
             total_equity: number;
-            /** Var 95 Daily Pct */
-            var_95_daily_pct: number | null;
+            /** Var 95 Daily Rate */
+            var_95_daily_rate: number | null;
         };
         /**
          * PortfolioRiskScenarioRecomputeRequest
@@ -17079,10 +17185,10 @@ export interface components {
              * @enum {string}
              */
             covariance_method_used: "cne6_lite" | "ledoit_wolf" | "insufficient_history";
-            /** Delta Annualized Volatility Pct */
-            delta_annualized_volatility_pct: number | null;
-            /** Delta Var 95 Daily Pct */
-            delta_var_95_daily_pct: number | null;
+            /** Delta Annualized Volatility Rate */
+            delta_annualized_volatility_rate: number | null;
+            /** Delta Var 95 Daily Rate */
+            delta_var_95_daily_rate: number | null;
             /** Min Covariance Eigenvalue */
             min_covariance_eigenvalue: number | null;
             /** Note */
@@ -17108,10 +17214,32 @@ export interface components {
             window_days: number;
         };
         /**
-         * PortfolioScenarioBody
+         * PortfolioScenarioPreviewResponse
+         * @description Unapplied proposed weights and their deterministic risk preview.
+         */
+        PortfolioScenarioPreviewResponse: {
+            /** Applied Constraints */
+            applied_constraints: string[];
+            /**
+             * Baseline Kind
+             * @enum {string}
+             */
+            baseline_kind: "model" | "paper" | "manual";
+            /** Data Limitations */
+            data_limitations: string[];
+            /** Data Version Ids */
+            data_version_ids: string[];
+            /** Proposed Weights */
+            proposed_weights: {
+                [key: string]: string;
+            };
+            risk: components["schemas"]["ScenarioRiskPreviewResponse"];
+        };
+        /**
+         * PortfolioScenarioRequest
          * @description Exact comparison identity plus user-owned constraints and shocks.
          */
-        PortfolioScenarioBody: {
+        PortfolioScenarioRequest: {
             /**
              * As Of
              * Format: date
@@ -17166,28 +17294,6 @@ export interface components {
             valuation_snapshot_id?: string | null;
         };
         /**
-         * PortfolioScenarioPreviewResponse
-         * @description Unapplied proposed weights and their deterministic risk preview.
-         */
-        PortfolioScenarioPreviewResponse: {
-            /** Applied Constraints */
-            applied_constraints: string[];
-            /**
-             * Baseline Kind
-             * @enum {string}
-             */
-            baseline_kind: "model" | "paper" | "manual";
-            /** Data Limitations */
-            data_limitations: string[];
-            /** Data Version Ids */
-            data_version_ids: string[];
-            /** Proposed Weights */
-            proposed_weights: {
-                [key: string]: string;
-            };
-            risk: components["schemas"]["ScenarioRiskPreviewResponse"];
-        };
-        /**
          * PortfolioSnapshotResponse
          * @description Full-replay portfolio projection at one explicit date.
          */
@@ -17225,7 +17331,7 @@ export interface components {
             valuation_complete: boolean;
         };
         /** @enum {string} */
-        PortfolioStatusDTO: "active" | "paused" | "archived";
+        PortfolioStatus: "active" | "paused" | "archived";
         /**
          * PositionReconciliationDiffResponse
          * @description Per-security reconciliation result between Ditto ledger and broker snapshot.
@@ -17268,8 +17374,8 @@ export interface components {
             name: string | null;
             /** Symbol */
             symbol: string | null;
-            /** Weight Diff Pct */
-            weight_diff_pct: number;
+            /** Weight Diff */
+            weight_diff: number;
             /** Window End Date */
             window_end_date: string;
             /** Window Start Date */
@@ -17302,8 +17408,8 @@ export interface components {
             ask_depth_5_cny: number;
             /** Atr 20 */
             atr_20?: number | null;
-            /** Auction Price Change 0920 0925 Pct */
-            auction_price_change_0920_0925_pct?: number | null;
+            /** Auction Price Change 0920 0925 Rate */
+            auction_price_change_0920_0925_rate?: number | null;
             /**
              * Auction Trend 0920 0925
              * @enum {string}
@@ -17320,8 +17426,8 @@ export interface components {
             bid_depth_5_cny: number;
             /** Gap Atr */
             gap_atr?: number | null;
-            /** Gap Pct */
-            gap_pct?: number | null;
+            /** Gap Rate */
+            gap_rate?: number | null;
             /** Instrument Id */
             instrument_id: number;
             /** Is Limit Down Blocked */
@@ -17359,8 +17465,8 @@ export interface components {
             side: "buy" | "sell";
             /** Spread Bps */
             spread_bps?: number | null;
-            /** Ts Code */
-            ts_code: string;
+            /** Ticker */
+            ticker: string;
             verdict: components["schemas"]["PrecheckVerdictLiteral"];
         };
         /**
@@ -17411,10 +17517,10 @@ export interface components {
             tight_liquidity_count: number;
         };
         /**
-         * PreTrade1RBody
+         * PreTrade1RRequest
          * @description Pre-trade 1R sizing input (Option A: 100-share / STAR 200-share floor).
          */
-        PreTrade1RBody: {
+        PreTrade1RRequest: {
             /** Account Id */
             account_id?: string | null;
             /** As Of Date */
@@ -17425,11 +17531,6 @@ export interface components {
             board?: string | null;
             /** Entry Price */
             entry_price: number | string;
-            /**
-             * Instrument Code
-             * @default
-             */
-            instrument_code: string;
             /** Instrument Id */
             instrument_id?: number | null;
             /**
@@ -17437,12 +17538,17 @@ export interface components {
              * @default 1.0
              */
             max_position_weight: number | string;
-            /** Risk Pct */
-            risk_pct: number | string;
+            /** Risk Rate */
+            risk_rate: number | string;
             /** Stop Price */
             stop_price: number | string;
             /** Target Price */
             target_price?: number | string | null;
+            /**
+             * Ticker
+             * @default
+             */
+            ticker: string;
             /** Total Capital */
             total_capital: number | string;
         };
@@ -17451,8 +17557,8 @@ export interface components {
          * @description Pre-trade 1R sizing output with A-share lot rounding and SW L1 concentration.
          */
         PreTrade1RResponse: {
-            /** Actual Risk Pct */
-            actual_risk_pct: string;
+            /** Actual Risk Rate */
+            actual_risk_rate: string;
             /** Capped By Cash */
             capped_by_cash: boolean;
             /** Capped By Weight */
@@ -17465,14 +17571,14 @@ export interface components {
             lot_step: number;
             /** Notional Amount */
             notional_amount: string;
-            /** Position Weight Pct */
-            position_weight_pct: string;
+            /** Position Weight */
+            position_weight: string;
             /** Post Buy Industry Breakdown */
             post_buy_industry_breakdown: components["schemas"]["IndustryConcentrationItemResponse"][];
-            /** Post Buy Industry Weight Pct */
-            post_buy_industry_weight_pct: string;
-            /** Pre Buy Industry Weight Pct */
-            pre_buy_industry_weight_pct: string;
+            /** Post Buy Industry Weight */
+            post_buy_industry_weight: string;
+            /** Pre Buy Industry Weight */
+            pre_buy_industry_weight: string;
             /** Raw Shares */
             raw_shares: number;
             /** Reward Risk Ratio */
@@ -17489,10 +17595,10 @@ export interface components {
         /** @enum {string} */
         PrecheckVerdictLiteral: "executable" | "chase_warning" | "tight_liquidity" | "halted_or_limit_blocked";
         /**
-         * PreviewReversalBody
+         * PreviewReversalRequest
          * @description Dry-run reversal impact request.
          */
-        PreviewReversalBody: {
+        PreviewReversalRequest: {
             /**
              * As Of
              * Format: date
@@ -17502,10 +17608,10 @@ export interface components {
             reverses_event_id: string;
         };
         /**
-         * PreviewStatementImportBody
+         * PreviewStatementImportRequest
          * @description Dry-run broker statement parsing & idempotent deduplication preview request.
          */
-        PreviewStatementImportBody: {
+        PreviewStatementImportRequest: {
             /**
              * Actor
              * @default csv-import
@@ -17569,10 +17675,10 @@ export interface components {
             inversion_gap_pp: number;
             /** Month */
             month: string;
-            /** Q4 Return Pct */
-            q4_return_pct: number;
-            /** Q5 Return Pct */
-            q5_return_pct: number;
+            /** Q4 Return Rate */
+            q4_return_rate: number;
+            /** Q5 Return Rate */
+            q5_return_rate: number;
             /** Rank Ic */
             rank_ic?: number | null;
             /** Regime */
@@ -17647,12 +17753,12 @@ export interface components {
         /** @enum {string} */
         RebalanceFreqParam: "daily" | "weekly" | "monthly";
         /** @enum {string} */
-        RebalanceSyncModeDTO: "unified" | "independent";
+        RebalanceSyncMode: "unified" | "independent";
         /**
-         * RebalanceTimingSensitivityRequestBody
+         * RebalanceTimingSensitivityRequest
          * @description 5-slot weekday rebalance-timing sensitivity request.
          */
-        RebalanceTimingSensitivityRequestBody: {
+        RebalanceTimingSensitivityRequest: {
             /** As Of Date */
             as_of_date?: string | null;
             /** @default stock */
@@ -17729,20 +17835,20 @@ export interface components {
          * @description 5-slot weekday rebalance-timing sensitivity matrix and robustness verdict.
          */
         RebalanceTimingSensitivityResponse: {
-            /** Annual Return Mean Pct */
-            annual_return_mean_pct: number;
-            /** Annual Return Range Pct */
-            annual_return_range_pct: number;
-            /** Annual Return Std Pct */
-            annual_return_std_pct: number;
+            /** Annual Return Mean Rate */
+            annual_return_mean_rate: number;
+            /** Annual Return Range Rate */
+            annual_return_range_rate: number;
+            /** Annual Return Std Rate */
+            annual_return_std_rate: number;
             /** Assessment Note */
             assessment_note: string;
             /** Best Slot Index */
             best_slot_index: number;
             /** Elapsed Ms */
             elapsed_ms: number;
-            /** Max Drawdown Worst Pct */
-            max_drawdown_worst_pct: number;
+            /** Max Drawdown Worst Rate */
+            max_drawdown_worst_rate: number;
             /** Rebalance Freq */
             rebalance_freq: string;
             /**
@@ -17772,12 +17878,12 @@ export interface components {
          * @description Single weekday/offset slot performance in the rebalance luck matrix.
          */
         RebalanceTimingSlotResponse: {
-            /** Annual Return Pct */
-            annual_return_pct: number;
+            /** Annual Return Rate */
+            annual_return_rate: number;
             /** Calmar */
             calmar: number;
-            /** Max Drawdown Pct */
-            max_drawdown_pct: number;
+            /** Max Drawdown Rate */
+            max_drawdown_rate: number;
             /** Nav Preview */
             nav_preview: number[];
             /** Rebalance Count */
@@ -17786,18 +17892,18 @@ export interface components {
             sharpe: number;
             /** Slot Index */
             slot_index: number;
-            /** Total Return Pct */
-            total_return_pct: number;
+            /** Total Return Rate */
+            total_return_rate: number;
             /** Total Turnover */
             total_turnover: number;
             /** Weekday Label */
             weekday_label: string;
         };
         /**
-         * ReconcileAccountSnapshotBody
+         * ReconcileAccountSnapshotRequest
          * @description Broker holdings & cash snapshot submitted for diffing against Ditto ledger.
          */
-        ReconcileAccountSnapshotBody: {
+        ReconcileAccountSnapshotRequest: {
             /**
              * As Of
              * Format: date
@@ -17814,10 +17920,10 @@ export interface components {
             snapshot_text?: string | null;
         };
         /**
-         * ReconcilePaperSessionBody
+         * ReconcilePaperSessionRequest
          * @description Request one exact EOD reconciliation.
          */
-        ReconcilePaperSessionBody: {
+        ReconcilePaperSessionRequest: {
             /** Idempotency Key */
             idempotency_key: string;
         };
@@ -17862,10 +17968,10 @@ export interface components {
             trade_date: string;
         };
         /**
-         * RecordSignalVetoBody
+         * RecordSignalVetoRequest
          * @description Persist user PA/ICT/Wyckoff veto decision for an active strategy signal.
          */
-        RecordSignalVetoBody: {
+        RecordSignalVetoRequest: {
             /** Account Id */
             account_id?: string | null;
             /**
@@ -17894,20 +18000,20 @@ export interface components {
             /** Strategy Id */
             strategy_id: string;
             /**
-             * Ts Code
+             * Ticker
              * @default
              */
-            ts_code: string;
+            ticker: string;
             /** Veto Reason Code */
             veto_reason_code: string;
             /** Veto Tags */
             veto_tags?: string[];
         };
         /**
-         * RecoverPaperSessionBody
+         * RecoverPaperSessionRequest
          * @description Request repair of persisted fills missing ledger markers.
          */
-        RecoverPaperSessionBody: {
+        RecoverPaperSessionRequest: {
             /** Idempotency Key */
             idempotency_key: string;
         };
@@ -17971,10 +18077,10 @@ export interface components {
             wave?: ("wave4" | "wave1" | "wave2" | "wave3" | "weekly" | "monthly") | null;
         };
         /**
-         * RegimeExitBlockBody
+         * RegimeExitBlockRequest
          * @description Block 3 · Regime & Exit Overlay request payload.
          */
-        RegimeExitBlockBody: {
+        RegimeExitBlockRequest: {
             /**
              * April Small Cap Empty
              * @default false
@@ -17982,8 +18088,8 @@ export interface components {
             april_small_cap_empty: boolean;
             /** Benchmark Ma Window */
             benchmark_ma_window?: number | null;
-            /** Breadth Min Pct */
-            breadth_min_pct?: number | null;
+            /** Breadth Min Ratio */
+            breadth_min_ratio?: number | null;
             /** Defensive Asset Instrument Id */
             defensive_asset_instrument_id?: number | null;
             /**
@@ -18000,8 +18106,8 @@ export interface components {
              * @enum {string}
              */
             trailing_stop_mode: "none" | "hwm_pct" | "atr_multiple";
-            /** Trailing Stop Pct */
-            trailing_stop_pct?: number | null;
+            /** Trailing Stop Rate */
+            trailing_stop_rate?: number | null;
             /** Trailing Stop Value */
             trailing_stop_value?: number | null;
         };
@@ -18014,8 +18120,8 @@ export interface components {
             april_small_cap_empty: boolean;
             /** Benchmark Ma Window */
             benchmark_ma_window: number | null;
-            /** Breadth Min Pct */
-            breadth_min_pct: number | null;
+            /** Breadth Min Ratio */
+            breadth_min_ratio: number | null;
             /** Defensive Asset Instrument Id */
             defensive_asset_instrument_id?: number | null;
             /**
@@ -18031,8 +18137,8 @@ export interface components {
              * @enum {string}
              */
             trailing_stop_mode: "none" | "hwm_pct" | "atr_multiple";
-            /** Trailing Stop Pct */
-            trailing_stop_pct: number | null;
+            /** Trailing Stop Rate */
+            trailing_stop_rate: number | null;
             /** Trailing Stop Value */
             trailing_stop_value?: number | null;
         };
@@ -18057,20 +18163,20 @@ export interface components {
          * @description Market regime performance slice.
          */
         RegimePerformanceRowResponse: {
-            /** Annual Return Pct */
-            annual_return_pct: number;
-            /** Annual Volatility Pct */
-            annual_volatility_pct: number;
+            /** Annual Return Rate */
+            annual_return_rate: number;
+            /** Annual Volatility Rate */
+            annual_volatility_rate: number;
             /** Days */
             days: number;
-            /** Max Drawdown Pct */
-            max_drawdown_pct: number;
+            /** Max Drawdown Rate */
+            max_drawdown_rate: number;
             /** Regime */
             regime: string;
             /** Sharpe */
             sharpe: number;
-            /** Win Rate Pct */
-            win_rate_pct: number;
+            /** Win Rate */
+            win_rate: number;
         };
         /**
          * RelativeVolumePointResponse
@@ -18090,10 +18196,10 @@ export interface components {
             volume: number;
         };
         /**
-         * RenameManualAccountBody
+         * RenameManualAccountRequest
          * @description Update the display name of an existing MANUAL account.
          */
-        RenameManualAccountBody: {
+        RenameManualAccountRequest: {
             /** Name */
             name: string;
         };
@@ -18200,10 +18306,8 @@ export interface components {
             checked_at: string | null;
             /** Cost Bps */
             cost_bps: number;
-            /** Date End */
-            date_end: string;
-            /** Date Start */
-            date_start: string;
+            /** End Date */
+            end_date: string;
             /** Formula */
             formula: string;
             /** Observation Months */
@@ -18218,6 +18322,8 @@ export interface components {
             /** Regime Highlight */
             regime_highlight: string | null;
             scope_evaluation?: components["schemas"]["StudyValidationScopeEvaluationResponse"] | null;
+            /** Start Date */
+            start_date: string;
             /** Study Id */
             study_id: string;
             /** Trial Max Weight */
@@ -18322,10 +18428,10 @@ export interface components {
             reverses_event_id: string;
         };
         /**
-         * ReverseManualEventBody
+         * ReverseManualEventRequest
          * @description Append a zero-effect control event reversing one prior event.
          */
-        ReverseManualEventBody: {
+        ReverseManualEventRequest: {
             /** Actor */
             actor: string;
             /** Idempotency Key */
@@ -18516,8 +18622,8 @@ export interface components {
         RollingMetricPointResponse: {
             /** Rolling Beta 60D */
             rolling_beta_60d?: number | null;
-            /** Rolling Excess 60D Pct */
-            rolling_excess_60d_pct?: number | null;
+            /** Rolling Excess 60D Rate */
+            rolling_excess_60d_rate?: number | null;
             /** Rolling Sharpe 120D */
             rolling_sharpe_120d?: number | null;
             /** Rolling Sharpe 60D */
@@ -18716,10 +18822,10 @@ export interface components {
             total_days: number;
         };
         /**
-         * RunScreenerV2Body
+         * RunScreenerRequest
          * @description Execute Block 1+2 Screener v2 under explicit PIT QueryClock.
          */
-        RunScreenerV2Body: {
+        RunScreenerRequest: {
             /**
              * As Of Date
              * Format: date
@@ -18736,13 +18842,13 @@ export interface components {
              * @default true
              */
             save_run: boolean;
-            spec: components["schemas"]["ScreenerSpecBody"];
+            spec: components["schemas"]["ScreenerSpecRequest"];
         };
         /**
-         * RunStrategyV3FastScreenBody
+         * RunStrategyFastScreenRequest
          * @description Trigger Track 1 vectorized fast-screen on a saved StrategySpecV3.
          */
-        RunStrategyV3FastScreenBody: {
+        RunStrategyFastScreenRequest: {
             /** As Of Date */
             as_of_date?: string | null;
             /**
@@ -18767,10 +18873,10 @@ export interface components {
             start_date: string;
         };
         /**
-         * RunStrategyV3FullBacktestBody
+         * RunStrategyFullBacktestRequest
          * @description Trigger full realistic validation (impact + ADV + Buffer + WF + Capacity).
          */
-        RunStrategyV3FullBacktestBody: {
+        RunStrategyFullBacktestRequest: {
             /** As Of Date */
             as_of_date?: string | null;
             /** Capital Tiers */
@@ -18822,22 +18928,17 @@ export interface components {
             whole_plan_scenario: components["schemas"]["MutuallyExclusiveScenarioLegResponse"];
         };
         /**
-         * SaveOrderDraftBatchBody
+         * SaveOrderDraftBatchRequest
          * @description Persist one non-ledger batch draft receipt in ``workstation.sqlite``.
          */
-        SaveOrderDraftBatchBody: {
+        SaveOrderDraftBatchRequest: {
             /** Account Id */
             account_id: string;
             /** Batch Id */
             batch_id?: string | null;
-            /** Cash Summary */
-            cash_summary?: {
-                [key: string]: unknown;
-            };
+            cash_summary?: components["schemas"]["OrderDraftCashSummary-Input"];
             /** Items */
-            items?: {
-                [key: string]: unknown;
-            }[];
+            items?: components["schemas"]["OrderDraftBatchItem-Input"][];
             /**
              * Signal Date
              * Format: date
@@ -18888,20 +18989,20 @@ export interface components {
          * @description Covariance-implied parametric 95% daily VaR and 3-tier macro stress shocks.
          */
         ScenarioCovarianceRiskResponse: {
-            /** Annualized Volatility Pct */
-            annualized_volatility_pct: number;
-            /** Cash Weight Pct */
-            cash_weight_pct: number;
-            /** Daily Volatility Pct */
-            daily_volatility_pct: number;
-            /** Gross Exposure Pct */
-            gross_exposure_pct: number;
+            /** Annualized Volatility Rate */
+            annualized_volatility_rate: number;
+            /** Cash Weight */
+            cash_weight: number;
+            /** Daily Volatility Rate */
+            daily_volatility_rate: number;
+            /** Gross Exposure Ratio */
+            gross_exposure_ratio: number;
             /** Portfolio Beta */
             portfolio_beta: number;
             /** Stress Shocks */
             stress_shocks: components["schemas"]["MacroStressShockTierResponse"][];
-            /** Var 95 Daily Pct */
-            var_95_daily_pct: number;
+            /** Var 95 Daily Rate */
+            var_95_daily_rate: number;
         };
         /**
          * ScenarioExposureResponse
@@ -19054,8 +19155,8 @@ export interface components {
             stay_days: number;
             /** Threshold */
             threshold: number | null;
-            /** Ts Code */
-            ts_code: string;
+            /** Ticker */
+            ticker: string;
         };
         /**
          * ScreenerChangeItemResponse
@@ -19072,8 +19173,8 @@ export interface components {
             sources: components["schemas"]["ScreenerChangeSourceResponse"][];
             /** Sparkline 10D */
             sparkline_10d: number[];
-            /** Ts Code */
-            ts_code: string;
+            /** Ticker */
+            ticker: string;
         };
         /**
          * ScreenerChangeListResponse
@@ -19142,10 +19243,10 @@ export interface components {
             threshold: number | null;
         };
         /**
-         * ScreenerFilterRuleBody
+         * ScreenerFilterRuleRequest
          * @description Optional threshold predicate over a scored column.
          */
-        ScreenerFilterRuleBody: {
+        ScreenerFilterRuleRequest: {
             /** Column */
             column: string;
             /**
@@ -19215,23 +19316,23 @@ export interface components {
             trade_date: string;
         };
         /**
-         * ScreenerSpecBody
+         * ScreenerSpecRequest
          * @description Screener v2 specification strictly reusing Block 1 + Block 2.
          */
-        ScreenerSpecBody: {
-            alpha: components["schemas"]["AlphaRankingBlockBody"];
+        ScreenerSpecRequest: {
+            alpha: components["schemas"]["AlphaRankingBlockRequest"];
             /**
              * Description
              * @default
              */
             description: string;
             /** Filter Rules */
-            filter_rules?: components["schemas"]["ScreenerFilterRuleBody"][];
+            filter_rules?: components["schemas"]["ScreenerFilterRuleRequest"][];
             /** Name */
             name: string;
             /** Screener Id */
             screener_id: string;
-            universe: components["schemas"]["UniverseMaskBlockBody"];
+            universe: components["schemas"]["UniverseMaskBlockRequest"];
         };
         /**
          * ScreenerSpecResponse
@@ -19273,15 +19374,15 @@ export interface components {
             observation_date: string;
         };
         /**
-         * ScreenerToStrategyDraftBody
+         * ScreenerToStrategyDraftRequest
          * @description Lossless conversion of Screener Block 1+2 into a StrategySpecV3 Draft.
          */
-        ScreenerToStrategyDraftBody: {
+        ScreenerToStrategyDraftRequest: {
             /** Description */
             description?: string | null;
             /** Name */
             name?: string | null;
-            spec: components["schemas"]["ScreenerSpecBody"];
+            spec: components["schemas"]["ScreenerSpecRequest"];
             /** Strategy Id */
             strategy_id: string;
         };
@@ -19387,8 +19488,8 @@ export interface components {
             vah_price?: number | null;
             /** Val Price */
             val_price?: number | null;
-            /** Value Area Pct */
-            value_area_pct: number;
+            /** Value Area Ratio */
+            value_area_ratio: number;
             /** Vpoc Price */
             vpoc_price?: number | null;
         };
@@ -19559,8 +19660,8 @@ export interface components {
             signal_weight: number;
             /** Strategy Id */
             strategy_id: string;
-            /** Ts Code */
-            ts_code: string;
+            /** Ticker */
+            ticker: string;
             /** Veto Id */
             veto_id: string;
             /** Veto Reason Code */
@@ -19569,10 +19670,10 @@ export interface components {
             veto_tags: string[];
         };
         /**
-         * SimulateJointCashBody
+         * SimulateJointCashRequest
          * @description Request body for true joint-cash multi-strategy Track 2 netting simulation.
          */
-        SimulateJointCashBody: {
+        SimulateJointCashRequest: {
             /** As Of Date */
             as_of_date?: string | null;
             /**
@@ -19623,28 +19724,28 @@ export interface components {
          * @description Explicitly labeled 120d current-holdings back-projected risk simulation.
          */
         SimulatedHoldingsRiskResponse: {
-            /** Annualized Volatility Pct */
-            annualized_volatility_pct: number | null;
-            /** Cornish Fisher Var 95 Pct */
-            cornish_fisher_var_95_pct?: number | null;
-            /** Cvar 95 Daily Pct */
-            cvar_95_daily_pct?: number | null;
-            /** Cvar 99 Daily Pct */
-            cvar_99_daily_pct?: number | null;
+            /** Annualized Volatility Rate */
+            annualized_volatility_rate: number | null;
+            /** Cornish Fisher Var 95 Rate */
+            cornish_fisher_var_95_rate?: number | null;
+            /** Cvar 95 Daily Rate */
+            cvar_95_daily_rate?: number | null;
+            /** Cvar 99 Daily Rate */
+            cvar_99_daily_rate?: number | null;
             /** Label */
             label: string;
-            /** Max Drawdown Pct */
-            max_drawdown_pct: number | null;
+            /** Max Drawdown Rate */
+            max_drawdown_rate: number | null;
             /** Return Excess Kurtosis */
             return_excess_kurtosis?: number | null;
             /** Return Skewness */
             return_skewness?: number | null;
             /** Sample Days */
             sample_days: number;
-            /** Var 95 Daily Pct */
-            var_95_daily_pct: number | null;
-            /** Var 99 Daily Pct */
-            var_99_daily_pct?: number | null;
+            /** Var 95 Daily Rate */
+            var_95_daily_rate: number | null;
+            /** Var 99 Daily Rate */
+            var_99_daily_rate?: number | null;
             /** Window Days */
             window_days: number;
         };
@@ -19670,24 +19771,22 @@ export interface components {
             /** Plan Id */
             plan_id: string | null;
             /** Price */
-            price: number;
+            price: string;
             /** Risk 1R Budget Cny */
-            risk_1r_budget_cny: number;
+            risk_1r_budget_cny: string;
             /** Risk 1R Cny */
-            risk_1r_cny: number | null;
+            risk_1r_cny: string | null;
             /** Risk 1R Excess Cny */
-            risk_1r_excess_cny: number;
-            /** Risk 1R Pct */
-            risk_1r_pct: number | null;
-            /** Risk 1R Percent */
-            risk_1r_percent: number | null;
+            risk_1r_excess_cny: string;
+            /** Risk 1R Rate */
+            risk_1r_rate: number | null;
             /** Shares */
             shares: number;
             side: components["schemas"]["SignalPlanSideLiteral"];
             /** Stop Price */
-            stop_price: number | null;
-            /** Ts Code */
-            ts_code: string;
+            stop_price: string | null;
+            /** Ticker */
+            ticker: string;
         };
         /**
          * SpecFieldDiffResponse
@@ -19808,10 +19907,10 @@ export interface components {
             warnings: string[];
         };
         /**
-         * StepBlindReplayBody
+         * StepBlindReplayRequest
          * @description Advance or rewind blind replay cursor, optionally saving per-step draft.
          */
-        StepBlindReplayBody: {
+        StepBlindReplayRequest: {
             draft_action?: components["schemas"]["BlindReplayActionLiteral"] | null;
             /** Draft Note */
             draft_note?: string | null;
@@ -19845,6 +19944,39 @@ export interface components {
             name: string;
             /** Weight */
             weight: number;
+        };
+        /**
+         * StrategyFullBacktestResponse
+         * @description Full realistic backtest bundle for a 5-block StrategySpecV3.
+         */
+        StrategyFullBacktestResponse: {
+            capacity: components["schemas"]["CapacityCurveResponse"] | null;
+            /**
+             * Engine Track
+             * @default track2
+             * @enum {string}
+             */
+            engine_track: "track1" | "track2";
+            /** Final Nav */
+            final_nav?: number | null;
+            rule_triggers?: components["schemas"]["RuleTriggerSummaryResponse"] | null;
+            /** Run Id */
+            run_id?: string | null;
+            screen: components["schemas"]["FastScreenResponse"];
+            /** Spec Hash */
+            spec_hash: string;
+            /** Strategy Id */
+            strategy_id: string;
+            /** Strategy Version */
+            strategy_version: number;
+            /**
+             * Total Trades
+             * @default 0
+             */
+            total_trades: number;
+            /** Verified Spec Hash */
+            verified_spec_hash?: string | null;
+            walk_forward: components["schemas"]["WalkForwardResponse"] | null;
         };
         /**
          * StrategyPaperBindingReceiptResponse
@@ -19921,7 +20053,7 @@ export interface components {
             strategy_ids: string[];
             /** Total Return */
             total_return: number;
-            weighting_mode: components["schemas"]["WeightingModeDTO"];
+            weighting_mode: components["schemas"]["WeightingMode"];
         };
         /**
          * StrategyPortfolioListResponse
@@ -19951,8 +20083,8 @@ export interface components {
             };
             /** Net Turnover */
             net_turnover: number;
-            /** Netting Efficiency Pct */
-            netting_efficiency_pct: number;
+            /** Netting Efficiency Ratio */
+            netting_efficiency_ratio: number;
             /** Netting Saved Cny */
             netting_saved_cny: number;
             /**
@@ -19977,7 +20109,7 @@ export interface components {
             symbol_details: components["schemas"]["NettedSymbolDetailResponse"][];
             /** Total Capital Cny */
             total_capital_cny: number;
-            weighting_mode: components["schemas"]["WeightingModeDTO"];
+            weighting_mode: components["schemas"]["WeightingMode"];
         };
         /**
          * StrategyPortfolioResponse
@@ -19995,20 +20127,20 @@ export interface components {
             name: string;
             /** Portfolio Id */
             portfolio_id: string;
-            rebalance_sync_mode: components["schemas"]["RebalanceSyncModeDTO"];
-            status: components["schemas"]["PortfolioStatusDTO"];
+            rebalance_sync_mode: components["schemas"]["RebalanceSyncMode"];
+            status: components["schemas"]["PortfolioStatus"];
             /**
              * Updated At
              * Format: date-time
              */
             updated_at: string;
-            weighting_mode: components["schemas"]["WeightingModeDTO"];
+            weighting_mode: components["schemas"]["WeightingMode"];
         };
         /**
-         * StrategyV3DiffResponse
+         * StrategySpecDiffResponse
          * @description Parent-version field diff for one StrategySpecV3.
          */
-        StrategyV3DiffResponse: {
+        StrategySpecDiffResponse: {
             /** Diffs */
             diffs: components["schemas"]["SpecFieldDiffResponse"][];
             /** Parent Spec Hash */
@@ -20023,51 +20155,18 @@ export interface components {
             version: number;
         };
         /**
-         * StrategyV3FullBacktestResponse
-         * @description Full realistic backtest bundle for a 5-block StrategySpecV3.
-         */
-        StrategyV3FullBacktestResponse: {
-            capacity: components["schemas"]["CapacityCurveResponse"] | null;
-            /**
-             * Engine Track
-             * @default track2
-             * @enum {string}
-             */
-            engine_track: "track1" | "track2";
-            /** Final Nav */
-            final_nav?: number | null;
-            rule_triggers?: components["schemas"]["RuleTriggerSummaryResponse"] | null;
-            /** Run Id */
-            run_id?: string | null;
-            screen: components["schemas"]["FastScreenResponse"];
-            /** Spec Hash */
-            spec_hash: string;
-            /** Strategy Id */
-            strategy_id: string;
-            /** Strategy Version */
-            strategy_version: number;
-            /**
-             * Total Trades
-             * @default 0
-             */
-            total_trades: number;
-            /** Verified Spec Hash */
-            verified_spec_hash?: string | null;
-            walk_forward: components["schemas"]["WalkForwardResponse"] | null;
-        };
-        /**
-         * StrategyV3ListResponse
+         * StrategySpecListResponse
          * @description List of latest StrategySpecV3 records.
          */
-        StrategyV3ListResponse: {
+        StrategySpecListResponse: {
             /** Strategies */
-            strategies: components["schemas"]["StrategyV3Response"][];
+            strategies: components["schemas"]["StrategySpecResponse"][];
         };
         /**
-         * StrategyV3Response
+         * StrategySpecResponse
          * @description Immutable 5-block StrategySpecV3 read model.
          */
-        StrategyV3Response: {
+        StrategySpecResponse: {
             allocation: components["schemas"]["AllocationRebalanceBlockResponse"];
             alpha: components["schemas"]["AlphaRankingBlockResponse"];
             /** Auto Follow Paper */
@@ -20445,17 +20544,15 @@ export interface components {
             window: number;
         };
         /**
-         * TechnicalAnalysisQueryBody
+         * TechnicalAnalysisRequest
          * @description One exact read request; source facts remain server-owned.
          */
-        TechnicalAnalysisQueryBody: {
+        TechnicalAnalysisRequest: {
             /**
              * As Of
              * Format: date-time
              */
             as_of: string;
-            /** Instrument Code */
-            instrument_code: string;
             /** Instrument Id */
             instrument_id: number;
             /** Instrument Name */
@@ -20479,6 +20576,8 @@ export interface components {
             /** Source Snapshot Ids */
             source_snapshot_ids?: string[] | null;
             spec: components["schemas"]["TechnicalAnalysisSpecRequest"];
+            /** Ticker */
+            ticker: string;
         };
         /**
          * TechnicalAnalysisSnapshotResponse
@@ -20741,8 +20840,8 @@ export interface components {
             prev_quantity: string;
             /** Sold Contribution */
             sold_contribution: string;
-            /** Ts Code */
-            ts_code?: string | null;
+            /** Ticker */
+            ticker?: string | null;
         };
         /**
          * TodaySignalRowResponse
@@ -20796,8 +20895,8 @@ export interface components {
             strategy_name: string;
             /** Target Weight */
             target_weight: number;
-            /** Ts Code */
-            ts_code: string;
+            /** Ticker */
+            ticker: string;
             /** Veto Reason Code */
             veto_reason_code: string | null;
             /** Weight Delta Vs Manual */
@@ -20971,6 +21070,11 @@ export interface components {
              */
             amount_rate?: number | null;
             /**
+             * Change Rate
+             * @description 涨跌幅(0..1 小数)
+             */
+            change_rate?: number | null;
+            /**
              * Close
              * @description 收盘价(元)
              */
@@ -21001,11 +21105,6 @@ export interface components {
              */
             net_rate?: number | null;
             /**
-             * Pct Change
-             * @description 涨跌幅(%)
-             */
-            pct_change?: number | null;
-            /**
              * Reason
              * @description 上榜原因
              */
@@ -21017,7 +21116,7 @@ export interface components {
             trade_date: string;
             /**
              * Turnover Rate
-             * @description 换手率(%)
+             * @description 换手率(0..1 小数)
              */
             turnover_rate?: number | null;
         };
@@ -21062,8 +21161,8 @@ export interface components {
             fees_bps?: number | null;
             /** Fees Cny */
             fees_cny: number;
-            /** Fill Day Range Pct */
-            fill_day_range_pct?: number | null;
+            /** Fill Day Range Ratio */
+            fill_day_range_ratio?: number | null;
             /** Fill Price */
             fill_price: number;
             /**
@@ -21102,14 +21201,16 @@ export interface components {
              * @enum {string}
              */
             side: "buy" | "sell";
-            /** T0 Lockin Mae Pct */
-            t0_lockin_mae_pct?: number | null;
             /** T0 Lockin Mae R */
             t0_lockin_mae_r?: number | null;
-            /** T0 Lockin Mfe Pct */
-            t0_lockin_mfe_pct?: number | null;
+            /** T0 Lockin Mae Rate */
+            t0_lockin_mae_rate?: number | null;
             /** T0 Lockin Mfe R */
             t0_lockin_mfe_r?: number | null;
+            /** T0 Lockin Mfe Rate */
+            t0_lockin_mfe_rate?: number | null;
+            /** Ticker */
+            ticker: string;
             /** Timing Vs Open Bps */
             timing_vs_open_bps?: number | null;
             /** Timing Vs Vwap Bps */
@@ -21118,8 +21219,6 @@ export interface components {
             trade_date: string;
             /** Trade Id */
             trade_id: string;
-            /** Ts Code */
-            ts_code: string;
             /**
              * Vwap Caliber
              * @enum {string}
@@ -21164,18 +21263,18 @@ export interface components {
             instrument_id: number;
             /** Is Closed */
             is_closed: boolean;
-            /** Mae Pct */
-            mae_pct: number;
             /** Mae Price */
             mae_price: number;
             /** Mae R */
             mae_r: number | null;
-            /** Mfe Pct */
-            mfe_pct: number;
+            /** Mae Rate */
+            mae_rate: number;
             /** Mfe Price */
             mfe_price: number;
             /** Mfe R */
             mfe_r: number | null;
+            /** Mfe Rate */
+            mfe_rate: number;
             /** Name */
             name: string;
             /** Net Pnl */
@@ -21188,18 +21287,18 @@ export interface components {
             quantity: number;
             /** Realized R */
             realized_r: number | null;
-            /** Return Pct */
-            return_pct: number;
+            /** Return Rate */
+            return_rate: number;
             /** Risk 1R */
             risk_1r: number | null;
             /** Signal Id */
             signal_id: string | null;
             /** Tags */
             tags: string[];
+            /** Ticker */
+            ticker: string;
             /** Trade Id */
             trade_id: string;
-            /** Ts Code */
-            ts_code: string;
         };
         /**
          * TradeResponse
@@ -21351,10 +21450,10 @@ export interface components {
             wave: "wave4" | "wave1" | "wave2" | "wave3" | "weekly" | "monthly";
         };
         /**
-         * UndoLastSignalPlanLegBody
+         * UndoLastSignalPlanLegRequest
          * @description Reverse the last active booked leg via immutable Manual ``REVERSAL`` event.
          */
-        UndoLastSignalPlanLegBody: {
+        UndoLastSignalPlanLegRequest: {
             /**
              * Actor
              * @default trader
@@ -21382,10 +21481,10 @@ export interface components {
             reversed_leg: components["schemas"]["SignalPlanFillLegResponse"];
         };
         /**
-         * UniverseMaskBlockBody
+         * UniverseMaskBlockRequest
          * @description Block 1 · Universe & Mask request payload.
          */
-        UniverseMaskBlockBody: {
+        UniverseMaskBlockRequest: {
             /** Allowed Boards */
             allowed_boards?: string[] | null;
             /**
@@ -21500,10 +21599,10 @@ export interface components {
             universe_type: string;
         };
         /**
-         * UpdateCalendarCustomEventBody
+         * UpdateCalendarCustomEventRequest
          * @description Update an existing personal calendar event.
          */
-        UpdateCalendarCustomEventBody: {
+        UpdateCalendarCustomEventRequest: {
             /** Category */
             category?: string | null;
             /**
@@ -21521,55 +21620,55 @@ export interface components {
             title?: string | null;
         };
         /**
-         * UpdatePrivateNoteBody
+         * UpdatePrivateNoteRequest
          * @description Update a snapshot-bound private research note.
          */
-        UpdatePrivateNoteBody: {
+        UpdatePrivateNoteRequest: {
             /** Content */
             content: string;
             /** Snapshot As Of Date */
             snapshot_as_of_date?: string | null;
         };
         /**
-         * UpdateStrategyPortfolioBody
+         * UpdateStrategyPortfolioRequest
          * @description Request body for PUT /api/v1/strategies/v3/portfolios/{portfolio_id}.
          */
-        UpdateStrategyPortfolioBody: {
+        UpdateStrategyPortfolioRequest: {
             /** Members */
-            members: components["schemas"]["PortfolioMemberBody"][];
+            members: components["schemas"]["PortfolioMemberRequest"][];
             /** Name */
             name: string;
             /** @default unified */
-            rebalance_sync_mode: components["schemas"]["RebalanceSyncModeDTO"];
+            rebalance_sync_mode: components["schemas"]["RebalanceSyncMode"];
             /** @default active */
-            status: components["schemas"]["PortfolioStatusDTO"];
+            status: components["schemas"]["PortfolioStatus"];
             /** @default fixed */
-            weighting_mode: components["schemas"]["WeightingModeDTO"];
+            weighting_mode: components["schemas"]["WeightingMode"];
         };
         /**
-         * UpdateStrategyV3Body
+         * UpdateStrategyRequest
          * @description Update a Draft 5-block StrategySpecV3 in place.
          */
-        UpdateStrategyV3Body: {
-            allocation?: components["schemas"]["AllocationRebalanceBlockBody"] | null;
-            alpha?: components["schemas"]["AlphaRankingBlockBody"] | null;
+        UpdateStrategyRequest: {
+            allocation?: components["schemas"]["AllocationRebalanceBlockRequest"] | null;
+            alpha?: components["schemas"]["AlphaRankingBlockRequest"] | null;
             /** Auto Follow Paper */
             auto_follow_paper?: boolean | null;
             /** Description */
             description?: string | null;
-            execution?: components["schemas"]["ExecutionAssumptionsBlockBody"] | null;
+            execution?: components["schemas"]["ExecutionAssumptionsBlockRequest"] | null;
             /** Name */
             name?: string | null;
             /** Paper Price Mode */
             paper_price_mode?: ("next_open" | "next_vwap") | null;
-            regime?: components["schemas"]["RegimeExitBlockBody"] | null;
-            universe?: components["schemas"]["UniverseMaskBlockBody"] | null;
+            regime?: components["schemas"]["RegimeExitBlockRequest"] | null;
+            universe?: components["schemas"]["UniverseMaskBlockRequest"] | null;
         };
         /**
-         * UpdateStudyDraftBody
+         * UpdateStudyDraftRequest
          * @description Update a persisted research study draft in place.
          */
-        UpdateStudyDraftBody: {
+        UpdateStudyDraftRequest: {
             /** Ablated Months */
             ablated_months?: string[] | null;
             /** Active Month */
@@ -21578,10 +21677,8 @@ export interface components {
             checked_at?: string | null;
             /** Cost Bps */
             cost_bps?: number | null;
-            /** Date End */
-            date_end?: string | null;
-            /** Date Start */
-            date_start?: string | null;
+            /** End Date */
+            end_date?: string | null;
             /** Formula */
             formula?: string | null;
             /** Observation Months */
@@ -21593,6 +21690,8 @@ export interface components {
             question_type?: components["schemas"]["StudyQuestionTypeLiteral"] | null;
             /** Regime Highlight */
             regime_highlight?: string | null;
+            /** Start Date */
+            start_date?: string | null;
             /** Trial Max Weight */
             trial_max_weight?: number | null;
             /** Universe Scope */
@@ -21626,10 +21725,10 @@ export interface components {
             name: string;
         };
         /**
-         * UploadManualAttachmentBody
+         * UploadManualAttachmentRequest
          * @description Safe local lightweight attachment upload (base64, max 5 MiB, whitelist only).
          */
-        UploadManualAttachmentBody: {
+        UploadManualAttachmentRequest: {
             /** Content Base64 */
             content_base64: string;
             /**
@@ -21641,10 +21740,10 @@ export interface components {
             filename: string;
         };
         /**
-         * UpsertSignalPlanBody
+         * UpsertSignalPlanRequest
          * @description Create a new signal execution plan or resize an existing unconfirmed plan.
          */
-        UpsertSignalPlanBody: {
+        UpsertSignalPlanRequest: {
             /** Account Id */
             account_id: string;
             /**
@@ -21685,22 +21784,22 @@ export interface components {
             target_price?: number | string | null;
         };
         /**
-         * UpsertWatchedScreenerBody
+         * UpsertWatchedScreenerRequest
          * @description Register or update a daily post-close watched screener.
          */
-        UpsertWatchedScreenerBody: {
+        UpsertWatchedScreenerRequest: {
             /**
              * Enabled
              * @default true
              */
             enabled: boolean;
-            spec: components["schemas"]["ScreenerSpecBody"];
+            spec: components["schemas"]["ScreenerSpecRequest"];
         };
         /**
-         * UpsertWatchlistItemBody
+         * UpsertWatchlistItemRequest
          * @description Upsert one watchlist item's price ruler, thesis & invalidation condition.
          */
-        UpsertWatchlistItemBody: {
+        UpsertWatchlistItemRequest: {
             /**
              * Invalidation Condition
              * @default
@@ -21770,19 +21869,21 @@ export interface components {
             /** Use Key */
             use_key: string;
         };
+        /** @enum {string} */
+        VetoPreviewModeLiteral: "single_view" | "in_batch" | "not_in_batch";
         /**
-         * VetoPreviewBody
+         * VetoPreviewRequest
          * @description Request to preview veto cash, industry, and conflict impact across 3 modes.
          */
-        VetoPreviewBody: {
+        VetoPreviewRequest: {
             /** Account Id */
             account_id?: string | null;
             /** As Of Date */
             as_of_date?: string | null;
             /** Batch Items */
-            batch_items?: components["schemas"]["BatchSignalItemBody"][];
+            batch_items?: components["schemas"]["BatchSignalItemRequest"][];
             /** Holdings */
-            holdings?: components["schemas"]["BatchHoldingBody"][] | null;
+            holdings?: components["schemas"]["BatchHoldingRequest"][] | null;
             /**
              * Max Industry Weight
              * @default 0.3
@@ -21790,18 +21891,16 @@ export interface components {
             max_industry_weight: number;
             mode: components["schemas"]["VetoPreviewModeLiteral"];
             /**
-             * Single Risk 1R Budget Pct
+             * Single Risk 1R Budget Rate
              * @default 0.01
              */
-            single_risk_1r_budget_pct: number;
+            single_risk_1r_budget_rate: number;
             /** Starting Cash */
             starting_cash?: number | null;
-            target: components["schemas"]["BatchSignalItemBody"];
+            target: components["schemas"]["BatchSignalItemRequest"];
             /** Total Equity */
             total_equity?: number | null;
         };
-        /** @enum {string} */
-        VetoPreviewModeLiteral: "single_view" | "in_batch" | "not_in_batch";
         /**
          * VetoPreviewResponse
          * @description Veto preview distinguishing single_view, in_batch, and not_in_batch impact.
@@ -21931,10 +22030,10 @@ export interface components {
             fold_index: number;
             /** In Sample Sharpe */
             in_sample_sharpe: number;
-            /** Out Of Sample Annual Return Pct */
-            out_of_sample_annual_return_pct: number;
-            /** Out Of Sample Max Drawdown Pct */
-            out_of_sample_max_drawdown_pct: number;
+            /** Out Of Sample Annual Return Rate */
+            out_of_sample_annual_return_rate: number;
+            /** Out Of Sample Max Drawdown Rate */
+            out_of_sample_max_drawdown_rate: number;
             /** Out Of Sample Sharpe */
             out_of_sample_sharpe: number;
             /** Test End */
@@ -21947,10 +22046,10 @@ export interface components {
             train_start: string;
         };
         /**
-         * WalkForwardRequestBody
+         * WalkForwardRequest
          * @description Flexible Walk-Forward Purge/Embargo request (zero 96m/37m hard gates).
          */
-        WalkForwardRequestBody: {
+        WalkForwardRequest: {
             /** As Of Date */
             as_of_date?: string | null;
             /** @default stock */
@@ -22040,8 +22139,8 @@ export interface components {
          * @description Aggregated Walk-Forward validation & DSR response.
          */
         WalkForwardResponse: {
-            /** Combined Oos Return Pct */
-            combined_oos_return_pct: number;
+            /** Combined Oos Return Rate */
+            combined_oos_return_rate: number;
             /** Combined Oos Sharpe */
             combined_oos_sharpe: number;
             dsr: components["schemas"]["DeflatedSharpeResponse"];
@@ -22081,6 +22180,8 @@ export interface components {
             amount?: number | null;
             /** Asset Class */
             asset_class: string;
+            /** Change Rate */
+            change_rate?: number | null;
             /** Close */
             close?: number | null;
             /** Instrument Id */
@@ -22093,14 +22194,12 @@ export interface components {
             is_suspended: boolean;
             /** Name */
             name: string;
-            /** Pct Change */
-            pct_change?: number | null;
             /** Pre Close */
             pre_close?: number | null;
+            /** Ticker */
+            ticker: string;
             /** Trade Date */
             trade_date?: string | null;
-            /** Ts Code */
-            ts_code: string;
         };
         /**
          * WatchlistItemListResponse
@@ -22138,9 +22237,9 @@ export interface components {
             sort_order: number;
             /** Thesis */
             thesis: string;
+            /** Ticker */
+            ticker: string;
             today_plan_progress?: components["schemas"]["DualContextPlanProgressResponse"] | null;
-            /** Ts Code */
-            ts_code: string;
             /**
              * Updated At
              * Format: date-time
@@ -22156,8 +22255,8 @@ export interface components {
             asset_class: string;
             /** Change */
             change?: number | null;
-            /** Change Pct */
-            change_pct?: number | null;
+            /** Change Rate */
+            change_rate?: number | null;
             /** Close */
             close?: number | null;
             /** Instrument Id */
@@ -22179,10 +22278,10 @@ export interface components {
             waiting_update: boolean;
         };
         /**
-         * WatchlistQuotesQuery
+         * WatchlistQuotesRequest
          * @description Watchlist mixed-date / common-date quotes query (local-129).
          */
-        WatchlistQuotesQuery: {
+        WatchlistQuotesRequest: {
             /**
              * As Of Date
              * @description 可选 QueryClock 观察日 (与 phase 成对提供, 启用 PIT 截断)
@@ -22256,7 +22355,7 @@ export interface components {
             wave: string;
         };
         /** @enum {string} */
-        WeightingModeDTO: "fixed" | "inverse_vol" | "risk_parity";
+        WeightingMode: "fixed" | "inverse_vol" | "risk_parity";
         /**
          * WithdrawSignalPlanConfirmResponse
          * @description Outcome of clearing ``confirmed_pending`` (zero Manual ledger writes).
@@ -22359,10 +22458,10 @@ export interface components {
         YearlyPerformanceResponse: {
             /** End Nav */
             end_nav: number;
-            /** Max Drawdown Pct */
-            max_drawdown_pct: number;
-            /** Period Return Pct */
-            period_return_pct: number;
+            /** Max Drawdown Rate */
+            max_drawdown_rate: number;
+            /** Period Return Rate */
+            period_return_rate: number;
             /** Start Nav */
             start_nav: number;
             /** Total Fees */
@@ -22393,7 +22492,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BlockBootstrapRequestBody"];
+                "application/json": components["schemas"]["BlockBootstrapRequest"];
             };
         };
         responses: {
@@ -22483,7 +22582,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CapacityCurveRequestBody"];
+                "application/json": components["schemas"]["CapacityCurveRequest"];
             };
         };
         responses: {
@@ -22664,7 +22763,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CostSensitivityRequestBody"];
+                "application/json": components["schemas"]["CostSensitivityRequest"];
             };
         };
         responses: {
@@ -22754,7 +22853,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["FastScreenRequestBody"];
+                "application/json": components["schemas"]["FastScreenRequest"];
             };
         };
         responses: {
@@ -22940,7 +23039,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ParameterSweepRequestBody"];
+                "application/json": components["schemas"]["ParameterSweepRequest"];
             };
         };
         responses: {
@@ -23030,7 +23129,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RebalanceTimingSensitivityRequestBody"];
+                "application/json": components["schemas"]["RebalanceTimingSensitivityRequest"];
             };
         };
         responses: {
@@ -23126,7 +23225,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_tuple_ClassicBacktestRecipeResponse__________"];
+                    "application/json": components["schemas"]["APIResponse_list_ClassicBacktestRecipeResponse__"];
                 };
             };
             /** @description Bad request */
@@ -24392,7 +24491,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["WalkForwardRequestBody"];
+                "application/json": components["schemas"]["WalkForwardRequest"];
             };
         };
         responses: {
@@ -24482,7 +24581,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CapitalProfileQuery"];
+                "application/json": components["schemas"]["CapitalProfileRequest"];
             };
         };
         responses: {
@@ -24565,7 +24664,6 @@ export interface operations {
             query: {
                 instrument_id?: number | null;
                 ticker?: string | null;
-                standard_ticker?: string | null;
                 start_date: string;
                 end_date: string;
                 as_of_date?: string | null;
@@ -24757,7 +24855,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["IndicatorQuery"];
+                "application/json": components["schemas"]["IndicatorRequest"];
             };
         };
         responses: {
@@ -24839,9 +24937,9 @@ export interface operations {
         parameters: {
             query: {
                 /** @description 开始日期 (YYYY-MM-DD) */
-                start: string;
+                start_date: string;
                 /** @description 结束日期 (YYYY-MM-DD) */
-                end: string;
+                end_date: string;
                 /** @description 类别过滤 */
                 category?: string | null;
                 /** @description 显式允许 experimental 数据集进入研究态查询 */
@@ -25030,7 +25128,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateManualAccountBody"];
+                "application/json": components["schemas"]["CreateManualAccountRequest"];
             };
         };
         responses: {
@@ -25122,7 +25220,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RenameManualAccountBody"];
+                "application/json": components["schemas"]["RenameManualAccountRequest"];
             };
         };
         responses: {
@@ -25214,7 +25312,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UploadManualAttachmentBody"];
+                "application/json": components["schemas"]["UploadManualAttachmentRequest"];
             };
         };
         responses: {
@@ -25306,7 +25404,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CorrectManualEventBody"];
+                "application/json": components["schemas"]["CorrectManualEventRequest"];
             };
         };
         responses: {
@@ -25398,7 +25496,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ManualEventBody"];
+                "application/json": components["schemas"]["ManualEventRequest"];
             };
         };
         responses: {
@@ -25587,7 +25685,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ImportManualCsvBody"];
+                "application/json": components["schemas"]["ImportManualCsvRequest"];
             };
         };
         responses: {
@@ -25771,7 +25869,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReverseManualEventBody"];
+                "application/json": components["schemas"]["ReverseManualEventRequest"];
             };
         };
         responses: {
@@ -25863,7 +25961,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PreviewReversalBody"];
+                "application/json": components["schemas"]["PreviewReversalRequest"];
             };
         };
         responses: {
@@ -25953,7 +26051,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MarketChartQuery"];
+                "application/json": components["schemas"]["MarketChartRequest"];
             };
         };
         responses: {
@@ -26136,7 +26234,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["EtfNavQuery"];
+                "application/json": components["schemas"]["EtfNavRequest"];
             };
         };
         responses: {
@@ -26226,7 +26324,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["IndicatorSeriesQuery"];
+                "application/json": components["schemas"]["IndicatorSeriesRequest"];
             };
         };
         responses: {
@@ -26777,7 +26875,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_tuple_NextDayPlanSummaryResponse__________"];
+                    "application/json": components["schemas"]["APIResponse_list_NextDayPlanSummaryResponse__"];
                 };
             };
             /** @description Bad request */
@@ -26857,7 +26955,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateNextDayPlanBody"];
+                "application/json": components["schemas"]["CreateNextDayPlanRequest"];
             };
         };
         responses: {
@@ -27124,7 +27222,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateObservationBody"];
+                "application/json": components["schemas"]["CreateObservationRequest"];
             };
         };
         responses: {
@@ -27302,7 +27400,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["WatchlistQuotesQuery"];
+                "application/json": components["schemas"]["WatchlistQuotesRequest"];
             };
         };
         responses: {
@@ -27392,7 +27490,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ImportLegacyWatchlistBody"];
+                "application/json": components["schemas"]["ImportLegacyWatchlistRequest"];
             };
         };
         responses: {
@@ -27570,7 +27668,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BatchUpsertWatchlistBody"];
+                "application/json": components["schemas"]["BatchUpsertWatchlistRequest"];
             };
         };
         responses: {
@@ -27662,7 +27760,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpsertWatchlistItemBody"];
+                "application/json": components["schemas"]["UpsertWatchlistItemRequest"];
             };
         };
         responses: {
@@ -27938,7 +28036,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateCalendarCustomEventBody"];
+                "application/json": components["schemas"]["CreateCalendarCustomEventRequest"];
             };
         };
         responses: {
@@ -28030,7 +28128,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpdateCalendarCustomEventBody"];
+                "application/json": components["schemas"]["UpdateCalendarCustomEventRequest"];
             };
         };
         responses: {
@@ -28573,7 +28671,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RunScreenerV2Body"];
+                "application/json": components["schemas"]["RunScreenerRequest"];
             };
         };
         responses: {
@@ -28663,7 +28761,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ScreenerToStrategyDraftBody"];
+                "application/json": components["schemas"]["ScreenerToStrategyDraftRequest"];
             };
         };
         responses: {
@@ -28673,7 +28771,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_StrategyV3Response_"];
+                    "application/json": components["schemas"]["APIResponse_StrategySpecResponse_"];
                 };
             };
             /** @description Bad request */
@@ -28841,7 +28939,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpsertWatchedScreenerBody"];
+                "application/json": components["schemas"]["UpsertWatchedScreenerRequest"];
             };
         };
         responses: {
@@ -29656,7 +29754,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreatePaperAccountBody"];
+                "application/json": components["schemas"]["CreatePaperAccountRequest"];
             };
         };
         responses: {
@@ -29836,7 +29934,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PaperAutoFollowBody"];
+                "application/json": components["schemas"]["PaperAutoFollowRequest"];
             };
         };
         responses: {
@@ -29928,7 +30026,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PaperAutoFollowRunBody"];
+                "application/json": components["schemas"]["PaperAutoFollowRunRequest"];
             };
         };
         responses: {
@@ -30294,7 +30392,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreatePaperSessionBody"];
+                "application/json": components["schemas"]["CreatePaperSessionRequest"];
             };
         };
         responses: {
@@ -30474,7 +30572,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["OperatePaperOrderBody"];
+                "application/json": components["schemas"]["OperatePaperOrderRequest"];
             };
         };
         responses: {
@@ -30566,7 +30664,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PausePaperSessionBody"];
+                "application/json": components["schemas"]["PausePaperSessionRequest"];
             };
         };
         responses: {
@@ -30658,7 +30756,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReconcilePaperSessionBody"];
+                "application/json": components["schemas"]["ReconcilePaperSessionRequest"];
             };
         };
         responses: {
@@ -30750,7 +30848,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RecoverPaperSessionBody"];
+                "application/json": components["schemas"]["RecoverPaperSessionRequest"];
             };
         };
         responses: {
@@ -30933,7 +31031,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReconcileAccountSnapshotBody"];
+                "application/json": components["schemas"]["ReconcileAccountSnapshotRequest"];
             };
         };
         responses: {
@@ -31127,7 +31225,7 @@ export interface operations {
                 paper_ledger_hash?: string | null;
                 manual_ledger_event_count?: number | null;
                 manual_ledger_hash?: string | null;
-                benchmark_symbol?: string | null;
+                benchmark_code?: string | null;
                 benchmark_type?: string | null;
             };
             header?: {
@@ -31227,7 +31325,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PreviewStatementImportBody"];
+                "application/json": components["schemas"]["PreviewStatementImportRequest"];
             };
         };
         responses: {
@@ -31502,7 +31600,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SaveOrderDraftBatchBody"];
+                "application/json": components["schemas"]["SaveOrderDraftBatchRequest"];
             };
         };
         responses: {
@@ -31681,7 +31779,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateBlindReplaySessionBody"];
+                "application/json": components["schemas"]["CreateBlindReplaySessionRequest"];
             };
         };
         responses: {
@@ -31773,7 +31871,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LockBlindReplayBody"];
+                "application/json": components["schemas"]["LockBlindReplayRequest"];
             };
         };
         responses: {
@@ -31953,7 +32051,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["StepBlindReplayBody"];
+                "application/json": components["schemas"]["StepBlindReplayRequest"];
             };
         };
         responses: {
@@ -32129,7 +32227,7 @@ export interface operations {
                 end_date: string;
                 paper_account_id?: string | null;
                 strategy_id?: string | null;
-                benchmark_index_code?: string | null;
+                benchmark_code?: string | null;
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
@@ -32407,7 +32505,7 @@ export interface operations {
                 end_date: string;
                 paper_account_id?: string | null;
                 strategy_id?: string | null;
-                benchmark_index_code?: string | null;
+                benchmark_code?: string | null;
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
@@ -32695,7 +32793,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_tuple_AccountReviewSummaryResponse__________"];
+                    "application/json": components["schemas"]["APIResponse_list_AccountReviewSummaryResponse__"];
                 };
             };
             /** @description Bad request */
@@ -32775,7 +32873,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateAccountReviewBody"];
+                "application/json": components["schemas"]["CreateAccountReviewRequest"];
             };
         };
         responses: {
@@ -33135,7 +33233,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PortfolioScenarioBody"];
+                "application/json": components["schemas"]["PortfolioScenarioRequest"];
             };
         };
         responses: {
@@ -33316,7 +33414,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpsertSignalPlanBody"];
+                "application/json": components["schemas"]["UpsertSignalPlanRequest"];
             };
         };
         responses: {
@@ -33496,7 +33594,7 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "application/json": components["schemas"]["BookSignalPlanLegBody"] | null;
+                "application/json": components["schemas"]["BookSignalPlanLegRequest"] | null;
             };
         };
         responses: {
@@ -33588,7 +33686,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ConfirmSignalPlanLegBody"];
+                "application/json": components["schemas"]["ConfirmSignalPlanLegRequest"];
             };
         };
         responses: {
@@ -33680,7 +33778,7 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "application/json": components["schemas"]["UndoLastSignalPlanLegBody"] | null;
+                "application/json": components["schemas"]["UndoLastSignalPlanLegRequest"] | null;
             };
         };
         responses: {
@@ -34034,7 +34132,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BatchSimulateBody"];
+                "application/json": components["schemas"]["BatchSimulateRequest"];
             };
         };
         responses: {
@@ -34214,7 +34312,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PreTrade1RBody"];
+                "application/json": components["schemas"]["PreTrade1RRequest"];
             };
         };
         responses: {
@@ -34396,7 +34494,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RecordSignalVetoBody"];
+                "application/json": components["schemas"]["RecordSignalVetoRequest"];
             };
         };
         responses: {
@@ -34486,7 +34584,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["VetoPreviewBody"];
+                "application/json": components["schemas"]["VetoPreviewRequest"];
             };
         };
         responses: {
@@ -34757,7 +34855,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateSavedComparisonEvidenceBody"];
+                "application/json": components["schemas"]["CreateSavedComparisonEvidenceRequest"];
             };
         };
         responses: {
@@ -34943,7 +35041,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_tuple_CustomFactorLibraryItemResponse__________"];
+                    "application/json": components["schemas"]["APIResponse_list_CustomFactorLibraryItemResponse__"];
                 };
             };
             /** @description Bad request */
@@ -35023,7 +35121,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CustomFactorUpsertRequestBody"];
+                "application/json": components["schemas"]["CustomFactorUpsertRequest"];
             };
         };
         responses: {
@@ -35207,7 +35305,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_tuple_ExternalAlphaSignalResponse__________"];
+                    "application/json": components["schemas"]["APIResponse_list_ExternalAlphaSignalResponse__"];
                 };
             };
             /** @description Bad request */
@@ -35287,7 +35385,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ExternalAlphaSignalRegisterRequestBody"];
+                "application/json": components["schemas"]["ExternalAlphaSignalRegisterRequest"];
             };
         };
         responses: {
@@ -35551,7 +35649,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["FactorCombineRequestBody"];
+                "application/json": components["schemas"]["FactorCombineRequest"];
             };
         };
         responses: {
@@ -35641,7 +35739,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ConcentrationAblationBody"];
+                "application/json": components["schemas"]["ConcentrationAblationRequest"];
             };
         };
         responses: {
@@ -35731,7 +35829,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["FactorCorrelationRequestBody"];
+                "application/json": components["schemas"]["FactorCorrelationRequest"];
             };
         };
         responses: {
@@ -35821,7 +35919,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["FactorEvaluateRequestBody"];
+                "application/json": components["schemas"]["FactorEvaluateRequest"];
             };
         };
         responses: {
@@ -35917,7 +36015,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_tuple_FactorLabPresetResponse__________"];
+                    "application/json": components["schemas"]["APIResponse_list_FactorLabPresetResponse__"];
                 };
             };
             /** @description Bad request */
@@ -36169,7 +36267,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateFalsifiedHypothesisBody"];
+                "application/json": components["schemas"]["CreateFalsifiedHypothesisRequest"];
             };
         };
         responses: {
@@ -36355,7 +36453,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_tuple_ResearchJudgmentSummaryResponse__________"];
+                    "application/json": components["schemas"]["APIResponse_list_ResearchJudgmentSummaryResponse__"];
                 };
             };
             /** @description Bad request */
@@ -36435,7 +36533,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateResearchJudgmentBody"];
+                "application/json": components["schemas"]["CreateResearchJudgmentRequest"];
             };
         };
         responses: {
@@ -36703,7 +36801,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreatePrivateNoteBody"];
+                "application/json": components["schemas"]["CreatePrivateNoteRequest"];
             };
         };
         responses: {
@@ -36795,7 +36893,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpdatePrivateNoteBody"];
+                "application/json": components["schemas"]["UpdatePrivateNoteRequest"];
             };
         };
         responses: {
@@ -37062,7 +37160,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateStudyDraftBody"];
+                "application/json": components["schemas"]["CreateStudyDraftRequest"];
             };
         };
         responses: {
@@ -37242,7 +37340,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpdateStudyDraftBody"];
+                "application/json": components["schemas"]["UpdateStudyDraftRequest"];
             };
         };
         responses: {
@@ -37594,7 +37692,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateStrategyPortfolioBody"];
+                "application/json": components["schemas"]["CreateStrategyPortfolioRequest"];
             };
         };
         responses: {
@@ -37774,7 +37872,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpdateStrategyPortfolioBody"];
+                "application/json": components["schemas"]["UpdateStrategyPortfolioRequest"];
             };
         };
         responses: {
@@ -38046,7 +38144,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["GenerateNettedSignalsBody"];
+                "application/json": components["schemas"]["GenerateNettedSignalsRequest"];
             };
         };
         responses: {
@@ -38138,7 +38236,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SimulateJointCashBody"];
+                "application/json": components["schemas"]["SimulateJointCashRequest"];
             };
         };
         responses: {
@@ -38236,7 +38334,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_StrategyV3ListResponse_"];
+                    "application/json": components["schemas"]["APIResponse_StrategySpecListResponse_"];
                 };
             };
             /** @description Bad request */
@@ -38316,7 +38414,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateStrategyV3Body"];
+                "application/json": components["schemas"]["CreateStrategyRequest"];
             };
         };
         responses: {
@@ -38326,7 +38424,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_StrategyV3Response_"];
+                    "application/json": components["schemas"]["APIResponse_StrategySpecResponse_"];
                 };
             };
             /** @description Bad request */
@@ -38416,7 +38514,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_StrategyV3Response_"];
+                    "application/json": components["schemas"]["APIResponse_StrategySpecResponse_"];
                 };
             };
             /** @description Bad request */
@@ -38498,7 +38596,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpdateStrategyV3Body"];
+                "application/json": components["schemas"]["UpdateStrategyRequest"];
             };
         };
         responses: {
@@ -38508,7 +38606,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_StrategyV3Response_"];
+                    "application/json": components["schemas"]["APIResponse_StrategySpecResponse_"];
                 };
             };
             /** @description Bad request */
@@ -38678,7 +38776,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ActivateStrategyV3Body"];
+                "application/json": components["schemas"]["ActivateStrategyRequest"];
             };
         };
         responses: {
@@ -38688,7 +38786,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_StrategyV3Response_"];
+                    "application/json": components["schemas"]["APIResponse_StrategySpecResponse_"];
                 };
             };
             /** @description Bad request */
@@ -38776,7 +38874,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_StrategyV3Response_"];
+                    "application/json": components["schemas"]["APIResponse_StrategySpecResponse_"];
                 };
             };
             /** @description Bad request */
@@ -38858,7 +38956,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CloneStrategyV3Body"];
+                "application/json": components["schemas"]["CloneStrategyRequest"];
             };
         };
         responses: {
@@ -38868,7 +38966,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_StrategyV3Response_"];
+                    "application/json": components["schemas"]["APIResponse_StrategySpecResponse_"];
                 };
             };
             /** @description Bad request */
@@ -38958,7 +39056,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_StrategyV3DiffResponse_"];
+                    "application/json": components["schemas"]["APIResponse_StrategySpecDiffResponse_"];
                 };
             };
             /** @description Bad request */
@@ -39040,7 +39138,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RunStrategyV3FastScreenBody"];
+                "application/json": components["schemas"]["RunStrategyFastScreenRequest"];
             };
         };
         responses: {
@@ -39132,7 +39230,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RunStrategyV3FullBacktestBody"];
+                "application/json": components["schemas"]["RunStrategyFullBacktestRequest"];
             };
         };
         responses: {
@@ -39142,7 +39240,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_StrategyV3FullBacktestResponse_"];
+                    "application/json": components["schemas"]["APIResponse_StrategyFullBacktestResponse_"];
                 };
             };
             /** @description Bad request */
@@ -40282,7 +40380,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TechnicalAnalysisQueryBody"];
+                "application/json": components["schemas"]["TechnicalAnalysisRequest"];
             };
         };
         responses: {

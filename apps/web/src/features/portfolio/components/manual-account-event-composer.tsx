@@ -6,7 +6,7 @@ import {
 	type AccountPositionSnapshot,
 	type ManualAccountEvent,
 	type ManualBusinessEventType,
-	type ManualEventBody,
+	type ManualEventRequest,
 	type ManualFlowPosition,
 	uploadManualAttachment,
 } from "../api/manual-accounts";
@@ -217,7 +217,7 @@ function idempotencyKey(prefix: string): string {
 	return `${prefix}:${crypto.randomUUID()}`;
 }
 
-function toBody(form: EventFormState, key: string): ManualEventBody {
+function toBody(form: EventFormState, key: string): ManualEventRequest {
 	const entry = form.plannedEntry.trim() ? Number(form.plannedEntry) : null;
 	const stop = form.plannedStop.trim() ? Number(form.plannedStop) : null;
 	const target = form.plannedTarget.trim() ? Number(form.plannedTarget) : null;
@@ -326,7 +326,7 @@ export function ManualAccountEventComposer({
 	readonly correctionTarget?: ManualAccountEvent | undefined;
 	readonly incomingPlanDraft?: IncomingManualPlanDraft | undefined;
 	readonly onConsumeIncomingDraft?: (() => void) | undefined;
-	readonly onSubmit: (body: ManualEventBody) => Promise<void> | void;
+	readonly onSubmit: (body: ManualEventRequest) => Promise<void> | void;
 	readonly onCancelCorrection?: () => void;
 }) {
 	const isCorrection = Boolean(correctionTarget);

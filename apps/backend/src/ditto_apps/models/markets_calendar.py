@@ -14,11 +14,11 @@ __all__ = [
     "CalendarCustomEventResponse",
     "CalendarEventItemResponse",
     "CalendarPlanProgressResponse",
-    "CreateCalendarCustomEventBody",
+    "CreateCalendarCustomEventRequest",
     "DeleteCalendarCustomEventResponse",
     "MarketsCalendarQueryParams",
     "MarketsCalendarResponse",
-    "UpdateCalendarCustomEventBody",
+    "UpdateCalendarCustomEventRequest",
 ]
 
 _REQUEST_CONFIG = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
@@ -65,7 +65,7 @@ class CalendarEventItemResponse(BaseModel):
     country: str | None = None
     importance: Literal["high", "medium", "low"] = "medium"
     instrument_id: int | None = None
-    ts_code: str | None = None
+    ticker: str | None = None
     instrument_name: str | None = None
     ann_date: date | None = Field(default=None, strict=False)
     holding_alert_status: Literal["holding", "exiting", "exited", "none"] = "none"
@@ -94,7 +94,7 @@ class MarketsCalendarResponse(BaseModel):
     exited_holding_event_count: int
 
 
-class CreateCalendarCustomEventBody(BaseModel):
+class CreateCalendarCustomEventRequest(BaseModel):
     """Create a user-authored personal calendar event."""
 
     model_config = _REQUEST_CONFIG
@@ -107,7 +107,7 @@ class CreateCalendarCustomEventBody(BaseModel):
     notes: str = Field(default="", max_length=2000)
 
 
-class UpdateCalendarCustomEventBody(BaseModel):
+class UpdateCalendarCustomEventRequest(BaseModel):
     """Update an existing personal calendar event."""
 
     model_config = _REQUEST_CONFIG

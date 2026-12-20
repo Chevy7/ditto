@@ -19,7 +19,7 @@ import {
 	isConsolidatedManualAccountId,
 	type ManualAccountEvent,
 	type ManualAccountLedger,
-	type ManualEventBody,
+	type ManualEventRequest,
 	previewManualReversal,
 	type ReversalPreviewResponse,
 	recordManualAccountEvent,
@@ -993,10 +993,10 @@ export function ManualAccountWorkspace({
 			await queryClient.invalidateQueries({ queryKey: tradingKeys.manualLedger(accountId, effectiveAsOf) });
 	};
 	const recordMutation = useMutation({
-		mutationFn: (body: ManualEventBody) => recordManualAccountEvent(accountId ?? "", body),
+		mutationFn: (body: ManualEventRequest) => recordManualAccountEvent(accountId ?? "", body),
 	});
 	const correctionMutation = useMutation({
-		mutationFn: ({ targetId, body }: { readonly targetId: string; readonly body: ManualEventBody }) =>
+		mutationFn: ({ targetId, body }: { readonly targetId: string; readonly body: ManualEventRequest }) =>
 			correctManualAccountEvent(accountId ?? "", { corrects_event_id: targetId, replacement: body }),
 	});
 	const reversalMutation = useMutation({
@@ -1071,7 +1071,7 @@ export function ManualAccountWorkspace({
 		);
 	}
 
-	async function submitEvent(body: ManualEventBody): Promise<void> {
+	async function submitEvent(body: ManualEventRequest): Promise<void> {
 		// 提交时刻强制服务端重读作为 before（票 773 correctness）：缓存读数会把
 		// 并发写入者的变化误归因到本次更正/冲正；本地重读把窗口缩到毫秒级。
 		let before = ledgerQuery.data;
@@ -1262,8 +1262,8 @@ export function ManualAccountWorkspace({
 						<div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-(--color-border-subtle) pb-2">
 							<h2 className="text-sm font-semibold text-(--color-foreground)">合并申万一级行业集中度</h2>
 							<span className="font-data tabular-nums text-(--color-foreground-secondary)">
-								Top-1 {consolidatedRiskQuery.data.top1_weight_pct.toFixed(1)}% · Top-5{" "}
-								{consolidatedRiskQuery.data.top5_weight_pct.toFixed(1)}% · HHI{" "}
+								Top-1 {(consolidatedRiskQuery.data.top1_weight * 100).toFixed(1)}% · Top-5{" "}
+								{(consolidatedRiskQuery.data.top5_weight * 100).toFixed(1)}% · HHI{" "}
 								{consolidatedRiskQuery.data.hhi.toFixed(3)}
 							</span>
 						</div>
@@ -1272,7 +1272,7 @@ export function ManualAccountWorkspace({
 						) : (
 							<div className="space-y-2">
 								{consolidatedRiskQuery.data.industry_exposures.map((item) => {
-									const pct = Math.max(0, Math.min(100, item.weight_pct));
+									const pct = Math.max(0, Math.min(100, item.weight * 100));
 									return (
 										<div key={item.label} className="space-y-1">
 											<div className="flex items-center justify-between gap-2">
@@ -1280,7 +1280,7 @@ export function ManualAccountWorkspace({
 													{item.label}（{item.position_count} 只）
 												</span>
 												<span className="font-data tabular-nums text-(--color-foreground-secondary)">
-													{item.weight_pct.toFixed(1)}% · ¥
+													{(item.weight * 100).toFixed(1)}% · ¥
 													{new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(item.market_value)}
 												</span>
 											</div>

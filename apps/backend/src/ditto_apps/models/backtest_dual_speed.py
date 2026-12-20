@@ -5,8 +5,9 @@ from __future__ import annotations
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ditto_apps.models._rate_helpers import map_domain_payload, pct_to_rate
 from ditto_apps.models.factor_lab import (
     AssetClassParam,
     FactorMaskConfigRequest,
@@ -15,23 +16,23 @@ from ditto_apps.models.factor_lab import (
 
 __all__ = [
     "CapacityCurvePointResponse",
-    "CapacityCurveRequestBody",
+    "CapacityCurveRequest",
     "CapacityCurveResponse",
     "ClassicBacktestRecipeResponse",
     "CscvPboResponse",
     "DeflatedSharpeResponse",
     "DrawdownAnatomyResponse",
-    "FastScreenRequestBody",
+    "FastScreenRequest",
     "FastScreenResponse",
     "MonthlyReturnRowResponse",
     "ParameterSweepCellResponse",
-    "ParameterSweepRequestBody",
+    "ParameterSweepRequest",
     "ParameterSweepResponse",
     "RegimePerformanceRowResponse",
     "RollingMetricPointResponse",
     "TearsheetAnalyticsResponse",
     "WalkForwardFoldResponse",
-    "WalkForwardRequestBody",
+    "WalkForwardRequest",
     "WalkForwardResponse",
 ]
 
@@ -107,9 +108,17 @@ class DrawdownAnatomyResponse(BaseModel):
     peak_date: str
     trough_date: str
     recovery_date: str | None = None
-    depth_pct: float
+    depth_rate: float
     underwater_days: int
     top_drag_instrument: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={"depth_pct": "depth_rate"},
+        )
 
 
 class MonthlyReturnRowResponse(BaseModel):
@@ -119,7 +128,31 @@ class MonthlyReturnRowResponse(BaseModel):
 
     year: int
     months: dict[str, float | None]
-    ytd_pct: float
+    ytd_rate: float
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        if isinstance(data, dict) and "ytd_rate" not in data and "ytd_pct" in data:
+            payload = dict(data)
+            raw_months = payload.get("months")
+            if isinstance(raw_months, dict):
+                payload["months"] = {
+                    str(k): (
+                        pct_to_rate(v)
+                        if isinstance(v, (int, float)) and not isinstance(v, bool)
+                        else v
+                    )
+                    for k, v in raw_months.items()
+                }
+            return map_domain_payload(
+                payload,
+                pct_to_rate_fields={"ytd_pct": "ytd_rate"},
+            )
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={"ytd_pct": "ytd_rate"},
+        )
 
 
 class RollingMetricPointResponse(BaseModel):
@@ -131,7 +164,17 @@ class RollingMetricPointResponse(BaseModel):
     rolling_sharpe_60d: float | None = None
     rolling_sharpe_120d: float | None = None
     rolling_beta_60d: float | None = None
-    rolling_excess_60d_pct: float | None = None
+    rolling_excess_60d_rate: float | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={
+                "rolling_excess_60d_pct": "rolling_excess_60d_rate",
+            },
+        )
 
 
 class CapacityCurvePointResponse(BaseModel):
@@ -140,11 +183,23 @@ class CapacityCurvePointResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", from_attributes=True)
 
     capital_cny: float
-    annual_return_pct: float
+    annual_return_rate: float
     sharpe: float
-    max_drawdown_pct: float
-    cost_drag_pct: float
+    max_drawdown_rate: float
+    cost_drag_rate: float
     adv_capped_orders: int
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={
+                "annual_return_pct": "annual_return_rate",
+                "max_drawdown_pct": "max_drawdown_rate",
+                "cost_drag_pct": "cost_drag_rate",
+            },
+        )
 
 
 class RegimePerformanceRowResponse(BaseModel):
@@ -154,11 +209,24 @@ class RegimePerformanceRowResponse(BaseModel):
 
     regime: str
     days: int
-    annual_return_pct: float
-    annual_volatility_pct: float
+    annual_return_rate: float
+    annual_volatility_rate: float
     sharpe: float
-    max_drawdown_pct: float
-    win_rate_pct: float
+    max_drawdown_rate: float
+    win_rate: float
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={
+                "annual_return_pct": "annual_return_rate",
+                "annual_volatility_pct": "annual_volatility_rate",
+                "max_drawdown_pct": "max_drawdown_rate",
+                "win_rate_pct": "win_rate",
+            },
+        )
 
 
 class TearsheetAnalyticsResponse(BaseModel):
@@ -173,7 +241,7 @@ class TearsheetAnalyticsResponse(BaseModel):
     capacity_curve: list[CapacityCurvePointResponse] = Field(default_factory=list)
 
 
-class FastScreenRequestBody(BaseModel):
+class FastScreenRequest(BaseModel):
     """Track 1 vectorized fast-screen request."""
 
     model_config = ConfigDict(extra="forbid")
@@ -213,16 +281,16 @@ class FastScreenResponse(BaseModel):
     strategy_family: str
     trial_count: int
     elapsed_ms: float
-    total_return_pct: float
-    annual_return_pct: float
-    annual_volatility_pct: float
+    total_return_rate: float
+    annual_return_rate: float
+    annual_volatility_rate: float
     sharpe: float
     calmar: float
-    max_drawdown_pct: float
+    max_drawdown_rate: float
     total_turnover: float
     total_fees: float
     total_slippage: float
-    cost_drag_pct: float
+    cost_drag_rate: float
     adv_capped_orders: int
     blocked_orders: int
     nav_series: list[tuple[str, float]]
@@ -232,7 +300,7 @@ class FastScreenResponse(BaseModel):
     trial_note: str | None = None
 
 
-class ParameterSweepRequestBody(BaseModel):
+class ParameterSweepRequest(BaseModel):
     """2D parameter plateau heatmap sweep request."""
 
     model_config = ConfigDict(extra="forbid")
@@ -271,8 +339,8 @@ class ParameterSweepCellResponse(BaseModel):
     param_x: NumericSweepParam
     param_y: NumericSweepParam
     sharpe: float
-    annual_return_pct: float
-    max_drawdown_pct: float
+    annual_return_rate: float
+    max_drawdown_rate: float
     calmar: float
     total_turnover: float
     nav_preview: list[float]
@@ -303,7 +371,7 @@ def _default_walk_forward_param_values() -> list[SweepParamValue]:
     return [10, 20, 30]
 
 
-class WalkForwardRequestBody(BaseModel):
+class WalkForwardRequest(BaseModel):
     """Flexible Walk-Forward Purge/Embargo request (zero 96m/37m hard gates)."""
 
     model_config = ConfigDict(extra="forbid")
@@ -351,8 +419,8 @@ class WalkForwardFoldResponse(BaseModel):
     test_end: str
     in_sample_sharpe: float
     out_of_sample_sharpe: float
-    out_of_sample_annual_return_pct: float
-    out_of_sample_max_drawdown_pct: float
+    out_of_sample_annual_return_rate: float
+    out_of_sample_max_drawdown_rate: float
     best_params: dict[str, SweepParamValue]
 
 
@@ -366,7 +434,7 @@ class WalkForwardResponse(BaseModel):
     oos_sharpe_median: float
     oos_positive_fold_ratio: float
     is_oos_sharpe_ratio: float
-    combined_oos_return_pct: float
+    combined_oos_return_rate: float
     combined_oos_sharpe: float
     dsr: DeflatedSharpeResponse
     elapsed_ms: float
@@ -375,7 +443,7 @@ class WalkForwardResponse(BaseModel):
     observed_days: int | None = None
 
 
-class CapacityCurveRequestBody(BaseModel):
+class CapacityCurveRequest(BaseModel):
     """Strategy capacity curve stress-test request."""
 
     model_config = ConfigDict(extra="forbid")

@@ -16,7 +16,9 @@ from ditto_application.exceptions import (
     AppValidationError,
 )
 from ditto_application.processes.research.workspace import (
-    ConcentrationAblationRequest,
+    ConcentrationAblationRequest as AppConcentrationAblationRequest,
+)
+from ditto_application.processes.research.workspace import (
     CreateFalsifiedHypothesisCommand,
     CreatePrivateNoteCommand,
     CreateSavedComparisonEvidenceCommand,
@@ -30,16 +32,17 @@ from fastapi import APIRouter, Path, Query, status
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.api.routes._factor_common import raise_factor_validation_error
+from ditto_apps.models._rate_helpers import pct_to_rate, pct_to_rate_required
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.research_workspace import (
-    ConcentrationAblationBody,
     ConcentrationAblationCurvePointResponse,
+    ConcentrationAblationRequest,
     ConcentrationAblationResponse,
     ConcentrationAblationResultResponse,
-    CreateFalsifiedHypothesisBody,
-    CreatePrivateNoteBody,
-    CreateSavedComparisonEvidenceBody,
-    CreateStudyDraftBody,
+    CreateFalsifiedHypothesisRequest,
+    CreatePrivateNoteRequest,
+    CreateSavedComparisonEvidenceRequest,
+    CreateStudyDraftRequest,
     DeleteResearchResourceResponse,
     FalsifiedHypothesisListResponse,
     FalsifiedHypothesisResponse,
@@ -52,8 +55,8 @@ from ditto_apps.models.research_workspace import (
     SavedComparisonEvidenceResponse,
     StudyValidationScopeEvaluationResponse,
     StudyValidationScopeRowResponse,
-    UpdatePrivateNoteBody,
-    UpdateStudyDraftBody,
+    UpdatePrivateNoteRequest,
+    UpdateStudyDraftRequest,
 )
 
 __all__ = ["router"]
@@ -83,8 +86,8 @@ def _serialize_study_draft(
         preset_key=view.preset_key,
         formula=view.formula,
         universe_scope=view.universe_scope,
-        date_start=view.date_start,
-        date_end=view.date_end,
+        start_date=view.date_start,
+        end_date=view.date_end,
         cost_bps=view.cost_bps,
         question_type=view.question_type,
         regime_highlight=view.regime_highlight,
@@ -173,7 +176,7 @@ async def get_study_draft(
 )
 @inject
 async def create_study_draft(
-    body: CreateStudyDraftBody,
+    body: CreateStudyDraftRequest,
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[ResearchStudyDraftResponse]:
     """Create a research study draft persisted in workstation.sqlite."""
@@ -185,8 +188,8 @@ async def create_study_draft(
                 preset_key=body.preset_key,
                 formula=body.formula,
                 universe_scope=body.universe_scope,
-                date_start=body.date_start,
-                date_end=body.date_end,
+                date_start=body.start_date,
+                date_end=body.end_date,
                 cost_bps=body.cost_bps,
                 question_type=body.question_type,
                 regime_highlight=body.regime_highlight,
@@ -212,7 +215,7 @@ async def create_study_draft(
 @inject
 async def update_study_draft(
     study_id: Annotated[str, Path(min_length=1)],
-    body: UpdateStudyDraftBody,
+    body: UpdateStudyDraftRequest,
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[ResearchStudyDraftResponse]:
     """Update a study draft (e.g. switch 3/3 vs 2/3 scope or active month)."""
@@ -223,8 +226,8 @@ async def update_study_draft(
             UpdateStudyDraftCommand(
                 formula=body.formula,
                 universe_scope=body.universe_scope,
-                date_start=body.date_start,
-                date_end=body.date_end,
+                date_start=body.start_date,
+                date_end=body.end_date,
                 cost_bps=body.cost_bps,
                 question_type=body.question_type,
                 regime_highlight=body.regime_highlight,
@@ -298,7 +301,7 @@ async def list_falsified_hypotheses(
 )
 @inject
 async def create_falsified_hypothesis(
-    body: CreateFalsifiedHypothesisBody,
+    body: CreateFalsifiedHypothesisRequest,
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[FalsifiedHypothesisResponse]:
     """Archive a falsified factor hypothesis in workstation.sqlite."""
@@ -386,7 +389,7 @@ async def list_comparison_evidences(
 )
 @inject
 async def create_comparison_evidence(
-    body: CreateSavedComparisonEvidenceBody,
+    body: CreateSavedComparisonEvidenceRequest,
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[SavedComparisonEvidenceResponse]:
     """Persist a multi-run backtest comparison evidence receipt."""
@@ -452,14 +455,14 @@ async def delete_comparison_evidence(
 )
 @inject
 async def compute_factor_concentration_ablation(
-    body: ConcentrationAblationBody,
+    body: ConcentrationAblationRequest,
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[ConcentrationAblationResponse]:
     """Compute Top-K monthly concentration ablation & Q4/Q5 inversion pairs."""
     try:
         out = await asyncio.to_thread(
             service.compute_concentration_ablation,
-            ConcentrationAblationRequest(
+            AppConcentrationAblationRequest(
                 monthly_points=(
                     tuple(
                         AppMonthlyReturnPoint(
@@ -496,10 +499,16 @@ async def compute_factor_concentration_ablation(
             ablation=ConcentrationAblationResultResponse(
                 top_k=out.ablation.top_k,
                 ablated_months=out.ablation.ablated_months,
-                full_total_return_pct=out.ablation.full_total_return_pct,
-                ablated_total_return_pct=out.ablation.ablated_total_return_pct,
+                full_total_return_rate=pct_to_rate_required(
+                    out.ablation.full_total_return_pct
+                ),
+                ablated_total_return_rate=pct_to_rate_required(
+                    out.ablation.ablated_total_return_pct
+                ),
                 return_reduction_pp=out.ablation.return_reduction_pp,
-                concentration_share_pct=out.ablation.concentration_share_pct,
+                concentration_share_ratio=pct_to_rate(
+                    out.ablation.concentration_share_pct
+                ),
                 curve_points=tuple(
                     ConcentrationAblationCurvePointResponse.model_validate(pt)
                     for pt in out.ablation.curve_points
@@ -549,7 +558,7 @@ async def list_private_notes(
 )
 @inject
 async def create_private_note(
-    body: CreatePrivateNoteBody,
+    body: CreatePrivateNoteRequest,
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[PrivateResearchNoteResponse]:
     """Create a snapshot-bound private note (writable in historical QueryClock mode)."""
@@ -577,7 +586,7 @@ async def create_private_note(
 @inject
 async def update_private_note(
     note_id: Annotated[str, Path(min_length=1)],
-    body: UpdatePrivateNoteBody,
+    body: UpdatePrivateNoteRequest,
     service: Annotated[ResearchWorkspaceService, FromComponent()],
 ) -> APIResponse[PrivateResearchNoteResponse]:
     """Update a snapshot-bound private research note."""

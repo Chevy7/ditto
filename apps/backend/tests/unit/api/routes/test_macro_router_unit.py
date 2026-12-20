@@ -325,8 +325,8 @@ class TestGetIndicatorsMetadata:
         response = client.get(
             "/api/v1/macro/indicators/metadata",
             params={
-                "start": "2024-01-01",
-                "end": "2024-12-31",
+                "start_date": "2024-01-01",
+                "end_date": "2024-12-31",
             },
         )
 
@@ -361,8 +361,8 @@ class TestGetIndicatorsMetadata:
         response = client.get(
             "/api/v1/macro/indicators/metadata",
             params={
-                "start": "2024-01-01",
-                "end": "2024-12-31",
+                "start_date": "2024-01-01",
+                "end_date": "2024-12-31",
                 "category": "economic",
             },
         )
@@ -393,8 +393,8 @@ class TestGetIndicatorsMetadata:
         response = client.get(
             "/api/v1/macro/indicators/metadata",
             params={
-                "start": "2024-01-01",
-                "end": "2024-12-31",
+                "start_date": "2024-01-01",
+                "end_date": "2024-12-31",
             },
         )
 

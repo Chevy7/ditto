@@ -283,8 +283,8 @@ function serveSummary() {
 					participation_summary: {
 						identity,
 						rows: 17800000,
-						start: "2014-10-13",
-						end: "2026-11-16",
+						start_date: "2014-10-13",
+						end_date: "2026-11-16",
 						statuses: { warmup: 17800000 },
 					},
 				},

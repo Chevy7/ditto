@@ -2,9 +2,9 @@ import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
 import {
 	type AccountCatalogEntry,
-	type CreatePaperAccountBody,
-	type CreatePaperSessionBody,
-	type OperatePaperOrderBody,
+	type CreatePaperAccountRequest,
+	type CreatePaperSessionRequest,
+	type OperatePaperOrderRequest,
 	type PaperAccountHistory,
 	type PaperAccountLedger,
 	type PaperAccountReceipt,
@@ -16,18 +16,18 @@ import {
 	type PaperSessionCommandReceipt,
 	type PaperSessionRead,
 	type PaperSignalSuggestions,
-	type PausePaperSessionBody,
-	type ReconcilePaperSessionBody,
-	type RecoverPaperSessionBody,
+	type PausePaperSessionRequest,
+	type ReconcilePaperSessionRequest,
+	type RecoverPaperSessionRequest,
 	sameInstant,
 	sameSnapshotSet,
 } from "./account-models";
 
 export type {
 	AccountCatalogEntry,
-	CreatePaperAccountBody,
-	CreatePaperSessionBody,
-	OperatePaperOrderBody,
+	CreatePaperAccountRequest,
+	CreatePaperSessionRequest,
+	OperatePaperOrderRequest,
 	PaperAccountHistory,
 	PaperAccountLedger,
 	PaperAccountReceipt,
@@ -40,16 +40,16 @@ export type {
 	PaperSessionRead,
 	PaperSignalSuggestion,
 	PaperSignalSuggestions,
-	PausePaperSessionBody,
-	ReconcilePaperSessionBody,
-	RecoverPaperSessionBody,
+	PausePaperSessionRequest,
+	ReconcilePaperSessionRequest,
+	RecoverPaperSessionRequest,
 } from "./account-models";
 
 export type PaperAutoFollowResponse = components["schemas"]["PaperAutoFollowResponse"];
-export type PaperAutoFollowBody = components["schemas"]["PaperAutoFollowBody"];
+export type PaperAutoFollowRequest = components["schemas"]["PaperAutoFollowRequest"];
 export type PaperAutoFollowRunResponse = components["schemas"]["PaperAutoFollowRunResponse"];
 
-export async function createPaperAccount(body: CreatePaperAccountBody): Promise<PaperAccountReceipt> {
+export async function createPaperAccount(body: CreatePaperAccountRequest): Promise<PaperAccountReceipt> {
 	return (await apiClient.post("/api/v1/paper/accounts", { body })) as unknown as PaperAccountReceipt;
 }
 
@@ -134,7 +134,7 @@ export async function fetchPaperAutoFollow(accountId: string): Promise<PaperAuto
 
 export async function configurePaperAutoFollow(
 	accountId: string,
-	body: PaperAutoFollowBody,
+	body: PaperAutoFollowRequest,
 ): Promise<PaperAutoFollowResponse> {
 	return apiClient.put("/api/v1/paper/accounts/{account_id}/auto-follow", {
 		params: { path: { account_id: accountId } },
@@ -166,7 +166,7 @@ export async function fetchActiveStrategyPortfoliosForPaper(): Promise<readonly 
 	}));
 }
 
-export async function createPaperSession(body: CreatePaperSessionBody): Promise<PaperSessionCommandReceipt> {
+export async function createPaperSession(body: CreatePaperSessionRequest): Promise<PaperSessionCommandReceipt> {
 	return (await apiClient.post("/api/v1/paper/sessions", { body })) as unknown as PaperSessionCommandReceipt;
 }
 
@@ -187,7 +187,7 @@ export async function fetchPaperSignalSuggestions(
 
 export async function operatePaperOrder(
 	sessionId: string,
-	body: OperatePaperOrderBody,
+	body: OperatePaperOrderRequest,
 ): Promise<PaperExecutionReceipt> {
 	return (await apiClient.post("/api/v1/paper/sessions/{session_id}/orders", {
 		body,
@@ -197,7 +197,7 @@ export async function operatePaperOrder(
 
 export async function pausePaperSession(
 	sessionId: string,
-	body: PausePaperSessionBody,
+	body: PausePaperSessionRequest,
 ): Promise<PaperSessionCommandReceipt> {
 	return (await apiClient.post("/api/v1/paper/sessions/{session_id}/pause", {
 		body,
@@ -207,7 +207,7 @@ export async function pausePaperSession(
 
 export async function reconcilePaperSession(
 	sessionId: string,
-	body: ReconcilePaperSessionBody,
+	body: ReconcilePaperSessionRequest,
 ): Promise<PaperReconciliation> {
 	return (await apiClient.post("/api/v1/paper/sessions/{session_id}/reconcile", {
 		body,
@@ -217,7 +217,7 @@ export async function reconcilePaperSession(
 
 export async function recoverPaperSession(
 	sessionId: string,
-	body: RecoverPaperSessionBody,
+	body: RecoverPaperSessionRequest,
 ): Promise<PaperRecoverReceipt> {
 	return (await apiClient.post("/api/v1/paper/sessions/{session_id}/recover", {
 		body,

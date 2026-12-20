@@ -3,7 +3,7 @@ import { apiClient } from "@/api/transport";
 
 type PlanDTO = components["schemas"]["NextDayPlanResponse"];
 type SummaryDTO = components["schemas"]["NextDayPlanSummaryResponse"];
-type RecordBody = components["schemas"]["CreateNextDayPlanBody"];
+type RecordBody = components["schemas"]["CreateNextDayPlanRequest"];
 
 export type NextDayPlanCandidateNote = {
 	readonly instrumentId: number;

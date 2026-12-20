@@ -82,7 +82,7 @@ export const mockBacktestReport = {
 		median_holding_days: 16,
 		best_trade: 32000,
 		worst_trade: -18000,
-		avg_trade_return_pct: 0.012,
+		avg_trade_return_rate: 0.00012,
 	},
 	// 收益/回撤/波动/费用拖累字段与引擎同单位（百分数，如 18.2 = 18.2%）。
 	alpha_stats: {

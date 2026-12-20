@@ -84,12 +84,12 @@ const MOCK_NETTED: StrategyPortfolioNettedSignalsResponse = {
 	saved_turnover: 0.16,
 	netting_saved_cny: 160_000,
 	netting_saved_cost_cny: 160,
-	netting_efficiency_pct: 38.1,
+	netting_efficiency_ratio: 0.381,
 	items: [
 		{
 			signal_id: "sig-1",
 			instrument_id: 1,
-			ts_code: "600519.SH",
+			ticker: "600519.SH",
 			name: "贵州茅台",
 			direction: "buy",
 			target_weight: 0.12,
@@ -105,7 +105,7 @@ const MOCK_NETTED: StrategyPortfolioNettedSignalsResponse = {
 	symbol_details: [
 		{
 			instrument_id: 1,
-			ts_code: "600519.SH",
+			ticker: "600519.SH",
 			name: "贵州茅台",
 			current_net_weight: 0.08,
 			target_net_weight: 0.12,

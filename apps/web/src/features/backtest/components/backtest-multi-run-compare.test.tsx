@@ -96,8 +96,8 @@ describe("BacktestMultiRunCompare", () => {
 							? {
 									benchmark_status: "unavailable",
 									benchmark_gap: {
-										benchmark_id: 2000001,
-										benchmark_ticker: "000300.SH",
+										benchmark_instrument_id: 2000001,
+										benchmark_code: "000300.SH",
 										missing_dates: ["2026-01-05"],
 										reason: "missing_benchmark_close",
 									},

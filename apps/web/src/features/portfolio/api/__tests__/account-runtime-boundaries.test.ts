@@ -6,9 +6,9 @@ import {
 	fetchManualAccountLedger,
 	fetchManualAccounts,
 	importManualCsv,
-	type ManualEventBody,
+	type ManualEventRequest,
 	previewManualReversal,
-	type ReverseManualEventBody,
+	type ReverseManualEventRequest,
 	recordManualAccountEvent,
 	reverseManualAccountEvent,
 	uploadManualAttachment,
@@ -23,7 +23,7 @@ import {
 	fetchPaperSession,
 	fetchPaperSessions,
 	fetchPaperSignalSuggestions,
-	type OperatePaperOrderBody,
+	type OperatePaperOrderRequest,
 	operatePaperOrder,
 	pausePaperSession,
 	reconcilePaperSession,
@@ -57,7 +57,7 @@ function failWith(detail: string, status = 409): typeof fetch {
 	);
 }
 
-const manualEventBody: ManualEventBody = {
+const manualEventBody: ManualEventRequest = {
 	actor: "local-user",
 	attachment_refs: [],
 	event_type: "buy",
@@ -73,7 +73,7 @@ const manualEventBody: ManualEventBody = {
 	trade_date: "2026-09-04",
 };
 
-const reverseManualEventBody: ReverseManualEventBody = {
+const reverseManualEventBody: ReverseManualEventRequest = {
 	actor: "local-user",
 	idempotency_key: "manual-reversal-1",
 	note: "reverse",
@@ -277,7 +277,7 @@ describe("paper account typed API boundary", () => {
 
 		const orderFetch = respondWith({ status: "created" }, 201);
 		vi.stubGlobal("fetch", orderFetch);
-		const opBody: OperatePaperOrderBody = {
+		const opBody: OperatePaperOrderRequest = {
 			assumption: { assumption_id: "a1", reference_price_field: "open", slippage_bps: 5, version: 1 },
 			decision_at: "2026-09-04T09:00:00Z",
 			execution_at: "2026-09-04T09:30:00Z",
@@ -312,7 +312,7 @@ describe("paper account typed API boundary", () => {
 				min_commission: 5,
 				min_order_quantity: 100,
 				multiplier: 1,
-				price_limit_pct: 0.1,
+				price_limit_rate: 0.1,
 				settlement_cycle: 1,
 				stamp_duty_rate: 0,
 				tick_size: 0.001,

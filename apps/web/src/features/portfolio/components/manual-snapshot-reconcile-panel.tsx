@@ -3,7 +3,7 @@ import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import {
 	type AccountSnapshotReconciliationResponse,
-	type ManualEventBody,
+	type ManualEventRequest,
 	type PositionReconciliationDiffResponse,
 	type ReconciliationAdjustmentDraftResponse,
 	reconcileManualAccountSnapshot,
@@ -91,7 +91,7 @@ export function ManualSnapshotReconcilePanel({
 		setError(null);
 		setFeedback(null);
 		try {
-			const body: ManualEventBody = {
+			const body: ManualEventRequest = {
 				actor: "local-user",
 				attachment_refs: [],
 				event_type: draft.event_type,

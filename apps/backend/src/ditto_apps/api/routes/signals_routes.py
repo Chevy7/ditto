@@ -27,9 +27,9 @@ from fastapi import APIRouter, Query, status
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.signals import (
-    PreTrade1RBody,
+    PreTrade1RRequest,
     PreTrade1RResponse,
-    RecordSignalVetoBody,
+    RecordSignalVetoRequest,
     SignalVetoListResponse,
     SignalVetoResponse,
     TodaySignalsResponse,
@@ -86,7 +86,7 @@ async def get_today_signals(
 )
 @inject
 async def size_pre_trade_1r(
-    body: PreTrade1RBody,
+    body: PreTrade1RRequest,
     query: Annotated[SignalsQueryFacade, FromComponent()],
 ) -> APIResponse[PreTrade1RResponse]:
     """Compute pre-trade 1R position size with 100/200 lot floor & SW L1 weight."""
@@ -95,11 +95,11 @@ async def size_pre_trade_1r(
             query.size_pre_trade_1r,
             Size1RQueryRequest(
                 total_capital=body.total_capital,
-                risk_pct=body.risk_pct,
+                risk_pct=body.risk_rate,
                 entry_price=body.entry_price,
                 stop_price=body.stop_price,
                 instrument_id=body.instrument_id,
-                instrument_code=body.instrument_code,
+                instrument_code=body.ticker,
                 board=body.board,
                 target_price=body.target_price,
                 available_cash=body.available_cash,
@@ -121,7 +121,7 @@ async def size_pre_trade_1r(
 )
 @inject
 async def record_signal_veto(
-    body: RecordSignalVetoBody,
+    body: RecordSignalVetoRequest,
     handler: Annotated[SignalVetoCommandHandler, FromComponent()],
 ) -> APIResponse[SignalVetoResponse]:
     """Persist user PA/ICT/Wyckoff signal veto for Review Cockpit Veto Alpha."""
@@ -137,7 +137,7 @@ async def record_signal_veto(
                 signal_weight=body.signal_weight,
                 reference_price=body.reference_price,
                 veto_reason_code=body.veto_reason_code,
-                ts_code=body.ts_code,
+                ts_code=body.ticker,
                 veto_tags=tuple(body.veto_tags),
                 note=body.note,
                 account_id=body.account_id,

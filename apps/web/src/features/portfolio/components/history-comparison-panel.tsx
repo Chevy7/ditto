@@ -461,7 +461,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 	const [capitalText, setCapitalText] = useState(String(restored?.model_initial_capital ?? 100000));
 	const [versionsText, setVersionsText] = useState(restored?.data_version_ids.join(",") ?? "");
 	const [artifactsText, setArtifactsText] = useState(restored?.model_artifact_ids?.join(",") ?? "");
-	const [benchmarkText, setBenchmarkText] = useState(restored?.benchmark_symbol ?? "");
+	const [benchmarkText, setBenchmarkText] = useState(restored?.benchmark_code ?? "");
 	const [identity, setIdentity] = useState<HistoryComparisonIdentity | null>(restored);
 	const [pinnedPaper, setPinnedPaper] = useState<PinnedLedgerRevision | null>(
 		restoredPin(restored?.paper_ledger_event_count, restored?.paper_ledger_hash),
@@ -809,7 +809,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 									: {}),
 								...pinnedRevisionParams(pinnedPaper, pinnedManual),
 								...(benchmarkText.trim() !== ""
-									? { benchmark_symbol: benchmarkText.trim(), benchmark_type: "price" }
+									? { benchmark_code: benchmarkText.trim(), benchmark_type: "price" }
 									: {}),
 							};
 							setIdentity(next);

@@ -534,7 +534,7 @@ function OrderComposer({
 					min_order_quantity: 1,
 					min_commission: 5,
 					multiplier: 1,
-					price_limit_pct: 0.1,
+					price_limit_rate: 0.1,
 					settlement_cycle: 1,
 					stamp_duty_rate: assetClass === "stock" ? 0.0005 : 0,
 					tick_size: 0.01,

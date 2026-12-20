@@ -6,34 +6,38 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from ditto_apps.models._rate_helpers import map_domain_payload
 
 __all__ = [
-    "BatchHoldingBody",
-    "BatchSignalItemBody",
-    "BatchSimulateBody",
+    "BatchHoldingRequest",
+    "BatchSignalItemRequest",
+    "BatchSimulateRequest",
     "BatchSimulateResponse",
-    "BookSignalPlanLegBody",
+    "BookSignalPlanLegRequest",
     "BookSignalPlanLegResponse",
-    "ConfirmSignalPlanLegBody",
+    "ConfirmSignalPlanLegRequest",
     "ConfirmedPendingLegResponse",
     "IndustryExposureDeltaResponse",
     "LeaveOneOutCashOptionResponse",
     "MutuallyExclusiveScenarioLegResponse",
+    "OrderDraftBatchItem",
     "OrderDraftBatchListResponse",
     "OrderDraftBatchResponse",
+    "OrderDraftCashSummary",
     "RestoredLegDraftResponse",
     "SameOriginComparisonResponse",
-    "SaveOrderDraftBatchBody",
+    "SaveOrderDraftBatchRequest",
     "SignalPlanDetailResponse",
     "SignalPlanFillLegResponse",
     "SignalPlanListResponse",
     "SignalPlanProgressResponse",
     "SinglePositionRiskCheckResponse",
-    "UndoLastSignalPlanLegBody",
+    "UndoLastSignalPlanLegRequest",
     "UndoLastSignalPlanLegResponse",
-    "UpsertSignalPlanBody",
-    "VetoPreviewBody",
+    "UpsertSignalPlanRequest",
+    "VetoPreviewRequest",
     "VetoPreviewResponse",
     "WithdrawSignalPlanConfirmResponse",
 ]
@@ -131,7 +135,7 @@ class SignalPlanListResponse(BaseModel):
     plans: tuple[SignalPlanDetailResponse, ...]
 
 
-class UpsertSignalPlanBody(BaseModel):
+class UpsertSignalPlanRequest(BaseModel):
     """Create a new signal execution plan or resize an existing unconfirmed plan."""
 
     model_config = _REQUEST_CONFIG
@@ -151,7 +155,7 @@ class UpsertSignalPlanBody(BaseModel):
     status: Literal["pending", "blocked"] = "pending"
 
 
-class ConfirmSignalPlanLegBody(BaseModel):
+class ConfirmSignalPlanLegRequest(BaseModel):
     """Confirm one executed leg into ``confirmed_pending`` without touching ledger."""
 
     model_config = _REQUEST_CONFIG
@@ -172,7 +176,7 @@ class WithdrawSignalPlanConfirmResponse(BaseModel):
     cleared_executed_at: str
 
 
-class BookSignalPlanLegBody(BaseModel):
+class BookSignalPlanLegRequest(BaseModel):
     """Book the currently confirmed pending leg into the immutable Manual ledger."""
 
     model_config = _REQUEST_CONFIG
@@ -198,7 +202,7 @@ class BookSignalPlanLegResponse(BaseModel):
     booked_leg: SignalPlanFillLegResponse
 
 
-class UndoLastSignalPlanLegBody(BaseModel):
+class UndoLastSignalPlanLegRequest(BaseModel):
     """Reverse the last active booked leg via immutable Manual ``REVERSAL`` event."""
 
     model_config = _REQUEST_CONFIG
@@ -232,7 +236,72 @@ class UndoLastSignalPlanLegResponse(BaseModel):
     restored_draft: RestoredLegDraftResponse
 
 
-class SaveOrderDraftBatchBody(BaseModel):
+class OrderDraftBatchItem(BaseModel):
+    """Typed non-ledger order draft batch line item."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True, from_attributes=True)
+
+    plan_id: str | None = Field(default=None, min_length=1, max_length=128)
+    instrument_id: int | None = Field(default=None, gt=0)
+    ticker: str | None = Field(default=None, max_length=32)
+    name: str | None = Field(default=None, max_length=128)
+    side: SignalPlanSideLiteral | None = None
+    shares: int | None = Field(default=None, ge=0)
+    planned_shares: int | None = Field(default=None, ge=0)
+    booked_shares: int | None = Field(default=None, ge=0)
+    confirmed_pending_shares: int | None = Field(default=None, ge=0)
+    confirmed_pending_price: Decimal | None = Field(default=None, gt=0)
+    remaining_unconfirmed_shares: int | None = Field(default=None, ge=0)
+    plan_price: Decimal | None = Field(default=None, gt=0)
+    stop_price: Decimal | None = Field(default=None, gt=0)
+    industry: str | None = Field(default=None, max_length=128)
+    draft_leg_shares: int | None = Field(default=None, ge=0)
+    draft_leg_price: Decimal | None = Field(default=None, gt=0)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            renames={"ts_code": "ticker"},
+            decimal_fields=(
+                "confirmed_pending_price",
+                "plan_price",
+                "stop_price",
+                "draft_leg_price",
+            ),
+        )
+
+
+class OrderDraftCashSummary(BaseModel):
+    """Typed non-ledger batch cash simulation summary."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True, from_attributes=True)
+
+    starting_cash: Decimal | None = None
+    baseline_confirmed_cash: Decimal | None = None
+    full_batch_cash: Decimal | None = None
+    full_batch_is_shortfall: bool | None = None
+    full_batch_shortfall_amount: Decimal | None = None
+    conflict_count: int | None = Field(default=None, ge=0)
+    var_status: Literal["uncomputed"] | None = None
+    stress_status: Literal["uncomputed"] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            decimal_fields=(
+                "starting_cash",
+                "baseline_confirmed_cash",
+                "full_batch_cash",
+                "full_batch_shortfall_amount",
+            ),
+        )
+
+
+class SaveOrderDraftBatchRequest(BaseModel):
     """Persist one non-ledger batch draft receipt in ``workstation.sqlite``."""
 
     model_config = _REQUEST_CONFIG
@@ -240,8 +309,8 @@ class SaveOrderDraftBatchBody(BaseModel):
     batch_id: str | None = Field(default=None, min_length=1, max_length=128)
     account_id: str = Field(min_length=1, max_length=128)
     signal_date: date = Field(strict=False)
-    items: list[dict[str, object]] = Field(default_factory=list, max_length=500)
-    cash_summary: dict[str, object] = Field(default_factory=dict)
+    items: list[OrderDraftBatchItem] = Field(default_factory=list, max_length=500)
+    cash_summary: OrderDraftCashSummary = Field(default_factory=OrderDraftCashSummary)
 
 
 class OrderDraftBatchResponse(BaseModel):
@@ -252,8 +321,8 @@ class OrderDraftBatchResponse(BaseModel):
     batch_id: str
     account_id: str
     signal_date: str
-    items: tuple[dict[str, object], ...]
-    cash_summary: dict[str, object]
+    items: tuple[OrderDraftBatchItem, ...]
+    cash_summary: OrderDraftCashSummary
     created_at: datetime = Field(strict=False)
     updated_at: datetime = Field(strict=False)
 
@@ -266,7 +335,7 @@ class OrderDraftBatchListResponse(BaseModel):
     batches: tuple[OrderDraftBatchResponse, ...]
 
 
-class BatchHoldingBody(BaseModel):
+class BatchHoldingRequest(BaseModel):
     """Existing portfolio holding market value and SW L1 industry."""
 
     model_config = _REQUEST_CONFIG
@@ -276,14 +345,14 @@ class BatchHoldingBody(BaseModel):
     industry: str = Field(default="Unclassified", max_length=128)
 
 
-class BatchSignalItemBody(BaseModel):
+class BatchSignalItemRequest(BaseModel):
     """One persisted plan reference or custom draft signal item for simulation."""
 
     model_config = _REQUEST_CONFIG
 
     plan_id: str | None = Field(default=None, min_length=1, max_length=128)
     instrument_id: int | None = Field(default=None, gt=0)
-    ts_code: str = Field(default="", max_length=32)
+    ticker: str = Field(default="", max_length=32)
     name: str = Field(default="", max_length=128)
     side: SignalPlanSideLiteral | None = None
     planned_shares: int | None = Field(default=None, gt=0)
@@ -298,7 +367,7 @@ class BatchSignalItemBody(BaseModel):
     draft_leg_price: float | None = Field(default=None, gt=0.0, strict=False)
 
 
-class BatchSimulateBody(BaseModel):
+class BatchSimulateRequest(BaseModel):
     """Deterministic batch cash, leave-one-out, 4dp 1R, and SW L1 simulation request."""
 
     model_config = _REQUEST_CONFIG
@@ -307,11 +376,13 @@ class BatchSimulateBody(BaseModel):
     as_of_date: date | None = Field(default=None, strict=False)
     starting_cash: float | None = Field(default=None, strict=False)
     total_equity: float | None = Field(default=None, gt=0.0, strict=False)
-    holdings: list[BatchHoldingBody] | None = Field(default=None, max_length=500)
-    items: list[BatchSignalItemBody] = Field(default_factory=list, max_length=500)
+    holdings: list[BatchHoldingRequest] | None = Field(default=None, max_length=500)
+    items: list[BatchSignalItemRequest] = Field(default_factory=list, max_length=500)
     focus_plan_id: str | None = Field(default=None, min_length=1, max_length=128)
     focus_instrument_id: int | None = Field(default=None, gt=0)
-    single_risk_1r_budget_pct: float = Field(default=0.01, gt=0.0, le=1.0, strict=False)
+    single_risk_1r_budget_rate: float = Field(
+        default=0.01, gt=0.0, le=1.0, strict=False
+    )
     max_industry_weight: float = Field(default=0.30, gt=0.0, le=1.0, strict=False)
     starting_cash_includes_booked: bool | None = None
 
@@ -323,7 +394,7 @@ class LeaveOneOutCashOptionResponse(BaseModel):
 
     plan_id: str | None
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     side: SignalPlanSideLiteral
     fixed_confirmed_shares: int
@@ -334,6 +405,11 @@ class LeaveOneOutCashOptionResponse(BaseModel):
     is_shortfall: bool
     shortfall_amount: float
 
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(data, renames={"ts_code": "ticker"})
+
 
 class SinglePositionRiskCheckResponse(BaseModel):
     """4-decimal-place 1R risk check + SW L1 industry concentration check."""
@@ -342,22 +418,37 @@ class SinglePositionRiskCheckResponse(BaseModel):
 
     plan_id: str | None
     instrument_id: int
-    ts_code: str
+    ticker: str
     side: SignalPlanSideLiteral
     shares: int
-    price: float
-    stop_price: float | None
-    risk_1r_cny: float | None
-    risk_1r_pct: float | None
-    risk_1r_percent: float | None
-    risk_1r_budget_cny: float
-    risk_1r_excess_cny: float
+    price: Decimal
+    stop_price: Decimal | None
+    risk_1r_cny: Decimal | None
+    risk_1r_rate: float | None
+    risk_1r_budget_cny: Decimal
+    risk_1r_excess_cny: Decimal
     exceeds_1r_budget: bool
     industry: str
     industry_weight_after: float
     industry_limit_weight: float
     industry_excess_weight: float
     exceeds_industry_limit: bool
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            renames={"ts_code": "ticker", "risk_1r_pct": "risk_1r_rate"},
+            decimal_fields=(
+                "price",
+                "stop_price",
+                "risk_1r_cny",
+                "risk_1r_budget_cny",
+                "risk_1r_excess_cny",
+            ),
+            drop_keys=("risk_1r_percent",),
+        )
 
 
 class IndustryExposureDeltaResponse(BaseModel):
@@ -426,20 +517,24 @@ class BatchSimulateResponse(BaseModel):
     stress_value: None
 
 
-class VetoPreviewBody(BaseModel):
+class VetoPreviewRequest(BaseModel):
     """Request to preview veto cash, industry, and conflict impact across 3 modes."""
 
     model_config = _REQUEST_CONFIG
 
     mode: VetoPreviewModeLiteral
-    target: BatchSignalItemBody
-    batch_items: list[BatchSignalItemBody] = Field(default_factory=list, max_length=500)
+    target: BatchSignalItemRequest
+    batch_items: list[BatchSignalItemRequest] = Field(
+        default_factory=list, max_length=500
+    )
     account_id: str | None = Field(default=None, min_length=1, max_length=128)
     as_of_date: date | None = Field(default=None, strict=False)
     starting_cash: float | None = Field(default=None, strict=False)
     total_equity: float | None = Field(default=None, gt=0.0, strict=False)
-    holdings: list[BatchHoldingBody] | None = Field(default=None, max_length=500)
-    single_risk_1r_budget_pct: float = Field(default=0.01, gt=0.0, le=1.0, strict=False)
+    holdings: list[BatchHoldingRequest] | None = Field(default=None, max_length=500)
+    single_risk_1r_budget_rate: float = Field(
+        default=0.01, gt=0.0, le=1.0, strict=False
+    )
     max_industry_weight: float = Field(default=0.30, gt=0.0, le=1.0, strict=False)
 
 

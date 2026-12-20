@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import {
-	type BatchSignalItemBody,
+	type BatchSignalItemRequest,
 	type BatchSimulateResponse,
 	listOrderDraftBatches,
 	saveOrderDraftBatch,
@@ -17,7 +17,7 @@ export interface SignalBatchSimulationPanelProps {
 	readonly simulation: BatchSimulateResponse | null;
 	readonly isSimulating: boolean;
 	readonly isHistoricalReadOnly: boolean;
-	readonly batchItems: readonly BatchSignalItemBody[];
+	readonly batchItems: readonly BatchSignalItemRequest[];
 	readonly onRunCompare: () => void;
 	readonly onExcludeFromBatch?: ((instrumentId: number) => void) | undefined;
 	readonly onFeedback: (feedback: { readonly kind: "ok" | "error"; readonly text: string }) => void;
@@ -172,7 +172,7 @@ export function SignalBatchSimulationPanel({
 						baselineCash={simulation.full_batch_cash}
 						rows={simulation.leave_one_out_cash_options.map((opt) => ({
 							id: `${opt.plan_id ?? opt.instrument_id}`,
-							label: `${opt.ts_code || opt.instrument_id} ${opt.name}（${opt.side === "sell" ? "卖" : "买"}）`,
+							label: `${opt.ticker || opt.instrument_id} ${opt.name}（${opt.side === "sell" ? "卖" : "买"}）`,
 							cashAfter: opt.cash_after_removing,
 							cashDelta: opt.cash_delta_if_removed,
 							isShortfall: opt.is_shortfall,

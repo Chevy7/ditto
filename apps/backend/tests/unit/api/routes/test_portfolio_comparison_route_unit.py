@@ -34,7 +34,7 @@ from ditto_apps.models.portfolio_comparison import (
     HistoryComparisonQueryParams,
     ModelHistoryQueryParams,
     PortfolioComparisonQueryParams,
-    PortfolioScenarioBody,
+    PortfolioScenarioRequest,
 )
 from ditto_execution.paper.session import PaperSession, PaperSessionStatus
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
@@ -141,7 +141,7 @@ def test_routes_return_comparison_and_read_only_scenario() -> None:
         )
         previewed = asyncio.run(
             _original(preview_portfolio_scenario)(
-                body=PortfolioScenarioBody(
+                body=PortfolioScenarioRequest(
                     strategy_id="strategy-1",
                     model_portfolio_id="model-main",
                     paper_account_id="paper-main",
@@ -203,7 +203,7 @@ def test_openapi_registers_stable_portfolio_comparison_operations() -> None:
 
 
 def test_scenario_body_accepts_json_array_fields() -> None:
-    body = PortfolioScenarioBody.model_validate(
+    body = PortfolioScenarioRequest.model_validate(
         {
             "strategy_id": "strategy-1",
             "model_portfolio_id": "model-main",
@@ -537,7 +537,7 @@ def _comparison_params(
     paper_ledger_hash: str | None = None,
     manual_ledger_event_count: int | None = None,
     manual_ledger_hash: str | None = None,
-    benchmark_symbol: str | None = None,
+    benchmark_code: str | None = None,
     benchmark_type: str | None = None,
 ) -> HistoryComparisonQueryParams:
     return HistoryComparisonQueryParams(
@@ -555,7 +555,7 @@ def _comparison_params(
         paper_ledger_hash=paper_ledger_hash,
         manual_ledger_event_count=manual_ledger_event_count,
         manual_ledger_hash=manual_ledger_hash,
-        benchmark_symbol=benchmark_symbol,
+        benchmark_code=benchmark_code,
         benchmark_type=benchmark_type,
     )
 
@@ -731,7 +731,7 @@ def test_history_comparison_route_overlays_declared_benchmark(
                 _original(get_history_comparison)(
                     params=_comparison_params(
                         snapshot.snapshot_id,
-                        benchmark_symbol="510300",
+                        benchmark_code="510300",
                         benchmark_type="price",
                     ),
                     query=query,
@@ -808,7 +808,7 @@ def test_history_comparison_query_params_coerce_plain_query_strings() -> None:
             "paper_ledger_hash": "account-ledger:sha256:paper",
             "manual_ledger_event_count": "2",
             "manual_ledger_hash": "account-ledger:sha256:manual",
-            "benchmark_symbol": "510300",
+            "benchmark_code": "510300",
             "benchmark_type": "price",
         }
     )
@@ -820,7 +820,7 @@ def test_history_comparison_query_params_coerce_plain_query_strings() -> None:
     assert params.paper_ledger_hash == "account-ledger:sha256:paper"
     assert params.manual_ledger_event_count == 2
     assert params.manual_ledger_hash == "account-ledger:sha256:manual"
-    assert params.benchmark_symbol == "510300"
+    assert params.benchmark_code == "510300"
     assert params.benchmark_type == "price"
 
     omitted = HistoryComparisonQueryParams.model_validate(
@@ -841,7 +841,7 @@ def test_history_comparison_query_params_coerce_plain_query_strings() -> None:
     assert omitted.paper_ledger_hash is None
     assert omitted.manual_ledger_event_count is None
     assert omitted.manual_ledger_hash is None
-    assert omitted.benchmark_symbol is None
+    assert omitted.benchmark_code is None
     assert omitted.benchmark_type is None
 
 
@@ -867,7 +867,7 @@ def test_history_comparison_openapi_declares_the_contract() -> None:
         "paper_ledger_hash",
         "manual_ledger_event_count",
         "manual_ledger_hash",
-        "benchmark_symbol",
+        "benchmark_code",
         "benchmark_type",
     ):
         assert name in parameter_names

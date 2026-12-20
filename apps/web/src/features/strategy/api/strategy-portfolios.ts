@@ -3,10 +3,10 @@ import { apiClient, LONG_API_TIMEOUT_MS } from "@/api/transport";
 
 export type StrategyPortfolioResponse = components["schemas"]["StrategyPortfolioResponse"];
 export type StrategyPortfolioListResponse = components["schemas"]["StrategyPortfolioListResponse"];
-export type PortfolioMemberBody = components["schemas"]["PortfolioMemberBody"];
+export type PortfolioMemberRequest = components["schemas"]["PortfolioMemberRequest"];
 export type PortfolioMemberResponse = components["schemas"]["PortfolioMemberResponse"];
-export type CreateStrategyPortfolioBody = components["schemas"]["CreateStrategyPortfolioBody"];
-export type UpdateStrategyPortfolioBody = components["schemas"]["UpdateStrategyPortfolioBody"];
+export type CreateStrategyPortfolioRequest = components["schemas"]["CreateStrategyPortfolioRequest"];
+export type UpdateStrategyPortfolioRequest = components["schemas"]["UpdateStrategyPortfolioRequest"];
 export type DeleteStrategyPortfolioResponse = components["schemas"]["DeleteStrategyPortfolioResponse"];
 export type StrategyPortfolioAnalyticsResponse = components["schemas"]["StrategyPortfolioAnalyticsResponse"];
 export type RollingCorrelationResponse = components["schemas"]["RollingCorrelationResponse"];
@@ -14,9 +14,9 @@ export type StrategyPortfolioNettedSignalsResponse = components["schemas"]["Stra
 export type NettedSignalItemResponse = components["schemas"]["NettedSignalItemResponse"];
 export type NettedSymbolDetailResponse = components["schemas"]["NettedSymbolDetailResponse"];
 export type MemberSymbolContributionResponse = components["schemas"]["MemberSymbolContributionResponse"];
-export type PortfolioWeightingMode = components["schemas"]["WeightingModeDTO"];
-export type PortfolioRebalanceSyncMode = components["schemas"]["RebalanceSyncModeDTO"];
-export type PortfolioStatus = components["schemas"]["PortfolioStatusDTO"];
+export type PortfolioWeightingMode = components["schemas"]["WeightingMode"];
+export type PortfolioRebalanceSyncMode = components["schemas"]["RebalanceSyncMode"];
+export type PortfolioStatus = components["schemas"]["PortfolioStatus"];
 
 export interface StrategyPortfolioAnalyticsParams {
 	readonly asOfDate?: string | null;
@@ -57,7 +57,7 @@ export async function listStrategyPortfolios(
 }
 
 export async function createStrategyPortfolio(
-	body: CreateStrategyPortfolioBody,
+	body: CreateStrategyPortfolioRequest,
 	signal?: AbortSignal,
 ): Promise<StrategyPortfolioResponse> {
 	return apiClient.post("/api/v1/strategies/v3/portfolios", {
@@ -78,7 +78,7 @@ export async function getStrategyPortfolio(
 
 export async function updateStrategyPortfolio(
 	portfolioId: string,
-	body: UpdateStrategyPortfolioBody,
+	body: UpdateStrategyPortfolioRequest,
 	signal?: AbortSignal,
 ): Promise<StrategyPortfolioResponse> {
 	return apiClient.put("/api/v1/strategies/v3/portfolios/{portfolio_id}", {
@@ -139,7 +139,7 @@ export async function generateStrategyPortfolioNettedSignals(
 	});
 }
 
-export type JointCashSimulationBody = components["schemas"]["SimulateJointCashBody"];
+export type JointCashSimulationBody = components["schemas"]["SimulateJointCashRequest"];
 export type JointCashSimulationResponse = components["schemas"]["JointCashSimulationResponse"];
 
 export async function simulateStrategyPortfolioJointCash(

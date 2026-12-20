@@ -16,7 +16,9 @@ from ditto_application.exceptions import (
     AppQueryError,
 )
 from ditto_application.processes.portfolio.signal_plans import (
-    BatchHoldingRequest,
+    BatchHoldingRequest as AppBatchHoldingRequest,
+)
+from ditto_application.processes.portfolio.signal_plans import (
     BatchSimulateAppRequest,
     BatchSimulateItemRequest,
     BookConfirmedLegCommand,
@@ -38,26 +40,26 @@ from ditto_apps.api.errors import (
 )
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.signal_plans import (
-    BatchHoldingBody,
-    BatchSignalItemBody,
-    BatchSimulateBody,
+    BatchHoldingRequest,
+    BatchSignalItemRequest,
+    BatchSimulateRequest,
     BatchSimulateResponse,
-    BookSignalPlanLegBody,
+    BookSignalPlanLegRequest,
     BookSignalPlanLegResponse,
     ConfirmedPendingLegResponse,
-    ConfirmSignalPlanLegBody,
+    ConfirmSignalPlanLegRequest,
     OrderDraftBatchListResponse,
     OrderDraftBatchResponse,
     RestoredLegDraftResponse,
-    SaveOrderDraftBatchBody,
+    SaveOrderDraftBatchRequest,
     SignalPlanDetailResponse,
     SignalPlanFillLegResponse,
     SignalPlanListResponse,
     SignalPlanProgressResponse,
-    UndoLastSignalPlanLegBody,
+    UndoLastSignalPlanLegRequest,
     UndoLastSignalPlanLegResponse,
-    UpsertSignalPlanBody,
-    VetoPreviewBody,
+    UpsertSignalPlanRequest,
+    VetoPreviewRequest,
     VetoPreviewResponse,
     WithdrawSignalPlanConfirmResponse,
 )
@@ -108,11 +110,11 @@ def _serialize_plan_view(view: SignalPlanView) -> SignalPlanDetailResponse:
     )
 
 
-def _to_item_request(item: BatchSignalItemBody) -> BatchSimulateItemRequest:
+def _to_item_request(item: BatchSignalItemRequest) -> BatchSimulateItemRequest:
     return BatchSimulateItemRequest(
         plan_id=item.plan_id,
         instrument_id=item.instrument_id,
-        ts_code=item.ts_code,
+        ts_code=item.ticker,
         name=item.name,
         side=item.side,
         planned_shares=item.planned_shares,
@@ -129,12 +131,12 @@ def _to_item_request(item: BatchSignalItemBody) -> BatchSimulateItemRequest:
 
 
 def _to_holdings(
-    holdings: list[BatchHoldingBody] | None,
-) -> tuple[BatchHoldingRequest, ...] | None:
+    holdings: list[BatchHoldingRequest] | None,
+) -> tuple[AppBatchHoldingRequest, ...] | None:
     if holdings is None:
         return None
     return tuple(
-        BatchHoldingRequest(
+        AppBatchHoldingRequest(
             instrument_id=h.instrument_id,
             market_value=h.market_value,
             industry=h.industry,
@@ -179,7 +181,7 @@ async def list_signal_plans(
 )
 @inject
 async def upsert_signal_plan(
-    body: UpsertSignalPlanBody,
+    body: UpsertSignalPlanRequest,
     service: Annotated[SignalExecutionPlanService, FromComponent()],
 ) -> APIResponse[SignalPlanDetailResponse]:
     """Create a signal execution plan or resize an unconfirmed plan."""
@@ -214,7 +216,7 @@ async def upsert_signal_plan(
 )
 @inject
 async def confirm_signal_plan_leg(
-    body: ConfirmSignalPlanLegBody,
+    body: ConfirmSignalPlanLegRequest,
     service: Annotated[SignalExecutionPlanService, FromComponent()],
     plan_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[SignalPlanDetailResponse]:
@@ -270,10 +272,10 @@ async def withdraw_signal_plan_confirm(
 async def book_signal_plan_leg(
     service: Annotated[SignalExecutionPlanService, FromComponent()],
     plan_id: Annotated[str, Path(min_length=1)],
-    body: BookSignalPlanLegBody | None = None,
+    body: BookSignalPlanLegRequest | None = None,
 ) -> APIResponse[BookSignalPlanLegResponse]:
     """Book ``confirmed_pending`` to the Manual ledger and append a fill leg."""
-    payload = body or BookSignalPlanLegBody()
+    payload = body or BookSignalPlanLegRequest()
     try:
         result = await asyncio.to_thread(
             service.book_confirmed_leg,
@@ -320,10 +322,10 @@ async def book_signal_plan_leg(
 async def undo_last_signal_plan_leg(
     service: Annotated[SignalExecutionPlanService, FromComponent()],
     plan_id: Annotated[str, Path(min_length=1)],
-    body: UndoLastSignalPlanLegBody | None = None,
+    body: UndoLastSignalPlanLegRequest | None = None,
 ) -> APIResponse[UndoLastSignalPlanLegResponse]:
     """Append an immutable Manual ``REVERSAL`` event for the last active booked leg."""
-    payload = body or UndoLastSignalPlanLegBody()
+    payload = body or UndoLastSignalPlanLegRequest()
     try:
         result = await asyncio.to_thread(
             service.undo_last_booked_leg,
@@ -450,7 +452,7 @@ async def list_order_draft_batches(
 )
 @inject
 async def save_order_draft_batch(
-    body: SaveOrderDraftBatchBody,
+    body: SaveOrderDraftBatchRequest,
     service: Annotated[SignalExecutionPlanService, FromComponent()],
 ) -> APIResponse[OrderDraftBatchResponse]:
     """Persist one non-ledger order draft batch snapshot in ``workstation.sqlite``."""
@@ -461,8 +463,13 @@ async def save_order_draft_batch(
                 batch_id=body.batch_id,
                 account_id=body.account_id,
                 signal_date=body.signal_date.isoformat(),
-                items=tuple(body.items),
-                cash_summary=dict(body.cash_summary),
+                items=tuple(
+                    item.model_dump(mode="json", exclude_none=True)
+                    for item in body.items
+                ),
+                cash_summary=body.cash_summary.model_dump(
+                    mode="json", exclude_none=True
+                ),
             ),
         )
     except (AppError, ValueError) as exc:
@@ -477,7 +484,7 @@ async def save_order_draft_batch(
 )
 @inject
 async def batch_simulate_signals(
-    body: BatchSimulateBody,
+    body: BatchSimulateRequest,
     service: Annotated[SignalBatchSimulationService, FromComponent()],
 ) -> APIResponse[BatchSimulateResponse]:
     """Run batch what-if simulation with fixed confirmed legs & honest VaR."""
@@ -493,7 +500,7 @@ async def batch_simulate_signals(
                 holdings=_to_holdings(body.holdings),
                 focus_plan_id=body.focus_plan_id,
                 focus_instrument_id=body.focus_instrument_id,
-                single_risk_1r_budget_pct=body.single_risk_1r_budget_pct,
+                single_risk_1r_budget_pct=body.single_risk_1r_budget_rate,
                 max_industry_weight=body.max_industry_weight,
                 starting_cash_includes_booked=body.starting_cash_includes_booked,
             ),
@@ -510,7 +517,7 @@ async def batch_simulate_signals(
 )
 @inject
 async def veto_preview_signal(
-    body: VetoPreviewBody,
+    body: VetoPreviewRequest,
     service: Annotated[SignalBatchSimulationService, FromComponent()],
 ) -> APIResponse[VetoPreviewResponse]:
     """Preview veto cash, SW L1 industry, and conflict impact across 3 modes."""
@@ -526,7 +533,7 @@ async def veto_preview_signal(
                 starting_cash=body.starting_cash,
                 total_equity=body.total_equity,
                 holdings=_to_holdings(body.holdings),
-                single_risk_1r_budget_pct=body.single_risk_1r_budget_pct,
+                single_risk_1r_budget_pct=body.single_risk_1r_budget_rate,
                 max_industry_weight=body.max_industry_weight,
             ),
         )

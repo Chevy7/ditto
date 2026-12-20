@@ -813,8 +813,8 @@ def test_n3c_research_workspace_and_divergence_http(
                 "preset_key": "mom_20d",
                 "formula": "cs_rank(ts_pct_change(close, 20))",
                 "universe_scope": "csi800",
-                "date_start": "2025-01-01",
-                "date_end": "2026-12-15",
+                "start_date": "2025-01-01",
+                "end_date": "2026-12-15",
                 "cost_bps": 15.0,
                 "question_type": "crash_breadth",
                 "regime_highlight": "crash",
@@ -1098,8 +1098,8 @@ def test_n3bc_market_research_and_blind_replay_crud_and_error_branches(
                     "preset_key": "k",
                     "formula": "   ",
                     "universe_scope": "all",
-                    "date_start": "2026-01-01",
-                    "date_end": "2026-12-01",
+                    "start_date": "2026-01-01",
+                    "end_date": "2026-12-01",
                 },
             ).status_code
             == 422
@@ -1110,8 +1110,8 @@ def test_n3bc_market_research_and_blind_replay_crud_and_error_branches(
                 "preset_key": "k1",
                 "formula": "ts_pct_change(close, 5)",
                 "universe_scope": "all",
-                "date_start": "2026-01-01",
-                "date_end": "2026-12-01",
+                "start_date": "2026-01-01",
+                "end_date": "2026-12-01",
             },
         )
         assert st.status_code == 201

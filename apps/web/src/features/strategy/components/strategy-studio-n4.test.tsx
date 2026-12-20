@@ -53,7 +53,7 @@ function renderWithQuery(ui: ReactNode) {
 	return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
 }
 
-const BASE_SPEC: strategyV3Api.StrategyV3Response = {
+const BASE_SPEC: strategyV3Api.StrategySpecResponse = {
 	strategy_id: "strat-n4-defense",
 	version: 1,
 	name: "跨资产防御测试策略",
@@ -88,10 +88,10 @@ const BASE_SPEC: strategyV3Api.StrategyV3Response = {
 	},
 	regime: {
 		macro_regime_filter: "defensive_cash",
-		breadth_min_pct: 35,
+		breadth_min_ratio: 35,
 		trailing_stop_mode: "none",
 		trailing_stop_value: null,
-		trailing_stop_pct: null,
+		trailing_stop_rate: null,
 		target_vol_annual: null,
 		defensive_asset_instrument_id: null,
 		april_small_cap_empty: true,
@@ -185,16 +185,16 @@ describe("Stage N4 Strategy Studio Block 3/4 defense, CVXPY turnover optimizer &
 				trial_count: 1,
 				trial_incremented: true,
 				elapsed_ms: 820,
-				total_return_pct: 24.0,
-				annual_return_pct: 24.0,
-				annual_volatility_pct: 12.5,
+				total_return_rate: 0.24,
+				annual_return_rate: 0.24,
+				annual_volatility_rate: 0.125,
 				sharpe: 1.92,
 				calmar: 3.1,
-				max_drawdown_pct: -7.7,
+				max_drawdown_rate: -0.077,
 				total_turnover: 1.4,
 				total_fees: 720,
 				total_slippage: 310,
-				cost_drag_pct: 0.1,
+				cost_drag_rate: 0.001,
 				adv_capped_orders: 0,
 				blocked_orders: 1,
 				nav_series: [

@@ -130,8 +130,8 @@ async def get_portfolio_review_intraday_tca(
             total_price_diff_cny=rep.total_price_diff_cny,
             total_fees_cny=rep.total_fees_cny,
             total_net_excess_cny=rep.total_net_excess_cny,
-            avg_t0_lockin_mae_pct=rep.avg_t0_lockin_mae_pct,
-            avg_t0_lockin_mfe_pct=rep.avg_t0_lockin_mfe_pct,
+            avg_t0_lockin_mae_rate=rep.avg_t0_lockin_mae_pct,
+            avg_t0_lockin_mfe_rate=rep.avg_t0_lockin_mfe_pct,
             avg_t0_lockin_mae_r=rep.avg_t0_lockin_mae_r,
             avg_t0_lockin_mfe_r=rep.avg_t0_lockin_mfe_r,
             t0_lockin_sample_count=rep.t0_lockin_sample_count,
@@ -155,7 +155,7 @@ async def get_portfolio_review_intraday_tca(
                 TradeIntradayTcaResponse(
                     trade_id=t.trade_id,
                     instrument_id=t.instrument_id,
-                    ts_code=t.ts_code,
+                    ticker=t.ts_code,
                     name=t.name,
                     trade_date=t.trade_date.isoformat(),
                     side=t.side,
@@ -178,10 +178,10 @@ async def get_portfolio_review_intraday_tca(
                     price_diff_bps=t.price_diff_bps,
                     fees_bps=t.fees_bps,
                     net_excess_bps=t.net_excess_bps,
-                    fill_day_range_pct=t.fill_day_range_pct,
+                    fill_day_range_ratio=t.fill_day_range_pct,
                     fill_va_position=t.fill_va_position,
-                    t0_lockin_mae_pct=t.t0_lockin_mae_pct,
-                    t0_lockin_mfe_pct=t.t0_lockin_mfe_pct,
+                    t0_lockin_mae_rate=t.t0_lockin_mae_pct,
+                    t0_lockin_mfe_rate=t.t0_lockin_mfe_pct,
                     t0_lockin_mae_r=t.t0_lockin_mae_r,
                     t0_lockin_mfe_r=t.t0_lockin_mfe_r,
                 )
@@ -237,7 +237,7 @@ async def post_portfolio_signals_pre_open_check(
             items=[
                 PreOpenCheckItemResponse(
                     instrument_id=row.instrument_id,
-                    ts_code=row.ts_code,
+                    ticker=row.ts_code,
                     name=row.name,
                     side=row.side,
                     planned_order_cny=row.planned_order_cny,
@@ -247,11 +247,11 @@ async def post_portfolio_signals_pre_open_check(
                     atr_20=row.atr_20,
                     adv_20_shares=row.adv_20_shares,
                     verdict=row.assessment.verdict,
-                    gap_pct=row.assessment.gap_pct,
+                    gap_rate=row.assessment.gap_pct,
                     gap_atr=row.assessment.gap_atr,
                     auction_vol_ratio=row.assessment.auction_vol_ratio,
                     auction_trend_0920_0925=row.assessment.auction_trend_0920_0925,
-                    auction_price_change_0920_0925_pct=(
+                    auction_price_change_0920_0925_rate=(
                         row.assessment.auction_price_change_0920_0925_pct
                     ),
                     auction_unmatched_bias=row.assessment.auction_unmatched_bias,

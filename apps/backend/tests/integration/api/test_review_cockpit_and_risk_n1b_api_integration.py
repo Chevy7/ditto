@@ -258,8 +258,8 @@ def _seed_n1b_accounts_strategy_and_signals(
     assert r_empty.status_code == 200, r_empty.text
     d_empty = r_empty.json()["data"]
     assert d_empty["account_state"] == "empty_positions"
-    assert d_empty["cash_weight_pct"] == pytest.approx(100.0)
-    assert d_empty["max_drawdown_pct"] is None
+    assert d_empty["cash_weight"] == pytest.approx(1.0)
+    assert d_empty["max_drawdown_rate"] is None
 
     # Record BUY on day 10 (price=20) so realized DD is mild vs 120d simulated (-25%)
     r_buy = client.post(
@@ -396,7 +396,7 @@ def _assert_cockpit_endpoints(client: TestClient, days: list[date]) -> None:
             "end_date": days[20].isoformat(),
             "paper_account_id": "paper-n1b",
             "strategy_id": "strat-n1b",
-            "benchmark_index_code": "000300.SH",
+            "benchmark_code": "000300.SH",
         },
     )
     assert r_comp.status_code == 200, r_comp.text
@@ -416,7 +416,7 @@ def _assert_cockpit_endpoints(client: TestClient, days: list[date]) -> None:
     ]
     assert abs(wf["identity_error"]) < 1e-9
     br = d_comp["brinson"]
-    assert br["benchmark_index_code"] == "000300.SH"
+    assert br["benchmark_code"] == "000300.SH"
     assert br["benchmark_caliber"] == "index_weights"
     assert br["benchmark_fallback_reason"] is None
     assert br["periods_count"] > 1
@@ -429,12 +429,12 @@ def _assert_cockpit_endpoints(client: TestClient, days: list[date]) -> None:
             "account_id": "manual-n1b",
             "start_date": days[11].isoformat(),
             "end_date": days[20].isoformat(),
-            "benchmark_index_code": "000852.SH",
+            "benchmark_code": "000852.SH",
         },
     )
     assert r_fb.status_code == 200, r_fb.text
     br_fb = r_fb.json()["data"]["brinson"]
-    assert br_fb["benchmark_index_code"] == "000852.SH"
+    assert br_fb["benchmark_code"] == "000852.SH"
     assert br_fb["benchmark_caliber"] == "equal_weight_fallback"
     assert br_fb["benchmark_fallback_reason"] is not None
 
@@ -454,13 +454,13 @@ def test_n1b_review_cockpit_and_risk_http_contracts(
         assert r_miss.status_code == 200, r_miss.text
         d_miss = r_miss.json()["data"]
         assert d_miss["account_state"] == "missing_account"
-        assert d_miss["cash_weight_pct"] is None
-        assert d_miss["max_drawdown_pct"] is None
-        assert d_miss["annualized_volatility_pct"] is None
-        assert d_miss["var_95_daily_pct"] is None
-        assert d_miss["realized_account_max_drawdown"] is None
+        assert d_miss["cash_weight"] is None
+        assert d_miss["max_drawdown_rate"] is None
+        assert d_miss["annualized_volatility_rate"] is None
+        assert d_miss["var_95_daily_rate"] is None
+        assert d_miss["realized_account_max_drawdown_rate"] is None
         assert (
-            d_miss["current_holdings_simulated_120d_risk"]["max_drawdown_pct"] is None
+            d_miss["current_holdings_simulated_120d_risk"]["max_drawdown_rate"] is None
         )
 
     # 2. Seed accounts, strategy, signals & check empty_positions state
@@ -474,13 +474,13 @@ def test_n1b_review_cockpit_and_risk_http_contracts(
     assert r_ready.status_code == 200, r_ready.text
     d_ready = r_ready.json()["data"]
     assert d_ready["account_state"] == "ready"
-    assert d_ready["realized_account_max_drawdown"] is not None
+    assert d_ready["realized_account_max_drawdown_rate"] is not None
     assert (
-        d_ready["current_holdings_simulated_120d_risk"]["max_drawdown_pct"] is not None
+        d_ready["current_holdings_simulated_120d_risk"]["max_drawdown_rate"] is not None
     )
     assert (
-        d_ready["realized_account_max_drawdown"]
-        > d_ready["current_holdings_simulated_120d_risk"]["max_drawdown_pct"]
+        d_ready["realized_account_max_drawdown_rate"]
+        > d_ready["current_holdings_simulated_120d_risk"]["max_drawdown_rate"]
     )
     assert len(d_ready["factor_health"]) == 1
     assert d_ready["factor_health"][0]["target_window_days"] == 252

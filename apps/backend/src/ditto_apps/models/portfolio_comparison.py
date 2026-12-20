@@ -30,8 +30,8 @@ __all__ = [
     "NormalizedPortfolioResponse",
     "PortfolioComparisonQueryParams",
     "PortfolioComparisonResponse",
-    "PortfolioScenarioBody",
     "PortfolioScenarioPreviewResponse",
+    "PortfolioScenarioRequest",
 ]
 
 _REQUEST_CONFIG = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
@@ -157,7 +157,7 @@ class PortfolioComparisonQueryParams(BaseModel):
     valuation_snapshot_id: str | None = None
 
 
-class PortfolioScenarioBody(BaseModel):
+class PortfolioScenarioRequest(BaseModel):
     """Exact comparison identity plus user-owned constraints and shocks."""
 
     model_config = _REQUEST_CONFIG
@@ -307,7 +307,7 @@ class HistoryComparisonQueryParams(BaseModel):
     paper_ledger_hash: str | None = Field(default=None, min_length=1)
     manual_ledger_event_count: int | None = Field(default=None, ge=1, strict=False)
     manual_ledger_hash: str | None = Field(default=None, min_length=1)
-    benchmark_symbol: str | None = Field(default=None, min_length=1)
+    benchmark_code: str | None = Field(default=None, min_length=1)
     benchmark_type: str | None = Field(default=None, min_length=1)
 
 

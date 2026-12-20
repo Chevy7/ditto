@@ -6,13 +6,15 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from ditto_apps.models._rate_helpers import map_domain_payload
 
 __all__ = [
     "IndustryConcentrationItemResponse",
-    "PreTrade1RBody",
+    "PreTrade1RRequest",
     "PreTrade1RResponse",
-    "RecordSignalVetoBody",
+    "RecordSignalVetoRequest",
     "SignalVetoListResponse",
     "SignalVetoResponse",
     "TodaySignalRowResponse",
@@ -34,7 +36,7 @@ class TodaySignalRowResponse(BaseModel):
     signal_date: date
     intended_trade_date: date
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     direction: Literal["buy", "sell", "hold"]
     target_weight: float
@@ -51,6 +53,11 @@ class TodaySignalRowResponse(BaseModel):
     is_vetoed: bool
     veto_reason_code: str | None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(data, renames={"ts_code": "ticker"})
+
 
 class TodaySignalsResponse(BaseModel):
     """Active strategy targets vs Paper/Manual holdings on one signal date."""
@@ -63,17 +70,17 @@ class TodaySignalsResponse(BaseModel):
     veto_count: int
 
 
-class PreTrade1RBody(BaseModel):
+class PreTrade1RRequest(BaseModel):
     """Pre-trade 1R sizing input (Option A: 100-share / STAR 200-share floor)."""
 
     model_config = _REQUEST_CONFIG
 
     total_capital: Decimal = Field(gt=0, strict=False)
-    risk_pct: Decimal = Field(gt=0, le=Decimal("0.20"), strict=False)
+    risk_rate: Decimal = Field(gt=0, le=Decimal("0.20"), strict=False)
     entry_price: Decimal = Field(gt=0, strict=False)
     stop_price: Decimal = Field(gt=0, strict=False)
     instrument_id: int | None = Field(default=None, gt=0)
-    instrument_code: str = Field(default="", max_length=32)
+    ticker: str = Field(default="", max_length=32)
     board: str | None = Field(default=None, max_length=32)
     target_price: Decimal | None = Field(default=None, gt=0, strict=False)
     available_cash: Decimal | None = Field(default=None, ge=0, strict=False)
@@ -92,8 +99,19 @@ class IndustryConcentrationItemResponse(BaseModel):
     industry: str
     pre_buy_value: Decimal
     post_buy_value: Decimal
-    pre_buy_weight_pct: Decimal
-    post_buy_weight_pct: Decimal
+    pre_buy_weight: Decimal
+    post_buy_weight: Decimal
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            decimal_pct_to_rate_fields={
+                "pre_buy_weight_pct": "pre_buy_weight",
+                "post_buy_weight_pct": "post_buy_weight",
+            },
+        )
 
 
 class PreTrade1RResponse(BaseModel):
@@ -108,19 +126,32 @@ class PreTrade1RResponse(BaseModel):
     raw_shares: int
     suggested_shares: int
     notional_amount: Decimal
-    position_weight_pct: Decimal
+    position_weight: Decimal
     risk_1r: Decimal
-    actual_risk_pct: Decimal
+    actual_risk_rate: Decimal
     reward_risk_ratio: Decimal | None
     capped_by_cash: bool
     capped_by_weight: bool
     instrument_industry: str
-    pre_buy_industry_weight_pct: Decimal
-    post_buy_industry_weight_pct: Decimal
+    pre_buy_industry_weight: Decimal
+    post_buy_industry_weight: Decimal
     post_buy_industry_breakdown: tuple[IndustryConcentrationItemResponse, ...]
 
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            decimal_pct_to_rate_fields={
+                "position_weight_pct": "position_weight",
+                "actual_risk_pct": "actual_risk_rate",
+                "pre_buy_industry_weight_pct": "pre_buy_industry_weight",
+                "post_buy_industry_weight_pct": "post_buy_industry_weight",
+            },
+        )
 
-class RecordSignalVetoBody(BaseModel):
+
+class RecordSignalVetoRequest(BaseModel):
     """Persist user PA/ICT/Wyckoff veto decision for an active strategy signal."""
 
     model_config = _REQUEST_CONFIG
@@ -133,7 +164,7 @@ class RecordSignalVetoBody(BaseModel):
     signal_weight: float = Field(gt=0.0, le=1.0)
     reference_price: float = Field(gt=0.0)
     veto_reason_code: str = Field(min_length=1, max_length=128)
-    ts_code: str = Field(default="", max_length=32)
+    ticker: str = Field(default="", max_length=32)
     veto_tags: list[str] = Field(default_factory=list, max_length=16)
     note: str = Field(default="", max_length=4000)
     account_id: str | None = Field(default=None, min_length=1, max_length=128)
@@ -149,7 +180,7 @@ class SignalVetoResponse(BaseModel):
     strategy_id: str
     signal_date: date
     instrument_id: int
-    ts_code: str
+    ticker: str
     direction: Literal["buy", "sell"]
     signal_weight: float
     reference_price: float
@@ -158,6 +189,11 @@ class SignalVetoResponse(BaseModel):
     note: str
     account_id: str | None
     created_at: datetime = Field(strict=False)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(data, renames={"ts_code": "ticker"})
 
 
 class SignalVetoListResponse(BaseModel):

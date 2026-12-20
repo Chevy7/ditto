@@ -718,9 +718,9 @@ def test_markets_v2_and_risk_profile_routes(tmp_path: Path) -> None:
         bank_c = {c["instrument_id"]: c for c in by_ind["801780.SI"]["constituents"]}
         assert bank_c[100001]["status"] == "active"
         assert bank_c[100003]["status"] == "suspended"
-        assert bank_c[100003]["pct_change"] is None
+        assert bank_c[100003]["change_rate"] is None
         assert bank_c[100004]["status"] == "missing_quote"
-        assert bank_c[100004]["pct_change"] is None
+        assert bank_c[100004]["change_rate"] is None
         unclass_c = {
             c["instrument_id"]: c for c in by_ind["UNCLASSIFIED"]["constituents"]
         }
@@ -739,7 +739,7 @@ def test_markets_v2_and_risk_profile_routes(tmp_path: Path) -> None:
             g for g in etf_data["groups"] if g["asset_class_group"] == "broad_index"
         )
         assert broad["count"] == 1
-        assert broad["items"][0]["ts_code"] == "510300.SH"
+        assert broad["items"][0]["ticker"] == "510300.SH"
         assert isinstance(
             next(
                 g for g in validated_etf.groups if g.asset_class_group == "broad_index"

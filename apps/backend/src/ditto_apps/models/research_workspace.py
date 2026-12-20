@@ -5,21 +5,23 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from ditto_apps.models._rate_helpers import map_domain_payload
 
 __all__ = [
-    "ConcentrationAblationBody",
     "ConcentrationAblationCurvePointResponse",
+    "ConcentrationAblationRequest",
     "ConcentrationAblationResponse",
     "ConcentrationAblationResultResponse",
-    "CreateFalsifiedHypothesisBody",
-    "CreatePrivateNoteBody",
-    "CreateSavedComparisonEvidenceBody",
-    "CreateStudyDraftBody",
+    "CreateFalsifiedHypothesisRequest",
+    "CreatePrivateNoteRequest",
+    "CreateSavedComparisonEvidenceRequest",
+    "CreateStudyDraftRequest",
     "DeleteResearchResourceResponse",
     "FalsifiedHypothesisListResponse",
     "FalsifiedHypothesisResponse",
-    "MonthlyReturnPointBody",
+    "MonthlyReturnPointRequest",
     "PrivateResearchNoteListResponse",
     "PrivateResearchNoteResponse",
     "Q4Q5InversionPairResponse",
@@ -29,8 +31,8 @@ __all__ = [
     "SavedComparisonEvidenceResponse",
     "StudyValidationScopeEvaluationResponse",
     "StudyValidationScopeRowResponse",
-    "UpdatePrivateNoteBody",
-    "UpdateStudyDraftBody",
+    "UpdatePrivateNoteRequest",
+    "UpdateStudyDraftRequest",
 ]
 
 _REQUEST_CONFIG = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
@@ -77,7 +79,7 @@ class StudyValidationScopeEvaluationResponse(BaseModel):
     rows: tuple[StudyValidationScopeRowResponse, ...]
 
 
-class CreateStudyDraftBody(BaseModel):
+class CreateStudyDraftRequest(BaseModel):
     """Create a persisted research study draft."""
 
     model_config = _REQUEST_CONFIG
@@ -86,8 +88,8 @@ class CreateStudyDraftBody(BaseModel):
     preset_key: str = Field(min_length=1, max_length=128)
     formula: str = Field(min_length=1, max_length=4000)
     universe_scope: str = Field(default="csi800", min_length=1, max_length=128)
-    date_start: str = Field(min_length=10, max_length=10)
-    date_end: str = Field(min_length=10, max_length=10)
+    start_date: str = Field(min_length=10, max_length=10)
+    end_date: str = Field(min_length=10, max_length=10)
     cost_bps: float = Field(default=15.0, ge=0.0, le=500.0, strict=False)
     question_type: StudyQuestionTypeLiteral = "custom"
     regime_highlight: str | None = Field(default=None, max_length=64)
@@ -100,15 +102,15 @@ class CreateStudyDraftBody(BaseModel):
     origin_snapshot: dict[str, object] = Field(default_factory=dict)
 
 
-class UpdateStudyDraftBody(BaseModel):
+class UpdateStudyDraftRequest(BaseModel):
     """Update a persisted research study draft in place."""
 
     model_config = _REQUEST_CONFIG
 
     formula: str | None = Field(default=None, min_length=1, max_length=4000)
     universe_scope: str | None = Field(default=None, min_length=1, max_length=128)
-    date_start: str | None = Field(default=None, min_length=10, max_length=10)
-    date_end: str | None = Field(default=None, min_length=10, max_length=10)
+    start_date: str | None = Field(default=None, min_length=10, max_length=10)
+    end_date: str | None = Field(default=None, min_length=10, max_length=10)
     cost_bps: float | None = Field(default=None, ge=0.0, le=500.0, strict=False)
     question_type: StudyQuestionTypeLiteral | None = None
     regime_highlight: str | None = Field(default=None, max_length=64)
@@ -130,8 +132,8 @@ class ResearchStudyDraftResponse(BaseModel):
     preset_key: str
     formula: str
     universe_scope: str
-    date_start: str
-    date_end: str
+    start_date: str
+    end_date: str
     cost_bps: float
     question_type: StudyQuestionTypeLiteral
     regime_highlight: str | None
@@ -154,7 +156,7 @@ class ResearchStudyDraftListResponse(BaseModel):
     drafts: tuple[ResearchStudyDraftResponse, ...]
 
 
-class CreateFalsifiedHypothesisBody(BaseModel):
+class CreateFalsifiedHypothesisRequest(BaseModel):
     """Archive a falsified factor hypothesis."""
 
     model_config = _REQUEST_CONFIG
@@ -187,7 +189,7 @@ class FalsifiedHypothesisListResponse(BaseModel):
     hypotheses: tuple[FalsifiedHypothesisResponse, ...]
 
 
-class CreateSavedComparisonEvidenceBody(BaseModel):
+class CreateSavedComparisonEvidenceRequest(BaseModel):
     """Persist a multi-run comparison evidence snapshot."""
 
     model_config = _REQUEST_CONFIG
@@ -228,7 +230,7 @@ class SavedComparisonEvidenceListResponse(BaseModel):
     evidences: tuple[SavedComparisonEvidenceResponse, ...]
 
 
-class MonthlyReturnPointBody(BaseModel):
+class MonthlyReturnPointRequest(BaseModel):
     """One monthly quantile return observation for concentration ablation."""
 
     model_config = _REQUEST_CONFIG
@@ -241,12 +243,12 @@ class MonthlyReturnPointBody(BaseModel):
     regime: str | None = Field(default=None, max_length=64)
 
 
-class ConcentrationAblationBody(BaseModel):
+class ConcentrationAblationRequest(BaseModel):
     """Request for Top-K concentration ablation & Q4/Q5 inversion detection."""
 
     model_config = _REQUEST_CONFIG
 
-    monthly_points: list[MonthlyReturnPointBody] | None = Field(
+    monthly_points: list[MonthlyReturnPointRequest] | None = Field(
         default=None, max_length=240
     )
     expression: str | None = Field(default=None, min_length=1, max_length=4000)
@@ -267,8 +269,16 @@ class ConcentrationAblationCurvePointResponse(BaseModel):
     month: str
     full_q5_nav: float
     ablated_q5_nav: float
-    q5_return_pct: float
+    q5_return_rate: float
     is_ablated: bool
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={"q5_return_pct": "q5_return_rate"},
+        )
 
 
 class ConcentrationAblationResultResponse(BaseModel):
@@ -278,11 +288,23 @@ class ConcentrationAblationResultResponse(BaseModel):
 
     top_k: int
     ablated_months: tuple[str, ...]
-    full_total_return_pct: float
-    ablated_total_return_pct: float
+    full_total_return_rate: float
+    ablated_total_return_rate: float
     return_reduction_pp: float
-    concentration_share_pct: float | None
+    concentration_share_ratio: float | None
     curve_points: tuple[ConcentrationAblationCurvePointResponse, ...]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={
+                "full_total_return_pct": "full_total_return_rate",
+                "ablated_total_return_pct": "ablated_total_return_rate",
+                "concentration_share_pct": "concentration_share_ratio",
+            },
+        )
 
 
 class Q4Q5InversionPairResponse(BaseModel):
@@ -291,11 +313,22 @@ class Q4Q5InversionPairResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     month: str
-    q4_return_pct: float
-    q5_return_pct: float
+    q4_return_rate: float
+    q5_return_rate: float
     inversion_gap_pp: float
     rank_ic: float | None = None
     regime: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={
+                "q4_return_pct": "q4_return_rate",
+                "q5_return_pct": "q5_return_rate",
+            },
+        )
 
 
 class ConcentrationAblationResponse(BaseModel):
@@ -307,7 +340,7 @@ class ConcentrationAblationResponse(BaseModel):
     q4_q5_inversions: tuple[Q4Q5InversionPairResponse, ...]
 
 
-class CreatePrivateNoteBody(BaseModel):
+class CreatePrivateNoteRequest(BaseModel):
     """Create a snapshot-bound private note (allowed even in historical QueryClock)."""
 
     model_config = _REQUEST_CONFIG
@@ -319,7 +352,7 @@ class CreatePrivateNoteBody(BaseModel):
     content: str = Field(min_length=1, max_length=8000)
 
 
-class UpdatePrivateNoteBody(BaseModel):
+class UpdatePrivateNoteRequest(BaseModel):
     """Update a snapshot-bound private research note."""
 
     model_config = _REQUEST_CONFIG

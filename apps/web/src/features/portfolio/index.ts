@@ -72,9 +72,9 @@ export {
 export {
 	fetchSignalVetoes,
 	fetchTodaySignals,
-	type PreTrade1RBody,
+	type PreTrade1RRequest,
 	type PreTrade1RResponse,
-	type RecordSignalVetoBody,
+	type RecordSignalVetoRequest,
 	recordSignalVeto,
 	type SignalVetoResponse,
 	signalsV2Keys,

@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ditto_apps.models._rate_helpers import map_domain_payload
 from ditto_apps.models.backtest_dual_speed import PriceModeParam, RebalanceFreqParam
 from ditto_apps.models.factor_lab import (
     AssetClassParam,
@@ -15,13 +16,13 @@ from ditto_apps.models.factor_lab import (
 )
 
 __all__ = [
-    "BlockBootstrapRequestBody",
+    "BlockBootstrapRequest",
     "BlockBootstrapResponse",
     "BootstrapQuantilesResponse",
     "CostSensitivityPointResponse",
-    "CostSensitivityRequestBody",
+    "CostSensitivityRequest",
     "CostSensitivityResponse",
-    "RebalanceTimingSensitivityRequestBody",
+    "RebalanceTimingSensitivityRequest",
     "RebalanceTimingSensitivityResponse",
     "RebalanceTimingSlotResponse",
 ]
@@ -31,7 +32,7 @@ _RESPONSE_CONFIG = ConfigDict(extra="forbid", from_attributes=True)
 _MAX_WEEKDAY_SLOT = 4
 
 
-class RebalanceTimingSensitivityRequestBody(BaseModel):
+class RebalanceTimingSensitivityRequest(BaseModel):
     """5-slot weekday rebalance-timing sensitivity request."""
 
     model_config = _REQUEST_CONFIG
@@ -65,7 +66,7 @@ class RebalanceTimingSensitivityRequestBody(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _validate_target(self) -> RebalanceTimingSensitivityRequestBody:
+    def _validate_target(self) -> RebalanceTimingSensitivityRequest:
         if not self.strategy_id and not self.expression:
             raise ValueError("either strategy_id or expression must be provided")
         if any(s < 0 or s > _MAX_WEEKDAY_SLOT for s in self.slots):
@@ -80,14 +81,26 @@ class RebalanceTimingSlotResponse(BaseModel):
 
     slot_index: int
     weekday_label: str
-    annual_return_pct: float
-    total_return_pct: float
+    annual_return_rate: float
+    total_return_rate: float
     sharpe: float
-    max_drawdown_pct: float
+    max_drawdown_rate: float
     calmar: float
     total_turnover: float
     rebalance_count: int
     nav_preview: tuple[float, ...]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={
+                "annual_return_pct": "annual_return_rate",
+                "total_return_pct": "total_return_rate",
+                "max_drawdown_pct": "max_drawdown_rate",
+            },
+        )
 
 
 class RebalanceTimingSensitivityResponse(BaseModel):
@@ -103,18 +116,31 @@ class RebalanceTimingSensitivityResponse(BaseModel):
     sharpe_min: float
     sharpe_max: float
     sharpe_range: float
-    annual_return_mean_pct: float
-    annual_return_std_pct: float
-    annual_return_range_pct: float
-    max_drawdown_worst_pct: float
+    annual_return_mean_rate: float
+    annual_return_std_rate: float
+    annual_return_range_rate: float
+    max_drawdown_worst_rate: float
     best_slot_index: int
     worst_slot_index: int
     robustness_grade: Literal["robust", "moderate", "luck_sensitive"]
     assessment_note: str
     elapsed_ms: float
 
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={
+                "annual_return_mean_pct": "annual_return_mean_rate",
+                "annual_return_std_pct": "annual_return_std_rate",
+                "annual_return_range_pct": "annual_return_range_rate",
+                "max_drawdown_worst_pct": "max_drawdown_worst_rate",
+            },
+        )
 
-class CostSensitivityRequestBody(BaseModel):
+
+class CostSensitivityRequest(BaseModel):
     """Transaction cost slippage & impact multiplier sensitivity request."""
 
     model_config = _REQUEST_CONFIG
@@ -148,7 +174,7 @@ class CostSensitivityRequestBody(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _validate_target(self) -> CostSensitivityRequestBody:
+    def _validate_target(self) -> CostSensitivityRequest:
         if not self.strategy_id and not self.expression:
             raise ValueError("either strategy_id or expression must be provided")
         if any(m < 0.0 for m in self.multipliers):
@@ -164,16 +190,29 @@ class CostSensitivityPointResponse(BaseModel):
     multiplier: float
     base_slippage_bps: float
     impact_y: float
-    total_return_pct: float
-    annual_return_pct: float
+    total_return_rate: float
+    annual_return_rate: float
     sharpe: float
-    max_drawdown_pct: float
+    max_drawdown_rate: float
     calmar: float
     total_turnover: float
     total_fees: float
     total_slippage: float
-    cost_drag_pct: float
+    cost_drag_rate: float
     nav_preview: tuple[float, ...]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_domain(cls, data: object) -> object:
+        return map_domain_payload(
+            data,
+            pct_to_rate_fields={
+                "total_return_pct": "total_return_rate",
+                "annual_return_pct": "annual_return_rate",
+                "max_drawdown_pct": "max_drawdown_rate",
+                "cost_drag_pct": "cost_drag_rate",
+            },
+        )
 
 
 class CostSensitivityResponse(BaseModel):
@@ -192,7 +231,7 @@ class CostSensitivityResponse(BaseModel):
     elapsed_ms: float
 
 
-class BlockBootstrapRequestBody(BaseModel):
+class BlockBootstrapRequest(BaseModel):
     """Deterministic Block Bootstrap Monte Carlo stress request."""
 
     model_config = _REQUEST_CONFIG
@@ -207,7 +246,7 @@ class BlockBootstrapRequestBody(BaseModel):
     initial_nav: float = Field(default=1.0, gt=0.0)
 
     @model_validator(mode="after")
-    def _validate_source(self) -> BlockBootstrapRequestBody:
+    def _validate_source(self) -> BlockBootstrapRequest:
         if not self.run_id and not self.daily_returns:
             raise ValueError("either run_id or daily_returns must be provided")
         return self
@@ -240,15 +279,15 @@ class BlockBootstrapResponse(BaseModel):
     n_samples: int
     n_observations: int
     initial_nav: float
-    observed_max_drawdown_pct: float
-    observed_terminal_return_pct: float
+    observed_max_drawdown_rate: float
+    observed_terminal_return_rate: float
     observed_terminal_nav: float
     observed_sharpe: float
     observed_lag1_autocorr: float
     bootstrap_mean_lag1_autocorr: float
     prob_loss: float
-    max_drawdown_pct: BootstrapQuantilesResponse
-    terminal_return_pct: BootstrapQuantilesResponse
+    max_drawdown_rate: BootstrapQuantilesResponse
+    terminal_return_rate: BootstrapQuantilesResponse
     terminal_nav: BootstrapQuantilesResponse
     sharpe: BootstrapQuantilesResponse
     elapsed_ms: float

@@ -26,11 +26,11 @@ from ditto_apps.models.markets_calendar import (
     CalendarCustomEventResponse,
     CalendarEventItemResponse,
     CalendarPlanProgressResponse,
-    CreateCalendarCustomEventBody,
+    CreateCalendarCustomEventRequest,
     DeleteCalendarCustomEventResponse,
     MarketsCalendarQueryParams,
     MarketsCalendarResponse,
-    UpdateCalendarCustomEventBody,
+    UpdateCalendarCustomEventRequest,
 )
 from ditto_apps.models.system_ops import QueryClockBoundaryResponse
 
@@ -94,7 +94,7 @@ async def get_markets_calendar(
                     country=ev.country,
                     importance=ev.importance,
                     instrument_id=ev.instrument_id,
-                    ts_code=ev.ts_code,
+                    ticker=ev.ts_code,
                     instrument_name=ev.instrument_name,
                     ann_date=ev.ann_date,
                     holding_alert_status=ev.holding_alert_status,
@@ -130,7 +130,7 @@ async def get_markets_calendar(
 )
 @inject
 async def create_calendar_custom_event(
-    body: CreateCalendarCustomEventBody,
+    body: CreateCalendarCustomEventRequest,
     service: Annotated[MarketsCalendarService, FromComponent()],
 ) -> APIResponse[CalendarCustomEventResponse]:
     """Create a user-authored personal calendar event in workstation.sqlite."""
@@ -159,7 +159,7 @@ async def create_calendar_custom_event(
 @inject
 async def update_calendar_custom_event(
     event_id: Annotated[str, Path(min_length=1)],
-    body: UpdateCalendarCustomEventBody,
+    body: UpdateCalendarCustomEventRequest,
     service: Annotated[MarketsCalendarService, FromComponent()],
 ) -> APIResponse[CalendarCustomEventResponse]:
     """Update an existing personal calendar event."""

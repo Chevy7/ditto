@@ -6,12 +6,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
 import { instrumentsHandlers } from "@/mocks/handlers/instruments";
 import { server } from "@/mocks/server";
-import type { TechnicalAnalysisQueryBody, TechnicalAnalysisSnapshot } from "../api/technical-analysis";
+import type { TechnicalAnalysisRequest, TechnicalAnalysisSnapshot } from "../api/technical-analysis";
 import { InstrumentTechnicalView } from "./instrument-technical-view";
 
 const OBSERVE_DATE = "2026-08-31";
 const CUTOFF_ISO = "2026-08-31T15:00:00+08:00";
-let receivedBody: TechnicalAnalysisQueryBody | null = null;
+let receivedBody: TechnicalAnalysisRequest | null = null;
 
 const snapshot = {
 	as_of: CUTOFF_ISO,
@@ -94,7 +94,7 @@ beforeEach(() => {
 	server.use(
 		...instrumentsHandlers,
 		http.post("/api/v1/technical-analysis/snapshots/query", async ({ request }) => {
-			receivedBody = (await request.json()) as TechnicalAnalysisQueryBody;
+			receivedBody = (await request.json()) as TechnicalAnalysisRequest;
 			return HttpResponse.json({
 				data: {
 					...snapshot,
@@ -123,7 +123,7 @@ describe("InstrumentTechnicalView", () => {
 			expect(onSnapshotIdentity).toHaveBeenLastCalledWith(snapshot.snapshot_id);
 			expect(receivedBody).toMatchObject({
 				as_of: CUTOFF_ISO,
-				instrument_code: "600519.SH",
+				ticker: "600519.SH",
 				instrument_id: 600519,
 				knowledge_cutoff: CUTOFF_ISO,
 				publication_cutoff: CUTOFF_ISO,
@@ -219,7 +219,7 @@ describe("InstrumentTechnicalView", () => {
 		await expect(screen.findByText("技术证据快照")).resolves.toBeInTheDocument();
 		await waitFor(() => {
 			expect(receivedBody).toMatchObject({
-				instrument_code: "518880.SH",
+				ticker: "518880.SH",
 				instrument_id: 2001724,
 				source_snapshot_ids: [],
 			});
@@ -229,7 +229,7 @@ describe("InstrumentTechnicalView", () => {
 	it("renders the exact reasons when a technical snapshot is degraded", async () => {
 		server.use(
 			http.post("/api/v1/technical-analysis/snapshots/query", async ({ request }) => {
-				receivedBody = (await request.json()) as TechnicalAnalysisQueryBody;
+				receivedBody = (await request.json()) as TechnicalAnalysisRequest;
 				return HttpResponse.json({
 					data: {
 						...snapshot,

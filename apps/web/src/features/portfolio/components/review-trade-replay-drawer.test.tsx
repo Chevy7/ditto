@@ -48,7 +48,7 @@ afterEach(() => {
 const SAMPLE_TRADE = {
 	trade_id: "trd-replay-1",
 	instrument_id: 1,
-	ts_code: "600519.SH",
+	ticker: "600519.SH",
 	name: "贵州茅台",
 	entry_date: "2026-10-14",
 	exit_date: "2026-10-16",
@@ -56,11 +56,11 @@ const SAMPLE_TRADE = {
 	exit_price: 1540,
 	quantity: 100,
 	net_pnl: 2954.7,
-	return_pct: 0.0195,
-	mae_pct: -0.008,
+	return_rate: 0.0195,
+	mae_rate: -0.008,
 	mae_price: 1498,
 	mae_r: -0.4,
-	mfe_pct: 0.025,
+	mfe_rate: 0.025,
 	mfe_price: 1548,
 	mfe_r: 1.25,
 	planned_stop: 1480,
@@ -85,7 +85,7 @@ describe("TradeReplayDrawer intraday minute drill-down", () => {
 				return HttpResponse.json({
 					data: {
 						instrument_id: 1,
-						ts_code: "600519.SH",
+						ticker: "600519.SH",
 						name: "贵州茅台",
 						period: "5m",
 						adjustment: "none",

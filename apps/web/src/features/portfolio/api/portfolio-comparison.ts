@@ -9,7 +9,7 @@ import {
 } from "./account-models";
 
 export type PortfolioComparisonIdentity = operations["portfolio_get_comparison"]["parameters"]["query"];
-export type PortfolioScenarioRequest = components["schemas"]["PortfolioScenarioBody"];
+export type PortfolioScenarioRequest = components["schemas"]["PortfolioScenarioRequest"];
 export type PortfolioComparison = components["schemas"]["PortfolioComparisonResponse"];
 export type PortfolioScenarioPreview = components["schemas"]["PortfolioScenarioPreviewResponse"];
 export type ModelHistoryIdentity = operations["portfolio_get_model_history"]["parameters"]["query"];
@@ -123,10 +123,10 @@ export async function fetchHistoryComparison(identity: HistoryComparisonIdentity
 			}
 		}
 	}
-	if (identity.benchmark_symbol) {
+	if (identity.benchmark_code) {
 		const bm = result.benchmark;
 		if (!bm) throw new Error("declared benchmark missing");
-		if (bm.symbol !== identity.benchmark_symbol) throw new Error("benchmark symbol mismatch");
+		if (bm.symbol !== identity.benchmark_code) throw new Error("benchmark symbol mismatch");
 		if (bm.runs.length !== result.runs.length) {
 			throw new Error("benchmark runs length must match comparison runs length");
 		}

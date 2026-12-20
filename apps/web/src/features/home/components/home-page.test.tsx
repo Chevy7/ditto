@@ -242,10 +242,10 @@ describe("Today v2 (HomePage)", () => {
 						watchlist_alerts: [
 							{
 								instrument_id: 1000005,
-								ts_code: "600005.SH",
+								ticker: "600005.SH",
 								name: "排雷枚举测试股",
 								close: 12.0,
-								pct_change: -0.02,
+								change_rate: -0.02,
 								alert_flags: ["SHARE_UNLOCK", "INSIDER_REDUCTION", "NO_QUOTE"],
 								summary: "测试后端枚举标签",
 							},
@@ -304,7 +304,7 @@ describe("Today v2 (HomePage)", () => {
 							limit_down_count: 0,
 							broken_limit_count: 0,
 							up_ratio: null,
-							core_indices: [{ index_code: "000300.SH", name: "沪深300", close: null, pct_change: 0 }],
+							core_indices: [{ index_code: "000300.SH", name: "沪深300", close: null, change_rate: 0 }],
 						},
 						account_pnl: {
 							account_id: "paper-main",

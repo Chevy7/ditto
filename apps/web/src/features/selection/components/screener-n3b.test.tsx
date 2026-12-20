@@ -51,7 +51,7 @@ describe("ScreenerV2Page Stage N3B — Dual-Temporal Separation, RankCrossingPlo
 			items: [
 				{
 					instrument_id: 1000001,
-					ts_code: "600519.SH",
+					ticker: "600519.SH",
 					name: "贵州茅台",
 					close: 60.0,
 					sparkline_10d: [58, 59, 60],
@@ -75,7 +75,7 @@ describe("ScreenerV2Page Stage N3B — Dual-Temporal Separation, RankCrossingPlo
 				},
 				{
 					instrument_id: 1000002,
-					ts_code: "300750.SZ",
+					ticker: "300750.SZ",
 					name: "宁德时代",
 					close: 210.0,
 					sparkline_10d: [220, 215, 210],

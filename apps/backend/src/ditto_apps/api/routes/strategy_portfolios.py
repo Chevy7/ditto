@@ -30,17 +30,17 @@ from ditto_apps.api.errors import (
 )
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.strategy_portfolios import (
-    CreateStrategyPortfolioBody,
+    CreateStrategyPortfolioRequest,
     DeleteStrategyPortfolioResponse,
-    GenerateNettedSignalsBody,
+    GenerateNettedSignalsRequest,
     JointCashSimulationResponse,
-    PortfolioMemberBody,
-    SimulateJointCashBody,
+    PortfolioMemberRequest,
+    SimulateJointCashRequest,
     StrategyPortfolioAnalyticsResponse,
     StrategyPortfolioListResponse,
     StrategyPortfolioNettedSignalsResponse,
     StrategyPortfolioResponse,
-    UpdateStrategyPortfolioBody,
+    UpdateStrategyPortfolioRequest,
 )
 
 router = APIRouter(prefix="/strategies/v3/portfolios", tags=["strategies"])
@@ -65,7 +65,7 @@ def _raise_portfolio_error(exc: Exception) -> Never:
 
 
 def _to_member_inputs(
-    members: list[PortfolioMemberBody],
+    members: list[PortfolioMemberRequest],
 ) -> tuple[PortfolioMemberInput, ...]:
     return tuple(
         PortfolioMemberInput(
@@ -106,7 +106,7 @@ async def list_strategy_portfolios(
 )
 @inject
 async def create_strategy_portfolio(
-    body: CreateStrategyPortfolioBody,
+    body: CreateStrategyPortfolioRequest,
     service: Annotated[StrategyPortfolioService, FromComponent()],
 ) -> APIResponse[StrategyPortfolioResponse]:
     """Create a 2-5 Active-strategy portfolio for unified netting."""
@@ -152,7 +152,7 @@ async def get_strategy_portfolio(
 @inject
 async def update_strategy_portfolio(
     portfolio_id: Annotated[str, Path(min_length=1, max_length=128)],
-    body: UpdateStrategyPortfolioBody,
+    body: UpdateStrategyPortfolioRequest,
     service: Annotated[StrategyPortfolioService, FromComponent()],
 ) -> APIResponse[StrategyPortfolioResponse]:
     """Update a portfolio's weighting mode, sync mode, status, and members."""
@@ -228,7 +228,7 @@ async def get_strategy_portfolio_analytics(
 @inject
 async def generate_strategy_portfolio_netted_signals(
     portfolio_id: Annotated[str, Path(min_length=1, max_length=128)],
-    body: GenerateNettedSignalsBody,
+    body: GenerateNettedSignalsRequest,
     service: Annotated[StrategyPortfolioService, FromComponent()],
 ) -> APIResponse[StrategyPortfolioNettedSignalsResponse]:
     """Generate unified cross-strategy netted signal package & turnover savings."""
@@ -253,7 +253,7 @@ async def generate_strategy_portfolio_netted_signals(
 @inject
 async def simulate_strategy_portfolio_joint_cash(
     portfolio_id: Annotated[str, Path(min_length=1, max_length=128)],
-    body: SimulateJointCashBody,
+    body: SimulateJointCashRequest,
     service: Annotated[StrategyPortfolioService, FromComponent()],
 ) -> APIResponse[JointCashSimulationResponse]:
     """Run joint-cash multi-strategy netting simulation with GC001/futures overlays."""

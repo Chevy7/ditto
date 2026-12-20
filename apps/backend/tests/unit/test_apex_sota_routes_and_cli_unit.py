@@ -21,7 +21,7 @@ from ditto_application.exceptions import (
 )
 from ditto_apps.api.errors import APIError
 from ditto_apps.api.routes.account_ledger import (
-    RenameManualAccountBody,
+    RenameManualAccountRequest,
     rename_manual_account,
 )
 from ditto_apps.api.routes.backtest_run_routes import delete_terminal_run
@@ -58,10 +58,10 @@ from ditto_apps.jobs.subprocess_executor import (
     _configured_max_tasks_per_child,
 )
 from ditto_apps.models.factor_lab import (
-    CustomFactorUpsertRequestBody,
-    ExternalAlphaSignalRegisterRequestBody,
+    CustomFactorUpsertRequest,
+    ExternalAlphaSignalRegisterRequest,
 )
-from ditto_apps.models.strategy_portfolios import SimulateJointCashBody
+from ditto_apps.models.strategy_portfolios import SimulateJointCashRequest
 from ditto_apps.models.system_ops import BootstrapActionRequest
 from ditto_apps.registry.infra.config import (
     ConfigProvider,
@@ -226,9 +226,7 @@ async def test_a4a_factor_library_and_external_signal_routes() -> None:
     assert len(res_list.data) == 1
 
     res_up = await _unwrap(upsert_custom_factor)(
-        body=CustomFactorUpsertRequestBody(
-            name="mom20", expression="cs_rank(eq.close)"
-        ),
+        body=CustomFactorUpsertRequest(name="mom20", expression="cs_rank(eq.close)"),
         service=fl_svc,
     )
     assert res_up.data.factor_id == "cf_1"
@@ -236,14 +234,14 @@ async def test_a4a_factor_library_and_external_signal_routes() -> None:
     fl_svc.upsert_custom_factor.side_effect = AppValidationError("bad expr")
     with pytest.raises((HTTPException, APIError)):
         await _unwrap(upsert_custom_factor)(
-            body=CustomFactorUpsertRequestBody(name="m", expression="bad("),
+            body=CustomFactorUpsertRequest(name="m", expression="bad("),
             service=fl_svc,
         )
 
     fl_svc.upsert_custom_factor.side_effect = ValueError("dup")
     with pytest.raises((HTTPException, APIError)):
         await _unwrap(upsert_custom_factor)(
-            body=CustomFactorUpsertRequestBody(name="m", expression="eq.close"),
+            body=CustomFactorUpsertRequest(name="m", expression="eq.close"),
             service=fl_svc,
         )
 
@@ -277,7 +275,7 @@ async def test_a4a_factor_library_and_external_signal_routes() -> None:
     assert len((await _unwrap(list_external_signals)(service=fl_svc)).data) == 1
     assert (
         await _unwrap(register_external_signal)(
-            body=ExternalAlphaSignalRegisterRequestBody(
+            body=ExternalAlphaSignalRegisterRequest(
                 signal_name="lgbm_v1", file_path="/tmp/lgbm.parquet"
             ),
             service=fl_svc,
@@ -287,7 +285,7 @@ async def test_a4a_factor_library_and_external_signal_routes() -> None:
     fl_svc.register_external_signal_file.side_effect = AppValidationError("no col")
     with pytest.raises((HTTPException, APIError)):
         await _unwrap(register_external_signal)(
-            body=ExternalAlphaSignalRegisterRequestBody(
+            body=ExternalAlphaSignalRegisterRequest(
                 signal_name="lgbm_v1", file_path="/tmp/lgbm.parquet"
             ),
             service=fl_svc,
@@ -296,7 +294,7 @@ async def test_a4a_factor_library_and_external_signal_routes() -> None:
     fl_svc.register_external_signal_file.side_effect = ValueError("io err")
     with pytest.raises((HTTPException, APIError)):
         await _unwrap(register_external_signal)(
-            body=ExternalAlphaSignalRegisterRequestBody(
+            body=ExternalAlphaSignalRegisterRequest(
                 signal_name="lgbm_v1", file_path="/tmp/lgbm.parquet"
             ),
             service=fl_svc,
@@ -325,7 +323,7 @@ async def test_a3b_a4b_crud_joint_sim_and_bootstrap_routes() -> None:
         opened_at=now,
     )
     renamed = await _unwrap(rename_manual_account)(
-        body=RenameManualAccountBody(name="重命名账户"),
+        body=RenameManualAccountRequest(name="重命名账户"),
         handler=manual_handler,
         account_id="manual-a",
     )
@@ -333,7 +331,7 @@ async def test_a3b_a4b_crud_joint_sim_and_bootstrap_routes() -> None:
     manual_handler.rename_account.side_effect = AppCommandError("missing")
     with pytest.raises((HTTPException, APIError)):
         await _unwrap(rename_manual_account)(
-            body=RenameManualAccountBody(name="x"),
+            body=RenameManualAccountRequest(name="x"),
             handler=manual_handler,
             account_id="manual-a",
         )
@@ -405,7 +403,7 @@ async def test_a3b_a4b_crud_joint_sim_and_bootstrap_routes() -> None:
     )
     sim_res = await _unwrap(simulate_strategy_portfolio_joint_cash)(
         portfolio_id="pf-1",
-        body=SimulateJointCashBody(
+        body=SimulateJointCashRequest(
             start_date=date(2026, 1, 5), end_date=date(2026, 1, 10)
         ),
         service=pf_svc,
@@ -415,7 +413,7 @@ async def test_a3b_a4b_crud_joint_sim_and_bootstrap_routes() -> None:
     with pytest.raises((HTTPException, APIError)):
         await _unwrap(simulate_strategy_portfolio_joint_cash)(
             portfolio_id="pf-1",
-            body=SimulateJointCashBody(
+            body=SimulateJointCashRequest(
                 start_date=date(2026, 1, 5), end_date=date(2026, 1, 10)
             ),
             service=pf_svc,

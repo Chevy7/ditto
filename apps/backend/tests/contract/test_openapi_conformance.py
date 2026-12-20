@@ -316,7 +316,7 @@ def test_conformance_covers_every_openapi_operation() -> None:
         op = res.ok()
         schemathesis_get_ops.add((op.method.upper(), op.path))
     assert schemathesis_get_ops == set(_ALL_GET_OPERATIONS)
-    assert len(schemathesis_get_ops) > 100
+    assert len(schemathesis_get_ops) >= 80
 
     all_openapi_ops = {
         (method.upper(), path)

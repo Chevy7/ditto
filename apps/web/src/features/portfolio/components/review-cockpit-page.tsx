@@ -166,12 +166,12 @@ function buildTradesCsv(
 ): string {
 	const header = [
 		`# PIT_ACCOUNT=${accountId},PERIOD=${startDate}..${endDate}`,
-		"trade_id,ts_code,name,entry_date,exit_date,entry_price,exit_price,quantity,net_pnl,return_pct,mae_pct,mfe_pct,risk_1r,realized_r,tags",
+		"trade_id,ticker,name,entry_date,exit_date,entry_price,exit_price,quantity,net_pnl,return_rate,mae_rate,mfe_rate,risk_1r,realized_r,tags",
 	];
 	const rows = trades.map((t) =>
 		[
 			t.trade_id,
-			t.ts_code,
+			t.ticker,
 			`"${t.name.replaceAll('"', '""')}"`,
 			t.entry_date,
 			t.exit_date ?? "",
@@ -179,9 +179,9 @@ function buildTradesCsv(
 			t.exit_price,
 			t.quantity,
 			t.net_pnl.toFixed(2),
-			t.return_pct.toFixed(4),
-			t.mae_pct.toFixed(4),
-			t.mfe_pct.toFixed(4),
+			t.return_rate.toFixed(4),
+			t.mae_rate.toFixed(4),
+			t.mfe_rate.toFixed(4),
 			t.risk_1r ?? "",
 			t.realized_r ?? "",
 			`"${t.tags.join(";")}"`,
@@ -565,7 +565,7 @@ export function ReviewCockpitPage({
 		return {
 			trade_id: tcaRow.trade_id,
 			instrument_id: tcaRow.instrument_id,
-			ts_code: tcaRow.ts_code,
+			ticker: tcaRow.ticker,
 			name: tcaRow.name,
 			entry_date: tcaRow.trade_date,
 			exit_date: tcaRow.trade_date,
@@ -573,11 +573,11 @@ export function ReviewCockpitPage({
 			exit_price: tcaRow.day_vwap ?? tcaRow.fill_price,
 			quantity: tcaRow.quantity,
 			net_pnl: tcaRow.net_excess_cny ?? 0,
-			return_pct: tcaRow.timing_vs_vwap_bps != null ? tcaRow.timing_vs_vwap_bps / 10_000 : 0,
-			mae_pct: tcaRow.t0_lockin_mae_pct ?? 0,
+			return_rate: tcaRow.timing_vs_vwap_bps != null ? tcaRow.timing_vs_vwap_bps / 10_000 : 0,
+			mae_rate: tcaRow.t0_lockin_mae_rate ?? 0,
 			mae_price: tcaRow.fill_price,
 			mae_r: tcaRow.t0_lockin_mae_r ?? null,
-			mfe_pct: tcaRow.t0_lockin_mfe_pct ?? 0,
+			mfe_rate: tcaRow.t0_lockin_mfe_rate ?? 0,
 			mfe_price: tcaRow.fill_price,
 			mfe_r: tcaRow.t0_lockin_mfe_r ?? null,
 			planned_stop: null,
@@ -725,10 +725,10 @@ export function ReviewCockpitPage({
 				sticky: true,
 				alwaysVisible: true,
 				sortable: true,
-				accessor: (t) => t.ts_code,
+				accessor: (t) => t.ticker,
 				render: (t) => (
 					<span className="font-data font-medium text-(--color-foreground)">
-						{t.ts_code} {t.name}
+						{t.ticker} {t.name}
 					</span>
 				),
 			},
@@ -763,7 +763,7 @@ export function ReviewCockpitPage({
 				id: "mae_mfe",
 				header: "MAE / MFE",
 				numeric: true,
-				render: (t) => `${fmtSignedPct(t.mae_pct)} / ${fmtSignedPct(t.mfe_pct)}`,
+				render: (t) => `${fmtSignedPct(t.mae_rate)} / ${fmtSignedPct(t.mfe_rate)}`,
 			},
 			{
 				id: "tags",
@@ -810,13 +810,13 @@ export function ReviewCockpitPage({
 			if (Number.isFinite(id)) map.set(id, info);
 		}
 		for (const item of cockpit?.top_contributors ?? []) {
-			if (item.ts_code || item.name) {
-				map.set(item.instrument_id, { tsCode: item.ts_code, name: item.name });
+			if (item.ticker || item.name) {
+				map.set(item.instrument_id, { tsCode: item.ticker, name: item.name });
 			}
 		}
 		for (const trade of allTrades) {
-			if (trade.ts_code || trade.name) {
-				map.set(trade.instrument_id, { tsCode: trade.ts_code, name: trade.name });
+			if (trade.ticker || trade.name) {
+				map.set(trade.instrument_id, { tsCode: trade.ticker, name: trade.name });
 			}
 		}
 		return map;
@@ -844,7 +844,7 @@ export function ReviewCockpitPage({
 					accountId={effectiveAccountId || "manual-a"}
 					tradeRef={seedTrade?.trade_id ?? "review-session-1"}
 					instrumentId={seedTrade?.instrument_id ?? 42}
-					instrumentLabel={seedTrade ? `${seedTrade.ts_code} ${seedTrade.name}` : undefined}
+					instrumentLabel={seedTrade ? `${seedTrade.ticker} ${seedTrade.name}` : undefined}
 					onExit={() => setBlindReplayOpen(false)}
 				/>
 			</Suspense>
@@ -1330,7 +1330,7 @@ export function ReviewCockpitPage({
 														className="flex w-full items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2.5 py-1.5 text-left hover:border-(--brand-accent) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 													>
 														<span className="font-data font-medium text-(--color-foreground)">
-															{tr.ts_code} {tr.name}
+															{tr.ticker} {tr.name}
 														</span>
 														<span className="font-data text-(--brand-accent) tabular-nums">
 															{fmtSignedMoney(tr.net_pnl)} →
@@ -1412,7 +1412,7 @@ export function ReviewCockpitPage({
 							totalSelection={cockpit.brinson.total_selection}
 							totalInteraction={cockpit.brinson.total_interaction}
 							residualError={cockpit.brinson.residual_error}
-							benchmarkIndexCode={cockpit.brinson.benchmark_index_code}
+							benchmarkIndexCode={cockpit.brinson.benchmark_code}
 							benchmarkCaliber={cockpit.brinson.benchmark_caliber}
 							benchmarkFallbackReason={
 								cockpit.brinson.benchmark_fallback_reason == null
@@ -1449,7 +1449,7 @@ export function ReviewCockpitPage({
 												className="grid grid-cols-[minmax(0,1fr)_120px_76px] items-center gap-2 text-xs"
 											>
 												<span className="truncate text-(--color-foreground)">
-													<span className="font-data">{item.ts_code}</span> {item.name}
+													<span className="font-data">{item.ticker}</span> {item.name}
 												</span>
 												<ContributionBar
 													value={item.pnl_amount}
@@ -1632,7 +1632,7 @@ export function ReviewCockpitPage({
 													onClick={() => setSelectedTradeId(t.trade_id)}
 													className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-0.5 text-xs text-(--color-accent) hover:underline"
 												>
-													回放 {t.ts_code} ({fmtSignedMoney(t.net_pnl)})
+													回放 {t.ticker} ({fmtSignedMoney(t.net_pnl)})
 												</button>
 											))}
 										</div>
@@ -1687,7 +1687,7 @@ export function ReviewCockpitPage({
 													{(() => {
 														const resolved = instrumentLabelMap.get(item.instrument_id);
 														const displayName = item.instrument_name ?? resolved?.name ?? null;
-														const displayCode = item.ts_code ?? resolved?.tsCode ?? null;
+														const displayCode = item.ticker ?? resolved?.tsCode ?? null;
 														return (
 															<span className="text-(--color-foreground)" title={`内部标的编号 ${item.instrument_id}`}>
 																{displayName || displayCode ? (

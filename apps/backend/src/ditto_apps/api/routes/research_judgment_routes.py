@@ -20,7 +20,7 @@ from fastapi import APIRouter, Path, Query, status
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.research_judgment import (
-    CreateResearchJudgmentBody,
+    CreateResearchJudgmentRequest,
     ResearchJudgmentResponse,
     ResearchJudgmentSummaryResponse,
 )
@@ -36,7 +36,7 @@ router = APIRouter(prefix="/research/judgments", tags=["research"])
 )
 @inject
 async def record_research_judgment(
-    body: CreateResearchJudgmentBody,
+    body: CreateResearchJudgmentRequest,
     process: Annotated[RecordResearchJudgment, FromComponent()],
 ) -> APIResponse[ResearchJudgmentResponse]:
     """Append one immutable judgment bound to explicit compared run identities."""
@@ -65,23 +65,23 @@ async def record_research_judgment(
 
 @router.get(
     "",
-    response_model=APIResponse[tuple[ResearchJudgmentSummaryResponse, ...]],
+    response_model=APIResponse[list[ResearchJudgmentSummaryResponse]],
     operation_id="research_list_research_judgments",
 )
 @inject
 async def list_research_judgments(
     query: Annotated[ResearchJudgmentQueryService, FromComponent()],
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
-) -> APIResponse[tuple[ResearchJudgmentSummaryResponse, ...]]:
+) -> APIResponse[list[ResearchJudgmentSummaryResponse]]:
     """Reopen saved comparison conclusions by their exact run identities."""
     try:
         summaries = await asyncio.to_thread(query.list_recent, limit=limit)
     except AppQueryError as exc:
         _raise_judgment_query_error(exc)
     return APIResponse(
-        data=tuple(
+        data=[
             ResearchJudgmentSummaryResponse.model_validate(item) for item in summaries
-        )
+        ]
     )
 
 

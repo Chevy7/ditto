@@ -1,6 +1,6 @@
 import { HttpResponse, http } from "msw";
 import type {
-	TechnicalAnalysisQueryBody as QueryBody,
+	TechnicalAnalysisRequest as QueryBody,
 	TechnicalAnalysisSnapshot as Snapshot,
 } from "@/features/instruments/api/technical-analysis";
 

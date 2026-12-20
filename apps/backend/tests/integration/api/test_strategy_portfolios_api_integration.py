@@ -494,7 +494,7 @@ def test_strategy_portfolios_crud_analytics_netting_and_wave2_asgi(
         assert net["gross_turnover"] == pytest.approx(2.0, abs=1e-6)
         assert net["net_turnover"] == pytest.approx(0.0, abs=1e-6)
         assert net["netting_saved_cny"] == pytest.approx(2_000_000.0, abs=1.0)
-        assert net["netting_efficiency_pct"] == pytest.approx(100.0, abs=1e-4)
+        assert net["netting_efficiency_ratio"] == pytest.approx(1.0, abs=1e-6)
         for sym_detail in net["symbol_details"]:
             assert sym_detail["offset_weight"] == pytest.approx(0.5, abs=1e-6)
             assert sym_detail["net_delta_weight"] == pytest.approx(0.0, abs=1e-6)

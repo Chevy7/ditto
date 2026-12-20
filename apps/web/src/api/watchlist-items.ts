@@ -2,8 +2,8 @@ import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
 
 export type WatchlistItemResponse = components["schemas"]["WatchlistItemResponse"];
-export type UpsertWatchlistItemBody = components["schemas"]["UpsertWatchlistItemBody"];
-export type ImportLegacyWatchlistItemBody = components["schemas"]["ImportLegacyWatchlistItemBody"];
+export type UpsertWatchlistItemRequest = components["schemas"]["UpsertWatchlistItemRequest"];
+export type ImportLegacyWatchlistItemRequest = components["schemas"]["ImportLegacyWatchlistItemRequest"];
 export type ImportLegacyWatchlistResponse = components["schemas"]["ImportLegacyWatchlistResponse"];
 export type DeleteWatchlistItemResponse = components["schemas"]["DeleteWatchlistItemResponse"];
 
@@ -27,9 +27,9 @@ export async function listWatchlistItems(
 	return data.items;
 }
 
-export type UpsertWatchlistItemInput = Partial<UpsertWatchlistItemBody>;
+export type UpsertWatchlistItemInput = Partial<UpsertWatchlistItemRequest>;
 export type ImportLegacyWatchlistItemInput = Omit<
-	ImportLegacyWatchlistItemBody,
+	ImportLegacyWatchlistItemRequest,
 	"sort_order" | "thesis" | "invalidation_condition"
 > & {
 	readonly sort_order?: number;

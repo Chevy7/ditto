@@ -23,9 +23,9 @@ type PortfolioRiskScenarioRecomputeRequest = components["schemas"]["PortfolioRis
 type PortfolioRiskScenarioRecomputeResponse = components["schemas"]["PortfolioRiskScenarioRecomputeResponse"];
 type LiveBacktestDriftResponse = components["schemas"]["LiveBacktestDriftResponse"];
 type ReviewMarkdownExportResponse = components["schemas"]["ReviewMarkdownExportResponse"];
-type PreviewStatementImportBody = components["schemas"]["PreviewStatementImportBody"];
+type PreviewStatementImportRequest = components["schemas"]["PreviewStatementImportRequest"];
 type StatementImportPreviewResponse = components["schemas"]["StatementImportPreviewResponse"];
-type ImportManualCsvBody = components["schemas"]["ImportManualCsvBody"];
+type ImportManualCsvRequest = components["schemas"]["ImportManualCsvRequest"];
 
 const CONSOLIDATED_MANUAL_ID = "ALL_MANUAL";
 
@@ -224,7 +224,7 @@ export const portfolioHandlers: RequestHandler[] = [
 	}),
 
 	http.put("/api/v1/paper/accounts/:accountId/auto-follow", async ({ params, request }) => {
-		const body = (await request.json()) as Partial<components["schemas"]["PaperAutoFollowBody"]>;
+		const body = (await request.json()) as Partial<components["schemas"]["PaperAutoFollowRequest"]>;
 		return HttpResponse.json({
 			data: {
 				account_id: String(params["accountId"]),
@@ -371,7 +371,7 @@ export const portfolioHandlers: RequestHandler[] = [
 	http.post("/api/v1/portfolio/manual-accounts/:accountId/import-statement/preview", async ({ params, request }) => {
 		const accountId = String(params["accountId"]);
 		if (accountId === CONSOLIDATED_MANUAL_ID) return consolidatedReadOnlyError();
-		const body = (await request.json().catch(() => ({}))) as Partial<PreviewStatementImportBody>;
+		const body = (await request.json().catch(() => ({}))) as Partial<PreviewStatementImportRequest>;
 		const isThs =
 			body.parser_format === "tonghuashun" ||
 			(body.parser_format !== "ditto_csv" &&
@@ -473,7 +473,7 @@ export const portfolioHandlers: RequestHandler[] = [
 	http.post("/api/v1/manual/accounts/:accountId/import-csv", async ({ params, request }) => {
 		const accountId = String(params["accountId"]);
 		if (accountId === CONSOLIDATED_MANUAL_ID) return consolidatedReadOnlyError();
-		const body = (await request.json().catch(() => ({}))) as Partial<ImportManualCsvBody>;
+		const body = (await request.json().catch(() => ({}))) as Partial<ImportManualCsvRequest>;
 		const isThs =
 			body.parser_format === "tonghuashun" ||
 			(body.parser_format !== "ditto_csv" &&
@@ -514,7 +514,7 @@ export const portfolioHandlers: RequestHandler[] = [
 						signal_date: "2026-10-15",
 						intended_trade_date: "2026-10-16",
 						instrument_id: 1000001,
-						ts_code: "600519.SH",
+						ticker: "600519.SH",
 						name: "贵州茅台",
 						industry: "食品饮料",
 						direction: "buy",
@@ -537,8 +537,8 @@ export const portfolioHandlers: RequestHandler[] = [
 	}),
 
 	http.post("/api/v1/portfolio/signals/size-1r", async ({ request }) => {
-		const body = (await request.json()) as components["schemas"]["PreTrade1RBody"];
-		const isStar = body.instrument_code.startsWith("688");
+		const body = (await request.json()) as components["schemas"]["PreTrade1RRequest"];
+		const isStar = body.ticker.startsWith("688");
 		const lotStep = isStar ? 200 : 100;
 		return HttpResponse.json({
 			data: {
@@ -549,22 +549,22 @@ export const portfolioHandlers: RequestHandler[] = [
 				risk_budget: "2000.00",
 				risk_per_share: "20.0000",
 				risk_1r: "2000.00",
-				actual_risk_pct: "1.00",
+				actual_risk_rate: "0.010000",
 				notional_amount: "152000.00",
-				position_weight_pct: "76.00",
+				position_weight: "0.760000",
 				reward_risk_ratio: "2.00",
 				capped_by_cash: false,
 				capped_by_weight: false,
 				instrument_industry: "食品饮料",
-				pre_buy_industry_weight_pct: "10.00",
-				post_buy_industry_weight_pct: "25.00",
+				pre_buy_industry_weight: "0.100000",
+				post_buy_industry_weight: "0.250000",
 				post_buy_industry_breakdown: [
 					{
 						industry: "食品饮料",
 						pre_buy_value: "20000.00",
-						pre_buy_weight_pct: "10.00",
+						pre_buy_weight: "0.100000",
 						post_buy_value: "50000.00",
-						post_buy_weight_pct: "25.00",
+						post_buy_weight: "0.250000",
 					},
 				],
 			} satisfies PreTrade1RResponse,
@@ -572,7 +572,7 @@ export const portfolioHandlers: RequestHandler[] = [
 	}),
 
 	http.post("/api/v1/portfolio/signals/veto", async ({ request }) => {
-		const body = (await request.json()) as components["schemas"]["RecordSignalVetoBody"];
+		const body = (await request.json()) as components["schemas"]["RecordSignalVetoRequest"];
 		return HttpResponse.json(
 			{
 				data: {
@@ -582,7 +582,7 @@ export const portfolioHandlers: RequestHandler[] = [
 					account_id: "manual-a",
 					signal_date: body.signal_date,
 					instrument_id: body.instrument_id,
-					ts_code: body.ts_code,
+					ticker: body.ticker,
 					direction: body.direction,
 					signal_weight: body.signal_weight,
 					reference_price: body.reference_price,
@@ -774,7 +774,7 @@ export const portfolioHandlers: RequestHandler[] = [
 					],
 				},
 				brinson: {
-					benchmark_index_code: "000300.SH",
+					benchmark_code: "000300.SH",
 					benchmark_caliber: "index_weights",
 					benchmark_fallback_reason: null,
 					portfolio_return: 0.027,
@@ -802,7 +802,7 @@ export const portfolioHandlers: RequestHandler[] = [
 				top_contributors: [
 					{
 						instrument_id: 1000001,
-						ts_code: "600519.SH",
+						ticker: "600519.SH",
 						name: "贵州茅台",
 						industry: "食品饮料",
 						pnl_amount: 3200,
@@ -857,7 +857,7 @@ export const portfolioHandlers: RequestHandler[] = [
 					{
 						trade_id: "trd-1",
 						instrument_id: 1000001,
-						ts_code: "600519.SH",
+						ticker: "600519.SH",
 						name: "贵州茅台",
 						entry_date: "2026-10-08",
 						exit_date: "2026-10-14",
@@ -866,11 +866,11 @@ export const portfolioHandlers: RequestHandler[] = [
 						quantity: 100,
 						is_closed: true,
 						net_pnl: 3200,
-						return_pct: 0.0213,
-						mae_pct: -0.012,
+						return_rate: 0.0213,
+						mae_rate: -0.012,
 						mae_price: 1482,
 						mae_r: -0.9,
-						mfe_pct: 0.031,
+						mfe_rate: 0.031,
 						mfe_price: 1546.5,
 						mfe_r: 2.3,
 						planned_stop: 1480,
@@ -1041,7 +1041,7 @@ export const portfolioHandlers: RequestHandler[] = [
 						{
 							trade_date: "2026-10-09",
 							instrument_id: 1000001,
-							ts_code: "600519.SH",
+							ticker: "600519.SH",
 							side: "buy",
 							cause: "fill_price_spread",
 							paper_price: 1512.0,
@@ -1055,7 +1055,7 @@ export const portfolioHandlers: RequestHandler[] = [
 						{
 							trade_date: "2026-10-14",
 							instrument_id: 1000002,
-							ts_code: "000001.SZ",
+							ticker: "000001.SZ",
 							side: "buy",
 							cause: "missed_fill_halt_limit",
 							paper_price: null,
@@ -1136,28 +1136,28 @@ export const portfolioHandlers: RequestHandler[] = [
 				account_id: consolidated ? CONSOLIDATED_MANUAL_ID : reqAccountId,
 				account_state: "ready",
 				total_equity: consolidated ? 302_800 : 248_000,
-				cash_weight_pct: consolidated ? 24.2 : 18.5,
+				cash_weight: consolidated ? 0.242 : 0.185,
 				position_count: consolidated ? 5 : 4,
-				top1_weight_pct: consolidated ? 25.5 : 28.0,
-				top3_weight_pct: consolidated ? 61.0 : 68.0,
-				top5_weight_pct: consolidated ? 75.8 : 81.5,
+				top1_weight: consolidated ? 0.255 : 0.28,
+				top3_weight: consolidated ? 0.61 : 0.68,
+				top5_weight: consolidated ? 0.758 : 0.815,
 				hhi: consolidated ? 0.19 : 0.22,
-				var_95_daily_pct: consolidated ? 1.62 : 1.85,
-				annualized_volatility_pct: consolidated ? 15.8 : 17.4,
-				max_drawdown_pct: consolidated ? -5.8 : -6.4,
-				realized_account_max_drawdown: consolidated ? -3.9 : -4.2,
+				var_95_daily_rate: consolidated ? 0.0162 : 0.0185,
+				annualized_volatility_rate: consolidated ? 0.158 : 0.174,
+				max_drawdown_rate: consolidated ? -0.058 : -0.064,
+				realized_account_max_drawdown_rate: consolidated ? -0.039 : -0.042,
 				realized_account_observation_days: 60,
 				current_holdings_simulated_120d_risk: {
 					label: "120d_current_holdings_simulation",
 					window_days: 120,
 					sample_days: 120,
-					max_drawdown_pct: consolidated ? -5.8 : -6.4,
-					annualized_volatility_pct: consolidated ? 15.8 : 17.4,
-					var_95_daily_pct: consolidated ? -1.62 : -1.85,
-					cvar_95_daily_pct: consolidated ? -2.41 : -2.76,
-					var_99_daily_pct: consolidated ? -3.15 : -3.52,
-					cvar_99_daily_pct: consolidated ? -4.18 : -4.74,
-					cornish_fisher_var_95_pct: consolidated ? -2.28 : -2.58,
+					max_drawdown_rate: consolidated ? -0.058 : -0.064,
+					annualized_volatility_rate: consolidated ? 0.158 : 0.174,
+					var_95_daily_rate: consolidated ? -0.0162 : -0.0185,
+					cvar_95_daily_rate: consolidated ? -0.0241 : -0.0276,
+					var_99_daily_rate: consolidated ? -0.0315 : -0.0352,
+					cvar_99_daily_rate: consolidated ? -0.0418 : -0.0474,
+					cornish_fisher_var_95_rate: consolidated ? -0.0228 : -0.0258,
 					return_skewness: -0.92,
 					return_excess_kurtosis: 3.45,
 				},
@@ -1261,17 +1261,17 @@ export const portfolioHandlers: RequestHandler[] = [
 				},
 				industry_exposures: consolidated
 					? [
-							{ label: "食品饮料", market_value: 92_000, weight_pct: 30.4, position_count: 2 },
-							{ label: "电子", market_value: 68_000, weight_pct: 22.5, position_count: 2 },
-							{ label: "医药生物", market_value: 44_000, weight_pct: 14.5, position_count: 1 },
+							{ label: "食品饮料", market_value: 92_000, weight: 0.304, position_count: 2 },
+							{ label: "电子", market_value: 68_000, weight: 0.225, position_count: 2 },
+							{ label: "医药生物", market_value: 44_000, weight: 0.145, position_count: 1 },
 						]
 					: [
-							{ label: "食品饮料", market_value: 69_440, weight_pct: 28.0, position_count: 1 },
-							{ label: "电子", market_value: 59_520, weight_pct: 24.0, position_count: 1 },
+							{ label: "食品饮料", market_value: 69_440, weight: 0.28, position_count: 1 },
+							{ label: "电子", market_value: 59_520, weight: 0.24, position_count: 1 },
 						],
 				market_cap_exposures: [
-					{ label: "大盘 (>500亿)", market_value: 153_760, weight_pct: 62.0, position_count: 2 },
-					{ label: "中盘 (100-500亿)", market_value: 48_360, weight_pct: 19.5, position_count: 2 },
+					{ label: "大盘 (>500亿)", market_value: 153_760, weight: 0.62, position_count: 2 },
+					{ label: "中盘 (100-500亿)", market_value: 48_360, weight: 0.195, position_count: 2 },
 				],
 				factor_health: [
 					{
@@ -1335,68 +1335,68 @@ export const portfolioHandlers: RequestHandler[] = [
 				total_equity: 248_000,
 				shrinkage: 0.14,
 				min_covariance_eigenvalue: 0.00018,
-				delta_var_95_daily_pct: 0.27,
-				delta_annualized_volatility_pct: 1.85,
+				delta_var_95_daily_rate: 0.0027,
+				delta_annualized_volatility_rate: 0.0185,
 				baseline_weights: { "1000001": 0.28, "1000002": 0.24 },
 				scenario_weights: { "1000001": 0.36, "1000002": 0.24 },
 				baseline: {
-					var_95_daily_pct: 1.85,
-					daily_volatility_pct: 1.12,
-					annualized_volatility_pct: 17.4,
+					var_95_daily_rate: 0.0185,
+					daily_volatility_rate: 0.0112,
+					annualized_volatility_rate: 0.174,
 					portfolio_beta: 0.94,
-					gross_exposure_pct: 81.5,
-					cash_weight_pct: 18.5,
+					gross_exposure_ratio: 0.815,
+					cash_weight: 0.185,
 					stress_shocks: [
 						{
 							tier_id: "mild",
 							label: "温和回调 (-5%)",
-							market_shock_pct: -5,
-							estimated_return_pct: -3.83,
+							market_shock_rate: -0.05,
+							estimated_return_rate: -0.0383,
 							estimated_pnl_cny: -9_498,
 						},
 						{
 							tier_id: "moderate",
 							label: "中度压力 (-10%)",
-							market_shock_pct: -10,
-							estimated_return_pct: -7.66,
+							market_shock_rate: -0.1,
+							estimated_return_rate: -0.0766,
 							estimated_pnl_cny: -18_997,
 						},
 						{
 							tier_id: "extreme",
 							label: "极端股灾 (-20%)",
-							market_shock_pct: -20,
-							estimated_return_pct: -15.32,
+							market_shock_rate: -0.2,
+							estimated_return_rate: -0.1532,
 							estimated_pnl_cny: -37_994,
 						},
 					],
 				},
 				scenario: {
-					var_95_daily_pct: 2.12,
-					daily_volatility_pct: 1.29,
-					annualized_volatility_pct: 19.25,
+					var_95_daily_rate: 0.0212,
+					daily_volatility_rate: 0.0129,
+					annualized_volatility_rate: 0.1925,
 					portfolio_beta: 1.05,
-					gross_exposure_pct: 89.5,
-					cash_weight_pct: 10.5,
+					gross_exposure_ratio: 0.895,
+					cash_weight: 0.105,
 					stress_shocks: [
 						{
 							tier_id: "mild",
 							label: "温和回调 (-5%)",
-							market_shock_pct: -5,
-							estimated_return_pct: -4.7,
+							market_shock_rate: -0.05,
+							estimated_return_rate: -0.047,
 							estimated_pnl_cny: -11_656,
 						},
 						{
 							tier_id: "moderate",
 							label: "中度压力 (-10%)",
-							market_shock_pct: -10,
-							estimated_return_pct: -9.4,
+							market_shock_rate: -0.1,
+							estimated_return_rate: -0.094,
 							estimated_pnl_cny: -23_312,
 						},
 						{
 							tier_id: "extreme",
 							label: "极端股灾 (-20%)",
-							market_shock_pct: -20,
-							estimated_return_pct: -18.8,
+							market_shock_rate: -0.2,
+							estimated_return_rate: -0.188,
 							estimated_pnl_cny: -46_624,
 						},
 					],
@@ -1452,9 +1452,9 @@ export const portfolioHandlers: RequestHandler[] = [
 				median_timing_vs_vwap_bps: 12.0,
 				avg_overnight_gap_bps: -22.4,
 				avg_timing_vs_open_bps: 9.8,
-				avg_t0_lockin_mae_pct: -0.0115,
+				avg_t0_lockin_mae_rate: -0.0115,
 				avg_t0_lockin_mae_r: -0.24,
-				avg_t0_lockin_mfe_pct: 0.0192,
+				avg_t0_lockin_mfe_rate: 0.0192,
 				avg_t0_lockin_mfe_r: 0.41,
 				t0_lockin_sample_count: 11,
 				total_price_diff_cny: 1_240.0,
@@ -1542,7 +1542,7 @@ export const portfolioHandlers: RequestHandler[] = [
 					{
 						trade_id: "trade-600519-1",
 						instrument_id: 1,
-						ts_code: "600519.SH",
+						ticker: "600519.SH",
 						name: "贵州茅台",
 						side: "buy",
 						trade_date: "2026-10-14",
@@ -1565,11 +1565,11 @@ export const portfolioHandlers: RequestHandler[] = [
 						fees_bps: 3.0,
 						net_excess_cny: 404.7,
 						net_excess_bps: 26.7,
-						t0_lockin_mae_pct: -0.0082,
+						t0_lockin_mae_rate: -0.0082,
 						t0_lockin_mae_r: -0.18,
-						t0_lockin_mfe_pct: 0.0215,
+						t0_lockin_mfe_rate: 0.0215,
 						t0_lockin_mfe_r: 0.45,
-						fill_day_range_pct: 0.34,
+						fill_day_range_ratio: 0.34,
 						fill_va_position: "inside_va",
 					},
 				],
@@ -1590,7 +1590,7 @@ export const portfolioHandlers: RequestHandler[] = [
 							: "halted_or_limit_blocked";
 			return {
 				instrument_id: item.instrument_id,
-				ts_code: item.instrument_id === 1 ? "600519.SH" : `000${String(item.instrument_id).padStart(3, "0")}.SZ`,
+				ticker: item.instrument_id === 1 ? "600519.SH" : `000${String(item.instrument_id).padStart(3, "0")}.SZ`,
 				name: item.instrument_id === 1 ? "贵州茅台" : `信号标的 ${item.instrument_id}`,
 				side: item.side,
 				verdict,
@@ -1605,13 +1605,13 @@ export const portfolioHandlers: RequestHandler[] = [
 				pre_close: 95.0,
 				open_price: verdict === "chase_warning" ? 99.6 : 95.4,
 				last_price: verdict === "chase_warning" ? 99.6 : 95.4,
-				gap_pct: verdict === "chase_warning" ? 0.0484 : 0.0042,
+				gap_rate: verdict === "chase_warning" ? 0.0484 : 0.0042,
 				atr_20: 2.68,
 				gap_atr: verdict === "chase_warning" ? 1.72 : 0.15,
 				auction_vol_ratio: verdict === "chase_warning" ? 2.85 : 1.12,
 				adv_20_shares: 1_200_000,
 				auction_trend_0920_0925: verdict === "chase_warning" ? ("rising" as const) : ("flat" as const),
-				auction_price_change_0920_0925_pct: verdict === "chase_warning" ? 0.0145 : 0.0008,
+				auction_price_change_0920_0925_rate: verdict === "chase_warning" ? 0.0145 : 0.0008,
 				auction_unmatched_bias: verdict === "chase_warning" ? ("buy_imbalance" as const) : ("balanced" as const),
 				spread_bps: verdict === "tight_liquidity" ? 36.2 : 8.4,
 				obi_5: 0.24,
@@ -1725,8 +1725,8 @@ export const portfolioHandlers: RequestHandler[] = [
 									final_price: finalBar.close,
 									max_favorable_price: Math.max(...[decisionBar, ...futureBars].map((b) => b.high)),
 									max_adverse_price: Math.min(...[decisionBar, ...futureBars].map((b) => b.low)),
-									subsequent_return_pct: subReturnPct,
-									action_return_pct: Number((subReturnPct * mult).toFixed(2)),
+									subsequent_return_rate: Number((subReturnPct / 100).toFixed(4)),
+									action_return_rate: Number(((subReturnPct * mult) / 100).toFixed(4)),
 									future_bars: futureBars,
 								}
 							: null,
@@ -1757,7 +1757,7 @@ export const portfolioHandlers: RequestHandler[] = [
 				}),
 			),
 			http.post("/api/v1/portfolio/review/blind-replay/sessions", async ({ request }) => {
-				const body = (await request.json()) as components["schemas"]["CreateBlindReplaySessionBody"];
+				const body = (await request.json()) as components["schemas"]["CreateBlindReplaySessionRequest"];
 				const now = new Date().toISOString();
 				const bars: Bar[] = body.bars?.length ? body.bars.map((b) => ({ ...b, volume: b.volume ?? 0 })) : defaultBars;
 				const entryIdx = Math.min(body.entry_bar_index ?? 2, bars.length - 1);
@@ -1784,7 +1784,7 @@ export const portfolioHandlers: RequestHandler[] = [
 			http.post("/api/v1/portfolio/review/blind-replay/sessions/:sessionId/step", async ({ params, request }) => {
 				const s = sessions.get(String(params["sessionId"]));
 				if (!s) return HttpResponse.json({ detail: "session not found", error_code: "NOT_FOUND" }, { status: 404 });
-				const body = (await request.json()) as components["schemas"]["StepBlindReplayBody"];
+				const body = (await request.json()) as components["schemas"]["StepBlindReplayRequest"];
 				if (body.draft_action || body.draft_note !== undefined) {
 					s.step_drafts[String(s.current_step)] = {
 						...(body.draft_action ? { action: body.draft_action } : {}),
@@ -1800,7 +1800,7 @@ export const portfolioHandlers: RequestHandler[] = [
 			http.post("/api/v1/portfolio/review/blind-replay/sessions/:sessionId/lock", async ({ params, request }) => {
 				const s = sessions.get(String(params["sessionId"]));
 				if (!s) return HttpResponse.json({ detail: "session not found", error_code: "NOT_FOUND" }, { status: 404 });
-				const body = (await request.json()) as components["schemas"]["LockBlindReplayBody"];
+				const body = (await request.json()) as components["schemas"]["LockBlindReplayRequest"];
 				s.is_locked = true;
 				s.judgment_caliber =
 					s.attempt_number > 1

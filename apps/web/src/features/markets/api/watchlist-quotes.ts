@@ -107,7 +107,7 @@ export async function fetchWatchlistQuotes(request: WatchlistQuotesRequest): Pro
 						close: null,
 						prev_close: null,
 						change: null,
-						change_pct: null,
+						change_rate: null,
 						waiting_update: false,
 						missing_reason: "NO_HISTORY" as const,
 					})),

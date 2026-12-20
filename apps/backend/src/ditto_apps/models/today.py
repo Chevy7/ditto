@@ -104,7 +104,7 @@ class CoreIndexQuoteResponse(BaseModel):
     trade_date: str | None = None
     close: float | None = None
     pre_close: float | None = None
-    pct_change: float | None = None
+    change_rate: float | None = None
     amount: float | None = None
 
 
@@ -133,7 +133,7 @@ class TodayHoldingContributionResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     instrument_id: int
-    ts_code: str | None = None
+    ticker: str | None = None
     name: str | None = None
     prev_quantity: Decimal
     curr_quantity: Decimal
@@ -197,13 +197,13 @@ class WatchlistAlertResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     instrument_id: int
-    ts_code: str
+    ticker: str
     name: str
     asset_class: str
     trade_date: str | None = None
     close: float | None = None
     pre_close: float | None = None
-    pct_change: float | None = None
+    change_rate: float | None = None
     amount: float | None = None
     adj_status: str | None = None
     is_suspended: bool

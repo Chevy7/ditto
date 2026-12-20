@@ -26,20 +26,20 @@ from fastapi import APIRouter, Path, Query, status
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.market_workspace import (
-    BatchUpsertWatchlistBody,
-    CreateObservationBody,
+    BatchUpsertWatchlistRequest,
+    CreateObservationRequest,
     DeleteObservationResponse,
     DeleteWatchlistItemResponse,
     DualContextCandidateResponse,
     DualContextPlanProgressResponse,
     DualContextTemporalTriadResponse,
     DualContextTodayPlanResponse,
-    ImportLegacyWatchlistBody,
+    ImportLegacyWatchlistRequest,
     ImportLegacyWatchlistResponse,
     InstrumentDualContextResponse,
     InstrumentObservationListResponse,
     InstrumentObservationResponse,
-    UpsertWatchlistItemBody,
+    UpsertWatchlistItemRequest,
     WatchlistItemListResponse,
     WatchlistItemResponse,
 )
@@ -87,7 +87,7 @@ async def list_watchlist_items(
 )
 @inject
 async def batch_upsert_watchlist_items(
-    body: BatchUpsertWatchlistBody,
+    body: BatchUpsertWatchlistRequest,
     service: Annotated[MarketWorkspaceService, FromComponent()],
 ) -> APIResponse[WatchlistItemListResponse]:
     """Batch upsert watchlist items (including drag-and-drop sort order)."""
@@ -124,7 +124,7 @@ async def batch_upsert_watchlist_items(
 @inject
 async def upsert_watchlist_item(
     instrument_id: Annotated[int, Path(gt=0)],
-    body: UpsertWatchlistItemBody,
+    body: UpsertWatchlistItemRequest,
     service: Annotated[MarketWorkspaceService, FromComponent()],
 ) -> APIResponse[WatchlistItemResponse]:
     """Insert or update one watchlist item in workstation.sqlite."""
@@ -173,7 +173,7 @@ async def delete_watchlist_item(
 )
 @inject
 async def import_legacy_watchlist(
-    body: ImportLegacyWatchlistBody,
+    body: ImportLegacyWatchlistRequest,
     service: Annotated[MarketWorkspaceService, FromComponent()],
 ) -> APIResponse[ImportLegacyWatchlistResponse]:
     """Idempotently migrate browser localStorage watchlist items into SQLite."""
@@ -240,7 +240,7 @@ async def list_instrument_observations(
 )
 @inject
 async def create_instrument_observation(
-    body: CreateObservationBody,
+    body: CreateObservationRequest,
     service: Annotated[MarketWorkspaceService, FromComponent()],
 ) -> APIResponse[InstrumentObservationResponse]:
     """Save an independent instrument observation with explicit dual-temporal dates."""
@@ -319,7 +319,7 @@ async def get_instrument_dual_context(
     return APIResponse(
         data=InstrumentDualContextResponse(
             instrument_id=view.instrument_id,
-            ts_code=view.ts_code,
+            ticker=view.ts_code,
             name=view.name,
             asset_class=view.asset_class,
             is_suspended=view.is_suspended,
