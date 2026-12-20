@@ -1,6 +1,6 @@
 # Ditto 数据平台权威手册：Tushare 15000 积分接口规范、Data Lake v2 表契约与 PIT 铁律
 
-- **版本**：v3.1（对齐 [ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../../docs/adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../../docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · [全栈命名与 Schema 规范](../../../docs/architecture/naming-schema-and-api-standards.md) 及 [local-212..217](../../../docs/tasks/tickets/local-212.md)）
+- **版本**：v3.1（对齐 [ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../../docs/adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../../docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · [全栈命名与 Schema 规范](../../../docs/architecture/naming-schema-and-api-standards.md) 及 `local-212..215` / [local-217](../../../docs/tasks/tickets/local-217.md)）
 - **最后更新**：2026-12-19
 - **适用对象**：`packages/data`、`packages/application`、因子/策略/回测开发者及全体 Coding Agents
 

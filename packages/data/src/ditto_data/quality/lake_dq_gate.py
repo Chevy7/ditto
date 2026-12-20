@@ -101,21 +101,33 @@ def _eq_stmt(stmt_type: str) -> Callable[[pl.DataFrame], pl.DataFrame]:
 
 def _post_warmup_ttm_rows(df: pl.DataFrame) -> pl.DataFrame:
     """
-    Evaluate TTM non-null SLA on post-warmup years when multi-year history exists.
+    Evaluate TTM non-null SLA on post-warmup reporting years.
 
-    The earliest baseline year's Q1-Q3 mathematically lack a prior-year same-quarter
-    observation, whereas single-year frames without warmup are checked in full so
-    missing warmup baselines fail immediately.
+    A reporting year ``y`` can only compute 4-quarter TTM when ``y - 1`` is also
+    materially present in the frame. Checking per-year predecessors handles both
+    contiguous multi-year lakes (excluding only the earliest baseline year) and
+    disjoint historical windows (e.g. ``2012-2015`` + ``2024-2026``), while
+    single-year frames without warmup are checked in full so missing baselines
+    still fail immediately.
     """
     if "end_date" not in df.columns or df.is_empty():
         return df
-    years = df.get_column("end_date").dt.year().drop_nulls()
-    if years.is_empty():
+    counts_df = (
+        df.select(pl.col("end_date").dt.year().alias("_yr"))
+        .drop_nulls()
+        .group_by("_yr")
+        .len()
+    )
+    if counts_df.is_empty():
         return df
-    min_year = years.min()
-    max_year = years.max()
-    if isinstance(min_year, int) and isinstance(max_year, int) and max_year > min_year:
-        return df.filter(pl.col("end_date").dt.year() > min_year)
+    yr_counts = {int(yr): int(n) for yr, n in counts_df.iter_rows()}
+    post_warmup_years = [
+        y
+        for y, n in yr_counts.items()
+        if yr_counts.get(y - 1, 0) >= max(1, int(n * 0.20))
+    ]
+    if post_warmup_years:
+        return df.filter(pl.col("end_date").dt.year().is_in(post_warmup_years))
     return df
 
 

@@ -8,7 +8,7 @@
   - UI/UX V15 六维还原度：**54.70 / 100 → 96+ / 100**（对齐并超越 V15 参照原型 **95.95**，配合 FSD `src/entities/` + TanStack Query `queryOptions/select` ViewModel 解耦）
   - UI/UX Nielsen 10 启发式：**17 / 40 → 36+ / 40**（核心页 0 嵌套圆角卡、0 双滚动条、0 低对比度占位、0 重复/跳级 `<h1>`、0 实时 4xx、0 裸 Unicode UI 控件图标、0 裸英文 `error.message`）
 - **前置架构/契约治理与五阶段终局票据（仓内 Tracker [`docs/tasks/`](../tasks/README.md)）**：
-  - **前置底座主线（Phase G1–G3）**：[local-212..215](../tasks/tickets/local-212.md)（数据湖三批止血、`scan_parquet` 下推与 `raw_close` 双价模态）→ [local-217](../tasks/tickets/local-217.md)（27 表 + 全湖 50+ 列英文规范化与 `LakeFieldContract` Arrow 血缘）→ [local-218](../tasks/tickets/local-218.md)（五域接缝拆分、`InstrumentMicrostructure` 与 `workstation.sqlite` `v6` `STRICT` 净化）→ [local-219](../tasks/tickets/local-219.md)（Pre-`v0.1.0` `/api/v1` 契约一次性净化）
+  - **前置底座主线（Phase G1–G3）**：`local-212..215`（数据湖三批止血、`scan_parquet` 下推与 `raw_close` 双价模态，已完成核销）→ [local-217](../tasks/tickets/local-217.md)（27 表 + 全湖 50+ 列英文规范化与 `LakeFieldContract` Arrow 血缘）→ [local-218](../tasks/tickets/local-218.md)（五域接缝拆分、`InstrumentMicrostructure` 与 `workstation.sqlite` `v6` `STRICT` 净化）→ [local-219](../tasks/tickets/local-219.md)（Pre-`v0.1.0` `/api/v1` 契约一次性净化）
   - Stage S1：`local-201`（`S1A → S1B → S1C` · **已于 PR #69 `2f6b55ece` 合入收官**）
   - Stage S2：[local-202](../tasks/tickets/local-202.md)（`S2A → S2B → S2C`，融入 FSD `src/entities/`、`queryOptions+select` ViewModel 与 `local-206` `B8/B10/B11` · Blocked by `local-219`）
   - Stage S3：[local-203](../tasks/tickets/local-203.md)（`S3A → S3B → S3C`，融入全站 ViewModel 收口、冲刺测试正名与 `local-206` `B7/B9` · Blocked by `local-202`）

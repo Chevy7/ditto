@@ -1865,3 +1865,438 @@ def test_runtime_shared_client_weekly_wave4_and_refetcher_factories(
     assert res_rep is None
     assert smp_rep is not None
     assert smp_rep.bars_checked == 0
+
+
+@pytest.mark.unit
+def test_t35_index_ohlc_envelope_and_causal_tsf_yoy() -> None:
+    """Drop null-close sw_daily ghosts, clamp OHLC, and derive CN_TSF_YOY causally."""
+    from ditto_data.services._lake_v2_fetchers import (
+        fetch_index_global_range,
+        fetch_sw_daily_and_valuation_range,
+    )
+
+    global_frames: dict[str, pl.DataFrame] = {
+        "IBOVESPA": pl.DataFrame(
+            {
+                "ts_code": ["IBOVESPA"],
+                "trade_date": ["20260907"],
+                "open": [0.0],
+                "high": [0.0],
+                "low": [0.0],
+                "close": [185147.16],
+                "pre_close": [185147.16],
+                "vol": [0.0],
+                "amount": [0.0],
+                "pct_chg": [0.0],
+            }
+        ),
+        "SPX": pl.DataFrame(
+            {
+                "ts_code": ["SPX"],
+                "trade_date": ["20261120"],
+                "open": [7150.39],
+                "high": [7198.67],
+                "low": [6942.43],
+                "close": [6910.393],  # close < low vendor quirk
+                "pre_close": [7100.0],
+                "vol": [100.0],
+                "amount": [1000.0],
+                "pct_chg": [-2.67],
+            }
+        ),
+    }
+
+    class _IndexAndMacroClient:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, str, dict[str, object]]] = []
+
+        def query(
+            self, api_name: str, fields: str = "", **params: object
+        ) -> pl.DataFrame:
+            self.calls.append((api_name, fields, params))
+            if api_name == "index_classify":
+                return pl.DataFrame(
+                    {
+                        "index_code": ["801144.SI", "802611.SI"],
+                        "level": ["L1", "L1"],
+                    }
+                )
+            if api_name == "sw_daily":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["801144.SI", "802611.SI"],
+                        "trade_date": ["20150504", "20150504"],
+                        "open": [None, 4198.10],
+                        "high": [None, 4332.33],
+                        "low": [None, 4198.11],  # open < low vendor quirk
+                        "close": [None, 4321.65],  # 801144.SI ghost row
+                        "change": [None, 120.0],
+                        "pct_change": [None, 2.85],
+                        "vol": [None, 1000.0],
+                        "amount": [None, 5000.0],
+                        "pe": [None, 20.0],
+                        "pb": [None, 2.5],
+                        "float_mv": [None, 100.0],
+                        "total_mv": [None, 200.0],
+                    }
+                )
+            if api_name == "index_global":
+                code = str(params.get("ts_code") or "")
+                return global_frames.get(code, pl.DataFrame())
+            if api_name == "sf_month":
+                assert "stk_yoy" not in fields
+                return pl.DataFrame(
+                    {
+                        "month": ["202501", "202601"],
+                        "inc_month": [50000.0, 55000.0],
+                        "stk_endval": [400.0, 440.0],
+                    }
+                )
+            return pl.DataFrame()
+
+        def query_each(
+            self,
+            items: Sequence[object],
+            fn: Callable[[Any, Any], pl.DataFrame],
+        ) -> list[pl.DataFrame]:
+            return [fn(self, item) for item in items]
+
+    client = _IndexAndMacroClient()
+    sw_daily, _ = fetch_sw_daily_and_valuation_range(
+        client=cast("Any", client),
+        start_date=date(2015, 5, 4),
+        end_date=date(2015, 5, 4),
+    )
+    assert sw_daily["index_code"].to_list() == ["802611.SI"]
+    assert sw_daily["low"].item() == pytest.approx(4198.10)
+    assert sw_daily["close"].item() == pytest.approx(4321.65)
+
+    gl_daily = fetch_index_global_range(
+        client=cast("Any", client),
+        start_date=date(2026, 9, 1),
+        end_date=date(2026, 11, 30),
+        index_codes=("IBOVESPA", "SPX"),
+    )
+    ibov = gl_daily.filter(pl.col("index_code") == "IBOVESPA").to_dicts()[0]
+    assert ibov["open"] == pytest.approx(185147.16)
+    assert ibov["low"] == pytest.approx(185147.16)
+    assert ibov["high"] == pytest.approx(185147.16)
+    spx = gl_daily.filter(pl.col("index_code") == "SPX").to_dicts()[0]
+    assert spx["low"] == pytest.approx(6910.393)
+    assert spx["close"] == pytest.approx(6910.393)
+
+    macro = fetch_cn_macro_series_range(
+        client=cast("Any", client),
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 1, 31),
+    )
+    tsf_yoy = macro.filter(pl.col("indicator_code") == "CN_TSF_YOY")
+    assert tsf_yoy.height == 1
+    assert tsf_yoy["obs_date"].item() == date(2026, 1, 1)
+    assert tsf_yoy["value"].item() == pytest.approx(0.10)
+    assert tsf_yoy["unit"].item() == "decimal_rate"
+
+
+@pytest.mark.unit
+def test_t35_exchange_coverage_undated_etf_suspension_wave_prelisting_bse_and_ipo44(
+    tmp_path: Path,
+) -> None:
+    """Verify undated ETFs, 2015 suspension wave, pre-BSE OTC, and ipo_44pct fixes."""
+    from ditto_data.ingestion.guards import EmptySuspectError
+    from ditto_data.quality.checkers.business import BusinessChecker
+    from ditto_data.services._lake_v2_fetchers import (
+        assert_exchange_coverage,
+        fetch_equity_daily_basic_dates,
+        fetch_equity_daily_dates,
+    )
+
+    store, lake_root = _seed_store_and_calendar(tmp_path)
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+
+    # 1. Undated (list_date=None) pending-IPO ETFs must NOT inflate 2014 denominator.
+    day_2014 = date(2014, 1, 2)
+    dated_etfs = [
+        InstrumentMasterRow(
+            instrument_id=1000 + i,
+            ts_code=f"510{i:03d}.SH",
+            ticker=f"510{i:03d}",
+            name=f"ETF-{i}",
+            asset_class="etf",
+            exchange="SSE",
+            board="etf",
+            list_date=date(2012, 1, 1),
+        )
+        for i in range(35)
+    ]
+    undated_pending = [
+        InstrumentMasterRow(
+            instrument_id=2000 + i,
+            ts_code=f"589{i:03d}.SH",
+            ticker=f"589{i:03d}",
+            name=f"Pending-ETF-{i}",
+            asset_class="etf",
+            exchange="SSE",
+            board="etf",
+            list_date=None,
+            is_active=False,
+        )
+        for i in range(45)
+    ]
+    store.upsert_instruments([*dated_etfs, *undated_pending])
+    etf_frame = pl.DataFrame(
+        {
+            "trade_date": [day_2014] * 33,
+            "ts_code": [r.ts_code for r in dated_etfs[:33]],
+        }
+    )
+    assert_exchange_coverage(
+        etf_frame,
+        dataset_key="etf_daily",
+        control_store=store,
+        asset_class="etf",
+        min_coverage=0.50,
+    )
+    # Historical illiquid ETF day (~65%) passes at 0.50; outage (~20%) fails.
+    etf_illiquid = pl.DataFrame(
+        {
+            "trade_date": [day_2014] * 23,
+            "ts_code": [r.ts_code for r in dated_etfs[:23]],
+        }
+    )
+    assert_exchange_coverage(
+        etf_illiquid,
+        dataset_key="etf_daily",
+        control_store=store,
+        asset_class="etf",
+        min_coverage=0.50,
+    )
+    with pytest.raises(EmptySuspectError, match="Half-market sync detected on SSE"):
+        assert_exchange_coverage(
+            pl.DataFrame(
+                {
+                    "trade_date": [day_2014] * 7,
+                    "ts_code": [r.ts_code for r in dated_etfs[:7]],
+                }
+            ),
+            dataset_key="etf_daily",
+            control_store=store,
+            asset_class="etf",
+            min_coverage=0.50,
+        )
+
+    # 2. 2015 suspension wave: 40% SZSE suspended -> daily_basic passes,
+    #    while true half-market sync (0% SZSE) STILL fails closed.
+    day_2015 = date(2015, 7, 8)
+    sz_stocks = [
+        InstrumentMasterRow(
+            instrument_id=3000 + i,
+            ts_code=f"002{i:03d}.SZ",
+            ticker=f"002{i:03d}",
+            name=f"SZ-{i}",
+            asset_class="stock",
+            exchange="SZSE",
+            board="main",
+            list_date=date(2010, 1, 1),
+        )
+        for i in range(50)
+    ]
+    bse_stock = InstrumentMasterRow(
+        instrument_id=4001,
+        ts_code="920476.BJ",
+        ticker="920476",
+        name="海能技术",
+        asset_class="stock",
+        exchange="BSE",
+        board="bse",
+        list_date=date(2022, 10, 14),
+    )
+    store.upsert_instruments([*sz_stocks, bse_stock])
+    writer.write_partition(
+        "equity_daily",
+        pl.DataFrame(
+            {
+                "instrument_id": [r.instrument_id for r in sz_stocks],
+                "trade_date": [day_2015] * 50,
+                "ts_code": [r.ts_code for r in sz_stocks],
+                "board": ["main"] * 50,
+                "open": [10.0] * 30 + [None] * 20,
+                "high": [10.5] * 30 + [None] * 20,
+                "low": [9.5] * 30 + [None] * 20,
+                "close": [10.0] * 30 + [None] * 20,
+                "pre_close": [10.0] * 50,
+                "volume": [1000.0] * 30 + [0.0] * 20,
+                "amount": [10000.0] * 30 + [0.0] * 20,
+                "adj_factor": [1.0] * 50,
+                "up_limit": [11.0] * 50,
+                "down_limit": [9.0] * 50,
+                "limit_rule": ["main_10pct"] * 50,
+                "limit_source": ["exchange"] * 50,
+                "is_suspended": [False] * 30 + [True] * 20,
+                "suspend_timing": [None] * 30 + ["full_day"] * 20,
+                "is_st": [False] * 50,
+                "is_limit_up": [False] * 50,
+                "is_limit_down": [False] * 50,
+                "is_one_word_limit": [False] * 50,
+                "adj_status": ["OK"] * 50,
+                "source": ["tushare"] * 50,
+            }
+        ),
+        partition_key="2015",
+    )
+
+    class _BasicAndPreBseClient:
+        def query(
+            self, api_name: str, fields: str = "", **params: object
+        ) -> pl.DataFrame:
+            _ = (fields, params)
+            if api_name == "daily_basic":
+                return pl.DataFrame(
+                    {
+                        "ts_code": [r.ts_code for r in sz_stocks[:30]],
+                        "trade_date": ["20150708"] * 30,
+                        "pe": [15.0] * 30,
+                        "total_mv": [1000.0] * 30,
+                    }
+                )
+            if api_name == "daily":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["002000.SZ", "920476.BJ"],
+                        "trade_date": ["20140418", "20140418"],
+                        "open": [10.0, 18.0],
+                        "high": [10.5, 18.0],
+                        "low": [9.8, 18.0],
+                        "close": [10.2, 18.0],
+                        "pre_close": [10.0, 1.05],
+                        "vol": [100.0, 10.0],
+                        "amount": [102.0, 18.0],
+                    }
+                )
+            if api_name == "adj_factor":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["002000.SZ"],
+                        "trade_date": ["20140418"],
+                        "adj_factor": [1.0],
+                    }
+                )
+            if api_name == "stk_limit":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["002000.SZ"],
+                        "trade_date": ["20140418"],
+                        "up_limit": [11.0],
+                        "down_limit": [9.0],
+                    }
+                )
+            return pl.DataFrame()
+
+        def query_each(
+            self,
+            items: Sequence[object],
+            fn: Callable[[Any, Any], pl.DataFrame],
+        ) -> list[pl.DataFrame]:
+            return [fn(self, item) for item in items]
+
+    basic_df = fetch_equity_daily_basic_dates(
+        client=cast("Any", _BasicAndPreBseClient()),
+        control_store=store,
+        trade_dates=[day_2015],
+        lake_reader=reader,
+    )
+    assert basic_df.height == 30
+
+    with pytest.raises(EmptySuspectError, match="Half-market sync detected on SZSE"):
+        assert_exchange_coverage(
+            pl.DataFrame({"trade_date": [day_2015], "ts_code": ["600000.SH"]}),
+            dataset_key="equity_daily_basic",
+            control_store=store,
+            asset_class="stock",
+            excluded_codes_by_date={day_2015: {r.ts_code for r in sz_stocks[30:]}},
+        )
+
+    # 3. Pre-listing BSE/NEEQ OTC row (trade_date < list_date) is excluded.
+    bse_store, _ = _seed_store_and_calendar(tmp_path / "bse_only")
+    bse_store.upsert_instruments([sz_stocks[0], bse_stock])
+    eq_2014 = fetch_equity_daily_dates(
+        client=cast("Any", _BasicAndPreBseClient()),
+        control_store=bse_store,
+        trade_dates=[date(2014, 4, 18)],
+        namechange=pl.DataFrame(),
+    )
+    assert eq_2014["ts_code"].to_list() == ["002000.SZ"]
+
+    # 4. BusinessChecker range_check allows legal +44% IPO first-day cap (<= 1.46)
+    #    while still catching truly corrupt ratios (e.g. 3.0x).
+    checker = BusinessChecker()
+    range_rules = [
+        {
+            "rule": "range_check",
+            "column": "close",
+            "min_ratio": 0.01,
+            "max_ratio": 1.31,
+        }
+    ]
+    ipo_ok = pl.DataFrame(
+        {"close": [14.40], "pre_close": [10.0], "limit_rule": ["ipo_44pct"]}
+    )
+    assert checker.check(ipo_ok, range_rules) == []
+    ipo_corrupt = pl.DataFrame(
+        {"close": [30.0], "pre_close": [10.0], "limit_rule": ["ipo_44pct"]}
+    )
+    issues = checker.check(ipo_corrupt, range_rules)
+    assert len(issues) == 1
+    assert issues[0].affected_rows == 1
+
+    # 5. _post_warmup_ttm_rows excludes warmup boundary years per contiguous block
+    #    (e.g. 2012 and 2024 in a disjoint 2012-2015 + 2024-2026 trial lake)
+    #    while still failing closed on a single-year frame lacking warmup.
+    from ditto_data.quality.lake_dq_gate import evaluate_non_null_slas
+
+    disjoint_ttm = pl.DataFrame(
+        {
+            "end_date": (
+                [date(2012, 3, 31)] * 10
+                + [date(2013, 3, 31)] * 10
+                + [date(2024, 3, 31)] * 10
+                + [date(2025, 3, 31)] * 10
+            ),
+            "revenue_ttm": [None] * 10 + [100.0] * 10 + [None] * 10 + [120.0] * 10,
+            "net_profit_ttm": [None] * 10 + [10.0] * 10 + [None] * 10 + [12.0] * 10,
+        }
+    )
+    assert evaluate_non_null_slas("equity_financial_ttm", disjoint_ttm) == []
+
+    single_yr_missing_warmup = pl.DataFrame(
+        {
+            "end_date": [date(2026, 3, 31)] * 10,
+            "revenue_ttm": [None] * 10,
+            "net_profit_ttm": [None] * 10,
+        }
+    )
+    ttm_breaches = evaluate_non_null_slas(
+        "equity_financial_ttm", single_yr_missing_warmup
+    )
+    assert len(ttm_breaches) == 2
+
+    # 6. etf_daily.yml amount_volume_consistency exempts <=100-share rounding fills
+    #    while still flagging large-volume VWAP corruption.
+    etf_rules = [
+        {
+            "rule": "expression",
+            "name": "amount_volume_consistency",
+            "expr": (
+                "volume <= 100 OR "
+                "(amount >= low * volume * 0.99 AND amount <= high * volume * 1.01)"
+            ),
+        }
+    ]
+    tiny_fill = pl.DataFrame(
+        {"low": [0.756], "high": [0.756], "volume": [1.0], "amount": [1.0]}
+    )
+    assert checker.check(tiny_fill, etf_rules) == []
+    bad_large_fill = pl.DataFrame(
+        {"low": [1.0], "high": [1.0], "volume": [10_000.0], "amount": [20_000.0]}
+    )
+    assert len(checker.check(bad_large_fill, etf_rules)) == 1

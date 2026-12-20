@@ -19,6 +19,7 @@ from ditto_data.services.lake_v2_runtime import (
     build_lake_v2_wave4_handlers,
     build_lake_v2_wave_handlers,
     refresh_instrument_master_and_aliases,
+    shared_tushare_wave_client,
 )
 from ditto_data.services.lake_v2_runtime import (
     run_readonly_proxy_probe as _run_data_proxy_probe,
@@ -297,6 +298,7 @@ def run_v2_cli_bootstrap(
         source_settings=source_settings,
         start_year=start_year,
         end_year=end_year,
+        lake_reader=bundle.partition_reader,
     )
     bootstrap = DataLakeBootstrapV2(
         control_store=bundle.control_store,
@@ -314,7 +316,8 @@ def run_v2_cli_bootstrap(
             alias_syncer=fetchers.alias_syncer,
         ),
     )
-    report = bootstrap.run(start_year=start_year, end_year=end_year)
+    with shared_tushare_wave_client(source_settings):
+        report = bootstrap.run(start_year=start_year, end_year=end_year)
     return bundle.control_store.reference_db_path, report
 
 

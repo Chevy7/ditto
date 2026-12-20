@@ -330,6 +330,10 @@ def resolve_equity_instrument_ids(
 
 _EXCHANGE_COVERAGE_MIN_ACTIVE: Final[int] = 30
 _EXCHANGE_COVERAGE_MIN_RATIO: Final[float] = 0.85
+# ETF/LOF/legacy graded-fund (150xxx) historical sessions have no suspend_d feed
+# and frequent zero-volume / reset-halt days (e.g. 2015 graded-fund resets), so
+# use 0.50 to reject half-market outages without false-tripping on 2014-2015 history.
+_ETF_EXCHANGE_COVERAGE_MIN_RATIO: Final[float] = 0.50
 _CANONICAL_EXCHANGES: Final[tuple[str, ...]] = ("SSE", "SZSE", "BSE")
 
 
@@ -352,12 +356,17 @@ def assert_exchange_coverage(
     asset_class: str,
     min_active: int = _EXCHANGE_COVERAGE_MIN_ACTIVE,
     min_coverage: float = _EXCHANGE_COVERAGE_MIN_RATIO,
+    excluded_codes_by_date: Mapping[date, set[str]] | None = None,
 ) -> None:
     """
     Defense 2 (``local-214`` D2.2): per-exchange (SSE/SZSE/BSE) coverage gate.
 
     Rejects half-market syncs when an exchange has ``>= min_active`` active
     master securities on ``trade_date`` and returned coverage is ``< min_coverage``.
+    Pending-IPO / undated rows (``list_date is None``) are excluded whenever
+    dated master rows exist for an exchange so newly issued securities never
+    inflate historical coverage denominators; optional ``excluded_codes_by_date``
+    subtracts known suspended securities (e.g. ``daily_basic`` during 2015).
     """
     if (
         frame.is_empty()
@@ -376,6 +385,10 @@ def assert_exchange_coverage(
         ex = _normalize_exchange_code(row.exchange)
         if ex in by_exchange:
             by_exchange[ex].append(row)
+    has_dated_rows: dict[str, bool] = {
+        ex: any(r.list_date is not None for r in rows)
+        for ex, rows in by_exchange.items()
+    }
 
     trade_days = sorted(
         d
@@ -388,15 +401,25 @@ def assert_exchange_coverage(
             str(code).strip().upper()
             for code in day_frame.get_column("ts_code").drop_nulls().to_list()
         }
+        excluded = (
+            excluded_codes_by_date.get(day, set())
+            if excluded_codes_by_date is not None
+            else set()
+        )
         total_active = 0
         active_by_ex: dict[str, set[str]] = {}
         for ex, rows in by_exchange.items():
+            require_list_date = has_dated_rows[ex]
             active = {
                 r.ts_code.strip().upper()
                 for r in rows
-                if (r.list_date is None or r.list_date <= day)
+                if (
+                    (r.list_date is not None and r.list_date <= day)
+                    if require_list_date
+                    else r.is_active
+                )
                 and (r.delist_date is None or r.delist_date > day)
-            }
+            } - excluded
             active_by_ex[ex] = active
             total_active += len(active)
 
@@ -1434,6 +1457,15 @@ def fetch_equity_daily_dates(
         inst_df=inst_df,
         dataset_key="equity_daily",
     )
+    # Exclude pre-listing NEEQ OTC quotes for BSE stocks (trade_date < list_date),
+    # which lack exchange adj_factor and daily price limits prior to listing.
+    if not joined.is_empty() and {"board", "list_date"}.issubset(joined.columns):
+        pre_listing_bse = (
+            (pl.col("board").cast(pl.String).str.to_lowercase() == "bse")
+            & pl.col("list_date").is_not_null()
+            & (pl.col("trade_date") < pl.col("list_date"))
+        )
+        joined = joined.filter(~pre_listing_bse)
     if joined.is_empty():
         return empty_lake_frame("equity_daily")
 
@@ -1599,11 +1631,43 @@ def _normalize_equity_daily(
     )
 
 
+def _load_suspended_equity_codes(
+    lake_reader: LakePartitionReader | None,
+    trade_dates: Sequence[date],
+) -> dict[date, set[str]]:
+    """Load persisted suspended ``ts_code`` sets by ``trade_date``."""
+    if lake_reader is None or not trade_dates:
+        return {}
+    target_days = sorted(set(trade_dates))
+    years = sorted({str(d.year) for d in target_days})
+    available = set(lake_reader.list_partitions("equity_daily"))
+    out: dict[date, set[str]] = {}
+    for yr in years:
+        if yr not in available:
+            continue
+        part = lake_reader.read_partition("equity_daily", yr)
+        if part.is_empty() or not {
+            "trade_date",
+            "ts_code",
+            "is_suspended",
+        }.issubset(part.columns):
+            continue
+        susp = part.filter(
+            pl.col("is_suspended").fill_null(False)
+            & pl.col("trade_date").is_in(target_days)
+        ).select("trade_date", "ts_code")
+        for day_val, code_val in susp.iter_rows():
+            if isinstance(day_val, date) and code_val:
+                out.setdefault(day_val, set()).add(str(code_val).strip().upper())
+    return out
+
+
 def fetch_equity_daily_basic_dates(
     *,
     client: TushareClient,
     control_store: StateControlStore,
     trade_dates: Sequence[date],
+    lake_reader: LakePartitionReader | None = None,
 ) -> pl.DataFrame:
     """Fetch A-share daily_basic valuation & turnover metrics (RMB yuan / decimal)."""
     if not trade_dates:
@@ -1650,11 +1714,13 @@ def fetch_equity_daily_basic_dates(
         _opt_float(merged, "turnover_rate_f", 0.01).alias("turnover_rate_f"),
         _opt_float(merged, "volume_ratio").alias("volume_ratio"),
     ).unique(subset=["instrument_id", "trade_date"], keep="last")
+    suspended_by_date = _load_suspended_equity_codes(lake_reader, trade_dates)
     assert_exchange_coverage(
         out,
         dataset_key="equity_daily_basic",
         control_store=control_store,
         asset_class="stock",
+        excluded_codes_by_date=suspended_by_date or None,
     )
     return out
 
@@ -2354,6 +2420,7 @@ def fetch_etf_daily_dates(
         dataset_key="etf_daily",
         control_store=control_store,
         asset_class="etf",
+        min_coverage=_ETF_EXCHANGE_COVERAGE_MIN_RATIO,
     )
     _record_price_limit_divergences(control_store, "etf_daily", etf_divergences)
     return normalized
@@ -2872,6 +2939,45 @@ def _iter_sw_trade_dates(
     return days
 
 
+def _normalize_index_ohlc_envelope(frame: pl.DataFrame) -> pl.DataFrame:
+    """
+    Drop null/non-positive ``close`` ghost rows and clamp upstream OHLC quirks.
+
+    Preserves ``close``, ``pre_close``, and ``pct_change`` verbatim while:
+    - Dropping discontinued-index ghost rows with ``close IS NULL`` or ``<= 0``
+      (e.g. ``sw_daily`` ``801144.SI`` in 2015).
+    - Replacing missing/non-positive ``open``/``high``/``low`` with ``close``
+      (e.g. ``index_global`` holiday carry rows such as ``IBOVESPA``).
+    - Enforcing ``high = max(high, open, close)`` and ``low = min(low, open, close)``
+      so minor vendor quote-rounding inversions never degrade ``index_daily``.
+    """
+    if frame.is_empty():
+        return frame
+    valid = frame.filter(pl.col("close").is_not_null() & (pl.col("close") > 0))
+    if valid.is_empty():
+        return valid
+    open_clean = (
+        pl.when(pl.col("open").is_not_null() & (pl.col("open") > 0))
+        .then(pl.col("open"))
+        .otherwise(pl.col("close"))
+    )
+    high_clean = (
+        pl.when(pl.col("high").is_not_null() & (pl.col("high") > 0))
+        .then(pl.col("high"))
+        .otherwise(pl.col("close"))
+    )
+    low_clean = (
+        pl.when(pl.col("low").is_not_null() & (pl.col("low") > 0))
+        .then(pl.col("low"))
+        .otherwise(pl.col("close"))
+    )
+    return valid.with_columns(
+        open_clean.alias("open"),
+        pl.max_horizontal(high_clean, open_clean, pl.col("close")).alias("high"),
+        pl.min_horizontal(low_clean, open_clean, pl.col("close")).alias("low"),
+    )
+
+
 def fetch_sw_daily_and_valuation_range(
     *,
     client: TushareClient,
@@ -2951,7 +3057,7 @@ def fetch_sw_daily_and_valuation_range(
         else pl.lit("SW_L1", dtype=pl.String)
     )
 
-    daily_df = (
+    daily_df = _normalize_index_ohlc_envelope(
         merged.select(
             pl.col("ts_code").cast(pl.String).alias("index_code"),
             _date_expr("trade_date").alias("trade_date"),
@@ -3017,7 +3123,7 @@ def fetch_index_global_range(
     if not parts:
         return empty_lake_frame("index_daily")
     merged = pl.concat(parts, how="diagonal_relaxed")
-    return (
+    return _normalize_index_ohlc_envelope(
         merged.select(
             pl.col("ts_code").cast(pl.String).alias("index_code"),
             _date_expr("trade_date").alias("trade_date"),

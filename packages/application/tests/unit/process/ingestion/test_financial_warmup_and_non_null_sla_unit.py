@@ -262,3 +262,59 @@ def test_incremental_small_batch_skips_partial_statistical_sla_but_fails_all_nul
     assert zero_outcome.status == "degraded"
     assert zero_outcome.degraded_reason is not None
     assert "n_income" in zero_outcome.degraded_reason
+
+
+def test_bootstrap_single_file_checkpoint_is_scoped_by_year_range(
+    tmp_path: Path,
+) -> None:
+    """Single-file bootstrap checkpoints must be scoped by (start_year, end_year)."""
+    lake_root = tmp_path / "lake"
+    store = StateControlStore(tmp_path / "state")
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+    doctor = DataLakeDoctorV2(lake_reader=reader, control_store=store)
+    calls: list[tuple[str, int]] = []
+
+    def _fetch(dataset_key: str, year: int) -> pl.DataFrame:
+        calls.append((dataset_key, year))
+        return pl.DataFrame(
+            {
+                "indicator_code": ["CN_CPI"],
+                "obs_date": [date(year, 1, 1)],
+                "period_end": [date(year, 1, 31)],
+                "available_date": [date(year, 2, 12)],
+                "value": [0.02],
+                "frequency": ["monthly"],
+                "unit": ["decimal_rate"],
+                "source": ["tushare"],
+            }
+        )
+
+    bootstrap = DataLakeBootstrapV2(
+        control_store=store,
+        lake_writer=writer,
+        doctor=doctor,
+        sources=BootstrapSources(
+            calendar_fetcher=lambda: [
+                (date(2015, 1, 5), True),
+                (date(2026, 1, 5), True),
+            ],
+            instrument_fetcher=lambda: [],
+            yearly_dataset_fetcher=_fetch,
+            dataset_keys=("macro_cn_macro",),
+        ),
+    )
+
+    rep_2026 = bootstrap.run(start_year=2026, end_year=2026)
+    assert rep_2026.skipped_from_checkpoint == 0
+    assert calls == [("macro_cn_macro", 2026)]
+
+    # Different historical range 2014-2015 MUST fetch instead of colliding on ':all'
+    rep_hist = bootstrap.run(start_year=2014, end_year=2015)
+    assert rep_hist.skipped_from_checkpoint == 0
+    assert calls == [("macro_cn_macro", 2026), ("macro_cn_macro", 2015)]
+
+    # Re-running the exact same 2014-2015 range skips cleanly via checkpoint
+    rep_hist_repeat = bootstrap.run(start_year=2014, end_year=2015)
+    assert rep_hist_repeat.skipped_from_checkpoint == 1
+    assert calls == [("macro_cn_macro", 2026), ("macro_cn_macro", 2015)]

@@ -548,7 +548,20 @@ class BusinessChecker:
         if min_ratio is not None:
             ratio_conds.append(pl.col("_dq_ratio") < min_ratio)
         if max_ratio is not None:
-            ratio_conds.append(pl.col("_dq_ratio") > max_ratio)
+            if "limit_rule" in working.columns:
+                # Pre-registration-era A-share IPO first day had a +44% cap
+                # (1.44x, +0.02 tick rounding headroom -> 1.46x).
+                eff_max = (
+                    pl.when(
+                        pl.col("limit_rule").cast(pl.String).fill_null("")
+                        == "ipo_44pct"
+                    )
+                    .then(pl.lit(max(max_ratio, 1.46)))
+                    .otherwise(pl.lit(max_ratio))
+                )
+                ratio_conds.append(pl.col("_dq_ratio") > eff_max)
+            else:
+                ratio_conds.append(pl.col("_dq_ratio") > max_ratio)
         if not ratio_conds:
             return 0
         combined = ratio_conds[0]

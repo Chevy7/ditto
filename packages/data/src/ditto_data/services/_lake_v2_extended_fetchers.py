@@ -501,6 +501,117 @@ def _parse_daily_rate_series(
     )
 
 
+def _derive_cn_tsf_yoy_from_stock(
+    stk_frame: pl.DataFrame,
+    *,
+    min_obs_date: date,
+) -> pl.DataFrame:
+    """Causally derive ``CN_TSF_YOY`` from 12-month prior ``CN_TSF_STK``."""
+    if stk_frame.is_empty():
+        return empty_lake_frame("macro_cn_macro")
+    by_ym: dict[tuple[int, int], float] = {}
+    for row in stk_frame.select("obs_date", "value").iter_rows(named=True):
+        obs = row["obs_date"]
+        val = row["value"]
+        if isinstance(obs, date) and val is not None:
+            by_ym[(obs.year, obs.month)] = float(val)
+    rows: list[dict[str, object]] = []
+    for row in stk_frame.iter_rows(named=True):
+        obs = row["obs_date"]
+        val = row["value"]
+        if not isinstance(obs, date) or val is None or obs < min_obs_date:
+            continue
+        prev = by_ym.get((obs.year - 1, obs.month))
+        if prev is None or prev <= 0.0:
+            continue
+        rows.append(
+            {
+                "indicator_code": "CN_TSF_YOY",
+                "obs_date": obs,
+                "period_end": row["period_end"],
+                "available_date": row["available_date"],
+                "value": float(val) / prev - 1.0,
+                "frequency": "monthly",
+                "unit": "decimal_rate",
+                "source": row["source"],
+            }
+        )
+    if not rows:
+        return empty_lake_frame("macro_cn_macro")
+    return pl.DataFrame(
+        rows,
+        schema={
+            "indicator_code": pl.String,
+            "obs_date": pl.Date,
+            "period_end": pl.Date,
+            "available_date": pl.Date,
+            "value": pl.Float64,
+            "frequency": pl.String,
+            "unit": pl.String,
+            "source": pl.String,
+        },
+    )
+
+
+def _fetch_cn_tsf_frames(
+    client: TushareClient,
+    *,
+    monthly_start: date,
+    end_m: str,
+    schedule_map: dict[tuple[str, tuple[int, int]], date],
+) -> list[pl.DataFrame]:
+    """Fetch ``sf_month`` (INC/STK) and derive ``CN_TSF_YOY`` causally."""
+    min_monthly_obs = date(monthly_start.year, monthly_start.month, 1)
+    tsf_start_m = date(monthly_start.year - 1, monthly_start.month, 1).strftime("%Y%m")
+    sf_raw = _safe_query(
+        client,
+        "sf_month",
+        "month,inc_month,stk_endval",
+        start_m=tsf_start_m,
+        end_m=end_m,
+    )
+    out: list[pl.DataFrame] = []
+    tsf_inc = _parse_cn_monthly_frame(
+        sf_raw,
+        _CnMonthlySeriesSpec(
+            "CN_TSF_INC", "sf_month", "inc_month", 15, _YUAN_PER_YI, "currency_cny"
+        ),
+        schedule_map=schedule_map,
+    )
+    if not tsf_inc.is_empty():
+        inc_win = tsf_inc.filter(pl.col("obs_date") >= min_monthly_obs)
+        if not inc_win.is_empty():
+            out.append(inc_win)
+    tsf_stk_full = _parse_cn_monthly_frame(
+        sf_raw,
+        _CnMonthlySeriesSpec(
+            "CN_TSF_STK", "sf_month", "stk_endval", 15, _YUAN_PER_WAN_YI, "currency_cny"
+        ),
+        schedule_map=schedule_map,
+    )
+    if not tsf_stk_full.is_empty():
+        stk_win = tsf_stk_full.filter(pl.col("obs_date") >= min_monthly_obs)
+        if not stk_win.is_empty():
+            out.append(stk_win)
+    if "stk_yoy" in sf_raw.columns:
+        tsf_yoy = _parse_cn_monthly_frame(
+            sf_raw,
+            _CnMonthlySeriesSpec(
+                "CN_TSF_YOY", "sf_month", "stk_yoy", 15, _PCT_TO_DECIMAL, "decimal_rate"
+            ),
+            schedule_map=schedule_map,
+        )
+        if not tsf_yoy.is_empty():
+            tsf_yoy = tsf_yoy.filter(pl.col("obs_date") >= min_monthly_obs)
+    else:
+        tsf_yoy = _derive_cn_tsf_yoy_from_stock(
+            tsf_stk_full, min_obs_date=min_monthly_obs
+        )
+    if not tsf_yoy.is_empty():
+        out.append(tsf_yoy)
+    return out
+
+
 def _fetch_cn_daily_rates_and_margin(
     client: TushareClient,
     *,
@@ -615,28 +726,15 @@ def fetch_cn_macro_series_range(
         if not m_df.is_empty():
             frames.append(m_df)
 
-    # TSF (Total Social Financing): monthly increment (CNY) + stock / YoY.
-    sf_raw = _safe_query(
-        client,
-        "sf_month",
-        "month,inc_month,stk_endval,stk_yoy",
-        start_m=start_m,
-        end_m=end_m,
+    # TSF (Total Social Financing): monthly increment (CNY) + stock + causal YoY.
+    frames.extend(
+        _fetch_cn_tsf_frames(
+            client,
+            monthly_start=monthly_start,
+            end_m=end_m,
+            schedule_map=schedule_map,
+        )
     )
-    for sf_spec in (
-        _CnMonthlySeriesSpec(
-            "CN_TSF_INC", "sf_month", "inc_month", 15, _YUAN_PER_YI, "currency_cny"
-        ),
-        _CnMonthlySeriesSpec(
-            "CN_TSF_STK", "sf_month", "stk_endval", 15, _YUAN_PER_WAN_YI, "currency_cny"
-        ),
-        _CnMonthlySeriesSpec(
-            "CN_TSF_YOY", "sf_month", "stk_yoy", 15, _PCT_TO_DECIMAL, "decimal_rate"
-        ),
-    ):
-        sf_df = _parse_cn_monthly_frame(sf_raw, sf_spec, schedule_map=schedule_map)
-        if not sf_df.is_empty():
-            frames.append(sf_df)
 
     # Quarterly CN GDP YoY.
     gdp_start_q = f"{monthly_start.year}Q{(monthly_start.month - 1) // 3 + 1}"

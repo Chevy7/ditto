@@ -3,8 +3,8 @@
 - 日期：2026-12-19
 - 基线提交：`main@6f8b629a9a426ee4512a40d540e07fd81e3ef401`（PR-1 [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) #72 + PR-2 #73 合入并完成五域存储迁移后）
 - 关联规格与任务票：
-  - 总纲：[local-212](../../tasks/tickets/local-212.md)
-  - 执行批次：`local-213`（Batch A · 已完成 T1.1–T1.11 验收核销） · `local-214`（Batch B · 已完成 T2.1–T2.4 与本机 2026 复验核销） · [local-215](../../tasks/tickets/local-215.md)（Batch C）
+  - 总纲：`local-212`（全部三批与 T3.5 终验已完成核销）
+  - 执行批次：`local-213`（Batch A · 已完成 T1.1–T1.11 验收核销） · `local-214`（Batch B · 已完成 T2.1–T2.4 与本机 2026 复验核销） · `local-215`（Batch C · 已完成 T3.1–T3.5 `2014–2015` 试回补终验核销）
   - 后续收口：[local-217](../../tasks/tickets/local-217.md)（表名 `<domain>_<entity>_<grain>` 规范化与异构合表拆分） · [local-216](../../tasks/tickets/local-216.md)（Stage S5 · 个人实盘决策信任闭环）
 
 ## 1. 本机 2026 正式数据湖与代理只读实测核心证据
@@ -99,3 +99,35 @@ Batch A/B/C 收官及任何年度回补签收时，除 `doctor_ok=true` 与主�
     - 跨波次信号门（`2026-12-18`）：`can_trigger=True`，`blocked_tier1_datasets=()`，`degraded_tier2_datasets=()`；
     - `ditto ops backup-workstation --profile core`：`completed`（`ditto-core-20261220T005550165366Z.tar.gz`，1,492,496 bytes）；
     - `/api/v1/system/data-health`：`overall_status: "healthy"`，`affected_uses: []`，5/5 工作面全部 `ready`。
+
+## 5. Batch C (`local-215`) T3.5 `2014–2015` 历史试回补与 `2026` 全 26 表终验签收结果
+
+- **签收日期**：2026-12-20
+- **基线提交**：`main@fbd3bedca`（PR #81，同步 `index_valuation.yml` 至 `~/.config/ditto/config/default/dq_rules/`、完成 `index/valuation.parquet` → `index/valuation/2026.parquet` 分区迁移并切换 `org.ditto.workstation` 发布至 `fbd3bedca`）+ 本批 T3.5 试回补暴露的 8 项实盘历史边界修复：
+  1. **单文件表冷启动 Checkpoint 按年份区间作用域隔离与共享 `TushareClient`**（`bootstrap_v2.py`、`v2_cli_facade.py`、`lake_v2_runtime.py`）：原单文件表 checkpoint token 固定为 `{dataset}:all`，在完成 `2026` 冷启动后再跑 `--start-year 2014 --end-year 2015` 会静默跳过全部 13 张单文件表；改为 `{dataset}:all:{start_year}-{end_year}`，并在 CLI bootstrap 外层包裹 `shared_tushare_wave_client` 使 `index_daily` 与 `index_valuation` 复用同一 `sw_daily` 缓存；
+  2. **`index_daily` 跨市场 OHLC 包络规范化与退市空收盘幽灵行剔除**（`_lake_v2_fetchers.py`）：新增 `_normalize_index_ohlc_envelope` 同时服务 `fetch_sw_daily_and_valuation_range` 与 `fetch_index_global_range`，剔除 `2015` 停更申万指数 `801144.SI` 的 166 行 `close IS NULL` 幽灵行，将节假日 `open/high/low=0`（如 `IBOVESPA 2026-09-07`）回填为 `close` 并钳位 `high=max(H,O,C)`、`low=min(L,O,C)`（保持 `close`/`pct_change` 原值精确），`2014`/`2015`/`2026` 三分区 `bad_ohlc` 全部清零并转为 `dq=ready`；
+  3. **`macro_cn_macro` `sf_month` 去除不存在的 `stk_yoy` 请求并因果衍生 `CN_TSF_YOY`**（`_lake_v2_extended_fetchers.py`）：实盘 `sf_month` 仅返回 `month,inc_month,inc_cumval,stk_endval`；移除无效 `stk_yoy` 请求消除 `UPSTREAM_FIELD_OMITTED` 告警，向前多拉 12 个月存量并按 `stk_endval(m)/stk_endval(m-12) - 1` 严格因果衍生 `CN_TSF_YOY`；
+  4. **`assert_exchange_coverage` 排除 `list_date IS NULL` 未上市标的并接入 2015 停牌潮剔除**（`_lake_v2_fetchers.py`、`lake_v2_runtime.py`）：`instrument_master` 中 119 只 `list_date IS NULL` 的 2024–2026 新发/待上市 ETF/REIT 不再污染 `2014–2015` 历史分母；`fetch_equity_daily_basic_dates` 接入 `lake_reader` 读取 `equity_daily` `is_suspended=True` 标的从当日分母剔除，在保留半市场故障 fail-closed 能力的同时平稳通过 `2015-07-09` 单日 51.82%（`1,439/2,777`）千股停牌潮；
+  5. **`fetch_etf_daily_dates` 历史分级基金/低流动性覆盖率阈值校准**（`_lake_v2_fetchers.py`）：`2014–2015` 深市 155 只 `150xxx.SZ` 分级基金存在频繁上/下折停牌且无 `suspend_d` 接口，将 `etf_daily` 单交易所覆盖率阈值设为 `0.50`（`_ETF_EXCHANGE_COVERAGE_MIN_RATIO`），继续拦截半市场中断而不误杀历史交易日；
+  6. **`fetch_equity_daily_dates` 剔除北交所上市前新三板协议转让行 & `BusinessChecker` 放行合法 `ipo_44pct`**（`_lake_v2_fetchers.py`、`business.py`）：过滤 `board == "bse" & trade_date < list_date` 的新三板上市前 OTC 报价（`2014` 年 358 行无复权因子且单日跳涨 17×），并在 `_count_ratio_violations` 放行注册制前合法首日 `+44%` 涨停（`<= 1.46×`，极端错价仍拦截），`equity_daily` `2014`/`2015`/`2026` 全部 `dq=ready`；
+  7. **`etf_daily.yml` 微小成交（`volume <= 100`）千元精度舍入豁免**（`config/default/dq_rules/etf_daily.yml`）：`2014` 年 151 条 `etf_daily` 金额量价偏离 100% 落在 `volume <= 100` 份（Tushare `千元` 精度 3 位小数舍入导致 1 份成交相对误差 >1%），豁免 `volume <= 100` 后 `etf_daily:2014`（51,233 行）与 `2015`（82,530 行）全部 `dq=ready`；
+  8. **`_post_warmup_ttm_rows` 支持非连续历史试回补窗口的逐年预热边界识别**（`lake_dq_gate.py`）：按 `end_date.year` 前一年是否实质存在判定后预热年份，正确排除 `2012–2015` 与 `2024–2026` 非连续双窗口各自的 `2012`/`2024` 预热边界（后预热 307,185 行 `revenue_ttm=97.08%`、`net_profit_ttm=97.20%`），同时对缺少预热基期的单年输入保持 fail-closed。
+- **核心实测结果（`2014–2015` + `2026` 全 26 表 57 分区、`15,072,226` 行，26/26 `ready`，全湖 `0` 主键重复）**：
+  - **2026 Batch C 宽表全量复刷**：
+    - `index_daily`（`2026`：`109,222` 行，`CN=2,097 / GLOBAL=4,838 / SW_L1=13,048 / SW_L2=28,892 / SW_L3=60,347`，`bad_ohlc=0`）；`index_valuation`（`2026`：`104,151` 行，`pe=99.54%`、`pb=100.00%`）；
+    - `macro_cn_macro`（`5,181` 行，17 序列全齐含 `CN_TSF_YOY` 13 行，`CN_CPI`/`CN_PPI`/`CN_PMI` `11/11` 命中 `tushare:cn_schedule`，显式 `unit` 100%）；
+    - `equity_earnings_events`（`94,018` 行，2014–2015 `47,573` + 2026 `30,228`，含 `audit`/`disclosure`/`express`/`forecast` 四类）；`smart_pledge_margin`（`1,772,467` 行，全标准英文列）；
+  - **`2014–2015` 历史高压试回补与四大专项门禁**：
+    - **`<2016` `namechange` ST 识别**：`equity_daily:2014`（`619,129` 行，2,593 股）识别 `is_st=11,100` 行 / 89 只标的且 **100% 命中 `st_5pct`**；`equity_daily:2015`（`664,387` 行，2,814 股）识别 `is_st=11,828` 行 / 84 只标的且 **100% 命中 `st_5pct`**；
+    - **2015 千股停牌潮与复权覆盖**：`2015-06-15..2015-08-31` 共 `152,482` 行，`is_suspended=30,989`（20.32%），峰值 `2015-07-09` 停牌 **`1,439/2,777`（51.82%）**；`equity_daily` `2014`/`2015`/`2026` 全部 **`adj_factor=100.00%`**；`equity_daily_basic` `2014`（`569,948` 行）与 `2015`（`569,698` 行）全绿 `ready`；
+    - **`<2019-06-26` ETF `rule_fallback` 涨跌停**：`etf_daily:2014`（`51,233` 行 / 267 只）与 `etf_daily:2015`（`82,530` 行 / 409 只）均 **`limits=100.00%`**、**`fund_adj=100.00%`**、**`limit_source=100% rule_fallback`**；
+    - **财报 2 年自动预热（`2012–2013`）与 `equity_financial_ttm >= 85%` Non-Null SLA**：`equity_financial_raw` 覆盖 `2012 (22,921) / 2013 (46,383) / 2014 (59,157) / 2015 (68,641) / 2024 (49,769) / 2025 (87,221) / 2026 (118,282)`（`report_type` 1/4/5 全覆盖，`total_shares >= 98.7%`、`capex >= 98.1%`）；`equity_financial_ttm` 总 `420,124` 行——`2014–2015`（`109,427` 行）`revenue_ttm=96.16%`、`net_profit_ttm=96.35%`、`eps_ttm=95.91%`、`roe_ttm=89.39%`、`roa_ttm=90.46%`、`profit_dedt_yoy_q=85.88%`；`2026`（`105,573` 行）`revenue_ttm=98.91%`、`net_profit_ttm=98.92%`、`eps_ttm=98.65%`、`roe_ttm=94.93%`、`roa_ttm=95.64%`、`profit_dedt_yoy_q=89.95%`；
+    - **`index_weights` 权重和校验**：`2014`（`87/87`、`[0.9942, 1.0021]`）、`2015`（`96/96`、`[0.9943, 1.0012]`）、`2026`（`99/99`、`[0.9985, 1.0002]`）**100.00% 落入 `[0.95, 1.05]`**；
+    - **3 张 `available_from > 2015-12-31` 表**：`equity_cyq_perf`（`>=2018-01-02`）、`smart_limit_list`（`>=2020-01-02`）、`smart_industry_flow`（`>=2024-09-11`）按预期跳过历史年份，2026 数据完好；
+  - **实盘 `eltdx` 双源核验与运维门禁**：
+    - `audit_adj_factor_residuals_with_eltdx`（`2026-12-18` 实连 TDX）：扫描 `equity_daily`/`etf_daily` 定位 2 条残差并 100% 归类（`000972.SZ` `2026-12-14` `CAPITAL_STRUCTURE_EVENT` `xdxr=9`、`601618.SH` `2026-11-26` `ELTDX_DIVIDEND_DETECTED` `xdxr=1`），`unexplained_events=()`；
+    - `audit_market_sample_with_eltdx`（`2026-12-18` 实连 TDX）：覆盖主板/双创/北交所 52 只标的 `260` 根日线 OHLCV `0` 偏差（唯一 `600519.SH 2026-12-18 pre_close` 差异为茅台中期 25.60 元分红除权参考价 `1486.4` vs 未除权前收 `1512.0`），全市场活跃标的数 `5,578` vs TDX `5,583`（`active_count_mismatch=False`）；
+    - `ditto data doctor --reconcile-catalog` 与 `ditto data doctor`：**`ok: true`**（57/57 Parquet 文件 `errors=0`、`sqlite_integrity: pass`、`sqlite_size_budget: 3.00 MB / 50 MB`、`watermarks=26/26` 全部 `ready`、`failed_or_suspect=0`、`non_null_sla: pass`）；
+    - 跨波次信号门（`2026-12-18`）：`can_trigger=True`，`blocked_tier1_datasets=()`，`degraded_tier2_datasets=()`；
+    - `ditto ops backup-workstation --profile core --force`：`completed`（`ditto-core-20261220T065909554083Z.tar.gz`，1,492,496 bytes，`doctor` 验签 `valid=True`）；
+    - `/api/v1/system/data-health`：5/5 业务工作面（看盘/选股/因子研究/次日信号/复盘）全部 `ready`、26/26 数据集全部 `ready`。
