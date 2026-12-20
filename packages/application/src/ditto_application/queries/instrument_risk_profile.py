@@ -396,7 +396,7 @@ class InstrumentRiskProfileQueryService:
         limit_pct = (
             bar_snap.limit_pct
             if bar_snap.limit_pct is not None
-            else (meta.limit_pct if meta is not None else None)
+            else (meta.price_limit_rate if meta is not None else None)
         )
         nav_lag_days = meta.nav_lag_days if meta is not None else None
         if asset_class == "etf" and nav_lag_days is None:
@@ -477,7 +477,7 @@ class InstrumentRiskProfileQueryService:
             board=meta.board,
             etf_category=meta.etf_category,
             settlement_cycle=meta.settlement_cycle,
-            limit_pct=meta.limit_pct,
+            limit_pct=meta.price_limit_rate,
             nav_lag_days=meta.nav_lag_days,
             nav_as_of_date=None,
             nav_premium_rate=None,

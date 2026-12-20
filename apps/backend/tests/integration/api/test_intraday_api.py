@@ -269,7 +269,7 @@ def _build_test_harness(
                 asset_class="stock",
                 exchange="SZSE",
                 is_active=True,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             ),
         ]
     )

@@ -15,6 +15,7 @@ import orjson
 from ditto_platform.foundation import SQLitePool, logger, traced
 
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
+from ditto_strategy.storage.sqlite.schema import BACKTEST_ARTIFACTS_DDL
 
 __all__ = [
     "SQLiteStrategyArtifactReader",
@@ -25,35 +26,8 @@ __all__ = [
 # SQL constants
 # ---------------------------------------------------------------------------
 
-_CREATE_TABLE = """
-CREATE TABLE IF NOT EXISTS strategy_artifact (
-    artifact_id   TEXT PRIMARY KEY,
-    strategy_id   TEXT    NOT NULL,
-    run_id        TEXT    NOT NULL,
-    artifact_type TEXT    NOT NULL,
-    file_path     TEXT    NOT NULL DEFAULT '',
-    metadata      TEXT    NOT NULL DEFAULT '{}',
-    status        TEXT    NOT NULL DEFAULT 'active',
-    created_at    TEXT    NOT NULL DEFAULT ''
-);
-"""
-
-_CREATE_INDEX_STRATEGY_ID = (
-    "CREATE INDEX IF NOT EXISTS idx_artifact_strategy_id "
-    "ON strategy_artifact(strategy_id);"
-)
-
-_CREATE_INDEX_STATUS = (
-    "CREATE INDEX IF NOT EXISTS idx_artifact_status ON strategy_artifact(status);"
-)
-
-_CREATE_INDEX_RUN_KIND = (
-    "CREATE INDEX IF NOT EXISTS idx_artifact_run_kind "
-    "ON strategy_artifact(run_id, artifact_type, created_at DESC);"
-)
-
 _INSERT_IF_ABSENT_SQL = """
-INSERT OR IGNORE INTO strategy_artifact (
+INSERT OR IGNORE INTO backtest_artifacts (
     artifact_id, strategy_id, run_id, artifact_type,
     file_path, metadata, status, created_at
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -62,36 +36,36 @@ INSERT OR IGNORE INTO strategy_artifact (
 _GET_SQL = """
 SELECT artifact_id, strategy_id, run_id, artifact_type,
        file_path, metadata, status, created_at
-FROM strategy_artifact
+FROM backtest_artifacts
 WHERE artifact_id = ?
 """
 
 _LIST_ALL_SQL = """
 SELECT artifact_id, strategy_id, run_id, artifact_type,
        file_path, metadata, status, created_at
-FROM strategy_artifact
+FROM backtest_artifacts
 ORDER BY created_at DESC
 """
 
 _LIST_BY_STRATEGY_SQL = """
 SELECT artifact_id, strategy_id, run_id, artifact_type,
        file_path, metadata, status, created_at
-FROM strategy_artifact
+FROM backtest_artifacts
 WHERE strategy_id = ?
 ORDER BY created_at DESC
 """
 
-_UPDATE_STATUS_SQL = "UPDATE strategy_artifact SET status = ? WHERE artifact_id = ?"
+_UPDATE_STATUS_SQL = "UPDATE backtest_artifacts SET status = ? WHERE artifact_id = ?"
 
 _GET_LIFECYCLE_SQL = """
 SELECT strategy_id, run_id, artifact_type, status
-FROM strategy_artifact
+FROM backtest_artifacts
 WHERE artifact_id = ?
 """
 
 _LIST_STATUS_BY_IDENTITY_SQL = """
 SELECT artifact_id
-FROM strategy_artifact
+FROM backtest_artifacts
 WHERE strategy_id = ? AND run_id = ? AND artifact_type = ? AND status = ?
 ORDER BY artifact_id
 """
@@ -110,7 +84,7 @@ def _row_to_record(row: sqlite3.Row) -> StrategyArtifactRecord:
         strategy_id=str(d["strategy_id"]),
         run_id=str(d["run_id"]),
         artifact_type=ArtifactKind(d["artifact_type"]),
-        file_path=str(d["file_path"]),
+        file_path=str(d["file_path"]) if d["file_path"] is not None else "",
         metadata=dict(orjson.loads(d["metadata"])),
         status=str(d["status"]),
         created_at=str(d["created_at"]),
@@ -157,17 +131,12 @@ class SQLiteStrategyArtifactWriter:
 
     @traced("store.artifact_writer.init_schema")
     def init_schema(self) -> None:
-        """Create strategy_artifact table and indexes (idempotent)."""
+        """Create backtest_artifacts table and indexes (idempotent)."""
         conn = self._pool.get_connection()
-        conn.executescript(
-            _CREATE_TABLE
-            + _CREATE_INDEX_STRATEGY_ID
-            + _CREATE_INDEX_STATUS
-            + _CREATE_INDEX_RUN_KIND,
-        )
+        conn.executescript(BACKTEST_ARTIFACTS_DDL)
         self._pool.commit()
         logger.debug(
-            "strategy_artifact schema initialized",
+            "backtest_artifacts schema initialized",
             event="artifact_schema_init",
         )
 
@@ -182,7 +151,7 @@ class SQLiteStrategyArtifactWriter:
                 record.strategy_id,
                 record.run_id,
                 record.artifact_type.value,
-                record.file_path,
+                record.file_path or None,
                 orjson.dumps(record.metadata, option=orjson.OPT_NON_STR_KEYS).decode(),
                 record.status,
                 record.created_at,
@@ -253,7 +222,7 @@ class SQLiteStrategyArtifactWriter:
                     receipt.strategy_id,
                     receipt.run_id,
                     receipt.artifact_type.value,
-                    receipt.file_path,
+                    receipt.file_path or None,
                     orjson.dumps(
                         receipt.metadata, option=orjson.OPT_NON_STR_KEYS
                     ).decode(),
@@ -391,7 +360,7 @@ class SQLiteStrategyArtifactReader:
         keys = orjson.dumps(run_ids).decode()
         conn = self._pool.get_connection()
         rows = conn.execute(
-            """SELECT * FROM strategy_artifact
+            """SELECT * FROM backtest_artifacts
                WHERE run_id IN (SELECT value FROM json_each(?))
                AND (? IS NULL OR artifact_type = ?)
                ORDER BY created_at DESC, artifact_id""",

@@ -962,7 +962,7 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
                 "SSE",
                 etf_category="broad_equity",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=0,
             ),
             InstrumentMasterRow(
@@ -974,7 +974,7 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
                 "SSE",
                 etf_category="cross_border_qdii",
                 settlement_cycle=0,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=2,
             ),
             InstrumentMasterRow(
@@ -986,7 +986,7 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
                 "SSE",
                 etf_category="gold_commodity",
                 settlement_cycle=0,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=0,
             ),
         ]
@@ -1166,7 +1166,7 @@ def test_instrument_risk_profile_pit_and_quarantine_disclosure(
                 "SSE",
                 etf_category="cross_border_qdii",
                 settlement_cycle=0,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=2,
             ),
         ]

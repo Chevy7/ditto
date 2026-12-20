@@ -79,12 +79,15 @@ def test_pre_trade_1r_conserves_lot_size_risk_budget_caps_and_industry_totals(
     )
     res = calculate_pre_trade_1r(req)
 
-    # Board-lot divisibility & STAR board rule
-    expected_step = 200 if is_star else 100
-    assert res.lot_step == expected_step
+    # Board-lot divisibility & STAR board 200+1 rule
+    expected_min = 200 if is_star else 100
+    expected_step = 1 if is_star else 100
+    assert res.lot_step == expected_min
     assert res.is_star_board is is_star
     assert res.suggested_shares >= 0
-    assert res.suggested_shares % expected_step == 0
+    if res.suggested_shares > 0:
+        assert res.suggested_shares >= expected_min
+        assert (res.suggested_shares - expected_min) % expected_step == 0
 
     # Exact 1R denominator & budget ceiling conservation
     assert res.risk_per_share == risk_spread

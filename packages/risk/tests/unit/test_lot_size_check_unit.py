@@ -137,6 +137,29 @@ class TestLotSizeCheck:
         assert result.decision == Decision.RESIZE
         assert result.resized_quantity == 100
 
+    def test_star_below_200_resized_and_201_accepted(self) -> None:
+        """STAR 规则 (200+1): <200 拦截修正至 200, 201 合法通过。"""
+        base_def, base_rule, base_fee = _rules(lot_size=1)
+        from dataclasses import replace
+
+        star_rules = (
+            replace(base_def, board_segment="star", lot_size=1),
+            replace(base_rule, min_order_quantity=200),
+            base_fee,
+        )
+        below = self.check.check_order(
+            _order(OrderSide.BUY, quantity=199),
+            _ctx(rules={IID: star_rules}),
+        )
+        assert below.decision == Decision.RESIZE
+        assert below.resized_quantity == 200
+
+        ok = self.check.check_order(
+            _order(OrderSide.BUY, quantity=201),
+            _ctx(rules={IID: star_rules}),
+        )
+        assert ok.decision == Decision.ACCEPT
+
     def test_zero_quantity_resized_to_lot(self) -> None:
         """数量为 0 时 resize 到 lot_size。"""
         result = self.check.check_order(
@@ -145,3 +168,26 @@ class TestLotSizeCheck:
         )
         assert result.decision == Decision.RESIZE
         assert result.resized_quantity == 100
+
+    def test_bse_below_100_resized_and_101_accepted(self) -> None:
+        """北交所规则 (100+1): <100 拦截修正至 100, 101 合法通过。"""
+        base_def, base_rule, base_fee = _rules(lot_size=1)
+        from dataclasses import replace
+
+        bse_rules = (
+            replace(base_def, board_segment="bse", lot_size=1),
+            replace(base_rule, min_order_quantity=100),
+            base_fee,
+        )
+        below = self.check.check_order(
+            _order(OrderSide.BUY, quantity=99),
+            _ctx(rules={IID: bse_rules}),
+        )
+        assert below.decision == Decision.RESIZE
+        assert below.resized_quantity == 100
+
+        ok = self.check.check_order(
+            _order(OrderSide.BUY, quantity=101),
+            _ctx(rules={IID: bse_rules}),
+        )
+        assert ok.decision == Decision.ACCEPT

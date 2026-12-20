@@ -54,6 +54,7 @@ __all__ = [
     "CORE_COMMODITY_CODES",
     "CORE_FX_CODES",
     "CnMacroIndicatorMeta",
+    "TtmIncrementalOptions",
     "fetch_cn_macro_series_range",
     "fetch_equity_cyq_perf_dates",
     "fetch_equity_daily_fuyao",
@@ -1241,32 +1242,40 @@ def _filter_affected_financial_raw(
     )
 
 
-def fetch_equity_financial_ttm_incremental(  # noqa: PLR0913 — explicit split store/window fetcher params
+@dataclass(frozen=True, slots=True)
+class TtmIncrementalOptions:
+    """Lookback and rebuild scope options for incremental TTM computation."""
+
+    lookback_days: int = 14
+    period_count: int = _FINA_INDICATOR_INCREMENTAL_PERIODS
+    rebuild_all: bool = False
+
+
+def fetch_equity_financial_ttm_incremental(
     *,
     client: TushareClient,
     reference_store: ReferenceReaderPort,
     catalog_store: LakeCatalogStore | None = None,
     target_date: date,
     lake_reader: LakePartitionReader | None = None,
-    lookback_days: int = 14,
-    period_count: int = _FINA_INDICATOR_INCREMENTAL_PERIODS,
-    rebuild_all: bool = False,
+    options: TtmIncrementalOptions | None = None,
 ) -> pl.DataFrame:
     """Incrementally rebuild causal PIT TTM rows for recently announced instruments."""
+    opts = options or TtmIncrementalOptions()
     inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
         return empty_lake_frame("fin_metrics_ttm")
 
-    window_start = target_date - timedelta(days=lookback_days)
+    window_start = target_date - timedelta(days=opts.lookback_days)
     fina_df = _fetch_trailing_fina_indicator(
         client=client,
         reference_store=reference_store,
         catalog_store=catalog_store,
         inst_df=inst_df,
         target_date=target_date,
-        period_count=period_count,
+        period_count=opts.period_count,
     )
 
     lake_raw = _load_all_financial_raw_from_lake(lake_reader)
@@ -1282,7 +1291,7 @@ def fetch_equity_financial_ttm_incremental(  # noqa: PLR0913 — explicit split 
     if lake_raw.is_empty():
         return empty_lake_frame("fin_metrics_ttm")
 
-    if rebuild_all:
+    if opts.rebuild_all:
         eff_ann = (
             pl.when(
                 (pl.col("update_flag") == 1)
@@ -1323,7 +1332,7 @@ def fetch_equity_financial_ttm_incremental(  # noqa: PLR0913 — explicit split 
     if rebuilt.is_empty():
         return empty_lake_frame("fin_metrics_ttm")
 
-    if rebuild_all:
+    if opts.rebuild_all:
         return rebuilt
 
     prior_ttm_ids = _load_existing_ttm_prior_ids(lake_reader, window_start=window_start)

@@ -13,6 +13,7 @@ from ditto_application.processes.ingestion.bootstrap_v2 import (
 from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
 from ditto_application.processes.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
+    WaveSchedulerHooks,
     WaveTaskPayload,
 )
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
@@ -197,7 +198,6 @@ def test_wave_scheduler_honors_merge_existing_false_for_macro_us_fred(
         reference_store=ref_store,
         catalog_store=cat_store,
         lake_writer=writer,
-        dq_gate=LakeDQGateService(catalog_store=cat_store),
         task_handlers={
             "macro_us_indicators_pit": lambda _d: WaveTaskPayload(
                 frame=fresh,
@@ -205,7 +205,7 @@ def test_wave_scheduler_honors_merge_existing_false_for_macro_us_fred(
                 merge_existing=False,
             )
         },
-    )
+    ).with_hooks(WaveSchedulerHooks(dq_gate=LakeDQGateService(catalog_store=cat_store)))
     outcome = scheduler.run_single_dataset(
         "macro_us_indicators_pit",
         target_date=date(2026, 5, 15),

@@ -268,8 +268,7 @@ def test_build_lake_v2_wave_handlers_and_bootstrap_fetchers(
             catalog_store=catalog_store,
             cn_bond_provider=bond_stub,
             source_settings=DataSourceSettings(tushare_token=""),
-            start_year=2025,
-            end_year=2026,
+            year_range=(2025, 2026),
         )
 
     fetchers = build_lake_v2_bootstrap_fetchers(
@@ -277,8 +276,7 @@ def test_build_lake_v2_wave_handlers_and_bootstrap_fetchers(
         catalog_store=catalog_store,
         cn_bond_provider=bond_stub,
         source_settings=settings,
-        start_year=2025,
-        end_year=2026,
+        year_range=(2025, 2026),
     )
     assert "macro_cn_indicators_pit" in fetchers.dataset_keys
     assert "macro_us_indicators_pit" in fetchers.dataset_keys
@@ -708,8 +706,7 @@ def test_bootstrap_calendar_extends_end_year_plus_one_and_resumes_from_disk(
         catalog_store=catalog_store,
         cn_bond_provider=bond_stub,
         source_settings=settings,
-        start_year=2024,
-        end_year=2024,
+        year_range=(2024, 2024),
         lake_reader=bundle.partition_reader,
     )
 
@@ -890,7 +887,7 @@ def test_fetch_etf_daily_computes_share_change_flow_and_quarantines_missing_adj(
                 exchange="SSE",
                 etf_category="broad_index",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=0,
             ),
             InstrumentMasterRow(
@@ -902,7 +899,7 @@ def test_fetch_etf_daily_computes_share_change_flow_and_quarantines_missing_adj(
                 exchange="SSE",
                 etf_category="broad_index",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=0,
             ),
         ]
@@ -1145,7 +1142,7 @@ def _etf_zone_store(tmp_path: Path) -> ReferenceStore:
                 exchange="SZ" if ts_code.endswith("SZ") else "SSE",
                 etf_category="sector_theme",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=lag,
             )
         )

@@ -7,7 +7,6 @@ import sqlite3
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Protocol, runtime_checkable
 
@@ -27,6 +26,8 @@ __all__ = [
     "alert_preferences_for_root",
 ]
 
+from ditto_platform.foundation.db.workstation import utc_iso_now
+
 ALERT_PREFERENCES_DDL: Final[str] = """
 CREATE TABLE IF NOT EXISTS alert_preferences (
     rule_key TEXT PRIMARY KEY,
@@ -35,7 +36,7 @@ CREATE TABLE IF NOT EXISTS alert_preferences (
     email_enabled INTEGER NOT NULL CHECK (email_enabled IN (0, 1)),
     cooldown_minutes INTEGER NOT NULL CHECK (cooldown_minutes >= 0),
     updated_at TEXT NOT NULL
-);
+) STRICT;
 """
 
 
@@ -157,7 +158,7 @@ class AlertPreferencesStorePort(Protocol):
 
 
 def _now_iso() -> str:
-    return datetime.now(UTC).isoformat()
+    return utc_iso_now()
 
 
 def _row_to_alert_preference(

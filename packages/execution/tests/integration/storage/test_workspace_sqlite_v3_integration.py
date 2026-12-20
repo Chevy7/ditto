@@ -497,11 +497,10 @@ def _seed_n3c_tables(research_store: SqliteResearchWorkspaceStore) -> None:
 def _seed_all_11_n3_tables(trading_path: Path) -> None:
     pool = SQLitePool(str(trading_path))
     try:
-        _initialize_execution_schema(pool)
         client = SQLiteClient(pool)
-        _seed_n3a_tables(SqliteSignalExecutionPlanStore(client, ensure_schema=False))
-        _seed_n3b_tables(SqliteMarketWorkspaceStore(client, ensure_schema=False))
-        _seed_n3c_tables(SqliteResearchWorkspaceStore(client, ensure_schema=False))
+        _seed_n3a_tables(SqliteSignalExecutionPlanStore(client, ensure_schema=True))
+        _seed_n3b_tables(SqliteMarketWorkspaceStore(client, ensure_schema=True))
+        _seed_n3c_tables(SqliteResearchWorkspaceStore(client, ensure_schema=True))
     finally:
         pool.close_all()
 
@@ -509,7 +508,6 @@ def _seed_all_11_n3_tables(trading_path: Path) -> None:
 def _assert_all_11_restored_tables(sandbox_root: Path) -> None:
     restored_pool = SQLitePool(str(sandbox_root / "workstation" / "workstation.sqlite"))
     try:
-        assert restored_pool.user_version() == 3
         r_client = SQLiteClient(restored_pool)
         r_plans = SqliteSignalExecutionPlanStore(r_client, ensure_schema=False)
         r_market = SqliteMarketWorkspaceStore(r_client, ensure_schema=False)

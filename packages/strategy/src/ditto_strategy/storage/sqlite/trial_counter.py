@@ -16,6 +16,7 @@ from ditto_platform.foundation.db.sqlite_handle import open_sqlite_path
 from ditto_platform.foundation.db.sqlite_pool import SQLitePool
 from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
 
+from ditto_strategy.storage.sqlite.schema import STRATEGY_TRIAL_COUNTER_DDL
 from ditto_strategy.trial_counter import StrategyTrialCounterRow
 
 __all__ = [
@@ -25,16 +26,6 @@ __all__ = [
 
 _MAX_TRIAL_SHARPE_SAMPLES: Final[int] = 1000
 _MAX_ABS_SHARPE_SAMPLE: Final[float] = 1e9
-
-STRATEGY_TRIAL_COUNTER_DDL: Final[str] = """
-CREATE TABLE IF NOT EXISTS strategy_trial_counter (
-    strategy_family TEXT PRIMARY KEY,
-    trial_count INTEGER NOT NULL DEFAULT 0 CHECK (trial_count >= 0),
-    sharpe_samples_json TEXT NOT NULL DEFAULT '[]',
-    best_sharpe REAL,
-    updated_at TEXT NOT NULL
-);
-"""
 
 
 class SQLiteStrategyTrialCounterStore:

@@ -40,7 +40,7 @@ from ditto_data.reference.store import (
 from ditto_platform.foundation import SQLiteMigration, SQLitePool, run_sqlite_migrations
 
 from ditto_apps.registry.infra.workstation_storage import (
-    initialize_workstation_storage,
+    WORKSTATION_SQLITE_MIGRATIONS,
     record_workstation_maintenance_marker,
 )
 
@@ -186,7 +186,7 @@ def _count_rows(conn: sqlite3.Connection, table_name: str) -> int:
 def _canonical_workstation_tables() -> frozenset[str]:
     pool = SQLitePool(":memory:")
     try:
-        initialize_workstation_storage(pool)
+        run_sqlite_migrations(pool.get_connection(), WORKSTATION_SQLITE_MIGRATIONS[:5])
         return (
             frozenset(_list_tables(pool.get_connection()))
             - _INTERNAL_WORKSTATION_TABLES
@@ -634,8 +634,8 @@ def _stage_workstation_db(
 
     pool = SQLitePool(str(stage_ws))
     try:
-        initialize_workstation_storage(pool)
         dst_conn = pool.get_connection()
+        run_sqlite_migrations(dst_conn, WORKSTATION_SQLITE_MIGRATIONS[:5])
         target_tables = _list_tables(dst_conn)
         existing_portfolio_ids = frozenset(
             str(row[0])
@@ -652,15 +652,19 @@ def _stage_workstation_db(
             record_workstation_maintenance_marker(
                 dst_conn, _LEGACY_USER_BACKFILL_MARKER
             )
-        ws_rows = {
+        v5_rows = {
             tbl: _count_rows(dst_conn, tbl) for tbl in sorted(_list_tables(dst_conn))
         }
         for tbl, expected in expected_trading_counts.items():
-            if ws_rows.get(tbl, 0) < expected:
+            if v5_rows.get(tbl, 0) < expected:
                 raise StorageMigrationError(
                     f"Row-count loss for workstation.sqlite.{tbl}: "
-                    f"expected >= {expected}, got {ws_rows.get(tbl, 0)}"
+                    f"expected >= {expected}, got {v5_rows.get(tbl, 0)}"
                 )
+        run_sqlite_migrations(dst_conn, WORKSTATION_SQLITE_MIGRATIONS)
+        ws_rows = {
+            tbl: _count_rows(dst_conn, tbl) for tbl in sorted(_list_tables(dst_conn))
+        }
         dst_conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     finally:
         pool.close_all()
@@ -683,7 +687,9 @@ def _stage_split_ditto_db(
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
         conn.execute("PRAGMA foreign_keys = ON")
-        run_sqlite_migrations(conn, migrations)
+        # Legacy ditto.sqlite predates v2+ renames (e.g. limit_pct -> price_limit_rate):
+        # stage at v1, copy rows verbatim, then apply any subsequent migrations.
+        run_sqlite_migrations(conn, migrations[:1])
 
         expected_counts: dict[str, int] = {}
         if legacy_ditto.exists():
@@ -705,6 +711,9 @@ def _stage_split_ditto_db(
                                 expected_counts[tbl] = 0
                 finally:
                     conn.execute("PRAGMA foreign_keys = ON")
+
+        if len(migrations) > 1:
+            run_sqlite_migrations(conn, migrations)
 
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         actual_counts = {tbl: _count_rows(conn, tbl) for tbl in sorted(expected_tables)}

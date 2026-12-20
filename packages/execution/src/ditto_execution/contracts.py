@@ -148,6 +148,7 @@ class SignalExecutionPlanRecord:
     legs: tuple[SignalPlanFillLegRecord, ...]
     created_at: datetime
     updated_at: datetime
+    ticker: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,6 +226,7 @@ class WatchlistItemRecord:
     invalidation_condition: str
     created_at: datetime
     updated_at: datetime
+    ticker: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,6 +241,7 @@ class InstrumentObservationRecord:
     source_view: str
     thesis: str
     invalidation_condition: str
+    ticker: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,6 +256,7 @@ class CalendarCustomEventRecord:
     notes: str
     created_at: datetime
     updated_at: datetime
+    ticker: str | None = None
 
 
 class MarketWorkspaceStorePort(Protocol):
@@ -396,7 +400,7 @@ class FalsifiedHypothesisRecord:
 
 @dataclass(frozen=True, slots=True)
 class SavedComparisonEvidenceRecord:
-    """Persisted multi-run comparison evidence in ``saved_comparison_evidences``."""
+    """Persisted multi-run comparison evidence in ``saved_comparison_evidence``."""
 
     evidence_id: str
     baseline_run_id: str
@@ -440,6 +444,7 @@ class BlindReplaySessionRecord:
     attempt_number: int
     created_at: datetime
     updated_at: datetime
+    ticker: str = ""
 
 
 class ResearchWorkspaceStorePort(Protocol):

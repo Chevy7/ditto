@@ -26,7 +26,6 @@ from ditto_execution.contracts import (
 )
 from ditto_features.evaluation.practical_diagnostics import PracticalFactorDiagnostics
 from ditto_kernel.query_clock import QueryClock
-from ditto_kernel.reference import ReferenceReaderPort
 from ditto_portfolio.account_projection import is_consolidated_manual_account_id
 
 from ditto_application.exceptions import (
@@ -483,14 +482,13 @@ class BlindReplayIntradayBarLoader(Protocol):
 class ResearchWorkspaceService:
     """Orchestrates N3C study drafts, hypotheses, evidence, notes, ablation & replay."""
 
-    def __init__(  # noqa: PLR0913 — explicit split store/lake DI ports
+    def __init__(
         self,
         *,
         research_store: ResearchWorkspaceStorePort,
         math_port: ResearchMathPort,
         factor_lab: FactorLabService,
         lake_query: LakeQueryService,
-        reference_store: ReferenceReaderPort,
         catalog_store: LakeCatalogStore,
         clock_fn: Callable[[], datetime] | None = None,
         intraday_bar_loader: BlindReplayIntradayBarLoader | None = None,
@@ -499,7 +497,7 @@ class ResearchWorkspaceService:
         self._math = math_port
         self._factor_lab = factor_lab
         self._lake = lake_query
-        self._reference_store = reference_store
+        self._reference_store = lake_query.reference_store
         self._catalog_store = catalog_store
         self._clock_fn = clock_fn if clock_fn is not None else lambda: datetime.now(UTC)
         self._intraday_bar_loader = intraday_bar_loader
@@ -1091,11 +1089,13 @@ class ResearchWorkspaceService:
                 locked_decision=None,
                 revealed_outcome=None,
             )
+            meta = self._reference_store.get_instrument(command.instrument_id)
             rec = BlindReplaySessionRecord(
                 session_id=session_id,
                 account_id=command.account_id.strip(),
                 trade_ref=command.trade_ref.strip(),
                 instrument_id=command.instrument_id,
+                ticker=meta.ts_code if meta is not None else "",
                 entry_bar_index=entry_idx,
                 replay_seen_watermark=step_view.replay_seen_watermark,
                 step_drafts_json="{}",

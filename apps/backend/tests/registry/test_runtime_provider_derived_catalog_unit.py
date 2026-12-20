@@ -104,14 +104,14 @@ class TestCapabilityStorageProviderDerivedWiring:
         service.create_run(
             run_id="run-001",
             strategy_id="momentum-etf",
-            strategy_version="2026.03",
+            strategy_version="3",
         )
         service.mark_completed("run-001")
         record = service.get_run("run-001")
 
         assert isinstance(service, StrategyRunLifecycleStore)
         assert record is not None
-        assert record.strategy_version == "2026.03"
+        assert record.strategy_version == "3"
         assert record.status == "completed"
         assert record.started_at != ""
         assert record.completed_at != ""

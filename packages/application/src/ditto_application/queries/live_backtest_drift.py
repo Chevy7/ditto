@@ -14,7 +14,7 @@ from ditto_data.lake.query_service import LakeQueryService
 from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
-from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
+from ditto_kernel.reference import InstrumentMasterRow
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEvent,
@@ -152,13 +152,12 @@ class DriftBacktestBackends:
 class LiveBacktestDriftQueryService:
     """Reconcile a Paper account against an isolated same-window Track 2 backtest."""
 
-    def __init__(  # noqa: PLR0913 — explicit split store/lake DI ports
+    def __init__(
         self,
         *,
         journal: AccountEventJournalPort,
         paper_store: PaperSessionStorePort,
         lake_query: LakeQueryService,
-        reference_store: ReferenceReaderPort,
         catalog_store: LakeCatalogStore,
         strategy_store: StrategySpecV3StorePort,
         drift_math: LiveBacktestDriftMathPort,
@@ -167,7 +166,7 @@ class LiveBacktestDriftQueryService:
         self._journal = journal
         self._paper_store = paper_store
         self._lake_query = lake_query
-        self._reference_store = reference_store
+        self._reference_store = lake_query.reference_store
         self._catalog_store = catalog_store
         self._strategy_store = strategy_store
         self._drift_math = drift_math
@@ -898,7 +897,7 @@ class LiveBacktestDriftQueryService:
                 if not (start_date <= td_raw <= end_date):
                     continue
                 meta = inst_meta.get(iid)
-                limit_pct = float(getattr(meta, "limit_pct", None) or 0.10)
+                limit_pct = float(getattr(meta, "price_limit_rate", None) or 0.10)
                 if self._is_bar_halt_or_limit(r, cols, close_v, limit_pct):
                     halts.add((td_raw, iid))
         return prices, frozenset(halts)

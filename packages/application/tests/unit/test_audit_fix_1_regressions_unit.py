@@ -81,11 +81,6 @@ from ditto_data.catalog.lake_catalog_store import (
 )
 from ditto_data.reference.store import ReferenceStore
 from ditto_execution.contracts import SignalExecutionPlanRecord
-from ditto_execution.di import (
-    EXECUTION_V1_DDL,
-    EXECUTION_V2_DDL,
-    EXECUTION_V3_DDL,
-)
 from ditto_execution.paper.session import PaperAutoFollowBinding
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.signal_vetoes import SignalVetoInput
@@ -94,6 +89,7 @@ from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspac
 from ditto_execution.storage.sqlite.research_workspace import (
     SqliteResearchWorkspaceStore,
 )
+from ditto_execution.storage.sqlite.schema import EXECUTION_V6_DDL
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
 from ditto_execution.storage.sqlite.signal_vetoes import SQLiteSignalVetoStore
 from ditto_features.risk_estimation.cne6_lite import (
@@ -130,7 +126,7 @@ from ditto_strategy.spec_v3.store import (
 def _make_trading_pool(tmp_path: Path) -> SQLitePool:
     pool = SQLitePool(str(tmp_path / "trading.sqlite"))
     client = SQLiteClient(pool)
-    client.executescript(EXECUTION_V1_DDL + EXECUTION_V2_DDL + EXECUTION_V3_DDL)
+    client.executescript(EXECUTION_V6_DDL)
     client.commit()
     SQLiteStrategySpecV3Store(pool).init_schema()
     return pool
@@ -618,12 +614,12 @@ def test_n3_calendar_aliases_skip_vetoed_plans_and_blind_replay_draft_step(
             )
             for i in range(15)
         )
+        lake_mock.reference_store = reference_store
         res_svc = ResearchWorkspaceService(
             research_store=research_store,
             math_port=AnalysisResearchMathAdapter(),
             factor_lab=MagicMock(),
             lake_query=lake_mock,
-            reference_store=reference_store,
             catalog_store=catalog_store,
             clock_fn=lambda: now,
         )

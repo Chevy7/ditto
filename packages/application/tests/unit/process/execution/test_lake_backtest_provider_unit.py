@@ -385,7 +385,7 @@ def test_provider_suspension_carry_marks_and_rule_descriptions_and_limits(
         is_active=True,
         etf_category="bond",
         settlement_cycle=0,
-        limit_pct=0.10,
+        price_limit_rate=0.10,
     )
     fx.reference_store.upsert_instruments([star_row, sse_etf])
 

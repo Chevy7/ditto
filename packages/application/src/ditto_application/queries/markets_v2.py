@@ -1942,9 +1942,9 @@ class MarketsV2QueryService:
             safe_float(latest.get("price_limit_rate"))
             if latest and latest.get("price_limit_rate") is not None
             else (
-                meta.limit_pct
-                if meta is not None and meta.limit_pct is not None
-                else inferred.limit_pct
+                meta.price_limit_rate
+                if meta is not None and meta.price_limit_rate is not None
+                else inferred.price_limit_rate
             )
         )
         nav_lag_days = (

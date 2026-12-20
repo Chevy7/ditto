@@ -11,6 +11,8 @@ from typing import Final, Literal, Protocol, cast
 
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 
+from ditto_strategy.spec_v3._schema import STRATEGY_PORTFOLIOS_DDL
+
 __all__ = [
     "MAX_PORTFOLIO_MEMBERS",
     "MIN_PORTFOLIO_MEMBERS",
@@ -36,33 +38,7 @@ _VALID_WEIGHTING_MODES = frozenset({"fixed", "inverse_vol", "risk_parity"})
 _VALID_SYNC_MODES = frozenset({"unified", "independent"})
 _VALID_STATUSES = frozenset({"active", "paused", "archived"})
 
-_STRATEGY_PORTFOLIO_SCHEMA = """
-CREATE TABLE IF NOT EXISTS strategy_portfolios (
-    portfolio_id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    weighting_mode TEXT NOT NULL
-        CHECK (weighting_mode IN ('fixed', 'inverse_vol', 'risk_parity')),
-    rebalance_sync_mode TEXT NOT NULL DEFAULT 'unified'
-        CHECK (rebalance_sync_mode IN ('unified', 'independent')),
-    status TEXT NOT NULL DEFAULT 'active'
-        CHECK (status IN ('active', 'paused', 'archived')),
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS strategy_portfolio_members (
-    portfolio_id TEXT NOT NULL,
-    strategy_id TEXT NOT NULL,
-    fixed_weight REAL,
-    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
-    PRIMARY KEY (portfolio_id, strategy_id),
-    FOREIGN KEY (portfolio_id)
-        REFERENCES strategy_portfolios(portfolio_id) ON DELETE CASCADE
-);
-
-CREATE INDEX IF NOT EXISTS idx_strategy_portfolio_members_strategy
-    ON strategy_portfolio_members (strategy_id);
-"""
+_STRATEGY_PORTFOLIO_SCHEMA = STRATEGY_PORTFOLIOS_DDL
 
 
 class StrategyPortfolioError(ValueError):

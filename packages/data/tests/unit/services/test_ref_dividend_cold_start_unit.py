@@ -112,7 +112,7 @@ def _ref_store(tmp_path: Path) -> ReferenceStore:
                 exchange="SSE",
                 etf_category="broad_index",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=0,
                 is_active=True,
             ),
@@ -385,8 +385,7 @@ def test_cold_start_dispatch_fetches_full_history(
         catalog_store=_catalog_store(tmp_path),
         cn_bond_provider=cast(CnBondYieldProvider, object()),
         source_settings=DataSourceSettings(tushare_token="tok"),
-        start_year=2026,
-        end_year=2026,
+        year_range=(2026, 2026),
     )
     fetchers.yearly_dataset_fetcher("corp_dividend_events", 2026)
     assert set(seen[0]) == {

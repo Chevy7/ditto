@@ -47,7 +47,7 @@ def test_reference_and_catalog_stores_wal_tables_and_calendar_precomputation(
     assert catalog.table_names() == frozenset(CATALOG_TABLE_NAMES)
     assert len(REFERENCE_TABLE_NAMES) == 3
     assert len(CATALOG_TABLE_NAMES) == 6
-    assert reference.user_version() == 1
+    assert reference.user_version() == 2
     assert catalog.user_version() == 1
     assert reference.integrity_check() == "ok"
     assert catalog.integrity_check() == "ok"
@@ -466,7 +466,7 @@ def test_reference_and_catalog_migrations_idempotent_preserving_prior_rows(
     with closing(sqlite3.connect(ref_path)) as conn:
         conn.execute("PRAGMA journal_mode = WAL")
         run_sqlite_migrations(conn, reference_store_migrations())
-        assert read_sqlite_user_version(conn) == 1
+        assert read_sqlite_user_version(conn) == 2
         conn.execute(
             """
             INSERT INTO trading_calendar (
@@ -485,7 +485,7 @@ def test_reference_and_catalog_migrations_idempotent_preserving_prior_rows(
     # Re-opening ReferenceStore & LakeCatalogStore is idempotent and preserves data.
     reference = ReferenceStore(tmp_path)
     catalog = LakeCatalogStore(tmp_path)
-    assert reference.user_version() == 1
+    assert reference.user_version() == 2
     assert catalog.user_version() == 1
     assert reference.integrity_check() == "ok"
     assert catalog.integrity_check() == "ok"
@@ -502,6 +502,117 @@ def test_reference_and_catalog_migrations_idempotent_preserving_prior_rows(
             ).fetchall()
         ]
         assert any("dedup" in idx for idx in indexes)
+
+
+@pytest.mark.integration
+def test_reference_v1_to_v2_strict_migration_and_cb_repo_support(
+    tmp_path: Path,
+) -> None:
+    """v1 -> v2 keeps rows, renames limit_pct, enforces STRICT, adds cb/repo."""
+    ref_path = tmp_path / "reference" / "reference.sqlite"
+    ref_path.parent.mkdir(parents=True, exist_ok=True)
+    v1_only = reference_store_migrations()[:1]
+
+    with closing(sqlite3.connect(ref_path)) as conn:
+        conn.execute("PRAGMA journal_mode = WAL")
+        run_sqlite_migrations(conn, v1_only)
+        assert read_sqlite_user_version(conn) == 1
+        conn.execute(
+            """
+            INSERT INTO instrument_master (
+                instrument_id, ts_code, ticker, name, asset_class, exchange, board,
+                list_date, delist_date, is_active, etf_category, settlement_cycle,
+                limit_pct, nav_lag_days, updated_at
+            ) VALUES (
+                1, '510300.SH', '510300', '沪深300ETF', 'etf', 'SSE', '',
+                '2012-05-28', '', 1, 'broad_equity', 1, 0.10, 0,
+                '2026-06-12T08:00:00+00:00'
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO instrument_alias (
+                instrument_id, source, alias_code, effective_from, effective_to
+            ) VALUES (1, 'tushare', '510300.SH', '2012-05-28', '')
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO trading_calendar (
+                exchange, trade_date, is_open, session_ordinal,
+                prev_open_date, next_open_date
+            ) VALUES ('SSE', '2026-06-12', 1, 1, '', '')
+            """
+        )
+        conn.commit()
+
+    store = ReferenceStore(tmp_path)
+    assert store.user_version() == 2
+    assert store.integrity_check() == "ok"
+
+    row = store.get_instrument(1)
+    assert row is not None
+    assert row.price_limit_rate == pytest.approx(0.10)
+    assert row.board is None
+    assert row.delist_date is None
+
+    # Supports cb and repo asset classes in v2 STRICT table.
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=2,
+                ts_code="113050.SH",
+                ticker="113050",
+                name="南银转债",
+                asset_class="cb",
+                exchange="SSE",
+                price_limit_rate=0.20,
+            ),
+            InstrumentMasterRow(
+                instrument_id=3,
+                ts_code="204001.SH",
+                ticker="204001",
+                name="GC001",
+                asset_class="repo",
+                exchange="SSE",
+            ),
+        ]
+    )
+    assert store.get_instrument(2) is not None
+    assert store.get_instrument(3) is not None
+
+    # Every reference table is STRICT, updated_at normalized to Z, and bad types fail.
+    with closing(sqlite3.connect(ref_path)) as conn:
+        ddls = {
+            str(r[0]): str(r[1])
+            for r in conn.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type='table' "
+                "AND name NOT LIKE 'sqlite_%'"
+            ).fetchall()
+        }
+        assert set(ddls) == set(REFERENCE_TABLE_NAMES)
+        for tbl, ddl in ddls.items():
+            assert "STRICT" in ddl.upper(), f"{tbl} missing STRICT: {ddl}"
+
+        updated = conn.execute(
+            "SELECT updated_at FROM instrument_master WHERE instrument_id = 1"
+        ).fetchone()
+        assert updated is not None
+        assert str(updated[0]).endswith("Z")
+
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                """
+                INSERT INTO instrument_master (
+                    instrument_id, ts_code, ticker, name, asset_class, exchange,
+                    is_active, price_limit_rate, updated_at
+                ) VALUES (
+                    99, '999999.SH', '999999', 'Bad', 'stock', 'SSE',
+                    1, 'not-a-float', '2026-06-12T08:00:00Z'
+                )
+                """
+            )
 
 
 @pytest.mark.integration

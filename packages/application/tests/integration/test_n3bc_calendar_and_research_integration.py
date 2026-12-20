@@ -55,16 +55,12 @@ from ditto_execution.contracts import (
     SignalExecutionPlanRecord,
     SignalPlanFillLegRecord,
 )
-from ditto_execution.di.storage import (
-    EXECUTION_V1_DDL,
-    EXECUTION_V2_DDL,
-    EXECUTION_V3_DDL,
-)
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
 from ditto_execution.storage.sqlite.research_workspace import (
     SqliteResearchWorkspaceStore,
 )
+from ditto_execution.storage.sqlite.schema import EXECUTION_V6_DDL
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
@@ -93,7 +89,7 @@ _NOW = datetime(2026, 12, 16, 7, 0, tzinfo=UTC)  # 15:00 CST
 def _seed_workspace(tmp_path: Path):
     trading_pool = SQLitePool(str(tmp_path / "trading.sqlite"))
     trading_client = SQLiteClient(trading_pool)
-    trading_client.executescript(EXECUTION_V1_DDL + EXECUTION_V2_DDL + EXECUTION_V3_DDL)
+    trading_client.executescript(EXECUTION_V6_DDL)
     trading_client.commit()
     journal = SqliteAccountEventJournal(trading_client, ensure_schema=False)
     plan_store = SqliteSignalExecutionPlanStore(trading_client, ensure_schema=False)
@@ -439,7 +435,6 @@ def test_watchlist_import_legacy_observations_and_instrument_dual_context(
             plan_store=ctx["plan_store"],
             screener_store=ctx["screener_store"],
             signal_store=ctx["signal_store"],
-            reference_store=ctx["reference_store"],
             catalog_store=ctx["catalog_store"],
             lake_query=ctx["lake_query"],
             clock_fn=lambda: _NOW,
@@ -629,7 +624,6 @@ def _make_research_service(
         math_port=AnalysisResearchMathAdapter(),
         factor_lab=factor_lab,
         lake_query=lake_query,
-        reference_store=reference_store,
         catalog_store=catalog_store,
         clock_fn=lambda: _NOW,
     )
@@ -868,7 +862,6 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
             plan_store=ctx["plan_store"],
             screener_store=ctx["screener_store"],
             signal_store=ctx["signal_store"],
-            reference_store=ctx["reference_store"],
             catalog_store=ctx["catalog_store"],
             lake_query=ctx["lake_query"],
             clock_fn=lambda: _NOW,
@@ -1077,7 +1070,6 @@ def test_watchlist_batch_upsert_is_atomic_on_invalid_item(
             plan_store=ctx["plan_store"],
             screener_store=ctx["screener_store"],
             signal_store=ctx["signal_store"],
-            reference_store=ctx["reference_store"],
             catalog_store=ctx["catalog_store"],
             lake_query=ctx["lake_query"],
             clock_fn=lambda: _NOW,
@@ -1308,7 +1300,6 @@ def test_blind_replay_supports_etf_daily_and_prefers_5m_intraday_bars(
                 )
             ),
             lake_query=ctx["lake_query"],
-            reference_store=ref_store,
             catalog_store=cat_store,
             clock_fn=lambda: _NOW,
             intraday_bar_loader=_fake_5m_loader,

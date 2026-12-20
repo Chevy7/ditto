@@ -15,6 +15,11 @@ from typing import Protocol
 from ditto_execution.fills import Filled, FillOutcome, NoFill
 from ditto_execution.orders.model import Order as _Order
 from ditto_execution.reality.order import order_rule_rejection
+from ditto_kernel.microstructure import (
+    microstructure_from_rules,
+    normalize_board,
+    round_order_quantity,
+)
 from ditto_kernel.order import OrderSide as _OrderSide
 from ditto_kernel.order import OrderType as _OrderType
 from ditto_kernel.trading import InstrumentDefinition as _InstrumentDefinition
@@ -65,7 +70,7 @@ class SimpleFillModel:
     ) -> FillOutcome:
         """尝试成交。"""
         exec_price = resolve_execution_price(market, self._price_mode)
-        if definition.board_segment == "beijing" and (
+        if normalize_board(definition.board_segment) == "bse" and (
             reason := order_rule_rejection(
                 order,
                 trading_rule,
@@ -299,14 +304,13 @@ def _round_down_to_board_lot(
 ) -> int:
     if qty <= 0 or definition is None:
         return max(0, qty)
-    # Full odd-lot liquidation is allowed on sells when the cap covers the entire order.
-    if not is_buy and qty >= order_quantity:
-        return order_quantity
-    if definition.board_segment == "star":
-        min_star_lot = 200
-        return 0 if qty < min_star_lot else qty
-    lot = max(1, definition.lot_size)
-    return (qty // lot) * lot
+    micro = microstructure_from_rules(definition)
+    return round_order_quantity(
+        _OrderSide.BUY if is_buy else _OrderSide.SELL,
+        qty,
+        order_quantity,
+        micro,
+    )
 
 
 def _make_volume_checked_filled(

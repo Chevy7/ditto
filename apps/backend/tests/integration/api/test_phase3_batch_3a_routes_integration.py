@@ -551,7 +551,7 @@ def _exercise_signals_and_next_day_plan(
     assert r_size_star.status_code == 200, r_size_star.text
     assert r_size_star.json()["data"]["lot_step"] == 200
     assert r_size_star.json()["data"]["is_star_board"] is True
-    assert r_size_star.json()["data"]["suggested_shares"] == 200
+    assert r_size_star.json()["data"]["suggested_shares"] == 349
 
     r_veto = client.post(
         "/api/v1/portfolio/signals/veto",

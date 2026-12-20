@@ -14,6 +14,7 @@ from ditto_kernel.order import OrderSide, OrderType
 from ditto_kernel.trading import MarketSnapshot
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 
+from ditto_execution._schema import PAPER_SESSION_DDL
 from ditto_execution.orders.event import OrderEvent
 from ditto_execution.orders.ids import ClientOrderId
 from ditto_execution.orders.model import Order
@@ -43,63 +44,6 @@ from ditto_execution.paper.session import (
 __all__ = ["PAPER_SESSION_DDL", "SqlitePaperSessionStore"]
 
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS paper_sessions (
-    session_id TEXT PRIMARY KEY,
-    revision INTEGER NOT NULL,
-    payload_json TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS paper_session_mutations (
-    session_id TEXT NOT NULL,
-    idempotency_key TEXT NOT NULL,
-    action TEXT NOT NULL,
-    request_hash TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
-    PRIMARY KEY (session_id, idempotency_key),
-    FOREIGN KEY (session_id) REFERENCES paper_sessions(session_id)
-);
-
-CREATE TABLE IF NOT EXISTS paper_executions (
-    execution_seq INTEGER PRIMARY KEY AUTOINCREMENT,
-    execution_id TEXT NOT NULL UNIQUE,
-    session_id TEXT NOT NULL,
-    idempotency_key TEXT NOT NULL,
-    request_hash TEXT NOT NULL,
-    ledger_event_id TEXT,
-    payload_json TEXT NOT NULL,
-    UNIQUE (session_id, idempotency_key),
-    FOREIGN KEY (session_id) REFERENCES paper_sessions(session_id)
-);
-
-CREATE INDEX IF NOT EXISTS ix_paper_executions_session_seq
-    ON paper_executions(session_id, execution_seq);
-
-CREATE TABLE IF NOT EXISTS paper_reconciliations (
-    reconciliation_seq INTEGER PRIMARY KEY AUTOINCREMENT,
-    reconciliation_id TEXT NOT NULL UNIQUE,
-    session_id TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
-    FOREIGN KEY (session_id) REFERENCES paper_sessions(session_id)
-);
-
-CREATE TABLE IF NOT EXISTS paper_auto_follow_bindings (
-    account_id TEXT PRIMARY KEY,
-    strategy_id TEXT NOT NULL,
-    auto_follow INTEGER NOT NULL DEFAULT 0 CHECK (auto_follow IN (0, 1)),
-    price_mode TEXT NOT NULL DEFAULT 'next_open'
-        CHECK (price_mode IN ('next_open', 'next_vwap')),
-    slippage_bps REAL NOT NULL DEFAULT 2.0,
-    updated_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS ix_paper_auto_follow_strategy
-    ON paper_auto_follow_bindings (strategy_id, auto_follow);
-"""
-
-PAPER_SESSION_DDL = _SCHEMA
-
-
 class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"]):
     """Durable session store with CAS transitions and exact execution replay."""
 
@@ -118,7 +62,7 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
             owned_pool = None
             client = database
         if ensure_schema:
-            client.conn.executescript(_SCHEMA)
+            client.conn.executescript(PAPER_SESSION_DDL)
             client.conn.commit()
         self._client = client
         self._owned_pool = owned_pool
@@ -143,7 +87,10 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
         try:
             self._db.execute("BEGIN IMMEDIATE")
             self._db.execute(
-                "INSERT INTO paper_sessions VALUES (?, ?, ?)",
+                """
+                INSERT INTO paper_sessions (session_id, revision, payload_json)
+                VALUES (?, ?, ?)
+                """,
                 (session.session_id, session.revision, _dump(session)),
             )
             if mutation is not None:
@@ -167,10 +114,16 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
 
     def list_sessions(self, account_id: str) -> tuple[PaperSession, ...]:
         """Read one account's sessions in deterministic trade-date order."""
-        rows = self._db.execute("SELECT payload_json FROM paper_sessions")
-        sessions = (_session(_load(row[0])) for row in rows.fetchall())
-        owned = (session for session in sessions if session.account_id == account_id)
-        return tuple(sorted(owned, key=lambda s: (s.trade_date, s.session_id)))
+        rows = self._db.execute(
+            """
+            SELECT payload_json
+            FROM paper_sessions
+            WHERE account_id = ?
+            ORDER BY trade_date ASC, session_id ASC
+            """,
+            (account_id,),
+        )
+        return tuple(_session(_load(row[0])) for row in rows.fetchall())
 
     def update_session(
         self,

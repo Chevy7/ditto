@@ -913,12 +913,17 @@ class MarketsCalendarService:
         event_date = _validate_iso_date(command.event_date, "event_date")
         now = self._clock_fn()
         event_id = (command.event_id or f"cal-custom:{uuid4().hex[:16]}").strip()
+        ticker = None
+        if command.instrument_id is not None:
+            meta = self._control.get_instrument(command.instrument_id)
+            ticker = meta.ts_code if meta is not None else None
         record = CalendarCustomEventRecord(
             event_id=event_id,
             event_date=event_date,
             title=title,
             category=category,
             instrument_id=command.instrument_id,
+            ticker=ticker,
             notes=command.notes.strip(),
             created_at=now,
             updated_at=now,
@@ -958,6 +963,10 @@ class MarketsCalendarService:
                 else existing.instrument_id
             )
         )
+        ticker: str | None = None
+        if instrument_id is not None:
+            meta = self._control.get_instrument(instrument_id)
+            ticker = meta.ts_code if meta is not None else existing.ticker
         notes = command.notes.strip() if command.notes is not None else existing.notes
         updated = CalendarCustomEventRecord(
             event_id=existing.event_id,
@@ -965,6 +974,7 @@ class MarketsCalendarService:
             title=title,
             category=category,
             instrument_id=instrument_id,
+            ticker=ticker,
             notes=notes,
             created_at=existing.created_at,
             updated_at=self._clock_fn(),

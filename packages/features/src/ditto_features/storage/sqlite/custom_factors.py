@@ -7,12 +7,13 @@ import sqlite3
 import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
-from typing import Final, Literal, cast
+from typing import Literal, cast
 
 from ditto_platform.foundation.db.sqlite_handle import open_sqlite_path
 from ditto_platform.foundation.db.sqlite_pool import SQLitePool
+from ditto_platform.foundation.db.workstation import utc_iso_now
 from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
 
 from ditto_features.custom_factors import (
@@ -20,6 +21,10 @@ from ditto_features.custom_factors import (
     CustomFactorRow,
     ExternalAlphaSignalInput,
     ExternalAlphaSignalRow,
+)
+from ditto_features.storage.sqlite.schema import (
+    CUSTOM_FACTORS_DDL,
+    EXTERNAL_ALPHA_SIGNALS_DDL,
 )
 
 __all__ = [
@@ -29,46 +34,9 @@ __all__ = [
     "SQLiteExternalAlphaSignalStore",
 ]
 
-CUSTOM_FACTORS_DDL: Final[str] = """
-CREATE TABLE IF NOT EXISTS custom_factors (
-    factor_id TEXT PRIMARY KEY,
-    name TEXT NOT NULL UNIQUE,
-    expression TEXT NOT NULL,
-    asset_class TEXT NOT NULL DEFAULT 'stock' CHECK (asset_class IN ('stock', 'etf')),
-    category TEXT NOT NULL DEFAULT 'custom',
-    description TEXT NOT NULL DEFAULT '',
-    tags_json TEXT NOT NULL DEFAULT '[]',
-    last_ic REAL,
-    last_icir REAL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_custom_factors_updated_at
-    ON custom_factors (updated_at DESC);
-"""
-
-EXTERNAL_ALPHA_SIGNALS_DDL: Final[str] = """
-CREATE TABLE IF NOT EXISTS external_alpha_signals (
-    signal_name TEXT PRIMARY KEY,
-    storage_path TEXT NOT NULL,
-    file_format TEXT NOT NULL CHECK (file_format IN ('parquet', 'csv')),
-    asset_class TEXT NOT NULL DEFAULT 'stock' CHECK (asset_class IN ('stock', 'etf')),
-    description TEXT NOT NULL DEFAULT '',
-    row_count INTEGER NOT NULL DEFAULT 0 CHECK (row_count >= 0),
-    instrument_count INTEGER NOT NULL DEFAULT 0 CHECK (instrument_count >= 0),
-    min_trade_date TEXT,
-    max_trade_date TEXT,
-    has_available_at INTEGER NOT NULL DEFAULT 0 CHECK (has_available_at IN (0, 1)),
-    checksum_sha256 TEXT NOT NULL DEFAULT '',
-    registered_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-"""
-
 
 def _now_iso() -> str:
-    return datetime.now(UTC).isoformat()
+    return utc_iso_now()
 
 
 def _parse_optional_date(raw: object) -> date | None:
@@ -85,7 +53,7 @@ def _row_to_custom_factor(row: sqlite3.Row) -> CustomFactorRow:
         expression=str(row["expression"]),
         asset_class=cast(Literal["stock", "etf"], str(row["asset_class"])),
         category=str(row["category"]),
-        description=str(row["description"]),
+        description=str(row["description"]) if row["description"] is not None else "",
         tags=tuple(str(t) for t in raw_tags),
         last_ic=float(row["last_ic"]) if row["last_ic"] is not None else None,
         last_icir=float(row["last_icir"]) if row["last_icir"] is not None else None,
@@ -100,13 +68,15 @@ def _row_to_external_signal(row: sqlite3.Row) -> ExternalAlphaSignalRow:
         storage_path=str(row["storage_path"]),
         file_format=cast(Literal["parquet", "csv"], str(row["file_format"])),
         asset_class=cast(Literal["stock", "etf"], str(row["asset_class"])),
-        description=str(row["description"]),
+        description=str(row["description"]) if row["description"] is not None else "",
         row_count=int(row["row_count"]),
         instrument_count=int(row["instrument_count"]),
         min_trade_date=_parse_optional_date(row["min_trade_date"]),
         max_trade_date=_parse_optional_date(row["max_trade_date"]),
         has_available_at=bool(row["has_available_at"]),
-        checksum_sha256=str(row["checksum_sha256"]),
+        checksum_sha256=(
+            str(row["checksum_sha256"]) if row["checksum_sha256"] is not None else ""
+        ),
         registered_at=str(row["registered_at"]),
         updated_at=str(row["updated_at"]),
     )
@@ -244,7 +214,7 @@ class SQLiteCustomFactorStore(_WorkstationSQLiteBase):
                     cleaned_expr,
                     entry.asset_class,
                     entry.category.strip() or "custom",
-                    entry.description.strip(),
+                    entry.description.strip() or None,
                     tags_json,
                     entry.last_ic,
                     entry.last_icir,
@@ -364,7 +334,7 @@ class SQLiteExternalAlphaSignalStore(_WorkstationSQLiteBase):
                     cleaned_path,
                     entry.file_format,
                     entry.asset_class,
-                    entry.description.strip(),
+                    entry.description.strip() or None,
                     max(0, int(entry.row_count)),
                     max(0, int(entry.instrument_count)),
                     entry.min_trade_date.isoformat()
@@ -374,7 +344,7 @@ class SQLiteExternalAlphaSignalStore(_WorkstationSQLiteBase):
                     if entry.max_trade_date is not None
                     else None,
                     1 if entry.has_available_at else 0,
-                    entry.checksum_sha256.strip(),
+                    entry.checksum_sha256.strip() or None,
                     registered_at,
                     now,
                 ),

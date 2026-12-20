@@ -42,7 +42,7 @@ _CN_SHARED_CALENDAR_EXCHANGES: Final[frozenset[str]] = frozenset({"SZSE", "BSE"}
 
 
 def _now_iso() -> str:
-    return datetime.now(UTC).isoformat()
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _parse_optional_date(raw: object) -> date | None:
@@ -62,6 +62,12 @@ def reference_store_migrations() -> tuple[SQLiteMigration, ...]:
             version=1,
             name="initial_reference_master_v1",
             sql=_load_reference_sql("reference_schema.sql"),
+        ),
+        SQLiteMigration(
+            version=2,
+            name="strict_reference_and_price_limit_rate_v2",
+            sql=_load_reference_sql("reference_v2_schema.sql"),
+            disable_foreign_keys=True,
         ),
     )
 
@@ -486,7 +492,7 @@ class ReferenceStore:
                 1 if row.is_active else 0,
                 row.etf_category,
                 row.settlement_cycle,
-                row.limit_pct,
+                row.price_limit_rate,
                 row.nav_lag_days,
                 now,
             )
@@ -500,7 +506,7 @@ class ReferenceStore:
                 INSERT INTO instrument_master (
                     instrument_id, ts_code, ticker, name, asset_class, exchange, board,
                     list_date, delist_date, is_active, etf_category, settlement_cycle,
-                    limit_pct, nav_lag_days, updated_at
+                    price_limit_rate, nav_lag_days, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(instrument_id) DO UPDATE SET
                     ts_code = excluded.ts_code,
@@ -514,7 +520,7 @@ class ReferenceStore:
                     is_active = excluded.is_active,
                     etf_category = excluded.etf_category,
                     settlement_cycle = excluded.settlement_cycle,
-                    limit_pct = excluded.limit_pct,
+                    price_limit_rate = excluded.price_limit_rate,
                     nav_lag_days = excluded.nav_lag_days,
                     updated_at = excluded.updated_at
                 """,
@@ -758,16 +764,20 @@ class ReferenceStore:
     @staticmethod
     def _coerce_asset_class(
         raw: object,
-    ) -> Literal["stock", "etf", "index", "futures"]:
+    ) -> Literal["stock", "etf", "cb", "index", "futures", "repo"]:
         value = str(raw)
         if value == "stock":
             return "stock"
         if value == "etf":
             return "etf"
+        if value == "cb":
+            return "cb"
         if value == "index":
             return "index"
         if value == "futures":
             return "futures"
+        if value == "repo":
+            return "repo"
         msg = f"Unexpected asset_class in instrument_master: {value!r}"
         raise ValueError(msg)
 
@@ -790,7 +800,9 @@ class ReferenceStore:
             settlement_cycle=int(row["settlement_cycle"])
             if row["settlement_cycle"] is not None
             else None,
-            limit_pct=float(row["limit_pct"]) if row["limit_pct"] is not None else None,
+            price_limit_rate=float(row["price_limit_rate"])
+            if row["price_limit_rate"] is not None
+            else None,
             nav_lag_days=int(row["nav_lag_days"])
             if row["nav_lag_days"] is not None
             else None,

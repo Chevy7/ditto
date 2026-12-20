@@ -206,7 +206,7 @@ class PublishedPaperInputs:
             if master.settlement_cycle is not None
             else _DEFAULT_ETF_SETTLEMENT_CYCLE
         )
-        limit_pct = etf_limit_pct(None, master.limit_pct)
+        limit_pct = etf_limit_pct(None, master.price_limit_rate)
         closing_auction = exchange_mic == "XSHE" or self.day.isoformat() >= "2026-07-06"
         category = master.etf_category or "broad_equity"
         return PaperInstrumentRulesInput(
@@ -255,7 +255,7 @@ class PublishedPaperInputs:
             limit_up, limit_down = float(raw_up), float(raw_down)
         else:
             limit_up, limit_down = etf_price_limits(
-                pre_close, row.get("price_limit_rate"), master.limit_pct
+                pre_close, row.get("price_limit_rate"), master.price_limit_rate
             )
         volume = _number(row.get("volume"), "volume")
         source = str(row.get("source") or "tushare")

@@ -693,7 +693,7 @@ def test_system_health_ignores_recent_t1_merge_and_surfaces_fred_read_error(
                 is_active=True,
                 etf_category="broad_equity",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=0,
             )
         ]

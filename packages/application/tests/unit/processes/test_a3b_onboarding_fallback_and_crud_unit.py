@@ -130,7 +130,7 @@ def test_tencent_qt_live_quote_http_fallback_and_market_query_degradation(
                 board="MAIN",
                 list_date=date(2001, 8, 27),
                 is_active=True,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             )
         ]
     )

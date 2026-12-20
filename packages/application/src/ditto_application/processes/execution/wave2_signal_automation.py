@@ -34,6 +34,12 @@ from ditto_features.derived_types import (
 from ditto_features.expression.aliases import normalize_dsl_column_name
 from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.microstructure import (
+    InstrumentMicrostructure,
+    resolve_instrument_microstructure,
+    round_order_quantity,
+)
+from ditto_kernel.order import OrderSide
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_portfolio.account_ledger import (
@@ -49,7 +55,6 @@ from ditto_portfolio.account_projection import (
 )
 from ditto_portfolio.accounting.account import AccountView
 from ditto_portfolio.accounting.cash import CashBook
-from ditto_portfolio.position_sizing import board_lot_step
 from ditto_portfolio.rebalancing.allocation import (
     InverseVolAllocator,
     RiskParityAllocator,
@@ -1644,11 +1649,31 @@ class Wave2EodSignalAutomation:
         return equity
 
     @staticmethod
+    def _resolve_rebalance_micro(
+        meta: InstrumentMasterRow | None,
+    ) -> tuple[InstrumentMicrostructure, bool]:
+        is_etf = meta is not None and meta.asset_class == "etf"
+        micro = resolve_instrument_microstructure(
+            asset_class="etf" if is_etf else "stock",
+            board=meta.board if meta is not None else None,
+            ticker=meta.ts_code if meta is not None else "",
+            exchange=meta.exchange if meta is not None else None,
+            etf_category=meta.etf_category if meta is not None else None,
+            settlement_days=(
+                int(meta.settlement_cycle)
+                if (meta is not None and meta.settlement_cycle is not None)
+                else None
+            ),
+        )
+        return micro, is_etf
+
+    @classmethod
     def _plan_rebalance_orders(
+        cls,
         plan: _RebalancePlanRequest,
     ) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
         sells: list[tuple[int, int]] = []
-        raw_buys: list[tuple[int, int, float, int, bool]] = []
+        raw_buys: list[tuple[int, int, float, InstrumentMicrostructure, bool]] = []
         slip = plan.binding.slippage_bps / 10_000.0
         projected_cash = plan.available_cash
 
@@ -1659,45 +1684,44 @@ class Wave2EodSignalAutomation:
             ref_px = _pick_bar_price(bar, plan.binding.price_mode)
             if ref_px <= 0.0:
                 continue
-            meta = plan.inst_meta.get(iid)
-            is_etf = meta is not None and meta.asset_class == "etf"
-            lot, _ = board_lot_step(
-                instrument_code=meta.ts_code if meta is not None else "",
-                board=meta.board if meta is not None else None,
-            )
+            micro, is_etf = cls._resolve_rebalance_micro(plan.inst_meta.get(iid))
             cur = plan.current_qty.get(iid, 0)
             tgt_w = plan.target_weights.get(iid, 0.0)
             xfer_rate = 0.0 if is_etf else _STOCK_TRANSFER_FEE
             buy_unit_cost = ref_px * (1.0 + slip + _STOCK_COMMISSION_RATE + xfer_rate)
-            if tgt_w > 0.0:
-                raw_tgt_qty = int((plan.equity * tgt_w) // max(buy_unit_cost, _EPS))
-                tgt_qty = (raw_tgt_qty // lot) * lot
-            else:
-                tgt_qty = 0
+            raw_tgt_qty = (
+                int((plan.equity * tgt_w) // max(buy_unit_cost, _EPS))
+                if tgt_w > 0.0
+                else 0
+            )
+            tgt_qty = round_order_quantity(OrderSide.BUY, raw_tgt_qty, 0, micro)
             delta = tgt_qty - cur
             if delta < 0:
-                sell_qty = abs(delta)
-                sells.append((iid, sell_qty))
-                sell_px = ref_px * max(0.0, 1.0 - slip)
-                gross_proceeds = sell_qty * sell_px
-                comm = max(
-                    0.0 if is_etf else _STOCK_MIN_COMMISSION,
-                    gross_proceeds * _STOCK_COMMISSION_RATE,
-                )
-                tax = 0.0 if is_etf else gross_proceeds * _STOCK_STAMP_DUTY
-                xfer = 0.0 if is_etf else gross_proceeds * _STOCK_TRANSFER_FEE
-                projected_cash += max(0.0, gross_proceeds - comm - tax - xfer)
-            elif delta >= lot:
-                raw_buys.append((iid, (delta // lot) * lot, ref_px, lot, is_etf))
+                sell_qty = round_order_quantity(OrderSide.SELL, abs(delta), cur, micro)
+                if sell_qty > 0:
+                    sells.append((iid, sell_qty))
+                    sell_px = ref_px * max(0.0, 1.0 - slip)
+                    gross_proceeds = sell_qty * sell_px
+                    comm = max(
+                        0.0 if is_etf else _STOCK_MIN_COMMISSION,
+                        gross_proceeds * _STOCK_COMMISSION_RATE,
+                    )
+                    tax = 0.0 if is_etf else gross_proceeds * _STOCK_STAMP_DUTY
+                    xfer = 0.0 if is_etf else gross_proceeds * _STOCK_TRANSFER_FEE
+                    projected_cash += max(0.0, gross_proceeds - comm - tax - xfer)
+            else:
+                buy_qty = round_order_quantity(OrderSide.BUY, delta, 0, micro)
+                if buy_qty > 0:
+                    raw_buys.append((iid, buy_qty, ref_px, micro, is_etf))
 
         buys: list[tuple[int, int]] = []
-        for iid, desired_qty, ref_px, lot, is_etf in raw_buys:
+        for iid, desired_qty, ref_px, micro, is_etf in raw_buys:
             buy_px = ref_px * (1.0 + slip)
             min_comm = 0.0 if is_etf else _STOCK_MIN_COMMISSION
             rate = _STOCK_COMMISSION_RATE + (0.0 if is_etf else _STOCK_TRANSFER_FEE)
             # Cap desired_qty to what projected_cash can genuinely fund after fees.
             affordable_qty = desired_qty
-            while affordable_qty >= lot:
+            while affordable_qty >= micro.min_buy_qty:
                 gross = affordable_qty * buy_px
                 fee = max(min_comm, gross * _STOCK_COMMISSION_RATE) + (
                     0.0 if is_etf else gross * _STOCK_TRANSFER_FEE
@@ -1707,13 +1731,17 @@ class Wave2EodSignalAutomation:
                     projected_cash -= total_need
                     buys.append((iid, affordable_qty))
                     break
-                # Step down by lots rather than looping one lot at a time.
+                # Step down by buy_step_qty while preserving min_buy_qty.
                 max_gross = max(0.0, (projected_cash - min_comm) / (1.0 + rate))
-                next_qty = (int(max_gross // max(buy_px, _EPS)) // lot) * lot
+                next_qty = round_order_quantity(
+                    OrderSide.BUY,
+                    int(max_gross // max(buy_px, _EPS)),
+                    0,
+                    micro,
+                )
+                stepped = affordable_qty - micro.buy_step_qty
                 affordable_qty = (
-                    min(affordable_qty - lot, next_qty)
-                    if next_qty < affordable_qty
-                    else affordable_qty - lot
+                    min(stepped, next_qty) if next_qty < affordable_qty else stepped
                 )
         return sells, buys
 
@@ -1757,9 +1785,12 @@ class Wave2EodSignalAutomation:
                     continue
                 meta = inst_meta.get(iid)
                 is_etf = meta is not None and meta.asset_class == "etf"
-                lot, is_star = board_lot_step(
-                    instrument_code=meta.ts_code if meta is not None else "",
+                micro = resolve_instrument_microstructure(
+                    asset_class="etf" if is_etf else "stock",
                     board=meta.board if meta is not None else None,
+                    ticker=meta.ts_code if meta is not None else "",
+                    exchange=meta.exchange if meta is not None else None,
+                    etf_category=meta.etf_category if meta is not None else None,
                 )
                 idem = _auto_order_idem(session_id, side, iid, binding.price_mode)
                 cmd = OperatePaperOrderCommand(
@@ -1795,9 +1826,10 @@ class Wave2EodSignalAutomation:
                     rules=PaperInstrumentRulesInput(
                         asset_class="etf" if is_etf else "stock",
                         exchange=meta.exchange if meta is not None else "SSE",
-                        tick_size=0.001 if is_etf else 0.01,
-                        lot_size=lot,
-                        board_segment="star" if is_star else "main",
+                        tick_size=float(micro.price_increment),
+                        lot_size=micro.buy_step_qty,
+                        board_segment=micro.board,
+                        min_order_quantity=micro.min_buy_qty,
                         settlement_cycle=(
                             int(meta.settlement_cycle)
                             if (meta is not None and meta.settlement_cycle is not None)

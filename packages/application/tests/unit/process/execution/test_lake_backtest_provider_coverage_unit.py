@@ -77,7 +77,7 @@ def _master_row(
         is_active=delist_date is None,
         etf_category=etf_category,
         settlement_cycle=settlement_cycle,
-        limit_pct=limit_pct,
+        price_limit_rate=limit_pct,
     )
 
 

@@ -300,7 +300,7 @@ def test_single_day_etf_wave_uses_prior_share_and_causal_qdii_lagged_premium(
                 is_active=True,
                 etf_category="cross_border",
                 settlement_cycle=0,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=2,
             )
         ]
@@ -571,7 +571,7 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
                 is_active=True,
                 etf_category="cross_border",
                 settlement_cycle=0,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=2,
             )
         ]
@@ -745,7 +745,7 @@ def test_etf_prior_share_fallback_restricted_to_first_row_only(tmp_path: Path) -
                 is_active=True,
                 etf_category="broad_equity",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=1,
             )
         ]
@@ -922,7 +922,7 @@ def test_etf_zone_nav_keeps_qdii_visibility_lag_pit(tmp_path: Path) -> None:
                 is_active=True,
                 etf_category="cross_border",
                 settlement_cycle=0,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=2,
             )
         ]

@@ -118,7 +118,7 @@ def _instrument_row_to_dict(row: InstrumentMasterRow) -> dict[str, Any]:
         "is_st": "ST" in row.name.upper(),
         "etf_category": row.etf_category,
         "settlement_cycle": row.settlement_cycle,
-        "limit_pct": row.limit_pct,
+        "limit_pct": row.price_limit_rate,
         "nav_lag_days": row.nav_lag_days,
     }
 

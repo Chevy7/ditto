@@ -291,9 +291,7 @@ class PreTradeStep:
         )
         if quantity <= 0:
             return None
-        recheck = self._pre_trade_check.check_order(
-            order.with_quantity(quantity), pre_trade_context
-        )
+        recheck = self._check_order(order.with_quantity(quantity), pre_trade_context)
         if recheck.decision is Decision.REJECT:
             return recheck
         return OrderCheckResult(

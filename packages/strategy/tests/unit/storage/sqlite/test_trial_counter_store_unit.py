@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from pathlib import Path
 
@@ -22,7 +21,8 @@ def test_record_strategy_trials_rolls_back_pooled_connection_on_corrupt_json(
         store = SQLiteStrategyTrialCounterStore(pool)
         store.init_schema()
         conn = pool.get_connection()
-        with conn:
+        # v6 STRICT CHECK(json_valid(...)) rejects invalid JSON natively at write time.
+        with pytest.raises(sqlite3.IntegrityError):
             conn.execute(
                 """
                 INSERT INTO strategy_trial_counter (
@@ -33,7 +33,19 @@ def test_record_strategy_trials_rolls_back_pooled_connection_on_corrupt_json(
                 ("corrupt_family", 1, "{not valid json", 1.0, "2026-12-18T00:00:00Z"),
             )
 
-        with pytest.raises(json.JSONDecodeError):
+        # Valid JSON with non-numeric payload triggers rollback without lock leak.
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO strategy_trial_counter (
+                    strategy_family, trial_count, sharpe_samples_json,
+                    best_sharpe, updated_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                ("corrupt_family", 1, '["bad-float"]', 1.0, "2026-12-18T00:00:00Z"),
+            )
+
+        with pytest.raises(ValueError):
             store.record_strategy_trials("corrupt_family", [1.5])
 
         assert conn.in_transaction is False

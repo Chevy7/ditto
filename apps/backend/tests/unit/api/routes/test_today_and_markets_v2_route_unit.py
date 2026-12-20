@@ -163,7 +163,7 @@ def _seed_app(tmp_path: Path) -> FastAPI:
                 "SSE",
                 etf_category="broad_equity",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=0,
             ),
         ]

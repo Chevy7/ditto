@@ -25,6 +25,7 @@ from ditto_data.services.lake_v2_runtime import (
     run_readonly_proxy_probe as _run_data_proxy_probe,
 )
 from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupLayout,
     WorkstationBackupReceipt,
     WorkstationBackupService,
 )
@@ -121,8 +122,7 @@ def _build_cli_workstation_backup(
         else ws_root / "workstation" / "workstation.sqlite"
     )
     return WorkstationBackupService(
-        state_root=ws_root,
-        lake_root=lake_root,
+        state_root=WorkstationBackupLayout(state_root=ws_root, lake_root=lake_root),
         db_paths={
             "workstation": workstation_path,
             "reference": reference_db_path,
@@ -238,12 +238,14 @@ def build_v2_cli_services(
         task_handlers={
             key: _adapt_wave_handler(fn) for key, fn in raw_handlers.items()
         },
-        dq_gate=LakeDQGateService(
-            catalog_store=bundle.catalog_store,
-            refetch_instrument=build_equity_adj_refetcher_for_settings(source_settings),
-        ),
     ).with_hooks(
         WaveSchedulerHooks(
+            dq_gate=LakeDQGateService(
+                catalog_store=bundle.catalog_store,
+                refetch_instrument=build_equity_adj_refetcher_for_settings(
+                    source_settings
+                ),
+            ),
             wave_dataset_handlers={
                 **{
                     ("wave3", key): _adapt_wave_handler(fn)
@@ -308,8 +310,7 @@ def run_v2_cli_bootstrap(
         catalog_store=bundle.catalog_store,
         cn_bond_provider=bundle.cn_bond_provider,
         source_settings=source_settings,
-        start_year=start_year,
-        end_year=end_year,
+        year_range=(start_year, end_year),
         lake_reader=bundle.partition_reader,
     )
     bootstrap = DataLakeBootstrapV2(

@@ -373,8 +373,7 @@ def test_live_backtest_drift_resolves_historical_version_and_preserves_sell_gap(
         drift_svc = LiveBacktestDriftQueryService(
             journal=journal,
             paper_store=paper_store,
-            lake_query=MagicMock(),
-            reference_store=control,
+            lake_query=MagicMock(reference_store=control),
             catalog_store=cat_store,
             strategy_store=strat_store,
             drift_math=fake_math,
@@ -402,8 +401,7 @@ def test_live_backtest_drift_resolves_historical_version_and_preserves_sell_gap(
         drift_no_sig = LiveBacktestDriftQueryService(
             journal=journal,
             paper_store=paper_store,
-            lake_query=MagicMock(),
-            reference_store=control,
+            lake_query=MagicMock(reference_store=control),
             catalog_store=cat_store,
             strategy_store=strat_store,
             drift_math=fake_math,

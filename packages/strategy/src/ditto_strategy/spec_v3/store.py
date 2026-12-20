@@ -12,6 +12,12 @@ import orjson
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
+from ditto_strategy.spec_v3._schema import (
+    EOD_SIGNAL_PACKAGES_DDL,
+    SCREENER_SAVED_RUNS_DDL,
+    SCREENER_WATCHED_FILTERS_DDL,
+    STRATEGY_SPECS_DDL,
+)
 from ditto_strategy.spec_v3.lifecycle import (
     StrategyLifecycleError,
     activate_strategy,
@@ -59,69 +65,11 @@ __all__ = [
     "StrategySpecV3StorePort",
 ]
 
-_STRATEGY_V3_SCHEMA = """
-CREATE TABLE IF NOT EXISTS strategy_specs_v3 (
-    strategy_id TEXT NOT NULL,
-    version INTEGER NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('draft', 'active', 'archived')),
-    spec_hash TEXT NOT NULL,
-    auto_follow_paper INTEGER NOT NULL DEFAULT 0 CHECK (auto_follow_paper IN (0, 1)),
-    paper_price_mode TEXT NOT NULL DEFAULT 'next_open',
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
-    PRIMARY KEY (strategy_id, version)
-);
-
-CREATE INDEX IF NOT EXISTS idx_strategy_specs_v3_state
-    ON strategy_specs_v3 (state, updated_at DESC);
-"""
-
-_SCREENER_WATCHED_FILTERS_SCHEMA = """
-CREATE TABLE IF NOT EXISTS screener_watched_filters (
-    screener_id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    spec_hash TEXT NOT NULL,
-    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
-    updated_at TEXT NOT NULL,
-    payload_json TEXT NOT NULL
-);
-"""
-
-_SCREENER_SAVED_RUNS_SCHEMA = """
-CREATE TABLE IF NOT EXISTS screener_saved_runs (
-    run_id TEXT PRIMARY KEY,
-    screener_id TEXT NOT NULL,
-    spec_hash TEXT NOT NULL,
-    trade_date TEXT NOT NULL,
-    as_of_phase TEXT NOT NULL CHECK (as_of_phase IN ('PRE_OPEN', 'POST_CLOSE')),
-    created_at TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
-    UNIQUE (screener_id, spec_hash, trade_date, as_of_phase)
-);
-
-CREATE INDEX IF NOT EXISTS idx_screener_saved_runs_lookup
-    ON screener_saved_runs (screener_id, spec_hash, trade_date DESC);
-"""
-
-_SCREENER_V2_SCHEMA = _SCREENER_WATCHED_FILTERS_SCHEMA + _SCREENER_SAVED_RUNS_SCHEMA
-
-_EOD_SIGNAL_V3_SCHEMA = """
-CREATE TABLE IF NOT EXISTS eod_signal_packages_v3 (
-    package_id TEXT PRIMARY KEY,
-    strategy_id TEXT NOT NULL,
-    strategy_version INTEGER NOT NULL,
-    signal_date TEXT NOT NULL,
-    intended_trade_date TEXT NOT NULL,
-    spec_hash TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
-    UNIQUE (strategy_id, strategy_version, signal_date)
-);
-
-CREATE INDEX IF NOT EXISTS idx_eod_signal_packages_v3_date
-    ON eod_signal_packages_v3 (signal_date DESC, strategy_id);
-"""
+_STRATEGY_V3_SCHEMA = STRATEGY_SPECS_DDL
+_SCREENER_WATCHED_FILTERS_SCHEMA = SCREENER_WATCHED_FILTERS_DDL
+_SCREENER_SAVED_RUNS_SCHEMA = SCREENER_SAVED_RUNS_DDL
+_SCREENER_V2_SCHEMA = SCREENER_WATCHED_FILTERS_DDL + SCREENER_SAVED_RUNS_DDL
+_EOD_SIGNAL_V3_SCHEMA = EOD_SIGNAL_PACKAGES_DDL
 
 
 @dataclass(frozen=True, slots=True)
@@ -603,7 +551,7 @@ class SQLiteStrategySpecV3Store:
         self._client = SQLiteClient(pool)
 
     def init_schema(self) -> None:
-        """Create strategy_specs_v3 table and indexes."""
+        """Create strategy_specs table and indexes."""
         self._client.executescript(_STRATEGY_V3_SCHEMA)
         self._client.commit()
 
@@ -624,7 +572,7 @@ class SQLiteStrategySpecV3Store:
     def _upsert_row(self, spec: StrategySpecV3) -> None:
         self._client.execute(
             """
-            INSERT INTO strategy_specs_v3 (
+            INSERT INTO strategy_specs (
                 strategy_id, version, state, spec_hash, auto_follow_paper,
                 paper_price_mode, created_at, updated_at, payload_json
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -661,7 +609,7 @@ class SQLiteStrategySpecV3Store:
             raise StrategyLifecycleError("create_draft requires state='draft'")
         with self._immediate_tx():
             exists = self._client.fetchone(
-                "SELECT 1 FROM strategy_specs_v3 WHERE strategy_id = ? LIMIT 1",
+                "SELECT 1 FROM strategy_specs WHERE strategy_id = ? LIMIT 1",
                 (spec.strategy_id,),
             )
             if exists is not None:
@@ -678,7 +626,7 @@ class SQLiteStrategySpecV3Store:
         with self._immediate_tx():
             row = self._client.fetchone(
                 """
-                SELECT state FROM strategy_specs_v3
+                SELECT state FROM strategy_specs
                 WHERE strategy_id = ? AND version = ?
                 """,
                 (spec.strategy_id, spec.version),
@@ -707,7 +655,7 @@ class SQLiteStrategySpecV3Store:
         with self._immediate_tx():
             row = self._client.fetchone(
                 """
-                SELECT payload_json FROM strategy_specs_v3
+                SELECT payload_json FROM strategy_specs
                 WHERE strategy_id = ?
                 ORDER BY version DESC LIMIT 1
                 """,
@@ -724,7 +672,7 @@ class SQLiteStrategySpecV3Store:
             )
             prior_actives = self._client.fetchall(
                 """
-                SELECT payload_json FROM strategy_specs_v3
+                SELECT payload_json FROM strategy_specs
                 WHERE strategy_id = ? AND state = 'active' AND version != ?
                 """,
                 (strategy_id, activated.version),
@@ -745,7 +693,7 @@ class SQLiteStrategySpecV3Store:
         with self._immediate_tx():
             row = self._client.fetchone(
                 """
-                SELECT payload_json FROM strategy_specs_v3
+                SELECT payload_json FROM strategy_specs
                 WHERE strategy_id = ?
                 ORDER BY version DESC LIMIT 1
                 """,
@@ -758,7 +706,7 @@ class SQLiteStrategySpecV3Store:
             self._upsert_row(archived)
             other_actives = self._client.fetchall(
                 """
-                SELECT payload_json FROM strategy_specs_v3
+                SELECT payload_json FROM strategy_specs
                 WHERE strategy_id = ? AND state = 'active' AND version != ?
                 """,
                 (strategy_id, archived.version),
@@ -772,7 +720,7 @@ class SQLiteStrategySpecV3Store:
         """Delete a draft-only strategy; refuse if any version was active/archived."""
         with self._immediate_tx():
             rows = self._client.fetchall(
-                "SELECT state FROM strategy_specs_v3 WHERE strategy_id = ?",
+                "SELECT state FROM strategy_specs WHERE strategy_id = ?",
                 (strategy_id,),
             )
             if not rows:
@@ -784,7 +732,7 @@ class SQLiteStrategySpecV3Store:
                     f"(states={sorted(set(non_draft))}); archive it instead"
                 )
             self._client.execute(
-                "DELETE FROM strategy_specs_v3 WHERE strategy_id = ?",
+                "DELETE FROM strategy_specs WHERE strategy_id = ?",
                 (strategy_id,),
             )
         return True
@@ -801,7 +749,7 @@ class SQLiteStrategySpecV3Store:
         with self._immediate_tx():
             row = self._client.fetchone(
                 """
-                SELECT payload_json FROM strategy_specs_v3
+                SELECT payload_json FROM strategy_specs
                 WHERE strategy_id = ?
                 ORDER BY version DESC LIMIT 1
                 """,
@@ -813,7 +761,7 @@ class SQLiteStrategySpecV3Store:
             target_id = new_strategy_id or strategy_id
             if new_strategy_id is not None:
                 exists = self._client.fetchone(
-                    "SELECT 1 FROM strategy_specs_v3 WHERE strategy_id = ? LIMIT 1",
+                    "SELECT 1 FROM strategy_specs WHERE strategy_id = ? LIMIT 1",
                     (new_strategy_id,),
                 )
                 if exists is not None:
@@ -822,7 +770,7 @@ class SQLiteStrategySpecV3Store:
                     )
             max_row = self._client.fetchone(
                 """
-                SELECT MAX(version) AS max_v FROM strategy_specs_v3
+                SELECT MAX(version) AS max_v FROM strategy_specs
                 WHERE strategy_id = ?
                 """,
                 (target_id,),
@@ -849,7 +797,7 @@ class SQLiteStrategySpecV3Store:
         if version is None:
             row = self._client.fetchone(
                 """
-                SELECT payload_json FROM strategy_specs_v3
+                SELECT payload_json FROM strategy_specs
                 WHERE strategy_id = ?
                 ORDER BY version DESC LIMIT 1
                 """,
@@ -860,7 +808,7 @@ class SQLiteStrategySpecV3Store:
                 return None
             row = self._client.fetchone(
                 """
-                SELECT payload_json FROM strategy_specs_v3
+                SELECT payload_json FROM strategy_specs
                 WHERE strategy_id = ? AND version = ?
                 """,
                 (strategy_id, version),
@@ -871,7 +819,7 @@ class SQLiteStrategySpecV3Store:
         """Fetch the Active version of ``strategy_id`` (never an unactivated Draft)."""
         row = self._client.fetchone(
             """
-            SELECT payload_json FROM strategy_specs_v3
+            SELECT payload_json FROM strategy_specs
             WHERE strategy_id = ? AND state = 'active'
             ORDER BY version DESC LIMIT 1
             """,
@@ -889,7 +837,7 @@ class SQLiteStrategySpecV3Store:
         """Fetch the StrategySpecV3 version matching an exact ``spec_hash``."""
         row = self._client.fetchone(
             """
-            SELECT payload_json FROM strategy_specs_v3
+            SELECT payload_json FROM strategy_specs
             WHERE strategy_id = ? AND spec_hash = ?
             ORDER BY version DESC LIMIT 1
             """,
@@ -901,7 +849,7 @@ class SQLiteStrategySpecV3Store:
         """List all versions of one strategy ordered newest first."""
         rows = self._client.fetchall(
             """
-            SELECT payload_json FROM strategy_specs_v3
+            SELECT payload_json FROM strategy_specs
             WHERE strategy_id = ?
             ORDER BY version DESC
             """,
@@ -918,10 +866,10 @@ class SQLiteStrategySpecV3Store:
         rows = self._client.fetchall(
             """
             SELECT s.payload_json
-            FROM strategy_specs_v3 s
+            FROM strategy_specs s
             INNER JOIN (
                 SELECT strategy_id, MAX(version) AS max_ver
-                FROM strategy_specs_v3
+                FROM strategy_specs
                 GROUP BY strategy_id
             ) latest
               ON s.strategy_id = latest.strategy_id AND s.version = latest.max_ver
@@ -936,7 +884,7 @@ class SQLiteStrategySpecV3Store:
         """List all Active strategy versions (ordered deterministically)."""
         rows = self._client.fetchall(
             """
-            SELECT payload_json FROM strategy_specs_v3
+            SELECT payload_json FROM strategy_specs
             WHERE state = 'active'
             ORDER BY strategy_id ASC, version DESC
             """
@@ -946,7 +894,7 @@ class SQLiteStrategySpecV3Store:
     def next_version(self, strategy_id: str) -> int:
         """Return next sequential version number for ``strategy_id``."""
         row = self._client.fetchone(
-            "SELECT MAX(version) AS max_v FROM strategy_specs_v3 WHERE strategy_id = ?",
+            "SELECT MAX(version) AS max_v FROM strategy_specs WHERE strategy_id = ?",
             (strategy_id,),
         )
         if row is None or row["max_v"] is None:
@@ -1335,7 +1283,7 @@ class SQLiteEodSignalV3Store:
         self._client = SQLiteClient(pool)
 
     def init_schema(self) -> None:
-        """Create eod_signal_packages_v3 table and indexes."""
+        """Create eod_signal_packages table and indexes."""
         self._client.executescript(_EOD_SIGNAL_V3_SCHEMA)
         self._client.commit()
 
@@ -1374,7 +1322,7 @@ class SQLiteEodSignalV3Store:
         }
         self._client.execute(
             """
-            INSERT INTO eod_signal_packages_v3 (
+            INSERT INTO eod_signal_packages (
                 package_id, strategy_id, strategy_version, signal_date,
                 intended_trade_date, spec_hash, created_at, payload_json
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -1409,7 +1357,7 @@ class SQLiteEodSignalV3Store:
         """List all persisted EOD signal packages for ``signal_date``."""
         rows = self._client.fetchall(
             """
-            SELECT payload_json FROM eod_signal_packages_v3
+            SELECT payload_json FROM eod_signal_packages
             WHERE signal_date = ?
               AND (? IS NULL OR strategy_id = ?)
             ORDER BY strategy_id ASC, strategy_version DESC
@@ -1428,7 +1376,7 @@ class SQLiteEodSignalV3Store:
         if on_or_before is None:
             row = self._client.fetchone(
                 """
-                SELECT payload_json FROM eod_signal_packages_v3
+                SELECT payload_json FROM eod_signal_packages
                 WHERE strategy_id = ?
                 ORDER BY signal_date DESC, strategy_version DESC LIMIT 1
                 """,
@@ -1437,7 +1385,7 @@ class SQLiteEodSignalV3Store:
         else:
             row = self._client.fetchone(
                 """
-                SELECT payload_json FROM eod_signal_packages_v3
+                SELECT payload_json FROM eod_signal_packages
                 WHERE strategy_id = ? AND signal_date <= ?
                 ORDER BY signal_date DESC, strategy_version DESC LIMIT 1
                 """,
@@ -1459,7 +1407,7 @@ class SQLiteEodSignalV3Store:
         end_s = end_date.isoformat() if end_date is not None else None
         rows = self._client.fetchall(
             """
-            SELECT signal_date, payload_json FROM eod_signal_packages_v3
+            SELECT signal_date, payload_json FROM eod_signal_packages
             WHERE strategy_id = ?
               AND (? IS NULL OR signal_date >= ?)
               AND (? IS NULL OR signal_date <= ?)

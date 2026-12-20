@@ -446,7 +446,7 @@ class TestPublishedPaperInputsCoverage:
                     asset_class="etf",
                     exchange="SSE",
                     list_date=date(2015, 1, 1),
-                    limit_pct=0.20,
+                    price_limit_rate=0.20,
                     settlement_cycle=1,
                 ),
                 InstrumentMasterRow(
@@ -457,7 +457,7 @@ class TestPublishedPaperInputsCoverage:
                     asset_class="etf",
                     exchange="SZSE",
                     list_date=date(2015, 1, 1),
-                    limit_pct=None,
+                    price_limit_rate=None,
                     settlement_cycle=1,
                 ),
                 InstrumentMasterRow(
@@ -759,7 +759,7 @@ class TestPublishedEtfListingsCoverage:
                     delist_date=date(2026, 6, 1),
                     etf_category="broad_index",
                     settlement_cycle=1,
-                    limit_pct=0.10,
+                    price_limit_rate=0.10,
                     nav_lag_days=1,
                 ),
                 InstrumentMasterRow(
@@ -773,7 +773,7 @@ class TestPublishedEtfListingsCoverage:
                     delist_date=None,
                     etf_category="broad_index",
                     settlement_cycle=1,
-                    limit_pct=0.10,
+                    price_limit_rate=0.10,
                     nav_lag_days=1,
                 ),
                 InstrumentMasterRow(

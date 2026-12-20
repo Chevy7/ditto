@@ -2,6 +2,7 @@
 
 from math import isfinite
 
+from ditto_kernel.microstructure import normalize_board as _normalize_board
 from ditto_kernel.order import OrderSide as _OrderSide
 from ditto_kernel.order import OrderType as _OrderType
 from ditto_kernel.trading import TradingRuleSet as _TradingRuleSet
@@ -19,7 +20,7 @@ def order_rule_rejection(
     """Return a stable audit reason before any quantity resize or partial fill."""
     if order.order_type.value not in rule.order_types_supported:
         return "unsupported_order_type"
-    if board == "beijing" and order.order_type is _OrderType.MARKET:
+    if _normalize_board(board) == "bse" and order.order_type is _OrderType.MARKET:
         if order.price is None or not isfinite(order.price) or order.price <= 0:
             return "market_protection_price_required"
         if reference_price is not None and (

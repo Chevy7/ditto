@@ -20,10 +20,16 @@ from ditto_platform.foundation.db.sqlite_migrator import (
     split_sql_statements,
 )
 from ditto_platform.foundation.db.sqlite_pool import SQLitePool
-from ditto_platform.foundation.db.workstation import WorkstationDatabase
+from ditto_platform.foundation.db.workstation import (
+    LegacyCompatDatabase,
+    WorkstationDatabase,
+    format_utc_iso,
+    utc_iso_now,
+)
 
 __all__ = [
     "DEFAULT_STATE_SQLITE_BUDGET_BYTES",
+    "LegacyCompatDatabase",
     "SQLiteDbHandle",
     "SQLiteMigration",
     "SQLiteMigrationError",
@@ -31,9 +37,11 @@ __all__ = [
     "SQLitePool",
     "SQLiteSizeBudgetStatus",
     "WorkstationDatabase",
+    "format_utc_iso",
     "open_sqlite_path",
     "read_sqlite_user_version",
     "run_sqlite_migrations",
     "split_sql_statements",
     "sqlite_sidecar_bytes",
+    "utc_iso_now",
 ]

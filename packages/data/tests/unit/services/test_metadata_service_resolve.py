@@ -227,7 +227,7 @@ def test_find_securities_handles_sparse_nullable_columns_beyond_100_rows(
                 is_active=not is_delisted,
                 etf_category="broad_index" if is_etf else None,
                 settlement_cycle=1 if is_etf else None,
-                limit_pct=0.10 if is_etf else None,
+                price_limit_rate=0.10 if is_etf else None,
                 nav_lag_days=0 if is_etf else None,
             )
         )

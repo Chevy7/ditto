@@ -203,13 +203,14 @@ class WaveSchedulerHooks:
     refetch_instrument: Callable[[str], pl.DataFrame] | None = None
     etf_refetch_instrument: Callable[[str], pl.DataFrame] | None = None
     wave_context_factory: Callable[[], AbstractContextManager[object]] | None = None
+    dq_gate: LakeDQGateService | None = None
     max_workers: int = _DEFAULT_MAX_WAVE_WORKERS
 
 
 class DataLakeWaveScheduler:
     """Orchestrates Wave 4/1/2/3/weekly/monthly with per-dataset fault isolation."""
 
-    def __init__(  # noqa: PLR0913 — explicit split reference/catalog + wave ports
+    def __init__(
         self,
         *,
         reference_store: ReferenceReaderPort,
@@ -221,7 +222,6 @@ class DataLakeWaveScheduler:
         | Callable[[], WorkstationBackupReceipt]
         | None = None,
         on_eod_signal_ready: Callable[..., object] | None = None,
-        dq_gate: LakeDQGateService | None = None,
     ) -> None:
         self._reference_store = reference_store
         self._catalog_store = catalog_store
@@ -233,8 +233,8 @@ class DataLakeWaveScheduler:
         ] = {}
         self._backup = backup_service
         self._on_eod_signal_ready = on_eod_signal_ready
-        self._custom_dq_gate = dq_gate is not None
-        self._dq_gate = dq_gate or LakeDQGateService(catalog_store=catalog_store)
+        self._custom_dq_gate = False
+        self._dq_gate = LakeDQGateService(catalog_store=catalog_store)
         self._on_refresh_master: Callable[[date], tuple[int, int]] | None = None
         self._on_weekly_dividend_reconcile: Callable[[date], object] | None = None
         self._on_weekly_dual_source_audit: Callable[[date], object] | None = None
@@ -262,6 +262,9 @@ class DataLakeWaveScheduler:
         self._on_weekly_dual_source_audit = hooks.on_weekly_dual_source_audit
         self._on_monthly_calendar_refresh = hooks.on_monthly_calendar_refresh
         self._wave_context_factory = hooks.wave_context_factory
+        if hooks.dq_gate is not None:
+            self._custom_dq_gate = True
+            self._dq_gate = hooks.dq_gate
         self._max_workers = max(1, int(hooks.max_workers))
         self._active_strategy_datasets_resolver = (
             hooks.active_strategy_datasets_resolver

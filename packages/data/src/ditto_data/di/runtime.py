@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 from dishka import Provider, Scope, provide
-from ditto_platform.foundation import FileLockManager, SQLiteClient, SQLitePool
+from ditto_platform.foundation import (
+    FileLockManager,
+    LegacyCompatDatabase,
+    SQLiteClient,
+    SQLitePool,
+)
 
 from ditto_data.catalog.contracts import DataCatalogReader, DataCatalogWriter
 from ditto_data.catalog.sqlite_store import SQLiteDataCatalog
@@ -27,9 +32,9 @@ class RuntimeProvider(Provider):
         return SQLiteClient(sqlite_pool)
 
     @provide
-    def data_catalog_store(self, sqlite_client: SQLiteClient) -> SQLiteDataCatalog:
-        """SQLite 数据目录存储."""
-        return SQLiteDataCatalog(sqlite_client)
+    def data_catalog_store(self, legacy_db: LegacyCompatDatabase) -> SQLiteDataCatalog:
+        """Legacy SQLite data catalog store isolated from ``workstation.sqlite``."""
+        return SQLiteDataCatalog(SQLiteClient(legacy_db.pool))
 
     @provide
     def data_catalog_writer(
@@ -46,9 +51,9 @@ class RuntimeProvider(Provider):
         return data_catalog_store
 
     @provide
-    def data_lineage_store(self, sqlite_client: SQLiteClient) -> SQLiteDataLineage:
-        """SQLite 血缘存储."""
-        return SQLiteDataLineage(sqlite_client)
+    def data_lineage_store(self, legacy_db: LegacyCompatDatabase) -> SQLiteDataLineage:
+        """Legacy SQLite lineage store isolated from ``workstation.sqlite``."""
+        return SQLiteDataLineage(SQLiteClient(legacy_db.pool))
 
     @provide
     def data_lineage_recorder(

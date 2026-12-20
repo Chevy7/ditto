@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import cast
 
-from ditto_platform.foundation import SQLiteClient
+from ditto_platform.foundation import SQLiteClient, format_utc_iso
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_execution.contracts import (
@@ -21,6 +21,7 @@ from ditto_execution.contracts import (
     StudyValidationScope,
 )
 from ditto_execution.errors import ExecutionError
+from ditto_execution.storage.sqlite.schema import RESEARCH_WORKSPACE_DDL
 
 __all__ = [
     "RESEARCH_WORKSPACE_DDL",
@@ -33,132 +34,14 @@ class ResearchWorkspaceStorageError(ExecutionError):
     """Raised when research workspace SQLite persistence fails."""
 
 
-_CREATE_RESEARCH_STUDY_DRAFTS = """
-CREATE TABLE IF NOT EXISTS research_study_drafts (
-    study_id                TEXT PRIMARY KEY,
-    preset_key              TEXT NOT NULL,
-    formula                 TEXT NOT NULL,
-    universe_scope          TEXT NOT NULL,
-    date_start              TEXT NOT NULL,
-    date_end                TEXT NOT NULL,
-    cost_bps                REAL NOT NULL,
-    question_type           TEXT NOT NULL CHECK (
-        question_type IN (
-            'crash_breadth', 'holding_inversion', 'concentration', 'custom'
-        )
-    ),
-    regime_highlight        TEXT NULL,
-    validation_scope        TEXT NOT NULL CHECK (
-        validation_scope IN (
-            'all_crash_3of3', 'failed_only_2of3', 'inversion_pair', 'full'
-        )
-    ),
-    ablated_months_json     TEXT NOT NULL DEFAULT '[]',
-    observation_months_json TEXT NOT NULL DEFAULT '[]',
-    active_month            TEXT NULL,
-    trial_max_weight        REAL NULL,
-    checked_at              TEXT NULL,
-    origin_snapshot_json    TEXT NOT NULL DEFAULT '{}',
-    updated_at              TEXT NOT NULL
-);
-"""
+def _resolve_ticker(instrument_id: int, ticker: str) -> str:
+    cleaned = ticker.strip()
+    return cleaned if cleaned else f"UNKNOWN:{instrument_id}"
 
-_CREATE_IDX_STUDY_DRAFTS_PRESET_UPDATED = (
-    "CREATE INDEX IF NOT EXISTS idx_research_study_drafts_preset_updated "
-    "ON research_study_drafts(preset_key, updated_at DESC);"
-)
 
-_CREATE_FALSIFIED_HYPOTHESES = """
-CREATE TABLE IF NOT EXISTS falsified_hypotheses (
-    hypothesis_id    TEXT PRIMARY KEY,
-    formula          TEXT NOT NULL,
-    universe_scope   TEXT NOT NULL,
-    evidence_summary TEXT NOT NULL,
-    archived_date    TEXT NOT NULL,
-    created_at       TEXT NOT NULL
-);
-"""
-
-_CREATE_IDX_FALSIFIED_ARCHIVED = (
-    "CREATE INDEX IF NOT EXISTS idx_falsified_hypotheses_archived "
-    "ON falsified_hypotheses(archived_date DESC, created_at DESC);"
-)
-
-_CREATE_SAVED_COMPARISON_EVIDENCES = """
-CREATE TABLE IF NOT EXISTS saved_comparison_evidences (
-    evidence_id            TEXT PRIMARY KEY,
-    baseline_run_id        TEXT NOT NULL,
-    variant_run_id         TEXT NOT NULL,
-    active_tab             TEXT NOT NULL,
-    cursor_date            TEXT NULL,
-    zoom_start             TEXT NULL,
-    zoom_end               TEXT NULL,
-    snapshot_readings_json TEXT NOT NULL DEFAULT '{}',
-    user_judgment          TEXT NOT NULL DEFAULT '',
-    created_at             TEXT NOT NULL
-);
-"""
-
-_CREATE_IDX_COMPARISON_RUNS = (
-    "CREATE INDEX IF NOT EXISTS idx_saved_comparison_evidences_runs "
-    "ON saved_comparison_evidences(baseline_run_id, variant_run_id, created_at DESC);"
-)
-
-_CREATE_PRIVATE_RESEARCH_NOTES = """
-CREATE TABLE IF NOT EXISTS private_research_notes (
-    note_id              TEXT PRIMARY KEY,
-    snapshot_as_of_date  TEXT NOT NULL,
-    subject_type         TEXT NOT NULL,
-    subject_id           TEXT NOT NULL,
-    content              TEXT NOT NULL,
-    updated_at           TEXT NOT NULL
-);
-"""
-
-_CREATE_IDX_PRIVATE_NOTES_SNAPSHOT = (
-    "CREATE INDEX IF NOT EXISTS idx_private_research_notes_snapshot "
-    "ON private_research_notes(snapshot_as_of_date DESC, subject_type, subject_id);"
-)
-
-_CREATE_BLIND_REPLAY_SESSIONS = """
-CREATE TABLE IF NOT EXISTS blind_replay_sessions (
-    session_id            TEXT    PRIMARY KEY,
-    account_id            TEXT    NOT NULL,
-    trade_ref             TEXT    NOT NULL,
-    instrument_id         INTEGER NOT NULL CHECK (instrument_id > 0),
-    entry_bar_index       INTEGER NOT NULL CHECK (entry_bar_index >= 0),
-    replay_seen_watermark INTEGER NOT NULL CHECK (replay_seen_watermark >= 0),
-    step_drafts_json      TEXT    NOT NULL DEFAULT '{}',
-    locked_decision_json  TEXT    NULL,
-    judgment_caliber      TEXT    NULL CHECK (
-        judgment_caliber IS NULL
-        OR judgment_caliber IN ('first_observation', 'rewind_review', 'retry_practice')
-    ),
-    revealed_outcome_json TEXT    NULL,
-    bars_snapshot_json    TEXT    NOT NULL DEFAULT '[]',
-    attempt_number        INTEGER NOT NULL DEFAULT 1 CHECK (attempt_number >= 1),
-    created_at            TEXT    NOT NULL,
-    updated_at            TEXT    NOT NULL
-);
-"""
-
-_CREATE_IDX_BLIND_REPLAY_ACCOUNT = (
-    "CREATE INDEX IF NOT EXISTS idx_blind_replay_sessions_account "
-    "ON blind_replay_sessions(account_id, updated_at DESC);"
-)
-
-RESEARCH_WORKSPACE_DDL = (
-    _CREATE_RESEARCH_STUDY_DRAFTS
-    + _CREATE_IDX_STUDY_DRAFTS_PRESET_UPDATED
-    + _CREATE_FALSIFIED_HYPOTHESES
-    + _CREATE_IDX_FALSIFIED_ARCHIVED
-    + _CREATE_SAVED_COMPARISON_EVIDENCES
-    + _CREATE_IDX_COMPARISON_RUNS
-    + _CREATE_PRIVATE_RESEARCH_NOTES
-    + _CREATE_IDX_PRIVATE_NOTES_SNAPSHOT
-    + _CREATE_BLIND_REPLAY_SESSIONS
-    + _CREATE_IDX_BLIND_REPLAY_ACCOUNT
-)
+def _decode_ticker(raw: object) -> str:
+    text = str(raw) if raw is not None else ""
+    return "" if text.startswith("UNKNOWN:") else text
 
 
 def _opt_str(value: object) -> str | None:
@@ -234,7 +117,9 @@ def _row_to_comparison_evidence(
         zoom_start=_opt_str(row["zoom_start"]),
         zoom_end=_opt_str(row["zoom_end"]),
         snapshot_readings_json=str(row["snapshot_readings_json"]),
-        user_judgment=str(row["user_judgment"]),
+        user_judgment=(
+            str(row["user_judgment"]) if row["user_judgment"] is not None else ""
+        ),
         created_at=datetime.fromisoformat(str(row["created_at"])),
     )
 
@@ -258,6 +143,7 @@ def _row_to_blind_replay(row: Mapping[str, object]) -> BlindReplaySessionRecord:
         account_id=str(row["account_id"]),
         trade_ref=str(row["trade_ref"]),
         instrument_id=_req_int(row["instrument_id"]),
+        ticker=_decode_ticker(row["ticker"]),
         entry_bar_index=_req_int(row["entry_bar_index"]),
         replay_seen_watermark=_req_int(row["replay_seen_watermark"]),
         step_drafts_json=str(row["step_drafts_json"]),
@@ -486,7 +372,7 @@ class SqliteResearchWorkspaceStore:
             SELECT evidence_id, baseline_run_id, variant_run_id, active_tab,
                    cursor_date, zoom_start, zoom_end, snapshot_readings_json,
                    user_judgment, created_at
-            FROM saved_comparison_evidences
+            FROM saved_comparison_evidence
             WHERE (? IS NULL OR baseline_run_id = ?)
               AND (? IS NULL OR variant_run_id = ?)
             ORDER BY created_at DESC, evidence_id ASC
@@ -509,7 +395,7 @@ class SqliteResearchWorkspaceStore:
             SELECT evidence_id, baseline_run_id, variant_run_id, active_tab,
                    cursor_date, zoom_start, zoom_end, snapshot_readings_json,
                    user_judgment, created_at
-            FROM saved_comparison_evidences
+            FROM saved_comparison_evidence
             WHERE evidence_id = ?
             """,
             (evidence_id,),
@@ -523,7 +409,7 @@ class SqliteResearchWorkspaceStore:
         try:
             self._client.execute(
                 """
-                INSERT INTO saved_comparison_evidences (
+                INSERT INTO saved_comparison_evidence (
                     evidence_id, baseline_run_id, variant_run_id, active_tab,
                     cursor_date, zoom_start, zoom_end, snapshot_readings_json,
                     user_judgment, created_at
@@ -545,8 +431,8 @@ class SqliteResearchWorkspaceStore:
                     record.zoom_start,
                     record.zoom_end,
                     record.snapshot_readings_json,
-                    record.user_judgment,
-                    record.created_at.isoformat(),
+                    record.user_judgment if record.user_judgment != "" else None,
+                    format_utc_iso(record.created_at),
                 ),
             )
             self._client.commit()
@@ -560,7 +446,7 @@ class SqliteResearchWorkspaceStore:
     def delete_comparison_evidence(self, evidence_id: str) -> bool:
         """Delete one saved comparison evidence; return True if removed."""
         cur = self._client.execute(
-            "DELETE FROM saved_comparison_evidences WHERE evidence_id = ?",
+            "DELETE FROM saved_comparison_evidence WHERE evidence_id = ?",
             (evidence_id,),
         )
         self._client.commit()
@@ -632,7 +518,7 @@ class SqliteResearchWorkspaceStore:
                     record.subject_type,
                     record.subject_id,
                     record.content,
-                    record.updated_at.isoformat(),
+                    format_utc_iso(record.updated_at),
                 ),
             )
             self._client.commit()
@@ -663,7 +549,7 @@ class SqliteResearchWorkspaceStore:
             return ()
         rows = self._client.fetchall(
             """
-            SELECT session_id, account_id, trade_ref, instrument_id,
+            SELECT session_id, account_id, trade_ref, instrument_id, ticker,
                    entry_bar_index, replay_seen_watermark, step_drafts_json,
                    locked_decision_json, judgment_caliber, revealed_outcome_json,
                    bars_snapshot_json, attempt_number, created_at, updated_at
@@ -682,7 +568,7 @@ class SqliteResearchWorkspaceStore:
         """Return one blind replay session by ``session_id``."""
         row = self._client.fetchone(
             """
-            SELECT session_id, account_id, trade_ref, instrument_id,
+            SELECT session_id, account_id, trade_ref, instrument_id, ticker,
                    entry_bar_index, replay_seen_watermark, step_drafts_json,
                    locked_decision_json, judgment_caliber, revealed_outcome_json,
                    bars_snapshot_json, attempt_number, created_at, updated_at
@@ -708,12 +594,13 @@ class SqliteResearchWorkspaceStore:
             conn.execute(
                 """
                 INSERT INTO blind_replay_sessions (
-                    session_id, account_id, trade_ref, instrument_id,
+                    session_id, account_id, trade_ref, instrument_id, ticker,
                     entry_bar_index, replay_seen_watermark, step_drafts_json,
                     locked_decision_json, judgment_caliber, revealed_outcome_json,
                     bars_snapshot_json, attempt_number, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(session_id) DO UPDATE SET
+                    ticker = excluded.ticker,
                     replay_seen_watermark = MAX(
                         blind_replay_sessions.replay_seen_watermark,
                         excluded.replay_seen_watermark
@@ -734,6 +621,7 @@ class SqliteResearchWorkspaceStore:
                     record.account_id,
                     record.trade_ref,
                     record.instrument_id,
+                    _resolve_ticker(record.instrument_id, record.ticker),
                     record.entry_bar_index,
                     record.replay_seen_watermark,
                     record.step_drafts_json,
@@ -742,8 +630,8 @@ class SqliteResearchWorkspaceStore:
                     record.revealed_outcome_json,
                     record.bars_snapshot_json,
                     record.attempt_number,
-                    record.created_at.isoformat(),
-                    record.updated_at.isoformat(),
+                    format_utc_iso(record.created_at),
+                    format_utc_iso(record.updated_at),
                 ),
             )
             if nested:

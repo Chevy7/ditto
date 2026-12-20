@@ -5,8 +5,9 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Mapping
 from datetime import datetime
+from decimal import Decimal
 
-from ditto_platform.foundation import SQLiteClient
+from ditto_platform.foundation import SQLiteClient, format_utc_iso
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_execution.contracts import (
@@ -15,6 +16,7 @@ from ditto_execution.contracts import (
     WatchlistItemRecord,
 )
 from ditto_execution.errors import ExecutionError
+from ditto_execution.storage.sqlite.schema import MARKET_WORKSPACE_DDL
 
 __all__ = [
     "MARKET_WORKSPACE_DDL",
@@ -27,69 +29,24 @@ class MarketWorkspaceStorageError(ExecutionError):
     """Raised when market workspace SQLite persistence fails."""
 
 
-_CREATE_WATCHLIST_ITEMS = """
-CREATE TABLE IF NOT EXISTS watchlist_items (
-    instrument_id          INTEGER PRIMARY KEY CHECK (instrument_id > 0),
-    sort_order             INTEGER NOT NULL DEFAULT 0,
-    planned_entry          REAL    NULL,
-    planned_stop           REAL    NULL,
-    planned_target         REAL    NULL,
-    thesis                 TEXT    NOT NULL DEFAULT '',
-    invalidation_condition TEXT    NOT NULL DEFAULT '',
-    created_at             TEXT    NOT NULL,
-    updated_at             TEXT    NOT NULL
-);
-"""
+def _opt_decimal_text(value: float | None) -> str | None:
+    if value is None:
+        return None
+    return format(Decimal(str(value)), "f")
 
-_CREATE_IDX_WATCHLIST_SORT = (
-    "CREATE INDEX IF NOT EXISTS idx_watchlist_items_sort "
-    "ON watchlist_items(sort_order ASC, instrument_id ASC);"
-)
 
-_CREATE_INSTRUMENT_OBSERVATIONS = """
-CREATE TABLE IF NOT EXISTS instrument_observations (
-    observation_id           TEXT    PRIMARY KEY,
-    instrument_id            INTEGER NOT NULL CHECK (instrument_id > 0),
-    observation_ts           TEXT    NOT NULL,
-    basis_close_date         TEXT    NOT NULL,
-    earliest_executable_date TEXT    NOT NULL,
-    source_view              TEXT    NOT NULL,
-    thesis                   TEXT    NOT NULL DEFAULT '',
-    invalidation_condition   TEXT    NOT NULL DEFAULT ''
-);
-"""
+def _opt_null_text(value: str) -> str | None:
+    return value if value != "" else None
 
-_CREATE_IDX_OBSERVATIONS_INST_TS = (
-    "CREATE INDEX IF NOT EXISTS idx_instrument_observations_inst_ts "
-    "ON instrument_observations(instrument_id, observation_ts DESC);"
-)
 
-_CREATE_CALENDAR_CUSTOM_EVENTS = """
-CREATE TABLE IF NOT EXISTS calendar_custom_events (
-    event_id      TEXT    PRIMARY KEY,
-    event_date    TEXT    NOT NULL,
-    title         TEXT    NOT NULL,
-    category      TEXT    NOT NULL,
-    instrument_id INTEGER NULL CHECK (instrument_id IS NULL OR instrument_id > 0),
-    notes         TEXT    NOT NULL DEFAULT '',
-    created_at    TEXT    NOT NULL,
-    updated_at    TEXT    NOT NULL
-);
-"""
+def _resolve_ticker(instrument_id: int, ticker: str) -> str:
+    cleaned = ticker.strip()
+    return cleaned if cleaned else f"UNKNOWN:{instrument_id}"
 
-_CREATE_IDX_CALENDAR_CUSTOM_DATE = (
-    "CREATE INDEX IF NOT EXISTS idx_calendar_custom_events_date "
-    "ON calendar_custom_events(event_date ASC, event_id ASC);"
-)
 
-MARKET_WORKSPACE_DDL = (
-    _CREATE_WATCHLIST_ITEMS
-    + _CREATE_IDX_WATCHLIST_SORT
-    + _CREATE_INSTRUMENT_OBSERVATIONS
-    + _CREATE_IDX_OBSERVATIONS_INST_TS
-    + _CREATE_CALENDAR_CUSTOM_EVENTS
-    + _CREATE_IDX_CALENDAR_CUSTOM_DATE
-)
+def _decode_ticker(raw: object) -> str:
+    text = str(raw) if raw is not None else ""
+    return "" if text.startswith("UNKNOWN:") else text
 
 
 def _opt_float(value: object) -> float | None:
@@ -97,7 +54,7 @@ def _opt_float(value: object) -> float | None:
         return None
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return float(value)
-    return float(str(value))
+    return float(Decimal(str(value)))
 
 
 def _req_int(value: object) -> int:
@@ -109,12 +66,17 @@ def _req_int(value: object) -> int:
 def _row_to_watchlist(row: Mapping[str, object]) -> WatchlistItemRecord:
     return WatchlistItemRecord(
         instrument_id=_req_int(row["instrument_id"]),
+        ticker=_decode_ticker(row["ticker"]),
         sort_order=_req_int(row["sort_order"]),
         planned_entry=_opt_float(row["planned_entry"]),
         planned_stop=_opt_float(row["planned_stop"]),
         planned_target=_opt_float(row["planned_target"]),
-        thesis=str(row["thesis"]),
-        invalidation_condition=str(row["invalidation_condition"]),
+        thesis=str(row["thesis"]) if row["thesis"] is not None else "",
+        invalidation_condition=(
+            str(row["invalidation_condition"])
+            if row["invalidation_condition"] is not None
+            else ""
+        ),
         created_at=datetime.fromisoformat(str(row["created_at"])),
         updated_at=datetime.fromisoformat(str(row["updated_at"])),
     )
@@ -124,24 +86,35 @@ def _row_to_observation(row: Mapping[str, object]) -> InstrumentObservationRecor
     return InstrumentObservationRecord(
         observation_id=str(row["observation_id"]),
         instrument_id=_req_int(row["instrument_id"]),
+        ticker=_decode_ticker(row["ticker"]),
         observation_ts=datetime.fromisoformat(str(row["observation_ts"])),
         basis_close_date=str(row["basis_close_date"]),
         earliest_executable_date=str(row["earliest_executable_date"]),
         source_view=str(row["source_view"]),
-        thesis=str(row["thesis"]),
-        invalidation_condition=str(row["invalidation_condition"]),
+        thesis=str(row["thesis"]) if row["thesis"] is not None else "",
+        invalidation_condition=(
+            str(row["invalidation_condition"])
+            if row["invalidation_condition"] is not None
+            else ""
+        ),
     )
 
 
 def _row_to_calendar_event(row: Mapping[str, object]) -> CalendarCustomEventRecord:
     raw_iid = row["instrument_id"]
+    raw_ticker = row["ticker"]
+    ticker: str | None = None
+    if raw_ticker is not None:
+        decoded = _decode_ticker(raw_ticker)
+        ticker = decoded if decoded else None
     return CalendarCustomEventRecord(
         event_id=str(row["event_id"]),
         event_date=str(row["event_date"]),
         title=str(row["title"]),
         category=str(row["category"]),
         instrument_id=_req_int(raw_iid) if raw_iid is not None else None,
-        notes=str(row["notes"]),
+        ticker=ticker,
+        notes=str(row["notes"]) if row["notes"] is not None else "",
         created_at=datetime.fromisoformat(str(row["created_at"])),
         updated_at=datetime.fromisoformat(str(row["updated_at"])),
     )
@@ -165,7 +138,7 @@ class SqliteMarketWorkspaceStore:
         """List all watchlist items ordered by ``sort_order ASC, instrument_id ASC``."""
         rows = self._client.fetchall(
             """
-            SELECT instrument_id, sort_order, planned_entry, planned_stop,
+            SELECT instrument_id, ticker, sort_order, planned_entry, planned_stop,
                    planned_target, thesis, invalidation_condition,
                    created_at, updated_at
             FROM watchlist_items
@@ -180,7 +153,7 @@ class SqliteMarketWorkspaceStore:
             return None
         row = self._client.fetchone(
             """
-            SELECT instrument_id, sort_order, planned_entry, planned_stop,
+            SELECT instrument_id, ticker, sort_order, planned_entry, planned_stop,
                    planned_target, thesis, invalidation_condition,
                    created_at, updated_at
             FROM watchlist_items
@@ -196,11 +169,12 @@ class SqliteMarketWorkspaceStore:
             self._client.execute(
                 """
                 INSERT INTO watchlist_items (
-                    instrument_id, sort_order, planned_entry, planned_stop,
+                    instrument_id, ticker, sort_order, planned_entry, planned_stop,
                     planned_target, thesis, invalidation_condition,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(instrument_id) DO UPDATE SET
+                    ticker = excluded.ticker,
                     sort_order = excluded.sort_order,
                     planned_entry = excluded.planned_entry,
                     planned_stop = excluded.planned_stop,
@@ -211,14 +185,15 @@ class SqliteMarketWorkspaceStore:
                 """,
                 (
                     item.instrument_id,
+                    _resolve_ticker(item.instrument_id, item.ticker),
                     item.sort_order,
-                    item.planned_entry,
-                    item.planned_stop,
-                    item.planned_target,
-                    item.thesis,
-                    item.invalidation_condition,
-                    item.created_at.isoformat(),
-                    item.updated_at.isoformat(),
+                    _opt_decimal_text(item.planned_entry),
+                    _opt_decimal_text(item.planned_stop),
+                    _opt_decimal_text(item.planned_target),
+                    _opt_null_text(item.thesis),
+                    _opt_null_text(item.invalidation_condition),
+                    format_utc_iso(item.created_at),
+                    format_utc_iso(item.updated_at),
                 ),
             )
             self._client.commit()
@@ -248,11 +223,12 @@ class SqliteMarketWorkspaceStore:
                 conn.execute(
                     """
                     INSERT INTO watchlist_items (
-                        instrument_id, sort_order, planned_entry, planned_stop,
+                        instrument_id, ticker, sort_order, planned_entry, planned_stop,
                         planned_target, thesis, invalidation_condition,
                         created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(instrument_id) DO UPDATE SET
+                        ticker = excluded.ticker,
                         sort_order = excluded.sort_order,
                         planned_entry = excluded.planned_entry,
                         planned_stop = excluded.planned_stop,
@@ -263,14 +239,15 @@ class SqliteMarketWorkspaceStore:
                     """,
                     (
                         item.instrument_id,
+                        _resolve_ticker(item.instrument_id, item.ticker),
                         item.sort_order,
-                        item.planned_entry,
-                        item.planned_stop,
-                        item.planned_target,
-                        item.thesis,
-                        item.invalidation_condition,
-                        item.created_at.isoformat(),
-                        item.updated_at.isoformat(),
+                        _opt_decimal_text(item.planned_entry),
+                        _opt_decimal_text(item.planned_stop),
+                        _opt_decimal_text(item.planned_target),
+                        _opt_null_text(item.thesis),
+                        _opt_null_text(item.invalidation_condition),
+                        format_utc_iso(item.created_at),
+                        format_utc_iso(item.updated_at),
                     ),
                 )
             conn.commit()
@@ -311,21 +288,22 @@ class SqliteMarketWorkspaceStore:
                 cur = conn.execute(
                     """
                     INSERT OR IGNORE INTO watchlist_items (
-                        instrument_id, sort_order, planned_entry, planned_stop,
+                        instrument_id, ticker, sort_order, planned_entry, planned_stop,
                         planned_target, thesis, invalidation_condition,
                         created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         item.instrument_id,
+                        _resolve_ticker(item.instrument_id, item.ticker),
                         item.sort_order,
-                        item.planned_entry,
-                        item.planned_stop,
-                        item.planned_target,
-                        item.thesis,
-                        item.invalidation_condition,
-                        item.created_at.isoformat(),
-                        item.updated_at.isoformat(),
+                        _opt_decimal_text(item.planned_entry),
+                        _opt_decimal_text(item.planned_stop),
+                        _opt_decimal_text(item.planned_target),
+                        _opt_null_text(item.thesis),
+                        _opt_null_text(item.invalidation_condition),
+                        format_utc_iso(item.created_at),
+                        format_utc_iso(item.updated_at),
                     ),
                 )
                 if cur.rowcount > 0:
@@ -354,7 +332,7 @@ class SqliteMarketWorkspaceStore:
                 return ()
             rows = self._client.fetchall(
                 """
-                SELECT observation_id, instrument_id, observation_ts,
+                SELECT observation_id, instrument_id, ticker, observation_ts,
                        basis_close_date, earliest_executable_date,
                        source_view, thesis, invalidation_condition
                 FROM instrument_observations
@@ -367,7 +345,7 @@ class SqliteMarketWorkspaceStore:
         else:
             rows = self._client.fetchall(
                 """
-                SELECT observation_id, instrument_id, observation_ts,
+                SELECT observation_id, instrument_id, ticker, observation_ts,
                        basis_close_date, earliest_executable_date,
                        source_view, thesis, invalidation_condition
                 FROM instrument_observations
@@ -384,7 +362,7 @@ class SqliteMarketWorkspaceStore:
         """Return one observation by ``observation_id``."""
         row = self._client.fetchone(
             """
-            SELECT observation_id, instrument_id, observation_ts,
+            SELECT observation_id, instrument_id, ticker, observation_ts,
                    basis_close_date, earliest_executable_date,
                    source_view, thesis, invalidation_condition
             FROM instrument_observations
@@ -402,11 +380,12 @@ class SqliteMarketWorkspaceStore:
             self._client.execute(
                 """
                 INSERT INTO instrument_observations (
-                    observation_id, instrument_id, observation_ts,
+                    observation_id, instrument_id, ticker, observation_ts,
                     basis_close_date, earliest_executable_date,
                     source_view, thesis, invalidation_condition
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(observation_id) DO UPDATE SET
+                    ticker = excluded.ticker,
                     observation_ts = excluded.observation_ts,
                     basis_close_date = excluded.basis_close_date,
                     earliest_executable_date = excluded.earliest_executable_date,
@@ -417,12 +396,13 @@ class SqliteMarketWorkspaceStore:
                 (
                     record.observation_id,
                     record.instrument_id,
-                    record.observation_ts.isoformat(),
+                    _resolve_ticker(record.instrument_id, record.ticker),
+                    format_utc_iso(record.observation_ts),
                     record.basis_close_date,
                     record.earliest_executable_date,
                     record.source_view,
-                    record.thesis,
-                    record.invalidation_condition,
+                    _opt_null_text(record.thesis),
+                    _opt_null_text(record.invalidation_condition),
                 ),
             )
             self._client.commit()
@@ -454,7 +434,7 @@ class SqliteMarketWorkspaceStore:
             return ()
         rows = self._client.fetchall(
             """
-            SELECT event_id, event_date, title, category, instrument_id,
+            SELECT event_id, event_date, title, category, instrument_id, ticker,
                    notes, created_at, updated_at
             FROM calendar_custom_events
             WHERE (? IS NULL OR event_date >= ?)
@@ -479,7 +459,7 @@ class SqliteMarketWorkspaceStore:
         """Return one custom calendar event by ``event_id``."""
         row = self._client.fetchone(
             """
-            SELECT event_id, event_date, title, category, instrument_id,
+            SELECT event_id, event_date, title, category, instrument_id, ticker,
                    notes, created_at, updated_at
             FROM calendar_custom_events
             WHERE event_id = ?
@@ -492,18 +472,24 @@ class SqliteMarketWorkspaceStore:
         self, record: CalendarCustomEventRecord
     ) -> CalendarCustomEventRecord:
         """Insert or update one custom calendar event preserving ``created_at``."""
+        ticker = (
+            _resolve_ticker(record.instrument_id, record.ticker or "")
+            if record.instrument_id is not None
+            else (record.ticker.strip() if record.ticker else None)
+        )
         try:
             self._client.execute(
                 """
                 INSERT INTO calendar_custom_events (
-                    event_id, event_date, title, category, instrument_id,
+                    event_id, event_date, title, category, instrument_id, ticker,
                     notes, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(event_id) DO UPDATE SET
                     event_date = excluded.event_date,
                     title = excluded.title,
                     category = excluded.category,
                     instrument_id = excluded.instrument_id,
+                    ticker = excluded.ticker,
                     notes = excluded.notes,
                     updated_at = excluded.updated_at
                 """,
@@ -513,9 +499,10 @@ class SqliteMarketWorkspaceStore:
                     record.title,
                     record.category,
                     record.instrument_id,
-                    record.notes,
-                    record.created_at.isoformat(),
-                    record.updated_at.isoformat(),
+                    ticker,
+                    _opt_null_text(record.notes),
+                    format_utc_iso(record.created_at),
+                    format_utc_iso(record.updated_at),
                 ),
             )
             self._client.commit()

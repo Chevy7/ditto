@@ -25,6 +25,7 @@ from ditto_execution.quantity_rounding import affordable_buy_quantity
 from ditto_execution.reality.order import daily_buy_rejection, minimum_order_rejection
 from ditto_execution.reality.price import round_to_tick
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.microstructure import normalize_board
 from ditto_kernel.order import OrderSide, OrderType
 from ditto_kernel.trading import (
     DEFAULT_COMMISSION_RATE,
@@ -693,7 +694,7 @@ class BacktestBrokerage:
         if order.price is not None and (
             order.order_type == OrderType.LIMIT
             or (
-                definition.board_segment == "beijing"
+                normalize_board(definition.board_segment) == "bse"
                 and order.order_type == OrderType.MARKET
             )
         ):

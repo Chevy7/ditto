@@ -40,13 +40,9 @@ from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.fundamental_store import FundamentalStore
-from ditto_execution.di.storage import (
-    EXECUTION_V1_DDL,
-    EXECUTION_V2_DDL,
-    EXECUTION_V3_DDL,
-)
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
+from ditto_execution.storage.sqlite.schema import EXECUTION_V6_DDL
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
 from ditto_kernel import InstrumentId
 from ditto_kernel.query_clock import QueryClock
@@ -543,7 +539,7 @@ def test_d7_unified_dividend_consumers_and_raw_annotated_inspection(
     # 2. Alerts 3-day corporate event evaluator -> 1 event for 2.97 (holding 601088)
     trading_pool = SQLitePool(str(tmp_path / "trading.sqlite"))
     trading_client = SQLiteClient(trading_pool)
-    trading_client.executescript(EXECUTION_V1_DDL + EXECUTION_V2_DDL + EXECUTION_V3_DDL)
+    trading_client.executescript(EXECUTION_V6_DDL)
     trading_client.commit()
     journal = SqliteAccountEventJournal(trading_client)
     acct = journal.create_account(

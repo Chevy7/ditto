@@ -5,37 +5,25 @@ from __future__ import annotations
 from datetime import datetime
 
 import orjson
-from ditto_platform.foundation import SQLiteClient
+from ditto_platform.foundation import SQLiteClient, format_utc_iso
 
 from ditto_analysis.errors import ResearchJudgmentIntegrityError
 from ditto_analysis.research.judgments import ResearchJudgment
+from ditto_analysis.storage.sqlite.research.schema import RESEARCH_JUDGMENTS_DDL
 
 __all__ = ["SQLiteResearchJudgmentStore"]
 
-_CREATE_TABLE = """
-CREATE TABLE IF NOT EXISTS research_judgment (
-    judgment_id    TEXT PRIMARY KEY,
-    created_at     TEXT NOT NULL,
-    payload_json   TEXT NOT NULL
-);
-"""
-
-_CREATE_RECENT_INDEX = (
-    "CREATE INDEX IF NOT EXISTS idx_research_judgment_recent "
-    "ON research_judgment(created_at DESC, judgment_id DESC);"
-)
-
 _INSERT = """
-INSERT INTO research_judgment (judgment_id, created_at, payload_json)
+INSERT INTO research_judgments (judgment_id, created_at, payload_json)
 VALUES (?, ?, ?)
 ON CONFLICT(judgment_id) DO NOTHING
 """
 
-_GET_PAYLOAD = "SELECT payload_json FROM research_judgment WHERE judgment_id = ?"
+_GET_PAYLOAD = "SELECT payload_json FROM research_judgments WHERE judgment_id = ?"
 
 _LIST_RECENT = """
 SELECT judgment_id, payload_json
-FROM research_judgment
+FROM research_judgments
 ORDER BY created_at DESC, judgment_id DESC
 LIMIT ?
 """
@@ -113,8 +101,8 @@ class SQLiteResearchJudgmentStore:
         self._sqlite_client = sqlite_client
 
     def init_schema(self) -> None:
-        """Create the immutable research_judgment table and query index."""
-        self._sqlite_client.executescript(_CREATE_TABLE + _CREATE_RECENT_INDEX)
+        """Create the immutable research_judgments table and query index."""
+        self._sqlite_client.executescript(RESEARCH_JUDGMENTS_DDL)
         self._sqlite_client.commit()
 
     def save(self, value: ResearchJudgment) -> ResearchJudgment:
@@ -134,7 +122,7 @@ class SQLiteResearchJudgmentStore:
             _INSERT,
             (
                 value.judgment_id,
-                value.created_at.isoformat(),
+                format_utc_iso(value.created_at),
                 encoded,
             ),
         )

@@ -302,7 +302,7 @@ def evaluate_live_preopen_anomalies(
             continue
         meta = reference_store.get_instrument(item.instrument_id)
         asset_class = meta.asset_class if meta is not None else "stock"
-        limit_pct = meta.limit_pct if meta is not None else None
+        limit_pct = meta.price_limit_rate if meta is not None else None
 
         ref = read_daily_reference_metrics(
             lake_query,

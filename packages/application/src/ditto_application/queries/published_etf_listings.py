@@ -54,7 +54,7 @@ def read_etf_listings(
             "is_active": row.delist_date is None or row.delist_date > as_of,
             "etf_category": row.etf_category,
             "settlement_cycle": row.settlement_cycle,
-            "limit_pct": row.limit_pct,
+            "limit_pct": row.price_limit_rate,
             "nav_lag_days": row.nav_lag_days,
             "data_version_id": version_id,
         }

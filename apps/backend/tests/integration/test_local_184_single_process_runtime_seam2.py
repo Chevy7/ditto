@@ -242,13 +242,13 @@ def _assert_restored_state_matches(state_root: Path) -> None:
     reopened_cat = LakeCatalogStore(state_root)
     try:
         assert reopened_ws.ping() is True
-        assert reopened_ws.user_version() == 5
+        assert reopened_ws.user_version() == 6
         with reopened_ws.get_connection() as conn:
             row = conn.execute("SELECT note FROM seam2_marker").fetchone()
             assert row is not None
             assert row[0] == "ledger-truth-v1"
         assert reopened_ref.is_trading_day(date(2026, 6, 12)) is True
-        assert reopened_ref.db.user_version() == 1
+        assert reopened_ref.db.user_version() == 2
         assert reopened_cat.db.user_version() == 1
         slip = (
             state_root / "workstation" / "attachments" / "acc1" / "slip.txt"
@@ -414,8 +414,8 @@ def test_seam2_part2_sqlite_sequential_migrations_upgrade_and_atomic_rollback(
     ref_store = ReferenceStore(tmp_path)
     cat_store = LakeCatalogStore(tmp_path)
     try:
-        assert ws_pool.user_version() == 5
-        assert ref_store.db.user_version() == 1
+        assert ws_pool.user_version() == 6
+        assert ref_store.db.user_version() == 2
         assert cat_store.db.user_version() == 1
     finally:
         ws_pool.close_all()
@@ -676,7 +676,7 @@ def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
     legacy_pool = SQLitePool(str(legacy_trading))
     try:
         initialize_workstation_storage(legacy_pool)
-        assert legacy_pool.user_version() == 5
+        assert legacy_pool.user_version() == 6
         cols = {
             str(row[1])
             for row in legacy_pool.get_connection().execute(
@@ -825,8 +825,8 @@ async def _assert_live_lifespan_readyz_v1() -> None:
             assert body["status"] == "ready"
             checks = body["checks"]
             expected_details = {
-                "workstation_db": "ok (v5)",
-                "reference_db": "ok (v1)",
+                "workstation_db": "ok (v6)",
+                "reference_db": "ok (v2)",
                 "lake_catalog_db": "ok (v1)",
             }
             for key, expected_detail in expected_details.items():
@@ -866,7 +866,7 @@ async def test_seam2_real_lifespan_boot_all_three_dbs_and_post_restore_boot(
         # Verify R4 risk tables are enrolled in workstation.sqlite v5 baseline!
         ws_conn = sqlite3.connect(state_root / "workstation" / "workstation.sqlite")
         try:
-            assert read_sqlite_user_version(ws_conn) == 5
+            assert read_sqlite_user_version(ws_conn) == 6
             tables = {
                 str(row[0])
                 for row in ws_conn.execute(

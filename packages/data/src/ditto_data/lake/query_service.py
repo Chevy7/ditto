@@ -202,6 +202,16 @@ class LakeQueryService:
         self._reference_store = reference_store
         self._exchange = exchange
 
+    @property
+    def reference_store(self) -> ReferenceReaderPort:
+        """Read-only reference master/calendar store bound to this query facade."""
+        return self._reference_store
+
+    @property
+    def exchange(self) -> str:
+        """Default trading calendar exchange bound to this query facade."""
+        return self._exchange
+
     def _slot_for_announcement_date(self, ann_date: date) -> QueryClock:
         """Align disclosure visibility to live Wave 2: PRE_OPEN(next_open(A))."""
         return QueryClock.pre_open(self._next_cn_trading_day(ann_date))

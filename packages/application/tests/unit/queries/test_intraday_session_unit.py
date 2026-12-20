@@ -58,7 +58,7 @@ def _seed_store(tmp_path: Path) -> ReferenceStore:
                 board="MAIN",
                 list_date=date(2001, 8, 27),
                 is_active=True,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             ),
             InstrumentMasterRow(
                 instrument_id=201,
@@ -70,7 +70,7 @@ def _seed_store(tmp_path: Path) -> ReferenceStore:
                 board="ETF",
                 list_date=date(2012, 5, 28),
                 is_active=True,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             ),
         ]
     )

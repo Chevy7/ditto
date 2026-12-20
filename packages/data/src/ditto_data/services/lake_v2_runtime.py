@@ -51,6 +51,7 @@ from ditto_data.quality.eltdx_market_sample_audit import (
 )
 from ditto_data.reference.store import ReferenceStore
 from ditto_data.services._lake_v2_extended_fetchers import (
+    TtmIncrementalOptions,
     fetch_cn_macro_series_range,
     fetch_equity_cyq_perf_dates,
     fetch_equity_daily_fuyao,
@@ -66,6 +67,7 @@ from ditto_data.services._lake_v2_extended_fetchers import (
 from ditto_data.services._lake_v2_fetchers import (
     CORE_CN_INDICES,
     ETF_DAILY_COALESCE_COLUMNS,
+    ShareFloatFetchOptions,
     build_equity_adj_refetcher,
     build_etf_adj_refetcher,
     fetch_corp_equity_pledge_weekly_dates,
@@ -744,7 +746,9 @@ def _build_tushare_wave_handlers(
                 catalog_store=catalog_store,
                 target_date=d,
                 lake_reader=lake_reader,
-                lookback_days=_FINANCIAL_WAVE_LOOKBACK_DAYS,
+                options=TtmIncrementalOptions(
+                    lookback_days=_FINANCIAL_WAVE_LOOKBACK_DAYS
+                ),
             ),
             partition_key="all",
         ),
@@ -859,7 +863,7 @@ def _build_tushare_wave_handlers(
                 catalog_store=catalog_store,
                 start_date=d - timedelta(days=_EVENT_WAVE_LOOKBACK_DAYS),
                 end_date=d,
-                by_ann_date=True,
+                options=ShareFloatFetchOptions(by_ann_date=True),
             ),
             partition_key="all",
         ),
@@ -1490,8 +1494,7 @@ def build_lake_v2_monthly_handlers(
                 catalog_store=catalog_store,
                 target_date=target_date,
                 lake_reader=lake_reader,
-                period_count=12,
-                rebuild_all=True,
+                options=TtmIncrementalOptions(period_count=12, rebuild_all=True),
             ),
             partition_key="all",
             catalog_store=catalog_store,
@@ -1906,7 +1909,7 @@ def _fetch_bootstrap_instruments(
                 is_active=str(row.get("status") or "L") == "L",
                 etf_category=str(row["etf_category"]),
                 settlement_cycle=int(row["settlement_cycle"]),
-                limit_pct=float(row["limit_pct"]),
+                price_limit_rate=float(row["price_limit_rate"]),
                 nav_lag_days=int(row["nav_lag_days"]),
             )
         )
@@ -2226,7 +2229,7 @@ def _fetch_share_float_bootstrap(
         catalog_store=catalog_store,
         start_date=full_start,
         end_date=full_end,
-        max_ann_date=full_end,
+        options=ShareFloatFetchOptions(max_ann_date=full_end),
     )
     future_start = full_end + timedelta(days=1)
     future_end = full_end + timedelta(days=365)
@@ -2236,8 +2239,7 @@ def _fetch_share_float_bootstrap(
         catalog_store=catalog_store,
         start_date=future_start,
         end_date=future_end,
-        chunk_days=30,
-        max_ann_date=full_end,
+        options=ShareFloatFetchOptions(chunk_days=30, max_ann_date=full_end),
     )
     parts = [df for df in (hist, upcoming) if not df.is_empty()]
     if not parts:
@@ -2267,12 +2269,25 @@ def _holder_number_lookback_days(
     return max(14, gap + 7)
 
 
-def _fetch_basis_bootstrap(  # noqa: PLR0913 — explicit bootstrap accumulator params
+@dataclass(frozen=True, slots=True)
+class _IndexBootstrapState:
+    acc_index_by_year: Mapping[int, pl.DataFrame]
+    fetched_index_years: set[int]
+    expected_years: Sequence[int]
+
+
+@dataclass(frozen=True, slots=True)
+class _FinBootstrapState:
+    acc_fin_raw_by_year: Mapping[int, pl.DataFrame]
+    acc_fina_ind_by_year: Mapping[int, pl.DataFrame]
+    fetched_fin_years: set[int]
+    expected_years: Sequence[int]
+
+
+def _fetch_basis_bootstrap(
     *,
     source_settings: DataSourceSettings,
-    acc_index_by_year: Mapping[int, pl.DataFrame],
-    fetched_index_years: set[int],
-    expected_years: Sequence[int],
+    index_state: _IndexBootstrapState,
     lake_reader: LakePartitionReader | None,
     date_range: tuple[date, date],
     reference_store: ReferenceReaderPort | None = None,
@@ -2285,9 +2300,9 @@ def _fetch_basis_bootstrap(  # noqa: PLR0913 — explicit bootstrap accumulator 
     ):
         spot = _load_bootstrap_index_spot(
             client=client,
-            acc_index_by_year=acc_index_by_year,
-            fetched_index_years=fetched_index_years,
-            expected_years=expected_years,
+            acc_index_by_year=index_state.acc_index_by_year,
+            fetched_index_years=index_state.fetched_index_years,
+            expected_years=index_state.expected_years,
             lake_reader=lake_reader,
         )
         return _call_fetch_index_futures_basis(
@@ -2300,24 +2315,27 @@ def _fetch_basis_bootstrap(  # noqa: PLR0913 — explicit bootstrap accumulator 
         )
 
 
-def _fetch_ttm_bootstrap(  # noqa: PLR0913 — explicit bootstrap accumulator params
+def _fetch_ttm_bootstrap(
     *,
     reference_store: ReferenceReaderPort,
     catalog_store: LakeCatalogStore,
     source_settings: DataSourceSettings,
-    acc_fin_raw_by_year: Mapping[int, pl.DataFrame],
-    acc_fina_ind_by_year: Mapping[int, pl.DataFrame],
-    fetched_fin_years: set[int],
-    expected_years: Sequence[int],
+    fin_state: _FinBootstrapState,
     lake_reader: LakePartitionReader | None,
 ) -> pl.DataFrame:
     raw_frames: list[pl.DataFrame] = [
-        frame for frame in acc_fin_raw_by_year.values() if not frame.is_empty()
+        frame
+        for frame in fin_state.acc_fin_raw_by_year.values()
+        if not frame.is_empty()
     ]
     fina_frames: list[pl.DataFrame] = [
-        frame for frame in acc_fina_ind_by_year.values() if not frame.is_empty()
+        frame
+        for frame in fin_state.acc_fina_ind_by_year.values()
+        if not frame.is_empty()
     ]
-    missing_years = [y for y in expected_years if y not in fetched_fin_years]
+    missing_years = [
+        y for y in fin_state.expected_years if y not in fin_state.fetched_fin_years
+    ]
     reloaded_years: list[int] = []
     unfetched_years: list[int] = []
     available_parts = (
@@ -2506,9 +2524,11 @@ def _build_bootstrap_dispatch(
         "fut_index_basis_daily": lambda _y: (
             _fetch_basis_bootstrap(
                 source_settings=source_settings,
-                acc_index_by_year=acc_index_by_year,
-                fetched_index_years=fetched_index_years,
-                expected_years=expected_years,
+                index_state=_IndexBootstrapState(
+                    acc_index_by_year=acc_index_by_year,
+                    fetched_index_years=fetched_index_years,
+                    expected_years=expected_years,
+                ),
                 lake_reader=_reader(),
                 date_range=bounds,
                 reference_store=reference_store,
@@ -2527,10 +2547,12 @@ def _build_bootstrap_dispatch(
             reference_store=reference_store,
             catalog_store=catalog_store,
             source_settings=source_settings,
-            acc_fin_raw_by_year=acc_fin_raw_by_year,
-            acc_fina_ind_by_year=acc_fina_ind_by_year,
-            fetched_fin_years=fetched_fin_years,
-            expected_years=list(range(max(2007, start_year - 2), end_year + 1)),
+            fin_state=_FinBootstrapState(
+                acc_fin_raw_by_year=acc_fin_raw_by_year,
+                acc_fina_ind_by_year=acc_fina_ind_by_year,
+                fetched_fin_years=fetched_fin_years,
+                expected_years=list(range(max(2007, start_year - 2), end_year + 1)),
+            ),
             lake_reader=_reader(),
         ),
         "fin_earnings_events": lambda _y: _ts(
@@ -2702,18 +2724,18 @@ def _build_bootstrap_dispatch(
     }
 
 
-def build_lake_v2_bootstrap_fetchers(  # noqa: PLR0913 — explicit split store/year builder params
+def build_lake_v2_bootstrap_fetchers(
     *,
     reference_store: ReferenceStore,
     catalog_store: LakeCatalogStore,
     cn_bond_provider: CnBondYieldProvider,
     source_settings: DataSourceSettings,
-    start_year: int,
-    end_year: int,
+    year_range: tuple[int, int],
     dataset_keys: Sequence[str] | None = None,
     lake_reader: LakePartitionReader | None = None,
 ) -> LakeV2BootstrapFetchers:
     """Build live bootstrap fetchers for calendar, instruments, and core datasets."""
+    start_year, end_year = year_range
     if not source_settings.tushare_token:
         msg = "Live bootstrap requires a configured Tushare token"
         raise ValueError(msg)

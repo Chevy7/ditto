@@ -18,6 +18,7 @@ from ditto_data.services.lake_v2_runtime import (
     _fetch_bootstrap_instruments,
     _fetch_fred_bootstrap_range,
     _fetch_ttm_bootstrap,
+    _FinBootstrapState,
     _load_bootstrap_index_spot,
     _resolve_bootstrap_lake_reader,
     build_lake_v2_bootstrap_fetchers,
@@ -333,10 +334,12 @@ class TestLakeV2RuntimeCoverage:
             reference_store=ref_store,
             catalog_store=catalog_store,
             source_settings=settings,
-            acc_fin_raw_by_year={},
-            acc_fina_ind_by_year={},
-            fetched_fin_years=set(),
-            expected_years=(2025,),
+            fin_state=_FinBootstrapState(
+                acc_fin_raw_by_year={},
+                acc_fina_ind_by_year={},
+                fetched_fin_years=set(),
+                expected_years=(2025,),
+            ),
             lake_reader=None,
         ).is_empty()
 
@@ -391,10 +394,12 @@ class TestLakeV2RuntimeCoverage:
             reference_store=ref_store,
             catalog_store=catalog_store,
             source_settings=settings,
-            acc_fin_raw_by_year={},
-            acc_fina_ind_by_year={},
-            fetched_fin_years=set(),
-            expected_years=(2023, 2024, 2025),
+            fin_state=_FinBootstrapState(
+                acc_fin_raw_by_year={},
+                acc_fina_ind_by_year={},
+                fetched_fin_years=set(),
+                expected_years=(2023, 2024, 2025),
+            ),
             lake_reader=reader,
         )
         assert ttm.height == 1
@@ -481,8 +486,7 @@ class TestLakeV2RuntimeCoverage:
             catalog_store=catalog_store,
             cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
             source_settings=settings,
-            start_year=2024,
-            end_year=2025,
+            year_range=(2024, 2025),
             dataset_keys=("idx_bars_daily", "fin_statements_pit", "eq_bars_daily"),
         )
         assert fetchers.dataset_keys == (

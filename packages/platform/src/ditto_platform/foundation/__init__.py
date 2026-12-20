@@ -25,6 +25,7 @@ from ditto_platform.foundation.config import (
 from ditto_platform.foundation.config.providers import DataRootInitProvider
 from ditto_platform.foundation.db import (
     DEFAULT_STATE_SQLITE_BUDGET_BYTES,
+    LegacyCompatDatabase,
     SQLiteDbHandle,
     SQLiteMigration,
     SQLiteMigrationError,
@@ -32,11 +33,13 @@ from ditto_platform.foundation.db import (
     SQLitePool,
     SQLiteSizeBudgetStatus,
     WorkstationDatabase,
+    format_utc_iso,
     open_sqlite_path,
     read_sqlite_user_version,
     run_sqlite_migrations,
     split_sql_statements,
     sqlite_sidecar_bytes,
+    utc_iso_now,
 )
 from ditto_platform.foundation.json_types import (
     JsonDict,
@@ -113,6 +116,7 @@ __all__ = [
     "JsonDict",
     "JsonPrimitive",
     "JsonValue",
+    "LegacyCompatDatabase",
     "LockAcquisitionError",
     "MergeResult",
     "Metrics",
@@ -146,6 +150,7 @@ __all__ = [
     "atomic_write",
     "compute_checksum",
     "file_md5",
+    "format_utc_iso",
     "get_environment",
     "get_recorded_metrics",
     "get_recorded_spans",
@@ -169,5 +174,6 @@ __all__ = [
     "split_sql_statements",
     "sqlite_sidecar_bytes",
     "traced",
+    "utc_iso_now",
     "writer_unique_tmp",
 ]

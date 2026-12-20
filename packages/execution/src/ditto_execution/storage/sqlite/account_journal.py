@@ -19,7 +19,7 @@ from uuid import uuid4
 
 import orjson
 from ditto_kernel.identity import InstrumentId
-from ditto_platform.foundation import SQLiteClient, SQLitePool
+from ditto_platform.foundation import SQLiteClient, SQLitePool, format_utc_iso
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEvent,
@@ -35,6 +35,7 @@ from ditto_portfolio.account_ledger import (
     ledger_hash_from_event_hashes,
 )
 
+from ditto_execution._schema import LEDGER_DDL
 from ditto_execution.errors import ExecutionError
 
 __all__ = [
@@ -53,80 +54,63 @@ class AccountJournalIntegrityError(ExecutionError):
     """Persisted account-journal data failed validation."""
 
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS account_journal_accounts (
-    account_id TEXT PRIMARY KEY,
-    account_kind TEXT NOT NULL,
-    account_name TEXT NOT NULL,
-    opened_at TEXT NOT NULL,
-    currency TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS account_journal_events (
-    event_seq INTEGER PRIMARY KEY AUTOINCREMENT,
-    event_id TEXT NOT NULL UNIQUE,
-    account_id TEXT NOT NULL,
-    idempotency_key TEXT NOT NULL,
-    event_hash TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
-    FOREIGN KEY (account_id) REFERENCES account_journal_accounts(account_id),
-    UNIQUE (account_id, idempotency_key)
-);
-
-CREATE INDEX IF NOT EXISTS ix_account_journal_events_account_seq
-    ON account_journal_events(account_id, event_seq);
-"""
-
-ACCOUNT_JOURNAL_DDL = _SCHEMA
+ACCOUNT_JOURNAL_DDL = LEDGER_DDL
 
 _INSERT_ACCOUNT = """
-INSERT INTO account_journal_accounts
+INSERT INTO ledger_accounts
     (account_id, account_kind, account_name, opened_at, currency)
 VALUES (?, ?, ?, ?, ?)
 """
 
 _SELECT_ACCOUNT = """
 SELECT account_id, account_kind, account_name, opened_at, currency
-FROM account_journal_accounts
+FROM ledger_accounts
 WHERE account_id = ?
 """
 
 _LIST_ACCOUNTS = """
 SELECT account_id, account_kind, account_name, opened_at, currency
-FROM account_journal_accounts
+FROM ledger_accounts
 ORDER BY account_id ASC
 """
 
 _INSERT_EVENT = """
-INSERT INTO account_journal_events
+INSERT INTO ledger_events
     (event_id, account_id, idempotency_key, event_hash, payload_json)
 VALUES (?, ?, ?, ?, ?)
 """
 
 _SELECT_EVENT = """
 SELECT payload_json
-FROM account_journal_events
+FROM ledger_events
 WHERE account_id = ? AND event_id = ?
 """
 
 _SELECT_IDEMPOTENCY = """
 SELECT payload_json
-FROM account_journal_events
+FROM ledger_events
 WHERE account_id = ? AND idempotency_key = ?
 """
 
 _LIST_EVENTS = """
 SELECT payload_json
-FROM account_journal_events
+FROM ledger_events
 WHERE account_id = ?
 ORDER BY event_seq ASC
 """
 
 _LIST_EVENT_HASHES = """
 SELECT event_hash
-FROM account_journal_events
+FROM ledger_events
 WHERE account_id = ?
 ORDER BY event_seq ASC
+"""
+
+_HAS_LATER_TRADE_DATE = """
+SELECT 1
+FROM ledger_events
+WHERE account_id = ? AND trade_date > ?
+LIMIT 1
 """
 
 
@@ -150,7 +134,7 @@ class SqliteAccountEventJournal(AbstractContextManager["SqliteAccountEventJourna
             client = database
         if ensure_schema:
             connection = client.conn
-            connection.executescript(_SCHEMA)
+            connection.executescript(LEDGER_DDL)
             connection.commit()
         self._client = client
         self._owned_pool = owned_pool
@@ -182,7 +166,7 @@ class SqliteAccountEventJournal(AbstractContextManager["SqliteAccountEventJourna
                     account.account_id,
                     account.kind.value,
                     account.name,
-                    account.opened_at.isoformat(),
+                    format_utc_iso(account.opened_at),
                     account.currency,
                 ),
             )
@@ -215,7 +199,7 @@ class SqliteAccountEventJournal(AbstractContextManager["SqliteAccountEventJourna
         if existing is None:
             raise AccountJournalConflictError(f"account not found: {account_id}")
         self._db.execute(
-            "UPDATE account_journal_accounts SET account_name = ? WHERE account_id = ?",
+            "UPDATE ledger_accounts SET account_name = ? WHERE account_id = ?",
             (cleaned, account_id),
         )
         self._db.commit()
@@ -297,14 +281,11 @@ class SqliteAccountEventJournal(AbstractContextManager["SqliteAccountEventJourna
         account_id: str,
         event: AccountEvent,
     ) -> bool:
-        # ponytail: full-stream payload scan per append; fine at workstation
-        # scale, index trade_date in the journal if streams grow large.
-        for row in self._db.execute(_LIST_EVENTS, (account_id,)):
-            payload = orjson.loads(row[0])
-            trade_date = payload.get("trade_date")
-            if isinstance(trade_date, str) and trade_date > event.trade_date:
-                return True
-        return False
+        row = self._db.execute(
+            _HAS_LATER_TRADE_DATE,
+            (account_id, event.trade_date),
+        ).fetchone()
+        return row is not None
 
     def append_many(
         self,

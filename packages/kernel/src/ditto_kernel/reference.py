@@ -21,7 +21,7 @@ class InstrumentMasterRow:
     ts_code: str
     ticker: str
     name: str
-    asset_class: Literal["stock", "etf", "index", "futures"]
+    asset_class: Literal["stock", "etf", "cb", "index", "futures", "repo"]
     exchange: str
     board: str | None = None
     list_date: date | None = None
@@ -29,7 +29,7 @@ class InstrumentMasterRow:
     is_active: bool = True
     etf_category: str | None = None
     settlement_cycle: int | None = None
-    limit_pct: float | None = None
+    price_limit_rate: float | None = None
     nav_lag_days: int | None = None
 
 

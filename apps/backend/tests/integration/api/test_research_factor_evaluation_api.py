@@ -27,6 +27,9 @@ from ditto_application.queries.factor_evaluation_runs import (
 from ditto_apps.api.routes.research_factor_evaluation_routes import router
 from ditto_apps.middleware import configure_exception_handlers
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
+from ditto_apps.registry.infra.workstation_storage import (
+    initialize_legacy_compat_storage,
+)
 from ditto_features.models.derived import (
     DerivedSpecRecord,
     DerivedVersionRecord,
@@ -142,8 +145,10 @@ def evaluation_runtime(
     monkeypatch.setenv("ENVIRONMENT", "testing")
     root = tmp_path / "state"
     create_fresh_runtime(root)
-    sqlite_path = root / "workstation" / "workstation.sqlite"
+    sqlite_path = root / "runtime" / "_legacy_pre219_compat.sqlite"
+    sqlite_path.parent.mkdir(parents=True, exist_ok=True)
     pool = SQLitePool(str(sqlite_path))
+    initialize_legacy_compat_storage(pool)
     client = SQLiteClient(pool)
     catalog = DerivedCatalogService(
         catalog_reader=SQLiteDerivedCatalogReader(client),

@@ -46,7 +46,7 @@ def test_fresh_runtime_creates_all_isolated_current_schemas(tmp_path: Path) -> N
             )
         }
     assert {
-        "account_journal_events",
+        "ledger_events",
         "execution_audit",
         "paper_sessions",
     } <= tables

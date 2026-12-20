@@ -343,16 +343,16 @@ def _store_state(root: Path) -> tuple[tuple[str, ...], ...]:
         table_rows(ws_db, "SELECT * FROM paper_sessions"),
         table_rows(
             ws_db,
-            "SELECT event_id FROM account_journal_events",
+            "SELECT event_id FROM ledger_events",
         ),
         table_rows(
             ws_db,
-            "SELECT account_id FROM account_journal_accounts",
+            "SELECT account_id FROM ledger_accounts",
         ),
     )
     metadata = table_rows(
         ws_db,
-        "SELECT artifact_id, status FROM strategy_artifact",
+        "SELECT artifact_id, status FROM backtest_artifacts",
     )
     return (*trading, metadata, payload_files(root / "payloads"))
 

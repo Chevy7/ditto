@@ -83,7 +83,7 @@ def _seed_n4cd_lake(
                 board="MAIN",
                 list_date=date(2020, 1, 1),
                 is_active=True,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             )
             for i in range(1, n_stocks + 1)
         ]

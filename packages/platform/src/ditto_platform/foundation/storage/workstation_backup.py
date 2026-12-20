@@ -65,6 +65,7 @@ __all__ = [
     "BackupProfile",
     "DatabaseBackupEntry",
     "WorkstationBackupError",
+    "WorkstationBackupLayout",
     "WorkstationBackupPolicy",
     "WorkstationBackupReceipt",
     "WorkstationBackupService",
@@ -121,6 +122,14 @@ class WorkstationRestoreLockError(WorkstationBackupError):
 
 type DiskUsageFn = Callable[[Path], Any]
 type AlertCallback = Callable[[str, str], object]
+
+
+@dataclass(frozen=True, slots=True)
+class WorkstationBackupLayout:
+    """Explicit state/lake root layout for workstation backup & restore."""
+
+    state_root: Path
+    lake_root: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -400,12 +409,11 @@ def latest_workstation_backup_receipt(
 class WorkstationBackupService:
     """Tiered workstation hot-backup and fail-closed restore coordinator."""
 
-    def __init__(  # noqa: PLR0913 — explicit split state/lake/policy/alert backup hooks
+    def __init__(
         self,
-        state_root: Path,
+        state_root: Path | WorkstationBackupLayout,
         *,
         backup_dir: Path | None = None,
-        lake_root: Path | None = None,
         policy: WorkstationBackupPolicy | None = None,
         db_paths: Mapping[WorkstationDbName, Path] | None = None,
         disk_usage_fn: DiskUsageFn | None = None,
@@ -413,10 +421,16 @@ class WorkstationBackupService:
         on_failure_alert: AlertCallback | None = None,
     ) -> None:
         cfg = policy or WorkstationBackupPolicy()
-        self._state_root = state_root.expanduser().resolve(strict=False)
+        if isinstance(state_root, WorkstationBackupLayout):
+            resolved_state_root = state_root.state_root
+            resolved_lake_root = state_root.lake_root
+        else:
+            resolved_state_root = state_root
+            resolved_lake_root = None
+        self._state_root = resolved_state_root.expanduser().resolve(strict=False)
         self._lake_root = (
-            lake_root.expanduser().resolve(strict=False)
-            if lake_root is not None
+            resolved_lake_root.expanduser().resolve(strict=False)
+            if resolved_lake_root is not None
             else self._state_root / "lake"
         )
         self._db_paths: dict[WorkstationDbName, Path] = {

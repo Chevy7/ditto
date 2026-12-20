@@ -201,7 +201,7 @@ def _seed_lake_from_provider(
                 is_active=delist_raw is None,
                 etf_category="broad_index" if cls == "etf" else None,
                 settlement_cycle=1 if cls == "etf" else None,
-                limit_pct=0.10 if cls == "etf" else None,
+                price_limit_rate=0.10 if cls == "etf" else None,
             )
         )
     fx.reference_store.upsert_instruments(master_rows)

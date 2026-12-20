@@ -496,7 +496,6 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
         plan_store=plan_store,
         screener_store=screener_store,
         signal_store=signal_store,
-        reference_store=ref_store,
         catalog_store=cat_store,
         lake_query=lake_query,
         clock_fn=lambda: _NOW,
@@ -513,7 +512,6 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
         math_port=math_adapter,
         factor_lab=factor_lab,
         lake_query=lake_query,
-        reference_store=ref_store,
         catalog_store=cat_store,
         clock_fn=lambda: _NOW,
     )

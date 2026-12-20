@@ -8,48 +8,28 @@ import sqlite3
 import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
-from datetime import UTC, date, datetime
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
-from typing import Final, Literal, cast
+from typing import Literal, cast
 
 import orjson
 from ditto_platform.foundation.db.sqlite_handle import open_sqlite_path
 from ditto_platform.foundation.db.sqlite_pool import SQLitePool
+from ditto_platform.foundation.db.workstation import utc_iso_now
 from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
 
 from ditto_execution.signal_vetoes import SignalVetoInput, SignalVetoRow
+from ditto_execution.storage.sqlite.schema import SIGNAL_VETOES_DDL
 
 __all__ = [
     "SIGNAL_VETOES_DDL",
     "SQLiteSignalVetoStore",
 ]
 
-SIGNAL_VETOES_DDL: Final[str] = """
-CREATE TABLE IF NOT EXISTS signal_vetoes (
-    veto_id TEXT PRIMARY KEY,
-    signal_id TEXT NOT NULL,
-    strategy_id TEXT NOT NULL,
-    signal_date TEXT NOT NULL,
-    instrument_id INTEGER NOT NULL,
-    ts_code TEXT NOT NULL DEFAULT '',
-    direction TEXT NOT NULL CHECK (direction IN ('buy', 'sell')),
-    signal_weight REAL NOT NULL CHECK (signal_weight >= 0.0),
-    reference_price REAL NOT NULL CHECK (reference_price > 0.0),
-    veto_reason_code TEXT NOT NULL,
-    veto_tags_json TEXT NOT NULL DEFAULT '[]',
-    note TEXT NOT NULL DEFAULT '',
-    account_id TEXT,
-    created_at TEXT NOT NULL,
-    UNIQUE (signal_id, instrument_id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_signal_vetoes_date
-    ON signal_vetoes (signal_date DESC, strategy_id);
-"""
-
 
 def _now_iso() -> str:
-    return datetime.now(UTC).isoformat()
+    return utc_iso_now()
 
 
 def _row_to_signal_veto(row: sqlite3.Row) -> SignalVetoRow:
@@ -60,13 +40,13 @@ def _row_to_signal_veto(row: sqlite3.Row) -> SignalVetoRow:
         strategy_id=str(row["strategy_id"]),
         signal_date=date.fromisoformat(str(row["signal_date"])),
         instrument_id=int(row["instrument_id"]),
-        ts_code=str(row["ts_code"]),
+        ts_code=str(row["ticker"]),
         direction=cast(Literal["buy", "sell"], str(row["direction"])),
         signal_weight=float(row["signal_weight"]),
-        reference_price=float(row["reference_price"]),
+        reference_price=float(Decimal(str(row["reference_price"]))),
         veto_reason_code=str(row["veto_reason_code"]),
         veto_tags=tuple(str(t) for t in raw_tags),
-        note=str(row["note"]),
+        note=str(row["note"]) if row["note"] is not None else "",
         account_id=str(row["account_id"]) if row["account_id"] is not None else None,
         created_at=str(row["created_at"]),
     )
@@ -150,18 +130,21 @@ class SQLiteSignalVetoStore:
         )
         now = _now_iso()
         tags_json = orjson.dumps(list(clean_tags)).decode("utf-8")
+        ticker = veto.ts_code.strip() or f"UNKNOWN:{int(veto.instrument_id)}"
+        price_text = format(Decimal(str(veto.reference_price)), "f")
+        note_val = veto.note.strip() or None
         with self._write_transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO signal_vetoes (
                     veto_id, signal_id, strategy_id, signal_date, instrument_id,
-                    ts_code, direction, signal_weight, reference_price,
+                    ticker, direction, signal_weight, reference_price,
                     veto_reason_code, veto_tags_json, note, account_id, created_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(signal_id, instrument_id) DO UPDATE SET
                     strategy_id = excluded.strategy_id,
                     signal_date = excluded.signal_date,
-                    ts_code = excluded.ts_code,
+                    ticker = excluded.ticker,
                     direction = excluded.direction,
                     signal_weight = excluded.signal_weight,
                     reference_price = excluded.reference_price,
@@ -176,13 +159,13 @@ class SQLiteSignalVetoStore:
                     strategy_id,
                     veto.signal_date.isoformat(),
                     int(veto.instrument_id),
-                    veto.ts_code.strip(),
+                    ticker,
                     veto.direction,
                     float(veto.signal_weight),
-                    float(veto.reference_price),
+                    price_text,
                     reason_code,
                     tags_json,
-                    veto.note.strip(),
+                    note_val,
                     veto.account_id.strip() if veto.account_id else None,
                     now,
                 ),
@@ -190,7 +173,7 @@ class SQLiteSignalVetoStore:
             stored = conn.execute(
                 """
                 SELECT veto_id, signal_id, strategy_id, signal_date, instrument_id,
-                       ts_code, direction, signal_weight, reference_price,
+                       ticker, direction, signal_weight, reference_price,
                        veto_reason_code, veto_tags_json, note, account_id, created_at
                 FROM signal_vetoes
                 WHERE signal_id = ? AND instrument_id = ?
@@ -219,7 +202,7 @@ class SQLiteSignalVetoStore:
             rows = conn.execute(
                 """
                 SELECT veto_id, signal_id, strategy_id, signal_date, instrument_id,
-                       ts_code, direction, signal_weight, reference_price,
+                       ticker, direction, signal_weight, reference_price,
                        veto_reason_code, veto_tags_json, note, account_id, created_at
                 FROM signal_vetoes
                 WHERE (? IS NULL OR signal_date >= ?)

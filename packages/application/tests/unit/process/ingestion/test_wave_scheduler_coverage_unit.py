@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 import polars as pl
 from ditto_application.processes.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
+    WaveSchedulerHooks,
     WaveTaskPayload,
 )
 from ditto_data.catalog.lake_catalog_store import IngestionRunInput
@@ -280,8 +281,7 @@ def test_wave_retry_callbacks_backup_failure_dq_gate_error_and_date_range(
                 partition_key=str(d.year),
             )
         },
-        dq_gate=blocking_gate,
-    )
+    ).with_hooks(WaveSchedulerHooks(dq_gate=blocking_gate))
     dq_out = sched_dq.run_single_dataset("eq_bars_daily", target_date=date(2026, 5, 5))
     assert dq_out.status == "failed"
     assert dq_out.error_message is not None

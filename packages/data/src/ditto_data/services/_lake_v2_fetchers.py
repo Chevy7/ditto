@@ -77,6 +77,7 @@ __all__ = [
     "CORE_INDEX_VALUATION_CODES",
     "ETF_DAILY_COALESCE_COLUMNS",
     "SW_DAILY_AVAILABLE_FROM",
+    "ShareFloatFetchOptions",
     "assert_exchange_coverage",
     "build_equity_adj_refetcher",
     "build_etf_adj_refetcher",
@@ -202,7 +203,7 @@ def _instrument_lookup_df(
         "delist_date": pl.Date,
         "etf_category": pl.String,
         "settlement_cycle": pl.Int64,
-        "limit_pct": pl.Float64,
+        "price_limit_rate": pl.Float64,
         "nav_lag_days": pl.Int64,
     }
     if not rows:
@@ -217,7 +218,7 @@ def _instrument_lookup_df(
             "delist_date": [r.delist_date for r in rows],
             "etf_category": [r.etf_category for r in rows],
             "settlement_cycle": [r.settlement_cycle for r in rows],
-            "limit_pct": [r.limit_pct for r in rows],
+            "price_limit_rate": [r.price_limit_rate for r in rows],
             "nav_lag_days": [r.nav_lag_days for r in rows],
         },
         schema=schema,
@@ -2343,7 +2344,7 @@ def fetch_etf_daily_dates(
         "instrument_id",
         "etf_category",
         "settlement_cycle",
-        "limit_pct",
+        "price_limit_rate",
         "nav_lag_days",
     )
     if inst_df.is_empty():
@@ -2655,7 +2656,7 @@ def _normalize_etf_daily(
             _opt_float(with_avail, "fund_shares").alias("fund_shares"),
             pl.col("share_as_of_date").cast(pl.Date),
             pl.col("settlement_cycle").cast(pl.Int64).fill_null(1),
-            pl.col("limit_pct")
+            pl.col("price_limit_rate")
             .cast(pl.Float64)
             .fill_null(0.10)
             .alias("price_limit_rate"),
@@ -4412,16 +4413,23 @@ def _collect_share_float_raw(
     )
 
 
-def fetch_smart_share_float_range(  # noqa: PLR0913 — explicit split store/chunk fetcher params
+@dataclass(frozen=True, slots=True)
+class ShareFloatFetchOptions:
+    """Chunking and announcement-date filter options for share-unlock fetches."""
+
+    by_ann_date: bool = False
+    chunk_days: int = 1
+    max_ann_date: date | None = None
+
+
+def fetch_smart_share_float_range(
     *,
     client: TushareClient,
     reference_store: ReferenceReaderPort,
     catalog_store: LakeCatalogStore | None = None,
     start_date: date,
     end_date: date,
-    by_ann_date: bool = False,
-    chunk_days: int = 1,
-    max_ann_date: date | None = None,
+    options: ShareFloatFetchOptions | None = None,
 ) -> pl.DataFrame:
     """
     Fetch unlock events over ``[start_date, end_date]`` with cap bisection & scaling.
@@ -4435,6 +4443,7 @@ def fetch_smart_share_float_range(  # noqa: PLR0913 — explicit split store/chu
     - Same-PK split rows on ``(instrument_id, ann_date, float_date, holder_name,
       share_type)`` are aggregated by summing ``float_share`` and ``float_ratio``.
     """
+    opts = options or ShareFloatFetchOptions()
     inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
@@ -4445,8 +4454,8 @@ def fetch_smart_share_float_range(  # noqa: PLR0913 — explicit split store/chu
         catalog_store=catalog_store,
         start_date=start_date,
         end_date=end_date,
-        by_ann_date=by_ann_date,
-        chunk_days=chunk_days,
+        by_ann_date=opts.by_ann_date,
+        chunk_days=opts.chunk_days,
     )
     if raw.is_empty():
         return empty_lake_frame("corp_share_unlock_events")
@@ -4460,8 +4469,8 @@ def fetch_smart_share_float_range(  # noqa: PLR0913 — explicit split store/chu
         inst_df=inst_df,
         dataset_key="corp_share_unlock_events",
     )
-    if max_ann_date is not None and not merged.is_empty():
-        merged = merged.filter(pl.col("ann_date") <= max_ann_date)
+    if opts.max_ann_date is not None and not merged.is_empty():
+        merged = merged.filter(pl.col("ann_date") <= opts.max_ann_date)
     if merged.is_empty():
         return empty_lake_frame("corp_share_unlock_events")
     shaped = merged.select(

@@ -92,8 +92,14 @@ class _StubDriftMath:
 
 
 class _StubLakeQuery:
-    def __init__(self, frames: dict[str, pl.DataFrame] | None = None) -> None:
+    def __init__(
+        self,
+        frames: dict[str, pl.DataFrame] | None = None,
+        *,
+        reference_store: object | None = None,
+    ) -> None:
         self._frames = frames or {}
+        self.reference_store = reference_store
 
     def query(
         self,
@@ -160,7 +166,7 @@ def _setup_stores(
                 board="MAIN",
                 list_date=date(2001, 8, 27),
                 is_active=True,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             )
         ]
     )
@@ -220,8 +226,7 @@ def test_drift_account_strategy_window_and_spec_resolution_errors(
         svc = LiveBacktestDriftQueryService(
             journal=journal,
             paper_store=paper_store,
-            lake_query=cast(LakeQueryService, _StubLakeQuery()),
-            reference_store=control,
+            lake_query=cast(LakeQueryService, _StubLakeQuery(reference_store=control)),
             catalog_store=cat_store,
             strategy_store=spec_store,
             drift_math=math_port,
@@ -513,7 +518,7 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
                 "is_suspended": [True, False, False],
             }
         )
-        lake = _StubLakeQuery({"eq_bars_daily": eq_df})
+        lake = _StubLakeQuery({"eq_bars_daily": eq_df}, reference_store=control)
 
         # Empty persisted NAV raises BACKTEST_RUN_NOT_FOUND
         empty_bt = _StubBacktestQuery(nav_rows=[], trades=[])
@@ -522,7 +527,6 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
             journal=journal,
             paper_store=paper_store,
             lake_query=cast(LakeQueryService, lake),
-            reference_store=control,
             catalog_store=cat_store,
             strategy_store=spec_store,
             drift_math=math_port,
@@ -575,7 +579,6 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
             journal=journal,
             paper_store=paper_store,
             lake_query=cast(LakeQueryService, lake),
-            reference_store=control,
             catalog_store=cat_store,
             strategy_store=spec_store,
             drift_math=math_port,
@@ -606,7 +609,6 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
             journal=journal,
             paper_store=paper_store,
             lake_query=cast(LakeQueryService, lake),
-            reference_store=control,
             catalog_store=cat_store,
             strategy_store=spec_store,
             drift_math=math_port,

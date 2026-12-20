@@ -121,7 +121,7 @@ def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
                 is_active=True,
                 etf_category="broad_equity",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=0,
             ),
             InstrumentMasterRow(
@@ -137,7 +137,7 @@ def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
                 is_active=True,
                 etf_category="broad_equity",
                 settlement_cycle=1,
-                limit_pct=0.20,
+                price_limit_rate=0.20,
                 nav_lag_days=0,
             ),
         ]

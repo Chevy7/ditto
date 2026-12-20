@@ -1,7 +1,11 @@
 """Features storage DI Provider — 衍生数据 SQLite 存储装配."""
 
 from dishka import Provider, Scope, alias, provide
-from ditto_platform.foundation import SQLiteClient, WorkstationDatabase
+from ditto_platform.foundation import (
+    LegacyCompatDatabase,
+    SQLiteClient,
+    WorkstationDatabase,
+)
 
 from ditto_features.custom_factors import (
     CustomFactorStorePort,
@@ -31,18 +35,18 @@ class FeaturesStorageProvider(Provider):
     @provide
     def derived_catalog_reader(
         self,
-        sqlite_client: SQLiteClient,
+        legacy_db: LegacyCompatDatabase,
     ) -> SQLiteDerivedCatalogReader:
-        """统一派生 catalog 读取器."""
-        return SQLiteDerivedCatalogReader(sqlite_client)
+        """Legacy derived catalog reader isolated from ``workstation.sqlite``."""
+        return SQLiteDerivedCatalogReader(SQLiteClient(legacy_db.pool))
 
     @provide
     def derived_catalog_writer(
         self,
-        sqlite_client: SQLiteClient,
+        legacy_db: LegacyCompatDatabase,
     ) -> SQLiteDerivedCatalogWriter:
-        """统一派生 catalog 写入器."""
-        return SQLiteDerivedCatalogWriter(sqlite_client)
+        """Legacy derived catalog writer isolated from ``workstation.sqlite``."""
+        return SQLiteDerivedCatalogWriter(SQLiteClient(legacy_db.pool))
 
     @provide
     def derived_catalog_service(
@@ -59,10 +63,10 @@ class FeaturesStorageProvider(Provider):
     @provide
     def factor_evaluation_run_store(
         self,
-        sqlite_client: SQLiteClient,
+        legacy_db: LegacyCompatDatabase,
     ) -> SQLiteFactorEvaluationRunStore:
-        """Provide append-only factor evaluation run persistence."""
-        store = SQLiteFactorEvaluationRunStore(sqlite_client)
+        """Legacy factor evaluation run store isolated from ``workstation.sqlite``."""
+        store = SQLiteFactorEvaluationRunStore(SQLiteClient(legacy_db.pool))
         store.init_schema()
         return store
 

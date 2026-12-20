@@ -36,7 +36,7 @@ def _setup_query(tmp_path: Path) -> tuple[ETFCandidateQuery, LakeV2Fixture, SQLi
                 is_active=True,
                 etf_category="A股宽基",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             ),
             InstrumentMasterRow(
                 instrument_id=2_000_002,
@@ -49,7 +49,7 @@ def _setup_query(tmp_path: Path) -> tuple[ETFCandidateQuery, LakeV2Fixture, SQLi
                 is_active=True,
                 etf_category="跨境股票",
                 settlement_cycle=0,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             ),
         ]
     )

@@ -58,7 +58,7 @@ def _setup_etf_app(
                 is_active=True,
                 etf_category="broad_equity",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             ),
             InstrumentMasterRow(
                 instrument_id=2000002,
@@ -71,7 +71,7 @@ def _setup_etf_app(
                 is_active=True,
                 etf_category="broad_equity",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             ),
             InstrumentMasterRow(
                 instrument_id=2000003,
@@ -84,7 +84,7 @@ def _setup_etf_app(
                 is_active=True,
                 etf_category="qdii",
                 settlement_cycle=0,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             ),
             InstrumentMasterRow(
                 instrument_id=2000004,
@@ -98,7 +98,7 @@ def _setup_etf_app(
                 is_active=False,
                 etf_category="broad_equity",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             ),
             InstrumentMasterRow(
                 instrument_id=2000005,
@@ -111,7 +111,7 @@ def _setup_etf_app(
                 is_active=True,
                 etf_category="broad_equity",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             ),
         ]
     )

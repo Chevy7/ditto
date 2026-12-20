@@ -122,7 +122,7 @@ def test_external_signal_protocol_enforces_schema_and_pit_fail_closed(
 ) -> None:
     days = _seed_minimal_lake(tmp_path)
     ws = open_research_workspace(tmp_path)
-    assert ws.reference_store.user_version() == 1
+    assert ws.reference_store.user_version() == 2
     assert ws.catalog_store.user_version() == 1
 
     # 1) Invalid schema / missing columns fail closed

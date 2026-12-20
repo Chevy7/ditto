@@ -44,6 +44,7 @@ from ditto_features.custom_factors import (
 from ditto_kernel.reference import ReferenceReaderPort
 from ditto_platform.foundation import WorkstationDatabase
 from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupLayout,
     WorkstationBackupService,
 )
 from ditto_portfolio.account_ledger import AccountEventJournalPort, AccountEventType
@@ -382,8 +383,10 @@ class AppLakeV2Provider(Provider):
     ) -> WorkstationBackupService:
         """Provide the single unified tiered workstation hot-backup service."""
         return WorkstationBackupService(
-            state_root=data_store_settings.resolved_state_root,
-            lake_root=data_store_settings.resolved_lake_root,
+            state_root=WorkstationBackupLayout(
+                state_root=data_store_settings.resolved_state_root,
+                lake_root=data_store_settings.resolved_lake_root,
+            ),
             db_paths={
                 "workstation": data_store_settings.resolved_workstation_sqlite_path,
                 "reference": reference_store.db_path,
@@ -990,11 +993,10 @@ class AppLakeV2Provider(Provider):
         )
 
     @provide
-    def review_cockpit_runtime_deps(  # noqa: PLR0913 — dishka 依赖注入聚合端口
+    def review_cockpit_runtime_deps(
         self,
         account_journal: AccountEventJournalPort,
         lake_query: LakeQueryService,
-        reference_store: ReferenceReaderPort,
         catalog_store: LakeCatalogStore,
         veto_store: SignalVetoStorePort,
         strategy_store: SQLiteStrategySpecV3Store,
@@ -1005,7 +1007,7 @@ class AppLakeV2Provider(Provider):
         return ReviewCockpitRuntimeDeps(
             journal=account_journal,
             lake_query=lake_query,
-            reference_store=reference_store,
+            reference_store=lake_query.reference_store,
             catalog_store=catalog_store,
             veto_store=veto_store,
             strategy_store=strategy_store,
@@ -1126,7 +1128,6 @@ class AppLakeV2Provider(Provider):
         plan_store: SignalExecutionPlanStorePort,
         screener_store: SQLiteScreenerV2Store,
         signal_store: SQLiteEodSignalV3Store,
-        reference_store: ReferenceReaderPort,
         catalog_store: LakeCatalogStore,
         lake_query: LakeQueryService,
     ) -> MarketWorkspaceService:
@@ -1136,7 +1137,6 @@ class AppLakeV2Provider(Provider):
             plan_store=plan_store,
             screener_store=screener_store,
             signal_store=signal_store,
-            reference_store=reference_store,
             catalog_store=catalog_store,
             lake_query=lake_query,
             clock_fn=lambda: datetime.now(UTC),
@@ -1156,7 +1156,6 @@ class AppLakeV2Provider(Provider):
         math_port: ResearchMathPort,
         factor_lab: FactorLabService,
         lake_query: LakeQueryService,
-        reference_store: ReferenceReaderPort,
         catalog_store: LakeCatalogStore,
         intraday_bar_loader: BlindReplayIntradayBarLoader | None,
     ) -> ResearchWorkspaceService:
@@ -1166,7 +1165,6 @@ class AppLakeV2Provider(Provider):
             math_port=math_port,
             factor_lab=factor_lab,
             lake_query=lake_query,
-            reference_store=reference_store,
             catalog_store=catalog_store,
             clock_fn=lambda: datetime.now(UTC),
             intraday_bar_loader=intraday_bar_loader,

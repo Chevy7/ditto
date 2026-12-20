@@ -77,6 +77,7 @@ from ditto_data.sources.source import DataSources
 from ditto_platform.foundation import (
     DataCache,
     Environment,
+    LegacyCompatDatabase,
     SQLitePool,
     WorkstationDatabase,
 )
@@ -162,6 +163,10 @@ class _TestWorkstationStorageProvider(Provider):
     @provide
     def workstation_database(self, sqlite_pool: SQLitePool) -> WorkstationDatabase:
         return WorkstationDatabase(sqlite_pool)
+
+    @provide
+    def legacy_compat_database(self, sqlite_pool: SQLitePool) -> LegacyCompatDatabase:
+        return LegacyCompatDatabase(sqlite_pool)
 
 
 def _sources_provider() -> Provider:

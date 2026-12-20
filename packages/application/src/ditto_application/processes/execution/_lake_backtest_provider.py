@@ -33,6 +33,10 @@ from ditto_execution.reality.ordinary_etf import etf_rule_history
 from ditto_execution.reality.price import round_to_tick
 from ditto_execution.rules import InMemoryRuleProvider
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.microstructure import (
+    normalize_board,
+    resolve_instrument_microstructure,
+)
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_kernel.trading import (
@@ -616,7 +620,7 @@ def _dated_etf_rules_from_master(
     iid = InstrumentId(row.instrument_id)
     mic = _EXCHANGE_TO_MIC.get(row.exchange, "XSHG")
     settlement_cycle = row.settlement_cycle if row.settlement_cycle is not None else 1
-    limit_pct = row.limit_pct if row.limit_pct is not None else 0.10
+    limit_pct = row.price_limit_rate if row.price_limit_rate is not None else 0.10
     list_str = row.list_date.isoformat() if row.list_date is not None else "2014-01-01"
     effective_from = min(max("2014-01-01", list_str), start)
     definition = InstrumentDefinition(
@@ -684,28 +688,35 @@ def _fallback_stock_rules(
 ) -> InstrumentRules:
     iid = InstrumentId(row.instrument_id)
     mic = _EXCHANGE_TO_MIC.get(row.exchange, "XSHG")
-    board = cash_stock_board("stock", row.exchange, row.ticker) or (
-        row.board.lower() if row.board else "main"
+    board = (
+        cash_stock_board("stock", row.exchange, row.ticker)
+        or normalize_board(row.board)
+        or "main"
     )
-    if board == "beijing":
+    micro = resolve_instrument_microstructure(
+        asset_class="stock",
+        board=board,
+        ticker=row.ticker,
+        exchange=row.exchange,
+    )
+    if micro.board == "bse":
         limit_pct = 0.30
-    elif board in {"star", "chinext"}:
+    elif micro.board in {"star", "chinext"}:
         limit_pct = 0.20
     elif is_st:
         limit_pct = 0.05
     else:
         limit_pct = 0.10
-    lot_size = 1 if board in {"star", "beijing"} else 100
     return (
         InstrumentDefinition(
             instrument_id=iid,
             asset_class="stock",
             exchange=mic,
             currency="CNY",
-            tick_size=0.01,
-            lot_size=lot_size,
-            multiplier=1.0,
-            board_segment=board,
+            tick_size=float(micro.price_increment),
+            lot_size=micro.buy_step_qty,
+            multiplier=float(micro.contract_multiplier),
+            board_segment=micro.board,
             lifecycle_state="normal",
             ipo_date=row.list_date.isoformat() if row.list_date else None,
             delisting_date=row.delist_date.isoformat() if row.delist_date else None,
@@ -713,14 +724,14 @@ def _fallback_stock_rules(
         TradingRuleSet(
             instrument_id=iid,
             as_of_date=effective_from,
-            settlement_cycle=1,
+            settlement_cycle=micro.settlement_days,
             fund_settlement_cycle=0,
             price_limit_pct=limit_pct,
             order_types_supported=("market", "limit", "market_on_close"),
             call_auction_sessions=("09:15-09:25", "14:57-15:00"),
-            min_order_quantity=200 if board == "star" else 1,
-            max_limit_order_quantity=100_000 if board == "star" else 1_000_000,
-            max_market_order_quantity=50_000 if board == "star" else 1_000_000,
+            min_order_quantity=micro.min_buy_qty,
+            max_limit_order_quantity=100_000 if micro.board == "star" else 1_000_000,
+            max_market_order_quantity=50_000 if micro.board == "star" else 1_000_000,
         ),
         FeeSchedule(
             instrument_id=iid,
@@ -982,7 +993,7 @@ def _price_band_description(rules: InstrumentRules) -> str:
         )
     elif (
         trading.price_limit_pct is None
-        and definition.board_segment not in {"star", "beijing"}
+        and normalize_board(definition.board_segment) not in {"star", "bse"}
         and (definition.ipo_date or "") < registration
     ):
         band = "上市首日申报价格范围"

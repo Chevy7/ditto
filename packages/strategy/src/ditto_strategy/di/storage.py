@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dishka import Provider, Scope, alias, provide
-from ditto_platform.foundation import WorkstationDatabase
+from ditto_platform.foundation import LegacyCompatDatabase, WorkstationDatabase
 
 from ditto_strategy.contracts import StrategyCatalogReader
 from ditto_strategy.spec_v3.portfolio_store import (
@@ -60,20 +60,19 @@ class StrategyStorageProvider(Provider):
     @provide
     def strategy_spec_reader(
         self,
-        workstation_db: WorkstationDatabase,
+        legacy_db: LegacyCompatDatabase,
     ) -> SQLiteStrategySpecReader:
-        """提供策略规格读取器."""
-        return SQLiteStrategySpecReader(workstation_db.pool)
+        """Legacy v1 strategy spec reader isolated from ``workstation.sqlite``."""
+        return SQLiteStrategySpecReader(legacy_db.pool)
 
     @provide
     def strategy_spec_writer(
         self,
-        workstation_db: WorkstationDatabase,
+        legacy_db: LegacyCompatDatabase,
     ) -> SQLiteStrategySpecWriter:
-        """提供策略规格写入器（含 schema 初始化）."""
-        writer = SQLiteStrategySpecWriter(workstation_db.pool)
-        if not workstation_db.schema_initialized:
-            writer.init_schema()
+        """Legacy v1 strategy spec writer isolated from ``workstation.sqlite``."""
+        writer = SQLiteStrategySpecWriter(legacy_db.pool)
+        writer.init_schema()
         return writer
 
     @provide

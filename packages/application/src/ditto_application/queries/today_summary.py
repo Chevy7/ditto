@@ -337,7 +337,7 @@ def _to_decimal_price(value: float) -> Decimal:
 class TodaySummaryQueryService:
     """PIT-enforced Today v2 summary query service over Tier 1 lake + Tier 2 state."""
 
-    def __init__(  # noqa: PLR0913 — explicit split store/lake DI ports
+    def __init__(
         self,
         *,
         lake_query: LakeQueryService,
@@ -347,7 +347,6 @@ class TodaySummaryQueryService:
         strategy_run_store: _StrategyRunListPort | None = None,
         strategy_artifacts: StrategyArtifactService | None = None,
         strategy_catalog: StrategyCatalogReader | None = None,
-        exchange: str = "SSE",
     ) -> None:
         self._lake = lake_query
         self._reference_store = reference_store
@@ -356,7 +355,7 @@ class TodaySummaryQueryService:
         self._strategy_runs = strategy_run_store
         self._strategy_artifacts = strategy_artifacts
         self._strategy_catalog = strategy_catalog
-        self._exchange = exchange
+        self._exchange = lake_query.exchange
 
     def get_summary(
         self,

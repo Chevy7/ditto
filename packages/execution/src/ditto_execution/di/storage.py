@@ -6,53 +6,44 @@ import sqlite3
 
 from dishka import Provider, Scope, alias, provide
 from ditto_platform.foundation import (
+    LegacyCompatDatabase,
     SQLiteClient,
     WorkstationDatabase,
     split_sql_statements,
 )
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 
-from ditto_execution.audit import EXECUTION_AUDIT_DDL, ExecutionAuditService
+from ditto_execution.audit import ExecutionAuditService
 from ditto_execution.contracts import (
     BrokerEventDataPort,
     MarketWorkspaceStorePort,
     ResearchWorkspaceStorePort,
     SignalExecutionPlanStorePort,
 )
+from ditto_execution.di._legacy_v1_v3_ddl import (
+    LEGACY_EXECUTION_V1_DDL,
+    LEGACY_EXECUTION_V2_DDL,
+    LEGACY_EXECUTION_V3_DDL,
+)
 from ditto_execution.paper.session import PaperSessionStorePort
-from ditto_execution.paper.sqlite_store import (
-    PAPER_SESSION_DDL,
-    SqlitePaperSessionStore,
-)
+from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.signal_vetoes import SignalVetoStorePort
-from ditto_execution.storage.sqlite.account_journal import (
-    ACCOUNT_JOURNAL_DDL,
-    SqliteAccountEventJournal,
-)
+from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.broker_events import (
     BROKER_EVENTS_DDL,
     SqliteBrokerEventStore,
 )
-from ditto_execution.storage.sqlite.market_workspace import (
-    MARKET_WORKSPACE_DDL,
-    SqliteMarketWorkspaceStore,
-)
-from ditto_execution.storage.sqlite.reconciliation import (
-    REPAIR_WORKFLOW_DDL,
-    SQLiteRepairWorkflowStore,
-)
+from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
+from ditto_execution.storage.sqlite.reconciliation import SQLiteRepairWorkflowStore
 from ditto_execution.storage.sqlite.research_workspace import (
-    RESEARCH_WORKSPACE_DDL,
     SqliteResearchWorkspaceStore,
 )
-from ditto_execution.storage.sqlite.signal_plans import (
-    SIGNAL_EXECUTION_PLANS_DDL,
-    SqliteSignalExecutionPlanStore,
-)
-from ditto_execution.storage.sqlite.signal_vetoes import (
+from ditto_execution.storage.sqlite.schema import (
+    REPAIR_WORKFLOW_DDL,
     SIGNAL_VETOES_DDL,
-    SQLiteSignalVetoStore,
 )
+from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
+from ditto_execution.storage.sqlite.signal_vetoes import SQLiteSignalVetoStore
 
 __all__ = [
     "EXECUTION_V1_DDL",
@@ -69,15 +60,9 @@ _LEGACY_AUDIT_LINK_COLUMNS: tuple[tuple[str, str], ...] = (
     ("fill_id", "TEXT NULL"),
 )
 
-EXECUTION_V1_DDL = (
-    EXECUTION_AUDIT_DDL
-    + BROKER_EVENTS_DDL
-    + REPAIR_WORKFLOW_DDL
-    + ACCOUNT_JOURNAL_DDL
-    + PAPER_SESSION_DDL
-)
-EXECUTION_V2_DDL = SIGNAL_EXECUTION_PLANS_DDL
-EXECUTION_V3_DDL = MARKET_WORKSPACE_DDL + RESEARCH_WORKSPACE_DDL
+EXECUTION_V1_DDL = LEGACY_EXECUTION_V1_DDL
+EXECUTION_V2_DDL = LEGACY_EXECUTION_V2_DDL
+EXECUTION_V3_DDL = LEGACY_EXECUTION_V3_DDL
 
 
 def apply_execution_v1_migration(conn: sqlite3.Connection) -> None:
@@ -136,9 +121,7 @@ class ExecutionStorageProvider(Provider):
         """执行 execution 域 DDL（仅当未由 workstation.sqlite 迁移初始化时运行）。"""
         if database.schema_initialized:
             return
-        sqlite_client.executescript(
-            BROKER_EVENTS_DDL + REPAIR_WORKFLOW_DDL + SIGNAL_VETOES_DDL
-        )
+        sqlite_client.executescript(REPAIR_WORKFLOW_DDL + SIGNAL_VETOES_DDL)
         sqlite_client.commit()
 
     @provide
@@ -179,11 +162,13 @@ class ExecutionStorageProvider(Provider):
     @provide
     def broker_event_data_port(
         self,
-        sqlite_client: ExecutionSQLiteClient,
-        _schema_initialized: None,
+        legacy_db: LegacyCompatDatabase,
     ) -> BrokerEventDataPort:
-        """券商事件窄 Port."""
-        return SqliteBrokerEventStore(sqlite_client)
+        """Legacy broker event store isolated from ``workstation.sqlite``."""
+        client = SQLiteClient(legacy_db.pool)
+        client.executescript(BROKER_EVENTS_DDL)
+        client.commit()
+        return SqliteBrokerEventStore(client)
 
     @provide
     def signal_execution_plan_store(

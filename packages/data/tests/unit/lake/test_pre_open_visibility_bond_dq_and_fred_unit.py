@@ -61,7 +61,7 @@ def _seed_stores(tmp_path: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
                 is_active=True,
                 etf_category="broad_equity",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=0,
             ),
         ]
@@ -554,7 +554,7 @@ def test_etf_lagged_premium_excludes_same_day_nav_available_date_and_atomic_repl
                 is_active=True,
                 etf_category="qdii",
                 settlement_cycle=0,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=1,
             )
         ]

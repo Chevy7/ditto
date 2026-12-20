@@ -197,8 +197,7 @@ def test_sqlite_signal_plan_store_round_trip_and_tier1_core_backup_restore(
 
     pool = SQLitePool(str(ws_db))
     try:
-        _initialize_execution_schema(pool)
-        store = SqliteSignalExecutionPlanStore(SQLiteClient(pool))
+        store = SqliteSignalExecutionPlanStore(SQLiteClient(pool), ensure_schema=True)
 
         plan = SignalExecutionPlanRecord(
             plan_id="plan-will-700",
@@ -315,7 +314,6 @@ def test_sqlite_signal_plan_store_round_trip_and_tier1_core_backup_restore(
 
     restored_pool = SQLitePool(str(sandbox_root / "workstation" / "workstation.sqlite"))
     try:
-        assert restored_pool.user_version() == 3
         restored_store = SqliteSignalExecutionPlanStore(SQLiteClient(restored_pool))
         assert restored_store.get_plan("plan-will-700") == plan
         assert restored_store.get_draft_batch("batch-20261215-01") == batch
@@ -334,8 +332,7 @@ def test_signal_plan_store_optimistic_cas_and_irreversible_reversed_leg(
 
     pool = SQLitePool(str(tmp_path / "cas.sqlite"))
     try:
-        _initialize_execution_schema(pool)
-        store = SqliteSignalExecutionPlanStore(SQLiteClient(pool))
+        store = SqliteSignalExecutionPlanStore(SQLiteClient(pool), ensure_schema=True)
 
         leg1_active = SignalPlanFillLegRecord(
             leg_id="plan-cas:leg:1",

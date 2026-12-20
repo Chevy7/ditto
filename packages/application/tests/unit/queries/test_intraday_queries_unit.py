@@ -236,7 +236,7 @@ def _seed_lake_and_store(
                 asset_class="stock",
                 exchange="SZSE",
                 is_active=True,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             ),
             InstrumentMasterRow(
                 instrument_id=202,
@@ -246,7 +246,7 @@ def _seed_lake_and_store(
                 asset_class="etf",
                 exchange="SSE",
                 is_active=True,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             ),
         ]
     )

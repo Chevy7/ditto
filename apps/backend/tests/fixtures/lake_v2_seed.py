@@ -210,7 +210,7 @@ def register_fixture_instrument(
             if settlement_cycle is not None
             else (1 if asset == "etf" else None)
         ),
-        limit_pct=(
+        price_limit_rate=(
             limit_pct if limit_pct is not None else (0.10 if asset == "etf" else None)
         ),
         nav_lag_days=(
@@ -658,7 +658,9 @@ def _etf_master_maps(
         for row in etfs
     }
     limit_map = {
-        row.instrument_id: (row.limit_pct if row.limit_pct is not None else 0.10)
+        row.instrument_id: (
+            row.price_limit_rate if row.price_limit_rate is not None else 0.10
+        )
         for row in etfs
     }
     return cat_map, cycle_map, limit_map
@@ -1206,7 +1208,7 @@ def _apply_etf_reference(state_root: Path, frame: pl.DataFrame) -> str:
             lim = (
                 float(kv["price_limit_pct"])
                 if "price_limit_pct" in kv
-                else row.limit_pct
+                else row.price_limit_rate
             )
             cat = kv.get("trading_category", row.etf_category)
             updated.append(
@@ -1223,7 +1225,7 @@ def _apply_etf_reference(state_root: Path, frame: pl.DataFrame) -> str:
                     is_active=row.is_active,
                     etf_category=cat,
                     settlement_cycle=cycle,
-                    limit_pct=lim,
+                    price_limit_rate=lim,
                     nav_lag_days=row.nav_lag_days,
                 )
             )
@@ -1515,7 +1517,9 @@ def _refresh_etf_master_cols(
         for row in etfs
     }
     limit_map = {
-        row.instrument_id: (row.limit_pct if row.limit_pct is not None else 0.10)
+        row.instrument_id: (
+            row.price_limit_rate if row.price_limit_rate is not None else 0.10
+        )
         for row in etfs
     }
     return frame.with_columns(

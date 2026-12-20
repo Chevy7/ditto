@@ -756,7 +756,6 @@ class ReviewCockpitCompositionProvider(Provider):
             journal=deps.journal,
             paper_store=drift_deps.paper_store,
             lake_query=deps.lake_query,
-            reference_store=deps.reference_store,
             catalog_store=deps.catalog_store,
             strategy_store=deps.strategy_store,
             drift_math=drift_math,

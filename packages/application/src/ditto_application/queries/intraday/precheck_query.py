@@ -305,7 +305,7 @@ class PreOpenCheckQueryService:
                     planned_order_cny=req_item.planned_order_cny,
                     is_suspended=sym in suspended_codes,
                     is_st=(sym in st_codes) or ("ST" in meta.name.upper()),
-                    limit_pct=meta.limit_pct,
+                    limit_pct=meta.price_limit_rate,
                 )
             )
             results.append(

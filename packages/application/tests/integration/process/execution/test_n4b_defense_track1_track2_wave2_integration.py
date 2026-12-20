@@ -51,13 +51,9 @@ from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
-from ditto_execution.di.storage import (
-    EXECUTION_V1_DDL,
-    EXECUTION_V2_DDL,
-    EXECUTION_V3_DDL,
-)
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_execution.storage.sqlite.schema import EXECUTION_V6_DDL
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLiteClient, SQLitePool
@@ -420,7 +416,7 @@ def _seed_cross_asset_lake(
             board="MAIN",
             etf_category="bond",
             settlement_cycle=0,
-            limit_pct=0.10,
+            price_limit_rate=0.10,
             list_date=date(2020, 1, 1),
             is_active=True,
         )
@@ -456,7 +452,7 @@ def _seed_cross_asset_lake(
     signal_store = SQLiteEodSignalV3Store(strat_pool)
     signal_store.init_schema()
     trading_client = SQLiteClient(trading_pool)
-    trading_client.executescript(EXECUTION_V1_DDL + EXECUTION_V2_DDL + EXECUTION_V3_DDL)
+    trading_client.executescript(EXECUTION_V6_DDL)
     trading_client.commit()
     account_journal = SqliteAccountEventJournal(trading_client)
     paper_store = SqlitePaperSessionStore(trading_client)

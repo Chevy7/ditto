@@ -42,27 +42,27 @@ CREATE TABLE IF NOT EXISTS risk_events (
     sleeve_id TEXT NOT NULL,
     event_sequence INTEGER NOT NULL,
     event_type TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
+    payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
     occurred_at TEXT NOT NULL,
     UNIQUE(account_id, sleeve_id, event_sequence)
-);
+) STRICT;
 CREATE TABLE IF NOT EXISTS risk_state_snapshots (
     snapshot_version INTEGER PRIMARY KEY AUTOINCREMENT,
     account_id TEXT NOT NULL,
     sleeve_id TEXT NOT NULL,
     event_sequence INTEGER NOT NULL,
-    snapshot_json TEXT NOT NULL,
+    snapshot_json TEXT NOT NULL CHECK (json_valid(snapshot_json)),
     UNIQUE(account_id, sleeve_id, event_sequence)
-);
+) STRICT;
 CREATE TABLE IF NOT EXISTS daily_risk_reports (
     report_id TEXT PRIMARY KEY,
     strategy_id TEXT NOT NULL,
     account_id TEXT NOT NULL,
     sleeve_id TEXT NOT NULL,
     trade_date TEXT NOT NULL,
-    projection_json TEXT NOT NULL,
+    projection_json TEXT NOT NULL CHECK (json_valid(projection_json)),
     created_at TEXT NOT NULL
-);
+) STRICT;
 CREATE INDEX IF NOT EXISTS idx_daily_risk_report_identity
 ON daily_risk_reports(strategy_id, trade_date, account_id, created_at, report_id);
 """

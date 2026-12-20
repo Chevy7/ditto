@@ -246,7 +246,7 @@ def test_control_event_zero_cash_roundtrips_with_identical_hash(tmp_path: Path) 
 
 def _stored_payload(client: SQLiteClient, event_id: str) -> dict[str, object]:
     row = client.conn.execute(
-        "SELECT payload_json FROM account_journal_events WHERE event_id = ?",
+        "SELECT payload_json FROM ledger_events WHERE event_id = ?",
         (event_id,),
     ).fetchone()
     assert row is not None
@@ -259,7 +259,7 @@ def _replace_stored_payload(
     payload: dict[str, object],
 ) -> None:
     client.conn.execute(
-        "UPDATE account_journal_events SET payload_json = ? WHERE event_id = ?",
+        "UPDATE ledger_events SET payload_json = ? WHERE event_id = ?",
         (orjson.dumps(payload).decode(), event_id),
     )
     client.conn.commit()
@@ -291,7 +291,7 @@ def test_recovery_requires_event_account_identity(sqlite_client: SQLiteClient) -
 
     sqlite_client.conn.execute("PRAGMA foreign_keys = OFF")
     sqlite_client.conn.execute(
-        "DELETE FROM account_journal_accounts WHERE account_id = ?",
+        "DELETE FROM ledger_accounts WHERE account_id = ?",
         (account.account_id,),
     )
     sqlite_client.conn.commit()
@@ -304,9 +304,7 @@ def test_recovery_requires_event_account_identity(sqlite_client: SQLiteClient) -
     ("field", "value", "message"),
     [
         ("attachment_refs", "not-a-sequence", "attachment_refs"),
-        ("event_type", 1, "event_type must be text"),
         ("external_reference", 1, "external_reference must be text"),
-        ("instrument_id", "600519", "instrument_id must be an integer"),
         ("event_hash", "tampered", "hash mismatch"),
     ],
 )
@@ -332,19 +330,25 @@ def test_recovery_rejects_tampered_event_payload(
     assert message in str(exc_info.value.__cause__)
 
 
-def test_recovery_rejects_non_text_account_columns(
+def test_strict_schema_rejects_bad_generated_column_types_and_non_text_account_columns(
     sqlite_client: SQLiteClient,
 ) -> None:
     journal = SqliteAccountEventJournal(sqlite_client)
     account = journal.create_account(_account())
-    sqlite_client.conn.execute(
-        "UPDATE account_journal_accounts SET account_name = ? WHERE account_id = ?",
-        (sqlite3.Binary(b"invalid"), account.account_id),
-    )
-    sqlite_client.conn.commit()
+    event = journal.append(_buy(account))
 
-    with pytest.raises(AccountJournalIntegrityError, match="account_name must be text"):
-        journal.get_account(account.account_id)
+    # STRICT rejects non-INTEGER instrument_id via generated column at write time.
+    bad_iid = _stored_payload(sqlite_client, event.event_id)
+    bad_iid["instrument_id"] = "not-an-integer"
+    with pytest.raises(sqlite3.IntegrityError):
+        _replace_stored_payload(sqlite_client, event.event_id, bad_iid)
+
+    # STRICT rejects BLOB in TEXT account_name column at write time.
+    with pytest.raises(sqlite3.IntegrityError):
+        sqlite_client.conn.execute(
+            "UPDATE ledger_accounts SET account_name = ? WHERE account_id = ?",
+            (sqlite3.Binary(b"invalid"), account.account_id),
+        )
 
 
 def test_sqlite_journal_roundtrips_executed_at_absent_when_unset(

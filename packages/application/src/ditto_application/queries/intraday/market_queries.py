@@ -464,7 +464,7 @@ class IntradayMarketQueryService:
             lim_up, lim_down = _compute_limit_flags(
                 last_price=quote.last_price,
                 pre_close=quote.pre_close,
-                limit_pct=meta.limit_pct if meta is not None else None,
+                limit_pct=meta.price_limit_rate if meta is not None else None,
             )
             items.append(
                 LiveQuoteItemView(

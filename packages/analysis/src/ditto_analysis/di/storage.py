@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from dishka import Provider, Scope, provide
-from ditto_platform.foundation import SQLiteClient
+from ditto_platform.foundation import SQLiteClient, WorkstationDatabase
 
 from ditto_analysis.research.artifact_service import ResearchArtifactService
 from ditto_analysis.research.catalog_service import ResearchCatalogService
@@ -43,31 +43,37 @@ class AnalysisStorageProvider(Provider):
     @provide
     def next_day_plan_store(
         self,
+        workstation_db: WorkstationDatabase,
         sqlite_client: SQLiteClient,
     ) -> SQLiteNextDayPlanStore:
         """Provide append-only Next Day Plan persistence."""
         store = SQLiteNextDayPlanStore(sqlite_client)
-        store.init_schema()
+        if not workstation_db.schema_initialized:
+            store.init_schema()
         return store
 
     @provide
     def research_judgment_store(
         self,
+        workstation_db: WorkstationDatabase,
         sqlite_client: SQLiteClient,
     ) -> SQLiteResearchJudgmentStore:
         """Provide append-only Research Judgment persistence."""
         store = SQLiteResearchJudgmentStore(sqlite_client)
-        store.init_schema()
+        if not workstation_db.schema_initialized:
+            store.init_schema()
         return store
 
     @provide
     def account_period_review_store(
         self,
+        workstation_db: WorkstationDatabase,
         sqlite_client: SQLiteClient,
     ) -> SQLiteAccountPeriodReviewStore:
         """Provide append-only Account Period Review persistence."""
         store = SQLiteAccountPeriodReviewStore(sqlite_client)
-        store.init_schema()
+        if not workstation_db.schema_initialized:
+            store.init_schema()
         return store
 
     @provide

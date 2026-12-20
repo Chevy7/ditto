@@ -70,7 +70,7 @@ def test_fetch_etf_daily_on_retained_real_payload(tmp_path: Path) -> None:
                 exchange="SZ" if ts_code.endswith("SZ") else "SSE",
                 etf_category=category,
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=lag,
             )
         )

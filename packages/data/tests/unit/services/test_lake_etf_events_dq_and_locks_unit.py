@@ -39,6 +39,7 @@ from ditto_data.services import lake_v2_runtime
 from ditto_data.services._lake_v2_extended_fetchers import fetch_etf_dividend_range
 from ditto_data.services._lake_v2_fetchers import (
     ETF_DAILY_COALESCE_COLUMNS,
+    ShareFloatFetchOptions,
     assert_exchange_coverage,
     fetch_corp_equity_pledge_weekly_dates,
     fetch_eq_margin_daily_dates,
@@ -148,7 +149,7 @@ def test_t21_wave4_etf_coalesce_preserves_nav_and_shares_on_empty_zone(
                 exchange="SSE",
                 etf_category="broad_index",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=0,
             )
         ]
@@ -267,7 +268,7 @@ def test_t21_etf_fund_adj_failure_is_fail_closed_and_gap_nulls_share_change(
                 exchange="SSE",
                 etf_category="broad_index",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=0,
             )
         ]
@@ -435,7 +436,7 @@ def test_t21_etf_three_table_master_backfills_delist_date_and_metadata(
     assert by_code["513999.SH"].settlement_cycle == 0
     assert by_code["513999.SH"].nav_lag_days == 2
     # Structured index_code="000688.SH" sets 20% STAR limit_pct.
-    assert by_code["588999.SH"].limit_pct == pytest.approx(0.20)
+    assert by_code["588999.SH"].price_limit_rate == pytest.approx(0.20)
     # Direct unit test of classify_etf_record with HK publisher.
     hk_rule = classify_etf_record(
         ts_code="513888.SH", name="港味精选", index_publisher="恒生指数有限公司"
@@ -1002,7 +1003,7 @@ def test_t23_share_float_bisection_6000_rows_and_consumer_aggregation(
         reference_store=store,
         start_date=date(2026, 6, 1),
         end_date=date(2026, 6, 2),
-        chunk_days=2,
+        options=ShareFloatFetchOptions(chunk_days=2),
     )
     # Verified bisection happened: (0601, 0602) -> (0601, 0601) + (0602, 0602).
     assert windows_seen == [
@@ -1557,7 +1558,7 @@ def test_review_regression_qdii_lagged_premium_respects_trading_day_visibility(
                 exchange="SSE",
                 etf_category="cross_border_qdii",
                 settlement_cycle=0,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=2,
             )
         ]

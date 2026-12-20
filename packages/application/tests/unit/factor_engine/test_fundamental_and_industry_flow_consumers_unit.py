@@ -271,7 +271,7 @@ def _seed_multiday_pit_lake(
                 is_active=True,
                 etf_category="broad_index",
                 settlement_cycle=1,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
                 nav_lag_days=0,
             ),
         ]

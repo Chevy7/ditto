@@ -22,6 +22,7 @@ from ditto_data.services._lake_v2_extended_fetchers import (
     fetch_equity_financial_raw_window,
 )
 from ditto_data.services._lake_v2_fetchers import (
+    ShareFloatFetchOptions,
     fetch_corp_equity_pledge_weekly_dates,
     fetch_equity_daily_dates,
     fetch_equity_financial_raw_year,
@@ -277,7 +278,7 @@ def test_probe_fixes_share_float_ann_date_report_type_1_and_fanout(
         reference_store=store,
         start_date=date(2026, 6, 1),
         end_date=date(2026, 6, 2),
-        by_ann_date=True,
+        options=ShareFloatFetchOptions(by_ann_date=True),
     )
     assert [p for _, p in float_client.calls] == [
         {"ann_date": "20260601"},
@@ -290,7 +291,7 @@ def test_probe_fixes_share_float_ann_date_report_type_1_and_fanout(
         reference_store=store,
         start_date=date(2026, 6, 1),
         end_date=date(2026, 6, 5),
-        by_ann_date=False,
+        options=ShareFloatFetchOptions(by_ann_date=False),
     )
     assert boot_float_client.calls[0][1] == {
         "start_date": "20260601",

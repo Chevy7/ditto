@@ -54,13 +54,9 @@ from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
-from ditto_execution.di.storage import (
-    EXECUTION_V1_DDL,
-    EXECUTION_V2_DDL,
-    EXECUTION_V3_DDL,
-)
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
+from ditto_execution.storage.sqlite.schema import EXECUTION_V6_DDL
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
 from ditto_features.evaluation.practical_diagnostics import (
     PracticalFactorDiagnostics,
@@ -456,7 +452,7 @@ def test_market_and_calendar_workspace_service_edge_and_lake_event_branches(
 
     trading_pool = SQLitePool(str(tmp_path / "trading.sqlite"))
     t_client = SQLiteClient(trading_pool)
-    t_client.executescript(EXECUTION_V1_DDL + EXECUTION_V2_DDL + EXECUTION_V3_DDL)
+    t_client.executescript(EXECUTION_V6_DDL)
     t_client.commit()
     journal = SqliteAccountEventJournal(t_client, ensure_schema=False)
     plan_store = SqliteSignalExecutionPlanStore(t_client, ensure_schema=False)
@@ -482,7 +478,7 @@ def test_market_and_calendar_workspace_service_edge_and_lake_event_branches(
                 board="MAIN",
                 list_date=date(2001, 8, 27),
                 is_active=True,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             )
         ]
     )
@@ -500,7 +496,6 @@ def test_market_and_calendar_workspace_service_edge_and_lake_event_branches(
             plan_store=plan_store,
             screener_store=screener_store,
             signal_store=signal_store,
-            reference_store=control,
             catalog_store=cat_store,
             lake_query=lake_query,
             clock_fn=lambda: NOW,
