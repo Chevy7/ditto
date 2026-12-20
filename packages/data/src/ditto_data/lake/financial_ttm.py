@@ -44,16 +44,23 @@ __all__ = [
     "deduplicate_financial_disclosures",
 ]
 
-# ~15 high-value fina_indicator columns merged causally into financial_ttm.
+# High-value fina_indicator_vip columns merged causally into financial_ttm.
+# Note: upstream ``q_dtprofit_yoy`` is 100% NULL in Tushare; single-quarter
+# deducted net profit YoY is derived causally from ``q_dtprofit`` (RMB yuan).
 FINA_INDICATOR_CORE_COLUMNS: Final[tuple[str, ...]] = (
     "profit_dedt",
+    "q_dtprofit",
     "fcff",
     "q_roe",
+    "dt_netprofit_yoy",
+    "q_netprofit_yoy",
     "q_dtprofit_yoy",
     "q_sales_yoy",
     "q_profit_yoy",
     "roe",
+    "roe_waa",
     "roa",
+    "roic",
     "grossprofit_margin",
     "netprofit_margin",
     "debt_to_assets",
@@ -67,11 +74,15 @@ FINA_INDICATOR_CORE_COLUMNS: Final[tuple[str, ...]] = (
 _FINA_PCT_COLUMNS: Final[frozenset[str]] = frozenset(
     {
         "q_roe",
+        "dt_netprofit_yoy",
+        "q_netprofit_yoy",
         "q_dtprofit_yoy",
         "q_sales_yoy",
         "q_profit_yoy",
         "roe",
+        "roe_waa",
         "roa",
+        "roic",
         "grossprofit_margin",
         "netprofit_margin",
         "debt_to_assets",
@@ -93,13 +104,18 @@ _FLOW_FINA_FIELDS: Final[tuple[str, ...]] = (
 
 _RAW_NUMERIC_FIELDS: Final[tuple[str, ...]] = (
     "total_revenue",
+    "oper_cost",
     "operate_profit",
     "n_income",
     "basic_eps",
+    "rd_exp",
+    "total_share",
     "total_assets",
     "total_liab",
     "total_hldr_eqy_exc_min_int",
     "n_cashflow_act",
+    "c_pay_acq_const_fiolta",
+    "free_cashflow",
 )
 
 _QUARTER_MONTHS: Final[tuple[int, int, int, int]] = (3, 6, 9, 12)
@@ -188,8 +204,8 @@ def _parse_date(val: object) -> date | None:
 
 
 _REPORT_TYPE_RANK: Final[dict[int, int]] = {
-    1: 3,  # Consolidated statement (highest priority)
-    4: 2,  # Adjusted consolidated statement
+    1: 4,  # Consolidated statement (highest priority)
+    4: 3,  # Adjusted consolidated statement
     5: 2,  # Pre-adjusted consolidated statement
     11: 1,  # Legacy adjusted consolidated statement
 }
@@ -197,14 +213,14 @@ _CONSOLIDATED_REPORT_TYPES: Final[frozenset[int]] = frozenset(_REPORT_TYPE_RANK)
 
 
 def _report_type_rank(report_type: int | None) -> int:
-    """Rank Tushare report_type: consolidated 1 > adjusted 4/5 > 11 > others."""
+    """Rank Tushare report_type: consolidated 1 > adjusted 4 > pre-adj 5 > 11."""
     if report_type is None:
         return 0
     return _REPORT_TYPE_RANK.get(report_type, 0)
 
 
 def _priority_key(row: dict[str, object], seq: int) -> tuple[int, int, int]:
-    """Higher tuple wins: report_type (1 > 4/5 > 11) > update_flag > receipt."""
+    """Higher tuple wins: report_type (1 > 4 > 5 > 11) > update_flag > receipt."""
     rt = _as_int(row.get("report_type"))
     uf = _as_int(row.get("update_flag"))
     rt_rank = _report_type_rank(rt)
@@ -213,7 +229,7 @@ def _priority_key(row: dict[str, object], seq: int) -> tuple[int, int, int]:
 
 
 def _coalesce_disclosure_group(
-    key: tuple[int, date, date, str],
+    key: tuple[int, date, date, str, int],
     entries: list[tuple[int, dict[str, object]]],
     value_cols: tuple[str, ...],
 ) -> tuple[dict[str, object], dict[str, int]]:
@@ -322,19 +338,21 @@ def deduplicate_financial_disclosures(
     control_store: StateControlStore | None = None,
     dataset_key: str = "equity_financial_raw",
     include_statement_type: bool = True,
+    include_report_type: bool = False,
     numeric_columns: tuple[str, ...] | None = None,
 ) -> FinancialDedupResult:
     """
     Deduplicate financial disclosures with field-level non-null coalescing.
 
-    Groups rows by ``(instrument_id, end_date, effective_ann_date[, statement_type])``
-    where ``effective_ann_date = coalesce(f_ann_date, ann_date)``. Rows missing
-    both announcement dates are dropped fail-closed.
+    Groups rows by ``(instrument_id, end_date, effective_ann_date[, statement_type]
+    [, report_type])`` where ``effective_ann_date = coalesce(f_ann_date, ann_date)``.
+    Rows missing both announcement dates are dropped fail-closed.
 
-    Within each group, rows are ranked by ``(report_type == 1, update_flag == 1,
-    input_order)`` descending. Every numeric column takes the highest-priority
-    non-null value (``coalesce(new, previous_non_null)``), preventing a late
-    partial receipt from erasing previously reported fields (``local-162``).
+    Within each group, rows are ranked by ``(report_type, update_flag == 1,
+    input_order)`` descending (never filtering out ``update_flag == 0``). Every
+    numeric column takes the highest-priority non-null value
+    (``coalesce(new, previous_non_null)``), preventing a late partial receipt
+    from erasing previously reported fields (``local-162``).
     """
     raw_df = _filter_consolidated_rows(raw_df)
     if raw_df.is_empty():
@@ -355,10 +373,11 @@ def deduplicate_financial_disclosures(
         )
     )
     has_stmt = include_statement_type and "statement_type" in raw_df.columns
+    has_rt = include_report_type and "report_type" in raw_df.columns
 
-    groups: dict[tuple[int, date, date, str], list[tuple[int, dict[str, object]]]] = (
-        defaultdict(list)
-    )
+    groups: dict[
+        tuple[int, date, date, str, int], list[tuple[int, dict[str, object]]]
+    ] = defaultdict(list)
     dropped_null_dates = 0
 
     for seq, row in enumerate(raw_df.iter_rows(named=True)):
@@ -372,11 +391,13 @@ def deduplicate_financial_disclosures(
         if eff_ann is None or end_d is None or iid is None:
             dropped_null_dates += 1
             continue
+        rt_val = (_as_int(row.get("report_type")) or 1) if has_rt else 0
         key = (
             int(iid),
             end_d,
             eff_ann,
             str(row.get("statement_type") or "") if has_stmt else "",
+            rt_val,
         )
         groups[key].append((seq, row))
 
@@ -666,27 +687,68 @@ def _compute_8q_stability(
     return roe_stab_8q, earn_smooth_8q, growth_stab_8q
 
 
+def _rolling_4q_mean(
+    end_d: date,
+    field: str,
+    as_of_state: dict[date, dict[str, float | None]],
+) -> float | None:
+    """Compute strict 4-quarter trailing mean of a balance-sheet stock column."""
+    q_idx = _quarter_index(end_d)
+    if q_idx is None:
+        return None
+    vals: list[float] = []
+    for offset in (3, 2, 1, 0):
+        q_end = _end_date_from_quarter_index(q_idx - offset)
+        q_map = as_of_state.get(q_end)
+        val = q_map.get(field) if q_map is not None else None
+        if val is None:
+            return None
+        vals.append(val)
+    mean_val = sum(vals) / 4.0
+    return mean_val if mean_val > 0.0 else None
+
+
 def _extract_quarter_and_ttm_flows(
     end_d: date,
     as_of_state: dict[date, dict[str, float | None]],
 ) -> dict[str, float | None]:
-    eps_q = _extract_quarter_flow(end_d, "basic_eps", as_of_state)
-    if eps_q is None:
-        eps_q = _extract_quarter_flow(end_d, "eps", as_of_state)
-    eps_ttm = _extract_ttm_flow(end_d, "basic_eps", as_of_state)
-    if eps_ttm is None:
-        eps_ttm = _extract_ttm_flow(end_d, "eps", as_of_state)
+    cur = as_of_state.get(end_d, {})
+    net_profit_q = _extract_quarter_flow(end_d, "n_income", as_of_state)
+    net_profit_ttm = _extract_ttm_flow(end_d, "n_income", as_of_state)
+    total_share = cur.get("total_share")
+    # local-215 D1.2: compute eps_ttm strictly as net_profit_ttm / total_share
+    # (never sum 4 unadjusted basic_eps across splits/bonus shares).
+    eps_ttm = (
+        net_profit_ttm / total_share
+        if (
+            net_profit_ttm is not None and total_share is not None and total_share > 0.0
+        )
+        else None
+    )
+    if net_profit_q is not None and total_share is not None and total_share > 0.0:
+        eps_q: float | None = net_profit_q / total_share
+    else:
+        eps_q = _extract_quarter_flow(end_d, "basic_eps", as_of_state)
+        if eps_q is None:
+            eps_q = _extract_quarter_flow(end_d, "eps", as_of_state)
+    # Prefer direct single-quarter q_dtprofit (RMB yuan) when available.
+    q_dtprofit_direct = cur.get("q_dtprofit")
+    profit_dedt_q = (
+        q_dtprofit_direct
+        if q_dtprofit_direct is not None
+        else _extract_quarter_flow(end_d, "profit_dedt", as_of_state)
+    )
     return {
         "revenue_q": _extract_quarter_flow(end_d, "total_revenue", as_of_state),
         "op_profit_q": _extract_quarter_flow(end_d, "operate_profit", as_of_state),
-        "net_profit_q": _extract_quarter_flow(end_d, "n_income", as_of_state),
+        "net_profit_q": net_profit_q,
         "ocf_q": _extract_quarter_flow(end_d, "n_cashflow_act", as_of_state),
         "eps_q": eps_q,
-        "profit_dedt_q": _extract_quarter_flow(end_d, "profit_dedt", as_of_state),
+        "profit_dedt_q": profit_dedt_q,
         "fcff_q": _extract_quarter_flow(end_d, "fcff", as_of_state),
         "revenue_ttm": _extract_ttm_flow(end_d, "total_revenue", as_of_state),
         "op_profit_ttm": _extract_ttm_flow(end_d, "operate_profit", as_of_state),
-        "net_profit_ttm": _extract_ttm_flow(end_d, "n_income", as_of_state),
+        "net_profit_ttm": net_profit_ttm,
         "ocf_ttm": _extract_ttm_flow(end_d, "n_cashflow_act", as_of_state),
         "eps_ttm": eps_ttm,
         "profit_dedt_ttm": _extract_ttm_flow(end_d, "profit_dedt", as_of_state),
@@ -701,19 +763,26 @@ def _extract_yoy_metrics(
     as_of_state: dict[date, dict[str, float | None]],
 ) -> dict[str, float | None]:
     prior_same_q = _prior_year_same_quarter(end_d)
+    prior_map = as_of_state.get(prior_same_q, {})
     rev_q, op_q = flows["revenue_q"], flows["op_profit_q"]
-    np_q, pdedt_q, eps_q = (
-        flows["net_profit_q"],
-        flows["profit_dedt_q"],
-        flows["eps_q"],
-    )
+    np_q, eps_q = flows["net_profit_q"], flows["eps_q"]
     rev_q_prev = _extract_quarter_flow(prior_same_q, "total_revenue", as_of_state)
     op_q_prev = _extract_quarter_flow(prior_same_q, "operate_profit", as_of_state)
     np_q_prev = _extract_quarter_flow(prior_same_q, "n_income", as_of_state)
-    pdedt_q_prev = _extract_quarter_flow(prior_same_q, "profit_dedt", as_of_state)
-    eps_q_prev = _extract_quarter_flow(prior_same_q, "basic_eps", as_of_state)
-    if eps_q_prev is None:
-        eps_q_prev = _extract_quarter_flow(prior_same_q, "eps", as_of_state)
+    # local-215 D1.2: causal single-quarter deducted profit YoY from q_dtprofit,
+    # replacing Tushare's 100%-NULL q_dtprofit_yoy column.
+    q_dtprofit_yoy = _yoy_growth(cur.get("q_dtprofit"), prior_map.get("q_dtprofit"))
+    pdedt_flow_yoy = _yoy_growth(
+        _extract_quarter_flow(end_d, "profit_dedt", as_of_state),
+        _extract_quarter_flow(prior_same_q, "profit_dedt", as_of_state),
+    )
+    prior_share = prior_map.get("total_share")
+    if np_q_prev is not None and prior_share is not None and prior_share > 0.0:
+        eps_q_prev: float | None = np_q_prev / prior_share
+    else:
+        eps_q_prev = _extract_quarter_flow(prior_same_q, "basic_eps", as_of_state)
+        if eps_q_prev is None:
+            eps_q_prev = _extract_quarter_flow(prior_same_q, "eps", as_of_state)
 
     roe_q_val = _quarter_roe(end_d, as_of_state)
     roe_q_prev = _quarter_roe(prior_same_q, as_of_state)
@@ -730,15 +799,24 @@ def _extract_yoy_metrics(
     )
     rev_yoy = _yoy_growth(rev_q, rev_q_prev)
     np_yoy = _yoy_growth(np_q, np_q_prev)
-    pdedt_yoy = _yoy_growth(pdedt_q, pdedt_q_prev)
+    pdedt_yoy = (
+        q_dtprofit_yoy
+        if q_dtprofit_yoy is not None
+        else (
+            pdedt_flow_yoy if pdedt_flow_yoy is not None else cur.get("q_dtprofit_yoy")
+        )
+    )
+    np_yoy_fallback = (
+        cur.get("q_netprofit_yoy")
+        if cur.get("q_netprofit_yoy") is not None
+        else cur.get("q_profit_yoy")
+    )
     return {
         "roe_q": roe_q_val,
         "revenue_yoy_q": rev_yoy if rev_yoy is not None else cur.get("q_sales_yoy"),
-        "net_profit_yoy_q": np_yoy if np_yoy is not None else cur.get("q_profit_yoy"),
+        "net_profit_yoy_q": np_yoy if np_yoy is not None else np_yoy_fallback,
         "op_profit_yoy_q": _yoy_growth(op_q, op_q_prev),
-        "profit_dedt_yoy_q": (
-            pdedt_yoy if pdedt_yoy is not None else cur.get("q_dtprofit_yoy")
-        ),
+        "profit_dedt_yoy_q": pdedt_yoy,
         "eps_yoy_q": _yoy_growth(eps_q, eps_q_prev),
         "roe_delta_yoy": (
             roe_q_val - roe_q_prev
@@ -768,15 +846,19 @@ def _build_single_ttm_row(
     rev_ttm = flows["revenue_ttm"]
     np_ttm = flows["net_profit_ttm"]
 
+    # local-215 D1.2: strict 4-quarter rolling denominator; never fall back to
+    # YTD ROE/ROA when fewer than 4 trailing quarters of equity/assets exist.
+    mean_equity_4q = _rolling_4q_mean(end_d, "total_hldr_eqy_exc_min_int", as_of_state)
     roe_ttm_val = (
-        np_ttm / total_equity
-        if (np_ttm is not None and total_equity is not None and total_equity > 0)
-        else cur.get("roe")
+        np_ttm / mean_equity_4q
+        if (np_ttm is not None and mean_equity_4q is not None)
+        else None
     )
+    mean_assets_4q = _rolling_4q_mean(end_d, "total_assets", as_of_state)
     roa_ttm_val = (
-        np_ttm / total_assets
-        if (np_ttm is not None and total_assets is not None and total_assets > 0)
-        else cur.get("roa")
+        np_ttm / mean_assets_4q
+        if (np_ttm is not None and mean_assets_4q is not None)
+        else None
     )
     debt_to_assets = cur.get("debt_to_assets")
     if (
@@ -878,14 +960,22 @@ def _compute_instrument_ttm_rows(
         date,
         list[tuple[date, str, date | None, date | None, dict[str, float | None]]],
     ] = defaultdict(list)
+    earliest_stmt_ann: dict[date, date] = {}
     for eff_ann, end_d, ts_code, f_ann, ann, vals in disclosures:
         by_ann[eff_ann].append((end_d, ts_code, f_ann, ann, vals))
+        prev_earliest = earliest_stmt_ann.get(end_d)
+        if prev_earliest is None or eff_ann < prev_earliest:
+            earliest_stmt_ann[end_d] = eff_ann
 
     fina_by_ann: dict[date, list[tuple[date, dict[str, float | None]]]] = defaultdict(
         list
     )
     for f_eff_ann, f_end_d, f_vals in fina_entries:
-        fina_by_ann[f_eff_ann].append((f_end_d, f_vals))
+        # local-215 D1.2: fina_indicator_vip visibility must be >= corresponding
+        # periodic statement eff_ann_date so indicators never leak ahead of filings.
+        stmt_ann = earliest_stmt_ann.get(f_end_d)
+        clamped_ann = max(f_eff_ann, stmt_ann) if stmt_ann is not None else f_eff_ann
+        fina_by_ann[clamped_ann].append((f_end_d, f_vals))
 
     as_of_state: dict[date, dict[str, float | None]] = {}
     active_end_dates: set[date] = set()

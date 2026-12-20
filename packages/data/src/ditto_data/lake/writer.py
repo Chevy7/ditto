@@ -37,6 +37,7 @@ from ditto_data.lake.layout import (
 )
 from ditto_data.lake.schemas import validate_and_align_frame
 from ditto_data.state.control_store import (
+    IngestionRunInput,
     LakeCommitRecord,
     StateControlStore,
     WatermarkStatus,
@@ -269,6 +270,111 @@ class LakePartitionWriter:
         ):
             yield
 
+    def _try_zero_change_short_circuit(
+        self,
+        *,
+        spec: LakeDatasetSpec,
+        partition_key: str,
+        final_frame: pl.DataFrame,
+        latest_date: date | None,
+        eff_source: str,
+        rows_fetched: int,
+        opts: LakeWriteOptions,
+    ) -> LakeWriteReceipt | None:
+        wm = self._control_store.get_watermark(spec.dataset_key)
+        latest_gen = self._control_store.latest_partition_generation(
+            spec.dataset_key, partition_key
+        )
+        if (
+            wm is None
+            or latest_gen is None
+            or latest_gen.row_count != final_frame.height
+            or latest_gen.source != eff_source
+            or wm.status != opts.status
+            or wm.degraded_reason != opts.degraded_reason
+        ):
+            return None
+        if opts.run_id is not None:
+            self._control_store.record_ingestion_run(
+                IngestionRunInput(
+                    run_id=opts.run_id,
+                    wave=opts.wave or spec.wave,
+                    dataset_key=spec.dataset_key,
+                    target_date=opts.target_date,
+                    status="degraded" if opts.status == "degraded" else "success",
+                    source=eff_source,
+                    rows_fetched=rows_fetched,
+                    rows_written=0,
+                    duration_ms=opts.duration_ms,
+                    error_message=opts.degraded_reason,
+                    update_watermark_status=None,
+                )
+            )
+        return LakeWriteReceipt(
+            dataset_key=spec.dataset_key,
+            partition_key=partition_key,
+            path=spec.partition_path(self._lake_root, partition_key),
+            row_count=final_frame.height,
+            checksum_sha256=latest_gen.checksum_sha256,
+            lake_generation_id=latest_gen.lake_generation_id,
+            latest_business_date=latest_date,
+            rows_added=0,
+            rows_removed=0,
+            rows_modified=0,
+            source=eff_source,
+        )
+
+    @staticmethod
+    def _write_and_verify_parquet_atomic(
+        *,
+        dataset_key: str,
+        partition_key: str,
+        final_frame: pl.DataFrame,
+        target_path: Path,
+    ) -> str:
+        fd, tmp_name = tempfile.mkstemp(
+            dir=target_path.parent,
+            prefix=f".{target_path.name}.",
+            suffix=".tmp",
+        )
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        try:
+            final_frame.write_parquet(
+                tmp_path,
+                compression=LAKE_PARQUET_COMPRESSION,
+                compression_level=LAKE_PARQUET_COMPRESSION_LEVEL,
+                row_group_size=LAKE_PARQUET_ROW_GROUP_SIZE,
+                statistics=True,
+            )
+            with tmp_path.open("rb") as fh:
+                os.fsync(fh.fileno())
+            verified_schema = pl.read_parquet_schema(tmp_path)
+            if list(verified_schema.keys()) != list(final_frame.columns):
+                msg = (
+                    f"Parquet footer schema mismatch for "
+                    f"{dataset_key}/{partition_key}: "
+                    f"expected {list(final_frame.columns)}, "
+                    f"got {list(verified_schema.keys())}"
+                )
+                raise RuntimeError(msg)
+            verified_rows = int(
+                pl.scan_parquet(tmp_path).select(pl.len()).collect().item()
+            )
+            if verified_rows != final_frame.height:
+                msg = (
+                    f"Parquet footer row mismatch for "
+                    f"{dataset_key}/{partition_key}: "
+                    f"expected {final_frame.height}, got {verified_rows}"
+                )
+                raise RuntimeError(msg)
+            checksum = _file_sha256(tmp_path)
+            tmp_path.replace(target_path)
+            _fsync_dir(target_path.parent)
+            return checksum
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
     def write_partition(
         self,
         dataset_key: str,
@@ -341,40 +447,37 @@ class LakePartitionWriter:
             added, removed, modified, date_range, sample_keys = _compute_drift(
                 spec, existing_aligned, final_frame
             )
-
-            fd, tmp_name = tempfile.mkstemp(
-                dir=target_path.parent,
-                prefix=f".{target_path.name}.",
-                suffix=".tmp",
-            )
-            os.close(fd)
-            tmp_path = Path(tmp_name)
-            try:
-                final_frame.write_parquet(
-                    tmp_path,
-                    compression=LAKE_PARQUET_COMPRESSION,
-                    compression_level=LAKE_PARQUET_COMPRESSION_LEVEL,
-                    row_group_size=LAKE_PARQUET_ROW_GROUP_SIZE,
-                    statistics=True,
-                )
-                with tmp_path.open("rb") as fh:
-                    os.fsync(fh.fileno())
-                # Read-back verification before atomic swap
-                verified = pl.read_parquet(tmp_path)
-                if verified.height != final_frame.height:
-                    msg = (
-                        f"Parquet read-back row mismatch for "
-                        f"{dataset_key}/{partition_key}: "
-                        f"expected {final_frame.height}, got {verified.height}"
-                    )
-                    raise RuntimeError(msg)
-                checksum = _file_sha256(tmp_path)
-                tmp_path.replace(target_path)
-                _fsync_dir(target_path.parent)
-            finally:
-                tmp_path.unlink(missing_ok=True)
-
             latest_date = date_range[1]
+
+            if (
+                target_path.is_file()
+                and existing is not None
+                and existing_aligned is not None
+                and added == 0
+                and removed == 0
+                and modified == 0
+                and existing_aligned.height == final_frame.height
+                and list(existing.columns) == list(final_frame.columns)
+            ):
+                receipt = self._try_zero_change_short_circuit(
+                    spec=spec,
+                    partition_key=partition_key,
+                    final_frame=final_frame,
+                    latest_date=latest_date,
+                    eff_source=eff_source,
+                    rows_fetched=frame.height,
+                    opts=opts,
+                )
+                if receipt is not None:
+                    return receipt
+
+            checksum = self._write_and_verify_parquet_atomic(
+                dataset_key=dataset_key,
+                partition_key=partition_key,
+                final_frame=final_frame,
+                target_path=target_path,
+            )
+
             generation_id = self._control_store.commit_lake_write(
                 LakeCommitRecord(
                     dataset_key=dataset_key,

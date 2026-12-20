@@ -548,14 +548,20 @@ def test_fetch_equity_financial_raw_preserves_report_type_priority_and_coalesces
     assert all("update_flag" in f.split(",") for f in fina_fields_seen)
     assert "update_flag" in fina_df.columns
 
-    by_code = {row["ts_code"]: row for row in raw_df.to_dicts()}
+    by_code_rt = {
+        (row["ts_code"], row["report_type"]): row for row in raw_df.to_dicts()
+    }
     # 000001.SZ keeps updated n_income=25.0 AND backfills total_revenue=100.0!
-    assert by_code["000001.SZ"]["total_revenue"] == pytest.approx(100.0)
-    assert by_code["000001.SZ"]["n_income"] == pytest.approx(25.0)
-    # 600519.SH keeps report_type=1 priority over report_type=4 with update_flag=1!
-    assert by_code["600519.SH"]["report_type"] == 1
-    assert by_code["600519.SH"]["total_revenue"] == pytest.approx(200.0)
-    assert by_code["600519.SH"]["n_income"] == pytest.approx(70.0)
+    assert by_code_rt[("000001.SZ", 1)]["total_revenue"] == pytest.approx(100.0)
+    assert by_code_rt[("000001.SZ", 1)]["n_income"] == pytest.approx(25.0)
+    # 600519.SH preserves BOTH report_type=1 AND report_type=4 under the
+    # local-215 5-col PK (instrument_id, end_date, f_ann_date, statement_type,
+    # report_type)!
+    assert ("600519.SH", 1) in by_code_rt
+    assert ("600519.SH", 4) in by_code_rt
+    assert by_code_rt[("600519.SH", 1)]["total_revenue"] == pytest.approx(200.0)
+    assert by_code_rt[("600519.SH", 1)]["n_income"] == pytest.approx(70.0)
+    assert by_code_rt[("600519.SH", 4)]["total_revenue"] == pytest.approx(80.0)
 
 
 @pytest.mark.unit

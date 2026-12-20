@@ -1,0 +1,46 @@
+# 指数估值 DQ 规则（Data Lake v2 index_valuation 权威列名）
+dataset: index_valuation
+description: "宽基与申万全层级行业指数估值（PE/PB/市值/换手率）质量检查规则"
+
+technical:
+  - rule: not_null
+    columns: [index_code, trade_date]
+    message: "必填主键字段不能为空"
+
+  - rule: unique
+    columns: [index_code, trade_date]
+    message: "主键 (index_code, trade_date) 重复"
+
+business:
+  - rule: range_check
+    column: pb
+    min: 0.0
+    max: 500.0
+    severity: warning
+    message: "指数市净率 PB 须在 [0, 500] 合理区间"
+
+  - rule: range_check
+    column: turnover_rate
+    min: 0.0
+    max: 1.0
+    severity: warning
+    message: "指数换手率（小数口径）须在 [0, 1] 范围内"
+
+  - rule: range_check
+    column: turnover_rate_f
+    min: 0.0
+    max: 1.0
+    severity: warning
+    message: "指数自由流通换手率（小数口径）须在 [0, 1] 范围内"
+
+  - rule: range_check
+    column: total_mv
+    min: 0.0
+    severity: warning
+    message: "指数总市值不可为负"
+
+  - rule: range_check
+    column: float_mv
+    min: 0.0
+    severity: warning
+    message: "指数流通市值不可为负"

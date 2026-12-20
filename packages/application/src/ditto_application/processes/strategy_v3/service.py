@@ -1124,6 +1124,8 @@ class ScreenerV2Service:
             exclude_recent_unlock_30d=u.exclude_recent_unlock_30d,
             exclude_recent_holder_reduce_30d=u.exclude_recent_holder_reduce_30d,
             exclude_recent_earnings_loss_30d=u.exclude_recent_earnings_loss_30d,
+            exclude_non_standard_audit=u.exclude_non_standard_audit,
+            exclude_face_value_delisting_risk=u.exclude_face_value_delisting_risk,
         )
         lookback = max(compiled.analysis.lookback, 20)
         all_rules = tuple(dict.fromkeys((*spec.alpha.filter_rules, *spec.filter_rules)))

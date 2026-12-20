@@ -123,7 +123,7 @@ def extract_strategy_dsl_datasets(
             deps.add("smart_share_float")
         if u.exclude_recent_holder_reduce_30d:
             deps.add("smart_holder_trade")
-        if u.exclude_recent_earnings_loss_30d:
+        if u.exclude_recent_earnings_loss_30d or u.exclude_non_standard_audit:
             deps.add("equity_earnings_events")
         if u.asset_class == "etf":
             deps.add("etf_daily")

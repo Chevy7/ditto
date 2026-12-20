@@ -113,6 +113,7 @@ LAKE_SCHEMAS: Final[dict[str, SchemaMap]] = {
         "limit_rule": pl.String,
         "limit_source": pl.String,
         "is_suspended": pl.Boolean,
+        "suspend_timing": pl.String,
         "is_st": pl.Boolean,
         "is_limit_up": pl.Boolean,
         "is_limit_down": pl.Boolean,
@@ -176,14 +177,21 @@ LAKE_SCHEMAS: Final[dict[str, SchemaMap]] = {
         "statement_type": pl.String,
         "report_type": pl.Int64,
         "update_flag": pl.Int64,
+        "comp_type": pl.String,
+        "end_type": pl.String,
         "total_revenue": pl.Float64,
+        "oper_cost": pl.Float64,
         "operate_profit": pl.Float64,
         "n_income": pl.Float64,
         "basic_eps": pl.Float64,
+        "rd_exp": pl.Float64,
+        "total_share": pl.Float64,
         "total_assets": pl.Float64,
         "total_liab": pl.Float64,
         "total_hldr_eqy_exc_min_int": pl.Float64,
         "n_cashflow_act": pl.Float64,
+        "c_pay_acq_const_fiolta": pl.Float64,
+        "free_cashflow": pl.Float64,
     },
     "equity_financial_ttm": {
         "instrument_id": pl.Int64,
@@ -235,12 +243,23 @@ LAKE_SCHEMAS: Final[dict[str, SchemaMap]] = {
         "event_type": pl.String,
         "end_date": pl.Date,
         "ann_date": pl.Date,
+        "update_flag": pl.Int64,
+        "forecast_type": pl.String,
+        "first_ann_date": pl.Date,
         "p_change_min": pl.Float64,
         "p_change_max": pl.Float64,
         "net_profit_min": pl.Float64,
         "net_profit_max": pl.Float64,
+        "last_parent_net": pl.Float64,
         "revenue": pl.Float64,
         "n_income": pl.Float64,
+        "is_audit": pl.Int64,
+        "audit_result": pl.String,
+        "audit_agency": pl.String,
+        "audit_fees": pl.Float64,
+        "pre_date": pl.Date,
+        "actual_date": pl.Date,
+        "modify_date": pl.String,
         "summary": pl.String,
     },
     "smart_limit_list": {
@@ -290,8 +309,14 @@ LAKE_SCHEMAS: Final[dict[str, SchemaMap]] = {
         "margin_buy_balance": pl.Float64,
         "short_sell_balance": pl.Float64,
         "margin_buy_amount": pl.Float64,
+        "margin_repay_amount": pl.Float64,
         "short_sell_volume": pl.Float64,
+        "short_sell_balance_shares": pl.Float64,
+        "total_margin_short_balance": pl.Float64,
         "pledge_ratio": pl.Float64,
+        "pledge_count": pl.Int64,
+        "unrestricted_pledged_shares": pl.Float64,
+        "restricted_pledged_shares": pl.Float64,
         "total_shares": pl.Float64,
     },
     "smart_share_float": {
@@ -422,6 +447,7 @@ LAKE_SCHEMAS: Final[dict[str, SchemaMap]] = {
         "pe_ttm": pl.Float64,
         "pb": pl.Float64,
         "turnover_rate": pl.Float64,
+        "turnover_rate_f": pl.Float64,
     },
     "index_futures_basis": {
         "trade_date": pl.Date,
@@ -459,6 +485,7 @@ LAKE_SCHEMAS: Final[dict[str, SchemaMap]] = {
         "available_date": pl.Date,
         "value": pl.Float64,
         "frequency": pl.String,
+        "unit": pl.String,
         "source": pl.String,
     },
     "macro_fx_commodity": {
@@ -524,7 +551,7 @@ def empty_lake_frame(dataset_key: str) -> pl.DataFrame:
 # Enriched optional columns added in Phase 1B that may be absent from minimal
 # callers and are filled with typed nulls during L1 schema alignment.
 _OPTIONAL_LAKE_COLUMNS: Final[dict[str, frozenset[str]]] = {
-    "equity_daily": frozenset({"limit_source"}),
+    "equity_daily": frozenset({"limit_source", "suspend_timing"}),
     "etf_daily": frozenset(
         {
             "up_limit",
@@ -540,6 +567,18 @@ _OPTIONAL_LAKE_COLUMNS: Final[dict[str, frozenset[str]]] = {
         {"fd_amount", "first_time", "last_time", "up_stat", "turnover_ratio"}
     ),
     "smart_repurchase": frozenset({"high_limit", "low_limit"}),
+    "smart_pledge_margin": frozenset(
+        {
+            "margin_repay_amount",
+            "short_sell_balance_shares",
+            "total_margin_short_balance",
+            "pledge_count",
+            "unrestricted_pledged_shares",
+            "restricted_pledged_shares",
+        }
+    ),
+    "index_valuation": frozenset({"turnover_rate_f"}),
+    "macro_cn_macro": frozenset({"unit"}),
     "etf_dividend": frozenset(
         {
             "imp_ann_date",
@@ -560,7 +599,34 @@ _OPTIONAL_LAKE_COLUMNS: Final[dict[str, frozenset[str]]] = {
     "ref_industry_member": frozenset(
         {"l1_code", "l1_name", "l2_code", "l2_name", "l3_code", "l3_name", "is_new"}
     ),
-    "equity_financial_raw": frozenset({"operate_profit", "basic_eps"}),
+    "equity_financial_raw": frozenset(
+        {
+            "comp_type",
+            "end_type",
+            "oper_cost",
+            "operate_profit",
+            "basic_eps",
+            "rd_exp",
+            "total_share",
+            "c_pay_acq_const_fiolta",
+            "free_cashflow",
+        }
+    ),
+    "equity_earnings_events": frozenset(
+        {
+            "update_flag",
+            "forecast_type",
+            "first_ann_date",
+            "last_parent_net",
+            "is_audit",
+            "audit_result",
+            "audit_agency",
+            "audit_fees",
+            "pre_date",
+            "actual_date",
+            "modify_date",
+        }
+    ),
     "ref_dividend": frozenset(
         {
             "imp_ann_date",
@@ -728,6 +794,14 @@ def validate_and_align_frame(
     if aligned.height > 0:
         if dataset_key == "ref_dividend":
             aligned = attach_dividend_terms_hash(aligned)
+        elif dataset_key == "equity_financial_raw":
+            aligned = aligned.with_columns(
+                pl.col("report_type").fill_null(1).alias("report_type")
+            )
+        elif dataset_key == "equity_earnings_events":
+            aligned = aligned.with_columns(
+                pl.col("update_flag").fill_null(0).alias("update_flag")
+            )
         elif dataset_key == "ref_industry_member":
             aligned = aligned.with_columns(
                 pl.coalesce("l1_code", "industry_code").alias("l1_code"),

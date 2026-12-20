@@ -32,6 +32,7 @@ __all__ = [
     "STAR_START",
     "STK_LIMIT_AVAILABLE_FROM",
     "BoardCode",
+    "DelistingContext",
     "LimitSource",
     "PriceLimitDivergence",
     "apply_etf_price_limits",
@@ -41,6 +42,16 @@ __all__ = [
     "resolve_etf_limit_rule",
     "resolve_stock_limit_rule",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class DelistingContext:
+    """Optional delisting consolidation context for A-share price-limit rules."""
+
+    delist_date: date | None = None
+    stock_name: str | None = None
+    open_dates_sorted: Sequence[date] | None = None
+
 
 type BoardCode = Literal["main", "chinext", "star", "bse"]
 type LimitSource = Literal["exchange", "rule_fallback"]
@@ -133,6 +144,8 @@ def _is_unrestricted_sentinel(up_limit: float | None, pre_close: float | None) -
 _UNRESTRICTED_TRADING_DAYS: Final[int] = 5
 _UNRESTRICTED_CALENDAR_DAYS: Final[int] = 6
 _NEW_LISTING_DIVERGENCE_DAYS: Final[int] = 7
+_DELISTING_CONSOLIDATION_TRADING_DAYS: Final[int] = 15
+_DELISTING_CONSOLIDATION_CALENDAR_DAYS: Final[int] = 25
 _ETF_30PCT_THRESHOLD: Final[float] = 0.295
 _ETF_20PCT_THRESHOLD: Final[float] = 0.195
 
@@ -171,6 +184,41 @@ def _resolve_main_limit_rule(
     return ("ipo_44pct", 0.44) if is_first_day else ("main_10pct", 0.10)
 
 
+def _is_in_delisting_consolidation(
+    *,
+    trade_date: date,
+    delist_date: date | None,
+    stock_name: str | None,
+    open_dates_sorted: Sequence[date] | None,
+) -> tuple[bool, bool]:
+    """
+    Detect 15-trading-day A-share delisting consolidation period (退市整理期).
+
+    Returns ``(in_delisting_period, is_first_day_unrestricted)``.
+    """
+    name_clean = (stock_name or "").strip()
+    name_has_delist_tag = "退" in name_clean
+    if delist_date is not None and trade_date <= delist_date:
+        if (
+            open_dates_sorted
+            and open_dates_sorted[0] <= trade_date
+            and delist_date <= open_dates_sorted[-1]
+        ):
+            t_idx = bisect.bisect_left(open_dates_sorted, trade_date)
+            d_idx = bisect.bisect_left(open_dates_sorted, delist_date)
+            remaining = d_idx - t_idx
+            if 0 <= remaining <= _DELISTING_CONSOLIDATION_TRADING_DAYS:
+                is_first = remaining == _DELISTING_CONSOLIDATION_TRADING_DAYS
+                return True, is_first
+        else:
+            cal_rem = (delist_date - trade_date).days
+            if 0 <= cal_rem <= _DELISTING_CONSOLIDATION_CALENDAR_DAYS:
+                return True, False
+    if name_has_delist_tag:
+        return True, False
+    return False, False
+
+
 def resolve_stock_limit_rule(
     *,
     board: BoardCode,
@@ -178,8 +226,22 @@ def resolve_stock_limit_rule(
     trade_date: date,
     list_date: date | None = None,
     trading_days_since_list: int | None = None,
+    delisting: DelistingContext | None = None,
 ) -> tuple[str, float | None]:
     """Return ``(limit_rule, pct_or_none_for_unrestricted)`` under A-share regime."""
+    if delisting is not None:
+        in_delist, is_delist_first = _is_in_delisting_consolidation(
+            trade_date=trade_date,
+            delist_date=delisting.delist_date,
+            stock_name=delisting.stock_name,
+            open_dates_sorted=delisting.open_dates_sorted,
+        )
+        if in_delist:
+            if is_delist_first:
+                return "unrestricted", None
+            delist_rate = 0.20 if board in ("star", "chinext") else 0.10
+            return "delisting_period", delist_rate
+
     is_first_day = list_date is not None and trade_date == list_date
     within_first_5_days = (
         trading_days_since_list is not None
@@ -313,6 +375,10 @@ def _evaluate_stock_limit_row(
     )
     list_d = row.get("list_date") if has_list_date else None
     list_date_val = list_d if isinstance(list_d, date) else None
+    delist_d = row.get("delist_date")
+    delist_date_val = delist_d if isinstance(delist_d, date) else None
+    raw_name = row.get("stock_name")
+    stock_name_val = raw_name if isinstance(raw_name, str) else None
 
     ex_up = _opt_finite_float(row.get("up_limit"))
     ex_down = _opt_finite_float(row.get("down_limit"))
@@ -328,6 +394,11 @@ def _evaluate_stock_limit_row(
         trade_date=t_date,
         list_date=list_date_val,
         trading_days_since_list=td_since_list,
+        delisting=DelistingContext(
+            delist_date=delist_date_val,
+            stock_name=stock_name_val,
+            open_dates_sorted=open_dates_sorted,
+        ),
     )
 
     # Tushare returns 99999.99 / 99999.999 sentinel on unrestricted IPO days.

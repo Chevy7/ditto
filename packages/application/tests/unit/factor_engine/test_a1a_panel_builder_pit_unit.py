@@ -126,7 +126,7 @@ def test_panel_builder_fails_closed_missing_adj_and_resolves_cn_bond_10y(
             "source": ["tushare", "tushare"],
         }
     )
-    writer.write_partition("index_valuation", idx_val, partition_key="all")
+    writer.write_dataset_frame("index_valuation", idx_val)
     lake._cache.invalidate()
 
     builder = FactorPanelBuilder(lake_query=lake, control_store=store)

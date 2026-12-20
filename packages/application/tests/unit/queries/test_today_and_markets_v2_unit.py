@@ -472,6 +472,7 @@ def _seed_today_summary_lake(
                 "turnover_rate": [0.01, 0.99],
             }
         ),
+        partition_key="2026",
     )
 
 
@@ -586,6 +587,7 @@ def test_markets_macro_quadrants_unit_normalization_and_alfred_vintages(
                 "turnover_rate": [0.01, 0.01, 0.01, 0.01],
             }
         ),
+        partition_key="2026",
     )
     writer.write_partition(
         "macro_cn_macro",

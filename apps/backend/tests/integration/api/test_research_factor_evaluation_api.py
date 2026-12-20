@@ -233,7 +233,8 @@ def evaluation_runtime(
     )
 
     def republish() -> str:
-        write_etf_bars(fx.writer, bars)
+        revised = bars.with_columns((pl.col("close") + 0.01).alias("close"))
+        write_etf_bars(fx.writer, revised)
         _, _, corrected = materialize_lake_factor(
             client,
             root,

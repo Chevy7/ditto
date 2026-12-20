@@ -291,7 +291,8 @@ def test_probe_fixes_share_float_ann_date_report_type_1_and_fanout(
     }
     assert "ann_date" not in boot_float_client.calls[0][1]
 
-    # 2. income_vip / balancesheet_vip / cashflow_vip pass report_type="1".
+    # 2. income_vip / balancesheet_vip / cashflow_vip use report_type in (1, 5, 4)
+    # (local-215 T3.1: consolidated + restatements, never parent report_type=6).
     fin_client = _StubClient(lambda _api, _p: pl.DataFrame())
     fetch_equity_financial_raw_year(
         client=cast(TushareClient, fin_client),
@@ -304,7 +305,7 @@ def test_probe_fixes_share_float_ann_date_report_type_1_and_fanout(
         if api in {"income_vip", "balancesheet_vip", "cashflow_vip"}
     ]
     assert vip_calls
-    assert all(p.get("report_type") == "1" for _, p in vip_calls)
+    assert {p.get("report_type") for _, p in vip_calls} == {"1", "4", "5"}
 
     win_client = _StubClient(lambda _api, _p: pl.DataFrame())
     fetch_equity_financial_raw_window(
@@ -319,7 +320,7 @@ def test_probe_fixes_share_float_ann_date_report_type_1_and_fanout(
         if api in {"income_vip", "balancesheet_vip", "cashflow_vip"}
     ]
     assert win_vip
-    assert all(p.get("report_type") == "1" for _, p in win_vip)
+    assert {p.get("report_type") for _, p in win_vip} == {"1", "4", "5"}
 
     # 3. deduplicate_financial_disclosures drops non-consolidated report_type (2, 6).
     raw_fin = pl.DataFrame(

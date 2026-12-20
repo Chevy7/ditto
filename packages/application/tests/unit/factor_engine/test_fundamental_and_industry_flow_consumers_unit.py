@@ -434,7 +434,7 @@ def test_multiday_panel_builder_pit_parity_etf_limits_and_industry_switch(
                 "turnover_rate": [0.01, 0.01],
             }
         ),
-        partition_key="all",
+        partition_key="2026",
     )
     writer.write_partition(
         "macro_cn_macro",
@@ -656,7 +656,7 @@ def test_macro_regime_h41_walcl_and_erp_do_not_leak_same_day_pit(
                 "turnover_rate": [0.01, 0.01],
             }
         ),
-        partition_key="all",
+        partition_key="2026",
     )
     writer.write_partition(
         "macro_cn_macro",

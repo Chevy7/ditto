@@ -330,6 +330,7 @@ LAKE_DQ_RULE_FILES: Final[dict[str, str]] = {
     "equity_cyq_perf": "cyq_perf.yml",
     "etf_daily": "etf_daily.yml",
     "index_daily": "index_daily.yml",
+    "index_valuation": "index_valuation.yml",
     "index_weights": "index_weight.yml",
     "macro_us_fred": "macro_indicators.yml",
     "macro_cn_macro": "macro_indicators.yml",
@@ -338,6 +339,9 @@ LAKE_DQ_RULE_FILES: Final[dict[str, str]] = {
     "smart_pledge_margin": "pledge_ratio.yml",
     "ref_dividend": "dividend.yml",
 }
+
+_INDEX_WEIGHT_SUM_MIN: Final[float] = 0.95
+_INDEX_WEIGHT_SUM_MAX: Final[float] = 1.05
 
 
 def _find_default_dq_rules_dir() -> Path | None:
@@ -537,7 +541,34 @@ class LakeDQGateService:
             target_date=target_date,
         )
 
-        eval_opts = options or LakeDQEvaluationOptions()
+        degraded_parts = self._collect_degraded_reasons(
+            dataset_key=dataset_key,
+            aligned=aligned,
+            business_issues=business_issues,
+            eval_opts=options or LakeDQEvaluationOptions(),
+            is_fuyao_equity=is_fuyao_equity,
+            target_date=target_date,
+        )
+        degraded_reason = "; ".join(degraded_parts) if degraded_parts else None
+        status = "degraded" if degraded_reason else "ready"
+        return LakeDQGateOutcome(
+            frame=aligned,
+            status=status,
+            degraded_reason=degraded_reason,
+            quarantined_anomalies=quarantined,
+            business_issues=tuple(business_issues),
+        )
+
+    def _collect_degraded_reasons(
+        self,
+        *,
+        dataset_key: str,
+        aligned: pl.DataFrame,
+        business_issues: list[DQIssue],
+        eval_opts: LakeDQEvaluationOptions,
+        is_fuyao_equity: bool,
+        target_date: date | None,
+    ) -> list[str]:
         degraded_parts: list[str] = []
         if eval_opts.source_degraded_reason:
             degraded_parts.append(eval_opts.source_degraded_reason)
@@ -559,7 +590,14 @@ class LakeDQGateService:
                     for issue in business_issues
                 )
             )
-
+        if dataset_key == "index_weights" and not aligned.is_empty():
+            weight_sum_breaches = self._check_index_weight_sums(
+                aligned, target_date=target_date
+            )
+            if weight_sum_breaches:
+                degraded_parts.append(
+                    f"index_weight_sum_out_of_range({len(weight_sum_breaches)})"
+                )
         sla_skip = (
             frozenset({"adj_factor", "up_limit", "down_limit"})
             if is_fuyao_equity
@@ -575,33 +613,64 @@ class LakeDQGateService:
                 else 1
             ),
         )
-        if sla_violations:
-            for v in sla_violations:
-                degraded_parts.append(
-                    f"non_null_sla:{v.column}({v.observed_ratio:.1%}<{v.min_ratio:.0%})"
-                )
-                if self._store is not None:
-                    self._store.record_dq_anomaly(
-                        DQAnomalyInput(
-                            dataset_key=dataset_key,
-                            trade_date=target_date,
-                            severity="L3_DEGRADE_WITH_BADGE",
-                            rule_code="NON_NULL_SLA_BREACH",
-                            reason=(
-                                f"Column {v.column!r} non-null {v.observed_ratio:.2%}"
-                                f" ({v.non_null_rows}/{v.evaluated_rows}) < SLA"
-                                f" {v.min_ratio:.0%}"
-                            ),
-                            disposition="open",
-                        )
+        for v in sla_violations:
+            degraded_parts.append(
+                f"non_null_sla:{v.column}({v.observed_ratio:.1%}<{v.min_ratio:.0%})"
+            )
+            if self._store is not None:
+                self._store.record_dq_anomaly(
+                    DQAnomalyInput(
+                        dataset_key=dataset_key,
+                        trade_date=target_date,
+                        severity="L3_DEGRADE_WITH_BADGE",
+                        rule_code="NON_NULL_SLA_BREACH",
+                        reason=(
+                            f"Column {v.column!r} non-null {v.observed_ratio:.2%}"
+                            f" ({v.non_null_rows}/{v.evaluated_rows}) < SLA"
+                            f" {v.min_ratio:.0%}"
+                        ),
+                        disposition="open",
                     )
+                )
+        return degraded_parts
 
-        degraded_reason = "; ".join(degraded_parts) if degraded_parts else None
-        status = "degraded" if degraded_reason else "ready"
-        return LakeDQGateOutcome(
-            frame=aligned,
-            status=status,
-            degraded_reason=degraded_reason,
-            quarantined_anomalies=quarantined,
-            business_issues=tuple(business_issues),
+    def _check_index_weight_sums(
+        self,
+        aligned: pl.DataFrame,
+        *,
+        target_date: date | None,
+    ) -> list[tuple[str, date, float]]:
+        """Flag index-date groups whose weight sum falls outside [0.95, 1.05]."""
+        if not {"index_code", "obs_date", "weight"}.issubset(aligned.columns):
+            return []
+        grouped = aligned.group_by(["index_code", "obs_date"]).agg(
+            pl.col("weight").sum().alias("_weight_sum")
         )
+        bad = grouped.filter(
+            pl.col("_weight_sum").is_null()
+            | (pl.col("_weight_sum") < _INDEX_WEIGHT_SUM_MIN)
+            | (pl.col("_weight_sum") > _INDEX_WEIGHT_SUM_MAX)
+        )
+        breaches: list[tuple[str, date, float]] = []
+        for row in bad.iter_rows(named=True):
+            idx_code = str(row["index_code"])
+            obs_d = row["obs_date"]
+            w_sum = float(row["_weight_sum"] or 0.0)
+            breaches.append((idx_code, obs_d, w_sum))
+            if self._store is not None:
+                self._store.record_dq_anomaly(
+                    DQAnomalyInput(
+                        dataset_key="index_weights",
+                        trade_date=obs_d if isinstance(obs_d, date) else target_date,
+                        ts_code=idx_code,
+                        severity="L3_DEGRADE_WITH_BADGE",
+                        rule_code="INDEX_WEIGHT_SUM_OUT_OF_RANGE",
+                        reason=(
+                            f"Index {idx_code} weight sum on {obs_d} is {w_sum:.4f}, "
+                            f"outside [{_INDEX_WEIGHT_SUM_MIN:.2f}, "
+                            f"{_INDEX_WEIGHT_SUM_MAX:.2f}]"
+                        ),
+                        disposition="open",
+                    )
+                )
+        return breaches

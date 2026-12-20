@@ -121,6 +121,52 @@ class LakePartitionReader:
             return frames[0]
         return non_empty[0] if len(non_empty) == 1 else pl.concat(non_empty)
 
+    def scan_dataset(
+        self,
+        dataset_key: str,
+        *,
+        partition_keys: Sequence[str] | None = None,
+        columns: Sequence[str] | None = None,
+    ) -> pl.LazyFrame:
+        """
+        Lazily scan Parquet partitions with projection and row-group predicate pushdown.
+
+        Uses ``missing_columns="insert"`` and ``extra_columns="ignore"`` against the
+        canonical lake schema so multi-year scans remain resilient across historical
+        schema evolutions without reading unneeded columns from disk.
+        """
+        spec = get_lake_dataset_spec(dataset_key)
+        keys = (
+            tuple(partition_keys)
+            if partition_keys is not None
+            else self.list_partitions(dataset_key)
+        )
+        paths = [
+            spec.partition_path(self._lake_root, key)
+            for key in keys
+            if spec.partition_path(self._lake_root, key).is_file()
+        ]
+        schema = get_lake_schema(dataset_key)
+        if not paths:
+            empty = empty_lake_frame(dataset_key)
+            if columns is not None:
+                valid = [col for col in columns if col in empty.columns]
+                return empty.select(valid).lazy()
+            return empty.lazy()
+        lf = pl.scan_parquet(
+            paths,
+            schema=schema,
+            missing_columns="insert",
+            extra_columns="ignore",
+            use_statistics=True,
+            rechunk=False,
+        )
+        if columns is not None:
+            valid = [col for col in dict.fromkeys(columns) if col in schema]
+            if valid:
+                lf = lf.select(valid)
+        return lf
+
     def scan_partition_metadata(
         self,
         dataset_key: str,

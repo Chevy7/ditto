@@ -29,7 +29,13 @@ from ditto_data.sources.eltdx.guards import (
     to_eltdx_symbol,
 )
 
-__all__ = ["EldtxCapitalChangeRecord", "EldtxIntradayAdapter"]
+__all__ = [
+    "ELTDX_XDXR_CATEGORY_LABELS",
+    "EldtxCapitalChangeRecord",
+    "EldtxDailyBar",
+    "EldtxIntradayAdapter",
+    "EldtxXdxrRecord",
+]
 
 _ELTDX_SOURCE: Final = "eltdx"
 _MAX_KLINE_PAGE: Final = 800
@@ -37,6 +43,51 @@ _LOTS_TO_SHARES: Final = 100.0
 _AUCTION_FREEZE_TIME: Final = time(9, 30, 0)
 _CAPITAL_CHANGE_BATCH_SIZE: Final = 75
 _CAPITAL_CHANGE_DIVIDEND_CATEGORY: Final = 1
+
+ELTDX_XDXR_CATEGORY_LABELS: Final[dict[int, str]] = {
+    1: "dividend_split",
+    2: "bonus_shares_listing",
+    3: "non_tradable_listing",
+    4: "unknown_capital_change",
+    5: "capital_change",
+    6: "additional_issuance",
+    7: "share_repurchase",
+    8: "additional_issuance_listing",
+    9: "transfer_rights_listing",
+    10: "convertible_bond_listing",
+    11: "share_split_or_consolidation",
+    12: "non_tradable_consolidation",
+    13: "call_warrant",
+    14: "put_warrant",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class EldtxXdxrRecord:
+    """One TDX xdxr corporate-action record covering all categories 1..14."""
+
+    ts_code: str
+    ex_date: date
+    category: int
+    category_label: str
+    c1_value: float = 0.0
+    c2_value: float = 0.0
+    c3_value: float = 0.0
+    c4_value: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class EldtxDailyBar:
+    """One unadjusted daily OHLCV bar from TDX quote servers for dual-source audit."""
+
+    ts_code: str
+    trade_date: date
+    open: float
+    high: float
+    low: float
+    close: float
+    volume_shares: float
+    amount_cny: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -490,23 +541,24 @@ class EldtxIntradayAdapter:
         )
         return _extract_canonical_codes(rows)
 
-    def fetch_capital_changes(
+    def fetch_all_xdxr_records(
         self,
         symbols: Sequence[str],
         *,
         batch_size: int = _CAPITAL_CHANGE_BATCH_SIZE,
-    ) -> tuple[EldtxCapitalChangeRecord, ...]:
+    ) -> tuple[EldtxXdxrRecord, ...]:
         """
-        Fetch category-1 (除权除息) capital changes via ``corporate.capital_changes``.
+        Fetch all TDX ``xdxr`` corporate-action categories (1..14).
 
-        Approved by ``local-208`` D6 for weekly cross-source dividend reconciliation
-        against Tushare ``ref_dividend`` without consuming Tushare rate limits.
+        Powers ``local-215`` T3.4 adjustment-factor residual auditing (rights issues,
+        share splits/consolidations, ETF split/merge, capital structure changes)
+        without consuming Tushare rate limits.
         """
         if not symbols:
             return ()
         step = max(1, batch_size)
         tdx_codes = sorted({to_eltdx_symbol(sym) for sym in symbols if sym.strip()})
-        records: list[EldtxCapitalChangeRecord] = []
+        records: list[EldtxXdxrRecord] = []
         for idx in range(0, len(tdx_codes), step):
             batch = tdx_codes[idx : idx + step]
             result = self._pool.execute(
@@ -520,28 +572,112 @@ class EldtxIntradayAdapter:
                     continue
                 canonical = from_eltdx_symbol(raw_code)
                 for rec in _iter_objects(getattr(block, "records", ())):
-                    cat = getattr(rec, "category_raw", getattr(rec, "category", None))
-                    if cat != _CAPITAL_CHANGE_DIVIDEND_CATEGORY:
+                    raw_cat = getattr(
+                        rec, "category_raw", getattr(rec, "category", None)
+                    )
+                    cat = _as_int(raw_cat, default=0)
+                    if cat not in ELTDX_XDXR_CATEGORY_LABELS:
                         continue
                     raw_date = getattr(rec, "date", None)
                     ex_d = _parse_capital_change_date(raw_date)
                     if ex_d is None:
                         continue
                     records.append(
-                        EldtxCapitalChangeRecord(
+                        EldtxXdxrRecord(
                             ts_code=canonical,
                             ex_date=ex_d,
-                            cash_per_10_shares=_as_float(getattr(rec, "c1_value", 0.0)),
-                            rights_price=_as_float(getattr(rec, "c2_value", 0.0)),
-                            stock_per_10_shares=_as_float(
-                                getattr(rec, "c3_value", 0.0)
-                            ),
-                            rights_per_10_shares=_as_float(
-                                getattr(rec, "c4_value", 0.0)
-                            ),
+                            category=cat,
+                            category_label=ELTDX_XDXR_CATEGORY_LABELS[cat],
+                            c1_value=_as_float(getattr(rec, "c1_value", 0.0)),
+                            c2_value=_as_float(getattr(rec, "c2_value", 0.0)),
+                            c3_value=_as_float(getattr(rec, "c3_value", 0.0)),
+                            c4_value=_as_float(getattr(rec, "c4_value", 0.0)),
                         )
                     )
         return tuple(records)
+
+    def fetch_daily_bars(
+        self,
+        symbol: str,
+        *,
+        count: int = 10,
+    ) -> tuple[EldtxDailyBar, ...]:
+        """Fetch recent unadjusted 1d bars from TDX quote servers for audit checks."""
+        if not symbol.strip() or count <= 0:
+            return ()
+        tdx_code = to_eltdx_symbol(symbol)
+        canonical = from_eltdx_symbol(tdx_code)
+        series = self._pool.execute(
+            lambda client: _call_sub_api(
+                client,
+                "bars",
+                "get",
+                tdx_code,
+                period="1d",
+                start=0,
+                count=min(_MAX_KLINE_PAGE, count),
+                adjust="none",
+            )
+        )
+        out: list[EldtxDailyBar] = []
+        for bar in _iter_objects(getattr(series, "bars", ())):
+            raw_dt = getattr(
+                bar,
+                "trading_date",
+                getattr(bar, "datetime", getattr(bar, "date", None)),
+            )
+            bar_d = _parse_capital_change_date(raw_dt)
+            if bar_d is None:
+                continue
+            out.append(
+                EldtxDailyBar(
+                    ts_code=canonical,
+                    trade_date=bar_d,
+                    open=_as_float(
+                        getattr(bar, "open", getattr(bar, "open_price", 0.0))
+                    ),
+                    high=_as_float(
+                        getattr(bar, "high", getattr(bar, "high_price", 0.0))
+                    ),
+                    low=_as_float(getattr(bar, "low", getattr(bar, "low_price", 0.0))),
+                    close=_as_float(
+                        getattr(bar, "close", getattr(bar, "close_price", 0.0))
+                    ),
+                    volume_shares=_as_float(
+                        getattr(bar, "volume", getattr(bar, "vol", 0.0))
+                    )
+                    * _LOTS_TO_SHARES,
+                    amount_cny=_as_float(getattr(bar, "amount", 0.0)),
+                )
+            )
+        out.sort(key=lambda item: item.trade_date)
+        return tuple(out)
+
+    def fetch_capital_changes(
+        self,
+        symbols: Sequence[str],
+        *,
+        batch_size: int = _CAPITAL_CHANGE_BATCH_SIZE,
+    ) -> tuple[EldtxCapitalChangeRecord, ...]:
+        """
+        Fetch category-1 (除权除息) capital changes via ``corporate.capital_changes``.
+
+        Approved by ``local-208`` D6 for weekly cross-source dividend reconciliation
+        against Tushare ``ref_dividend`` without consuming Tushare rate limits.
+        """
+        all_records = self.fetch_all_xdxr_records(symbols, batch_size=batch_size)
+        return tuple(
+            EldtxCapitalChangeRecord(
+                ts_code=rec.ts_code,
+                ex_date=rec.ex_date,
+                cash_per_10_shares=rec.c1_value,
+                rights_price=rec.c2_value,
+                stock_per_10_shares=rec.c3_value,
+                rights_per_10_shares=rec.c4_value,
+            )
+            for rec in all_records
+            if rec.category == _CAPITAL_CHANGE_DIVIDEND_CATEGORY
+        )
 
 
 _ISO_DATE_STR_LEN: Final[int] = 10
