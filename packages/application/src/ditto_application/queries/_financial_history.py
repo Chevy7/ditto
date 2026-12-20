@@ -1,4 +1,4 @@
-"""Point-in-time selection from Tier 1 ``equity_financial_raw`` statements."""
+"""Point-in-time selection from Tier 1 ``fin_statements_pit`` statements."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def read_financial_history(
     statement_type = _DATASET_TO_STATEMENT_TYPE.get(dataset, dataset)
     try:
         versions = lake_market.query_dataset(
-            "equity_financial_raw",
+            "fin_statements_pit",
             clock=clock,
             instrument_ids=[instrument_id],
         )
@@ -60,23 +60,23 @@ def read_financial_history(
     if versions.is_empty():
         return None
 
-    version_id = lake_market.version_id("equity_financial_raw")
-    knowledge_expr = pl.coalesce(["f_ann_date", "ann_date"])
+    version_id = lake_market.version_id("fin_statements_pit")
+    knowledge_expr = pl.coalesce(["first_ann_date", "ann_date"])
     return (
         versions.with_columns(knowledge_expr.alias("_knowledge_date"))
         .sort(
-            ["end_date", "_knowledge_date", "update_flag"],
+            ["period_end_date", "_knowledge_date", "update_flag"],
             descending=True,
             nulls_last=True,
         )
-        .unique("end_date", keep="first", maintain_order=True)
+        .unique("period_end_date", keep="first", maintain_order=True)
         .with_columns(
-            pl.col("end_date").alias("report_date"),
+            pl.col("period_end_date").alias("report_date"),
             pl.col("_knowledge_date").alias("knowledge_date"),
             pl.col("_knowledge_date").alias("effective_from"),
             pl.lit(None, dtype=pl.Date).alias("effective_to"),
             pl.lit(version_id).alias("data_version_id"),
         )
         .drop("_knowledge_date")
-        .sort("end_date", descending=True)
+        .sort("period_end_date", descending=True)
     )

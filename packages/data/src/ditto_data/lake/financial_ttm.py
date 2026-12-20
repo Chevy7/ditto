@@ -91,9 +91,9 @@ _FINA_PCT_COLUMNS: Final[frozenset[str]] = frozenset(
 
 _FLOW_RAW_FIELDS: Final[tuple[str, ...]] = (
     "total_revenue",
-    "operate_profit",
-    "n_income",
-    "n_cashflow_act",
+    "operating_profit",
+    "net_profit_parent",
+    "operating_cash_flow",
     "basic_eps",
 )
 
@@ -104,16 +104,19 @@ _FLOW_FINA_FIELDS: Final[tuple[str, ...]] = (
 
 _RAW_NUMERIC_FIELDS: Final[tuple[str, ...]] = (
     "total_revenue",
-    "oper_cost",
-    "operate_profit",
-    "n_income",
+    "operating_cost",
+    "operating_profit",
+    "net_profit_parent",
     "basic_eps",
-    "rd_exp",
+    "rd_expense",
     "total_shares",
     "total_assets",
-    "total_liab",
-    "total_hldr_eqy_exc_min_int",
-    "n_cashflow_act",
+    "total_liabilities",
+    "parent_equity",
+    "cash_and_equivalents",
+    "total_current_assets",
+    "total_current_liabilities",
+    "operating_cash_flow",
     "capex",
     "free_cashflow",
 )
@@ -240,8 +243,8 @@ def _coalesce_disclosure_group(
     )
     best_row = dict(ranked[0][1])
     eff_ann = key[2]
-    if best_row.get("f_ann_date") is None:
-        best_row["f_ann_date"] = eff_ann
+    if best_row.get("first_ann_date") is None:
+        best_row["first_ann_date"] = eff_ann
     if best_row.get("ann_date") is None:
         best_row["ann_date"] = eff_ann
 
@@ -336,7 +339,7 @@ def deduplicate_financial_disclosures(
     raw_df: pl.DataFrame,
     *,
     control_store: StateControlStore | None = None,
-    dataset_key: str = "equity_financial_raw",
+    dataset_key: str = "fin_statements_pit",
     include_statement_type: bool = True,
     include_report_type: bool = False,
     numeric_columns: tuple[str, ...] | None = None,
@@ -382,11 +385,11 @@ def deduplicate_financial_disclosures(
 
     for seq, row in enumerate(raw_df.iter_rows(named=True)):
         eff_ann = _effective_disclosure_date(
-            _parse_date(row.get("f_ann_date")),
+            _parse_date(row.get("first_ann_date")),
             _parse_date(row.get("ann_date")),
             row.get("update_flag"),
         )
-        end_d = _parse_date(row.get("end_date"))
+        end_d = _parse_date(row.get("period_end_date"))
         iid = row.get("instrument_id")
         if eff_ann is None or end_d is None or iid is None:
             dropped_null_dates += 1
@@ -412,8 +415,8 @@ def deduplicate_financial_disclosures(
         )
         # Anchor restated disclosures on their effective PIT disclosure date so
         # they never collide with or overwrite the original filing PK.
-        if "f_ann_date" in raw_df.columns:
-            best_row["f_ann_date"] = key[2]
+        if "first_ann_date" in raw_df.columns:
+            best_row["first_ann_date"] = key[2]
         if group_erased:
             affected_instruments.add(key[0])
             if latest_erased_date is None or key[2] > latest_erased_date:
@@ -579,8 +582,8 @@ def _quarter_roe(
     q_roe_ind = cur.get("q_roe")
     if q_roe_ind is not None:
         return q_roe_ind
-    np_q = _extract_quarter_flow(end_date, "n_income", as_of_state)
-    eq = cur.get("total_hldr_eqy_exc_min_int")
+    np_q = _extract_quarter_flow(end_date, "net_profit_parent", as_of_state)
+    eq = cur.get("parent_equity")
     if np_q is not None and eq is not None and eq > 0.0:
         return np_q / eq
     return None
@@ -598,10 +601,22 @@ def _build_fina_lookup(
     if fina_indicator is None or fina_indicator.is_empty():
         return {}, 0, {}, 0
 
+    normalized_fina = fina_indicator
+    renames = {
+        old: new
+        for old, new in (
+            ("end_date", "period_end_date"),
+            ("f_ann_date", "first_ann_date"),
+        )
+        if old in normalized_fina.columns and new not in normalized_fina.columns
+    }
+    if renames:
+        normalized_fina = normalized_fina.rename(renames)
+
     dedup = deduplicate_financial_disclosures(
-        fina_indicator,
+        normalized_fina,
         control_store=control_store,
-        dataset_key="equity_financial_ttm",
+        dataset_key="fin_metrics_ttm",
         include_statement_type=False,
         numeric_columns=FINA_INDICATOR_CORE_COLUMNS,
     )
@@ -610,8 +625,10 @@ def _build_fina_lookup(
     )
     for row in dedup.frame.iter_rows(named=True):
         iid = int(row["instrument_id"])
-        end_d = _parse_date(row.get("end_date"))
-        eff_ann = _parse_date(row.get("f_ann_date")) or _parse_date(row.get("ann_date"))
+        end_d = _parse_date(row.get("period_end_date"))
+        eff_ann = _parse_date(row.get("first_ann_date")) or _parse_date(
+            row.get("ann_date")
+        )
         if end_d is None or eff_ann is None:
             continue
         vals: dict[str, float | None] = {}
@@ -666,8 +683,8 @@ def _compute_8q_stability(
             _extract_quarter_flow(prior_qd, "total_revenue", as_of_state),
         )
         n_yoy = _yoy_growth(
-            _extract_quarter_flow(qd, "n_income", as_of_state),
-            _extract_quarter_flow(prior_qd, "n_income", as_of_state),
+            _extract_quarter_flow(qd, "net_profit_parent", as_of_state),
+            _extract_quarter_flow(prior_qd, "net_profit_parent", as_of_state),
         )
         if r_yoy is not None and n_yoy is not None:
             growth_pairs_x.append(r_yoy)
@@ -713,8 +730,8 @@ def _extract_quarter_and_ttm_flows(
     as_of_state: dict[date, dict[str, float | None]],
 ) -> dict[str, float | None]:
     cur = as_of_state.get(end_d, {})
-    net_profit_q = _extract_quarter_flow(end_d, "n_income", as_of_state)
-    net_profit_ttm = _extract_ttm_flow(end_d, "n_income", as_of_state)
+    net_profit_q = _extract_quarter_flow(end_d, "net_profit_parent", as_of_state)
+    net_profit_ttm = _extract_ttm_flow(end_d, "net_profit_parent", as_of_state)
     total_shares = cur.get("total_shares")
     # local-215 D1.2: compute eps_ttm strictly as net_profit_ttm / total_shares
     # (never sum 4 unadjusted basic_eps across splits/bonus shares).
@@ -735,25 +752,25 @@ def _extract_quarter_and_ttm_flows(
             eps_q = _extract_quarter_flow(end_d, "eps", as_of_state)
     # Prefer direct single-quarter q_dtprofit (RMB yuan) when available.
     q_dtprofit_direct = cur.get("q_dtprofit")
-    profit_dedt_q = (
+    deducted_net_profit_q = (
         q_dtprofit_direct
         if q_dtprofit_direct is not None
         else _extract_quarter_flow(end_d, "profit_dedt", as_of_state)
     )
     return {
         "revenue_q": _extract_quarter_flow(end_d, "total_revenue", as_of_state),
-        "op_profit_q": _extract_quarter_flow(end_d, "operate_profit", as_of_state),
+        "op_profit_q": _extract_quarter_flow(end_d, "operating_profit", as_of_state),
         "net_profit_q": net_profit_q,
-        "ocf_q": _extract_quarter_flow(end_d, "n_cashflow_act", as_of_state),
+        "ocf_q": _extract_quarter_flow(end_d, "operating_cash_flow", as_of_state),
         "eps_q": eps_q,
-        "profit_dedt_q": profit_dedt_q,
+        "deducted_net_profit_q": deducted_net_profit_q,
         "fcff_q": _extract_quarter_flow(end_d, "fcff", as_of_state),
         "revenue_ttm": _extract_ttm_flow(end_d, "total_revenue", as_of_state),
-        "op_profit_ttm": _extract_ttm_flow(end_d, "operate_profit", as_of_state),
+        "op_profit_ttm": _extract_ttm_flow(end_d, "operating_profit", as_of_state),
         "net_profit_ttm": net_profit_ttm,
-        "ocf_ttm": _extract_ttm_flow(end_d, "n_cashflow_act", as_of_state),
+        "ocf_ttm": _extract_ttm_flow(end_d, "operating_cash_flow", as_of_state),
         "eps_ttm": eps_ttm,
-        "profit_dedt_ttm": _extract_ttm_flow(end_d, "profit_dedt", as_of_state),
+        "deducted_net_profit_ttm": _extract_ttm_flow(end_d, "profit_dedt", as_of_state),
         "fcff_ttm": _extract_ttm_flow(end_d, "fcff", as_of_state),
     }
 
@@ -769,8 +786,8 @@ def _extract_yoy_metrics(
     rev_q, op_q = flows["revenue_q"], flows["op_profit_q"]
     np_q, eps_q = flows["net_profit_q"], flows["eps_q"]
     rev_q_prev = _extract_quarter_flow(prior_same_q, "total_revenue", as_of_state)
-    op_q_prev = _extract_quarter_flow(prior_same_q, "operate_profit", as_of_state)
-    np_q_prev = _extract_quarter_flow(prior_same_q, "n_income", as_of_state)
+    op_q_prev = _extract_quarter_flow(prior_same_q, "operating_profit", as_of_state)
+    np_q_prev = _extract_quarter_flow(prior_same_q, "net_profit_parent", as_of_state)
     # local-215 D1.2: causal single-quarter deducted profit YoY from q_dtprofit,
     # replacing Tushare's 100%-NULL q_dtprofit_yoy column.
     q_dtprofit_yoy = _yoy_growth(cur.get("q_dtprofit"), prior_map.get("q_dtprofit"))
@@ -818,7 +835,7 @@ def _extract_yoy_metrics(
         "revenue_yoy_q": rev_yoy if rev_yoy is not None else cur.get("q_sales_yoy"),
         "net_profit_yoy_q": np_yoy if np_yoy is not None else np_yoy_fallback,
         "op_profit_yoy_q": _yoy_growth(op_q, op_q_prev),
-        "profit_dedt_yoy_q": pdedt_yoy,
+        "deducted_net_profit_yoy_q": pdedt_yoy,
         "eps_yoy_q": _yoy_growth(eps_q, eps_q_prev),
         "roe_delta_yoy": (
             roe_q_val - roe_q_prev
@@ -837,20 +854,20 @@ def _build_single_ttm_row(
     avail_d: date,
     as_of_state: dict[date, dict[str, float | None]],
 ) -> dict[str, object]:
-    end_d, ts_code, f_ann, ann, _vals = item
+    end_d, ticker, f_ann, ann, _vals = item
     cur = as_of_state.get(end_d, {})
     flows = _extract_quarter_and_ttm_flows(end_d, as_of_state)
     yoy = _extract_yoy_metrics(end_d, flows, cur, as_of_state)
 
     total_assets = cur.get("total_assets")
-    total_liab = cur.get("total_liab")
-    total_equity = cur.get("total_hldr_eqy_exc_min_int")
+    total_liabilities = cur.get("total_liabilities")
+    parent_equity = cur.get("parent_equity")
     rev_ttm = flows["revenue_ttm"]
     np_ttm = flows["net_profit_ttm"]
 
     # local-215 D1.2: strict 4-quarter rolling denominator; never fall back to
     # YTD ROE/ROA when fewer than 4 trailing quarters of equity/assets exist.
-    mean_equity_4q = _rolling_4q_mean(end_d, "total_hldr_eqy_exc_min_int", as_of_state)
+    mean_equity_4q = _rolling_4q_mean(end_d, "parent_equity", as_of_state)
     roe_ttm_val = (
         np_ttm / mean_equity_4q
         if (np_ttm is not None and mean_equity_4q is not None)
@@ -865,11 +882,11 @@ def _build_single_ttm_row(
     debt_to_assets = cur.get("debt_to_assets")
     if (
         debt_to_assets is None
-        and total_liab is not None
+        and total_liabilities is not None
         and total_assets is not None
         and total_assets > 0.0
     ):
-        debt_to_assets = total_liab / total_assets
+        debt_to_assets = total_liabilities / total_assets
     net_margin = cur.get("netprofit_margin")
     if (
         net_margin is None
@@ -885,16 +902,16 @@ def _build_single_ttm_row(
 
     return {
         "instrument_id": iid,
-        "ts_code": ts_code,
-        "end_date": end_d,
-        "f_ann_date": f_ann or eff_ann,
+        "ticker": ticker,
+        "period_end_date": end_d,
+        "first_ann_date": f_ann or eff_ann,
         "ann_date": ann or eff_ann,
         "available_date": avail_d,
         **flows,
         **yoy,
         "total_assets": total_assets,
-        "total_liab": total_liab,
-        "total_equity": total_equity,
+        "total_liabilities": total_liabilities,
+        "parent_equity": parent_equity,
         "roe_ttm": roe_ttm_val,
         "roa_ttm": roa_ttm_val,
         "gross_margin": cur.get("grossprofit_margin"),
@@ -902,7 +919,7 @@ def _build_single_ttm_row(
         "debt_to_assets": debt_to_assets,
         "current_ratio": cur.get("current_ratio"),
         "bps": cur.get("bps"),
-        "ocfps": cur.get("ocfps"),
+        "ocf_per_share": cur.get("ocfps"),
         "roe_stability_8q": roe_stab_8q,
         "earnings_smoothness_8q": earn_smooth_8q,
         "growth_stability_8q": growth_stab_8q,
@@ -1057,7 +1074,7 @@ def build_financial_ttm(
     """
     if raw_statements.is_empty():
         return FinancialTTMBuildResult(
-            frame=empty_lake_frame("equity_financial_ttm"),
+            frame=empty_lake_frame("fin_metrics_ttm"),
             erased_field_count=0,
             erased_fields_by_column={},
             dropped_null_date_rows=0,
@@ -1067,10 +1084,10 @@ def build_financial_ttm(
     per_stmt = deduplicate_financial_disclosures(
         raw_statements,
         control_store=control_store,
-        dataset_key="equity_financial_raw",
+        dataset_key="fin_statements_pit",
         include_statement_type=True,
     )
-    # Then merge income/balance/cashflow rows sharing (iid, end_date, eff_ann_date)
+    # Merge income/balance/cashflow rows sharing (iid, period_end_date, eff_ann_date)
     # without counting cross-statement null slots as erasures.
     unified = deduplicate_financial_disclosures(
         per_stmt.frame,
@@ -1095,8 +1112,8 @@ def build_financial_ttm(
 
     for row in unified.frame.iter_rows(named=True):
         iid = int(row["instrument_id"])
-        end_d = _parse_date(row.get("end_date"))
-        f_ann = _parse_date(row.get("f_ann_date"))
+        end_d = _parse_date(row.get("period_end_date"))
+        f_ann = _parse_date(row.get("first_ann_date"))
         ann = _parse_date(row.get("ann_date"))
         eff_ann = _effective_disclosure_date(f_ann, ann, row.get("update_flag"))
         if end_d is None or eff_ann is None:
@@ -1105,7 +1122,7 @@ def build_financial_ttm(
             col: _as_float(row.get(col)) for col in _RAW_NUMERIC_FIELDS if col in row
         }
         by_inst[iid].append(
-            (eff_ann, end_d, str(row.get("ts_code") or ""), f_ann, ann, vals)
+            (eff_ann, end_d, str(row.get("ticker") or ""), f_ann, ann, vals)
         )
 
     all_rows: list[dict[str, object]] = []
@@ -1122,14 +1139,14 @@ def build_financial_ttm(
 
     if not all_rows:
         return FinancialTTMBuildResult(
-            frame=empty_lake_frame("equity_financial_ttm"),
+            frame=empty_lake_frame("fin_metrics_ttm"),
             erased_field_count=total_erased,
             erased_fields_by_column=erased_cols,
             dropped_null_date_rows=total_dropped,
         )
 
     raw_out = pl.DataFrame(all_rows)
-    aligned = validate_and_align_frame("equity_financial_ttm", raw_out)
+    aligned = validate_and_align_frame("fin_metrics_ttm", raw_out)
     return FinancialTTMBuildResult(
         frame=aligned,
         erased_field_count=total_erased,

@@ -315,7 +315,7 @@ class MarketWorkspaceService:
     def _resolve_clock(self, clock: QueryClock | None) -> QueryClock:
         if clock is not None:
             return clock
-        for key in ("equity_daily", "etf_daily"):
+        for key in ("eq_bars_daily", "etf_bars_nav_daily"):
             wm = self._control.get_watermark(key)
             if wm is not None and wm.latest_business_date is not None:
                 return QueryClock.post_close(wm.latest_business_date)
@@ -514,7 +514,7 @@ class MarketWorkspaceService:
     ) -> bool:
         try:
             df = self._lake.query(
-                "equity_daily",
+                "eq_bars_daily",
                 clock=clock,
                 instrument_ids=[instrument_id],
             )

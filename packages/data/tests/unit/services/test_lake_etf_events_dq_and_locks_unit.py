@@ -38,11 +38,12 @@ from ditto_data.services._lake_v2_extended_fetchers import fetch_etf_dividend_ra
 from ditto_data.services._lake_v2_fetchers import (
     ETF_DAILY_COALESCE_COLUMNS,
     assert_exchange_coverage,
+    fetch_corp_equity_pledge_weekly_dates,
+    fetch_eq_margin_daily_dates,
     fetch_equity_daily_dates,
     fetch_etf_daily_dates,
     fetch_index_futures_basis_range,
     fetch_ref_industry_member,
-    fetch_smart_pledge_margin_dates,
     fetch_smart_repurchase_range,
     fetch_smart_share_float_range,
 )
@@ -87,7 +88,7 @@ def _multiprocess_write_worker(
         {
             "instrument_id": [instrument_id],
             "trade_date": [date.fromisoformat(trade_date_iso)],
-            "ts_code": [ts_code],
+            "ticker": [ts_code],
             "board": ["main"],
             "open": [10.0],
             "high": [10.5],
@@ -111,7 +112,7 @@ def _multiprocess_write_worker(
         }
     )
     receipt = writer.write_partition(
-        "equity_daily",
+        "eq_bars_daily",
         row,
         partition_key="2026",
         merge_existing=True,
@@ -199,7 +200,7 @@ def test_t21_wave4_etf_coalesce_preserves_nav_and_shares_on_empty_zone(
         trade_dates=(date(2026, 6, 9), date(2026, 6, 10)),
         lake_reader=reader,
     )
-    writer.write_partition("etf_daily", seeded, partition_key="2026")
+    writer.write_partition("etf_bars_nav_daily", seeded, partition_key="2026")
 
     # Wave 4 re-reads 06-09 & 06-10 while etf_share_size fails and NAV/share empty!
     class _EmptyAuxWave4Client(_SeedClient):
@@ -218,20 +219,20 @@ def test_t21_wave4_etf_coalesce_preserves_nav_and_shares_on_empty_zone(
         coalesce_existing=True,
     )
     writer.write_partition(
-        "etf_daily",
+        "etf_bars_nav_daily",
         refetched,
         partition_key="2026",
         merge_existing=True,
         options=LakeWriteOptions(coalesce_columns=ETF_DAILY_COALESCE_COLUMNS),
     )
 
-    stored = reader.read_partition("etf_daily", "2026").sort("trade_date")
+    stored = reader.read_partition("etf_bars_nav_daily", "2026").sort("trade_date")
     rows = stored.to_dicts()
     assert len(rows) == 2
     assert rows[0]["unit_nav"] == pytest.approx(3.98)
-    assert rows[0]["fund_share"] == pytest.approx(10_000_000.0)
+    assert rows[0]["fund_shares"] == pytest.approx(10_000_000.0)
     assert rows[1]["unit_nav"] == pytest.approx(4.08)
-    assert rows[1]["fund_share"] == pytest.approx(10_500_000.0)
+    assert rows[1]["fund_shares"] == pytest.approx(10_500_000.0)
     # Derived columns recomputed cleanly from preserved NAV & shares.
     assert rows[1]["share_change_1d"] == pytest.approx(500_000.0)
     assert rows[1]["est_net_flow_cny"] == pytest.approx(500_000.0 * 4.08)
@@ -343,7 +344,7 @@ def test_t21_etf_fund_adj_failure_is_fail_closed_and_gap_nulls_share_change(
         control_store=store,
         trade_dates=(date(2026, 6, 8),),
     )
-    writer.write_partition("etf_daily", mon, partition_key="2026")
+    writer.write_partition("etf_bars_nav_daily", mon, partition_key="2026")
     wed = fetch_etf_daily_dates(
         client=cast(TushareClient, _GapClient()),
         control_store=store,
@@ -470,13 +471,13 @@ def test_t22_exchange_coverage_gate_detects_half_market_sync(tmp_path: Path) -> 
     half_frame = pl.DataFrame(
         {
             "trade_date": [day] * 35,
-            "ts_code": [r.ts_code for r in sse_rows],
+            "ticker": [r.ts_code for r in sse_rows],
         }
     )
     with pytest.raises(EmptySuspectError, match="Half-market sync detected on SZSE"):
         assert_exchange_coverage(
             half_frame,
-            dataset_key="equity_daily",
+            dataset_key="eq_bars_daily",
             control_store=store,
             asset_class="stock",
         )
@@ -555,7 +556,7 @@ def test_t22_upstream_field_omission_and_shared_query_each_limiter(
         omitted_events.append((api_name, missing))
         store.record_dq_anomaly(
             lake_v2_runtime.DQAnomalyInput(
-                dataset_key="smart_limit_list",
+                dataset_key="eq_limit_hit_daily",
                 severity="L3_DEGRADE_WITH_BADGE",
                 rule_code="UPSTREAM_FIELD_OMITTED",
                 reason=f"{api_name}:{','.join(missing)}",
@@ -600,7 +601,7 @@ def test_t22_upstream_field_omission_and_shared_query_each_limiter(
         assert client._limiter.daily_quota_used == 3
 
     assert omitted_events == [("limit_list_d", ("fd_amount",))]
-    anomalies = store.list_dq_anomalies(dataset_key="smart_limit_list")
+    anomalies = store.list_dq_anomalies(dataset_key="eq_limit_hit_daily")
     assert any(a.rule_code == "UPSTREAM_FIELD_OMITTED" for a in anomalies)
 
 
@@ -637,7 +638,7 @@ def test_t22_cn_bond_sixth_consecutive_carry_forward_fails_closed(
             "source": sources,
         }
     )
-    writer.write_partition("macro_cn_macro", prior, partition_key="all")
+    writer.write_partition("macro_cn_indicators_pit", prior, partition_key="all")
 
     def _always_fail(
         self: CnBondYieldProvider, start_date: date, end_date: date
@@ -717,14 +718,22 @@ def test_t22_margin_secs_pre_open_and_pledge_next_pre_open_pit(
                 )
             return pl.DataFrame()
 
-    frame = fetch_smart_pledge_margin_dates(
+    margin_frame = fetch_eq_margin_daily_dates(
         client=cast(TushareClient, _MarginClient()),
         control_store=store,
         trade_dates=(fri,),
         margin_secs_dates=(fri,),
     )
+    pledge_frame = fetch_corp_equity_pledge_weekly_dates(
+        client=cast(TushareClient, _MarginClient()),
+        control_store=store,
+        trade_dates=(fri,),
+    )
     writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
-    writer.write_partition("smart_pledge_margin", frame, partition_key="2026")
+    writer.write_partition("eq_margin_daily", margin_frame, partition_key="2026")
+    writer.write_partition(
+        "corp_equity_pledge_weekly", pledge_frame, partition_key="2026"
+    )
     lake_query = LakeQueryService(
         cache=LakeHotCache(
             reader=LakePartitionReader(tmp_path / "lake"), control_store=store
@@ -733,12 +742,14 @@ def test_t22_margin_secs_pre_open_and_pledge_next_pre_open_pit(
     )
     cap = CapitalStore(lake_query=lake_query, control_store=store)
 
-    # At PRE_OPEN(Fri): margin_secs IS visible, margin & pledge are NOT!
-    assert cap.get_margin_eligible(clock=QueryClock.pre_open(fri)).height == 1
+    # local-217: after deleting pledge_margin_composite, BOTH eq_margin_daily and
+    # corp_equity_pledge_weekly strictly obey PRE_OPEN(next_trading_day).
+    assert cap.get_margin_eligible(clock=QueryClock.pre_open(fri)).is_empty()
     assert cap.get_pledge_ratio(clock=QueryClock.pre_open(fri)).is_empty()
-    # At POST_CLOSE(Fri): pledge is STILL not visible (next trading day pre-open rule!).
+    assert cap.get_margin_eligible(clock=QueryClock.post_close(fri)).is_empty()
     assert cap.get_pledge_ratio(clock=QueryClock.post_close(fri)).is_empty()
-    # At PRE_OPEN(Mon): pledge & margin become visible cleanly!
+    # At PRE_OPEN(Mon): eq_margin_daily (incl. is_margin_eligible) & pledge visible.
+    assert cap.get_margin_eligible(clock=QueryClock.pre_open(mon)).height == 1
     pledge_mon = cap.get_pledge_ratio(clock=QueryClock.pre_open(mon))
     assert pledge_mon.height == 1
     assert pledge_mon["pledge_ratio"][0] == pytest.approx(0.125)
@@ -751,7 +762,9 @@ def test_t22_aligned_business_date_and_multiprocess_partition_write_lock(
     """get_aligned_business_date returns min watermark; 2 spawn procs lose 0 rows."""
     store = StateControlStore(tmp_path / "state")
     lake_root = tmp_path / "lake"
-    assert store.get_aligned_business_date(["equity_daily", "etf_daily"]) is None
+    assert (
+        store.get_aligned_business_date(["eq_bars_daily", "etf_bars_nav_daily"]) is None
+    )
 
     # Spawn two independent processes writing distinct stocks to 2026 partition.
     ctx = multiprocessing.get_context("spawn")
@@ -777,21 +790,21 @@ def test_t22_aligned_business_date_and_multiprocess_partition_write_lock(
         )
     assert max(results) == 2
     reader = LakePartitionReader(lake_root)
-    stored = reader.read_partition("equity_daily", "2026").sort("instrument_id")
+    stored = reader.read_partition("eq_bars_daily", "2026").sort("instrument_id")
     assert stored["instrument_id"].to_list() == [101, 102]
     # Lock file created under runtime/locks/
     assert (
-        tmp_path / "state" / "runtime" / "locks" / "lake_write_equity_daily_2026.lock"
+        tmp_path / "state" / "runtime" / "locks" / "lake_write_eq_bars_daily_2026.lock"
     ).exists()
 
     # Verify get_aligned_business_date returns min across datasets.
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
-    etf_row = empty_lake_frame("etf_daily").vstack(
+    etf_row = empty_lake_frame("etf_bars_nav_daily").vstack(
         pl.DataFrame(
             {
                 "instrument_id": [2001],
                 "trade_date": [date(2026, 6, 10)],
-                "ts_code": ["510300.SH"],
+                "ticker": ["510300.SH"],
                 "etf_category": ["broad_index"],
                 "open": [4.0],
                 "high": [4.0],
@@ -800,7 +813,7 @@ def test_t22_aligned_business_date_and_multiprocess_partition_write_lock(
                 "pre_close": [4.0],
                 "volume": [100.0],
                 "amount": [400.0],
-                "fund_adj": [1.0],
+                "adj_factor": [1.0],
                 "adj_status": ["OK"],
                 "unit_nav": [4.0],
                 "accum_nav": [4.0],
@@ -808,12 +821,12 @@ def test_t22_aligned_business_date_and_multiprocess_partition_write_lock(
                 "nav_available_date": [date(2026, 6, 10)],
                 "nav_premium_rate": [0.0],
                 "lagged_premium_rate": [0.0],
-                "fund_share": [1000.0],
+                "fund_shares": [1000.0],
                 "share_as_of_date": [date(2026, 6, 10)],
                 "share_change_1d": [None],
                 "est_net_flow_cny": [None],
                 "settlement_cycle": [1],
-                "limit_pct": [0.10],
+                "price_limit_rate": [0.10],
                 "up_limit": [4.4],
                 "down_limit": [3.6],
                 "limit_rule": ["etf_10pct"],
@@ -822,13 +835,13 @@ def test_t22_aligned_business_date_and_multiprocess_partition_write_lock(
                 "is_limit_down": [False],
                 "source": ["tushare"],
             },
-            schema=LAKE_SCHEMAS["etf_daily"],
+            schema=LAKE_SCHEMAS["etf_bars_nav_daily"],
         )
     )
-    writer.write_partition("etf_daily", etf_row, partition_key="2026")
-    assert store.get_aligned_business_date(["equity_daily", "etf_daily"]) == date(
-        2026, 6, 10
-    )
+    writer.write_partition("etf_bars_nav_daily", etf_row, partition_key="2026")
+    assert store.get_aligned_business_date(
+        ["eq_bars_daily", "etf_bars_nav_daily"]
+    ) == date(2026, 6, 10)
 
 
 # ---------------------------------------------------------------------------
@@ -841,7 +854,7 @@ def test_t23_ci_hard_gate_every_dq_rule_column_exists_in_lake_schema() -> None:
     """CI hard gate: 100% of business rule columns in LAKE_DQ_RULE_FILES exist."""
     repo_root = Path(__file__).resolve().parents[5]
     rules_dir = repo_root / "config" / "default" / "dq_rules"
-    assert LAKE_DQ_RULE_FILES["smart_top_list_inst"] == "top_inst.yml"
+    assert LAKE_DQ_RULE_FILES["eq_dragon_tiger_inst_daily"] == "top_inst.yml"
 
     checker = BusinessChecker()
     gate = LakeDQGateService(rules_dir=rules_dir)
@@ -885,8 +898,8 @@ def test_t23_ci_hard_gate_every_dq_rule_column_exists_in_lake_schema() -> None:
 @pytest.mark.unit
 def test_t23_ref_dividend_terms_hash_eliminates_float_pk_drift() -> None:
     """ref_dividend PK uses deterministic terms_hash with zero Float64 columns."""
-    spec = LAKE_DATASET_SPECS["ref_dividend"]
-    schema = LAKE_SCHEMAS["ref_dividend"]
+    spec = LAKE_DATASET_SPECS["corp_dividend_events"]
+    schema = LAKE_SCHEMAS["corp_dividend_events"]
     for pk_col in spec.primary_key_columns:
         assert schema[pk_col] != pl.Float64, f"Float64 PK column left: {pk_col}"
     assert "terms_hash" in spec.primary_key_columns
@@ -972,15 +985,15 @@ def test_t23_share_float_bisection_6000_rows_and_consumer_aggregation(
         ("20260602", "20260602"),
     ]
     # Same-PK split rows for 股东A summed: (10+5)*10_000 = 150_000; 股东B = 200_000.
-    day1 = out.filter(pl.col("float_date") == date(2026, 6, 1)).sort("holder_name")
+    day1 = out.filter(pl.col("unlock_date") == date(2026, 6, 1)).sort("holder_name")
     assert day1.height == 2
-    assert day1["float_share"].to_list() == pytest.approx([150_000.0, 200_000.0])
+    assert day1["unlock_shares"].to_list() == pytest.approx([150_000.0, 200_000.0])
 
-    # Consumer aggregation collapses per (instrument_id, float_date) cleanly.
-    agg = aggregate_share_float_by_unlock_date(out).sort("float_date")
+    # Consumer aggregation collapses per (instrument_id, unlock_date) cleanly.
+    agg = aggregate_share_float_by_unlock_date(out).sort("unlock_date")
     assert agg.height == 2
-    assert agg["float_share"][0] == pytest.approx(350_000.0)
-    assert agg["float_ratio"][0] == pytest.approx(0.035)
+    assert agg["unlock_shares"][0] == pytest.approx(350_000.0)
+    assert agg["unlock_share_ratio"][0] == pytest.approx(0.035)
 
 
 @pytest.mark.unit
@@ -1029,8 +1042,8 @@ def test_t23_repurchase_future_ann_date_quarantine_and_cumulative_dedup(
     # 20290101 future row is quarantined!
     assert out.height == 3
     assert all(d <= date(2026, 6, 12) for d in out["ann_date"].to_list())
-    assert out["high_limit"][0] == pytest.approx(15.0)
-    anomalies = store.list_dq_anomalies(dataset_key="smart_repurchase")
+    assert out["max_price_limit"][0] == pytest.approx(15.0)
+    anomalies = store.list_dq_anomalies(dataset_key="corp_repurchase_events")
     assert any(a.rule_code == "REPURCHASE_FUTURE_ANN_DATE" for a in anomalies)
 
     # Consumer separates plan vs actual and deduplicates monthly cumulative actuals!
@@ -1142,16 +1155,16 @@ def test_t23_etf_dividend_official_fields_and_industry_member_l3_seamless(
         start_date=date(2026, 6, 10),
         end_date=date(2026, 6, 10),
     )
-    aligned_div = validate_and_align_frame("etf_dividend", etf_div)
+    aligned_div = validate_and_align_frame("etf_dividend_events", etf_div)
     assert aligned_div.height == 2
-    assert set(aligned_div["div_proc"].to_list()) == {"预案", "实施"}
-    assert aligned_div.filter(pl.col("div_proc") == "预案")["ex_date"][0] is None
+    assert set(aligned_div["stage"].to_list()) == {"预案", "实施"}
+    assert aligned_div.filter(pl.col("stage") == "预案")["ex_date"][0] is None
 
     ind = fetch_ref_industry_member(
         client=cast(TushareClient, _EventClient()),
         control_store=store,
     )
-    aligned_ind = validate_and_align_frame("ref_industry_member", ind)
+    aligned_ind = validate_and_align_frame("ref_industry_membership_intervals", ind)
     rows = aligned_ind.sort("effective_from").to_dicts()
     assert len(rows) == 2
     # 2020-12-31 + 1d == 2021-01-01 -> seamless half-open [2018-01-01, 2021-01-01)!
@@ -1281,24 +1294,24 @@ def test_review_regressions_etf_rules_repurchase_null_exp_and_etf_div_null_proc(
     assert hstech.settlement_cycle == 0
     assert hstech.nav_lag_days == 0
 
-    # #5: Distinct null-exp_date buyback rounds must NOT collapse into one row.
+    # #5: Distinct null-expiration_date buyback rounds must NOT collapse into one row.
     rep = pl.DataFrame(
         {
             "instrument_id": [101, 101, 101],
-            "ts_code": ["000001.SZ"] * 3,
+            "ticker": ["000001.SZ"] * 3,
             "ann_date": [date(2025, 3, 1), date(2026, 5, 5), date(2026, 6, 5)],
-            "end_date": [date(2025, 2, 28), date(2026, 4, 30), date(2026, 5, 31)],
-            "proc": ["完成", "实施", "实施"],
-            "exp_date": [None, None, None],
+            "cutoff_date": [date(2025, 2, 28), date(2026, 4, 30), date(2026, 5, 31)],
+            "stage": ["完成", "实施", "实施"],
+            "expiration_date": [None, None, None],
             "amount": [5e8, 1e8, 2e8],
         },
         schema={
             "instrument_id": pl.Int64,
-            "ts_code": pl.String,
+            "ticker": pl.String,
             "ann_date": pl.Date,
-            "end_date": pl.Date,
-            "proc": pl.String,
-            "exp_date": pl.Date,
+            "cutoff_date": pl.Date,
+            "stage": pl.String,
+            "expiration_date": pl.Date,
             "amount": pl.Float64,
         },
     )
@@ -1348,13 +1361,11 @@ def test_review_regressions_etf_rules_repurchase_null_exp_and_etf_div_null_proc(
         start_date=date(2026, 6, 10),
         end_date=date(2026, 6, 10),
     )
-    assert fetched["div_proc"][0] is None
-    combined = pl.concat(
-        [fetched, fetched.with_columns(pl.lit("实施").alias("div_proc"))]
-    )
+    assert fetched["stage"][0] is None
+    combined = pl.concat([fetched, fetched.with_columns(pl.lit("实施").alias("stage"))])
     impl_only = filter_implemented_etf_dividends(combined)
     assert impl_only.height == 1
-    assert impl_only["div_proc"][0] == "实施"
+    assert impl_only["stage"][0] == "实施"
 
 
 @pytest.mark.unit
@@ -1371,12 +1382,12 @@ def test_review_regressions_basis_single_day_roll_fail_closed_and_weekly_index(
 
     # Seed prior day 06-18 with dominant_contract=IF2606.CFX.
     writer.write_partition(
-        "index_futures_basis",
+        "fut_index_basis_daily",
         pl.DataFrame(
             {
                 "product": ["IF"],
                 "trade_date": [date(2026, 6, 18)],
-                "ts_code": ["IF.CFX"],
+                "ticker": ["IF.CFX"],
                 "dominant_contract": ["IF2606.CFX"],
                 "spot_index_code": ["000300.SH"],
                 "futures_close": [3990.0],
@@ -1459,13 +1470,13 @@ def test_review_regressions_basis_single_day_roll_fail_closed_and_weekly_index(
         source_settings=ts_settings,
         lake_reader=reader,
     )
-    basis_batch = handlers["index_futures_basis"](date(2026, 6, 19))
+    basis_batch = handlers["fut_index_basis_daily"](date(2026, 6, 19))
     assert basis_batch.frame.height == 1
     assert basis_batch.frame["dominant_contract"][0] == "IF2607.CFX"
     assert basis_batch.frame["is_roll_day"][0] is True
 
-    # #7: Saturday weekly index_daily queries past 7 days (catching Fri 06-19)!
-    sat_batch = handlers["index_daily"](date(2026, 6, 20))
+    # #7: Saturday weekly idx_bars_daily queries past 7 days (catching Fri 06-19)!
+    sat_batch = handlers["idx_bars_daily"](date(2026, 6, 20))
     assert sat_batch.optional_skip is False
     assert sat_batch.frame["trade_date"].to_list() == [date(2026, 6, 19)]
     assert sat_batch.partition_key == "2026"
@@ -1596,9 +1607,9 @@ def test_edge_branches_corporate_events_schemas_writer_and_fetchers(
             {
                 "instrument_id": [1],
                 "ann_date": [date(2026, 6, 1)],
-                "end_date": [None],
-                "exp_date": [None],
-                "proc": ["预案"],
+                "cutoff_date": [None],
+                "expiration_date": [None],
+                "stage": ["预案"],
             }
         )
     )
@@ -1610,7 +1621,7 @@ def test_edge_branches_corporate_events_schemas_writer_and_fetchers(
                 "instrument_id": [2001],
                 "ann_date": [date(2026, 6, 1)],
                 "ex_date": [None],
-                "div_proc": ["预案"],
+                "stage": ["预案"],
             }
         )
     )
@@ -1620,7 +1631,7 @@ def test_edge_branches_corporate_events_schemas_writer_and_fetchers(
     assert compute_dividend_terms_hash("bad", float("nan"), None) == (
         compute_dividend_terms_hash(None, None, None)
     )
-    empty_no_hash = pl.DataFrame(schema={"cash_div_tax": pl.Float64})
+    empty_no_hash = pl.DataFrame(schema={"cash_div_per_share_pretax": pl.Float64})
     assert "terms_hash" in attach_dividend_terms_hash(empty_no_hash).columns
     empty_with_hash = pl.DataFrame(schema={"terms_hash": pl.Int64})
     assert attach_dividend_terms_hash(empty_with_hash).schema["terms_hash"] == pl.String
@@ -1635,7 +1646,7 @@ def test_edge_branches_corporate_events_schemas_writer_and_fetchers(
     assert_exchange_coverage(
         pl.DataFrame(),
         control_store=store,
-        dataset_key="equity_daily",
+        dataset_key="eq_bars_daily",
         asset_class="stock",
     )
 
@@ -1657,11 +1668,11 @@ def test_edge_branches_corporate_events_schemas_writer_and_fetchers(
         options=_DailyCollectOptions(
             auxiliary_permission_degradable=True,
             control_store=store,
-            dataset_key="smart_pledge_margin",
+            dataset_key="eq_margin_daily",
         ),
     )
     assert degraded.is_empty()
-    anomalies = store.list_dq_anomalies(dataset_key="smart_pledge_margin")
+    anomalies = store.list_dq_anomalies(dataset_key="eq_margin_daily")
     assert any(a.rule_code == "AUXILIARY_PERMISSION_DEGRADED" for a in anomalies)
 
     # writer coalesce with non-overlapping PK + lock_timeout & _load_dividend_ex_dates
@@ -1671,50 +1682,50 @@ def test_edge_branches_corporate_events_schemas_writer_and_fetchers(
     etf_div = pl.DataFrame(
         {
             "instrument_id": [2001],
-            "ts_code": ["510300.SH"],
+            "ticker": ["510300.SH"],
             "ann_date": [date(2026, 6, 5)],
-            "div_proc": ["实施"],
+            "stage": ["实施"],
             "ex_date": [date(2026, 6, 10)],
             "record_date": [date(2026, 6, 9)],
             "pay_date": [date(2026, 6, 12)],
-            "div_cash": [0.05],
+            "cash_div_per_unit": [0.05],
         }
     )
     writer.write_partition(
-        "etf_dividend",
+        "etf_dividend_events",
         etf_div,
         partition_key="all",
         options=LakeWriteOptions(lock_timeout=15.0),
     )
     # Write a disjoint row with coalesce_columns to exercise non-overlapping path
     writer.write_partition(
-        "etf_dividend",
+        "etf_dividend_events",
         etf_div.with_columns(pl.lit(date(2026, 6, 12)).alias("ann_date")),
         partition_key="all",
         options=LakeWriteOptions(
-            merge_existing=True, coalesce_columns=("div_cash",), lock_timeout=15.0
+            merge_existing=True,
+            coalesce_columns=("cash_div_per_unit",),
+            lock_timeout=15.0,
         ),
     )
-    loaded_ex = _load_dividend_ex_dates(reader, "etf_dividend")
+    loaded_ex = _load_dividend_ex_dates(reader, "etf_dividend_events")
     assert loaded_ex is not None
     assert loaded_ex.height == 2
 
-    # query_service _apply_pledge_margin_visibility other_rows fallback branch
+    # query_service next_pre_open_trade_date visibility for corp_equity_pledge_weekly
     _seed_weekdays(store, date(2026, 6, 1), date(2026, 6, 30))
     writer.write_partition(
-        "smart_pledge_margin",
+        "corp_equity_pledge_weekly",
         pl.DataFrame(
             {
                 "instrument_id": [101],
                 "trade_date": [date(2026, 6, 12)],
-                "ts_code": ["000001.SZ"],
-                "record_type": ["other_event"],
-                "margin_buy_balance": [None],
-                "short_sell_balance": [None],
-                "margin_buy_amount": [None],
-                "short_sell_volume": [None],
-                "pledge_ratio": [None],
-                "total_shares": [None],
+                "ticker": ["000001.SZ"],
+                "pledge_count": [3],
+                "unrestricted_pledged_shares": [100_000.0],
+                "restricted_pledged_shares": [50_000.0],
+                "total_shares": [1_000_000.0],
+                "pledge_ratio": [0.15],
             }
         ),
         partition_key="2026",
@@ -1722,10 +1733,10 @@ def test_edge_branches_corporate_events_schemas_writer_and_fetchers(
     qs = LakeQueryService(
         cache=LakeHotCache(reader=reader, control_store=store), control_store=store
     )
-    other_vis = qs.query(
-        "smart_pledge_margin", clock=QueryClock.pre_open(date(2026, 6, 15))
+    pledge_vis = qs.query(
+        "corp_equity_pledge_weekly", clock=QueryClock.pre_open(date(2026, 6, 15))
     )
-    assert other_vis["record_type"].to_list() == ["other_event"]
+    assert pledge_vis["pledge_ratio"].to_list() == pytest.approx([0.15])
 
 
 @pytest.mark.unit
@@ -1789,9 +1800,9 @@ def test_smart_limit_list_drops_suspended_zero_close_placeholder_rows(
         trade_dates=(date(2026, 4, 27),),
     )
     assert res.height == 1
-    assert res["ts_code"].to_list() == ["600519.SH"]
+    assert res["ticker"].to_list() == ["600519.SH"]
     gate = LakeDQGateService(control_store=store)
-    outcome = gate.evaluate("smart_limit_list", res)
+    outcome = gate.evaluate("eq_limit_hit_daily", res)
     assert outcome.status == "ready"
 
     class _OnlyGhostClient:

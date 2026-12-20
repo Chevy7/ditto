@@ -67,7 +67,7 @@ def _seed_minimal_lake(root: Path) -> list[date]:
                 {
                     "instrument_id": 100 + i,
                     "trade_date": td,
-                    "ts_code": ts_code,
+                    "ticker": ts_code,
                     "board": "main",
                     "open": base,
                     "high": base * 1.01,
@@ -93,25 +93,25 @@ def _seed_minimal_lake(root: Path) -> list[date]:
                 {
                     "instrument_id": 100 + i,
                     "trade_date": td,
-                    "ts_code": ts_code,
+                    "ticker": ts_code,
                     "pe": 15.0 + i,
                     "pe_ttm": 15.0 + i,
                     "pb": 2.0,
                     "ps": 3.0,
                     "ps_ttm": 3.0,
-                    "dv_ratio": 1.5,
-                    "dv_ttm": 1.5,
-                    "total_mv": 1e10 * i,
-                    "circ_mv": 8e9 * i,
-                    "free_share": 5e8 * i,
-                    "turnover_rate_f": 1.5,
+                    "dividend_yield": 1.5,
+                    "dividend_yield_ttm": 1.5,
+                    "total_market_cap": 1e10 * i,
+                    "float_market_cap": 8e9 * i,
+                    "free_float_shares": 5e8 * i,
+                    "free_float_turnover_rate": 1.5,
                     "volume_ratio": 1.1,
                 }
             )
 
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
-    writer.write_dataset_frame("equity_daily", pl.DataFrame(eq_rows))
-    writer.write_dataset_frame("equity_daily_basic", pl.DataFrame(val_rows))
+    writer.write_dataset_frame("eq_bars_daily", pl.DataFrame(eq_rows))
+    writer.write_dataset_frame("eq_valuation_daily", pl.DataFrame(val_rows))
     return days
 
 

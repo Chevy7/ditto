@@ -158,7 +158,7 @@ async def test_sleep_wakeup_catches_up_missed_waves_in_order_and_is_idempotent(
         assert again == ()
         assert [w for w, _ in executed] == ["wave4", "wave1", "wave2"]
 
-        # After 22:15, wave3 runs even though wave1 already updated etf_daily
+        # After 22:15, wave3 runs even though wave1 already updated etf_bars_nav_daily
         current_time[0] = datetime(2026, 6, 12, 22, 20, tzinfo=SHANGHAI_TZ)
         late = await scheduler.patrol_tick()
         assert [o.wave for o in late] == ["wave3"]
@@ -291,7 +291,7 @@ async def test_failure_dq_and_backup_alerts_emit_receipts_without_retry_storm(
             started_at=iso,
             finished_at=iso,
             duration_ms=10.0,
-            failed_datasets=("equity_daily",),
+            failed_datasets=("eq_bars_daily",),
             error_message="Tushare HTTP 503",
         )
 
@@ -323,7 +323,7 @@ async def test_failure_dq_and_backup_alerts_emit_receipts_without_retry_storm(
         # Record a severe L1 DQ anomaly -> next patrol dispatches dq_severe_anomaly once
         store.record_dq_anomaly(
             DQAnomalyInput(
-                dataset_key="equity_daily",
+                dataset_key="eq_bars_daily",
                 trade_date=date(2026, 6, 12),
                 severity="L1_REJECT_WRITE",
                 rule_code="EMPTY_SUSPECT",
@@ -397,7 +397,7 @@ async def test_scheduler_state_interleaving_future_date_prior_dq_and_heartbeat(
         # Record a PRIOR-DATE (T-1) severe DQ anomaly while wave3 is in flight.
         store.record_dq_anomaly(
             DQAnomalyInput(
-                dataset_key="etf_daily",
+                dataset_key="etf_bars_nav_daily",
                 trade_date=date(2026, 6, 11),
                 severity="L2_QUARANTINE_ROW",
                 rule_code="OUTLIER_NAV",
@@ -540,7 +540,7 @@ def test_execute_wave_in_subprocess_covers_all_statuses_and_errors(
         [
             _mk_report(),
             _mk_report(outcome_status="degraded"),
-            _mk_report(failed_datasets=("etf_daily",)),
+            _mk_report(failed_datasets=("etf_bars_nav_daily",)),
             _mk_report(backup_status="failed", backup_error="disk full"),
             RuntimeError("container boom"),
         ]
@@ -560,7 +560,7 @@ def test_execute_wave_in_subprocess_covers_all_statuses_and_errors(
 
     ds_fail = sched_mod.execute_wave_in_subprocess("wave1", "2026-06-12", str(tmp_path))
     assert ds_fail.status == "failed"
-    assert "etf_daily" in (ds_fail.error_message or "")
+    assert "etf_bars_nav_daily" in (ds_fail.error_message or "")
 
     bk_fail = sched_mod.execute_wave_in_subprocess("wave3", "2026-06-12", str(tmp_path))
     assert bk_fail.status == "failed"
@@ -601,7 +601,7 @@ async def test_scheduler_state_file_lifecycle_and_dispatch_edges(
     store = StateControlStore(tmp_path)
     store.record_dq_anomaly(
         DQAnomalyInput(
-            dataset_key="etf_daily",
+            dataset_key="etf_bars_nav_daily",
             trade_date=date(2026, 6, 11),
             severity="L2_QUARANTINE_ROW",
             rule_code="PRE_EXISTING",
@@ -685,7 +685,7 @@ async def test_scheduler_state_file_lifecycle_and_dispatch_edges(
         for idx in range(6):
             store.record_dq_anomaly(
                 DQAnomalyInput(
-                    dataset_key="etf_daily",
+                    dataset_key="etf_bars_nav_daily",
                     trade_date=date(2026, 6, 12),
                     severity="L1_REJECT_WRITE",
                     rule_code=f"OVERFLOW_{idx}",
@@ -961,7 +961,7 @@ def test_wave_catchup_probe_backup_receipt_and_failure_edges(
     # Non-severe DQ row ignored; severe DQ row returned via severe_dq_anomalies().
     store.record_dq_anomaly(
         DQAnomalyInput(
-            dataset_key="etf_daily",
+            dataset_key="etf_bars_nav_daily",
             trade_date=date(2026, 6, 12),
             severity="L3_DEGRADE_WITH_BADGE",
             rule_code="MINOR",
@@ -971,7 +971,7 @@ def test_wave_catchup_probe_backup_receipt_and_failure_edges(
     )
     store.record_dq_anomaly(
         DQAnomalyInput(
-            dataset_key="etf_daily",
+            dataset_key="etf_bars_nav_daily",
             trade_date=date(2026, 6, 12),
             severity="L2_QUARANTINE_ROW",
             rule_code="MAJOR",
@@ -1095,7 +1095,7 @@ async def test_system_v2_action_trigger_wave_live_and_fallback(tmp_path: Path) -
     for outcome_status, failed_ds, expected_status, expected_ok in (
         ("success", (), "success", True),
         ("degraded", (), "degraded", True),
-        ("success", ("etf_daily",), "failed", False),
+        ("success", ("etf_bars_nav_daily",), "failed", False),
     ):
         report = SimpleNamespace(
             wave="wave1",
@@ -1159,7 +1159,7 @@ async def test_transient_wakeup_network_failure_recovers_via_bounded_backoff_ret
             IngestionRunInput(
                 run_id=f"{wave}-attempt-{attempts[wave]}",
                 wave=wave,
-                dataset_key="equity_daily",
+                dataset_key="eq_bars_daily",
                 target_date=day,
                 status="failed",
                 rows_written=0,
@@ -1172,7 +1172,7 @@ async def test_transient_wakeup_network_failure_recovers_via_bounded_backoff_ret
             started_at=iso,
             finished_at=iso,
             duration_ms=5.0,
-            failed_datasets=("equity_daily",),
+            failed_datasets=("eq_bars_daily",),
             error_message="Network unreachable after wakeup",
         )
 

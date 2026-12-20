@@ -105,7 +105,7 @@ def _seed_short_etf_lake(tmp_path: Path, name: str):
             {
                 "instrument_id": [200001, 200001],
                 "trade_date": [date(2026, 5, 4), date(2026, 5, 5)],
-                "ts_code": ["510300.SH", "510300.SH"],
+                "ticker": ["510300.SH", "510300.SH"],
                 "close": [4.0, 4.1],
             }
         ),
@@ -157,7 +157,7 @@ def test_custom_universe_lookup_error_and_warmup_fallback_and_binding_lifecycle(
         )
     with pytest.raises(AppBuilderError, match="durable input evidence"):
         no_art_prep._save_binding(
-            "strat-eod", {}, "run-no-art", "lake-v2:etf_daily:gen-1"
+            "strat-eod", {}, "run-no-art", "lake-v2:etf_bars_nav_daily:gen-1"
         )
 
     # With in-memory artifact store:
@@ -190,7 +190,7 @@ def test_custom_universe_lookup_error_and_warmup_fallback_and_binding_lifecycle(
     )
     assert "daily-1:published_inputs" in saved
     bound_ver = first.slice_.data_version_id
-    assert bound_ver == fx.lake_market.version_id("etf_daily")
+    assert bound_ver == fx.lake_market.version_id("etf_bars_nav_daily")
 
     # 2. Replay with same run_id & matching identity reuses bound version without re-
     # saving (426-440).
@@ -208,7 +208,7 @@ def test_custom_universe_lookup_error_and_warmup_fallback_and_binding_lifecycle(
             trade_date="2026-05-05",
             version=2,
             run_id="daily-1",
-            data_version_id="lake-v2:etf_daily:gen-99",
+            data_version_id="lake-v2:etf_bars_nav_daily:gen-99",
         )
 
     # 4. Mid-flight version revocation after _bind is caught at line 313-314.
@@ -244,7 +244,7 @@ def test_publication_for_eod_session_close_coverage_and_admission(
             {
                 "instrument_id": [100001],
                 "trade_date": [date(2026, 5, 4)],
-                "ts_code": ["600001.SH"],
+                "ticker": ["600001.SH"],
                 "close": [10.0],
             }
         ),
@@ -307,7 +307,7 @@ def test_publication_for_eod_session_close_coverage_and_admission(
         source="tushare",
         admit=lambda _pub: True,
     )
-    assert pub_admitted.version_id == fx.lake_market.version_id("equity_daily")
+    assert pub_admitted.version_id == fx.lake_market.version_id("eq_bars_daily")
     assert "eod-admitted:published_inputs" in saved
     assert saved["eod-admitted:published_inputs"].artifact_type is (
         ArtifactKind.HISTORICAL_INPUTS

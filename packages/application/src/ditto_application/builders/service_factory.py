@@ -703,9 +703,9 @@ def _missing_lake_datasets(
 ) -> list[str]:
     required_datasets = [primary_dataset]
     if _required_financial_tables(runtime):
-        required_datasets.append("equity_financial_ttm")
+        required_datasets.append("fin_metrics_ttm")
     if requires_classification(runtime):
-        required_datasets.append("ref_industry_member")
+        required_datasets.append("ref_industry_membership_intervals")
     missing: list[str] = []
     for dataset_key in required_datasets:
         wm = store.get_watermark(dataset_key)
@@ -832,14 +832,14 @@ def _build_lake_sources(
 
     _append_dataset(primary_dataset)
     if benchmark_id is not None:
-        _append_dataset("index_daily")
+        _append_dataset("idx_bars_daily")
     financial_tables = _required_financial_tables(runtime)
     if financial_tables:
-        _append_dataset("equity_financial_ttm")
+        _append_dataset("fin_metrics_ttm")
         for table_name in financial_tables:
-            _append_dataset("equity_financial_ttm", label=table_name)
+            _append_dataset("fin_metrics_ttm", label=table_name)
     if requires_classification(runtime):
-        _append_dataset("ref_industry_member")
+        _append_dataset("ref_industry_membership_intervals")
     if asset_class == "etf":
         if store.get_watermark("etf_reference") is not None:
             _append_dataset("etf_reference", source_override="config")
@@ -895,11 +895,13 @@ def _evaluate_lake_financial_coverage(
             continue
         clock = financial_knowledge_clock(lake_market.control_store, cutoff)
         frame = lake_market.query_dataset(
-            "equity_financial_ttm",
+            "fin_metrics_ttm",
             clock=clock,
             instrument_ids=sorted(members),
         )
-        ann_cols = [col for col in ("f_ann_date", "ann_date") if col in frame.columns]
+        ann_cols = [
+            col for col in ("first_ann_date", "ann_date") if col in frame.columns
+        ]
         if ann_cols and not frame.is_empty():
             anchor = pl.coalesce(ann_cols) if len(ann_cols) > 1 else pl.col(ann_cols[0])
             frame = frame.filter(anchor.is_not_null() & (anchor <= cutoff))
@@ -1356,7 +1358,9 @@ class BacktestRuntimeBuilder:
         asset_class: Literal["stock", "etf"] = (
             "etf" if runtime.spec.asset_class == "etf" else "stock"
         )
-        primary_dataset = "etf_daily" if asset_class == "etf" else "equity_daily"
+        primary_dataset = (
+            "etf_bars_nav_daily" if asset_class == "etf" else "eq_bars_daily"
+        )
         version_id = request.data_version_id or lake_market.version_id(primary_dataset)
         if request.data_version_id is not None:
             try:
@@ -1631,7 +1635,9 @@ class BacktestRuntimeBuilder:
         asset_class: Literal["stock", "etf"] = (
             "etf" if strategy_runtime.spec.asset_class == "etf" else "stock"
         )
-        primary_dataset = "etf_daily" if asset_class == "etf" else "equity_daily"
+        primary_dataset = (
+            "etf_bars_nav_daily" if asset_class == "etf" else "eq_bars_daily"
+        )
         requested_version = self._requested_version(
             config, strategy_runtime, prior, evidence_layout, replay_frozen_inputs
         )
@@ -2228,7 +2234,9 @@ class BacktestRuntimeBuilder:
                 ),
             },
         )
-        primary_dataset = "etf_daily" if asset_class == "etf" else "equity_daily"
+        primary_dataset = (
+            "etf_bars_nav_daily" if asset_class == "etf" else "eq_bars_daily"
+        )
         sources = _build_lake_sources(
             lake_market,
             primary_dataset=primary_dataset,

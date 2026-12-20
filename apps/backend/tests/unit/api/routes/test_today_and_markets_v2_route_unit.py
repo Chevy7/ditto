@@ -184,7 +184,7 @@ def _seed_app(tmp_path: Path) -> FastAPI:
         return {
             "instrument_id": iid,
             "trade_date": td,
-            "ts_code": ts,
+            "ticker": ts,
             "board": "main",
             "open": pre,
             "high": max(close, pre),
@@ -207,7 +207,7 @@ def _seed_app(tmp_path: Path) -> FastAPI:
         }
 
     writer.write_partition(
-        "equity_daily",
+        "eq_bars_daily",
         pl.DataFrame(
             [
                 _eq(100001, d1, "000001.SZ", 10.0, 9.8, amount=2e8),
@@ -232,11 +232,11 @@ def _seed_app(tmp_path: Path) -> FastAPI:
         partition_key="2026",
     )
     writer.write_partition(
-        "ref_industry_member",
+        "ref_industry_membership_intervals",
         pl.DataFrame(
             {
                 "instrument_id": [100001, 100003, 100004],
-                "ts_code": ["000001.SZ", "920627.BJ", "600036.SH"],
+                "ticker": ["000001.SZ", "920627.BJ", "600036.SH"],
                 "industry_code": ["801780.SI", "801780.SI", "801780.SI"],
                 "industry_name": ["银行", "银行", "银行"],
                 "effective_from": [date(2020, 1, 1)] * 3,
@@ -245,13 +245,13 @@ def _seed_app(tmp_path: Path) -> FastAPI:
         ),
     )
     writer.write_partition(
-        "etf_daily",
+        "etf_bars_nav_daily",
         pl.DataFrame(
             [
                 {
                     "instrument_id": 200001,
                     "trade_date": d2,
-                    "ts_code": "510300.SH",
+                    "ticker": "510300.SH",
                     "etf_category": "broad_equity",
                     "open": 4.0,
                     "high": 4.1,
@@ -260,7 +260,7 @@ def _seed_app(tmp_path: Path) -> FastAPI:
                     "pre_close": 4.0,
                     "volume": 1e6,
                     "amount": 4e8,
-                    "fund_adj": 1.0,
+                    "adj_factor": 1.0,
                     "adj_status": "OK",
                     "unit_nav": 4.07,
                     "accum_nav": 4.07,
@@ -268,12 +268,12 @@ def _seed_app(tmp_path: Path) -> FastAPI:
                     "nav_available_date": d2,
                     "nav_premium_rate": (4.08 - 4.07) / 4.07,
                     "lagged_premium_rate": None,
-                    "fund_share": 1e9,
+                    "fund_shares": 1e9,
                     "share_as_of_date": d2,
                     "share_change_1d": 1e6,
                     "est_net_flow_cny": 4e6,
                     "settlement_cycle": 1,
-                    "limit_pct": 0.10,
+                    "price_limit_rate": 0.10,
                     "source": "tushare",
                 }
             ]
@@ -281,13 +281,13 @@ def _seed_app(tmp_path: Path) -> FastAPI:
         partition_key="2026",
     )
     writer.write_partition(
-        "index_valuation",
+        "idx_valuation_daily",
         pl.DataFrame(
             {
                 "index_code": ["000300.SH", "000300.SH"],
                 "trade_date": [d1, d2],
-                "total_mv": [5e13, 9e13],
-                "float_mv": [3e13, 9e13],
+                "total_market_cap": [5e13, 9e13],
+                "float_market_cap": [3e13, 9e13],
                 "pe": [12.0, 99.0],
                 "pe_ttm": [12.5, 99.0],
                 "pb": [1.3, 9.9],
@@ -297,7 +297,7 @@ def _seed_app(tmp_path: Path) -> FastAPI:
         partition_key="2026",
     )
     writer.write_partition(
-        "macro_cn_macro",
+        "macro_cn_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": ["CN_BOND_YIELD_10Y", "CN_BOND_YIELD_10Y"],
@@ -311,7 +311,7 @@ def _seed_app(tmp_path: Path) -> FastAPI:
         ),
     )
     writer.write_partition(
-        "macro_us_fred",
+        "macro_us_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": [
@@ -325,22 +325,22 @@ def _seed_app(tmp_path: Path) -> FastAPI:
                 "realtime_start": [d1, d1, d1, d1],
                 "realtime_end": [date(9999, 12, 31)] * 4,
                 "value": [4.25, 7_200_000.0, 700_000.0, 300.0],
-                "need_pit": [False] * 4,
+                "is_pit_revised": [False] * 4,
                 "frequency": ["daily", "weekly", "weekly", "daily"],
                 "unit": ["%", "百万美元", "百万美元", "十亿美元"],
             }
         ),
     )
     writer.write_partition(
-        "smart_share_float",
+        "corp_share_unlock_events",
         pl.DataFrame(
             {
                 "instrument_id": [100003, 100003],
-                "ts_code": ["920627.BJ", "920627.BJ"],
+                "ticker": ["920627.BJ", "920627.BJ"],
                 "ann_date": [d1, d3],
-                "float_date": [date(2026, 6, 12), date(2026, 6, 20)],
-                "float_share": [2e6, 8e6],
-                "float_ratio": [0.06, 0.30],
+                "unlock_date": [date(2026, 6, 12), date(2026, 6, 20)],
+                "unlock_shares": [2e6, 8e6],
+                "unlock_share_ratio": [0.06, 0.30],
                 "holder_name": ["可见股东", "未来股东"],
                 "share_type": ["首发限售", "定增限售"],
             }
@@ -348,7 +348,7 @@ def _seed_app(tmp_path: Path) -> FastAPI:
     )
     store.record_dq_anomaly(
         DQAnomalyInput(
-            dataset_key="equity_daily",
+            dataset_key="eq_bars_daily",
             trade_date=d2,
             instrument_id=100003,
             ts_code="920627.BJ",

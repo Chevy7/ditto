@@ -137,7 +137,7 @@ def _seed_watermark(store: StateControlStore, *, latest: date) -> None:
         con.execute(
             "INSERT OR REPLACE INTO dataset_watermarks (dataset_key, wave, "
             "latest_business_date, status, updated_at) "
-            "VALUES ('ref_dividend', 'wave2', ?, 'ready', ?)",
+            "VALUES ('corp_dividend_events', 'wave2', ?, 'ready', ?)",
             (latest.isoformat(), "2026-12-14T00:00:00+00:00"),
         )
 
@@ -149,7 +149,7 @@ def _seed_success_run(
         IngestionRunInput(
             run_id=run_id,
             wave="wave2",
-            dataset_key="ref_dividend",
+            dataset_key="corp_dividend_events",
             source="tushare",
             target_date=target_date,
             status="success",
@@ -194,11 +194,11 @@ def test_history_walks_ex_dates_and_keeps_only_dated_events(
         "20261231",
     ]
     assert "ts_code" not in client.calls[0]
-    assert out["ts_code"].to_list() == ["000001.SZ"]
+    assert out["ticker"].to_list() == ["000001.SZ"]
     assert out["instrument_id"].to_list() == [1]
     assert out["ex_date"].to_list() == [date(2026, 12, 25)]
     assert out["imp_ann_date"].to_list() == [date(2026, 12, 17)]
-    assert out["cash_div_tax"].to_list() == [1.5]
+    assert out["cash_div_per_share_pretax"].to_list() == [1.5]
 
 
 def test_history_without_a_calendar_raises_before_any_call(tmp_path: Path) -> None:
@@ -340,24 +340,24 @@ def test_window_after_partition_write_tracks_imp_ann_date_watermark(
     store = _store(tmp_path)
     writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
     writer.write_partition(
-        "ref_dividend",
+        "corp_dividend_events",
         pl.DataFrame(
             {
                 "instrument_id": [1],
-                "ts_code": ["000001.SZ"],
+                "ticker": ["000001.SZ"],
                 "ann_date": [date(2026, 11, 10)],
                 "imp_ann_date": [date(2026, 12, 14)],
                 "ex_date": [date(2026, 12, 25)],
                 "record_date": [date(2026, 12, 24)],
                 "pay_date": [date(2026, 12, 26)],
-                "cash_div_tax": [1.5],
-                "stk_div": [0.0],
-                "div_proc": ["实施"],
+                "cash_div_per_share_pretax": [1.5],
+                "stock_div_per_share": [0.0],
+                "stage": ["实施"],
             }
         ),
         partition_key="all",
     )
-    watermark = store.get_watermark("ref_dividend")
+    watermark = store.get_watermark("corp_dividend_events")
     assert watermark is not None
     # D3: watermark date_column is imp_ann_date, not proposal ann_date.
     assert watermark.latest_business_date == date(2026, 12, 14)
@@ -372,7 +372,9 @@ def test_cold_start_dispatch_fetches_full_history(
     monkeypatch.setattr(
         lake_v2_runtime,
         "fetch_ref_dividend_history",
-        lambda **kwargs: seen.append(kwargs) or empty_lake_frame("ref_dividend"),
+        lambda **kwargs: (
+            seen.append(kwargs) or empty_lake_frame("corp_dividend_events")
+        ),
     )
     fetchers = lake_v2_runtime.build_lake_v2_bootstrap_fetchers(
         control_store=_store(tmp_path),
@@ -381,7 +383,7 @@ def test_cold_start_dispatch_fetches_full_history(
         start_year=2026,
         end_year=2026,
     )
-    fetchers.yearly_dataset_fetcher("ref_dividend", 2026)
+    fetchers.yearly_dataset_fetcher("corp_dividend_events", 2026)
     assert set(seen[0]) == {"client", "control_store", "start_date", "end_date"}
     assert seen[0]["start_date"] == date(2026, 1, 1)
     assert seen[0]["end_date"] == date(2026, 12, 18)
@@ -397,14 +399,16 @@ def test_daily_wave_passes_window_start_and_sets_replace_window(
     monkeypatch.setattr(
         lake_v2_runtime,
         "fetch_ref_dividend_range",
-        lambda **kwargs: seen.append(kwargs) or empty_lake_frame("ref_dividend"),
+        lambda **kwargs: (
+            seen.append(kwargs) or empty_lake_frame("corp_dividend_events")
+        ),
     )
     handlers = lake_v2_runtime.build_lake_v2_wave_handlers(
         control_store=store,
         cn_bond_provider=cast(CnBondYieldProvider, object()),
         source_settings=DataSourceSettings(tushare_token="tok"),
     )
-    batch = handlers["ref_dividend"](date(2026, 12, 14))
+    batch = handlers["corp_dividend_events"](date(2026, 12, 14))
     assert seen[0]["target_date"] == date(2026, 12, 14)
     assert seen[0]["since"] == date(2026, 11, 15)
     assert batch.replace_window == (

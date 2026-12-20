@@ -118,7 +118,7 @@ def test_portfolio_service_simulate_joint_cash_with_gc001_and_futures_hedge() ->
         {
             "trade_date": [date(2026, 1, 5), date(2026, 1, 6), date(2026, 1, 7)],
             "product": ["IF", "IF", "IC"],
-            "ts_code": ["IF2603.CFX", "IF2603.CFX", "IC2603.CFX"],
+            "ticker": ["IF2603.CFX", "IF2603.CFX", "IC2603.CFX"],
             "futures_close": [3800.0, 3810.0, 5200.0],
             "spot_close": [3810.0, 3825.0, 5220.0],
             "annualized_basis_rate": [-0.02, -0.02, -0.04],
@@ -128,8 +128,8 @@ def test_portfolio_service_simulate_joint_cash_with_gc001_and_futures_hedge() ->
     lake_query = MagicMock()
     lake_query.query.side_effect = lambda dataset_key, **_: (
         eq_df
-        if dataset_key == "equity_daily"
-        else (fut_df if dataset_key == "index_futures_basis" else pl.DataFrame())
+        if dataset_key == "eq_bars_daily"
+        else (fut_df if dataset_key == "fut_index_basis_daily" else pl.DataFrame())
     )
 
     svc = StrategyPortfolioService(
@@ -313,7 +313,7 @@ def test_joint_cash_service_uses_intended_trade_date_and_split_adjusted_prices()
     lake_query = MagicMock()
 
     def _query(dataset_key: str, **_kwargs: Any) -> pl.DataFrame:
-        if dataset_key == "equity_daily":
+        if dataset_key == "eq_bars_daily":
             return pl.DataFrame(
                 {
                     "trade_date": [
@@ -363,7 +363,7 @@ def test_wave2_trailing_stop_fails_closed_on_missing_adj_factor() -> None:
     lake_query = MagicMock()
 
     def _query(dataset_key: str, **_kwargs: Any) -> pl.DataFrame:
-        if dataset_key == "equity_daily":
+        if dataset_key == "eq_bars_daily":
             return pl.DataFrame(
                 {
                     "instrument_id": [101, 101, 102],
@@ -467,7 +467,7 @@ def test_wave_scheduler_run_date_range_skips_closed_weekends_cleanly(
                     "pre_close": [3500.0],
                     "volume": [100_000.0],
                     "amount": [1e9],
-                    "pct_change": [0.28],
+                    "change_rate": [0.28],
                 }
             ),
             partition_key="2026",
@@ -477,10 +477,10 @@ def test_wave_scheduler_run_date_range_skips_closed_weekends_cleanly(
     scheduler = DataLakeWaveScheduler(
         control_store=store,
         lake_writer=writer,
-        task_handlers={"index_daily": _fetch_index_daily},
+        task_handlers={"idx_bars_daily": _fetch_index_daily},
     )
     outcome = scheduler.run_date_range(
-        "index_daily",
+        "idx_bars_daily",
         start_date=date(2026, 6, 5),
         end_date=date(2026, 6, 8),
     )

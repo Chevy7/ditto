@@ -270,8 +270,13 @@ class FundamentalQueryFacade:
             start=start,
             end=end,
         )
-        if not df.is_empty() and instrument_ids is None and "ts_code" in df.columns:
-            df = df.filter(pl.col("ts_code") == source_ticker)
+        if not df.is_empty() and instrument_ids is None:
+            if "ticker" in df.columns:
+                df = df.filter(pl.col("ticker") == source_ticker)
+            elif "ts_code" in df.columns:
+                df = df.filter(pl.col("ts_code") == source_ticker)
+            else:
+                df = df.head(0)
         return df
 
     def _assert_dataset_allowed(

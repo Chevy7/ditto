@@ -128,14 +128,14 @@ def _setup_etf_app(
             rows.append(
                 {
                     "instrument_id": 2000001,
-                    "ts_code": "510300.SH",
+                    "ticker": "510300.SH",
                     "trade_date": day,
                     "close": 4.0 + idx * 0.01,
                     "amount": float(100 + idx),
                     "unit_nav": 4.0,
                     "nav_as_of_date": day,
                     "nav_available_date": day,
-                    "fund_share": 1_000_000.0,
+                    "fund_shares": 1_000_000.0,
                     "share_as_of_date": day - timedelta(days=1),
                 }
             )
@@ -145,14 +145,14 @@ def _setup_etf_app(
             rows.append(
                 {
                     "instrument_id": 2000002,
-                    "ts_code": "510310.SH",
+                    "ticker": "510310.SH",
                     "trade_date": day,
                     "close": 2.0 + idx * 0.01,
                     "amount": 500.0,
                     "unit_nav": 2.0,
                     "nav_as_of_date": day,
                     "nav_available_date": day,
-                    "fund_share": 5_000_000.0,
+                    "fund_shares": 5_000_000.0,
                     "share_as_of_date": day - timedelta(days=1),
                 }
             )
@@ -162,14 +162,14 @@ def _setup_etf_app(
             rows.append(
                 {
                     "instrument_id": 2000003,
-                    "ts_code": "513100.SH",
+                    "ticker": "513100.SH",
                     "trade_date": day,
                     "close": 9.99 if day == date(2026, 10, 2) else 1.20,
                     "amount": 99999.0 if day == date(2026, 10, 2) else 250.0,
                     "unit_nav": 1.15,
                     "nav_as_of_date": day,
                     "nav_available_date": day,
-                    "fund_share": 2_000_000.0,
+                    "fund_shares": 2_000_000.0,
                     "share_as_of_date": day - timedelta(days=1),
                 }
             )
@@ -178,7 +178,7 @@ def _setup_etf_app(
     if bars_rows:
         write_etf_bars(fx.writer, pl.DataFrame(bars_rows))
 
-    version_id = fx.lake_market.version_id("etf_daily")
+    version_id = fx.lake_market.version_id("etf_bars_nav_daily")
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
     client = SQLiteClient(pool)
     metadata = MetadataService(
@@ -284,12 +284,12 @@ def test_etf_candidates_pit_pre_open_excludes_same_day_close(tmp_path: Path) -> 
     rows = [
         {
             "instrument_id": 2000001,
-            "ts_code": "510300.SH",
+            "ticker": "510300.SH",
             "trade_date": day,
             "close": 9.99 if day == last_day else 4.00,
             "amount": 200.0,
             "unit_nav": 4.0,
-            "fund_share": 1_000_000.0,
+            "fund_shares": 1_000_000.0,
         }
         for day in days
     ]

@@ -32,6 +32,7 @@ from ditto_apps.jobs.scheduler import (
     WaveExecutionOutcome,
 )
 from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.contracts import build_parquet_lineage_metadata
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import LAKE_SCHEMAS
@@ -60,9 +61,9 @@ def test_t22_weekly_and_monthly_wakeup_catchup_and_non_core_wave1_unblock(
     probe = WaveCatchupProbe(store)
 
     assert WAVE_DEFINITIONS["weekly"].schedule_time_shanghai == "Sat 07:00"
-    assert "macro_us_fred" in WAVE_DEFINITIONS["weekly"].datasets
-    assert "macro_fx_commodity" in WAVE_DEFINITIONS["weekly"].datasets
-    assert "index_daily" in WAVE_DEFINITIONS["weekly"].datasets
+    assert "macro_us_indicators_pit" in WAVE_DEFINITIONS["weekly"].datasets
+    assert "mkt_fx_commodity_bars_daily" in WAVE_DEFINITIONS["weekly"].datasets
+    assert "idx_bars_daily" in WAVE_DEFINITIONS["weekly"].datasets
     assert WAVE_DEFINITIONS["wave2"].retries_failed_daily is True
 
     # Monday 2026-06-08 09:00 after weekend sleep across First Sat 2026-06-06.
@@ -88,7 +89,7 @@ def test_t22_weekly_and_monthly_wakeup_catchup_and_non_core_wave1_unblock(
                 started_at=iso,
                 finished_at=iso,
                 duration_ms=5.0,
-                failed_datasets=("index_futures_basis",),
+                failed_datasets=("fut_index_basis_daily",),
                 error_message="index_futures_basis failed",
             )
         return WaveExecutionOutcome(
@@ -123,11 +124,11 @@ def test_t22_wave_scheduler_selective_retry_skips_already_succeeded_tables(
     writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
     reader = LakePartitionReader(tmp_path / "lake")
 
-    call_counts = {"index_daily": 0, "index_valuation": 0}
+    call_counts = {"idx_bars_daily": 0, "idx_valuation_daily": 0}
     fail_val = [True]
 
     def _index_daily_handler(d: date) -> WaveTaskPayload:
-        call_counts["index_daily"] += 1
+        call_counts["idx_bars_daily"] += 1
         return WaveTaskPayload(
             frame=pl.DataFrame(
                 {
@@ -141,14 +142,14 @@ def test_t22_wave_scheduler_selective_retry_skips_already_succeeded_tables(
                     "pre_close": [4000.0],
                     "volume": [1e8],
                     "amount": [1e11],
-                    "pct_change": [0.00125],
+                    "change_rate": [0.00125],
                 }
             ),
             partition_key=str(d.year),
         )
 
     def _index_val_handler(d: date) -> WaveTaskPayload:
-        call_counts["index_valuation"] += 1
+        call_counts["idx_valuation_daily"] += 1
         if fail_val[0]:
             raise RuntimeError("transient valuation error")
         return WaveTaskPayload(
@@ -156,8 +157,8 @@ def test_t22_wave_scheduler_selective_retry_skips_already_succeeded_tables(
                 {
                     "index_code": ["000300.SH"],
                     "trade_date": [d],
-                    "total_mv": [1e13],
-                    "float_mv": [8e12],
+                    "total_market_cap": [1e13],
+                    "float_market_cap": [8e12],
                     "pe": [12.0],
                     "pe_ttm": [12.5],
                     "pb": [1.4],
@@ -172,21 +173,21 @@ def test_t22_wave_scheduler_selective_retry_skips_already_succeeded_tables(
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={
-            "index_daily": _index_daily_handler,
-            "index_valuation": _index_val_handler,
+            "idx_bars_daily": _index_daily_handler,
+            "idx_valuation_daily": _index_val_handler,
         },
     )
 
     # First run: index_daily succeeds, index_valuation fails.
     r1 = scheduler.run_wave("wave1", target_date=day)
-    assert "index_valuation" in r1.failed_datasets
-    assert call_counts == {"index_daily": 1, "index_valuation": 1}
+    assert "idx_valuation_daily" in r1.failed_datasets
+    assert call_counts == {"idx_bars_daily": 1, "idx_valuation_daily": 1}
 
     # Retry run: index_daily MUST NOT be re-fetched; only index_valuation retries!
     fail_val[0] = False
     r2 = scheduler.run_wave("wave1", target_date=day)
     assert not r2.failed_datasets
-    assert call_counts == {"index_daily": 1, "index_valuation": 2}
+    assert call_counts == {"idx_bars_daily": 1, "idx_valuation_daily": 2}
 
 
 @pytest.mark.unit
@@ -211,20 +212,23 @@ def test_t22_doctor_reconcile_catalog_repairs_drifted_checksum_and_watermark(
             "pre_close": [4000.0],
             "volume": [1e8],
             "amount": [1e11],
-            "pct_change": [0.00125],
+            "change_rate": [0.00125],
         }
     )
-    writer.write_partition("index_daily", df, partition_key="2026")
+    writer.write_partition("idx_bars_daily", df, partition_key="2026")
 
     # Simulate power-loss drift: Parquet advances to 06-12 without catalog commit.
-    part_path = lake_root / "index" / "daily" / "2026.parquet"
+    part_path = lake_root / "idx" / "bars_daily" / "2026.parquet"
     df_updated = pl.concat(
         [
             df,
             df.with_columns(pl.lit(date(2026, 6, 12)).alias("trade_date")),
         ]
     )
-    df_updated.write_parquet(part_path)
+    df_updated.write_parquet(
+        part_path,
+        metadata=build_parquet_lineage_metadata("idx_bars_daily"),
+    )
 
     doctor = DataLakeDoctorV2(lake_reader=reader, control_store=store)
     before = doctor.run()
@@ -234,7 +238,7 @@ def test_t22_doctor_reconcile_catalog_repairs_drifted_checksum_and_watermark(
     after = doctor.run(reconcile_catalog=True)
     assert after.ok is True
     assert not after.parquet_errors
-    wm = store.get_watermark("index_daily")
+    wm = store.get_watermark("idx_bars_daily")
     assert wm is not None
     assert wm.latest_business_date == date(2026, 6, 12)
     assert wm.row_count == 2
@@ -281,16 +285,16 @@ def test_t23_etf_dividend_backtest_loader_strictly_filters_implemented_only(
     div_df = pl.DataFrame(
         {
             "instrument_id": [2001, 2001],
-            "ts_code": ["510300.SH", "510300.SH"],
+            "ticker": ["510300.SH", "510300.SH"],
             "ann_date": [date(2026, 6, 5), date(2026, 6, 8)],
-            "div_proc": ["预案", "实施"],
+            "stage": ["预案", "实施"],
             "ex_date": [date(2026, 6, 10), date(2026, 6, 12)],
             "record_date": [date(2026, 6, 9), date(2026, 6, 11)],
             "pay_date": [date(2026, 6, 11), date(2026, 6, 15)],
-            "div_cash": [0.99, 0.05],
+            "cash_div_per_unit": [0.99, 0.05],
         }
     )
-    writer.write_partition("etf_dividend", div_df, partition_key="all")
+    writer.write_partition("etf_dividend_events", div_df, partition_key="all")
 
     lake_query = LakeQueryService(
         cache=LakeHotCache(
@@ -310,7 +314,7 @@ def test_t23_etf_dividend_backtest_loader_strictly_filters_implemented_only(
     assert len(dists) == 1
     assert dists[0].ex_date == date(2026, 6, 12)
     assert float(dists[0].gross_per_share) == pytest.approx(0.05)
-    assert LAKE_SCHEMAS["etf_dividend"]["div_proc"] == pl.String
+    assert LAKE_SCHEMAS["etf_dividend_events"]["stage"] == pl.String
 
 
 @pytest.mark.unit
@@ -329,25 +333,32 @@ def test_review_regressions_pledge_filter_etf_preopen_doctor_forward_and_alerts(
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
     reader = LakePartitionReader(lake_root)
 
-    # #2: margin_eligible rows MUST NOT pollute read_pledge_history!
+    # #2: margin_eligible rows in eq_margin_daily MUST NOT pollute read_pledge_history!
     writer.write_partition(
-        "smart_pledge_margin",
+        "corp_equity_pledge_weekly",
         pl.DataFrame(
             {
-                "instrument_id": [101, 101, 101],
-                "trade_date": [
-                    date(2026, 6, 12),
-                    date(2026, 6, 12),
-                    date(2026, 6, 15),
-                ],
-                "ts_code": ["000001.SZ"] * 3,
-                "record_type": ["pledge", "margin_eligible", "margin_eligible"],
-                "margin_buy_balance": [None, None, None],
-                "short_sell_balance": [None, None, None],
-                "margin_buy_amount": [None, None, None],
-                "short_sell_volume": [None, None, None],
-                "pledge_ratio": [0.25, None, None],
-                "total_shares": [1e9, None, None],
+                "instrument_id": [101],
+                "trade_date": [date(2026, 6, 12)],
+                "ticker": ["000001.SZ"],
+                "pledge_ratio": [0.25],
+                "total_shares": [1e9],
+            }
+        ),
+        partition_key="2026",
+    )
+    writer.write_partition(
+        "eq_margin_daily",
+        pl.DataFrame(
+            {
+                "instrument_id": [101, 101],
+                "trade_date": [date(2026, 6, 12), date(2026, 6, 15)],
+                "ticker": ["000001.SZ", "000001.SZ"],
+                "margin_buy_balance": [None, None],
+                "short_sell_balance": [None, None],
+                "margin_buy_amount": [None, None],
+                "short_sell_volume": [None, None],
+                "is_margin_eligible": [True, True],
             }
         ),
         partition_key="2026",
@@ -366,12 +377,12 @@ def test_review_regressions_pledge_filter_etf_preopen_doctor_forward_and_alerts(
 
     # #8: Domestic ETF queried at PRE_OPEN(06-16) keeps 06-15 visible NAV!
     writer.write_partition(
-        "etf_daily",
+        "etf_bars_nav_daily",
         pl.DataFrame(
             {
                 "instrument_id": [2001, 2001],
                 "trade_date": [date(2026, 6, 12), date(2026, 6, 15)],
-                "ts_code": ["510300.SH", "510300.SH"],
+                "ticker": ["510300.SH", "510300.SH"],
                 "etf_category": ["broad_equity", "broad_equity"],
                 "open": [1.45, 1.50],
                 "high": [1.46, 1.52],
@@ -380,7 +391,7 @@ def test_review_regressions_pledge_filter_etf_preopen_doctor_forward_and_alerts(
                 "pre_close": [1.44, 1.45],
                 "volume": [1000.0, 1000.0],
                 "amount": [1450.0, 1515.0],
-                "fund_adj": [1.0, 1.0],
+                "adj_factor": [1.0, 1.0],
                 "adj_status": ["OK", "OK"],
                 "unit_nav": [1.45, 1.50],
                 "accum_nav": [1.45, 1.50],
@@ -388,12 +399,12 @@ def test_review_regressions_pledge_filter_etf_preopen_doctor_forward_and_alerts(
                 "nav_available_date": [date(2026, 6, 12), date(2026, 6, 15)],
                 "nav_premium_rate": [0.0, 0.01],
                 "lagged_premium_rate": [None, None],
-                "fund_share": [1e7, 1e7],
+                "fund_shares": [1e7, 1e7],
                 "share_as_of_date": [date(2026, 6, 12), date(2026, 6, 15)],
                 "share_change_1d": [0.0, 0.0],
                 "est_net_flow_cny": [0.0, 0.0],
                 "settlement_cycle": [1, 1],
-                "limit_pct": [0.10, 0.10],
+                "price_limit_rate": [0.10, 0.10],
                 "source": ["tushare", "tushare"],
             }
         ),
@@ -401,7 +412,9 @@ def test_review_regressions_pledge_filter_etf_preopen_doctor_forward_and_alerts(
     )
     preopen_clock = QueryClock.pre_open(date(2026, 6, 16))
     etf_rows = (
-        lake_query.query("etf_daily", clock=preopen_clock, instrument_ids=[2001])
+        lake_query.query(
+            "etf_bars_nav_daily", clock=preopen_clock, instrument_ids=[2001]
+        )
         .sort("trade_date")
         .to_dicts()
     )
@@ -416,14 +429,17 @@ def test_review_regressions_pledge_filter_etf_preopen_doctor_forward_and_alerts(
     assert lagged_prem is None
 
     # #10: Doctor reconcile repairs FORWARD-drifted watermark (06-15 -> 06-12).
-    part_path = lake_root / "etf" / "daily" / "2026.parquet"
+    part_path = lake_root / "etf" / "bars_nav_daily" / "2026.parquet"
     pl.read_parquet(part_path).filter(
         pl.col("trade_date") <= date(2026, 6, 12)
-    ).write_parquet(part_path)
+    ).write_parquet(
+        part_path,
+        metadata=build_parquet_lineage_metadata("etf_bars_nav_daily"),
+    )
     doctor = DataLakeDoctorV2(lake_reader=reader, control_store=store)
     reconcile_res = doctor.reconcile_catalog()
-    assert "etf_daily" in reconcile_res.repaired_datasets
-    wm = store.get_watermark("etf_daily")
+    assert "etf_bars_nav_daily" in reconcile_res.repaired_datasets
+    wm = store.get_watermark("etf_bars_nav_daily")
     assert wm is not None
     assert wm.latest_business_date == date(2026, 6, 12)
 
@@ -432,11 +448,11 @@ def test_review_regressions_pledge_filter_etf_preopen_doctor_forward_and_alerts(
         pl.DataFrame(
             {
                 "instrument_id": [101, 101],
-                "ts_code": ["000001.SZ", "000001.SZ"],
+                "ticker": ["000001.SZ", "000001.SZ"],
                 "ann_date": [date(2026, 6, 1), date(2026, 6, 1)],
-                "float_date": [date(2026, 6, 18), date(2026, 6, 18)],
-                "float_share": [100000.0, 200000.0],
-                "float_ratio": [0.01, 0.02],
+                "unlock_date": [date(2026, 6, 18), date(2026, 6, 18)],
+                "unlock_shares": [100000.0, 200000.0],
+                "unlock_share_ratio": [0.01, 0.02],
                 "holder_name": ["股东A", "股东B"],
                 "share_type": ["首发原股东限售股份", "定向增发机构配售股份"],
             }
@@ -459,7 +475,7 @@ def test_edge_branches_wave_scheduler_doctor_corrupt_and_helpers(
     # data_lake_waves & scheduler edge inputs
     assert wave1_failure_blocks_wave2(None) is True
     assert wave1_failure_blocks_wave2(()) is True
-    assert wave1_failure_blocks_wave2(("index_futures_basis",)) is False
+    assert wave1_failure_blocks_wave2(("fut_index_basis_daily",)) is False
     assert (
         _collect_blocked_wave2_dates(
             {
@@ -486,29 +502,29 @@ def test_edge_branches_wave_scheduler_doctor_corrupt_and_helpers(
     # doctor reconcile handles corrupt parquet gracefully (records error)
     store = StateControlStore(tmp_path / "state")
     lake_root = tmp_path / "lake"
-    corrupt_path = lake_root / "index" / "daily" / "2026.parquet"
+    corrupt_path = lake_root / "idx" / "bars_daily" / "2026.parquet"
     corrupt_path.parent.mkdir(parents=True, exist_ok=True)
     corrupt_path.write_bytes(b"not-a-valid-parquet-file")
     reader = LakePartitionReader(lake_root)
     doctor = DataLakeDoctorV2(lake_reader=reader, control_store=store)
     res = doctor.reconcile_catalog()
     assert len(res.errors) == 1
-    assert "index_daily/2026" in res.errors[0]
+    assert "idx_bars_daily/2026" in res.errors[0]
 
     # wave_scheduler hooks.refetch_instrument & _load_dividend_ex_dates_for_gate(etf)
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
     writer.write_partition(
-        "etf_dividend",
+        "etf_dividend_events",
         pl.DataFrame(
             {
                 "instrument_id": [2001],
-                "ts_code": ["510300.SH"],
+                "ticker": ["510300.SH"],
                 "ann_date": [date(2026, 6, 5)],
-                "div_proc": ["实施"],
+                "stage": ["实施"],
                 "ex_date": [date(2026, 6, 12)],
                 "record_date": [date(2026, 6, 11)],
                 "pay_date": [date(2026, 6, 15)],
-                "div_cash": [0.05],
+                "cash_div_per_unit": [0.05],
             }
         ),
         partition_key="all",
@@ -519,6 +535,6 @@ def test_edge_branches_wave_scheduler_doctor_corrupt_and_helpers(
         lake_reader=reader,
         task_handlers={},
     ).with_hooks(WaveSchedulerHooks(refetch_instrument=lambda _code: pl.DataFrame()))
-    etf_ex = sched._load_dividend_ex_dates_for_gate("etf_daily")
+    etf_ex = sched._load_dividend_ex_dates_for_gate("etf_bars_nav_daily")
     assert etf_ex is not None
     assert etf_ex["ex_date"].to_list() == [date(2026, 6, 12)]

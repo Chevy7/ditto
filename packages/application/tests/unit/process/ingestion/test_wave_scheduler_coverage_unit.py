@@ -35,7 +35,7 @@ def _equity_frame(
         {
             "instrument_id": [instrument_id],
             "trade_date": [trade_date],
-            "ts_code": [ts_code],
+            "ticker": [ts_code],
             "board": ["main"],
             "open": [close],
             "high": [close],
@@ -77,7 +77,7 @@ def test_prior_bar_helper_edges_and_multi_partition_scan(tmp_path: Path) -> None
     assert no_reader_sched._resolve_lake_reader() is None
     assert (
         no_reader_sched._load_prior_bar_frame(
-            "equity_daily",
+            "eq_bars_daily",
             pl.DataFrame({"instrument_id": [100001], "trade_date": [date(2026, 1, 5)]}),
         )
         is None
@@ -171,7 +171,7 @@ def test_prior_bar_helper_edges_and_multi_partition_scan(tmp_path: Path) -> None
     )
     # Remaining ids spans 2026 -> 2025 partitions (branch 192->178).
     prior_both = sched._load_prior_bar_frame(
-        "equity_daily",
+        "eq_bars_daily",
         pl.DataFrame(
             {
                 "instrument_id": [100001, 100002],
@@ -185,7 +185,7 @@ def test_prior_bar_helper_edges_and_multi_partition_scan(tmp_path: Path) -> None
     # Incoming without instrument_id -> remaining_ids is None -> breaks after first
     # partition (187->188).
     prior_no_ids = sched._load_prior_bar_frame(
-        "equity_daily",
+        "eq_bars_daily",
         pl.DataFrame({"trade_date": [date(2026, 1, 6)]}),
     )
     assert prior_no_ids is not None
@@ -203,7 +203,7 @@ def test_wave_retry_callbacks_backup_failure_dq_gate_error_and_date_range(
     fx.store.record_ingestion_run(
         IngestionRunInput(
             wave="wave1",
-            dataset_key="equity_daily",
+            dataset_key="eq_bars_daily",
             target_date=date(2026, 5, 4),
             status="failed",
             error_message="earlier failure",
@@ -220,7 +220,7 @@ def test_wave_retry_callbacks_backup_failure_dq_gate_error_and_date_range(
         control_store=fx.store,
         lake_writer=fx.writer,
         task_handlers={
-            "equity_daily": lambda d: WaveTaskPayload(
+            "eq_bars_daily": lambda d: WaveTaskPayload(
                 frame=_equity_frame(100001, d, 10.0),
                 partition_key=str(d.year),
             ),
@@ -229,7 +229,7 @@ def test_wave_retry_callbacks_backup_failure_dq_gate_error_and_date_range(
     )
     report_w3 = sched_w3.run_wave("wave3", target_date=date(2026, 5, 4))
     assert any(
-        o.dataset_key == "equity_daily" and o.status == "success"
+        o.dataset_key == "eq_bars_daily" and o.status == "success"
         for o in report_w3.outcomes
     )
     assert report_w3.backup_created is False
@@ -243,7 +243,7 @@ def test_wave_retry_callbacks_backup_failure_dq_gate_error_and_date_range(
         backup_service=None,
     )
     report_no_bkp = sched_no_backup.run_wave(
-        "wave3", target_date=date(2026, 5, 4), only_datasets=("etf_daily",)
+        "wave3", target_date=date(2026, 5, 4), only_datasets=("etf_bars_nav_daily",)
     )
     assert report_no_bkp.backup_created is False
 
@@ -256,31 +256,31 @@ def test_wave_retry_callbacks_backup_failure_dq_gate_error_and_date_range(
         on_eod_signal_ready=None,
     )
     report_w2 = sched_w2.run_wave(
-        "wave2", target_date=date(2026, 5, 4), only_datasets=("equity_moneyflow",)
+        "wave2", target_date=date(2026, 5, 4), only_datasets=("eq_moneyflow_daily",)
     )
     assert report_w2.triggered_downstream_signal is False
 
     # LakeDQGateError isolation in run_single_dataset (lines 398-420).
     blocking_gate = MagicMock(spec=LakeDQGateService)
     blocking_gate.evaluate.side_effect = LakeDQGateError(
-        "equity_daily", "synthetic L1 DQ block"
+        "eq_bars_daily", "synthetic L1 DQ block"
     )
     sched_dq = DataLakeWaveScheduler(
         control_store=fx.store,
         lake_writer=fx.writer,
         task_handlers={
-            "equity_daily": lambda d: WaveTaskPayload(
+            "eq_bars_daily": lambda d: WaveTaskPayload(
                 frame=_equity_frame(100001, d, 10.0),
                 partition_key=str(d.year),
             )
         },
         dq_gate=blocking_gate,
     )
-    dq_out = sched_dq.run_single_dataset("equity_daily", target_date=date(2026, 5, 5))
+    dq_out = sched_dq.run_single_dataset("eq_bars_daily", target_date=date(2026, 5, 5))
     assert dq_out.status == "failed"
     assert dq_out.error_message is not None
     assert "synthetic L1 DQ block" in dq_out.error_message
-    wm = fx.store.get_watermark("equity_daily")
+    wm = fx.store.get_watermark("eq_bars_daily")
     assert wm is not None
     assert wm.status == "failed"
 
@@ -309,12 +309,12 @@ def test_wave_retry_callbacks_backup_failure_dq_gate_error_and_date_range(
     sched_range = DataLakeWaveScheduler(
         control_store=fx.store,
         lake_writer=fx.writer,
-        task_handlers={"equity_daily": _range_handler},
+        task_handlers={"eq_bars_daily": _range_handler},
     )
     # May 4 (success) + May 5 (skipped) -> worst_status == "skipped", last_error ==
     # "holiday skip".
     out_skip = sched_range.run_date_range(
-        "equity_daily", start_date=date(2026, 5, 4), end_date=date(2026, 5, 5)
+        "eq_bars_daily", start_date=date(2026, 5, 4), end_date=date(2026, 5, 5)
     )
     assert out_skip.status == "skipped"
     assert out_skip.error_message == "holiday skip"
@@ -324,7 +324,7 @@ def test_wave_retry_callbacks_backup_failure_dq_gate_error_and_date_range(
         control_store=fx.store,
         lake_writer=fx.writer,
         task_handlers={
-            "equity_daily": lambda d: WaveTaskPayload(
+            "eq_bars_daily": lambda d: WaveTaskPayload(
                 frame=_equity_frame(100001, d, 10.0),
                 partition_key="2026",
                 degraded_reason="partial" if d == date(2026, 5, 5) else None,
@@ -332,14 +332,14 @@ def test_wave_retry_callbacks_backup_failure_dq_gate_error_and_date_range(
         },
     )
     out_deg = sched_deg.run_date_range(
-        "equity_daily", start_date=date(2026, 5, 4), end_date=date(2026, 5, 5)
+        "eq_bars_daily", start_date=date(2026, 5, 4), end_date=date(2026, 5, 5)
     )
     assert out_deg.status == "degraded"
     assert out_deg.error_message == "partial"
 
     # May 6 (degraded) + May 7 (failed) -> worst_status == "failed".
     out_fail = sched_range.run_date_range(
-        "equity_daily", start_date=date(2026, 5, 6), end_date=date(2026, 5, 7)
+        "eq_bars_daily", start_date=date(2026, 5, 6), end_date=date(2026, 5, 7)
     )
     assert out_fail.status == "failed"
     assert out_fail.error_message is not None

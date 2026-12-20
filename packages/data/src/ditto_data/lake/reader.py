@@ -11,6 +11,7 @@ from typing import Final
 
 import polars as pl
 
+from ditto_data.lake.contracts import validate_parquet_lineage_metadata
 from ditto_data.lake.layout import (
     LAKE_DATASET_SPECS,
     get_lake_dataset_spec,
@@ -202,13 +203,16 @@ class LakePartitionReader:
         checksum_map = expected_checksums_by_dataset or {}
 
         for dataset_key, spec in LAKE_DATASET_SPECS.items():
-            expected_cols = set(get_lake_schema(dataset_key))
+            expected_schema = get_lake_schema(dataset_key)
+            expected_cols = set(expected_schema)
             expected_hashes = checksum_map.get(dataset_key, {})
             for part_key in self.list_partitions(dataset_key):
                 pq_path = spec.partition_path(self._lake_root, part_key)
                 checked += 1
                 try:
-                    actual_cols = set(pl.read_parquet_schema(pq_path))
+                    actual_schema = pl.read_parquet_schema(pq_path)
+                    actual_cols = set(actual_schema)
+                    raw_meta = pl.read_parquet_metadata(pq_path)
                 except Exception as exc:
                     schema_errors.append(
                         f"{dataset_key}/{part_key}: unreadable ({exc})"
@@ -219,6 +223,18 @@ class LakePartitionReader:
                     schema_errors.append(
                         f"{dataset_key}/{part_key}: missing columns {missing}"
                     )
+                dtype_mismatches = [
+                    f"{col}({actual_schema[col]}!={expected_dtype})"
+                    for col, expected_dtype in expected_schema.items()
+                    if col in actual_schema and actual_schema[col] != expected_dtype
+                ]
+                if dtype_mismatches:
+                    schema_errors.append(
+                        f"{dataset_key}/{part_key}: dtype mismatch {dtype_mismatches}"
+                    )
+                meta_errors = validate_parquet_lineage_metadata(dataset_key, raw_meta)
+                if meta_errors:
+                    schema_errors.append(f"{dataset_key}/{part_key}: {meta_errors[0]}")
                 expected_sha = expected_hashes.get(part_key)
                 if expected_sha and _sha256_file(pq_path) != expected_sha:
                     checksum_errors.append(

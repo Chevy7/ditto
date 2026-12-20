@@ -123,7 +123,7 @@ def test_lake_hot_cache_enforces_lru_byte_budget_and_evicts_oldest(
             {
                 "instrument_id": list(range(1, n + 1)),
                 "trade_date": [date(year, 1, 2)] * n,
-                "ts_code": [f"{i:06d}.SZ" for i in range(1, n + 1)],
+                "ticker": [f"{i:06d}.SZ" for i in range(1, n + 1)],
                 "board": ["main"] * n,
                 "open": [10.0] * n,
                 "high": [10.5] * n,
@@ -146,33 +146,33 @@ def test_lake_hot_cache_enforces_lru_byte_budget_and_evicts_oldest(
             }
         )
         writer.write_partition(
-            "equity_daily",
+            "eq_bars_daily",
             frame,
             partition_key=str(year),
             source="test",
         )
 
     single_part_bytes = int(
-        reader.read_partition("equity_daily", "2023").estimated_size()
+        reader.read_partition("eq_bars_daily", "2023").estimated_size()
     )
     # Allow ~1.5 partitions in RAM so requesting year 2025 evicts LRU 2023.
     budget = int(single_part_bytes * 1.5)
     cache = LakeHotCache(reader=reader, control_store=store, max_memory_bytes=budget)
 
-    df_2023 = cache.get_dataset("equity_daily", years=(2023,))
+    df_2023 = cache.get_dataset("eq_bars_daily", years=(2023,))
     assert df_2023.height == 400
     assert cache.resident_bytes() <= budget
 
-    df_2024 = cache.get_dataset("equity_daily", years=(2024,))
+    df_2024 = cache.get_dataset("eq_bars_daily", years=(2024,))
     assert df_2024.height == 400
     assert cache.resident_bytes() <= budget
 
-    df_2025 = cache.get_dataset("equity_daily", years=(2025,))
+    df_2025 = cache.get_dataset("eq_bars_daily", years=(2025,))
     assert df_2025.height == 400
     assert cache.resident_bytes() <= budget
     # Only the most recent partition(s) fitting in budget remain cached.
     assert len(cache._lru) == 1
-    assert ("equity_daily", "2025") in cache._lru
+    assert ("eq_bars_daily", "2025") in cache._lru
 
 
 def test_ephemeral_live_store_sweeps_prior_day_auctions_and_expired_quotes(

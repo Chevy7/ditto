@@ -56,6 +56,20 @@ class BootstrapSources:
     alias_syncer: Callable[[], int] | None = None
 
 
+_BOOTSTRAP_COALESCE_COLUMNS: dict[str, tuple[str, ...]] = {
+    "eq_margin_daily": (
+        "margin_buy_balance",
+        "margin_buy_amount",
+        "margin_repay_amount",
+        "short_sell_balance",
+        "short_sell_volume",
+        "short_sell_balance_shares",
+        "total_margin_short_balance",
+        "is_margin_eligible",
+    ),
+}
+
+
 class DataLakeBootstrapV2:
     """Resumable cold-start orchestrator persisting ``(dataset, year)`` checkpoints."""
 
@@ -87,7 +101,12 @@ class DataLakeBootstrapV2:
         yearly: bool,
     ) -> list[LakeWriteReceipt]:
         target_frame = frame
-        options: LakeWriteOptions | None = None
+        coalesce_cols = _BOOTSTRAP_COALESCE_COLUMNS.get(dataset_key)
+        options: LakeWriteOptions | None = (
+            LakeWriteOptions(merge_existing=True, coalesce_columns=coalesce_cols)
+            if coalesce_cols is not None
+            else None
+        )
         if self._dq_gate is not None:
             gate_outcome = self._dq_gate.evaluate(dataset_key, frame)
             target_frame = gate_outcome.frame
@@ -98,6 +117,7 @@ class DataLakeBootstrapV2:
                 status=wm_status,
                 degraded_reason=gate_outcome.degraded_reason,
                 merge_existing=True,
+                coalesce_columns=coalesce_cols,
             )
         if yearly:
             return self._writer.write_yearly_frame(
@@ -140,7 +160,7 @@ class DataLakeBootstrapV2:
         skipped = 0
         eff_start_year = (
             max(2007, start_year - 2)
-            if dataset_key == "equity_financial_raw"
+            if dataset_key == "fin_statements_pit"
             else start_year
         )
         for year in range(eff_start_year, end_year + 1):

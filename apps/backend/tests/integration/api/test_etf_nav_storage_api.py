@@ -66,7 +66,7 @@ async def test_nav_api_reads_lake_unit_nav(
             schema_overrides={"unit_nav": pl.Float64, "accum_nav": pl.Float64},
         )
         write_etf_bars(fx.writer, rows)
-        version = fx.lake_market.version_id("etf_daily")
+        version = fx.lake_market.version_id("etf_bars_nav_daily")
 
     market_service = MarketService(lake_query=fx.lake_query, control_store=fx.store)
     facade = MarketQueryFacade(market_service, lake_market=fx.lake_market)

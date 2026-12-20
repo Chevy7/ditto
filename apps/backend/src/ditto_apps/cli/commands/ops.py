@@ -15,6 +15,13 @@ from ditto_application.commands.quality_reconciliation import (
     ReconcileSourcesHandler,
 )
 from ditto_application.config import get_all_datasets
+from ditto_application.processes.ingestion.lake_schema_migration import (
+    LakeSchemaMigrationError,
+    LakeSchemaMigrationLockError,
+    LakeSchemaMigrationSpaceError,
+    dry_run_lake_schema_migration,
+    execute_lake_schema_migration,
+)
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
 )
@@ -412,6 +419,51 @@ def migrate_storage_v2_cmd(
         _output_sqlite_failure("STORAGE_MIGRATION_FAILED", exc)
         return
     output_json_dict({"status": "completed", **report.to_dict()})
+
+
+@app.command("migrate-lake-schema")
+def migrate_lake_schema_cmd(
+    state_root: Path | None = typer.Option(
+        None,
+        "--state-root",
+        help="工作站状态根目录 (默认取 DITTO_STATE_ROOT / RuntimePaths)",
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="只读盘点待迁移的旧版 26 表 Parquet 分区、行数与锁/空间预检, 不写入磁盘",
+    ),
+    yes: bool = typer.Option(
+        False,
+        "--yes",
+        help=(
+            "确认执行离线原子迁移 (26->27 表规范化、smart_pledge_margin 拆表、"
+            "Parquet 血缘元数据烙印、lake_catalog.sqlite 单事务切换与内联 Doctor 校验)"
+        ),
+    ),
+) -> None:
+    """离线原子迁移 Data Lake v2 至 27 表规范命名与血缘元数据 (local-217)."""
+    resolved_root = _resolve_workstation_state_root(state_root)
+    try:
+        if dry_run:
+            report = dry_run_lake_schema_migration(resolved_root)
+            output_json_dict(report.to_dict())
+            return
+        if not yes:
+            inventory = dry_run_lake_schema_migration(resolved_root).to_dict()
+            output_json_dict({**inventory, "status": "confirmation_required"})
+            raise typer.Exit(2)
+        report = execute_lake_schema_migration(resolved_root)
+    except LakeSchemaMigrationLockError as exc:
+        _output_sqlite_failure("LAKE_SCHEMA_MIGRATION_ACTIVE_LOCK", exc)
+        return
+    except LakeSchemaMigrationSpaceError as exc:
+        _output_sqlite_failure("LAKE_SCHEMA_MIGRATION_INSUFFICIENT_SPACE", exc)
+        return
+    except (LakeSchemaMigrationError, OSError) as exc:
+        _output_sqlite_failure("LAKE_SCHEMA_MIGRATION_FAILED", exc)
+        return
+    output_json_dict(report.to_dict())
 
 
 @app.command("verify-publications")

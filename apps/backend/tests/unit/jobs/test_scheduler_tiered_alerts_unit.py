@@ -113,7 +113,7 @@ async def test_scheduler_routes_ops_alerts_through_tiered_service_with_cooldown(
             started_at=iso,
             finished_at=iso,
             duration_ms=5.0,
-            failed_datasets=("equity_daily",),
+            failed_datasets=("eq_bars_daily",),
             error_message="upstream 503",
         )
 

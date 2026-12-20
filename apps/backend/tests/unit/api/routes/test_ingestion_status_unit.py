@@ -425,8 +425,10 @@ class TestGetCloseReadiness:
         """Empty or failed market watermarks leave workstation_baseline as None."""
         target = date(2026, 6, 2)
         entries = (
-            _lake_entry("equity_daily", latest_business_date=target, status="failed"),
-            _lake_entry("etf_daily", latest_business_date=None, status="pending"),
+            _lake_entry("eq_bars_daily", latest_business_date=target, status="failed"),
+            _lake_entry(
+                "etf_bars_nav_daily", latest_business_date=None, status="pending"
+            ),
         )
         app = _make_close_readiness_app(entries, as_of=target)
 
@@ -452,23 +454,25 @@ class TestGetCloseReadiness:
         """Status='degraded' stays ready; 'failed' or 'success' marks incomplete."""
         target = date(2026, 6, 2)
         entries = (
-            _lake_entry("equity_daily", latest_business_date=target, status="ready"),
+            _lake_entry("eq_bars_daily", latest_business_date=target, status="ready"),
             _lake_entry(
-                "equity_daily_basic",
+                "eq_valuation_daily",
                 latest_business_date=target,
                 status="degraded",
                 degraded_reason="PARTIAL_COVERAGE",
             ),
-            _lake_entry("etf_daily", latest_business_date=target, status="ready"),
-            _lake_entry("index_daily", latest_business_date=target, status="ready"),
             _lake_entry(
-                "index_valuation",
+                "etf_bars_nav_daily", latest_business_date=target, status="ready"
+            ),
+            _lake_entry("idx_bars_daily", latest_business_date=target, status="ready"),
+            _lake_entry(
+                "idx_valuation_daily",
                 latest_business_date=target,
                 status="failed",
                 degraded_reason="UPSTREAM_TIMEOUT",
             ),
             _lake_entry(
-                "equity_moneyflow",
+                "eq_moneyflow_daily",
                 latest_business_date=target,
                 status="success",
             ),
@@ -491,8 +495,8 @@ class TestGetCloseReadiness:
         data = resp.json()["data"]
         assert data["status"] == "incomplete"
         by_ds = {item["dataset"]: item for item in data["datasets"]}
-        assert by_ds["equity_daily"]["ready"] is True
-        assert by_ds["equity_daily_basic"]["ready"] is True
-        assert by_ds["index_valuation"]["ready"] is False
-        assert by_ds["index_valuation"]["reason"] == "UPSTREAM_TIMEOUT"
-        assert by_ds["equity_moneyflow"]["ready"] is False
+        assert by_ds["eq_bars_daily"]["ready"] is True
+        assert by_ds["eq_valuation_daily"]["ready"] is True
+        assert by_ds["idx_valuation_daily"]["ready"] is False
+        assert by_ds["idx_valuation_daily"]["reason"] == "UPSTREAM_TIMEOUT"
+        assert by_ds["eq_moneyflow_daily"]["ready"] is False

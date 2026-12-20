@@ -175,7 +175,8 @@ def test_setup_cli_tier_matrix_probe_and_26_table_bootstrap(tmp_path: Path) -> N
     assert all(row.available for row in build_tushare_tier_matrix(5000))
     mat_2000 = build_tushare_tier_matrix(2000)
     assert any(
-        not row.available and row.dataset_key == "equity_cyq_perf" for row in mat_2000
+        not row.available and row.dataset_key == "eq_chip_dist_daily"
+        for row in mat_2000
     )
     mat_0 = build_tushare_tier_matrix(None)
     assert sum(1 for row in mat_0 if row.available) == 2  # FRED & FX/commodity
@@ -204,11 +205,11 @@ def test_setup_cli_tier_matrix_probe_and_26_table_bootstrap(tmp_path: Path) -> N
     assert diag.detected_points == 5000
     assert diag.ready_datasets == len(LAKE_SCHEMAS)
 
-    # 26-table bootstrap action progress & error isolation
+    # 27-table bootstrap action progress & error isolation
     scheduler = MagicMock()
     scheduler.run_date_range.side_effect = [
         WaveTaskOutcome(
-            dataset_key="equity_daily",
+            dataset_key="eq_bars_daily",
             status="success",
             rows_fetched=100,
             rows_written=100,
@@ -216,7 +217,7 @@ def test_setup_cli_tier_matrix_probe_and_26_table_bootstrap(tmp_path: Path) -> N
             duration_ms=12.0,
         ),
         WaveTaskOutcome(
-            dataset_key="etf_daily",
+            dataset_key="etf_bars_nav_daily",
             status="failed",
             rows_fetched=0,
             rows_written=0,
@@ -235,7 +236,7 @@ def test_setup_cli_tier_matrix_probe_and_26_table_bootstrap(tmp_path: Path) -> N
     done = actions.start_bootstrap(
         start_date=date(2026, 6, 1),
         end_date=date(2026, 6, 3),
-        datasets=["equity_daily", "etf_daily"],
+        datasets=["eq_bars_daily", "etf_bars_nav_daily"],
         run_async=False,
     )
     assert done.status == "completed"

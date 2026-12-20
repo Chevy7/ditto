@@ -120,7 +120,7 @@ def test_chart_query_clock_pit_isolation_pre_open_and_post_close(
     bars = [
         {
             "instrument_id": 1000001,
-            "ts_code": "600519.SH",
+            "ticker": "600519.SH",
             "trade_date": date(2026, 9, 14),
             "open": 100.0,
             "high": 102.0,
@@ -132,7 +132,7 @@ def test_chart_query_clock_pit_isolation_pre_open_and_post_close(
         },
         {
             "instrument_id": 1000001,
-            "ts_code": "600519.SH",
+            "ticker": "600519.SH",
             "trade_date": date(2026, 9, 15),
             "open": 101.0,
             "high": 105.0,
@@ -144,7 +144,7 @@ def test_chart_query_clock_pit_isolation_pre_open_and_post_close(
         },
         {
             "instrument_id": 1000001,
-            "ts_code": "600519.SH",
+            "ticker": "600519.SH",
             "trade_date": date(2026, 9, 16),
             "open": 104.0,
             "high": 110.0,
@@ -156,7 +156,7 @@ def test_chart_query_clock_pit_isolation_pre_open_and_post_close(
         },
     ]
     app, fx, pool = _build_chart_app(tmp_path, stock_bars=bars)
-    version_id = fx.lake_market.version_id("equity_daily")
+    version_id = fx.lake_market.version_id("eq_bars_daily")
     try:
         with TestClient(app) as client:
             pre_open = client.post(
@@ -221,7 +221,7 @@ def test_chart_weekly_and_monthly_aggregation_and_partial_status(
     bars = [
         {
             "instrument_id": 1000001,
-            "ts_code": "600519.SH",
+            "ticker": "600519.SH",
             "trade_date": day,
             "open": 10.0 + idx,
             "high": 12.0 + idx,
@@ -297,7 +297,7 @@ def test_chart_stock_and_etf_qfq_hfq_adjustment_factors(tmp_path: Path) -> None:
     stock_bars = [
         {
             "instrument_id": 1000001,
-            "ts_code": "600519.SH",
+            "ticker": "600519.SH",
             "trade_date": date(2026, 9, 14),
             "open": 100.0,
             "high": 100.0,
@@ -309,7 +309,7 @@ def test_chart_stock_and_etf_qfq_hfq_adjustment_factors(tmp_path: Path) -> None:
         },
         {
             "instrument_id": 1000001,
-            "ts_code": "600519.SH",
+            "ticker": "600519.SH",
             "trade_date": date(2026, 9, 15),
             "open": 50.0,
             "high": 50.0,
@@ -323,7 +323,7 @@ def test_chart_stock_and_etf_qfq_hfq_adjustment_factors(tmp_path: Path) -> None:
     etf_bars = [
         {
             "instrument_id": 2000001,
-            "ts_code": "510300.SH",
+            "ticker": "510300.SH",
             "trade_date": date(2026, 9, 14),
             "open": 4.0,
             "high": 4.0,
@@ -331,11 +331,11 @@ def test_chart_stock_and_etf_qfq_hfq_adjustment_factors(tmp_path: Path) -> None:
             "close": 4.0,
             "volume": 5000.0,
             "amount": 20_000.0,
-            "fund_adj": 1.0,
+            "adj_factor": 1.0,
         },
         {
             "instrument_id": 2000001,
-            "ts_code": "510300.SH",
+            "ticker": "510300.SH",
             "trade_date": date(2026, 9, 15),
             "open": 2.0,
             "high": 2.0,
@@ -343,7 +343,7 @@ def test_chart_stock_and_etf_qfq_hfq_adjustment_factors(tmp_path: Path) -> None:
             "close": 2.0,
             "volume": 10_000.0,
             "amount": 20_000.0,
-            "fund_adj": 2.0,
+            "adj_factor": 2.0,
         },
     ]
     app, _fx, pool = _build_chart_app(
@@ -424,7 +424,7 @@ def test_chart_suspensions_missing_sessions_and_exchange_calendar(
     bars = [
         {
             "instrument_id": 1000002,
-            "ts_code": "000001.SZ",
+            "ticker": "000001.SZ",
             "trade_date": date(2026, 9, 7),
             "open": 10.0,
             "high": 10.5,
@@ -436,7 +436,7 @@ def test_chart_suspensions_missing_sessions_and_exchange_calendar(
         },
         {
             "instrument_id": 1000002,
-            "ts_code": "000001.SZ",
+            "ticker": "000001.SZ",
             "trade_date": date(2026, 9, 8),
             "open": 10.2,
             "high": 10.2,

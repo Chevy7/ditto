@@ -105,11 +105,11 @@ def test_metadata_list_industries_from_lake_variants(tmp_path: Path) -> None:
     ).is_empty()
 
     fx.writer.write_partition(
-        "ref_industry_member",
+        "ref_industry_membership_intervals",
         pl.DataFrame(
             {
                 "instrument_id": [1_000_001, 1_000_002, 1_000_003],
-                "ts_code": ["600001.SH", "600002.SH", "600003.SH"],
+                "ticker": ["600001.SH", "600002.SH", "600003.SH"],
                 "industry_code": ["801780.SI", "801010.SI", "801780.SI"],
                 "industry_name": ["银行", "农林牧渔", "银行"],
                 "effective_from": [date(2020, 1, 1)] * 3,
@@ -572,13 +572,13 @@ def test_market_preflight_constituents_weights_overlays_and_etf_nav(
         ]
     )
     fx.writer.write_partition(
-        "index_weights",
+        "idx_constituent_weights_monthly",
         pl.DataFrame(
             {
                 "index_code": ["000300.SH", "000300.SH"],
                 "obs_date": [date(2026, 6, 1), date(2026, 6, 1)],
                 "instrument_id": [1_000_001, 1_000_002],
-                "ts_code": ["600001.SH", "600002.SH"],
+                "ticker": ["600001.SH", "600002.SH"],
                 "weight": [60.0, 40.0],
             }
         ),
@@ -589,7 +589,7 @@ def test_market_preflight_constituents_weights_overlays_and_etf_nav(
         pl.DataFrame(
             {
                 "instrument_id": [2_000_001],
-                "ts_code": ["510300.SH"],
+                "ticker": ["510300.SH"],
                 "trade_date": [date(2026, 6, 2)],
                 "close": [4.2],
                 "unit_nav": [4.18],

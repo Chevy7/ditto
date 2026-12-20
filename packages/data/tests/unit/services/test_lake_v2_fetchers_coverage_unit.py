@@ -16,6 +16,8 @@ from ditto_data.services._lake_v2_fetchers import (
     _opt_float,
     _opt_str,
     _safe_query,
+    fetch_corp_equity_pledge_weekly_dates,
+    fetch_eq_margin_daily_dates,
     fetch_equity_daily_basic_dates,
     fetch_equity_daily_dates,
     fetch_equity_earnings_events_range,
@@ -31,7 +33,6 @@ from ditto_data.services._lake_v2_fetchers import (
     fetch_ref_industry_member,
     fetch_smart_holder_window,
     fetch_smart_limit_list_dates,
-    fetch_smart_pledge_margin_dates,
     fetch_smart_repurchase_range,
     fetch_smart_share_float_range,
 )
@@ -246,8 +247,8 @@ class TestDailyAndEtfFetchers:
             client=valid_basic_client, control_store=store, trade_dates=(d1,)
         )
         assert basic_out.height == 1
-        assert basic_out["dv_ratio"][0] == pytest.approx(0.04)
-        assert basic_out["total_mv"][0] == pytest.approx(2_000_000_000.0)
+        assert basic_out["dividend_yield"][0] == pytest.approx(0.04)
+        assert basic_out["total_market_cap"][0] == pytest.approx(2_000_000_000.0)
         assert basic_out["ps_ttm"][0] is None
 
         # Valid moneyflow (万元 -> RMB yuan)
@@ -380,7 +381,7 @@ class TestIndexAndFuturesBasisFetchers:
             index_codes=("000300.SH", "000905.SH"),
         )
         assert idx_df.height == 1
-        assert idx_df["pct_change"][0] == pytest.approx(0.0079)
+        assert idx_df["change_rate"][0] == pytest.approx(0.0079)
 
         val_df = fetch_index_valuation_range(
             client=client,
@@ -567,7 +568,11 @@ class TestSmartMoneyAndReferenceFetchers:
         d1 = date(2025, 5, 6)
         empty_client = _as_client(_DispatchTushareClient(lambda _a, _p: pl.DataFrame()))
 
-        for fn in (fetch_smart_limit_list_dates, fetch_smart_pledge_margin_dates):
+        for fn in (
+            fetch_smart_limit_list_dates,
+            fetch_eq_margin_daily_dates,
+            fetch_corp_equity_pledge_weekly_dates,
+        ):
             assert fn(
                 client=empty_client, control_store=store, trade_dates=()
             ).is_empty()
@@ -588,7 +593,10 @@ class TestSmartMoneyAndReferenceFetchers:
         assert fetch_smart_limit_list_dates(
             client=unknown_client, control_store=store, trade_dates=(d1,)
         ).is_empty()
-        assert fetch_smart_pledge_margin_dates(
+        assert fetch_eq_margin_daily_dates(
+            client=unknown_client, control_store=store, trade_dates=(d1,)
+        ).is_empty()
+        assert fetch_corp_equity_pledge_weekly_dates(
             client=unknown_client, control_store=store, trade_dates=(d1,)
         ).is_empty()
 
@@ -614,7 +622,7 @@ class TestSmartMoneyAndReferenceFetchers:
             client=limit_with_cols, control_store=store, trade_dates=(d1,)
         )
         assert out_lim.height == 1
-        assert out_lim["pct_change"][0] == pytest.approx(0.10)
+        assert out_lim["change_rate"][0] == pytest.approx(0.10)
         assert out_lim["limit_times"][0] == 2
 
         limit_no_optional = _as_client(
@@ -667,11 +675,10 @@ class TestSmartMoneyAndReferenceFetchers:
                 )
             )
         )
-        out_m = fetch_smart_pledge_margin_dates(
+        out_m = fetch_eq_margin_daily_dates(
             client=margin_client, control_store=store, trade_dates=(d1,)
         )
         assert out_m.height == 1
-        assert out_m["record_type"][0] == "margin"
         assert out_m["margin_buy_balance"][0] == pytest.approx(1e9)
 
     def test_share_float_repurchase_dividend_industry_and_holder_branches(
@@ -791,7 +798,7 @@ class TestSmartMoneyAndReferenceFetchers:
             client=valid_div, control_store=store, target_date=d1
         )
         assert out_div.height == 1
-        assert out_div["cash_div_tax"][0] == pytest.approx(0.5)
+        assert out_div["cash_div_per_share_pretax"][0] == pytest.approx(0.5)
 
         # ref_industry_member: empty store, empty raw, unknown ts_code, valid
         assert fetch_ref_industry_member(

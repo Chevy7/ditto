@@ -23,7 +23,7 @@ describe("factor-lab API adapter (through real apiClient + MSW)", () => {
 								namespace: "eq",
 								label: "收盘价",
 								unit: "CNY",
-								dataset: "equity_daily",
+								dataset: "eq_bars_daily",
 								wave: "W1",
 								pit_rule: "POST_CLOSE",
 							},

@@ -341,19 +341,19 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
         cache=LakeHotCache(reader=reader, control_store=control_store),
     )
     writer.write_partition(
-        "ref_dividend",
+        "corp_dividend_events",
         pl.DataFrame(
             {
                 "instrument_id": [603501],
-                "ts_code": ["603501.SH"],
+                "ticker": ["603501.SH"],
                 "ann_date": [date(2026, 12, 14)],
                 "imp_ann_date": [date(2026, 12, 14)],
                 "ex_date": [date(2026, 12, 18)],
                 "record_date": [date(2026, 12, 17)],
                 "pay_date": [date(2026, 12, 18)],
-                "cash_div_tax": [0.80],
-                "stk_div": [0.0],
-                "div_proc": ["实施"],
+                "cash_div_per_share_pretax": [0.80],
+                "stock_div_per_share": [0.0],
+                "stage": ["实施"],
             }
         ),
         partition_key="all",

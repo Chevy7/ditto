@@ -41,7 +41,7 @@ def _eq_row(iid: int, ts_code: str, td: date, close: float) -> dict[str, object]
     return {
         "instrument_id": iid,
         "trade_date": td,
-        "ts_code": ts_code,
+        "ticker": ts_code,
         "board": "main",
         "open": close,
         "high": close,
@@ -68,7 +68,7 @@ def _etf_row(iid: int, ts_code: str, td: date, close: float) -> dict[str, object
     return {
         "instrument_id": iid,
         "trade_date": td,
-        "ts_code": ts_code,
+        "ticker": ts_code,
         "etf_category": "broad_equity",
         "open": close,
         "high": close,
@@ -77,7 +77,7 @@ def _etf_row(iid: int, ts_code: str, td: date, close: float) -> dict[str, object
         "pre_close": close,
         "volume": 100_000.0,
         "amount": 1_000_000.0,
-        "fund_adj": 1.0,
+        "adj_factor": 1.0,
         "adj_status": "OK",
         "unit_nav": close,
         "accum_nav": close,
@@ -85,12 +85,12 @@ def _etf_row(iid: int, ts_code: str, td: date, close: float) -> dict[str, object
         "nav_available_date": td,
         "nav_premium_rate": 0.0,
         "lagged_premium_rate": 0.0,
-        "fund_share": 1e8,
+        "fund_shares": 1e8,
         "share_as_of_date": td,
         "share_change_1d": 0.0,
         "est_net_flow_cny": 0.0,
         "settlement_cycle": 1,
-        "limit_pct": 0.10,
+        "price_limit_rate": 0.10,
         "source": "tushare",
     }
 
@@ -144,7 +144,7 @@ def test_watchlist_quotes_mixed_date_and_common_date_modes_no_zero_fill(
         ]
     )
     writer.write_partition(
-        "equity_daily",
+        "eq_bars_daily",
         pl.DataFrame(
             [
                 _eq_row(1, "000001.SZ", mon, 10.0),
@@ -155,7 +155,7 @@ def test_watchlist_quotes_mixed_date_and_common_date_modes_no_zero_fill(
         partition_key="2026",
     )
     writer.write_partition(
-        "etf_daily",
+        "etf_bars_nav_daily",
         pl.DataFrame(
             [
                 _etf_row(2_000_001, "510300.SH", mon, 4.0),
@@ -240,7 +240,7 @@ def test_watchlist_quotes_skips_unknown_instruments_and_handles_empty_lake(
         ]
     )
     writer.write_partition(
-        "equity_daily",
+        "eq_bars_daily",
         pl.DataFrame([_eq_row(1, "000001.SZ", wed, 11.0)]),
         partition_key="2026",
     )
@@ -318,7 +318,7 @@ def test_watchlist_quotes_lake_v2_pit_future_sentinel_and_missing_etf_isolation(
         ]
     )
     writer.write_partition(
-        "equity_daily",
+        "eq_bars_daily",
         pl.DataFrame(
             [
                 _eq_row(4_000_001, "600779.SH", mon, 100.0),
@@ -331,7 +331,7 @@ def test_watchlist_quotes_lake_v2_pit_future_sentinel_and_missing_etf_isolation(
 
     svc = WatchlistQuotesQueryService(lake_market=lake_market)
 
-    # 1) Missing etf_daily table does not abort stock batch
+    # 1) Missing etf_bars_nav_daily table does not abort stock batch
     # (fails closed per asset class).
     stock_only = svc.get_quotes(
         instrument_ids=[4_000_001, 4_100_001],
@@ -347,7 +347,7 @@ def test_watchlist_quotes_lake_v2_pit_future_sentinel_and_missing_etf_isolation(
 
     # 2) Write ETF partition + verify POST_CLOSE(Tue) excludes Wed sentinel (999_999.0)
     writer.write_partition(
-        "etf_daily",
+        "etf_bars_nav_daily",
         pl.DataFrame(
             [
                 _etf_row(4_100_001, "510888.SH", mon, 4.0),

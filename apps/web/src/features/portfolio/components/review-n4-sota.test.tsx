@@ -130,7 +130,7 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 			// Trade mismatch & data revision evidence details
 			expect(driftPanel).toHaveTextContent("600519.SH");
 			expect(driftPanel).toHaveTextContent("000001.SZ");
-			expect(driftPanel).toHaveTextContent("equity_daily");
+			expect(driftPanel).toHaveTextContent("eq_bars_daily");
 		} finally {
 			server.events.removeListener("request:start", onRequest);
 		}

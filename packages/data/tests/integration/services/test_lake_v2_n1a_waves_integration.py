@@ -197,7 +197,7 @@ def test_equity_daily_combines_suspend_d_announcements_with_volume_and_passes_dq
         namechange=pl.DataFrame(),
     )
 
-    by_code = {row["ts_code"]: row for row in frame.to_dicts()}
+    by_code = {row["ticker"]: row for row in frame.to_dicts()}
     assert set(by_code) == {"000001.SZ", "600519.SH", "000002.SZ"}
     assert by_code["000001.SZ"]["is_suspended"] is True
     assert by_code["000001.SZ"]["volume"] == pytest.approx(100_000.0)
@@ -208,7 +208,7 @@ def test_equity_daily_combines_suspend_d_announcements_with_volume_and_passes_dq
 
     # Full-day suspended rows must NOT cause false-positive L3 DQ degradation
     dq_gate = LakeDQGateService(control_store=store)
-    outcome = dq_gate.evaluate("equity_daily", frame, target_date=day)
+    outcome = dq_gate.evaluate("eq_bars_daily", frame, target_date=day)
     assert outcome.status == "ready"
     assert outcome.degraded_reason is None
 
@@ -258,9 +258,9 @@ def test_macro_cn_macro_wave_fetches_bond_plus_6_cn_series_with_empirical_lags(
         source_settings=DataSourceSettings(tushare_token="tok"),
         lake_reader=reader,
     )
-    batch = handlers["macro_cn_macro"](date(2026, 6, 5))
+    batch = handlers["macro_cn_indicators_pit"](date(2026, 6, 5))
     writer.write_partition(
-        "macro_cn_macro", batch.frame, partition_key=batch.partition_key
+        "macro_cn_indicators_pit", batch.frame, partition_key=batch.partition_key
     )
 
     rows = {r["indicator_code"]: r for r in batch.frame.to_dicts()}
@@ -297,7 +297,7 @@ def test_macro_cn_macro_wave_fetches_bond_plus_6_cn_series_with_empirical_lags(
     # on 2026-06-12 POST_CLOSE, CPI/PPI appear while M2 remains hidden until 2026-06-15.
     jun11 = set(
         lake_query.query(
-            "macro_cn_macro", clock=QueryClock.post_close(date(2026, 6, 11))
+            "macro_cn_indicators_pit", clock=QueryClock.post_close(date(2026, 6, 11))
         )["indicator_code"].to_list()
     )
     assert {"CN_BOND_YIELD_10Y", "CN_PMI", "SHIBOR_ON", "LPR_1Y"}.issubset(jun11)
@@ -307,7 +307,7 @@ def test_macro_cn_macro_wave_fetches_bond_plus_6_cn_series_with_empirical_lags(
 
     jun12 = set(
         lake_query.query(
-            "macro_cn_macro", clock=QueryClock.post_close(date(2026, 6, 12))
+            "macro_cn_indicators_pit", clock=QueryClock.post_close(date(2026, 6, 12))
         )["indicator_code"].to_list()
     )
     assert {"CN_CPI", "CN_PPI"}.issubset(jun12)
@@ -315,7 +315,7 @@ def test_macro_cn_macro_wave_fetches_bond_plus_6_cn_series_with_empirical_lags(
 
     jun15 = set(
         lake_query.query(
-            "macro_cn_macro", clock=QueryClock.post_close(date(2026, 6, 15))
+            "macro_cn_indicators_pit", clock=QueryClock.post_close(date(2026, 6, 15))
         )["indicator_code"].to_list()
     )
     assert "CN_M2" in jun15
@@ -471,18 +471,18 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
     dq_gate = LakeDQGateService(control_store=store)
 
     writer.write_partition(
-        "equity_financial_raw",
+        "fin_statements_pit",
         pl.DataFrame(
             {
                 "instrument_id": [1_000_001, 1_000_002, 1_000_001, 1_000_002],
-                "ts_code": ["000001.SZ", "600519.SH", "000001.SZ", "600519.SH"],
-                "end_date": [
+                "ticker": ["000001.SZ", "600519.SH", "000001.SZ", "600519.SH"],
+                "period_end_date": [
                     date(2025, 3, 31),
                     date(2025, 3, 31),
                     date(2025, 12, 31),
                     date(2025, 12, 31),
                 ],
-                "f_ann_date": [
+                "first_ann_date": [
                     date(2025, 4, 20),
                     date(2025, 4, 25),
                     date(2026, 3, 20),
@@ -498,13 +498,13 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
                 "report_type": [1, 1, 1, 1],
                 "update_flag": [0, 0, 0, 0],
                 "total_revenue": [1000.0, 2500.0, 4000.0, 10000.0],
-                "operate_profit": [300.0, 1500.0, 1200.0, 6000.0],
-                "n_income": [220.0, 1100.0, 900.0, 4500.0],
+                "operating_profit": [300.0, 1500.0, 1200.0, 6000.0],
+                "net_profit_parent": [220.0, 1100.0, 900.0, 4500.0],
                 "basic_eps": [0.5, 8.5, 2.0, 35.0],
                 "total_assets": [None] * 4,
-                "total_liab": [None] * 4,
-                "total_hldr_eqy_exc_min_int": [None] * 4,
-                "n_cashflow_act": [None] * 4,
+                "total_liabilities": [None] * 4,
+                "parent_equity": [None] * 4,
+                "operating_cash_flow": [None] * 4,
             }
         ),
         partition_key="2026",
@@ -522,35 +522,35 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
         lake_reader=reader,
     )
     assert set(handlers.keys()) == set(LAKE_DATASET_SPECS.keys())
-    assert len(handlers) == 26
+    assert len(handlers) == 27
 
     day = date(2026, 4, 20)
-    fin_raw_batch = handlers["equity_financial_raw"](day)
+    fin_raw_batch = handlers["fin_statements_pit"](day)
     fin_raw_dq = dq_gate.evaluate(
-        "equity_financial_raw", fin_raw_batch.frame, target_date=day
+        "fin_statements_pit", fin_raw_batch.frame, target_date=day
     )
     assert fin_raw_dq.status == "ready"
     writer.write_partition(
-        "equity_financial_raw",
+        "fin_statements_pit",
         fin_raw_dq.frame,
         partition_key=fin_raw_batch.partition_key,
         merge_existing=True,
     )
 
-    ttm_batch = handlers["equity_financial_ttm"](day)
-    ttm_dq = dq_gate.evaluate("equity_financial_ttm", ttm_batch.frame, target_date=day)
+    ttm_batch = handlers["fin_metrics_ttm"](day)
+    ttm_dq = dq_gate.evaluate("fin_metrics_ttm", ttm_batch.frame, target_date=day)
     assert ttm_dq.status == "ready"
     q1_row = ttm_dq.frame.filter(
         (pl.col("instrument_id") == 1_000_001)
-        & (pl.col("end_date") == date(2026, 3, 31))
+        & (pl.col("period_end_date") == date(2026, 3, 31))
     )
     assert q1_row.height == 1
     assert q1_row["revenue_q"][0] == pytest.approx(1100.0)
     assert q1_row["roe_q"][0] == pytest.approx(0.018)
 
     top_dq = dq_gate.evaluate(
-        "smart_top_list_inst",
-        handlers["smart_top_list_inst"](day).frame,
+        "eq_dragon_tiger_inst_daily",
+        handlers["eq_dragon_tiger_inst_daily"](day).frame,
         target_date=day,
     )
     assert top_dq.status == "ready"
@@ -559,21 +559,23 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
     assert top_dq.frame["sell_amount"][0] is None
 
     cyq_dq = dq_gate.evaluate(
-        "equity_cyq_perf", handlers["equity_cyq_perf"](day).frame, target_date=day
+        "eq_chip_dist_daily", handlers["eq_chip_dist_daily"](day).frame, target_date=day
     )
     assert cyq_dq.status == "ready"
     assert cyq_dq.frame["winner_rate"][0] == pytest.approx(0.625)
 
     div_dq = dq_gate.evaluate(
-        "etf_dividend", handlers["etf_dividend"](day).frame, target_date=day
+        "etf_dividend_events",
+        handlers["etf_dividend_events"](day).frame,
+        target_date=day,
     )
     assert div_dq.status == "ready"
     # local-214 D3: proposal row (ex_date=None) and implemented row are both preserved.
     assert div_dq.frame.height == 2
-    imp_div = div_dq.frame.filter(pl.col("div_proc") == "实施")
+    imp_div = div_dq.frame.filter(pl.col("stage") == "实施")
     assert imp_div.height == 1
-    assert imp_div["ts_code"][0] == "510300.SH"
-    assert imp_div["div_cash"][0] == pytest.approx(0.052)
+    assert imp_div["ticker"][0] == "510300.SH"
+    assert imp_div["cash_div_per_unit"][0] == pytest.approx(0.052)
 
 
 @pytest.mark.integration
@@ -613,33 +615,38 @@ def test_index_weights_and_macro_fx_commodity_handlers_enforce_units_and_pit(
     day = date(2026, 4, 20)
 
     wt_dq = dq_gate.evaluate(
-        "index_weights", handlers["index_weights"](day).frame, target_date=day
+        "idx_constituent_weights_monthly",
+        handlers["idx_constituent_weights_monthly"](day).frame,
+        target_date=day,
     )
     assert wt_dq.status == "ready"
     assert wt_dq.frame.height == 2
     wt_by_code = dict(
         zip(
-            wt_dq.frame["ts_code"].to_list(),
+            wt_dq.frame["ticker"].to_list(),
             wt_dq.frame["weight"].to_list(),
             strict=True,
         )
     )
     assert wt_by_code["000001.SZ"] == pytest.approx(0.45)
     assert wt_by_code["600519.SH"] == pytest.approx(0.55)
-    writer.write_partition("index_weights", wt_dq.frame, partition_key="2026")
+    writer.write_partition(
+        "idx_constituent_weights_monthly", wt_dq.frame, partition_key="2026"
+    )
     assert lake_query.query(
-        "index_weights", clock=QueryClock.post_close(day)
+        "idx_constituent_weights_monthly", clock=QueryClock.post_close(day)
     ).is_empty()
     assert (
         lake_query.query(
-            "index_weights", clock=QueryClock.pre_open(date(2026, 4, 21))
+            "idx_constituent_weights_monthly",
+            clock=QueryClock.pre_open(date(2026, 4, 21)),
         ).height
         == 2
     )
 
     fx_dq = dq_gate.evaluate(
-        "macro_fx_commodity",
-        handlers["macro_fx_commodity"](day).frame,
+        "mkt_fx_commodity_bars_daily",
+        handlers["mkt_fx_commodity_bars_daily"](day).frame,
         target_date=day,
     )
     assert fx_dq.status == "ready"
@@ -647,18 +654,22 @@ def test_index_weights_and_macro_fx_commodity_handlers_enforce_units_and_pit(
     fx_by_sym = {r["symbol"]: r for r in fx_day.to_dicts()}
     assert set(fx_by_sym) == {"USDCNH", "XAUUSD"}
     assert fx_by_sym["USDCNH"]["category"] == "fx"
-    assert fx_by_sym["USDCNH"]["pct_change"] == pytest.approx(0.005)
+    assert fx_by_sym["USDCNH"]["change_rate"] == pytest.approx(0.005)
     assert fx_by_sym["XAUUSD"]["category"] == "commodity"
-    assert fx_by_sym["XAUUSD"]["pct_change"] == pytest.approx(0.01)
-    writer.write_partition("macro_fx_commodity", fx_dq.frame, partition_key="all")
+    assert fx_by_sym["XAUUSD"]["change_rate"] == pytest.approx(0.01)
+    writer.write_partition(
+        "mkt_fx_commodity_bars_daily", fx_dq.frame, partition_key="2026"
+    )
     assert (
-        lake_query.query("macro_fx_commodity", clock=QueryClock.post_close(day))
+        lake_query.query(
+            "mkt_fx_commodity_bars_daily", clock=QueryClock.post_close(day)
+        )
         .filter(pl.col("trade_date") == day)
         .is_empty()
     )
     assert (
         lake_query.query(
-            "macro_fx_commodity", clock=QueryClock.pre_open(date(2026, 4, 21))
+            "mkt_fx_commodity_bars_daily", clock=QueryClock.pre_open(date(2026, 4, 21))
         )
         .filter(pl.col("trade_date") == day)
         .height
@@ -782,16 +793,16 @@ def test_fuyao_fallback_toggle_switches_equity_and_index_daily_live(
     )
 
     # Toggle OFF -> uses Tushare
-    ts_batch = handlers["equity_daily"](day)
+    ts_batch = handlers["eq_bars_daily"](day)
     assert ts_batch.source == "tushare"
     assert ts_batch.degraded_reason is None
     assert "daily" in tushare_calls
     assert not fuyao_calls
 
-    # Toggle ON live -> routes equity_daily and index_daily to Fuyao without rebuild
+    # Toggle ON live -> routes eq_bars_daily and idx_bars_daily to Fuyao without rebuild
     tushare_calls.clear()
     fb_guard.set_enabled(True, reason="tushare_outage")
-    fy_eq = handlers["equity_daily"](day)
+    fy_eq = handlers["eq_bars_daily"](day)
     assert fy_eq.source == "fuyao_fallback"
     assert fy_eq.degraded_reason is not None
     assert "tushare_outage" in fy_eq.degraded_reason
@@ -800,7 +811,7 @@ def test_fuyao_fallback_toggle_switches_equity_and_index_daily_live(
     assert fy_eq.frame["amount"][0] == pytest.approx(10_200_000.0)
     assert not tushare_calls
 
-    fy_idx = handlers["index_daily"](day)
+    fy_idx = handlers["idx_bars_daily"](day)
     assert fy_idx.source == "fuyao_fallback"
     assert fy_idx.frame["index_code"].to_list() == ["000300.SH"]
     assert fy_idx.frame["volume"][0] == pytest.approx(500_000.0)
@@ -808,7 +819,7 @@ def test_fuyao_fallback_toggle_switches_equity_and_index_daily_live(
 
     # Toggle OFF again -> back to Tushare
     fb_guard.set_enabled(False, reason="recovered")
-    ts_again = handlers["equity_daily"](day)
+    ts_again = handlers["eq_bars_daily"](day)
     assert ts_again.source == "tushare"
     assert "daily" in tushare_calls
 
@@ -908,20 +919,20 @@ def test_auxiliary_table_permission_denied_degrades_to_optional_skip(
         source_settings=DataSourceSettings(tushare_token="tok"),
     )
 
-    cyq_batch = handlers["equity_cyq_perf"](day)
+    cyq_batch = handlers["eq_chip_dist_daily"](day)
     assert cyq_batch.optional_skip is True
     assert cyq_batch.frame.is_empty()
     assert cyq_batch.degraded_reason is not None
     assert "tushare_permission_denied" in cyq_batch.degraded_reason
 
-    top_batch = handlers["smart_top_list_inst"](day)
+    top_batch = handlers["eq_dragon_tiger_inst_daily"](day)
     assert top_batch.optional_skip is True
     assert top_batch.frame.is_empty()
     assert top_batch.degraded_reason is not None
     assert "tushare_permission_denied" in top_batch.degraded_reason
 
     # Unconfigured FRED key yields explicit optional_skip instead of missing handler
-    fred_batch = handlers["macro_us_fred"](day)
+    fred_batch = handlers["macro_us_indicators_pit"](day)
     assert fred_batch.optional_skip is True
     assert fred_batch.degraded_reason == "fred_api_key_unconfigured"
 
@@ -957,49 +968,49 @@ def test_incremental_ttm_preserves_historical_rows_and_handles_no_reader(
         lake_reader=None,
     )
     assert standalone.height == 1
-    assert standalone["end_date"][0] == date(2026, 3, 31)
+    assert standalone["period_end_date"][0] == date(2026, 3, 31)
 
     # 2. With pre-window raw + persisted TTM on disk, incremental output only emits
     # rows announced in window (>= 2026-04-06) so historical fina_indicator stays safe!
     writer.write_partition(
-        "equity_financial_raw",
+        "fin_statements_pit",
         pl.DataFrame(
             {
                 "instrument_id": [1_000_001, 1_000_001],
-                "ts_code": ["000001.SZ", "000001.SZ"],
-                "end_date": [date(2025, 12, 31), date(2026, 3, 31)],
-                "f_ann_date": [date(2026, 3, 20), date(2026, 4, 20)],
+                "ticker": ["000001.SZ", "000001.SZ"],
+                "period_end_date": [date(2025, 12, 31), date(2026, 3, 31)],
+                "first_ann_date": [date(2026, 3, 20), date(2026, 4, 20)],
                 "ann_date": [date(2026, 3, 20), date(2026, 4, 20)],
                 "statement_type": ["income", "income"],
                 "report_type": [1, 1],
                 "update_flag": [0, 0],
                 "total_revenue": [4000.0, 1100.0],
-                "operate_profit": [1200.0, 350.0],
-                "n_income": [900.0, 260.0],
+                "operating_profit": [1200.0, 350.0],
+                "net_profit_parent": [900.0, 260.0],
                 "basic_eps": [2.0, 0.6],
                 "total_assets": [None, None],
-                "total_liab": [None, None],
-                "total_hldr_eqy_exc_min_int": [None, None],
-                "n_cashflow_act": [None, None],
+                "total_liabilities": [None, None],
+                "parent_equity": [None, None],
+                "operating_cash_flow": [None, None],
             }
         ),
         partition_key="2026",
     )
     writer.write_partition(
-        "equity_financial_ttm",
+        "fin_metrics_ttm",
         pl.DataFrame(
             {
                 "instrument_id": [1_000_001],
-                "ts_code": ["000001.SZ"],
-                "end_date": [date(2025, 12, 31)],
-                "f_ann_date": [date(2026, 3, 20)],
+                "ticker": ["000001.SZ"],
+                "period_end_date": [date(2025, 12, 31)],
+                "first_ann_date": [date(2026, 3, 20)],
                 "ann_date": [date(2026, 3, 20)],
                 "available_date": [date(2026, 3, 20)],
                 "revenue_q": [4000.0],
                 "net_profit_q": [900.0],
                 "revenue_ttm": [4000.0],
                 "net_profit_ttm": [900.0],
-                "profit_dedt_ttm": [888.0],
+                "deducted_net_profit_ttm": [888.0],
                 "roe_q": [0.12],
                 "fcff_ttm": [None],
             }
@@ -1012,13 +1023,13 @@ def test_incremental_ttm_preserves_historical_rows_and_handles_no_reader(
         target_date=date(2026, 4, 20),
         lake_reader=reader,
     )
-    assert inc["f_ann_date"].to_list() == [date(2026, 4, 20)]
+    assert inc["first_ann_date"].to_list() == [date(2026, 4, 20)]
     writer.write_partition(
-        "equity_financial_ttm", inc, partition_key="all", merge_existing=True
+        "fin_metrics_ttm", inc, partition_key="all", merge_existing=True
     )
-    merged = reader.read_partition("equity_financial_ttm", "all")
-    old_row = merged.filter(pl.col("end_date") == date(2025, 12, 31))
-    assert old_row["profit_dedt_ttm"][0] == pytest.approx(888.0)
+    merged = reader.read_partition("fin_metrics_ttm", "all")
+    old_row = merged.filter(pl.col("period_end_date") == date(2025, 12, 31))
+    assert old_row["deducted_net_profit_ttm"][0] == pytest.approx(888.0)
 
 
 @pytest.mark.integration
@@ -1229,25 +1240,25 @@ def test_financial_raw_cross_wave_null_erasure_coalesces_and_logs_anomaly(
     reader = LakePartitionReader(lake_root=lake_root)
 
     writer.write_partition(
-        "equity_financial_raw",
+        "fin_statements_pit",
         pl.DataFrame(
             {
                 "instrument_id": [1_000_001],
-                "ts_code": ["000001.SZ"],
-                "end_date": [date(2026, 3, 31)],
-                "f_ann_date": [date(2026, 4, 20)],
+                "ticker": ["000001.SZ"],
+                "period_end_date": [date(2026, 3, 31)],
+                "first_ann_date": [date(2026, 4, 20)],
                 "ann_date": [date(2026, 4, 20)],
                 "statement_type": ["income"],
                 "report_type": [1],
                 "update_flag": [0],
                 "total_revenue": [1100.0],
-                "operate_profit": [350.0],
-                "n_income": [260.0],
+                "operating_profit": [350.0],
+                "net_profit_parent": [260.0],
                 "basic_eps": [0.6],
                 "total_assets": [None],
-                "total_liab": [None],
-                "total_hldr_eqy_exc_min_int": [None],
-                "n_cashflow_act": [None],
+                "total_liabilities": [None],
+                "parent_equity": [None],
+                "operating_cash_flow": [None],
             }
         ),
         partition_key="2026",
@@ -1280,9 +1291,9 @@ def test_financial_raw_cross_wave_null_erasure_coalesces_and_logs_anomaly(
     )
     assert out.height == 1
     assert out["total_revenue"][0] == pytest.approx(1150.0)
-    assert out["operate_profit"][0] == pytest.approx(350.0)
-    assert out["n_income"][0] == pytest.approx(260.0)
-    anomalies = store.list_dq_anomalies(dataset_key="equity_financial_raw")
+    assert out["operating_profit"][0] == pytest.approx(350.0)
+    assert out["net_profit_parent"][0] == pytest.approx(260.0)
+    anomalies = store.list_dq_anomalies(dataset_key="fin_statements_pit")
     assert any(a.rule_code == "FINANCIAL_NULL_ERASE_BACKFILLED" for a in anomalies)
 
 
@@ -1310,25 +1321,33 @@ def test_incremental_ttm_queries_fina_indicator_by_period_and_fails_closed(
     reader = LakePartitionReader(lake_root=lake_root)
 
     writer.write_partition(
-        "equity_financial_raw",
+        "fin_statements_pit",
         pl.DataFrame(
             {
                 "instrument_id": [1_000_001, 1_000_001, 1_000_001],
-                "ts_code": ["000001.SZ", "000001.SZ", "000001.SZ"],
-                "end_date": [date(2025, 3, 31), date(2025, 12, 31), date(2026, 3, 31)],
-                "f_ann_date": [date(2025, 4, 20), date(2026, 3, 20), date(2026, 4, 20)],
+                "ticker": ["000001.SZ", "000001.SZ", "000001.SZ"],
+                "period_end_date": [
+                    date(2025, 3, 31),
+                    date(2025, 12, 31),
+                    date(2026, 3, 31),
+                ],
+                "first_ann_date": [
+                    date(2025, 4, 20),
+                    date(2026, 3, 20),
+                    date(2026, 4, 20),
+                ],
                 "ann_date": [date(2025, 4, 20), date(2026, 3, 20), date(2026, 4, 20)],
                 "statement_type": ["income", "income", "income"],
                 "report_type": [1, 1, 1],
                 "update_flag": [0, 0, 0],
                 "total_revenue": [1000.0, 4200.0, 1100.0],
-                "operate_profit": [300.0, 1250.0, 350.0],
-                "n_income": [220.0, 920.0, 260.0],
+                "operating_profit": [300.0, 1250.0, 350.0],
+                "net_profit_parent": [220.0, 920.0, 260.0],
                 "basic_eps": [0.5, 2.0, 0.6],
                 "total_assets": [None, None, None],
-                "total_liab": [None, None, None],
-                "total_hldr_eqy_exc_min_int": [None, None, None],
-                "n_cashflow_act": [None, None, None],
+                "total_liabilities": [None, None, None],
+                "parent_equity": [None, None, None],
+                "operating_cash_flow": [None, None, None],
             }
         ),
         partition_key="2026",
@@ -1389,9 +1408,9 @@ def test_incremental_ttm_queries_fina_indicator_by_period_and_fails_closed(
     assert "20260331" in queried_periods
     assert "20251231" in queried_periods
     assert "20250331" in queried_periods
-    q1_row = rebuilt.filter(pl.col("end_date") == date(2026, 3, 31))
+    q1_row = rebuilt.filter(pl.col("period_end_date") == date(2026, 3, 31))
     assert q1_row.height == 1
-    assert q1_row["profit_dedt_ttm"][0] == pytest.approx(900.0)
+    assert q1_row["deducted_net_profit_ttm"][0] == pytest.approx(900.0)
     assert q1_row["fcff_ttm"][0] == pytest.approx(470.0)
 
     def _failing_handler(api_name: str, _params: dict[str, Any]) -> pl.DataFrame:
@@ -1487,25 +1506,25 @@ def test_etf_dividend_catches_weekend_and_imp_anndate_without_pit_leak(
         source_settings=DataSourceSettings(tushare_token="tok"),
     )
 
-    mon_batch = handlers["etf_dividend"](date(2026, 4, 20))
+    mon_batch = handlers["etf_dividend_events"](date(2026, 4, 20))
     assert mon_batch.frame.height == 2
     assert set(mon_batch.frame["ann_date"].to_list()) == {
         date(2026, 4, 17),
         date(2026, 4, 18),
     }
 
-    pre_batch = handlers["etf_dividend"](date(2014, 1, 15))
+    pre_batch = handlers["etf_dividend_events"](date(2014, 1, 15))
     assert pre_batch.frame.is_empty()
 
-    imp_batch = handlers["etf_dividend"](date(2014, 1, 16))
+    imp_batch = handlers["etf_dividend_events"](date(2014, 1, 16))
     assert imp_batch.frame.height == 1
     assert imp_batch.frame["ann_date"][0] == date(2014, 1, 16)
-    writer.write_partition("etf_dividend", imp_batch.frame, partition_key="all")
+    writer.write_partition("etf_dividend_events", imp_batch.frame, partition_key="all")
     assert lake_query.query(
-        "etf_dividend", clock=QueryClock.post_close(date(2014, 1, 16))
+        "etf_dividend_events", clock=QueryClock.post_close(date(2014, 1, 16))
     ).is_empty()
     visible = lake_query.query(
-        "etf_dividend", clock=QueryClock.pre_open(date(2014, 1, 17))
+        "etf_dividend_events", clock=QueryClock.pre_open(date(2014, 1, 17))
     )
     assert visible.height == 1
 
@@ -1587,14 +1606,14 @@ def test_fuyao_only_handlers_fail_closed_while_guard_is_standby(
     )
 
     with pytest.raises(DataSourceError, match="standby"):
-        handlers["equity_daily"](day)
+        handlers["eq_bars_daily"](day)
     with pytest.raises(DataSourceError, match="standby"):
-        handlers["index_daily"](day)
+        handlers["idx_bars_daily"](day)
     assert fuyao_called is False
 
     fb_guard.set_enabled(True, reason="primary_down")
-    eq_batch = handlers["equity_daily"](day)
-    idx_batch = handlers["index_daily"](day)
+    eq_batch = handlers["eq_bars_daily"](day)
+    idx_batch = handlers["idx_bars_daily"](day)
     assert fuyao_called is True
     assert eq_batch.source == "fuyao_fallback"
     assert idx_batch.source == "fuyao_fallback"
@@ -1628,14 +1647,10 @@ def test_wave4_rereads_a_previous_session_whose_margin_was_published_late(
         control_store=store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
         source_settings=DataSourceSettings(tushare_token="tok"),
-    )["smart_pledge_margin"]
+    )["eq_margin_daily"]
 
     def margin_days(day: date) -> set[date]:
-        return set(
-            handler(day)
-            .frame.filter(pl.col("record_type") == "margin")["trade_date"]
-            .to_list()
-        )
+        return set(handler(day).frame["trade_date"].to_list())
 
     # Friday asks for Tuesday to Thursday; Thursday answers empty.
     assert margin_days(date(2026, 1, 9)) == {date(2026, 1, 6), date(2026, 1, 7)}

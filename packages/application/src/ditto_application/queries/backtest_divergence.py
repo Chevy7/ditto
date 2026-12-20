@@ -179,12 +179,12 @@ def _load_daily_close_map(
     start_date: date,
     end_date: date,
 ) -> dict[tuple[int, str], float]:
-    """Load PIT daily closes from equity_daily + etf_daily for mark-to-market drift."""
+    """Load PIT closes from eq_bars_daily + etf_bars_nav_daily for drift checks."""
     closes: dict[tuple[int, str], float] = {}
     if not instrument_ids:
         return closes
     clock = QueryClock.post_close(end_date)
-    for ds in ("equity_daily", "etf_daily"):
+    for ds in ("eq_bars_daily", "etf_bars_nav_daily"):
         try:
             frame = lake_query.query(
                 ds,

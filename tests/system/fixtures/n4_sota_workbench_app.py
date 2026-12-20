@@ -111,13 +111,13 @@ def _seed_macro_and_defensive_etf(
     eq_row_count: int,
 ) -> None:
     writer.write_partition(
-        "index_weights",
+        "idx_constituent_weights_monthly",
         pl.DataFrame(
             [
                 {
                     "index_code": "000300.SH",
                     "instrument_id": i,
-                    "ts_code": f"6001{i:02d}.SH",
+                    "ticker": f"6001{i:02d}.SH",
                     "obs_date": days[0],
                     "weight": 1.0 / float(N_STOCKS),
                 }
@@ -127,14 +127,14 @@ def _seed_macro_and_defensive_etf(
         partition_key="2024",
     )
     writer.write_dataset_frame(
-        "index_valuation",
+        "idx_valuation_daily",
         pl.DataFrame(
             [
                 {
                     "index_code": "000300.SH",
                     "trade_date": d,
-                    "total_mv": 5e13,
-                    "float_mv": 3e13,
+                    "total_market_cap": 5e13,
+                    "float_market_cap": 3e13,
                     "pe": 11.5 if idx < len(days) // 2 else 21.0,
                     "pe_ttm": 11.5 if idx < len(days) // 2 else 21.0,
                     "pb": 1.3,
@@ -145,7 +145,7 @@ def _seed_macro_and_defensive_etf(
         ),
     )
     writer.write_partition(
-        "macro_cn_macro",
+        "macro_cn_indicators_pit",
         pl.DataFrame(
             [
                 {
@@ -164,7 +164,7 @@ def _seed_macro_and_defensive_etf(
     etf_rows = [
         {
             "instrument_id": DEFENSIVE_ETF_ID,
-            "ts_code": "511010.SH",
+            "ticker": "511010.SH",
             "trade_date": d,
             "etf_category": "bond",
             "open": round(100.0 + t_idx * 0.02, 4),
@@ -174,7 +174,7 @@ def _seed_macro_and_defensive_etf(
             "pre_close": round(100.0 + t_idx * 0.02, 4),
             "volume": 5_000_000.0,
             "amount": 500_000_000.0,
-            "fund_adj": 1.0,
+            "adj_factor": 1.0,
             "adj_status": "OK",
             "unit_nav": round(100.01 + t_idx * 0.02, 4),
             "accum_nav": round(100.01 + t_idx * 0.02, 4),
@@ -182,21 +182,21 @@ def _seed_macro_and_defensive_etf(
             "nav_available_date": d,
             "nav_premium_rate": 0.0001,
             "lagged_premium_rate": 0.0001,
-            "fund_share": 8.0e8,
+            "fund_shares": 8.0e8,
             "share_as_of_date": d,
             "share_change_1d": 0.0,
             "est_net_flow_cny": 0.0,
             "settlement_cycle": 0,
-            "limit_pct": 0.10,
+            "price_limit_rate": 0.10,
             "source": "tushare",
         }
         for t_idx, d in enumerate(days)
     ]
-    _write_yearly(writer, "etf_daily", etf_rows)
+    _write_yearly(writer, "etf_bars_nav_daily", etf_rows)
     # Record upstream historical_drift_log commit for Live-vs-Backtest Drift.
     store.commit_lake_write(
         LakeCommitRecord(
-            dataset_key="equity_daily",
+            dataset_key="eq_bars_daily",
             partition_key="2025",
             wave="wave1",
             latest_business_date=days[-1],
@@ -275,7 +275,7 @@ def _seed_lake(store: StateControlStore, writer: LakePartitionWriter) -> list[da
                 "pre_close": prev_idx,
                 "volume": 2e9,
                 "amount": 2e11,
-                "pct_change": float(mkt_rets[t_idx]),
+                "change_rate": float(mkt_rets[t_idx]),
             }
         )
 
@@ -304,7 +304,7 @@ def _seed_lake(store: StateControlStore, writer: LakePartitionWriter) -> list[da
             eq_rows.append(
                 {
                     "instrument_id": i,
-                    "ts_code": f"6001{i:02d}.SH",
+                    "ticker": f"6001{i:02d}.SH",
                     "board": "main",
                     "trade_date": d,
                     "open": round(pre, 4),
@@ -330,26 +330,26 @@ def _seed_lake(store: StateControlStore, writer: LakePartitionWriter) -> list[da
             basic_rows.append(
                 {
                     "instrument_id": i,
-                    "ts_code": f"6001{i:02d}.SH",
+                    "ticker": f"6001{i:02d}.SH",
                     "trade_date": d,
                     "pe": 10.0 + 1.5 * i,
                     "pe_ttm": 10.0 + 1.5 * i,
                     "pb": 1.2 + 0.25 * i,
                     "ps": 2.0,
                     "ps_ttm": 2.0,
-                    "dv_ratio": 0.02,
-                    "dv_ttm": 0.02,
-                    "total_mv": 6_000_000_000.0 * i,
-                    "circ_mv": 5_000_000_000.0 * i,
-                    "free_share": 400_000_000.0,
-                    "turnover_rate_f": 0.008 + 0.002 * i,
+                    "dividend_yield": 0.02,
+                    "dividend_yield_ttm": 0.02,
+                    "total_market_cap": 6_000_000_000.0 * i,
+                    "float_market_cap": 5_000_000_000.0 * i,
+                    "free_float_shares": 400_000_000.0,
+                    "free_float_turnover_rate": 0.008 + 0.002 * i,
                     "volume_ratio": 1.0,
                 }
             )
         ind_rows.append(
             {
                 "instrument_id": i,
-                "ts_code": f"6001{i:02d}.SH",
+                "ticker": f"6001{i:02d}.SH",
                 "industry_code": _IND_CODES[ind_name],
                 "industry_name": ind_name,
                 "effective_from": date(2020, 1, 1),
@@ -359,16 +359,16 @@ def _seed_lake(store: StateControlStore, writer: LakePartitionWriter) -> list[da
         fin_rows.append(
             {
                 "instrument_id": i,
-                "ts_code": f"6001{i:02d}.SH",
-                "end_date": date(2024, 6, 30),
-                "f_ann_date": days[0],
+                "ticker": f"6001{i:02d}.SH",
+                "period_end_date": date(2024, 6, 30),
+                "first_ann_date": days[0],
                 "ann_date": days[0],
                 "available_date": days[0],
                 "revenue_q": 2.0e9 + i * 1.2e8,
                 "net_profit_q": 2.6e8 + i * 2.0e7,
                 "revenue_ttm": 8.5e9 + i * 5.0e8,
                 "net_profit_ttm": 1.1e9 + i * 8.0e7,
-                "profit_dedt_ttm": 1.0e9 + i * 7.5e7,
+                "deducted_net_profit_ttm": 1.0e9 + i * 7.5e7,
                 "roe_q": 0.02 + ((i * 5) % 11) * 0.003,
                 "fcff_ttm": 7.5e8 + i * 6.0e7,
                 "roe_ttm": 0.08 + ((i * 5) % 11) * 0.014,
@@ -379,11 +379,11 @@ def _seed_lake(store: StateControlStore, writer: LakePartitionWriter) -> list[da
             }
         )
 
-    _write_yearly(writer, "equity_daily", eq_rows)
-    _write_yearly(writer, "equity_daily_basic", basic_rows)
-    _write_yearly(writer, "index_daily", idx_rows)
-    writer.write_partition("ref_industry_member", pl.DataFrame(ind_rows))
-    writer.write_partition("equity_financial_ttm", pl.DataFrame(fin_rows))
+    _write_yearly(writer, "eq_bars_daily", eq_rows)
+    _write_yearly(writer, "eq_valuation_daily", basic_rows)
+    _write_yearly(writer, "idx_bars_daily", idx_rows)
+    writer.write_partition("ref_industry_membership_intervals", pl.DataFrame(ind_rows))
+    writer.write_partition("fin_metrics_ttm", pl.DataFrame(fin_rows))
     _seed_macro_and_defensive_etf(store, writer, days, len(eq_rows))
     return days
 

@@ -27,6 +27,10 @@ from pathlib import Path
 import polars as pl
 from ditto_platform.foundation.concurrency.filelock import FileLockManager
 
+from ditto_data.lake.contracts import (
+    build_parquet_lineage_metadata,
+    validate_parquet_lineage_metadata,
+)
 from ditto_data.lake.layout import (
     LAKE_PARQUET_COMPRESSION,
     LAKE_PARQUET_COMPRESSION_LEVEL,
@@ -378,12 +382,14 @@ class LakePartitionWriter:
         os.close(fd)
         tmp_path = Path(tmp_name)
         try:
+            lineage_metadata = build_parquet_lineage_metadata(dataset_key)
             final_frame.write_parquet(
                 tmp_path,
                 compression=LAKE_PARQUET_COMPRESSION,
                 compression_level=LAKE_PARQUET_COMPRESSION_LEVEL,
                 row_group_size=LAKE_PARQUET_ROW_GROUP_SIZE,
                 statistics=True,
+                metadata=lineage_metadata,
             )
             with tmp_path.open("rb") as fh:
                 os.fsync(fh.fileno())
@@ -394,6 +400,15 @@ class LakePartitionWriter:
                     f"{dataset_key}/{partition_key}: "
                     f"expected {dict(final_frame.schema)}, "
                     f"got {dict(verified_schema)}"
+                )
+                raise RuntimeError(msg)
+            meta_errors = validate_parquet_lineage_metadata(
+                dataset_key, pl.read_parquet_metadata(tmp_path)
+            )
+            if meta_errors:
+                msg = (
+                    f"Parquet footer lineage metadata verification failed for "
+                    f"{dataset_key}/{partition_key}: {'; '.join(meta_errors)}"
                 )
                 raise RuntimeError(msg)
             verified_rows = int(
@@ -500,6 +515,9 @@ class LakePartitionWriter:
                 and modified == 0
                 and existing_aligned.height == final_frame.height
                 and existing.schema == final_frame.schema
+                and not validate_parquet_lineage_metadata(
+                    dataset_key, pl.read_parquet_metadata(target_path)
+                )
             ):
                 receipt = self._try_zero_change_short_circuit(
                     spec=spec,
@@ -581,8 +599,8 @@ class LakePartitionWriter:
         if validated.height == 0:
             return []
         year_expr = (
-            pl.coalesce(["f_ann_date", "ann_date"]).dt.year()
-            if spec.date_column == "f_ann_date" and "ann_date" in validated.columns
+            pl.coalesce(["first_ann_date", "ann_date"]).dt.year()
+            if spec.date_column == "first_ann_date" and "ann_date" in validated.columns
             else pl.col(spec.date_column).dt.year()
         )
         with_year = validated.with_columns(year_expr.alias("_partition_year"))

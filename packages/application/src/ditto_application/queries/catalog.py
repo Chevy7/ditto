@@ -70,38 +70,38 @@ __all__ = [
 ]
 
 _LEGACY_TO_LAKE_KEY: dict[str, str] = {
-    "stock_daily": "equity_daily",
-    "adj_factor": "equity_daily",
-    "stock_limit": "equity_daily",
-    "stock_status": "equity_daily",
-    "valuation_metrics": "equity_daily_basic",
-    "moneyflow": "equity_moneyflow",
-    "cyq_perf": "equity_cyq_perf",
-    "balance_sheet": "equity_financial_raw",
-    "income_statement": "equity_financial_raw",
-    "cash_flow": "equity_financial_raw",
-    "fina_indicator": "equity_financial_ttm",
-    "earnings_express": "equity_earnings_events",
-    "earnings_forecast": "equity_earnings_events",
-    "limit_list": "smart_limit_list",
-    "top_list": "smart_top_list_inst",
-    "top_inst": "smart_top_list_inst",
-    "margin_trading": "smart_pledge_margin",
-    "pledge_ratio": "smart_pledge_margin",
-    "etf_daily": "etf_daily",
-    "fund_share": "etf_daily",
-    "fund_adj": "etf_daily",
-    "etf_nav": "etf_daily",
-    "etf_dividend": "etf_dividend",
-    "index_daily": "index_daily",
-    "global_index_daily": "index_daily",
-    "index_weight": "index_weights",
-    "index_valuation": "index_valuation",
-    "macro_indicators": "macro_cn_macro",
-    "fx_daily": "macro_fx_commodity",
-    "commodity_daily": "macro_fx_commodity",
-    "dividend": "ref_dividend",
-    "corporate_actions": "ref_dividend",
+    "stock_daily": "eq_bars_daily",
+    "adj_factor": "eq_bars_daily",
+    "stock_limit": "eq_bars_daily",
+    "stock_status": "eq_bars_daily",
+    "valuation_metrics": "eq_valuation_daily",
+    "moneyflow": "eq_moneyflow_daily",
+    "cyq_perf": "eq_chip_dist_daily",
+    "balance_sheet": "fin_statements_pit",
+    "income_statement": "fin_statements_pit",
+    "cash_flow": "fin_statements_pit",
+    "fina_indicator": "fin_metrics_ttm",
+    "earnings_express": "fin_earnings_events",
+    "earnings_forecast": "fin_earnings_events",
+    "limit_list": "eq_limit_hit_daily",
+    "top_list": "eq_dragon_tiger_inst_daily",
+    "top_inst": "eq_dragon_tiger_inst_daily",
+    "margin_trading": "eq_margin_daily",
+    "pledge_ratio": "corp_equity_pledge_weekly",
+    "etf_daily": "etf_bars_nav_daily",
+    "fund_share": "etf_bars_nav_daily",
+    "fund_adj": "etf_bars_nav_daily",
+    "etf_nav": "etf_bars_nav_daily",
+    "etf_dividend": "etf_dividend_events",
+    "index_daily": "idx_bars_daily",
+    "global_index_daily": "idx_bars_daily",
+    "index_weight": "idx_constituent_weights_monthly",
+    "index_valuation": "idx_valuation_daily",
+    "macro_indicators": "macro_cn_indicators_pit",
+    "fx_daily": "mkt_fx_commodity_bars_daily",
+    "commodity_daily": "mkt_fx_commodity_bars_daily",
+    "dividend": "corp_dividend_events",
+    "corporate_actions": "corp_dividend_events",
 }
 
 
@@ -181,7 +181,7 @@ class CatalogQueryFacade:
     def latest_source_health_date(self) -> str:
         """Resolve latest A-share business date from Tier 2 watermark or calendar."""
         if self._lake_market is not None:
-            wm_day = self._lake_market.latest_business_date("equity_daily")
+            wm_day = self._lake_market.latest_business_date("eq_bars_daily")
             if wm_day is not None:
                 return wm_day.isoformat()
             _min_d, max_d = self._lake_market.control_store.calendar_bounds()

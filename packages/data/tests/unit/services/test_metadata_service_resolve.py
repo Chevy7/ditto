@@ -170,11 +170,11 @@ def test_find_industries_reads_canonical_ref_industry_member_columns(
         control_store=store,
     )
     writer.write_partition(
-        "ref_industry_member",
+        "ref_industry_membership_intervals",
         pl.DataFrame(
             {
                 "instrument_id": [1, 2, 3],
-                "ts_code": ["000001.SZ", "600036.SH", "600519.SH"],
+                "ticker": ["000001.SZ", "600036.SH", "600519.SH"],
                 "industry_code": ["801780.SI", "801780.SI", "801120.SI"],
                 "industry_name": ["银行", "银行", "食品饮料"],
                 "effective_from": [date(2020, 1, 1)] * 3,

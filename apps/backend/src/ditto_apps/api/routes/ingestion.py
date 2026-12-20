@@ -57,16 +57,16 @@ from ditto_apps.models.ingestion import (
 router = APIRouter(prefix="/ingestion", tags=["ingestion"])
 _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 _CLOSE_CORE_LAKE_DATASETS: tuple[str, ...] = (
-    "equity_daily",
-    "equity_daily_basic",
-    "etf_daily",
-    "index_daily",
-    "index_valuation",
-    "equity_moneyflow",
+    "eq_bars_daily",
+    "eq_valuation_daily",
+    "etf_bars_nav_daily",
+    "idx_bars_daily",
+    "idx_valuation_daily",
+    "eq_moneyflow_daily",
 )
 _WORKSTATION_BASELINE_SCOPES: tuple[tuple[str, str], ...] = (
-    ("csi_a_share", "equity_daily"),
-    ("csi_etf_broad", "etf_daily"),
+    ("csi_a_share", "eq_bars_daily"),
+    ("csi_etf_broad", "etf_bars_nav_daily"),
 )
 _READY_WATERMARK_STATUSES: frozenset[str] = frozenset({"ready", "degraded"})
 
@@ -154,7 +154,7 @@ def _build_lake_close_readiness(
                 valid_rows=entry.row_count if entry is not None else 0,
             )
         )
-    margin_entry = by_key.get("smart_pledge_margin")
+    margin_entry = by_key.get("eq_margin_daily")
     margin_ready = (
         margin_entry is not None
         and margin_entry.latest_business_date is not None
@@ -182,7 +182,7 @@ def _build_lake_close_readiness(
             )
     workstation_baseline: WorkstationBaselineStatus | None = None
     if scope_through:
-        basic_entry = by_key.get("equity_daily_basic")
+        basic_entry = by_key.get("eq_valuation_daily")
         listed_share_through = (
             basic_entry.latest_business_date
             if (

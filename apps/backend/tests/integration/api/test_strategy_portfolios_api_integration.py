@@ -101,7 +101,7 @@ def _seed_lake(state_root: Path) -> list[date]:
             eq_rows.append(
                 {
                     "instrument_id": i,
-                    "ts_code": f"60000{i}.SH",
+                    "ticker": f"60000{i}.SH",
                     "board": "main",
                     "trade_date": d,
                     "open": open_p,
@@ -114,7 +114,6 @@ def _seed_lake(state_root: Path) -> list[date]:
                     "adj_factor": 1.0,
                     "adj_status": "OK",
                     "limit_rule": "10pct",
-                    "pct_chg": (close / pre_close - 1.0) * 100.0,
                     "up_limit": up_limit,
                     "down_limit": down_limit,
                     "is_suspended": False,
@@ -122,11 +121,6 @@ def _seed_lake(state_root: Path) -> list[date]:
                     "is_limit_up": False,
                     "is_limit_down": False,
                     "is_one_word_limit": False,
-                    "circ_mv": 5_000_000_000.0 * i,
-                    "total_mv": 6_000_000_000.0 * i,
-                    "pe_ttm": 12.0 + i * 2.0,
-                    "pb": 2.0,
-                    "turnover_rate": 1.5,
                     "source": "test",
                 }
             )
@@ -134,18 +128,18 @@ def _seed_lake(state_root: Path) -> list[date]:
                 {
                     "instrument_id": i,
                     "trade_date": d,
-                    "ts_code": f"60000{i}.SH",
+                    "ticker": f"60000{i}.SH",
                     "pe": 12.0 + i * 2.0,
                     "pe_ttm": 12.0 + i * 2.0,
                     "pb": 2.0,
                     "ps": 1.5,
                     "ps_ttm": 1.5,
-                    "dv_ratio": 1.0,
-                    "dv_ttm": 1.0,
-                    "total_mv": 6_000_000_000.0 * i,
-                    "circ_mv": 5_000_000_000.0 * i,
-                    "free_share": 100_000_000.0,
-                    "turnover_rate_f": 1.5,
+                    "dividend_yield": 1.0,
+                    "dividend_yield_ttm": 1.0,
+                    "total_market_cap": 6_000_000_000.0 * i,
+                    "float_market_cap": 5_000_000_000.0 * i,
+                    "free_float_shares": 100_000_000.0,
+                    "free_float_turnover_rate": 1.5,
                     "volume_ratio": 1.0,
                 }
             )
@@ -153,7 +147,7 @@ def _seed_lake(state_root: Path) -> list[date]:
         ind_rows.append(
             {
                 "instrument_id": i,
-                "ts_code": f"60000{i}.SH",
+                "ticker": f"60000{i}.SH",
                 "industry_code": "SW_ELEC" if i <= 2 else "SW_BANK",
                 "industry_name": "电子" if i <= 2 else "银行",
                 "effective_from": date(2020, 1, 1),
@@ -161,12 +155,12 @@ def _seed_lake(state_root: Path) -> list[date]:
             }
         )
 
-    writer.write_partition("equity_daily", pl.DataFrame(eq_rows), partition_key="2025")
+    writer.write_partition("eq_bars_daily", pl.DataFrame(eq_rows), partition_key="2025")
     writer.write_partition(
-        "equity_daily_basic", pl.DataFrame(basic_rows), partition_key="2025"
+        "eq_valuation_daily", pl.DataFrame(basic_rows), partition_key="2025"
     )
     writer.write_partition(
-        "ref_industry_member", pl.DataFrame(ind_rows), partition_key="all"
+        "ref_industry_membership_intervals", pl.DataFrame(ind_rows), partition_key="all"
     )
     return days
 

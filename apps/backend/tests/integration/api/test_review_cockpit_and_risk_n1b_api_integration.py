@@ -91,7 +91,7 @@ def _seed_n1b_lake(state_root: Path) -> list[date]:
             eq_rows.append(
                 {
                     "instrument_id": iid,
-                    "ts_code": ts,
+                    "ticker": ts,
                     "board": "main",
                     "trade_date": d,
                     "open": round(px, 4),
@@ -104,7 +104,6 @@ def _seed_n1b_lake(state_root: Path) -> list[date]:
                     "adj_factor": 1.0,
                     "adj_status": "OK",
                     "limit_rule": "10pct",
-                    "pct_chg": 0.0,
                     "up_limit": round(px * 1.1, 2),
                     "down_limit": round(px * 0.9, 2),
                     "is_suspended": False,
@@ -115,14 +114,14 @@ def _seed_n1b_lake(state_root: Path) -> list[date]:
                     "source": "test",
                 }
             )
-    writer.write_partition("equity_daily", pl.DataFrame(eq_rows), partition_key="2025")
+    writer.write_partition("eq_bars_daily", pl.DataFrame(eq_rows), partition_key="2025")
     writer.write_partition(
-        "ref_industry_member",
+        "ref_industry_membership_intervals",
         pl.DataFrame(
             [
                 {
                     "instrument_id": 1,
-                    "ts_code": "600001.SH",
+                    "ticker": "600001.SH",
                     "industry_code": "SW_BANK",
                     "industry_name": "银行",
                     "effective_from": date(2020, 1, 1),
@@ -130,7 +129,7 @@ def _seed_n1b_lake(state_root: Path) -> list[date]:
                 },
                 {
                     "instrument_id": 2,
-                    "ts_code": "600002.SH",
+                    "ticker": "600002.SH",
                     "industry_code": "SW_ELEC",
                     "industry_name": "电子",
                     "effective_from": date(2020, 1, 1),
@@ -141,20 +140,20 @@ def _seed_n1b_lake(state_root: Path) -> list[date]:
         partition_key="all",
     )
     writer.write_partition(
-        "index_weights",
+        "idx_constituent_weights_monthly",
         pl.DataFrame(
             [
                 {
                     "index_code": "000300.SH",
                     "instrument_id": 1,
-                    "ts_code": "600001.SH",
+                    "ticker": "600001.SH",
                     "obs_date": days[0],
                     "weight": 0.60,
                 },
                 {
                     "index_code": "000300.SH",
                     "instrument_id": 2,
-                    "ts_code": "600002.SH",
+                    "ticker": "600002.SH",
                     "obs_date": days[0],
                     "weight": 0.40,
                 },

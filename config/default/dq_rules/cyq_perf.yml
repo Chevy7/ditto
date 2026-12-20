@@ -21,7 +21,7 @@ technical:
       winner_rate: float
     message: "字段类型不匹配"
 
-# 业务类: 业务规则（Lake v2: equity_cyq_perf 真实列名，写入时警告但不阻断）
+# 业务类: 业务规则（Lake v2: eq_chip_dist_daily 真实列名，写入时警告但不阻断）
 business:
   - rule: range_check
     column: winner_rate

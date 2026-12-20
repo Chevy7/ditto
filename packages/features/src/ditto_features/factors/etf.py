@@ -37,11 +37,11 @@ ETF_FACTORS: dict[str, FactorSpec] = {
     "etf_share_flow_accel_5d": FactorSpec(
         id="etf_share_flow_accel_5d",
         expression=(
-            "base = ts_mean(etf.fund_share, 20) + 1e-6; "
+            "base = ts_mean(etf.fund_shares, 20) + 1e-6; "
             "(ts_mean(etf.share_change_1d, 5) - ts_mean(etf.share_change_1d, 20))"
             " / base"
         ),
-        dependencies=("etf.share_change_1d", "etf.fund_share"),
+        dependencies=("etf.share_change_1d", "etf.fund_shares"),
         description="5-day vs 20-day ETF share creation/redemption acceleration ratio",
     ),
     "industry_flow_strength_5d": FactorSpec(

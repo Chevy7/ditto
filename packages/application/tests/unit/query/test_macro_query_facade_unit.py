@@ -137,7 +137,7 @@ def test_lake_v2_macro_query_enforces_alfred_pit_visibility(tmp_path: Path) -> N
     )
     writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
     writer.write_partition(
-        "macro_us_fred",
+        "macro_us_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": ["FX_USDCNY", "FX_USDCNY"],
@@ -146,7 +146,7 @@ def test_lake_v2_macro_query_enforces_alfred_pit_visibility(tmp_path: Path) -> N
                 "realtime_start": [date(2026, 11, 24), date(2026, 11, 26)],
                 "realtime_end": [date(9999, 12, 31), date(9999, 12, 31)],
                 "value": [6.6640, 6.6752],
-                "need_pit": [True, True],
+                "is_pit_revised": [True, True],
                 "frequency": ["daily", "daily"],
                 "unit": ["CNY/USD", "CNY/USD"],
             }

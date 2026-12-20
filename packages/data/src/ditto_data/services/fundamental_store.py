@@ -68,9 +68,9 @@ class FundamentalStore:
         end: date | str | None = None,
     ) -> pl.DataFrame:
         """Query precomputed PIT single-quarter & rolling TTM financials."""
-        resolved = self._resolve_clock("equity_financial_ttm", clock, end)
+        resolved = self._resolve_clock("fin_metrics_ttm", clock, end)
         return self._lake.query(
-            "equity_financial_ttm",
+            "fin_metrics_ttm",
             clock=resolved,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -91,9 +91,9 @@ class FundamentalStore:
 
         Covers ``income``, ``balancesheet``, ``cashflow``, and ``fina_indicator``.
         """
-        resolved = self._resolve_clock("equity_financial_raw", clock, end)
+        resolved = self._resolve_clock("fin_statements_pit", clock, end)
         df = self._lake.query(
-            "equity_financial_raw",
+            "fin_statements_pit",
             clock=resolved,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -121,10 +121,10 @@ class FundamentalStore:
         start: date | str | None = None,
         end: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query PIT earnings forecast & express events (``equity_earnings_events``)."""
-        resolved = self._resolve_clock("equity_earnings_events", clock, end)
+        """Query PIT earnings forecast & express events (``fin_earnings_events``)."""
+        resolved = self._resolve_clock("fin_earnings_events", clock, end)
         df = self._lake.query(
-            "equity_earnings_events",
+            "fin_earnings_events",
             clock=resolved,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -144,8 +144,8 @@ class FundamentalStore:
         etf: bool = False,
         include_raw_stages: bool = False,
     ) -> pl.DataFrame:
-        """Query PIT stock or ETF dividends (``ref_dividend`` / ``etf_dividend``)."""
-        dataset_key = "etf_dividend" if etf else "ref_dividend"
+        """Query PIT stock/ETF dividends (corp/etf_dividend_events)."""
+        dataset_key = "etf_dividend_events" if etf else "corp_dividend_events"
         resolved = self._resolve_clock(dataset_key, clock, end)
         if not etf and include_raw_stages:
             raw = self._lake.query_raw_dividends(

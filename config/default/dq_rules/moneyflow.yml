@@ -21,7 +21,7 @@ technical:
       net_mf_vol: float
     message: "字段类型不匹配"
 
-# 业务类: 业务规则（Lake v2: equity_moneyflow 真实列名，写入时警告但不阻断）
+# 业务类: 业务规则（Lake v2: eq_moneyflow_daily 真实列名，写入时警告但不阻断）
 business:
   - rule: range_check
     column: net_amount_rate

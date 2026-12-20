@@ -19,12 +19,12 @@ def read_pledge_history(
     """
     Read PIT-visible pledge ratio records for one instrument at ``clock``.
 
-    Queries ``smart_pledge_margin`` (pledge rows, ``record_type == "pledge"``).
+    Queries ``corp_equity_pledge_weekly``.
     ``LakeQueryService`` enforces business-time event announcement visibility.
     """
     try:
         rows = lake_market.query_dataset(
-            "smart_pledge_margin",
+            "corp_equity_pledge_weekly",
             clock=clock,
             instrument_ids=[instrument_id],
         )
@@ -34,13 +34,9 @@ def read_pledge_history(
     if rows.is_empty():
         return rows
 
-    pledge_rows = rows.filter(pl.col("record_type") == "pledge")
-    if pledge_rows.is_empty():
-        return pledge_rows
-
-    version_id = lake_market.version_id("smart_pledge_margin")
+    version_id = lake_market.version_id("corp_equity_pledge_weekly")
     return (
-        pledge_rows.sort("trade_date", descending=True)
+        rows.sort("trade_date", descending=True)
         .unique("trade_date", keep="first")
         .with_columns(
             pl.col("trade_date").alias("report_date"),

@@ -168,7 +168,7 @@ def test_mixed_lake_valuation_keeps_marks_and_hides_future_bad_bars(
     assert stock_bars[0].valuation_date == date(2014, 10, 10)
     assert etf_bars[0].close == 2.0
     assert {bar.source_snapshot_id for bar in prices.bars[1]} == {
-        fx.lake_market.version_id("equity_daily")
+        fx.lake_market.version_id("eq_bars_daily")
     }
     assert prices.trading_days == {date(2014, 10, day) for day in range(13, 18)}
     # Future bad NaN bar on 2014-10-21 must never leak past the 2014-10-20 QueryClock.
@@ -204,8 +204,8 @@ def test_manual_history_preserves_paid_cash_with_suspension_marks(
 ) -> None:
     fx = _seed_valuation_lake(tmp_path)
     versions = (
-        fx.lake_market.version_id("equity_daily"),
-        fx.lake_market.version_id("etf_daily"),
+        fx.lake_market.version_id("eq_bars_daily"),
+        fx.lake_market.version_id("etf_bars_nav_daily"),
     )
     recorded = datetime(2014, 10, 19, tzinfo=UTC)
     client = SQLiteClient(SQLitePool(str(tmp_path / "ledger.sqlite")))
@@ -316,13 +316,13 @@ def test_revalued_saved_target_and_history_comparison_on_lake_v2(
     tmp_path: Path,
 ) -> None:
     fx = _seed_valuation_lake(tmp_path, include_index=True)
-    version = fx.lake_market.version_id("equity_daily")
+    version = fx.lake_market.version_id("eq_bars_daily")
     payload = {
         "strategy_id": "model",
         "strategy_version": "1",
         "signal_date": "2014-10-13",
         "data_version_id": version,
-        "dataset_snapshot_ids": {"equity_daily": version},
+        "dataset_snapshot_ids": {"eq_bars_daily": version},
         "factor_ids": [],
         "factor_values": {},
         "intents": [],

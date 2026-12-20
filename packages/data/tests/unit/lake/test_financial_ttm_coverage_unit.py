@@ -104,8 +104,8 @@ class TestDeduplicateAndBuildFinancialTtmEdgeCases:
         empty = pl.DataFrame(
             schema={
                 "instrument_id": pl.Int64,
-                "end_date": pl.Date,
-                "f_ann_date": pl.Date,
+                "period_end_date": pl.Date,
+                "first_ann_date": pl.Date,
                 "ann_date": pl.Date,
                 "total_revenue": pl.Float64,
             }
@@ -117,8 +117,8 @@ class TestDeduplicateAndBuildFinancialTtmEdgeCases:
         all_bad = pl.DataFrame(
             {
                 "instrument_id": [1, None],
-                "end_date": [None, date(2024, 12, 31)],
-                "f_ann_date": [None, date(2025, 4, 1)],
+                "period_end_date": [None, date(2024, 12, 31)],
+                "first_ann_date": [None, date(2025, 4, 1)],
                 "ann_date": [None, date(2025, 4, 1)],
                 "total_revenue": [100.0, 200.0],
             }
@@ -128,13 +128,13 @@ class TestDeduplicateAndBuildFinancialTtmEdgeCases:
         assert res_bad.dropped_null_date_rows == 2
 
         # Two instruments with erasures: inst 1 has LATER ann_date than inst 2,
-        # and ann_date is None on best row (backfilled from f_ann_date).
+        # and ann_date is None on best row (backfilled from first_ann_date).
         store = StateControlStore(tmp_path / "state")
         erased_df = pl.DataFrame(
             {
                 "instrument_id": [1, 1, 2, 2],
-                "end_date": [date(2024, 12, 31)] * 4,
-                "f_ann_date": [
+                "period_end_date": [date(2024, 12, 31)] * 4,
+                "first_ann_date": [
                     date(2025, 4, 25),
                     date(2025, 4, 25),
                     date(2025, 4, 10),
@@ -152,7 +152,7 @@ class TestDeduplicateAndBuildFinancialTtmEdgeCases:
         assert res.frame.filter(pl.col("instrument_id") == 1)["ann_date"][0] == date(
             2025, 4, 25
         )
-        anomalies = store.list_dq_anomalies(dataset_key="equity_financial_raw")
+        anomalies = store.list_dq_anomalies(dataset_key="fin_statements_pit")
         assert len(anomalies) == 1
         assert anomalies[0].trade_date == date(2025, 4, 25)
 
@@ -163,9 +163,9 @@ class TestDeduplicateAndBuildFinancialTtmEdgeCases:
         all_null_dates = pl.DataFrame(
             {
                 "instrument_id": [1],
-                "ts_code": ["000001.SZ"],
-                "end_date": [None],
-                "f_ann_date": [None],
+                "ticker": ["000001.SZ"],
+                "period_end_date": [None],
+                "first_ann_date": [None],
                 "ann_date": [None],
                 "total_revenue": [100.0],
             }
@@ -202,44 +202,44 @@ class TestDeduplicateAndBuildFinancialTtmEdgeCases:
             rows.append(
                 {
                     "instrument_id": 1,
-                    # Exercise empty ts_code branch on one row
-                    "ts_code": "" if idx == 1 else "000001.SZ",
-                    "end_date": end_d,
-                    "f_ann_date": ann_d,
+                    # Exercise empty ticker branch on one row
+                    "ticker": "" if idx == 1 else "000001.SZ",
+                    "period_end_date": end_d,
+                    "first_ann_date": ann_d,
                     "ann_date": ann_d,
                     "statement_type": "income",
                     "report_type": 1,
                     "update_flag": 0,
                     "total_revenue": ytd_rev,
-                    "operate_profit": ytd_np * 1.2,
-                    "n_income": ytd_np,
+                    "operating_profit": ytd_np * 1.2,
+                    "net_profit_parent": ytd_np,
                     "basic_eps": ytd_np / 100.0,
                     "total_assets": 1000.0 + idx * 20.0,
-                    "total_liab": 400.0 + idx * 5.0,
-                    "total_hldr_eqy_exc_min_int": 600.0 + idx * 15.0,
-                    "n_cashflow_act": ytd_np * 1.1,
+                    "total_liabilities": 400.0 + idx * 5.0,
+                    "parent_equity": 600.0 + idx * 15.0,
+                    "operating_cash_flow": ytd_np * 1.1,
                 }
             )
 
-        # Add a non-quarter end_date disclosure to hit _quarter_index -> None branch
+        # Add non-quarter period_end_date row to hit _quarter_index -> None branch
         rows.append(
             {
                 "instrument_id": 1,
-                "ts_code": "000001.SZ",
-                "end_date": date(2024, 5, 31),
-                "f_ann_date": date(2024, 6, 15),
+                "ticker": "000001.SZ",
+                "period_end_date": date(2024, 5, 31),
+                "first_ann_date": date(2024, 6, 15),
                 "ann_date": date(2024, 6, 15),
                 "statement_type": "income",
                 "report_type": 1,
                 "update_flag": 0,
                 "total_revenue": 50.0,
-                "operate_profit": 10.0,
-                "n_income": 8.0,
+                "operating_profit": 10.0,
+                "net_profit_parent": 8.0,
                 "basic_eps": 0.08,
                 "total_assets": 1200.0,
-                "total_liab": 450.0,
-                "total_hldr_eqy_exc_min_int": 750.0,
-                "n_cashflow_act": 9.0,
+                "total_liabilities": 450.0,
+                "parent_equity": 750.0,
+                "operating_cash_flow": 9.0,
             }
         )
 
@@ -247,21 +247,21 @@ class TestDeduplicateAndBuildFinancialTtmEdgeCases:
         rows.append(
             {
                 "instrument_id": 1,
-                "ts_code": "000001.SZ",
-                "end_date": date(2023, 12, 31),
-                "f_ann_date": date(2025, 2, 10),
+                "ticker": "000001.SZ",
+                "period_end_date": date(2023, 12, 31),
+                "first_ann_date": date(2025, 2, 10),
                 "ann_date": date(2025, 2, 10),
                 "statement_type": "income",
                 "report_type": 4,
                 "update_flag": 1,
                 "total_revenue": ytd_rev_by_year[2023] + 50.0,
-                "operate_profit": ytd_np_by_year[2023] * 1.25,
-                "n_income": ytd_np_by_year[2023] + 10.0,
+                "operating_profit": ytd_np_by_year[2023] * 1.25,
+                "net_profit_parent": ytd_np_by_year[2023] + 10.0,
                 "basic_eps": (ytd_np_by_year[2023] + 10.0) / 100.0,
                 "total_assets": 1150.0,
-                "total_liab": 420.0,
-                "total_hldr_eqy_exc_min_int": 730.0,
-                "n_cashflow_act": ytd_np_by_year[2023] * 1.1,
+                "total_liabilities": 420.0,
+                "parent_equity": 730.0,
+                "operating_cash_flow": ytd_np_by_year[2023] * 1.1,
             }
         )
 
@@ -290,22 +290,22 @@ class TestDeduplicateAndBuildFinancialTtmEdgeCases:
         assert result.erased_fields_by_column == {"profit_dedt": 1}
 
         q4_2024 = result.frame.filter(
-            (pl.col("end_date") == date(2024, 12, 31))
+            (pl.col("period_end_date") == date(2024, 12, 31))
             & (pl.col("available_date") == date(2025, 1, 20))
         )
         assert q4_2024.height == 1
         assert q4_2024["roe_stability_8q"][0] is not None
         assert q4_2024["earnings_smoothness_8q"][0] is not None
         assert q4_2024["growth_stability_8q"][0] is not None
-        assert q4_2024["profit_dedt_ttm"][0] == pytest.approx(120.0)
+        assert q4_2024["deducted_net_profit_ttm"][0] == pytest.approx(120.0)
 
         # Restatement on 2025-02-10 refreshed 2024-12-31 (and affected 2024 quarters)
         re_emitted = result.frame.filter(pl.col("available_date") == date(2025, 2, 10))
-        assert date(2023, 12, 31) in re_emitted["end_date"].to_list()
-        assert date(2024, 12, 31) in re_emitted["end_date"].to_list()
+        assert date(2023, 12, 31) in re_emitted["period_end_date"].to_list()
+        assert date(2024, 12, 31) in re_emitted["period_end_date"].to_list()
 
         # Non-quarter row produces null 8Q stability metrics (emitted on 2024-06-15
         # and refreshed on 2025-02-10 when prior fiscal year 2023-12-31 is restated).
-        non_q = result.frame.filter(pl.col("end_date") == date(2024, 5, 31))
+        non_q = result.frame.filter(pl.col("period_end_date") == date(2024, 5, 31))
         assert non_q.height == 2
         assert non_q["roe_stability_8q"].is_null().all()

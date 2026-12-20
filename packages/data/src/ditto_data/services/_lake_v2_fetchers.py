@@ -80,6 +80,8 @@ __all__ = [
     "assert_exchange_coverage",
     "build_equity_adj_refetcher",
     "build_etf_adj_refetcher",
+    "fetch_corp_equity_pledge_weekly_dates",
+    "fetch_eq_margin_daily_dates",
     "fetch_equity_daily_basic_dates",
     "fetch_equity_daily_dates",
     "fetch_equity_earnings_events_range",
@@ -99,7 +101,6 @@ __all__ = [
     "fetch_smart_industry_flow_dates",
     "fetch_smart_industry_flow_day",
     "fetch_smart_limit_list_dates",
-    "fetch_smart_pledge_margin_dates",
     "fetch_smart_repurchase_range",
     "fetch_smart_share_float_range",
     "fetch_sw_daily_and_valuation_range",
@@ -368,11 +369,12 @@ def assert_exchange_coverage(
     inflate historical coverage denominators; optional ``excluded_codes_by_date``
     subtracts known suspended securities (e.g. ``daily_basic`` during 2015).
     """
-    if (
-        frame.is_empty()
-        or "trade_date" not in frame.columns
-        or "ts_code" not in frame.columns
-    ):
+    code_col = (
+        "ticker"
+        if "ticker" in frame.columns
+        else ("ts_code" if "ts_code" in frame.columns else None)
+    )
+    if frame.is_empty() or "trade_date" not in frame.columns or code_col is None:
         return
     master_rows = control_store.list_instruments(asset_class=asset_class)
     if not master_rows:
@@ -399,7 +401,7 @@ def assert_exchange_coverage(
         day_frame = frame.filter(pl.col("trade_date") == day)
         returned_codes = {
             str(code).strip().upper()
-            for code in day_frame.get_column("ts_code").drop_nulls().to_list()
+            for code in day_frame.get_column(code_col).drop_nulls().to_list()
         }
         excluded = (
             excluded_codes_by_date.get(day, set())
@@ -863,7 +865,7 @@ def _fetch_stock_st_keys(
         options=_DailyCollectOptions(
             auxiliary_permission_degradable=True,
             control_store=control_store,
-            dataset_key="equity_daily",
+            dataset_key="eq_bars_daily",
         ),
     )
     if raw.is_empty() or not {"ts_code", "trade_date"}.issubset(raw.columns):
@@ -911,7 +913,7 @@ def _fetch_bak_basic_st_keys(
         options=_DailyCollectOptions(
             auxiliary_permission_degradable=True,
             control_store=control_store,
-            dataset_key="equity_daily",
+            dataset_key="eq_bars_daily",
         ),
     )
     if raw.is_empty() or not {"ts_code", "trade_date", "name"}.issubset(raw.columns):
@@ -1023,7 +1025,7 @@ def _apply_bak_basic_st_tier(
     if control_store is not None:
         control_store.record_dq_anomaly(
             DQAnomalyInput(
-                dataset_key="equity_daily",
+                dataset_key="eq_bars_daily",
                 trade_date=max(bak_covered),
                 severity="L3_DEGRADE_WITH_BADGE",
                 rule_code="STOCK_ST_FALLBACK_ACTIVATED",
@@ -1090,7 +1092,7 @@ def _attach_stock_st_flags(
         if nc_raw.is_empty() and control_store is not None and still_uncovered:
             control_store.record_dq_anomaly(
                 DQAnomalyInput(
-                    dataset_key="equity_daily",
+                    dataset_key="eq_bars_daily",
                     trade_date=max(still_uncovered),
                     severity="L3_DEGRADE_WITH_BADGE",
                     rule_code="ST_SOURCE_UNCOVERED",
@@ -1138,7 +1140,8 @@ def _assert_equity_companion_coverage(normalized: pl.DataFrame) -> None:
         adj_cov = adj_non_null / total
         if adj_cov < _COMPANION_MIN_COVERAGE:
             msg = (
-                f"equity_daily companion coverage fail-closed on {t_date.isoformat()}: "
+                f"eq_bars_daily companion coverage fail-closed on "
+                f"{t_date.isoformat()}: "
                 f"adj_factor coverage {adj_cov:.2%} ({adj_non_null}/{total}) < 99%"
             )
             raise CompanionCoverageError(msg)
@@ -1159,7 +1162,7 @@ def _assert_equity_companion_coverage(normalized: pl.DataFrame) -> None:
             lim_cov = covered / r_total
             if lim_cov < _COMPANION_MIN_COVERAGE:
                 msg = (
-                    "equity_daily companion coverage fail-closed on "
+                    "eq_bars_daily companion coverage fail-closed on "
                     f"{t_date.isoformat()}: "
                     f"up_limit coverage {lim_cov:.2%} ({covered}/{r_total}) < 99%"
                 )
@@ -1316,7 +1319,7 @@ def _load_dividend_ex_dates(
     part = lake_reader.read_partition(dataset_key, "all")
     if part.is_empty() or not {"instrument_id", "ex_date"}.issubset(part.columns):
         return None
-    if "div_proc" in part.columns:
+    if "stage" in part.columns or "div_proc" in part.columns:
         part = filter_implemented_etf_dividends(part)
     if part.is_empty():
         return None
@@ -1370,13 +1373,15 @@ def build_etf_adj_refetcher(
             ts_code=ts_code,
         )
         if raw.is_empty() or not {"trade_date", "adj_factor"}.issubset(raw.columns):
-            return pl.DataFrame(schema={"trade_date": pl.Date, "fund_adj": pl.Float64})
+            return pl.DataFrame(
+                schema={"trade_date": pl.Date, "adj_factor": pl.Float64}
+            )
         return (
             raw.select(
                 _date_expr("trade_date").alias("trade_date"),
-                _opt_float(raw, "adj_factor").alias("fund_adj"),
+                _opt_float(raw, "adj_factor").alias("adj_factor"),
             )
-            .drop_nulls(subset=["trade_date", "fund_adj"])
+            .drop_nulls(subset=["trade_date", "adj_factor"])
             .unique(subset=["trade_date"], keep="last")
             .sort("trade_date")
         )
@@ -1395,12 +1400,12 @@ def fetch_equity_daily_dates(
 ) -> pl.DataFrame:
     """Fetch A-share daily OHLCV + suspend_d + adj_factor + stk_limit with L2 gate."""
     if not trade_dates:
-        return empty_lake_frame("equity_daily")
+        return empty_lake_frame("eq_bars_daily")
     inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
         "ts_code", "instrument_id", "name", "board", "list_date", "delist_date"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("equity_daily")
+        return empty_lake_frame("eq_bars_daily")
 
     bars_raw = _collect_daily_parts(
         client,
@@ -1409,7 +1414,7 @@ def fetch_equity_daily_dates(
         trade_dates,
     )
     if bars_raw.is_empty():
-        return empty_lake_frame("equity_daily")
+        return empty_lake_frame("eq_bars_daily")
 
     bars_all = (
         bars_raw.with_columns(
@@ -1455,7 +1460,7 @@ def fetch_equity_daily_dates(
         bars_all,
         control_store=control_store,
         inst_df=inst_df,
-        dataset_key="equity_daily",
+        dataset_key="eq_bars_daily",
     )
     # Exclude pre-listing NEEQ OTC quotes for BSE stocks (trade_date < list_date),
     # which lack exchange adj_factor and daily price limits prior to listing.
@@ -1467,7 +1472,7 @@ def fetch_equity_daily_dates(
         )
         joined = joined.filter(~pre_listing_bse)
     if joined.is_empty():
-        return empty_lake_frame("equity_daily")
+        return empty_lake_frame("eq_bars_daily")
 
     if namechange is not None:
         joined = _attach_pit_names(joined, namechange)
@@ -1497,7 +1502,7 @@ def fetch_equity_daily_dates(
     eff_div_ex = (
         dividend_ex_dates
         if dividend_ex_dates is not None
-        else _load_dividend_ex_dates(lake_reader, "ref_dividend")
+        else _load_dividend_ex_dates(lake_reader, "corp_dividend_events")
     )
     open_dates = control_store.list_trading_days(
         min(trade_dates) - timedelta(days=30),
@@ -1511,11 +1516,11 @@ def fetch_equity_daily_dates(
     _assert_equity_companion_coverage(normalized)
     assert_exchange_coverage(
         normalized,
-        dataset_key="equity_daily",
+        dataset_key="eq_bars_daily",
         control_store=control_store,
         asset_class="stock",
     )
-    _record_price_limit_divergences(control_store, "equity_daily", limit_divergences)
+    _record_price_limit_divergences(control_store, "eq_bars_daily", limit_divergences)
     return normalized
 
 
@@ -1574,7 +1579,7 @@ def _normalize_equity_daily(
     staged = joined.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
-        pl.col("ts_code").cast(pl.String),
+        pl.col("ts_code").cast(pl.String).alias("ticker"),
         pl.col("board").cast(pl.String).alias("board"),
         list_date_expr,
         delist_date_expr,
@@ -1604,7 +1609,7 @@ def _normalize_equity_daily(
         applied.select(
             "instrument_id",
             "trade_date",
-            "ts_code",
+            "ticker",
             "board",
             "open",
             "high",
@@ -1635,27 +1640,28 @@ def _load_suspended_equity_codes(
     lake_reader: LakePartitionReader | None,
     trade_dates: Sequence[date],
 ) -> dict[date, set[str]]:
-    """Load persisted suspended ``ts_code`` sets by ``trade_date``."""
+    """Load persisted suspended ``ticker`` sets by ``trade_date``."""
     if lake_reader is None or not trade_dates:
         return {}
     target_days = sorted(set(trade_dates))
     years = sorted({str(d.year) for d in target_days})
-    available = set(lake_reader.list_partitions("equity_daily"))
+    available = set(lake_reader.list_partitions("eq_bars_daily"))
     out: dict[date, set[str]] = {}
     for yr in years:
         if yr not in available:
             continue
-        part = lake_reader.read_partition("equity_daily", yr)
+        part = lake_reader.read_partition("eq_bars_daily", yr)
+        code_col = "ticker" if "ticker" in part.columns else "ts_code"
         if part.is_empty() or not {
             "trade_date",
-            "ts_code",
+            code_col,
             "is_suspended",
         }.issubset(part.columns):
             continue
         susp = part.filter(
             pl.col("is_suspended").fill_null(False)
             & pl.col("trade_date").is_in(target_days)
-        ).select("trade_date", "ts_code")
+        ).select("trade_date", code_col)
         for day_val, code_val in susp.iter_rows():
             if isinstance(day_val, date) and code_val:
                 out.setdefault(day_val, set()).add(str(code_val).strip().upper())
@@ -1671,20 +1677,20 @@ def fetch_equity_daily_basic_dates(
 ) -> pl.DataFrame:
     """Fetch A-share daily_basic valuation & turnover metrics (RMB yuan / decimal)."""
     if not trade_dates:
-        return empty_lake_frame("equity_daily_basic")
+        return empty_lake_frame("eq_valuation_daily")
     inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("equity_daily_basic")
+        return empty_lake_frame("eq_valuation_daily")
 
     fields = (
         "ts_code,trade_date,pe,pe_ttm,pb,ps,ps_ttm,dv_ratio,dv_ttm,"
-        "total_mv,circ_mv,free_share,turnover_rate_f,volume_ratio"
+        "total_mv,circ_mv,total_share,float_share,free_share,turnover_rate_f,volume_ratio"
     )
     raw = _collect_daily_parts(client, "daily_basic", fields, trade_dates)
     if raw.is_empty():
-        return empty_lake_frame("equity_daily_basic")
+        return empty_lake_frame("eq_valuation_daily")
 
     merged = resolve_equity_instrument_ids(
         raw.with_columns(
@@ -1693,31 +1699,33 @@ def fetch_equity_daily_basic_dates(
         ).drop_nulls(subset=["ts_code", "trade_date"]),
         control_store=control_store,
         inst_df=inst_df,
-        dataset_key="equity_daily_basic",
+        dataset_key="eq_valuation_daily",
     )
     if merged.is_empty():
-        return empty_lake_frame("equity_daily_basic")
+        return empty_lake_frame("eq_valuation_daily")
     out = merged.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
-        pl.col("ts_code").cast(pl.String),
+        pl.col("ts_code").cast(pl.String).alias("ticker"),
         _opt_float(merged, "pe").alias("pe"),
         _opt_float(merged, "pe_ttm").alias("pe_ttm"),
         _opt_float(merged, "pb").alias("pb"),
         _opt_float(merged, "ps").alias("ps"),
         _opt_float(merged, "ps_ttm").alias("ps_ttm"),
-        _opt_float(merged, "dv_ratio", 0.01).alias("dv_ratio"),
-        _opt_float(merged, "dv_ttm", 0.01).alias("dv_ttm"),
-        _opt_float(merged, "total_mv", 10_000.0).alias("total_mv"),
-        _opt_float(merged, "circ_mv", 10_000.0).alias("circ_mv"),
-        _opt_float(merged, "free_share", 10_000.0).alias("free_share"),
-        _opt_float(merged, "turnover_rate_f", 0.01).alias("turnover_rate_f"),
+        _opt_float(merged, "dv_ratio", 0.01).alias("dividend_yield"),
+        _opt_float(merged, "dv_ttm", 0.01).alias("dividend_yield_ttm"),
+        _opt_float(merged, "total_mv", 10_000.0).alias("total_market_cap"),
+        _opt_float(merged, "circ_mv", 10_000.0).alias("float_market_cap"),
+        _opt_float(merged, "total_share", 10_000.0).alias("total_shares"),
+        _opt_float(merged, "float_share", 10_000.0).alias("float_shares"),
+        _opt_float(merged, "free_share", 10_000.0).alias("free_float_shares"),
+        _opt_float(merged, "turnover_rate_f", 0.01).alias("free_float_turnover_rate"),
         _opt_float(merged, "volume_ratio").alias("volume_ratio"),
     ).unique(subset=["instrument_id", "trade_date"], keep="last")
     suspended_by_date = _load_suspended_equity_codes(lake_reader, trade_dates)
     assert_exchange_coverage(
         out,
-        dataset_key="equity_daily_basic",
+        dataset_key="eq_valuation_daily",
         control_store=control_store,
         asset_class="stock",
         excluded_codes_by_date=suspended_by_date or None,
@@ -1733,12 +1741,12 @@ def fetch_equity_moneyflow_dates(
 ) -> pl.DataFrame:
     """Fetch A-share daily moneyflow (converted from 万元 to RMB yuan)."""
     if not trade_dates:
-        return empty_lake_frame("equity_moneyflow")
+        return empty_lake_frame("eq_moneyflow_daily")
     inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("equity_moneyflow")
+        return empty_lake_frame("eq_moneyflow_daily")
     fields = (
         "ts_code,trade_date,buy_sm_amount,sell_sm_amount,buy_md_amount,"
         "sell_md_amount,buy_lg_amount,sell_lg_amount,buy_elg_amount,"
@@ -1751,7 +1759,7 @@ def fetch_equity_moneyflow_dates(
         trade_dates,
     )
     if raw.is_empty():
-        return empty_lake_frame("equity_moneyflow")
+        return empty_lake_frame("eq_moneyflow_daily")
     merged = resolve_equity_instrument_ids(
         raw.with_columns(
             pl.col("ts_code").cast(pl.String),
@@ -1759,10 +1767,10 @@ def fetch_equity_moneyflow_dates(
         ).drop_nulls(subset=["ts_code", "trade_date"]),
         control_store=control_store,
         inst_df=inst_df,
-        dataset_key="equity_moneyflow",
+        dataset_key="eq_moneyflow_daily",
     )
     if merged.is_empty():
-        return empty_lake_frame("equity_moneyflow")
+        return empty_lake_frame("eq_moneyflow_daily")
     net_amt = _opt_float(merged, "net_mf_amount", 10_000.0)
     buy_elg = _opt_float(merged, "buy_elg_amount", 10_000.0)
     sell_elg = _opt_float(merged, "sell_elg_amount", 10_000.0)
@@ -1791,7 +1799,7 @@ def fetch_equity_moneyflow_dates(
     return merged.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
-        pl.col("ts_code").cast(pl.String),
+        pl.col("ts_code").cast(pl.String).alias("ticker"),
         pl.lit("tushare_standard", dtype=pl.String).alias("source_caliber"),
         net_amt.alias("net_amount"),
         buy_elg.alias("buy_elg_amount"),
@@ -1811,7 +1819,7 @@ def _load_prior_etf_shares(
     *,
     before_date: date,
 ) -> pl.DataFrame:
-    """Load latest persisted ``(trade_date, fund_share)`` prior to ``before_date``."""
+    """Load latest persisted ``(trade_date, fund_shares)`` prior to ``before_date``."""
     empty = pl.DataFrame(
         schema={
             "instrument_id": pl.Int64,
@@ -1822,24 +1830,24 @@ def _load_prior_etf_shares(
     if lake_reader is None:
         return empty
     parts: list[pl.DataFrame] = []
-    available = set(lake_reader.list_partitions("etf_daily"))
+    available = set(lake_reader.list_partitions("etf_bars_nav_daily"))
     for yr in (before_date.year - 1, before_date.year):
         key = str(yr)
         if key not in available:
             continue
-        part = lake_reader.read_partition("etf_daily", key)
+        part = lake_reader.read_partition("etf_bars_nav_daily", key)
         if not part.is_empty() and {
             "instrument_id",
             "trade_date",
-            "fund_share",
+            "fund_shares",
         }.issubset(part.columns):
             filtered = part.filter(
                 (pl.col("trade_date") < before_date)
-                & pl.col("fund_share").is_not_null()
+                & pl.col("fund_shares").is_not_null()
             ).select(
                 pl.col("instrument_id").cast(pl.Int64),
                 pl.col("trade_date").cast(pl.Date).alias("_prior_share_date"),
-                pl.col("fund_share")
+                pl.col("fund_shares")
                 .cast(pl.Float64, strict=False)
                 .alias("_prior_share"),
             )
@@ -1876,12 +1884,12 @@ ETF_DAILY_COALESCE_COLUMNS: Final[tuple[str, ...]] = (
     "down_limit",
     "limit_rule",
     "limit_source",
-    "fund_adj",
+    "adj_factor",
     "unit_nav",
     "accum_nav",
     "nav_as_of_date",
     "nav_available_date",
-    "fund_share",
+    "fund_shares",
     "share_as_of_date",
 )
 
@@ -1904,7 +1912,7 @@ def _empty_share_rows() -> pl.DataFrame:
         schema={
             "ts_code": pl.String,
             "trade_date": pl.Date,
-            "fund_share": pl.Float64,
+            "fund_shares": pl.Float64,
             "share_as_of_date": pl.Date,
         }
     )
@@ -1964,15 +1972,15 @@ def _shape_fund_share_rows(raw: pl.DataFrame) -> pl.DataFrame:
             pl.col("ts_code").cast(pl.String),
             _date_expr("trade_date").alias("_day"),
             (pl.col("fd_share").cast(pl.Float64, strict=False) * 10_000.0).alias(
-                "fund_share"
+                "fund_shares"
             ),
         )
-        .drop_nulls(subset=["ts_code", "_day", "fund_share"])
+        .drop_nulls(subset=["ts_code", "_day", "fund_shares"])
         .unique(subset=["ts_code", "_day"], keep="last", maintain_order=True)
         .select(
             "ts_code",
             pl.col("_day").alias("trade_date"),
-            "fund_share",
+            "fund_shares",
             pl.col("_day").alias("share_as_of_date"),
         )
     )
@@ -2216,17 +2224,17 @@ def _load_existing_etf_overlap(
     lake_reader: LakePartitionReader | None,
     trade_dates: Sequence[date],
 ) -> pl.DataFrame:
-    """Load persisted ``etf_daily`` rows overlapping ``trade_dates`` across years."""
+    """Load persisted ``etf_bars_nav_daily`` rows overlapping ``trade_dates``."""
     if lake_reader is None or not trade_dates:
         return pl.DataFrame()
     target_days = sorted(set(trade_dates))
     years = sorted({str(d.year) for d in target_days})
-    available = set(lake_reader.list_partitions("etf_daily"))
+    available = set(lake_reader.list_partitions("etf_bars_nav_daily"))
     parts: list[pl.DataFrame] = []
     for yr in years:
         if yr not in available:
             continue
-        part = lake_reader.read_partition("etf_daily", yr)
+        part = lake_reader.read_partition("etf_bars_nav_daily", yr)
         if part.is_empty() or "trade_date" not in part.columns:
             continue
         matched = part.filter(pl.col("trade_date").is_in(target_days))
@@ -2250,10 +2258,10 @@ def _coalesce_etf_with_existing(
     old_clean = old_frame.unique(subset=pk, keep="last")
     joined = new_frame.join(old_clean, on=pk, how="full", coalesce=True, suffix="__old")
     meta_cols = (
-        "ts_code",
+        "ticker",
         "etf_category",
         "settlement_cycle",
-        "limit_pct",
+        "price_limit_rate",
         "adj_status",
         "source",
     )
@@ -2320,7 +2328,7 @@ def fetch_etf_daily_dates(
 ) -> pl.DataFrame:
     """Fetch ETF daily bars, adj (fail-closed), NAV, and shares with coalesce merge."""
     if not trade_dates:
-        return empty_lake_frame("etf_daily")
+        return empty_lake_frame("etf_bars_nav_daily")
     inst_df = _instrument_lookup_df(control_store, asset_class="etf").select(
         "ts_code",
         "instrument_id",
@@ -2330,7 +2338,7 @@ def fetch_etf_daily_dates(
         "nav_lag_days",
     )
     if inst_df.is_empty():
-        return empty_lake_frame("etf_daily")
+        return empty_lake_frame("etf_bars_nav_daily")
 
     bars_raw = _collect_daily_parts(
         client,
@@ -2339,7 +2347,7 @@ def fetch_etf_daily_dates(
         trade_dates,
     )
     if bars_raw.is_empty():
-        return empty_lake_frame("etf_daily")
+        return empty_lake_frame("etf_bars_nav_daily")
 
     bars_all = (
         bars_raw.with_columns(
@@ -2360,9 +2368,9 @@ def fetch_etf_daily_dates(
         select_exprs=(
             pl.col("ts_code").cast(pl.String),
             _date_expr("trade_date").alias("trade_date"),
-            pl.col("adj_factor").cast(pl.Float64, strict=False).alias("fund_adj"),
+            pl.col("adj_factor").cast(pl.Float64, strict=False).alias("adj_factor"),
         ),
-        fallback_exprs=(pl.lit(None, dtype=pl.Float64).alias("fund_adj"),),
+        fallback_exprs=(pl.lit(None, dtype=pl.Float64).alias("adj_factor"),),
     )
     etf_limit_dates = [d for d in trade_dates if d >= ETF_LIMIT_AVAILABLE_FROM]
     etf_lim_raw = (
@@ -2400,7 +2408,7 @@ def fetch_etf_daily_dates(
 
     joined = bars_all.join(inst_df, on="ts_code", how="inner")
     if joined.is_empty():
-        return empty_lake_frame("etf_daily")
+        return empty_lake_frame("etf_bars_nav_daily")
 
     old_overlap = (
         _load_existing_etf_overlap(lake_reader, trade_dates)
@@ -2417,12 +2425,14 @@ def fetch_etf_daily_dates(
     )
     assert_exchange_coverage(
         normalized,
-        dataset_key="etf_daily",
+        dataset_key="etf_bars_nav_daily",
         control_store=control_store,
         asset_class="etf",
         min_coverage=_ETF_EXCHANGE_COVERAGE_MIN_RATIO,
     )
-    _record_price_limit_divergences(control_store, "etf_daily", etf_divergences)
+    _record_price_limit_divergences(
+        control_store, "etf_bars_nav_daily", etf_divergences
+    )
     return normalized
 
 
@@ -2442,12 +2452,12 @@ def _load_prior_qdii_navs(
     if lake_reader is None:
         return empty
     parts: list[pl.DataFrame] = []
-    available = set(lake_reader.list_partitions("etf_daily"))
+    available = set(lake_reader.list_partitions("etf_bars_nav_daily"))
     for yr in (before_date.year - 1, before_date.year):
         key = str(yr)
         if key not in available:
             continue
-        part = lake_reader.read_partition("etf_daily", key)
+        part = lake_reader.read_partition("etf_bars_nav_daily", key)
         if not part.is_empty() and {
             "instrument_id",
             "trade_date",
@@ -2617,7 +2627,7 @@ def _normalize_etf_daily(
         with_avail.select(
             pl.col("instrument_id").cast(pl.Int64),
             pl.col("trade_date").cast(pl.Date),
-            pl.col("ts_code").cast(pl.String),
+            pl.col("ts_code").cast(pl.String).alias("ticker"),
             pl.col("etf_category").cast(pl.String).fill_null("broad_index"),
             _opt_float(with_avail, "open").alias("open"),
             _opt_float(with_avail, "high").alias("high"),
@@ -2626,17 +2636,20 @@ def _normalize_etf_daily(
             _opt_float(with_avail, "pre_close").alias("pre_close"),
             _opt_float(with_avail, "vol", 100.0).alias("volume"),
             _opt_float(with_avail, "amount", 1000.0).alias("amount"),
-            _opt_float(with_avail, "fund_adj").alias("fund_adj"),
+            _opt_float(with_avail, "adj_factor").alias("adj_factor"),
             pl.lit(ADJ_STATUS_OK, dtype=pl.String).alias("adj_status"),
             _opt_float(with_avail, "unit_nav").alias("unit_nav"),
             _opt_float(with_avail, "accum_nav").alias("accum_nav"),
             pl.col("nav_as_of_date").cast(pl.Date),
             pl.col("nav_available_date").cast(pl.Date),
             pl.col("_nav_lag_days").cast(pl.Int64).fill_null(0),
-            _opt_float(with_avail, "fund_share").alias("fund_share"),
+            _opt_float(with_avail, "fund_shares").alias("fund_shares"),
             pl.col("share_as_of_date").cast(pl.Date),
             pl.col("settlement_cycle").cast(pl.Int64).fill_null(1),
-            pl.col("limit_pct").cast(pl.Float64).fill_null(0.10),
+            pl.col("limit_pct")
+            .cast(pl.Float64)
+            .fill_null(0.10)
+            .alias("price_limit_rate"),
             _opt_float(with_avail, "up_limit").alias("up_limit"),
             _opt_float(with_avail, "down_limit").alias("down_limit"),
             pl.lit("tushare", dtype=pl.String).alias("source"),
@@ -2648,7 +2661,7 @@ def _normalize_etf_daily(
         )
         .sort(["instrument_id", "trade_date"])
     )
-    etf_div_ex = _load_dividend_ex_dates(lake_reader, "etf_dividend")
+    etf_div_ex = _load_dividend_ex_dates(lake_reader, "etf_dividend_events")
     base, divergences = apply_etf_price_limits(staged, dividend_ex_dates=etf_div_ex)
     if existing_overlap is not None and not existing_overlap.is_empty():
         base = _coalesce_etf_with_existing(
@@ -2771,7 +2784,7 @@ def _normalize_etf_daily(
     prev_share = (
         pl.when(is_first_in_batch)
         .then(pl.col("_prior_share"))
-        .otherwise(pl.col("fund_share").shift(1).over("instrument_id"))
+        .otherwise(pl.col("fund_shares").shift(1).over("instrument_id"))
     )
     prev_date = (
         pl.when(is_first_in_batch)
@@ -2794,11 +2807,11 @@ def _normalize_etf_daily(
     with_delta = (
         base.with_columns(
             pl.when(
-                pl.col("fund_share").is_not_null()
+                pl.col("fund_shares").is_not_null()
                 & prev_share.is_not_null()
                 & adjacent_ok
             )
-            .then(pl.col("fund_share") - prev_share)
+            .then(pl.col("fund_shares") - prev_share)
             .otherwise(None)
             .cast(pl.Float64)
             .alias("share_change_1d")
@@ -2828,7 +2841,7 @@ def _normalize_etf_daily(
         with_delta.select(
             "instrument_id",
             "trade_date",
-            "ts_code",
+            "ticker",
             "etf_category",
             "open",
             "high",
@@ -2837,7 +2850,7 @@ def _normalize_etf_daily(
             "pre_close",
             "volume",
             "amount",
-            "fund_adj",
+            "adj_factor",
             "adj_status",
             "unit_nav",
             "accum_nav",
@@ -2845,12 +2858,12 @@ def _normalize_etf_daily(
             "nav_available_date",
             "nav_premium_rate",
             "lagged_premium_rate",
-            "fund_share",
+            "fund_shares",
             "share_as_of_date",
             "share_change_1d",
             "est_net_flow_cny",
             "settlement_cycle",
-            "limit_pct",
+            "price_limit_rate",
             "up_limit",
             "down_limit",
             "limit_rule",
@@ -3005,8 +3018,8 @@ def fetch_sw_daily_and_valuation_range(
     )
     if not trade_dates:
         empty_pair = (
-            empty_lake_frame("index_daily"),
-            empty_lake_frame("index_valuation"),
+            empty_lake_frame("idx_bars_daily"),
+            empty_lake_frame("idx_valuation_daily"),
         )
         return empty_pair
 
@@ -3026,8 +3039,8 @@ def fetch_sw_daily_and_valuation_range(
     ]
     if not raw_parts:
         empty_pair = (
-            empty_lake_frame("index_daily"),
-            empty_lake_frame("index_valuation"),
+            empty_lake_frame("idx_bars_daily"),
+            empty_lake_frame("idx_valuation_daily"),
         )
         if isinstance(client, TushareClient):
             with _SW_CACHE_LOCK:
@@ -3036,7 +3049,10 @@ def fetch_sw_daily_and_valuation_range(
 
     merged = pl.concat(raw_parts, how="diagonal_relaxed")
     if not {"ts_code", "trade_date"}.issubset(merged.columns):
-        return empty_lake_frame("index_daily"), empty_lake_frame("index_valuation")
+        return (
+            empty_lake_frame("idx_bars_daily"),
+            empty_lake_frame("idx_valuation_daily"),
+        )
 
     level_map = _load_sw_level_market_map(client)
     close_expr = _opt_float(merged, "close")
@@ -3069,7 +3085,7 @@ def fetch_sw_daily_and_valuation_range(
             pre_close_expr.alias("pre_close"),
             _opt_float(merged, "vol", 100.0).alias("volume"),
             _opt_float(merged, "amount", 10_000.0).alias("amount"),
-            _opt_float(merged, pct_col, 0.01).alias("pct_change"),
+            _opt_float(merged, pct_col, 0.01).alias("change_rate"),
         )
         .drop_nulls(subset=["index_code", "trade_date"])
         .unique(subset=["index_code", "trade_date"], keep="last")
@@ -3078,13 +3094,13 @@ def fetch_sw_daily_and_valuation_range(
         merged.select(
             pl.col("ts_code").cast(pl.String).alias("index_code"),
             _date_expr("trade_date").alias("trade_date"),
-            _opt_float(merged, "total_mv", 10_000.0).alias("total_mv"),
-            _opt_float(merged, "float_mv", 10_000.0).alias("float_mv"),
+            _opt_float(merged, "total_mv", 10_000.0).alias("total_market_cap"),
+            _opt_float(merged, "float_mv", 10_000.0).alias("float_market_cap"),
             _opt_float(merged, "pe").alias("pe"),
             pl.lit(None, dtype=pl.Float64).alias("pe_ttm"),
             _opt_float(merged, "pb").alias("pb"),
             pl.lit(None, dtype=pl.Float64).alias("turnover_rate"),
-            pl.lit(None, dtype=pl.Float64).alias("turnover_rate_f"),
+            pl.lit(None, dtype=pl.Float64).alias("free_float_turnover_rate"),
         )
         .drop_nulls(subset=["index_code", "trade_date"])
         .unique(subset=["index_code", "trade_date"], keep="last")
@@ -3105,7 +3121,7 @@ def fetch_index_global_range(
 ) -> pl.DataFrame:
     """Fetch 20 official global benchmark indices via ``index_global`` (no HSCEI)."""
     if end_date < start_date:
-        return empty_lake_frame("index_daily")
+        return empty_lake_frame("idx_bars_daily")
     parts: list[pl.DataFrame] = []
     for code in index_codes:
         raw = _safe_query(
@@ -3121,7 +3137,7 @@ def fetch_index_global_range(
                 raw = raw.with_columns(pl.lit(code, dtype=pl.String).alias("ts_code"))
             parts.append(raw)
     if not parts:
-        return empty_lake_frame("index_daily")
+        return empty_lake_frame("idx_bars_daily")
     merged = pl.concat(parts, how="diagonal_relaxed")
     return _normalize_index_ohlc_envelope(
         merged.select(
@@ -3135,7 +3151,7 @@ def fetch_index_global_range(
             _opt_float(merged, "pre_close").alias("pre_close"),
             _opt_float(merged, "vol").alias("volume"),
             _opt_float(merged, "amount").alias("amount"),
-            _opt_float(merged, "pct_chg", 0.01).alias("pct_change"),
+            _opt_float(merged, "pct_chg", 0.01).alias("change_rate"),
         )
         .drop_nulls(subset=["index_code", "trade_date"])
         .unique(subset=["index_code", "trade_date"], keep="last")
@@ -3180,7 +3196,7 @@ def fetch_index_daily_range(
                 _opt_float(merged, "pre_close").alias("pre_close"),
                 _opt_float(merged, "vol", 100.0).alias("volume"),
                 _opt_float(merged, "amount", 1000.0).alias("amount"),
-                _opt_float(merged, "pct_chg", 0.01).alias("pct_change"),
+                _opt_float(merged, "pct_chg", 0.01).alias("change_rate"),
             )
             .drop_nulls(subset=["index_code", "trade_date"])
             .unique(subset=["index_code", "trade_date"], keep="last")
@@ -3203,7 +3219,7 @@ def fetch_index_daily_range(
         if not global_df.is_empty():
             output_frames.append(global_df)
     if not output_frames:
-        return empty_lake_frame("index_daily")
+        return empty_lake_frame("idx_bars_daily")
     if len(output_frames) == 1:
         return output_frames[0]
     return pl.concat(output_frames, how="diagonal_relaxed").unique(
@@ -3241,13 +3257,15 @@ def fetch_index_valuation_range(
             merged.select(
                 pl.col("ts_code").cast(pl.String).alias("index_code"),
                 _date_expr("trade_date").alias("trade_date"),
-                _opt_float(merged, "total_mv").alias("total_mv"),
-                _opt_float(merged, "float_mv").alias("float_mv"),
+                _opt_float(merged, "total_mv").alias("total_market_cap"),
+                _opt_float(merged, "float_mv").alias("float_market_cap"),
                 _opt_float(merged, "pe").alias("pe"),
                 _opt_float(merged, "pe_ttm").alias("pe_ttm"),
                 _opt_float(merged, "pb").alias("pb"),
                 _opt_float(merged, "turnover_rate", 0.01).alias("turnover_rate"),
-                _opt_float(merged, "turnover_rate_f", 0.01).alias("turnover_rate_f"),
+                _opt_float(merged, "turnover_rate_f", 0.01).alias(
+                    "free_float_turnover_rate"
+                ),
             )
             .drop_nulls(subset=["index_code", "trade_date"])
             .unique(subset=["index_code", "trade_date"], keep="last")
@@ -3262,7 +3280,7 @@ def fetch_index_valuation_range(
         if not sw_val_df.is_empty():
             output_frames.append(sw_val_df)
     if not output_frames:
-        return empty_lake_frame("index_valuation")
+        return empty_lake_frame("idx_valuation_daily")
     if len(output_frames) == 1:
         return output_frames[0]
     return pl.concat(output_frames, how="diagonal_relaxed").unique(
@@ -3296,11 +3314,11 @@ def fetch_index_futures_basis_range(
         prior_dominant_contracts=prior_dominant_contracts,
     )
     if raw.is_empty():
-        return empty_lake_frame("index_futures_basis")
+        return empty_lake_frame("fut_index_basis_daily")
     return raw.select(
         pl.col("trade_date").cast(pl.Date),
         pl.col("product").cast(pl.String),
-        pl.col("ts_code").cast(pl.String),
+        pl.col("ts_code").cast(pl.String).alias("ticker"),
         pl.col("dominant_contract").cast(pl.String),
         pl.col("spot_index_code").cast(pl.String),
         pl.col("futures_close").cast(pl.Float64),
@@ -3326,7 +3344,7 @@ _INCOME_VIP_FIELDS: Final[str] = (
 _BALANCESHEET_VIP_FIELDS: Final[str] = (
     "ts_code,ann_date,f_ann_date,end_date,report_type,update_flag,"
     "comp_type,end_type,total_share,total_assets,total_liab,"
-    "total_hldr_eqy_exc_min_int"
+    "total_hldr_eqy_exc_min_int,money_cap,total_cur_assets,total_cur_liab"
 )
 _CASHFLOW_VIP_FIELDS: Final[str] = (
     "ts_code,ann_date,f_ann_date,end_date,report_type,update_flag,"
@@ -3334,16 +3352,19 @@ _CASHFLOW_VIP_FIELDS: Final[str] = (
 )
 _FINANCIAL_RAW_NUMERIC_COLS: Final[tuple[str, ...]] = (
     "total_revenue",
-    "oper_cost",
-    "operate_profit",
-    "n_income",
+    "operating_cost",
+    "operating_profit",
+    "net_profit_parent",
     "basic_eps",
-    "rd_exp",
+    "rd_expense",
     "total_shares",
     "total_assets",
-    "total_liab",
-    "total_hldr_eqy_exc_min_int",
-    "n_cashflow_act",
+    "total_liabilities",
+    "parent_equity",
+    "cash_and_equivalents",
+    "total_current_assets",
+    "total_current_liabilities",
+    "operating_cash_flow",
     "capex",
     "free_cashflow",
 )
@@ -3357,14 +3378,14 @@ def _statement_frame(
 ) -> pl.DataFrame:
     exprs: list[pl.Expr] = [
         pl.col("ts_code").cast(pl.String),
-        _date_expr("end_date").alias("end_date"),
-        _date_expr("f_ann_date").alias("f_ann_date"),
+        _date_expr("end_date").alias("period_end_date"),
+        _date_expr("f_ann_date").alias("first_ann_date"),
         _date_expr("ann_date").alias("ann_date"),
         pl.lit(statement_type, dtype=pl.String).alias("statement_type"),
         _opt_int(raw, "report_type", 1).alias("report_type"),
         _opt_int(raw, "update_flag", 0).alias("update_flag"),
-        _opt_str(raw, "comp_type").alias("comp_type"),
-        _opt_str(raw, "end_type").alias("end_type"),
+        _opt_str(raw, "comp_type").alias("company_type"),
+        _opt_str(raw, "end_type").alias("period_type"),
     ]
     for col in _FINANCIAL_RAW_NUMERIC_COLS:
         src = value_map.get(col)
@@ -3412,7 +3433,7 @@ def _normalize_fina_indicator_parts(
             prepared,
             control_store=control_store,
             inst_df=inst_df,
-            dataset_key="equity_financial_raw",
+            dataset_key="fin_statements_pit",
         )
     return prepared.join(inst_df, on="ts_code", how="inner")
 
@@ -3447,20 +3468,23 @@ def fetch_equity_fina_indicator_year(
 
 _INCOME_VALUE_MAP: Final[dict[str, str]] = {
     "total_revenue": "total_revenue",
-    "oper_cost": "oper_cost",
-    "operate_profit": "operate_profit",
-    "n_income": "n_income_attr_p",
+    "operating_cost": "oper_cost",
+    "operating_profit": "operate_profit",
+    "net_profit_parent": "n_income_attr_p",
     "basic_eps": "basic_eps",
-    "rd_exp": "rd_exp",
+    "rd_expense": "rd_exp",
 }
 _BALANCESHEET_VALUE_MAP: Final[dict[str, str]] = {
     "total_shares": "total_share",
     "total_assets": "total_assets",
-    "total_liab": "total_liab",
-    "total_hldr_eqy_exc_min_int": "total_hldr_eqy_exc_min_int",
+    "total_liabilities": "total_liab",
+    "parent_equity": "total_hldr_eqy_exc_min_int",
+    "cash_and_equivalents": "money_cap",
+    "total_current_assets": "total_cur_assets",
+    "total_current_liabilities": "total_cur_liab",
 }
 _CASHFLOW_VALUE_MAP: Final[dict[str, str]] = {
-    "n_cashflow_act": "n_cashflow_act",
+    "operating_cash_flow": "n_cashflow_act",
     "capex": "c_pay_acq_const_fiolta",
     "free_cashflow": "free_cashflow",
 }
@@ -3504,7 +3528,7 @@ def fetch_equity_financial_raw_year(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("equity_financial_raw"), pl.DataFrame()
+        return empty_lake_frame("fin_statements_pit"), pl.DataFrame()
 
     quarters = (f"{year}0331", f"{year}0630", f"{year}0930", f"{year}1231")
     stmt_specs = (
@@ -3547,28 +3571,29 @@ def fetch_equity_financial_raw_year(
         fina_parts, inst_df, control_store=control_store
     )
     if not raw_parts:
-        return empty_lake_frame("equity_financial_raw"), fina_df
+        return empty_lake_frame("fin_statements_pit"), fina_df
 
     raw_joined = resolve_equity_instrument_ids(
         pl.concat(raw_parts, how="diagonal_relaxed")
         .with_columns(
-            pl.coalesce("f_ann_date", "ann_date").alias("f_ann_date"),
-            pl.coalesce("ann_date", "f_ann_date").alias("ann_date"),
+            pl.coalesce("first_ann_date", "ann_date").alias("first_ann_date"),
+            pl.coalesce("ann_date", "first_ann_date").alias("ann_date"),
         )
-        .drop_nulls(subset=["ts_code", "end_date", "f_ann_date"]),
+        .drop_nulls(subset=["ts_code", "period_end_date", "first_ann_date"]),
         control_store=control_store,
         inst_df=inst_df,
-        dataset_key="equity_financial_raw",
+        dataset_key="fin_statements_pit",
     )
     if raw_joined.is_empty():
-        return empty_lake_frame("equity_financial_raw"), fina_df
+        return empty_lake_frame("fin_statements_pit"), fina_df
+    raw_joined = raw_joined.rename({"ts_code": "ticker"})
 
     # Preserve distinct report_type (1/4/5) rows on the 5-column natural PK while
     # coalescing duplicate update_flag receipts (never filtering update_flag == 0).
     raw_df = deduplicate_financial_disclosures(
         raw_joined,
         control_store=control_store,
-        dataset_key="equity_financial_raw",
+        dataset_key="fin_statements_pit",
         include_statement_type=True,
         include_report_type=True,
     ).frame
@@ -3581,10 +3606,10 @@ def fetch_equity_financial_ttm_from_raw(
     fina_frames: Iterable[pl.DataFrame],
     control_store: StateControlStore,
 ) -> pl.DataFrame:
-    """Build causal PIT ``equity_financial_ttm`` from accumulated raw disclosures."""
+    """Build causal PIT ``fin_metrics_ttm`` from accumulated raw disclosures."""
     non_empty_raw = [f for f in raw_frames if not f.is_empty()]
     if not non_empty_raw:
-        return empty_lake_frame("equity_financial_ttm")
+        return empty_lake_frame("fin_metrics_ttm")
     raw_all = pl.concat(non_empty_raw, how="diagonal_relaxed")
     non_empty_fina = [f for f in fina_frames if not f.is_empty()]
     fina_all = (
@@ -3688,18 +3713,18 @@ def _fetch_disclosure_date_events(
     disc_shaped = disc_raw.select(
         pl.col("ts_code").cast(pl.String),
         pl.lit("disclosure", dtype=pl.String).alias("event_type"),
-        _date_expr("end_date").alias("end_date"),
+        _date_expr("end_date").alias("period_end_date"),
         ann_d_expr.alias("ann_date"),
         pl.lit(0, dtype=pl.Int64).alias("update_flag"),
         pl.lit(None, dtype=pl.String).alias("forecast_type"),
         pl.lit(None, dtype=pl.Date).alias("first_ann_date"),
-        pl.lit(None, dtype=pl.Float64).alias("p_change_min"),
-        pl.lit(None, dtype=pl.Float64).alias("p_change_max"),
+        pl.lit(None, dtype=pl.Float64).alias("net_profit_yoy_min"),
+        pl.lit(None, dtype=pl.Float64).alias("net_profit_yoy_max"),
         pl.lit(None, dtype=pl.Float64).alias("net_profit_min"),
         pl.lit(None, dtype=pl.Float64).alias("net_profit_max"),
-        pl.lit(None, dtype=pl.Float64).alias("last_parent_net"),
-        pl.lit(None, dtype=pl.Float64).alias("revenue"),
-        pl.lit(None, dtype=pl.Float64).alias("n_income"),
+        pl.lit(None, dtype=pl.Float64).alias("prior_year_net_profit_parent"),
+        pl.lit(None, dtype=pl.Float64).alias("total_revenue"),
+        pl.lit(None, dtype=pl.Float64).alias("net_profit_parent"),
         pl.lit(None, dtype=pl.Boolean).alias("is_audit"),
         pl.lit(None, dtype=pl.String).alias("audit_result"),
         pl.lit(None, dtype=pl.String).alias("audit_agency"),
@@ -3732,18 +3757,18 @@ def _fetch_audit_opinion_events(
     return audit.select(
         pl.col("ts_code").cast(pl.String),
         pl.lit("audit", dtype=pl.String).alias("event_type"),
-        _date_expr("end_date").alias("end_date"),
+        _date_expr("end_date").alias("period_end_date"),
         _date_expr("ann_date").alias("ann_date"),
         pl.lit(0, dtype=pl.Int64).alias("update_flag"),
         pl.lit(None, dtype=pl.String).alias("forecast_type"),
         pl.lit(None, dtype=pl.Date).alias("first_ann_date"),
-        pl.lit(None, dtype=pl.Float64).alias("p_change_min"),
-        pl.lit(None, dtype=pl.Float64).alias("p_change_max"),
+        pl.lit(None, dtype=pl.Float64).alias("net_profit_yoy_min"),
+        pl.lit(None, dtype=pl.Float64).alias("net_profit_yoy_max"),
         pl.lit(None, dtype=pl.Float64).alias("net_profit_min"),
         pl.lit(None, dtype=pl.Float64).alias("net_profit_max"),
-        pl.lit(None, dtype=pl.Float64).alias("last_parent_net"),
-        pl.lit(None, dtype=pl.Float64).alias("revenue"),
-        pl.lit(None, dtype=pl.Float64).alias("n_income"),
+        pl.lit(None, dtype=pl.Float64).alias("prior_year_net_profit_parent"),
+        pl.lit(None, dtype=pl.Float64).alias("total_revenue"),
+        pl.lit(None, dtype=pl.Float64).alias("net_profit_parent"),
         pl.lit(True, dtype=pl.Boolean).alias("is_audit"),
         _opt_str(audit, "audit_result").alias("audit_result"),
         _opt_str(audit, "audit_agency").alias("audit_agency"),
@@ -3767,7 +3792,7 @@ def fetch_equity_earnings_events_range(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("equity_earnings_events")
+        return empty_lake_frame("fin_earnings_events")
     parts: list[pl.DataFrame] = []
     fc = _query_range_with_bisection(
         client,
@@ -3783,18 +3808,20 @@ def fetch_equity_earnings_events_range(
             fc.select(
                 pl.col("ts_code").cast(pl.String),
                 pl.lit("forecast", dtype=pl.String).alias("event_type"),
-                _date_expr("end_date").alias("end_date"),
+                _date_expr("end_date").alias("period_end_date"),
                 _date_expr("ann_date").alias("ann_date"),
                 _opt_int(fc, "update_flag", 0).alias("update_flag"),
                 _opt_str(fc, "type").alias("forecast_type"),
                 _opt_date(fc, "first_ann_date").alias("first_ann_date"),
-                _opt_float(fc, "p_change_min", 0.01).alias("p_change_min"),
-                _opt_float(fc, "p_change_max", 0.01).alias("p_change_max"),
+                _opt_float(fc, "p_change_min", 0.01).alias("net_profit_yoy_min"),
+                _opt_float(fc, "p_change_max", 0.01).alias("net_profit_yoy_max"),
                 _opt_float(fc, "net_profit_min", 10_000.0).alias("net_profit_min"),
                 _opt_float(fc, "net_profit_max", 10_000.0).alias("net_profit_max"),
-                _opt_float(fc, "last_parent_net", 10_000.0).alias("last_parent_net"),
-                pl.lit(None, dtype=pl.Float64).alias("revenue"),
-                pl.lit(None, dtype=pl.Float64).alias("n_income"),
+                _opt_float(fc, "last_parent_net", 10_000.0).alias(
+                    "prior_year_net_profit_parent"
+                ),
+                pl.lit(None, dtype=pl.Float64).alias("total_revenue"),
+                pl.lit(None, dtype=pl.Float64).alias("net_profit_parent"),
                 pl.lit(None, dtype=pl.Boolean).alias("is_audit"),
                 pl.lit(None, dtype=pl.String).alias("audit_result"),
                 pl.lit(None, dtype=pl.String).alias("audit_agency"),
@@ -3821,18 +3848,18 @@ def fetch_equity_earnings_events_range(
             ex.select(
                 pl.col("ts_code").cast(pl.String),
                 pl.lit("express", dtype=pl.String).alias("event_type"),
-                _date_expr("end_date").alias("end_date"),
+                _date_expr("end_date").alias("period_end_date"),
                 _date_expr("ann_date").alias("ann_date"),
                 _opt_int(ex, "update_flag", 0).alias("update_flag"),
                 pl.lit(None, dtype=pl.String).alias("forecast_type"),
                 pl.lit(None, dtype=pl.Date).alias("first_ann_date"),
-                pl.lit(None, dtype=pl.Float64).alias("p_change_min"),
-                pl.lit(None, dtype=pl.Float64).alias("p_change_max"),
+                pl.lit(None, dtype=pl.Float64).alias("net_profit_yoy_min"),
+                pl.lit(None, dtype=pl.Float64).alias("net_profit_yoy_max"),
                 pl.lit(None, dtype=pl.Float64).alias("net_profit_min"),
                 pl.lit(None, dtype=pl.Float64).alias("net_profit_max"),
-                pl.lit(None, dtype=pl.Float64).alias("last_parent_net"),
-                _opt_float(ex, "revenue").alias("revenue"),
-                n_inc_expr.alias("n_income"),
+                pl.lit(None, dtype=pl.Float64).alias("prior_year_net_profit_parent"),
+                _opt_float(ex, "revenue").alias("total_revenue"),
+                n_inc_expr.alias("net_profit_parent"),
                 _opt_bool(ex, "is_audit").alias("is_audit"),
                 pl.lit(None, dtype=pl.String).alias("audit_result"),
                 pl.lit(None, dtype=pl.String).alias("audit_agency"),
@@ -3855,16 +3882,25 @@ def fetch_equity_earnings_events_range(
     if disc_part is not None:
         parts.append(disc_part)
     if not parts:
-        return empty_lake_frame("equity_earnings_events")
-    return resolve_equity_instrument_ids(
+        return empty_lake_frame("fin_earnings_events")
+    resolved = resolve_equity_instrument_ids(
         pl.concat(parts, how="diagonal_relaxed").drop_nulls(
-            subset=["ts_code", "end_date", "ann_date"]
+            subset=["ts_code", "period_end_date", "ann_date"]
         ),
         control_store=control_store,
         inst_df=inst_df,
-        dataset_key="equity_earnings_events",
-    ).unique(
-        subset=["instrument_id", "event_type", "end_date", "ann_date", "update_flag"],
+        dataset_key="fin_earnings_events",
+    )
+    if resolved.is_empty():
+        return empty_lake_frame("fin_earnings_events")
+    return resolved.rename({"ts_code": "ticker"}).unique(
+        subset=[
+            "instrument_id",
+            "event_type",
+            "period_end_date",
+            "ann_date",
+            "update_flag",
+        ],
         keep="last",
     )
 
@@ -3883,7 +3919,7 @@ def fetch_smart_limit_list_dates(
 
     IMPORTANT (``local-214`` D3):
     - Tushare ``limit_list_d`` excludes ST stocks; authoritative limit-hit
-      status for all stocks (including ST) lives in ``equity_daily.is_limit_*``.
+      status for all stocks (including ST) lives in ``eq_bars_daily.is_limit_*``.
     - Rows with null or unknown ``limit`` (outside ``{"U", "D", "Z"}``) are
       NEVER fabricated as ``"U"`` — they are dropped and recorded as an L3
       ``LIMIT_LIST_INVALID_TYPE_DROPPED`` DQ anomaly.
@@ -3892,7 +3928,7 @@ def fetch_smart_limit_list_dates(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty() or not trade_dates:
-        return empty_lake_frame("smart_limit_list")
+        return empty_lake_frame("eq_limit_hit_daily")
     raw = _collect_daily_parts(
         client,
         "limit_list_d",
@@ -3902,11 +3938,11 @@ def fetch_smart_limit_list_dates(
         trade_dates,
         options=_DailyCollectOptions(
             control_store=control_store,
-            dataset_key="smart_limit_list",
+            dataset_key="eq_limit_hit_daily",
         ),
     )
     if raw.is_empty():
-        return empty_lake_frame("smart_limit_list")
+        return empty_lake_frame("eq_limit_hit_daily")
     merged = resolve_equity_instrument_ids(
         raw.with_columns(
             pl.col("ts_code").cast(pl.String),
@@ -3914,10 +3950,10 @@ def fetch_smart_limit_list_dates(
         ).drop_nulls(subset=["ts_code", "trade_date"]),
         control_store=control_store,
         inst_df=inst_df,
-        dataset_key="smart_limit_list",
+        dataset_key="eq_limit_hit_daily",
     )
     if merged.is_empty():
-        return empty_lake_frame("smart_limit_list")
+        return empty_lake_frame("eq_limit_hit_daily")
 
     limit_col = (
         pl.col("limit").cast(pl.String).str.strip_chars().str.to_uppercase()
@@ -3929,12 +3965,12 @@ def fetch_smart_limit_list_dates(
     invalid_count = with_limit.filter(~valid_mask).height
     if invalid_count > 0:
         _LOGGER.warning(
-            "Dropping %d smart_limit_list row(s) with null/unknown limit_type",
+            "Dropping %d eq_limit_hit_daily row(s) with null/unknown limit_type",
             invalid_count,
         )
         control_store.record_dq_anomaly(
             DQAnomalyInput(
-                dataset_key="smart_limit_list",
+                dataset_key="eq_limit_hit_daily",
                 trade_date=max(trade_dates),
                 severity="L3_DEGRADE_WITH_BADGE",
                 rule_code="LIMIT_LIST_INVALID_TYPE_DROPPED",
@@ -3947,23 +3983,23 @@ def fetch_smart_limit_list_dates(
         )
     cleaned = with_limit.filter(valid_mask)
     if cleaned.is_empty():
-        return empty_lake_frame("smart_limit_list")
+        return empty_lake_frame("eq_limit_hit_daily")
     projected = cleaned.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
-        pl.col("ts_code").cast(pl.String),
+        pl.col("ts_code").cast(pl.String).alias("ticker"),
         pl.col("_limit_type").cast(pl.String).alias("limit_type"),
         _opt_float(cleaned, "close").alias("close"),
-        _opt_float(cleaned, "pct_chg", 0.01).alias("pct_change"),
+        _opt_float(cleaned, "pct_chg", 0.01).alias("change_rate"),
         _opt_float(cleaned, "amount").alias("amount"),
-        _opt_float(cleaned, "limit_amount").alias("limit_amount"),
-        _opt_float(cleaned, "fd_amount").alias("fd_amount"),
-        _opt_str(cleaned, "first_time").alias("first_time"),
-        _opt_str(cleaned, "last_time").alias("last_time"),
+        _opt_float(cleaned, "limit_amount").alias("limit_turnover_amount"),
+        _opt_float(cleaned, "fd_amount").alias("seal_order_amount"),
+        _opt_str(cleaned, "first_time").alias("first_seal_time"),
+        _opt_str(cleaned, "last_time").alias("last_seal_time"),
         pl.col("open_times").cast(pl.Int64, strict=False)
         if "open_times" in cleaned.columns
         else pl.lit(None, dtype=pl.Int64).alias("open_times"),
-        _opt_str(cleaned, "up_stat").alias("up_stat"),
+        _opt_str(cleaned, "up_stat").alias("limit_streak_stat"),
         pl.col("limit_times").cast(pl.Int64, strict=False)
         if "limit_times" in cleaned.columns
         else pl.lit(None, dtype=pl.Int64).alias("limit_times"),
@@ -3975,12 +4011,12 @@ def fetch_smart_limit_list_dates(
     ghost_count = projected.filter(~positive_close).height
     if ghost_count > 0:
         _LOGGER.info(
-            "Dropping %d smart_limit_list suspended placeholder row(s) with close <= 0",
+            "Dropping %d eq_limit_hit_daily placeholder row(s) with close <= 0",
             ghost_count,
         )
     filtered = projected.filter(positive_close)
     if filtered.is_empty():
-        return empty_lake_frame("smart_limit_list")
+        return empty_lake_frame("eq_limit_hit_daily")
     return filtered.unique(
         subset=["instrument_id", "trade_date", "limit_type"], keep="last"
     )
@@ -4015,33 +4051,34 @@ def _weekly_snapshot_dates(
     return keep
 
 
-def _fetch_pledge_stat_rows(
+def fetch_corp_equity_pledge_weekly_dates(
     *,
     client: TushareClient,
     control_store: StateControlStore,
-    inst_df: pl.DataFrame,
     trade_dates: Sequence[date],
 ) -> pl.DataFrame:
-    """Fetch weekly ``pledge_stat`` disclosures (permission-degradable auxiliary)."""
-    if not trade_dates:
-        return empty_lake_frame("smart_pledge_margin")
+    """Fetch weekly ``pledge_stat`` disclosures into ``corp_equity_pledge_weekly``."""
+    inst_df = _instrument_lookup_df(control_store).select("ts_code", "instrument_id")
+    if inst_df.is_empty() or not trade_dates:
+        return empty_lake_frame("corp_equity_pledge_weekly")
+    snapshot_dates = _weekly_snapshot_dates(control_store, trade_dates)
+    if not snapshot_dates:
+        return empty_lake_frame("corp_equity_pledge_weekly")
     raw_all = _collect_daily_parts(
         client,
         "pledge_stat",
         "ts_code,end_date,pledge_count,unrest_pledge,rest_pledge,"
         + "pledge_ratio,total_share",
-        sorted(set(trade_dates)),
+        sorted(set(snapshot_dates)),
         options=_DailyCollectOptions(
             date_param="end_date",
             auxiliary_permission_degradable=True,
             control_store=control_store,
-            dataset_key="smart_pledge_margin",
+            dataset_key="corp_equity_pledge_weekly",
         ),
     )
-    if raw_all.is_empty():
-        return empty_lake_frame("smart_pledge_margin")
-    if not {"ts_code", "end_date"}.issubset(raw_all.columns):
-        return empty_lake_frame("smart_pledge_margin")
+    if raw_all.is_empty() or not {"ts_code", "end_date"}.issubset(raw_all.columns):
+        return empty_lake_frame("corp_equity_pledge_weekly")
     merged = resolve_equity_instrument_ids(
         raw_all.with_columns(
             pl.col("ts_code").cast(pl.String),
@@ -4049,51 +4086,43 @@ def _fetch_pledge_stat_rows(
         ).drop_nulls(subset=["ts_code", "trade_date"]),
         control_store=control_store,
         inst_df=inst_df,
-        dataset_key="smart_pledge_margin",
+        dataset_key="corp_equity_pledge_weekly",
     )
     if merged.is_empty():
-        return empty_lake_frame("smart_pledge_margin")
-    # Tushare pledge_stat.pledge_ratio is in percentage points (0..100);
-    # canonical Lake v2 unit is decimal fraction (0..1) per local-213 T1.6.
+        return empty_lake_frame("corp_equity_pledge_weekly")
     raw_ratio = _opt_float(merged, "pledge_ratio", 0.01)
     return merged.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
-        pl.col("ts_code").cast(pl.String),
-        pl.lit("pledge", dtype=pl.String).alias("record_type"),
-        pl.lit(None, dtype=pl.Float64).alias("margin_buy_balance"),
-        pl.lit(None, dtype=pl.Float64).alias("short_sell_balance"),
-        pl.lit(None, dtype=pl.Float64).alias("margin_buy_amount"),
-        pl.lit(None, dtype=pl.Float64).alias("margin_repay_amount"),
-        pl.lit(None, dtype=pl.Float64).alias("short_sell_volume"),
-        pl.lit(None, dtype=pl.Float64).alias("short_sell_balance_shares"),
-        pl.lit(None, dtype=pl.Float64).alias("total_margin_short_balance"),
-        raw_ratio.alias("pledge_ratio"),
+        pl.col("ts_code").cast(pl.String).alias("ticker"),
         _opt_int(merged, "pledge_count").alias("pledge_count"),
         _opt_float(merged, "unrest_pledge", 10_000.0).alias(
             "unrestricted_pledged_shares"
         ),
         _opt_float(merged, "rest_pledge", 10_000.0).alias("restricted_pledged_shares"),
         _opt_float(merged, "total_share", 10_000.0).alias("total_shares"),
-    ).unique(subset=["instrument_id", "trade_date", "record_type"], keep="last")
+        raw_ratio.alias("pledge_ratio"),
+    ).unique(subset=["instrument_id", "trade_date"], keep="last")
 
 
-def _fetch_margin_secs_rows(
+def _fetch_margin_secs_eligible_keys(
     *,
     client: TushareClient,
     control_store: StateControlStore,
     inst_df: pl.DataFrame,
     trade_dates: Sequence[date],
 ) -> pl.DataFrame:
-    """
-    Fetch pre-open ``margin_secs`` PIT eligible pool (``local-214`` D2.4).
-
-    Published before market open on ``trade_date``; stored in
-    ``smart_pledge_margin`` with ``record_type="margin_eligible"`` and visible
-    from ``PRE_OPEN(trade_date)``.
-    """
+    """Fetch ``margin_secs`` PIT pool keyed by ``(instrument_id, trade_date)``."""
+    empty = pl.DataFrame(
+        schema={
+            "instrument_id": pl.Int64,
+            "trade_date": pl.Date,
+            "ticker": pl.String,
+            "is_margin_eligible": pl.Boolean,
+        }
+    )
     if not trade_dates:
-        return empty_lake_frame("smart_pledge_margin")
+        return empty
     raw = _collect_daily_parts(
         client,
         "margin_secs",
@@ -4102,11 +4131,11 @@ def _fetch_margin_secs_rows(
         options=_DailyCollectOptions(
             auxiliary_permission_degradable=True,
             control_store=control_store,
-            dataset_key="smart_pledge_margin",
+            dataset_key="eq_margin_daily",
         ),
     )
     if raw.is_empty() or not {"ts_code", "trade_date"}.issubset(raw.columns):
-        return empty_lake_frame("smart_pledge_margin")
+        return empty
     merged = resolve_equity_instrument_ids(
         raw.with_columns(
             pl.col("ts_code").cast(pl.String),
@@ -4114,42 +4143,31 @@ def _fetch_margin_secs_rows(
         ).drop_nulls(subset=["ts_code", "trade_date"]),
         control_store=control_store,
         inst_df=inst_df,
-        dataset_key="smart_pledge_margin",
+        dataset_key="eq_margin_daily",
     )
     if merged.is_empty():
-        return empty_lake_frame("smart_pledge_margin")
+        return empty
     return merged.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
-        pl.col("ts_code").cast(pl.String),
-        pl.lit("margin_eligible", dtype=pl.String).alias("record_type"),
-        pl.lit(None, dtype=pl.Float64).alias("margin_buy_balance"),
-        pl.lit(None, dtype=pl.Float64).alias("short_sell_balance"),
-        pl.lit(None, dtype=pl.Float64).alias("margin_buy_amount"),
-        pl.lit(None, dtype=pl.Float64).alias("margin_repay_amount"),
-        pl.lit(None, dtype=pl.Float64).alias("short_sell_volume"),
-        pl.lit(None, dtype=pl.Float64).alias("short_sell_balance_shares"),
-        pl.lit(None, dtype=pl.Float64).alias("total_margin_short_balance"),
-        pl.lit(None, dtype=pl.Float64).alias("pledge_ratio"),
-        pl.lit(None, dtype=pl.Int64).alias("pledge_count"),
-        pl.lit(None, dtype=pl.Float64).alias("unrestricted_pledged_shares"),
-        pl.lit(None, dtype=pl.Float64).alias("restricted_pledged_shares"),
-        pl.lit(None, dtype=pl.Float64).alias("total_shares"),
-    ).unique(subset=["instrument_id", "trade_date", "record_type"], keep="last")
+        pl.col("ts_code").cast(pl.String).alias("ticker"),
+        pl.lit(True, dtype=pl.Boolean).alias("is_margin_eligible"),
+    ).unique(subset=["instrument_id", "trade_date"], keep="last")
 
 
-def fetch_smart_pledge_margin_dates(
+def fetch_eq_margin_daily_dates(
     *,
     client: TushareClient,
     control_store: StateControlStore,
     trade_dates: Sequence[date],
     margin_secs_dates: Sequence[date] = (),
 ) -> pl.DataFrame:
-    """Fetch ``margin_detail``, ``pledge_stat``, and optional ``margin_secs``."""
+    """Fetch ``margin_detail`` + optional ``margin_secs`` into ``eq_margin_daily``."""
     inst_df = _instrument_lookup_df(control_store).select("ts_code", "instrument_id")
     if inst_df.is_empty() or (not trade_dates and not margin_secs_dates):
-        return empty_lake_frame("smart_pledge_margin")
-    frames: list[pl.DataFrame] = []
+        return empty_lake_frame("eq_margin_daily")
+
+    margin_df = empty_lake_frame("eq_margin_daily")
     if trade_dates:
         raw = _collect_daily_parts(
             client,
@@ -4158,7 +4176,7 @@ def fetch_smart_pledge_margin_dates(
             trade_dates,
             options=_DailyCollectOptions(
                 control_store=control_store,
-                dataset_key="smart_pledge_margin",
+                dataset_key="eq_margin_daily",
             ),
         )
         if not raw.is_empty():
@@ -4169,57 +4187,73 @@ def fetch_smart_pledge_margin_dates(
                 ).drop_nulls(subset=["ts_code", "trade_date"]),
                 control_store=control_store,
                 inst_df=inst_df,
-                dataset_key="smart_pledge_margin",
+                dataset_key="eq_margin_daily",
             )
             if not merged.is_empty():
-                frames.append(
-                    merged.select(
-                        pl.col("instrument_id").cast(pl.Int64),
-                        pl.col("trade_date").cast(pl.Date),
-                        pl.col("ts_code").cast(pl.String),
-                        pl.lit("margin", dtype=pl.String).alias("record_type"),
-                        _opt_float(merged, "rzye").alias("margin_buy_balance"),
-                        _opt_float(merged, "rqye").alias("short_sell_balance"),
-                        _opt_float(merged, "rzmre").alias("margin_buy_amount"),
-                        _opt_float(merged, "rzche").alias("margin_repay_amount"),
-                        _opt_float(merged, "rqmcl").alias("short_sell_volume"),
-                        _opt_float(merged, "rqyl").alias("short_sell_balance_shares"),
-                        _opt_float(merged, "rzrqye").alias(
-                            "total_margin_short_balance"
-                        ),
-                        pl.lit(None, dtype=pl.Float64).alias("pledge_ratio"),
-                        pl.lit(None, dtype=pl.Int64).alias("pledge_count"),
-                        pl.lit(None, dtype=pl.Float64).alias(
-                            "unrestricted_pledged_shares"
-                        ),
-                        pl.lit(None, dtype=pl.Float64).alias(
-                            "restricted_pledged_shares"
-                        ),
-                        pl.lit(None, dtype=pl.Float64).alias("total_shares"),
-                    )
-                )
-        pledge_rows = _fetch_pledge_stat_rows(
-            client=client,
-            control_store=control_store,
-            inst_df=inst_df,
-            trade_dates=_weekly_snapshot_dates(control_store, trade_dates),
-        )
-        if not pledge_rows.is_empty():
-            frames.append(pledge_rows)
-    if margin_secs_dates:
-        secs_rows = _fetch_margin_secs_rows(
+                margin_df = merged.select(
+                    pl.col("instrument_id").cast(pl.Int64),
+                    pl.col("trade_date").cast(pl.Date),
+                    pl.col("ts_code").cast(pl.String).alias("ticker"),
+                    _opt_float(merged, "rzye").alias("margin_buy_balance"),
+                    _opt_float(merged, "rzmre").alias("margin_buy_amount"),
+                    _opt_float(merged, "rzche").alias("margin_repay_amount"),
+                    _opt_float(merged, "rqye").alias("short_sell_balance"),
+                    _opt_float(merged, "rqmcl").alias("short_sell_volume"),
+                    _opt_float(merged, "rqyl").alias("short_sell_balance_shares"),
+                    _opt_float(merged, "rzrqye").alias("total_margin_short_balance"),
+                    pl.lit(None, dtype=pl.Boolean).alias("is_margin_eligible"),
+                ).unique(subset=["instrument_id", "trade_date"], keep="last")
+
+    secs_df = (
+        _fetch_margin_secs_eligible_keys(
             client=client,
             control_store=control_store,
             inst_df=inst_df,
             trade_dates=margin_secs_dates,
         )
-        if not secs_rows.is_empty():
-            frames.append(secs_rows)
-    if not frames:
-        return empty_lake_frame("smart_pledge_margin")
-    return pl.concat(frames, how="diagonal_relaxed").unique(
-        subset=["instrument_id", "trade_date", "record_type"], keep="last"
+        if margin_secs_dates
+        else pl.DataFrame()
     )
+    if margin_df.is_empty() and secs_df.is_empty():
+        return empty_lake_frame("eq_margin_daily")
+    if secs_df.is_empty():
+        return margin_df
+    if margin_df.is_empty():
+        return secs_df.select(
+            pl.col("instrument_id").cast(pl.Int64),
+            pl.col("trade_date").cast(pl.Date),
+            pl.col("ticker").cast(pl.String),
+            pl.lit(None, dtype=pl.Float64).alias("margin_buy_balance"),
+            pl.lit(None, dtype=pl.Float64).alias("margin_buy_amount"),
+            pl.lit(None, dtype=pl.Float64).alias("margin_repay_amount"),
+            pl.lit(None, dtype=pl.Float64).alias("short_sell_balance"),
+            pl.lit(None, dtype=pl.Float64).alias("short_sell_volume"),
+            pl.lit(None, dtype=pl.Float64).alias("short_sell_balance_shares"),
+            pl.lit(None, dtype=pl.Float64).alias("total_margin_short_balance"),
+            pl.col("is_margin_eligible").cast(pl.Boolean),
+        )
+    joined = margin_df.join(
+        secs_df,
+        on=["instrument_id", "trade_date"],
+        how="full",
+        coalesce=True,
+        suffix="__secs",
+    )
+    return joined.select(
+        pl.col("instrument_id").cast(pl.Int64),
+        pl.col("trade_date").cast(pl.Date),
+        pl.coalesce([pl.col("ticker"), pl.col("ticker__secs")]).alias("ticker"),
+        pl.col("margin_buy_balance").cast(pl.Float64),
+        pl.col("margin_buy_amount").cast(pl.Float64),
+        pl.col("margin_repay_amount").cast(pl.Float64),
+        pl.col("short_sell_balance").cast(pl.Float64),
+        pl.col("short_sell_volume").cast(pl.Float64),
+        pl.col("short_sell_balance_shares").cast(pl.Float64),
+        pl.col("total_margin_short_balance").cast(pl.Float64),
+        pl.coalesce(
+            [pl.col("is_margin_eligible__secs"), pl.col("is_margin_eligible")]
+        ).alias("is_margin_eligible"),
+    ).unique(subset=["instrument_id", "trade_date"], keep="last")
 
 
 _SHARE_FLOAT_BISECT_THRESHOLD: Final[int] = 5500
@@ -4272,7 +4306,7 @@ def _fetch_share_float_window_bisect(
         )
         control_store.record_dq_anomaly(
             DQAnomalyInput(
-                dataset_key="smart_share_float",
+                dataset_key="corp_share_unlock_events",
                 trade_date=win_start,
                 severity="L3_DEGRADE_WITH_BADGE",
                 rule_code="SHARE_FLOAT_SINGLE_DAY_CAP_WARNING",
@@ -4371,7 +4405,7 @@ def fetch_smart_share_float_range(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty() or end_date < start_date:
-        return empty_lake_frame("smart_share_float")
+        return empty_lake_frame("corp_share_unlock_events")
     raw = _collect_share_float_raw(
         client=client,
         control_store=control_store,
@@ -4381,60 +4415,60 @@ def fetch_smart_share_float_range(
         chunk_days=chunk_days,
     )
     if raw.is_empty():
-        return empty_lake_frame("smart_share_float")
+        return empty_lake_frame("corp_share_unlock_events")
     merged = resolve_equity_instrument_ids(
         raw.with_columns(
             pl.col("ts_code").cast(pl.String),
             _date_expr("ann_date").alias("ann_date"),
-            _date_expr("float_date").alias("float_date"),
-        ).drop_nulls(subset=["ts_code", "ann_date", "float_date"]),
+            _date_expr("float_date").alias("unlock_date"),
+        ).drop_nulls(subset=["ts_code", "ann_date", "unlock_date"]),
         control_store=control_store,
         inst_df=inst_df,
-        dataset_key="smart_share_float",
+        dataset_key="corp_share_unlock_events",
     )
     if max_ann_date is not None and not merged.is_empty():
         merged = merged.filter(pl.col("ann_date") <= max_ann_date)
     if merged.is_empty():
-        return empty_lake_frame("smart_share_float")
+        return empty_lake_frame("corp_share_unlock_events")
     shaped = merged.select(
         pl.col("instrument_id").cast(pl.Int64),
-        pl.col("ts_code").cast(pl.String),
+        pl.col("ts_code").cast(pl.String).alias("ticker"),
         pl.col("ann_date").cast(pl.Date),
-        pl.col("float_date").cast(pl.Date),
-        _opt_float(merged, "float_share", 10_000.0).alias("float_share"),
-        _opt_float(merged, "float_ratio", 0.01).alias("float_ratio"),
+        pl.col("unlock_date").cast(pl.Date),
+        _opt_float(merged, "float_share", 10_000.0).alias("unlock_shares"),
+        _opt_float(merged, "float_ratio", 0.01).alias("unlock_share_ratio"),
         _opt_str(merged, "holder_name", "").alias("holder_name"),
         _opt_str(merged, "share_type", "").alias("share_type"),
     )
     pk_cols = [
         "instrument_id",
-        "ts_code",
+        "ticker",
         "ann_date",
-        "float_date",
+        "unlock_date",
         "holder_name",
         "share_type",
     ]
     return (
         shaped.group_by(pk_cols, maintain_order=True)
         .agg(
-            pl.when(pl.col("float_share").is_not_null().any())
-            .then(pl.col("float_share").sum())
+            pl.when(pl.col("unlock_shares").is_not_null().any())
+            .then(pl.col("unlock_shares").sum())
             .otherwise(None)
             .cast(pl.Float64)
-            .alias("float_share"),
-            pl.when(pl.col("float_ratio").is_not_null().any())
-            .then(pl.col("float_ratio").sum())
+            .alias("unlock_shares"),
+            pl.when(pl.col("unlock_share_ratio").is_not_null().any())
+            .then(pl.col("unlock_share_ratio").sum())
             .otherwise(None)
             .cast(pl.Float64)
-            .alias("float_ratio"),
+            .alias("unlock_share_ratio"),
         )
         .select(
             "instrument_id",
-            "ts_code",
+            "ticker",
             "ann_date",
-            "float_date",
-            "float_share",
-            "float_ratio",
+            "unlock_date",
+            "unlock_shares",
+            "unlock_share_ratio",
             "holder_name",
             "share_type",
         )
@@ -4455,13 +4489,14 @@ def fetch_smart_repurchase_range(
     - Requests ``high_limit`` and ``low_limit`` alongside ``end_date``/``exp_date``.
     - Quarantines rows with upstream-corrupted future ``ann_date > end_date``,
       recording an L2/L3 ``REPURCHASE_FUTURE_ANN_DATE`` DQ anomaly.
-    - Deduplicates on ``(instrument_id, ann_date, proc, end_date, exp_date)``.
+    - Deduplicates on
+      ``(instrument_id, ann_date, stage, cutoff_date, expiration_date)``.
     """
     inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("smart_repurchase")
+        return empty_lake_frame("corp_repurchase_events")
     raw = _query_range_with_bisection(
         client,
         "repurchase",
@@ -4471,30 +4506,30 @@ def fetch_smart_repurchase_range(
         propagate_permission=True,
     )
     if raw.is_empty():
-        return empty_lake_frame("smart_repurchase")
+        return empty_lake_frame("corp_repurchase_events")
     merged = resolve_equity_instrument_ids(
         raw.with_columns(
             pl.col("ts_code").cast(pl.String),
             _date_expr("ann_date").alias("ann_date"),
-            _date_expr("end_date").alias("end_date"),
-            _date_expr("exp_date").alias("exp_date"),
+            _date_expr("end_date").alias("cutoff_date"),
+            _date_expr("exp_date").alias("expiration_date"),
         ).drop_nulls(subset=["ts_code", "ann_date"]),
         control_store=control_store,
         inst_df=inst_df,
-        dataset_key="smart_repurchase",
+        dataset_key="corp_repurchase_events",
     )
     if merged.is_empty():
-        return empty_lake_frame("smart_repurchase")
+        return empty_lake_frame("corp_repurchase_events")
     future_rows = merged.filter(pl.col("ann_date") > end_date)
     if not future_rows.is_empty():
         _LOGGER.warning(
-            "Quarantining %d smart_repurchase row(s) with future ann_date > %s",
+            "Quarantining %d corp_repurchase_events row(s) with future ann_date > %s",
             future_rows.height,
             end_date.isoformat(),
         )
         control_store.record_dq_anomaly(
             DQAnomalyInput(
-                dataset_key="smart_repurchase",
+                dataset_key="corp_repurchase_events",
                 trade_date=end_date,
                 severity="L2_QUARANTINE_ROW",
                 rule_code="REPURCHASE_FUTURE_ANN_DATE",
@@ -4507,20 +4542,26 @@ def fetch_smart_repurchase_range(
         )
         merged = merged.filter(pl.col("ann_date") <= end_date)
     if merged.is_empty():
-        return empty_lake_frame("smart_repurchase")
+        return empty_lake_frame("corp_repurchase_events")
     return merged.select(
         pl.col("instrument_id").cast(pl.Int64),
-        pl.col("ts_code").cast(pl.String),
+        pl.col("ts_code").cast(pl.String).alias("ticker"),
         pl.col("ann_date").cast(pl.Date),
-        pl.col("end_date").cast(pl.Date),
-        pl.col("exp_date").cast(pl.Date),
-        _opt_str(merged, "proc", "").alias("proc"),
-        _opt_float(merged, "vol").alias("vol"),
+        pl.col("cutoff_date").cast(pl.Date),
+        pl.col("expiration_date").cast(pl.Date),
+        _opt_str(merged, "proc", "").alias("stage"),
+        _opt_float(merged, "vol").alias("repurchased_shares"),
         _opt_float(merged, "amount").alias("amount"),
-        _opt_float(merged, "high_limit").alias("high_limit"),
-        _opt_float(merged, "low_limit").alias("low_limit"),
+        _opt_float(merged, "high_limit").alias("max_price_limit"),
+        _opt_float(merged, "low_limit").alias("min_price_limit"),
     ).unique(
-        subset=["instrument_id", "ann_date", "proc", "end_date", "exp_date"],
+        subset=[
+            "instrument_id",
+            "ann_date",
+            "stage",
+            "cutoff_date",
+            "expiration_date",
+        ],
         keep="last",
     )
 
@@ -4555,18 +4596,18 @@ def _shape_ref_dividend(
       exact 10-column PK duplicates.
     """
     if raw.is_empty():
-        return empty_lake_frame("ref_dividend")
+        return empty_lake_frame("corp_dividend_events")
     working = raw
     if control_store is not None:
         working, _ = _normalize_ts_codes_with_aliases(
             working,
             control_store=control_store,
             inst_df=inst_df,
-            dataset_key="ref_dividend",
+            dataset_key="corp_dividend_events",
         )
     opt_date_cols = (
         ("imp_ann_date", "imp_ann_date"),
-        ("end_date", "end_date"),
+        ("period_end_date", "end_date"),
         ("base_date", "base_date"),
         ("record_date", "record_date"),
         ("pay_date", "pay_date"),
@@ -4590,25 +4631,25 @@ def _shape_ref_dividend(
         .join(inst_df, on="ts_code", how="inner")
     )
     if merged.is_empty():
-        return empty_lake_frame("ref_dividend")
+        return empty_lake_frame("corp_dividend_events")
     shaped = attach_dividend_terms_hash(
         merged.select(
             pl.col("instrument_id").cast(pl.Int64),
-            pl.col("ts_code").cast(pl.String),
+            pl.col("ts_code").cast(pl.String).alias("ticker"),
             pl.col("ann_date").cast(pl.Date),
             pl.col("imp_ann_date").cast(pl.Date),
             pl.col("ex_date").cast(pl.Date),
-            pl.col("end_date").cast(pl.Date),
+            pl.col("period_end_date").cast(pl.Date),
             pl.col("base_date").cast(pl.Date),
             pl.col("record_date").cast(pl.Date),
             pl.col("pay_date").cast(pl.Date),
-            _opt_float(merged, "cash_div_tax").alias("cash_div_tax"),
-            _opt_float(merged, "stk_div").alias("stk_div"),
-            _opt_float(merged, "stk_bo_rate").alias("stk_bo_rate"),
-            _opt_float(merged, "stk_co_rate").alias("stk_co_rate"),
-            _opt_float(merged, "base_share", 10_000.0).alias("base_share"),
+            _opt_float(merged, "cash_div_tax").alias("cash_div_per_share_pretax"),
+            _opt_float(merged, "stk_div").alias("stock_div_per_share"),
+            _opt_float(merged, "stk_bo_rate").alias("bonus_share_ratio"),
+            _opt_float(merged, "stk_co_rate").alias("transfer_share_ratio"),
+            _opt_float(merged, "base_share", 10_000.0).alias("base_shares"),
             pl.col("share_listing_date").cast(pl.Date),
-            _opt_str(merged, "div_proc", "").alias("div_proc"),
+            _opt_str(merged, "div_proc", "").alias("stage"),
             _opt_str(merged, "update_flag").alias("update_flag"),
         )
     )
@@ -4618,9 +4659,9 @@ def _shape_ref_dividend(
             "ann_date",
             "imp_ann_date",
             "ex_date",
-            "end_date",
+            "period_end_date",
             "base_date",
-            "div_proc",
+            "stage",
             "terms_hash",
         ],
         keep="last",
@@ -4642,7 +4683,9 @@ def ref_dividend_window_start(
     """
     rolling_start = target_date - timedelta(days=_DIVIDEND_IMP_LOOKBACK_DAYS - 1)
     last_success_target: date | None = None
-    for run in control_store.list_ingestion_runs(dataset_key="ref_dividend", limit=50):
+    for run in control_store.list_ingestion_runs(
+        dataset_key="corp_dividend_events", limit=50
+    ):
         if (
             run.status in {"success", "degraded"}
             and run.target_date is not None
@@ -4676,7 +4719,7 @@ def fetch_ref_dividend_range(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("ref_dividend")
+        return empty_lake_frame("corp_dividend_events")
     window_start = (
         target_date - timedelta(days=_DIVIDEND_IMP_LOOKBACK_DAYS - 1)
         if since is None
@@ -4719,7 +4762,7 @@ def fetch_ref_dividend_history(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("ref_dividend")
+        return empty_lake_frame("corp_dividend_events")
     days = control_store.list_trading_days(start_date, end_date)
     if not days:
         raise LookupError(
@@ -4788,7 +4831,7 @@ def fetch_ref_industry_member(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("ref_industry_member")
+        return empty_lake_frame("ref_industry_membership_intervals")
     parts: list[pl.DataFrame] = []
     for flag in ("Y", "N"):
         page = client.query(
@@ -4801,7 +4844,7 @@ def fetch_ref_industry_member(
                 page = page.with_columns(pl.lit(flag, dtype=pl.String).alias("is_new"))
             parts.append(page)
     if not parts:
-        return empty_lake_frame("ref_industry_member")
+        return empty_lake_frame("ref_industry_membership_intervals")
     raw = pl.concat(parts, how="diagonal_relaxed")
     merged = resolve_equity_instrument_ids(
         raw.with_columns(
@@ -4811,10 +4854,10 @@ def fetch_ref_industry_member(
         ).drop_nulls(subset=["ts_code", "effective_from"]),
         control_store=control_store,
         inst_df=inst_df,
-        dataset_key="ref_industry_member",
+        dataset_key="ref_industry_membership_intervals",
     )
     if merged.is_empty():
-        return empty_lake_frame("ref_industry_member")
+        return empty_lake_frame("ref_industry_membership_intervals")
     l1_code = _opt_str(merged, "l1_code", "UNKNOWN")
     l1_name = _opt_str(merged, "l1_name", "未分类")
     l2_code = _opt_str(merged, "l2_code")
@@ -4839,7 +4882,7 @@ def fetch_ref_industry_member(
     )
     shaped = merged.select(
         pl.col("instrument_id").cast(pl.Int64),
-        pl.col("ts_code").cast(pl.String),
+        pl.col("ts_code").cast(pl.String).alias("ticker"),
         l1_code.alias("industry_code"),
         l1_name.alias("industry_name"),
         l1_code.alias("l1_code"),
@@ -4868,6 +4911,22 @@ def fetch_ref_industry_member(
     return _normalize_industry_half_open_boundaries(deduped)
 
 
+def _shape_ths_sector_moneyflow_frame(raw: pl.DataFrame) -> pl.DataFrame:
+    if raw.is_empty():
+        return empty_lake_frame("idx_ths_sector_moneyflow_daily")
+    return raw.select(
+        pl.col("trade_date").cast(pl.Date),
+        _opt_str(raw, "ts_code").alias("sector_code"),
+        _opt_str(raw, "industry").alias("sector_name"),
+        _opt_str(raw, "lead_stock").alias("lead_stock"),
+        _opt_float(raw, "pct_change").alias("change_rate"),
+        _opt_int(raw, "company_num").alias("constituent_count"),
+        _opt_float(raw, "net_buy_amount").alias("net_buy_amount"),
+        _opt_float(raw, "net_sell_amount").alias("net_sell_amount"),
+        _opt_float(raw, "net_amount").alias("net_amount"),
+    ).drop_nulls(subset=["trade_date", "sector_code"])
+
+
 def fetch_smart_industry_flow_day(
     *,
     settings: DataSourceSettings,
@@ -4876,7 +4935,8 @@ def fetch_smart_industry_flow_day(
 ) -> pl.DataFrame:
     """Fetch daily THS industry capital flow."""
     adapter = SmartMoneyV2TushareAdapter(settings=settings, _client=client)
-    return adapter.fetch_industry_flow_ths(trade_date=target_date.strftime("%Y%m%d"))
+    raw = adapter.fetch_industry_flow_ths(trade_date=target_date.strftime("%Y%m%d"))
+    return _shape_ths_sector_moneyflow_frame(raw)
 
 
 def fetch_smart_industry_flow_dates(
@@ -4887,7 +4947,7 @@ def fetch_smart_industry_flow_dates(
 ) -> pl.DataFrame:
     """Fetch THS industry capital flow across ``trade_dates`` via 2-way fan-out."""
     if not trade_dates:
-        return empty_lake_frame("smart_industry_flow")
+        return empty_lake_frame("idx_ths_sector_moneyflow_daily")
     parts = [
         part
         for part in _query_each(
@@ -4900,9 +4960,9 @@ def fetch_smart_industry_flow_dates(
         if not part.is_empty()
     ]
     if not parts:
-        return empty_lake_frame("smart_industry_flow")
+        return empty_lake_frame("idx_ths_sector_moneyflow_daily")
     return pl.concat(parts, how="diagonal_relaxed").unique(
-        subset=["ts_code", "trade_date"], keep="last"
+        subset=["sector_code", "trade_date"], keep="last"
     )
 
 
@@ -4928,6 +4988,25 @@ def _filter_required_columns(
     return cleaned, frame.height - cleaned.height
 
 
+def _normalize_trade_direction_expr(df: pl.DataFrame) -> pl.Expr:
+    src_col = (
+        "trade_direction"
+        if "trade_direction" in df.columns
+        else ("in_de" if "in_de" in df.columns else None)
+    )
+    if src_col is None:
+        return pl.lit(None, dtype=pl.String).alias("trade_direction")
+    norm = pl.col(src_col).cast(pl.String).str.strip_chars().str.to_uppercase()
+    return (
+        pl.when(norm.is_in(["IN", "INCREASE"]))
+        .then(pl.lit("increase", dtype=pl.String))
+        .when(norm.is_in(["DE", "DECREASE"]))
+        .then(pl.lit("decrease", dtype=pl.String))
+        .otherwise(None)
+        .alias("trade_direction")
+    )
+
+
 def _clean_smart_holder_frame(
     joined: pl.DataFrame,
     *,
@@ -4935,18 +5014,35 @@ def _clean_smart_holder_frame(
     control_store: StateControlStore,
     target_date: date,
 ) -> pl.DataFrame:
-    if dataset_key == "smart_holder_trade":
+    if dataset_key == "corp_insider_trade_events":
+        shaped = joined.select(
+            pl.col("instrument_id").cast(pl.Int64),
+            pl.col("ts_code").cast(pl.String).alias("ticker"),
+            pl.col("ann_date").cast(pl.Date),
+            _opt_str(joined, "holder_name").alias("holder_name"),
+            _opt_str(joined, "holder_type").alias("holder_type"),
+            _normalize_trade_direction_expr(joined),
+            _opt_float(joined, "change_vol").alias("change_shares"),
+            _opt_float(joined, "change_ratio").alias("change_ratio"),
+            _opt_float(joined, "after_share").alias("post_trade_shares"),
+            _opt_float(joined, "after_ratio").alias("post_trade_holding_ratio"),
+            _opt_float(joined, "avg_price").alias("avg_price"),
+            _opt_float(joined, "total_share").alias("total_shares"),
+            _opt_date(joined, "begin_date").alias("begin_date"),
+            _opt_date(joined, "close_date").alias("close_date"),
+            _opt_str(joined, "cur_stage").alias("disclosure_stage"),
+        )
         required_pk = (
             "instrument_id",
             "ann_date",
             "holder_name",
-            "in_de",
+            "trade_direction",
             "close_date",
         )
-        cleaned, dropped_count = _filter_required_columns(joined, required_pk)
+        cleaned, dropped_count = _filter_required_columns(shaped, required_pk)
         if dropped_count > 0:
             _LOGGER.warning(
-                "Dropped %d smart_holder_trade rows missing required PK columns %s",
+                "Dropped %d corp_insider_trade_events rows missing PK columns %s",
                 dropped_count,
                 required_pk,
             )
@@ -4957,8 +5053,8 @@ def _clean_smart_holder_frame(
                     severity="L3_DEGRADE_WITH_BADGE",
                     rule_code="HOLDER_TRADE_MISSING_PK_DROPPED",
                     reason=(
-                        f"Dropped {dropped_count} smart_holder_trade rows missing "
-                        f"required primary key fields {required_pk}"
+                        f"Dropped {dropped_count} corp_insider_trade_events rows "
+                        f"missing required primary key fields {required_pk}"
                     ),
                 )
             )
@@ -4967,7 +5063,7 @@ def _clean_smart_holder_frame(
         # Only drop verbatim full-row duplicates (same-page upstream echoes);
         # never collapse distinct events on a narrower key.
         return cleaned.unique(maintain_order=True)
-    if dataset_key == "smart_holder_number":
+    if dataset_key == "corp_holder_count_events":
         required_cols = ("instrument_id", "ann_date", "end_date", "holder_num")
         cleaned, dropped_count = _filter_required_columns(
             joined, required_cols, finite_cols=("holder_num",)
@@ -4975,7 +5071,7 @@ def _clean_smart_holder_frame(
         if dropped_count > 0:
             drop_ratio = dropped_count / joined.height
             _LOGGER.warning(
-                "Dropped %d/%d (%.2f%%) smart_holder_number rows missing %s",
+                "Dropped %d/%d (%.2f%%) corp_holder_count_events rows missing %s",
                 dropped_count,
                 joined.height,
                 drop_ratio * 100.0,
@@ -4990,15 +5086,25 @@ def _clean_smart_holder_frame(
                         rule_code="HOLDER_NUMBER_EXCESSIVE_NULL_DROPPED",
                         reason=(
                             f"Dropped {dropped_count}/{joined.height} "
-                            f"({drop_ratio:.1%}) smart_holder_number rows missing "
+                            f"({drop_ratio:.1%}) corp_holder_count_events rows missing "
                             f"required columns {required_cols}"
                         ),
                     )
                 )
         if cleaned.is_empty():
             return empty_lake_frame(dataset_key)
-        return cleaned.unique(
-            subset=["instrument_id", "ann_date", "end_date"],
+        return cleaned.select(
+            pl.col("instrument_id").cast(pl.Int64),
+            pl.col("ts_code").cast(pl.String).alias("ticker"),
+            pl.col("ann_date").cast(pl.Date),
+            pl.col("end_date").cast(pl.Date).alias("record_date"),
+            pl.col("holder_num")
+            .cast(pl.Float64)
+            .round(0)
+            .cast(pl.Int64)
+            .alias("holder_count"),
+        ).unique(
+            subset=["instrument_id", "ann_date", "record_date"],
             keep="last",
             maintain_order=True,
         )
@@ -5015,7 +5121,9 @@ def fetch_smart_holder_window(
     lookback_days: int = 7,
 ) -> pl.DataFrame:
     """Fetch holder number or holder trade disclosures over a short lookback window."""
-    dataset_key = "smart_holder_number" if kind == "number" else "smart_holder_trade"
+    dataset_key = (
+        "corp_holder_count_events" if kind == "number" else "corp_insider_trade_events"
+    )
     adapter = SmartMoneyV2TushareAdapter(settings=settings, _client=client)
     win_start = target_date - timedelta(days=lookback_days)
     api_name = "stk_holdernumber" if kind == "number" else "stk_holdertrade"

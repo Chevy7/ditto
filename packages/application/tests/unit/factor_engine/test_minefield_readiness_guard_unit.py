@@ -55,12 +55,12 @@ def _setup_lake(
     lake_root = tmp_path / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
     writer.write_partition(
-        "equity_daily",
+        "eq_bars_daily",
         pl.DataFrame(
             {
                 "instrument_id": [1],
                 "trade_date": [date(2026, 5, 11)],
-                "ts_code": ["600001.SH"],
+                "ticker": ["600001.SH"],
                 "board": ["main"],
                 "open": [10.0],
                 "high": [10.5],
@@ -102,7 +102,7 @@ def test_minefield_guard_raises_strict_and_degrades_in_signal_mode(
     mask_cfg = TradableMaskConfig(exclude_recent_holder_reduce_30d=True)
 
     # Strict mode: smart_holder_trade has 0 rows / no watermark -> DatasetNotReadyError
-    with pytest.raises(DatasetNotReadyError, match="smart_holder_trade"):
+    with pytest.raises(DatasetNotReadyError, match="corp_insider_trade_events"):
         builder.build_panel(
             PanelBuildRequest(
                 clock=clock,
@@ -123,7 +123,7 @@ def test_minefield_guard_raises_strict_and_degrades_in_signal_mode(
             degraded_datasets_out=degraded,
         )
     )
-    assert "smart_holder_trade" in degraded
+    assert "corp_insider_trade_events" in degraded
     assert "has_recent_holder_reduce_30d" not in panel.columns
 
 
@@ -133,24 +133,24 @@ def test_minefield_guard_fails_closed_when_watermark_failed_despite_stale_parque
     store, query, writer = _setup_lake(tmp_path)
     # Write a non-empty stale historical row to smart_holder_trade
     writer.write_partition(
-        "smart_holder_trade",
+        "corp_insider_trade_events",
         pl.DataFrame(
             {
                 "instrument_id": [1],
-                "ts_code": ["600001.SH"],
+                "ticker": ["600001.SH"],
                 "ann_date": [date(2026, 3, 1)],
                 "holder_name": ["旧股东"],
                 "holder_type": ["C"],
-                "in_de": ["DE"],
-                "change_vol": [1000.0],
+                "trade_direction": ["decrease"],
+                "change_shares": [1000.0],
                 "change_ratio": [0.001],
-                "after_share": [10000.0],
-                "after_ratio": [0.01],
+                "post_trade_shares": [10000.0],
+                "post_trade_holding_ratio": [0.01],
                 "avg_price": [10.0],
-                "total_share": [1_000_000.0],
+                "total_shares": [1_000_000.0],
                 "begin_date": [date(2026, 2, 1)],
                 "close_date": [date(2026, 2, 20)],
-                "trade_stage": ["actual"],
+                "disclosure_stage": ["实施完成"],
             }
         ),
         partition_key="all",
@@ -159,7 +159,7 @@ def test_minefield_guard_fails_closed_when_watermark_failed_despite_stale_parque
     store.record_ingestion_run(
         IngestionRunInput(
             wave="wave3",
-            dataset_key="smart_holder_trade",
+            dataset_key="corp_insider_trade_events",
             status="failed",
             update_watermark_status="failed",
             error_message="upstream timeout",
@@ -169,7 +169,7 @@ def test_minefield_guard_fails_closed_when_watermark_failed_despite_stale_parque
     clock = QueryClock.post_close(date(2026, 5, 11))
     mask_cfg = TradableMaskConfig(exclude_recent_holder_reduce_30d=True)
 
-    with pytest.raises(DatasetNotReadyError, match="smart_holder_trade"):
+    with pytest.raises(DatasetNotReadyError, match="corp_insider_trade_events"):
         builder.build_panel(
             PanelBuildRequest(
                 clock=clock,
@@ -189,5 +189,5 @@ def test_minefield_guard_fails_closed_when_watermark_failed_despite_stale_parque
             degraded_datasets_out=degraded,
         )
     )
-    assert "smart_holder_trade" in degraded
+    assert "corp_insider_trade_events" in degraded
     assert "has_recent_holder_reduce_30d" not in panel.columns

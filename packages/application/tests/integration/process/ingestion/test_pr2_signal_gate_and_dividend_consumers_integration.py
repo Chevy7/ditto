@@ -96,7 +96,7 @@ def _equity_daily_frame(day: date) -> pl.DataFrame:
     return pl.DataFrame(
         {
             "instrument_id": [1],
-            "ts_code": ["000001.SZ"],
+            "ticker": ["000001.SZ"],
             "trade_date": [day],
             "board": ["main"],
             "open": [10.0],
@@ -125,13 +125,13 @@ def _limit_list_frame(day: date) -> pl.DataFrame:
     return pl.DataFrame(
         {
             "instrument_id": [1],
-            "ts_code": ["000001.SZ"],
+            "ticker": ["000001.SZ"],
             "trade_date": [day],
             "limit_type": ["U"],
             "close": [11.0],
-            "pct_change": [10.0],
+            "change_rate": [10.0],
             "amount": [100000.0],
-            "limit_amount": [50000.0],
+            "limit_turnover_amount": [50000.0],
             "open_times": [0],
             "limit_times": [1],
         }
@@ -142,7 +142,7 @@ def _etf_daily_frame(day: date) -> pl.DataFrame:
     return pl.DataFrame(
         {
             "instrument_id": [2],
-            "ts_code": ["510300.SH"],
+            "ticker": ["510300.SH"],
             "trade_date": [day],
             "etf_category": ["broad_index"],
             "open": [4.0],
@@ -152,7 +152,7 @@ def _etf_daily_frame(day: date) -> pl.DataFrame:
             "pre_close": [4.0],
             "volume": [10000.0],
             "amount": [40500.0],
-            "fund_adj": [1.0],
+            "adj_factor": [1.0],
             "adj_status": ["OK"],
             "unit_nav": [4.04],
             "accum_nav": [4.04],
@@ -160,12 +160,12 @@ def _etf_daily_frame(day: date) -> pl.DataFrame:
             "nav_available_date": [day],
             "nav_premium_rate": [0.002],
             "lagged_premium_rate": [0.001],
-            "fund_share": [1_000_000.0],
+            "fund_shares": [1_000_000.0],
             "share_as_of_date": [day],
             "share_change_1d": [0.0],
             "est_net_flow_cny": [0.0],
             "settlement_cycle": [1],
-            "limit_pct": [0.1],
+            "price_limit_rate": [0.1],
             "source": ["tushare"],
         }
     )
@@ -184,7 +184,7 @@ def test_b20_empty_master_and_open_day_zero_rows_never_succeed(
     empty_limit = pl.DataFrame(
         schema={
             "instrument_id": pl.Int64,
-            "ts_code": pl.String,
+            "ticker": pl.String,
             "trade_date": pl.Date,
         }
     )
@@ -193,10 +193,10 @@ def test_b20_empty_master_and_open_day_zero_rows_never_succeed(
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={
-            "smart_limit_list": lambda d: WaveTaskPayload(
+            "eq_limit_hit_daily": lambda d: WaveTaskPayload(
                 frame=empty_limit, partition_key=str(d.year), source="tushare"
             ),
-            "smart_pledge_margin": lambda d: WaveTaskPayload(
+            "eq_margin_daily": lambda d: WaveTaskPayload(
                 frame=empty_limit, partition_key=str(d.year), source="tushare"
             ),
         },
@@ -204,7 +204,7 @@ def test_b20_empty_master_and_open_day_zero_rows_never_succeed(
 
     # 1. Empty instrument_master -> empty_suspect (empty_instrument_master)
     r1 = scheduler.run_single_dataset(
-        "smart_limit_list", target_date=date(2026, 6, 5), wave="wave2"
+        "eq_limit_hit_daily", target_date=date(2026, 6, 5), wave="wave2"
     )
     assert r1.status == "empty_suspect"
     assert r1.error_message is not None
@@ -213,7 +213,7 @@ def test_b20_empty_master_and_open_day_zero_rows_never_succeed(
     # 2. Seed instrument_master -> still empty_suspect on open trading day!
     _seed_stock(store, 1, "000001.SZ")
     r2 = scheduler.run_single_dataset(
-        "smart_pledge_margin", target_date=date(2026, 6, 5), wave="wave4"
+        "eq_margin_daily", target_date=date(2026, 6, 5), wave="wave4"
     )
     assert r2.status == "empty_suspect"
     assert r2.error_message is not None
@@ -227,7 +227,8 @@ def test_cross_wave_tier1_blocks_tier2_degrades_wave3_recovers_wave4_never_trigg
     """PR-2 A1: Tier 1 blocks, Tier 2 degrades+alerts, W3 recovers, W4 never."""
     # Verify smart_limit_list is not permission-degradable & wave flags match.
     assert (
-        LAKE_DATASET_SPECS["smart_limit_list"].auxiliary_permission_degradable is False
+        LAKE_DATASET_SPECS["eq_limit_hit_daily"].auxiliary_permission_degradable
+        is False
     )
     assert WAVE_DEFINITIONS["wave2"].triggers_eod_signal is True
     assert WAVE_DEFINITIONS["wave3"].can_recover_eod_signal is True
@@ -277,18 +278,18 @@ def test_cross_wave_tier1_blocks_tier2_degrades_wave3_recovers_wave4_never_trigg
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={
-            "equity_daily": lambda d: WaveTaskPayload(
+            "eq_bars_daily": lambda d: WaveTaskPayload(
                 frame=_equity_daily_frame(d),
                 partition_key=str(d.year),
                 source="tushare",
             ),
-            "etf_daily": _etf_handler,
-            "smart_limit_list": lambda d: WaveTaskPayload(
+            "etf_bars_nav_daily": _etf_handler,
+            "eq_limit_hit_daily": lambda d: WaveTaskPayload(
                 frame=_limit_list_frame(d),
                 partition_key=str(d.year),
                 source="tushare",
             ),
-            "ref_dividend": _ref_div_handler,
+            "corp_dividend_events": _ref_div_handler,
         },
         on_eod_signal_ready=lambda d, *, degraded_datasets=(): signals_emitted.append(
             (d, degraded_datasets)
@@ -301,13 +302,13 @@ def test_cross_wave_tier1_blocks_tier2_degrades_wave3_recovers_wave4_never_trigg
 
     # 1. Wave 1: equity_daily succeeds, etf_daily (Tier 1) FAILS.
     w1 = scheduler.run_wave("wave1", target_date=target)
-    assert "etf_daily" in w1.failed_datasets
+    assert "etf_bars_nav_daily" in w1.failed_datasets
 
     # 2. Wave 2: smart_limit_list succeeds, ref_dividend (Tier 2) fails.
     # Because Wave 1 Tier 1 etf_daily failed, Wave 2 MUST block EOD signal!
     w2 = scheduler.run_wave("wave2", target_date=target)
     assert w2.triggered_downstream_signal is False
-    assert "etf_daily" in w2.blocked_tier1_datasets
+    assert "etf_bars_nav_daily" in w2.blocked_tier1_datasets
     assert signals_emitted == []
 
     # 3. Wave 3: etf_daily recovers! Tier 1 is now all ready, while Tier 2 ref_dividend
@@ -316,12 +317,12 @@ def test_cross_wave_tier1_blocks_tier2_degrades_wave3_recovers_wave4_never_trigg
     w3 = scheduler.run_wave("wave3", target_date=target)
     assert w3.triggered_downstream_signal is True
     assert w3.blocked_tier1_datasets == ()
-    assert "ref_dividend" in w3.degraded_signal_datasets
+    assert "corp_dividend_events" in w3.degraded_signal_datasets
     assert len(signals_emitted) == 1
     assert signals_emitted[0][0] == target
-    assert "ref_dividend" in signals_emitted[0][1]
+    assert "corp_dividend_events" in signals_emitted[0][1]
     assert len(tier2_alerts) == 1
-    assert "ref_dividend" in tier2_alerts[0][1]
+    assert "corp_dividend_events" in tier2_alerts[0][1]
     anomalies = store.list_dq_anomalies(dataset_key="eod_signal", limit=10)
     assert any(a.rule_code == "EOD_SIGNAL_TIER2_DEGRADED" for a in anomalies)
 
@@ -367,7 +368,7 @@ def test_active_strategy_dsl_dependency_promotes_dataset_to_tier1_and_persists_d
         updated_at=now,
     )
     deps = extract_strategy_dsl_datasets([spec])
-    assert {"equity_moneyflow", "smart_pledge_margin"}.issubset(deps)
+    assert {"eq_moneyflow_daily", "corp_equity_pledge_weekly"}.issubset(deps)
 
     # Verify EodSignalPackageV3 persists and round-trips degraded_datasets in SQLite.
     pool = SQLitePool(str(tmp_path / "workstation.sqlite"))
@@ -395,12 +396,12 @@ def test_active_strategy_dsl_dependency_promotes_dataset_to_tier1_and_persists_d
                 reference_price=10.2,
             ),
         ),
-        degraded_datasets=("ref_dividend",),
+        degraded_datasets=("corp_dividend_events",),
     )
     sig_store.save_package(pkg)
     loaded = sig_store.list_by_date(date(2026, 6, 5))
     assert len(loaded) == 1
-    assert loaded[0].degraded_datasets == ("ref_dividend",)
+    assert loaded[0].degraded_datasets == ("corp_dividend_events",)
 
 
 @pytest.mark.integration
@@ -419,7 +420,7 @@ def test_wave1_master_refresh_hook_and_weekly_reconcile_isolation(
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={
-            "equity_daily": lambda d: WaveTaskPayload(
+            "eq_bars_daily": lambda d: WaveTaskPayload(
                 frame=_equity_daily_frame(d), partition_key=str(d.year)
             )
         },
@@ -437,7 +438,7 @@ def test_wave1_master_refresh_hook_and_weekly_reconcile_isolation(
     # 2. Seed master -> failing refresh records DQ anomaly and continues Wave 1!
     _seed_stock(store, 1, "000001.SZ")
     cont = abort_sched.run_wave("wave1", target_date=date(2026, 6, 5))
-    assert "equity_daily" not in cont.failed_datasets
+    assert "eq_bars_daily" not in cont.failed_datasets
     anomalies = store.list_dq_anomalies(dataset_key="instrument_master", limit=10)
     assert any(a.rule_code == "MASTER_REFRESH_FAILED" for a in anomalies)
 
@@ -479,11 +480,11 @@ def test_d7_unified_dividend_consumers_and_raw_annotated_inspection(
 
     # Seed stage row + China Shenhua 2017-07-10 component+total (0.46, 2.51, 2.97).
     writer.write_partition(
-        "ref_dividend",
+        "corp_dividend_events",
         pl.DataFrame(
             {
                 "instrument_id": [601088] * 4,
-                "ts_code": ["601088.SH"] * 4,
+                "ticker": ["601088.SH"] * 4,
                 "ann_date": [
                     date(2017, 3, 18),
                     date(2017, 7, 3),
@@ -497,12 +498,12 @@ def test_d7_unified_dividend_consumers_and_raw_annotated_inspection(
                     date(2017, 7, 3),
                 ],
                 "ex_date": [date(2017, 7, 10)] * 4,
-                "end_date": [date(2016, 12, 31)] * 4,
+                "period_end_date": [date(2016, 12, 31)] * 4,
                 "record_date": [date(2017, 7, 7)] * 4,
                 "pay_date": [date(2017, 7, 10)] * 4,
-                "cash_div_tax": [0.46, 0.46, 2.51, 2.97],
-                "stk_div": [0.0] * 4,
-                "div_proc": ["预案", "实施", "实施", "实施"],
+                "cash_div_per_share_pretax": [0.46, 0.46, 2.51, 2.97],
+                "stock_div_per_share": [0.0] * 4,
+                "stage": ["预案", "实施", "实施", "实施"],
             }
         ),
         partition_key="all",
@@ -645,13 +646,13 @@ def test_correctness_wave4_preopen_etf_refresh_cannot_bypass_tier1_eod_gate(
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={
-            "equity_daily": lambda d: WaveTaskPayload(
+            "eq_bars_daily": lambda d: WaveTaskPayload(
                 frame=_equity_daily_frame(d), partition_key=str(d.year)
             ),
-            "etf_daily": lambda d: WaveTaskPayload(
+            "etf_bars_nav_daily": lambda d: WaveTaskPayload(
                 frame=_etf_daily_frame(d), partition_key=str(d.year)
             ),
-            "smart_limit_list": lambda d: WaveTaskPayload(
+            "eq_limit_hit_daily": lambda d: WaveTaskPayload(
                 frame=_limit_list_frame(d), partition_key=str(d.year)
             ),
         },
@@ -664,12 +665,12 @@ def test_correctness_wave4_preopen_etf_refresh_cannot_bypass_tier1_eod_gate(
     assert w4.failed_datasets == ()
 
     # Wave 1 runs ONLY equity_daily (etf_daily missed!).
-    scheduler.run_wave("wave1", target_date=day_d, only_datasets=("equity_daily",))
+    scheduler.run_wave("wave1", target_date=day_d, only_datasets=("eq_bars_daily",))
 
     # 20:15 Wave 2 MUST block because day-D post-close etf_daily was NOT ingested!
     w2 = scheduler.run_wave("wave2", target_date=day_d)
     assert w2.triggered_downstream_signal is False
-    assert "etf_daily" in w2.blocked_tier1_datasets
+    assert "etf_bars_nav_daily" in w2.blocked_tier1_datasets
     assert emitted == []
 
 
@@ -685,25 +686,25 @@ def test_correctness_weekly_strategy_dependency_and_partial_signal_recovery(
 
     # Seed healthy Saturday weekly smart_holder_number + Monday daily equity_daily.
     writer.write_partition(
-        "smart_holder_number",
+        "corp_holder_count_events",
         pl.DataFrame(
             {
                 "instrument_id": [1],
-                "ts_code": ["000001.SZ"],
+                "ticker": ["000001.SZ"],
                 "ann_date": [date(2026, 6, 6)],
-                "end_date": [date(2026, 5, 31)],
-                "holder_num": [50000],
+                "record_date": [date(2026, 5, 31)],
+                "holder_count": [50000],
             }
         ),
         partition_key="all",
     )
     writer.write_partition(
-        "equity_daily",
+        "eq_bars_daily",
         _equity_daily_frame(date(2026, 6, 8)),
         partition_key="2026",
     )
     writer.write_partition(
-        "etf_daily",
+        "etf_bars_nav_daily",
         _etf_daily_frame(date(2026, 6, 8)),
         partition_key="2026",
     )
@@ -712,9 +713,9 @@ def test_correctness_weekly_strategy_dependency_and_partial_signal_recovery(
     decision_ok = evaluate_cross_wave_signal_gate(
         target_date=date(2026, 6, 8),
         control_store=store,
-        registered_datasets=frozenset({"equity_daily", "smart_holder_number"}),
+        registered_datasets=frozenset({"eq_bars_daily", "corp_holder_count_events"}),
         current_wave_statuses={},
-        active_strategy_datasets=frozenset({"smart_holder_number"}),
+        active_strategy_datasets=frozenset({"corp_holder_count_events"}),
     )
     assert decision_ok.can_trigger is True
 
@@ -725,7 +726,7 @@ def test_correctness_weekly_strategy_dependency_and_partial_signal_recovery(
         IngestionRunInput(
             run_id="weekly-fail-1",
             wave="weekly",
-            dataset_key="smart_holder_number",
+            dataset_key="corp_holder_count_events",
             source="tushare",
             target_date=date(2026, 6, 6),
             status="failed",
@@ -738,12 +739,12 @@ def test_correctness_weekly_strategy_dependency_and_partial_signal_recovery(
     decision_blocked = evaluate_cross_wave_signal_gate(
         target_date=date(2026, 6, 8),
         control_store=store,
-        registered_datasets=frozenset({"equity_daily", "smart_holder_number"}),
+        registered_datasets=frozenset({"eq_bars_daily", "corp_holder_count_events"}),
         current_wave_statuses={},
-        active_strategy_datasets=frozenset({"smart_holder_number"}),
+        active_strategy_datasets=frozenset({"corp_holder_count_events"}),
     )
     assert decision_blocked.can_trigger is False
-    assert "smart_holder_number" in decision_blocked.blocked_tier1_datasets
+    assert "corp_holder_count_events" in decision_blocked.blocked_tier1_datasets
 
     # Correctness #8: Partial emission across 2 active strategies S1 & S2.
     from ditto_strategy.spec_v3.store import SQLiteStrategySpecV3Store
@@ -796,7 +797,7 @@ def test_correctness_weekly_strategy_dependency_and_partial_signal_recovery(
         lake_writer=writer,
         lake_reader=LakePartitionReader(lake_root=tmp_path / "lake"),
         task_handlers={
-            "equity_daily": lambda d: WaveTaskPayload(
+            "eq_bars_daily": lambda d: WaveTaskPayload(
                 frame=_equity_daily_frame(d), partition_key=str(d.year)
             ),
         },
@@ -852,13 +853,13 @@ def test_signal_gate_dsl_extraction_wave4_fallbacks_and_reconcile_command(
     )
     deps = extract_strategy_dsl_datasets([etf_spec])
     assert {
-        "etf_daily",
-        "smart_share_float",
-        "smart_holder_trade",
-        "equity_earnings_events",
-        "equity_moneyflow",
-        "macro_cn_macro",
-        "index_daily",
+        "etf_bars_nav_daily",
+        "corp_share_unlock_events",
+        "corp_insider_trade_events",
+        "fin_earnings_events",
+        "eq_moneyflow_daily",
+        "macro_cn_indicators_pit",
+        "idx_bars_daily",
     }.issubset(deps)
 
     # Older run on a prior date is skipped by _is_dataset_ready_on_date.
@@ -871,7 +872,7 @@ def test_signal_gate_dsl_extraction_wave4_fallbacks_and_reconcile_command(
         IngestionRunInput(
             run_id="older-eq-1",
             wave="wave1",
-            dataset_key="equity_daily",
+            dataset_key="eq_bars_daily",
             source="tushare",
             target_date=date(2026, 6, 5),
             status="success",
@@ -881,19 +882,19 @@ def test_signal_gate_dsl_extraction_wave4_fallbacks_and_reconcile_command(
         )
     )
     writer.write_partition(
-        "equity_daily",
+        "eq_bars_daily",
         _equity_daily_frame(date(2026, 6, 8)),
         partition_key="2026",
     )
     writer.write_partition(
-        "etf_daily",
+        "etf_bars_nav_daily",
         _etf_daily_frame(date(2026, 6, 8)),
         partition_key="2026",
     )
     gate = evaluate_cross_wave_signal_gate(
         target_date=date(2026, 6, 8),
         control_store=store,
-        registered_datasets=frozenset({"equity_daily"}),
+        registered_datasets=frozenset({"eq_bars_daily"}),
         current_wave_statuses={},
     )
     assert gate.can_trigger is True
@@ -903,13 +904,13 @@ def test_signal_gate_dsl_extraction_wave4_fallbacks_and_reconcile_command(
     etf_empty = pl.DataFrame(
         schema={
             "instrument_id": pl.Int64,
-            "ts_code": pl.Utf8,
+            "ticker": pl.Utf8,
             "trade_date": pl.Date,
             "open": pl.Float64,
             "high": pl.Float64,
             "low": pl.Float64,
             "close": pl.Float64,
-            "vol": pl.Float64,
+            "volume": pl.Float64,
             "amount": pl.Float64,
         }
     )
@@ -925,13 +926,13 @@ def test_signal_gate_dsl_extraction_wave4_fallbacks_and_reconcile_command(
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={
-            "etf_daily": lambda d: WaveTaskPayload(
+            "etf_bars_nav_daily": lambda d: WaveTaskPayload(
                 frame=etf_empty, partition_key=str(d.year)
             ),
-            "equity_daily": lambda d: WaveTaskPayload(
+            "eq_bars_daily": lambda d: WaveTaskPayload(
                 frame=_equity_daily_frame(d), partition_key=str(d.year)
             ),
-            "ref_dividend": lambda _d: (_ for _ in ()).throw(
+            "corp_dividend_events": lambda _d: (_ for _ in ()).throw(
                 RuntimeError("tier2 transient failure")
             ),
         },
@@ -941,7 +942,7 @@ def test_signal_gate_dsl_extraction_wave4_fallbacks_and_reconcile_command(
             is_eod_signal_emitted=_boom_emitted,
             on_tier2_degraded_alert=_boom_alert,
             wave_dataset_handlers={
-                ("wave4", "etf_daily"): lambda d: (
+                ("wave4", "etf_bars_nav_daily"): lambda d: (
                     override_seen.append(d)
                     or WaveTaskPayload(
                         frame=etf_empty, partition_key=str(d.year), optional_skip=True
@@ -954,7 +955,7 @@ def test_signal_gate_dsl_extraction_wave4_fallbacks_and_reconcile_command(
     assert override_seen == [date(2026, 6, 8)]
     w2 = sched_override.run_wave("wave2", target_date=date(2026, 6, 8))
     assert w2.triggered_downstream_signal is True
-    assert "ref_dividend" in w2.degraded_signal_datasets
+    assert "corp_dividend_events" in w2.degraded_signal_datasets
 
     # Wave 4 fallback when trading calendar has no sessions at all.
     fallback_seen: list[date] = []
@@ -963,7 +964,7 @@ def test_signal_gate_dsl_extraction_wave4_fallbacks_and_reconcile_command(
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={
-            "etf_daily": lambda d: (
+            "etf_bars_nav_daily": lambda d: (
                 fallback_seen.append(d)
                 or WaveTaskPayload(frame=etf_empty, partition_key=str(d.year))
             )
@@ -977,10 +978,10 @@ def test_signal_gate_dsl_extraction_wave4_fallbacks_and_reconcile_command(
         primary_frame=pl.DataFrame(
             {
                 "instrument_id": [1],
-                "ts_code": ["600519.SH"],
+                "ticker": ["600519.SH"],
                 "ex_date": [date(2026, 5, 20)],
-                "cash_div_tax": [2.0],
-                "div_proc": ["实施"],
+                "cash_div_per_share_pretax": [2.0],
+                "stage": ["实施"],
             }
         ),
         eltdx_records=(EldtxCapitalChangeRecord("600519.SH", date(2026, 5, 20), 20.0),),

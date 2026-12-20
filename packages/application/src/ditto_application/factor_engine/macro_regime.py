@@ -104,13 +104,13 @@ def _build_erp_regimes(
 ) -> MacroRegimeSeriesResult:
     padded_start = _sub_days_clamped(start_date, _ERP_LOOKBACK_DAYS)
     val_df = lake_query.query(
-        "index_valuation",
+        "idx_valuation_daily",
         clock=clock,
         start_date=padded_start,
         end_date=end_date,
     )
     cn_df = lake_query.query(
-        "macro_cn_macro",
+        "macro_cn_indicators_pit",
         clock=clock,
         start_date=padded_start,
         end_date=end_date,
@@ -297,7 +297,7 @@ def _load_trading_date_grid(
     start_date: date,
     end_date: date,
 ) -> pl.DataFrame:
-    for dataset in ("index_daily", "equity_daily"):
+    for dataset in ("idx_bars_daily", "eq_bars_daily"):
         df = lake_query.query(
             dataset, clock=clock, start_date=start_date, end_date=end_date
         )
@@ -352,7 +352,7 @@ def _build_net_liquidity_regimes(
 ) -> MacroRegimeSeriesResult:
     padded_start = _sub_days_clamped(start_date, 120)
     fred_df = lake_query.query(
-        "macro_us_fred",
+        "macro_us_indicators_pit",
         clock=clock,
         start_date=padded_start,
         end_date=end_date,
@@ -432,7 +432,7 @@ def _build_breadth_regimes(
 ) -> MacroRegimeSeriesResult:
     padded_start = _sub_days_clamped(start_date, 30)
     eq_df = lake_query.query(
-        "equity_daily",
+        "eq_bars_daily",
         clock=clock,
         start_date=padded_start,
         end_date=end_date,
@@ -499,7 +499,7 @@ def _build_volatility_regimes(
 ) -> MacroRegimeSeriesResult:
     padded_start = _sub_days_clamped(start_date, 90)
     idx_df = lake_query.query(
-        "index_daily",
+        "idx_bars_daily",
         clock=clock,
         start_date=padded_start,
         end_date=end_date,

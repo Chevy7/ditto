@@ -1,4 +1,4 @@
-"""Read PIT-visible financial indicators from ``equity_financial_ttm``."""
+"""Read PIT-visible financial indicators from ``fin_metrics_ttm``."""
 
 from __future__ import annotations
 
@@ -25,11 +25,11 @@ def financial_indicators_as_of(
     """
     Read each report period's latest PIT-visible TTM/single-quarter indicators.
 
-    ``LakeQueryService`` enforces ``POST_CLOSE(f_ann_date)`` (with non-trading
+    ``LakeQueryService`` enforces ``POST_CLOSE(first_ann_date)`` (with non-trading
     disclosure days rolled to ``PRE_OPEN(next_trading_day)``).
     """
     rows = lake_market.query_dataset(
-        "equity_financial_ttm",
+        "fin_metrics_ttm",
         clock=clock,
         start=start,
         end=end,
@@ -39,16 +39,16 @@ def financial_indicators_as_of(
         raise AppQueryError(
             "financial indicators have no disclosure known at this cutoff"
         )
-    anchor_expr = pl.coalesce(["available_date", "f_ann_date", "ann_date"])
-    version_id = lake_market.version_id("equity_financial_ttm")
+    anchor_expr = pl.coalesce(["available_date", "first_ann_date", "ann_date"])
+    version_id = lake_market.version_id("fin_metrics_ttm")
     latest = (
         rows.with_columns(
             anchor_expr.alias("knowledge_date"),
-            pl.col("end_date").alias("report_date"),
+            pl.col("period_end_date").alias("report_date"),
         )
         .sort("knowledge_date", descending=True)
-        .unique(subset=("instrument_id", "end_date"), keep="first")
+        .unique(subset=("instrument_id", "period_end_date"), keep="first")
         .with_columns(pl.lit(version_id).alias("data_version_id"))
-        .sort(["instrument_id", "end_date"])
+        .sort(["instrument_id", "period_end_date"])
     )
     return latest

@@ -385,7 +385,7 @@ def test_screener_block_runner_changes_aggregation_and_lossless_draft() -> None:
         created_at=_NOW,
     )
     assert [c.instrument_id for c in cap_run.candidates] == [101, 103]
-    with pytest.raises(StrategySpecV3Error, match="total_mv"):
+    with pytest.raises(StrategySpecV3Error, match="total_market_cap"):
         runner.run_on_panel(
             spec=cap_spec,
             scored_panel=panel_d1,

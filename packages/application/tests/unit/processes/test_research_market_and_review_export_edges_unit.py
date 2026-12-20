@@ -212,11 +212,11 @@ def _exercise_market_workspace_edges(
         )
     )
     writer.write_partition(
-        "equity_daily",
+        "eq_bars_daily",
         pl.DataFrame(
             {
                 "instrument_id": [600519],
-                "ts_code": ["600519.SH"],
+                "ticker": ["600519.SH"],
                 "trade_date": [date(2026, 12, 15)],
                 "board": ["main"],
                 "open": [1500.0],
@@ -325,57 +325,57 @@ def _exercise_calendar_workspace_edges(
         [(date(2026, 12, d), date(2026, 12, d).weekday() < 5) for d in range(1, 31)],
     )
     writer.write_partition(
-        "equity_earnings_events",
+        "fin_earnings_events",
         pl.DataFrame(
             {
                 "instrument_id": [600519, 600519],
-                "ts_code": ["600519.SH", "600519.SH"],
+                "ticker": ["600519.SH", "600519.SH"],
                 "event_type": ["forecast", "forecast"],
-                "end_date": [date(2026, 9, 30), date(2026, 6, 30)],
+                "period_end_date": [date(2026, 9, 30), date(2026, 6, 30)],
                 "ann_date": [date(2026, 12, 15), date(2026, 11, 1)],
-                "p_change_min": [10.0, 5.0],
-                "p_change_max": [20.0, 10.0],
+                "net_profit_yoy_min": [10.0, 5.0],
+                "net_profit_yoy_max": [20.0, 10.0],
                 "net_profit_min": [1e9, 1e9],
                 "net_profit_max": [2e9, 2e9],
-                "revenue": [1e10, 1e10],
-                "n_income": [1.5e9, 1.2e9],
+                "total_revenue": [1e10, 1e10],
+                "net_profit_parent": [1.5e9, 1.2e9],
                 "summary": ["预增", "out-of-range"],
             }
         ),
         partition_key="all",
     )
     writer.write_partition(
-        "smart_repurchase",
+        "corp_repurchase_events",
         pl.DataFrame(
             {
                 "instrument_id": [600519],
-                "ts_code": ["600519.SH"],
+                "ticker": ["600519.SH"],
                 "ann_date": [date(2026, 12, 15)],
-                "end_date": [date(2026, 12, 31)],
-                "exp_date": [date(2027, 6, 30)],
-                "proc": ["实施"],
-                "vol": [100000.0],
+                "cutoff_date": [date(2026, 12, 31)],
+                "expiration_date": [date(2027, 6, 30)],
+                "stage": ["实施"],
+                "repurchased_shares": [100000.0],
                 "amount": [1.5e8],
             }
         ),
         partition_key="all",
     )
     writer.write_partition(
-        "smart_holder_trade",
+        "corp_insider_trade_events",
         pl.DataFrame(
             {
                 "instrument_id": [600519],
-                "ts_code": ["600519.SH"],
+                "ticker": ["600519.SH"],
                 "ann_date": [date(2026, 12, 15)],
                 "holder_name": ["大股东A"],
                 "holder_type": ["G"],
-                "in_de": ["DE"],
-                "change_vol": [50000.0],
+                "trade_direction": ["decrease"],
+                "change_shares": [50000.0],
                 "change_ratio": [0.005],
-                "after_share": [1000000.0],
-                "after_ratio": [0.10],
+                "post_trade_shares": [1000000.0],
+                "post_trade_holding_ratio": [0.10],
                 "avg_price": [1500.0],
-                "total_share": [10000000.0],
+                "total_shares": [10000000.0],
                 "begin_date": [date(2026, 12, 15)],
                 "close_date": [date(2026, 12, 15)],
             }
@@ -383,15 +383,15 @@ def _exercise_calendar_workspace_edges(
         partition_key="all",
     )
     writer.write_partition(
-        "smart_share_float",
+        "corp_share_unlock_events",
         pl.DataFrame(
             {
                 "instrument_id": [600519],
-                "ts_code": ["600519.SH"],
+                "ticker": ["600519.SH"],
                 "ann_date": [date(2026, 12, 1)],
-                "float_date": [date(2026, 11, 1)],
-                "float_share": [1000.0],
-                "float_ratio": [0.02],
+                "unlock_date": [date(2026, 11, 1)],
+                "unlock_shares": [1000.0],
+                "unlock_share_ratio": [0.02],
                 "holder_name": ["HolderOld"],
                 "share_type": ["首发原股东限售股份"],
             }

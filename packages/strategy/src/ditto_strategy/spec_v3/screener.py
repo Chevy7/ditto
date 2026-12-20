@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from hashlib import sha256
@@ -170,8 +170,23 @@ class ScreenerChangeList:
     temporal_context: ScreenerTemporalContext | None = None
 
 
-def _apply_rule_expr(rule: ScreenerFilterRule) -> pl.Expr:
-    col = pl.col(rule.column).cast(pl.Float64, strict=False)
+def _resolve_filter_column(
+    raw_column: str,
+    available_columns: Collection[str],
+    column_resolver: Callable[[str], str] | None = None,
+) -> str:
+    col_name = raw_column.strip()
+    if col_name in available_columns:
+        return col_name
+    if column_resolver is not None:
+        resolved = column_resolver(col_name)
+        if resolved in available_columns:
+            return resolved
+    return col_name
+
+
+def _apply_rule_expr(rule: ScreenerFilterRule, *, column: str | None = None) -> pl.Expr:
+    col = pl.col(column or rule.column).cast(pl.Float64, strict=False)
     if rule.operator == "gt":
         return col.is_not_null() & (col > rule.threshold)
     if rule.operator == "gte":
@@ -193,13 +208,19 @@ def apply_market_cap_bounds(
     if frame.is_empty():
         return frame
     mv_col: str | None = None
-    for candidate in ("eq.total_mv", "total_mv"):
+    for candidate in (
+        "eq.total_market_cap",
+        "total_market_cap",
+        "eq.total_mv",
+        "total_mv",
+    ):
         if candidate in frame.columns:
             mv_col = candidate
             break
     if mv_col is None:
         raise StrategySpecV3Error(
-            "market-cap filter requires 'eq.total_mv' or 'total_mv' column in panel"
+            "market-cap filter requires 'eq.total_market_cap' or "
+            "'total_market_cap' column in panel"
         )
     col = pl.col(mv_col).cast(pl.Float64, strict=False)
     out = frame.filter(col.is_not_null() & col.is_finite())
@@ -213,16 +234,20 @@ def apply_market_cap_bounds(
 def apply_filter_rules(
     frame: pl.DataFrame,
     rules: Sequence[ScreenerFilterRule],
+    *,
+    column_resolver: Callable[[str], str] | None = None,
 ) -> pl.DataFrame:
     """Apply explicit threshold filter rules, failing closed on missing columns."""
     if not rules or frame.is_empty():
         return frame
     out = frame
     for rule in rules:
-        col_name = rule.column.strip()
+        col_name = _resolve_filter_column(
+            rule.column, out.columns, column_resolver=column_resolver
+        )
         if col_name not in out.columns:
             raise StrategySpecV3Error(f"unknown screener filter column: {col_name!r}")
-        out = out.filter(_apply_rule_expr(rule))
+        out = out.filter(_apply_rule_expr(rule, column=col_name))
     return out
 
 
@@ -232,8 +257,7 @@ def _filter_screener_panel(
     spec: ScreenerSpec,
     trade_date: date,
     as_of_phase: Literal["PRE_OPEN", "POST_CLOSE"],
-    score_col: str,
-    tradable_col: str,
+    runner: ScreenerBlockRunner,
 ) -> pl.DataFrame:
     day_df = scored_panel
     if "trade_date" in day_df.columns:
@@ -246,20 +270,25 @@ def _filter_screener_panel(
                 day_df = prior_df.filter(pl.col("trade_date") == latest_visible)
         else:
             day_df = day_df.filter(pl.col("trade_date") == trade_date)
-    if tradable_col in day_df.columns:
-        day_df = day_df.filter(pl.col(tradable_col).fill_null(False))
+    if runner._tradable_col in day_df.columns:
+        day_df = day_df.filter(pl.col(runner._tradable_col).fill_null(False))
     day_df = apply_market_cap_bounds(
         day_df,
         min_market_cap=spec.universe.min_market_cap,
         max_market_cap=spec.universe.max_market_cap,
     )
     all_rules = tuple(dict.fromkeys((*spec.alpha.filter_rules, *spec.filter_rules)))
-    if score_col not in day_df.columns:
-        day_df = day_df.with_columns(pl.lit(0.0).alias(score_col))
-    day_df = apply_filter_rules(day_df, all_rules)
+    if runner._score_col not in day_df.columns:
+        day_df = day_df.with_columns(pl.lit(0.0).alias(runner._score_col))
+    day_df = apply_filter_rules(
+        day_df, all_rules, column_resolver=runner._column_resolver
+    )
     return (
-        day_df.filter(pl.col(score_col).is_not_null() & pl.col(score_col).is_finite())
-        .sort([score_col, "instrument_id"], descending=[True, False])
+        day_df.filter(
+            pl.col(runner._score_col).is_not_null()
+            & pl.col(runner._score_col).is_finite()
+        )
+        .sort([runner._score_col, "instrument_id"], descending=[True, False])
         .head(spec.alpha.top_k)
     )
 
@@ -341,9 +370,11 @@ class ScreenerBlockRunner:
         *,
         score_col: str = "score",
         tradable_col: str = "__tradable_mask__",
+        column_resolver: Callable[[str], str] | None = None,
     ) -> None:
         self._score_col = score_col
         self._tradable_col = tradable_col
+        self._column_resolver = column_resolver
 
     def run_on_panel(
         self,
@@ -384,10 +415,18 @@ class ScreenerBlockRunner:
             spec=spec,
             trade_date=trade_date,
             as_of_phase=as_of_phase,
-            score_col=self._score_col,
-            tradable_col=self._tradable_col,
+            runner=self,
         )
         primary_rule = spec.filter_rules[0] if spec.filter_rules else None
+        primary_col = (
+            _resolve_filter_column(
+                primary_rule.column,
+                day_df.columns,
+                column_resolver=self._column_resolver,
+            )
+            if primary_rule is not None
+            else None
+        )
         spark_map = sparklines or {}
         candidates: list[ScreenerCandidate] = []
         for idx, row in enumerate(day_df.iter_rows(named=True), start=1):
@@ -398,8 +437,12 @@ class ScreenerBlockRunner:
             metric_label = (
                 spec.alpha.factors[0].name if spec.alpha.factors else "alpha_score"
             )
-            if primary_rule is not None and primary_rule.column in row:
-                raw_hit = row[primary_rule.column]
+            if (
+                primary_rule is not None
+                and primary_col is not None
+                and primary_col in row
+            ):
+                raw_hit = row[primary_col]
                 hit_val = float(raw_hit) if raw_hit is not None else None
                 threshold_val = primary_rule.threshold
                 metric_label = primary_rule.label or primary_rule.column
@@ -407,7 +450,9 @@ class ScreenerBlockRunner:
             candidates.append(
                 ScreenerCandidate(
                     instrument_id=iid,
-                    ts_code=str(row.get("ts_code") or f"{iid:06d}"),
+                    ts_code=str(
+                        row.get("ticker") or row.get("ts_code") or f"{iid:06d}"
+                    ),
                     name=str(row.get("name") or f"Instrument-{iid}"),
                     rank=idx,
                     score=score_val,

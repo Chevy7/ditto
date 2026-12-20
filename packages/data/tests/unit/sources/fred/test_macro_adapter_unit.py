@@ -489,7 +489,7 @@ class TestFredV2ExtensionsAndFullAlfredVintages:
             datetime.date(2026, 5, 14),
         ]
         assert vintages["value"].to_list() == [210000.0, 215000.0]
-        assert vintages["need_pit"].to_list() == [True, True]
+        assert vintages["is_pit_revised"].to_list() == [True, True]
 
     def test_fetch_alfred_vintages_retains_null_retractions_and_non_daily_realtime(
         self, respx_mock

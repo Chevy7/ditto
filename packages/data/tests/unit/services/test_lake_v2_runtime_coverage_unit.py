@@ -131,20 +131,20 @@ class TestLakeV2RuntimeCoverage:
         monkeypatch.setattr(
             "ditto_data.services.lake_v2_runtime.TushareClient", _BasisClient
         )
-        # Without source_settings, only macro_cn_macro handler is registered
+        # Without source_settings, only macro_cn_indicators_pit handler is registered
         minimal_handlers = build_lake_v2_wave_handlers(
             control_store=store,
             cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
             source_settings=None,
         )
-        assert set(minimal_handlers.keys()) == {"macro_cn_macro"}
+        assert set(minimal_handlers.keys()) == {"macro_cn_indicators_pit"}
 
         handlers = build_lake_v2_wave_handlers(
             control_store=store,
             cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
             source_settings=settings,
         )
-        batch = handlers["index_futures_basis"](date(2025, 5, 6))
+        batch = handlers["fut_index_basis_daily"](date(2025, 5, 6))
         assert batch.partition_key == "all"
         assert batch.frame.height == 1
         assert batch.frame["product"][0] == "IF"
@@ -227,7 +227,7 @@ class TestLakeV2RuntimeCoverage:
 
         # Write empty 2023 partition so `if not part.is_empty()` takes False branch
         writer.write_partition(
-            "index_daily",
+            "idx_bars_daily",
             pl.DataFrame(
                 schema={
                     "index_code": pl.String,
@@ -240,7 +240,7 @@ class TestLakeV2RuntimeCoverage:
                     "pre_close": pl.Float64,
                     "volume": pl.Float64,
                     "amount": pl.Float64,
-                    "pct_change": pl.Float64,
+                    "change_rate": pl.Float64,
                 }
             ),
             partition_key="2023",
@@ -338,46 +338,46 @@ class TestLakeV2RuntimeCoverage:
         empty_raw = pl.DataFrame(
             schema={
                 "instrument_id": pl.Int64,
-                "ts_code": pl.String,
-                "end_date": pl.Date,
-                "f_ann_date": pl.Date,
+                "ticker": pl.String,
+                "period_end_date": pl.Date,
+                "first_ann_date": pl.Date,
                 "ann_date": pl.Date,
                 "statement_type": pl.String,
                 "report_type": pl.Int64,
                 "update_flag": pl.Int64,
                 "total_revenue": pl.Float64,
-                "operate_profit": pl.Float64,
-                "n_income": pl.Float64,
+                "operating_profit": pl.Float64,
+                "net_profit_parent": pl.Float64,
                 "basic_eps": pl.Float64,
                 "total_assets": pl.Float64,
-                "total_liab": pl.Float64,
-                "total_hldr_eqy_exc_min_int": pl.Float64,
-                "n_cashflow_act": pl.Float64,
+                "total_liabilities": pl.Float64,
+                "parent_equity": pl.Float64,
+                "operating_cash_flow": pl.Float64,
             }
         )
-        writer.write_partition("equity_financial_raw", empty_raw, partition_key="2024")
+        writer.write_partition("fin_statements_pit", empty_raw, partition_key="2024")
         non_empty_raw = pl.DataFrame(
             {
                 "instrument_id": [1_000_001],
-                "ts_code": ["000001.SZ"],
-                "end_date": [date(2025, 3, 31)],
-                "f_ann_date": [date(2025, 4, 21)],
+                "ticker": ["000001.SZ"],
+                "period_end_date": [date(2025, 3, 31)],
+                "first_ann_date": [date(2025, 4, 21)],
                 "ann_date": [date(2025, 4, 21)],
                 "statement_type": ["income"],
                 "report_type": [1],
                 "update_flag": [0],
                 "total_revenue": [1000.0],
-                "operate_profit": [200.0],
-                "n_income": [150.0],
+                "operating_profit": [200.0],
+                "net_profit_parent": [150.0],
                 "basic_eps": [0.5],
                 "total_assets": [5000.0],
-                "total_liab": [2000.0],
-                "total_hldr_eqy_exc_min_int": [3000.0],
-                "n_cashflow_act": [180.0],
+                "total_liabilities": [2000.0],
+                "parent_equity": [3000.0],
+                "operating_cash_flow": [180.0],
             }
         )
         writer.write_partition(
-            "equity_financial_raw", non_empty_raw, partition_key="2025"
+            "fin_statements_pit", non_empty_raw, partition_key="2025"
         )
 
         # Empty fina_indicator_vip exercises `if not fina_y.is_empty()` False branch
@@ -475,25 +475,27 @@ class TestLakeV2RuntimeCoverage:
             source_settings=settings,
             start_year=2024,
             end_year=2025,
-            dataset_keys=("index_daily", "equity_financial_raw", "equity_daily"),
+            dataset_keys=("idx_bars_daily", "fin_statements_pit", "eq_bars_daily"),
         )
         assert fetchers.dataset_keys == (
-            "index_daily",
-            "equity_financial_raw",
-            "equity_daily",
+            "idx_bars_daily",
+            "fin_statements_pit",
+            "eq_bars_daily",
         )
 
-        # Non-empty & empty index_daily years
-        assert fetchers.yearly_dataset_fetcher("index_daily", 2025).height == 1
-        assert fetchers.yearly_dataset_fetcher("index_daily", 2024).is_empty()
+        # Non-empty & empty idx_bars_daily years
+        assert fetchers.yearly_dataset_fetcher("idx_bars_daily", 2025).height == 1
+        assert fetchers.yearly_dataset_fetcher("idx_bars_daily", 2024).is_empty()
 
-        # Non-empty & empty equity_financial_raw years populate both accumulators
-        assert fetchers.yearly_dataset_fetcher("equity_financial_raw", 2025).height == 1
-        assert fetchers.yearly_dataset_fetcher("equity_financial_raw", 2024).is_empty()
+        # Non-empty & empty fin_statements_pit years populate both accumulators
+        assert fetchers.yearly_dataset_fetcher("fin_statements_pit", 2025).height == 1
+        assert fetchers.yearly_dataset_fetcher("fin_statements_pit", 2024).is_empty()
 
         # Exercises _open_days + _ts lambdas across daily/range datasets
-        assert fetchers.yearly_dataset_fetcher("equity_daily", 2025).is_empty()
-        assert fetchers.yearly_dataset_fetcher("equity_daily", 2099).is_empty()
-        assert fetchers.yearly_dataset_fetcher("index_valuation", 2025).is_empty()
-        assert fetchers.yearly_dataset_fetcher("macro_us_fred", 2025).is_empty()
+        assert fetchers.yearly_dataset_fetcher("eq_bars_daily", 2025).is_empty()
+        assert fetchers.yearly_dataset_fetcher("eq_bars_daily", 2099).is_empty()
+        assert fetchers.yearly_dataset_fetcher("idx_valuation_daily", 2025).is_empty()
+        assert fetchers.yearly_dataset_fetcher(
+            "macro_us_indicators_pit", 2025
+        ).is_empty()
         assert fetchers.yearly_dataset_fetcher("nonexistent_key", 2025).is_empty()

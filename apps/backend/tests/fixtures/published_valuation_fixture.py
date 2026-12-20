@@ -27,7 +27,7 @@ def open_fixture_lake_market(root: Path) -> LakeMarketReader:
 
 _CANONICAL_EQUITY_COLUMNS: tuple[str, ...] = (
     "instrument_id",
-    "ts_code",
+    "ticker",
     "trade_date",
     "open",
     "high",
@@ -80,16 +80,18 @@ def _normalize_fixture_bars(payload: pl.DataFrame) -> pl.DataFrame:
     )
     existing = set(frame.columns)
     defaults: list[pl.Expr] = []
-    if "ts_code" not in existing:
+    if "ticker" not in existing:
         ts_expr = (
             pl.col("source_ticker").cast(pl.String)
             if "source_ticker" in existing
+            else pl.col("ts_code").cast(pl.String)
+            if "ts_code" in existing
             else (pl.col("instrument_id") % 1_000_000)
             .cast(pl.String)
             .str.zfill(6)
             .add(pl.lit(".SH"))
         )
-        defaults.append(ts_expr.alias("ts_code"))
+        defaults.append(ts_expr.alias("ticker"))
     defaults.extend(
         expr.alias(name) for name, expr in _EQUITY_DEFAULT_EXPRS if name not in existing
     )
@@ -103,14 +105,14 @@ def _build_fixture_instruments(clean: pl.DataFrame) -> list[InstrumentMasterRow]
     instruments: list[InstrumentMasterRow] = []
     used_codes: set[str] = set()
     rows = (
-        clean.select("instrument_id", "ts_code")
+        clean.select("instrument_id", "ticker")
         .unique(subset=["instrument_id"], keep="last")
         .sort("instrument_id")
         .iter_rows(named=True)
     )
     for row in rows:
         iid = int(row["instrument_id"])
-        candidate = str(row["ts_code"])
+        candidate = str(row["ticker"])
         if candidate in used_codes:
             candidate = f"{iid % 1_000_000:06d}.SH"
         used_codes.add(candidate)
@@ -154,6 +156,6 @@ def publish_fixture_prices(
     years = sorted({int(d.year) for d in clean["trade_date"].to_list()})
     for year in years:
         part = clean.filter(pl.col("trade_date").dt.year() == year)
-        writer.write_partition("equity_daily", part, partition_key=str(year))
+        writer.write_partition("eq_bars_daily", part, partition_key=str(year))
 
-    return lake_version_id(store, "equity_daily")
+    return lake_version_id(store, "eq_bars_daily")

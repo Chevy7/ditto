@@ -238,7 +238,7 @@ def _eq_row(
     return {
         "instrument_id": iid,
         "trade_date": td,
-        "ts_code": ts_code,
+        "ticker": ts_code,
         "board": "main",
         "open": pre_close,
         "high": max(close, pre_close),
@@ -378,19 +378,19 @@ def _seed_today_summary_lake(
         # Future sentinel on d3 with extreme price & turnover
         _eq_row(100001, d3, "000001.SZ", 99.0, 13.0, amount=9.9e11),
     ]
-    writer.write_partition("equity_daily", pl.DataFrame(eq_rows), partition_key="2026")
+    writer.write_partition("eq_bars_daily", pl.DataFrame(eq_rows), partition_key="2026")
     writer.write_partition(
-        "smart_limit_list",
+        "eq_limit_hit_daily",
         pl.DataFrame(
             {
                 "instrument_id": [100001, 100003, 100001],
                 "trade_date": [d2, d2, d3],
-                "ts_code": ["000001.SZ", "000002.SZ", "000001.SZ"],
+                "ticker": ["000001.SZ", "000002.SZ", "000001.SZ"],
                 "limit_type": ["U", "D", "U"],
                 "close": [13.0, 9.0, 99.0],
-                "pct_change": [0.10, -0.10, 0.10],
+                "change_rate": [0.10, -0.10, 0.10],
                 "amount": [5e8, 1e8, 9e8],
-                "limit_amount": [1e7, 1e7, 1e7],
+                "limit_turnover_amount": [1e7, 1e7, 1e7],
                 "open_times": [0, 0, 0],
                 "limit_times": [1, 1, 2],
             }
@@ -398,7 +398,7 @@ def _seed_today_summary_lake(
         partition_key="2026",
     )
     writer.write_partition(
-        "index_daily",
+        "idx_bars_daily",
         pl.DataFrame(
             {
                 "index_code": [
@@ -417,13 +417,13 @@ def _seed_today_summary_lake(
                 "pre_close": [3500.0, 5200.0, 5600.0, 1900.0, 3535.0],
                 "volume": [1e8, 1e8, 1e8, 1e8, 9e9],
                 "amount": [2.5e11, 1.5e11, 2.0e11, 1.8e11, 9e12],
-                "pct_change": [0.01, 0.005, 0.01, 0.02, 1.82],
+                "change_rate": [0.01, 0.005, 0.01, 0.02, 1.82],
             }
         ),
         partition_key="2026",
     )
     writer.write_partition(
-        "macro_cn_macro",
+        "macro_cn_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": ["CN_BOND_YIELD_10Y", "CN_BOND_YIELD_10Y"],
@@ -437,7 +437,7 @@ def _seed_today_summary_lake(
         ),
     )
     writer.write_partition(
-        "macro_us_fred",
+        "macro_us_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": [
@@ -452,20 +452,20 @@ def _seed_today_summary_lake(
                 "realtime_start": [d1, d1, d1, d1, d2],
                 "realtime_end": [date(9999, 12, 31)] * 5,
                 "value": [4.25, 7_200_000.0, 700_000.0, 300.0, 99.0],
-                "need_pit": [False] * 5,
+                "is_pit_revised": [False] * 5,
                 "frequency": ["daily", "weekly", "weekly", "daily", "daily"],
                 "unit": ["%", "百万美元", "百万美元", "十亿美元", "%"],
             }
         ),
     )
     writer.write_partition(
-        "index_valuation",
+        "idx_valuation_daily",
         pl.DataFrame(
             {
                 "index_code": ["000300.SH", "000300.SH"],
                 "trade_date": [d1, d2],
-                "total_mv": [5e13, 9e13],
-                "float_mv": [3e13, 9e13],
+                "total_market_cap": [5e13, 9e13],
+                "float_market_cap": [3e13, 9e13],
                 "pe": [12.0, 99.0],
                 "pe_ttm": [12.5, 99.0],
                 "pb": [1.3, 9.9],
@@ -573,13 +573,13 @@ def test_markets_macro_quadrants_unit_normalization_and_alfred_vintages(
         date(2026, 6, 4),
     )
     writer.write_partition(
-        "index_valuation",
+        "idx_valuation_daily",
         pl.DataFrame(
             {
                 "index_code": ["000300.SH", "000300.SH", "000300.SH", "000300.SH"],
                 "trade_date": [d1, d2, d3, d4],
-                "total_mv": [5e13, 5e13, 5e13, 5e13],
-                "float_mv": [3e13, 3e13, 3e13, 3e13],
+                "total_market_cap": [5e13, 5e13, 5e13, 5e13],
+                "float_market_cap": [3e13, 3e13, 3e13, 3e13],
                 "pe": [12.0, 11.0, 10.0, 5.0],
                 # Earnings yield: 0.08, 0.09, 0.10, and future 0.20
                 "pe_ttm": [12.5, 11.1111111111, 10.0, 5.0],
@@ -590,7 +590,7 @@ def test_markets_macro_quadrants_unit_normalization_and_alfred_vintages(
         partition_key="2026",
     )
     writer.write_partition(
-        "macro_cn_macro",
+        "macro_cn_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": ["CN_BOND_YIELD_10Y"] * 4,
@@ -604,7 +604,7 @@ def test_markets_macro_quadrants_unit_normalization_and_alfred_vintages(
         ),
     )
     writer.write_partition(
-        "macro_us_fred",
+        "macro_us_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": [
@@ -659,7 +659,7 @@ def test_markets_macro_quadrants_unit_normalization_and_alfred_vintages(
                     158_250.0,
                     999_999.0,
                 ],
-                "need_pit": [False, False, False, False, False, True, True, True],
+                "is_pit_revised": [False, False, False, False, False, True, True, True],
                 "frequency": [
                     "daily",
                     "weekly",
@@ -684,20 +684,21 @@ def test_markets_macro_quadrants_unit_normalization_and_alfred_vintages(
         ),
     )
     writer.write_partition(
-        "macro_fx_commodity",
+        "mkt_fx_commodity_bars_daily",
         pl.DataFrame(
             {
                 "symbol": ["USDCNY", "XAUUSD"],
                 "trade_date": [d1, d1],
                 "category": ["fx", "commodity"],
                 "close": [7.22, 2350.0],
-                "pct_change": [0.001, 0.005],
+                "change_rate": [0.001, 0.005],
                 "source": ["tushare", "tushare"],
             }
         ),
+        partition_key="2026",
     )
     writer.write_partition(
-        "index_daily",
+        "idx_bars_daily",
         pl.DataFrame(
             {
                 "index_code": ["IXIC", "000300.SH", "000905.SH", "000852.SH"],
@@ -710,18 +711,18 @@ def test_markets_macro_quadrants_unit_normalization_and_alfred_vintages(
                 "pre_close": [17000.0, 3500.0, 5200.0, 5600.0],
                 "volume": [1e9, 1e8, 1e8, 1e8],
                 "amount": [1e11, 3e11, 2e11, 5e11],
-                "pct_change": [0.003, 0.003, 0.002, 0.002],
+                "change_rate": [0.003, 0.003, 0.002, 0.002],
             }
         ),
         partition_key="2026",
     )
     writer.write_partition(
-        "index_futures_basis",
+        "fut_index_basis_daily",
         pl.DataFrame(
             {
                 "trade_date": [d3, d3, d3, d3, d4],
                 "product": ["IM", "IC", "IF", "IH", "IM"],
-                "ts_code": [
+                "ticker": [
                     "IM2606.CFX",
                     "IC2606.CFX",
                     "IF2606.CFX",
@@ -807,11 +808,11 @@ def test_industry_heatmap_explicit_statuses_and_half_open_membership(
     )
 
     writer.write_partition(
-        "ref_industry_member",
+        "ref_industry_membership_intervals",
         pl.DataFrame(
             {
                 "instrument_id": [1, 2, 3, 4, 6],
-                "ts_code": [
+                "ticker": [
                     "600001.SH",
                     "600002.SH",
                     "600003.SH",
@@ -828,7 +829,7 @@ def test_industry_heatmap_explicit_statuses_and_half_open_membership(
     )
 
     writer.write_partition(
-        "equity_daily",
+        "eq_bars_daily",
         pl.DataFrame(
             [
                 _eq_row(1, d2, "600001.SH", 11.0, 10.0, amount=8e8),
@@ -851,38 +852,38 @@ def test_industry_heatmap_explicit_statuses_and_half_open_membership(
         partition_key="2026",
     )
     writer.write_partition(
-        "equity_daily_basic",
+        "eq_valuation_daily",
         pl.DataFrame(
             {
                 "instrument_id": [1, 2, 3, 4, 5, 6],
                 "trade_date": [d2] * 6,
-                "ts_code": [f"60000{i}.SH" for i in range(1, 7)],
+                "ticker": [f"60000{i}.SH" for i in range(1, 7)],
                 "pe": [10.0] * 6,
                 "pe_ttm": [10.0] * 6,
                 "pb": [1.0] * 6,
                 "ps": [1.0] * 6,
                 "ps_ttm": [1.0] * 6,
-                "dv_ratio": [0.03] * 6,
-                "dv_ttm": [0.03] * 6,
-                "total_mv": [1e10] * 6,
-                "circ_mv": [3e9, 1e9, 5e8, 5e8, 2e9, 1e9],
-                "free_share": [1e8] * 6,
-                "turnover_rate_f": [0.02] * 6,
+                "dividend_yield": [0.03] * 6,
+                "dividend_yield_ttm": [0.03] * 6,
+                "total_market_cap": [1e10] * 6,
+                "float_market_cap": [3e9, 1e9, 5e8, 5e8, 2e9, 1e9],
+                "free_float_shares": [1e8] * 6,
+                "free_float_turnover_rate": [0.02] * 6,
                 "volume_ratio": [1.0] * 6,
             }
         ),
         partition_key="2026",
     )
     writer.write_partition(
-        "smart_industry_flow",
+        "idx_ths_sector_moneyflow_daily",
         pl.DataFrame(
             {
                 "trade_date": [d2],
-                "ts_code": ["801780.SI"],
-                "industry": ["银行"],
+                "sector_code": ["801780.SI"],
+                "sector_name": ["银行"],
                 "lead_stock": ["600001.SH"],
-                "pct_change": [0.075],
-                "company_num": [4],
+                "change_rate": [0.075],
+                "constituent_count": [4],
                 "net_buy_amount": [5e8],
                 "net_sell_amount": [2e8],
                 "net_amount": [3e8],
@@ -989,7 +990,7 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
             {
                 "instrument_id": 200001,
                 "trade_date": td,
-                "ts_code": "510300.SH",
+                "ticker": "510300.SH",
                 "etf_category": "broad_equity",
                 "open": px,
                 "high": px,
@@ -998,7 +999,7 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
                 "pre_close": pre_px,
                 "volume": 1e6,
                 "amount": 5e8,
-                "fund_adj": 1.0,
+                "adj_factor": 1.0,
                 "adj_status": "OK",
                 "unit_nav": px,
                 "accum_nav": px,
@@ -1006,12 +1007,12 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
                 "nav_available_date": td,
                 "nav_premium_rate": 0.001,
                 "lagged_premium_rate": None,
-                "fund_share": 1e9,
+                "fund_shares": 1e9,
                 "share_as_of_date": td,
                 "share_change_1d": 1e6,
                 "est_net_flow_cny": 1e7,
                 "settlement_cycle": 1,
-                "limit_pct": 0.10,
+                "price_limit_rate": 0.10,
                 "source": "tushare",
             }
         )
@@ -1029,7 +1030,7 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
             {
                 "instrument_id": 200002,
                 "trade_date": td,
-                "ts_code": "513100.SH",
+                "ticker": "513100.SH",
                 "etf_category": "cross_border_qdii",
                 "open": close_v,
                 "high": close_v,
@@ -1038,7 +1039,7 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
                 "pre_close": 1.40,
                 "volume": 5e5,
                 "amount": 1e8,
-                "fund_adj": 1.0,
+                "adj_factor": 1.0,
                 "adj_status": "OK",
                 "unit_nav": nav_v,
                 "accum_nav": nav_v,
@@ -1046,12 +1047,12 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
                 "nav_available_date": nav_avail,
                 "nav_premium_rate": (close_v - nav_v) / nav_v,
                 "lagged_premium_rate": None,
-                "fund_share": 5e8,
+                "fund_shares": 5e8,
                 "share_as_of_date": td,
                 "share_change_1d": 2e5,
                 "est_net_flow_cny": 5e6,
                 "settlement_cycle": 0,
-                "limit_pct": 0.10,
+                "price_limit_rate": 0.10,
                 "source": "tushare",
             }
         )
@@ -1061,7 +1062,7 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
         {
             "instrument_id": 200003,
             "trade_date": last_day,
-            "ts_code": "518880.SH",
+            "ticker": "518880.SH",
             "etf_category": "gold_commodity",
             "open": 5.0,
             "high": 5.1,
@@ -1070,7 +1071,7 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
             "pre_close": 5.0,
             "volume": 1e5,
             "amount": 5e7,
-            "fund_adj": 1.0,
+            "adj_factor": 1.0,
             "adj_status": "SUSPECT_JUMP",
             "unit_nav": 5.05,
             "accum_nav": 5.05,
@@ -1078,17 +1079,17 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
             "nav_available_date": last_day,
             "nav_premium_rate": 0.0,
             "lagged_premium_rate": None,
-            "fund_share": 1e8,
+            "fund_shares": 1e8,
             "share_as_of_date": last_day,
             "share_change_1d": 1e5,
             "est_net_flow_cny": 5e5,
             "settlement_cycle": 0,
-            "limit_pct": 0.10,
+            "price_limit_rate": 0.10,
             "source": "tushare",
         }
     )
 
-    writer.write_yearly_frame("etf_daily", pl.DataFrame(rows))
+    writer.write_yearly_frame("etf_bars_nav_daily", pl.DataFrame(rows))
 
     svc = MarketsV2QueryService(lake_query=lake_query, control_store=store)
     rot = svc.get_etf_rotation(clock=QueryClock.post_close(last_day))
@@ -1159,7 +1160,7 @@ def test_instrument_risk_profile_pit_and_quarantine_disclosure(
     )
 
     writer.write_partition(
-        "equity_daily",
+        "eq_bars_daily",
         pl.DataFrame(
             [
                 _eq_row(
@@ -1176,7 +1177,7 @@ def test_instrument_risk_profile_pit_and_quarantine_disclosure(
     )
     store.record_dq_anomaly(
         DQAnomalyInput(
-            dataset_key="equity_daily",
+            dataset_key="eq_bars_daily",
             trade_date=d_cut,
             instrument_id=100010,
             ts_code="920627.BJ",
@@ -1189,7 +1190,7 @@ def test_instrument_risk_profile_pit_and_quarantine_disclosure(
     # Future anomaly must NOT leak at d_cut
     store.record_dq_anomaly(
         DQAnomalyInput(
-            dataset_key="equity_daily",
+            dataset_key="eq_bars_daily",
             trade_date=d_future,
             instrument_id=100010,
             ts_code="920627.BJ",
@@ -1201,71 +1202,71 @@ def test_instrument_risk_profile_pit_and_quarantine_disclosure(
     )
 
     writer.write_partition(
-        "smart_share_float",
+        "corp_share_unlock_events",
         pl.DataFrame(
             {
                 "instrument_id": [100010, 100010],
-                "ts_code": ["920627.BJ", "920627.BJ"],
+                "ticker": ["920627.BJ", "920627.BJ"],
                 "ann_date": [date(2026, 6, 1), d_future],
-                "float_date": [date(2026, 6, 15), date(2026, 6, 20)],
-                "float_share": [5_000_000.0, 9_000_000.0],
-                "float_ratio": [0.08, 0.25],
+                "unlock_date": [date(2026, 6, 15), date(2026, 6, 20)],
+                "unlock_shares": [5_000_000.0, 9_000_000.0],
+                "unlock_share_ratio": [0.08, 0.25],
                 "holder_name": ["首发股东A", "未来公告股东B"],
                 "share_type": ["首发原股东限售股份", "定增解禁"],
             }
         ),
     )
     writer.write_partition(
-        "smart_holder_trade",
+        "corp_insider_trade_events",
         pl.DataFrame(
             {
                 "instrument_id": [100010, 100010],
-                "ts_code": ["920627.BJ", "920627.BJ"],
+                "ticker": ["920627.BJ", "920627.BJ"],
                 "ann_date": [date(2026, 6, 3), d_future],
                 "holder_name": ["高管甲", "未来高管乙"],
                 "holder_type": ["P", "P"],
-                "in_de": ["DE", "DE"],
-                "change_vol": [100_000.0, 900_000.0],
+                "trade_direction": ["decrease", "decrease"],
+                "change_shares": [100_000.0, 900_000.0],
                 "change_ratio": [0.01, 0.09],
-                "after_share": [900_000.0, 0.0],
-                "after_ratio": [0.09, 0.0],
+                "post_trade_shares": [900_000.0, 0.0],
+                "post_trade_holding_ratio": [0.09, 0.0],
                 "avg_price": [12.0, 12.5],
-                "total_share": [10_000_000.0, 10_000_000.0],
+                "total_shares": [10_000_000.0, 10_000_000.0],
                 "begin_date": [date(2026, 6, 3), d_future],
                 "close_date": [date(2026, 6, 3), d_future],
             }
         ),
     )
     writer.write_partition(
-        "smart_repurchase",
+        "corp_repurchase_events",
         pl.DataFrame(
             {
                 "instrument_id": [100010, 100010],
-                "ts_code": ["920627.BJ", "920627.BJ"],
+                "ticker": ["920627.BJ", "920627.BJ"],
                 "ann_date": [date(2026, 6, 2), d_future],
-                "end_date": [date(2026, 6, 2), d_future],
-                "exp_date": [date(2026, 12, 31), date(2026, 12, 31)],
-                "proc": ["实施", "完成"],
-                "vol": [200_000.0, 500_000.0],
+                "cutoff_date": [date(2026, 6, 2), d_future],
+                "expiration_date": [date(2026, 12, 31), date(2026, 12, 31)],
+                "stage": ["实施", "完成"],
+                "repurchased_shares": [200_000.0, 500_000.0],
                 "amount": [2_400_000.0, 6_000_000.0],
             }
         ),
     )
     writer.write_partition(
-        "equity_earnings_events",
+        "fin_earnings_events",
         pl.DataFrame(
             {
                 "instrument_id": [100010, 100010],
-                "ts_code": ["920627.BJ", "920627.BJ"],
+                "ticker": ["920627.BJ", "920627.BJ"],
                 "event_type": ["forecast", "forecast"],
-                "end_date": [date(2026, 6, 30), date(2026, 6, 30)],
+                "period_end_date": [date(2026, 6, 30), date(2026, 6, 30)],
                 "ann_date": [date(2026, 6, 4), d_future],
-                "p_change_min": [-0.35, -0.90],
-                "p_change_max": [-0.20, -0.80],
+                "net_profit_yoy_min": [-0.35, -0.90],
+                "net_profit_yoy_max": [-0.20, -0.80],
                 "net_profit_min": [-5e6, -5e7],
                 "net_profit_max": [-2e6, -4e7],
-                "revenue": [1e8, 1e8],
-                "n_income": [-3e6, -4.5e7],
+                "total_revenue": [1e8, 1e8],
+                "net_profit_parent": [-3e6, -4.5e7],
                 "summary": ["预亏", "未来暴雷"],
             }
         ),
@@ -1294,13 +1295,13 @@ def test_instrument_risk_profile_pit_and_quarantine_disclosure(
 
     # QDII ETF risk profile exposes nav_lag_days, nav_as_of_date, lagged_premium_rate
     writer.write_partition(
-        "etf_daily",
+        "etf_bars_nav_daily",
         pl.DataFrame(
             [
                 {
                     "instrument_id": 200010,
                     "trade_date": date(2026, 6, 3),
-                    "ts_code": "513100.SH",
+                    "ticker": "513100.SH",
                     "etf_category": "cross_border_qdii",
                     "open": 1.40,
                     "high": 1.40,
@@ -1309,7 +1310,7 @@ def test_instrument_risk_profile_pit_and_quarantine_disclosure(
                     "pre_close": 1.39,
                     "volume": 1e5,
                     "amount": 1.4e5,
-                    "fund_adj": 1.0,
+                    "adj_factor": 1.0,
                     "adj_status": "OK",
                     "unit_nav": 1.40,
                     "accum_nav": 1.40,
@@ -1317,18 +1318,18 @@ def test_instrument_risk_profile_pit_and_quarantine_disclosure(
                     "nav_available_date": date(2026, 6, 4),
                     "nav_premium_rate": 0.0,
                     "lagged_premium_rate": None,
-                    "fund_share": 1e8,
+                    "fund_shares": 1e8,
                     "share_as_of_date": date(2026, 6, 3),
                     "share_change_1d": 0.0,
                     "est_net_flow_cny": 0.0,
                     "settlement_cycle": 0,
-                    "limit_pct": 0.10,
+                    "price_limit_rate": 0.10,
                     "source": "tushare",
                 },
                 {
                     "instrument_id": 200010,
                     "trade_date": d_cut,
-                    "ts_code": "513100.SH",
+                    "ticker": "513100.SH",
                     "etf_category": "cross_border_qdii",
                     "open": 1.47,
                     "high": 1.47,
@@ -1337,7 +1338,7 @@ def test_instrument_risk_profile_pit_and_quarantine_disclosure(
                     "pre_close": 1.40,
                     "volume": 1e5,
                     "amount": 1.47e5,
-                    "fund_adj": 1.0,
+                    "adj_factor": 1.0,
                     "adj_status": "OK",
                     "unit_nav": 1.45,
                     "accum_nav": 1.45,
@@ -1345,12 +1346,12 @@ def test_instrument_risk_profile_pit_and_quarantine_disclosure(
                     "nav_available_date": date(2026, 6, 9),
                     "nav_premium_rate": (1.47 - 1.45) / 1.45,
                     "lagged_premium_rate": None,
-                    "fund_share": 1e8,
+                    "fund_shares": 1e8,
                     "share_as_of_date": d_cut,
                     "share_change_1d": 0.0,
                     "est_net_flow_cny": 0.0,
                     "settlement_cycle": 0,
-                    "limit_pct": 0.10,
+                    "price_limit_rate": 0.10,
                     "source": "tushare",
                 },
             ]
@@ -1425,7 +1426,7 @@ def test_today_pnl_includes_quarantined_and_carries_forward_suspended_closes(
     # 100002 traded on d0 at 30.0, then suspended (no bar on d1/d2!).
     # 100003 trades normally on d2 so market breadth advances to d2.
     writer.write_partition(
-        "equity_daily",
+        "eq_bars_daily",
         pl.DataFrame(
             [
                 _eq_row(100001, d0, "000001.SZ", 14.0, 14.0),
@@ -1541,7 +1542,7 @@ def test_dq_anomalies_enforce_pre_open_phase_undated_exclusion_and_per_instrumen
         ]
     )
     writer.write_partition(
-        "equity_daily",
+        "eq_bars_daily",
         pl.DataFrame(
             [
                 _eq_row(100010, d1, "920627.BJ", 10.0, 10.0),
@@ -1554,7 +1555,7 @@ def test_dq_anomalies_enforce_pre_open_phase_undated_exclusion_and_per_instrumen
     # Record d2 dated anomaly + undated anomaly for target 100010 FIRST...
     store.record_dq_anomaly(
         DQAnomalyInput(
-            dataset_key="equity_daily",
+            dataset_key="eq_bars_daily",
             trade_date=d2,
             instrument_id=100010,
             ts_code="920627.BJ",
@@ -1566,7 +1567,7 @@ def test_dq_anomalies_enforce_pre_open_phase_undated_exclusion_and_per_instrumen
     )
     store.record_dq_anomaly(
         DQAnomalyInput(
-            dataset_key="equity_daily",
+            dataset_key="eq_bars_daily",
             trade_date=None,
             instrument_id=100010,
             ts_code="920627.BJ",
@@ -1581,7 +1582,7 @@ def test_dq_anomalies_enforce_pre_open_phase_undated_exclusion_and_per_instrumen
     for idx in range(505):
         store.record_dq_anomaly(
             DQAnomalyInput(
-                dataset_key="equity_daily",
+                dataset_key="eq_bars_daily",
                 trade_date=d2,
                 instrument_id=999001,
                 ts_code="600999.SH",
@@ -1781,7 +1782,7 @@ def test_markets_etf_rotation_no_adj_scale_mixing_and_alfred_cn_holiday_vintages
             {
                 "instrument_id": 200050,
                 "trade_date": td,
-                "ts_code": "510300.SH",
+                "ticker": "510300.SH",
                 "etf_category": "broad_equity",
                 "open": 4.0,
                 "high": 4.0,
@@ -1790,7 +1791,7 @@ def test_markets_etf_rotation_no_adj_scale_mixing_and_alfred_cn_holiday_vintages
                 "pre_close": 4.0,
                 "volume": 1e6,
                 "amount": 4e6,
-                "fund_adj": None if is_last else 2.0,
+                "adj_factor": None if is_last else 2.0,
                 "adj_status": "OK",
                 "unit_nav": 4.0,
                 "accum_nav": 4.0,
@@ -1798,22 +1799,22 @@ def test_markets_etf_rotation_no_adj_scale_mixing_and_alfred_cn_holiday_vintages
                 "nav_available_date": td,
                 "nav_premium_rate": 0.0,
                 "lagged_premium_rate": None,
-                "fund_share": 1e8,
+                "fund_shares": 1e8,
                 "share_as_of_date": td,
                 "share_change_1d": 999e6 if is_last else 1e6,
                 "est_net_flow_cny": 999e7 if is_last else 1e7,
                 "settlement_cycle": 1,
-                "limit_pct": 0.10,
+                "price_limit_rate": 0.10,
                 "source": "tushare",
             }
         )
-    writer.write_yearly_frame("etf_daily", pl.DataFrame(etf_rows))
+    writer.write_yearly_frame("etf_bars_nav_daily", pl.DataFrame(etf_rows))
 
     # ALFRED: two vintages released during the SAME CN holiday window
     # (2026-05-01 and 2026-05-04 -> both become visible at PRE_OPEN(2026-05-06)),
     # plus a future vintage on 2026-05-06 (visible only on 2026-05-07!).
     writer.write_partition(
-        "macro_us_fred",
+        "macro_us_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": ["US_PAYEMS", "US_PAYEMS", "US_PAYEMS"],
@@ -1826,7 +1827,7 @@ def test_markets_etf_rotation_no_adj_scale_mixing_and_alfred_cn_holiday_vintages
                 ],
                 "realtime_end": [date(9999, 12, 31)] * 3,
                 "value": [158_000.0, 158_250.0, 999_999.0],
-                "need_pit": [True, True, True],
+                "is_pit_revised": [True, True, True],
                 "frequency": ["monthly"] * 3,
                 "unit": ["千人"] * 3,
             }

@@ -105,14 +105,14 @@ class PublishedValuation:
         unique_ids = tuple(sorted(set(instrument_ids)))
         if not unique_ids:
             if not self.data_version_ids:
-                self.data_version_ids = (self._lake_market.version_id("equity_daily"),)
+                self.data_version_ids = (self._lake_market.version_id("eq_bars_daily"),)
             return
 
         by_asset = self._group_instruments(unique_ids)
         used_versions: list[str] = []
         for asset_class, ds_key in (
-            ("stock", "equity_daily"),
-            ("etf", "etf_daily"),
+            ("stock", "eq_bars_daily"),
+            ("etf", "etf_bars_nav_daily"),
         ):
             if by_asset[asset_class]:
                 used_versions.append(self._lake_market.version_id(ds_key))
@@ -125,7 +125,7 @@ class PublishedValuation:
                     cutoff=publication_cutoff,
                 )
         if by_asset["index"]:
-            used_versions.append(self._lake_market.version_id("index_daily"))
+            used_versions.append(self._lake_market.version_id("idx_bars_daily"))
             self._load_index_bars(
                 by_asset["index"],
                 clock=clock,
@@ -190,7 +190,7 @@ class PublishedValuation:
         end: date,
         cutoff: datetime,
     ) -> None:
-        dataset_key = "etf_daily" if asset_class == "etf" else "equity_daily"
+        dataset_key = "etf_bars_nav_daily" if asset_class == "etf" else "eq_bars_daily"
         version_id = self._lake_market.version_id(dataset_key)
         ids = [row.instrument_id for row in instruments]
         exits = {row.instrument_id: row.delist_date for row in instruments}
@@ -229,10 +229,10 @@ class PublishedValuation:
         end: date,
         cutoff: datetime,
     ) -> None:
-        version_id = self._lake_market.version_id("index_daily")
+        version_id = self._lake_market.version_id("idx_bars_daily")
         code_to_row = {row.ts_code: row for row in instruments}
         frame = self._lake_market.query_dataset(
-            "index_daily",
+            "idx_bars_daily",
             clock=clock,
             start=start,
             end=end,

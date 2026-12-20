@@ -50,7 +50,7 @@ _MACRO_US_FRED_LAKE_SCHEMA: Final[dict[str, pl.DataType | type[pl.DataType]]] = 
     "realtime_start": pl.Date,
     "realtime_end": pl.Date,
     "value": pl.Float64,
-    "need_pit": pl.Boolean,
+    "is_pit_revised": pl.Boolean,
     "frequency": pl.String,
     "unit": pl.String,
 }
@@ -441,7 +441,7 @@ class MacroFredAdapter(BaseFredAdapter):
                 rt_start_expr.alias("realtime_start"),
                 rt_end_expr.alias("realtime_end"),
                 val_expr.alias("value"),
-                pl.lit(indicator.need_pit, dtype=pl.Boolean).alias("need_pit"),
+                pl.lit(indicator.need_pit, dtype=pl.Boolean).alias("is_pit_revised"),
                 pl.lit(indicator.frequency, dtype=pl.String).alias("frequency"),
                 pl.lit(stored_unit, dtype=pl.String).alias("unit"),
             ).filter(

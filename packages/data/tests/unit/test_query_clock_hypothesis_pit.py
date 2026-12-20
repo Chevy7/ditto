@@ -32,7 +32,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.pit]
 
 _CN_INDEX_MARKETS = frozenset({"CN", "SSE", "SZSE", "BSE", "CSI", "SW"})
 _ETF_SHARE_COLUMNS = (
-    "fund_share",
+    "fund_shares",
     "share_as_of_date",
     "share_change_1d",
     "est_net_flow_cny",
@@ -151,7 +151,7 @@ def _seed_post_close_datasets(
     all_dates = [*_TRADING_DATES, _SENTINEL_DATE]
     n = len(all_dates)
 
-    # 1. equity_daily (+ OK, SUSPECT_JUMP, and null adj_status rows)
+    # 1. eq_bars_daily (+ OK, SUSPECT_JUMP, and null adj_status rows)
     eq_rows: list[dict[str, Any]] = []
     for idx, td in enumerate(all_dates):
         is_sentinel = td == _SENTINEL_DATE
@@ -160,7 +160,7 @@ def _seed_post_close_datasets(
             {
                 "instrument_id": 1,
                 "trade_date": td,
-                "ts_code": "000001.SZ",
+                "ticker": "000001.SZ",
                 "board": "main",
                 "open": px,
                 "high": px + 0.5,
@@ -188,7 +188,7 @@ def _seed_post_close_datasets(
             {
                 "instrument_id": 2,
                 "trade_date": td,
-                "ts_code": "920001.BJ",
+                "ticker": "920001.BJ",
                 "board": "bse",
                 "open": 5.0,
                 "high": 5.5,
@@ -215,7 +215,7 @@ def _seed_post_close_datasets(
         {
             "instrument_id": 3,
             "trade_date": date(2026, 6, 12),
-            "ts_code": "000002.SZ",
+            "ticker": "000002.SZ",
             "board": "main",
             "open": 8.0,
             "high": 8.2,
@@ -238,10 +238,10 @@ def _seed_post_close_datasets(
         }
     )
     eq_df = pl.DataFrame(eq_rows)
-    writer.write_partition("equity_daily", eq_df, partition_key="2026")
-    raw_frames["equity_daily"] = eq_df
+    writer.write_partition("eq_bars_daily", eq_df, partition_key="2026")
+    raw_frames["eq_bars_daily"] = eq_df
 
-    # 2. equity_daily_basic
+    # 2. eq_valuation_daily
     pe_values = [
         9999.0 if d == _SENTINEL_DATE else 10.0 + i for i, d in enumerate(all_dates)
     ]
@@ -249,25 +249,25 @@ def _seed_post_close_datasets(
         {
             "instrument_id": [1] * n,
             "trade_date": all_dates,
-            "ts_code": ["000001.SZ"] * n,
+            "ticker": ["000001.SZ"] * n,
             "pe": pe_values,
             "pe_ttm": [9.5] * n,
             "pb": [1.1] * n,
             "ps": [1.2] * n,
             "ps_ttm": [1.15] * n,
-            "dv_ratio": [0.03] * n,
-            "dv_ttm": [0.035] * n,
-            "total_mv": [2e11] * n,
-            "circ_mv": [1.8e11] * n,
-            "free_share": [1e10] * n,
-            "turnover_rate_f": [0.015] * n,
+            "dividend_yield": [0.03] * n,
+            "dividend_yield_ttm": [0.035] * n,
+            "total_market_cap": [2e11] * n,
+            "float_market_cap": [1.8e11] * n,
+            "free_float_shares": [1e10] * n,
+            "free_float_turnover_rate": [0.015] * n,
             "volume_ratio": [1.2] * n,
         }
     )
-    writer.write_partition("equity_daily_basic", basic_df, partition_key="2026")
-    raw_frames["equity_daily_basic"] = basic_df
+    writer.write_partition("eq_valuation_daily", basic_df, partition_key="2026")
+    raw_frames["eq_valuation_daily"] = basic_df
 
-    # 3. equity_moneyflow
+    # 3. eq_moneyflow_daily
     net_amounts = [
         9e9 if d == _SENTINEL_DATE else 1e6 * (i + 1) for i, d in enumerate(all_dates)
     ]
@@ -275,7 +275,7 @@ def _seed_post_close_datasets(
         {
             "instrument_id": [1] * n,
             "trade_date": all_dates,
-            "ts_code": ["000001.SZ"] * n,
+            "ticker": ["000001.SZ"] * n,
             "source_caliber": ["tushare"] * n,
             "net_amount": net_amounts,
             "buy_elg_amount": [5e5] * n,
@@ -289,103 +289,105 @@ def _seed_post_close_datasets(
             "net_amount_rate": [0.05] * n,
         }
     )
-    writer.write_partition("equity_moneyflow", mf_df, partition_key="2026")
-    raw_frames["equity_moneyflow"] = mf_df
+    writer.write_partition("eq_moneyflow_daily", mf_df, partition_key="2026")
+    raw_frames["eq_moneyflow_daily"] = mf_df
 
-    # 4. equity_cyq_perf
+    # 4. eq_chip_dist_daily
     cyq_df = pl.DataFrame(
         {
             "instrument_id": [1] * n,
             "trade_date": all_dates,
-            "ts_code": ["000001.SZ"] * n,
-            "his_low": [8.0] * n,
-            "his_high": [15.0] * n,
-            "cost_5pct": [9.0] * n,
-            "cost_15pct": [9.5] * n,
-            "cost_50pct": [10.5] * n,
-            "cost_85pct": [11.5] * n,
-            "cost_95pct": [12.0] * n,
-            "weight_avg": [10.6] * n,
+            "ticker": ["000001.SZ"] * n,
+            "hist_low_price": [8.0] * n,
+            "hist_high_price": [15.0] * n,
+            "chip_cost_p05": [9.0] * n,
+            "chip_cost_p15": [9.5] * n,
+            "chip_cost_p50": [10.5] * n,
+            "chip_cost_p85": [11.5] * n,
+            "chip_cost_p95": [12.0] * n,
+            "weighted_avg_cost": [10.6] * n,
             "winner_rate": [0.99 if d == _SENTINEL_DATE else 0.55 for d in all_dates],
         }
     )
-    writer.write_partition("equity_cyq_perf", cyq_df, partition_key="2026")
-    raw_frames["equity_cyq_perf"] = cyq_df
+    writer.write_partition("eq_chip_dist_daily", cyq_df, partition_key="2026")
+    raw_frames["eq_chip_dist_daily"] = cyq_df
 
-    # 5. smart_limit_list
+    # 5. eq_limit_hit_daily
     lim_df = pl.DataFrame(
         {
             "instrument_id": [1] * n,
             "trade_date": all_dates,
-            "ts_code": ["000001.SZ"] * n,
+            "ticker": ["000001.SZ"] * n,
             "limit_type": ["U"] * n,
             "close": [11.0] * n,
-            "pct_change": [0.10] * n,
+            "change_rate": [0.10] * n,
             "amount": [1e8] * n,
-            "limit_amount": [5e7] * n,
+            "limit_turnover_amount": [5e7] * n,
             "open_times": [0] * n,
             "limit_times": [1] * n,
         }
     )
-    writer.write_partition("smart_limit_list", lim_df, partition_key="2026")
-    raw_frames["smart_limit_list"] = lim_df
+    writer.write_partition("eq_limit_hit_daily", lim_df, partition_key="2026")
+    raw_frames["eq_limit_hit_daily"] = lim_df
 
-    # 6. smart_top_list_inst
+    # 6. eq_dragon_tiger_inst_daily
     top_df = pl.DataFrame(
         {
             "instrument_id": [1] * n,
             "trade_date": all_dates,
-            "ts_code": ["000001.SZ"] * n,
+            "ticker": ["000001.SZ"] * n,
             "side": ["0"] * n,
-            "exalter": ["机构专用"] * n,
+            "seat_name": ["机构专用"] * n,
             "reason": ["涨停"] * n,
             "buy_amount": [1e7] * n,
             "sell_amount": [0.0] * n,
             "net_buy_amount": [1e7] * n,
         }
     )
-    writer.write_partition("smart_top_list_inst", top_df, partition_key="2026")
-    raw_frames["smart_top_list_inst"] = top_df
+    writer.write_partition("eq_dragon_tiger_inst_daily", top_df, partition_key="2026")
+    raw_frames["eq_dragon_tiger_inst_daily"] = top_df
 
-    # 7. smart_industry_flow
+    # 7. idx_ths_sector_moneyflow_daily
     ind_flow_df = pl.DataFrame(
         {
             "trade_date": all_dates,
-            "ts_code": ["881101.TI"] * n,
-            "industry": ["银行"] * n,
+            "sector_code": ["881101.TI"] * n,
+            "sector_name": ["银行"] * n,
             "lead_stock": ["平安银行"] * n,
-            "pct_change": [0.01] * n,
-            "company_num": [42] * n,
+            "change_rate": [0.01] * n,
+            "constituent_count": [42] * n,
             "net_buy_amount": [2e9] * n,
             "net_sell_amount": [1e9] * n,
             "net_amount": [1e9] * n,
         }
     )
-    writer.write_partition("smart_industry_flow", ind_flow_df, partition_key="2026")
-    raw_frames["smart_industry_flow"] = ind_flow_df
+    writer.write_partition(
+        "idx_ths_sector_moneyflow_daily", ind_flow_df, partition_key="2026"
+    )
+    raw_frames["idx_ths_sector_moneyflow_daily"] = ind_flow_df
 
-    # 8. index_valuation
+    # 8. idx_valuation_daily
     idx_val_df = pl.DataFrame(
         {
             "index_code": ["000300.SH"] * n,
             "trade_date": all_dates,
-            "total_mv": [5e13] * n,
-            "float_mv": [3e13] * n,
+            "total_market_cap": [5e13] * n,
+            "float_market_cap": [3e13] * n,
             "pe": [12.0] * n,
             "pe_ttm": [11.5] * n,
             "pb": [1.3] * n,
             "turnover_rate": [0.005] * n,
         }
     )
-    writer.write_dataset_frame("index_valuation", idx_val_df)
-    raw_frames["index_valuation"] = idx_val_df
+    writer.write_dataset_frame("idx_valuation_daily", idx_val_df)
+    raw_frames["idx_valuation_daily"] = idx_val_df
 
-    # 9. index_futures_basis
+    # 9. fut_index_basis_daily
     basis_df = pl.DataFrame(
         {
             "trade_date": all_dates,
             "product": ["IF"] * n,
-            "ts_code": ["IF.CFX"] * n,
+            "ticker": ["IF.CFX"] * n,
             "spot_index_code": ["000300.SH"] * n,
             "futures_close": [3980.0] * n,
             "futures_settle": [3982.0] * n,
@@ -397,8 +399,8 @@ def _seed_post_close_datasets(
             "open_interest": [110000.0] * n,
         }
     )
-    writer.write_partition("index_futures_basis", basis_df, partition_key="all")
-    raw_frames["index_futures_basis"] = basis_df
+    writer.write_partition("fut_index_basis_daily", basis_df, partition_key="all")
+    raw_frames["fut_index_basis_daily"] = basis_df
 
 
 def _seed_composite_and_offshore_datasets(
@@ -409,7 +411,7 @@ def _seed_composite_and_offshore_datasets(
     all_dates = [*_TRADING_DATES, _SENTINEL_DATE]
     n = len(all_dates)
 
-    # 10. macro_fx_commodity (next_pre_open_trade_date)
+    # 10. mkt_fx_commodity_bars_daily (next_pre_open_trade_date, year-partitioned)
     fx_closes = [
         9.99 if d == _SENTINEL_DATE else 7.20 + i * 0.01
         for i, d in enumerate(all_dates)
@@ -420,14 +422,14 @@ def _seed_composite_and_offshore_datasets(
             "trade_date": all_dates,
             "category": ["fx"] * n,
             "close": fx_closes,
-            "pct_change": [0.001] * n,
+            "change_rate": [0.001] * n,
             "source": ["tushare"] * n,
         }
     )
-    writer.write_partition("macro_fx_commodity", fx_df, partition_key="all")
-    raw_frames["macro_fx_commodity"] = fx_df
+    writer.write_partition("mkt_fx_commodity_bars_daily", fx_df, partition_key="2026")
+    raw_frames["mkt_fx_commodity_bars_daily"] = fx_df
 
-    # 11. etf_daily (etf_daily_composite + SUSPECT_JUMP quarantine)
+    # 11. etf_bars_nav_daily (etf_daily_composite + SUSPECT_JUMP quarantine)
     etf_rows: list[dict[str, Any]] = []
     for idx, td in enumerate(all_dates):
         qdii_nav_avail = store.offset_trading_days(td, 2, exchange="SSE")
@@ -436,7 +438,7 @@ def _seed_composite_and_offshore_datasets(
             {
                 "instrument_id": 10,
                 "trade_date": td,
-                "ts_code": "510300.SH",
+                "ticker": "510300.SH",
                 "etf_category": "broad_equity",
                 "open": 4.0,
                 "high": 4.1,
@@ -445,7 +447,7 @@ def _seed_composite_and_offshore_datasets(
                 "pre_close": 4.0,
                 "volume": 1e7,
                 "amount": 4e7,
-                "fund_adj": 1.0,
+                "adj_factor": 1.0,
                 "adj_status": "OK",
                 "unit_nav": 4.04 + idx * 0.01,
                 "accum_nav": 4.04 + idx * 0.01,
@@ -453,12 +455,12 @@ def _seed_composite_and_offshore_datasets(
                 "nav_available_date": td,
                 "nav_premium_rate": 0.0025,
                 "lagged_premium_rate": 0.0025,
-                "fund_share": 1e9 + idx * 1e6,
+                "fund_shares": 1e9 + idx * 1e6,
                 "share_as_of_date": td,
                 "share_change_1d": 1e7,
                 "est_net_flow_cny": 4.05e7,
                 "settlement_cycle": 1,
-                "limit_pct": 0.10,
+                "price_limit_rate": 0.10,
                 "source": "tushare",
             }
         )
@@ -467,7 +469,7 @@ def _seed_composite_and_offshore_datasets(
             {
                 "instrument_id": 20,
                 "trade_date": td,
-                "ts_code": "513100.SH",
+                "ticker": "513100.SH",
                 "etf_category": "cross_border_qdii",
                 "open": 1.5,
                 "high": 1.6,
@@ -476,7 +478,7 @@ def _seed_composite_and_offshore_datasets(
                 "pre_close": 1.5,
                 "volume": 5e6,
                 "amount": 7.5e6,
-                "fund_adj": 1.0,
+                "adj_factor": 1.0,
                 "adj_status": "OK",
                 "unit_nav": 1.52 + idx * 0.01,
                 "accum_nav": 1.52 + idx * 0.01,
@@ -484,12 +486,12 @@ def _seed_composite_and_offshore_datasets(
                 "nav_available_date": qdii_nav_avail,
                 "nav_premium_rate": None,
                 "lagged_premium_rate": 0.0197,
-                "fund_share": 2e8 + idx * 1e5,
+                "fund_shares": 2e8 + idx * 1e5,
                 "share_as_of_date": td,
                 "share_change_1d": 5e6,
                 "est_net_flow_cny": 7.75e6,
                 "settlement_cycle": 0,
-                "limit_pct": 0.10,
+                "price_limit_rate": 0.10,
                 "source": "tushare",
             }
         )
@@ -498,7 +500,7 @@ def _seed_composite_and_offshore_datasets(
         {
             "instrument_id": 21,
             "trade_date": date(2026, 6, 4),
-            "ts_code": "513500.SH",
+            "ticker": "513500.SH",
             "etf_category": "cross_border_qdii",
             "open": 2.0,
             "high": 2.1,
@@ -507,7 +509,7 @@ def _seed_composite_and_offshore_datasets(
             "pre_close": 2.0,
             "volume": 3e6,
             "amount": 6e6,
-            "fund_adj": 1.0,
+            "adj_factor": 1.0,
             "adj_status": "OK",
             "unit_nav": 2.02,
             "accum_nav": 2.02,
@@ -515,12 +517,12 @@ def _seed_composite_and_offshore_datasets(
             "nav_available_date": date(2026, 6, 6),
             "nav_premium_rate": None,
             "lagged_premium_rate": 0.0148,
-            "fund_share": 3e8,
+            "fund_shares": 3e8,
             "share_as_of_date": date(2026, 6, 4),
             "share_change_1d": 2e6,
             "est_net_flow_cny": 4.1e6,
             "settlement_cycle": 0,
-            "limit_pct": 0.10,
+            "price_limit_rate": 0.10,
             "source": "tushare",
         }
     )
@@ -530,7 +532,7 @@ def _seed_composite_and_offshore_datasets(
             {
                 "instrument_id": 30,
                 "trade_date": td,
-                "ts_code": "510500.SH",
+                "ticker": "510500.SH",
                 "etf_category": "broad_equity",
                 "open": 6.0,
                 "high": 6.1,
@@ -539,7 +541,7 @@ def _seed_composite_and_offshore_datasets(
                 "pre_close": 6.0,
                 "volume": 2e6,
                 "amount": 1.2e7,
-                "fund_adj": 5.0,
+                "adj_factor": 5.0,
                 "adj_status": "SUSPECT_JUMP",
                 "unit_nav": 6.04,
                 "accum_nav": 6.04,
@@ -547,56 +549,53 @@ def _seed_composite_and_offshore_datasets(
                 "nav_available_date": td,
                 "nav_premium_rate": 0.001,
                 "lagged_premium_rate": 0.001,
-                "fund_share": 5e8,
+                "fund_shares": 5e8,
                 "share_as_of_date": td,
                 "share_change_1d": 1e6,
                 "est_net_flow_cny": 6.05e6,
                 "settlement_cycle": 1,
-                "limit_pct": 0.10,
+                "price_limit_rate": 0.10,
                 "source": "tushare",
             }
         )
     etf_df = pl.DataFrame(etf_rows)
-    writer.write_partition("etf_daily", etf_df, partition_key="2026")
-    raw_frames["etf_daily"] = etf_df
+    writer.write_partition("etf_bars_nav_daily", etf_df, partition_key="2026")
+    raw_frames["etf_bars_nav_daily"] = etf_df
 
-    # 12. smart_pledge_margin (margin: next PRE_OPEN, pledge: announcement event)
-    pm_rows: list[dict[str, Any]] = []
-    for td in all_dates:
-        pm_rows.append(
-            {
-                "instrument_id": 1,
-                "trade_date": td,
-                "ts_code": "000001.SZ",
-                "record_type": "margin",
-                "margin_buy_balance": 1e9,
-                "short_sell_balance": 1e7,
-                "margin_buy_amount": 5e7,
-                "short_sell_volume": 1000.0,
-                "pledge_ratio": None,
-                "total_shares": None,
-            }
-        )
-    for td in _EVENT_DATES:
-        pm_rows.append(
-            {
-                "instrument_id": 1,
-                "trade_date": td,
-                "ts_code": "000001.SZ",
-                "record_type": "pledge",
-                "margin_buy_balance": None,
-                "short_sell_balance": None,
-                "margin_buy_amount": None,
-                "short_sell_volume": None,
-                "pledge_ratio": 0.05,
-                "total_shares": 1e10,
-            }
-        )
-    pm_df = pl.DataFrame(pm_rows)
-    writer.write_partition("smart_pledge_margin", pm_df, partition_key="2026")
-    raw_frames["smart_pledge_margin"] = pm_df
+    # 12a. eq_margin_daily (next_pre_open_trade_date)
+    margin_rows: list[dict[str, Any]] = [
+        {
+            "instrument_id": 1,
+            "trade_date": td,
+            "ticker": "000001.SZ",
+            "margin_buy_balance": 1e9,
+            "short_sell_balance": 1e7,
+            "margin_buy_amount": 5e7,
+            "short_sell_volume": 1000.0,
+            "is_margin_eligible": True,
+        }
+        for td in all_dates
+    ]
+    margin_df = pl.DataFrame(margin_rows)
+    writer.write_partition("eq_margin_daily", margin_df, partition_key="2026")
+    raw_frames["eq_margin_daily"] = margin_df
 
-    # 13. index_daily (CN markets: POST_CLOSE, Global/US/HK/null: next PRE_OPEN)
+    # 12b. corp_equity_pledge_weekly (next_pre_open_trade_date)
+    pledge_rows: list[dict[str, Any]] = [
+        {
+            "instrument_id": 1,
+            "trade_date": td,
+            "ticker": "000001.SZ",
+            "pledge_ratio": 0.05,
+            "total_shares": 1e10,
+        }
+        for td in _EVENT_DATES
+    ]
+    pledge_df = pl.DataFrame(pledge_rows)
+    writer.write_partition("corp_equity_pledge_weekly", pledge_df, partition_key="2026")
+    raw_frames["corp_equity_pledge_weekly"] = pledge_df
+
+    # 13. idx_bars_daily (CN markets: POST_CLOSE, Global/US/HK/null: next PRE_OPEN)
     idx_rows: list[dict[str, Any]] = []
     market_samples = (
         ("000300.SH", "CN"),
@@ -624,32 +623,34 @@ def _seed_composite_and_offshore_datasets(
                     "pre_close": 4000.0,
                     "volume": 1e9,
                     "amount": 3e11,
-                    "pct_change": 0.0025,
+                    "change_rate": 0.0025,
                 }
             )
     idx_df = pl.DataFrame(idx_rows)
-    writer.write_partition("index_daily", idx_df, partition_key="2026")
-    raw_frames["index_daily"] = idx_df
+    writer.write_partition("idx_bars_daily", idx_df, partition_key="2026")
+    raw_frames["idx_bars_daily"] = idx_df
 
-    # 14. index_weights (index_weights_next_pre_open on obs_date)
+    # 14. idx_constituent_weights_monthly (index_weights_next_pre_open on obs_date)
     w_df = pl.DataFrame(
         {
             "index_code": ["000300.SH"] * n,
             "instrument_id": [1] * n,
-            "ts_code": ["000001.SZ"] * n,
+            "ticker": ["000001.SZ"] * n,
             "obs_date": all_dates,
             "weight": [0.99 if d == _SENTINEL_DATE else 0.05 for d in all_dates],
         }
     )
-    writer.write_partition("index_weights", w_df, partition_key="2026")
-    raw_frames["index_weights"] = w_df
+    writer.write_partition(
+        "idx_constituent_weights_monthly", w_df, partition_key="2026"
+    )
+    raw_frames["idx_constituent_weights_monthly"] = w_df
 
 
 def _seed_financial_and_event_datasets(
     writer: LakePartitionWriter,
     raw_frames: dict[str, pl.DataFrame],
 ) -> None:
-    # Trading day, weekend, holiday, null f_ann_date fallback, double-null, sentinel
+    # Trading day, weekend, holiday, null first_ann_date fallback, double-null, sentinel
     fin_specs: list[tuple[int, str, date | None, date | None]] = [
         (1, "000001.SZ", date(2026, 6, 5), date(2026, 6, 5)),
         (2, "000002.SZ", date(2026, 6, 6), date(2026, 6, 6)),
@@ -664,32 +665,32 @@ def _seed_financial_and_event_datasets(
     fin_raw_df = pl.DataFrame(
         {
             "instrument_id": [s[0] for s in fin_specs],
-            "ts_code": [s[1] for s in fin_specs],
-            "end_date": [date(2026, 3, 31)] * len(fin_specs),
-            "f_ann_date": pl.Series([s[2] for s in fin_specs], dtype=pl.Date),
+            "ticker": [s[1] for s in fin_specs],
+            "period_end_date": [date(2026, 3, 31)] * len(fin_specs),
+            "first_ann_date": pl.Series([s[2] for s in fin_specs], dtype=pl.Date),
             "ann_date": pl.Series([s[3] for s in fin_specs], dtype=pl.Date),
             "statement_type": ["income"] * len(fin_specs),
             "report_type": [1] * len(fin_specs),
             "update_flag": [1] * len(fin_specs),
             "total_revenue": [1e9 * (i + 1) for i in range(len(fin_specs))],
-            "operate_profit": [2e8] * len(fin_specs),
-            "n_income": [1e8] * len(fin_specs),
+            "operating_profit": [2e8] * len(fin_specs),
+            "net_profit_parent": [1e8] * len(fin_specs),
             "basic_eps": [1.5] * len(fin_specs),
             "total_assets": [1e10] * len(fin_specs),
-            "total_liab": [5e9] * len(fin_specs),
-            "total_hldr_eqy_exc_min_int": [5e9] * len(fin_specs),
-            "n_cashflow_act": [2e8] * len(fin_specs),
+            "total_liabilities": [5e9] * len(fin_specs),
+            "parent_equity": [5e9] * len(fin_specs),
+            "operating_cash_flow": [2e8] * len(fin_specs),
         }
     )
-    writer.write_partition("equity_financial_raw", fin_raw_df, partition_key="2026")
-    raw_frames["equity_financial_raw"] = fin_raw_df
+    writer.write_partition("fin_statements_pit", fin_raw_df, partition_key="2026")
+    raw_frames["fin_statements_pit"] = fin_raw_df
 
     fin_ttm_df = pl.DataFrame(
         {
             "instrument_id": [s[0] for s in fin_specs],
-            "ts_code": [s[1] for s in fin_specs],
-            "end_date": [date(2026, 3, 31)] * len(fin_specs),
-            "f_ann_date": pl.Series([s[2] for s in fin_specs], dtype=pl.Date),
+            "ticker": [s[1] for s in fin_specs],
+            "period_end_date": [date(2026, 3, 31)] * len(fin_specs),
+            "first_ann_date": pl.Series([s[2] for s in fin_specs], dtype=pl.Date),
             "ann_date": pl.Series([s[3] for s in fin_specs], dtype=pl.Date),
             "available_date": pl.Series(
                 [s[2] or s[3] for s in fin_specs], dtype=pl.Date
@@ -698,13 +699,13 @@ def _seed_financial_and_event_datasets(
             "net_profit_q": [1e8] * len(fin_specs),
             "revenue_ttm": [4e9] * len(fin_specs),
             "net_profit_ttm": [4e8] * len(fin_specs),
-            "profit_dedt_ttm": [3.8e8] * len(fin_specs),
+            "deducted_net_profit_ttm": [3.8e8] * len(fin_specs),
             "roe_q": [0.03] * len(fin_specs),
             "fcff_ttm": [2e8] * len(fin_specs),
         }
     )
-    writer.write_partition("equity_financial_ttm", fin_ttm_df, partition_key="all")
-    raw_frames["equity_financial_ttm"] = fin_ttm_df
+    writer.write_partition("fin_metrics_ttm", fin_ttm_df, partition_key="all")
+    raw_frames["fin_metrics_ttm"] = fin_ttm_df
 
     # All 7 event_ann_date datasets
     m = len(_EVENT_DATES)
@@ -714,100 +715,104 @@ def _seed_financial_and_event_datasets(
     earnings_df = pl.DataFrame(
         {
             "instrument_id": iids,
-            "ts_code": codes,
+            "ticker": codes,
             "event_type": ["forecast"] * m,
-            "end_date": [date(2026, 6, 30)] * m,
+            "period_end_date": [date(2026, 6, 30)] * m,
             "ann_date": list(_EVENT_DATES),
             "update_flag": [0] * m,
-            "p_change_min": [0.10] * m,
-            "p_change_max": [0.20] * m,
+            "net_profit_yoy_min": [0.10] * m,
+            "net_profit_yoy_max": [0.20] * m,
             "net_profit_min": [1e8] * m,
             "net_profit_max": [1.2e8] * m,
-            "revenue": [5e9] * m,
-            "n_income": [3e8] * m,
+            "total_revenue": [5e9] * m,
+            "net_profit_parent": [3e8] * m,
             "summary": ["预增"] * m,
         }
     )
-    writer.write_partition("equity_earnings_events", earnings_df, partition_key="all")
-    raw_frames["equity_earnings_events"] = earnings_df
+    writer.write_partition("fin_earnings_events", earnings_df, partition_key="all")
+    raw_frames["fin_earnings_events"] = earnings_df
 
     float_df = pl.DataFrame(
         {
             "instrument_id": iids,
-            "ts_code": codes,
+            "ticker": codes,
             "ann_date": list(_EVENT_DATES),
-            "float_date": [date(2026, 8, 1)] * m,
-            "float_share": [1e6] * m,
-            "float_ratio": [0.02] * m,
+            "unlock_date": [date(2026, 8, 1)] * m,
+            "unlock_shares": [1e6] * m,
+            "unlock_share_ratio": [0.02] * m,
             "holder_name": [f"股东{i}" for i in range(m)],
             "share_type": ["限售股"] * m,
         }
     )
-    writer.write_partition("smart_share_float", float_df, partition_key="all")
-    raw_frames["smart_share_float"] = float_df
+    writer.write_partition("corp_share_unlock_events", float_df, partition_key="all")
+    raw_frames["corp_share_unlock_events"] = float_df
 
     repurchase_df = pl.DataFrame(
         {
             "instrument_id": iids,
-            "ts_code": codes,
+            "ticker": codes,
             "ann_date": list(_EVENT_DATES),
-            "end_date": list(_EVENT_DATES),
-            "exp_date": [date(2026, 12, 31)] * m,
-            "proc": ["实施"] * m,
-            "vol": [1e6] * m,
+            "cutoff_date": list(_EVENT_DATES),
+            "expiration_date": [date(2026, 12, 31)] * m,
+            "stage": ["实施"] * m,
+            "repurchased_shares": [1e6] * m,
             "amount": [1e7] * m,
         }
     )
-    writer.write_partition("smart_repurchase", repurchase_df, partition_key="all")
-    raw_frames["smart_repurchase"] = repurchase_df
+    writer.write_partition("corp_repurchase_events", repurchase_df, partition_key="all")
+    raw_frames["corp_repurchase_events"] = repurchase_df
 
     holder_num_df = pl.DataFrame(
         {
             "instrument_id": iids,
-            "ts_code": codes,
+            "ticker": codes,
             "ann_date": list(_EVENT_DATES),
-            "end_date": [date(2026, 5, 31)] * m,
-            "holder_num": [200_000.0] * m,
+            "record_date": [date(2026, 5, 31)] * m,
+            "holder_count": [200_000] * m,
         }
     )
-    writer.write_partition("smart_holder_number", holder_num_df, partition_key="all")
-    raw_frames["smart_holder_number"] = holder_num_df
+    writer.write_partition(
+        "corp_holder_count_events", holder_num_df, partition_key="all"
+    )
+    raw_frames["corp_holder_count_events"] = holder_num_df
 
     holder_trade_df = pl.DataFrame(
         {
             "instrument_id": iids,
-            "ts_code": codes,
+            "ticker": codes,
             "ann_date": list(_EVENT_DATES),
             "holder_name": [f"股东{i}" for i in range(m)],
             "holder_type": ["C"] * m,
-            "in_de": ["DE"] * m,
-            "change_vol": [5e5] * m,
+            "trade_direction": ["decrease"] * m,
+            "change_shares": [5e5] * m,
             "change_ratio": [0.005] * m,
-            "after_share": [1e7] * m,
-            "after_ratio": [0.05] * m,
+            "post_trade_shares": [1e7] * m,
+            "post_trade_holding_ratio": [0.05] * m,
             "avg_price": [11.0] * m,
-            "total_share": [2e8] * m,
+            "total_shares": [2e8] * m,
             "begin_date": list(_EVENT_DATES),
             "close_date": list(_EVENT_DATES),
         }
     )
-    writer.write_partition("smart_holder_trade", holder_trade_df, partition_key="all")
-    raw_frames["smart_holder_trade"] = holder_trade_df
+    writer.write_partition(
+        "corp_insider_trade_events", holder_trade_df, partition_key="all"
+    )
+    raw_frames["corp_insider_trade_events"] = holder_trade_df
 
     etf_div_df = pl.DataFrame(
         {
             "instrument_id": [10 + i for i in range(m)],
-            "ts_code": [f"51030{i}.SH" for i in range(m)],
+            "ticker": [f"51030{i}.SH" for i in range(m)],
             "ann_date": list(_EVENT_DATES),
-            "div_proc": ["实施"] * m,
+            "stage": ["实施"] * m,
             "ex_date": [date(2026, 8, 10)] * m,
             "record_date": [date(2026, 8, 7)] * m,
             "pay_date": [date(2026, 8, 15)] * m,
-            "div_cash": [0.05] * m,
+            "cash_div_per_unit": [0.05] * m,
         }
     )
-    writer.write_partition("etf_dividend", etf_div_df, partition_key="all")
-    raw_frames["etf_dividend"] = etf_div_df
+    writer.write_partition("etf_dividend_events", etf_div_df, partition_key="all")
+    raw_frames["etf_dividend_events"] = etf_div_df
 
     from ditto_data.lake.schemas import attach_dividend_terms_hash
 
@@ -815,34 +820,34 @@ def _seed_financial_and_event_datasets(
         pl.DataFrame(
             {
                 "instrument_id": iids,
-                "ts_code": codes,
+                "ticker": codes,
                 "ann_date": list(_EVENT_DATES),
                 "imp_ann_date": list(_EVENT_DATES),
                 "ex_date": [date(2026, 8, 10)] * m,
-                "end_date": [date(2025, 12, 31)] * m,
+                "period_end_date": [date(2025, 12, 31)] * m,
                 "base_date": [date(2025, 12, 31)] * m,
                 "record_date": [date(2026, 8, 7)] * m,
                 "pay_date": [date(2026, 8, 15)] * m,
-                "cash_div_tax": [0.5] * m,
-                "stk_div": [0.0] * m,
-                "base_share": [1000.0] * m,
-                "div_proc": ["实施"] * m,
+                "cash_div_per_share_pretax": [0.5] * m,
+                "stock_div_per_share": [0.0] * m,
+                "base_shares": [1000.0] * m,
+                "stage": ["实施"] * m,
             }
         )
     )
-    writer.write_partition("ref_dividend", ref_div_df, partition_key="all")
-    raw_frames["ref_dividend"] = ref_div_df
+    writer.write_partition("corp_dividend_events", ref_div_df, partition_key="all")
+    raw_frames["corp_dividend_events"] = ref_div_df
 
 
 def _seed_industry_and_macro_datasets(
     writer: LakePartitionWriter,
     raw_frames: dict[str, pl.DataFrame],
 ) -> None:
-    # ref_industry_member (industry_half_open)
+    # ref_industry_membership_intervals (industry_half_open)
     ind_df = pl.DataFrame(
         {
             "instrument_id": [1, 1, 1, 2, 2, 3],
-            "ts_code": [
+            "ticker": [
                 "000001.SZ",
                 "000001.SZ",
                 "000001.SZ",
@@ -895,10 +900,12 @@ def _seed_industry_and_macro_datasets(
             ),
         }
     )
-    writer.write_partition("ref_industry_member", ind_df, partition_key="all")
-    raw_frames["ref_industry_member"] = ind_df
+    writer.write_partition(
+        "ref_industry_membership_intervals", ind_df, partition_key="all"
+    )
+    raw_frames["ref_industry_membership_intervals"] = ind_df
 
-    # macro_us_fred (market next PRE_OPEN + ALFRED revisions + retraction + sentinel)
+    # macro_us_indicators_pit (market next PRE_OPEN + ALFRED revisions + retraction)
     fred_df = pl.DataFrame(
         {
             "indicator_code": [
@@ -994,7 +1001,7 @@ def _seed_industry_and_macro_datasets(
                 ],
                 dtype=pl.Float64,
             ),
-            "need_pit": [
+            "is_pit_revised": [
                 False,
                 False,
                 False,
@@ -1041,10 +1048,10 @@ def _seed_industry_and_macro_datasets(
             ],
         }
     )
-    writer.write_partition("macro_us_fred", fred_df, partition_key="all")
-    raw_frames["macro_us_fred"] = fred_df
+    writer.write_partition("macro_us_indicators_pit", fred_df, partition_key="all")
+    raw_frames["macro_us_indicators_pit"] = fred_df
 
-    # macro_cn_macro (cn_macro_empirical_lag: event visibility on available_date)
+    # macro_cn_indicators_pit (cn_macro_empirical_lag: visibility on available_date)
     cn_macro_df = pl.DataFrame(
         {
             "indicator_code": [
@@ -1096,8 +1103,8 @@ def _seed_industry_and_macro_datasets(
             "source": ["tushare"] * 7,
         }
     )
-    writer.write_partition("macro_cn_macro", cn_macro_df, partition_key="all")
-    raw_frames["macro_cn_macro"] = cn_macro_df
+    writer.write_partition("macro_cn_indicators_pit", cn_macro_df, partition_key="all")
+    raw_frames["macro_cn_indicators_pit"] = cn_macro_df
 
 
 @pytest.fixture(scope="module")
@@ -1157,16 +1164,12 @@ def _oracle_row_slot(
         slot = QueryClock.post_close(row[spec.date_column])
     elif rule in {"next_pre_open_trade_date", "index_weights_next_pre_open"}:
         slot = lake.next_pre_open_slot(row[spec.date_column])
-    elif rule == "pledge_margin_composite":
-        rec_type = row["record_type"]
-        if rec_type in {"margin", "pledge"}:
-            slot = lake.next_pre_open_slot(row["trade_date"])
-        elif rec_type == "margin_eligible":
-            slot = QueryClock.pre_open(row["trade_date"])
-        else:
-            slot = lake.announcement_slot(row["trade_date"])
     elif rule == "financial_ann_date":
-        anchor = row["f_ann_date"] if row["f_ann_date"] is not None else row["ann_date"]
+        anchor = (
+            row["first_ann_date"]
+            if row["first_ann_date"] is not None
+            else row["ann_date"]
+        )
         slot = lake.announcement_slot(anchor) if anchor is not None else None
     elif rule == "event_ann_date":
         anchor = row[spec.date_column]
@@ -1305,11 +1308,11 @@ def test_lake_query_service_fails_closed_without_query_clock(
     """LakeQueryService rejects None, bare dates, and strings instead of QueryClock."""
     for bad_clock in (None, date(2026, 6, 5), "2026-06-05:POST_CLOSE"):
         with pytest.raises(TypeError):
-            seeded_lake.service.query("equity_daily", clock=cast(Any, bad_clock))
+            seeded_lake.service.query("eq_bars_daily", clock=cast(Any, bad_clock))
 
 
 # ---------------------------------------------------------------------------
-# 2. Coverage Guard & Exhaustive All-26-Dataset Boundary Sweep
+# 2. Coverage Guard & Exhaustive All-27-Dataset Boundary Sweep
 # ---------------------------------------------------------------------------
 
 
@@ -1318,8 +1321,8 @@ def test_seeded_lake_covers_all_26_datasets_18_families_and_11_rules(
 ) -> None:
     """Verify all registered datasets, families, and rules are oracle-exact."""
     assert set(seeded_lake.raw_frames) == set(LAKE_DATASET_SPECS)
-    assert len(LAKE_DATASET_SPECS) == 26
-    assert len(list_lake_families()) == 18
+    assert len(LAKE_DATASET_SPECS) == 27
+    assert len(list_lake_families()) == 20
 
     seeded_rules = {
         LAKE_DATASET_SPECS[key].visibility_rule
@@ -1328,7 +1331,7 @@ def test_seeded_lake_covers_all_26_datasets_18_families_and_11_rules(
     }
     all_rules = set(get_args(VisibilityRule.__value__))
     assert seeded_rules == all_rules
-    assert len(all_rules) == 11
+    assert len(all_rules) == 10
 
     # Deterministic full sweep across all 24 cumulative datasets over critical slots
     boundary_clocks = (
@@ -1429,8 +1432,8 @@ def test_hypothesis_etf_daily_composite_column_masking_and_monotonicity(
 ) -> None:
     """ETF bars, D+1 shares, and domestic/QDII NAVs obey zero-leakage & monotonicity."""
     c1, c2 = (c_a, c_b) if c_a <= c_b else (c_b, c_a)
-    df1 = seeded_lake.service.query("etf_daily", clock=c1)
-    df2 = seeded_lake.service.query("etf_daily", clock=c2)
+    df1 = seeded_lake.service.query("etf_bars_nav_daily", clock=c1)
+    df2 = seeded_lake.service.query("etf_bars_nav_daily", clock=c2)
 
     map1 = {(r["instrument_id"], r["trade_date"]): r for r in df1.to_dicts()}
     map2 = {(r["instrument_id"], r["trade_date"]): r for r in df2.to_dicts()}
@@ -1453,7 +1456,7 @@ def test_hypothesis_etf_daily_composite_column_masking_and_monotonicity(
         for row in row_map.values():
             assert row["lagged_premium_rate"] is not None
             assert QueryClock.post_close(row["trade_date"]) <= clock
-            if row["fund_share"] is not None:
+            if row["fund_shares"] is not None:
                 assert row["share_as_of_date"] is not None
                 assert seeded_lake.next_pre_open_slot(row["share_as_of_date"]) <= clock
             else:
@@ -1472,34 +1475,36 @@ def test_etf_daily_exact_share_d_plus_1_and_qdii_nav_boundaries(
 ) -> None:
     """Exact boundary check: shares null at POST_CLOSE(D), QDII NAV null until D+2."""
     for td in _TRADING_DATES:
-        post_d = seeded_lake.service.query("etf_daily", clock=QueryClock.post_close(td))
+        post_d = seeded_lake.service.query(
+            "etf_bars_nav_daily", clock=QueryClock.post_close(td)
+        )
         post_rows = {
             r["instrument_id"]: r
             for r in post_d.filter(pl.col("trade_date") == td).to_dicts()
         }
         assert set(post_rows) == {10, 20}
-        assert post_rows[10]["fund_share"] is None
-        assert post_rows[20]["fund_share"] is None
+        assert post_rows[10]["fund_shares"] is None
+        assert post_rows[20]["fund_shares"] is None
         # T1.8: both domestic and QDII NAVs are masked at POST_CLOSE(D)
         assert post_rows[10]["unit_nav"] is None
         assert post_rows[20]["unit_nav"] is None
 
         next_td = seeded_lake.next_open_map[td]
         next_pre = seeded_lake.service.query(
-            "etf_daily", clock=QueryClock.pre_open(next_td)
+            "etf_bars_nav_daily", clock=QueryClock.pre_open(next_td)
         )
         next_rows = {
             r["instrument_id"]: r
             for r in next_pre.filter(pl.col("trade_date") == td).to_dicts()
         }
-        assert next_rows[10]["fund_share"] is not None
+        assert next_rows[10]["fund_shares"] is not None
         assert next_rows[10]["unit_nav"] is not None
-        assert next_rows[20]["fund_share"] is not None
+        assert next_rows[20]["fund_shares"] is not None
         assert next_rows[20]["unit_nav"] is None
 
         qdii_avail = seeded_lake.store.offset_trading_days(td, 2, exchange="SSE")
         post_qdii = seeded_lake.service.query(
-            "etf_daily", clock=QueryClock.post_close(qdii_avail)
+            "etf_bars_nav_daily", clock=QueryClock.post_close(qdii_avail)
         )
         post_qdii_row = post_qdii.filter(
             (pl.col("instrument_id") == 20) & (pl.col("trade_date") == td)
@@ -1507,7 +1512,7 @@ def test_etf_daily_exact_share_d_plus_1_and_qdii_nav_boundaries(
         assert post_qdii_row["unit_nav"] is None
 
         qdii_next_pre = seeded_lake.service.query(
-            "etf_daily",
+            "etf_bars_nav_daily",
             clock=QueryClock.pre_open(seeded_lake.next_open_map[qdii_avail]),
         )
         qdii_vis_row = qdii_next_pre.filter(
@@ -1518,13 +1523,13 @@ def test_etf_daily_exact_share_d_plus_1_and_qdii_nav_boundaries(
 
     # Weekend nav_available_date (Sat Jun 6) hidden Sat, visible PRE_OPEN(Mon Jun 8)
     sat_df = seeded_lake.service.query(
-        "etf_daily", clock=QueryClock.post_close(date(2026, 6, 6))
+        "etf_bars_nav_daily", clock=QueryClock.post_close(date(2026, 6, 6))
     )
     sat_row = sat_df.filter(pl.col("instrument_id") == 21).to_dicts()[0]
     assert sat_row["unit_nav"] is None
 
     mon_df = seeded_lake.service.query(
-        "etf_daily", clock=QueryClock.pre_open(date(2026, 6, 8))
+        "etf_bars_nav_daily", clock=QueryClock.pre_open(date(2026, 6, 8))
     )
     mon_row = mon_df.filter(pl.col("instrument_id") == 21).to_dicts()[0]
     assert mon_row["unit_nav"] == 2.02
@@ -1536,15 +1541,16 @@ def test_hypothesis_pledge_margin_and_index_daily_composite(
     seeded_lake: SeededPitLake,
     clock: QueryClock,
 ) -> None:
-    """Margin & global defer to next PRE_OPEN; pledge & CN use event/POST_CLOSE."""
-    pm_df = seeded_lake.service.query("smart_pledge_margin", clock=clock)
-    for row in pm_df.to_dicts():
-        if row["record_type"] == "margin":
-            assert seeded_lake.next_pre_open_slot(row["trade_date"]) <= clock
-        else:
-            assert seeded_lake.announcement_slot(row["trade_date"]) <= clock
+    """Margin, pledge & global defer to next PRE_OPEN; CN uses POST_CLOSE."""
+    margin_df = seeded_lake.service.query("eq_margin_daily", clock=clock)
+    for row in margin_df.to_dicts():
+        assert seeded_lake.next_pre_open_slot(row["trade_date"]) <= clock
 
-    idx_df = seeded_lake.service.query("index_daily", clock=clock)
+    pledge_df = seeded_lake.service.query("corp_equity_pledge_weekly", clock=clock)
+    for row in pledge_df.to_dicts():
+        assert seeded_lake.next_pre_open_slot(row["trade_date"]) <= clock
+
+    idx_df = seeded_lake.service.query("idx_bars_daily", clock=clock)
     for row in idx_df.to_dicts():
         market = row["market"]
         if isinstance(market, str) and market.upper() in _CN_INDEX_MARKETS:
@@ -1555,7 +1561,7 @@ def test_hypothesis_pledge_margin_and_index_daily_composite(
 
 @settings(max_examples=40, deadline=None)
 @given(
-    dataset_key=st.sampled_from(("equity_financial_raw", "equity_financial_ttm")),
+    dataset_key=st.sampled_from(("fin_statements_pit", "fin_metrics_ttm")),
     clock=_FUZZ_CLOCK_ST,
 )
 def test_hypothesis_financial_weekend_holiday_and_null_fallback(
@@ -1598,16 +1604,16 @@ def test_hypothesis_industry_half_open_exact_membership(
     clock: QueryClock,
 ) -> None:
     """industry_half_open enforces [effective_from, effective_to) without leakage."""
-    df = seeded_lake.service.query("ref_industry_member", clock=clock)
+    df = seeded_lake.service.query("ref_industry_membership_intervals", clock=clock)
     as_of = clock.as_of_date
 
     expected = {
         (r["instrument_id"], r["industry_code"], r["effective_from"])
-        for r in seeded_lake.raw_frames["ref_industry_member"].to_dicts()
+        for r in seeded_lake.raw_frames["ref_industry_membership_intervals"].to_dicts()
         if r["effective_from"] <= as_of
         and (r["effective_to"] is None or as_of < r["effective_to"])
     }
-    actual = _pk_set("ref_industry_member", df)
+    actual = _pk_set("ref_industry_membership_intervals", df)
     assert actual == expected
 
     for row in df.to_dicts():
@@ -1621,15 +1627,15 @@ def test_hypothesis_industry_half_open_exact_membership(
 
     # Half-open depends only on as_of_date: PRE_OPEN(D) == POST_CLOSE(D)
     pre_keys = _pk_set(
-        "ref_industry_member",
+        "ref_industry_membership_intervals",
         seeded_lake.service.query(
-            "ref_industry_member", clock=QueryClock.pre_open(as_of)
+            "ref_industry_membership_intervals", clock=QueryClock.pre_open(as_of)
         ),
     )
     post_keys = _pk_set(
-        "ref_industry_member",
+        "ref_industry_membership_intervals",
         seeded_lake.service.query(
-            "ref_industry_member", clock=QueryClock.post_close(as_of)
+            "ref_industry_membership_intervals", clock=QueryClock.post_close(as_of)
         ),
     )
     assert pre_keys == post_keys
@@ -1644,11 +1650,11 @@ def test_hypothesis_us_fred_alfred_vintage_selection_and_monotonicity(
 ) -> None:
     """US FRED market + ALFRED vintage selection leak nothing and stay monotonic."""
     c1, c2 = (c_a, c_b) if c_a <= c_b else (c_b, c_a)
-    raw_rows = seeded_lake.raw_frames["macro_us_fred"].to_dicts()
+    raw_rows = seeded_lake.raw_frames["macro_us_indicators_pit"].to_dicts()
 
     results: list[tuple[QueryClock, pl.DataFrame]] = []
     for clock in (c1, c2):
-        df = seeded_lake.service.query("macro_us_fred", clock=clock)
+        df = seeded_lake.service.query("macro_us_indicators_pit", clock=clock)
         results.append((clock, df))
         rows = df.to_dicts()
 
@@ -1661,14 +1667,14 @@ def test_hypothesis_us_fred_alfred_vintage_selection_and_monotonicity(
         expected_market = {
             (r["indicator_code"], r["obs_date"], r["realtime_start"]): r["value"]
             for r in raw_rows
-            if not r["need_pit"]
+            if not r["is_pit_revised"]
             and r["value"] is not None
             and seeded_lake.next_pre_open_slot(r["realtime_start"]) <= clock
         }
         actual_market = {
             (r["indicator_code"], r["obs_date"], r["realtime_start"]): r["value"]
             for r in rows
-            if not r["need_pit"]
+            if not r["is_pit_revised"]
         }
         assert actual_market == expected_market
 
@@ -1676,7 +1682,7 @@ def test_hypothesis_us_fred_alfred_vintage_selection_and_monotonicity(
         pit_by_key: dict[tuple[str, date], list[dict[str, Any]]] = {}
         for r in raw_rows:
             if (
-                r["need_pit"]
+                r["is_pit_revised"]
                 and seeded_lake.next_pre_open_slot(r["realtime_start"]) <= clock
             ):
                 pit_by_key.setdefault((r["indicator_code"], r["obs_date"]), []).append(
@@ -1689,7 +1695,7 @@ def test_hypothesis_us_fred_alfred_vintage_selection_and_monotonicity(
             if latest["value"] is not None:
                 expected_pit[key] = (latest["realtime_start"], latest["value"])
 
-        pit_rows = [r for r in rows if r["need_pit"]]
+        pit_rows = [r for r in rows if r["is_pit_revised"]]
         pit_keys = [(r["indicator_code"], r["obs_date"]) for r in pit_rows]
         assert len(pit_keys) == len(set(pit_keys))
         actual_pit = {
@@ -1715,7 +1721,7 @@ def test_hypothesis_us_fred_alfred_vintage_selection_and_monotonicity(
 
 @settings(max_examples=40, deadline=None)
 @given(
-    dataset_key=st.sampled_from(("equity_daily", "etf_daily")),
+    dataset_key=st.sampled_from(("eq_bars_daily", "etf_bars_nav_daily")),
     clock=_FUZZ_CLOCK_ST,
 )
 def test_hypothesis_suspect_jump_quarantine_exclusion_and_opt_in(

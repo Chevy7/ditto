@@ -171,8 +171,8 @@ class BacktestAsgiEnv:
 
     def _seed_base_historical_runtime(self) -> None:
         """Seed shared baseline instruments, pool, and v2 draft."""
-        reset_fixture_lake_dataset(self.state, "etf_daily")
-        reset_fixture_lake_dataset(self.state, "index_daily")
+        reset_fixture_lake_dataset(self.state, "etf_bars_nav_daily")
+        reset_fixture_lake_dataset(self.state, "idx_bars_daily")
         today = datetime.now(UTC).date().isoformat()
         self.retain_empty_dividends(("1990-01-01", today), "etf_dividend")
         self.register_instrument(
@@ -414,7 +414,9 @@ class BacktestAsgiEnv:
         if not trading_days:
             raise ValueError("missing retained calendar")
 
-        dataset_key = "etf_daily" if prep.asset_class == "etf" else "equity_daily"
+        dataset_key = (
+            "etf_bars_nav_daily" if prep.asset_class == "etf" else "eq_bars_daily"
+        )
         member_ids = [m.instrument_id for m in members]
         raw_bars = read_fixture_meta(self.state, f"staged_{dataset_key}")
         if raw_bars is None or raw_bars.is_empty():
@@ -444,7 +446,7 @@ class BacktestAsgiEnv:
         )
 
         if prep.include_fundamentals:
-            fin = read_fixture_meta(self.state, "staged_equity_financial_raw")
+            fin = read_fixture_meta(self.state, "staged_fin_statements_pit")
             if (
                 fin is None
                 or fin.is_empty()
@@ -535,7 +537,7 @@ class BacktestAsgiEnv:
     ) -> None:
         is_etf = prep.asset_class == "etf"
         adj_dataset = "fund_adj" if is_etf else "adj_factor"
-        adj_col = "fund_adj" if is_etf else "adj_factor"
+        adj_col = "adj_factor"
         adj_meta = read_fixture_meta(self.state, adj_dataset)
         if adj_meta is None or adj_meta.is_empty():
             raise ValueError(
@@ -630,7 +632,9 @@ class BacktestAsgiEnv:
         stock_periods: list[tuple[date, date]] = []
         if periods_meta is not None and not periods_meta.is_empty():
             for row in periods_meta.filter(
-                pl.col("dataset").is_in(["stock_daily", "equity_daily"])
+                pl.col("dataset").is_in(
+                    ["stock_daily", "equity_daily", "eq_bars_daily"]
+                )
             ).iter_rows(named=True):
                 stock_periods.append((row["period_start"], row["period_end"]))
 
@@ -679,7 +683,7 @@ class BacktestAsgiEnv:
         start_d: date,
         end_d: date,
     ) -> set[tuple[int, date]]:
-        div_dataset = "etf_dividend" if is_etf else "ref_dividend"
+        div_dataset = "etf_dividend_events" if is_etf else "corp_dividend_events"
         div_frame = read_fixture_meta(self.state, div_dataset)
         accounted: set[tuple[int, date]] = set()
         if div_frame is None or div_frame.is_empty():
@@ -688,8 +692,8 @@ class BacktestAsgiEnv:
         for row in scoped.to_dicts():
             if (
                 not is_etf
-                and "div_proc" in row
-                and str(row.get("div_proc") or "").strip() != "实施"
+                and "stage" in row
+                and str(row.get("stage") or "").strip() != "实施"
             ):
                 continue
             iid = int(row["instrument_id"])
@@ -700,7 +704,7 @@ class BacktestAsgiEnv:
             if in_window and (ex_d is None or rec_d is None or pay_d is None):
                 raise ValueError(f"unknown dividend implementation dates: {iid} {ex_d}")
             if not is_etf and in_window:
-                raw_stk = row.get("stk_div")
+                raw_stk = row.get("stock_div_per_share")
                 stk_ratio = float(raw_stk) if isinstance(raw_stk, int | float) else 0.0
                 if (
                     stk_ratio > 0.0
@@ -747,7 +751,7 @@ class BacktestAsgiEnv:
         if is_etf:
             accounted_events |= self._collect_etf_conversion_events()
 
-        adj_col = "fund_adj" if is_etf else "adj_factor"
+        adj_col = "adj_factor"
         for member in sorted(members, key=lambda m: m.instrument_id):
             m_bars = (
                 bars.filter(pl.col("instrument_id") == member.instrument_id)

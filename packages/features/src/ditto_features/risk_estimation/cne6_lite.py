@@ -346,13 +346,23 @@ def _prepare_exposure_panel(
         raise RiskEstimationError(
             "CNE6-Lite requires one of adj_close / eq.close / close"
         )
-    mv_col = _first_present(panel.columns, ("circ_mv", "eq.circ_mv"))
+    mv_col = _first_present(
+        panel.columns,
+        ("float_market_cap", "eq.float_market_cap", "circ_mv", "eq.circ_mv"),
+    )
     ind_col = _first_present(panel.columns, ("industry", "eq.industry"))
     pb_col = _first_present(panel.columns, ("pb", "eq.pb"))
     pe_col = _first_present(panel.columns, ("pe_ttm", "eq.pe_ttm"))
     turn_col = _first_present(
         panel.columns,
-        ("turnover_rate_f", "eq.turnover_rate_f", "turnover_rate", "eq.turnover_rate"),
+        (
+            "free_float_turnover_rate",
+            "eq.free_float_turnover_rate",
+            "turnover_rate_f",
+            "eq.turnover_rate_f",
+            "turnover_rate",
+            "eq.turnover_rate",
+        ),
     )
     amt_col = _first_present(panel.columns, ("amount", "eq.amount"))
 
@@ -962,7 +972,10 @@ def estimate_cne6_lite_model(
     if exposures.is_empty():
         return _empty_cne6_model_result(exposures)
 
-    mv_col = _first_present(exposures.columns, ("circ_mv", "eq.circ_mv"))
+    mv_col = _first_present(
+        exposures.columns,
+        ("float_market_cap", "eq.float_market_cap", "circ_mv", "eq.circ_mv"),
+    )
     ind_col = _first_present(exposures.columns, ("industry", "eq.industry"))
     eligible_expr = (
         pl.col(mask_col).cast(pl.Boolean).fill_null(False)
@@ -1098,7 +1111,10 @@ def neutralize_factor_cne6_lite(
             mask_col=mask_col,
         )
     )
-    mv_col = _first_present(working.columns, ("circ_mv", "eq.circ_mv"))
+    mv_col = _first_present(
+        working.columns,
+        ("float_market_cap", "eq.float_market_cap", "circ_mv", "eq.circ_mv"),
+    )
     ind_col = _first_present(working.columns, ("industry", "eq.industry"))
     eligible_expr = (
         pl.col(mask_col).cast(pl.Boolean).fill_null(False)

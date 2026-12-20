@@ -63,7 +63,7 @@ Ditto 运行于单机本地优先五域架构（旧 `metadata.sqlite` 与 `data/
 | **业绩预告/快报/审计/预约日** | **`forecast_vip`**、**`express_vip`**、**`fina_audit_vip`**（审计意见）、**`disclosure_date`**（预约与实际披露日） | `fina_audit_vip` 识别非标审计意见硬排雷；`disclosure_date` 捕捉财报推迟披露预警；注意 `forecast` 净利润单位为**万元**而 `express` 为**元** | ❌ 混淆 `forecast`（万元）与 `express`（元）量纲；<br>❌ 忽略同日修订 `update_flag` |
 | **股票分红与公司行为** | `dividend`（支持按 `imp_ann_date` / `ann_date` / `ex_date` 批量查询）、`repurchase`、`share_float` | `dividend` 仅 `div_proc == "实施"`（或实施公告已可见）计入除权派息；`share_float` 按自然日/小窗口分片防 9000 行无 offset 硬顶 | ❌ 误以为存在 `dividend_vip`（官方无此端点）；<br>❌ 将 `repurchase` 预案拟回购上限与实际已回购金额混加 |
 | **股东户数与增减持** | `stk_holdernumber`、`stk_holdertrade` | `stk_holdertrade` 必传 `begin_date,close_date,cur_stage`，6 列主键原样落盘，消费侧分离 `plan` / `plan_summary` / `actual` | ❌ 用 4 列窄主键去重或因同日“计划+进展”并存触发 L1 拒写 |
-| **资金流、筹码与打板** | `moneyflow`、`cyq_perf`（`2018+` 可降级辅助）、`limit_list_d`（`2020+` 非 ST 触板明细）、`top_inst`、`moneyflow_ind_ths` | `eq.industry_net_amount` 统一按申万 PIT 成分股聚合 `moneyflow`；`limit_list_d` 不含 ST，涨跌停事实一律认 `equity_daily.is_limit_*` | ❌ **严禁入湖 `stk_factor` / `stk_factor_pro` / `cyq_chips` / `stk_nineturn`**（前复权动态锚点未来函数 + 黑盒平滑初值 + 10× 存储膨胀）；<br>❌ **严禁恢复 `hk_hold` 日度因子**（2024-08 起北向日度个股持仓已永久停更） |
+| **资金流、筹码与打板** | `moneyflow`、`cyq_perf`（`2018+` 可降级辅助）、`limit_list_d`（`2020+` 非 ST 触板明细）、`top_inst`、`moneyflow_ind_ths` | `eq.industry_net_amount` 统一按申万 PIT 成分股聚合 `moneyflow`；`limit_list_d` 不含 ST，涨跌停事实一律认 `eq_bars_daily.is_limit_*` | ❌ **严禁入湖 `stk_factor` / `stk_factor_pro` / `cyq_chips` / `stk_nineturn`**（前复权动态锚点未来函数 + 黑盒平滑初值 + 10× 存储膨胀）；<br>❌ **严禁恢复 `hk_hold` 日度因子**（2024-08 起北向日度个股持仓已永久停更） |
 | **两融与股权质押** | `margin`（三市交易所总额汇总，3 行/日）、`margin_detail`（个股明细，页宽 `6000`）、`margin_secs`（盘前两融标的池 PIT）、`pledge_stat`（周频质押，页宽 `1000`） | 两融与 ETF 份额均为次日盘前 `08:30` 发布，`Wave 4` 重读近 3 个交易日并统一走 `PRE_OPEN(next_trading_day)` 可见 | ❌ 把 `pledge_stat` 周五截止日当作周五盘后立即可见 |
 | **ETF 全生命周期** | `etf_basic`（`list_status=L/D/P`）+ `fund_basic(market="E")`（补退市日）+ `etf_index`（基准元数据）、`fund_daily`、`fund_adj`、**`etf_limit`**（`2019-06-26` 起，此前本地 `0.001` 元规则回填落库）、`etf_share_size` + `fund_nav`/`fund_share` 缺口回落、`fund_div` | 盘前 `Wave 4` 三日重读必须做**非空字段 coalesce 合并**（严禁单源抖动用 `NULL` 覆写已有净值/份额）；货基 ETF 单独处理百元报价 vs 1 元净值 | ❌ 尝试从 `stk_limit` 查 ETF（返回 0 行）；<br>❌ 仅靠中文名称关键字猜 ETF 类别而丢弃 `etf_basic.etf_type`/`index_code` |
 | **指数、申万全层级与期指** | `index_daily`、`index_dailybasic`、`index_weight`、**`index_classify(src="SW2021", level="L1/L2/L3")`** + **`sw_daily`**（单次请求返回全部 `439` 条 L1+L2+L3 行情与 PE/PB，`2012-08-01` 起）、`index_member_all`（PIT 成分区间）、`index_global`（海外 21 指数，无 `HSCEI`）、`fut_daily` + `fut_mapping`（`mapping_ts_code`）+ `fut_basic` + `fut_holding` | 申万分层使用铁律：**L1（31）用于风险中性化与行业权重上限**；**L2（124）用于中观赛道轮动与行业 ETF 映射**；**L3（259）仅用于同行估值对标，禁用作回归哑变量** | ❌ 拿申万行业名直接字符串 join 同花顺 90 行业名；<br>❌ 期指主力合约到期当日 `days_to_expiry=0` 不做除零保护 |
@@ -96,7 +96,7 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
    - 必须维护在 [pagination.py](../src/ditto_data/sources/tushare/utils/pagination.py)：全市场日频表（`daily_basic`/`adj_factor`/`stk_limit`/`moneyflow`/`cyq_perf`/`bak_basic`/`fina_indicator_vip`/`suspend_d`）页宽 `10000`；财务三表 VIP（`income_vip`/`balancesheet_vip`/`cashflow_vip`）硬顶 **`9000`**（设 10000 会把 9000 满页误判为短页取尽而静默截断！）；`pledge_stat` 与 `stock_st` 硬顶 **`1000`**；`margin_detail` `6000`；`etf_basic`/`fund_daily`/`etf_share_size` `5000`；`sw_daily`/`index_global` `4000`。
    - **禁止“二分保护嵌套自动翻页”**：已支持 `offset` 自动翻页的接口按年/月合理分块直调 `client.query`；仅对不支持 `offset` 或大区间易触发代理回显的接口（如 `share_float`）按小日期窗口分片 + 触顶二分。
 2. **防“半边市场就绪（Half-Market Sync）”——分交易所覆盖率门禁**：
-   - 盘后 `16:30–18:30` 上游常先出沪市（~2,300 行）后出深市（~2,900 行）。`equity_daily`、`equity_daily_basic`、`etf_daily` 必须按 **`SSE` / `SZSE` / `BSE` 分交易所**核对在市主档覆盖率（各交易所均 $\ge 85\%$），任一交易所缺失即抛 `EmptySuspectError` 延后重试。
+   - 盘后 `16:30–18:30` 上游常先出沪市（~2,300 行）后出深市（~2,900 行）。`eq_bars_daily`、`eq_valuation_daily`、`etf_bars_nav_daily` 必须按 **`SSE` / `SZSE` / `BSE` 分交易所**核对在市主档覆盖率（各交易所均 $\ge 85\%$），任一交易所缺失即抛 `EmptySuspectError` 延后重试。
 3. **防“代理静默吞列（Silent Column Omission）”**：
    - 第三方代理偶发不报错直接少返回请求列（如实测吞掉 `stk_holdertrade.cur_stage`）。`TushareClient` 解析响应时须比对 `requested_fields` 与返回 `data.fields`，缺失列立即记录 `UPSTREAM_FIELD_OMITTED` L3 质量异常，且下游分类器须具备确定性回退规则。
 4. **防“上游静默改历史”与并发限流**：
@@ -119,7 +119,7 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
 ### 3.2 双源核验（Dual-Source Verification）架构边界
 - **核心原则**：**历史回测湖坚持单一权威源入湖**（避免多源微小复权基期差异在回测中制造伪信号）；第二数据源仅作**旁路异步稽核探针（Out-of-Band Reconciler）**，差异写入 `dq_anomalies`。
 - **三层核验分工**：
-  1. **`eltdx` 直连通信达 TCP 旁路双源核验（零 Token 成本）**：① 周度对比 `adj_factor`/`fund_adj` 隐含除权跳变与 `ref_dividend`/`etf_dividend` 残差，利用 `eltdx` `xdxr` 全权息类别（1～14）精准捕获 Tushare 分红表不含的**股票配股、缩股与 ETF 份额拆分/合并折算**；② 周度抽样核对持仓/异动标的日线 `close`/`pre_close`/`volume` 与在市证券总只数。
+  1. **`eltdx` 直连通信达 TCP 旁路双源核验（零 Token 成本）**：① 周度对比 `eq_bars_daily.adj_factor`/`etf_bars_nav_daily.adj_factor` 隐含除权跳变与 `corp_dividend_events`/`etf_dividend_events` 残差，利用 `eltdx` `xdxr` 全权息类别（1～14）精准捕获 Tushare 分红表不含的**股票配股、缩股与 ETF 份额拆分/合并折算**；② 周度抽样核对持仓/异动标的日线 `close`/`pre_close`/`volume` 与在市证券总只数。
   2. **内部数学/会计双轨核验（全量逐行、零外部爬虫依赖）**：① `stk_limit`/`etf_limit` 接口涨跌停价 vs 本地制度规则公式全量逐行互验；② 财报资产负债恒等式与单季累加勾稽核验。
   3. **不做双源核验的估算表**：`moneyflow` 分档资金流与 `cyq_perf` 筹码胜率属供应商私有模型估算，不做跨供应商比对，仅在 UI 数据可信度胶囊中如实标注“供应商估算层”。
 
@@ -129,7 +129,7 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
 
 ### 4.1 表命名规范（`<domain>_<entity>_<grain>` 三段式标准）
 
-为彻底消除早期 `smart_*` 营销词滥用（如把涨跌停统计叫 `smart_limit_list`、限售解禁叫 `smart_share_float`）、`macro_cn_macro` 同义重复、拼音缩写 `cyq` 泄漏以及 `smart_pledge_margin` 单表混装日频两融与周频质押的反模式，数据湖确立三段式命名标准（当前运行期兼容旧名，在 [local-217](../../../docs/tasks/tickets/local-217.md) 以纯机械单 PR 原子 `mv` 切换，后续新增表一律直接采用新规范名）：
+为彻底消除早期 `smart_*` 营销词滥用（如把涨跌停统计叫 `smart_limit_list`、限售解禁叫 `smart_share_float`）、`macro_cn_macro` 同义重复、拼音缩写 `cyq` 泄漏以及 `smart_pledge_margin` 单表混装日频两融与周频质押的反模式，数据湖已在 [local-217](../../../docs/tasks/tickets/local-217.md) 正式切换为三段式命名标准（并提供离线原子迁移工具 `ditto ops migrate-lake-schema`，后续新增表一律直接采用新规范名）：
 
 - **`<domain>`（客观资产/业务域）**：`eq`（A 股个股行情与微观统计）、`fin`（财务报表与业绩）、`corp`（公司行为、股东与股本变动）、`etf`（场内基金）、`idx`（宽基/行业/全球指数）、`fut`（股指期货）、`cb`（可转债）、`rate`（利率与交易所逆回购）、`mkt`（跨市场汇率与大宗现货）、`macro`（主权宏观经济指标）、`ref`（分类与映射参考）。
 - **`<entity>`（客观业务实体，严禁使用 `smart`/`alpha`/`hot` 等主观词、中文拼音、上游产品名 `alfred` 或在多品种表名中写死单一证券代码）**。
@@ -182,11 +182,11 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
    - 实盘每晚 `20:15`（`Wave 2`）以 `QueryClock.post_close(D)` 生成供次日 `D+1` 开盘执行的信号包。
    - 任何在交易日 `D` 当晚 `20:15` **尚未完整稳定发布**的数据——包括**全部上市公司公告（无时分秒时间戳，晚间持续上传至午夜）、境内 ETF 当日 `unit_nav`（官方 `20:30` 后更新）、Tushare 盘后晚间自算 `index_dailybasic`、交易所两融明细与 ETF 份额（次晨 `08:30` 发布）**——其最早可见槽位一律定义为 **`PRE_OPEN(next_cn_trading_day(D))`**，绝不允许在 `POST_CLOSE(D)` 提前暴露给回测！
 3. **“未知 ≠ 否（Unknown ≠ False）”三态铁律**：
-   - 状态与排雷数据缺失（如某日 `stock_st` 空返回、或 `smart_holder_trade` 尚未初始化为 0 行）代表 **`Unknown`（必须回退历史 `namechange` PIT 或 fail-closed 报错/降级标注）**，严禁静默填充为 `False`（误判为“非 ST”或“无股东减持风险”）。
+   - 状态与排雷数据缺失（如某日 `stock_st` 空返回、或 `corp_insider_trade_events` 尚未初始化为 0 行）代表 **`Unknown`（必须回退历史 `namechange` PIT 或 fail-closed 报错/降级标注）**，严禁静默填充为 `False`（误判为“非 ST”或“无股东减持风险”）。
 4. **半开区间语义 `[effective_from, effective_to)`**：
-   - 行业归属（`ref_industry_member`）、代码别名（`instrument_alias`）、曾用名（`namechange`）统一采用左闭右开：`effective_from <= as_of_date and (effective_to is null or effective_to > as_of_date)`；相邻切换日必须无缝衔接，不得留 1 天分类真空。
+   - 行业归属（`ref_industry_membership_intervals`）、代码别名（`instrument_alias`）、曾用名（`namechange`）统一采用左闭右开：`effective_from <= as_of_date and (effective_to is null or effective_to > as_of_date)`；相邻切换日必须无缝衔接，不得留 1 天分类真空。
 5. **重述防回抹与禁删季报铁律**：
-   - 财报优先以首次实际公告日 `f_ann_date`（为空回落 `ann_date`）锚定业务时间；后续重述行若部分非核心科目为空，按字段 `coalesce(new_val, prev_non_null)` 防止抹除已知历史事实；`update_flag` 仅用于同披露日版本排序，**严禁按 `update_flag` 过滤删行**。
+   - 财报优先以首次实际公告日 `first_ann_date`（为空回落 `ann_date`）锚定业务时间；后续重述行若部分非核心科目为空，按字段 `coalesce(new_val, prev_non_null)` 防止抹除已知历史事实；`update_flag` 仅用于同披露日版本排序，**严禁按 `update_flag` 过滤删行**。
 6. **滚动窗口零双重偏移 & 未来哨兵必测（`@pytest.mark.pit`）**：
    - 所有时序算子（`ts_mean`、`ts_std`、`ts_pct_change`）在已由 `LakeQueryService` 按 `QueryClock` 截断的帧上对称计算 `[T - W + 1, T]`（`PRE_OPEN(D)` 已自动排除 `D` 日行情，自然消费 `[D - W, D - 1]`，严禁暗中二次 `.shift(1)`）；
    - 任何涉及查询、关联、窗口或新表的改动，必须附带 `@pytest.mark.pit` **未来哨兵测试**（注入晚于 `clock` 的极端哨兵行验证结果零变化，推进一格 `clock` 验证立即生效，并校验 `visible(PRE_OPEN(D)) <= visible(POST_CLOSE(D)) <= visible(PRE_OPEN(D+1))` 单调性）。
@@ -226,11 +226,11 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
 
 | 时间梯队 | 物理起始日 | 涵盖数据集与制度里程碑 |
 | --- | --- | --- |
-| **T0 · 财报热身基期** | **`2008-01-01`** | `equity_financial_raw`（含 `fina_indicator_vip`，新会计准则已实施，为 `2010+` 提供完整 8Q 与 TTM 基期） |
-| **T1 · 现代 A 股量化基准起点** | **`2010-01-01`** | `equity_daily`（`stk_limit` 已完备）、`equity_daily_basic`、`equity_moneyflow`（`2010-01-04` 起）、`etf_daily`（`<2019-06-26` 涨跌停由本地规则回填落库）、`index_daily`、`index_valuation`、`index_weights`、`ref_dividend`、`etf_dividend`、`ref_industry_member`、`equity_earnings_events`、`smart_share_float`、`smart_repurchase`、`smart_holder_number`、`smart_holder_trade`、`macro_us_fred`、`macro_cn_macro`、`macro_fx_commodity` |
-| **T2 · 两融与股指期货元年** | **`2010-03-31` / `2010-04-16`** | `smart_pledge_margin`（两融 `2010-03-31` 起）、`index_futures_basis`（`IF` 上市 `2010-04-16` 起） |
+| **T0 · 财报热身基期** | **`2008-01-01`** | `fin_statements_pit`（含 `fina_indicator_vip`，新会计准则已实施，为 `2010+` 提供完整 8Q 与 TTM 基期） |
+| **T1 · 现代 A 股量化基准起点** | **`2010-01-01`** | `eq_bars_daily`（`stk_limit` 已完备）、`eq_valuation_daily`、`eq_moneyflow_daily`（`2010-01-04` 起）、`etf_bars_nav_daily`（`<2019-06-26` 涨跌停由本地规则回填落库）、`idx_bars_daily`、`idx_valuation_daily`、`idx_constituent_weights_monthly`、`corp_dividend_events`、`etf_dividend_events`、`ref_industry_membership_intervals`、`fin_earnings_events`、`corp_share_unlock_events`、`corp_repurchase_events`、`corp_holder_count_events`、`corp_insider_trade_events`、`corp_equity_pledge_weekly`、`macro_us_indicators_pit`、`macro_cn_indicators_pit`、`mkt_fx_commodity_bars_daily` |
+| **T2 · 两融与股指期货元年** | **`2010-03-31` / `2010-04-16`** | `eq_margin_daily`（两融 `2010-03-31` 起）、`fut_index_basis_daily`（`IF` 上市 `2010-04-16` 起） |
 | **T3 · 申万一/二/三级行业全量起点** | **`2012-08-01`** | `sw_daily`（`SW2021` L1/L2/L3 共 `439` 条行业指数行情与 PE/PB 统一自 `2012-08-01` 起） |
-| **T4 · 现代特色微观数据集起点** | **`2018` / `2019` / `2020` / `2024`** | `equity_cyq_perf`（`2018-01-02`）、`etf_limit` 接口（`2019-06-26`）、`smart_limit_list`（`2020-01-02`）、`smart_industry_flow`（`2024-09-10`） |
+| **T4 · 现代特色微观数据集起点** | **`2018` / `2019` / `2020` / `2024`** | `eq_chip_dist_daily`（`2018-01-02`）、`etf_limit` 接口（`2019-06-26`）、`eq_limit_hit_daily`（`2020-01-02`）、`idx_ths_sector_moneyflow_daily`（`2024-09-10`） |
 
 ### 6.3 策略研究与参数校准“双窗口准则”
 

@@ -66,7 +66,9 @@ class ForwardReturnService:
         cfg = options or ForwardReturnOptions()
         self._lake_market = lake_market
         self.asset_class: Literal["stock", "etf"] = cfg.asset_class
-        self._dataset_key = "etf_daily" if cfg.asset_class == "etf" else "equity_daily"
+        self._dataset_key = (
+            "etf_bars_nav_daily" if cfg.asset_class == "etf" else "eq_bars_daily"
+        )
         self._version_id = cfg.data_version_id or lake_market.version_id(
             self._dataset_key
         )

@@ -190,6 +190,7 @@ def _build_scan_frame(
             "instrument_id",
             "trade_date",
             adj_col,
+            "ticker",
             "ts_code",
             "close",
             "pre_close",
@@ -228,12 +229,17 @@ def _group_adj_series_by_instrument(
     frame: pl.DataFrame, *, adj_col: str
 ) -> dict[int, list[tuple[date, str, float | None, bool]]]:
     ordered = frame.sort(["instrument_id", "trade_date"])
-    has_ts_code = "ts_code" in ordered.columns
+    code_col = (
+        "ticker"
+        if "ticker" in ordered.columns
+        else ("ts_code" if "ts_code" in ordered.columns else None)
+    )
+    has_code = code_col is not None
     has_suspended = "is_suspended" in ordered.columns
     has_close = "close" in ordered.columns
     cols = ["instrument_id", "trade_date", adj_col]
-    if has_ts_code:
-        cols.append("ts_code")
+    if code_col is not None:
+        cols.append(code_col)
     if has_suspended:
         cols.append("is_suspended")
     if has_close:
@@ -252,8 +258,8 @@ def _group_adj_series_by_instrument(
             else None
         )
         idx = 3
-        code = str(row[idx]) if has_ts_code and row[idx] is not None else str(iid)
-        if has_ts_code:
+        code = str(row[idx]) if has_code and row[idx] is not None else str(iid)
+        if has_code:
             idx += 1
         is_suspended = (
             bool(row[idx]) if has_suspended and row[idx] is not None else False
@@ -525,7 +531,7 @@ def _attempt_refetch_healing(
 def quarantine_adj_factor_jumps(
     frame: pl.DataFrame,
     *,
-    dataset_key: str = "equity_daily",
+    dataset_key: str = "eq_bars_daily",
     prior_frame: pl.DataFrame | None = None,
     dividend_ex_dates: pl.DataFrame | Iterable[tuple[int, date]] | None = None,
     adj_col: str = "adj_factor",

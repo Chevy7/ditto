@@ -42,7 +42,7 @@ _CN_INDEX_MARKETS: Final[tuple[str, ...]] = (
 # share visibility alone gates it. ``lagged_premium_rate`` likewise uses only
 # NAVs published by the bar's day and is visible with the bar itself.
 _ETF_SHARE_COLUMNS = (
-    "fund_share",
+    "fund_shares",
     "share_as_of_date",
     "share_change_1d",
     "est_net_flow_cny",
@@ -86,8 +86,7 @@ def _filter_instrument_ids(
 
 _VISIBILITY_REQUIRED_COLUMNS: Final[dict[str, tuple[str, ...]]] = {
     "etf_daily_composite": ("trade_date", "share_as_of_date", "nav_available_date"),
-    "pledge_margin_composite": ("trade_date", "instrument_id", "record_type"),
-    "financial_ann_date": ("f_ann_date", "ann_date", "update_flag"),
+    "financial_ann_date": ("first_ann_date", "ann_date", "update_flag"),
     "index_daily_market": ("trade_date", "index_code", "market"),
     "index_weights_next_pre_open": ("obs_date",),
     "industry_half_open": ("effective_from", "effective_to"),
@@ -153,7 +152,6 @@ _DIRECT_DATE_BOUND_VISIBILITY_RULES: Final[frozenset[str]] = frozenset(
         "post_close_trade_date",
         "next_pre_open_trade_date",
         "etf_daily_composite",
-        "pledge_margin_composite",
         "index_daily_market",
         "index_weights_next_pre_open",
         "event_ann_date",
@@ -180,7 +178,7 @@ def _apply_cold_lazy_predicates(
             pl.col(spec.quarantine_column).is_null()
             | (pl.col(spec.quarantine_column) != "SUSPECT_JUMP")
         )
-    if spec.date_column in schema and spec.date_column != "f_ann_date":
+    if spec.date_column in schema and spec.date_column != "first_ann_date":
         if req.start_date is not None:
             lf = lf.filter(pl.col(spec.date_column) >= req.start_date)
         if req.end_date is not None:
@@ -262,7 +260,6 @@ class LakeQueryService:
                 self._apply_next_pre_open_filter(df, spec.date_column, clk)
             ),
             "etf_daily_composite": self._apply_etf_daily_visibility,
-            "pledge_margin_composite": self._apply_pledge_margin_visibility,
             "financial_ann_date": self._apply_financial_visibility,
             "event_ann_date": lambda df, clk: self._apply_event_visibility(
                 df, spec.date_column, clk
@@ -374,7 +371,7 @@ class LakeQueryService:
             return frame
         date_expr = (
             self._financial_effective_ann_expr(frame)
-            if spec.date_column == "f_ann_date" and "ann_date" in frame.columns
+            if spec.date_column == "first_ann_date" and "ann_date" in frame.columns
             else pl.col(spec.date_column)
         )
         if start_date is not None:
@@ -535,55 +532,16 @@ class LakeQueryService:
             ],
         )
 
-    def _apply_pledge_margin_visibility(
-        self,
-        frame: pl.DataFrame,
-        clock: QueryClock,
-    ) -> pl.DataFrame:
-        # local-214 D2.4 & D3:
-        # - "margin" (margin_detail) & "pledge" (pledge_stat): visible at
-        #   PRE_OPEN(next_trading_day(trade_date)) to eliminate post-close/Friday leaks.
-        # - "margin_eligible" (margin_secs): pre-open eligible list visible at
-        #   PRE_OPEN(trade_date) (trade_date <= clock.as_of_date).
-        next_open_rows = frame.filter(pl.col("record_type").is_in(["margin", "pledge"]))
-        pre_open_rows = frame.filter(pl.col("record_type") == "margin_eligible")
-        other_rows = frame.filter(
-            ~pl.col("record_type").is_in(["margin", "pledge", "margin_eligible"])
-        )
-
-        parts: list[pl.DataFrame] = []
-        if not next_open_rows.is_empty():
-            visible_next = self._apply_next_pre_open_filter(
-                next_open_rows, "trade_date", clock
-            )
-            if not visible_next.is_empty():
-                parts.append(visible_next)
-        if not pre_open_rows.is_empty():
-            visible_pre = pre_open_rows.filter(pl.col("trade_date") <= clock.as_of_date)
-            if not visible_pre.is_empty():
-                parts.append(visible_pre)
-        if not other_rows.is_empty():
-            visible_other = self._apply_event_visibility(
-                other_rows, "trade_date", clock
-            )
-            if not visible_other.is_empty():
-                parts.append(visible_other)
-        if not parts:
-            return frame.head(0)
-        if len(parts) == 1:
-            return parts[0].sort(["trade_date", "instrument_id"])
-        return pl.concat(parts).sort(["trade_date", "instrument_id"])
-
     @staticmethod
     def _financial_effective_ann_expr(frame: pl.DataFrame) -> pl.Expr:
-        base = pl.coalesce(["f_ann_date", "ann_date"])
+        base = pl.coalesce(["first_ann_date", "ann_date"])
         if "update_flag" not in frame.columns:
             return base
         is_restated = (
             (pl.col("update_flag").cast(pl.Int64, strict=False) == 1)
-            & pl.col("f_ann_date").is_not_null()
+            & pl.col("first_ann_date").is_not_null()
             & pl.col("ann_date").is_not_null()
-            & (pl.col("ann_date") > pl.col("f_ann_date"))
+            & (pl.col("ann_date") > pl.col("first_ann_date"))
         )
         return pl.when(is_restated).then(pl.col("ann_date")).otherwise(base)
 
@@ -637,7 +595,7 @@ class LakeQueryService:
         instrument_ids: Sequence[int] | None = None,
     ) -> pl.DataFrame:
         """
-        Read raw ``ref_dividend`` rows (including stage rows) visible at ``clock``.
+        Read raw ``corp_dividend_events`` rows (incl. stages) visible at ``clock``.
 
         Per ``local-208`` D3/D7: implemented rows use ``imp_ann_date`` as their
         knowledge date while stage rows (which carry no ``imp_ann_date``) use
@@ -645,7 +603,7 @@ class LakeQueryService:
         and duplicate rows without leaking future implementation dates.
         """
         validated_clock = _require_clock(clock)
-        frame = self._cache.get_dataset("ref_dividend")
+        frame = self._cache.get_dataset("corp_dividend_events")
         if frame.is_empty():
             return frame
         if instrument_ids is not None and "instrument_id" in frame.columns:
@@ -734,7 +692,7 @@ class LakeQueryService:
         masking future terminations (``effective_to > clock.as_of_date``) to null.
         """
         validated_clock = _require_clock(clock)
-        frame = self._cache.get_dataset("ref_industry_member")
+        frame = self._cache.get_dataset("ref_industry_membership_intervals")
         if frame.is_empty():
             return frame
         if instrument_ids is not None and "instrument_id" in frame.columns:

@@ -70,7 +70,7 @@ class PublishedTechnicalAnalysisSource:
         del instrument_code
         iid = int(instrument_id)
         asset_class = self._resolve_asset_class(iid)
-        dataset_key = "etf_daily" if asset_class == "etf" else "equity_daily"
+        dataset_key = "etf_bars_nav_daily" if asset_class == "etf" else "eq_bars_daily"
         clock = clock_from_cutoff(min(context.as_of, context.publication_cutoff))
         start_date = window[0] if window is not None else None
         end_date = (
@@ -97,7 +97,7 @@ class PublishedTechnicalAnalysisSource:
             if context.source_snapshot_ids
             else self._lake_market.version_id(dataset_key)
         )
-        adj_col = "fund_adj" if asset_class == "etf" else "adj_factor"
+        adj_col = "adj_factor"
         bars: list[TechnicalBar] = []
         for row in frame.iter_rows(named=True):
             raw_day = row["trade_date"]

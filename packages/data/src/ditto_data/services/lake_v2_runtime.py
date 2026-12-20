@@ -65,6 +65,8 @@ from ditto_data.services._lake_v2_fetchers import (
     ETF_DAILY_COALESCE_COLUMNS,
     build_equity_adj_refetcher,
     build_etf_adj_refetcher,
+    fetch_corp_equity_pledge_weekly_dates,
+    fetch_eq_margin_daily_dates,
     fetch_equity_daily_basic_dates,
     fetch_equity_daily_dates,
     fetch_equity_earnings_events_range,
@@ -84,7 +86,6 @@ from ditto_data.services._lake_v2_fetchers import (
     fetch_smart_industry_flow_dates,
     fetch_smart_industry_flow_day,
     fetch_smart_limit_list_dates,
-    fetch_smart_pledge_margin_dates,
     fetch_smart_repurchase_range,
     fetch_smart_share_float_range,
     ref_dividend_window_start,
@@ -414,10 +415,10 @@ def _load_prior_dominant_contracts(
 ) -> dict[str, str]:
     """Read latest persisted ``dominant_contract`` per product before cutoff."""
     if lake_reader is None or "all" not in set(
-        lake_reader.list_partitions("index_futures_basis")
+        lake_reader.list_partitions("fut_index_basis_daily")
     ):
         return {}
-    existing = lake_reader.read_partition("index_futures_basis", "all")
+    existing = lake_reader.read_partition("fut_index_basis_daily", "all")
     if existing.is_empty() or not {
         "product",
         "trade_date",
@@ -518,6 +519,59 @@ def _call_fetch_index_futures_basis(
     )
 
 
+def _ref_dividend_batch_for(
+    *,
+    control_store: StateControlStore,
+    ts_settings: DataSourceSettings,
+    target_date: date,
+) -> WaveFetchBatch:
+    win_start = ref_dividend_window_start(control_store, target_date)
+    batch = _run_tushare_wave_batch(
+        ts_settings=ts_settings,
+        dataset_key="corp_dividend_events",
+        fn=lambda c: fetch_ref_dividend_range(
+            client=c,
+            control_store=control_store,
+            target_date=target_date,
+            since=win_start,
+        ),
+        partition_key="all",
+        control_store=control_store,
+    )
+    if batch.optional_skip:
+        return batch
+    return WaveFetchBatch(
+        frame=batch.frame,
+        partition_key=batch.partition_key,
+        source=batch.source,
+        degraded_reason=batch.degraded_reason,
+        optional_skip=False,
+        replace_window=("imp_ann_date", win_start, target_date),
+    )
+
+
+def _pledge_weekly_batch_for(
+    *,
+    control_store: StateControlStore,
+    ts_settings: DataSourceSettings,
+    target_date: date,
+) -> WaveFetchBatch:
+    week_days = control_store.list_trading_days(
+        target_date - timedelta(days=10), target_date
+    ) or [target_date]
+    return _run_tushare_wave_batch(
+        ts_settings=ts_settings,
+        dataset_key="corp_equity_pledge_weekly",
+        fn=lambda c: fetch_corp_equity_pledge_weekly_dates(
+            client=c,
+            control_store=control_store,
+            trade_dates=week_days,
+        ),
+        partition_key=str(target_date.year),
+        control_store=control_store,
+    )
+
+
 def _build_tushare_wave_handlers(
     *,
     control_store: StateControlStore,
@@ -544,7 +598,7 @@ def _build_tushare_wave_handlers(
     def _equity_daily_batch(target_date: date) -> WaveFetchBatch:
         if fallback_guard is not None and fallback_guard.is_enabled():
             return _fetch_fuyao_batch(
-                dataset_key="equity_daily",
+                dataset_key="eq_bars_daily",
                 source_settings=ts_settings,
                 fallback_guard=fallback_guard,
                 target_date=target_date,
@@ -556,7 +610,7 @@ def _build_tushare_wave_handlers(
                 tag_fallback=True,
             )
         return _run_batch(
-            "equity_daily",
+            "eq_bars_daily",
             lambda c: fetch_equity_daily_dates(
                 client=c,
                 control_store=control_store,
@@ -569,7 +623,7 @@ def _build_tushare_wave_handlers(
     def _index_daily_batch(target_date: date) -> WaveFetchBatch:
         if fallback_guard is not None and fallback_guard.is_enabled():
             return _fetch_fuyao_batch(
-                dataset_key="index_daily",
+                dataset_key="idx_bars_daily",
                 source_settings=ts_settings,
                 fallback_guard=fallback_guard,
                 target_date=target_date,
@@ -581,7 +635,7 @@ def _build_tushare_wave_handlers(
         is_open = _is_cn_open_day(control_store, target_date)
         win_start = target_date if is_open else target_date - timedelta(days=7)
         batch = _run_batch(
-            "index_daily",
+            "idx_bars_daily",
             lambda c: fetch_index_daily_range(
                 client=c,
                 start_date=win_start,
@@ -611,35 +665,26 @@ def _build_tushare_wave_handlers(
                 prior_dominant_contracts=prior_dom,
             )
 
-        return _run_batch("index_futures_basis", _fetch, partition_key="all")
+        return _run_batch("fut_index_basis_daily", _fetch, partition_key="all")
 
     def _ref_dividend_batch(target_date: date) -> WaveFetchBatch:
-        win_start = ref_dividend_window_start(control_store, target_date)
-        batch = _run_batch(
-            "ref_dividend",
-            lambda c: fetch_ref_dividend_range(
-                client=c,
-                control_store=control_store,
-                target_date=target_date,
-                since=win_start,
-            ),
-            partition_key="all",
+        return _ref_dividend_batch_for(
+            control_store=control_store,
+            ts_settings=ts_settings,
+            target_date=target_date,
         )
-        if batch.optional_skip:
-            return batch
-        return WaveFetchBatch(
-            frame=batch.frame,
-            partition_key=batch.partition_key,
-            source=batch.source,
-            degraded_reason=batch.degraded_reason,
-            optional_skip=False,
-            replace_window=("imp_ann_date", win_start, target_date),
+
+    def _pledge_weekly_batch(target_date: date) -> WaveFetchBatch:
+        return _pledge_weekly_batch_for(
+            control_store=control_store,
+            ts_settings=ts_settings,
+            target_date=target_date,
         )
 
     return {
-        "equity_daily": _equity_daily_batch,
-        "equity_daily_basic": lambda d: _run_batch(
-            "equity_daily_basic",
+        "eq_bars_daily": _equity_daily_batch,
+        "eq_valuation_daily": lambda d: _run_batch(
+            "eq_valuation_daily",
             lambda c: fetch_equity_daily_basic_dates(
                 client=c,
                 control_store=control_store,
@@ -648,22 +693,22 @@ def _build_tushare_wave_handlers(
             ),
             partition_key=str(d.year),
         ),
-        "equity_moneyflow": lambda d: _run_batch(
-            "equity_moneyflow",
+        "eq_moneyflow_daily": lambda d: _run_batch(
+            "eq_moneyflow_daily",
             lambda c: fetch_equity_moneyflow_dates(
                 client=c, control_store=control_store, trade_dates=(d,)
             ),
             partition_key=str(d.year),
         ),
-        "equity_cyq_perf": lambda d: _run_batch(
-            "equity_cyq_perf",
+        "eq_chip_dist_daily": lambda d: _run_batch(
+            "eq_chip_dist_daily",
             lambda c: fetch_equity_cyq_perf_dates(
                 client=c, control_store=control_store, trade_dates=(d,)
             ),
             partition_key=str(d.year),
         ),
-        "equity_financial_raw": lambda d: _run_batch(
-            "equity_financial_raw",
+        "fin_statements_pit": lambda d: _run_batch(
+            "fin_statements_pit",
             lambda c: fetch_equity_financial_raw_window(
                 client=c,
                 control_store=control_store,
@@ -673,8 +718,8 @@ def _build_tushare_wave_handlers(
             ),
             partition_key=str(d.year),
         ),
-        "equity_financial_ttm": lambda d: _run_batch(
-            "equity_financial_ttm",
+        "fin_metrics_ttm": lambda d: _run_batch(
+            "fin_metrics_ttm",
             lambda c: fetch_equity_financial_ttm_incremental(
                 client=c,
                 control_store=control_store,
@@ -684,8 +729,8 @@ def _build_tushare_wave_handlers(
             ),
             partition_key="all",
         ),
-        "equity_earnings_events": lambda d: _run_batch(
-            "equity_earnings_events",
+        "fin_earnings_events": lambda d: _run_batch(
+            "fin_earnings_events",
             lambda c: fetch_equity_earnings_events_range(
                 client=c,
                 control_store=control_store,
@@ -694,8 +739,8 @@ def _build_tushare_wave_handlers(
             ),
             partition_key="all",
         ),
-        "etf_daily": lambda d: _run_batch(
-            "etf_daily",
+        "etf_bars_nav_daily": lambda d: _run_batch(
+            "etf_bars_nav_daily",
             lambda c: fetch_etf_daily_dates(
                 client=c,
                 control_store=control_store,
@@ -704,8 +749,8 @@ def _build_tushare_wave_handlers(
             ),
             partition_key=str(d.year),
         ),
-        "etf_dividend": lambda d: _run_batch(
-            "etf_dividend",
+        "etf_dividend_events": lambda d: _run_batch(
+            "etf_dividend_events",
             lambda c: fetch_etf_dividend_range(
                 client=c,
                 control_store=control_store,
@@ -714,9 +759,9 @@ def _build_tushare_wave_handlers(
             ),
             partition_key="all",
         ),
-        "index_daily": _index_daily_batch,
-        "index_weights": lambda d: _run_batch(
-            "index_weights",
+        "idx_bars_daily": _index_daily_batch,
+        "idx_constituent_weights_monthly": lambda d: _run_batch(
+            "idx_constituent_weights_monthly",
             lambda c: fetch_index_weights_range(
                 client=c,
                 control_store=control_store,
@@ -725,8 +770,8 @@ def _build_tushare_wave_handlers(
             ),
             partition_key=str(d.year),
         ),
-        "index_valuation": lambda d: _run_batch(
-            "index_valuation",
+        "idx_valuation_daily": lambda d: _run_batch(
+            "idx_valuation_daily",
             lambda c: fetch_index_valuation_range(
                 client=c,
                 start_date=d,
@@ -736,46 +781,48 @@ def _build_tushare_wave_handlers(
             ),
             partition_key=str(d.year),
         ),
-        "index_futures_basis": _basis_batch,
-        "macro_fx_commodity": lambda d: _run_batch(
-            "macro_fx_commodity",
+        "fut_index_basis_daily": _basis_batch,
+        "mkt_fx_commodity_bars_daily": lambda d: _run_batch(
+            "mkt_fx_commodity_bars_daily",
             lambda c: fetch_macro_fx_commodity_range(
                 client=c,
                 start_date=d - timedelta(days=_EVENT_WAVE_LOOKBACK_DAYS),
                 end_date=d,
             ),
-            partition_key="all",
+            partition_key=str(d.year),
             source="tushare_fxcm",
         ),
-        "smart_limit_list": lambda d: _run_batch(
-            "smart_limit_list",
+        "eq_limit_hit_daily": lambda d: _run_batch(
+            "eq_limit_hit_daily",
             lambda c: fetch_smart_limit_list_dates(
                 client=c, control_store=control_store, trade_dates=(d,)
             ),
             partition_key=str(d.year),
         ),
-        "smart_top_list_inst": lambda d: _run_batch(
-            "smart_top_list_inst",
+        "eq_dragon_tiger_inst_daily": lambda d: _run_batch(
+            "eq_dragon_tiger_inst_daily",
             lambda c: fetch_smart_top_list_inst_dates(
                 client=c, control_store=control_store, trade_dates=(d,)
             ),
             partition_key=str(d.year),
         ),
-        "smart_pledge_margin": lambda d: _run_batch(
-            "smart_pledge_margin",
-            lambda c: fetch_smart_pledge_margin_dates(
-                client=c,
-                control_store=control_store,
-                # margin_detail publishes the previous session at 08:30; the
-                # calendar decides which day that was, holidays included.
-                trade_dates=_previous_sessions(
-                    control_store, d, _MARGIN_REREAD_SESSIONS
+        "eq_margin_daily": lambda d: replace(
+            _run_batch(
+                "eq_margin_daily",
+                lambda c: fetch_eq_margin_daily_dates(
+                    client=c,
+                    control_store=control_store,
+                    trade_dates=_previous_sessions(
+                        control_store, d, _MARGIN_REREAD_SESSIONS
+                    ),
                 ),
+                partition_key=str(d.year),
             ),
-            partition_key=str(d.year),
+            coalesce_columns=_EQ_MARGIN_COALESCE_COLUMNS,
         ),
-        "smart_share_float": lambda d: _run_batch(
-            "smart_share_float",
+        "corp_equity_pledge_weekly": _pledge_weekly_batch,
+        "corp_share_unlock_events": lambda d: _run_batch(
+            "corp_share_unlock_events",
             lambda c: fetch_smart_share_float_range(
                 client=c,
                 control_store=control_store,
@@ -785,8 +832,8 @@ def _build_tushare_wave_handlers(
             ),
             partition_key="all",
         ),
-        "smart_repurchase": lambda d: _run_batch(
-            "smart_repurchase",
+        "corp_repurchase_events": lambda d: _run_batch(
+            "corp_repurchase_events",
             lambda c: fetch_smart_repurchase_range(
                 client=c,
                 control_store=control_store,
@@ -795,16 +842,16 @@ def _build_tushare_wave_handlers(
             ),
             partition_key="all",
         ),
-        "smart_industry_flow": lambda d: _run_batch(
-            "smart_industry_flow",
+        "idx_ths_sector_moneyflow_daily": lambda d: _run_batch(
+            "idx_ths_sector_moneyflow_daily",
             lambda c: fetch_smart_industry_flow_day(
                 settings=ts_settings, client=c, target_date=d
             ),
             partition_key=str(d.year),
             source="tushare_ths",
         ),
-        "smart_holder_number": lambda d: _run_batch(
-            "smart_holder_number",
+        "corp_holder_count_events": lambda d: _run_batch(
+            "corp_holder_count_events",
             lambda c: fetch_smart_holder_window(
                 settings=ts_settings,
                 client=c,
@@ -815,8 +862,8 @@ def _build_tushare_wave_handlers(
             ),
             partition_key="all",
         ),
-        "smart_holder_trade": lambda d: _run_batch(
-            "smart_holder_trade",
+        "corp_insider_trade_events": lambda d: _run_batch(
+            "corp_insider_trade_events",
             lambda c: fetch_smart_holder_window(
                 settings=ts_settings,
                 client=c,
@@ -826,9 +873,9 @@ def _build_tushare_wave_handlers(
             ),
             partition_key="all",
         ),
-        "ref_dividend": _ref_dividend_batch,
-        "ref_industry_member": lambda _d: _run_batch(
-            "ref_industry_member",
+        "corp_dividend_events": _ref_dividend_batch,
+        "ref_industry_membership_intervals": lambda _d: _run_batch(
+            "ref_industry_membership_intervals",
             lambda c: fetch_ref_industry_member(client=c, control_store=control_store),
             partition_key="all",
         ),
@@ -852,10 +899,10 @@ def _load_cn_macro_prior_frame(
     lake_reader: LakePartitionReader | None,
 ) -> pl.DataFrame | None:
     if lake_reader is None or "all" not in lake_reader.list_partitions(
-        "macro_cn_macro"
+        "macro_cn_indicators_pit"
     ):
         return None
-    loaded = lake_reader.read_partition("macro_cn_macro", "all")
+    loaded = lake_reader.read_partition("macro_cn_indicators_pit", "all")
     return None if loaded.is_empty() else loaded
 
 
@@ -992,15 +1039,15 @@ def _build_cn_macro_wave_handler(
             if allow_empty_lake_skip and prior_frame is None:
                 _LOGGER.debug(
                     "CN bond curve unavailable on empty lake (%s); degrading "
-                    "macro_cn_macro to optional_skip for Wave 3 catch-up: %s",
+                    "macro_cn_indicators_pit to optional_skip for Wave 3 catch-up: %s",
                     effective_target,
                     exc,
                 )
                 return WaveFetchBatch(
-                    frame=empty_lake_frame("macro_cn_macro"),
+                    frame=empty_lake_frame("macro_cn_indicators_pit"),
                     partition_key="all",
                     source="chinabond",
-                    degraded_reason="macro_cn_macro_empty_lake_curve_not_published",
+                    degraded_reason="macro_cn_indicators_pit_empty_lake_curve_not_published",
                     optional_skip=True,
                 )
             raise
@@ -1030,7 +1077,7 @@ def build_lake_v2_wave3_handlers(
 ) -> dict[str, Callable[[date], WaveFetchBatch]]:
     """Build Wave 3 strict dataset overrides (B24 bond + 3d ETF coalesce re-read)."""
     handlers: dict[str, Callable[[date], WaveFetchBatch]] = {
-        "macro_cn_macro": _build_cn_macro_wave_handler(
+        "macro_cn_indicators_pit": _build_cn_macro_wave_handler(
             cn_bond_provider=cn_bond_provider,
             source_settings=source_settings,
             lake_reader=lake_reader,
@@ -1052,7 +1099,7 @@ def build_lake_v2_wave3_handlers(
             )
             with (
                 _field_omission_context(
-                    store, dataset_key="etf_daily", trade_date=target_date
+                    store, dataset_key="etf_bars_nav_daily", trade_date=target_date
                 ),
                 _borrow_tushare_client(ts_settings) as client,
             ):
@@ -1073,7 +1120,7 @@ def build_lake_v2_wave3_handlers(
                 coalesce_columns=ETF_DAILY_COALESCE_COLUMNS,
             )
 
-        handlers["etf_daily"] = _etf_daily_wave3_batch
+        handlers["etf_bars_nav_daily"] = _etf_daily_wave3_batch
     return handlers
 
 
@@ -1086,14 +1133,14 @@ def _build_fred_wave_handler(
     def _fetch_us_fred(target_date: date) -> WaveFetchBatch:
         existing: pl.DataFrame | None = None
         if lake_reader is not None and "all" in lake_reader.list_partitions(
-            "macro_us_fred"
+            "macro_us_indicators_pit"
         ):
-            loaded = lake_reader.read_partition("macro_us_fred", "all")
+            loaded = lake_reader.read_partition("macro_us_indicators_pit", "all")
             if not loaded.is_empty():
                 existing = loaded
         last_sync: date | None = None
         if control_store is not None:
-            wm = control_store.get_watermark("macro_us_fred")
+            wm = control_store.get_watermark("macro_us_indicators_pit")
             if wm is not None and wm.latest_business_date is not None:
                 last_sync = wm.latest_business_date
         adapter = MacroFredAdapter(api_key=fred_key)
@@ -1124,7 +1171,7 @@ def build_lake_v2_wave_handlers(
 ) -> dict[str, Callable[[date], WaveFetchBatch]]:
     """Build Data Layer v2 dataset fetch handlers from configured upstream sources."""
     handlers: dict[str, Callable[[date], WaveFetchBatch]] = {
-        "macro_cn_macro": _build_cn_macro_wave_handler(
+        "macro_cn_indicators_pit": _build_cn_macro_wave_handler(
             cn_bond_provider=cn_bond_provider,
             source_settings=source_settings,
             lake_reader=lake_reader,
@@ -1134,14 +1181,14 @@ def build_lake_v2_wave_handlers(
 
     if source_settings is not None:
         if source_settings.fred_api_key:
-            handlers["macro_us_fred"] = _build_fred_wave_handler(
+            handlers["macro_us_indicators_pit"] = _build_fred_wave_handler(
                 source_settings.fred_api_key,
                 control_store=control_store,
                 lake_reader=lake_reader,
             )
         elif source_settings.tushare_token:
-            handlers["macro_us_fred"] = lambda _d: WaveFetchBatch(
-                frame=empty_lake_frame("macro_us_fred"),
+            handlers["macro_us_indicators_pit"] = lambda _d: WaveFetchBatch(
+                frame=empty_lake_frame("macro_us_indicators_pit"),
                 partition_key="all",
                 source="fred_alfred",
                 degraded_reason="fred_api_key_unconfigured",
@@ -1158,8 +1205,8 @@ def build_lake_v2_wave_handlers(
                 )
             )
         elif source_settings.fuyao_api_key and fallback_guard is not None:
-            handlers["equity_daily"] = lambda d: _fetch_fuyao_batch(
-                dataset_key="equity_daily",
+            handlers["eq_bars_daily"] = lambda d: _fetch_fuyao_batch(
+                dataset_key="eq_bars_daily",
                 source_settings=source_settings,
                 fallback_guard=fallback_guard,
                 target_date=d,
@@ -1170,8 +1217,8 @@ def build_lake_v2_wave_handlers(
                 ),
                 tag_fallback=True,
             )
-            handlers["index_daily"] = lambda d: _fetch_fuyao_batch(
-                dataset_key="index_daily",
+            handlers["idx_bars_daily"] = lambda d: _fetch_fuyao_batch(
+                dataset_key="idx_bars_daily",
                 source_settings=source_settings,
                 fallback_guard=fallback_guard,
                 target_date=d,
@@ -1184,13 +1231,25 @@ def build_lake_v2_wave_handlers(
     return handlers
 
 
+_EQ_MARGIN_COALESCE_COLUMNS: Final[tuple[str, ...]] = (
+    "margin_buy_balance",
+    "margin_buy_amount",
+    "margin_repay_amount",
+    "short_sell_balance",
+    "short_sell_volume",
+    "short_sell_balance_shares",
+    "total_margin_short_balance",
+    "is_margin_eligible",
+)
+
+
 def build_lake_v2_wave4_handlers(
     *,
     control_store: StateControlStore,
     source_settings: DataSourceSettings | None = None,
     lake_reader: LakePartitionReader | None = None,
 ) -> dict[str, Callable[[date], WaveFetchBatch]]:
-    """Build Wave 4 pre-open multi-session re-read overrides (e.g. ``etf_daily`` 3d)."""
+    """Build Wave 4 pre-open multi-session re-read overrides."""
     if source_settings is None or not source_settings.tushare_token:
         return {}
 
@@ -1200,7 +1259,7 @@ def build_lake_v2_wave4_handlers(
         )
         with (
             _field_omission_context(
-                control_store, dataset_key="etf_daily", trade_date=target_date
+                control_store, dataset_key="etf_bars_nav_daily", trade_date=target_date
             ),
             _borrow_tushare_client(source_settings) as client,
         ):
@@ -1219,16 +1278,14 @@ def build_lake_v2_wave4_handlers(
             coalesce_columns=ETF_DAILY_COALESCE_COLUMNS,
         )
 
-    def _smart_pledge_margin_wave4_batch(target_date: date) -> WaveFetchBatch:
-        # local-214 D2.4: Wave 4 pre-open fetches prior-session margin_detail +
-        # today's pre-open margin_secs eligible pool.
+    def _eq_margin_daily_wave4_batch(target_date: date) -> WaveFetchBatch:
         sessions = _previous_sessions(
             control_store, target_date, _MARGIN_REREAD_SESSIONS
         )
-        return _run_tushare_wave_batch(
+        batch = _run_tushare_wave_batch(
             ts_settings=source_settings,
-            dataset_key="smart_pledge_margin",
-            fn=lambda c: fetch_smart_pledge_margin_dates(
+            dataset_key="eq_margin_daily",
+            fn=lambda c: fetch_eq_margin_daily_dates(
                 client=c,
                 control_store=control_store,
                 trade_dates=sessions,
@@ -1238,14 +1295,14 @@ def build_lake_v2_wave4_handlers(
             control_store=control_store,
             trade_date=target_date,
         )
+        return replace(batch, coalesce_columns=_EQ_MARGIN_COALESCE_COLUMNS)
 
     def _index_daily_wave4_batch(target_date: date) -> WaveFetchBatch:
-        # local-215 D2.1: Wave 4 pre-open fetches global benchmark indices [D-7, D-1].
         start_d = target_date - timedelta(days=7)
         end_d = target_date - timedelta(days=1)
         batch = _run_tushare_wave_batch(
             ts_settings=source_settings,
-            dataset_key="index_daily",
+            dataset_key="idx_bars_daily",
             fn=lambda c: fetch_index_global_range(
                 client=c,
                 start_date=start_d,
@@ -1266,16 +1323,16 @@ def build_lake_v2_wave4_handlers(
         return batch
 
     return {
-        "etf_daily": _etf_daily_wave4_batch,
-        "smart_pledge_margin": _smart_pledge_margin_wave4_batch,
-        "index_daily": _index_daily_wave4_batch,
+        "etf_bars_nav_daily": _etf_daily_wave4_batch,
+        "eq_margin_daily": _eq_margin_daily_wave4_batch,
+        "idx_bars_daily": _index_daily_wave4_batch,
     }
 
 
 _MONTHLY_TTM_FINA_COALESCE_COLUMNS: Final[tuple[str, ...]] = (
-    "profit_dedt_q",
-    "profit_dedt_ttm",
-    "profit_dedt_yoy_q",
+    "deducted_net_profit_q",
+    "deducted_net_profit_ttm",
+    "deducted_net_profit_yoy_q",
     "fcff_q",
     "fcff_ttm",
     "roe_q",
@@ -1284,7 +1341,7 @@ _MONTHLY_TTM_FINA_COALESCE_COLUMNS: Final[tuple[str, ...]] = (
     "debt_to_assets",
     "current_ratio",
     "bps",
-    "ocfps",
+    "ocf_per_share",
     "roe_delta_yoy",
     "roe_stability_8q",
     "operating_leverage_yoy",
@@ -1298,7 +1355,7 @@ def build_lake_v2_weekly_handlers(
     control_store: StateControlStore,
     source_settings: DataSourceSettings | None = None,
 ) -> dict[str, Callable[[date], WaveFetchBatch]]:
-    """Build Weekly wave overrides ensuring ``index_global`` runs even on weekdays."""
+    """Build Weekly wave overrides (global indices + weekly equity pledge)."""
     if source_settings is None or not source_settings.tushare_token:
         return {}
 
@@ -1306,7 +1363,7 @@ def build_lake_v2_weekly_handlers(
         win_start = target_date - timedelta(days=7)
         batch = _run_tushare_wave_batch(
             ts_settings=source_settings,
-            dataset_key="index_daily",
+            dataset_key="idx_bars_daily",
             fn=lambda c: fetch_index_daily_range(
                 client=c,
                 start_date=win_start,
@@ -1322,7 +1379,27 @@ def build_lake_v2_weekly_handlers(
         is_open = _is_cn_open_day(control_store, target_date)
         return batch if is_open else _finalize_non_trading_index_batch(batch)
 
-    return {"index_daily": _index_daily_weekly_batch}
+    def _pledge_weekly_batch(target_date: date) -> WaveFetchBatch:
+        week_days = control_store.list_trading_days(
+            target_date - timedelta(days=10), target_date
+        ) or [target_date]
+        return _run_tushare_wave_batch(
+            ts_settings=source_settings,
+            dataset_key="corp_equity_pledge_weekly",
+            fn=lambda c: fetch_corp_equity_pledge_weekly_dates(
+                client=c,
+                control_store=control_store,
+                trade_dates=week_days,
+            ),
+            partition_key=str(target_date.year),
+            control_store=control_store,
+            trade_date=target_date,
+        )
+
+    return {
+        "idx_bars_daily": _index_daily_weekly_batch,
+        "corp_equity_pledge_weekly": _pledge_weekly_batch,
+    }
 
 
 def build_lake_v2_monthly_handlers(
@@ -1338,7 +1415,7 @@ def build_lake_v2_monthly_handlers(
     def _financial_raw_monthly_batch(target_date: date) -> WaveFetchBatch:
         return _run_tushare_wave_batch(
             ts_settings=source_settings,
-            dataset_key="equity_financial_raw",
+            dataset_key="fin_statements_pit",
             fn=lambda c: fetch_equity_financial_raw_recent_periods(
                 client=c,
                 control_store=control_store,
@@ -1352,11 +1429,9 @@ def build_lake_v2_monthly_handlers(
         )
 
     def _financial_ttm_monthly_batch(target_date: date) -> WaveFetchBatch:
-        # Preserve >3yr persisted fina_indicator columns via coalesce_columns
-        # because monthly rebuild_all fetches only 12 trailing fina_indicator periods.
         batch = _run_tushare_wave_batch(
             ts_settings=source_settings,
-            dataset_key="equity_financial_ttm",
+            dataset_key="fin_metrics_ttm",
             fn=lambda c: fetch_equity_financial_ttm_incremental(
                 client=c,
                 control_store=control_store,
@@ -1372,8 +1447,8 @@ def build_lake_v2_monthly_handlers(
         return replace(batch, coalesce_columns=_MONTHLY_TTM_FINA_COALESCE_COLUMNS)
 
     return {
-        "equity_financial_raw": _financial_raw_monthly_batch,
-        "equity_financial_ttm": _financial_ttm_monthly_batch,
+        "fin_statements_pit": _financial_raw_monthly_batch,
+        "fin_metrics_ttm": _financial_ttm_monthly_batch,
     }
 
 
@@ -1861,7 +1936,7 @@ def refresh_instrument_master_and_aliases(
     if not source_settings.tushare_token:
         return 0, 0
     with (
-        _field_omission_context(control_store, dataset_key="index_futures_basis"),
+        _field_omission_context(control_store, dataset_key="fut_index_basis_daily"),
         _make_tushare_client(source_settings) as client,
     ):
         rows = _fetch_bootstrap_instruments(
@@ -1883,7 +1958,7 @@ def build_weekly_dividend_reconciler(
         return None
 
     def _reconcile(target_date: date) -> DividendReconciliationReport | None:
-        primary = lake_reader.read_dataset("ref_dividend")
+        primary = lake_reader.read_dataset("corp_dividend_events")
         if primary.is_empty():
             return None
         stocks = control_store.list_instruments(asset_class="stock")
@@ -1972,31 +2047,32 @@ def build_weekly_dual_source_auditor(
 
 
 _DEFAULT_BOOTSTRAP_DATASETS: tuple[str, ...] = (
-    "index_daily",
-    "index_valuation",
-    "index_futures_basis",
-    "index_weights",
-    "ref_industry_member",
-    "ref_dividend",
-    "etf_dividend",
-    "equity_financial_raw",
-    "equity_financial_ttm",
-    "equity_earnings_events",
-    "equity_daily",
-    "equity_daily_basic",
-    "equity_moneyflow",
-    "equity_cyq_perf",
-    "etf_daily",
-    "smart_limit_list",
-    "smart_top_list_inst",
-    "smart_industry_flow",
-    "smart_pledge_margin",
-    "smart_share_float",
-    "smart_repurchase",
-    "smart_holder_number",
-    "smart_holder_trade",
-    "macro_cn_macro",
-    "macro_fx_commodity",
+    "idx_bars_daily",
+    "idx_valuation_daily",
+    "fut_index_basis_daily",
+    "idx_constituent_weights_monthly",
+    "ref_industry_membership_intervals",
+    "corp_dividend_events",
+    "etf_dividend_events",
+    "fin_statements_pit",
+    "fin_metrics_ttm",
+    "fin_earnings_events",
+    "eq_bars_daily",
+    "eq_valuation_daily",
+    "eq_moneyflow_daily",
+    "eq_chip_dist_daily",
+    "etf_bars_nav_daily",
+    "eq_limit_hit_daily",
+    "eq_dragon_tiger_inst_daily",
+    "idx_ths_sector_moneyflow_daily",
+    "eq_margin_daily",
+    "corp_equity_pledge_weekly",
+    "corp_share_unlock_events",
+    "corp_repurchase_events",
+    "corp_holder_count_events",
+    "corp_insider_trade_events",
+    "macro_cn_indicators_pit",
+    "mkt_fx_commodity_bars_daily",
 )
 
 
@@ -2047,13 +2123,13 @@ def _load_bootstrap_index_spot(
     missing_years = [y for y in expected_years if y not in fetched_index_years]
     uncovered_years: list[int] = []
     available_parts: set[str] = (
-        set(lake_reader.list_partitions("index_daily"))
+        set(lake_reader.list_partitions("idx_bars_daily"))
         if lake_reader is not None
         else set()
     )
     for year in missing_years:
         if lake_reader is not None and str(year) in available_parts:
-            part = lake_reader.read_partition("index_daily", str(year))
+            part = lake_reader.read_partition("idx_bars_daily", str(year))
             if not part.is_empty():
                 spot_frames.append(part)
                 continue
@@ -2105,11 +2181,17 @@ def _fetch_share_float_bootstrap(
     )
     parts = [df for df in (hist, upcoming) if not df.is_empty()]
     if not parts:
-        return empty_lake_frame("smart_share_float")
+        return empty_lake_frame("corp_share_unlock_events")
     if len(parts) == 1:
         return parts[0]
     return pl.concat(parts, how="vertical").unique(
-        subset=["instrument_id", "ann_date", "float_date", "holder_name", "share_type"],
+        subset=[
+            "instrument_id",
+            "ann_date",
+            "unlock_date",
+            "holder_name",
+            "share_type",
+        ],
         keep="last",
     )
 
@@ -2118,7 +2200,7 @@ def _holder_number_lookback_days(
     control_store: StateControlStore, target_date: date
 ) -> int:
     """Per ``local-214`` D3: ``max(14d, today - last_watermark + 7d)``."""
-    wm = control_store.get_watermark("smart_holder_number")
+    wm = control_store.get_watermark("corp_holder_count_events")
     if wm is None or wm.latest_business_date is None:
         return 14
     gap = (target_date - wm.latest_business_date).days
@@ -2137,7 +2219,7 @@ def _fetch_basis_bootstrap(
 ) -> pl.DataFrame:
     full_start, full_end = date_range
     with (
-        _field_omission_context(control_store, dataset_key="index_futures_basis"),
+        _field_omission_context(control_store, dataset_key="fut_index_basis_daily"),
         _make_tushare_client(source_settings) as client,
     ):
         spot = _load_bootstrap_index_spot(
@@ -2177,13 +2259,13 @@ def _fetch_ttm_bootstrap(
     reloaded_years: list[int] = []
     unfetched_years: list[int] = []
     available_parts = (
-        set(lake_reader.list_partitions("equity_financial_raw"))
+        set(lake_reader.list_partitions("fin_statements_pit"))
         if lake_reader is not None
         else set()
     )
     for year in missing_years:
         if lake_reader is not None and str(year) in available_parts:
-            part = lake_reader.read_partition("equity_financial_raw", str(year))
+            part = lake_reader.read_partition("fin_statements_pit", str(year))
             if not part.is_empty():
                 raw_frames.append(part)
                 reloaded_years.append(year)
@@ -2299,7 +2381,7 @@ def _build_bootstrap_dispatch(
                 include_global=True,
                 control_store=control_store,
             ),
-            dataset_key="index_daily",
+            dataset_key="idx_bars_daily",
         )
         fetched_index_years.add(year)
         if not frame.is_empty():
@@ -2308,7 +2390,7 @@ def _build_bootstrap_dispatch(
 
     def _fetch_fin_raw(year: int) -> pl.DataFrame:
         with (
-            _field_omission_context(control_store, dataset_key="equity_financial_raw"),
+            _field_omission_context(control_store, dataset_key="fin_statements_pit"),
             _borrow_tushare_client(source_settings) as client,
         ):
             raw_y, fina_y = fetch_equity_financial_raw_year(
@@ -2322,7 +2404,7 @@ def _build_bootstrap_dispatch(
         return raw_y
 
     return {
-        "macro_cn_macro": lambda _y: _combine_cn_macro_frames(
+        "macro_cn_indicators_pit": lambda _y: _combine_cn_macro_frames(
             cn_bond_provider.fetch(start_date=full_start, end_date=full_end).frame,
             _ts(
                 lambda c: fetch_cn_macro_series_range(
@@ -2331,14 +2413,14 @@ def _build_bootstrap_dispatch(
                     end_date=full_end,
                     control_store=control_store,
                 ),
-                dataset_key="macro_cn_macro",
+                dataset_key="macro_cn_indicators_pit",
             ),
         ),
-        "macro_us_fred": lambda _y: _fetch_fred_bootstrap_range(
+        "macro_us_indicators_pit": lambda _y: _fetch_fred_bootstrap_range(
             source_settings, full_start, full_end
         ),
-        "index_daily": _fetch_idx_year,
-        "index_valuation": lambda y: _ts(
+        "idx_bars_daily": _fetch_idx_year,
+        "idx_valuation_daily": lambda y: _ts(
             lambda c: fetch_index_valuation_range(
                 client=c,
                 start_date=max(full_start, date(y, 1, 1)),
@@ -2346,9 +2428,9 @@ def _build_bootstrap_dispatch(
                 include_sw_daily=True,
                 control_store=control_store,
             ),
-            dataset_key="index_valuation",
+            dataset_key="idx_valuation_daily",
         ),
-        "index_futures_basis": lambda _y: (
+        "fut_index_basis_daily": lambda _y: (
             _fetch_basis_bootstrap(
                 source_settings=source_settings,
                 acc_index_by_year=acc_index_by_year,
@@ -2358,15 +2440,15 @@ def _build_bootstrap_dispatch(
                 date_range=bounds,
                 control_store=control_store,
             )
-            if (bounds := _clamped_range("index_futures_basis", full_start, full_end))
+            if (bounds := _clamped_range("fut_index_basis_daily", full_start, full_end))
             is not None
-            else empty_lake_frame("index_futures_basis")
+            else empty_lake_frame("fut_index_basis_daily")
         ),
-        "ref_industry_member": lambda _y: _ts(
+        "ref_industry_membership_intervals": lambda _y: _ts(
             lambda c: fetch_ref_industry_member(client=c, control_store=control_store)
         ),
-        "equity_financial_raw": _fetch_fin_raw,
-        "equity_financial_ttm": lambda _y: _fetch_ttm_bootstrap(
+        "fin_statements_pit": _fetch_fin_raw,
+        "fin_metrics_ttm": lambda _y: _fetch_ttm_bootstrap(
             control_store=control_store,
             source_settings=source_settings,
             acc_fin_raw_by_year=acc_fin_raw_by_year,
@@ -2375,7 +2457,7 @@ def _build_bootstrap_dispatch(
             expected_years=list(range(max(2007, start_year - 2), end_year + 1)),
             lake_reader=_reader(),
         ),
-        "equity_earnings_events": lambda _y: _ts(
+        "fin_earnings_events": lambda _y: _ts(
             lambda c: fetch_equity_earnings_events_range(
                 client=c,
                 control_store=control_store,
@@ -2383,7 +2465,7 @@ def _build_bootstrap_dispatch(
                 end_date=full_end,
             )
         ),
-        "equity_daily": lambda y: _ts(
+        "eq_bars_daily": lambda y: _ts(
             lambda c: fetch_equity_daily_dates(
                 client=c,
                 control_store=control_store,
@@ -2391,7 +2473,7 @@ def _build_bootstrap_dispatch(
                 lake_reader=_reader(),
             )
         ),
-        "equity_daily_basic": lambda y: _ts(
+        "eq_valuation_daily": lambda y: _ts(
             lambda c: fetch_equity_daily_basic_dates(
                 client=c,
                 control_store=control_store,
@@ -2399,14 +2481,14 @@ def _build_bootstrap_dispatch(
                 lake_reader=_reader(),
             )
         ),
-        "equity_moneyflow": lambda y: _ts(
+        "eq_moneyflow_daily": lambda y: _ts(
             lambda c: fetch_equity_moneyflow_dates(
                 client=c,
                 control_store=control_store,
-                trade_dates=_open_days(y, dataset_key="equity_moneyflow"),
+                trade_dates=_open_days(y, dataset_key="eq_moneyflow_daily"),
             )
         ),
-        "etf_daily": lambda y: _ts(
+        "etf_bars_nav_daily": lambda y: _ts(
             lambda c: fetch_etf_daily_dates(
                 client=c,
                 control_store=control_store,
@@ -2414,14 +2496,14 @@ def _build_bootstrap_dispatch(
                 lake_reader=_reader(),
             )
         ),
-        "equity_cyq_perf": lambda y: _ts(
+        "eq_chip_dist_daily": lambda y: _ts(
             lambda c: fetch_equity_cyq_perf_dates(
                 client=c,
                 control_store=control_store,
-                trade_dates=_open_days(y, dataset_key="equity_cyq_perf"),
+                trade_dates=_open_days(y, dataset_key="eq_chip_dist_daily"),
             )
         ),
-        "ref_dividend": lambda _y: _ts(
+        "corp_dividend_events": lambda _y: _ts(
             lambda c: fetch_ref_dividend_history(
                 client=c,
                 control_store=control_store,
@@ -2429,7 +2511,7 @@ def _build_bootstrap_dispatch(
                 end_date=full_end,
             )
         ),
-        "etf_dividend": lambda _y: _ts(
+        "etf_dividend_events": lambda _y: _ts(
             lambda c: fetch_etf_dividend_range(
                 client=c,
                 control_store=control_store,
@@ -2437,7 +2519,7 @@ def _build_bootstrap_dispatch(
                 end_date=full_end,
             )
         ),
-        "index_weights": lambda y: _ts(
+        "idx_constituent_weights_monthly": lambda y: _ts(
             lambda c: fetch_index_weights_range(
                 client=c,
                 control_store=control_store,
@@ -2445,26 +2527,29 @@ def _build_bootstrap_dispatch(
                 end_date=min(full_end, date(y, 12, 31)),
             )
         ),
-        "macro_fx_commodity": lambda _y: _ts(
+        "mkt_fx_commodity_bars_daily": lambda y: _ts(
             lambda c: fetch_macro_fx_commodity_range(
-                client=c, start_date=full_start, end_date=full_end
-            )
+                client=c,
+                start_date=max(full_start, date(y, 1, 1)),
+                end_date=min(full_end, date(y, 12, 31)),
+            ),
+            dataset_key="mkt_fx_commodity_bars_daily",
         ),
-        "smart_top_list_inst": lambda y: _ts(
+        "eq_dragon_tiger_inst_daily": lambda y: _ts(
             lambda c: fetch_smart_top_list_inst_dates(
                 client=c,
                 control_store=control_store,
-                trade_dates=_open_days(y, dataset_key="smart_top_list_inst"),
+                trade_dates=_open_days(y, dataset_key="eq_dragon_tiger_inst_daily"),
             )
         ),
-        "smart_industry_flow": lambda y: _ts(
+        "idx_ths_sector_moneyflow_daily": lambda y: _ts(
             lambda c: fetch_smart_industry_flow_dates(
                 settings=source_settings,
                 client=c,
-                trade_dates=_open_days(y, dataset_key="smart_industry_flow"),
+                trade_dates=_open_days(y, dataset_key="idx_ths_sector_moneyflow_daily"),
             )
         ),
-        "smart_holder_number": lambda _y: _ts(
+        "corp_holder_count_events": lambda _y: _ts(
             lambda c: fetch_smart_holder_window(
                 settings=source_settings,
                 client=c,
@@ -2474,7 +2559,7 @@ def _build_bootstrap_dispatch(
                 lookback_days=max(1, (full_end - full_start).days),
             )
         ),
-        "smart_holder_trade": lambda _y: _ts(
+        "corp_insider_trade_events": lambda _y: _ts(
             lambda c: fetch_smart_holder_window(
                 settings=source_settings,
                 client=c,
@@ -2484,21 +2569,28 @@ def _build_bootstrap_dispatch(
                 lookback_days=max(1, (full_end - full_start).days),
             )
         ),
-        "smart_limit_list": lambda y: _ts(
+        "eq_limit_hit_daily": lambda y: _ts(
             lambda c: fetch_smart_limit_list_dates(
                 client=c,
                 control_store=control_store,
-                trade_dates=_open_days(y, dataset_key="smart_limit_list"),
+                trade_dates=_open_days(y, dataset_key="eq_limit_hit_daily"),
             )
         ),
-        "smart_pledge_margin": lambda y: _ts(
-            lambda c: fetch_smart_pledge_margin_dates(
+        "eq_margin_daily": lambda y: _ts(
+            lambda c: fetch_eq_margin_daily_dates(
                 client=c,
                 control_store=control_store,
-                trade_dates=_open_days(y, dataset_key="smart_pledge_margin"),
+                trade_dates=_open_days(y, dataset_key="eq_margin_daily"),
             )
         ),
-        "smart_share_float": lambda _y: _ts(
+        "corp_equity_pledge_weekly": lambda y: _ts(
+            lambda c: fetch_corp_equity_pledge_weekly_dates(
+                client=c,
+                control_store=control_store,
+                trade_dates=_open_days(y, dataset_key="corp_equity_pledge_weekly"),
+            )
+        ),
+        "corp_share_unlock_events": lambda _y: _ts(
             lambda c: _fetch_share_float_bootstrap(
                 client=c,
                 control_store=control_store,
@@ -2506,7 +2598,7 @@ def _build_bootstrap_dispatch(
                 full_end=full_end,
             )
         ),
-        "smart_repurchase": lambda _y: _ts(
+        "corp_repurchase_events": lambda _y: _ts(
             lambda c: fetch_smart_repurchase_range(
                 client=c,
                 control_store=control_store,
@@ -2556,7 +2648,7 @@ def build_lake_v2_bootstrap_fetchers(
     else:
         selected_keys = list(_DEFAULT_BOOTSTRAP_DATASETS)
         if source_settings.fred_api_key:
-            selected_keys.append("macro_us_fred")
+            selected_keys.append("macro_us_indicators_pit")
 
     dispatch = _build_bootstrap_dispatch(
         control_store=control_store,

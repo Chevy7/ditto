@@ -696,7 +696,7 @@ class StrategyPortfolioService:
         end_date: date,
     ) -> dict[str, FuturesBarPoint]:
         frame = self._lake_query.query(
-            "index_futures_basis",
+            "fut_index_basis_daily",
             clock=clock,
             start_date=start_date,
             end_date=end_date,
@@ -715,7 +715,7 @@ class StrategyPortfolioService:
             iso = td.isoformat() if isinstance(td, date) else str(td)[:10]
             out[iso] = FuturesBarPoint(
                 trade_date=iso,
-                contract_code=str(row.get("ts_code") or product),
+                contract_code=str(row.get("ticker") or product),
                 futures_close=float(f_close),
                 spot_close=float(s_close),
                 annualized_basis_rate=float(row.get("annualized_basis_rate") or 0.0),
@@ -768,7 +768,7 @@ class StrategyPortfolioService:
         if not instrument_ids:
             return prices_by_date
         iid_list = sorted(instrument_ids)
-        for dataset_key in ("equity_daily", "etf_daily"):
+        for dataset_key in ("eq_bars_daily", "etf_bars_nav_daily"):
             px_df = self._lake_query.query(
                 dataset_key,
                 clock=clock,
@@ -778,7 +778,7 @@ class StrategyPortfolioService:
             )
             if px_df.is_empty():
                 continue
-            adj_col = "adj_factor" if dataset_key == "equity_daily" else "fund_adj"
+            adj_col = "adj_factor"
             has_adj = adj_col in px_df.columns
             for row in px_df.iter_rows(named=True):
                 td = row.get("trade_date")

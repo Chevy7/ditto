@@ -115,7 +115,7 @@ def seed_instruments(
     store.upsert_instruments(rows)
 
 
-_DEFAULT_TS_CODE_EXPR = (
+_DEFAULT_TICKER_EXPR = (
     (pl.col("instrument_id") % 1_000_000)
     .cast(pl.String)
     .str.zfill(6)
@@ -123,7 +123,7 @@ _DEFAULT_TS_CODE_EXPR = (
 )
 
 _EQUITY_BAR_DEFAULTS: tuple[tuple[str, pl.Expr], ...] = (
-    ("ts_code", _DEFAULT_TS_CODE_EXPR),
+    ("ticker", _DEFAULT_TICKER_EXPR),
     ("board", pl.lit("main")),
     ("open", pl.col("close")),
     ("high", pl.col("close")),
@@ -145,7 +145,7 @@ _EQUITY_BAR_DEFAULTS: tuple[tuple[str, pl.Expr], ...] = (
 )
 
 _ETF_BAR_DEFAULTS: tuple[tuple[str, pl.Expr], ...] = (
-    ("ts_code", _DEFAULT_TS_CODE_EXPR),
+    ("ticker", _DEFAULT_TICKER_EXPR),
     ("etf_category", pl.lit("broad_index")),
     ("open", pl.col("close")),
     ("high", pl.col("close")),
@@ -153,20 +153,20 @@ _ETF_BAR_DEFAULTS: tuple[tuple[str, pl.Expr], ...] = (
     ("pre_close", pl.col("close")),
     ("volume", pl.lit(10_000.0)),
     ("amount", pl.col("close") * 10_000.0),
-    ("fund_adj", pl.lit(1.0)),
+    ("adj_factor", pl.lit(1.0)),
     ("adj_status", pl.lit("OK")),
     ("unit_nav", pl.lit(None, dtype=pl.Float64)),
     ("accum_nav", pl.lit(None, dtype=pl.Float64)),
     ("nav_premium_rate", pl.lit(None, dtype=pl.Float64)),
     ("lagged_premium_rate", pl.lit(None, dtype=pl.Float64)),
-    ("fund_share", pl.lit(None, dtype=pl.Float64)),
+    ("fund_shares", pl.lit(None, dtype=pl.Float64)),
     ("share_change_1d", pl.lit(None, dtype=pl.Float64)),
     ("est_net_flow_cny", pl.lit(None, dtype=pl.Float64)),
     ("nav_as_of_date", pl.lit(None, dtype=pl.Date)),
     ("nav_available_date", pl.lit(None, dtype=pl.Date)),
     ("share_as_of_date", pl.lit(None, dtype=pl.Date)),
     ("settlement_cycle", pl.lit(1, dtype=pl.Int64)),
-    ("limit_pct", pl.lit(0.10, dtype=pl.Float64)),
+    ("price_limit_rate", pl.lit(0.10, dtype=pl.Float64)),
     ("source", pl.lit("tushare")),
 )
 
@@ -187,14 +187,14 @@ def write_equity_bars(
     *,
     partition_key: str | None = None,
 ) -> None:
-    """Fill optional ``equity_daily`` columns and commit year-partitioned Parquet."""
+    """Fill optional ``eq_bars_daily`` columns and commit year-partitioned Parquet."""
     df = frame.with_columns(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
         pl.col("close").cast(pl.Float64),
     )
     df = _apply_column_defaults(df, _EQUITY_BAR_DEFAULTS)
-    _write_by_year(writer, "equity_daily", df, "trade_date", partition_key)
+    _write_by_year(writer, "eq_bars_daily", df, "trade_date", partition_key)
 
 
 def write_etf_bars(
@@ -203,14 +203,14 @@ def write_etf_bars(
     *,
     partition_key: str | None = None,
 ) -> None:
-    """Fill optional ``etf_daily`` columns and commit year-partitioned Parquet."""
+    """Fill optional ``etf_bars_nav_daily`` columns and commit yearly Parquet."""
     df = frame.with_columns(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
         pl.col("close").cast(pl.Float64),
     )
     df = _apply_column_defaults(df, _ETF_BAR_DEFAULTS)
-    _write_by_year(writer, "etf_daily", df, "trade_date", partition_key)
+    _write_by_year(writer, "etf_bars_nav_daily", df, "trade_date", partition_key)
 
 
 def write_index_bars(
@@ -219,7 +219,7 @@ def write_index_bars(
     *,
     partition_key: str | None = None,
 ) -> None:
-    """Fill optional ``index_daily`` columns and commit year-partitioned Parquet."""
+    """Fill optional ``idx_bars_daily`` columns and commit year-partitioned Parquet."""
     df = frame.with_columns(
         pl.col("index_code").cast(pl.String),
         pl.col("trade_date").cast(pl.Date),
@@ -235,11 +235,11 @@ def write_index_bars(
         defaults.append(pl.lit(100_000.0).alias("volume"))
     if "amount" not in df.columns:
         defaults.append((pl.col("close") * 100_000.0).alias("amount"))
-    if "pct_change" not in df.columns:
-        defaults.append(pl.lit(0.0).alias("pct_change"))
+    if "change_rate" not in df.columns:
+        defaults.append(pl.lit(0.0).alias("change_rate"))
     if defaults and df.height > 0:
         df = df.with_columns(defaults)
-    _write_by_year(writer, "index_daily", df, "trade_date", partition_key)
+    _write_by_year(writer, "idx_bars_daily", df, "trade_date", partition_key)
 
 
 def _write_by_year(
@@ -270,7 +270,7 @@ def materialize_lake_factor(
     start: str,
     end: str,
     adj: str = "none",
-    dataset_key: str = "equity_daily",
+    dataset_key: str = "eq_bars_daily",
     version: int = 1,
 ):
     """Materialize one derived factor through the real Lake v2 orchestrator."""
@@ -376,7 +376,7 @@ def materialize_lake_factor(
     return reader, result, version_id
 
 
-def fail_lake_dataset(fx: LakeV2Fixture, dataset_key: str = "equity_daily") -> None:
+def fail_lake_dataset(fx: LakeV2Fixture, dataset_key: str = "eq_bars_daily") -> None:
     """Mark one Lake v2 dataset watermark as failed (simulating source withdrawal)."""
     wm = fx.store.get_watermark(dataset_key)
     assert wm is not None
@@ -392,7 +392,7 @@ def fail_lake_dataset(fx: LakeV2Fixture, dataset_key: str = "equity_daily") -> N
     )
 
 
-def restore_lake_dataset(fx: LakeV2Fixture, dataset_key: str = "equity_daily") -> None:
+def restore_lake_dataset(fx: LakeV2Fixture, dataset_key: str = "eq_bars_daily") -> None:
     """Restore one Lake v2 dataset watermark to ready status."""
     wm = fx.store.get_watermark(dataset_key)
     assert wm is not None

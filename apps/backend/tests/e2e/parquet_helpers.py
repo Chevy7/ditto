@@ -78,7 +78,7 @@ def seed_equity_instruments(
 
 _EQUITY_BAR_DEFAULT_EXPRS: tuple[tuple[str, pl.Expr], ...] = (
     (
-        "ts_code",
+        "ticker",
         pl.col("instrument_id").map_elements(
             lambda v: f"{int(v) % 1_000_000:06d}.SH", return_dtype=pl.String
         ),
@@ -91,12 +91,6 @@ _EQUITY_BAR_DEFAULT_EXPRS: tuple[tuple[str, pl.Expr], ...] = (
     ("amount", pl.col("close") * 1_000_000.0),
     ("adj_factor", pl.lit(1.0)),
     ("adj_status", pl.lit("OK")),
-    ("turnover_rate", pl.lit(None, dtype=pl.Float64)),
-    ("pe_ttm", pl.lit(None, dtype=pl.Float64)),
-    ("pb", pl.lit(None, dtype=pl.Float64)),
-    ("ps_ttm", pl.lit(None, dtype=pl.Float64)),
-    ("total_mv", pl.lit(None, dtype=pl.Float64)),
-    ("circ_mv", pl.lit(None, dtype=pl.Float64)),
     ("up_limit", pl.lit(None, dtype=pl.Float64)),
     ("down_limit", pl.lit(None, dtype=pl.Float64)),
     ("is_st", pl.lit(False)),
@@ -111,7 +105,7 @@ _EQUITY_BAR_DEFAULT_EXPRS: tuple[tuple[str, pl.Expr], ...] = (
 
 
 def normalize_equity_bars(frame: pl.DataFrame) -> pl.DataFrame:
-    """Fill optional Lake v2 ``equity_daily`` columns for synthetic E2E frames."""
+    """Fill optional Lake v2 ``eq_bars_daily`` columns for synthetic E2E frames."""
     df = frame.with_columns(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
@@ -133,9 +127,9 @@ def write_e2e_equity_bars(
     year: int,
     merge_existing: bool = False,
 ) -> LakeWriteReceipt:
-    """Normalize and atomically commit one year partition of ``equity_daily``."""
+    """Normalize and atomically commit one year partition of ``eq_bars_daily``."""
     return writer.write_partition(
-        "equity_daily",
+        "eq_bars_daily",
         normalize_equity_bars(frame),
         partition_key=str(year),
         options=LakeWriteOptions(source="e2e_fixture", merge_existing=merge_existing),

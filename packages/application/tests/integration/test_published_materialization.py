@@ -59,7 +59,7 @@ def test_materialization_reads_lake_prices_and_rejects_failed_dataset(
     tmp_path: Path,
 ) -> None:
     fx, _days = _seed_materialization_lake(tmp_path)
-    version = fx.lake_market.version_id("equity_daily")
+    version = fx.lake_market.version_id("eq_bars_daily")
     provider = RuntimeDerivedInputProvider(
         lake_market=fx.lake_market,
         catalog_service=MagicMock(spec=DerivedCatalogService),
@@ -103,7 +103,7 @@ def test_materialization_reads_lake_prices_and_rejects_failed_dataset(
     result = loaded.frame.sort("trade_date")
     assert result["close"].to_list() == [10.0, 11.0, 12.0, 13.0]
     assert loaded.data_version_id == version
-    fail_lake_dataset(fx, "equity_daily")
+    fail_lake_dataset(fx, "eq_bars_daily")
     with pytest.raises(AppProcessError, match="failed"):
         provider.assert_usable(loaded)
     with pytest.raises(AppProcessError, match="failed"):
@@ -114,7 +114,7 @@ def test_materialization_rejects_forward_and_backward_generation_drift(
     tmp_path: Path,
 ) -> None:
     fx, days = _seed_materialization_lake(tmp_path)
-    gen1_version = fx.lake_market.version_id("equity_daily")
+    gen1_version = fx.lake_market.version_id("eq_bars_daily")
     provider = RuntimeDerivedInputProvider(
         lake_market=fx.lake_market,
         catalog_service=MagicMock(spec=DerivedCatalogService),
@@ -168,13 +168,13 @@ def test_materialization_rejects_forward_and_backward_generation_drift(
             }
         ),
     )
-    assert fx.lake_market.version_id("equity_daily") != gen1_version
+    assert fx.lake_market.version_id("eq_bars_daily") != gen1_version
     with pytest.raises(AppProcessError, match="drifted"):
         provider.assert_usable(loaded_gen1)
 
     # Pinning a non-existent future generation must also fail closed.
     with pytest.raises(AppProcessError, match="drifted"):
-        provider._assert_version_usable("lake-v2:equity_daily:gen-99")
+        provider._assert_version_usable("lake-v2:eq_bars_daily:gen-99")
 
 
 @pytest.mark.pit
@@ -206,23 +206,23 @@ def test_log_free_float_cap_binds_compiled_factor_to_lake_inputs(
         {
             "instrument_id": [1],
             "trade_date": [target - timedelta(days=1)],
-            "ts_code": ["000001.SH"],
+            "ticker": ["000001.SH"],
             "pe": [10.0],
             "pe_ttm": [10.0],
             "pb": [1.5],
             "ps": [2.0],
             "ps_ttm": [2.0],
-            "dv_ratio": [0.02],
-            "dv_ttm": [0.02],
-            "total_mv": [5000.0],
-            "circ_mv": [4000.0],
-            "free_share": [300.0],
-            "turnover_rate_f": [0.05],
+            "dividend_yield": [0.02],
+            "dividend_yield_ttm": [0.02],
+            "total_market_cap": [5000.0],
+            "float_market_cap": [4000.0],
+            "free_float_shares": [300.0],
+            "free_float_turnover_rate": [0.05],
             "volume_ratio": [1.0],
         }
     )
-    fx.writer.write_partition("equity_daily_basic", daily_basic, partition_key="2026")
-    version = fx.lake_market.version_id("equity_daily")
+    fx.writer.write_partition("eq_valuation_daily", daily_basic, partition_key="2026")
+    version = fx.lake_market.version_id("eq_bars_daily")
     spec = DerivedSpec(
         id="log_free_float_cap",
         version=1,

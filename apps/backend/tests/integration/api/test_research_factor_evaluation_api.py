@@ -177,7 +177,7 @@ def evaluation_runtime(
         expression="etf.close",
         start=START_DATE,
         end=END_DATE,
-        dataset_key="etf_daily",
+        dataset_key="etf_bars_nav_daily",
     )
 
     write_etf_bars(fx.writer, bars)
@@ -189,7 +189,7 @@ def evaluation_runtime(
         expression="etf.close",
         start=START_DATE,
         end=END_DATE,
-        dataset_key="etf_daily",
+        dataset_key="etf_bars_nav_daily",
     )
     materialize_lake_factor(
         client,
@@ -199,7 +199,7 @@ def evaluation_runtime(
         expression="etf.close - etf.close",
         start=START_DATE,
         end=END_DATE,
-        dataset_key="etf_daily",
+        dataset_key="etf_bars_nav_daily",
     )
     materialize_lake_factor(
         client,
@@ -209,7 +209,7 @@ def evaluation_runtime(
         expression="ts_mean(etf.close, 2)",
         start=START_DATE,
         end=END_DATE,
-        dataset_key="etf_daily",
+        dataset_key="etf_bars_nav_daily",
     )
     materialize_lake_factor(
         client,
@@ -219,7 +219,7 @@ def evaluation_runtime(
         expression="cs_rank(etf.close)",
         start=START_DATE,
         end=END_DATE,
-        dataset_key="etf_daily",
+        dataset_key="etf_bars_nav_daily",
     )
     materialize_lake_factor(
         client,
@@ -229,7 +229,7 @@ def evaluation_runtime(
         expression="etf.close",
         start=START_DATE,
         end=END_DATE,
-        dataset_key="etf_daily",
+        dataset_key="etf_bars_nav_daily",
     )
 
     def republish() -> str:
@@ -243,7 +243,7 @@ def evaluation_runtime(
             expression="etf.close",
             start=START_DATE,
             end=END_DATE,
-            dataset_key="etf_daily",
+            dataset_key="etf_bars_nav_daily",
         )
         return corrected
 
@@ -377,7 +377,7 @@ def test_http_withdrawal_isolates_one_run_and_refuses_its_detail_and_replay(
     current = created.json()["data"]
     assert current["input_identity"]["data_version_id"] == new_version != old_version
 
-    fail_lake_dataset(fx, "etf_daily")
+    fail_lake_dataset(fx, "etf_bars_nav_daily")
     listed = web.get(path)
     assert listed.status_code == 200, listed.text
     assert listed.headers["Cache-Control"] == "no-store"
@@ -514,7 +514,7 @@ def test_http_saved_diagnostics_are_gross_and_bound_to_the_actual_sample(
     plain, annotated = results
     assert plain["adj"] == "hfq"
     assert plain["sample"] == annotated["sample"]
-    assert plain["sample"]["scope_key"] == "etf_daily"
+    assert plain["sample"]["scope_key"] == "etf_bars_nav_daily"
     assert plain["sample"]["knowledge_cutoff"].startswith("2026-02-13")
     assert plain["sample"]["candidate_count"] == 30
     assert plain["sample"]["valid_value_count"] == 30

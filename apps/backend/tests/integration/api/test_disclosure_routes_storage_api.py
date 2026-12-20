@@ -63,13 +63,13 @@ def _seed_disclosure_lake(tmp_path: Path) -> LakeV2Fixture:
         ts_codes={3_000_149: "000300.SH"},
     )
     fx.writer.write_partition(
-        "index_valuation",
+        "idx_valuation_daily",
         pl.DataFrame(
             {
                 "index_code": ["000300.SH"],
                 "trade_date": [date(2026, 10, 26)],
-                "total_mv": [5.0e13],
-                "float_mv": [3.5e13],
+                "total_market_cap": [5.0e13],
+                "float_market_cap": [3.5e13],
                 "pe": [12.5],
                 "pe_ttm": [12.8],
                 "pb": [1.4],
@@ -79,25 +79,25 @@ def _seed_disclosure_lake(tmp_path: Path) -> LakeV2Fixture:
         partition_key="2026",
     )
     fx.writer.write_partition(
-        "equity_earnings_events",
+        "fin_earnings_events",
         pl.DataFrame(
             {
                 "instrument_id": [1],
-                "ts_code": ["000001.SZ"],
+                "ticker": ["000001.SZ"],
                 "event_type": ["express"],
-                "end_date": [date(2025, 12, 31)],
+                "period_end_date": [date(2025, 12, 31)],
                 "ann_date": [date(2026, 3, 15)],
-                "p_change_min": [None],
-                "p_change_max": [None],
+                "net_profit_yoy_min": [None],
+                "net_profit_yoy_max": [None],
                 "net_profit_min": [None],
                 "net_profit_max": [None],
-                "revenue": [1.0e10],
-                "n_income": [1.5e9],
+                "total_revenue": [1.0e10],
+                "net_profit_parent": [1.5e9],
                 "summary": [None],
             },
             schema_overrides={
-                "p_change_min": pl.Float64,
-                "p_change_max": pl.Float64,
+                "net_profit_yoy_min": pl.Float64,
+                "net_profit_yoy_max": pl.Float64,
                 "net_profit_min": pl.Float64,
                 "net_profit_max": pl.Float64,
                 "summary": pl.String,
@@ -106,20 +106,20 @@ def _seed_disclosure_lake(tmp_path: Path) -> LakeV2Fixture:
         partition_key="all",
     )
     fx.writer.write_partition(
-        "equity_financial_ttm",
+        "fin_metrics_ttm",
         pl.DataFrame(
             {
                 "instrument_id": [1, 1],
-                "ts_code": ["000001.SZ", "000001.SZ"],
-                "end_date": [date(2025, 12, 31), date(2026, 9, 30)],
-                "f_ann_date": [date(2026, 3, 15), date(2026, 10, 30)],
+                "ticker": ["000001.SZ", "000001.SZ"],
+                "period_end_date": [date(2025, 12, 31), date(2026, 9, 30)],
+                "first_ann_date": [date(2026, 3, 15), date(2026, 10, 30)],
                 "ann_date": [date(2026, 3, 15), date(2026, 10, 30)],
                 "available_date": [date(2026, 3, 16), date(2026, 10, 31)],
                 "revenue_q": [2.5e9, 2.8e9],
                 "net_profit_q": [4.0e8, 4.5e8],
                 "revenue_ttm": [1.0e10, 1.1e10],
                 "net_profit_ttm": [1.5e9, 1.6e9],
-                "profit_dedt_ttm": [1.4e9, 1.5e9],
+                "deducted_net_profit_ttm": [1.4e9, 1.5e9],
                 "roe_q": [0.03, 0.032],
                 "fcff_ttm": [8.0e8, 8.5e8],
                 "eps_q": [0.3, 0.12],
@@ -205,7 +205,7 @@ async def test_disclosure_routes_read_real_lake_storage(tmp_path: Path) -> None:
                 },
             )
             assert express.status_code == 200, express.text
-            assert express.json()["data"]["rows"][0]["n_income"] == 1.5e9
+            assert express.json()["data"]["rows"][0]["net_profit_parent"] == 1.5e9
 
             indicators = await client.get(
                 "/api/v1/fundamental/indicators",
@@ -326,7 +326,7 @@ async def test_indicator_route_reads_a_disclosure_from_its_announcement(
 ) -> None:
     """PIT financial indicators become visible strictly from their available_date."""
     fx = _seed_disclosure_lake(tmp_path)
-    version = fx.lake_market.version_id("equity_financial_ttm")
+    version = fx.lake_market.version_id("fin_metrics_ttm")
     app, container = _build_app(fx)
     try:
         async with AsyncClient(

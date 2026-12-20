@@ -320,7 +320,7 @@ def _parse_cn_monthly_frame(
     schedule_map: dict[tuple[str, tuple[int, int]], date] | None = None,
 ) -> pl.DataFrame:
     if raw.is_empty() or "month" not in raw.columns or spec.field not in raw.columns:
-        return empty_lake_frame("macro_cn_macro")
+        return empty_lake_frame("macro_cn_indicators_pit")
     digits = (
         pl.col("month")
         .cast(pl.String)
@@ -339,7 +339,7 @@ def _parse_cn_monthly_frame(
         value_expr.alias("value"),
     ).drop_nulls(subset=["obs_date", "value"])
     if parsed.is_empty():
-        return empty_lake_frame("macro_cn_macro")
+        return empty_lake_frame("macro_cn_indicators_pit")
     with_end = parsed.with_columns(
         pl.col("obs_date").dt.month_end().alias("period_end")
     )
@@ -370,7 +370,7 @@ def _parse_cn_gdp_frame(
     schedule_map: dict[tuple[str, tuple[int, int]], date],
 ) -> pl.DataFrame:
     if raw.is_empty() or "quarter" not in raw.columns or "gdp_yoy" not in raw.columns:
-        return empty_lake_frame("macro_cn_macro")
+        return empty_lake_frame("macro_cn_indicators_pit")
     q_end_month_day = {1: (3, 31), 2: (6, 30), 3: (9, 30), 4: (12, 31)}
     rows: list[dict[str, object]] = []
     for row in raw.select("quarter", "gdp_yoy").iter_rows(named=True):
@@ -409,8 +409,8 @@ def _parse_cn_gdp_frame(
             }
         )
     if not rows:
-        return empty_lake_frame("macro_cn_macro")
-    return pl.DataFrame(rows, schema=empty_lake_frame("macro_cn_macro").schema)
+        return empty_lake_frame("macro_cn_indicators_pit")
+    return pl.DataFrame(rows, schema=empty_lake_frame("macro_cn_indicators_pit").schema)
 
 
 def _parse_cn_exchange_margin_frame(
@@ -421,14 +421,14 @@ def _parse_cn_exchange_margin_frame(
     """Aggregate SSE/SZSE/BSE ``margin`` daily balance into ``CN_MARGIN_BALANCE``."""
     _ = control_store
     if raw.is_empty() or "trade_date" not in raw.columns:
-        return empty_lake_frame("macro_cn_macro")
+        return empty_lake_frame("macro_cn_indicators_pit")
     bal_col = (
         "rzrqye"
         if "rzrqye" in raw.columns
         else ("rzye" if "rzye" in raw.columns else None)
     )
     if bal_col is None:
-        return empty_lake_frame("macro_cn_macro")
+        return empty_lake_frame("macro_cn_indicators_pit")
     agg = (
         raw.select(
             _date_expr("trade_date").alias("obs_date"),
@@ -440,7 +440,7 @@ def _parse_cn_exchange_margin_frame(
         .sort("obs_date")
     )
     if agg.is_empty():
-        return empty_lake_frame("macro_cn_macro")
+        return empty_lake_frame("macro_cn_indicators_pit")
     # Store obs_date as available_date; LakeQueryService._apply_cn_macro_visibility
     # enforces PRE_OPEN(next_trading_day(available_date)) for CN_MARGIN_BALANCE.
     return agg.with_columns(
@@ -471,17 +471,17 @@ def _parse_daily_rate_series(
     unit: str = "decimal_rate",
 ) -> pl.DataFrame:
     if raw.is_empty() or "date" not in raw.columns:
-        return empty_lake_frame("macro_cn_macro")
+        return empty_lake_frame("macro_cn_indicators_pit")
     field = next((col for col in candidate_fields if col in raw.columns), None)
     if field is None:
-        return empty_lake_frame("macro_cn_macro")
+        return empty_lake_frame("macro_cn_indicators_pit")
     parsed = raw.select(
         pl.lit(indicator_code, dtype=pl.String).alias("indicator_code"),
         _date_expr("date").alias("obs_date"),
         (pl.col(field).cast(pl.Float64, strict=False) * _PCT_TO_DECIMAL).alias("value"),
     ).drop_nulls(subset=["obs_date", "value"])
     if parsed.is_empty():
-        return empty_lake_frame("macro_cn_macro")
+        return empty_lake_frame("macro_cn_indicators_pit")
     return parsed.with_columns(
         pl.col("obs_date").alias("period_end"),
         # SHIBOR and LPR publish on the observation date (+0d lag).
@@ -508,7 +508,7 @@ def _derive_cn_tsf_yoy_from_stock(
 ) -> pl.DataFrame:
     """Causally derive ``CN_TSF_YOY`` from 12-month prior ``CN_TSF_STK``."""
     if stk_frame.is_empty():
-        return empty_lake_frame("macro_cn_macro")
+        return empty_lake_frame("macro_cn_indicators_pit")
     by_ym: dict[tuple[int, int], float] = {}
     for row in stk_frame.select("obs_date", "value").iter_rows(named=True):
         obs = row["obs_date"]
@@ -537,7 +537,7 @@ def _derive_cn_tsf_yoy_from_stock(
             }
         )
     if not rows:
-        return empty_lake_frame("macro_cn_macro")
+        return empty_lake_frame("macro_cn_indicators_pit")
     return pl.DataFrame(
         rows,
         schema={
@@ -760,7 +760,7 @@ def fetch_cn_macro_series_range(
     )
 
     if not frames:
-        return empty_lake_frame("macro_cn_macro")
+        return empty_lake_frame("macro_cn_indicators_pit")
     return pl.concat(frames, how="diagonal_relaxed").unique(
         subset=["indicator_code", "obs_date"], keep="last"
     )
@@ -790,14 +790,14 @@ def _record_backfilled_null_erasures(
             if row.get(f"{col}_new") is None and row.get(f"{col}_old") is not None
         ]
         iid = row.get("instrument_id")
-        td = row.get("f_ann_date")
-        ts_code = row.get("ts_code")
+        td = row.get("first_ann_date")
+        ticker = row.get("ticker")
         control_store.record_dq_anomaly(
             DQAnomalyInput(
-                dataset_key="equity_financial_raw",
+                dataset_key="fin_statements_pit",
                 trade_date=td if isinstance(td, date) else None,
                 instrument_id=int(iid) if isinstance(iid, int) else None,
-                ts_code=str(ts_code) if ts_code is not None else None,
+                ts_code=str(ticker) if ticker is not None else None,
                 severity="L3_DEGRADE_WITH_BADGE",
                 rule_code="FINANCIAL_NULL_ERASE_BACKFILLED",
                 reason=(
@@ -819,20 +819,20 @@ def _coalesce_incoming_financial_raw_with_lake(
     Backfill NULL numeric columns on incoming disclosures from persisted lake rows.
 
     Per ``local-215`` D1.1:
-    1. ``incoming`` MUST already have ``f_ann_date`` aligned to the effective
+    1. ``incoming`` MUST already have ``first_ann_date`` aligned to the effective
        disclosure anchor ``eff_ann_date``.
     2. Loads overlapping persisted partitions covering ``eff_ann_date.dt.year()``
        (and prior partitions up to ``max(year)`` for cross-year restatements of
-       the same ``(instrument_id, end_date, statement_type, report_type)``).
+       the same ``(instrument_id, period_end_date, statement_type, report_type)``).
     3. Applies causal field-level ``pl.coalesce(col_new, col_old)`` against the
-       latest persisted row with ``old.f_ann_date <= new.f_ann_date`` so a
+       latest persisted row with ``old.first_ann_date <= new.first_ann_date`` so a
        single-column restatement never erases unchanged columns to ``NULL``.
     """
     if lake_reader is None or incoming.is_empty():
         return incoming
     incoming_years = {
         int(y)
-        for y in incoming.get_column("f_ann_date")
+        for y in incoming.get_column("first_ann_date")
         .dt.year()
         .drop_nulls()
         .unique()
@@ -843,17 +843,17 @@ def _coalesce_incoming_financial_raw_with_lake(
     max_year = max(incoming_years)
     available_years = [
         part
-        for part in lake_reader.list_partitions("equity_financial_raw")
+        for part in lake_reader.list_partitions("fin_statements_pit")
         if part.isdigit() and int(part) <= max_year
     ]
     if not available_years:
         return incoming
 
-    group_cols = ["instrument_id", "end_date", "statement_type", "report_type"]
+    group_cols = ["instrument_id", "period_end_date", "statement_type", "report_type"]
     incoming_groups = incoming.select(group_cols).unique()
     parts: list[pl.DataFrame] = []
     for year_key in sorted(available_years):
-        part = lake_reader.read_partition("equity_financial_raw", year_key)
+        part = lake_reader.read_partition("fin_statements_pit", year_key)
         if part.is_empty():
             continue
         if "report_type" not in part.columns:
@@ -865,7 +865,7 @@ def _coalesce_incoming_financial_raw_with_lake(
         return incoming
 
     old_all = pl.concat(parts, how="diagonal_relaxed").with_columns(
-        pl.coalesce(["f_ann_date", "ann_date"]).alias("_old_eff_ann")
+        pl.coalesce(["first_ann_date", "ann_date"]).alias("_old_eff_ann")
     )
     numeric_cols = [
         col
@@ -875,9 +875,6 @@ def _coalesce_incoming_financial_raw_with_lake(
     if not numeric_cols:
         return incoming
 
-    # Forward-fill non-null values chronologically per (iid, end_date, stmt, rt)
-    # so the latest persisted snapshot <= incoming.f_ann_date carries every
-    # previously reported non-null value.
     old_ffilled = (
         old_all.sort([*group_cols, "_old_eff_ann", "update_flag"])
         .with_columns(
@@ -895,13 +892,12 @@ def _coalesce_incoming_financial_raw_with_lake(
         .sort([*group_cols, "_old_eff_ann"])
     )
 
-    # First rename incoming numeric cols to ``_new`` to make coalesce explicit.
-    staged_new = incoming.sort([*group_cols, "f_ann_date"]).rename(
+    staged_new = incoming.sort([*group_cols, "first_ann_date"]).rename(
         {col: f"{col}_new" for col in numeric_cols}
     )
     joined = staged_new.join_asof(
         old_ffilled,
-        left_on="f_ann_date",
+        left_on="first_ann_date",
         right_on="_old_eff_ann",
         by=group_cols,
         strategy="backward",
@@ -930,45 +926,41 @@ def _align_and_dedup_financial_raw(
     lake_reader: LakePartitionReader | None,
 ) -> pl.DataFrame:
     if not raw_parts:
-        return empty_lake_frame("equity_financial_raw")
+        return empty_lake_frame("fin_statements_pit")
 
-    # Step 1 (local-215 D1.1): compute effective disclosure anchor eff_ann_date
-    # FIRST and align f_ann_date to eff_ann_date before reading overlapping
-    # historical partitions. Never filter rows by update_flag.
     raw_joined = pl.concat(raw_parts, how="diagonal_relaxed").with_columns(
-        pl.coalesce("f_ann_date", "ann_date").alias("f_ann_date"),
-        pl.coalesce("ann_date", "f_ann_date").alias("ann_date"),
+        pl.coalesce("first_ann_date", "ann_date").alias("first_ann_date"),
+        pl.coalesce("ann_date", "first_ann_date").alias("ann_date"),
     )
     eff_ann = (
         pl.when(
             (pl.col("update_flag").cast(pl.Int64, strict=False) == 1)
-            & pl.col("f_ann_date").is_not_null()
+            & pl.col("first_ann_date").is_not_null()
             & pl.col("ann_date").is_not_null()
-            & (pl.col("ann_date") > pl.col("f_ann_date"))
+            & (pl.col("ann_date") > pl.col("first_ann_date"))
         )
         .then(pl.col("ann_date"))
-        .otherwise(pl.coalesce("f_ann_date", "ann_date"))
+        .otherwise(pl.coalesce("first_ann_date", "ann_date"))
     )
     aligned_dates = (
-        raw_joined.with_columns(eff_ann.alias("f_ann_date"))
-        .drop_nulls(subset=["ts_code", "end_date", "f_ann_date"])
-        .filter(pl.col("f_ann_date") <= end_date)
+        raw_joined.with_columns(eff_ann.alias("first_ann_date"))
+        .drop_nulls(subset=["ts_code", "period_end_date", "first_ann_date"])
+        .filter(pl.col("first_ann_date") <= end_date)
     )
     joined = resolve_equity_instrument_ids(
         aligned_dates,
         control_store=control_store,
         inst_df=inst_df,
-        dataset_key="equity_financial_raw",
+        dataset_key="fin_statements_pit",
     )
     if joined.is_empty():
-        return empty_lake_frame("equity_financial_raw")
+        return empty_lake_frame("fin_statements_pit")
+    joined = joined.rename({"ts_code": "ticker"})
 
-    # Step 2: deduplicate incoming batch on 5-col PK, then coalesce NULL fields
-    # against overlapping persisted partitions loaded by eff_ann_date.dt.year().
     incoming_dedup = deduplicate_financial_disclosures(
         joined,
         control_store=control_store,
-        dataset_key="equity_financial_raw",
+        dataset_key="fin_statements_pit",
         include_statement_type=True,
         include_report_type=True,
     ).frame
@@ -991,7 +983,7 @@ def fetch_equity_financial_raw_window(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("equity_financial_raw")
+        return empty_lake_frame("fin_statements_pit")
 
     raw_parts: list[pl.DataFrame] = []
     for report_type in report_types:
@@ -1073,7 +1065,7 @@ def fetch_equity_financial_raw_recent_periods(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("equity_financial_raw")
+        return empty_lake_frame("fin_statements_pit")
 
     periods = recent_quarter_ends(target_date.isoformat(), count=max(1, period_count))
     raw_parts: list[pl.DataFrame] = []
@@ -1140,8 +1132,8 @@ def _load_all_financial_raw_from_lake(
     if lake_reader is None:
         return pl.DataFrame()
     parts = [
-        lake_reader.read_partition("equity_financial_raw", part_key)
-        for part_key in lake_reader.list_partitions("equity_financial_raw")
+        lake_reader.read_partition("fin_statements_pit", part_key)
+        for part_key in lake_reader.list_partitions("fin_statements_pit")
     ]
     non_empty = [df for df in parts if not df.is_empty()]
     if not non_empty:
@@ -1156,12 +1148,12 @@ def _load_existing_ttm_prior_ids(
 ) -> set[int]:
     if lake_reader is None:
         return set()
-    if "all" not in lake_reader.list_partitions("equity_financial_ttm"):
+    if "all" not in lake_reader.list_partitions("fin_metrics_ttm"):
         return set()
-    existing = lake_reader.read_partition("equity_financial_ttm", "all")
+    existing = lake_reader.read_partition("fin_metrics_ttm", "all")
     if existing.is_empty() or "instrument_id" not in existing.columns:
         return set()
-    eff_ann = pl.coalesce("f_ann_date", "ann_date")
+    eff_ann = pl.coalesce("first_ann_date", "ann_date")
     prior = existing.filter(eff_ann < window_start)
     if prior.is_empty():
         return set()
@@ -1211,14 +1203,14 @@ def _filter_affected_financial_raw(
     eff_ann = (
         pl.when(
             (pl.col("update_flag").cast(pl.Int64, strict=False) == 1)
-            & pl.col("f_ann_date").is_not_null()
+            & pl.col("first_ann_date").is_not_null()
             & pl.col("ann_date").is_not_null()
-            & (pl.col("ann_date") > pl.col("f_ann_date"))
+            & (pl.col("ann_date") > pl.col("first_ann_date"))
         )
         .then(pl.col("ann_date"))
-        .otherwise(pl.coalesce("f_ann_date", "ann_date"))
+        .otherwise(pl.coalesce("first_ann_date", "ann_date"))
         if "update_flag" in lake_raw.columns
-        else pl.coalesce("f_ann_date", "ann_date")
+        else pl.coalesce("first_ann_date", "ann_date")
     )
     asof_raw = lake_raw.filter(eff_ann <= target_date)
     in_win = asof_raw.filter(eff_ann >= window_start)
@@ -1256,11 +1248,9 @@ def fetch_equity_financial_ttm_incremental(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("equity_financial_ttm")
+        return empty_lake_frame("fin_metrics_ttm")
 
     window_start = target_date - timedelta(days=lookback_days)
-    # fina_indicator_vip filters by report period (not ann_date) and
-    # build_financial_ttm needs >=12 trailing periods so 8Q stability never degrades.
     fina_df = _fetch_trailing_fina_indicator(
         client=client,
         control_store=control_store,
@@ -1279,20 +1269,20 @@ def fetch_equity_financial_ttm_incremental(
             lake_reader=lake_reader,
         )
     if lake_raw.is_empty():
-        return empty_lake_frame("equity_financial_ttm")
+        return empty_lake_frame("fin_metrics_ttm")
 
     if rebuild_all:
         eff_ann = (
             pl.when(
                 (pl.col("update_flag") == 1)
-                & pl.col("f_ann_date").is_not_null()
+                & pl.col("first_ann_date").is_not_null()
                 & pl.col("ann_date").is_not_null()
-                & (pl.col("ann_date") > pl.col("f_ann_date"))
+                & (pl.col("ann_date") > pl.col("first_ann_date"))
             )
             .then(pl.col("ann_date"))
-            .otherwise(pl.coalesce("f_ann_date", "ann_date"))
+            .otherwise(pl.coalesce("first_ann_date", "ann_date"))
             if "update_flag" in lake_raw.columns
-            else pl.coalesce("f_ann_date", "ann_date")
+            else pl.coalesce("first_ann_date", "ann_date")
         )
         raw_subset = lake_raw.filter(eff_ann <= target_date)
         affected_ids = {
@@ -1307,7 +1297,7 @@ def fetch_equity_financial_ttm_incremental(
             target_date=target_date,
         )
     if raw_subset.is_empty():
-        return empty_lake_frame("equity_financial_ttm")
+        return empty_lake_frame("fin_metrics_ttm")
 
     fina_subset = (
         fina_df.filter(pl.col("instrument_id").is_in(list(affected_ids)))
@@ -1320,16 +1310,14 @@ def fetch_equity_financial_ttm_incremental(
         control_store=control_store,
     ).frame
     if rebuilt.is_empty():
-        return empty_lake_frame("equity_financial_ttm")
+        return empty_lake_frame("fin_metrics_ttm")
 
     if rebuild_all:
         return rebuilt
 
-    # Preserve historical TTM rows (and their historical fina_indicator columns)
-    # for instruments that already have pre-window TTM persisted on disk.
     prior_ttm_ids = _load_existing_ttm_prior_ids(lake_reader, window_start=window_start)
     if prior_ttm_ids:
-        eff_ann = pl.coalesce("f_ann_date", "ann_date")
+        eff_ann = pl.coalesce("first_ann_date", "ann_date")
         rebuilt = rebuilt.filter(
             (~pl.col("instrument_id").is_in(list(prior_ttm_ids)))
             | (eff_ann >= window_start)
@@ -1357,7 +1345,7 @@ def fetch_smart_top_list_inst_dates(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty() or not trade_dates:
-        return empty_lake_frame("smart_top_list_inst")
+        return empty_lake_frame("eq_dragon_tiger_inst_daily")
 
     raw = _collect_daily_parts(
         client,
@@ -1366,7 +1354,7 @@ def fetch_smart_top_list_inst_dates(
         trade_dates,
     )
     if raw.is_empty():
-        return empty_lake_frame("smart_top_list_inst")
+        return empty_lake_frame("eq_dragon_tiger_inst_daily")
 
     merged = resolve_equity_instrument_ids(
         raw.with_columns(
@@ -1375,23 +1363,23 @@ def fetch_smart_top_list_inst_dates(
         ).drop_nulls(subset=["ts_code", "trade_date"]),
         control_store=control_store,
         inst_df=inst_df,
-        dataset_key="smart_top_list_inst",
+        dataset_key="eq_dragon_tiger_inst_daily",
     )
     if merged.is_empty():
-        return empty_lake_frame("smart_top_list_inst")
+        return empty_lake_frame("eq_dragon_tiger_inst_daily")
 
     prepared = merged.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
-        pl.col("ts_code").cast(pl.String),
+        pl.col("ts_code").cast(pl.String).alias("ticker"),
         _opt_str(merged, "side", "").alias("side"),
-        _opt_str(merged, "exalter", "").alias("exalter"),
+        _opt_str(merged, "exalter", "").alias("seat_name"),
         _opt_str(merged, "reason", "").alias("reason"),
         _opt_float(merged, "buy").alias("_buy"),
         _opt_float(merged, "sell").alias("_sell"),
         _opt_float(merged, "net_buy").alias("_net_buy"),
     )
-    pk_group = ["instrument_id", "trade_date", "ts_code", "side", "exalter", "reason"]
+    pk_group = ["instrument_id", "trade_date", "ticker", "side", "seat_name", "reason"]
     return prepared.group_by(pk_group, maintain_order=True).agg(
         _null_preserving_sum("_buy", "buy_amount"),
         _null_preserving_sum("_sell", "sell_amount"),
@@ -1410,7 +1398,7 @@ def fetch_equity_cyq_perf_dates(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty() or not trade_dates:
-        return empty_lake_frame("equity_cyq_perf")
+        return empty_lake_frame("eq_chip_dist_daily")
 
     raw = _collect_daily_parts(
         client,
@@ -1420,7 +1408,7 @@ def fetch_equity_cyq_perf_dates(
         trade_dates,
     )
     if raw.is_empty():
-        return empty_lake_frame("equity_cyq_perf")
+        return empty_lake_frame("eq_chip_dist_daily")
 
     merged = resolve_equity_instrument_ids(
         raw.with_columns(
@@ -1429,23 +1417,23 @@ def fetch_equity_cyq_perf_dates(
         ).drop_nulls(subset=["ts_code", "trade_date"]),
         control_store=control_store,
         inst_df=inst_df,
-        dataset_key="equity_cyq_perf",
+        dataset_key="eq_chip_dist_daily",
     )
     if merged.is_empty():
-        return empty_lake_frame("equity_cyq_perf")
+        return empty_lake_frame("eq_chip_dist_daily")
 
     return merged.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
-        pl.col("ts_code").cast(pl.String),
-        _opt_float(merged, "his_low").alias("his_low"),
-        _opt_float(merged, "his_high").alias("his_high"),
-        _opt_float(merged, "cost_5pct").alias("cost_5pct"),
-        _opt_float(merged, "cost_15pct").alias("cost_15pct"),
-        _opt_float(merged, "cost_50pct").alias("cost_50pct"),
-        _opt_float(merged, "cost_85pct").alias("cost_85pct"),
-        _opt_float(merged, "cost_95pct").alias("cost_95pct"),
-        _opt_float(merged, "weight_avg").alias("weight_avg"),
+        pl.col("ts_code").cast(pl.String).alias("ticker"),
+        _opt_float(merged, "his_low").alias("hist_low_price"),
+        _opt_float(merged, "his_high").alias("hist_high_price"),
+        _opt_float(merged, "cost_5pct").alias("chip_cost_p05"),
+        _opt_float(merged, "cost_15pct").alias("chip_cost_p15"),
+        _opt_float(merged, "cost_50pct").alias("chip_cost_p50"),
+        _opt_float(merged, "cost_85pct").alias("chip_cost_p85"),
+        _opt_float(merged, "cost_95pct").alias("chip_cost_p95"),
+        _opt_float(merged, "weight_avg").alias("weighted_avg_cost"),
         _opt_float(merged, "winner_rate", _PCT_TO_DECIMAL).alias("winner_rate"),
     ).unique(subset=["instrument_id", "trade_date"], keep="last")
 
@@ -1470,14 +1458,14 @@ def fetch_etf_dividend_range(
     Per ``local-214`` D3:
     - Explicitly requests official fields (no phantom ``ex_base``/``baseline_year``).
     - Preserves proposal rows where ``ex_date`` may be null; consumers filter
-      strictly on ``div_proc == '实施'`` for ex-date/backtest payout logic.
-    - Deduplicates on ``(instrument_id, ann_date, ex_date, div_proc)``.
+      strictly on ``stage == '实施'`` for ex-date/backtest payout logic.
+    - Deduplicates on ``(instrument_id, ann_date, ex_date, stage)``.
     """
     inst_df = _instrument_lookup_df(control_store, asset_class="etf").select(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty() or end_date < start_date:
-        return empty_lake_frame("etf_dividend")
+        return empty_lake_frame("etf_dividend_events")
 
     dates: list[date] = []
     cur = start_date
@@ -1496,7 +1484,7 @@ def fetch_etf_dividend_range(
         ),
     )
     if raw.is_empty():
-        return empty_lake_frame("etf_dividend")
+        return empty_lake_frame("etf_dividend_events")
 
     def _opt_date(col_name: str) -> pl.Expr:
         return (
@@ -1515,11 +1503,11 @@ def fetch_etf_dividend_range(
             _opt_str(raw, "div_proc")
             .str.strip_chars()
             .replace("", None)
-            .alias("div_proc"),
+            .alias("stage"),
             _opt_date("ex_date").alias("ex_date"),
             _opt_date("record_date").alias("record_date"),
             _opt_date("pay_date").alias("pay_date"),
-            _opt_date("earpay_date").alias("earpay_date"),
+            _opt_date("earpay_date").alias("earnings_pay_date"),
             _opt_date("net_ex_date").alias("net_ex_date"),
             _opt_date("account_date").alias("account_date"),
         )
@@ -1528,7 +1516,7 @@ def fetch_etf_dividend_range(
         .join(inst_df, on="ts_code", how="inner")
     )
     if merged.is_empty():
-        return empty_lake_frame("etf_dividend")
+        return empty_lake_frame("etf_dividend_events")
 
     prioritized = merged.sort(
         ["net_ex_date", "base_unit"]
@@ -1537,26 +1525,26 @@ def fetch_etf_dividend_range(
         descending=True,
         nulls_last=True,
     ).unique(
-        subset=["instrument_id", "ann_date", "ex_date", "div_proc"],
+        subset=["instrument_id", "ann_date", "ex_date", "stage"],
         keep="first",
         maintain_order=True,
     )
     return prioritized.select(
         pl.col("instrument_id").cast(pl.Int64),
-        pl.col("ts_code").cast(pl.String),
+        pl.col("ts_code").cast(pl.String).alias("ticker"),
         pl.col("ann_date").cast(pl.Date),
         pl.col("imp_ann_date").cast(pl.Date),
         pl.col("base_date").cast(pl.Date),
-        pl.col("div_proc").cast(pl.String),
+        pl.col("stage").cast(pl.String),
         pl.col("ex_date").cast(pl.Date),
         pl.col("record_date").cast(pl.Date),
         pl.col("pay_date").cast(pl.Date),
-        pl.col("earpay_date").cast(pl.Date),
+        pl.col("earnings_pay_date").cast(pl.Date),
         pl.col("net_ex_date").cast(pl.Date),
-        _opt_float(prioritized, "div_cash").alias("div_cash"),
+        _opt_float(prioritized, "div_cash").alias("cash_div_per_unit"),
         _opt_float(prioritized, "base_unit").alias("base_unit"),
-        _opt_float(prioritized, "ear_distr").alias("ear_distr"),
-        _opt_float(prioritized, "ear_amount").alias("ear_amount"),
+        _opt_float(prioritized, "ear_distr").alias("distributable_earnings"),
+        _opt_float(prioritized, "ear_amount").alias("distributed_amount"),
         pl.col("account_date").cast(pl.Date),
         _opt_str(prioritized, "base_year").alias("base_year"),
     )
@@ -1575,7 +1563,7 @@ def fetch_index_weights_range(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("index_weights")
+        return empty_lake_frame("idx_constituent_weights_monthly")
 
     parts: list[pl.DataFrame] = []
     for code in index_codes:
@@ -1595,11 +1583,11 @@ def fetch_index_weights_range(
         parts.append(raw)
 
     if not parts:
-        return empty_lake_frame("index_weights")
+        return empty_lake_frame("idx_constituent_weights_monthly")
 
     combined = pl.concat(parts, how="diagonal_relaxed")
     if "con_code" not in combined.columns or "trade_date" not in combined.columns:
-        return empty_lake_frame("index_weights")
+        return empty_lake_frame("idx_constituent_weights_monthly")
 
     merged = resolve_equity_instrument_ids(
         combined.select(
@@ -1610,15 +1598,15 @@ def fetch_index_weights_range(
         ).drop_nulls(subset=["index_code", "ts_code", "obs_date"]),
         control_store=control_store,
         inst_df=inst_df,
-        dataset_key="index_weights",
+        dataset_key="idx_constituent_weights_monthly",
     )
     if merged.is_empty():
-        return empty_lake_frame("index_weights")
+        return empty_lake_frame("idx_constituent_weights_monthly")
 
     return merged.select(
         "index_code",
         "instrument_id",
-        "ts_code",
+        pl.col("ts_code").alias("ticker"),
         "obs_date",
         "weight",
     ).unique(subset=["index_code", "instrument_id", "obs_date"], keep="last")
@@ -1632,7 +1620,7 @@ def fetch_macro_fx_commodity_range(
     fx_codes: Sequence[str] = CORE_FX_CODES,
     commodity_codes: Sequence[str] = CORE_COMMODITY_CODES,
 ) -> pl.DataFrame:
-    """Fetch FX pairs and metal proxies via ``fx_daily`` with ``pct_change``."""
+    """Fetch FX pairs and metal proxies via ``fx_daily`` with ``change_rate``."""
     fetch_start = start_date - timedelta(days=_FX_PCT_CHANGE_WARMUP_DAYS)
     symbol_specs: list[tuple[str, str]] = [
         *((code, "fx") for code in fx_codes),
@@ -1663,7 +1651,7 @@ def fetch_macro_fx_commodity_range(
         )
 
     if not parts:
-        return empty_lake_frame("macro_fx_commodity")
+        return empty_lake_frame("mkt_fx_commodity_bars_daily")
 
     merged = (
         pl.concat(parts, how="diagonal_relaxed")
@@ -1680,12 +1668,12 @@ def fetch_macro_fx_commodity_range(
         .then((pl.col("close") - prev_close) / prev_close)
         .otherwise(None)
         .cast(pl.Float64)
-        .alias("pct_change"),
+        .alias("change_rate"),
         pl.lit("tushare_fxcm", dtype=pl.String).alias("source"),
     )
     return with_pct.filter(
         (pl.col("trade_date") >= start_date) & (pl.col("trade_date") <= end_date)
-    ).select("symbol", "trade_date", "category", "close", "pct_change", "source")
+    ).select("symbol", "trade_date", "category", "close", "change_rate", "source")
 
 
 def fetch_equity_daily_fuyao(
@@ -1694,16 +1682,16 @@ def fetch_equity_daily_fuyao(
     control_store: StateControlStore,
     target_date: date,
 ) -> pl.DataFrame:
-    """Emergency fallback fetcher for ``equity_daily`` via ``FuyaoSource``."""
+    """Emergency fallback fetcher for ``eq_bars_daily`` via ``FuyaoSource``."""
     inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
         "ts_code", "instrument_id", "name", "board"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("equity_daily")
+        return empty_lake_frame("eq_bars_daily")
 
     raw = fuyao_source.fetch_stock_daily(trade_date=target_date.isoformat())
     if raw.is_empty():
-        return empty_lake_frame("equity_daily")
+        return empty_lake_frame("eq_bars_daily")
 
     code_col = "source_ticker" if "source_ticker" in raw.columns else "ts_code"
     joined = resolve_equity_instrument_ids(
@@ -1713,10 +1701,10 @@ def fetch_equity_daily_fuyao(
         ).drop_nulls(subset=["ts_code", "trade_date"]),
         control_store=control_store,
         inst_df=inst_df,
-        dataset_key="equity_daily",
+        dataset_key="eq_bars_daily",
     )
     if joined.is_empty():
-        return empty_lake_frame("equity_daily")
+        return empty_lake_frame("eq_bars_daily")
 
     vol_shares = _opt_float(joined, "volume", _LOTS_TO_SHARES)
     amt_yuan = _opt_float(joined, "amount", _THOUSANDS_TO_YUAN)
@@ -1730,7 +1718,7 @@ def fetch_equity_daily_fuyao(
     return joined.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
-        pl.col("ts_code").cast(pl.String),
+        pl.col("ts_code").cast(pl.String).alias("ticker"),
         pl.col("board").cast(pl.String).fill_null("main").alias("board"),
         _opt_float(joined, "open").alias("open"),
         _opt_float(joined, "high").alias("high"),
@@ -1759,12 +1747,12 @@ def fetch_index_daily_fuyao(
     target_date: date,
     index_codes: Sequence[str] = CORE_CN_INDICES,
 ) -> pl.DataFrame:
-    """Emergency fallback fetcher for ``index_daily`` via ``FuyaoSource``."""
+    """Emergency fallback fetcher for ``idx_bars_daily`` via ``FuyaoSource``."""
     raw = fuyao_source.fetch_index_daily_bars(
         list(index_codes), target_date.isoformat()
     )
     if raw.is_empty():
-        return empty_lake_frame("index_daily")
+        return empty_lake_frame("idx_bars_daily")
     code_col = "ticker" if "ticker" in raw.columns else "index_code"
     return (
         raw.select(
@@ -1778,7 +1766,7 @@ def fetch_index_daily_fuyao(
             pl.lit(None, dtype=pl.Float64).alias("pre_close"),
             _opt_float(raw, "volume", _LOTS_TO_SHARES).alias("volume"),
             _opt_float(raw, "amount", _THOUSANDS_TO_YUAN).alias("amount"),
-            pl.lit(None, dtype=pl.Float64).alias("pct_change"),
+            pl.lit(None, dtype=pl.Float64).alias("change_rate"),
         )
         .drop_nulls(subset=["index_code", "trade_date"])
         .unique(subset=["index_code", "trade_date"], keep="last")

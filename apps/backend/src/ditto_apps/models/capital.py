@@ -218,27 +218,31 @@ def _iso(value: object) -> str:
     return str(value)
 
 
+def _first_float(row: dict[str, Any], *keys: str) -> float | None:
+    for key in keys:
+        val = row.get(key)
+        if val is not None:
+            return float(val)
+    return None
+
+
 def to_moneyflow_rows(df: pl.DataFrame) -> list[MoneyflowRow]:
-    """Moneyflow 帧转画像行（支持旧列与 Lake v2 ``equity_moneyflow`` 列）."""
+    """Moneyflow 帧转画像行（支持旧列与 Lake v2 ``eq_moneyflow_daily`` 列）."""
     if df.is_empty():
         return []
     return [
         MoneyflowRow(
             trade_date=_iso(row["trade_date"]),
-            buy_sm_amount=row.get("buy_sm_amount"),
-            buy_md_amount=row.get("buy_md_amount"),
-            buy_lg_amount=row.get("buy_lg_amount"),
-            buy_elg_amount=row.get("buy_elg_amount"),
-            sell_sm_amount=row.get("sell_sm_amount"),
-            sell_md_amount=row.get("sell_md_amount"),
-            sell_lg_amount=row.get("sell_lg_amount"),
-            sell_elg_amount=row.get("sell_elg_amount"),
-            net_mf_amount=(
-                row["net_mf_amount"]
-                if row.get("net_mf_amount") is not None
-                else row.get("net_amount")
-            ),
-            net_mf_vol=row.get("net_mf_vol"),
+            buy_sm_amount=_first_float(row, "buy_sm_amount"),
+            buy_md_amount=_first_float(row, "buy_md_amount"),
+            buy_lg_amount=_first_float(row, "buy_lg_amount"),
+            buy_elg_amount=_first_float(row, "buy_elg_amount"),
+            sell_sm_amount=_first_float(row, "sell_sm_amount"),
+            sell_md_amount=_first_float(row, "sell_md_amount"),
+            sell_lg_amount=_first_float(row, "sell_lg_amount"),
+            sell_elg_amount=_first_float(row, "sell_elg_amount"),
+            net_mf_amount=_first_float(row, "net_amount", "net_mf_amount"),
+            net_mf_vol=_first_float(row, "net_mf_vol"),
         )
         for row in df.to_dicts()
     ]
@@ -252,21 +256,16 @@ def to_top_list_rows(df: pl.DataFrame) -> list[TopListRow]:
         TopListRow(
             trade_date=_iso(row["trade_date"]),
             reason=str(row["reason"]),
-            **{
-                col: row.get(col)
-                for col in (
-                    "close",
-                    "pct_change",
-                    "turnover_rate",
-                    "amount",
-                    "l_buy",
-                    "l_sell",
-                    "l_amount",
-                    "net_amount",
-                    "net_rate",
-                    "amount_rate",
-                )
-            },
+            close=row.get("close"),
+            pct_change=_first_float(row, "change_rate", "pct_change"),
+            turnover_rate=row.get("turnover_rate"),
+            amount=row.get("amount"),
+            l_buy=_first_float(row, "l_buy", "buy_amount"),
+            l_sell=_first_float(row, "l_sell", "sell_amount"),
+            l_amount=row.get("l_amount"),
+            net_amount=_first_float(row, "net_amount", "net_buy_amount"),
+            net_rate=row.get("net_rate"),
+            amount_rate=row.get("amount_rate"),
         )
         for row in df.to_dicts()
     ]
@@ -276,7 +275,7 @@ def to_top_inst_rows(df: pl.DataFrame) -> list[TopInstRow]:
     """
     top_inst 帧转画像行.
 
-    支持旧列与 Lake v2 ``smart_top_list_inst`` 列，单边 null 保真.
+    支持旧列与 Lake v2 ``eq_dragon_tiger_inst_daily`` 列，单边 null 保真.
     """
     if df.is_empty():
         return []
@@ -284,17 +283,13 @@ def to_top_inst_rows(df: pl.DataFrame) -> list[TopInstRow]:
         TopInstRow(
             trade_date=_iso(row["trade_date"]),
             reason=str(row["reason"]),
-            exalter=str(row["exalter"]),
+            exalter=str(row.get("seat_name") or row.get("exalter") or ""),
             side=row.get("side"),
-            buy=row["buy"] if row.get("buy") is not None else row.get("buy_amount"),
+            buy=_first_float(row, "buy_amount", "buy"),
             buy_rate=row.get("buy_rate"),
-            sell=row["sell"] if row.get("sell") is not None else row.get("sell_amount"),
+            sell=_first_float(row, "sell_amount", "sell"),
             sell_rate=row.get("sell_rate"),
-            net_buy=(
-                row["net_buy"]
-                if row.get("net_buy") is not None
-                else row.get("net_buy_amount")
-            ),
+            net_buy=_first_float(row, "net_buy_amount", "net_buy"),
         )
         for row in df.to_dicts()
     ]

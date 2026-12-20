@@ -67,10 +67,10 @@ class CapitalStore:
         start: date | str | None = None,
         end: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query daily basic valuation metrics (``equity_daily_basic``)."""
-        resolved = self._resolve_clock("equity_daily_basic", clock, end)
+        """Query daily basic valuation metrics (``eq_valuation_daily``)."""
+        resolved = self._resolve_clock("eq_valuation_daily", clock, end)
         return self._lake.query(
-            "equity_daily_basic",
+            "eq_valuation_daily",
             clock=resolved,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -85,10 +85,10 @@ class CapitalStore:
         start: date | str | None = None,
         end: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query individual stock capital flow (``equity_moneyflow``)."""
-        resolved = self._resolve_clock("equity_moneyflow", clock, end)
+        """Query individual stock capital flow (``eq_moneyflow_daily``)."""
+        resolved = self._resolve_clock("eq_moneyflow_daily", clock, end)
         return self._lake.query(
-            "equity_moneyflow",
+            "eq_moneyflow_daily",
             clock=resolved,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -103,10 +103,10 @@ class CapitalStore:
         start: date | str | None = None,
         end: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query chip-distribution metrics (``equity_cyq_perf``)."""
-        resolved = self._resolve_clock("equity_cyq_perf", clock, end)
+        """Query chip-distribution metrics (``eq_chip_dist_daily``)."""
+        resolved = self._resolve_clock("eq_chip_dist_daily", clock, end)
         return self._lake.query(
-            "equity_cyq_perf",
+            "eq_chip_dist_daily",
             clock=resolved,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -121,10 +121,10 @@ class CapitalStore:
         start: date | str | None = None,
         end: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query margin-trading records (D+1 PRE_OPEN visibility enforced)."""
-        resolved = self._resolve_clock("smart_pledge_margin", clock, end)
+        """Query margin records (``eq_margin_daily``, D+1 PRE_OPEN visibility)."""
+        resolved = self._resolve_clock("eq_margin_daily", clock, end)
         df = self._lake.query(
-            "smart_pledge_margin",
+            "eq_margin_daily",
             clock=resolved,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -132,7 +132,11 @@ class CapitalStore:
         )
         if df.is_empty():
             return df
-        filtered = df.filter(pl.col("record_type") == "margin")
+        filtered = df.filter(
+            pl.col("margin_buy_balance").is_not_null()
+            | pl.col("short_sell_balance").is_not_null()
+            | pl.col("total_margin_short_balance").is_not_null()
+        )
         if filtered.is_empty():
             return filtered
         return filtered.sort(
@@ -149,10 +153,10 @@ class CapitalStore:
         start: date | str | None = None,
         end: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query share-pledge ratio records."""
-        resolved = self._resolve_clock("smart_pledge_margin", clock, end)
+        """Query weekly share-pledge ratio records (``corp_equity_pledge_weekly``)."""
+        resolved = self._resolve_clock("corp_equity_pledge_weekly", clock, end)
         df = self._lake.query(
-            "smart_pledge_margin",
+            "corp_equity_pledge_weekly",
             clock=resolved,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -160,10 +164,7 @@ class CapitalStore:
         )
         if df.is_empty():
             return df
-        filtered = df.filter(pl.col("record_type") == "pledge")
-        if filtered.is_empty():
-            return filtered
-        return filtered.sort(
+        return df.sort(
             ["trade_date", "instrument_id"],
             descending=[True, False],
             nulls_last=True,
@@ -177,18 +178,18 @@ class CapitalStore:
         start: date | str | None = None,
         end: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query pre-open margin-eligible pool records (``margin_secs``)."""
-        resolved = self._resolve_clock("smart_pledge_margin", clock, end)
+        """Query margin-eligible pool (``eq_margin_daily.is_margin_eligible``)."""
+        resolved = self._resolve_clock("eq_margin_daily", clock, end)
         df = self._lake.query(
-            "smart_pledge_margin",
+            "eq_margin_daily",
             clock=resolved,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
             instrument_ids=instrument_ids,
         )
-        if df.is_empty():
-            return df
-        filtered = df.filter(pl.col("record_type") == "margin_eligible")
+        if df.is_empty() or "is_margin_eligible" not in df.columns:
+            return df.head(0)
+        filtered = df.filter(pl.col("is_margin_eligible").fill_null(False))
         if filtered.is_empty():
             return filtered
         return filtered.sort(
@@ -205,10 +206,10 @@ class CapitalStore:
         start: date | str | None = None,
         end: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query dragon-tiger institutional seats (``smart_top_list_inst``)."""
-        resolved = self._resolve_clock("smart_top_list_inst", clock, end)
+        """Query dragon-tiger institutional seats (``eq_dragon_tiger_inst_daily``)."""
+        resolved = self._resolve_clock("eq_dragon_tiger_inst_daily", clock, end)
         return self._lake.query(
-            "smart_top_list_inst",
+            "eq_dragon_tiger_inst_daily",
             clock=resolved,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -223,10 +224,10 @@ class CapitalStore:
         start: date | str | None = None,
         end: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query PIT index constituent weights (``index_weights``)."""
-        resolved = self._resolve_clock("index_weights", clock, end)
+        """Query PIT index constituent weights (``idx_constituent_weights_monthly``)."""
+        resolved = self._resolve_clock("idx_constituent_weights_monthly", clock, end)
         df = self._lake.query(
-            "index_weights",
+            "idx_constituent_weights_monthly",
             clock=resolved,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -243,10 +244,10 @@ class CapitalStore:
         start: date | str | None = None,
         end: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query index valuation history (``index_valuation``)."""
-        resolved = self._resolve_clock("index_valuation", clock, end)
+        """Query index valuation history (``idx_valuation_daily``)."""
+        resolved = self._resolve_clock("idx_valuation_daily", clock, end)
         df = self._lake.query(
-            "index_valuation",
+            "idx_valuation_daily",
             clock=resolved,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -263,10 +264,10 @@ class CapitalStore:
         start: date | str | None = None,
         end: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query structured numeric lock-up expiry events (``smart_share_float``)."""
-        resolved = self._resolve_clock("smart_share_float", clock, end)
+        """Query structured lock-up expiry events (``corp_share_unlock_events``)."""
+        resolved = self._resolve_clock("corp_share_unlock_events", clock, end)
         return self._lake.query(
-            "smart_share_float",
+            "corp_share_unlock_events",
             clock=resolved,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -281,10 +282,10 @@ class CapitalStore:
         start: date | str | None = None,
         end: date | str | None = None,
     ) -> pl.DataFrame:
-        """Query structured numeric share-repurchase events (``smart_repurchase``)."""
-        resolved = self._resolve_clock("smart_repurchase", clock, end)
+        """Query structured share-repurchase events (``corp_repurchase_events``)."""
+        resolved = self._resolve_clock("corp_repurchase_events", clock, end)
         return self._lake.query(
-            "smart_repurchase",
+            "corp_repurchase_events",
             clock=resolved,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -297,10 +298,10 @@ class CapitalStore:
         clock: QueryClock | None = None,
         instrument_ids: Sequence[int] | None = None,
     ) -> pl.DataFrame:
-        """Query shareholder count disclosures (``smart_holder_number``)."""
-        resolved = self._resolve_clock("smart_holder_number", clock)
+        """Query shareholder count disclosures (``corp_holder_count_events``)."""
+        resolved = self._resolve_clock("corp_holder_count_events", clock)
         return self._lake.query(
-            "smart_holder_number",
+            "corp_holder_count_events",
             clock=resolved,
             instrument_ids=instrument_ids,
         )
@@ -311,10 +312,10 @@ class CapitalStore:
         clock: QueryClock | None = None,
         instrument_ids: Sequence[int] | None = None,
     ) -> pl.DataFrame:
-        """Query insider / major-shareholder trades (``smart_holder_trade``)."""
-        resolved = self._resolve_clock("smart_holder_trade", clock)
+        """Query insider / major-shareholder trades (``corp_insider_trade_events``)."""
+        resolved = self._resolve_clock("corp_insider_trade_events", clock)
         frame = self._lake.query(
-            "smart_holder_trade",
+            "corp_insider_trade_events",
             clock=resolved,
             instrument_ids=instrument_ids,
         )

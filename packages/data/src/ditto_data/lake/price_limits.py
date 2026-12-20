@@ -364,14 +364,14 @@ def _evaluate_stock_limit_row(
     open_dates_sorted: Sequence[date] | None = None,
 ) -> _StockLimitRowResult:
     iid = int(str(row["instrument_id"]))
-    ts_code = str(row["ts_code"])
+    ticker = str(row.get("ticker") or row.get("ts_code") or "")
     t_date_raw = row["trade_date"]
     if not isinstance(t_date_raw, date):
         raise TypeError(f"Expected date for trade_date, got {type(t_date_raw)!r}")
     t_date = t_date_raw
     raw_board = row.get("board")
     board = normalize_cn_equity_board(
-        raw_board if isinstance(raw_board, str) else None, ts_code
+        raw_board if isinstance(raw_board, str) else None, ticker
     )
     list_d = row.get("list_date") if has_list_date else None
     list_date_val = list_d if isinstance(list_d, date) else None
@@ -435,7 +435,7 @@ def _evaluate_stock_limit_row(
             if abs(final_up - rule_up) > tick_float + 1e-9:
                 divergence = PriceLimitDivergence(
                     instrument_id=iid,
-                    ts_code=ts_code,
+                    ts_code=ticker,
                     trade_date=t_date,
                     limit_rule=rule_name,
                     exchange_up_limit=final_up,
@@ -561,14 +561,18 @@ def _evaluate_etf_limit_row(
     tick_float: float,
 ) -> _EtfLimitRowResult:
     iid = int(str(row["instrument_id"]))
-    ts_code = str(row["ts_code"])
+    ticker = str(row.get("ticker") or row.get("ts_code") or "")
     t_date = row["trade_date"]
     if not isinstance(t_date, date):
         msg = f"Expected date trade_date, got {t_date!r}"
         raise TypeError(msg)
-    master_pct = _opt_finite_float(row.get("limit_pct"))
+    master_pct = _opt_finite_float(
+        row.get("price_limit_rate")
+        if "price_limit_rate" in row
+        else row.get("limit_pct")
+    )
     rule_name, rule_pct = resolve_etf_limit_rule(
-        ts_code=ts_code,
+        ts_code=ticker,
         trade_date=t_date,
         master_limit_pct=master_pct,
     )
@@ -603,7 +607,7 @@ def _evaluate_etf_limit_row(
             if abs(final_up - rule_up) > tick_float + 1e-9:
                 divergence = PriceLimitDivergence(
                     instrument_id=iid,
-                    ts_code=ts_code,
+                    ts_code=ticker,
                     trade_date=t_date,
                     limit_rule=rule_name,
                     exchange_up_limit=final_up,

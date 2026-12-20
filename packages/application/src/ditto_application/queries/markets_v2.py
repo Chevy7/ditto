@@ -92,12 +92,12 @@ _ETF_CATEGORY_CANONICAL_MAP: Final[dict[str, ETFAssetClassGroup]] = {
     "hk_connect": "cross_border_qdii",
 }
 _MACRO_CLOCK_DATASETS: Final[tuple[str, ...]] = (
-    "index_valuation",
-    "macro_cn_macro",
-    "macro_us_fred",
-    "index_futures_basis",
-    "index_daily",
-    "equity_daily",
+    "idx_valuation_daily",
+    "macro_cn_indicators_pit",
+    "macro_us_indicators_pit",
+    "fut_index_basis_daily",
+    "idx_bars_daily",
+    "eq_bars_daily",
 )
 _CSI300_CODE: Final[str] = "000300.SH"
 _CSI500_CODE: Final[str] = "000905.SH"
@@ -757,11 +757,11 @@ class MarketsV2QueryService:
             return _empty_macro_quadrants(lookback_years)
 
         lookback_start = subtract_years(resolved_clock.as_of_date, lookback_years)
-        cn_df = self._lake.query("macro_cn_macro", clock=resolved_clock)
-        fred_df = self._lake.query("macro_us_fred", clock=resolved_clock)
-        fx_df = self._lake.query("macro_fx_commodity", clock=resolved_clock)
+        cn_df = self._lake.query("macro_cn_indicators_pit", clock=resolved_clock)
+        fred_df = self._lake.query("macro_us_indicators_pit", clock=resolved_clock)
+        fx_df = self._lake.query("mkt_fx_commodity_bars_daily", clock=resolved_clock)
         idx_df = self._lake.query(
-            "index_daily", clock=resolved_clock, start_date=lookback_start
+            "idx_bars_daily", clock=resolved_clock, start_date=lookback_start
         )
         cn_points = _cn_yield_points(cn_df)
 
@@ -815,7 +815,7 @@ class MarketsV2QueryService:
         cn_points: Sequence[tuple[date, float]],
     ) -> ErpBandQuadrantView:
         val_df = self._lake.query(
-            "index_valuation", clock=clock, start_date=lookback_start
+            "idx_valuation_daily", clock=clock, start_date=lookback_start
         )
         if val_df.is_empty() or not cn_points:
             return ErpBandQuadrantView(
@@ -1108,14 +1108,16 @@ class MarketsV2QueryService:
         fred_df: pl.DataFrame,
     ) -> FuturesSentimentQuadrantView:
         basis_df = self._lake.query(
-            "index_futures_basis", clock=clock, start_date=lookback_start
+            "fut_index_basis_daily", clock=clock, start_date=lookback_start
         )
         latest_basis, basis_series = self._extract_futures_basis(basis_df)
 
         limit_df = self._lake.query(
-            "smart_limit_list", clock=clock, start_date=lookback_start
+            "eq_limit_hit_daily", clock=clock, start_date=lookback_start
         )
-        eq_df = self._lake.query("equity_daily", clock=clock, start_date=lookback_start)
+        eq_df = self._lake.query(
+            "eq_bars_daily", clock=clock, start_date=lookback_start
+        )
         small_cap_by_date = self._compute_small_cap_turnover_share(idx_df, eq_df)
         sentiment_series = self._build_limit_sentiment_series(
             limit_df, eq_df, small_cap_by_date
@@ -1177,7 +1179,7 @@ class MarketsV2QueryService:
                 FuturesBasisLatestView(
                     product=prod,
                     trade_date=row["trade_date"],
-                    ts_code=str(row.get("ts_code") or prod),
+                    ts_code=str(row.get("ticker") or prod),
                     spot_index_code=str(row.get("spot_index_code") or ""),
                     futures_close=safe_float(row.get("futures_close")),
                     spot_close=safe_float(row.get("spot_close")),
@@ -1329,11 +1331,11 @@ class MarketsV2QueryService:
     ) -> pl.DataFrame:
         raw_df: pl.DataFrame | None = None
         if self._lake_reader is not None:
-            raw_df = self._lake_reader.read_dataset("macro_us_fred")
+            raw_df = self._lake_reader.read_dataset("macro_us_indicators_pit")
         else:
             cache = getattr(self._lake, "_cache", None)
             if cache is not None and hasattr(cache, "get_dataset"):
-                raw_df = cache.get_dataset("macro_us_fred")
+                raw_df = cache.get_dataset("macro_us_indicators_pit")
         source_df = (
             raw_df
             if isinstance(raw_df, pl.DataFrame) and not raw_df.is_empty()
@@ -1342,7 +1344,7 @@ class MarketsV2QueryService:
         if source_df.is_empty():
             return source_df.head(0)
         pit_df = source_df.filter(
-            pl.col("need_pit").fill_null(False)
+            pl.col("is_pit_revised").fill_null(False)
             & pl.col("obs_date").is_not_null()
             & pl.col("realtime_start").is_not_null()
         )
@@ -1455,7 +1457,7 @@ class MarketsV2QueryService:
         """Assemble SW L1 industry treemap with explicit missing/suspended statuses."""
         resolved_clock = resolve_default_clock(
             self._store,
-            ("equity_daily",),
+            ("eq_bars_daily",),
             clock=clock,
         )
         if resolved_clock is None:
@@ -1470,7 +1472,7 @@ class MarketsV2QueryService:
 
         eq_df = query_recent_with_fallback(
             self._lake,
-            "equity_daily",
+            "eq_bars_daily",
             clock=resolved_clock,
             include_quarantined=True,
         )
@@ -1487,14 +1489,16 @@ class MarketsV2QueryService:
 
         day_eq = eq_df.filter(pl.col("trade_date") == trade_date)
         basic_df = self._lake.query(
-            "equity_daily_basic",
+            "eq_valuation_daily",
             clock=resolved_clock,
             start_date=trade_date,
             end_date=trade_date,
         )
-        ind_df = self._lake.query("ref_industry_member", clock=resolved_clock)
+        ind_df = self._lake.query(
+            "ref_industry_membership_intervals", clock=resolved_clock
+        )
         flow_df = self._lake.query(
-            "smart_industry_flow",
+            "idx_ths_sector_moneyflow_daily",
             clock=resolved_clock,
             start_date=trade_date,
             end_date=trade_date,
@@ -1502,7 +1506,9 @@ class MarketsV2QueryService:
 
         quote_by_id = {int(r["instrument_id"]): r for r in day_eq.to_dicts()}
         circ_mv_by_id: dict[int, float] = {}
-        for iid, cmv in basic_df.select(["instrument_id", "circ_mv"]).iter_rows():
+        for iid, cmv in basic_df.select(
+            ["instrument_id", "float_market_cap"]
+        ).iter_rows():
             val = safe_float(cmv)
             if val is not None:
                 circ_mv_by_id[int(iid)] = val
@@ -1558,7 +1564,7 @@ class MarketsV2QueryService:
             iid = int(row["instrument_id"])
             code = str(row["industry_code"])
             name = str(row["industry_name"])
-            ts_code = str(row.get("ts_code") or iid)
+            ts_code = str(row.get("ticker") or iid)
             result[iid] = (code, name, ts_code)
         return result
 
@@ -1571,12 +1577,12 @@ class MarketsV2QueryService:
             net_v = safe_float(row.get("net_amount"))
             if net_v is None:
                 continue
-            ts_code = row.get("ts_code")
-            ind_name = row.get("industry")
-            if ts_code:
-                flow_map[str(ts_code).strip()] = net_v
-            if ind_name:
-                flow_map[str(ind_name).strip()] = net_v
+            sector_code = row.get("sector_code")
+            sector_name = row.get("sector_name")
+            if sector_code:
+                flow_map[str(sector_code).strip()] = net_v
+            if sector_name:
+                flow_map[str(sector_name).strip()] = net_v
         return flow_map
 
     @staticmethod
@@ -1600,8 +1606,8 @@ class MarketsV2QueryService:
             meta.ts_code
             if meta is not None
             else (
-                str(quote["ts_code"])
-                if quote and quote.get("ts_code")
+                str(quote["ticker"])
+                if quote and quote.get("ticker")
                 else (member_ts or str(instrument_id))
             )
         )
@@ -1767,7 +1773,7 @@ class MarketsV2QueryService:
         """Assemble 6-bucket ETF asset-class momentum, flow, and NAV rotation board."""
         resolved_clock = resolve_default_clock(
             self._store,
-            ("etf_daily", "equity_daily"),
+            ("etf_bars_nav_daily", "eq_bars_daily"),
             clock=clock,
         )
         if resolved_clock is None:
@@ -1801,7 +1807,7 @@ class MarketsV2QueryService:
             shift_date_clamped(resolved_clock.as_of_date, -_ETF_HISTORY_LOOKBACK_DAYS),
         )
         etf_df = self._lake.query(
-            "etf_daily",
+            "etf_bars_nav_daily",
             clock=resolved_clock,
             start_date=history_start,
             include_quarantined=True,
@@ -1864,7 +1870,7 @@ class MarketsV2QueryService:
         for row in history:
             td = row.get("trade_date")
             c_v = safe_float(row.get("close"))
-            adj_v = safe_float(row.get("fund_adj"))
+            adj_v = safe_float(row.get("adj_factor"))
             if not isinstance(td, date) or c_v is None or c_v <= 0.0:
                 continue
             pos_adj = adj_v if (adj_v is not None and adj_v > 0.0) else None
@@ -1895,8 +1901,8 @@ class MarketsV2QueryService:
             meta.ts_code
             if meta is not None
             else (
-                str(latest["ts_code"])
-                if latest and latest.get("ts_code")
+                str(latest["ticker"])
+                if latest and latest.get("ticker")
                 else str(instrument_id)
             )
         )
@@ -1926,8 +1932,8 @@ class MarketsV2QueryService:
             )
         )
         limit_pct = (
-            safe_float(latest.get("limit_pct"))
-            if latest and latest.get("limit_pct") is not None
+            safe_float(latest.get("price_limit_rate"))
+            if latest and latest.get("price_limit_rate") is not None
             else (
                 meta.limit_pct
                 if meta is not None and meta.limit_pct is not None

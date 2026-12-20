@@ -135,7 +135,7 @@ class TestShareFloat:
             end_date=date(2026, 12, 16),
         )
         assert out.height == 4
-        assert sorted(out["float_date"].to_list()) == [
+        assert sorted(out["unlock_date"].to_list()) == [
             date(2026, 12, 15),
             date(2026, 12, 15),
             date(2026, 12, 16),
@@ -168,18 +168,22 @@ class TestPledgeMargin:
             for day, is_open in _december()
             if is_open and date(2026, 12, 7) <= day <= date(2026, 12, 18)
         ]
-        out = fx.fetch_smart_pledge_margin_dates(
+        out_pledge = fx.fetch_corp_equity_pledge_weekly_dates(
+            client=_as_client(client), control_store=store, trade_dates=open_days
+        )
+        out_margin = fx.fetch_eq_margin_daily_dates(
             client=_as_client(client), control_store=store, trade_dates=open_days
         )
         # Friday 12-11 is closed, so Thursday 12-10 closes that week.
         assert asked == ["20261210", "20261218"]
-        assert out.height == len(open_days)
+        assert out_pledge.is_empty()
+        assert out_margin.height == len(open_days)
 
     def test_pledge_stat_without_a_calendar_is_asked_every_day(
         self, tmp_path: Path
     ) -> None:
         client = _RecordingClient(lambda _api, _params: pl.DataFrame())
-        fx.fetch_smart_pledge_margin_dates(
+        fx.fetch_corp_equity_pledge_weekly_dates(
             client=_as_client(client),
             control_store=_store(tmp_path),
             trade_dates=[date(2026, 12, 15), date(2026, 12, 16)],
@@ -212,10 +216,9 @@ def test_wave4_margin_is_fetched_for_the_previous_session(
     monkeypatch.setattr(lake_v2_runtime, "TushareClient", _NullClient)
     monkeypatch.setattr(
         lake_v2_runtime,
-        "fetch_smart_pledge_margin_dates",
+        "fetch_eq_margin_daily_dates",
         lambda **kwargs: (
-            seen.append(kwargs["trade_dates"])
-            or empty_lake_frame("smart_pledge_margin")
+            seen.append(kwargs["trade_dates"]) or empty_lake_frame("eq_margin_daily")
         ),
     )
     handlers = lake_v2_runtime.build_lake_v2_wave_handlers(
@@ -223,7 +226,7 @@ def test_wave4_margin_is_fetched_for_the_previous_session(
         cn_bond_provider=cast(Any, object()),
         source_settings=DataSourceSettings(tushare_token="tok"),
     )
-    handlers["smart_pledge_margin"](date(2026, 12, 14))
+    handlers["eq_margin_daily"](date(2026, 12, 14))
     # margin_detail publishes the previous session at 08:30, sometimes after
     # 08:45: Monday 12-14 re-reads the last three sessions, so a session that
     # answered empty on one wave is asked again. Friday 12-11 is closed.
@@ -236,5 +239,5 @@ def test_wave4_margin_is_fetched_for_the_previous_session(
         source_settings=DataSourceSettings(tushare_token="tok"),
     )
     with pytest.raises(LookupError):
-        handlers["smart_pledge_margin"](date(2026, 12, 14))
+        handlers["eq_margin_daily"](date(2026, 12, 14))
     assert seen == [(date(2026, 12, 8), date(2026, 12, 9), date(2026, 12, 10))]

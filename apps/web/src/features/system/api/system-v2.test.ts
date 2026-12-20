@@ -39,27 +39,27 @@ describe("system-v2 api", () => {
 		expect(() => triggerSystemRefetch({ dataset_key: "   " })).toThrow("dataset_key 不能为空");
 		expect(() =>
 			triggerSystemRefetch({
-				dataset_key: "equity_daily",
+				dataset_key: "eq_bars_daily",
 				start_date: "2026-10-16",
 				end_date: "2026-10-10",
 			}),
 		).toThrow("重拉结束日期不能早于开始日期");
 
 		const receipt = await triggerSystemRefetch({
-			dataset_key: "equity_daily",
+			dataset_key: "eq_bars_daily",
 			target_date: "2026-10-16",
 			wave: "wave1",
 		});
 		expect(receipt.ok).toBe(true);
-		expect(receipt.dataset_key).toBe("equity_daily");
+		expect(receipt.dataset_key).toBe("eq_bars_daily");
 
 		const rangeReceipt = await triggerSystemRefetch({
-			dataset_key: "etf_daily",
+			dataset_key: "etf_bars_nav_daily",
 			start_date: "2026-10-14",
 			end_date: "2026-10-16",
 		});
 		expect(rangeReceipt.ok).toBe(true);
-		expect(rangeReceipt.dataset_key).toBe("etf_daily");
+		expect(rangeReceipt.dataset_key).toBe("etf_bars_nav_daily");
 	});
 
 	it("executes doctor, sqlite backup, and fallback-source actions", async () => {

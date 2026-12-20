@@ -35,11 +35,11 @@ def test_load_lake_cash_dividends_filters_implemented_and_deduplicates_latest_an
     rec_d = date(2026, 5, 19)
     pay_d = date(2026, 5, 21)
     fx.writer.write_partition(
-        "ref_dividend",
+        "corp_dividend_events",
         pl.DataFrame(
             {
                 "instrument_id": [100001, 100001, 100001, 100001],
-                "ts_code": ["000001.SH"] * 4,
+                "ticker": ["000001.SH"] * 4,
                 "ann_date": [
                     date(2026, 3, 20),
                     date(2026, 4, 15),
@@ -55,9 +55,9 @@ def test_load_lake_cash_dividends_filters_implemented_and_deduplicates_latest_an
                 "ex_date": [ex_d, ex_d, ex_d, ex_d],
                 "record_date": [rec_d, rec_d, rec_d, rec_d],
                 "pay_date": [pay_d, pay_d, pay_d, pay_d],
-                "cash_div_tax": [0.90, 0.95, 1.25, 1.25],
-                "stk_div": [0.0, 0.0, 0.0, 0.0],
-                "div_proc": ["预案", "股东大会通过", "实施", "实施"],
+                "cash_div_per_share_pretax": [0.90, 0.95, 1.25, 1.25],
+                "stock_div_per_share": [0.0, 0.0, 0.0, 0.0],
+                "stage": ["预案", "股东大会通过", "实施", "实施"],
             }
         ),
     )
@@ -104,12 +104,12 @@ def test_assert_lake_version_usable_rejects_both_directions_of_generation_drift(
             {"instrument_id": [1], "trade_date": [date(2026, 1, 5)], "close": [10.0]}
         ),
     )
-    gen1 = fx.lake_market.version_id("equity_daily")
-    assert assert_lake_version_usable(fx.lake_market, gen1) == ("equity_daily", 1)
+    gen1 = fx.lake_market.version_id("eq_bars_daily")
+    assert assert_lake_version_usable(fx.lake_market, gen1) == ("eq_bars_daily", 1)
 
     # Future pinned generation (> current) -> fail closed
     with pytest.raises(AppProcessError, match="drifted"):
-        assert_lake_version_usable(fx.lake_market, "lake-v2:equity_daily:gen-99")
+        assert_lake_version_usable(fx.lake_market, "lake-v2:eq_bars_daily:gen-99")
 
     # Overwrite in place -> advances current_gen to 2; gen-1 pin MUST now fail closed!
     write_equity_bars(
@@ -118,9 +118,9 @@ def test_assert_lake_version_usable_rejects_both_directions_of_generation_drift(
             {"instrument_id": [1], "trade_date": [date(2026, 1, 5)], "close": [11.0]}
         ),
     )
-    gen2 = fx.lake_market.version_id("equity_daily")
-    assert gen2 == "lake-v2:equity_daily:gen-2"
-    assert assert_lake_version_usable(fx.lake_market, gen2) == ("equity_daily", 2)
+    gen2 = fx.lake_market.version_id("eq_bars_daily")
+    assert gen2 == "lake-v2:eq_bars_daily:gen-2"
+    assert assert_lake_version_usable(fx.lake_market, gen2) == ("eq_bars_daily", 2)
     with pytest.raises(AppProcessError, match="drifted"):
         assert_lake_version_usable(fx.lake_market, gen1)
 
@@ -155,14 +155,18 @@ def test_fundamental_snapshot_handles_holiday_announcements_without_lookahead(
     )
     # Holiday 2026-10-07 announcement, Sunday 2026-10-11 revision, 2026-12-31 sentinel.
     fx.writer.write_partition(
-        "equity_financial_ttm",
+        "fin_metrics_ttm",
         pl.DataFrame(
             {
                 "instrument_id": [100001, 100001, 100001],
-                "ts_code": ["000001.SZ"] * 3,
-                "end_date": [date(2026, 6, 30), date(2026, 6, 30), date(2026, 9, 30)],
+                "ticker": ["000001.SZ"] * 3,
+                "period_end_date": [
+                    date(2026, 6, 30),
+                    date(2026, 6, 30),
+                    date(2026, 9, 30),
+                ],
                 "ann_date": [date(2026, 10, 7), date(2026, 10, 11), date(2026, 12, 31)],
-                "f_ann_date": [
+                "first_ann_date": [
                     date(2026, 10, 7),
                     date(2026, 10, 11),
                     date(2026, 12, 31),
@@ -181,7 +185,7 @@ def test_fundamental_snapshot_handles_holiday_announcements_without_lookahead(
                 "net_profit_q": [10.0, 25.0, 999.0],
                 "revenue_ttm": [400.0, 400.0, 400.0],
                 "net_profit_ttm": [40.0, 100.0, 3996.0],
-                "profit_dedt_ttm": [40.0, 100.0, 3996.0],
+                "deducted_net_profit_ttm": [40.0, 100.0, 3996.0],
                 "fcff_ttm": [30.0, 80.0, 3000.0],
             }
         ),
@@ -231,22 +235,22 @@ def test_load_lake_cash_dividends_applies_bonus_share_tax_and_listing_date(
         ts_codes={100001: "600000.SH"},
     )
     fx.writer.write_partition(
-        "ref_dividend",
+        "corp_dividend_events",
         pl.DataFrame(
             {
                 "instrument_id": [100001],
-                "ts_code": ["600000.SH"],
+                "ticker": ["600000.SH"],
                 "ann_date": [date(2014, 1, 10)],
                 "imp_ann_date": [date(2014, 1, 10)],
                 "ex_date": [date(2014, 1, 22)],
                 "record_date": [date(2014, 1, 21)],
                 "pay_date": [date(2014, 1, 27)],
-                "cash_div_tax": [1.0],
-                "stk_div": [0.5],
-                "stk_bo_rate": [0.1],
-                "stk_co_rate": [0.4],
+                "cash_div_per_share_pretax": [1.0],
+                "stock_div_per_share": [0.5],
+                "bonus_share_ratio": [0.1],
+                "transfer_share_ratio": [0.4],
                 "share_listing_date": [date(2014, 1, 24)],
-                "div_proc": ["实施"],
+                "stage": ["实施"],
             }
         ),
     )
@@ -392,7 +396,7 @@ def test_provider_suspension_carry_marks_and_rule_descriptions_and_limits(
             {
                 "instrument_id": [1006881, 1006881],
                 "trade_date": [date(2019, 7, 22), date(2019, 7, 29)],
-                "ts_code": ["688001.SH", "688001.SH"],
+                "ticker": ["688001.SH", "688001.SH"],
                 "close": [12.0, 14.4],
                 "pre_close": [10.0, 12.0],
                 "up_limit": [12.0, 13.2],

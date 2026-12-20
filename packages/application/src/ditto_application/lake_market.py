@@ -55,7 +55,7 @@ def clock_from_cutoff(cutoff: datetime | date) -> QueryClock:
 def resolve_query_clock(
     control_store: StateControlStore,
     *,
-    dataset_key: str = "equity_daily",
+    dataset_key: str = "eq_bars_daily",
     clock: QueryClock | None = None,
     as_of_date: date | str | None = None,
     phase: Literal["PRE_OPEN", "POST_CLOSE"] = POST_CLOSE,
@@ -78,7 +78,7 @@ def resolve_query_clock(
 
 def lake_version_id(
     control_store: StateControlStore,
-    dataset_key: str = "equity_daily",
+    dataset_key: str = "eq_bars_daily",
 ) -> str:
     """Return deterministic Lake v2 generation identifier for API provenance."""
     wm = control_store.get_watermark(dataset_key)
@@ -100,9 +100,7 @@ def adjusted_closes(
     note is a failure reason when the adjusted frame is ``None``: a missing
     factor column never degrades to raw prices.
     """
-    factor_col = next(
-        (name for name in ("adj_factor", "fund_adj") if name in frame.columns), None
-    )
+    factor_col = "adj_factor" if "adj_factor" in frame.columns else None
     usable, note = frame, None
     if factor_col is not None:
         factor = pl.col(factor_col).cast(pl.Float64, strict=False)
@@ -149,13 +147,13 @@ class LakeMarketReader:
         """Underlying Tier 2 SQLite control store."""
         return self._store
 
-    def version_id(self, dataset_key: str = "equity_daily") -> str:
+    def version_id(self, dataset_key: str = "eq_bars_daily") -> str:
         """Return deterministic Lake v2 generation token."""
         return lake_version_id(self._store, dataset_key)
 
     def resolve_clock(
         self,
-        dataset_key: str = "equity_daily",
+        dataset_key: str = "eq_bars_daily",
         *,
         clock: QueryClock | None = None,
         as_of_date: date | str | None = None,
@@ -182,7 +180,7 @@ class LakeMarketReader:
         include_quarantined: bool = False,
     ) -> pl.DataFrame:
         """Read PIT-truncated stock or ETF daily bars with optional adjustment."""
-        dataset_key = "etf_daily" if asset_class == "etf" else "equity_daily"
+        dataset_key = "etf_bars_nav_daily" if asset_class == "etf" else "eq_bars_daily"
         frame = self._lake.query(
             dataset_key,
             clock=clock,

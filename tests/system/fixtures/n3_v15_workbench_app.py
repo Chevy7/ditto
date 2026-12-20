@@ -283,7 +283,7 @@ def _seed_lake(
                 {
                     "instrument_id": iid,
                     "trade_date": d,
-                    "ts_code": ts,
+                    "ticker": ts,
                     "board": board,
                     "open": round(pre, 4),
                     "high": round(max(pre, close) * 1.012, 4),
@@ -309,25 +309,25 @@ def _seed_lake(
                 {
                     "instrument_id": iid,
                     "trade_date": d,
-                    "ts_code": ts,
+                    "ticker": ts,
                     "pe": 14.0 + idx_s * 1.5,
                     "pe_ttm": 13.5 + idx_s * 1.5,
                     "pb": 1.6 + idx_s * 0.2,
                     "ps": 2.2,
                     "ps_ttm": 2.2,
-                    "dv_ratio": 0.025,
-                    "dv_ttm": 0.025,
-                    "total_mv": mcap * 1.15,
-                    "circ_mv": mcap,
-                    "free_share": mcap / max(close, 1.0),
-                    "turnover_rate_f": 0.015 + idx_s * 0.002,
+                    "dividend_yield": 0.025,
+                    "dividend_yield_ttm": 0.025,
+                    "total_market_cap": mcap * 1.15,
+                    "float_market_cap": mcap,
+                    "free_float_shares": mcap / max(close, 1.0),
+                    "free_float_turnover_rate": 0.015 + idx_s * 0.002,
                     "volume_ratio": 1.0,
                 }
             )
         ind_rows.append(
             {
                 "instrument_id": iid,
-                "ts_code": ts,
+                "ticker": ts,
                 "industry_code": _IND_CODE[ind_name],
                 "industry_name": ind_name,
                 "effective_from": date(2020, 1, 1),
@@ -337,16 +337,16 @@ def _seed_lake(
         fin_rows.append(
             {
                 "instrument_id": iid,
-                "ts_code": ts,
-                "end_date": date(2025, 9, 30),
-                "f_ann_date": active_days[0],
+                "ticker": ts,
+                "period_end_date": date(2025, 9, 30),
+                "first_ann_date": active_days[0],
                 "ann_date": active_days[0],
                 "available_date": active_days[0],
                 "revenue_q": 2.5e9 + idx_s * 1.5e8,
                 "net_profit_q": 3.2e8 + idx_s * 2.5e7,
                 "revenue_ttm": 1.0e10 + idx_s * 6.0e8,
                 "net_profit_ttm": 1.3e9 + idx_s * 1.0e8,
-                "profit_dedt_ttm": 1.2e9 + idx_s * 9.0e7,
+                "deducted_net_profit_ttm": 1.2e9 + idx_s * 9.0e7,
                 "roe_q": 0.02 + ((idx_s * 5) % 11) * 0.004,
                 "fcff_ttm": 9.0e8 + idx_s * 8.0e7,
                 "roe_ttm": 0.08 + ((idx_s * 5) % 11) * 0.015,
@@ -357,17 +357,17 @@ def _seed_lake(
             }
         )
 
-    _write_yearly(writer, "equity_daily", eq_rows)
-    _write_yearly(writer, "equity_daily_basic", basic_rows)
-    writer.write_partition("ref_industry_member", pl.DataFrame(ind_rows))
-    writer.write_partition("equity_financial_ttm", pl.DataFrame(fin_rows))
+    _write_yearly(writer, "eq_bars_daily", eq_rows)
+    _write_yearly(writer, "eq_valuation_daily", basic_rows)
+    writer.write_partition("ref_industry_membership_intervals", pl.DataFrame(ind_rows))
+    writer.write_partition("fin_metrics_ttm", pl.DataFrame(fin_rows))
 
     # Seed ETF daily for QDII 513100.SH (T-1 lag)
     etf_rows = [
         {
             "instrument_id": QDII_ETF_ID,
             "trade_date": d,
-            "ts_code": "513100.SH",
+            "ticker": "513100.SH",
             "etf_category": "qdii",
             "open": round(1.50 + idx * 0.001, 4),
             "high": round(1.52 + idx * 0.001, 4),
@@ -376,7 +376,7 @@ def _seed_lake(
             "pre_close": round(1.50 + idx * 0.001, 4),
             "volume": 2_000_000.0,
             "amount": 3_020_000.0,
-            "fund_adj": 1.0,
+            "adj_factor": 1.0,
             "adj_status": "OK",
             "unit_nav": round(1.505 + idx * 0.001, 4),
             "accum_nav": round(1.505 + idx * 0.001, 4),
@@ -384,19 +384,19 @@ def _seed_lake(
             "nav_available_date": d,
             "nav_premium_rate": 0.0033,
             "lagged_premium_rate": 0.0033,
-            "fund_share": 1.2e9,
+            "fund_shares": 1.2e9,
             "share_as_of_date": d,
             "share_change_1d": 0.0,
             "est_net_flow_cny": 0.0,
             "settlement_cycle": 0,
-            "limit_pct": 0.10,
+            "price_limit_rate": 0.10,
             "source": "tushare",
         }
         for idx, d in enumerate(active_days[:-1])
     ]
-    _write_yearly(writer, "etf_daily", etf_rows)
+    _write_yearly(writer, "etf_bars_nav_daily", etf_rows)
 
-    # Seed index_daily (000300.SH), index_valuation & macro_cn_macro.
+    # Seed idx_bars_daily (000300.SH), idx_valuation_daily & macro_cn_indicators_pit.
     idx_rows: list[dict[str, object]] = []
     idx_px = 3800.0
     for t_idx, d in enumerate(active_days):
@@ -413,20 +413,20 @@ def _seed_lake(
                 "low": round(min(prev_px, idx_px) * 0.995, 2),
                 "close": idx_px,
                 "pre_close": prev_px,
-                "pct_change": ret,
+                "change_rate": ret,
                 "volume": 2.0e9,
                 "amount": 2.5e11,
             }
         )
-    _write_yearly(writer, "index_daily", idx_rows)
+    _write_yearly(writer, "idx_bars_daily", idx_rows)
     writer.write_partition(
-        "index_weights",
+        "idx_constituent_weights_monthly",
         pl.DataFrame(
             [
                 {
                     "index_code": "000300.SH",
                     "instrument_id": iid,
-                    "ts_code": ts,
+                    "ticker": ts,
                     "obs_date": active_days[0],
                     "weight": 1.0 / len(_STOCKS),
                 }
@@ -436,14 +436,14 @@ def _seed_lake(
         partition_key="2025",
     )
     writer.write_dataset_frame(
-        "index_valuation",
+        "idx_valuation_daily",
         pl.DataFrame(
             [
                 {
                     "index_code": "000300.SH",
                     "trade_date": d,
-                    "total_mv": 5.0e13,
-                    "float_mv": 3.0e13,
+                    "total_market_cap": 5.0e13,
+                    "float_market_cap": 3.0e13,
                     "pe": 12.0 if t_idx < len(active_days) // 2 else 18.5,
                     "pe_ttm": 12.0 if t_idx < len(active_days) // 2 else 18.5,
                     "pb": 1.35,
@@ -454,7 +454,7 @@ def _seed_lake(
         ),
     )
     writer.write_partition(
-        "macro_cn_macro",
+        "macro_cn_indicators_pit",
         pl.DataFrame(
             [
                 {
@@ -474,20 +474,20 @@ def _seed_lake(
     # Calendar corporate events in 2026-06:
     # 1) Active holding 600519.SH (700 shares) cash dividend on 2026-06-18.
     writer.write_partition(
-        "ref_dividend",
+        "corp_dividend_events",
         pl.DataFrame(
             {
                 "instrument_id": [MAOTAI_ID],
-                "ts_code": ["600519.SH"],
-                "end_date": [date(2025, 12, 31)],
+                "ticker": ["600519.SH"],
+                "period_end_date": [date(2025, 12, 31)],
                 "ann_date": [date(2026, 6, 1)],
                 "imp_ann_date": [date(2026, 6, 1)],
                 "ex_date": [date(2026, 6, 18)],
                 "record_date": [date(2026, 6, 17)],
                 "pay_date": [date(2026, 6, 18)],
-                "cash_div_tax": [23.88],
-                "stk_div": [0.0],
-                "div_proc": ["实施"],
+                "cash_div_per_share_pretax": [23.88],
+                "stock_div_per_share": [0.0],
+                "stage": ["实施"],
             }
         ),
         partition_key="all",
@@ -495,15 +495,15 @@ def _seed_lake(
     )
     # 2) Exited holding 300750.SZ unlock on 2026-06-22 (alert cleared).
     writer.write_partition(
-        "smart_share_float",
+        "corp_share_unlock_events",
         pl.DataFrame(
             {
                 "instrument_id": [CATL_ID],
-                "ts_code": ["300750.SZ"],
+                "ticker": ["300750.SZ"],
                 "ann_date": [date(2026, 6, 2)],
-                "float_date": [date(2026, 6, 22)],
-                "float_share": [3_200_000.0],
-                "float_ratio": [0.028],
+                "unlock_date": [date(2026, 6, 22)],
+                "unlock_shares": [3_200_000.0],
+                "unlock_share_ratio": [0.028],
                 "holder_name": ["首发战略投资者"],
                 "share_type": ["首发原股东限售股份"],
             }

@@ -62,12 +62,12 @@ def _make_store(tmp_path: Path, mode: str) -> tuple[CapitalStore, LakeV2Fixture]
 
     if mode != "empty":
         fx.writer.write_partition(
-            "equity_moneyflow",
+            "eq_moneyflow_daily",
             pl.DataFrame(
                 {
                     "instrument_id": [1],
                     "trade_date": [date(2026, 10, 26)],
-                    "ts_code": ["000001.SZ"],
+                    "ticker": ["000001.SZ"],
                     "source_caliber": ["tushare"],
                     "net_amount": [123.4],
                     "buy_elg_amount": [100.0],
@@ -84,14 +84,14 @@ def _make_store(tmp_path: Path, mode: str) -> tuple[CapitalStore, LakeV2Fixture]
             partition_key="2026",
         )
         fx.writer.write_partition(
-            "smart_top_list_inst",
+            "eq_dragon_tiger_inst_daily",
             pl.DataFrame(
                 {
                     "instrument_id": [1, 1, 1],
                     "trade_date": [date(2026, 10, 26)] * 3,
-                    "ts_code": ["000001.SZ"] * 3,
+                    "ticker": ["000001.SZ"] * 3,
                     "side": ["0", "0", "0"],
-                    "exalter": ["机构专用1", "机构专用2", "机构专用3"],
+                    "seat_name": ["机构专用1", "机构专用2", "机构专用3"],
                     "reason": ["日涨幅偏离值达到7%"] * 3,
                     "buy_amount": [1000.0, 2000.0, 2000.0],
                     "sell_amount": [None, None, None],
@@ -105,37 +105,49 @@ def _make_store(tmp_path: Path, mode: str) -> tuple[CapitalStore, LakeV2Fixture]
             ),
             partition_key="2026",
         )
-    # Two margin rows (10-26 with null margin_buy_balance, 10-27 with 1.0) +
-    # one pledge row (10-16 with 9.63%) in smart_pledge_margin.
-    pledge_margin_rows = pl.DataFrame(
+    # Two margin rows (10-26 null balance, 10-27 1.0) in eq_margin_daily
+    # + one pledge row (10-16 with 9.63%) in corp_equity_pledge_weekly.
+    margin_rows = pl.DataFrame(
         {
-            "instrument_id": [1, 1] + ([1] if mode == "stored" else []),
-            "trade_date": [date(2026, 10, 26), date(2026, 10, 27)]
-            + ([date(2026, 10, 16)] if mode == "stored" else []),
-            "ts_code": ["000001.SZ"] * (3 if mode == "stored" else 2),
-            "record_type": ["margin", "margin"]
-            + (["pledge"] if mode == "stored" else []),
-            "margin_buy_balance": [None, 1.0] + ([None] if mode == "stored" else []),
-            "short_sell_balance": [2.0, None] + ([None] if mode == "stored" else []),
-            "margin_buy_amount": [None, 3.0] + ([None] if mode == "stored" else []),
-            "short_sell_volume": [None, 4.0] + ([None] if mode == "stored" else []),
-            "pledge_ratio": [None, None] + ([0.0963] if mode == "stored" else []),
-            "total_shares": [None, None] + ([1000.0] if mode == "stored" else []),
+            "instrument_id": [1, 1],
+            "trade_date": [date(2026, 10, 26), date(2026, 10, 27)],
+            "ticker": ["000001.SZ", "000001.SZ"],
+            "margin_buy_balance": [None, 1.0],
+            "short_sell_balance": [2.0, None],
+            "margin_buy_amount": [None, 3.0],
+            "short_sell_volume": [None, 4.0],
         },
         schema_overrides={
             "margin_buy_balance": pl.Float64,
             "short_sell_balance": pl.Float64,
             "margin_buy_amount": pl.Float64,
             "short_sell_volume": pl.Float64,
-            "pledge_ratio": pl.Float64,
-            "total_shares": pl.Float64,
         },
     )
     fx.writer.write_partition(
-        "smart_pledge_margin",
-        pledge_margin_rows,
+        "eq_margin_daily",
+        margin_rows,
         partition_key="2026",
     )
+    if mode == "stored":
+        pledge_rows = pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "trade_date": [date(2026, 10, 16)],
+                "ticker": ["000001.SZ"],
+                "pledge_ratio": [0.0963],
+                "total_shares": [1000.0],
+            },
+            schema_overrides={
+                "pledge_ratio": pl.Float64,
+                "total_shares": pl.Float64,
+            },
+        )
+        fx.writer.write_partition(
+            "corp_equity_pledge_weekly",
+            pledge_rows,
+            partition_key="2026",
+        )
     return CapitalStore(lake_query=fx.lake_query, control_store=fx.store), fx
 
 

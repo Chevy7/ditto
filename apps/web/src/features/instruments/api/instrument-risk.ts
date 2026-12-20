@@ -80,8 +80,10 @@ export function adaptFinancialIndicators(
 
 	const adapted: FinancialIndicatorViewModel[] = [];
 	for (const row of rawRows) {
-		const endDate = toIsoDateStr(readFirstValue(row, ["end_date", "report_date"]));
-		const annDate = toIsoDateStr(readFirstValue(row, ["f_ann_date", "ann_date", "knowledge_date", "available_date"]));
+		const endDate = toIsoDateStr(readFirstValue(row, ["period_end_date", "end_date", "report_date"]));
+		const annDate = toIsoDateStr(
+			readFirstValue(row, ["first_ann_date", "f_ann_date", "ann_date", "knowledge_date", "available_date"]),
+		);
 		if (preOpenCutoff) {
 			// Fail closed: during PRE_OPEN(D), require a known filing date strictly before D.
 			if (annDate === "—" || annDate >= preOpenCutoff) continue;
@@ -93,7 +95,14 @@ export function adaptFinancialIndicators(
 			readFirstValue(row, ["net_profit_yoy_q", "netprofit_yoy", "q_profit_yoy", "dt_netprofit_yoy"]),
 		);
 		const profitDedt = toFiniteNumber(
-			readFirstValue(row, ["profit_dedt_ttm", "profit_dedt_q", "profit_dedt", "net_profit_dedt"]),
+			readFirstValue(row, [
+				"deducted_net_profit_ttm",
+				"deducted_net_profit_q",
+				"profit_dedt_ttm",
+				"profit_dedt_q",
+				"profit_dedt",
+				"net_profit_dedt",
+			]),
 		);
 		const fcff = toFiniteNumber(readFirstValue(row, ["fcff_ttm", "fcff_q", "fcff"]));
 		adapted.push({

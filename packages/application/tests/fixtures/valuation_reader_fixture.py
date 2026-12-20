@@ -173,7 +173,7 @@ class _FixtureReaderBackend:
             instrument_ids=instrument_ids,
         )
 
-    def version_id(self, dataset_key: str = "equity_daily") -> str:
+    def version_id(self, dataset_key: str = "eq_bars_daily") -> str:
         _ = dataset_key
         return self._version_id
 
@@ -239,7 +239,7 @@ class _FixtureReaderBackend:
 
 def valuation_service(
     bars: Mapping[int, Sequence[_BarLike]],
-    version_id: str = "lake-v2:equity_daily:gen-1",
+    version_id: str = "lake-v2:eq_bars_daily:gen-1",
     *,
     source_cutoff: datetime = datetime(2026, 3, 1, tzinfo=UTC),
     start: str = "2026-03-01",

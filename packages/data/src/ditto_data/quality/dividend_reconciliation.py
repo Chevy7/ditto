@@ -147,19 +147,36 @@ def _index_primary_dividends(
     max_ex_date: date | None,
 ) -> dict[tuple[str, date], list[float]]:
     primary_by_key: dict[tuple[str, date], list[float]] = defaultdict(list)
-    if primary_frame.is_empty() or not {"ts_code", "ex_date"}.issubset(
-        primary_frame.columns
+    code_col = (
+        "ticker"
+        if "ticker" in primary_frame.columns
+        else ("ts_code" if "ts_code" in primary_frame.columns else None)
+    )
+    if (
+        primary_frame.is_empty()
+        or code_col is None
+        or "ex_date" not in primary_frame.columns
     ):
         return primary_by_key
     working = primary_frame
-    if "div_proc" in working.columns:
+    stage_col = (
+        "stage"
+        if "stage" in working.columns
+        else ("div_proc" if "div_proc" in working.columns else None)
+    )
+    if stage_col is not None:
         working = working.filter(
-            pl.col("div_proc")
+            pl.col(stage_col)
             .cast(pl.String)
             .fill_null("")
             .str.strip_chars()
             .is_in(list(IMPLEMENTED_DIV_PROCS))
         )
+    cash_col = (
+        "cash_div_per_share_pretax"
+        if "cash_div_per_share_pretax" in working.columns
+        else "cash_div_tax"
+    )
     for row in working.to_dicts():
         raw_ex = row.get("ex_date")
         if not isinstance(raw_ex, date):
@@ -168,10 +185,10 @@ def _index_primary_dividends(
             max_ex_date is not None and raw_ex > max_ex_date
         ):
             continue
-        ts_code = str(row.get("ts_code") or "").strip().upper()
-        if ts_code:
-            cash_per_10 = _as_finite_float(row.get("cash_div_tax")) * 10.0
-            primary_by_key[(ts_code, raw_ex)].append(cash_per_10)
+        ticker = str(row.get(code_col) or "").strip().upper()
+        if ticker:
+            cash_per_10 = _as_finite_float(row.get(cash_col)) * 10.0
+            primary_by_key[(ticker, raw_ex)].append(cash_per_10)
     return primary_by_key
 
 
@@ -283,7 +300,7 @@ def _record_reconcile_anomalies(
     for diff in discrepancies:
         control_store.record_dq_anomaly(
             DQAnomalyInput(
-                dataset_key="ref_dividend",
+                dataset_key="corp_dividend_events",
                 trade_date=diff.ex_date,
                 ts_code=diff.ts_code,
                 severity="L3_DEGRADE_WITH_BADGE",
@@ -309,7 +326,7 @@ def _record_unresolved_conflict_anomalies(
     for conflict in resolved.unresolved_conflicts:
         control_store.record_dq_anomaly(
             DQAnomalyInput(
-                dataset_key="ref_dividend",
+                dataset_key="corp_dividend_events",
                 trade_date=conflict.ex_date,
                 ts_code=conflict.ts_code,
                 severity="L3_DEGRADE_WITH_BADGE",

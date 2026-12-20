@@ -133,7 +133,7 @@ def _select_sample_symbols(
     available = sorted(
         {
             str(code)
-            for code in latest_day_df.get_column("ts_code").drop_nulls().to_list()
+            for code in latest_day_df.get_column("ticker").drop_nulls().to_list()
             if str(code).strip()
         }
     )
@@ -161,14 +161,14 @@ def _record_quote_mismatch(
 ) -> None:
     control_store.record_dq_anomaly(
         DQAnomalyInput(
-            dataset_key="equity_daily",
+            dataset_key="eq_bars_daily",
             trade_date=mm.trade_date,
             instrument_id=iid,
             ts_code=mm.ts_code,
             severity="L3_DEGRADE_WITH_BADGE",
             rule_code="ELTDX_QUOTE_MISMATCH",
             reason=(
-                f"equity_daily {mm.ts_code} {mm.trade_date} "
+                f"eq_bars_daily {mm.ts_code} {mm.trade_date} "
                 f"{mm.field}={mm.lake_value:.4f} vs eltdx={mm.eltdx_value:.4f} "
                 f"(rel_diff={mm.relative_diff:.2%})"
             ),
@@ -289,12 +289,12 @@ def _check_active_stock_count(
     if mismatch:
         control_store.record_dq_anomaly(
             DQAnomalyInput(
-                dataset_key="equity_daily",
+                dataset_key="eq_bars_daily",
                 trade_date=actual_latest,
                 severity="L3_DEGRADE_WITH_BADGE",
                 rule_code="ELTDX_ACTIVE_COUNT_MISMATCH",
                 reason=(
-                    f"equity_daily active count on {actual_latest} is {lake_count} "
+                    f"eq_bars_daily active count on {actual_latest} is {lake_count} "
                     f"vs eltdx total_count={raw_total} (rel_diff={rel_cnt:.2%})"
                 ),
                 disposition="open",
@@ -334,15 +334,15 @@ def audit_market_sample_with_eltdx(
     """
     opts = options or MarketSampleAuditOptions()
     effective_priority = tuple(priority_ts_codes) or opts.priority_ts_codes
-    parts = lake_reader.list_partitions("equity_daily")
+    parts = lake_reader.list_partitions("eq_bars_daily")
     if not parts:
         return _empty_sample_report()
     eq = lake_reader.read_dataset(
-        "equity_daily",
+        "eq_bars_daily",
         partition_keys=parts[-_RECENT_PARTITION_TAIL:],
         columns=[
             "instrument_id",
-            "ts_code",
+            "ticker",
             "trade_date",
             "close",
             "pre_close",
@@ -373,11 +373,11 @@ def audit_market_sample_with_eltdx(
     )
 
     by_sym: dict[str, list[dict[str, object]]] = {}
-    sub_df = eq.filter(pl.col("ts_code").is_in(list(sampled))).sort(
-        ["ts_code", "trade_date"]
+    sub_df = eq.filter(pl.col("ticker").is_in(list(sampled))).sort(
+        ["ticker", "trade_date"]
     )
     for row in sub_df.iter_rows(named=True):
-        by_sym.setdefault(str(row["ts_code"]), []).append(row)
+        by_sym.setdefault(str(row["ticker"]), []).append(row)
 
     mismatches: list[MarketQuoteMismatch] = []
     bars_checked = 0

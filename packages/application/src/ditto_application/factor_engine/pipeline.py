@@ -105,6 +105,7 @@ _RESERVED_FACTOR_NAMES = frozenset(
         "adj_open",
         "adj_vwap",
         "industry",
+        "float_market_cap",
         "circ_mv",
         TRADABLE_MASK_COL,
     }
@@ -279,8 +280,13 @@ def apply_factor_preprocessing(
         )
     elif mode == "industry_size" and "industry" in cur.columns:
         ind = pl.col("industry").cast(pl.String).fill_null("未分类")
-        if "eq.log_circ_mv" in cur.columns:
-            z = pl.col("eq.log_circ_mv").cast(pl.Float64, strict=False)
+        log_mv_col = (
+            "eq.log_float_market_cap"
+            if "eq.log_float_market_cap" in cur.columns
+            else ("eq.log_circ_mv" if "eq.log_circ_mv" in cur.columns else None)
+        )
+        if log_mv_col is not None:
+            z = pl.col(log_mv_col).cast(pl.Float64, strict=False)
             valid = pl.col(factor_col).is_not_null() & z.is_finite()
             y_v = pl.when(valid).then(pl.col(factor_col)).otherwise(None)
             z_v = pl.when(valid).then(z).otherwise(None)

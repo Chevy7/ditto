@@ -182,7 +182,9 @@ class PinnedHistoricalUniverse:
             clock=clock,
         )
         dataset_key = (
-            "etf_daily" if self.sources.asset_kind == "etf" else "equity_daily"
+            "etf_bars_nav_daily"
+            if self.sources.asset_kind == "etf"
+            else "eq_bars_daily"
         )
         wm = self.lake_market.control_store.get_watermark(dataset_key)
         if wm is not None and wm.status == "failed":
@@ -278,7 +280,7 @@ class HistoricalUniverseQuery:
             publication_cutoff=publication_cutoff,
             clock=clock,
         )
-        resolved_version = version_id or self._lake_market.version_id("equity_daily")
+        resolved_version = version_id or self._lake_market.version_id("eq_bars_daily")
         try:
             frame = project_historical_universe_from_lake(
                 lake_query=self._lake_market.lake_query,
@@ -325,7 +327,9 @@ class HistoricalUniverseQuery:
         data_version_id: str | None = None,
     ) -> PinnedHistoricalUniverse:
         """Bind a Lake v2 universe handle for repeated clock evaluations."""
-        dataset_key = "etf_daily" if sources.asset_kind == "etf" else "equity_daily"
+        dataset_key = (
+            "etf_bars_nav_daily" if sources.asset_kind == "etf" else "eq_bars_daily"
+        )
         resolved_version = data_version_id or self._lake_market.version_id(dataset_key)
         return PinnedHistoricalUniverse(
             sources=sources,

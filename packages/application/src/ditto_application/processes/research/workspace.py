@@ -887,7 +887,7 @@ class ResearchWorkspaceService:
         return True
 
     def _latest_lake_date(self) -> date | None:
-        for key in ("equity_daily", "etf_daily"):
+        for key in ("eq_bars_daily", "etf_bars_nav_daily"):
             wm = self._control.get_watermark(key)
             if wm is not None and wm.latest_business_date is not None:
                 return wm.latest_business_date
@@ -931,10 +931,12 @@ class ResearchWorkspaceService:
             if intraday_bars:
                 return intraday_bars
 
-        # 2. Fallback to Lake daily bars supporting BOTH etf_daily & equity_daily.
+        # 2. Fallback to Lake daily bars (etf_bars_nav_daily & eq_bars_daily).
         clock = QueryClock.post_close(cutoff_date)
         dataset_order = (
-            ("etf_daily", "equity_daily") if is_etf else ("equity_daily", "etf_daily")
+            ("etf_bars_nav_daily", "eq_bars_daily")
+            if is_etf
+            else ("eq_bars_daily", "etf_bars_nav_daily")
         )
         warmup_start = (
             command.start_date - timedelta(days=10)

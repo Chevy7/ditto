@@ -370,15 +370,19 @@ def test_intersect_roster_missing_datasets_bounds_sources_and_financial_coverage
         required_datasets=("balance_sheet", "industry_mapping"),
     )
     missing = mod._missing_lake_datasets(
-        fx.store, primary_dataset="equity_daily", runtime=fin_cls_rt
+        fx.store, primary_dataset="eq_bars_daily", runtime=fin_cls_rt
     )
-    assert missing == ["equity_daily", "equity_financial_ttm", "ref_industry_member"]
+    assert missing == [
+        "eq_bars_daily",
+        "fin_metrics_ttm",
+        "ref_industry_membership_intervals",
+    ]
 
     # _primary_dataset_bounds: empty frame raises AppQueryError.
     with pytest.raises(AppQueryError, match="canonical data"):
         mod._primary_dataset_bounds(
             fx.lake_market,
-            primary_dataset="equity_daily",
+            primary_dataset="eq_bars_daily",
             through=date(2026, 5, 29),
             start_date=date(2026, 5, 4),
             end_date=date(2026, 5, 15),
@@ -394,7 +398,7 @@ def test_intersect_roster_missing_datasets_bounds_sources_and_financial_coverage
     with pytest.raises(AppQueryError, match="canonical data"):
         mod._primary_dataset_bounds(
             stub_market,
-            primary_dataset="equity_daily",
+            primary_dataset="eq_bars_daily",
             through=date(2026, 5, 29),
             start_date=None,
             end_date=None,
@@ -414,7 +418,7 @@ def test_intersect_roster_missing_datasets_bounds_sources_and_financial_coverage
     with pytest.raises(AppQueryError, match="canonical data"):
         mod._primary_dataset_bounds(
             fx.lake_market,
-            primary_dataset="equity_daily",
+            primary_dataset="eq_bars_daily",
             through=date(2026, 5, 29),
             start_date=date(2026, 5, 11),
             end_date=date(2026, 5, 15),
@@ -422,7 +426,7 @@ def test_intersect_roster_missing_datasets_bounds_sources_and_financial_coverage
     # Weekend-only gap (no open trading days) succeeds cleanly.
     assert mod._primary_dataset_bounds(
         fx.lake_market,
-        primary_dataset="equity_daily",
+        primary_dataset="eq_bars_daily",
         through=date(2026, 5, 29),
         start_date=date(2026, 5, 9),
         end_date=date(2026, 5, 10),
@@ -431,14 +435,14 @@ def test_intersect_roster_missing_datasets_bounds_sources_and_financial_coverage
     # _build_lake_sources: missing benchmark watermark skipped; financial + industry
     # appended.
     fx.writer.write_partition(
-        "equity_financial_ttm",
+        "fin_metrics_ttm",
         pl.DataFrame(
             {
                 "instrument_id": [100001],
-                "ts_code": ["100001.SH"],
-                "end_date": [date(2026, 3, 31)],
+                "ticker": ["100001.SH"],
+                "period_end_date": [date(2026, 3, 31)],
                 "ann_date": [date(2026, 5, 4)],
-                "f_ann_date": [date(2026, 5, 4)],
+                "first_ann_date": [date(2026, 5, 4)],
                 "available_date": [date(2026, 5, 4)],
                 "roe_ttm": [0.12],
                 "roe_q": [0.12],
@@ -449,17 +453,17 @@ def test_intersect_roster_missing_datasets_bounds_sources_and_financial_coverage
                 "net_profit_q": [10.0],
                 "revenue_ttm": [400.0],
                 "net_profit_ttm": [40.0],
-                "profit_dedt_ttm": [40.0],
+                "deducted_net_profit_ttm": [40.0],
                 "fcff_ttm": [30.0],
             }
         ),
     )
     fx.writer.write_partition(
-        "ref_industry_member",
+        "ref_industry_membership_intervals",
         pl.DataFrame(
             {
                 "instrument_id": [100001],
-                "ts_code": ["100001.SH"],
+                "ticker": ["100001.SH"],
                 "industry_code": ["SW1"],
                 "industry_name": ["Bank"],
                 "effective_from": [date(2025, 1, 1)],
@@ -469,20 +473,20 @@ def test_intersect_roster_missing_datasets_bounds_sources_and_financial_coverage
     )
     sources = mod._build_lake_sources(
         fx.lake_market,
-        primary_dataset="equity_daily",
+        primary_dataset="eq_bars_daily",
         asset_class="stock",
         runtime=fin_cls_rt,
         benchmark_id=InstrumentId(
             300001
-        ),  # index_daily has no watermark -> skipped (line 871)
+        ),  # idx_bars_daily has no watermark -> skipped (line 871)
         window=("2026-05-04", "2026-05-25"),
     )
     ds_names = [s["dataset"] for s in sources]
-    assert "equity_daily" in ds_names
-    assert "equity_financial_ttm" in ds_names
+    assert "eq_bars_daily" in ds_names
+    assert "fin_metrics_ttm" in ds_names
     assert "balance_sheet" in ds_names
-    assert "ref_industry_member" in ds_names
-    assert "index_daily" not in ds_names
+    assert "ref_industry_membership_intervals" in ds_names
+    assert "idx_bars_daily" not in ds_names
 
     # ETF sources with explicit etf_reference watermark AND conversions_meta=None vs
     # populated.
@@ -509,7 +513,7 @@ def test_intersect_roster_missing_datasets_bounds_sources_and_financial_coverage
     )
     etf_sources_no_conv = mod._build_lake_sources(
         fx.lake_market,
-        primary_dataset="etf_daily",
+        primary_dataset="etf_bars_nav_daily",
         asset_class="etf",
         runtime=_make_runtime(asset_class="etf"),
         benchmark_id=None,
@@ -522,7 +526,7 @@ def test_intersect_roster_missing_datasets_bounds_sources_and_financial_coverage
     )
     etf_sources_with_conv = mod._build_lake_sources(
         fx.lake_market,
-        primary_dataset="etf_daily",
+        primary_dataset="etf_bars_nav_daily",
         asset_class="etf",
         runtime=_make_runtime(asset_class="etf"),
         benchmark_id=None,
@@ -916,7 +920,7 @@ def test_backtest_runtime_builder_qualify_publication_and_suggestions(
 
     # confirmed_window with valid discarded sessions succeeds and records
     # discarded_sessions.
-    eq_version = fx.lake_market.version_id("equity_daily")
+    eq_version = fx.lake_market.version_id("eq_bars_daily")
     confirmed = builder.qualify_publication(
         BacktestPublicationRequest(
             strategy_id="strat-cov",
@@ -972,8 +976,8 @@ def test_backtest_runtime_builder_qualify_publication_and_suggestions(
     assert (
         builder._suggest_shorter_window(
             fx.lake_market,
-            version_id=fx.lake_market.version_id("equity_daily"),
-            primary_dataset="equity_daily",
+            version_id=fx.lake_market.version_id("eq_bars_daily"),
+            primary_dataset="eq_bars_daily",
             runtime=_make_runtime(),
             request=BacktestPublicationRequest(
                 strategy_id="strat-cov",
@@ -989,8 +993,8 @@ def test_backtest_runtime_builder_qualify_publication_and_suggestions(
     assert (
         builder._suggest_shorter_window(
             fx.lake_market,
-            version_id=fx.lake_market.version_id("equity_daily"),
-            primary_dataset="equity_daily",
+            version_id=fx.lake_market.version_id("eq_bars_daily"),
+            primary_dataset="eq_bars_daily",
             runtime=_make_runtime(),
             request=BacktestPublicationRequest(
                 strategy_id="strat-cov",
@@ -1009,7 +1013,7 @@ def test_backtest_runtime_builder_qualify_publication_and_suggestions(
         builder._suggest_shorter_window(
             fx.lake_market,
             version_id=eq_version,
-            primary_dataset="equity_daily",
+            primary_dataset="eq_bars_daily",
             runtime=_make_runtime(),
             request=BacktestPublicationRequest(
                 strategy_id="strat-cov",
@@ -1032,7 +1036,7 @@ def test_backtest_runtime_builder_qualify_publication_and_suggestions(
         builder._suggest_shorter_window(
             fx.lake_market,
             version_id=eq_version,
-            primary_dataset="equity_daily",
+            primary_dataset="eq_bars_daily",
             runtime=_make_runtime(),
             request=BacktestPublicationRequest(
                 strategy_id="strat-cov",
@@ -1058,7 +1062,7 @@ def test_backtest_runtime_builder_qualify_publication_and_suggestions(
             end_date=date(2026, 5, 29),
         )
     )
-    assert "equity_financial_ttm" in missing_ds.missing_datasets
+    assert "fin_metrics_ttm" in missing_ds.missing_datasets
 
 
 def test_qualify_publication_short_calendar_and_insufficient_warmup(
@@ -1429,7 +1433,7 @@ def test_backtest_runtime_builder_resume_order_universe_and_brokerage_rules(
             config=later_resume_cfg,
             runtime=rt_stock,
             asset_class="stock",
-            version_id=fx.lake_market.version_id("equity_daily"),
+            version_id=fx.lake_market.version_id("eq_bars_daily"),
             fee_model=None,
             slippage_model=None,
             allow_experimental_data=False,

@@ -74,9 +74,9 @@ class MarketService:
         include_quarantined: bool = False,
     ) -> pl.DataFrame:
         """Query A-share daily bars with optional QFQ/HFQ adjustment."""
-        resolved_clock = self._resolve_clock("equity_daily", clock, end)
+        resolved_clock = self._resolve_clock("eq_bars_daily", clock, end)
         bars = self._lake.query(
-            "equity_daily",
+            "eq_bars_daily",
             clock=resolved_clock,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -97,9 +97,9 @@ class MarketService:
         include_quarantined: bool = False,
     ) -> pl.DataFrame:
         """Query ETF daily bars (with PIT share D+1 & QDII NAV lag masking)."""
-        resolved_clock = self._resolve_clock("etf_daily", clock, end)
+        resolved_clock = self._resolve_clock("etf_bars_nav_daily", clock, end)
         bars = self._lake.query(
-            "etf_daily",
+            "etf_bars_nav_daily",
             clock=resolved_clock,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -118,9 +118,9 @@ class MarketService:
         end: date | str | None = None,
     ) -> pl.DataFrame:
         """Query CN & global index daily bars (cross-day global cutoff enforced)."""
-        resolved_clock = self._resolve_clock("index_daily", clock, end)
+        resolved_clock = self._resolve_clock("idx_bars_daily", clock, end)
         df = self._lake.query(
-            "index_daily",
+            "idx_bars_daily",
             clock=resolved_clock,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -138,9 +138,9 @@ class MarketService:
         end: date | str | None = None,
     ) -> pl.DataFrame:
         """Query CFFEX IF/IC/IM/IH annualized basis (only retained futures dataset)."""
-        resolved_clock = self._resolve_clock("index_futures_basis", clock, end)
+        resolved_clock = self._resolve_clock("fut_index_basis_daily", clock, end)
         df = self._lake.query(
-            "index_futures_basis",
+            "fut_index_basis_daily",
             clock=resolved_clock,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -158,9 +158,9 @@ class MarketService:
         end: date | str | None = None,
     ) -> pl.DataFrame:
         """Query FX & macro commodity reference series from Tier 1 lake."""
-        resolved_clock = self._resolve_clock("macro_fx_commodity", clock, end)
+        resolved_clock = self._resolve_clock("mkt_fx_commodity_bars_daily", clock, end)
         df = self._lake.query(
-            "macro_fx_commodity",
+            "mkt_fx_commodity_bars_daily",
             clock=resolved_clock,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -178,9 +178,9 @@ class MarketService:
         end: date | str | None = None,
     ) -> pl.DataFrame:
         """Query A-share limit-up / limit-down pool from Tier 1 lake."""
-        resolved_clock = self._resolve_clock("smart_limit_list", clock, end)
+        resolved_clock = self._resolve_clock("eq_limit_hit_daily", clock, end)
         return self._lake.query(
-            "smart_limit_list",
+            "eq_limit_hit_daily",
             clock=resolved_clock,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -244,11 +244,11 @@ class MarketService:
             for c in (
                 "instrument_id",
                 "trade_date",
-                "fund_share",
+                "fund_shares",
                 "share_as_of_date",
                 "share_change_1d",
                 "est_net_flow_cny",
             )
             if c in df.columns
         ]
-        return df.select(cols).filter(pl.col("fund_share").is_not_null())
+        return df.select(cols).filter(pl.col("fund_shares").is_not_null())

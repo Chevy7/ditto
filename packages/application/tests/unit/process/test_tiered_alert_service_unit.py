@@ -526,24 +526,24 @@ def test_upcoming_corporate_events_3d_evaluator_respects_trading_days_and_pit(
     # - 2026-06-18 (beyond 3 trading days)
     # - 2026-06-17 (future-announced PIT sentinel, ann_date=2026-06-15)
     writer.write_partition(
-        dataset_key="smart_share_float",
+        dataset_key="corp_share_unlock_events",
         partition_key="all",
         frame=pl.DataFrame(
             {
                 "instrument_id": [1001, 1001, 1001],
-                "ts_code": ["600519.SH", "600519.SH", "600519.SH"],
+                "ticker": ["600519.SH", "600519.SH", "600519.SH"],
                 "ann_date": [
                     date(2026, 6, 10),
                     date(2026, 6, 10),
                     date(2026, 6, 15),
                 ],
-                "float_date": [
+                "unlock_date": [
                     date(2026, 6, 16),
                     date(2026, 6, 18),
                     date(2026, 6, 17),
                 ],
-                "float_share": [1000.0, 2000.0, 3000.0],
-                "float_ratio": [0.06, 0.02, 0.03],
+                "unlock_shares": [1000.0, 2000.0, 3000.0],
+                "unlock_share_ratio": [0.06, 0.02, 0.03],
                 "holder_name": ["HolderA", "HolderFar", "HolderFutureAnn"],
                 "share_type": [
                     "首发原股东限售股份",
@@ -555,20 +555,20 @@ def test_upcoming_corporate_events_3d_evaluator_respects_trading_days_and_pit(
     )
     # Seed dividend ex_date inside 3 trading days (2026-06-15).
     writer.write_partition(
-        dataset_key="ref_dividend",
+        dataset_key="corp_dividend_events",
         partition_key="all",
         frame=pl.DataFrame(
             {
                 "instrument_id": [1001],
-                "ts_code": ["600519.SH"],
+                "ticker": ["600519.SH"],
                 "ann_date": [date(2026, 6, 10)],
                 "imp_ann_date": [date(2026, 6, 10)],
                 "ex_date": [date(2026, 6, 15)],
                 "record_date": [date(2026, 6, 12)],
                 "pay_date": [date(2026, 6, 16)],
-                "cash_div_tax": [25.0],
-                "stk_div": [0.0],
-                "div_proc": ["实施"],
+                "cash_div_per_share_pretax": [25.0],
+                "stock_div_per_share": [0.0],
+                "stage": ["实施"],
             }
         ),
     )
@@ -847,7 +847,7 @@ def test_alert_evaluators_wave2_preopen_and_corporate_event_edge_cases(
         assert _extract_share_float_rows(pl.DataFrame()) == []
         assert (
             _extract_share_float_rows(
-                pl.DataFrame({"instrument_id": [1], "float_date": ["bad"]})
+                pl.DataFrame({"instrument_id": [1], "unlock_date": ["bad"]})
             )
             == []
         )
@@ -857,8 +857,7 @@ def test_alert_evaluators_wave2_preopen_and_corporate_event_edge_cases(
                 {
                     "instrument_id": [1, 2],
                     "ex_date": ["bad", "2026-06-15"],
-                    "cash_div_tax": [None, None],
-                    "cash_div": [None, 0.5],
+                    "cash_div_per_share_pretax": [None, 0.5],
                 }
             )
         )
@@ -870,7 +869,7 @@ def test_alert_evaluators_wave2_preopen_and_corporate_event_edge_cases(
             pl.DataFrame(
                 {
                     "instrument_id": [1, 2],
-                    "end_date": ["bad", "2026-06-15"],
+                    "period_end_date": ["bad", "2026-06-15"],
                     "event_type": ["q2", "q2_report"],
                 }
             )

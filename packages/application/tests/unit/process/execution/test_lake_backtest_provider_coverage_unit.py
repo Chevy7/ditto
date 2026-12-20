@@ -495,7 +495,7 @@ def test_assert_version_roster_and_benchmark_resolution(tmp_path: Path) -> None:
     with pytest.raises(AppProcessError, match="invalid Lake v2 data_version_id"):
         assert_lake_version_usable(fx.lake_market, "not-a-lake-version")
     with pytest.raises(AppProcessError, match="watermark missing"):
-        assert_lake_version_usable(fx.lake_market, "lake-v2:equity_daily:gen-1")
+        assert_lake_version_usable(fx.lake_market, "lake-v2:eq_bars_daily:gen-1")
 
     write_equity_bars(
         fx.writer,
@@ -503,9 +503,9 @@ def test_assert_version_roster_and_benchmark_resolution(tmp_path: Path) -> None:
             {"instrument_id": [1], "trade_date": [date(2026, 1, 5)], "close": [10.0]}
         ),
     )
-    fail_lake_dataset(fx, "equity_daily")
+    fail_lake_dataset(fx, "eq_bars_daily")
     with pytest.raises(AppProcessError, match="watermark is failed"):
-        assert_lake_version_usable(fx.lake_market, "lake-v2:equity_daily:gen-1")
+        assert_lake_version_usable(fx.lake_market, "lake-v2:eq_bars_daily:gen-1")
 
     # Empty roster raises AppBuilderError.
     with pytest.raises(AppBuilderError, match="no stock instruments available"):
@@ -890,21 +890,21 @@ def test_dividends_transfer_only_etf_zero_and_invalid_rows(tmp_path: Path) -> No
     # Transfer-only (stk_co_rate > 0, stk_bo_rate == 0), zero row, invalid date row (ann
     # >= record).
     fx.writer.write_partition(
-        "ref_dividend",
+        "corp_dividend_events",
         pl.DataFrame(
             {
                 "instrument_id": [100001, 100001, 100001],
-                "ts_code": ["601899.SH"] * 3,
+                "ticker": ["601899.SH"] * 3,
                 "ann_date": [date(2026, 5, 1), date(2026, 5, 2), date(2026, 5, 20)],
                 "imp_ann_date": [date(2026, 5, 1), date(2026, 5, 2), date(2026, 5, 20)],
                 "record_date": [date(2026, 5, 5), date(2026, 5, 10), date(2026, 5, 19)],
                 "ex_date": [date(2026, 5, 6), date(2026, 5, 11), date(2026, 5, 21)],
                 "pay_date": [date(2026, 5, 7), date(2026, 5, 12), date(2026, 5, 22)],
-                "cash_div_tax": [0.0, 0.0, 1.0],
-                "stk_div": [0.3, 0.0, 0.0],
-                "stk_bo_rate": [0.0, 0.0, 0.0],
-                "stk_co_rate": [0.3, 0.0, 0.0],
-                "div_proc": ["实施", "实施", "实施"],
+                "cash_div_per_share_pretax": [0.0, 0.0, 1.0],
+                "stock_div_per_share": [0.3, 0.0, 0.0],
+                "bonus_share_ratio": [0.0, 0.0, 0.0],
+                "transfer_share_ratio": [0.3, 0.0, 0.0],
+                "stage": ["实施", "实施", "实施"],
             }
         ),
     )
@@ -927,23 +927,23 @@ def test_dividends_transfer_only_etf_zero_and_invalid_rows(tmp_path: Path) -> No
             {"instrument_id": 100001, "ex_date": None},
             asset_class="stock",
             window=(date(2026, 5, 1), date(2026, 5, 25)),
-            version_id="lake-v2:ref_dividend:gen-1",
+            version_id="lake-v2:corp_dividend_events:gen-1",
         )
         is None
     )
 
     # ETF cash dividend path.
     fx.writer.write_partition(
-        "etf_dividend",
+        "etf_dividend_events",
         pl.DataFrame(
             {
                 "instrument_id": [200001],
-                "ts_code": ["510300.SH"],
+                "ticker": ["510300.SH"],
                 "ann_date": [date(2026, 5, 1)],
                 "record_date": [date(2026, 5, 5)],
                 "ex_date": [date(2026, 5, 6)],
                 "pay_date": [date(2026, 5, 8)],
-                "div_cash": [0.05],
+                "cash_div_per_unit": [0.05],
             }
         ),
     )
@@ -1089,11 +1089,11 @@ def test_provider_empty_carry_index_instruments_factor_and_snapshots(
     ).is_empty()
 
     fx.writer.write_partition(
-        "ref_industry_member",
+        "ref_industry_membership_intervals",
         pl.DataFrame(
             {
                 "instrument_id": [100001, 100001],
-                "ts_code": ["600001.SH", "600001.SH"],
+                "ticker": ["600001.SH", "600001.SH"],
                 "industry_code": ["IND_OLD", "IND_NEW"],
                 "industry_name": ["Old Sector", "New Sector"],
                 "effective_from": [date(2025, 1, 1), date(2026, 5, 1)],
@@ -1165,7 +1165,7 @@ def test_provider_carry_bar_and_etf_adj_edges(tmp_path: Path) -> None:
             {
                 "instrument_id": [100001],
                 "trade_date": [date(2026, 5, 4)],
-                "ts_code": ["600001.SH"],
+                "ticker": ["600001.SH"],
                 "close": [10.0],
             }
         ),
@@ -1309,9 +1309,9 @@ def test_provider_carry_bar_and_etf_adj_edges(tmp_path: Path) -> None:
             {
                 "instrument_id": [200001, 200001],
                 "trade_date": [date(2026, 5, 4), date(2026, 5, 5)],
-                "ts_code": ["510300.SH", "510300.SH"],
+                "ticker": ["510300.SH", "510300.SH"],
                 "close": [4.0, 2.0],
-                "fund_adj": [1.0, 2.0],
+                "adj_factor": [1.0, 2.0],
             }
         ),
     )

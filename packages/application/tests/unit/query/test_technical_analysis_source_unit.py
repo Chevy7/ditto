@@ -31,9 +31,9 @@ def _pit_context(cutoff: datetime) -> PITQueryContext:
         publication_cutoff=cutoff,
         source_snapshots=(
             DatasetSnapshot(
-                dataset_id="equity_daily",
+                dataset_id="eq_bars_daily",
                 dataset_version="lake-v2",
-                source_snapshot_ids=("lake-v2:equity_daily:gen-1",),
+                source_snapshot_ids=("lake-v2:eq_bars_daily:gen-1",),
                 created_at=cutoff,
             ),
         ),
@@ -81,7 +81,7 @@ def test_source_reads_only_exact_instrument_and_pit_visible_rows(
     assert bars[0].close == pytest.approx(10.2)
     assert bars[0].adjustment_factor == pytest.approx(1.5)
     assert bars[0].suspended is False
-    assert bars[0].source_snapshot_id.startswith("lake-v2:equity_daily:gen-")
+    assert bars[0].source_snapshot_id.startswith("lake-v2:eq_bars_daily:gen-")
 
 
 @pytest.mark.pit
@@ -98,7 +98,7 @@ def test_source_routes_etf_instruments_and_respects_pre_open_cutoff(
                 "instrument_id": [2_000_001, 2_000_001],
                 "trade_date": [date(2026, 9, 1), date(2026, 9, 2)],
                 "close": [4.10, 99.0],
-                "fund_adj": [1.25, 1.25],
+                "adj_factor": [1.25, 1.25],
             }
         ),
     )

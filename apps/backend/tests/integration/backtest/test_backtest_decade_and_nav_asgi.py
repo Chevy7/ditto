@@ -871,7 +871,7 @@ def _seed_nav_benchmark_runs(
 
     seeded = (
         LakePartitionReader(env.state / "lake")
-        .read_dataset("etf_daily")
+        .read_dataset("etf_bars_nav_daily")
         .with_columns(pl.col("trade_date").cast(pl.String))
     )
     frames = {

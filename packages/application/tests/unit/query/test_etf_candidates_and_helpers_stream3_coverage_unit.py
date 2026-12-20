@@ -240,10 +240,10 @@ def test_lake_helpers_clocks_dq_nav_limits_dates_and_fallback(tmp_path: Path) ->
     assert get_instrument_master(fx.store, 1_000_001) is not None
     assert len(load_instrument_master(fx.store, instrument_ids=[1_000_001])) == 1
 
-    assert resolve_default_clock(fx.store, ("equity_daily",), clock=None) is None
+    assert resolve_default_clock(fx.store, ("eq_bars_daily",), clock=None) is None
     assert (
         resolve_latest_watermark_clock(
-            fx.store, ("equity_daily", "etf_daily"), clock=None
+            fx.store, ("eq_bars_daily", "etf_bars_nav_daily"), clock=None
         )
         is None
     )
@@ -260,19 +260,22 @@ def test_lake_helpers_clocks_dq_nav_limits_dates_and_fallback(tmp_path: Path) ->
         ),
     )
     assert resolve_default_clock(
-        fx.store, ("missing_ds", "equity_daily"), clock=None
+        fx.store, ("missing_ds", "eq_bars_daily"), clock=None
     ) == QueryClock.post_close(d1)
     assert resolve_latest_watermark_clock(
-        fx.store, ("equity_daily", "etf_daily", "missing_ds"), clock=None
+        fx.store, ("eq_bars_daily", "etf_bars_nav_daily", "missing_ds"), clock=None
     ) == QueryClock.post_close(d2)
     explicit = QueryClock.pre_open(d2)
     assert (
-        resolve_latest_watermark_clock(fx.store, ("equity_daily",), clock=explicit)
+        resolve_latest_watermark_clock(fx.store, ("eq_bars_daily",), clock=explicit)
         == explicit
     )
 
     fallback_df = query_recent_with_fallback(
-        fx.lake_query, "equity_daily", clock=QueryClock.post_close(d2), lookback_days=10
+        fx.lake_query,
+        "eq_bars_daily",
+        clock=QueryClock.post_close(d2),
+        lookback_days=10,
     )
     assert fallback_df.height == 1
 
@@ -499,7 +502,7 @@ def test_etf_candidates_validation_corrupt_parquet_and_lake_bars(
         empty_bars = query.list_candidates(
             asof="2026-05-20",
             cutoff="2026-05-21T08:00:00Z",
-            source_snapshot_id="lake-v2:etf_daily:gen-1",
+            source_snapshot_id="lake-v2:etf_bars_nav_daily:gen-1",
             search="510300",
         )
         assert [c.ticker for c in empty_bars] == ["510300"]
@@ -510,12 +513,12 @@ def test_etf_candidates_validation_corrupt_parquet_and_lake_bars(
         bar_rows: list[dict[str, object]] = [
             {
                 "instrument_id": 2_000_001,
-                "ts_code": "510300.SH",
+                "ticker": "510300.SH",
                 "trade_date": d,
                 "close": 4.2,
                 "amount": 500_000.0,
                 "unit_nav": 4.18,
-                "fund_share": 1_000_000.0,
+                "fund_shares": 1_000_000.0,
                 "share_as_of_date": d,
                 "nav_as_of_date": d,
                 "nav_available_date": d,
@@ -525,12 +528,12 @@ def test_etf_candidates_validation_corrupt_parquet_and_lake_bars(
         bar_rows.append(
             {
                 "instrument_id": 2_000_002,
-                "ts_code": "510500.SH",
+                "ticker": "510500.SH",
                 "trade_date": days_20[-1],
                 "close": 5.5,
                 "amount": 200_000.0,
                 "unit_nav": None,
-                "fund_share": None,
+                "fund_shares": None,
                 "share_as_of_date": None,
                 "nav_as_of_date": None,
                 "nav_available_date": None,
@@ -539,7 +542,7 @@ def test_etf_candidates_validation_corrupt_parquet_and_lake_bars(
         write_etf_bars(fx.writer, pl.DataFrame(bar_rows))
         snaps = query.snapshots(cutoff="2026-05-21T08:00:00Z")
         assert snaps
-        assert snaps[0].startswith("lake-v2:etf_daily:gen-")
+        assert snaps[0].startswith("lake-v2:etf_bars_nav_daily:gen-")
 
         lake_cands = query.list_candidates(
             asof="2026-05-20",
