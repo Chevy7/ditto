@@ -22,6 +22,7 @@ from ditto_application.queries.signals import (
     SignalsQueryFacade,
     Size1RQueryRequest,
 )
+from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Query, status
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
@@ -42,9 +43,9 @@ def _raise_signals_error(exc: Exception) -> Never:
     if isinstance(exc, AppNotFoundError):
         raise NotFoundError(str(exc)) from exc
     code = (
-        str(exc.details.get("code", "SIGNALS_V2_INVALID"))
+        str(exc.details.get("code", "SIGNALS_INVALID"))
         if isinstance(exc, (AppQueryError, AppCommandError))
-        else "SIGNALS_V2_INVALID"
+        else "SIGNALS_INVALID"
     )
     raise UnprocessableEntityError(str(exc), error_code=code) from exc
 
@@ -58,11 +59,13 @@ def _raise_signals_error(exc: Exception) -> Never:
 async def get_today_signals(
     signal_date: Annotated[date, Query(description="信号生成交易日 (YYYY-MM-DD)")],
     query: Annotated[SignalsQueryFacade, FromComponent()],
+    phase: Annotated[QueryPhase, Query(description="日内时相")] = "POST_CLOSE",
     manual_account_id: Annotated[str | None, Query(min_length=1)] = None,
     paper_account_id: Annotated[str | None, Query(min_length=1)] = None,
     strategy_id: Annotated[str | None, Query(min_length=1)] = None,
 ) -> APIResponse[TodaySignalsResponse]:
     """Return Active strategy target signals vs Paper/Manual holdings & minefields."""
+    del phase
     try:
         view = await asyncio.to_thread(
             query.get_today_signals,
@@ -166,7 +169,7 @@ async def list_signal_vetoes(
     if start_date is not None and end_date is not None and end_date < start_date:
         raise UnprocessableEntityError(
             "end_date cannot precede start_date",
-            error_code="SIGNALS_V2_INVALID",
+            error_code="SIGNALS_INVALID",
         )
     try:
         rows = await asyncio.to_thread(
@@ -180,7 +183,8 @@ async def list_signal_vetoes(
     except (AppError, ValueError) as exc:
         _raise_signals_error(exc)
     return APIResponse(
+        read_semantics="latest_available",
         data=SignalVetoListResponse(
             vetoes=tuple(SignalVetoResponse.model_validate(r) for r in rows)
-        )
+        ),
     )

@@ -238,8 +238,9 @@ export interface ManualAccountHistory {
 export interface ManualHistoryQueryIdentity {
 	readonly start_date: string;
 	readonly end_date: string;
-	readonly knowledge_cutoff: string;
-	readonly publication_cutoff: string;
+	readonly phase?: "PRE_OPEN" | "POST_CLOSE";
+	readonly knowledge_cutoff?: string;
+	readonly publication_cutoff?: string;
 	readonly data_version_ids: readonly string[];
 	readonly ledger_event_count: number;
 	readonly ledger_hash: string;
@@ -462,7 +463,9 @@ export interface PaperMarketSnapshotRequest {
 	observed_at: string;
 	open: number;
 	prev_close: number;
-	publication_cutoff: string;
+	as_of_date?: string;
+	phase?: "PRE_OPEN" | "POST_CLOSE";
+	publication_cutoff?: string;
 	source: string;
 	source_snapshot_id: string;
 	volume: number;

@@ -1,7 +1,9 @@
 """Tests for common models in models/common.py."""
 
+from datetime import UTC, datetime
+
 import pytest
-from ditto_apps.models.common import ErrorResponse
+from ditto_apps.models.common import ErrorResponse, ValidationFieldError
 
 
 @pytest.mark.unit
@@ -10,13 +12,20 @@ class TestErrorResponse:
 
     def test_error_response_creation_with_all_fields(self):
         """Test ErrorResponse creation with all fields provided."""
+        ts = datetime(2026, 12, 21, 0, 0, 0, tzinfo=UTC)
         response = ErrorResponse(
             status_code=400,
             error="BadRequest",
             detail="Invalid input",
             error_code="ERR_001",
             request_id="req-123",
-            timestamp=1234567890.0,
+            trace_id="trace-456",
+            errors=[
+                ValidationFieldError(
+                    pointer="#/field", code="INVALID_VALUE", detail="bad"
+                )
+            ],
+            timestamp=ts,
         )
 
         assert response.status_code == 400
@@ -24,21 +33,24 @@ class TestErrorResponse:
         assert response.detail == "Invalid input"
         assert response.error_code == "ERR_001"
         assert response.request_id == "req-123"
-        assert response.timestamp == 1234567890.0
+        assert response.trace_id == "trace-456"
+        assert response.timestamp == ts
 
     def test_error_response_creation_with_required_fields_only(self):
         """Test ErrorResponse creation with only required fields."""
         response = ErrorResponse(
             status_code=500,
             error="InternalError",
+            error_code="INTERNAL_ERROR",
+            detail="Internal error",
         )
 
         assert response.status_code == 500
         assert response.error == "InternalError"
-        assert response.detail is None
-        assert response.error_code is None
+        assert response.detail == "Internal error"
+        assert response.error_code == "INTERNAL_ERROR"
         assert response.request_id is None
-        assert response.timestamp is None
+        assert isinstance(response.timestamp, datetime)
 
     def test_error_response_model_dump(self):
         """Test ErrorResponse model_dump for JSON serialization."""
@@ -56,13 +68,14 @@ class TestErrorResponse:
         assert data["detail"] == "Invalid request parameters"
         assert data["error_code"] == "VAL_001"
         assert "request_id" not in data or data["request_id"] is None
-        assert "timestamp" not in data or data["timestamp"] is None
+        assert isinstance(data["timestamp"], datetime)
 
     def test_error_response_model_dump_exclude_none(self):
         """Test ErrorResponse model_dump with exclude_none."""
         response = ErrorResponse(
             status_code=404,
             error="NotFound",
+            error_code="NOT_FOUND",
             detail="Resource not found",
         )
 
@@ -70,16 +83,18 @@ class TestErrorResponse:
 
         assert data["status_code"] == 404
         assert data["error"] == "NotFound"
+        assert data["error_code"] == "NOT_FOUND"
         assert data["detail"] == "Resource not found"
-        assert "error_code" not in data
         assert "request_id" not in data
-        assert "timestamp" not in data
+        assert "details" not in data
 
     def test_error_response_is_mutable(self):
         """Test that ErrorResponse fields are mutable (Pydantic BaseModel default)."""
         response = ErrorResponse(
             status_code=400,
             error="BadRequest",
+            error_code="BAD_REQUEST",
+            detail="Initial detail",
         )
 
         # API response models should be mutable for flexibility

@@ -34,7 +34,7 @@ from ditto_apps.models.review_cockpit import (
     TagExpectancyRowResponse,
 )
 
-router = APIRouter(prefix="/portfolio/review", tags=["portfolio"])
+router = APIRouter(prefix="/portfolio/reviews", tags=["portfolio"])
 
 
 def _raise_review_error(exc: Exception) -> Never:

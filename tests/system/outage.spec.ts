@@ -42,10 +42,10 @@ test("production Web fails closed while the real API is offline", async ({
 	// Assert the exact diagnostic and endpoint; do not suppress unrelated console errors.
 	expect(networkDiagnostics).toEqual([{
 		text: "Failed to load resource: net::ERR_CONNECTION_REFUSED",
-		url: `${apiOrigin}/api/v1/status`,
+		url: `${apiOrigin}/api/v1/system/status`,
 	}]);
 	expect(failedRequests).toEqual([{
-		url: `${apiOrigin}/api/v1/status`,
+		url: `${apiOrigin}/api/v1/system/status`,
 		error: "net::ERR_CONNECTION_REFUSED",
 	}]);
 	await expectNoSeriousA11yBothThemes(page);

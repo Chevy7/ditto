@@ -7,7 +7,7 @@ describe("current MarketContext workflow", () => {
 	it("propagates PIT cutoffs and lets the server resolve the observed snapshot set", async () => {
 		let requestedUrl = "";
 		server.use(
-			http.get("/api/v1/market/context", ({ request }) => {
+			http.get("/api/v1/markets/context", ({ request }) => {
 				requestedUrl = request.url;
 				return HttpResponse.json({ data: { status: "ready" } });
 			}),
@@ -17,8 +17,7 @@ describe("current MarketContext workflow", () => {
 
 		const query = new URL(requestedUrl).searchParams;
 		expect(query.getAll("source_snapshot_id")).toEqual([]);
-		expect(query.get("as_of")).toBe("2026-08-31T09:00:00Z");
-		expect(query.get("knowledge_cutoff")).toBe("2026-08-31T09:00:00Z");
-		expect(query.get("publication_cutoff")).toBe("2026-08-31T09:00:00Z");
+		expect(query.get("as_of_date")).toBe("2026-08-31");
+		expect(query.get("phase")).toBe("POST_CLOSE");
 	});
 });

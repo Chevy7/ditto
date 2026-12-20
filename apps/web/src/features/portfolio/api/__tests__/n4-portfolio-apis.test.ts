@@ -37,7 +37,7 @@ describe("Stage N4 Portfolio APIs & MSW Handlers", () => {
 	it("supports consolidated ALL_MANUAL queries on manual accounts, ledger, and history", async () => {
 		const seenUrls: string[] = [];
 		server.use(
-			http.get("/api/v1/manual/accounts", ({ request }) => {
+			http.get("/api/v1/portfolio/accounts", ({ request }) => {
 				seenUrls.push(request.url);
 				const sp = new URL(request.url).searchParams;
 				const include = sp.get("include_consolidated") === "true";
@@ -67,7 +67,7 @@ describe("Stage N4 Portfolio APIs & MSW Handlers", () => {
 					},
 				});
 			}),
-			http.get("/api/v1/manual/accounts/:accountId/history", ({ request, params }) => {
+			http.get("/api/v1/portfolio/accounts/:accountId/history", ({ request, params }) => {
 				seenUrls.push(request.url);
 				return HttpResponse.json({
 					data: {
@@ -253,62 +253,59 @@ describe("Stage N4 Portfolio APIs & MSW Handlers", () => {
 	it("supports pluggable statement import preview and extended importManualStatement with base64/parser_format/merge_same_order", async () => {
 		const seenPayloads: unknown[] = [];
 		server.use(
-			http.post(
-				"/api/v1/portfolio/manual-accounts/:accountId/import-statement/preview",
-				async ({ request, params }) => {
-					const body = (await request.json()) as Record<string, unknown>;
-					seenPayloads.push(body);
-					if (params["accountId"] === "ALL_MANUAL") {
-						return HttpResponse.json(
-							{ detail: "ALL_MANUAL is read-only", error_code: "CONSOLIDATED_ACCOUNT_READ_ONLY" },
-							{ status: 422 },
-						);
-					}
-					return HttpResponse.json({
-						data: {
-							account_id: String(params["accountId"]),
-							parser_format_used: body["parser_format"] === "ditto_csv" ? "ditto_csv" : "tonghuashun",
-							detected_encoding: body["content_base64"] ? "gb18030" : "utf-8",
-							delimiter: "\t",
-							total_rows: 3,
-							merged_order_groups: body["merge_same_order"] ? 1 : 0,
-							new_count: 2,
-							duplicate_count: 1,
-							conflict_count: 0,
-							failed_count: 0,
-							can_commit: true,
-							before_cash_available: "80885.00",
-							after_cash_available: "75575.00",
-							cash_delta: "-5310.00",
-							warnings: ["检测到 1 笔重复业务指纹将自动跳过"],
-							errors: [],
-							items: [
-								{
-									row_numbers: [2, 3],
-									event_type: "buy",
-									trade_date: "2026-10-14",
-									executed_at: "09:35:00",
-									instrument_id: 1000001,
-									raw_symbol: "600519",
-									raw_security_name: "贵州茅台",
-									raw_operation: "证券买入",
-									quantity: "500",
-									price: "10.60",
-									gross_amount: "5300.00",
-									fees: "10.00",
-									tax: "0.00",
-									order_id: "HT8801",
-									merged_fill_count: 2,
-									business_fingerprint: "ths:buy:600519:HT8801:500",
-									idempotency_key: "stmt:ths:buy:600519:HT8801:500",
-									status: "new",
-									warnings: [],
-								},
-							],
-						},
-					});
-				},
-			),
+			http.post("/api/v1/portfolio/accounts/:accountId/statement-imports/preview", async ({ request, params }) => {
+				const body = (await request.json()) as Record<string, unknown>;
+				seenPayloads.push(body);
+				if (params["accountId"] === "ALL_MANUAL") {
+					return HttpResponse.json(
+						{ detail: "ALL_MANUAL is read-only", error_code: "CONSOLIDATED_ACCOUNT_READ_ONLY" },
+						{ status: 422 },
+					);
+				}
+				return HttpResponse.json({
+					data: {
+						account_id: String(params["accountId"]),
+						parser_format_used: body["parser_format"] === "ditto_csv" ? "ditto_csv" : "tonghuashun",
+						detected_encoding: body["content_base64"] ? "gb18030" : "utf-8",
+						delimiter: "\t",
+						total_rows: 3,
+						merged_order_groups: body["merge_same_order"] ? 1 : 0,
+						new_count: 2,
+						duplicate_count: 1,
+						conflict_count: 0,
+						failed_count: 0,
+						can_commit: true,
+						before_cash_available: "80885.00",
+						after_cash_available: "75575.00",
+						cash_delta: "-5310.00",
+						warnings: ["检测到 1 笔重复业务指纹将自动跳过"],
+						errors: [],
+						items: [
+							{
+								row_numbers: [2, 3],
+								event_type: "buy",
+								trade_date: "2026-10-14",
+								executed_at: "09:35:00",
+								instrument_id: 1000001,
+								raw_symbol: "600519",
+								raw_security_name: "贵州茅台",
+								raw_operation: "证券买入",
+								quantity: "500",
+								price: "10.60",
+								gross_amount: "5300.00",
+								fees: "10.00",
+								tax: "0.00",
+								order_id: "HT8801",
+								merged_fill_count: 2,
+								business_fingerprint: "ths:buy:600519:HT8801:500",
+								idempotency_key: "stmt:ths:buy:600519:HT8801:500",
+								status: "new",
+								warnings: [],
+							},
+						],
+					},
+				});
+			}),
 		);
 
 		const previewDefault = await previewManualStatementImport("manual-a", {

@@ -334,7 +334,7 @@ describe("RiskPage Stage N4 SOTA — ALL_MANUAL, 120d Correlation, 10% ADV DTL &
 
 		// Edit custom draft inputs (window, instrument autocomplete, side, amount) & handle insufficient_history response
 		server.use(
-			http.get("/api/v1/metadata/instruments", () =>
+			http.get("/api/v1/instruments", () =>
 				HttpResponse.json({
 					data: [
 						{

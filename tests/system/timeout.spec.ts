@@ -9,7 +9,7 @@ test("production Web fails closed when a real TCP peer never responds", async ({
 }) => {
 	if (!apiOrigin) throw new Error("DITTO_SYSTEM_API_ORIGIN is required");
 	await expect(
-		request.get(`${apiOrigin}/api/v1/status`, { timeout: 250 }),
+		request.get(`${apiOrigin}/api/v1/system/status`, { timeout: 250 }),
 	).rejects.toThrow();
 
 	const reportedErrors: string[] = [];

@@ -186,9 +186,8 @@ async def test_disclosure_routes_read_real_lake_storage(tmp_path: Path) -> None:
             transport=ASGITransport(app=app), base_url="http://test"
         ) as client:
             indicators = await client.get(
-                "/api/v1/fundamental/indicators",
+                "/api/v1/instruments/1/fundamentals",
                 params={
-                    "instrument_id": 1,
                     "start_date": "2025-01-01",
                     "end_date": "2026-04-01",
                     "allow_experimental_data": True,
@@ -209,9 +208,8 @@ async def test_disclosure_routes_require_experimental(tmp_path: Path) -> None:
             transport=ASGITransport(app=app), base_url="http://test"
         ) as client:
             resp = await client.get(
-                "/api/v1/fundamental/indicators",
+                "/api/v1/instruments/1/fundamentals",
                 params={
-                    "instrument_id": 1,
                     "start_date": "2025-01-01",
                     "end_date": "2026-12-31",
                 },
@@ -232,9 +230,8 @@ async def test_disclosure_window_and_future_asof_rejected(tmp_path: Path) -> Non
             transport=ASGITransport(app=app), base_url="http://test"
         ) as client:
             inverted = await client.get(
-                "/api/v1/fundamental/indicators",
+                "/api/v1/instruments/1/fundamentals",
                 params={
-                    "instrument_id": 1,
                     "start_date": "2026-12-31",
                     "end_date": "2026-01-01",
                     "allow_experimental_data": True,
@@ -243,9 +240,8 @@ async def test_disclosure_window_and_future_asof_rejected(tmp_path: Path) -> Non
             assert inverted.status_code == 400, inverted.text
 
             future = await client.get(
-                "/api/v1/fundamental/indicators",
+                "/api/v1/instruments/1/fundamentals",
                 params={
-                    "instrument_id": 1,
                     "start_date": "2025-01-01",
                     "end_date": "2025-12-31",
                     "as_of_date": "2099-01-01",
@@ -270,7 +266,6 @@ async def test_indicator_route_reads_a_disclosure_from_its_announcement(
             transport=ASGITransport(app=app), base_url="http://test"
         ) as client:
             params = {
-                "instrument_id": "1",
                 "start_date": "2026-07-01",
                 "end_date": "2026-12-31",
                 "allow_experimental_data": "true",
@@ -278,7 +273,7 @@ async def test_indicator_route_reads_a_disclosure_from_its_announcement(
             # T1.8: f_ann_date=2026-10-30 (Fri) becomes visible at PRE_OPEN(2026-11-02).
             for as_of in ("2026-11-02", "2026-11-26", "2026-12-02"):
                 response = await client.get(
-                    "/api/v1/fundamental/indicators",
+                    "/api/v1/instruments/1/fundamentals",
                     params=params | {"as_of_date": as_of},
                 )
                 assert response.status_code == 200, response.text
@@ -290,7 +285,7 @@ async def test_indicator_route_reads_a_disclosure_from_its_announcement(
 
             for unknown in ("2026-10-28", "2026-10-29", "2026-10-30", "2026-10-31"):
                 missing = await client.get(
-                    "/api/v1/fundamental/indicators",
+                    "/api/v1/instruments/1/fundamentals",
                     params=params | {"as_of_date": unknown},
                 )
                 assert missing.status_code == 400, missing.text

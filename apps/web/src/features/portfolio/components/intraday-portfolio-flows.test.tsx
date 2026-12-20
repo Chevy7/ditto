@@ -159,7 +159,7 @@ describe("Intraday Portfolio Flows (Signals pre-open/depth/executed_at & Review 
 					},
 				});
 			}),
-			http.post("/api/v1/manual/accounts/:accountId/events", async ({ request }) => {
+			http.post("/api/v1/portfolio/accounts/:accountId/events", async ({ request }) => {
 				postedFills.push((await request.json()) as Record<string, unknown>);
 				return HttpResponse.json(
 					{ data: { account: { account_id: "manual-a" }, event: { event_id: "evt-tca-1" }, status: "created" } },
@@ -210,11 +210,11 @@ describe("Intraday Portfolio Flows (Signals pre-open/depth/executed_at & Review 
 
 		const liveCalls: string[] = [];
 		server.use(
-			http.post("/api/v1/market/live/quotes", () => {
+			http.post("/api/v1/markets/live/quotes", () => {
 				liveCalls.push("quotes");
 				return HttpResponse.json({ data: { items: [] } });
 			}),
-			http.post("/api/v1/market/live/microstructure", () => {
+			http.post("/api/v1/markets/live/microstructure", () => {
 				liveCalls.push("microstructure");
 				return HttpResponse.json({ data: { items: [] } });
 			}),
@@ -229,7 +229,7 @@ describe("Intraday Portfolio Flows (Signals pre-open/depth/executed_at & Review 
 
 	it("ReviewCockpitPage renders lazy IntradayTcaCard and opens minute replay drawer anchored to executed_at", async () => {
 		server.use(
-			http.get("/api/v1/portfolio/review/trades", () =>
+			http.get("/api/v1/portfolio/reviews/trades", () =>
 				HttpResponse.json({
 					data: {
 						account_id: "manual-a",

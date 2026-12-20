@@ -21,23 +21,23 @@ def test_openapi_has_no_ambiguous_trade_broker_or_parallel_manual_routes() -> No
         & paths
     )
     assert {
-        "/api/v1/manual/accounts",
-        "/api/v1/manual/accounts/{account_id}/ledger",
-        "/api/v1/manual/accounts/{account_id}/events",
-        "/api/v1/manual/accounts/{account_id}/corrections",
-        "/api/v1/manual/accounts/{account_id}/reversals",
+        "/api/v1/portfolio/accounts",
+        "/api/v1/portfolio/accounts/{account_id}/ledger",
+        "/api/v1/portfolio/accounts/{account_id}/events",
+        "/api/v1/portfolio/accounts/{account_id}/corrections",
+        "/api/v1/portfolio/accounts/{account_id}/reversals",
     } <= paths
 
 
-def test_manual_route_operations_are_labeled_manual() -> None:
+def test_manual_route_operations_are_labeled_portfolio() -> None:
     schema = app.openapi()
     operations = [
         operation
         for path, path_item in schema["paths"].items()
-        if path.startswith("/api/v1/manual")
+        if path.startswith("/api/v1/portfolio/accounts")
         for operation in path_item.values()
         if isinstance(operation, dict) and "operationId" in operation
     ]
 
     assert operations
-    assert all(operation["tags"] == ["manual"] for operation in operations)
+    assert all(operation["tags"] == ["portfolio"] for operation in operations)

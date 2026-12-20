@@ -44,7 +44,7 @@ export function listBlindReplaySessions(
 	const query: { account_id?: string; instrument_id?: number } = {};
 	if (params?.accountId) query.account_id = params.accountId;
 	if (params?.instrumentId !== undefined) query.instrument_id = params.instrumentId;
-	return apiClient.get("/api/v1/portfolio/review/blind-replay/sessions", {
+	return apiClient.get("/api/v1/portfolio/reviews/blind-replay/sessions", {
 		...(Object.keys(query).length > 0 ? { params: { query } } : {}),
 		...(signal ? { signal } : {}),
 	});
@@ -54,7 +54,7 @@ export function createBlindReplaySession(
 	body: CreateBlindReplaySessionRequest,
 	signal?: AbortSignal,
 ): Promise<BlindReplaySessionDetailResponse> {
-	return apiClient.post("/api/v1/portfolio/review/blind-replay/sessions", {
+	return apiClient.post("/api/v1/portfolio/reviews/blind-replay/sessions", {
 		body,
 		...(signal ? { signal } : {}),
 	});
@@ -65,7 +65,7 @@ export function stepBlindReplaySession(
 	body: StepBlindReplayRequest,
 	signal?: AbortSignal,
 ): Promise<BlindReplaySessionDetailResponse> {
-	return apiClient.post("/api/v1/portfolio/review/blind-replay/sessions/{session_id}/step", {
+	return apiClient.post("/api/v1/portfolio/reviews/blind-replay/sessions/{session_id}/step", {
 		params: { path: { session_id: sessionId } },
 		body,
 		...(signal ? { signal } : {}),
@@ -77,7 +77,7 @@ export function lockBlindReplaySession(
 	body: LockBlindReplayRequest,
 	signal?: AbortSignal,
 ): Promise<BlindReplaySessionDetailResponse> {
-	return apiClient.post("/api/v1/portfolio/review/blind-replay/sessions/{session_id}/lock", {
+	return apiClient.post("/api/v1/portfolio/reviews/blind-replay/sessions/{session_id}/lock", {
 		params: { path: { session_id: sessionId } },
 		body,
 		...(signal ? { signal } : {}),
@@ -88,7 +88,7 @@ export function retryBlindReplaySession(
 	sessionId: string,
 	signal?: AbortSignal,
 ): Promise<BlindReplaySessionDetailResponse> {
-	return apiClient.post("/api/v1/portfolio/review/blind-replay/sessions/{session_id}/retry", {
+	return apiClient.post("/api/v1/portfolio/reviews/blind-replay/sessions/{session_id}/retry", {
 		params: { path: { session_id: sessionId } },
 		...(signal ? { signal } : {}),
 	});

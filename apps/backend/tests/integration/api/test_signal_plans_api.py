@@ -185,7 +185,7 @@ def test_openapi_mounts_all_12_n3a_operation_ids() -> None:
     plan_base = f"{base}/signal-plans/{{plan_id}}"
     expected = {
         "portfolio_signals_batch_simulate": f"{base}/signals/batch-simulate",
-        "portfolio_signals_veto_preview": f"{base}/signals/veto-preview",
+        "portfolio_signals_preview_veto": f"{base}/signals/veto/preview",
         "portfolio_list_signal_plans": f"{base}/signal-plans",
         "portfolio_upsert_signal_plan": f"{base}/signal-plans",
         "portfolio_confirm_signal_plan_leg": f"{plan_base}/confirm",
@@ -346,8 +346,8 @@ def test_signal_plan_http_book_two_legs_and_immutable_reversal_undo(
         )
 
         r_ledger = client.get(
-            "/api/v1/manual/accounts/manual-1/ledger",
-            params={"as_of": "2026-12-15"},
+            "/api/v1/portfolio/accounts/manual-1/ledger",
+            params={"as_of_date": "2026-12-15"},
         )
         assert r_ledger.status_code == 200
         assert r_ledger.json()["data"]["events"][-1]["event_type"] == "reversal"
@@ -452,7 +452,7 @@ def test_batch_simulate_and_veto_preview_http_endpoints(tmp_path: Path) -> None:
 
         # Veto preview not_in_batch -> batch_cash_delta == 0.0
         r_vp = client.post(
-            "/api/v1/portfolio/signals/veto-preview",
+            "/api/v1/portfolio/signals/veto/preview",
             json={
                 "mode": "not_in_batch",
                 "starting_cash": 200000.0,

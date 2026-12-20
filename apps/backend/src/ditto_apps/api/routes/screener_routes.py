@@ -32,7 +32,7 @@ from ditto_apps.api.routes._strategy_v3_mappers import (
     to_alpha_input,
     to_universe_input,
 )
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.common import APIResponse, DeleteReceipt
 from ditto_apps.models.strategy_v3 import (
     RunScreenerRequest,
     ScreenerChangeListResponse,
@@ -54,10 +54,10 @@ def _raise_screener_error(exc: Exception) -> Never:
     if isinstance(exc, AppNotFoundError):
         raise NotFoundError(str(exc)) from exc
     if isinstance(exc, AppConflictError):
-        raise ConflictError(str(exc), error_code="SCREENER_V2_CONFLICT") from exc
+        raise ConflictError(str(exc), error_code="SCREENER_CONFLICT") from exc
     raise UnprocessableEntityError(
         str(exc),
-        error_code="SCREENER_V2_INVALID",
+        error_code="SCREENER_INVALID",
     ) from exc
 
 
@@ -173,9 +173,10 @@ async def list_watched_screeners(
         service.list_watched_filters, enabled_only=enabled_only
     )
     return APIResponse(
+        read_semantics="latest_available",
         data=ScreenerWatchedListResponse(
             screeners=tuple(ScreenerSpecResponse.model_validate(s) for s in specs)
-        )
+        ),
     )
 
 
@@ -204,17 +205,19 @@ async def upsert_watched_screener(
 
 @router.delete(
     "/watched/{screener_id}",
-    response_model=APIResponse[bool],
+    response_model=APIResponse[DeleteReceipt],
     operation_id="markets_screener_delete_watched",
 )
 @inject
 async def delete_watched_screener(
     screener_id: str,
     service: Annotated[ScreenerService, FromComponent()],
-) -> APIResponse[bool]:
+) -> APIResponse[DeleteReceipt]:
     """Delete a daily post-close watched screener by id."""
     try:
         deleted = await asyncio.to_thread(service.delete_watched_filter, screener_id)
     except (AppError, ValueError) as exc:
         _raise_screener_error(exc)
-    return APIResponse(data=deleted)
+    if not deleted:
+        raise NotFoundError(f"Watched screener '{screener_id}' not found")
+    return APIResponse(data=DeleteReceipt(deleted_id=screener_id))

@@ -24,7 +24,7 @@ describe("ManualStatementImportPanel (Stage N4D Pluggable Tonghuashun & Ditto CS
 		const importPayloads: PreviewStatementImportRequest[] = [];
 
 		server.use(
-			http.post("/api/v1/portfolio/manual-accounts/manual-a/import-statement/preview", async ({ request }) => {
+			http.post("/api/v1/portfolio/accounts/manual-a/statement-imports/preview", async ({ request }) => {
 				const body = (await request.json()) as PreviewStatementImportRequest;
 				previewPayloads.push(body);
 				return HttpResponse.json({
@@ -92,7 +92,7 @@ describe("ManualStatementImportPanel (Stage N4D Pluggable Tonghuashun & Ditto CS
 					},
 				});
 			}),
-			http.post("/api/v1/manual/accounts/manual-a/import-csv", async ({ request }) => {
+			http.post("/api/v1/portfolio/accounts/manual-a/import-csv", async ({ request }) => {
 				const body = (await request.json()) as PreviewStatementImportRequest;
 				importPayloads.push(body);
 				return HttpResponse.json(
@@ -169,7 +169,7 @@ describe("ManualStatementImportPanel (Stage N4D Pluggable Tonghuashun & Ditto CS
 		const previewPayloads: PreviewStatementImportRequest[] = [];
 
 		server.use(
-			http.post("/api/v1/portfolio/manual-accounts/manual-a/import-statement/preview", async ({ request }) => {
+			http.post("/api/v1/portfolio/accounts/manual-a/statement-imports/preview", async ({ request }) => {
 				const body = (await request.json()) as PreviewStatementImportRequest;
 				previewPayloads.push(body);
 				return HttpResponse.json({
@@ -250,7 +250,7 @@ describe("ManualStatementImportPanel (Stage N4D Pluggable Tonghuashun & Ditto CS
 	it("surfaces preview and confirm API errors cleanly", async () => {
 		const user = userEvent.setup();
 		server.use(
-			http.post("/api/v1/portfolio/manual-accounts/manual-a/import-statement/preview", () =>
+			http.post("/api/v1/portfolio/accounts/manual-a/statement-imports/preview", () =>
 				HttpResponse.json({ detail: "unsupported broker layout" }, { status: 422 }),
 			),
 		);
@@ -263,7 +263,7 @@ describe("ManualStatementImportPanel (Stage N4D Pluggable Tonghuashun & Ditto CS
 
 		// Now let preview succeed with 0 new rows (all duplicates) and fail confirm import
 		server.use(
-			http.post("/api/v1/portfolio/manual-accounts/manual-a/import-statement/preview", () =>
+			http.post("/api/v1/portfolio/accounts/manual-a/statement-imports/preview", () =>
 				HttpResponse.json({
 					data: {
 						account_id: "manual-a",
@@ -308,7 +308,7 @@ describe("ManualStatementImportPanel (Stage N4D Pluggable Tonghuashun & Ditto CS
 					},
 				}),
 			),
-			http.post("/api/v1/manual/accounts/manual-a/import-csv", () =>
+			http.post("/api/v1/portfolio/accounts/manual-a/import-csv", () =>
 				HttpResponse.json({ detail: "ledger write failed" }, { status: 500 }),
 			),
 		);

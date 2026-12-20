@@ -101,7 +101,7 @@ describe("Phase 3 portfolio API adapters (signals-v2, review-cockpit, risk-v2)",
 	it("covers all query branches of review-cockpit endpoints and query keys", async () => {
 		const seenUrls: string[] = [];
 		server.use(
-			http.get("/api/v1/portfolio/review/cockpit", ({ request }) => {
+			http.get("/api/v1/portfolio/reviews/cockpit", ({ request }) => {
 				seenUrls.push(request.url);
 				return HttpResponse.json({
 					data: {
@@ -167,7 +167,7 @@ describe("Phase 3 portfolio API adapters (signals-v2, review-cockpit, risk-v2)",
 					},
 				});
 			}),
-			http.get("/api/v1/portfolio/review/trades", ({ request }) => {
+			http.get("/api/v1/portfolio/reviews/trades", ({ request }) => {
 				seenUrls.push(request.url);
 				return HttpResponse.json({
 					data: {

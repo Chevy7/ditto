@@ -54,7 +54,7 @@ function postWatchlistBatch(
 		readonly phase?: QueryClockPhase | undefined;
 	},
 ): Promise<WatchlistQuotesResult> {
-	return apiClient.post("/api/v1/market/watchlist-quotes", {
+	return apiClient.post("/api/v1/markets/watchlist/quotes", {
 		body: {
 			instrument_ids: [...instrumentIds],
 			mode,

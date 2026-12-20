@@ -21,6 +21,7 @@ from ditto_application.processes.strategy.portfolio_service import (
     StrategyPortfolioService,
     UpdateStrategyPortfolioInput,
 )
+from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Path, Query, status
 
 from ditto_apps.api.errors import (
@@ -28,10 +29,9 @@ from ditto_apps.api.errors import (
     NotFoundError,
     UnprocessableEntityError,
 )
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.common import APIResponse, DeleteReceipt
 from ditto_apps.models.strategy_portfolios import (
     CreateStrategyPortfolioRequest,
-    DeleteStrategyPortfolioResponse,
     GenerateNettedSignalsRequest,
     JointCashSimulationResponse,
     PortfolioMemberRequest,
@@ -43,7 +43,7 @@ from ditto_apps.models.strategy_portfolios import (
     UpdateStrategyPortfolioRequest,
 )
 
-router = APIRouter(prefix="/strategies/v3/portfolios", tags=["strategies"])
+router = APIRouter(prefix="/strategy-portfolios", tags=["strategy-portfolios"])
 
 
 def _raise_portfolio_error(exc: Exception) -> Never:
@@ -92,9 +92,10 @@ async def list_strategy_portfolios(
     """List multi-strategy portfolios optionally filtered by lifecycle status."""
     views = await asyncio.to_thread(service.list_portfolios, status=portfolio_status)
     return APIResponse(
+        read_semantics="latest_available",
         data=StrategyPortfolioListResponse(
             portfolios=tuple(StrategyPortfolioResponse.model_validate(v) for v in views)
-        )
+        ),
     )
 
 
@@ -123,7 +124,10 @@ async def create_strategy_portfolio(
         )
     except AppError as exc:
         _raise_portfolio_error(exc)
-    return APIResponse(data=StrategyPortfolioResponse.model_validate(view))
+    return APIResponse(
+        data=StrategyPortfolioResponse.model_validate(view),
+        read_semantics="latest_available",
+    )
 
 
 @router.get(
@@ -141,7 +145,10 @@ async def get_strategy_portfolio(
         view = await asyncio.to_thread(service.get_portfolio, portfolio_id)
     except AppError as exc:
         _raise_portfolio_error(exc)
-    return APIResponse(data=StrategyPortfolioResponse.model_validate(view))
+    return APIResponse(
+        data=StrategyPortfolioResponse.model_validate(view),
+        read_semantics="latest_available",
+    )
 
 
 @router.put(
@@ -170,43 +177,48 @@ async def update_strategy_portfolio(
         )
     except AppError as exc:
         _raise_portfolio_error(exc)
-    return APIResponse(data=StrategyPortfolioResponse.model_validate(view))
+    return APIResponse(
+        data=StrategyPortfolioResponse.model_validate(view),
+        read_semantics="latest_available",
+    )
 
 
 @router.delete(
     "/{portfolio_id}",
-    response_model=APIResponse[DeleteStrategyPortfolioResponse],
+    response_model=APIResponse[DeleteReceipt],
     operation_id="strategy_portfolios_delete",
 )
 @inject
 async def delete_strategy_portfolio(
     portfolio_id: Annotated[str, Path(min_length=1, max_length=128)],
     service: Annotated[StrategyPortfolioService, FromComponent()],
-) -> APIResponse[DeleteStrategyPortfolioResponse]:
+) -> APIResponse[DeleteReceipt]:
     """Delete a multi-strategy portfolio and its member weights."""
     try:
         deleted = await asyncio.to_thread(service.delete_portfolio, portfolio_id)
     except AppError as exc:
         _raise_portfolio_error(exc)
-    return APIResponse(
-        data=DeleteStrategyPortfolioResponse(portfolio_id=portfolio_id, deleted=deleted)
-    )
+    if not deleted:
+        raise NotFoundError(f"StrategyPortfolio '{portfolio_id}' not found")
+    return APIResponse(data=DeleteReceipt(deleted_id=portfolio_id))
 
 
 @router.get(
     "/{portfolio_id}/analytics",
     response_model=APIResponse[StrategyPortfolioAnalyticsResponse],
-    operation_id="strategy_portfolios_analytics",
+    operation_id="strategy_portfolios_get_analytics",
 )
 @inject
 async def get_strategy_portfolio_analytics(
     portfolio_id: Annotated[str, Path(min_length=1, max_length=128)],
     service: Annotated[StrategyPortfolioService, FromComponent()],
     as_of_date: Annotated[date | None, Query()] = None,
+    phase: Annotated[QueryPhase, Query()] = "POST_CLOSE",
     lookback_days: Annotated[int, Query(ge=5, le=500)] = 60,
     rolling_window: Annotated[int, Query(ge=2, le=120)] = 20,
 ) -> APIResponse[StrategyPortfolioAnalyticsResponse]:
     """Compute PIT-safe member weights, pairwise correlation matrix & combined NAV."""
+    del phase
     try:
         view = await asyncio.to_thread(
             service.get_analytics,
@@ -217,7 +229,10 @@ async def get_strategy_portfolio_analytics(
         )
     except AppError as exc:
         _raise_portfolio_error(exc)
-    return APIResponse(data=StrategyPortfolioAnalyticsResponse.model_validate(view))
+    return APIResponse(
+        data=StrategyPortfolioAnalyticsResponse.model_validate(view),
+        read_semantics="pit_asof",
+    )
 
 
 @router.post(

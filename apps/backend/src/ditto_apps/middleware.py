@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+from http import HTTPStatus
 from typing import Any, Final, Protocol
 
 from ditto_kernel.exceptions import DataError, DittoError, IdentifierError
@@ -14,12 +17,13 @@ from ditto_platform.foundation.observability.tracing import SpanKind, StatusCode
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from pydantic import JsonValue
 from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from .errors import APIError
-from .models.common import ErrorResponse
+from .errors import APIError, RateLimitError
+from .models.common import ErrorResponse, ValidationFieldError
 
 REQUEST_ID_HEADER: Final = "X-Request-ID"
 TRACE_ID_HEADER: Final = "X-Trace-ID"
@@ -39,6 +43,100 @@ _STANDARD_HTTP_METHODS: Final = frozenset(
         "TRACE",
     }
 )
+_CAMEL_BOUNDARY_1 = re.compile(r"(.)([A-Z][a-z]+)")
+_CAMEL_BOUNDARY_2 = re.compile(r"([a-z0-9])([A-Z])")
+_NON_ALNUM = re.compile(r"[^A-Za-z0-9]+")
+_NON_BODY_LOC_ROOTS: Final = frozenset({"query", "path", "header", "cookie"})
+_PYDANTIC_CODE_MAP: Final[dict[str, str]] = {
+    "missing": "MISSING_FIELD",
+    "extra_forbidden": "EXTRA_FIELD_FORBIDDEN",
+    "greater_than": "OUT_OF_RANGE",
+    "greater_than_equal": "OUT_OF_RANGE",
+    "less_than": "OUT_OF_RANGE",
+    "less_than_equal": "OUT_OF_RANGE",
+    "string_too_short": "STRING_TOO_SHORT",
+    "string_too_long": "STRING_TOO_LONG",
+    "string_pattern_mismatch": "INVALID_FORMAT",
+    "date_from_datetime_parsing": "INVALID_FORMAT",
+    "date_parsing": "INVALID_FORMAT",
+    "datetime_parsing": "INVALID_FORMAT",
+    "decimal_parsing": "INVALID_FORMAT",
+    "literal_error": "INVALID_ENUM_VALUE",
+    "enum": "INVALID_ENUM_VALUE",
+    "int_type": "INVALID_TYPE",
+    "float_type": "INVALID_TYPE",
+    "string_type": "INVALID_TYPE",
+    "bool_type": "INVALID_TYPE",
+    "list_type": "INVALID_TYPE",
+    "dict_type": "INVALID_TYPE",
+    "value_error": "INVALID_VALUE",
+}
+
+
+def _to_screaming_snake(raw: str, *, fallback: str = "INTERNAL_ERROR") -> str:
+    """Normalize arbitrary error type/code strings into SCREAMING_SNAKE_CASE."""
+    s = _CAMEL_BOUNDARY_1.sub(r"\1_\2", raw.strip())
+    s = _CAMEL_BOUNDARY_2.sub(r"\1_\2", s)
+    s = _NON_ALNUM.sub("_", s).strip("_").upper()
+    if not s or not s[0].isalpha():
+        return fallback
+    return s
+
+
+def _escape_json_pointer(segment: str) -> str:
+    return segment.replace("~", "~0").replace("/", "~1")
+
+
+def _format_validation_pointer(loc: tuple[object, ...]) -> str:
+    if not loc:
+        return "#"
+    first = str(loc[0])
+    if first == "body":
+        rest = loc[1:]
+        if not rest:
+            return "#"
+        return "#/" + "/".join(_escape_json_pointer(str(part)) for part in rest)
+    if first in _NON_BODY_LOC_ROOTS:
+        return ".".join(str(part) for part in loc)
+    return "#/" + "/".join(_escape_json_pointer(str(part)) for part in loc)
+
+
+def _format_validation_code(raw_type: str) -> str:
+    mapped = _PYDANTIC_CODE_MAP.get(raw_type)
+    if mapped is not None:
+        return mapped
+    return _to_screaming_snake(raw_type, fallback="VALIDATION_ERROR")
+
+
+def _sanitize_json_details(
+    raw: Mapping[str, object] | None,
+) -> dict[str, JsonValue] | None:
+    if not raw:
+        return None
+    sanitized: dict[str, JsonValue] = {}
+    for key, val in raw.items():
+        if isinstance(val, (str, int, float, bool)) or val is None:
+            sanitized[str(key)] = val
+        elif isinstance(val, (list, tuple)):
+            sanitized[str(key)] = [
+                item
+                if isinstance(item, (str, int, float, bool)) or item is None
+                else str(item)
+                for item in val
+            ]
+        elif isinstance(val, Mapping):
+            sanitized[str(key)] = _sanitize_json_details(val) or {}
+        else:
+            sanitized[str(key)] = str(val)
+    return sanitized or None
+
+
+def _http_status_error_code(status_code: int) -> str:
+    try:
+        phrase = HTTPStatus(status_code).name
+    except ValueError:
+        return f"HTTP_{status_code}_ERROR"
+    return _to_screaming_snake(phrase, fallback="HTTP_ERROR")
 
 
 def configure_exception_handlers(app: FastAPI) -> None:
@@ -193,9 +291,6 @@ class HTTPObservabilityMiddleware:
                 "ditto.request_id": request_id,
             },
         ) as request_span:
-            # The trace id ties a response to its log lines and is part of the API
-            # surface: a request gets one even when no span is recorded (the
-            # production no-op tracer).
             trace_id = get_trace_id() or str(uuid.uuid4())
             request.state.trace_id = trace_id
 
@@ -249,33 +344,17 @@ class HTTPObservabilityMiddleware:
                     )
 
 
-def create_error_response(params: ErrorResponse) -> JSONResponse:
-    """创建标准化的错误响应."""
-    if params.timestamp is None:
-        params.timestamp = time.time()
-
-    content: dict[str, Any] = {
-        "success": False,
-        "error": params.error,
-        "status_code": params.status_code,
-        "timestamp": params.timestamp,
-    }
-
-    if params.detail:
-        content["detail"] = params.detail
-
-    if params.error_code:
-        content["error_code"] = params.error_code
-
-    if params.details:
-        content["details"] = params.details
-
-    if params.request_id:
-        content["request_id"] = params.request_id
-
+def create_error_response(
+    params: ErrorResponse,
+    *,
+    headers: Mapping[str, str] | None = None,
+) -> JSONResponse:
+    """创建标准化的 RFC 9457 兼容错误响应."""
+    content = params.model_dump(mode="json", exclude_none=True)
     return JSONResponse(
         status_code=params.status_code,
         content=content,
+        headers=dict(headers) if headers else None,
     )
 
 
@@ -286,12 +365,13 @@ async def api_error_handler(request: Request, exc: Exception) -> JSONResponse:
 
     request_id = getattr(request.state, "request_id", None)
     trace_id = _trace_id(request)
+    normalized_code = _to_screaming_snake(exc.error_code, fallback="API_ERROR")
     is_server_error = exc.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR
     log_level = logger.error if is_server_error else logger.warning
     log_level(
         "API error occurred",
         error=exc.message,
-        error_code=exc.error_code,
+        error_code=normalized_code,
         status_code=exc.status_code,
         path=request.url.path,
         method=_bounded_http_method(request.method),
@@ -299,15 +379,22 @@ async def api_error_handler(request: Request, exc: Exception) -> JSONResponse:
         trace_id=trace_id,
     )
 
+    extra_headers: dict[str, str] | None = None
+    if isinstance(exc, RateLimitError):
+        extra_headers = {"Retry-After": str(exc.retry_after)}
+
     return create_error_response(
         ErrorResponse(
             status_code=exc.status_code,
             error=exc.__class__.__name__,
+            error_code=normalized_code,
             detail=exc.message,
-            error_code=exc.error_code,
-            details=dict(exc.details) if exc.details else None,
+            details=_sanitize_json_details(exc.details),
             request_id=request_id,
-        )
+            trace_id=trace_id,
+            timestamp=datetime.now(UTC),
+        ),
+        headers=extra_headers,
     )
 
 
@@ -326,12 +413,14 @@ async def data_error_handler(request: Request, exc: Exception) -> JSONResponse:
     request_id = getattr(request.state, "request_id", None)
     trace_id = _trace_id(request)
     http_status = _map_data_error_status(exc)
+    error_code = _to_screaming_snake(exc.__class__.__name__, fallback="DATA_ERROR")
     is_server_error = http_status >= status.HTTP_500_INTERNAL_SERVER_ERROR
     log_level = logger.error if is_server_error else logger.warning
     log_level(
         "Data error occurred",
         error=str(exc),
         error_type=exc.__class__.__name__,
+        error_code=error_code,
         path=request.url.path,
         method=_bounded_http_method(request.method),
         request_id=request_id,
@@ -342,16 +431,18 @@ async def data_error_handler(request: Request, exc: Exception) -> JSONResponse:
         ErrorResponse(
             status_code=http_status,
             error=exc.__class__.__name__,
+            error_code=error_code,
             detail=str(exc),
-            error_code=exc.__class__.__name__,
+            details=_sanitize_json_details(getattr(exc, "details", None)),
             request_id=request_id,
+            trace_id=trace_id,
+            timestamp=datetime.now(UTC),
         )
     )
 
 
 async def ditto_error_handler(request: Request, exc: Exception) -> JSONResponse:
     """处理 DittoError 域异常（非 APIError、非 DataError 的 DittoError 子类）."""
-    # APIError 子类有独立的 status_code，走专用 handler
     if isinstance(exc, APIError):
         return await api_error_handler(request, exc)
 
@@ -361,7 +452,8 @@ async def ditto_error_handler(request: Request, exc: Exception) -> JSONResponse:
     request_id = getattr(request.state, "request_id", None)
     trace_id = _trace_id(request)
     error_msg = str(exc)
-    error_code = getattr(exc, "error_code", None) or exc.__class__.__name__
+    raw_code = getattr(exc, "error_code", None) or exc.__class__.__name__
+    error_code = _to_screaming_snake(str(raw_code), fallback="DOMAIN_ERROR")
     logger.error(
         "Ditto error occurred",
         error=error_msg,
@@ -376,9 +468,12 @@ async def ditto_error_handler(request: Request, exc: Exception) -> JSONResponse:
         ErrorResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
             error=exc.__class__.__name__,
-            detail=error_msg,
             error_code=error_code,
+            detail=error_msg,
+            details=_sanitize_json_details(getattr(exc, "details", None)),
             request_id=request_id,
+            trace_id=trace_id,
+            timestamp=datetime.now(UTC),
         )
     )
 
@@ -390,9 +485,11 @@ async def http_exception_handler(request: Request, exc: Exception) -> JSONRespon
 
     request_id = getattr(request.state, "request_id", None)
     trace_id = _trace_id(request)
+    error_code = _http_status_error_code(exc.status_code)
     logger.warning(
         "HTTP exception occurred",
         status_code=exc.status_code,
+        error_code=error_code,
         detail=exc.detail,
         path=request.url.path,
         method=_bounded_http_method(request.method),
@@ -404,39 +501,43 @@ async def http_exception_handler(request: Request, exc: Exception) -> JSONRespon
         ErrorResponse(
             status_code=exc.status_code,
             error="HTTP_ERROR",
+            error_code=error_code,
             detail=str(exc.detail),
             request_id=request_id,
-        )
+            trace_id=trace_id,
+            timestamp=datetime.now(UTC),
+        ),
+        headers=exc.headers,
     )
-    if exc.headers is not None:
-        response.headers.update(exc.headers)
     return response
 
 
 async def validation_exception_handler(
     request: Request, exc: Exception
 ) -> JSONResponse:
-    """处理请求验证异常."""
+    """处理请求验证异常，输出 RFC 9457 / RFC 6901 字段级错误明细."""
     if not isinstance(exc, RequestValidationError):
         return await general_exception_handler(request, exc)
 
     request_id = getattr(request.state, "request_id", None)
     trace_id = _trace_id(request)
 
-    # 格式化验证错误
-    errors: list[dict[str, object]] = []
-    for error in exc.errors():
-        errors.append(
-            {
-                "field": ".".join(str(loc) for loc in error["loc"]),
-                "message": error["msg"],
-                "type": error["type"],
-            }
+    field_errors: list[ValidationFieldError] = []
+    for raw_error in exc.errors():
+        loc = tuple(raw_error.get("loc", ()))
+        msg = str(raw_error.get("msg", "Invalid value"))
+        raw_type = str(raw_error.get("type", "validation_error"))
+        field_errors.append(
+            ValidationFieldError(
+                pointer=_format_validation_pointer(loc),
+                code=_format_validation_code(raw_type),
+                detail=msg,
+            )
         )
 
     logger.warning(
         "Request validation failed",
-        errors=errors,
+        errors=[item.model_dump() for item in field_errors],
         path=request.url.path,
         method=_bounded_http_method(request.method),
         request_id=request_id,
@@ -447,8 +548,12 @@ async def validation_exception_handler(
         ErrorResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             error="VALIDATION_ERROR",
+            error_code="VALIDATION_ERROR",
             detail="Invalid request parameters",
+            errors=field_errors,
             request_id=request_id,
+            trace_id=trace_id,
+            timestamp=datetime.now(UTC),
         )
     )
 
@@ -461,7 +566,6 @@ async def general_exception_handler(
     request_id = getattr(request.state, "request_id", None)
     trace_id = _trace_id(request)
 
-    # 记录异常堆栈
     logger.exception(
         "Unhandled exception occurred",
         error=str(exc),
@@ -476,7 +580,10 @@ async def general_exception_handler(
         ErrorResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             error="INTERNAL_SERVER_ERROR",
+            error_code="INTERNAL_SERVER_ERROR",
             detail="An unexpected error occurred",
             request_id=request_id,
+            trace_id=trace_id,
+            timestamp=datetime.now(UTC),
         )
     )

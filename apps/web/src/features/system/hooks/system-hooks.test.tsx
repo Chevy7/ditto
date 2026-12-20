@@ -61,7 +61,7 @@ describe("useSystemDataHealth", () => {
 });
 
 describe("useSystemSettings", () => {
-	it("loads runtime identity from /api/v1/status", async () => {
+	it("loads runtime identity from /api/v1/system/status", async () => {
 		const { result } = renderHook(() => useSystemSettings(), { wrapper: createWrapper() });
 
 		await waitFor(() => expect(result.current.runtime.isSuccess).toBe(true));

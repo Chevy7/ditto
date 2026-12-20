@@ -7,7 +7,7 @@ export type PortfolioMemberRequest = components["schemas"]["PortfolioMemberReque
 export type PortfolioMemberResponse = components["schemas"]["PortfolioMemberResponse"];
 export type CreateStrategyPortfolioRequest = components["schemas"]["CreateStrategyPortfolioRequest"];
 export type UpdateStrategyPortfolioRequest = components["schemas"]["UpdateStrategyPortfolioRequest"];
-export type DeleteStrategyPortfolioResponse = components["schemas"]["DeleteStrategyPortfolioResponse"];
+export type DeleteReceipt = components["schemas"]["DeleteReceipt"];
 export type StrategyPortfolioAnalyticsResponse = components["schemas"]["StrategyPortfolioAnalyticsResponse"];
 export type RollingCorrelationResponse = components["schemas"]["RollingCorrelationResponse"];
 export type StrategyPortfolioNettedSignalsResponse = components["schemas"]["StrategyPortfolioNettedSignalsResponse"];
@@ -49,7 +49,7 @@ export async function listStrategyPortfolios(
 	status?: PortfolioStatus,
 	signal?: AbortSignal,
 ): Promise<readonly StrategyPortfolioResponse[]> {
-	const data = await apiClient.get("/api/v1/strategies/v3/portfolios", {
+	const data = await apiClient.get("/api/v1/strategy-portfolios", {
 		params: status ? { query: { status } } : {},
 		...(signal ? { signal } : {}),
 	});
@@ -60,7 +60,7 @@ export async function createStrategyPortfolio(
 	body: CreateStrategyPortfolioRequest,
 	signal?: AbortSignal,
 ): Promise<StrategyPortfolioResponse> {
-	return apiClient.post("/api/v1/strategies/v3/portfolios", {
+	return apiClient.post("/api/v1/strategy-portfolios", {
 		body,
 		...(signal ? { signal } : {}),
 	});
@@ -70,7 +70,7 @@ export async function getStrategyPortfolio(
 	portfolioId: string,
 	signal?: AbortSignal,
 ): Promise<StrategyPortfolioResponse> {
-	return apiClient.get("/api/v1/strategies/v3/portfolios/{portfolio_id}", {
+	return apiClient.get("/api/v1/strategy-portfolios/{portfolio_id}", {
 		params: { path: { portfolio_id: portfolioId } },
 		...(signal ? { signal } : {}),
 	});
@@ -81,18 +81,15 @@ export async function updateStrategyPortfolio(
 	body: UpdateStrategyPortfolioRequest,
 	signal?: AbortSignal,
 ): Promise<StrategyPortfolioResponse> {
-	return apiClient.put("/api/v1/strategies/v3/portfolios/{portfolio_id}", {
+	return apiClient.put("/api/v1/strategy-portfolios/{portfolio_id}", {
 		params: { path: { portfolio_id: portfolioId } },
 		body,
 		...(signal ? { signal } : {}),
 	});
 }
 
-export async function deleteStrategyPortfolio(
-	portfolioId: string,
-	signal?: AbortSignal,
-): Promise<DeleteStrategyPortfolioResponse> {
-	return apiClient.delete("/api/v1/strategies/v3/portfolios/{portfolio_id}", {
+export async function deleteStrategyPortfolio(portfolioId: string, signal?: AbortSignal): Promise<DeleteReceipt> {
+	return apiClient.delete("/api/v1/strategy-portfolios/{portfolio_id}", {
 		params: { path: { portfolio_id: portfolioId } },
 		...(signal ? { signal } : {}),
 	});
@@ -112,7 +109,7 @@ export async function getStrategyPortfolioAnalytics(
 	if (params.lookbackDays !== undefined) query.lookback_days = params.lookbackDays;
 	if (params.rollingWindow !== undefined) query.rolling_window = params.rollingWindow;
 
-	return apiClient.get("/api/v1/strategies/v3/portfolios/{portfolio_id}/analytics", {
+	return apiClient.get("/api/v1/strategy-portfolios/{portfolio_id}/analytics", {
 		params: {
 			path: { portfolio_id: portfolioId },
 			query,
@@ -127,7 +124,7 @@ export async function generateStrategyPortfolioNettedSignals(
 	input: GenerateNettedSignalsInput = {},
 	signal?: AbortSignal,
 ): Promise<StrategyPortfolioNettedSignalsResponse> {
-	return apiClient.post("/api/v1/strategies/v3/portfolios/{portfolio_id}/netted-signals", {
+	return apiClient.post("/api/v1/strategy-portfolios/{portfolio_id}/netted-signals", {
 		params: { path: { portfolio_id: portfolioId } },
 		body: {
 			...(input.signalDate ? { signal_date: input.signalDate } : {}),
@@ -147,7 +144,7 @@ export async function simulateStrategyPortfolioJointCash(
 	body: JointCashSimulationBody,
 	signal?: AbortSignal,
 ): Promise<JointCashSimulationResponse> {
-	return apiClient.post("/api/v1/strategies/v3/portfolios/{portfolio_id}/simulate-joint", {
+	return apiClient.post("/api/v1/strategy-portfolios/{portfolio_id}/simulate-joint", {
 		params: { path: { portfolio_id: portfolioId } },
 		body,
 		timeoutMs: LONG_API_TIMEOUT_MS,

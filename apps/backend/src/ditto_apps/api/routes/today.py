@@ -179,7 +179,7 @@ def _to_summary_response(view: TodaySummaryView) -> TodaySummaryResponse:
 @router.get(
     "/summary",
     response_model=APIResponse[TodaySummaryResponse],
-    operation_id="get_today_summary",
+    operation_id="today_get_summary",
 )
 @inject
 async def get_today_summary(

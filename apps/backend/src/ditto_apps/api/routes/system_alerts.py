@@ -70,7 +70,10 @@ async def get_alert_preferences(
 ) -> APIResponse[AlertPreferencesResponse]:
     """Read Q11 macOS + email tiered alert preferences and channel readiness."""
     snapshot = await asyncio.to_thread(alert_service.get_preferences)
-    return APIResponse(data=_to_preferences_response(snapshot))
+    return APIResponse(
+        data=_to_preferences_response(snapshot),
+        read_semantics="latest_available",
+    )
 
 
 @router.put(
@@ -107,7 +110,10 @@ async def update_alert_preferences(
             str(exc),
             error_code=error_code,
         ) from exc
-    return APIResponse(data=_to_preferences_response(snapshot))
+    return APIResponse(
+        data=_to_preferences_response(snapshot),
+        read_semantics="latest_available",
+    )
 
 
 @router.post(

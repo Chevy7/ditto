@@ -78,7 +78,7 @@ class TestGetIndicators:
 
         # Act
         response = client.post(
-            "/api/v1/macro/indicators",
+            "/api/v1/markets/macro/indicators",
             json={
                 "indicators": ["GDP"],
                 "start_date": "2024-01-01",
@@ -116,7 +116,7 @@ class TestGetIndicators:
 
         # Act
         response = client.post(
-            "/api/v1/macro/indicators",
+            "/api/v1/markets/macro/indicators",
             json={
                 "category": "economic",
                 "start_date": "2024-01-01",
@@ -155,7 +155,7 @@ class TestGetIndicators:
 
         # Act
         response = client.post(
-            "/api/v1/macro/indicators",
+            "/api/v1/markets/macro/indicators",
             json={
                 "frequency": "quarterly",
                 "start_date": "2024-01-01",
@@ -180,7 +180,7 @@ class TestGetIndicators:
 
         # Act
         response = client.post(
-            "/api/v1/macro/indicators",
+            "/api/v1/markets/macro/indicators",
             json={
                 "indicators": ["INVALID_CODE"],
             },
@@ -200,7 +200,7 @@ class TestGetIndicators:
         """测试无效日期范围 (start_date > end_date)."""
         # Act
         response = client.post(
-            "/api/v1/macro/indicators",
+            "/api/v1/markets/macro/indicators",
             json={
                 "start_date": "2024-12-31",
                 "end_date": "2024-01-01",
@@ -218,7 +218,7 @@ class TestGetIndicators:
         """测试无效的类别."""
         # Act
         response = client.post(
-            "/api/v1/macro/indicators",
+            "/api/v1/markets/macro/indicators",
             json={
                 "category": "invalid",
             },
@@ -235,7 +235,7 @@ class TestGetIndicators:
         """测试无效的频率."""
         # Act
         response = client.post(
-            "/api/v1/macro/indicators",
+            "/api/v1/markets/macro/indicators",
             json={
                 "frequency": "invalid",
             },
@@ -255,7 +255,7 @@ class TestGetIndicators:
 
         # Act
         response = client.post(
-            "/api/v1/macro/indicators",
+            "/api/v1/markets/macro/indicators",
             json={},
         )
 
@@ -286,7 +286,7 @@ class TestGetIndicators:
 
         # Act
         response = client.post(
-            "/api/v1/macro/indicators",
+            "/api/v1/markets/macro/indicators",
             json={
                 "indicators": [1, 2],
             },
@@ -323,7 +323,7 @@ class TestGetIndicatorsMetadata:
 
         # Act
         response = client.get(
-            "/api/v1/macro/indicators/metadata",
+            "/api/v1/markets/macro/indicators/metadata",
             params={
                 "start_date": "2024-01-01",
                 "end_date": "2024-12-31",
@@ -359,7 +359,7 @@ class TestGetIndicatorsMetadata:
 
         # Act
         response = client.get(
-            "/api/v1/macro/indicators/metadata",
+            "/api/v1/markets/macro/indicators/metadata",
             params={
                 "start_date": "2024-01-01",
                 "end_date": "2024-12-31",
@@ -391,7 +391,7 @@ class TestGetIndicatorsMetadata:
 
         # Act
         response = client.get(
-            "/api/v1/macro/indicators/metadata",
+            "/api/v1/markets/macro/indicators/metadata",
             params={
                 "start_date": "2024-01-01",
                 "end_date": "2024-12-31",

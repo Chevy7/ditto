@@ -60,7 +60,10 @@ async def record_research_judgment(
             str(exc),
             error_code=str(exc.details.get("code", "RESEARCH_JUDGMENT_INVALID")),
         ) from exc
-    return APIResponse(data=ResearchJudgmentResponse.model_validate(view))
+    return APIResponse(
+        data=ResearchJudgmentResponse.model_validate(view),
+        read_semantics="frozen_snapshot",
+    )
 
 
 @router.get(
@@ -81,7 +84,8 @@ async def list_research_judgments(
     return APIResponse(
         data=[
             ResearchJudgmentSummaryResponse.model_validate(item) for item in summaries
-        ]
+        ],
+        read_semantics="latest_available",
     )
 
 
@@ -100,7 +104,10 @@ async def get_research_judgment(
         view = await asyncio.to_thread(query.get, judgment_id)
     except AppQueryError as exc:
         _raise_judgment_query_error(exc)
-    return APIResponse(data=ResearchJudgmentResponse.model_validate(view))
+    return APIResponse(
+        data=ResearchJudgmentResponse.model_validate(view),
+        read_semantics="frozen_snapshot",
+    )
 
 
 def _raise_judgment_query_error(exc: AppQueryError) -> Never:

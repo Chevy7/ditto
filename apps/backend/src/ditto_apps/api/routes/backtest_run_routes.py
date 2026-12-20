@@ -32,6 +32,7 @@ from fastapi import APIRouter, Header
 
 from ditto_apps.api.errors import (
     APIError,
+    NotFoundError,
     UnprocessableEntityError,
     raise_business_error,
 )
@@ -44,7 +45,7 @@ from ditto_apps.models.backtest import (
     CreateBacktestRunRequest,
     RetryRunResponse,
 )
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.common import APIResponse, DeleteReceipt
 
 _DEFAULT_WORKBENCH_EXECUTOR = execute_workbench_backtest
 router = APIRouter()
@@ -219,20 +220,22 @@ async def cancel_run(
 
 @router.delete(
     "/runs/{run_id}",
-    response_model=APIResponse[bool],
+    response_model=APIResponse[DeleteReceipt],
     operation_id="backtests_delete_run",
 )
 @inject
 async def delete_terminal_run(
     run_id: str,
     handler: Annotated[CancelRunHandler, FromComponent()],
-) -> APIResponse[bool]:
+) -> APIResponse[DeleteReceipt]:
     """删除已失败或已取消的回测运行记录（运行中/已完成记录不可删）."""
     try:
         deleted = await run_blocking(handler.delete_terminal, run_id)
     except (AppError, ValueError) as exc:
         raise_business_error(exc, default_conflict=True)
-    return APIResponse(data=deleted)
+    if not deleted:
+        raise NotFoundError(f"Backtest run '{run_id}' not found")
+    return APIResponse(data=DeleteReceipt(deleted_id=run_id))
 
 
 @router.post(

@@ -111,7 +111,7 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 	it("closes local-129: handles 3-instrument mixed dates (Wed stock / Tue ETF / Mon-only ETF) and common-date switching without zero-fill or backfill", async () => {
 		// 2026-10-14 = Wed (周三), 2026-10-13 = Tue (周二), 2026-10-12 = Mon (周一)
 		server.use(
-			http.post("/api/v1/market/watchlist-quotes", async ({ request }) => {
+			http.post("/api/v1/markets/watchlist/quotes", async ({ request }) => {
 				const body = (await request.json()) as { mode: "latest" | "common_date" };
 				if (body.mode === "common_date") {
 					return HttpResponse.json({
@@ -270,7 +270,7 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 
 	it("行情读取失败时行内明确失败并可重试恢复", async () => {
 		server.use(
-			http.post("/api/v1/market/watchlist-quotes", () => HttpResponse.json({ detail: "boom" }, { status: 500 })),
+			http.post("/api/v1/markets/watchlist/quotes", () => HttpResponse.json({ detail: "boom" }, { status: 500 })),
 		);
 		localStorage.setItem("ditto.market-watchlist.v1", "[1000001]");
 		const user = userEvent.setup();
@@ -299,7 +299,7 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 		useQueryClockStore.getState().setLiveBoundary("2026-12-11", "POST_CLOSE");
 		useQueryClockStore.getState().enterHistorical("2026-06-01", "POST_CLOSE");
 		server.use(
-			http.get("/api/v1/ingestion/close-readiness", () =>
+			http.get("/api/v1/system/close-readiness", () =>
 				HttpResponse.json({
 					data: {
 						workstation_baseline: {
@@ -309,7 +309,7 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 					},
 				}),
 			),
-			http.post("/api/v1/market/watchlist-quotes", () =>
+			http.post("/api/v1/markets/watchlist/quotes", () =>
 				HttpResponse.json({
 					data: {
 						mode: "latest",

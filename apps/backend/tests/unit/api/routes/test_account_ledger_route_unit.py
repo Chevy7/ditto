@@ -61,12 +61,11 @@ def _original[T](
     )
 
 
-def _opening_body(*, idempotency_key: str = "opening") -> ManualEventRequest:
+def _opening_body() -> ManualEventRequest:
     return ManualEventRequest(
         event_type="opening_cash",
         trade_date=date(2026, 8, 31),
         settlement_date=date(2026, 8, 31),
-        idempotency_key=idempotency_key,
         actor="user:chevy",
         gross_amount=Decimal("100000"),
     )
@@ -97,6 +96,7 @@ def test_manual_routes_create_append_correct_reverse_and_rebuild(tmp_path) -> No
                 account_id="manual-main",
                 body=_opening_body(),
                 handler=manual_handler,
+                idempotency_key="opening",
             )
         )
         replayed = asyncio.run(
@@ -104,6 +104,7 @@ def test_manual_routes_create_append_correct_reverse_and_rebuild(tmp_path) -> No
                 account_id="manual-main",
                 body=_opening_body(),
                 handler=manual_handler,
+                idempotency_key="opening",
             )
         )
         buy = asyncio.run(
@@ -113,7 +114,6 @@ def test_manual_routes_create_append_correct_reverse_and_rebuild(tmp_path) -> No
                     event_type="buy",
                     trade_date=date(2026, 8, 31),
                     settlement_date=date(2026, 9, 1),
-                    idempotency_key="buy",
                     actor="user:chevy",
                     instrument_id=InstrumentId(600519),
                     quantity=Decimal("100"),
@@ -121,6 +121,7 @@ def test_manual_routes_create_append_correct_reverse_and_rebuild(tmp_path) -> No
                     fees=Decimal("5"),
                 ),
                 handler=manual_handler,
+                idempotency_key="buy",
             )
         )
         buy_event = buy.data.event
@@ -134,7 +135,6 @@ def test_manual_routes_create_append_correct_reverse_and_rebuild(tmp_path) -> No
                         event_type="buy",
                         trade_date=date(2026, 8, 31),
                         settlement_date=date(2026, 9, 1),
-                        idempotency_key="correct-buy",
                         actor="user:chevy",
                         instrument_id=InstrumentId(600519),
                         quantity=Decimal("100"),
@@ -143,6 +143,7 @@ def test_manual_routes_create_append_correct_reverse_and_rebuild(tmp_path) -> No
                     ),
                 ),
                 handler=manual_handler,
+                idempotency_key="correct-buy",
             )
         )
         correction_event = correction.data.event
@@ -154,10 +155,10 @@ def test_manual_routes_create_append_correct_reverse_and_rebuild(tmp_path) -> No
                     reverses_event_id=correction_event.event_id,
                     trade_date=date(2026, 8, 31),
                     settlement_date=date(2026, 8, 31),
-                    idempotency_key="reverse-correction",
                     actor="user:chevy",
                 ),
                 handler=manual_handler,
+                idempotency_key="reverse-correction",
             )
         )
         reversal_event = reversal.data.event
@@ -165,7 +166,7 @@ def test_manual_routes_create_append_correct_reverse_and_rebuild(tmp_path) -> No
         ledger = asyncio.run(
             _original(get_manual_account_ledger)(
                 account_id="manual-main",
-                as_of=date(2026, 8, 31),
+                as_of_date=date(2026, 8, 31),
                 query=query,
             )
         )
@@ -209,20 +210,22 @@ def test_manual_ledger_route_decomposes_non_trade_cash_sources(tmp_path) -> None
         fees: Decimal = Decimal("0"),
         tax: Decimal = Decimal("0"),
         flow_position: Literal["start_of_day"] | None = None,
-    ) -> ManualEventRequest:
-        return ManualEventRequest(
-            event_type=event_type,
-            trade_date=date(2026, 8, 31),
-            settlement_date=date(2026, 8, 31),
-            idempotency_key=key,
-            actor="user:chevy",
-            instrument_id=instrument_id,
-            quantity=quantity,
-            price=price,
-            gross_amount=gross_amount,
-            fees=fees,
-            tax=tax,
-            flow_position=flow_position,
+    ) -> tuple[str, ManualEventRequest]:
+        return (
+            key,
+            ManualEventRequest(
+                event_type=event_type,
+                trade_date=date(2026, 8, 31),
+                settlement_date=date(2026, 8, 31),
+                actor="user:chevy",
+                instrument_id=instrument_id,
+                quantity=quantity,
+                price=price,
+                gross_amount=gross_amount,
+                fees=fees,
+                tax=tax,
+                flow_position=flow_position,
+            ),
         )
 
     with patch(
@@ -239,7 +242,7 @@ def test_manual_ledger_route_decomposes_non_trade_cash_sources(tmp_path) -> None
                 handler=create_handler,
             )
         )
-        for body in (
+        for key, body in (
             _body("opening_cash", key="opening", gross_amount=Decimal("100000")),
             # buy 100@10 fee 5 -> net -1005.00, average cost 10.05
             _body(
@@ -304,12 +307,13 @@ def test_manual_ledger_route_decomposes_non_trade_cash_sources(tmp_path) -> None
                     account_id="manual-cash",
                     body=body,
                     handler=manual_handler,
+                    idempotency_key=key,
                 )
             )
         ledger = asyncio.run(
             _original(get_manual_account_ledger)(
                 account_id="manual-cash",
-                as_of=date(2026, 8, 31),
+                as_of_date=date(2026, 8, 31),
                 query=query,
             )
         )
@@ -356,7 +360,7 @@ def test_manual_query_maps_unknown_account_to_not_found(tmp_path) -> None:
         asyncio.run(
             _original(get_manual_account_ledger)(
                 account_id="missing",
-                as_of=date(2026, 8, 31),
+                as_of_date=date(2026, 8, 31),
                 query=AccountLedgerQuery(journal=journal),
             )
         )
@@ -370,7 +374,6 @@ def test_manual_request_models_are_strict_and_exclude_control_events() -> None:
                 "event_type": "correction",
                 "trade_date": date(2026, 8, 31),
                 "settlement_date": date(2026, 8, 31),
-                "idempotency_key": "bad",
                 "actor": "user:chevy",
             }
         )
@@ -399,7 +402,6 @@ def test_manual_request_models_accept_canonical_json_scalars() -> None:
             "event_type": "opening_cash",
             "trade_date": "2026-08-31",
             "settlement_date": "2026-08-31",
-            "idempotency_key": "opening",
             "actor": "user:chevy",
             "gross_amount": "100000.00",
             "net_cash": "100000.00",
@@ -437,12 +439,13 @@ def test_manual_ledger_route_binds_reads_to_the_recorded_cutoff(tmp_path) -> Non
                 account_id="manual-main",
                 body=_opening_body(),
                 handler=manual_handler,
+                idempotency_key="opening",
             )
         )
         bound = asyncio.run(
             _original(get_manual_account_ledger)(
                 account_id="manual-main",
-                as_of=date(2026, 8, 31),
+                as_of_date=date(2026, 8, 31),
                 query=AccountLedgerQuery(journal=journal),
                 recorded_through=NOW,
             )
@@ -453,7 +456,7 @@ def test_manual_ledger_route_binds_reads_to_the_recorded_cutoff(tmp_path) -> Non
             asyncio.run(
                 _original(get_manual_account_ledger)(
                     account_id="manual-main",
-                    as_of=date(2026, 8, 31),
+                    as_of_date=date(2026, 8, 31),
                     query=AccountLedgerQuery(journal=journal),
                     recorded_through=NOW - timedelta(minutes=1),
                 )
@@ -473,28 +476,28 @@ def test_manual_openapi_surface_has_stable_operation_ids() -> None:
     schema = _manual_openapi_schema()
 
     expected = {
-        ("/api/v1/manual/accounts", "post"): "manual_create_account",
-        ("/api/v1/manual/accounts", "get"): "manual_list_accounts",
+        ("/api/v1/portfolio/accounts", "post"): "portfolio_create_account",
+        ("/api/v1/portfolio/accounts", "get"): "portfolio_list_accounts",
         (
-            "/api/v1/manual/accounts/{account_id}/events",
+            "/api/v1/portfolio/accounts/{account_id}/events",
             "post",
-        ): "manual_record_event",
+        ): "portfolio_record_account_event",
         (
-            "/api/v1/manual/accounts/{account_id}/corrections",
+            "/api/v1/portfolio/accounts/{account_id}/corrections",
             "post",
-        ): "manual_correct_event",
+        ): "portfolio_correct_account_event",
         (
-            "/api/v1/manual/accounts/{account_id}/reversals",
+            "/api/v1/portfolio/accounts/{account_id}/reversals",
             "post",
-        ): "manual_reverse_event",
+        ): "portfolio_reverse_account_event",
         (
-            "/api/v1/manual/accounts/{account_id}/ledger",
+            "/api/v1/portfolio/accounts/{account_id}/ledger",
             "get",
-        ): "manual_get_ledger",
+        ): "portfolio_get_account_ledger",
         (
-            "/api/v1/manual/accounts/{account_id}/history",
+            "/api/v1/portfolio/accounts/{account_id}/history",
             "get",
-        ): "manual_get_history",
+        ): "portfolio_get_account_history",
     }
     for (path, method), operation_id in expected.items():
         assert schema["paths"][path][method]["operationId"] == operation_id
@@ -592,11 +595,11 @@ def test_manual_history_route_replays_cash_flow_adjusted_series(tmp_path) -> Non
                     event_type="opening_cash",
                     trade_date=date(2026, 8, 31),
                     settlement_date=date(2026, 8, 31),
-                    idempotency_key="opening",
                     actor="user:chevy",
                     gross_amount=Decimal("100"),
                 ),
                 handler=manual_handler,
+                idempotency_key="opening",
             )
         )
         asyncio.run(
@@ -606,18 +609,18 @@ def test_manual_history_route_replays_cash_flow_adjusted_series(tmp_path) -> Non
                     event_type="deposit",
                     trade_date=date(2026, 9, 1),
                     settlement_date=date(2026, 9, 1),
-                    idempotency_key="deposit",
                     actor="user:chevy",
                     gross_amount=Decimal("100"),
                     flow_position="start_of_day",
                 ),
                 handler=manual_handler,
+                idempotency_key="deposit",
             )
         )
         ledger = asyncio.run(
             _original(get_manual_account_ledger)(
                 account_id="manual-history",
-                as_of=date(2026, 9, 1),
+                as_of_date=date(2026, 9, 1),
                 query=AccountLedgerQuery(journal=journal),
             )
         )
@@ -627,8 +630,8 @@ def test_manual_history_route_replays_cash_flow_adjusted_series(tmp_path) -> Non
                 params=ManualHistoryQueryParams(
                     start_date=date(2026, 8, 31),
                     end_date=date(2026, 9, 1),
-                    knowledge_cutoff=datetime(2026, 9, 1, 12, 0, tzinfo=UTC),
-                    publication_cutoff=datetime(2026, 9, 1, 12, 0, tzinfo=UTC),
+                    as_of_date=date(2026, 9, 1),
+                    phase="POST_CLOSE",
                     data_version_ids=(_history_snapshot().snapshot_id,),
                     ledger_event_count=ledger.data.ledger_revision.event_count,
                     ledger_hash=ledger.data.ledger_revision.ledger_hash,
@@ -669,8 +672,8 @@ def test_manual_history_query_params_coerce_plain_query_strings() -> None:
         {
             "start_date": "2026-08-31",
             "end_date": "2026-09-01",
-            "knowledge_cutoff": "2026-09-01T12:00:00+08:00",
-            "publication_cutoff": "2026-09-01T12:00:00+08:00",
+            "as_of_date": "2026-09-01",
+            "phase": "POST_CLOSE",
             "data_version_ids": ["snapshot:stock_daily:1"],
             "ledger_event_count": "2",
             "ledger_hash": "account-ledger:sha256:x",
@@ -725,15 +728,16 @@ def test_reconcile_account_snapshot_route_diffs_and_errors(tmp_path) -> None:
         asyncio.run(
             _original(record_manual_event)(
                 account_id="manual-rec",
-                body=_opening_body(idempotency_key="rec-open"),
+                body=_opening_body(),
                 handler=manual_handler,
+                idempotency_key="rec-open",
             )
         )
         ok_resp = asyncio.run(
             _original(reconcile_account_snapshot_route)(
                 account_id="manual-rec",
                 body=ReconcileAccountSnapshotRequest(
-                    as_of=date(2026, 8, 31),
+                    as_of_date=date(2026, 8, 31),
                     broker_cash=Decimal("100050.00"),
                     broker_positions=(
                         BrokerPositionSnapshotItem(
@@ -757,7 +761,7 @@ def test_reconcile_account_snapshot_route_diffs_and_errors(tmp_path) -> None:
                 _original(reconcile_account_snapshot_route)(
                     account_id="missing-account",
                     body=ReconcileAccountSnapshotRequest(
-                        as_of=date(2026, 8, 31),
+                        as_of_date=date(2026, 8, 31),
                         broker_cash=Decimal("0"),
                     ),
                     handler=manual_handler,

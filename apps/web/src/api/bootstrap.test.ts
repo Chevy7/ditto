@@ -44,7 +44,7 @@ describe("compatibility bootstrap", () => {
 				client: { get: get as ApiClient["get"] },
 			}),
 		).resolves.toEqual({ warnings: [] });
-		expect(get).toHaveBeenCalledWith("/api/v1/status");
+		expect(get).toHaveBeenCalledWith("/api/v1/system/status");
 	});
 
 	it("uses installed runtime and embedded build metadata when no test doubles are supplied", async () => {

@@ -16,6 +16,7 @@ from typing import Any
 import polars as pl
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.instrument import AssetClass
+from ditto_kernel.query_clock import QueryPhase
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ditto_apps.models._rate_helpers import map_domain_payload
@@ -115,8 +116,9 @@ class ETFFieldResponse(BaseModel):
 class ETFCandidateQueryParams(BaseModel):
     """Explicit temporal and comparison inputs for ETF candidates."""
 
-    asof: date
-    cutoff: datetime
+    as_of_date: date
+    phase: QueryPhase = "POST_CLOSE"
+    cutoff: datetime | None = None
     source_snapshot_id: str
     exposure: str | None = None
     asset_exposure: str | None = None

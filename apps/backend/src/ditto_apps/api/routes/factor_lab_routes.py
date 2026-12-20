@@ -25,14 +25,13 @@ from ditto_apps.api.routes._factor_common import (
     raise_factor_validation_error,
     resolve_window_clock,
 )
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.common import APIResponse, DeleteReceipt
 from ditto_apps.models.factor_lab import (
     AnnualIcRowResponse,
     AssetClassParam,
     CrossSectionEntryResponse,
     CustomFactorLibraryItemResponse,
     CustomFactorUpsertRequest,
-    DeleteResearchItemResponse,
     DeviationBarItemResponse,
     DropOneContributionResponse,
     ExternalAlphaSignalRegisterRequest,
@@ -79,7 +78,8 @@ async def get_factor_schema_dictionary(
         data=FactorSchemaDictionaryResponse(
             fields=tuple(SchemaFieldDocResponse.model_validate(f) for f in fields),
             operators=tuple(OperatorDocResponse.model_validate(o) for o in operators),
-        )
+        ),
+        read_semantics="frozen_snapshot",
     )
 
 
@@ -95,7 +95,8 @@ async def list_factor_presets(
     """Return built-in cold-start Factor Lab expression presets."""
     presets = await asyncio.to_thread(service.get_presets)
     return APIResponse(
-        data=[FactorLabPresetResponse.model_validate(p) for p in presets]
+        data=[FactorLabPresetResponse.model_validate(p) for p in presets],
+        read_semantics="frozen_snapshot",
     )
 
 
@@ -336,7 +337,8 @@ async def list_custom_factors(
     """List persistent custom factors stored in workstation.sqlite."""
     rows = await asyncio.to_thread(service.list_custom_factors, asset_class=asset_class)
     return APIResponse(
-        data=[CustomFactorLibraryItemResponse.model_validate(r) for r in rows]
+        data=[CustomFactorLibraryItemResponse.model_validate(r) for r in rows],
+        read_semantics="latest_available",
     )
 
 
@@ -375,21 +377,21 @@ async def upsert_custom_factor(
 
 @library_router.delete(
     "/custom-factors/{factor_id}",
-    response_model=APIResponse[DeleteResearchItemResponse],
+    response_model=APIResponse[DeleteReceipt],
     operation_id="research_delete_custom_factor",
 )
 @inject
 async def delete_custom_factor(
     factor_id: str,
     service: Annotated[FactorLabApplicationService, FromComponent()],
-) -> APIResponse[DeleteResearchItemResponse]:
+) -> APIResponse[DeleteReceipt]:
     """Delete one persisted custom factor by id."""
     deleted = await asyncio.to_thread(service.delete_custom_factor, factor_id)
     if not deleted:
         raise HTTPException(
             status_code=404, detail=f"custom factor not found: {factor_id}"
         )
-    return APIResponse(data=DeleteResearchItemResponse(deleted=True, item_id=factor_id))
+    return APIResponse(data=DeleteReceipt(deleted_id=factor_id))
 
 
 @library_router.get(
@@ -404,7 +406,8 @@ async def list_external_signals(
     """List PIT-validated external alpha signals registered in workstation.sqlite."""
     rows = await asyncio.to_thread(service.list_external_signals)
     return APIResponse(
-        data=[ExternalAlphaSignalResponse.model_validate(r) for r in rows]
+        data=[ExternalAlphaSignalResponse.model_validate(r) for r in rows],
+        read_semantics="latest_available",
     )
 
 
@@ -436,20 +439,18 @@ async def register_external_signal(
 
 @library_router.delete(
     "/external-signals/{signal_name}",
-    response_model=APIResponse[DeleteResearchItemResponse],
+    response_model=APIResponse[DeleteReceipt],
     operation_id="research_delete_external_signal",
 )
 @inject
 async def delete_external_signal(
     signal_name: str,
     service: Annotated[FactorLabApplicationService, FromComponent()],
-) -> APIResponse[DeleteResearchItemResponse]:
+) -> APIResponse[DeleteReceipt]:
     """Unregister an external alpha signal without deleting user disk files."""
     deleted = await asyncio.to_thread(service.delete_external_signal, signal_name)
     if not deleted:
         raise HTTPException(
             status_code=404, detail=f"external signal not found: {signal_name}"
         )
-    return APIResponse(
-        data=DeleteResearchItemResponse(deleted=True, item_id=signal_name)
-    )
+    return APIResponse(data=DeleteReceipt(deleted_id=signal_name))

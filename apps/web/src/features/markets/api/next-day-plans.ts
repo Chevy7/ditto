@@ -108,7 +108,7 @@ export async function recordNextDayPlan(body: {
 	if (body.tags && body.tags.length > 0) payload.tags = [...body.tags];
 	if (body.signalId) payload.signal_id = body.signalId;
 
-	const result = await apiClient.post("/api/v1/market/next-day-plans", {
+	const result = await apiClient.post("/api/v1/markets/next-day-plans", {
 		body: payload,
 	});
 	if (!result.plan_id.startsWith("next-day-plan:sha256:")) {
@@ -118,7 +118,7 @@ export async function recordNextDayPlan(body: {
 }
 
 export async function listNextDayPlans(observationDate?: string): Promise<NextDayPlanSummary[]> {
-	const result = await apiClient.get("/api/v1/market/next-day-plans", {
+	const result = await apiClient.get("/api/v1/markets/next-day-plans", {
 		params: observationDate ? { query: { observation_date: observationDate } } : {},
 	});
 	return result.map((item: SummaryDTO) => ({
@@ -133,7 +133,7 @@ export async function listNextDayPlans(observationDate?: string): Promise<NextDa
 }
 
 export async function fetchNextDayPlan(planId: string): Promise<NextDayPlan> {
-	const result = await apiClient.get("/api/v1/market/next-day-plans/{plan_id}", {
+	const result = await apiClient.get("/api/v1/markets/next-day-plans/{plan_id}", {
 		params: { path: { plan_id: planId } },
 	});
 	if (result.plan_id !== planId) throw new Error("次日计划响应身份不匹配");

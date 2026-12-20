@@ -217,7 +217,7 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 	it("ReviewCockpitPage hides waterfall when incomparable, offers comparator selectors, discloses Brinson fallback caliber, shows security name/code on plan rows, and removes internal code names", async () => {
 		const requestedParams: URLSearchParams[] = [];
 		server.use(
-			http.get("/api/v1/paper/accounts", () =>
+			http.get("/api/v1/portfolio/paper/accounts", () =>
 				HttpResponse.json({
 					data: {
 						accounts: [
@@ -232,7 +232,7 @@ describe("Review Cockpit, 8-Step Unified SVG Waterfall & Risk Honest Boundaries 
 					},
 				}),
 			),
-			http.get("/api/v1/portfolio/review/cockpit", ({ request }) => {
+			http.get("/api/v1/portfolio/reviews/cockpit", ({ request }) => {
 				const sp = new URL(request.url).searchParams;
 				requestedParams.push(sp);
 				const hasBoth = Boolean(sp.get("paper_account_id") && sp.get("strategy_id"));

@@ -7,6 +7,7 @@ from decimal import Decimal
 from typing import Literal
 
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import QueryPhase
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 __all__ = [
@@ -118,7 +119,6 @@ class ManualEventRequest(BaseModel):
     event_type: ManualBusinessEventType
     trade_date: date = Field(strict=False)
     settlement_date: date = Field(strict=False)
-    idempotency_key: str = Field(min_length=1, max_length=256)
     actor: str = Field(min_length=1, max_length=256)
     instrument_id: InstrumentId | None = Field(default=None, gt=0)
     quantity: Decimal = Field(default=Decimal("0"), ge=0, strict=False)
@@ -157,7 +157,6 @@ class ReverseManualEventRequest(BaseModel):
     reverses_event_id: str = Field(min_length=1, max_length=256)
     trade_date: date = Field(strict=False)
     settlement_date: date = Field(strict=False)
-    idempotency_key: str = Field(min_length=1, max_length=256)
     actor: str = Field(min_length=1, max_length=256)
     note: str = Field(default="", max_length=4000)
 
@@ -353,8 +352,8 @@ class ManualHistoryQueryParams(BaseModel):
 
     start_date: date = Field(strict=False)
     end_date: date = Field(strict=False)
-    knowledge_cutoff: datetime = Field(strict=False)
-    publication_cutoff: datetime = Field(strict=False)
+    as_of_date: date | None = Field(default=None, strict=False)
+    phase: QueryPhase = "POST_CLOSE"
     data_version_ids: tuple[str, ...] = Field(min_length=1, strict=False)
     ledger_event_count: int = Field(ge=1, strict=False)
     ledger_hash: str = Field(min_length=1)
@@ -479,7 +478,8 @@ class PreviewReversalRequest(BaseModel):
     model_config = _REQUEST_CONFIG
 
     reverses_event_id: str = Field(min_length=1, max_length=256)
-    as_of: date = Field(strict=False)
+    as_of_date: date = Field(strict=False)
+    phase: QueryPhase = "POST_CLOSE"
 
 
 class ReversalPositionDeltaResponse(BaseModel):
@@ -694,7 +694,8 @@ class ReconcileAccountSnapshotRequest(BaseModel):
 
     model_config = _REQUEST_CONFIG
 
-    as_of: date = Field(strict=False)
+    as_of_date: date = Field(strict=False)
+    phase: QueryPhase = "POST_CLOSE"
     broker_cash: Decimal = Field(ge=0, strict=False)
     broker_positions: tuple[BrokerPositionSnapshotItem, ...] = Field(
         default=(), strict=False

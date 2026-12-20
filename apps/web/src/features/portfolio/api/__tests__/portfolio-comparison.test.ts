@@ -16,9 +16,8 @@ const identity: PortfolioComparisonIdentity = {
 	paper_account_id: "paper-main",
 	manual_account_id: "manual-main",
 	paper_session_id: "paper-session-1",
-	as_of: "2026-08-31",
-	knowledge_cutoff: "2026-08-31T15:00:00+08:00",
-	publication_cutoff: "2026-08-31T15:00:00+08:00",
+	as_of_date: "2026-08-31",
+	phase: "POST_CLOSE",
 	data_version_ids: ["snapshot:stock", "snapshot:fund"],
 	valuation_snapshot_id: "valuation:abc",
 };
@@ -41,7 +40,7 @@ describe("portfolio comparison API", () => {
 				Response.json({
 					data: {
 						strategy_id: identity.strategy_id,
-						as_of: identity.as_of,
+						as_of: identity.as_of_date,
 						data_version_ids: identity.data_version_ids,
 						valuation_snapshot_id: identity.valuation_snapshot_id,
 						[key]: value,
@@ -56,7 +55,7 @@ describe("portfolio comparison API", () => {
 		const { valuation_snapshot_id: _valuation, ...unconstrained } = identity;
 		const payload = {
 			strategy_id: identity.strategy_id,
-			as_of: identity.as_of,
+			as_of: identity.as_of_date,
 			data_version_ids: [...identity.data_version_ids].reverse(),
 			valuation_snapshot_id: "valuation:chosen",
 		};
@@ -81,7 +80,7 @@ describe("portfolio comparison API", () => {
 			risk: {
 				before: { cash_weight: 0.1, gross_exposure: 0.9, industry_exposure: {}, stressed_return: -0.04 },
 				after: { cash_weight: 0.15, gross_exposure: 0.85, industry_exposure: {}, stressed_return: -0.03 },
-				as_of: identity.as_of,
+				as_of: identity.as_of_date,
 				source_snapshot_ids: identity.data_version_ids.map((version) => `canonical:${version}`),
 				valuation_snapshot_id: identity.valuation_snapshot_id,
 				constraint_findings: [],
@@ -96,6 +95,7 @@ describe("portfolio comparison API", () => {
 		await expect(
 			previewPortfolioScenario({
 				...identity,
+				phase: "POST_CLOSE",
 				baseline_kind: "paper",
 				excluded_instrument_ids: [],
 				max_position_weight: "0.30",
@@ -109,7 +109,7 @@ describe("portfolio comparison API", () => {
 		const payload = {
 			data_version_ids: identity.data_version_ids,
 			strategy_id: identity.strategy_id,
-			as_of: identity.as_of,
+			as_of: identity.as_of_date,
 			source_snapshot_ids: identity.data_version_ids.map((version) => `canonical:${version}`),
 			valuation_snapshot_id: identity.valuation_snapshot_id,
 		} as Comparison;
@@ -163,7 +163,7 @@ describe("portfolio comparison API", () => {
 			risk: {
 				before: { cash_weight: 0.1, gross_exposure: 0.9, industry_exposure: {}, stressed_return: -0.04 },
 				after: { cash_weight: 0.15, gross_exposure: 0.85, industry_exposure: {}, stressed_return: -0.03 },
-				as_of: identity.as_of,
+				as_of: identity.as_of_date,
 				constraint_findings: [],
 				source_snapshot_ids: identity.data_version_ids.map((version) => `canonical:${version}`),
 				turnover: 0.05,
@@ -182,6 +182,7 @@ describe("portfolio comparison API", () => {
 		await expect(
 			previewPortfolioScenario({
 				...identity,
+				phase: "POST_CLOSE",
 				baseline_kind: "paper",
 				excluded_instrument_ids: [600519],
 				max_position_weight: "0.35",
@@ -192,7 +193,7 @@ describe("portfolio comparison API", () => {
 		).resolves.toEqual(payload);
 
 		const request = capturedRequest(fetchMock.mock.calls);
-		expect(requestPath(request)).toBe("/api/v1/portfolio/scenario-previews");
+		expect(requestPath(request)).toBe("/api/v1/portfolio/scenarios/preview");
 		expect(request.method).toBe("POST");
 		const body = (await requestJson(request)) as Record<string, unknown>;
 		expect(body).toMatchObject({
@@ -219,7 +220,7 @@ describe("portfolio comparison API", () => {
 							proposed_weights: {},
 							applied_constraints: [],
 							risk: {
-								as_of: identity.as_of,
+								as_of: identity.as_of_date,
 								valuation_snapshot_id: "valuation:other",
 								source_snapshot_ids: identity.data_version_ids.map((version) => `canonical:${version}`),
 							},
@@ -233,6 +234,7 @@ describe("portfolio comparison API", () => {
 		await expect(
 			previewPortfolioScenario({
 				...identity,
+				phase: "POST_CLOSE",
 				baseline_kind: "model",
 				excluded_instrument_ids: [],
 				max_position_weight: "0.30",

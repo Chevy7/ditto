@@ -37,7 +37,7 @@ from starlette.requests import Request
 ditto_version = importlib.metadata.version("ditto")
 
 
-def _make_request(*, path: str = "/api/v1/status") -> Request:
+def _make_request(*, path: str = "/api/v1/system/status") -> Request:
     app.state.settings = Settings(
         system=SystemSettings(environment=Environment.TESTING),
         observability=ObservabilitySettings(),
@@ -215,7 +215,7 @@ class TestOpenAPIMaturity:
         assert "/api/v1/strategies/{strategy_id}/publish" not in paths
         legacy_publish = "/api/v1/strategies/{strategy_id}/versions/{version}/publish"
         assert legacy_publish not in paths
-        assert "/api/v1/strategies/v3/specs/{strategy_id}/activate" in paths
+        assert "/api/v1/strategies/{strategy_id}/activate" in paths
 
     def test_openapi_operations_include_maturity_extension(self):
         """Every documented operation carries x-ditto-maturity."""
@@ -239,26 +239,32 @@ class TestOpenAPIMaturity:
         schema = app.openapi()
 
         assert (
-            schema["paths"]["/api/v1/market/chart"]["post"]["x-ditto-maturity"]
+            schema["paths"]["/api/v1/instruments/{instrument_id}/chart"]["get"][
+                "x-ditto-maturity"
+            ]
             == "initial-focus"
         )
-        manual_operation = schema["paths"]["/api/v1/manual/accounts"]["post"]
+        manual_operation = schema["paths"]["/api/v1/portfolio/accounts"]["post"]
         assert manual_operation["x-ditto-maturity"] == "initial-focus"
         assert "Capability maturity: `initial-focus`" in manual_operation["description"]
-        manual_tag = next(tag for tag in schema["tags"] if tag["name"] == "manual")
-        assert manual_tag["x-ditto-maturity"] == "initial-focus"
+        portfolio_tag = next(
+            tag for tag in schema["tags"] if tag["name"] == "portfolio"
+        )
+        assert portfolio_tag["x-ditto-maturity"] == "initial-focus"
         assert (
-            schema["paths"]["/api/v1/macro/indicators"]["post"]["x-ditto-maturity"]
+            schema["paths"]["/api/v1/markets/macro/indicators"]["post"][
+                "x-ditto-maturity"
+            ]
             == "experimental"
         )
         assert (
             "Capability maturity: `experimental`"
-            in schema["paths"]["/api/v1/macro/indicators"]["post"]["description"]
+            in schema["paths"]["/api/v1/markets/macro/indicators"]["post"][
+                "description"
+            ]
         )
         assert (
-            schema["paths"]["/api/v1/ingestion/close-readiness"]["get"][
-                "x-ditto-maturity"
-            ]
+            schema["paths"]["/api/v1/system/close-readiness"]["get"]["x-ditto-maturity"]
             == "infrastructure"
         )
         assert (
@@ -276,8 +282,10 @@ class TestOpenAPIMaturity:
             == "backtests_trigger_backtest"
         )
         assert (
-            schema["paths"]["/api/v1/market/chart"]["post"]["operationId"]
-            == "market_post_chart"
+            schema["paths"]["/api/v1/instruments/{instrument_id}/chart"]["get"][
+                "operationId"
+            ]
+            == "instruments_get_chart"
         )
         assert (
             schema["paths"]["/healthz"]["get"]["operationId"] == "system_health_check"

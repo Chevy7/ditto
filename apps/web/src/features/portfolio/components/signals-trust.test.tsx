@@ -90,7 +90,7 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 	it("isolates and clears fillDraft when switching target Manual account or signal date, and highlights active account name", async () => {
 		const postedAccounts: string[] = [];
 		server.use(
-			http.get("/api/v1/manual/accounts", () =>
+			http.get("/api/v1/portfolio/accounts", () =>
 				HttpResponse.json({
 					data: {
 						accounts: [
@@ -126,7 +126,7 @@ describe("SignalsPage Stage N1C Trust Fixes (1R Single Source, Draft Isolation, 
 					},
 				}),
 			),
-			http.post("/api/v1/manual/accounts/:accountId/events", ({ params }) => {
+			http.post("/api/v1/portfolio/accounts/:accountId/events", ({ params }) => {
 				postedAccounts.push(String(params["accountId"]));
 				return HttpResponse.json(
 					{

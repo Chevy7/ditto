@@ -103,7 +103,8 @@ async def list_classic_recipes(
     """Return built-in classic A-share & ETF backtest recipes."""
     recipes = await asyncio.to_thread(service.list_recipes)
     return APIResponse(
-        data=[ClassicBacktestRecipeResponse.model_validate(r) for r in recipes]
+        data=[ClassicBacktestRecipeResponse.model_validate(r) for r in recipes],
+        read_semantics="frozen_snapshot",
     )
 
 

@@ -43,7 +43,7 @@ describe("typed API transport", () => {
 			fetcher,
 		});
 
-		const error = await client.get("/api/v1/status").catch((reason: unknown) => reason);
+		const error = await client.get("/api/v1/system/status").catch((reason: unknown) => reason);
 		expect(error).toBeInstanceOf(ApiError);
 		expect(error).toMatchObject({ status: 422, errorCode: "VALIDATION_ERROR", requestId: "request-1" });
 	});
@@ -70,7 +70,7 @@ describe("typed API transport", () => {
 			fetcher,
 		});
 
-		const error = await client.get("/api/v1/status").catch((reason: unknown) => reason);
+		const error = await client.get("/api/v1/system/status").catch((reason: unknown) => reason);
 
 		expect(error).toBeInstanceOf(ApiError);
 		expect(error).toMatchObject({
@@ -96,7 +96,7 @@ describe("typed API transport", () => {
 			fetcher,
 		});
 
-		await expect(client.get("/api/v1/status")).rejects.toMatchObject({ status: 500, message: "HTTP 500" });
+		await expect(client.get("/api/v1/system/status")).rejects.toMatchObject({ status: 500, message: "HTTP 500" });
 	});
 
 	it("rejects empty or undeclared success responses for the exact operation", async () => {
@@ -110,11 +110,11 @@ describe("typed API transport", () => {
 			fetcher,
 		});
 
-		await expect(client.get("/api/v1/status")).rejects.toMatchObject({
+		await expect(client.get("/api/v1/system/status")).rejects.toMatchObject({
 			errorCode: "API_CONTRACT_MISMATCH",
 			message: expect.stringMatching(/media type <missing>/u),
 		});
-		await expect(client.get("/api/v1/status")).rejects.toThrow(/status 204 is not declared/u);
+		await expect(client.get("/api/v1/system/status")).rejects.toThrow(/status 204 is not declared/u);
 	});
 
 	it("rejects a response media type that drifts from the declared operation", async () => {
@@ -130,7 +130,7 @@ describe("typed API transport", () => {
 			fetcher,
 		});
 
-		await expect(client.get("/api/v1/status")).rejects.toMatchObject({
+		await expect(client.get("/api/v1/system/status")).rejects.toMatchObject({
 			name: "ApiError",
 			errorCode: "API_CONTRACT_MISMATCH",
 			status: 200,
@@ -159,7 +159,7 @@ describe("typed API transport", () => {
 			fetcher,
 		});
 
-		await expect(client.get("/api/v1/status", unsafeInit as never)).rejects.toThrow(/request option/u);
+		await expect(client.get("/api/v1/system/status", unsafeInit as never)).rejects.toThrow(/request option/u);
 		expect(fetcher).not.toHaveBeenCalled();
 	});
 
@@ -176,7 +176,7 @@ describe("typed API transport", () => {
 		});
 
 		await expect(
-			client.get("/api/v1/status", {
+			client.get("/api/v1/system/status", {
 				params: { header: new Headers({ "X-Ditto-API-Contract-Version": "v2" }) },
 			} as never),
 		).rejects.toThrow(/plain object|transport-owned/u);
@@ -225,7 +225,7 @@ describe("typed API transport", () => {
 			fetcher,
 		});
 
-		await client.get("/api/v1/status");
+		await client.get("/api/v1/system/status");
 
 		expect(requests[0]?.headers.get("Accept")).toBe("application/json");
 		expect(requests.map((request) => request.redirect)).toEqual(["error"]);
@@ -250,7 +250,7 @@ describe("typed API transport", () => {
 			fetcher,
 		});
 
-		await expect(client.get("/api/v1/status")).rejects.toMatchObject({
+		await expect(client.get("/api/v1/system/status")).rejects.toMatchObject({
 			name: "ApiError",
 			errorCode: "TEAPOT",
 			status: 418,
@@ -280,7 +280,7 @@ describe("typed API transport", () => {
 			timeoutMs: 25,
 		});
 
-		const request = client.get("/api/v1/status");
+		const request = client.get("/api/v1/system/status");
 		const assertion = expect(request).rejects.toMatchObject({ name: "ApiTimeoutError", timeoutMs: 25 });
 		await vi.advanceTimersByTimeAsync(25);
 		await assertion;
@@ -297,7 +297,7 @@ describe("typed API transport", () => {
 		const controller = new AbortController();
 		controller.abort(new DOMException("caller stopped", "AbortError"));
 
-		await expect(client.get("/api/v1/status", { signal: controller.signal })).rejects.toMatchObject({
+		await expect(client.get("/api/v1/system/status", { signal: controller.signal })).rejects.toMatchObject({
 			name: "AbortError",
 		});
 		expect(fetcher).not.toHaveBeenCalled();
@@ -323,7 +323,7 @@ describe("typed API transport", () => {
 			fetcher,
 			timeoutMs: 25,
 		});
-		const request = client.get("/api/v1/status");
+		const request = client.get("/api/v1/system/status");
 		const observed = Promise.race([
 			request.catch((error: unknown) => error),
 			new Promise<"still-pending">((resolve) => setTimeout(() => resolve("still-pending"), 50)),
@@ -360,7 +360,7 @@ describe("typed API transport", () => {
 			fetcher,
 		});
 		const controller = new AbortController();
-		const pending = client.get("/api/v1/status", { signal: controller.signal });
+		const pending = client.get("/api/v1/system/status", { signal: controller.signal });
 		await headersArrived;
 		await Promise.resolve();
 
@@ -400,11 +400,58 @@ describe("typed API transport", () => {
 			timeoutMs: 25,
 		});
 
-		const request = client.get("/api/v1/status", { timeoutMs: 120 });
+		const request = client.get("/api/v1/system/status", { timeoutMs: 120 });
 		await vi.advanceTimersByTimeAsync(70);
 		expect(await request).toEqual({ status: "ok" });
 
-		await expect(client.get("/api/v1/status", { timeoutMs: 0 })).rejects.toThrow(/positive finite/u);
+		await expect(client.get("/api/v1/system/status", { timeoutMs: 0 })).rejects.toThrow(/positive finite/u);
 		vi.useRealTimers();
+	});
+
+	it("parses RFC 9457 validation errors and X-Request-ID/X-Trace-ID headers", async () => {
+		const fetcher = vi.fn<(request: Request) => Promise<Response>>().mockResolvedValue(
+			Response.json(
+				{
+					status_code: 422,
+					error: "VALIDATION_ERROR",
+					error_code: "VALIDATION_ERROR",
+					detail: "Request validation failed",
+					errors: [{ pointer: "/body/initial_cash", code: "greater_than", detail: "Input should be greater than 0" }],
+					request_id: "req-rfc9457",
+					trace_id: "trace-rfc9457",
+					timestamp: "2026-12-21T00:00:00Z",
+				},
+				{
+					status: 422,
+					headers: {
+						"X-Request-ID": "req-rfc9457",
+						"X-Trace-ID": "trace-rfc9457",
+					},
+				},
+			),
+		);
+		const client = createApiClient({
+			apiBaseUrl: "http://127.0.0.1:8000",
+			apiContractVersion: "v1",
+			fetcher,
+		});
+
+		const error = await client.get("/api/v1/system/status").catch((reason: unknown) => reason);
+		expect(error).toBeInstanceOf(ApiError);
+		expect(error).toMatchObject({
+			status: 422,
+			errorCode: "VALIDATION_ERROR",
+			requestId: "req-rfc9457",
+			traceId: "trace-rfc9457",
+			validationIssues: [
+				{
+					pointer: "/body/initial_cash",
+					location: ["body", "initial_cash"],
+					code: "greater_than",
+					type: "greater_than",
+					message: "Input should be greater than 0",
+				},
+			],
+		});
 	});
 });

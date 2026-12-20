@@ -1,5 +1,5 @@
 """
-Capital 域 API 路由.
+Capital 域 API 路由 (挂载在 /instruments/{instrument_id}/capital-profile).
 
 maturity: experimental
 """
@@ -22,13 +22,16 @@ from ditto_application.queries.capital_profile import (
 )
 from ditto_application.queries.dataset_coverage import DatasetCoverageQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
-from fastapi import APIRouter
+from ditto_kernel.query_clock import QueryPhase
+from fastapi import APIRouter, Path, Query
+from pydantic import BaseModel, Field
 
+from ditto_apps.api.errors import DateRangeError
+from ditto_apps.api.query_clock import clock_daily_end_bound
 from ditto_apps.api.utils.identifier import resolve_identifier_or_404
 from ditto_apps.config.runtime import margin_first_fetch_effective_on
 from ditto_apps.models.capital import (
     LEGACY_MARGIN_FRESHNESS,
-    CapitalProfileRequest,
     CapitalProfileResponse,
     MarginBlock,
     MoneyflowBlock,
@@ -43,7 +46,7 @@ from ditto_apps.models.capital import (
 )
 from ditto_apps.models.common import APIResponse, DataCoverageInfo
 
-router = APIRouter(prefix="/capital", tags=["capital"])
+router = APIRouter(prefix="/instruments", tags=["instruments"])
 
 _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 _MARGIN_FIRST_FETCH = time(9, 50)
@@ -63,41 +66,53 @@ def _block_sources(rows: pl.DataFrame) -> list[str]:
     return sorted(str(item) for item in rows["source"].unique().to_list())
 
 
-@router.post(
-    "/profile",
+class _CapitalProfileQueryParams(BaseModel):
+    start_date: date = Field(description="窗口起点 (YYYY-MM-DD)")
+    end_date: date = Field(description="窗口终点 (YYYY-MM-DD)")
+    as_of_date: date | None = Field(
+        default=None, description="PIT 观察截止日期 (YYYY-MM-DD)"
+    )
+    phase: QueryPhase = Field(default="POST_CLOSE", description="日内时相")
+    allow_experimental_data: bool = Field(
+        default=False, description="显式允许 experimental 数据集进入研究态查询"
+    )
+
+
+@router.get(
+    "/{instrument_id}/capital-profile",
     response_model=APIResponse[CapitalProfileResponse],
-    operation_id="capital_post_profile",
+    operation_id="instruments_get_capital_profile",
 )
 @inject
-async def post_capital_profile(
-    query: CapitalProfileRequest,
+async def get_capital_profile(
+    instrument_id: Annotated[int, Path(gt=0, description="标的 ID")],
+    params: Annotated[_CapitalProfileQueryParams, Query()],
     profile_facade: Annotated[CapitalProfileQueryFacade, FromComponent()],
     coverage_facade: Annotated[DatasetCoverageQueryFacade, FromComponent()],
     metadata_facade: Annotated[MetadataQueryFacade, FromComponent()],
 ) -> APIResponse[CapitalProfileResponse]:
-    """
-    个股资金画像窗口及最近合格质押.
-
-    必需块 moneyflow/top_list/top_inst（latest_available＝库内现存行，无 PIT
-    过滤）；可选块 margin_trading（latest_available）带实际末端与待补列表
-    （待补窗为尾部 5 个交易日，与夜修滑窗对齐）。
-    窗口块携带 data_coverage。质押按截至日查本地实际可见的最近合格期，
-    连同应核期、实际观察、可用时点和规范版本返回。
-
-    标识符三选一（优先级 instrument_id > standard_ticker > ticker），
-    按 end_date 解析。资金画像数据均 experimental，须显式
-    allow_experimental_data=true。
-
-    Raises:
-        NotFoundError: 404 如果标识符在 end_date 不可解析
-
-    """
+    """个股资金画像窗口及最近合格质押（统一 GET 单标的查询）."""
+    start_date = params.start_date
+    end_date = params.end_date
+    as_of_date = params.as_of_date
+    phase = params.phase
+    allow_experimental_data = params.allow_experimental_data
+    if start_date > end_date:
+        raise DateRangeError(
+            start_date=start_date.isoformat(),
+            end_date=end_date.isoformat(),
+        )
+    effective_end = (
+        clock_daily_end_bound(as_of_date, phase, end_date)
+        if as_of_date is not None
+        else end_date
+    )
     resolved_id = resolve_identifier_or_404(
         metadata_facade,
-        instrument_id=query.instrument_id,
+        instrument_id=instrument_id,
         standard_ticker=None,
-        ticker=query.ticker,
-        as_of_date=query.end_date,
+        ticker=None,
+        as_of_date=effective_end,
         domain="capital",
     )
     now = datetime.now(_SHANGHAI_TZ)
@@ -108,15 +123,20 @@ async def post_capital_profile(
         if new_schedule
         else now.date()
     )
+    pledge_cutoff = (
+        min(effective_end, now.date())
+        if as_of_date is None
+        else min(clock_daily_end_bound(as_of_date, phase), now.date())
+    )
     result = await asyncio.to_thread(
         profile_facade.get_profile,
         AppCapitalProfileRequest(
             instrument_id=resolved_id,
-            start=query.start_date,
-            end=query.end_date,
-            allow_experimental_data=query.allow_experimental_data,
+            start=start_date,
+            end=effective_end,
+            allow_experimental_data=allow_experimental_data,
             today=margin_through,
-            pledge_as_of=min(query.end_date, now.date()),
+            pledge_as_of=pledge_cutoff,
         ),
     )
     margin_refresh_schedule = (
@@ -128,8 +148,8 @@ async def post_capital_profile(
     profile = CapitalProfileResponse(
         instrument_id=resolved_id,
         window={
-            "start": query.start_date.isoformat(),
-            "end": query.end_date.isoformat(),
+            "start": start_date.isoformat(),
+            "end": effective_end.isoformat(),
         },
         moneyflow=MoneyflowBlock(
             rows=to_moneyflow_rows(result.moneyflow.rows),
@@ -167,7 +187,10 @@ async def post_capital_profile(
             read_error=pledge.read_error,
         ),
     )
-    return APIResponse(data=profile)
+    return APIResponse(
+        data=profile,
+        read_semantics="pit_asof" if as_of_date is not None else "latest_available",
+    )
 
 
 def _margin_due_through(calendar: MetadataQueryFacade, now: datetime) -> date:

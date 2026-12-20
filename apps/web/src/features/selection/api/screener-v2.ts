@@ -56,7 +56,8 @@ export async function upsertWatchedScreener(body: UpsertWatchedScreenerRequest):
 }
 
 export async function deleteWatchedScreener(screenerId: string): Promise<boolean> {
-	return apiClient.delete("/api/v1/markets/screener/watched/{screener_id}", {
+	const receipt = await apiClient.delete("/api/v1/markets/screener/watched/{screener_id}", {
 		params: { path: { screener_id: screenerId } },
 	});
+	return receipt.deleted;
 }

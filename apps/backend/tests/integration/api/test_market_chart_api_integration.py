@@ -13,7 +13,7 @@ from dishka.integrations.fastapi import setup_dishka
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.market_chart import MarketChartQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
-from ditto_apps.api.routes.market import router
+from ditto_apps.api.routes.market import instruments_router
 from ditto_apps.middleware import configure_exception_handlers
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
@@ -110,7 +110,7 @@ def _build_chart_app(
 
     app = FastAPI()
     configure_exception_handlers(app)
-    app.include_router(router, prefix="/api/v1")
+    app.include_router(instruments_router, prefix="/api/v1")
     setup_dishka(make_async_container(_Provider()), app)
     return app, fx, pool
 
@@ -163,10 +163,9 @@ def test_chart_query_clock_pit_isolation_pre_open_and_post_close(
     version_id = fx.lake_market.version_id("eq_bars_daily")
     try:
         with TestClient(app) as client:
-            pre_open = client.post(
-                "/api/v1/market/chart",
-                json={
-                    "instrument_id": 1000001,
+            pre_open = client.get(
+                "/api/v1/instruments/1000001/chart",
+                params={
                     "start_date": "2026-09-14",
                     "end_date": "2026-09-16",
                     "period": "daily",
@@ -184,10 +183,9 @@ def test_chart_query_clock_pit_isolation_pre_open_and_post_close(
             assert data["source_snapshot_ids"] == [version_id]
             assert data["calendar_snapshot_ids"] == ["lake-v2:trading_calendar:SSE"]
 
-            post_close = client.post(
-                "/api/v1/market/chart",
-                json={
-                    "instrument_id": 1000001,
+            post_close = client.get(
+                "/api/v1/instruments/1000001/chart",
+                params={
                     "start_date": "2026-09-14",
                     "end_date": "2026-09-16",
                     "period": "daily",
@@ -240,10 +238,9 @@ def test_chart_weekly_and_monthly_aggregation_and_partial_status(
     app, _fx, pool = _build_chart_app(tmp_path, stock_bars=bars)
     try:
         with TestClient(app) as client:
-            weekly = client.post(
-                "/api/v1/market/chart",
-                json={
-                    "instrument_id": 1000001,
+            weekly = client.get(
+                "/api/v1/instruments/1000001/chart",
+                params={
                     "start_date": "2026-09-07",
                     "end_date": "2026-09-14",
                     "period": "weekly",
@@ -272,10 +269,9 @@ def test_chart_weekly_and_monthly_aggregation_and_partial_status(
             assert second_week["week"]["status"] == "forming"
             assert weekly.json()["data"]["latest_week"]["status"] == "forming"
 
-            monthly = client.post(
-                "/api/v1/market/chart",
-                json={
-                    "instrument_id": 1000001,
+            monthly = client.get(
+                "/api/v1/instruments/1000001/chart",
+                params={
                     "start_date": "2026-09-07",
                     "end_date": "2026-09-14",
                     "period": "monthly",
@@ -355,10 +351,9 @@ def test_chart_stock_and_etf_qfq_hfq_adjustment_factors(tmp_path: Path) -> None:
     )
     try:
         with TestClient(app) as client:
-            stock_qfq = client.post(
-                "/api/v1/market/chart",
-                json={
-                    "instrument_id": 1000001,
+            stock_qfq = client.get(
+                "/api/v1/instruments/1000001/chart",
+                params={
                     "start_date": "2026-09-14",
                     "end_date": "2026-09-15",
                     "period": "daily",
@@ -372,10 +367,9 @@ def test_chart_stock_and_etf_qfq_hfq_adjustment_factors(tmp_path: Path) -> None:
             assert sq["adjustment_anchor_date"] == "2026-09-15"
             assert [b["close"] for b in sq["bars"]] == pytest.approx([50.0, 50.0])
 
-            stock_hfq = client.post(
-                "/api/v1/market/chart",
-                json={
-                    "instrument_id": 1000001,
+            stock_hfq = client.get(
+                "/api/v1/instruments/1000001/chart",
+                params={
                     "start_date": "2026-09-14",
                     "end_date": "2026-09-15",
                     "period": "daily",
@@ -389,10 +383,9 @@ def test_chart_stock_and_etf_qfq_hfq_adjustment_factors(tmp_path: Path) -> None:
                 b["close"] for b in stock_hfq.json()["data"]["bars"]
             ] == pytest.approx([100.0, 100.0])
 
-            etf_qfq = client.post(
-                "/api/v1/market/chart",
-                json={
-                    "instrument_id": 2000001,
+            etf_qfq = client.get(
+                "/api/v1/instruments/2000001/chart",
+                params={
                     "start_date": "2026-09-14",
                     "end_date": "2026-09-15",
                     "period": "daily",
@@ -461,10 +454,9 @@ def test_chart_suspensions_missing_sessions_and_exchange_calendar(
     )
     try:
         with TestClient(app) as client:
-            resp = client.post(
-                "/api/v1/market/chart",
-                json={
-                    "instrument_id": 1000002,
+            resp = client.get(
+                "/api/v1/instruments/1000002/chart",
+                params={
                     "start_date": "2026-09-07",
                     "end_date": "2026-09-09",
                     "period": "weekly",
@@ -483,10 +475,9 @@ def test_chart_suspensions_missing_sessions_and_exchange_calendar(
             assert week["status"] == "incomplete"
 
             # Unknown instrument -> 404.
-            missing = client.post(
-                "/api/v1/market/chart",
-                json={
-                    "instrument_id": 9999999,
+            missing = client.get(
+                "/api/v1/instruments/9999999/chart",
+                params={
                     "start_date": "2026-09-07",
                     "end_date": "2026-09-09",
                 },
@@ -508,10 +499,9 @@ def test_chart_empty_calendar_returns_empty_without_fabricating_sessions(
     )
     try:
         with TestClient(app) as client:
-            resp = client.post(
-                "/api/v1/market/chart",
-                json={
-                    "instrument_id": 1000001,
+            resp = client.get(
+                "/api/v1/instruments/1000001/chart",
+                params={
                     "start_date": "2026-09-14",
                     "end_date": "2026-09-18",
                     "as_of_date": "2026-09-18",
@@ -544,10 +534,9 @@ def test_chart_rejects_excessive_date_range_and_non_equity_asset(
     app, _fx, pool = _build_chart_app(tmp_path, instruments=[index_row])
     try:
         with TestClient(app) as client:
-            unsupported = client.post(
-                "/api/v1/market/chart",
-                json={
-                    "instrument_id": 3000001,
+            unsupported = client.get(
+                "/api/v1/instruments/3000001/chart",
+                params={
                     "start_date": "2026-09-14",
                     "end_date": "2026-09-18",
                 },
@@ -555,10 +544,9 @@ def test_chart_rejects_excessive_date_range_and_non_equity_asset(
             assert unsupported.status_code == 422
 
             too_wide_end = date(2010, 1, 1) + timedelta(days=4000)
-            wide = client.post(
-                "/api/v1/market/chart",
-                json={
-                    "instrument_id": 3000001,
+            wide = client.get(
+                "/api/v1/instruments/3000001/chart",
+                params={
                     "start_date": "2010-01-01",
                     "end_date": too_wide_end.isoformat(),
                 },

@@ -112,7 +112,7 @@ function stubApi(
 		const href = input instanceof Request ? input.url : String(input);
 		requests.push(href);
 		const url = new URL(href);
-		if (url.pathname === "/api/v1/strategies/v3/specs") {
+		if (url.pathname === "/api/v1/strategies") {
 			return jsonResponse({
 				strategies: [
 					{
@@ -125,7 +125,7 @@ function stubApi(
 				total: 1,
 			});
 		}
-		if (url.pathname === "/api/v1/manual/accounts") {
+		if (url.pathname === "/api/v1/portfolio/accounts") {
 			return jsonResponse({
 				accounts: [
 					{
@@ -138,7 +138,7 @@ function stubApi(
 				],
 			});
 		}
-		if (url.pathname === "/api/v1/paper/accounts") {
+		if (url.pathname === "/api/v1/portfolio/paper/accounts") {
 			return jsonResponse({
 				accounts: [
 					{
@@ -151,7 +151,7 @@ function stubApi(
 				],
 			});
 		}
-		if (url.pathname === "/api/v1/paper/accounts/paper-1/sessions") {
+		if (url.pathname === "/api/v1/portfolio/paper/accounts/paper-1/sessions") {
 			return jsonResponse({
 				sessions: [
 					{
@@ -426,8 +426,8 @@ describe("HistoryComparisonPanel", () => {
 			start_date: "2026-03-02",
 			end_date: "2026-03-04",
 			model_initial_capital: 100000,
-			knowledge_cutoff: "2026-03-04T08:00:00Z",
-			publication_cutoff: "2026-03-04T08:00:00Z",
+			as_of_date: "2026-03-04",
+			phase: "POST_CLOSE",
 			data_version_ids: ["snapshot:stock_daily:1"],
 			origin_version_id: "v1",
 			paper_ledger_event_count: 3,
@@ -563,7 +563,7 @@ describe("HistoryComparisonPanel", () => {
 			const href = input instanceof Request ? input.url : String(input);
 			const url = new URL(href);
 			// 该环境没有任何实盘账户：Manual 目录为空，其余目录照常。
-			if (url.pathname === "/api/v1/manual/accounts") {
+			if (url.pathname === "/api/v1/portfolio/accounts") {
 				return jsonResponse({ accounts: [] });
 			}
 			return base.fetchMock(input);

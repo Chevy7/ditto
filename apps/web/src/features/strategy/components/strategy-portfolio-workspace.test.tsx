@@ -194,7 +194,7 @@ describe("Stage N4 StrategyPortfolio multi-strategy workspace inside /research/s
 		const deleteSpy = vi.spyOn(strategyPortfoliosApi, "deleteStrategyPortfolio").mockImplementation(async (id) => {
 			const idx = portfolios.findIndex((p) => p.portfolio_id === id);
 			if (idx >= 0) portfolios.splice(idx, 1);
-			return { portfolio_id: id, deleted: true };
+			return { deleted_id: id, deleted: true };
 		});
 		vi.spyOn(strategyPortfoliosApi, "getStrategyPortfolioAnalytics").mockResolvedValue({
 			portfolio_id: "sp-existing-1",

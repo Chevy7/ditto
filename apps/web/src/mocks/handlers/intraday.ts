@@ -1,9 +1,7 @@
 import { HttpResponse, http, type RequestHandler } from "msw";
 import type { components } from "@/api/generated/schema";
 
-type IntradayBarsRequest = components["schemas"]["IntradayBarsRequest"];
 type IntradayBarsResponseModel = components["schemas"]["IntradayBarsResponseModel"];
-type IntradayVolumeProfileRequest = components["schemas"]["IntradayVolumeProfileRequest"];
 type IntradayVolumeProfileResponse = components["schemas"]["IntradayVolumeProfileResponse"];
 type LiveMicrostructureRequest = components["schemas"]["LiveMicrostructureRequest"];
 type LiveMicrostructureResponse = components["schemas"]["LiveMicrostructureResponse"];
@@ -11,7 +9,22 @@ type LivePulseResponse = components["schemas"]["LivePulseResponse"];
 type LiveQuotesRequest = components["schemas"]["LiveQuotesRequest"];
 type LiveQuotesResponse = components["schemas"]["LiveQuotesResponse"];
 
-function buildMockIntradayBars(req: IntradayBarsRequest): IntradayBarsResponseModel {
+interface MockIntradayBarsInput {
+	readonly instrument_id: number;
+	readonly period: "5m" | "15m" | "30m" | "60m" | "120m";
+	readonly adjustment: "none" | "qfq";
+	readonly as_of_date: string | null;
+	readonly clock_mode: "live" | "historical";
+	readonly overlays: readonly string[];
+}
+
+interface MockIntradayVolumeProfileInput {
+	readonly instrument_id: number;
+	readonly trade_date: string;
+	readonly num_bins: number;
+}
+
+function buildMockIntradayBars(req: MockIntradayBarsInput): IntradayBarsResponseModel {
 	const tradeDate = req.as_of_date ?? "2026-10-16";
 	const stepMinutes =
 		req.period === "5m" ? 5 : req.period === "15m" ? 15 : req.period === "30m" ? 30 : req.period === "60m" ? 60 : 120;
@@ -155,7 +168,7 @@ function buildMockIntradayBars(req: IntradayBarsRequest): IntradayBarsResponseMo
 	};
 }
 
-function buildMockVolumeProfile(req: IntradayVolumeProfileRequest): IntradayVolumeProfileResponse {
+function buildMockVolumeProfile(req: MockIntradayVolumeProfileInput): IntradayVolumeProfileResponse {
 	const numBins = Math.max(1, req.num_bins || 32);
 	const low = 93.8;
 	const high = 97.0;
@@ -206,7 +219,7 @@ function buildMockVolumeProfile(req: IntradayVolumeProfileRequest): IntradayVolu
 }
 
 export const intradayHandlers: RequestHandler[] = [
-	http.post("/api/v1/market/live/quotes", async ({ request }) => {
+	http.post("/api/v1/markets/live/quotes", async ({ request }) => {
 		const body = (await request.json()) as LiveQuotesRequest;
 		if (body.clock_mode === "historical") {
 			return HttpResponse.json({
@@ -258,17 +271,36 @@ export const intradayHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.post("/api/v1/market/intraday/bars", async ({ request }) => {
-		const body = (await request.json()) as IntradayBarsRequest;
-		return HttpResponse.json({ data: buildMockIntradayBars(body) });
+	http.get("/api/v1/instruments/:instrument_id/intraday/bars", ({ params, request }) => {
+		const url = new URL(request.url);
+		const period = (url.searchParams.get("period") ?? "5m") as MockIntradayBarsInput["period"];
+		const adjustment = (url.searchParams.get("adjustment") ?? "none") as MockIntradayBarsInput["adjustment"];
+		const clockMode = (url.searchParams.get("clock_mode") ?? "live") as MockIntradayBarsInput["clock_mode"];
+		const overlays = url.searchParams.getAll("overlays");
+		return HttpResponse.json({
+			data: buildMockIntradayBars({
+				instrument_id: Number(params["instrument_id"]),
+				period,
+				adjustment,
+				as_of_date: url.searchParams.get("as_of_date"),
+				clock_mode: clockMode,
+				overlays,
+			}),
+		});
 	}),
 
-	http.post("/api/v1/market/intraday/volume-profile", async ({ request }) => {
-		const body = (await request.json()) as IntradayVolumeProfileRequest;
-		return HttpResponse.json({ data: buildMockVolumeProfile(body) });
+	http.get("/api/v1/instruments/:instrument_id/intraday/volume-profile", ({ params, request }) => {
+		const url = new URL(request.url);
+		return HttpResponse.json({
+			data: buildMockVolumeProfile({
+				instrument_id: Number(params["instrument_id"]),
+				trade_date: url.searchParams.get("trade_date") ?? "2026-10-16",
+				num_bins: Number(url.searchParams.get("num_bins") ?? "32"),
+			}),
+		});
 	}),
 
-	http.post("/api/v1/market/live/microstructure", async ({ request }) => {
+	http.post("/api/v1/markets/live/microstructure", async ({ request }) => {
 		const body = (await request.json()) as LiveMicrostructureRequest;
 		if (body.clock_mode === "historical") {
 			return HttpResponse.json({

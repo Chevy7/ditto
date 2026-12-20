@@ -150,7 +150,7 @@ async def readiness_check(request: Request) -> JSONResponse:
 
 
 @router.get(
-    "/api/v1/status",
+    "/api/v1/system/status",
     response_model=SystemStatusResponse,
     tags=["system"],
     operation_id="system_get_status",

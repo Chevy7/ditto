@@ -355,11 +355,11 @@ export function StrategyPortfolioWorkspace() {
 		mutationFn: (portfolioId: string) => deleteStrategyPortfolio(portfolioId),
 		onSuccess: (receipt) => {
 			setConfirmDeleteId(null);
-			if (selectedPortfolioId === receipt.portfolio_id) {
+			if (selectedPortfolioId === receipt.deleted_id) {
 				setSelectedPortfolioId(null);
 				setNettedResult(null);
 			}
-			setFeedback({ kind: "ok", text: `已删除策略组合 ${receipt.portfolio_id}。` });
+			setFeedback({ kind: "ok", text: `已删除策略组合 ${receipt.deleted_id}。` });
 			void queryClient.invalidateQueries({ queryKey: strategyPortfolioKeys.all });
 		},
 		onError: (err) => {

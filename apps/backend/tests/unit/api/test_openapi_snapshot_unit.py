@@ -127,13 +127,19 @@ async def test_runtime_rejects_wrong_contract_version_with_v1_error_envelope() -
     assert set(payload) == {
         "detail",
         "error",
+        "error_code",
+        "errors",
         "request_id",
         "status_code",
         "success",
         "timestamp",
+        "trace_id",
     }
     assert payload["success"] is False
     assert payload["status_code"] == 422
     assert payload["error"] == "VALIDATION_ERROR"
+    assert payload["error_code"] == "VALIDATION_ERROR"
     assert payload["detail"] == "Invalid request parameters"
     assert payload["request_id"] == response.headers["X-Request-ID"]
+    assert payload["trace_id"] == response.headers["X-Trace-ID"]
+    assert len(payload["errors"]) >= 1

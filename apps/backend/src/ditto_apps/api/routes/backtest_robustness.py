@@ -67,7 +67,7 @@ def _scale_quantiles_pct_to_rate(raw: object) -> BootstrapQuantilesResponse:
 @router.post(
     "/rebalance-timing-sensitivity",
     response_model=APIResponse[RebalanceTimingSensitivityResponse],
-    operation_id="backtest_rebalance_timing_sensitivity",
+    operation_id="backtests_run_rebalance_timing_sensitivity",
 )
 @inject
 async def run_rebalance_timing_sensitivity_route(
@@ -144,7 +144,7 @@ async def run_rebalance_timing_sensitivity_route(
 @router.post(
     "/cost-sensitivity",
     response_model=APIResponse[CostSensitivityResponse],
-    operation_id="backtest_cost_sensitivity",
+    operation_id="backtests_run_cost_sensitivity",
 )
 @inject
 async def run_cost_sensitivity_route(
@@ -211,7 +211,7 @@ async def run_cost_sensitivity_route(
 @router.post(
     "/block-bootstrap",
     response_model=APIResponse[BlockBootstrapResponse],
-    operation_id="backtest_block_bootstrap",
+    operation_id="backtests_run_block_bootstrap",
 )
 @inject
 async def run_block_bootstrap_route(

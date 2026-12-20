@@ -87,7 +87,7 @@ describe("InstrumentChartView intraday 5-tier switcher, overlays, replay & fallb
 	it("gracefully falls back to daily when intraday source fails while preserving 15m state, then recovers on retry", async () => {
 		let failOnce = true;
 		server.use(
-			http.post("/api/v1/market/intraday/bars", () => {
+			http.get("/api/v1/instruments/:id/intraday/bars", () => {
 				if (failOnce) {
 					return HttpResponse.json(
 						{

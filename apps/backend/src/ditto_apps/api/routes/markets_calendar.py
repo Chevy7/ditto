@@ -21,13 +21,12 @@ from ditto_application.processes.markets.calendar_workspace import (
 from fastapi import APIRouter, Path, Query, status
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.common import APIResponse, DeleteReceipt
 from ditto_apps.models.markets_calendar import (
     CalendarCustomEventResponse,
     CalendarEventItemResponse,
     CalendarPlanProgressResponse,
     CreateCalendarCustomEventRequest,
-    DeleteCalendarCustomEventResponse,
     MarketsCalendarQueryParams,
     MarketsCalendarResponse,
     UpdateCalendarCustomEventRequest,
@@ -183,19 +182,19 @@ async def update_calendar_custom_event(
 
 @router.delete(
     "/events/{event_id}",
-    response_model=APIResponse[DeleteCalendarCustomEventResponse],
+    response_model=APIResponse[DeleteReceipt],
     operation_id="markets_delete_calendar_event",
 )
 @inject
 async def delete_calendar_custom_event(
     event_id: Annotated[str, Path(min_length=1)],
     service: Annotated[MarketsCalendarService, FromComponent()],
-) -> APIResponse[DeleteCalendarCustomEventResponse]:
+) -> APIResponse[DeleteReceipt]:
     """Delete a personal calendar event."""
     try:
         deleted = await asyncio.to_thread(service.delete_custom_event, event_id)
     except (AppError, ValueError) as exc:
         _raise_calendar_error(exc)
-    return APIResponse(
-        data=DeleteCalendarCustomEventResponse(event_id=event_id, deleted=deleted)
-    )
+    if not deleted:
+        raise NotFoundError(f"Calendar event '{event_id}' not found")
+    return APIResponse(data=DeleteReceipt(deleted_id=event_id))

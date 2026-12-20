@@ -213,7 +213,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 
 		// Verify real immutable reversal event appended in Manual SQLite ledger
 		const ledgerRes = await page.request.get(
-			`${apiOrigin}/api/v1/manual/accounts/manual-n3-primary/ledger?as_of=2026-06-05`,
+			`${apiOrigin}/api/v1/portfolio/accounts/manual-n3-primary/ledger?as_of=2026-06-05`,
 			{ headers: API_HEADERS },
 		);
 		expect(ledgerRes.status()).toBe(200);
@@ -627,7 +627,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		// Enter Full-Canvas Anti-Peeking Blind Replay and inspect real HTTP payload to prove ZERO future bar leakage!
 		const createBlindRespPromise = page.waitForResponse(
 			(res) =>
-				res.url().includes("/api/v1/portfolio/review/blind-replay/sessions") && res.request().method() === "POST",
+				res.url().includes("/api/v1/portfolio/reviews/blind-replay/sessions") && res.request().method() === "POST",
 		);
 		await page.getByTestId("review-open-blind-replay").click();
 		const createBlindResp = await createBlindRespPromise;

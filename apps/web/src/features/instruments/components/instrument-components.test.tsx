@@ -162,7 +162,7 @@ describe("InstrumentChartView", () => {
 
 	it.each([true, false])("空行情仍独立显示缺口状态：%s", async (gap) => {
 		server.use(
-			http.post("/api/v1/market/chart", () =>
+			http.get("/api/v1/instruments/:id/chart", () =>
 				HttpResponse.json({
 					data: {
 						instrument_id: 1000001,
@@ -235,9 +235,12 @@ describe("InstrumentChartView", () => {
 		const user = userEvent.setup();
 		const requested: Array<{ end_date: string; start_date: string }> = [];
 		server.use(
-			http.post("/api/v1/market/chart", async ({ request }) => {
-				const body = (await request.json()) as { end_date: string; start_date: string };
-				requested.push({ end_date: body.end_date, start_date: body.start_date });
+			http.get("/api/v1/instruments/:id/chart", ({ request }) => {
+				const query = new URL(request.url).searchParams;
+				requested.push({
+					end_date: query.get("end_date") ?? "",
+					start_date: query.get("start_date") ?? "",
+				});
 				return HttpResponse.json({
 					data: {
 						instrument_id: 1000001,

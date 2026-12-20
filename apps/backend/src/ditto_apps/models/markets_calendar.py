@@ -15,7 +15,6 @@ __all__ = [
     "CalendarEventItemResponse",
     "CalendarPlanProgressResponse",
     "CreateCalendarCustomEventRequest",
-    "DeleteCalendarCustomEventResponse",
     "MarketsCalendarQueryParams",
     "MarketsCalendarResponse",
     "UpdateCalendarCustomEventRequest",
@@ -133,12 +132,3 @@ class CalendarCustomEventResponse(BaseModel):
     notes: str
     created_at: datetime = Field(strict=False)
     updated_at: datetime = Field(strict=False)
-
-
-class DeleteCalendarCustomEventResponse(BaseModel):
-    """Confirmation payload after deleting a custom calendar event."""
-
-    model_config = _RESPONSE_CONFIG
-
-    event_id: str
-    deleted: bool

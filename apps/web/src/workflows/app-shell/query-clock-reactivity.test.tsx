@@ -294,7 +294,7 @@ describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity
 					},
 				});
 			}),
-			http.get("/api/v1/portfolio/review/cockpit", ({ request }) => {
+			http.get("/api/v1/portfolio/reviews/cockpit", ({ request }) => {
 				const url = new URL(request.url);
 				const ed = url.searchParams.get("end_date") ?? "";
 				const sd = url.searchParams.get("start_date") ?? "";

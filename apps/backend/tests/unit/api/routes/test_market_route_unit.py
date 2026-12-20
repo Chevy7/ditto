@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Coroutine
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
@@ -95,17 +95,15 @@ class TestGetMarketContextHandler:
             response = asyncio.run(
                 handler(
                     facade=facade,
-                    as_of=as_of,
-                    knowledge_cutoff=knowledge_cutoff,
-                    publication_cutoff=publication_cutoff,
+                    as_of_date=date(2026, 8, 31),
+                    phase="POST_CLOSE",
                     source_snapshot_id=list(snapshot_ids),
-                    query_clock=None,
                 )
             )
 
         request = facade.get_context.call_args.args[0]
         assert request.source_snapshot_ids == snapshot_ids
-        assert request.publication_cutoff == publication_cutoff
+        assert request.as_of == request.publication_cutoff
         assert response.data.status == "ready"
         assert response.data.source_snapshot_set_id == snapshot_set_id
         assert response.data.drivers[0].name == "breadth"
@@ -130,11 +128,9 @@ class TestGetMarketContextHandler:
             asyncio.run(
                 handler(
                     facade=facade,
-                    as_of=datetime(2026, 8, 31, 9),
-                    knowledge_cutoff=datetime(2026, 8, 31, 8),
-                    publication_cutoff=datetime(2026, 8, 31, 7, 30),
+                    as_of_date=date(2026, 8, 31),
+                    phase="POST_CLOSE",
                     source_snapshot_id=["lake-v2:eq_bars_daily:gen-1"],
-                    query_clock=None,
                 )
             )
 

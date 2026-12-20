@@ -226,7 +226,7 @@ describe("Stage N4 Strategy Studio Block 3/4 defense, CVXPY turnover optimizer &
 		});
 
 		server.use(
-			http.get("/api/v1/metadata/instruments", () =>
+			http.get("/api/v1/instruments", () =>
 				HttpResponse.json({
 					data: [
 						{

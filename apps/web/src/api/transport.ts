@@ -228,7 +228,41 @@ function optionalTimestamp(value: unknown): string | number | undefined {
 	return typeof value === "string" || typeof value === "number" ? value : undefined;
 }
 
-function validationIssues(value: unknown): readonly ApiValidationIssue[] {
+function pointerToLocation(pointer: string): readonly (string | number)[] {
+	if (pointer === "#" || pointer === "" || pointer === "/") return [];
+	if (pointer.startsWith("#/") || pointer.startsWith("/")) {
+		const trimmed = pointer.startsWith("#/") ? pointer.slice(2) : pointer.slice(1);
+		return trimmed.split("/").map((seg) => {
+			const unescaped = seg.replaceAll("~1", "/").replaceAll("~0", "~");
+			return /^\d+$/u.test(unescaped) ? Number(unescaped) : unescaped;
+		});
+	}
+	return pointer.split(".").map((seg) => (/^\d+$/u.test(seg) ? Number(seg) : seg));
+}
+
+function rfc9457Issues(value: unknown): readonly ApiValidationIssue[] {
+	if (!Array.isArray(value)) return [];
+	return value.flatMap((candidate) => {
+		const issue = record(candidate);
+		if (!issue) return [];
+		const pointer = optionalString(issue["pointer"]);
+		const code = optionalString(issue["code"]);
+		const detail = optionalString(issue["detail"]);
+		if (!pointer || !code || !detail) return [];
+		return [
+			{
+				pointer,
+				code,
+				detail,
+				location: pointerToLocation(pointer),
+				message: detail,
+				type: code,
+			},
+		];
+	});
+}
+
+function legacyFastApiIssues(value: unknown): readonly ApiValidationIssue[] {
 	if (!Array.isArray(value)) return [];
 	return value.flatMap((candidate) => {
 		const issue = record(candidate);
@@ -242,26 +276,33 @@ function validationIssues(value: unknown): readonly ApiValidationIssue[] {
 		const message = optionalString(issue["msg"]);
 		const type = optionalString(issue["type"]);
 		if (!message || !type) return [];
-		return [{ location: issue["loc"] as readonly (string | number)[], message, type }];
+		const location = issue["loc"] as readonly (string | number)[];
+		const pointer = location[0] === "body" ? `#/${location.slice(1).join("/")}` : location.join(".");
+		return [{ pointer, code: type, detail: message, location, message, type }];
 	});
 }
 
 function apiError(result: ApiFetchResult): ApiError {
 	const payload = record(result.error);
 	const detail = optionalString(payload?.["detail"]);
-	const issues = validationIssues(payload?.["detail"]);
+	const structuredIssues = rfc9457Issues(payload?.["errors"]);
+	const issues = structuredIssues.length > 0 ? structuredIssues : legacyFastApiIssues(payload?.["detail"]);
 	const error = optionalString(payload?.["error"]);
+	const requestId = optionalString(payload?.["request_id"]) ?? result.response.headers.get("X-Request-ID") ?? undefined;
+	const traceId = optionalString(payload?.["trace_id"]) ?? result.response.headers.get("X-Trace-ID") ?? undefined;
 	return new ApiError({
 		status: result.response.status,
 		message:
+			(issues[0] ? `${issues[0].pointer}: ${issues[0].detail}` : undefined) ??
 			detail ??
-			(issues[0] ? `${issues[0].location.join(".")}: ${issues[0].message}` : undefined) ??
 			error ??
 			(result.response.statusText || `HTTP ${result.response.status}`),
 		payload: result.error,
 		errorCode: optionalString(payload?.["error_code"]),
-		requestId: optionalString(payload?.["request_id"]),
+		requestId,
+		traceId,
 		detail,
+		details: record(payload?.["details"]),
 		timestamp: optionalTimestamp(payload?.["timestamp"]),
 		validationIssues: issues,
 	});
@@ -278,6 +319,7 @@ function contractMismatch(
 		payload,
 		errorCode: "API_CONTRACT_MISMATCH",
 		requestId: result.response.headers.get("X-Request-ID") ?? undefined,
+		traceId: result.response.headers.get("X-Trace-ID") ?? undefined,
 	});
 }
 

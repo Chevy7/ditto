@@ -2,9 +2,10 @@ import { HttpResponse, http, type RequestHandler } from "msw";
 import { n3abMarketsHandlers } from "./n3ab";
 
 export const marketsHandlers: RequestHandler[] = [
-	http.get("/api/v1/market/context", ({ request }) => {
+	http.get("/api/v1/markets/context", ({ request }) => {
 		const query = new URL(request.url).searchParams;
-		const asOf = query.get("as_of") ?? "2026-08-31T09:00:00Z";
+		const asOfDate = query.get("as_of_date") ?? "2026-08-31";
+		const asOf = `${asOfDate}T09:00:00Z`;
 		// 未显式携带 source_snapshot_id 时，服务端解析 observed 快照集并在响应中回传。
 		const requestedSnapshotIds = query.getAll("source_snapshot_id");
 		const sourceSnapshotIds =
@@ -71,8 +72,8 @@ export const marketsHandlers: RequestHandler[] = [
 			},
 		});
 	}),
-	http.get("/api/v1/market/next-day-plans", () => HttpResponse.json({ data: [] })),
-	http.post("/api/v1/market/watchlist-quotes", async ({ request }) => {
+	http.get("/api/v1/markets/next-day-plans", () => HttpResponse.json({ data: [] })),
+	http.post("/api/v1/markets/watchlist/quotes", async ({ request }) => {
 		const body = (await request.json()) as {
 			instrument_ids: number[];
 			mode: "latest" | "common_date";
@@ -184,7 +185,7 @@ export const marketsHandlers: RequestHandler[] = [
 				close: entry.latestClose,
 				prev_close: entry.latestPrevClose,
 				change,
-				change_pct: changePct,
+				change_rate: changePct,
 				waiting_update: entry.waitingUpdate,
 				missing_reason: null,
 			};

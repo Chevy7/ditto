@@ -23,7 +23,7 @@ describe("BacktestCatalogPage", () => {
 		const user = userEvent.setup();
 		let request: unknown;
 		server.use(
-			http.get("/api/v1/strategies/v3/specs", () =>
+			http.get("/api/v1/strategies", () =>
 				HttpResponse.json({
 					data: {
 						strategies: [

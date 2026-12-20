@@ -196,7 +196,7 @@ async function pickInstrument42(user: ReturnType<typeof userEvent.setup>) {
 
 describe("ManualAccountWorkspace", () => {
 	it("shows the immutable identity, rebuilt balances, positions, and integrity evidence", async () => {
-		server.use(http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })));
+		server.use(http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })));
 
 		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
 
@@ -215,8 +215,8 @@ describe("ManualAccountWorkspace", () => {
 		const user = userEvent.setup();
 		let posted: unknown;
 		server.use(
-			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
-			http.post("/api/v1/manual/accounts/manual-a/events", async ({ request }) => {
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.post("/api/v1/portfolio/accounts/manual-a/events", async ({ request }) => {
 				const body = (await request.json()) as ManualEventRequest;
 				posted = body;
 				return HttpResponse.json(
@@ -266,8 +266,8 @@ describe("ManualAccountWorkspace", () => {
 		const user = userEvent.setup();
 		let attempts = 0;
 		server.use(
-			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
-			http.post("/api/v1/manual/accounts/manual-a/events", async ({ request }) => {
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.post("/api/v1/portfolio/accounts/manual-a/events", async ({ request }) => {
 				const body = (await request.json()) as ManualEventRequest;
 				attempts += 1;
 				return HttpResponse.json(
@@ -305,11 +305,11 @@ describe("ManualAccountWorkspace", () => {
 		const user = userEvent.setup();
 		let ledgerReads = 0;
 		server.use(
-			http.get("/api/v1/manual/accounts/manual-a/ledger", () => {
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => {
 				ledgerReads += 1;
 				return HttpResponse.json({ data: ledger });
 			}),
-			http.post("/api/v1/manual/accounts/manual-a/events", () =>
+			http.post("/api/v1/portfolio/accounts/manual-a/events", () =>
 				HttpResponse.json({ error: "Internal Server Error", detail: "响应丢失" }, { status: 500 }),
 			),
 		);
@@ -338,10 +338,11 @@ describe("ManualAccountWorkspace", () => {
 		const postedKeys: string[] = [];
 		let attempts = 0;
 		server.use(
-			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
-			http.post("/api/v1/manual/accounts/manual-a/events", async ({ request }) => {
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.post("/api/v1/portfolio/accounts/manual-a/events", async ({ request }) => {
 				const body = (await request.json()) as ManualEventRequest;
-				postedKeys.push(body.idempotency_key);
+				const idempotencyKey = request.headers.get("Idempotency-Key") ?? "";
+				postedKeys.push(idempotencyKey);
 				attempts += 1;
 				if (attempts === 1) {
 					return HttpResponse.json({ error: "Internal Server Error", detail: "写入中途失败" }, { status: 500 });
@@ -352,7 +353,7 @@ describe("ManualAccountWorkspace", () => {
 							account: ledger.account,
 							event: responseEvent({
 								event_type: body.event_type,
-								idempotency_key: body.idempotency_key,
+								idempotency_key: idempotencyKey,
 							}),
 							status: "created",
 						},
@@ -393,8 +394,8 @@ describe("ManualAccountWorkspace", () => {
 		const user = userEvent.setup();
 		const posted: ManualEventRequest[] = [];
 		server.use(
-			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
-			http.post("/api/v1/manual/accounts/manual-a/events", async ({ request }) => {
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.post("/api/v1/portfolio/accounts/manual-a/events", async ({ request }) => {
 				const body = (await request.json()) as ManualEventRequest;
 				posted.push(body);
 				return HttpResponse.json(
@@ -433,17 +434,18 @@ describe("ManualAccountWorkspace", () => {
 		const user = userEvent.setup();
 		const reverseRequest = vi.fn();
 		server.use(
-			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
-			http.post("/api/v1/manual/accounts/manual-a/reversals", async ({ request }) => {
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.post("/api/v1/portfolio/accounts/manual-a/reversals", async ({ request }) => {
 				const body = (await request.json()) as ReverseManualEventRequest;
-				reverseRequest(body);
+				const idempotencyKey = request.headers.get("Idempotency-Key") ?? "";
+				reverseRequest({ ...body, idempotency_key: idempotencyKey });
 				return HttpResponse.json(
 					{
 						data: {
 							account: ledger.account,
 							event: responseEvent({
 								event_type: "reversal",
-								idempotency_key: body.idempotency_key,
+								idempotency_key: idempotencyKey,
 								reverses_event_id: body.reverses_event_id,
 							}),
 							status: "created",
@@ -472,8 +474,8 @@ describe("ManualAccountWorkspace", () => {
 		const user = userEvent.setup();
 		let correctionBody: unknown;
 		server.use(
-			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
-			http.post("/api/v1/manual/accounts/manual-a/corrections", async ({ request }) => {
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.post("/api/v1/portfolio/accounts/manual-a/corrections", async ({ request }) => {
 				const body = (await request.json()) as CorrectManualEventRequest;
 				correctionBody = body;
 				return HttpResponse.json(
@@ -515,7 +517,7 @@ describe("ManualAccountWorkspace", () => {
 		const selected = vi.fn();
 		const createdBodies: unknown[] = [];
 		server.use(
-			http.get("/api/v1/manual/accounts", () =>
+			http.get("/api/v1/portfolio/accounts", () =>
 				HttpResponse.json({
 					data: {
 						accounts: [
@@ -530,7 +532,7 @@ describe("ManualAccountWorkspace", () => {
 					},
 				}),
 			),
-			http.post("/api/v1/manual/accounts", async ({ request }) => {
+			http.post("/api/v1/portfolio/accounts", async ({ request }) => {
 				const body = (await request.json()) as { account_id: string };
 				createdBodies.push(body);
 				return HttpResponse.json(
@@ -538,9 +540,10 @@ describe("ManualAccountWorkspace", () => {
 					{ status: 201 },
 				);
 			}),
-			http.post(/\/api\/v1\/manual\/accounts\/[^/]+\/events$/, async ({ request }) => {
+			http.post(/\/api\/v1\/portfolio\/accounts\/[^/]+\/events$/, async ({ request }) => {
 				const body = (await request.json()) as ManualEventRequest;
-				createdBodies.push(body);
+				const idempotencyKey = request.headers.get("Idempotency-Key") ?? "";
+				createdBodies.push({ ...body, idempotency_key: idempotencyKey });
 				const postedAccount = accountIdFromUrl(request.url);
 				return HttpResponse.json(
 					{
@@ -549,7 +552,7 @@ describe("ManualAccountWorkspace", () => {
 							event: responseEvent({
 								account_id: postedAccount,
 								event_type: body.event_type,
-								idempotency_key: body.idempotency_key,
+								idempotency_key: idempotencyKey,
 							}),
 							status: "created",
 						},
@@ -590,8 +593,8 @@ describe("ManualAccountWorkspace", () => {
 		const eventKeys: string[] = [];
 		let openingAttempts = 0;
 		server.use(
-			http.get("/api/v1/manual/accounts", () => HttpResponse.json({ data: { accounts: [] } })),
-			http.post("/api/v1/manual/accounts", async ({ request }) => {
+			http.get("/api/v1/portfolio/accounts", () => HttpResponse.json({ data: { accounts: [] } })),
+			http.post("/api/v1/portfolio/accounts", async ({ request }) => {
 				const body = (await request.json()) as { account_id: string };
 				accountPosts.push(body.account_id);
 				return HttpResponse.json(
@@ -605,9 +608,10 @@ describe("ManualAccountWorkspace", () => {
 					{ status: 201 },
 				);
 			}),
-			http.post(/\/api\/v1\/manual\/accounts\/[^/]+\/events$/, async ({ request }) => {
-				const body = (await request.json()) as ManualEventRequest;
-				eventKeys.push(body.idempotency_key);
+			http.post(/\/api\/v1\/portfolio\/accounts\/[^/]+\/events$/, async ({ request }) => {
+				await request.json();
+				const idempotencyKey = request.headers.get("Idempotency-Key") ?? "";
+				eventKeys.push(idempotencyKey);
 				openingAttempts += 1;
 				if (openingAttempts === 1) {
 					return HttpResponse.json({ error: "Internal Server Error", detail: "写入中途失败" }, { status: 500 });
@@ -620,7 +624,7 @@ describe("ManualAccountWorkspace", () => {
 							event: responseEvent({
 								account_id: postedAccount,
 								event_type: "opening_cash",
-								idempotency_key: body.idempotency_key,
+								idempotency_key: idempotencyKey,
 							}),
 							status: "created",
 						},
@@ -652,21 +656,22 @@ describe("ManualAccountWorkspace", () => {
 		const user = userEvent.setup();
 		let eventAttempts = 0;
 		server.use(
-			http.get("/api/v1/manual/accounts", () => HttpResponse.json({ data: { accounts: [] } })),
-			http.post("/api/v1/manual/accounts", async ({ request }) => {
+			http.get("/api/v1/portfolio/accounts", () => HttpResponse.json({ data: { accounts: [] } })),
+			http.post("/api/v1/portfolio/accounts", async ({ request }) => {
 				const body = (await request.json()) as { account_id: string };
 				return HttpResponse.json(
 					{ data: { account: receiptAccount(body.account_id), event: null, status: "created" } },
 					{ status: 201 },
 				);
 			}),
-			http.post(/\/api\/v1\/manual\/accounts\/[^/]+\/events$/, async ({ request }) => {
+			http.post(/\/api\/v1\/portfolio\/accounts\/[^/]+\/events$/, async ({ request }) => {
 				eventAttempts += 1;
 				if (eventAttempts === 1) {
 					return HttpResponse.json({ error: "Internal Server Error", detail: "写入中途失败" }, { status: 500 });
 				}
 				const postedAccount = accountIdFromUrl(request.url);
 				const body = (await request.json()) as ManualEventRequest;
+				const idempotencyKey = request.headers.get("Idempotency-Key") ?? "";
 				return HttpResponse.json(
 					{
 						data: {
@@ -674,7 +679,7 @@ describe("ManualAccountWorkspace", () => {
 							event: responseEvent({
 								account_id: postedAccount,
 								event_type: body.event_type,
-								idempotency_key: body.idempotency_key,
+								idempotency_key: idempotencyKey,
 							}),
 							status: "created",
 						},
@@ -699,15 +704,15 @@ describe("ManualAccountWorkspace", () => {
 		const user = userEvent.setup();
 		const eventPosts: unknown[] = [];
 		server.use(
-			http.get("/api/v1/manual/accounts", () => HttpResponse.json({ data: { accounts: [] } })),
-			http.post("/api/v1/manual/accounts", async ({ request }) => {
+			http.get("/api/v1/portfolio/accounts", () => HttpResponse.json({ data: { accounts: [] } })),
+			http.post("/api/v1/portfolio/accounts", async ({ request }) => {
 				const body = (await request.json()) as { account_id: string };
 				return HttpResponse.json(
 					{ data: { account: receiptAccount(body.account_id), event: null, status: "created" } },
 					{ status: 201 },
 				);
 			}),
-			http.post(/\/api\/v1\/manual\/accounts\/[^/]+\/events$/, async ({ request }) => {
+			http.post(/\/api\/v1\/portfolio\/accounts\/[^/]+\/events$/, async ({ request }) => {
 				eventPosts.push(await request.json());
 				return HttpResponse.json({ error: "unexpected" }, { status: 500 });
 			}),
@@ -726,7 +731,7 @@ describe("ManualAccountWorkspace", () => {
 		const selected = vi.fn();
 		const createdNames: string[] = [];
 		server.use(
-			http.get("/api/v1/manual/accounts", () =>
+			http.get("/api/v1/portfolio/accounts", () =>
 				HttpResponse.json({
 					data: {
 						accounts: createdNames.map((name, index) => ({
@@ -739,7 +744,7 @@ describe("ManualAccountWorkspace", () => {
 					},
 				}),
 			),
-			http.post("/api/v1/manual/accounts", async ({ request }) => {
+			http.post("/api/v1/portfolio/accounts", async ({ request }) => {
 				const body = (await request.json()) as { account_id: string; name: string };
 				createdNames.push(body.name);
 				return HttpResponse.json(
@@ -766,7 +771,7 @@ describe("ManualAccountWorkspace", () => {
 		const user = userEvent.setup();
 		const selected = vi.fn();
 		server.use(
-			http.get("/api/v1/manual/accounts", () =>
+			http.get("/api/v1/portfolio/accounts", () =>
 				HttpResponse.json({
 					data: {
 						accounts: [
@@ -803,7 +808,7 @@ describe("ManualAccountWorkspace", () => {
 	it("shows an honest empty state and a recoverable error state in the selector", async () => {
 		const user = userEvent.setup();
 		server.use(
-			http.get("/api/v1/manual/accounts", () =>
+			http.get("/api/v1/portfolio/accounts", () =>
 				HttpResponse.json({ error: "Internal Server Error", detail: "列表暂不可用" }, { status: 500 }),
 			),
 		);
@@ -814,7 +819,7 @@ describe("ManualAccountWorkspace", () => {
 		expect(alert.textContent).toContain("列表暂不可用");
 		expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
 
-		server.use(http.get("/api/v1/manual/accounts", () => HttpResponse.json({ data: { accounts: [] } })));
+		server.use(http.get("/api/v1/portfolio/accounts", () => HttpResponse.json({ data: { accounts: [] } })));
 		await user.click(screen.getByRole("button", { name: "重试" }));
 		expect(await screen.findByText("还没有 MANUAL 账户；可在下方创建第一个。")).toBeInTheDocument();
 	});
@@ -823,7 +828,7 @@ describe("ManualAccountWorkspace", () => {
 		const user = userEvent.setup();
 		const switchAccount = vi.fn();
 		server.use(
-			http.get("/api/v1/manual/accounts/manual-a/ledger", () =>
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () =>
 				HttpResponse.json({ error: "Not Found", detail: "account not found: manual-a" }, { status: 404 }),
 			),
 		);
@@ -844,10 +849,11 @@ describe("ManualAccountWorkspace", () => {
 		const postedKeys: string[] = [];
 		let attempts = 0;
 		server.use(
-			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
-			http.post("/api/v1/manual/accounts/manual-a/reversals", async ({ request }) => {
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.post("/api/v1/portfolio/accounts/manual-a/reversals", async ({ request }) => {
 				const body = (await request.json()) as ReverseManualEventRequest;
-				postedKeys.push(body.idempotency_key);
+				const idempotencyKey = request.headers.get("Idempotency-Key") ?? "";
+				postedKeys.push(idempotencyKey);
 				attempts += 1;
 				if (attempts === 1) {
 					return HttpResponse.json({ error: "Internal Server Error", detail: "写入中途失败" }, { status: 500 });
@@ -858,7 +864,7 @@ describe("ManualAccountWorkspace", () => {
 							account: ledger.account,
 							event: responseEvent({
 								event_type: "reversal",
-								idempotency_key: body.idempotency_key,
+								idempotency_key: idempotencyKey,
 								reverses_event_id: body.reverses_event_id,
 							}),
 							status: "created",
@@ -896,10 +902,11 @@ describe("ManualAccountWorkspace", () => {
 		const postedKeys: string[] = [];
 		let attempts = 0;
 		server.use(
-			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
-			http.post("/api/v1/manual/accounts/manual-a/corrections", async ({ request }) => {
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.post("/api/v1/portfolio/accounts/manual-a/corrections", async ({ request }) => {
 				const body = (await request.json()) as CorrectManualEventRequest;
-				postedKeys.push(body.replacement.idempotency_key);
+				const idempotencyKey = request.headers.get("Idempotency-Key") ?? "";
+				postedKeys.push(idempotencyKey);
 				attempts += 1;
 				if (attempts === 1) {
 					return HttpResponse.json({ error: "Internal Server Error", detail: "写入中途失败" }, { status: 500 });
@@ -911,7 +918,7 @@ describe("ManualAccountWorkspace", () => {
 							event: responseEvent({
 								corrects_event_id: "event-001",
 								event_type: "correction",
-								idempotency_key: body.replacement.idempotency_key,
+								idempotency_key: idempotencyKey,
 								replacement_event_type: body.replacement.event_type,
 							}),
 							status: "created",
@@ -947,8 +954,8 @@ describe("ManualAccountWorkspace", () => {
 	it("previews correction payload deltas before submit", async () => {
 		const user = userEvent.setup();
 		server.use(
-			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
-			http.post("/api/v1/manual/accounts/manual-a/corrections", async ({ request }) => {
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.post("/api/v1/portfolio/accounts/manual-a/corrections", async ({ request }) => {
 				const body = (await request.json()) as CorrectManualEventRequest;
 				return HttpResponse.json(
 					{
@@ -1017,10 +1024,10 @@ describe("ManualAccountWorkspace", () => {
 			},
 		};
 		server.use(
-			http.get("/api/v1/manual/accounts/manual-a/ledger", () =>
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () =>
 				HttpResponse.json({ data: committed ? correctedLedger : ledger }),
 			),
-			http.post("/api/v1/manual/accounts/manual-a/corrections", async ({ request }) => {
+			http.post("/api/v1/portfolio/accounts/manual-a/corrections", async ({ request }) => {
 				const body = (await request.json()) as CorrectManualEventRequest;
 				committed = true;
 				return HttpResponse.json(
@@ -1091,10 +1098,10 @@ describe("ManualAccountWorkspace", () => {
 			},
 		};
 		server.use(
-			http.get("/api/v1/manual/accounts/manual-a/ledger", () =>
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () =>
 				HttpResponse.json({ data: committed ? reversedLedger : ledger }),
 			),
-			http.post("/api/v1/manual/accounts/manual-a/reversals", async ({ request }) => {
+			http.post("/api/v1/portfolio/accounts/manual-a/reversals", async ({ request }) => {
 				const body = (await request.json()) as ReverseManualEventRequest;
 				committed = true;
 				return HttpResponse.json(
@@ -1133,7 +1140,9 @@ describe("ManualAccountWorkspace", () => {
 
 	// 票 local-004：已更正未冲正的原事件开放「冲正」入口（服务端 kill chain），不再提供「更正」入口。
 	it("offers a reverse-only entry for a corrected original", async () => {
-		server.use(http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: correctedLedger })));
+		server.use(
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: correctedLedger })),
+		);
 
 		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
 		await screen.findByText("更正自 event-001");
@@ -1151,7 +1160,7 @@ describe("ManualAccountWorkspace", () => {
 	// 票 local-004 回归：已冲正的原事件（含更正后再冲正的 kill chain 终态）无任何控制入口。
 	it("keeps a reversed original free of control entries even after a prior correction", async () => {
 		server.use(
-			http.get("/api/v1/manual/accounts/manual-a/ledger", () =>
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () =>
 				HttpResponse.json({ data: correctedThenReversedLedger }),
 			),
 		);
@@ -1169,7 +1178,9 @@ describe("ManualAccountWorkspace", () => {
 	// 票 local-004：再冲正确认条守卫——更正链可视 +「本次影响」预览 + 理由必填回归。
 	it("previews the correction chain and impact before re-reversing a corrected original", async () => {
 		const user = userEvent.setup();
-		server.use(http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: correctedLedger })));
+		server.use(
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: correctedLedger })),
+		);
 
 		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
 		await screen.findByText("更正自 event-001");
@@ -1186,17 +1197,18 @@ describe("ManualAccountWorkspace", () => {
 		const user = userEvent.setup();
 		const reverseRequest = vi.fn();
 		server.use(
-			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: correctedLedger })),
-			http.post("/api/v1/manual/accounts/manual-a/reversals", async ({ request }) => {
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: correctedLedger })),
+			http.post("/api/v1/portfolio/accounts/manual-a/reversals", async ({ request }) => {
 				const body = (await request.json()) as ReverseManualEventRequest;
-				reverseRequest(body);
+				const idempotencyKey = request.headers.get("Idempotency-Key") ?? "";
+				reverseRequest({ ...body, idempotency_key: idempotencyKey });
 				return HttpResponse.json(
 					{
 						data: {
 							account: ledger.account,
 							event: responseEvent({
 								event_type: "reversal",
-								idempotency_key: body.idempotency_key,
+								idempotency_key: idempotencyKey,
 								reverses_event_id: body.reverses_event_id,
 							}),
 							status: "created",
@@ -1233,7 +1245,9 @@ describe("ManualAccountWorkspace", () => {
 	it("treats a correction's own reversal as killing the correction, not the original", async () => {
 		const user = userEvent.setup();
 		server.use(
-			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: correctionReversedLedger })),
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () =>
+				HttpResponse.json({ data: correctionReversedLedger }),
+			),
 		);
 
 		render(<ManualAccountWorkspace accountId="manual-a" asOf="2026-08-31" />, { wrapper: createWrapper() });
@@ -1252,8 +1266,8 @@ describe("ManualAccountWorkspace", () => {
 		const user = userEvent.setup();
 		let postedEvent: ManualEventRequest | undefined;
 		server.use(
-			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
-			http.post("/api/v1/manual/accounts/manual-a/events", async ({ request }) => {
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.post("/api/v1/portfolio/accounts/manual-a/events", async ({ request }) => {
 				postedEvent = (await request.json()) as ManualEventRequest;
 				return HttpResponse.json(
 					{
@@ -1329,8 +1343,8 @@ describe("ManualAccountWorkspace", () => {
 		const user = userEvent.setup();
 		let renameAttempt = 0;
 		server.use(
-			http.get("/api/v1/manual/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
-			http.patch("/api/v1/manual/accounts/manual-a", async ({ request }) => {
+			http.get("/api/v1/portfolio/accounts/manual-a/ledger", () => HttpResponse.json({ data: ledger })),
+			http.patch("/api/v1/portfolio/accounts/manual-a", async ({ request }) => {
 				renameAttempt += 1;
 				if (renameAttempt === 1) {
 					return HttpResponse.json({ detail: "重命名临时冲突" }, { status: 409 });

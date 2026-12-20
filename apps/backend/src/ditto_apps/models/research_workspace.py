@@ -18,7 +18,6 @@ __all__ = [
     "CreatePrivateNoteRequest",
     "CreateSavedComparisonEvidenceRequest",
     "CreateStudyDraftRequest",
-    "DeleteResearchResourceResponse",
     "FalsifiedHypothesisListResponse",
     "FalsifiedHypothesisResponse",
     "MonthlyReturnPointRequest",
@@ -380,12 +379,3 @@ class PrivateResearchNoteListResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     notes: tuple[PrivateResearchNoteResponse, ...]
-
-
-class DeleteResearchResourceResponse(BaseModel):
-    """Confirmation payload after deleting a research resource."""
-
-    model_config = _RESPONSE_CONFIG
-
-    resource_id: str
-    deleted: bool

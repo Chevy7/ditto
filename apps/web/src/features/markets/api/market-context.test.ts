@@ -7,7 +7,7 @@ describe("market context API", () => {
 	it("encodes exact snapshot identities as repeated query parameters", async () => {
 		let requestedUrl = "";
 		server.use(
-			http.get("/api/v1/market/context", ({ request }) => {
+			http.get("/api/v1/markets/context", ({ request }) => {
 				requestedUrl = request.url;
 				return HttpResponse.json({
 					data: {
@@ -34,22 +34,22 @@ describe("market context API", () => {
 		);
 
 		const result = await fetchMarketContext({
-			asOf: "2026-08-31T09:00:00Z",
-			knowledgeCutoff: "2026-08-31T08:00:00Z",
-			publicationCutoff: "2026-08-31T07:30:00Z",
+			asOfDate: "2026-08-31",
+			phase: "POST_CLOSE",
 			sourceSnapshotIds: ["snapshot-stock", "snapshot-macro"],
 		});
 
 		const params = new URL(requestedUrl).searchParams;
 		expect(params.getAll("source_snapshot_id")).toEqual(["snapshot-stock", "snapshot-macro"]);
-		expect(params.get("as_of")).toBe("2026-08-31T09:00:00Z");
+		expect(params.get("as_of_date")).toBe("2026-08-31");
+		expect(params.get("phase")).toBe("POST_CLOSE");
 		expect(result.status).toBe("blocked");
 	});
 
 	it("omits source_snapshot_id params so the server resolves observed snapshots", async () => {
 		let requestedUrl = "";
 		server.use(
-			http.get("/api/v1/market/context", ({ request }) => {
+			http.get("/api/v1/markets/context", ({ request }) => {
 				requestedUrl = request.url;
 				return HttpResponse.json({
 					data: {
@@ -76,9 +76,8 @@ describe("market context API", () => {
 		);
 
 		const result = await fetchMarketContext({
-			asOf: "2026-08-31T09:00:00Z",
-			knowledgeCutoff: "2026-08-31T08:00:00Z",
-			publicationCutoff: "2026-08-31T07:30:00Z",
+			asOfDate: "2026-08-31",
+			phase: "POST_CLOSE",
 			sourceSnapshotIds: [],
 		});
 
@@ -90,9 +89,8 @@ describe("market context API", () => {
 	it("still rejects duplicate snapshot identities before network I/O", () => {
 		expect(() =>
 			fetchMarketContext({
-				asOf: "2026-08-31T09:00:00Z",
-				knowledgeCutoff: "2026-08-31T08:00:00Z",
-				publicationCutoff: "2026-08-31T07:30:00Z",
+				asOfDate: "2026-08-31",
+				phase: "POST_CLOSE",
 				sourceSnapshotIds: ["snapshot-stock", "snapshot-stock"],
 			}),
 		).toThrow("unique exact source snapshot");
@@ -101,9 +99,6 @@ describe("market context API", () => {
 	it("forwards paired QueryClock as_of_date + phase and rejects unpaired params", async () => {
 		expect(() =>
 			fetchMarketContext({
-				asOf: "2026-08-31T09:00:00Z",
-				knowledgeCutoff: "2026-08-31T08:00:00Z",
-				publicationCutoff: "2026-08-31T07:30:00Z",
 				sourceSnapshotIds: [],
 				asOfDate: "2026-08-31",
 			}),
@@ -111,7 +106,7 @@ describe("market context API", () => {
 
 		let requestedUrl = "";
 		server.use(
-			http.get("/api/v1/market/context", ({ request }) => {
+			http.get("/api/v1/markets/context", ({ request }) => {
 				requestedUrl = request.url;
 				return HttpResponse.json({
 					data: {
@@ -137,9 +132,6 @@ describe("market context API", () => {
 			}),
 		);
 		await fetchMarketContext({
-			asOf: "2026-08-31T09:00:00Z",
-			knowledgeCutoff: "2026-08-31T08:00:00Z",
-			publicationCutoff: "2026-08-31T07:30:00Z",
 			sourceSnapshotIds: [],
 			asOfDate: "2026-08-31",
 			phase: "PRE_OPEN",
@@ -158,12 +150,12 @@ describe("market context API", () => {
 		).toThrow("宏观查询日期范围无效");
 
 		server.use(
-			http.get("/api/v1/macro/indicators/metadata", () =>
+			http.get("/api/v1/markets/macro/indicators/metadata", () =>
 				HttpResponse.json({
 					data: [{ code: "FX_USDCNY_H10", name: "USD/CNY", frequency: "daily", source: "fred" }],
 				}),
 			),
-			http.post("/api/v1/macro/indicators", () =>
+			http.post("/api/v1/markets/macro/indicators", () =>
 				HttpResponse.json({
 					data: [
 						{ code: "FX_USDCNY_H10", date: "2026-08-30", value: 7.12 },

@@ -100,8 +100,9 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 					},
 				}),
 			),
-			http.post("/api/v1/manual/accounts/:accountId/events", async ({ request }) => {
-				postedFills.push(await request.json());
+			http.post("/api/v1/portfolio/accounts/:accountId/events", async ({ request }) => {
+				const body = (await request.json()) as Record<string, unknown>;
+				postedFills.push({ ...body, idempotency_key: request.headers.get("Idempotency-Key") });
 				return HttpResponse.json(
 					{ data: { account: { account_id: "manual-a" }, event: { event_id: "evt-1" }, status: "created" } },
 					{ status: 201 },
@@ -184,7 +185,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 	it("UnifiedAccountsPage switches tabs zero-refresh and manages Paper Wave 2 auto-follow", async () => {
 		const onTabChange = vi.fn();
 		server.use(
-			http.get("/api/v1/paper/accounts", () =>
+			http.get("/api/v1/portfolio/paper/accounts", () =>
 				HttpResponse.json({
 					data: {
 						accounts: [
@@ -233,7 +234,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 		vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 
 		server.use(
-			http.get("/api/v1/portfolio/review/cockpit", () =>
+			http.get("/api/v1/portfolio/reviews/cockpit", () =>
 				HttpResponse.json({
 					data: {
 						account_id: "manual-a",
@@ -384,7 +385,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 					},
 				}),
 			),
-			http.get("/api/v1/portfolio/review/trades", () =>
+			http.get("/api/v1/portfolio/reviews/trades", () =>
 				HttpResponse.json({
 					data: {
 						account_id: "manual-a",
@@ -634,7 +635,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 		});
 
 		server.use(
-			http.get("/api/v1/portfolio/review/cockpit", () =>
+			http.get("/api/v1/portfolio/reviews/cockpit", () =>
 				HttpResponse.json({
 					data: {
 						account_id: "manual-a",
@@ -825,7 +826,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 					},
 				}),
 			),
-			http.post("/api/v1/manual/accounts/:accountId/events", async ({ request }) => {
+			http.post("/api/v1/portfolio/accounts/:accountId/events", async ({ request }) => {
 				const body = (await request.json()) as { idempotency_key: string };
 				seenKeys.push(body.idempotency_key);
 				if (failOnce) {
@@ -855,7 +856,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 		// PaperAutoFollowCard preserves 0 bps slippage and renders return-to-review banner
 		let savedSlippage: number | null = null;
 		server.use(
-			http.get("/api/v1/paper/accounts", () =>
+			http.get("/api/v1/portfolio/paper/accounts", () =>
 				HttpResponse.json({
 					data: {
 						accounts: [
@@ -870,7 +871,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 					},
 				}),
 			),
-			http.put("/api/v1/paper/accounts/:accountId/auto-follow", async ({ request }) => {
+			http.put("/api/v1/portfolio/paper/accounts/:accountId/auto-follow", async ({ request }) => {
 				const body = (await request.json()) as {
 					strategy_id: string;
 					auto_follow: boolean;
@@ -912,7 +913,7 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 
 		// ReviewCockpitPage scales fractional mae_rate (-0.012 -> −1.20%) & mfe_rate (0.031 -> +3.10%) and defaults replay overlays OFF
 		server.use(
-			http.get("/api/v1/portfolio/review/trades", () =>
+			http.get("/api/v1/portfolio/reviews/trades", () =>
 				HttpResponse.json({
 					data: {
 						account_id: "manual-a",

@@ -1,7 +1,7 @@
 export {
 	type CreateStrategyPortfolioRequest,
 	createStrategyPortfolio,
-	type DeleteStrategyPortfolioResponse,
+	type DeleteReceipt,
 	deleteStrategyPortfolio,
 	type GenerateNettedSignalsInput,
 	generateStrategyPortfolioNettedSignals,

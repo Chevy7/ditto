@@ -4,7 +4,7 @@ export {
 	type CalendarPlanProgressResponse,
 	type CreateCalendarCustomEventRequest,
 	createCalendarCustomEvent,
-	type DeleteCalendarCustomEventResponse,
+	type DeleteReceipt,
 	deleteCalendarCustomEvent,
 	type FetchMarketsCalendarParams,
 	fetchMarketsCalendar,

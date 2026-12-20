@@ -58,7 +58,7 @@ from ditto_apps.models.backtest_dual_speed import (
     WalkForwardFoldResponse,
     WalkForwardResponse,
 )
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.common import APIResponse, DeleteReceipt
 from ditto_apps.models.strategy_v3 import (
     ActivateStrategyRequest,
     AllocationRebalanceBlockRequest,
@@ -78,7 +78,7 @@ from ditto_apps.models.strategy_v3 import (
     UpdateStrategyRequest,
 )
 
-router = APIRouter(prefix="/strategies/v3/specs", tags=["strategies"])
+router = APIRouter(prefix="/strategies", tags=["strategies"])
 
 
 def _raise_strategy_error(exc: Exception) -> Never:
@@ -87,12 +87,12 @@ def _raise_strategy_error(exc: Exception) -> Never:
     if isinstance(exc, AppNotFoundError):
         raise NotFoundError(str(exc)) from exc
     if isinstance(exc, AppConflictError):
-        code = str(exc.details.get("code") or "STRATEGY_V3_CONFLICT")
+        code = str(exc.details.get("code") or "STRATEGY_CONFLICT")
         details = {k: v for k, v in exc.details.items() if k != "code"} or None
         raise ConflictError(str(exc), error_code=code, details=details) from exc
     raise UnprocessableEntityError(
         str(exc),
-        error_code="STRATEGY_V3_INVALID",
+        error_code="STRATEGY_INVALID",
     ) from exc
 
 
@@ -253,22 +253,23 @@ def _to_walk_forward_response(out: WalkForwardOutput) -> WalkForwardResponse:
 @router.get(
     "",
     response_model=APIResponse[StrategySpecListResponse],
-    operation_id="strategies_v3_list",
+    operation_id="strategies_list",
 )
 @inject
 async def list_strategies_v3(
     service: Annotated[StrategyService, FromComponent()],
     state: Annotated[Literal["draft", "active", "archived"] | None, Query()] = None,
 ) -> APIResponse[StrategySpecListResponse]:
-    """List latest StrategySpecV3 records optionally filtered by lifecycle state."""
+    """List latest StrategySpec records optionally filtered by lifecycle state."""
     items = await asyncio.to_thread(service.list_strategies, state=state)
     bindings = await asyncio.to_thread(service.list_paper_bindings)
     return APIResponse(
+        read_semantics="latest_available",
         data=StrategySpecListResponse(
             strategies=tuple(
                 _to_strategy_v3_response(s, bindings.get(s.strategy_id)) for s in items
             )
-        )
+        ),
     )
 
 
@@ -276,7 +277,7 @@ async def list_strategies_v3(
     "",
     response_model=APIResponse[StrategySpecResponse],
     status_code=status.HTTP_201_CREATED,
-    operation_id="strategies_v3_create",
+    operation_id="strategies_create",
 )
 @inject
 async def create_strategy_v3(
@@ -317,7 +318,7 @@ async def create_strategy_v3(
 @router.get(
     "/{strategy_id}",
     response_model=APIResponse[StrategySpecResponse],
-    operation_id="strategies_v3_get",
+    operation_id="strategies_get",
 )
 @inject
 async def get_strategy_v3(
@@ -325,7 +326,7 @@ async def get_strategy_v3(
     service: Annotated[StrategyService, FromComponent()],
     version: Annotated[int | None, Query(ge=1)] = None,
 ) -> APIResponse[StrategySpecResponse]:
-    """Read one exact 5-block StrategySpecV3 (latest or specific version)."""
+    """Read one exact 5-block StrategySpec (latest or specific version)."""
     try:
         spec = await asyncio.to_thread(
             service.get_strategy, strategy_id, version=version
@@ -333,13 +334,16 @@ async def get_strategy_v3(
         binding = await asyncio.to_thread(service.get_paper_binding, strategy_id)
     except (AppError, ValueError) as exc:
         _raise_strategy_error(exc)
-    return APIResponse(data=_to_strategy_v3_response(spec, binding))
+    return APIResponse(
+        data=_to_strategy_v3_response(spec, binding),
+        read_semantics="latest_available",
+    )
 
 
 @router.put(
     "/{strategy_id}",
     response_model=APIResponse[StrategySpecResponse],
-    operation_id="strategies_v3_update",
+    operation_id="strategies_update",
 )
 @inject
 async def update_strategy_v3(
@@ -384,7 +388,7 @@ async def update_strategy_v3(
 @router.get(
     "/{strategy_id}/diff",
     response_model=APIResponse[StrategySpecDiffResponse],
-    operation_id="strategies_v3_diff",
+    operation_id="strategies_get_diff",
 )
 @inject
 async def diff_strategy_v3(
@@ -392,7 +396,7 @@ async def diff_strategy_v3(
     service: Annotated[StrategyService, FromComponent()],
     version: Annotated[int | None, Query(ge=1)] = None,
 ) -> APIResponse[StrategySpecDiffResponse]:
-    """Compute field-level diff of a StrategySpecV3 relative to its parent version."""
+    """Compute field-level diff of a StrategySpec relative to its parent version."""
     try:
         current, parent, diffs = await asyncio.to_thread(
             service.diff_from_parent, strategy_id, version=version
@@ -400,6 +404,7 @@ async def diff_strategy_v3(
     except (AppError, ValueError) as exc:
         _raise_strategy_error(exc)
     return APIResponse(
+        read_semantics="latest_available",
         data=StrategySpecDiffResponse(
             strategy_id=current.strategy_id,
             version=current.version,
@@ -407,14 +412,14 @@ async def diff_strategy_v3(
             parent_version=parent.version if parent is not None else None,
             parent_spec_hash=parent.spec_hash if parent is not None else None,
             diffs=tuple(SpecFieldDiffResponse.model_validate(d) for d in diffs),
-        )
+        ),
     )
 
 
 @router.post(
     "/{strategy_id}/activate",
     response_model=APIResponse[StrategySpecResponse],
-    operation_id="strategies_v3_activate",
+    operation_id="strategies_activate",
 )
 @inject
 async def activate_strategy_v3(
@@ -444,7 +449,7 @@ async def activate_strategy_v3(
 @router.post(
     "/{strategy_id}/archive",
     response_model=APIResponse[StrategySpecResponse],
-    operation_id="strategies_v3_archive",
+    operation_id="strategies_archive",
 )
 @inject
 async def archive_strategy_v3(
@@ -461,27 +466,29 @@ async def archive_strategy_v3(
 
 @router.delete(
     "/{strategy_id}",
-    response_model=APIResponse[bool],
-    operation_id="strategies_v3_delete_draft",
+    response_model=APIResponse[DeleteReceipt],
+    operation_id="strategies_delete_draft",
 )
 @inject
 async def delete_draft_strategy_v3(
     strategy_id: Annotated[str, Path(min_length=1)],
     service: Annotated[StrategyService, FromComponent()],
-) -> APIResponse[bool]:
-    """Delete a draft-only StrategySpecV3 (refuses active or archived strategies)."""
+) -> APIResponse[DeleteReceipt]:
+    """Delete a draft-only StrategySpec (refuses active or archived strategies)."""
     try:
         deleted = await asyncio.to_thread(service.delete_draft, strategy_id)
     except (AppError, ValueError) as exc:
         _raise_strategy_error(exc)
-    return APIResponse(data=deleted)
+    if not deleted:
+        raise NotFoundError(f"Strategy '{strategy_id}' not found")
+    return APIResponse(data=DeleteReceipt(deleted_id=strategy_id))
 
 
 @router.post(
     "/{strategy_id}/clone",
     response_model=APIResponse[StrategySpecResponse],
     status_code=status.HTTP_201_CREATED,
-    operation_id="strategies_v3_clone",
+    operation_id="strategies_clone",
 )
 @inject
 async def clone_strategy_v3(
@@ -505,7 +512,7 @@ async def clone_strategy_v3(
 @router.post(
     "/{strategy_id}/fast-screen",
     response_model=APIResponse[FastScreenResponse],
-    operation_id="strategies_v3_fast_screen",
+    operation_id="strategies_run_fast_screen",
 )
 @inject
 async def fast_screen_strategy_v3(
@@ -513,11 +520,11 @@ async def fast_screen_strategy_v3(
     body: RunStrategyFastScreenRequest,
     service: Annotated[StrategyService, FromComponent()],
 ) -> APIResponse[FastScreenResponse]:
-    """Run Track 1 vectorized fast-screen directly from a saved StrategySpecV3."""
+    """Run Track 1 vectorized fast-screen directly from a saved StrategySpec."""
     if body.end_date < body.start_date:
         raise UnprocessableEntityError(
             "end_date cannot precede start_date",
-            error_code="STRATEGY_V3_INVALID",
+            error_code="STRATEGY_INVALID",
         )
     try:
         out = await asyncio.to_thread(
@@ -537,7 +544,7 @@ async def fast_screen_strategy_v3(
 @router.post(
     "/{strategy_id}/full-backtest",
     response_model=APIResponse[StrategyFullBacktestResponse],
-    operation_id="strategies_v3_full_backtest",
+    operation_id="strategies_run_full_backtest",
 )
 @inject
 async def full_backtest_strategy_v3(
@@ -549,7 +556,7 @@ async def full_backtest_strategy_v3(
     if body.end_date < body.start_date:
         raise UnprocessableEntityError(
             "end_date cannot precede start_date",
-            error_code="STRATEGY_V3_INVALID",
+            error_code="STRATEGY_INVALID",
         )
     try:
         out = await asyncio.to_thread(

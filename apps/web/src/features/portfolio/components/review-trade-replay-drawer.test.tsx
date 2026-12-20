@@ -78,7 +78,7 @@ describe("TradeReplayDrawer intraday minute drill-down", () => {
 		const onClose = vi.fn();
 		let failBars = false;
 		server.use(
-			http.post("/api/v1/market/intraday/bars", () => {
+			http.get("/api/v1/instruments/:id/intraday/bars", () => {
 				if (failBars) {
 					return HttpResponse.json({ detail: "intraday source offline" }, { status: 503 });
 				}

@@ -206,11 +206,11 @@ const consolidatedManualLedger: ManualAccountLedger = {
 };
 
 export const portfolioHandlers: RequestHandler[] = [
-	http.get("/api/v1/paper/accounts", () => {
+	http.get("/api/v1/portfolio/paper/accounts", () => {
 		return HttpResponse.json({ data: { accounts: [] } });
 	}),
 
-	http.get("/api/v1/paper/accounts/:accountId/auto-follow", ({ params }) => {
+	http.get("/api/v1/portfolio/paper/accounts/:accountId/auto-follow", ({ params }) => {
 		return HttpResponse.json({
 			data: {
 				account_id: String(params["accountId"]),
@@ -223,7 +223,7 @@ export const portfolioHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.put("/api/v1/paper/accounts/:accountId/auto-follow", async ({ params, request }) => {
+	http.put("/api/v1/portfolio/paper/accounts/:accountId/auto-follow", async ({ params, request }) => {
 		const body = (await request.json()) as Partial<components["schemas"]["PaperAutoFollowRequest"]>;
 		return HttpResponse.json({
 			data: {
@@ -237,7 +237,7 @@ export const portfolioHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.post("/api/v1/paper/accounts/:accountId/auto-follow/run", ({ params }) => {
+	http.post("/api/v1/portfolio/paper/accounts/:accountId/auto-follow/run", ({ params }) => {
 		return HttpResponse.json({
 			data: {
 				account_id: String(params["accountId"]),
@@ -253,7 +253,7 @@ export const portfolioHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.get("/api/v1/manual/accounts", ({ request }) => {
+	http.get("/api/v1/portfolio/accounts", ({ request }) => {
 		const includeConsolidated = new URL(request.url).searchParams.get("include_consolidated") === "true";
 		const baseAccounts = [
 			{
@@ -286,14 +286,14 @@ export const portfolioHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.get("/api/v1/manual/accounts/:accountId/ledger", ({ params, request }) => {
+	http.get("/api/v1/portfolio/accounts/:accountId/ledger", ({ params, request }) => {
 		const accountId = String(params["accountId"]);
 		const consolidated =
 			accountId === CONSOLIDATED_MANUAL_ID || new URL(request.url).searchParams.get("consolidated_manual") === "true";
 		return HttpResponse.json({ data: consolidated ? consolidatedManualLedger : manualAccountLedger });
 	}),
 
-	http.post("/api/v1/manual/accounts", async ({ request }) => {
+	http.post("/api/v1/portfolio/accounts", async ({ request }) => {
 		const body = (await request.json().catch(() => ({}))) as { account_id?: string };
 		if (body.account_id === CONSOLIDATED_MANUAL_ID) return consolidatedReadOnlyError();
 		return HttpResponse.json(
@@ -302,7 +302,7 @@ export const portfolioHandlers: RequestHandler[] = [
 		);
 	}),
 
-	http.post("/api/v1/manual/accounts/:accountId/events", ({ params }) => {
+	http.post("/api/v1/portfolio/accounts/:accountId/events", ({ params }) => {
 		if (String(params["accountId"]) === CONSOLIDATED_MANUAL_ID) return consolidatedReadOnlyError();
 		return HttpResponse.json(
 			{ data: { account: manualAccountLedger.account, event: manualAccountLedger.events[0], status: "created" } },
@@ -310,7 +310,7 @@ export const portfolioHandlers: RequestHandler[] = [
 		);
 	}),
 
-	http.post("/api/v1/manual/accounts/:accountId/corrections", ({ params }) => {
+	http.post("/api/v1/portfolio/accounts/:accountId/corrections", ({ params }) => {
 		if (String(params["accountId"]) === CONSOLIDATED_MANUAL_ID) return consolidatedReadOnlyError();
 		return HttpResponse.json(
 			{ data: { account: manualAccountLedger.account, event: manualAccountLedger.events[0], status: "created" } },
@@ -318,7 +318,7 @@ export const portfolioHandlers: RequestHandler[] = [
 		);
 	}),
 
-	http.post("/api/v1/manual/accounts/:accountId/reversals", ({ params }) => {
+	http.post("/api/v1/portfolio/accounts/:accountId/reversals", ({ params }) => {
 		if (String(params["accountId"]) === CONSOLIDATED_MANUAL_ID) return consolidatedReadOnlyError();
 		return HttpResponse.json(
 			{ data: { account: manualAccountLedger.account, event: manualAccountLedger.events[0], status: "created" } },
@@ -326,13 +326,13 @@ export const portfolioHandlers: RequestHandler[] = [
 		);
 	}),
 
-	http.post("/api/v1/manual/accounts/:accountId/reversals:preview", async ({ params, request }) => {
+	http.post("/api/v1/portfolio/accounts/:accountId/reversals/preview", async ({ params, request }) => {
 		if (String(params["accountId"]) === CONSOLIDATED_MANUAL_ID) return consolidatedReadOnlyError();
-		const body = (await request.json()) as { reverses_event_id?: string; as_of?: string };
+		const body = (await request.json()) as { reverses_event_id?: string; as_of_date?: string };
 		return HttpResponse.json({
 			data: {
 				account_id: String(params["accountId"]),
-				as_of: body.as_of ?? "2026-08-31",
+				as_of: body.as_of_date ?? "2026-08-31",
 				reverses_event_id: body.reverses_event_id ?? "manual-a-opening-cash",
 				can_reverse: true,
 				reason: null,
@@ -351,7 +351,7 @@ export const portfolioHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.post("/api/v1/manual/accounts/:accountId/attachments", ({ params }) => {
+	http.post("/api/v1/portfolio/accounts/:accountId/attachments", ({ params }) => {
 		if (String(params["accountId"]) === CONSOLIDATED_MANUAL_ID) return consolidatedReadOnlyError();
 		return HttpResponse.json(
 			{
@@ -368,7 +368,7 @@ export const portfolioHandlers: RequestHandler[] = [
 		);
 	}),
 
-	http.post("/api/v1/portfolio/manual-accounts/:accountId/import-statement/preview", async ({ params, request }) => {
+	http.post("/api/v1/portfolio/accounts/:accountId/statement-imports/preview", async ({ params, request }) => {
 		const accountId = String(params["accountId"]);
 		if (accountId === CONSOLIDATED_MANUAL_ID) return consolidatedReadOnlyError();
 		const body = (await request.json().catch(() => ({}))) as Partial<PreviewStatementImportRequest>;
@@ -470,7 +470,7 @@ export const portfolioHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.post("/api/v1/manual/accounts/:accountId/import-csv", async ({ params, request }) => {
+	http.post("/api/v1/portfolio/accounts/:accountId/import-csv", async ({ params, request }) => {
 		const accountId = String(params["accountId"]);
 		if (accountId === CONSOLIDATED_MANUAL_ID) return consolidatedReadOnlyError();
 		const body = (await request.json().catch(() => ({}))) as Partial<ImportManualCsvRequest>;
@@ -600,7 +600,7 @@ export const portfolioHandlers: RequestHandler[] = [
 		return HttpResponse.json({ data: { vetoes: [] } });
 	}),
 
-	http.get("/api/v1/portfolio/review/cockpit", () => {
+	http.get("/api/v1/portfolio/reviews/cockpit", () => {
 		return HttpResponse.json({
 			data: {
 				account_id: "manual-a",
@@ -847,7 +847,7 @@ export const portfolioHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.get("/api/v1/portfolio/review/trades", () => {
+	http.get("/api/v1/portfolio/reviews/trades", () => {
 		return HttpResponse.json({
 			data: {
 				account_id: "manual-a",
@@ -887,7 +887,7 @@ export const portfolioHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.get("/api/v1/portfolio/review/tag-stats", () => {
+	http.get("/api/v1/portfolio/reviews/tag-stats", () => {
 		return HttpResponse.json({
 			data: {
 				account_id: "manual-a",
@@ -916,7 +916,7 @@ export const portfolioHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.get("/api/v1/portfolio/review/calendar", () => {
+	http.get("/api/v1/portfolio/reviews/calendar", () => {
 		return HttpResponse.json({
 			data: {
 				account_id: "manual-a",
@@ -939,7 +939,7 @@ export const portfolioHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.get("/api/v1/portfolio/review/live-backtest-drift", ({ request }) => {
+	http.get("/api/v1/portfolio/reviews/live-backtest-drift", ({ request }) => {
 		const sp = new URL(request.url).searchParams;
 		const paperAccountId = sp.get("paper_account_id") ?? "paper-1";
 		const strategyId = sp.get("strategy_id") ?? "strat-v3-1";
@@ -1072,7 +1072,7 @@ export const portfolioHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.get("/api/v1/portfolio/review/report-markdown", ({ request }) => {
+	http.get("/api/v1/portfolio/reviews/report-markdown", ({ request }) => {
 		const sp = new URL(request.url).searchParams;
 		const accountId = sp.get("account_id") ?? "manual-a";
 		const startDate = sp.get("start_date") ?? "2026-10-01";
@@ -1407,7 +1407,7 @@ export const portfolioHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.get("/api/v1/portfolio/review/intraday-tca", ({ request }) => {
+	http.get("/api/v1/portfolio/reviews/intraday-tca", ({ request }) => {
 		const url = new URL(request.url);
 		const accountId = url.searchParams.get("account_id") ?? "manual-a";
 		const startDate = url.searchParams.get("start_date") ?? "2026-10-01";
@@ -1737,7 +1737,7 @@ export const portfolioHandlers: RequestHandler[] = [
 		}
 
 		return [
-			http.get("/api/v1/portfolio/review/blind-replay/sessions", () =>
+			http.get("/api/v1/portfolio/reviews/blind-replay/sessions", () =>
 				HttpResponse.json({
 					data: {
 						sessions: [...sessions.values()].map((s) => ({
@@ -1756,7 +1756,7 @@ export const portfolioHandlers: RequestHandler[] = [
 					},
 				}),
 			),
-			http.post("/api/v1/portfolio/review/blind-replay/sessions", async ({ request }) => {
+			http.post("/api/v1/portfolio/reviews/blind-replay/sessions", async ({ request }) => {
 				const body = (await request.json()) as components["schemas"]["CreateBlindReplaySessionRequest"];
 				const now = new Date().toISOString();
 				const bars: Bar[] = body.bars?.length ? body.bars.map((b) => ({ ...b, volume: b.volume ?? 0 })) : defaultBars;
@@ -1781,7 +1781,7 @@ export const portfolioHandlers: RequestHandler[] = [
 				sessions.set(session.session_id, session);
 				return HttpResponse.json({ data: serialize(session) }, { status: 201 });
 			}),
-			http.post("/api/v1/portfolio/review/blind-replay/sessions/:sessionId/step", async ({ params, request }) => {
+			http.post("/api/v1/portfolio/reviews/blind-replay/sessions/:sessionId/step", async ({ params, request }) => {
 				const s = sessions.get(String(params["sessionId"]));
 				if (!s) return HttpResponse.json({ detail: "session not found", error_code: "NOT_FOUND" }, { status: 404 });
 				const body = (await request.json()) as components["schemas"]["StepBlindReplayRequest"];
@@ -1797,7 +1797,7 @@ export const portfolioHandlers: RequestHandler[] = [
 				s.updated_at = new Date().toISOString();
 				return HttpResponse.json({ data: serialize(s) });
 			}),
-			http.post("/api/v1/portfolio/review/blind-replay/sessions/:sessionId/lock", async ({ params, request }) => {
+			http.post("/api/v1/portfolio/reviews/blind-replay/sessions/:sessionId/lock", async ({ params, request }) => {
 				const s = sessions.get(String(params["sessionId"]));
 				if (!s) return HttpResponse.json({ detail: "session not found", error_code: "NOT_FOUND" }, { status: 404 });
 				const body = (await request.json()) as components["schemas"]["LockBlindReplayRequest"];
@@ -1817,7 +1817,7 @@ export const portfolioHandlers: RequestHandler[] = [
 				s.updated_at = new Date().toISOString();
 				return HttpResponse.json({ data: serialize(s) });
 			}),
-			http.post("/api/v1/portfolio/review/blind-replay/sessions/:sessionId/retry", ({ params }) => {
+			http.post("/api/v1/portfolio/reviews/blind-replay/sessions/:sessionId/retry", ({ params }) => {
 				const s = sessions.get(String(params["sessionId"]));
 				if (!s) return HttpResponse.json({ detail: "session not found", error_code: "NOT_FOUND" }, { status: 404 });
 				s.attempt_number += 1;

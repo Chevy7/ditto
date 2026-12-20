@@ -8,6 +8,7 @@ from typing import Literal, Self
 
 from ditto_application.contracts.paper import PaperExecutionInfo
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import QueryPhase
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ditto_apps.models.account_ledger import (
@@ -46,8 +47,6 @@ __all__ = [
     "PaperSignalSuggestionResponse",
     "PaperSignalSuggestionsResponse",
     "PausePaperSessionRequest",
-    "ReconcilePaperSessionRequest",
-    "RecoverPaperSessionRequest",
 ]
 
 _REQUEST_CONFIG = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
@@ -64,7 +63,6 @@ class CreatePaperAccountRequest(BaseModel):
     opened_at: datetime = Field(strict=False)
     trade_date: date = Field(strict=False)
     initial_cash: Decimal = Field(gt=0, strict=False)
-    idempotency_key: str = Field(min_length=1, max_length=256)
     currency: Literal["CNY"] = "CNY"
 
 
@@ -77,7 +75,6 @@ class CreatePaperSessionRequest(BaseModel):
     trade_date: date = Field(strict=False)
     session_id: str | None = Field(default=None, min_length=1, max_length=128)
     strategy_id: str | None = Field(default=None, min_length=1, max_length=128)
-    idempotency_key: str | None = Field(default=None, min_length=1, max_length=256)
     start_immediately: bool = True
 
     @field_validator("strategy_id")
@@ -101,24 +98,7 @@ class PausePaperSessionRequest(BaseModel):
 
     model_config = _REQUEST_CONFIG
 
-    idempotency_key: str = Field(min_length=1, max_length=256)
     reason: str = Field(min_length=1, max_length=1000)
-
-
-class ReconcilePaperSessionRequest(BaseModel):
-    """Request one exact EOD reconciliation."""
-
-    model_config = _REQUEST_CONFIG
-
-    idempotency_key: str = Field(min_length=1, max_length=256)
-
-
-class RecoverPaperSessionRequest(BaseModel):
-    """Request repair of persisted fills missing ledger markers."""
-
-    model_config = _REQUEST_CONFIG
-
-    idempotency_key: str = Field(min_length=1, max_length=256)
 
 
 class PaperMarketSnapshotRequest(BaseModel):
@@ -130,7 +110,8 @@ class PaperMarketSnapshotRequest(BaseModel):
     source: str = Field(min_length=1)
     source_snapshot_id: str = Field(min_length=1)
     observed_at: datetime = Field(strict=False)
-    publication_cutoff: datetime = Field(strict=False)
+    as_of_date: date = Field(strict=False)
+    phase: QueryPhase = "POST_CLOSE"
     open: float = Field(gt=0)
     high: float = Field(gt=0)
     low: float = Field(gt=0)
@@ -192,7 +173,6 @@ class OperatePaperOrderRequest(BaseModel):
 
     model_config = _REQUEST_CONFIG
 
-    idempotency_key: str = Field(min_length=1, max_length=256)
     order_id: str = Field(min_length=1, max_length=256)
     instrument_id: int = Field(gt=0)
     side: Literal["buy", "sell"]
@@ -531,8 +511,8 @@ class PaperHistoryQueryParams(BaseModel):
     start_date: date = Field(strict=False)
     end_date: date = Field(strict=False)
     session_id: str | None = Field(default=None, min_length=1)
-    knowledge_cutoff: datetime | None = Field(default=None, strict=False)
-    publication_cutoff: datetime | None = Field(default=None, strict=False)
+    as_of_date: date | None = Field(default=None, strict=False)
+    phase: QueryPhase = "POST_CLOSE"
     data_version_ids: tuple[str, ...] | None = Field(default=None, strict=False)
     ledger_event_count: int | None = Field(default=None, ge=1, strict=False)
     ledger_hash: str | None = Field(default=None, min_length=1)

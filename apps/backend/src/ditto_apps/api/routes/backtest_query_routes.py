@@ -199,7 +199,8 @@ async def get_historical_coverage(
                 )
                 for item in coverage.alternatives
             ),
-        )
+        ),
+        read_semantics="latest_available",
     )
 
 
@@ -232,6 +233,7 @@ async def list_runs(
         pagination=PaginationResponse(
             total=total, limit=pagination.limit, offset=pagination.offset
         ),
+        read_semantics="latest_available",
     )
 
 
@@ -249,7 +251,7 @@ async def get_run(
     summary = await run_blocking(facade.get_run, run_id)
     if summary is None:
         raise NotFoundError(f"Run not found: {run_id}")
-    return APIResponse(data=to_run_response(summary))
+    return APIResponse(data=to_run_response(summary), read_semantics="frozen_snapshot")
 
 
 @router.get(
@@ -266,7 +268,10 @@ async def get_request(
     request = await run_blocking(facade.get_request, run_id)
     if request is None:
         raise NotFoundError(f"Run not found: {run_id}")
-    return APIResponse(data=BacktestRequestResponse.from_saved_request(request))
+    return APIResponse(
+        data=BacktestRequestResponse.from_saved_request(request),
+        read_semantics="frozen_snapshot",
+    )
 
 
 @router.get(
@@ -296,7 +301,10 @@ async def get_participation(
     )
     if page is None:
         raise NotFoundError(f"Run not found: {run_id}")
-    return APIResponse(data=ParticipationPageResponse.model_validate(page))
+    return APIResponse(
+        data=ParticipationPageResponse.model_validate(page),
+        read_semantics="frozen_snapshot",
+    )
 
 
 @router.get(
@@ -325,7 +333,9 @@ async def get_trades(
         end_date=end_date,
         trade_date=trade_date,
     )
-    return paginate([to_trade_response(r) for r in records], pagination)
+    return paginate([to_trade_response(r) for r in records], pagination).model_copy(
+        update={"read_semantics": "frozen_snapshot"}
+    )
 
 
 @router.get(
@@ -350,7 +360,7 @@ async def get_audit(
         end_date=end_date,
     )
     records = [to_audit_record_response(row) for row in rows]
-    return APIResponse(data=records)
+    return APIResponse(data=records, read_semantics="frozen_snapshot")
 
 
 @router.get(
@@ -367,7 +377,10 @@ async def get_report(
     report = await run_blocking(facade.get_report, run_id, include_yearly=True)
     if report is None:
         raise NotFoundError(f"Report not found for run: {run_id}")
-    return APIResponse(data=BacktestReportResponse.model_validate(report))
+    return APIResponse(
+        data=BacktestReportResponse.model_validate(report),
+        read_semantics="frozen_snapshot",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -393,7 +406,8 @@ async def get_nav_series(
         raise NotFoundError(f"Report not found for run: {run_id}")
     nav_series = await run_blocking(facade.get_nav_series, run_id)
     return APIResponse(
-        data=[NavPointResponse.model_validate(item) for item in nav_series]
+        data=[NavPointResponse.model_validate(item) for item in nav_series],
+        read_semantics="frozen_snapshot",
     )
 
 
@@ -434,4 +448,5 @@ async def get_benchmark(
             navs=navs,
             benchmark_return=benchmark_return,
         ),
+        read_semantics="frozen_snapshot",
     )

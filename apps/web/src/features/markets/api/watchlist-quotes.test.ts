@@ -47,7 +47,7 @@ describe("fetchWatchlistQuotes", () => {
 	it("chunks requests exceeding 200 instrument IDs and merges latest/common_date batches", async () => {
 		const observedBatchSizes: number[] = [];
 		server.use(
-			http.post("/api/v1/market/watchlist-quotes", async ({ request }) => {
+			http.post("/api/v1/markets/watchlist/quotes", async ({ request }) => {
 				const body = (await request.json()) as {
 					instrument_ids: number[];
 					mode: "latest" | "common_date";

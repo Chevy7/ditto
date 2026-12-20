@@ -14,6 +14,7 @@ from ditto_application.queries.portfolio_risk import (
     PortfolioRiskScenarioRecomputeInput,
     ScenarioTradeDraftInput,
 )
+from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Query
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
@@ -47,6 +48,7 @@ def _raise_risk_error(exc: Exception) -> Never:
 async def get_portfolio_risk_overview(
     as_of_date: Annotated[date, Query(description="风险评估日期 (YYYY-MM-DD)")],
     query: Annotated[PortfolioRiskOverviewQueryService, FromComponent()],
+    phase: Annotated[QueryPhase, Query(description="日内时相")] = "POST_CLOSE",
     account_id: Annotated[str | None, Query(min_length=1)] = None,
     consolidated_manual: Annotated[
         bool,
@@ -54,6 +56,7 @@ async def get_portfolio_risk_overview(
     ] = False,
 ) -> APIResponse[PortfolioRiskOverviewResponse]:
     """Return concentration, SW L1/cap exposure, tail risk & active IC health."""
+    del phase
     try:
         view = await asyncio.to_thread(
             query.get_overview,

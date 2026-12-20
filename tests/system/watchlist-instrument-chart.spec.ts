@@ -45,7 +45,7 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 		const browserErrors = captureBrowserErrors(page);
 		await openAddOverlay(page);
 
-		const firstPage = await page.request.get(`${apiOrigin}/api/v1/metadata/instruments`, {
+		const firstPage = await page.request.get(`${apiOrigin}/api/v1/instruments`, {
 			params: { limit: 100, offset: 0 },
 			headers: { "X-Ditto-API-Contract-Version": "v1" },
 		});
@@ -65,7 +65,7 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 		await expect(page.getByRole("link", { name: FAR_STOCK_NAME })).toBeVisible();
 		await expect(page.locator('[data-info-unit="watchlist-row"]')).toHaveCount(1);
 		// Stage N3B: Watchlist persists in SQLite (not legacy localStorage)
-		const sqliteRes = await page.request.get(`${apiOrigin}/api/v1/market/watchlist/items`, {
+		const sqliteRes = await page.request.get(`${apiOrigin}/api/v1/markets/watchlist/items`, {
 			headers: { "X-Ditto-API-Contract-Version": "v1" },
 		});
 		expect(sqliteRes.status()).toBe(200);
@@ -126,7 +126,7 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 		await expect(delistedRow).toBeVisible();
 		await expect(delistedRow).toContainText(DELISTED_NAME);
 		await expect(delistedRow.getByText("已退出")).toBeVisible();
-		const migratedRes = await page.request.get(`${apiOrigin}/api/v1/market/watchlist/items`, {
+		const migratedRes = await page.request.get(`${apiOrigin}/api/v1/markets/watchlist/items`, {
 			headers: { "X-Ditto-API-Contract-Version": "v1" },
 		});
 		expect(migratedRes.status()).toBe(200);
@@ -136,7 +136,7 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 		expect(migratedIds).toEqual(expect.arrayContaining([FAR_STOCK_ID, 9999999, DELISTED_ID]));
 
 		await expectNoSeriousA11yBothThemes(page);
-		// Unknown instrument id 9999999 intentionally probes GET /api/v1/metadata/instruments/9999999 -> 404.
+		// Unknown instrument id 9999999 intentionally probes GET /api/v1/instruments/9999999 -> 404.
 		expect(browserErrors.filter((line) => !line.includes("status of 404"))).toEqual([]);
 	});
 

@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.queries.intraday import LivePulseQueryService
+from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Query
 
 from ditto_apps.models.common import APIResponse
@@ -22,21 +23,24 @@ router = APIRouter(prefix="/today", tags=["today"])
 @router.get(
     "/live-pulse",
     response_model=APIResponse[LivePulseResponse],
-    operation_id="today_live_pulse",
+    operation_id="today_get_live_pulse",
 )
 @inject
 async def get_today_live_pulse(
     service: Annotated[LivePulseQueryService, FromComponent()],
     clock_mode: Annotated[Literal["live", "historical"], Query()] = "live",
     as_of_date: Annotated[date | None, Query()] = None,
+    phase: Annotated[QueryPhase, Query()] = "POST_CLOSE",
 ) -> APIResponse[LivePulseResponse]:
     """Return live market breadth during session; zero-network short-circuit else."""
+    del phase
     view = await asyncio.to_thread(
         service.get_live_pulse,
         clock_mode=clock_mode,
         as_of_date=as_of_date,
     )
     return APIResponse(
+        read_semantics="pit_asof" if clock_mode == "historical" else "latest_available",
         data=LivePulseResponse(
             freshness_semantics=view.freshness_semantics,
             market_session=view.market_session,
@@ -55,5 +59,5 @@ async def get_today_live_pulse(
             total_amount_cny=view.total_amount_cny,
             total_volume_shares=view.total_volume_shares,
             total_market_cap_cny=view.total_market_cap_cny,
-        )
+        ),
     )

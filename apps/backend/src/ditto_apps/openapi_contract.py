@@ -64,7 +64,10 @@ from ditto_apps.api.routes import (
     universe,
 )
 from ditto_apps.api.routes.debug import debug_router
-from ditto_apps.middleware import configure_exception_handlers
+from ditto_apps.middleware import (
+    HTTPObservabilityMiddleware,
+    configure_exception_handlers,
+)
 from ditto_apps.models.common import ErrorResponse
 
 _CONTRACT_VERSION_HEADER = "X-Ditto-API-Contract-Version"
@@ -121,8 +124,10 @@ def _include_contract_router(
 
 _V1_ROUTERS = (
     account_ledger.router,
-    account_ledger.statement_router,
-    account_ledger.reconcile_router,
+    # Static /portfolio/reviews/* routes MUST precede /{review_id}
+    review_cockpit_routes.router,
+    portfolio_intraday.router,
+    blind_replay.router,
     account_review_routes.router,
     backtest_dual_speed_routes.router,
     backtest_robustness.router,
@@ -133,17 +138,21 @@ _V1_ROUTERS = (
     instrument_risk.router,
     macro.router,
     market.router,
+    market.instruments_router,
     market_intraday.router,
+    market_intraday.instruments_router,
+    # Static /instruments/observations MUST precede metadata.router (/{instrument_id})
+    market_workspace.router,
+    market_workspace.instruments_router,
     markets.router,
+    metadata.markets_router,
     metadata.router,
     paper.router,
     portfolio_comparison.router,
-    portfolio_intraday.router,
     factor_lab_routes.router,
     factor_lab_routes.library_router,
     research_catalog_routes.router,
     research_judgment_routes.router,
-    review_cockpit_routes.router,
     risk_routes.router,
     screener_routes.router,
     signal_plans.router,
@@ -157,10 +166,7 @@ _V1_ROUTERS = (
     today.router,
     today_intraday.router,
     universe.router,
-    # Stage N3B + N3C routers
     backtest_divergence.router,
-    blind_replay.router,
-    market_workspace.router,
     markets_calendar.router,
     research_workspace.router,
 )
@@ -253,6 +259,7 @@ def create_openapi_app(*, include_debug: bool = False) -> FastAPI:
         responses=standard_error_responses(),
     )
     configure_openapi(app)
+    app.add_middleware(HTTPObservabilityMiddleware)
     configure_exception_handlers(app)
     register_application_routes(app, include_debug=include_debug)
     return app

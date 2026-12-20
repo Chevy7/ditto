@@ -5,7 +5,7 @@ export type SearchableInstrument = components["schemas"]["Instrument"];
 
 export async function searchInstrumentCatalog(search: string, limit = 30): Promise<readonly SearchableInstrument[]> {
 	const trimmed = search.trim();
-	const response = await apiClient.getPayload("/api/v1/metadata/instruments", {
+	const response = await apiClient.getPayload("/api/v1/instruments", {
 		params: {
 			query: {
 				...(trimmed ? { search: trimmed } : {}),

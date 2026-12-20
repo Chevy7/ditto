@@ -11,7 +11,6 @@ from ditto_apps.models._rate_helpers import map_domain_payload
 
 __all__ = [
     "CreateStrategyPortfolioRequest",
-    "DeleteStrategyPortfolioResponse",
     "GenerateNettedSignalsRequest",
     "JointCashSimulationResponse",
     "MemberSymbolContributionResponse",
@@ -113,15 +112,6 @@ class StrategyPortfolioListResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     portfolios: tuple[StrategyPortfolioResponse, ...]
-
-
-class DeleteStrategyPortfolioResponse(BaseModel):
-    """Delete receipt for StrategyPortfolio."""
-
-    model_config = _RESPONSE_CONFIG
-
-    portfolio_id: str
-    deleted: bool
 
 
 class RollingCorrelationResponse(BaseModel):

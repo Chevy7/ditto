@@ -1,12 +1,6 @@
 import type { components, operations } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
-import {
-	type HistoryComparison,
-	LEG_ABSENT_REASON,
-	type ModelHistory,
-	sameInstant,
-	sameSnapshotSet,
-} from "./account-models";
+import { type HistoryComparison, LEG_ABSENT_REASON, type ModelHistory, sameSnapshotSet } from "./account-models";
 
 export type PortfolioComparisonIdentity = operations["portfolio_get_comparison"]["parameters"]["query"];
 export type PortfolioScenarioRequest = components["schemas"]["PortfolioScenarioRequest"];
@@ -18,7 +12,7 @@ export type { HistoryComparison, ModelHistory } from "./account-models";
 
 function assertComparisonIdentity(identity: PortfolioComparisonIdentity, comparison: PortfolioComparison): void {
 	if (comparison.strategy_id !== identity.strategy_id) throw new Error("comparison strategy_id mismatch");
-	if (comparison.as_of !== identity.as_of) throw new Error("comparison as_of mismatch");
+	if (comparison.as_of !== identity.as_of_date) throw new Error("comparison as_of mismatch");
 	if (!sameSnapshotSet(comparison.data_version_ids, identity.data_version_ids)) {
 		throw new Error("comparison data version mismatch");
 	}
@@ -50,9 +44,7 @@ export async function fetchModelHistory(identity: ModelHistoryIdentity): Promise
 		result.start_date !== identity.start_date ||
 		result.end_date !== identity.end_date ||
 		!sameSnapshotSet(result.data_version_ids, identity.data_version_ids) ||
-		Number(result.initial_capital) !== Number(identity.initial_capital) ||
-		!sameInstant(result.knowledge_cutoff, identity.knowledge_cutoff) ||
-		!sameInstant(result.publication_cutoff, identity.publication_cutoff)
+		Number(result.initial_capital) !== Number(identity.initial_capital)
 	) {
 		throw new Error("model history identity mismatch");
 	}
@@ -77,9 +69,7 @@ export async function fetchHistoryComparison(identity: HistoryComparisonIdentity
 		result.manual_account_id !== (identity.manual_account_id ?? "") ||
 		result.start_date !== identity.start_date ||
 		result.end_date !== identity.end_date ||
-		!sameSnapshotSet(result.data_version_ids, identity.data_version_ids) ||
-		!sameInstant(result.knowledge_cutoff, identity.knowledge_cutoff) ||
-		!sameInstant(result.publication_cutoff, identity.publication_cutoff)
+		!sameSnapshotSet(result.data_version_ids, identity.data_version_ids)
 	) {
 		throw new Error("history comparison identity mismatch");
 	}
@@ -162,7 +152,7 @@ export interface StrategyOption {
 }
 
 export async function fetchStrategyOptions(): Promise<readonly StrategyOption[]> {
-	const payload = await apiClient.get("/api/v1/strategies/v3/specs");
+	const payload = await apiClient.get("/api/v1/strategies");
 	return payload.strategies.map((entry) => {
 		if (typeof entry.name !== "string") throw new Error("strategy option name required");
 		return {
@@ -177,11 +167,11 @@ function stripCanonicalPrefix(value: string): string {
 }
 
 export async function previewPortfolioScenario(request: PortfolioScenarioRequest): Promise<PortfolioScenarioPreview> {
-	const preview = await apiClient.post("/api/v1/portfolio/scenario-previews", { body: request });
+	const preview = await apiClient.post("/api/v1/portfolio/scenarios/preview", { body: request });
 	if (!sameSnapshotSet(preview.data_version_ids, request.data_version_ids))
 		throw new Error("scenario data version mismatch");
 	if (preview.baseline_kind !== request.baseline_kind) throw new Error("scenario baseline mismatch");
-	if (preview.risk.as_of !== request.as_of) throw new Error("scenario as_of mismatch");
+	if (preview.risk.as_of !== request.as_of_date) throw new Error("scenario as_of mismatch");
 	if (
 		!sameSnapshotSet(
 			preview.risk.source_snapshot_ids.map(stripCanonicalPrefix),

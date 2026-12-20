@@ -12,7 +12,6 @@ import {
 	type ManualEventRequest,
 	type ManualHistoryQueryIdentity,
 	type ReverseManualEventRequest,
-	sameInstant,
 	sameSnapshotSet,
 } from "./account-models";
 
@@ -59,11 +58,11 @@ export interface ManualStatementImportBody {
 }
 
 export async function createManualAccount(body: CreateManualAccountRequest): Promise<ManualAccountReceipt> {
-	return (await apiClient.post("/api/v1/manual/accounts", { body })) as unknown as ManualAccountReceipt;
+	return (await apiClient.post("/api/v1/portfolio/accounts", { body })) as unknown as ManualAccountReceipt;
 }
 
 export async function fetchManualAccounts(): Promise<readonly AccountCatalogEntry[]> {
-	const payload = await apiClient.get("/api/v1/manual/accounts");
+	const payload = await apiClient.get("/api/v1/portfolio/accounts");
 	return payload.accounts as unknown as readonly AccountCatalogEntry[];
 }
 
@@ -71,10 +70,10 @@ export async function fetchManualAccountsCatalog(
 	options: { readonly includeConsolidated?: boolean | undefined } = {},
 ): Promise<readonly AccountCatalogEntry[]> {
 	const payload = options.includeConsolidated
-		? await apiClient.get("/api/v1/manual/accounts", {
+		? await apiClient.get("/api/v1/portfolio/accounts", {
 				params: { query: { include_consolidated: true } },
 			})
-		: await apiClient.get("/api/v1/manual/accounts");
+		: await apiClient.get("/api/v1/portfolio/accounts");
 	return payload.accounts as unknown as readonly AccountCatalogEntry[];
 }
 
@@ -86,11 +85,11 @@ export async function fetchManualAccountLedger(
 ): Promise<ManualAccountLedger> {
 	const consolidated = Boolean(options?.consolidatedManual) || isConsolidatedManualAccountId(accountId);
 	const resolvedAccountId = consolidated ? CONSOLIDATED_MANUAL_ACCOUNT_ID : accountId;
-	return (await apiClient.get("/api/v1/manual/accounts/{account_id}/ledger", {
+	return (await apiClient.get("/api/v1/portfolio/accounts/{account_id}/ledger", {
 		params: {
 			path: { account_id: resolvedAccountId },
 			query: {
-				as_of: asOf,
+				as_of_date: asOf,
 				...(recordedThrough ? { recorded_through: recordedThrough } : {}),
 				...(consolidated ? { consolidated_manual: true } : {}),
 			},
@@ -105,17 +104,16 @@ export async function fetchManualAccountHistory(
 ): Promise<ManualAccountHistory> {
 	const consolidated = Boolean(options?.consolidatedManual) || isConsolidatedManualAccountId(accountId);
 	const resolvedAccountId = consolidated ? CONSOLIDATED_MANUAL_ACCOUNT_ID : accountId;
-	const result = (await apiClient.get("/api/v1/manual/accounts/{account_id}/history", {
+	const result = (await apiClient.get("/api/v1/portfolio/accounts/{account_id}/history", {
 		params: {
 			path: { account_id: resolvedAccountId },
 			query: {
 				start_date: identity.start_date,
 				end_date: identity.end_date,
-				knowledge_cutoff: identity.knowledge_cutoff,
-				publication_cutoff: identity.publication_cutoff,
 				data_version_ids: [...identity.data_version_ids],
 				ledger_event_count: identity.ledger_event_count,
 				ledger_hash: identity.ledger_hash,
+				...(identity.phase ? { phase: identity.phase } : {}),
 				...(consolidated ? { consolidated_manual: true } : {}),
 			},
 		},
@@ -132,9 +130,7 @@ export async function fetchManualAccountHistory(
 		result.end_date !== identity.end_date ||
 		!sameSnapshotSet(result.data_version_ids, identity.data_version_ids) ||
 		result.ledger_revision.event_count !== identity.ledger_event_count ||
-		result.ledger_revision.ledger_hash !== identity.ledger_hash ||
-		!sameInstant(result.knowledge_cutoff, identity.knowledge_cutoff) ||
-		!sameInstant(result.publication_cutoff, identity.publication_cutoff)
+		result.ledger_revision.ledger_hash !== identity.ledger_hash
 	) {
 		throw new Error("manual history identity mismatch");
 	}
@@ -145,9 +141,13 @@ export async function recordManualAccountEvent(
 	accountId: string,
 	body: ManualEventRequest,
 ): Promise<ManualAccountReceipt> {
-	return (await apiClient.post("/api/v1/manual/accounts/{account_id}/events", {
-		body,
-		params: { path: { account_id: accountId } },
+	const { idempotency_key, ...payload } = body;
+	return (await apiClient.post("/api/v1/portfolio/accounts/{account_id}/events", {
+		body: payload,
+		params: {
+			path: { account_id: accountId },
+			header: { "Idempotency-Key": idempotency_key },
+		},
 	})) as unknown as ManualAccountReceipt;
 }
 
@@ -155,9 +155,16 @@ export async function correctManualAccountEvent(
 	accountId: string,
 	body: CorrectManualEventRequest,
 ): Promise<ManualAccountReceipt> {
-	return (await apiClient.post("/api/v1/manual/accounts/{account_id}/corrections", {
-		body,
-		params: { path: { account_id: accountId } },
+	const { idempotency_key, ...replacementPayload } = body.replacement;
+	return (await apiClient.post("/api/v1/portfolio/accounts/{account_id}/corrections", {
+		body: {
+			corrects_event_id: body.corrects_event_id,
+			replacement: replacementPayload,
+		},
+		params: {
+			path: { account_id: accountId },
+			header: { "Idempotency-Key": idempotency_key },
+		},
 	})) as unknown as ManualAccountReceipt;
 }
 
@@ -165,9 +172,13 @@ export async function reverseManualAccountEvent(
 	accountId: string,
 	body: ReverseManualEventRequest,
 ): Promise<ManualAccountReceipt> {
-	return (await apiClient.post("/api/v1/manual/accounts/{account_id}/reversals", {
-		body,
-		params: { path: { account_id: accountId } },
+	const { idempotency_key, ...payload } = body;
+	return (await apiClient.post("/api/v1/portfolio/accounts/{account_id}/reversals", {
+		body: payload,
+		params: {
+			path: { account_id: accountId },
+			header: { "Idempotency-Key": idempotency_key },
+		},
 	})) as unknown as ManualAccountReceipt;
 }
 
@@ -176,9 +187,9 @@ export async function previewManualReversal(
 	reversesEventId: string,
 	asOf: string,
 ): Promise<ReversalPreviewResponse> {
-	return apiClient.post("/api/v1/manual/accounts/{account_id}/reversals:preview", {
+	return apiClient.post("/api/v1/portfolio/accounts/{account_id}/reversals/preview", {
 		params: { path: { account_id: accountId } },
-		body: { reverses_event_id: reversesEventId, as_of: asOf },
+		body: { reverses_event_id: reversesEventId, as_of_date: asOf, phase: "POST_CLOSE" },
 	});
 }
 
@@ -186,7 +197,7 @@ export async function previewManualStatementImport(
 	accountId: string,
 	body: ManualStatementImportBody,
 ): Promise<StatementImportPreviewResponse> {
-	return apiClient.post("/api/v1/portfolio/manual-accounts/{account_id}/import-statement/preview", {
+	return apiClient.post("/api/v1/portfolio/accounts/{account_id}/statement-imports/preview", {
 		params: { path: { account_id: accountId } },
 		body: {
 			actor: body.actor ?? "local-user",
@@ -203,7 +214,7 @@ export async function importManualStatement(
 	accountId: string,
 	body: ManualStatementImportBody,
 ): Promise<CsvImportResponse> {
-	return apiClient.post("/api/v1/manual/accounts/{account_id}/import-csv", {
+	return apiClient.post("/api/v1/portfolio/accounts/{account_id}/import-csv", {
 		params: { path: { account_id: accountId } },
 		body: {
 			csv_text: body.csv_text ?? null,
@@ -228,7 +239,7 @@ export async function uploadManualAttachment(
 		readonly existing_refs?: readonly string[];
 	},
 ): Promise<ManualAttachmentResponse> {
-	return apiClient.post("/api/v1/manual/accounts/{account_id}/attachments", {
+	return apiClient.post("/api/v1/portfolio/accounts/{account_id}/attachments", {
 		params: { path: { account_id: accountId } },
 		body: {
 			filename: body.filename,
@@ -242,7 +253,7 @@ export async function reconcileManualAccountSnapshot(
 	accountId: string,
 	body: ReconcileAccountSnapshotRequest,
 ): Promise<AccountSnapshotReconciliationResponse> {
-	return apiClient.post("/api/v1/portfolio/accounts/{account_id}/reconcile-snapshot", {
+	return apiClient.post("/api/v1/portfolio/accounts/{account_id}/snapshot-reconciliations", {
 		params: { path: { account_id: accountId } },
 		body,
 	});
@@ -252,7 +263,7 @@ export async function renameManualAccount(
 	accountId: string,
 	name: string,
 ): Promise<components["schemas"]["AccountResponse"]> {
-	return apiClient.patch("/api/v1/manual/accounts/{account_id}", {
+	return apiClient.patch("/api/v1/portfolio/accounts/{account_id}", {
 		params: { path: { account_id: accountId } },
 		body: { name },
 	});

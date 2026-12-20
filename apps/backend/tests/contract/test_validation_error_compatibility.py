@@ -22,15 +22,15 @@ def test_invalid_contract_header_preserves_v1_error_envelope() -> None:
     app = create_openapi_app()
 
     response = TestClient(app).get(
-        "/api/v1/status",
+        "/api/v1/system/status",
         headers={"X-Ditto-API-Contract-Version": "v2"},
     )
 
     assert_v1_validation_error_envelope(response)
 
-    response_schema = app.openapi()["paths"]["/api/v1/status"]["get"]["responses"][
-        "422"
-    ]["content"]["application/json"]["schema"]
+    response_schema = app.openapi()["paths"]["/api/v1/system/status"]["get"][
+        "responses"
+    ]["422"]["content"]["application/json"]["schema"]
     assert response_schema == {
         "$ref": "#/components/schemas/ErrorResponse",
     }

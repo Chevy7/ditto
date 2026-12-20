@@ -7,7 +7,7 @@ describe("next-day-plans API client", () => {
 	it("records a Next-Day Plan with full §1.4 screener provenance and 1R fields", async () => {
 		let capturedBody: Record<string, unknown> | null = null;
 		server.use(
-			http.post("/api/v1/market/next-day-plans", async ({ request }) => {
+			http.post("/api/v1/markets/next-day-plans", async ({ request }) => {
 				capturedBody = (await request.json()) as Record<string, unknown>;
 				return HttpResponse.json(
 					{
@@ -99,7 +99,7 @@ describe("next-day-plans API client", () => {
 
 	it("rejects invalid plan_id prefix on recordNextDayPlan", async () => {
 		server.use(
-			http.post("/api/v1/market/next-day-plans", () =>
+			http.post("/api/v1/markets/next-day-plans", () =>
 				HttpResponse.json(
 					{
 						data: {
@@ -127,7 +127,7 @@ describe("next-day-plans API client", () => {
 	it("lists plans with and without observationDate and validates fetchNextDayPlan identity", async () => {
 		const seenDates: Array<string | null> = [];
 		server.use(
-			http.get("/api/v1/market/next-day-plans", ({ request }) => {
+			http.get("/api/v1/markets/next-day-plans", ({ request }) => {
 				seenDates.push(new URL(request.url).searchParams.get("observation_date"));
 				return HttpResponse.json({
 					data: [
@@ -143,7 +143,7 @@ describe("next-day-plans API client", () => {
 					],
 				});
 			}),
-			http.get("/api/v1/market/next-day-plans/:planId", ({ params }) =>
+			http.get("/api/v1/markets/next-day-plans/:planId", ({ params }) =>
 				HttpResponse.json({
 					data: {
 						plan_id:

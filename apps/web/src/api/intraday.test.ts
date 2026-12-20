@@ -47,7 +47,7 @@ describe("intraday typed API adapters", () => {
 	it("fetches live quotes, passes AbortSignal, and supports optional symbols/as_of_date", async () => {
 		const capturedBodies: unknown[] = [];
 		server.use(
-			http.post("/api/v1/market/live/quotes", async ({ request }) => {
+			http.post("/api/v1/markets/live/quotes", async ({ request }) => {
 				capturedBodies.push(await request.json());
 				return HttpResponse.json({
 					data: {

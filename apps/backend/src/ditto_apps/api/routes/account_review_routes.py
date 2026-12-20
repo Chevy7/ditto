@@ -60,7 +60,10 @@ async def record_account_review(
             str(exc),
             error_code=str(exc.details.get("code", "ACCOUNT_REVIEW_INVALID")),
         ) from exc
-    return APIResponse(data=AccountReviewResponse.model_validate(view))
+    return APIResponse(
+        data=AccountReviewResponse.model_validate(view),
+        read_semantics="frozen_snapshot",
+    )
 
 
 @router.get(
@@ -79,7 +82,8 @@ async def list_account_reviews(
     except AppQueryError as exc:
         _raise_review_query_error(exc)
     return APIResponse(
-        data=[AccountReviewSummaryResponse.model_validate(item) for item in summaries]
+        data=[AccountReviewSummaryResponse.model_validate(item) for item in summaries],
+        read_semantics="latest_available",
     )
 
 
@@ -98,7 +102,10 @@ async def get_account_review(
         view = await asyncio.to_thread(query.get, review_id)
     except AppQueryError as exc:
         _raise_review_query_error(exc)
-    return APIResponse(data=AccountReviewResponse.model_validate(view))
+    return APIResponse(
+        data=AccountReviewResponse.model_validate(view),
+        read_semantics="frozen_snapshot",
+    )
 
 
 def _raise_review_query_error(exc: AppQueryError) -> Never:

@@ -19,7 +19,7 @@ describe("instrument catalog summary & QueryClock bars API", () => {
 		expect(filtered.total).toBe(1);
 		expect(filtered.exchangeCounts).toEqual({ SSE: 1 });
 
-		server.use(http.get("/api/v1/metadata/instruments/summary", () => HttpResponse.json({ data: { total: 0 } })));
+		server.use(http.get("/api/v1/instruments/summary", () => HttpResponse.json({ data: { total: 0 } })));
 		const empty = await fetchInstrumentCatalogSummary();
 		expect(empty).toEqual({ total: 0, exchangeCounts: {} });
 	});

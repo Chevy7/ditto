@@ -235,18 +235,18 @@ export const strategyV3Keys = {
 };
 
 export async function listStrategiesV3(state?: StrategyLifecycleStateV3): Promise<readonly StrategySpecResponse[]> {
-	const data = await apiClient.get("/api/v1/strategies/v3/specs", {
+	const data = await apiClient.get("/api/v1/strategies", {
 		params: state ? { query: { state } } : {},
 	});
 	return data.strategies;
 }
 
 export async function createStrategyV3(body: CreateStrategyRequest): Promise<StrategySpecResponse> {
-	return apiClient.post("/api/v1/strategies/v3/specs", { body });
+	return apiClient.post("/api/v1/strategies", { body });
 }
 
 export async function getStrategyV3(strategyId: string, version?: number): Promise<StrategySpecResponse> {
-	return apiClient.get("/api/v1/strategies/v3/specs/{strategy_id}", {
+	return apiClient.get("/api/v1/strategies/{strategy_id}", {
 		params: {
 			path: { strategy_id: strategyId },
 			...(version !== undefined ? { query: { version } } : {}),
@@ -255,14 +255,14 @@ export async function getStrategyV3(strategyId: string, version?: number): Promi
 }
 
 export async function updateStrategyV3(strategyId: string, body: UpdateStrategyRequest): Promise<StrategySpecResponse> {
-	return apiClient.put("/api/v1/strategies/v3/specs/{strategy_id}", {
+	return apiClient.put("/api/v1/strategies/{strategy_id}", {
 		params: { path: { strategy_id: strategyId } },
 		body,
 	});
 }
 
 export async function diffStrategyV3(strategyId: string, version?: number): Promise<StrategySpecDiffResponse> {
-	return apiClient.get("/api/v1/strategies/v3/specs/{strategy_id}/diff", {
+	return apiClient.get("/api/v1/strategies/{strategy_id}/diff", {
 		params: {
 			path: { strategy_id: strategyId },
 			...(version !== undefined ? { query: { version } } : {}),
@@ -280,7 +280,7 @@ export async function activateStrategyV3(
 	body: ActivateStrategyV3Input = {},
 ): Promise<StrategySpecResponse> {
 	const { initial_cash = 1_000_000, confirm_rebind = false, ...rest } = body;
-	return apiClient.post("/api/v1/strategies/v3/specs/{strategy_id}/activate", {
+	return apiClient.post("/api/v1/strategies/{strategy_id}/activate", {
 		params: { path: { strategy_id: strategyId } },
 		body: {
 			...rest,
@@ -291,22 +291,23 @@ export async function activateStrategyV3(
 }
 
 export async function archiveStrategyV3(strategyId: string): Promise<StrategySpecResponse> {
-	return apiClient.post("/api/v1/strategies/v3/specs/{strategy_id}/archive", {
+	return apiClient.post("/api/v1/strategies/{strategy_id}/archive", {
 		params: { path: { strategy_id: strategyId } },
 	});
 }
 
 export async function deleteDraftStrategyV3(strategyId: string): Promise<boolean> {
-	return apiClient.delete("/api/v1/strategies/v3/specs/{strategy_id}", {
+	const receipt = await apiClient.delete("/api/v1/strategies/{strategy_id}", {
 		params: { path: { strategy_id: strategyId } },
 	});
+	return receipt.deleted;
 }
 
 export async function cloneStrategyV3(
 	strategyId: string,
 	body: CloneStrategyRequest = {},
 ): Promise<StrategySpecResponse> {
-	return apiClient.post("/api/v1/strategies/v3/specs/{strategy_id}/clone", {
+	return apiClient.post("/api/v1/strategies/{strategy_id}/clone", {
 		params: { path: { strategy_id: strategyId } },
 		body,
 	});
@@ -317,7 +318,7 @@ export async function runStrategyV3FastScreen(
 	body: RunStrategyFastScreenRequest,
 	signal?: AbortSignal,
 ): Promise<FastScreenResponse> {
-	return apiClient.post("/api/v1/strategies/v3/specs/{strategy_id}/fast-screen", {
+	return apiClient.post("/api/v1/strategies/{strategy_id}/fast-screen", {
 		params: { path: { strategy_id: strategyId } },
 		body,
 		...(signal ? { signal } : {}),
@@ -329,7 +330,7 @@ export async function runStrategyV3FullBacktest(
 	body: RunStrategyFullBacktestRequest,
 	signal?: AbortSignal,
 ): Promise<StrategyFullBacktestResponse> {
-	return apiClient.post("/api/v1/strategies/v3/specs/{strategy_id}/full-backtest", {
+	return apiClient.post("/api/v1/strategies/{strategy_id}/full-backtest", {
 		params: { path: { strategy_id: strategyId } },
 		body,
 		...(signal ? { signal } : {}),

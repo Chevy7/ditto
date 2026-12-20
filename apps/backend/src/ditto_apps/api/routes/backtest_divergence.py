@@ -99,5 +99,6 @@ async def compare_backtest_divergence(
                     for s in a.aligned_series
                 ),
             ),
-        )
+        ),
+        read_semantics="frozen_snapshot",
     )

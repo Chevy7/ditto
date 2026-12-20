@@ -550,7 +550,7 @@ def _assert_system_v2_routes(client: TestClient) -> None:
 
 def _assert_market_and_metadata_v2_routes(client: TestClient) -> None:
     r_wl = client.post(
-        "/api/v1/market/watchlist-quotes",
+        "/api/v1/markets/watchlist/quotes",
         json={
             "instrument_ids": [1, 2_000_001, 2_000_002],
             "mode": "common_date",
@@ -565,9 +565,7 @@ def _assert_market_and_metadata_v2_routes(client: TestClient) -> None:
     assert by_id[2_000_002]["close"] is None
     assert by_id[2_000_002]["missing_reason"] == "NO_QUOTE_ON_DATE"
 
-    r_sum = client.get(
-        "/api/v1/metadata/instruments/summary", params={"asset_class": "stock"}
-    )
+    r_sum = client.get("/api/v1/instruments/summary", params={"asset_class": "stock"})
     assert r_sum.status_code == 200
     assert r_sum.json()["data"] == {
         "total": 150,
@@ -582,10 +580,9 @@ def _assert_pit_chart_etf_nav_and_context_routes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # 1. QDII ETF NAV with QueryClock: disclosed 2026-06-09 22:00 CST
-    r_nav_hidden = client.post(
-        "/api/v1/market/etf-nav",
-        json={
-            "instrument_id": 2_000_002,
+    r_nav_hidden = client.get(
+        "/api/v1/instruments/2000002/etf-nav",
+        params={
             "start_date": "2026-06-08",
             "end_date": "2026-06-10",
             "as_of_date": "2026-06-09",
@@ -600,10 +597,9 @@ def _assert_pit_chart_etf_nav_and_context_routes(
         2026, 6, 9, 20, 30, tzinfo=_SHANGHAI
     )
 
-    r_nav_visible = client.post(
-        "/api/v1/market/etf-nav",
-        json={
-            "instrument_id": 2_000_002,
+    r_nav_visible = client.get(
+        "/api/v1/instruments/2000002/etf-nav",
+        params={
             "start_date": "2026-06-08",
             "end_date": "2026-06-10",
             "as_of_date": "2026-06-10",
@@ -615,7 +611,7 @@ def _assert_pit_chart_etf_nav_and_context_routes(
         "2026-06-08"
     ]
 
-    # 2. POST /api/v1/market/chart QueryClock semantics (evening 2026-06-10 20:45 CST)
+    # 2. GET /api/v1/instruments/1/chart QueryClock (evening 2026-06-10 20:45 CST)
     class _EveningClock(datetime):
         @classmethod
         def now(cls, tz: Any = None):
@@ -627,10 +623,9 @@ def _assert_pit_chart_etf_nav_and_context_routes(
     monkeypatch.setattr("ditto_apps.api.routes.market.datetime", _EveningClock)
 
     # 2a) POST_CLOSE(today) succeeds (never HTTP 422) and returns today's bar
-    r_today_post = client.post(
-        "/api/v1/market/chart",
-        json={
-            "instrument_id": 1,
+    r_today_post = client.get(
+        "/api/v1/instruments/1/chart",
+        params={
             "start_date": "2026-06-08",
             "end_date": "2026-06-10",
             "as_of_date": "2026-06-10",
@@ -641,10 +636,9 @@ def _assert_pit_chart_etf_nav_and_context_routes(
     assert r_today_post.json()["data"]["latest_price_date"] == "2026-06-10"
 
     # 2b) Historical POST_CLOSE(06-09) includes 06-09; PRE_OPEN(06-09) excludes it
-    r_hist_post = client.post(
-        "/api/v1/market/chart",
-        json={
-            "instrument_id": 1,
+    r_hist_post = client.get(
+        "/api/v1/instruments/1/chart",
+        params={
             "start_date": "2026-06-08",
             "end_date": "2026-06-10",
             "as_of_date": "2026-06-09",
@@ -654,10 +648,9 @@ def _assert_pit_chart_etf_nav_and_context_routes(
     assert r_hist_post.status_code == 200
     assert r_hist_post.json()["data"]["latest_price_date"] == "2026-06-09"
 
-    r_hist_pre = client.post(
-        "/api/v1/market/chart",
-        json={
-            "instrument_id": 1,
+    r_hist_pre = client.get(
+        "/api/v1/instruments/1/chart",
+        params={
             "start_date": "2026-06-08",
             "end_date": "2026-06-10",
             "as_of_date": "2026-06-09",
@@ -666,28 +659,12 @@ def _assert_pit_chart_etf_nav_and_context_routes(
     )
     assert r_hist_pre.status_code == 200
     assert r_hist_pre.json()["data"]["latest_price_date"] == "2026-06-08"
-
-    # 2c) Combined later as_of + earlier PRE_OPEN QueryClock clamps to stricter clock
-    r_combined = client.post(
-        "/api/v1/market/chart",
-        json={
-            "instrument_id": 1,
-            "start_date": "2026-06-08",
-            "end_date": "2026-06-10",
-            "as_of": "2026-06-10T18:00:00+08:00",
-            "as_of_date": "2026-06-09",
-            "phase": "PRE_OPEN",
-        },
-    )
-    assert r_combined.status_code == 200
-    assert r_combined.json()["data"]["latest_price_date"] == "2026-06-08"
     assert chart_facade.requests[-1].end_date == date(2026, 6, 8)
 
-    # 2d) Future date fails closed with HTTP 422
-    r_future = client.post(
-        "/api/v1/market/chart",
-        json={
-            "instrument_id": 1,
+    # 2c) Future date fails closed with HTTP 422
+    r_future = client.get(
+        "/api/v1/instruments/1/chart",
+        params={
             "start_date": "2026-06-08",
             "end_date": "2026-06-10",
             "as_of_date": "2026-06-11",
@@ -696,19 +673,16 @@ def _assert_pit_chart_etf_nav_and_context_routes(
     )
     assert r_future.status_code == 422
 
-    # 3. GET /api/v1/market/context naive + QueryClock returns HTTP 422 (never 500)
-    r_ctx_naive = client.get(
-        "/api/v1/market/context",
+    # 3. GET /api/v1/markets/context invalid QueryClock returns HTTP 422 (never 500)
+    r_ctx_invalid = client.get(
+        "/api/v1/markets/context",
         params={
-            "as_of": "2026-06-09T15:00:00",
-            "knowledge_cutoff": "2026-06-09T15:00:00",
-            "publication_cutoff": "2026-06-09T15:00:00",
-            "as_of_date": "2026-06-09",
+            "as_of_date": "2026-06-09T15:00:00",
             "phase": "POST_CLOSE",
         },
     )
-    assert r_ctx_naive.status_code == 422
-    assert r_ctx_naive.json()["error_code"] == "MARKET_CONTEXT_INVALID"
+    assert r_ctx_invalid.status_code == 422
+    assert r_ctx_invalid.json()["error_code"] == "VALIDATION_ERROR"
 
 
 @pytest.mark.integration

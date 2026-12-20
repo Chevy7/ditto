@@ -176,7 +176,7 @@ describe("N3C default MSW handlers (research, backtest divergence, blind replay)
 		// 404 guards on unknown blind-replay session
 		expect(
 			(
-				await fetch("/api/v1/portfolio/review/blind-replay/sessions/missing/step", {
+				await fetch("/api/v1/portfolio/reviews/blind-replay/sessions/missing/step", {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					body: JSON.stringify({ requested_step: 1 }),
@@ -185,7 +185,7 @@ describe("N3C default MSW handlers (research, backtest divergence, blind replay)
 		).toBe(404);
 		expect(
 			(
-				await fetch("/api/v1/portfolio/review/blind-replay/sessions/missing/lock", {
+				await fetch("/api/v1/portfolio/reviews/blind-replay/sessions/missing/lock", {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					body: JSON.stringify({ decision_step: 1, action: "hold" }),
@@ -193,11 +193,11 @@ describe("N3C default MSW handlers (research, backtest divergence, blind replay)
 			).status,
 		).toBe(404);
 		expect(
-			(await fetch("/api/v1/portfolio/review/blind-replay/sessions/missing/retry", { method: "POST" })).status,
+			(await fetch("/api/v1/portfolio/reviews/blind-replay/sessions/missing/retry", { method: "POST" })).status,
 		).toBe(404);
 
 		// Create session with default bars, list, step forward, lock exit_all, retry
-		const createRes = await fetch("/api/v1/portfolio/review/blind-replay/sessions", {
+		const createRes = await fetch("/api/v1/portfolio/reviews/blind-replay/sessions", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
@@ -210,17 +210,17 @@ describe("N3C default MSW handlers (research, backtest divergence, blind replay)
 		});
 		expect(createRes.status).toBe(201);
 
-		const listRes = await fetch("/api/v1/portfolio/review/blind-replay/sessions");
+		const listRes = await fetch("/api/v1/portfolio/reviews/blind-replay/sessions");
 		expect(listRes.status).toBe(200);
 
-		const stepRes = await fetch("/api/v1/portfolio/review/blind-replay/sessions/br-msw-1/step", {
+		const stepRes = await fetch("/api/v1/portfolio/reviews/blind-replay/sessions/br-msw-1/step", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ requested_step: 3, draft_action: "hold", draft_note: "先观望" }),
 		});
 		expect(stepRes.status).toBe(200);
 
-		const lockRes = await fetch("/api/v1/portfolio/review/blind-replay/sessions/br-msw-1/lock", {
+		const lockRes = await fetch("/api/v1/portfolio/reviews/blind-replay/sessions/br-msw-1/lock", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ decision_step: 3, action: "exit_all", rationale: "跌破支撑" }),
@@ -231,7 +231,7 @@ describe("N3C default MSW handlers (research, backtest divergence, blind replay)
 		expect(lockJson.data.judgment_caliber).toBe("first_observation");
 		expect(lockJson.data.step_view.revealed_outcome.action_return_rate).toBe(0);
 
-		const retryRes = await fetch("/api/v1/portfolio/review/blind-replay/sessions/br-msw-1/retry", { method: "POST" });
+		const retryRes = await fetch("/api/v1/portfolio/reviews/blind-replay/sessions/br-msw-1/retry", { method: "POST" });
 		const retryJson = (await retryRes.json()) as { data: { judgment_caliber: string } };
 		expect(retryJson.data.judgment_caliber).toBe("retry_practice");
 	});

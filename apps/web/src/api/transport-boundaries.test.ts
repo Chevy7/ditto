@@ -49,7 +49,7 @@ describe("untrusted transport boundary inputs", () => {
 	])("rejects malformed operation options before network access %#", async (init) => {
 		const fetcher = vi.fn<(request: Request) => Promise<Response>>();
 		const client = createApiClient({ apiBaseUrl: "http://127.0.0.1:8000", apiContractVersion: "v1", fetcher });
-		await expect(client.get("/api/v1/status", init as never)).rejects.toThrow(TypeError);
+		await expect(client.get("/api/v1/system/status", init as never)).rejects.toThrow(TypeError);
 		expect(fetcher).not.toHaveBeenCalled();
 	});
 
@@ -79,7 +79,7 @@ describe("untrusted transport boundary inputs", () => {
 			),
 		);
 		const client = createApiClient({ apiBaseUrl: "http://127.0.0.1:8000", apiContractVersion: "v1", fetcher });
-		await expect(client.get("/api/v1/status")).rejects.toMatchObject({
+		await expect(client.get("/api/v1/system/status")).rejects.toMatchObject({
 			timestamp: 123,
 			validationIssues: [{ location: ["body", 0], message: "required", type: "missing" }],
 		});
@@ -91,7 +91,7 @@ describe("untrusted transport boundary inputs", () => {
 			apiContractVersion: "v1",
 			fetcher: async () => new Response(body, { headers: { "Content-Type": "application/json" } }),
 		});
-		await expect(client.get("/api/v1/status")).rejects.toMatchObject({ errorCode: "API_CONTRACT_MISMATCH" });
+		await expect(client.get("/api/v1/system/status")).rejects.toMatchObject({ errorCode: "API_CONTRACT_MISMATCH" });
 	});
 
 	it("rejects an invalid fetch seam", async () => {
@@ -100,6 +100,6 @@ describe("untrusted transport boundary inputs", () => {
 			apiContractVersion: "v1",
 			fetcher: async () => ({}) as Response,
 		});
-		await expect(invalid.get("/api/v1/status")).rejects.toThrow(/must return a Response/u);
+		await expect(invalid.get("/api/v1/system/status")).rejects.toThrow(/must return a Response/u);
 	});
 });

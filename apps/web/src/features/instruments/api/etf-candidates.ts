@@ -93,7 +93,7 @@ function toCandidate(candidate: CandidateDTO): ETFCandidate {
 }
 
 export async function fetchETFReferenceSnapshots(cutoff: string): Promise<string[]> {
-	const response = await apiClient.getPayload("/api/v1/metadata/etf-reference-snapshots", {
+	const response = await apiClient.getPayload("/api/v1/markets/etf-reference-snapshots", {
 		params: { query: { cutoff } },
 	});
 	return response.data;
@@ -108,10 +108,10 @@ export async function fetchETFCandidates(query: {
 	readonly search?: string;
 	readonly sortField?: string;
 }): Promise<ETFCandidate[]> {
-	const response = await apiClient.getPayload("/api/v1/metadata/etf-candidates", {
+	const response = await apiClient.getPayload("/api/v1/markets/etf-candidates", {
 		params: {
 			query: {
-				asof: query.asof,
+				as_of_date: query.asof,
 				cutoff: query.cutoff,
 				source_snapshot_id: query.sourceSnapshotId,
 				...(query.exposure ? { exposure: query.exposure } : {}),

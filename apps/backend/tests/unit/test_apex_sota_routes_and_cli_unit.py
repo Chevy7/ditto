@@ -340,7 +340,7 @@ async def test_a3b_a4b_crud_joint_sim_and_bootstrap_routes() -> None:
     bt_handler.delete_terminal.return_value = True
     assert (
         await _unwrap(delete_terminal_run)(run_id="r1", handler=bt_handler)
-    ).data is True
+    ).data.deleted is True
     bt_handler.delete_terminal.side_effect = ValueError("running")
     with pytest.raises((HTTPException, APIError)):
         await _unwrap(delete_terminal_run)(run_id="r1", handler=bt_handler)
@@ -349,7 +349,7 @@ async def test_a3b_a4b_crud_joint_sim_and_bootstrap_routes() -> None:
     sc_svc.delete_watched_filter.return_value = True
     assert (
         await _unwrap(delete_watched_screener)(screener_id="sc1", service=sc_svc)
-    ).data is True
+    ).data.deleted is True
     sc_svc.delete_watched_filter.side_effect = AppError("missing")
     with pytest.raises((HTTPException, APIError)):
         await _unwrap(delete_watched_screener)(screener_id="sc1", service=sc_svc)
@@ -358,7 +358,7 @@ async def test_a3b_a4b_crud_joint_sim_and_bootstrap_routes() -> None:
     sp_svc.delete_plan.return_value = True
     assert (
         await _unwrap(delete_signal_plan)(service=sp_svc, plan_id="p1")
-    ).data is True
+    ).data.deleted is True
     sp_svc.delete_plan.side_effect = AppError("booked")
     with pytest.raises((HTTPException, APIError)):
         await _unwrap(delete_signal_plan)(service=sp_svc, plan_id="p1")
@@ -367,7 +367,7 @@ async def test_a3b_a4b_crud_joint_sim_and_bootstrap_routes() -> None:
     s3_svc.delete_draft.return_value = True
     assert (
         await _unwrap(delete_draft_strategy_v3)(strategy_id="s1", service=s3_svc)
-    ).data is True
+    ).data.deleted is True
     s3_svc.delete_draft.side_effect = AppCommandError("not draft")
     with pytest.raises((HTTPException, APIError)):
         await _unwrap(delete_draft_strategy_v3)(strategy_id="s1", service=s3_svc)

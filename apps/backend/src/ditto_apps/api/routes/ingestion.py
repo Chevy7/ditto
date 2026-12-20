@@ -27,7 +27,7 @@ from ditto_apps.models.close_session import (
 )
 from ditto_apps.models.common import APIResponse
 
-router = APIRouter(prefix="/ingestion", tags=["ingestion"])
+router = APIRouter(prefix="/system", tags=["system"])
 _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 _CLOSE_CORE_LAKE_DATASETS: tuple[str, ...] = (
     "eq_bars_daily",
@@ -172,7 +172,7 @@ def _build_lake_close_readiness(
 @router.get(
     "/close-readiness",
     response_model=APIResponse[CloseReadinessResponse],
-    operation_id="ingestion_get_close_readiness",
+    operation_id="system_get_close_readiness",
 )
 @inject
 async def get_close_readiness(
@@ -189,4 +189,4 @@ async def get_close_readiness(
     report = await run_blocking(
         _build_lake_close_readiness, health_service, metadata_facade, trade_date
     )
-    return APIResponse(data=report)
+    return APIResponse(data=report, read_semantics="latest_available")

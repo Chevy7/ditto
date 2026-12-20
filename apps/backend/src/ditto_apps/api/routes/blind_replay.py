@@ -45,7 +45,7 @@ from ditto_apps.models.common import APIResponse
 
 __all__ = ["router"]
 
-router = APIRouter(prefix="/portfolio/review/blind-replay", tags=["portfolio"])
+router = APIRouter(prefix="/portfolio/reviews/blind-replay", tags=["portfolio"])
 
 
 def _raise_blind_replay_error(exc: Exception) -> Never:
@@ -143,7 +143,8 @@ async def list_blind_replay_sessions(
             sessions=tuple(
                 BlindReplaySessionSummaryResponse.model_validate(r) for r in rows
             )
-        )
+        ),
+        read_semantics="latest_available",
     )
 
 

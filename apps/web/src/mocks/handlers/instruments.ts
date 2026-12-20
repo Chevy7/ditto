@@ -50,9 +50,9 @@ const INSTRUMENTS = [
 ] as const;
 
 export const instrumentsHandlers: RequestHandler[] = [
-	http.get("/api/v1/metadata/etf-reference-snapshots", () => HttpResponse.json({ data: [] })),
-	http.get("/api/v1/metadata/etf-candidates", () => HttpResponse.json({ data: [] })),
-	http.get("/api/v1/metadata/instruments/summary", ({ request }) => {
+	http.get("/api/v1/markets/etf-reference-snapshots", () => HttpResponse.json({ data: [] })),
+	http.get("/api/v1/markets/etf-candidates", () => HttpResponse.json({ data: [] })),
+	http.get("/api/v1/instruments/summary", ({ request }) => {
 		const query = new URL(request.url).searchParams;
 		const assetClass = query.get("asset_class");
 		const exchange = query.get("exchange");
@@ -77,7 +77,7 @@ export const instrumentsHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.get("/api/v1/metadata/instruments", ({ request }) => {
+	http.get("/api/v1/instruments", ({ request }) => {
 		const query = new URL(request.url).searchParams;
 		const assetClass = query.get("asset_class");
 		const exchange = query.get("exchange");
@@ -103,7 +103,7 @@ export const instrumentsHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.get("/api/v1/metadata/instruments/:id", ({ params }) => {
+	http.get("/api/v1/instruments/:id", ({ params }) => {
 		const instrumentId = Number(params["id"]);
 		const instrument = INSTRUMENTS.find(
 			(item) => item.instrument_id === instrumentId || Number(item.ticker) === instrumentId,
@@ -112,13 +112,14 @@ export const instrumentsHandlers: RequestHandler[] = [
 		return HttpResponse.json({ data: { ...instrument, instrument_id: instrumentId } });
 	}),
 
-	http.post("/api/v1/market/chart", async ({ request }) => {
-		const body = (await request.json()) as {
-			instrument_id: number;
-			period: string;
-			adjustment: string;
-			as_of_date?: string | null;
-			phase?: "PRE_OPEN" | "POST_CLOSE" | null;
+	http.get("/api/v1/instruments/:id/chart", ({ params, request }) => {
+		const query = new URL(request.url).searchParams;
+		const body = {
+			instrument_id: Number(params["id"]),
+			period: query.get("period") ?? "daily",
+			adjustment: query.get("adjustment") ?? "none",
+			as_of_date: query.get("as_of_date"),
+			phase: (query.get("phase") as "PRE_OPEN" | "POST_CLOSE" | null) ?? null,
 		};
 		const daily = [
 			{
@@ -191,13 +192,18 @@ export const instrumentsHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.post("/api/v1/market/indicator-series", async ({ request }) => {
-		const body = (await request.json()) as { indicators?: string[]; ma_windows?: number[] };
+	http.get("/api/v1/instruments/:id/indicator-series", ({ params, request }) => {
+		const query = new URL(request.url).searchParams;
+		const body = {
+			indicators: query.getAll("indicators"),
+			ma_windows: query.getAll("ma_windows").map(Number).filter(Number.isFinite),
+		};
+		const instrumentId = Number(params["id"]) || 1000001;
 		const trade_dates = ["2026-03-09", "2026-03-10"];
 		const series: Array<{ name: string; window: number | null; values: Array<number | null> }> = [];
 		for (const indicator of body.indicators ?? []) {
 			if (indicator === "ma") {
-				for (const window of body.ma_windows ?? [5, 20, 60]) {
+				for (const window of body.ma_windows.length > 0 ? body.ma_windows : [5, 20, 60]) {
 					series.push({ name: `ma_${window}`, window, values: [null, 1748.25] });
 				}
 			}
@@ -219,7 +225,7 @@ export const instrumentsHandlers: RequestHandler[] = [
 		}
 		return HttpResponse.json({
 			data: {
-				instrument_id: 1000001,
+				instrument_id: instrumentId,
 				adjustment: "none",
 				registry_version: "technical-indicator-registry.v1",
 				trade_dates: trade_dates,
@@ -228,13 +234,13 @@ export const instrumentsHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.post("/api/v1/market/etf-nav", async ({ request }) => {
-		const body = (await request.json()) as { instrument_id?: number };
+	http.get("/api/v1/instruments/:id/etf-nav", ({ params }) => {
+		const instrumentId = Number(params["id"]) || 1000001;
 		// 本地净值库对 mock 标的无可得数据：空 points 驱动诚实降级态；
 		// P4 起响应携带 read_semantics + 覆盖限制（测量时点快照；issue 628）
 		return HttpResponse.json({
 			data: {
-				instrument_id: body.instrument_id ?? 1000001,
+				instrument_id: instrumentId,
 				points: [],
 				read_semantics: "latest_available",
 				data_coverage: {
@@ -251,7 +257,7 @@ export const instrumentsHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.get("/api/v1/metadata/instruments/:id/risk-profile", ({ params, request }) => {
+	http.get("/api/v1/instruments/:id/risk-profile", ({ params, request }) => {
 		const instrumentId = Number(params["id"]);
 		const query = new URL(request.url).searchParams;
 		const asOfDate = query.get("as_of_date") ?? "2026-12-11";
@@ -265,15 +271,14 @@ export const instrumentsHandlers: RequestHandler[] = [
 					data_available: true,
 					window_days: windowDays,
 					instrument_id: 1000004,
-					ts_code: "510300.SH",
-					ticker: "510300",
+					ticker: "510300.SH",
 					name: "沪深300ETF",
 					asset_class: "etf",
 					exchange: "SSE",
 					board: null,
 					etf_category: "跨境QDII",
 					settlement_cycle: 0,
-					limit_pct: 0.1,
+					limit_rate: 0.1,
 					nav_lag_days: 2,
 					nav_as_of_date: "2026-12-09",
 					nav_premium_rate: null,
@@ -302,15 +307,14 @@ export const instrumentsHandlers: RequestHandler[] = [
 				data_available: true,
 				window_days: windowDays,
 				instrument_id: instrumentId,
-				ts_code: instrumentId === 1000001 ? "600519.SH" : `${instrumentId}.SH`,
-				ticker: instrumentId === 1000001 ? "600519" : String(instrumentId),
+				ticker: instrumentId === 1000001 ? "600519.SH" : `${instrumentId}.SH`,
 				name: instrumentId === 1000001 ? "贵州茅台" : `标的 ${instrumentId}`,
 				asset_class: "stock",
 				exchange: "SSE",
 				board: "主板",
 				etf_category: null,
 				settlement_cycle: 1,
-				limit_pct: 0.1,
+				limit_rate: 0.1,
 				nav_lag_days: null,
 				nav_as_of_date: null,
 				nav_premium_rate: null,
@@ -393,7 +397,7 @@ export const instrumentsHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.get("/api/v1/fundamental/indicators", () =>
+	http.get("/api/v1/instruments/:id/fundamentals", () =>
 		HttpResponse.json({
 			data: {
 				read_semantics: "pit_asof",

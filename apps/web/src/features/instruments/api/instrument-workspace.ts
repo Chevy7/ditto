@@ -28,7 +28,7 @@ export function parseInstrumentId(value: string): number {
 
 export function fetchInstrumentIdentity(value: string, signal?: AbortSignal): Promise<InstrumentIdentity> {
 	const instrumentId = parseInstrumentId(value);
-	return apiClient.get("/api/v1/metadata/instruments/{instrument_id}", {
+	return apiClient.get("/api/v1/instruments/{instrument_id}", {
 		params: { path: { instrument_id: instrumentId } },
 		...(signal ? { signal } : {}),
 	});
@@ -49,16 +49,17 @@ export async function fetchInstrumentBars(
 		throw new Error("QueryClock asOfDate 与 phase 必须成对提供");
 	}
 
-	return apiClient.post("/api/v1/market/chart", {
-		body: {
-			adjustment: range.adjustment,
-			allow_experimental_data: range.allowExperimental,
-			end_date: range.endDate,
-			instrument_id: instrumentId,
-			period: range.period,
-			start_date: range.startDate,
-			...(range.asOf ? { as_of: range.asOf } : {}),
-			...(range.asOfDate && range.phase ? { as_of_date: range.asOfDate, phase: range.phase } : {}),
+	return apiClient.get("/api/v1/instruments/{instrument_id}/chart", {
+		params: {
+			path: { instrument_id: instrumentId },
+			query: {
+				adjustment: range.adjustment,
+				allow_experimental_data: range.allowExperimental,
+				end_date: range.endDate,
+				period: range.period,
+				start_date: range.startDate,
+				...(range.asOfDate && range.phase ? { as_of_date: range.asOfDate, phase: range.phase } : {}),
+			},
 		},
 		...(signal ? { signal } : {}),
 	});

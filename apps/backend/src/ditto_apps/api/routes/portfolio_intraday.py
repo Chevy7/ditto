@@ -14,7 +14,9 @@ from ditto_application.queries.intraday import (
     PreOpenCheckItemInput,
     PreOpenCheckQueryService,
 )
+from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Query
+from pydantic import BaseModel, Field
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.models.common import APIResponse
@@ -68,22 +70,33 @@ def _to_ci_response(ci: _BootstrapCiLike | None) -> BootstrapCi95Response | None
     )
 
 
+class _IntradayTcaQueryParams(BaseModel):
+    account_id: str = Field(min_length=1)
+    start_date: date
+    end_date: date
+    as_of_date: date | None = None
+    phase: QueryPhase = "POST_CLOSE"
+    bootstrap_iters: int = Field(default=1000, ge=100, le=5000)
+    seed: int = Field(default=42, ge=0)
+
+
 @router.get(
-    "/review/intraday-tca",
+    "/reviews/intraday-tca",
     response_model=APIResponse[IntradayTcaResponse],
-    operation_id="portfolio_review_intraday_tca",
+    operation_id="portfolio_reviews_get_intraday_tca",
 )
 @inject
 async def get_portfolio_review_intraday_tca(
-    account_id: Annotated[str, Query(min_length=1)],
-    start_date: Annotated[date, Query()],
-    end_date: Annotated[date, Query()],
+    params: Annotated[_IntradayTcaQueryParams, Query()],
     service: Annotated[IntradayTcaQueryService, FromComponent()],
-    as_of_date: Annotated[date | None, Query()] = None,
-    bootstrap_iters: Annotated[int, Query(ge=100, le=5000)] = 1000,
-    seed: Annotated[int, Query(ge=0)] = 42,
 ) -> APIResponse[IntradayTcaResponse]:
     """Compute dual-caliber A-share T+1 intraday TCA, 5 buckets & trade breakdown."""
+    account_id = params.account_id
+    start_date = params.start_date
+    end_date = params.end_date
+    as_of_date = params.as_of_date
+    bootstrap_iters = params.bootstrap_iters
+    seed = params.seed
     try:
         view = await asyncio.to_thread(
             service.get_period_tca,
@@ -99,6 +112,7 @@ async def get_portfolio_review_intraday_tca(
 
     rep = view.report
     return APIResponse(
+        read_semantics="pit_asof" if as_of_date is not None else "latest_available",
         data=IntradayTcaResponse(
             account_id=view.account_id,
             start_date=view.start_date.isoformat(),
@@ -187,7 +201,7 @@ async def get_portfolio_review_intraday_tca(
                 )
                 for t in rep.trades
             ],
-        )
+        ),
     )
 
 

@@ -1,7 +1,7 @@
 """Seam 2 acceptance suite for local-184 (single-process runtime closure).
 
 Exercises real SQLite databases, real OS file locks, real FastAPI probes
-(``/healthz``, ``/readyz``, ``/api/v1/status``, ``/api/v1/system/data-health``,
+(``/healthz``, ``/readyz``, ``/api/v1/system/status``, ``/api/v1/system/data-health``,
 ``POST /api/v1/system/actions/trigger-wave``), a real loopback HTTP webhook
 receiver, real ``spawn`` subprocess execution, and the real ``ditto ops`` CLI
 in an isolated temporary ``state_root`` without mocking SQLite or file locks.

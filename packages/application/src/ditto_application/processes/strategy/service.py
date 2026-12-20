@@ -459,7 +459,7 @@ class StrategyService:
         if current.state == "archived":
             raise AppConflictError(
                 f"cannot activate archived strategy: {strategy_id}",
-                code="STRATEGY_V3_CONFLICT",
+                code="STRATEGY_CONFLICT",
             )
         if paper_binding_mode is None:
             return self._activate_metadata_only(

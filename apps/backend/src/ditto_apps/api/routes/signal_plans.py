@@ -31,14 +31,14 @@ from ditto_application.processes.portfolio.signal_plans import (
     UpsertSignalPlanCommand,
     VetoPreviewAppRequest,
 )
-from fastapi import APIRouter, Path, Query, status
+from fastapi import APIRouter, Header, Path, Query, status
 
 from ditto_apps.api.errors import (
     ConflictError,
     NotFoundError,
     UnprocessableEntityError,
 )
-from ditto_apps.models.common import APIResponse
+from ditto_apps.models.common import APIResponse, DeleteReceipt
 from ditto_apps.models.signal_plans import (
     BatchHoldingRequest,
     BatchSignalItemRequest,
@@ -170,7 +170,10 @@ async def list_signal_plans(
     except (AppError, ValueError) as exc:
         _raise_plan_http_error(exc)
     return APIResponse(
-        data=SignalPlanListResponse(plans=tuple(_serialize_plan_view(v) for v in views))
+        read_semantics="latest_available",
+        data=SignalPlanListResponse(
+            plans=tuple(_serialize_plan_view(v) for v in views)
+        ),
     )
 
 
@@ -273,6 +276,9 @@ async def book_signal_plan_leg(
     service: Annotated[SignalExecutionPlanService, FromComponent()],
     plan_id: Annotated[str, Path(min_length=1)],
     body: BookSignalPlanLegRequest | None = None,
+    idempotency_key: Annotated[
+        str | None, Header(alias="Idempotency-Key", min_length=1, max_length=256)
+    ] = None,
 ) -> APIResponse[BookSignalPlanLegResponse]:
     """Book ``confirmed_pending`` to the Manual ledger and append a fill leg."""
     payload = body or BookSignalPlanLegRequest()
@@ -297,7 +303,7 @@ async def book_signal_plan_leg(
                 note=payload.note,
                 tags=tuple(payload.tags),
                 signal_id=payload.signal_id,
-                idempotency_key=payload.idempotency_key,
+                idempotency_key=idempotency_key,
                 executed_at=payload.executed_at,
             ),
         )
@@ -323,6 +329,9 @@ async def undo_last_signal_plan_leg(
     service: Annotated[SignalExecutionPlanService, FromComponent()],
     plan_id: Annotated[str, Path(min_length=1)],
     body: UndoLastSignalPlanLegRequest | None = None,
+    idempotency_key: Annotated[
+        str | None, Header(alias="Idempotency-Key", min_length=1, max_length=256)
+    ] = None,
 ) -> APIResponse[UndoLastSignalPlanLegResponse]:
     """Append an immutable Manual ``REVERSAL`` event for the last active booked leg."""
     payload = body or UndoLastSignalPlanLegRequest()
@@ -343,7 +352,7 @@ async def undo_last_signal_plan_leg(
                     else None
                 ),
                 note=payload.note,
-                idempotency_key=payload.idempotency_key,
+                idempotency_key=idempotency_key,
             ),
         )
     except (AppError, ValueError) as exc:
@@ -399,20 +408,22 @@ async def unveto_signal_plan(
 
 @router.delete(
     "/signal-plans/{plan_id}",
-    response_model=APIResponse[bool],
+    response_model=APIResponse[DeleteReceipt],
     operation_id="portfolio_delete_signal_plan",
 )
 @inject
 async def delete_signal_plan(
     service: Annotated[SignalExecutionPlanService, FromComponent()],
     plan_id: Annotated[str, Path(min_length=1)],
-) -> APIResponse[bool]:
+) -> APIResponse[DeleteReceipt]:
     """Delete an unbooked signal execution plan (refuses plans with booked legs)."""
     try:
         deleted = await asyncio.to_thread(service.delete_plan, plan_id)
     except (AppError, ValueError) as exc:
         _raise_plan_http_error(exc)
-    return APIResponse(data=deleted)
+    if not deleted:
+        raise NotFoundError(f"Signal plan '{plan_id}' not found")
+    return APIResponse(data=DeleteReceipt(deleted_id=plan_id))
 
 
 @router.get(
@@ -438,9 +449,10 @@ async def list_order_draft_batches(
     except (AppError, ValueError) as exc:
         _raise_plan_http_error(exc)
     return APIResponse(
+        read_semantics="latest_available",
         data=OrderDraftBatchListResponse(
             batches=tuple(OrderDraftBatchResponse.model_validate(r) for r in rows)
-        )
+        ),
     )
 
 
@@ -511,9 +523,9 @@ async def batch_simulate_signals(
 
 
 @router.post(
-    "/signals/veto-preview",
+    "/signals/veto/preview",
     response_model=APIResponse[VetoPreviewResponse],
-    operation_id="portfolio_signals_veto_preview",
+    operation_id="portfolio_signals_preview_veto",
 )
 @inject
 async def veto_preview_signal(

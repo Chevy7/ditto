@@ -228,7 +228,7 @@ def _seed_n1b_accounts_strategy_and_signals(
     client: TestClient, days: list[date], state_root: Path
 ) -> None:
     r_m = client.post(
-        "/api/v1/manual/accounts",
+        "/api/v1/portfolio/accounts",
         json={
             "account_id": "manual-n1b",
             "name": "Manual N1B",
@@ -237,12 +237,12 @@ def _seed_n1b_accounts_strategy_and_signals(
     )
     assert r_m.status_code == 201, r_m.text
     r_m_open = client.post(
-        "/api/v1/manual/accounts/manual-n1b/events",
+        "/api/v1/portfolio/accounts/manual-n1b/events",
+        headers={"Idempotency-Key": "m-open-n1b"},
         json={
             "event_type": "opening_cash",
             "trade_date": days[10].isoformat(),
             "settlement_date": days[10].isoformat(),
-            "idempotency_key": "m-open-n1b",
             "actor": "tester",
             "gross_amount": "100000",
             "net_cash": "100000",
@@ -263,12 +263,12 @@ def _seed_n1b_accounts_strategy_and_signals(
 
     # Record BUY on day 10 (price=20) so realized DD is mild vs 120d simulated (-25%)
     r_buy = client.post(
-        "/api/v1/manual/accounts/manual-n1b/events",
+        "/api/v1/portfolio/accounts/manual-n1b/events",
+        headers={"Idempotency-Key": "m-buy-n1b"},
         json={
             "event_type": "buy",
             "trade_date": days[10].isoformat(),
             "settlement_date": days[11].isoformat(),
-            "idempotency_key": "m-buy-n1b",
             "actor": "tester",
             "instrument_id": 1,
             "quantity": "1000",
@@ -282,20 +282,20 @@ def _seed_n1b_accounts_strategy_and_signals(
     assert r_buy.status_code == 201, r_buy.text
 
     r_p = client.post(
-        "/api/v1/paper/accounts",
+        "/api/v1/portfolio/paper/accounts",
+        headers={"Idempotency-Key": "p-open-n1b"},
         json={
             "account_id": "paper-n1b",
             "name": "Paper N1B",
             "opened_at": f"{days[0].isoformat()}T09:00:00+08:00",
             "trade_date": days[10].isoformat(),
             "initial_cash": "100000",
-            "idempotency_key": "p-open-n1b",
         },
     )
     assert r_p.status_code == 201, r_p.text
 
     r_strat = client.post(
-        "/api/v1/strategies/v3/specs",
+        "/api/v1/strategies",
         json={
             "strategy_id": "strat-n1b",
             "name": "N1B Strategy",
@@ -309,7 +309,7 @@ def _seed_n1b_accounts_strategy_and_signals(
     )
     assert r_strat.status_code == 201, r_strat.text
     r_act = client.post(
-        "/api/v1/strategies/v3/specs/strat-n1b/activate",
+        "/api/v1/strategies/strat-n1b/activate",
         json={"auto_follow_paper": False},
     )
     assert r_act.status_code == 200, r_act.text
@@ -375,7 +375,7 @@ def _seed_n1b_accounts_strategy_and_signals(
 def _assert_cockpit_endpoints(client: TestClient, days: list[date]) -> None:
     # Review Cockpit without comparators -> is_comparable=False, alpha_waterfall=null
     r_incomp = client.get(
-        "/api/v1/portfolio/review/cockpit",
+        "/api/v1/portfolio/reviews/cockpit",
         params={
             "account_id": "manual-n1b",
             "start_date": days[11].isoformat(),
@@ -389,7 +389,7 @@ def _assert_cockpit_endpoints(client: TestClient, days: list[date]) -> None:
 
     # Review Cockpit comparable + benchmark_index_code=000300.SH (PIT index_weights)
     r_comp = client.get(
-        "/api/v1/portfolio/review/cockpit",
+        "/api/v1/portfolio/reviews/cockpit",
         params={
             "account_id": "manual-n1b",
             "start_date": days[11].isoformat(),
@@ -424,7 +424,7 @@ def _assert_cockpit_endpoints(client: TestClient, days: list[date]) -> None:
 
     # Unseeded benchmark_index_code=000852.SH -> explicit equal_weight_fallback
     r_fb = client.get(
-        "/api/v1/portfolio/review/cockpit",
+        "/api/v1/portfolio/reviews/cockpit",
         params={
             "account_id": "manual-n1b",
             "start_date": days[11].isoformat(),

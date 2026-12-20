@@ -14,12 +14,11 @@ describe("ETF NAV display adapter", () => {
 		{ points: [] },
 	])("preserves the NAV response points", async ({ points }) => {
 		server.use(
-			http.post("/api/v1/market/etf-nav", async ({ request }) => {
-				expect(await request.json()).toEqual({
-					instrument_id: 1,
-					start_date: "2026-09-29",
-					end_date: "2026-09-30",
-				});
+			http.get("/api/v1/instruments/:id/etf-nav", ({ params, request }) => {
+				const query = new URL(request.url).searchParams;
+				expect(params["id"]).toBe("1");
+				expect(query.get("start_date")).toBe("2026-09-29");
+				expect(query.get("end_date")).toBe("2026-09-30");
 				return HttpResponse.json({ data: { instrument_id: 1, points } });
 			}),
 		);
@@ -35,14 +34,13 @@ describe("ETF NAV display adapter", () => {
 		).rejects.toThrow("成对提供");
 
 		server.use(
-			http.post("/api/v1/market/etf-nav", async ({ request }) => {
-				expect(await request.json()).toEqual({
-					instrument_id: 1,
-					start_date: "2026-09-29",
-					end_date: "2026-09-30",
-					as_of_date: "2026-09-30",
-					phase: "PRE_OPEN",
-				});
+			http.get("/api/v1/instruments/:id/etf-nav", ({ params, request }) => {
+				const query = new URL(request.url).searchParams;
+				expect(params["id"]).toBe("1");
+				expect(query.get("start_date")).toBe("2026-09-29");
+				expect(query.get("end_date")).toBe("2026-09-30");
+				expect(query.get("as_of_date")).toBe("2026-09-30");
+				expect(query.get("phase")).toBe("PRE_OPEN");
 				return HttpResponse.json({ data: { instrument_id: 1, points: [] } });
 			}),
 		);

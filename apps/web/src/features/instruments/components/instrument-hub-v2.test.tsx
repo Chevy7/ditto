@@ -152,7 +152,7 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 			expect(missing).toHaveTextContent("标的主表里没有这只标的");
 			expect(missing).toHaveTextContent("#1000009");
 			// Every dependent view would have fetched on mount, before identity resolved.
-			expect(paths).toEqual(["/api/v1/metadata/instruments/1000009"]);
+			expect(paths).toEqual(["/api/v1/instruments/1000009"]);
 			expect(screen.getAllByTestId("instrument-missing")).toHaveLength(1);
 			expect(screen.queryAllByTestId("error-state-icon")).toHaveLength(0);
 			expect(screen.queryByTestId("cockpit-stub")).toBeNull();
@@ -197,7 +197,7 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 		};
 		server.events.on("request:start", onRequest);
 		server.use(
-			http.get("/api/v1/metadata/instruments/:id", ({ params }) => {
+			http.get("/api/v1/instruments/:id", ({ params }) => {
 				if (failIdentity) return HttpResponse.json({ detail: "database is locked" }, { status: 500 });
 				return HttpResponse.json({
 					data: {
@@ -217,7 +217,7 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 
 			expect(await screen.findByText("标的身份读取失败")).toBeInTheDocument();
 			expect(screen.getAllByTestId("error-state-icon")).toHaveLength(1);
-			expect(paths).toEqual(["/api/v1/metadata/instruments/1000001"]);
+			expect(paths).toEqual(["/api/v1/instruments/1000001"]);
 
 			failIdentity = false;
 			fireEvent.click(screen.getByRole("button", { name: "重试" }));
@@ -230,7 +230,7 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 	it("keeps a known instrument on the page when a background identity refetch fails", async () => {
 		let failRefetch = false;
 		server.use(
-			http.get("/api/v1/metadata/instruments/:id", () => {
+			http.get("/api/v1/instruments/:id", () => {
 				if (failRefetch) return HttpResponse.json({ detail: "database is locked" }, { status: 500 });
 				return HttpResponse.json({
 					data: {
@@ -260,7 +260,7 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 	it("handles fundamentals error retry and empty state cleanly", async () => {
 		let failFirst = true;
 		server.use(
-			http.get("*/api/v1/fundamental/indicators", () => {
+			http.get("*/api/v1/instruments/:id/fundamentals", () => {
 				if (failFirst) {
 					failFirst = false;
 					return HttpResponse.json({ detail: "pit error" }, { status: 500 });
@@ -295,7 +295,7 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 		});
 
 		server.use(
-			http.get("*/api/v1/fundamental/indicators", ({ request }) => {
+			http.get("*/api/v1/instruments/:id/fundamentals", ({ request }) => {
 				const params = new URL(request.url).searchParams;
 				fundamentalRequests.push({
 					start: params.get("start_date"),
@@ -307,7 +307,7 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 					data: { read_semantics: "pit_asof", rows: ascending14Quarters },
 				});
 			}),
-			http.get("*/api/v1/metadata/instruments/:id/risk-profile", ({ request }) => {
+			http.get("*/api/v1/instruments/:id/risk-profile", ({ request }) => {
 				const params = new URL(request.url).searchParams;
 				riskRequests.push({ asOf: params.get("as_of_date"), phase: params.get("phase") });
 				return HttpResponse.json({
@@ -399,7 +399,7 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 		// Risk profile 500 -> explicit fail-closed alert in meta strip & ErrorState in fundamentals tab
 		let failRisk = true;
 		server.use(
-			http.get("*/api/v1/metadata/instruments/:id/risk-profile", () => {
+			http.get("*/api/v1/instruments/:id/risk-profile", () => {
 				if (failRisk) {
 					failRisk = false;
 					return HttpResponse.json({ detail: "risk service error" }, { status: 500 });
@@ -416,7 +416,7 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 	it("renders multiple same-day holder_trade events with distinct keys and stage badges without React duplicate-key warnings", async () => {
 		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 		server.use(
-			http.get("*/api/v1/metadata/instruments/:id/risk-profile", () =>
+			http.get("*/api/v1/instruments/:id/risk-profile", () =>
 				HttpResponse.json({
 					data: {
 						clock: { as_of_date: "2026-12-11", phase: "POST_CLOSE" },

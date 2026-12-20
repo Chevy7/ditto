@@ -12,12 +12,12 @@ type Assignable<From, To> = From extends To ? true : false;
 
 type GetPaths = ClientPathsWithMethod<Api, "get">;
 type PostPaths = ClientPathsWithMethod<Api, "post">;
-type StatusInit = Exclude<OperationInit<"get", "/api/v1/status">, undefined>;
-type CreateStrategyInit = Exclude<OperationInit<"post", "/api/v1/strategies/v3/specs">, undefined>;
+type StatusInit = Exclude<OperationInit<"get", "/api/v1/system/status">, undefined>;
+type CreateStrategyInit = Exclude<OperationInit<"post", "/api/v1/strategies">, undefined>;
 
 type ContractAssertions = readonly [
 	Assert<Not<Assignable<"/api/v1/not-real", GetPaths>>>,
-	Assert<Not<Assignable<"/api/v1/status", PostPaths>>>,
+	Assert<Not<Assignable<"/api/v1/system/status", PostPaths>>>,
 	Assert<Not<Assignable<{ params: { header: { "X-Ditto-API-Contract-Version": "v2" } } }, StatusInit>>>,
 	Assert<Not<Assignable<{ body: { name: number } }, CreateStrategyInit>>>,
 	Assert<Not<"parseAs" extends keyof StatusInit ? true : false>>,
@@ -26,8 +26,8 @@ type ContractAssertions = readonly [
 	Assert<Not<"headers" extends keyof StatusInit ? true : false>>,
 	Assert<Not<"pathSerializer" extends keyof StatusInit ? true : false>>,
 	Assert<Not<"bodySerializer" extends keyof StatusInit ? true : false>>,
-	Assert<Equal<OperationSuccess<"get", "/api/v1/status">["api_contract_version"], string>>,
-	Assert<Equal<OperationError<"get", "/api/v1/status">, components["schemas"]["ErrorResponse"]>>,
+	Assert<Equal<OperationSuccess<"get", "/api/v1/system/status">["api_contract_version"], string>>,
+	Assert<Equal<OperationError<"get", "/api/v1/system/status">, components["schemas"]["ErrorResponse"]>>,
 	Assert<Equal<SuccessStatusKey<299>, 299>>,
 	Assert<Equal<SuccessStatusKey<300>, never>>,
 ];

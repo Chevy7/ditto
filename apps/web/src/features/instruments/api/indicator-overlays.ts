@@ -28,15 +28,17 @@ export async function fetchIndicatorSeries(
 	range: IndicatorSeriesRange,
 ): Promise<IndicatorSeriesResponse> {
 	const instrumentId = parseInstrumentId(value);
-	return apiClient.post("/api/v1/market/indicator-series", {
-		body: {
-			instrument_id: instrumentId,
-			adjustment: range.adjustment,
-			allow_experimental_data: range.allowExperimental,
-			start_date: range.startDate,
-			end_date: range.endDate,
-			ma_windows: [5, 20, 60],
-			indicators: [...range.indicators],
+	return apiClient.get("/api/v1/instruments/{instrument_id}/indicator-series", {
+		params: {
+			path: { instrument_id: instrumentId },
+			query: {
+				adjustment: range.adjustment,
+				allow_experimental_data: range.allowExperimental,
+				start_date: range.startDate,
+				end_date: range.endDate,
+				ma_windows: [5, 20, 60],
+				indicators: [...range.indicators],
+			},
 		},
 	});
 }
@@ -46,12 +48,14 @@ export async function fetchEtfNav(value: string, range: EtfNavRange): Promise<Et
 	if ((range.asOfDate !== undefined) !== (range.phase !== undefined)) {
 		throw new Error("QueryClock asOfDate 与 phase 必须成对提供");
 	}
-	return apiClient.post("/api/v1/market/etf-nav", {
-		body: {
-			instrument_id: instrumentId,
-			start_date: range.startDate,
-			end_date: range.endDate,
-			...(range.asOfDate && range.phase ? { as_of_date: range.asOfDate, phase: range.phase } : {}),
+	return apiClient.get("/api/v1/instruments/{instrument_id}/etf-nav", {
+		params: {
+			path: { instrument_id: instrumentId },
+			query: {
+				start_date: range.startDate,
+				end_date: range.endDate,
+				...(range.asOfDate && range.phase ? { as_of_date: range.asOfDate, phase: range.phase } : {}),
+			},
 		},
 	});
 }

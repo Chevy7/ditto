@@ -11,8 +11,8 @@ const identity: HistoryComparisonIdentity = {
 	start_date: "2026-03-02",
 	end_date: "2026-03-04",
 	model_initial_capital: 100,
-	knowledge_cutoff: "2026-03-04T08:00:00Z",
-	publication_cutoff: "2026-03-04T08:00:00Z",
+	as_of_date: "2026-03-04",
+	phase: "POST_CLOSE",
 	data_version_ids: ["snapshot:stock_daily:1"],
 };
 
@@ -107,8 +107,8 @@ function comparisonPayload(overrides?: Record<string, unknown>) {
 		empty_reason: null,
 		start_date: identity.start_date,
 		end_date: identity.end_date,
-		knowledge_cutoff: identity.knowledge_cutoff,
-		publication_cutoff: identity.publication_cutoff,
+		knowledge_cutoff: "2026-03-04T08:00:00Z",
+		publication_cutoff: "2026-03-04T08:00:00Z",
 		runs: [runPayload()],
 		legs: legPayload(),
 		benchmark: null,
@@ -457,7 +457,7 @@ describe("strategy options API", () => {
 
 		const request = capturedRequest(fetchMock.mock.calls);
 		const url = new URL(request.url);
-		expect(url.pathname).toBe("/api/v1/strategies/v3/specs");
+		expect(url.pathname).toBe("/api/v1/strategies");
 		expect(options).toEqual([{ strategy_id: "strategy-compare", name: "比较策略" }]);
 	});
 
@@ -483,8 +483,8 @@ it.each(["model", "paper", "manual"] as const)(
 			data_version_ids: identity.data_version_ids,
 			start_date: identity.start_date,
 			end_date: identity.end_date,
-			knowledge_cutoff: identity.knowledge_cutoff,
-			publication_cutoff: identity.publication_cutoff,
+			as_of_date: identity.as_of_date ?? null,
+			phase: identity.phase ?? "POST_CLOSE",
 			model_initial_capital: identity.model_initial_capital,
 			...(kind === "model" ? { strategy_id: identity.strategy_id } : {}),
 			...(kind === "paper"

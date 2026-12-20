@@ -550,26 +550,26 @@ def test_openapi_mounts_all_n3bc_operation_ids_and_valid_schema() -> None:
     """All Stage N3B + N3C operations are mounted with exact explicit operation_ids."""
     app = create_openapi_app(include_debug=False)
     ops = {route.operation_id: path for path, route in iter_api_routes(app)}
-    br_base = "/api/v1/portfolio/review/blind-replay/sessions"
+    br_base = "/api/v1/portfolio/reviews/blind-replay/sessions"
     expected = {
         "markets_get_calendar": "/api/v1/markets/calendar",
         "markets_create_calendar_event": "/api/v1/markets/calendar/events",
         "markets_update_calendar_event": "/api/v1/markets/calendar/events/{event_id}",
         "markets_delete_calendar_event": "/api/v1/markets/calendar/events/{event_id}",
-        "market_list_watchlist_items": "/api/v1/market/watchlist/items",
-        "market_batch_upsert_watchlist_items": "/api/v1/market/watchlist/items",
-        "market_upsert_watchlist_item": (
-            "/api/v1/market/watchlist/items/{instrument_id}"
+        "markets_list_watchlist_items": "/api/v1/markets/watchlist/items",
+        "markets_batch_upsert_watchlist_items": "/api/v1/markets/watchlist/items",
+        "markets_upsert_watchlist_item": (
+            "/api/v1/markets/watchlist/items/{instrument_id}"
         ),
-        "market_delete_watchlist_item": (
-            "/api/v1/market/watchlist/items/{instrument_id}"
+        "markets_delete_watchlist_item": (
+            "/api/v1/markets/watchlist/items/{instrument_id}"
         ),
-        "market_import_legacy_watchlist": "/api/v1/market/watchlist/import-legacy",
-        "market_list_observations": "/api/v1/market/observations",
-        "market_create_observation": "/api/v1/market/observations",
-        "market_delete_observation": "/api/v1/market/observations/{observation_id}",
-        "market_get_instrument_dual_context": (
-            "/api/v1/market/instruments/{instrument_id}/dual-context"
+        "markets_import_legacy_watchlist": "/api/v1/markets/watchlist/import-legacy",
+        "markets_list_observations": "/api/v1/markets/observations",
+        "markets_create_observation": "/api/v1/markets/observations",
+        "markets_delete_observation": "/api/v1/markets/observations/{observation_id}",
+        "instruments_get_dual_context": (
+            "/api/v1/instruments/{instrument_id}/dual-context"
         ),
         "research_list_study_drafts": "/api/v1/research/study-drafts",
         "research_get_study_draft": "/api/v1/research/study-drafts/{study_id}",
@@ -715,7 +715,7 @@ def test_n3b_calendar_watchlist_observations_and_dual_context_http(
 
         # 2. Idempotent watchlist import-legacy + PUT + GET + DELETE.
         imp1 = client.post(
-            "/api/v1/market/watchlist/import-legacy",
+            "/api/v1/markets/watchlist/import-legacy",
             json={
                 "items": [
                     {
@@ -735,7 +735,7 @@ def test_n3b_calendar_watchlist_observations_and_dual_context_http(
         assert imp1.json()["data"]["skipped_count"] == 0
 
         imp2 = client.post(
-            "/api/v1/market/watchlist/import-legacy",
+            "/api/v1/markets/watchlist/import-legacy",
             json={"items": [{"instrument_id": 603501, "thesis": "Dup"}]},
         )
         assert imp2.status_code == 200
@@ -744,7 +744,7 @@ def test_n3b_calendar_watchlist_observations_and_dual_context_http(
 
         # 3. Observations + Dual-Context endpoint.
         obs_r = client.post(
-            "/api/v1/market/observations",
+            "/api/v1/markets/observations",
             json={
                 "instrument_id": 603501,
                 "basis_close_date": "2026-12-15",
@@ -758,7 +758,7 @@ def test_n3b_calendar_watchlist_observations_and_dual_context_http(
         obs_id = obs_r.json()["data"]["observation_id"]
 
         dual_r = client.get(
-            "/api/v1/market/instruments/603501/dual-context",
+            "/api/v1/instruments/603501/dual-context",
             params={"as_of_date": "2026-12-15", "phase": "POST_CLOSE"},
         )
         assert dual_r.status_code == 200, dual_r.text
@@ -768,8 +768,12 @@ def test_n3b_calendar_watchlist_observations_and_dual_context_http(
         assert dual_data["today_plan_object"]["plan_id"] == "plan-http-603501"
         assert dual_data["today_plan_object"]["progress"]["booked_shares"] == 200
 
-        assert client.delete(f"/api/v1/market/observations/{obs_id}").status_code == 200
-        assert client.delete("/api/v1/market/watchlist/items/603501").status_code == 200
+        assert (
+            client.delete(f"/api/v1/markets/observations/{obs_id}").status_code == 200
+        )
+        assert (
+            client.delete("/api/v1/markets/watchlist/items/603501").status_code == 200
+        )
     finally:
         ctx["trading_pool"].close_all()
         ctx["meta_pool"].close_all()
@@ -966,7 +970,7 @@ def test_blind_replay_http_zero_future_bytes_proof(
             for i in range(6)
         ]
         br_create = client.post(
-            "/api/v1/portfolio/review/blind-replay/sessions",
+            "/api/v1/portfolio/reviews/blind-replay/sessions",
             json={
                 "account_id": "manual-1",
                 "trade_ref": "evt-http-1",
@@ -984,7 +988,7 @@ def test_blind_replay_http_zero_future_bytes_proof(
 
         # Advance to step 4 -> still ZERO future bar 5 bytes!
         br_step4 = client.post(
-            f"/api/v1/portfolio/review/blind-replay/sessions/{sess_id}/step",
+            f"/api/v1/portfolio/reviews/blind-replay/sessions/{sess_id}/step",
             json={
                 "requested_step": 4,
                 "draft_action": "hold",
@@ -999,7 +1003,7 @@ def test_blind_replay_http_zero_future_bytes_proof(
 
         # Rewind to step 2 -> watermark stays 4, still ZERO future bar bytes!
         br_rewind = client.post(
-            f"/api/v1/portfolio/review/blind-replay/sessions/{sess_id}/step",
+            f"/api/v1/portfolio/reviews/blind-replay/sessions/{sess_id}/step",
             json={"requested_step": 2},
         )
         assert br_rewind.status_code == 200
@@ -1012,7 +1016,7 @@ def test_blind_replay_http_zero_future_bytes_proof(
 
         # Lock at step 2 -> caliber MUST be "rewind_review" & outcome NOW revealed!
         br_lock = client.post(
-            f"/api/v1/portfolio/review/blind-replay/sessions/{sess_id}/lock",
+            f"/api/v1/portfolio/reviews/blind-replay/sessions/{sess_id}/lock",
             json={
                 "decision_step": 2,
                 "action": "trim_half",
@@ -1026,7 +1030,7 @@ def test_blind_replay_http_zero_future_bytes_proof(
 
         # Retry -> future bytes vanish again, next lock tagged "retry_practice"!
         br_retry = client.post(
-            f"/api/v1/portfolio/review/blind-replay/sessions/{sess_id}/retry"
+            f"/api/v1/portfolio/reviews/blind-replay/sessions/{sess_id}/retry"
         )
         assert br_retry.status_code == 200, br_retry.text
         assert future_sentinel_ts not in br_retry.text
@@ -1035,7 +1039,7 @@ def test_blind_replay_http_zero_future_bytes_proof(
         assert br_retry.json()["data"]["step_view"]["replay_seen_watermark"] == 5
 
         br_lock2 = client.post(
-            f"/api/v1/portfolio/review/blind-replay/sessions/{sess_id}/lock",
+            f"/api/v1/portfolio/reviews/blind-replay/sessions/{sess_id}/lock",
             json={"decision_step": 5, "action": "exit_all", "rationale": "Retry lock"},
         )
         assert br_lock2.status_code == 200
@@ -1054,21 +1058,23 @@ def test_n3bc_market_research_and_blind_replay_crud_and_error_branches(
     try:
         # 1. Market workspace routes: batch/single upsert, 404/422 error handlers
         r_batch = client.put(
-            "/api/v1/market/watchlist/items",
+            "/api/v1/markets/watchlist/items",
             json={
                 "items": [{"instrument_id": 603501, "sort_order": 0, "thesis": "ok"}]
             },
         )
         assert r_batch.status_code == 200
         r_single = client.put(
-            "/api/v1/market/watchlist/items/688981",
+            "/api/v1/markets/watchlist/items/688981",
             json={"sort_order": 1, "thesis": "single"},
         )
         assert r_single.status_code == 200
-        assert client.delete("/api/v1/market/watchlist/items/999999").status_code == 404
+        assert (
+            client.delete("/api/v1/markets/watchlist/items/999999").status_code == 404
+        )
         assert (
             client.post(
-                "/api/v1/market/observations",
+                "/api/v1/markets/observations",
                 json={
                     "instrument_id": 603501,
                     "basis_close_date": "bad-date",
@@ -1078,7 +1084,7 @@ def test_n3bc_market_research_and_blind_replay_crud_and_error_branches(
             == 422
         )
         assert (
-            client.delete("/api/v1/market/observations/missing-obs").status_code == 404
+            client.delete("/api/v1/markets/observations/missing-obs").status_code == 404
         )
 
         # 2. Research workspace routes: study drafts, hypotheses, evidences, notes
@@ -1271,7 +1277,7 @@ def test_n3c_blind_replay_error_and_conflict_branches(tmp_path: Path) -> None:
         ]
         assert (
             client.post(
-                "/api/v1/portfolio/review/blind-replay/sessions",
+                "/api/v1/portfolio/reviews/blind-replay/sessions",
                 json={
                     "account_id": "manual-1",
                     "trade_ref": "t0",
@@ -1284,7 +1290,7 @@ def test_n3c_blind_replay_error_and_conflict_branches(tmp_path: Path) -> None:
         )
         assert (
             client.post(
-                "/api/v1/portfolio/review/blind-replay/sessions",
+                "/api/v1/portfolio/reviews/blind-replay/sessions",
                 json={
                     "account_id": "manual-1",
                     "trade_ref": "t0",
@@ -1297,26 +1303,26 @@ def test_n3c_blind_replay_error_and_conflict_branches(tmp_path: Path) -> None:
         )
         assert (
             client.post(
-                "/api/v1/portfolio/review/blind-replay/sessions/missing/step",
+                "/api/v1/portfolio/reviews/blind-replay/sessions/missing/step",
                 json={"requested_step": 0},
             ).status_code
             == 404
         )
         assert (
             client.post(
-                "/api/v1/portfolio/review/blind-replay/sessions/missing/lock",
+                "/api/v1/portfolio/reviews/blind-replay/sessions/missing/lock",
                 json={"decision_step": 0, "action": "hold", "rationale": "x"},
             ).status_code
             == 404
         )
         assert (
             client.post(
-                "/api/v1/portfolio/review/blind-replay/sessions/missing/retry"
+                "/api/v1/portfolio/reviews/blind-replay/sessions/missing/retry"
             ).status_code
             == 404
         )
         br = client.post(
-            "/api/v1/portfolio/review/blind-replay/sessions",
+            "/api/v1/portfolio/reviews/blind-replay/sessions",
             json={
                 "account_id": "manual-1",
                 "trade_ref": "t1",
@@ -1329,21 +1335,21 @@ def test_n3c_blind_replay_error_and_conflict_branches(tmp_path: Path) -> None:
         sid = br.json()["data"]["session_id"]
         assert (
             client.post(
-                f"/api/v1/portfolio/review/blind-replay/sessions/{sid}/step",
+                f"/api/v1/portfolio/reviews/blind-replay/sessions/{sid}/step",
                 json={"requested_step": 99},
             ).status_code
             == 422
         )
         assert (
             client.post(
-                f"/api/v1/portfolio/review/blind-replay/sessions/{sid}/lock",
+                f"/api/v1/portfolio/reviews/blind-replay/sessions/{sid}/lock",
                 json={"decision_step": 99, "action": "hold", "rationale": "bad"},
             ).status_code
             == 422
         )
         assert (
             client.post(
-                f"/api/v1/portfolio/review/blind-replay/sessions/{sid}/lock",
+                f"/api/v1/portfolio/reviews/blind-replay/sessions/{sid}/lock",
                 json={"decision_step": 1, "action": "hold", "rationale": "ok"},
             ).status_code
             == 200
@@ -1351,7 +1357,7 @@ def test_n3c_blind_replay_error_and_conflict_branches(tmp_path: Path) -> None:
         # Double lock -> 409 conflict
         assert (
             client.post(
-                f"/api/v1/portfolio/review/blind-replay/sessions/{sid}/lock",
+                f"/api/v1/portfolio/reviews/blind-replay/sessions/{sid}/lock",
                 json={"decision_step": 1, "action": "hold", "rationale": "dup"},
             ).status_code
             == 409

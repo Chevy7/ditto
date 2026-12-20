@@ -7,6 +7,12 @@ export type TechnicalAnalysisSpecRequest = components["schemas"]["TechnicalAnaly
 export type TechnicalAnalysisDirection = components["schemas"]["Direction"];
 export type TechnicalAnalysisIndicator = components["schemas"]["TechnicalAnalysisIndicatorResponse"];
 
-export function queryTechnicalAnalysis(body: TechnicalAnalysisRequest): Promise<TechnicalAnalysisSnapshot> {
-	return apiClient.post("/api/v1/technical-analysis/snapshots/query", { body });
+export function queryTechnicalAnalysis(
+	instrumentId: number,
+	body: TechnicalAnalysisRequest,
+): Promise<TechnicalAnalysisSnapshot> {
+	return apiClient.post("/api/v1/instruments/{instrument_id}/technical-analysis", {
+		params: { path: { instrument_id: instrumentId } },
+		body,
+	});
 }

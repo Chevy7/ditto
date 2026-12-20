@@ -16,11 +16,11 @@ describe("system-settings api", () => {
 	});
 
 	it("rejects malformed runtime status payloads fail-closed", async () => {
-		server.use(http.get("/api/v1/status", () => HttpResponse.json({ status: "running" })));
+		server.use(http.get("/api/v1/system/status", () => HttpResponse.json({ status: "running" })));
 		await expect(fetchSystemRuntimeStatus()).rejects.toThrow("status response is incomplete");
 
 		server.use(
-			http.get("/api/v1/status", () =>
+			http.get("/api/v1/system/status", () =>
 				HttpResponse.json({
 					status: "running",
 					environment: "mock",
@@ -33,7 +33,7 @@ describe("system-settings api", () => {
 		await expect(fetchSystemRuntimeStatus()).rejects.toThrow("status.features.trading is invalid");
 
 		server.use(
-			http.get("/api/v1/status", () =>
+			http.get("/api/v1/system/status", () =>
 				HttpResponse.json({
 					status: "running",
 					environment: "mock",
@@ -46,7 +46,7 @@ describe("system-settings api", () => {
 		await expect(fetchSystemRuntimeStatus()).rejects.toThrow("status.observability.structured is invalid");
 
 		server.use(
-			http.get("/api/v1/status", () =>
+			http.get("/api/v1/system/status", () =>
 				HttpResponse.json({
 					status: "running",
 					environment: "",

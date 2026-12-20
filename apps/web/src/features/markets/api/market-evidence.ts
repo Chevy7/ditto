@@ -6,12 +6,10 @@ export type MacroIndicator = components["schemas"]["Indicator"];
 export type MarketContext = components["schemas"]["MarketContextResponse"];
 
 export type MarketContextScope = {
-	readonly asOf: string;
-	readonly knowledgeCutoff: string;
-	readonly publicationCutoff: string;
 	readonly sourceSnapshotIds: readonly string[];
 	readonly asOfDate?: string;
 	readonly phase?: QueryClockPhase;
+	readonly asOf?: string;
 };
 
 function assertMarketContextScope(scope: MarketContextScope): void {
@@ -26,15 +24,15 @@ function assertMarketContextScope(scope: MarketContextScope): void {
 
 export function fetchMarketContext(scope: MarketContextScope): Promise<MarketContext> {
 	assertMarketContextScope(scope);
+	const resolvedAsOfDate = scope.asOfDate ?? scope.asOf?.slice(0, 10) ?? new Date().toISOString().slice(0, 10);
+	const resolvedPhase = scope.phase ?? "POST_CLOSE";
 	// openapi-fetch 跳过空数组参数，因此空快照集不会发出 source_snapshot_id 查询参数。
-	return apiClient.get("/api/v1/market/context", {
+	return apiClient.get("/api/v1/markets/context", {
 		params: {
 			query: {
-				as_of: scope.asOf,
-				knowledge_cutoff: scope.knowledgeCutoff,
-				publication_cutoff: scope.publicationCutoff,
+				as_of_date: resolvedAsOfDate,
+				phase: resolvedPhase,
 				source_snapshot_id: [...scope.sourceSnapshotIds],
-				...(scope.asOfDate && scope.phase ? { as_of_date: scope.asOfDate, phase: scope.phase } : {}),
 			},
 		},
 	});
@@ -50,7 +48,7 @@ export function fetchMacroEvidence(range: MacroEvidenceRange): Promise<readonly 
 	if (!range.allowExperimentalData) throw new Error("experimental macro data must be explicitly enabled");
 	if (!range.startDate || !range.endDate || range.startDate > range.endDate) throw new Error("宏观查询日期范围无效");
 
-	return apiClient.get("/api/v1/macro/indicators/metadata", {
+	return apiClient.get("/api/v1/markets/macro/indicators/metadata", {
 		params: {
 			query: {
 				allow_experimental_data: true,
@@ -69,7 +67,7 @@ export const H10_RATE_COLUMNS = [
 ] as const;
 
 export async function fetchH10Rates(startDate: string, endDate: string) {
-	const rows = await apiClient.post("/api/v1/macro/indicators", {
+	const rows = await apiClient.post("/api/v1/markets/macro/indicators", {
 		body: {
 			indicators: H10_RATE_COLUMNS.map(({ code }) => code),
 			start_date: startDate,

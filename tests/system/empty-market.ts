@@ -4,7 +4,7 @@ import { expect, type ConsoleMessage, type Response } from "@playwright/test";
 // browser network diagnostic; callers also assert the actual rejection payload.
 export function isEmptyMarketDiagnostic(message: ConsoleMessage): boolean {
 	return (
-		message.location().url.includes("/api/v1/market/context?") &&
+		message.location().url.includes("/api/v1/markets/context?") &&
 		message.text() ===
 			"Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
 	);

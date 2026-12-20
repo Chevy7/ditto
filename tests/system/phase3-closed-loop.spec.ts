@@ -525,7 +525,7 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 
 		// 2. Review: real backend IntradayTcaQueryService + click trade -> real 5m minute replay drawer
 		const tcaRespPromise = page.waitForResponse(
-			(res) => res.url().includes("/api/v1/portfolio/review/intraday-tca") && res.request().method() === "GET",
+			(res) => res.url().includes("/api/v1/portfolio/reviews/intraday-tca") && res.request().method() === "GET",
 		);
 		await page.goto(
 			`${webOrigin}/portfolio/review?account_id=manual-review&account_kind=manual&start_date=2026-06-01&end_date=2026-06-05`,

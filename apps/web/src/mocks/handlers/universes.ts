@@ -17,11 +17,11 @@ function notFound() {
 }
 
 export const universeHandlers: RequestHandler[] = [
-	http.get("/api/v1/universes", ({ request }) => {
+	http.get("/api/v1/markets/universes", ({ request }) => {
 		const type = new URL(request.url).searchParams.get("universe_type");
 		return HttpResponse.json({ data: type ? definitions.filter((row) => row.universe_type === type) : definitions });
 	}),
-	http.post("/api/v1/universes", async ({ request }) => {
+	http.post("/api/v1/markets/universes", async ({ request }) => {
 		const body = (await request.json()) as CreateUniverseRequest;
 		if (definitions.some((row) => row.universe_id === body.universe_id)) {
 			return HttpResponse.json(
@@ -40,7 +40,7 @@ export const universeHandlers: RequestHandler[] = [
 		members[created.universe_id] = [];
 		return HttpResponse.json({ data: created }, { status: 201 });
 	}),
-	http.put("/api/v1/universes/:universeId", async ({ params, request }) => {
+	http.put("/api/v1/markets/universes/:universeId", async ({ params, request }) => {
 		const index = definitions.findIndex((item) => item.universe_id === params["universeId"]);
 		if (index < 0) return notFound();
 		if (definitions[index]?.universe_type !== "custom") {
@@ -59,7 +59,7 @@ export const universeHandlers: RequestHandler[] = [
 		if (body.members && body.effective_date) members[updated.universe_id] = body.members.map(Number);
 		return HttpResponse.json({ data: updated });
 	}),
-	http.delete("/api/v1/universes/:universeId", ({ params }) => {
+	http.delete("/api/v1/markets/universes/:universeId", ({ params }) => {
 		const row = definitions.find((item) => item.universe_id === params["universeId"]);
 		if (!row) return notFound();
 		if (row.universe_type !== "custom") {
@@ -70,12 +70,15 @@ export const universeHandlers: RequestHandler[] = [
 		}
 		definitions = definitions.filter((item) => item.universe_id !== params["universeId"]);
 		delete members[row.universe_id];
-		return HttpResponse.json({ data: true });
+		return HttpResponse.json({ data: { deleted_id: row.universe_id, deleted: true } });
 	}),
-	http.get("/api/v1/universes/:universeId/members", ({ params, request }) => {
-		const asOf = new URL(request.url).searchParams.get("asof");
+	http.get("/api/v1/markets/universes/:universeId/members", ({ params, request }) => {
+		const asOf = new URL(request.url).searchParams.get("as_of_date");
 		if (!asOf) {
-			return HttpResponse.json({ detail: "asof is required", error_code: "UNIVERSE_ASOF_REQUIRED" }, { status: 422 });
+			return HttpResponse.json(
+				{ detail: "as_of_date is required", error_code: "UNIVERSE_ASOF_REQUIRED" },
+				{ status: 422 },
+			);
 		}
 		if (!definitions.some((row) => row.universe_id === params["universeId"])) return notFound();
 		return HttpResponse.json({

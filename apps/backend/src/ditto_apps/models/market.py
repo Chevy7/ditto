@@ -19,7 +19,6 @@ from typing import Annotated, Any, Literal, Self
 import polars as pl
 from ditto_kernel.query_clock import QueryClock, QueryPhase
 from pydantic import (
-    AwareDatetime,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -180,7 +179,6 @@ class MarketChartRequest(_OptionalQueryClockMixin):
     period: Literal["daily", "weekly", "monthly"] = "daily"
     adjustment: AdjustmentField = Adjustment.NONE
     allow_experimental_data: bool = False
-    as_of: AwareDatetime | None = None
 
     @model_validator(mode="after")
     def valid_range(self) -> Self:

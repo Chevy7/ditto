@@ -518,7 +518,7 @@ export const researchHandlers: RequestHandler[] = [
 		const id = String(params["studyId"]);
 		const idx = mockStudyDrafts.findIndex((d) => d.study_id === id);
 		if (idx >= 0) mockStudyDrafts.splice(idx, 1);
-		return HttpResponse.json({ data: { resource_id: id, deleted: idx >= 0 } });
+		return HttpResponse.json({ data: { deleted_id: id, deleted: true } });
 	}),
 	http.get("/api/v1/research/falsified-hypotheses", () =>
 		HttpResponse.json({ data: { hypotheses: mockFalsifiedHypotheses } }),
@@ -540,7 +540,7 @@ export const researchHandlers: RequestHandler[] = [
 		const id = String(params["hypothesisId"]);
 		const idx = mockFalsifiedHypotheses.findIndex((h) => h.hypothesis_id === id);
 		if (idx >= 0) mockFalsifiedHypotheses.splice(idx, 1);
-		return HttpResponse.json({ data: { resource_id: id, deleted: idx >= 0 } });
+		return HttpResponse.json({ data: { deleted_id: id, deleted: true } });
 	}),
 	http.get("/api/v1/research/comparison-evidences", ({ request }) => {
 		const url = new URL(request.url);
@@ -572,7 +572,7 @@ export const researchHandlers: RequestHandler[] = [
 		const id = String(params["evidenceId"]);
 		const idx = mockComparisonEvidences.findIndex((ev) => ev.evidence_id === id);
 		if (idx >= 0) mockComparisonEvidences.splice(idx, 1);
-		return HttpResponse.json({ data: { resource_id: id, deleted: idx >= 0 } });
+		return HttpResponse.json({ data: { deleted_id: id, deleted: true } });
 	}),
 	http.post("/api/v1/research/factors/concentration-ablation", async ({ request }) => {
 		const body = (await request.json()) as ConcentrationAblationRequest;
@@ -679,7 +679,7 @@ export const researchHandlers: RequestHandler[] = [
 		const id = String(params["noteId"]);
 		const idx = mockPrivateNotes.findIndex((n) => n.note_id === id);
 		if (idx >= 0) mockPrivateNotes.splice(idx, 1);
-		return HttpResponse.json({ data: { resource_id: id, deleted: idx >= 0 } });
+		return HttpResponse.json({ data: { deleted_id: id, deleted: true } });
 	}),
 	http.get("/api/v1/research/custom-factors", () => HttpResponse.json({ data: mockCustomFactors })),
 	http.post("/api/v1/research/custom-factors", async ({ request }) => {
@@ -705,7 +705,7 @@ export const researchHandlers: RequestHandler[] = [
 		const id = String(params["factorId"]);
 		const idx = mockCustomFactors.findIndex((f) => f.factor_id === id);
 		if (idx >= 0) mockCustomFactors.splice(idx, 1);
-		return HttpResponse.json({ data: { deleted: true, item_id: id } });
+		return HttpResponse.json({ data: { deleted_id: id, deleted: true } });
 	}),
 	http.get("/api/v1/research/external-signals", () => HttpResponse.json({ data: mockExternalSignals })),
 	http.post("/api/v1/research/external-signals", async ({ request }) => {
@@ -733,6 +733,6 @@ export const researchHandlers: RequestHandler[] = [
 		const name = String(params["signalName"]);
 		const idx = mockExternalSignals.findIndex((s) => s.signal_name === name);
 		if (idx >= 0) mockExternalSignals.splice(idx, 1);
-		return HttpResponse.json({ data: { deleted: true, item_id: name } });
+		return HttpResponse.json({ data: { deleted_id: name, deleted: true } });
 	}),
 ];

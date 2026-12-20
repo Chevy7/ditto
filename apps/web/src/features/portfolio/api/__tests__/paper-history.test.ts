@@ -102,7 +102,7 @@ describe("paper history API", () => {
 
 		const request = capturedRequest(fetchMock.mock.calls);
 		const url = new URL(request.url);
-		expect(url.pathname).toBe("/api/v1/paper/accounts/paper-main/history");
+		expect(url.pathname).toBe("/api/v1/portfolio/paper/accounts/paper-main/history");
 		expect(url.searchParams.get("session_id")).toBe("paper-session-1");
 		expect(url.searchParams.get("ledger_event_count")).toBe("3");
 		expect(url.searchParams.get("ledger_hash")).toBe("account-ledger:sha256:abc");

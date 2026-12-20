@@ -27,7 +27,7 @@ it("展示降序响应中最新十条，显式刷新仅更新当前资金画像"
 	const seat = { trade_date: "2026-11-03", exalter: "机构专用", side: "0", buy: 1000, sell: null };
 	server.use(
 		...instrumentsHandlers,
-		http.post("/api/v1/capital/profile", () =>
+		http.get("/api/v1/instruments/:id/capital-profile", () =>
 			HttpResponse.json({
 				data: {
 					instrument_id: 1000001,

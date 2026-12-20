@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Annotated, Never
+from datetime import date
+from typing import Annotated, Literal, Never
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
@@ -12,7 +13,9 @@ from ditto_application.queries.intraday import (
     IntradayBarsQueryRequest,
     IntradayMarketQueryService,
 )
-from fastapi import APIRouter
+from ditto_kernel.query_clock import QueryPhase
+from fastapi import APIRouter, Path, Query
+from pydantic import BaseModel, Field
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.models._rate_helpers import pct_to_rate
@@ -21,10 +24,8 @@ from ditto_apps.models.intraday import (
     DepthLevelResponse,
     FairValueGapResponse,
     IntradayBarItemResponse,
-    IntradayBarsRequest,
     IntradayBarsResponseModel,
     IntradayStructureEventsResponse,
-    IntradayVolumeProfileRequest,
     IntradayVolumeProfileResponse,
     LiquiditySweepResponse,
     LiveMicrostructureAuctionSummaryResponse,
@@ -42,9 +43,10 @@ from ditto_apps.models.intraday import (
     WyckoffVolumeEventResponse,
 )
 
-__all__ = ["router"]
+__all__ = ["instruments_router", "router"]
 
-router = APIRouter(prefix="/market", tags=["market"])
+router = APIRouter(prefix="/markets", tags=["markets"])
+instruments_router = APIRouter(prefix="/instruments", tags=["instruments"])
 
 
 def _raise_intraday_error(exc: AppQueryError) -> Never:
@@ -57,7 +59,7 @@ def _raise_intraday_error(exc: AppQueryError) -> Never:
 @router.post(
     "/live/quotes",
     response_model=APIResponse[LiveQuotesResponse],
-    operation_id="market_live_quotes",
+    operation_id="markets_query_live_quotes",
 )
 @inject
 async def post_market_live_quotes(
@@ -110,29 +112,48 @@ async def post_market_live_quotes(
     )
 
 
-@router.post(
-    "/intraday/bars",
+class _IntradayBarsQueryParams(BaseModel):
+    period: Literal["5m", "15m", "30m", "60m", "120m"] = "15m"
+    adjustment: Literal["none", "qfq"] = "none"
+    as_of_date: date | None = None
+    phase: QueryPhase = "POST_CLOSE"
+    clock_mode: Literal["live", "historical"] = "live"
+    lookback_days: int = Field(default=5, ge=1, le=30)
+    overlays: list[Literal["reference_lines", "vwap", "structure_events"]] | None = None
+    refresh: bool = False
+
+
+@instruments_router.get(
+    "/{instrument_id}/intraday/bars",
     response_model=APIResponse[IntradayBarsResponseModel],
-    operation_id="market_intraday_bars",
+    operation_id="instruments_get_intraday_bars",
 )
 @inject
-async def post_market_intraday_bars(
-    body: IntradayBarsRequest,
+async def get_instrument_intraday_bars(
+    instrument_id: Annotated[int, Path(gt=0)],
+    params: Annotated[_IntradayBarsQueryParams, Query()],
     service: Annotated[IntradayMarketQueryService, FromComponent()],
 ) -> APIResponse[IntradayBarsResponseModel]:
     """Read resampled 5m/15m/30m/60m/120m bars with historical truncation & overlays."""
+    period = params.period
+    adjustment = params.adjustment
+    as_of_date = params.as_of_date
+    clock_mode = params.clock_mode
+    lookback_days = params.lookback_days
+    overlays = params.overlays
+    refresh = params.refresh
     try:
         view = await asyncio.to_thread(
             service.get_intraday_bars,
             IntradayBarsQueryRequest(
-                instrument_id=body.instrument_id,
-                period=body.period,
-                adjustment=body.adjustment,
-                as_of_date=body.as_of_date,
-                clock_mode=body.clock_mode,
-                lookback_days=body.lookback_days,
-                overlays=tuple(body.overlays),
-                refresh=body.refresh,
+                instrument_id=instrument_id,
+                period=period,
+                adjustment=adjustment,
+                as_of_date=as_of_date,
+                clock_mode=clock_mode,
+                lookback_days=lookback_days,
+                overlays=tuple(overlays or ()),
+                refresh=refresh,
             ),
         )
     except AppQueryError as exc:
@@ -187,6 +208,7 @@ async def post_market_intraday_bars(
     )
 
     return APIResponse(
+        read_semantics="pit_asof" if clock_mode == "historical" else "latest_available",
         data=IntradayBarsResponseModel(
             instrument_id=view.instrument_id,
             ticker=view.ts_code,
@@ -255,34 +277,40 @@ async def post_market_intraday_bars(
                 for pt in view.vwap_bands
             ],
             structure_events=events_resp,
-        )
+        ),
     )
 
 
-@router.post(
-    "/intraday/volume-profile",
+@instruments_router.get(
+    "/{instrument_id}/intraday/volume-profile",
     response_model=APIResponse[IntradayVolumeProfileResponse],
-    operation_id="market_intraday_volume_profile",
+    operation_id="instruments_get_intraday_volume_profile",
 )
 @inject
-async def post_market_intraday_volume_profile(
-    body: IntradayVolumeProfileRequest,
+async def get_instrument_intraday_volume_profile(
+    instrument_id: Annotated[int, Path(gt=0)],
+    trade_date: Annotated[date, Query()],
     service: Annotated[IntradayMarketQueryService, FromComponent()],
+    num_bins: Annotated[int, Query(ge=8, le=128)] = 32,
+    as_of_date: Annotated[date | None, Query()] = None,
+    phase: Annotated[QueryPhase, Query()] = "POST_CLOSE",
 ) -> APIResponse[IntradayVolumeProfileResponse]:
     """Compute single-day real-tick 32-bin 70% VPOC/VAH/VAL and exact tick VWAP."""
+    del phase
     try:
         view = await asyncio.to_thread(
             service.get_volume_profile,
-            instrument_id=body.instrument_id,
-            trade_date=body.trade_date,
-            num_bins=body.num_bins,
-            as_of_date=body.as_of_date,
+            instrument_id=instrument_id,
+            trade_date=trade_date,
+            num_bins=num_bins,
+            as_of_date=as_of_date,
         )
     except AppQueryError as exc:
         _raise_intraday_error(exc)
 
     prof = view.profile
     return APIResponse(
+        read_semantics="pit_asof" if as_of_date is not None else "latest_available",
         data=IntradayVolumeProfileResponse(
             instrument_id=view.instrument_id,
             ticker=view.ts_code,
@@ -316,14 +344,14 @@ async def post_market_intraday_volume_profile(
                     for b in prof.bins
                 ],
             ),
-        )
+        ),
     )
 
 
 @router.post(
     "/live/microstructure",
     response_model=APIResponse[LiveMicrostructureResponse],
-    operation_id="market_live_microstructure",
+    operation_id="markets_query_live_microstructure",
 )
 @inject
 async def post_market_live_microstructure(

@@ -136,11 +136,11 @@ describe("strategy-v3 API adapter", () => {
 		}
 
 		server.use(
-			http.get("/api/v1/strategies/v3/specs", () => HttpResponse.json({ data: { strategies: [MOCK_SPEC] } })),
-			http.post("/api/v1/strategies/v3/specs", () => HttpResponse.json({ data: MOCK_SPEC }, { status: 201 })),
-			http.get("/api/v1/strategies/v3/specs/:id", () => HttpResponse.json({ data: MOCK_SPEC })),
-			http.put("/api/v1/strategies/v3/specs/:id", () => HttpResponse.json({ data: MOCK_SPEC })),
-			http.get("/api/v1/strategies/v3/specs/:id/diff", () =>
+			http.get("/api/v1/strategies", () => HttpResponse.json({ data: { strategies: [MOCK_SPEC] } })),
+			http.post("/api/v1/strategies", () => HttpResponse.json({ data: MOCK_SPEC }, { status: 201 })),
+			http.get("/api/v1/strategies/:id", () => HttpResponse.json({ data: MOCK_SPEC })),
+			http.put("/api/v1/strategies/:id", () => HttpResponse.json({ data: MOCK_SPEC })),
+			http.get("/api/v1/strategies/:id/diff", () =>
 				HttpResponse.json({
 					data: {
 						strategy_id: MOCK_SPEC.strategy_id,
@@ -152,17 +152,17 @@ describe("strategy-v3 API adapter", () => {
 					},
 				}),
 			),
-			http.post("/api/v1/strategies/v3/specs/:id/activate", () =>
+			http.post("/api/v1/strategies/:id/activate", () =>
 				HttpResponse.json({ data: { ...MOCK_SPEC, state: "active", auto_follow_paper: true } }),
 			),
-			http.post("/api/v1/strategies/v3/specs/:id/archive", () =>
+			http.post("/api/v1/strategies/:id/archive", () =>
 				HttpResponse.json({ data: { ...MOCK_SPEC, state: "archived" } }),
 			),
-			http.post("/api/v1/strategies/v3/specs/:id/clone", () =>
+			http.post("/api/v1/strategies/:id/clone", () =>
 				HttpResponse.json({ data: { ...MOCK_SPEC, strategy_id: "etf-slope-r2-copy", version: 1 } }, { status: 201 }),
 			),
-			http.post("/api/v1/strategies/v3/specs/:id/fast-screen", () => HttpResponse.json({ data: MOCK_SCREEN })),
-			http.post("/api/v1/strategies/v3/specs/:id/full-backtest", () =>
+			http.post("/api/v1/strategies/:id/fast-screen", () => HttpResponse.json({ data: MOCK_SCREEN })),
+			http.post("/api/v1/strategies/:id/full-backtest", () =>
 				HttpResponse.json({
 					data: {
 						strategy_id: MOCK_SPEC.strategy_id,

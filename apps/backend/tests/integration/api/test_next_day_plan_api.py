@@ -161,7 +161,7 @@ def test_http_plan_record_reopen_and_original_date_freeze(tmp_path: Path) -> Non
     app, pool = _app(tmp_path / "plans.sqlite")
     try:
         with TestClient(app, raise_server_exceptions=False) as web:
-            created = web.post("/api/v1/market/next-day-plans", json=_body())
+            created = web.post("/api/v1/markets/next-day-plans", json=_body())
             assert created.status_code == 201, created.text
             data = created.json()["data"]
             assert data["plan_id"].startswith("next-day-plan:sha256:")
@@ -171,24 +171,24 @@ def test_http_plan_record_reopen_and_original_date_freeze(tmp_path: Path) -> Non
                 510888,
             ]
             # Exact replay is an idempotent no-op (content addressing).
-            replay = web.post("/api/v1/market/next-day-plans", json=_body())
+            replay = web.post("/api/v1/markets/next-day-plans", json=_body())
             assert replay.status_code == 201
             assert replay.json()["data"] == data
             # Revisions append as separate immutable entries.
             revised = web.post(
-                "/api/v1/market/next-day-plans",
+                "/api/v1/markets/next-day-plans",
                 json={**_body(), "next_day_plan": "改为观察 510888 折溢价"},
             )
             assert revised.status_code == 201
             assert revised.json()["data"]["plan_id"] != data["plan_id"]
-            listed = web.get("/api/v1/market/next-day-plans")
+            listed = web.get("/api/v1/markets/next-day-plans")
             assert listed.status_code == 200, listed.text
             assert [item["plan_id"] for item in listed.json()["data"]] == [
                 revised.json()["data"]["plan_id"],
                 data["plan_id"],
             ]
             # The original entry keeps its observation date after revisions.
-            reopened = web.get(f"/api/v1/market/next-day-plans/{data['plan_id']}")
+            reopened = web.get(f"/api/v1/markets/next-day-plans/{data['plan_id']}")
             assert reopened.status_code == 200
             assert reopened.json()["data"]["observation_date"] == "2026-11-10"
             assert (
@@ -197,28 +197,28 @@ def test_http_plan_record_reopen_and_original_date_freeze(tmp_path: Path) -> Non
             )
             # Listing can filter by one exact original observation date.
             by_date = web.get(
-                "/api/v1/market/next-day-plans",
+                "/api/v1/markets/next-day-plans",
                 params={"observation_date": "2026-11-10"},
             )
             assert by_date.status_code == 200
             assert len(by_date.json()["data"]) == 2
             empty_day = web.get(
-                "/api/v1/market/next-day-plans",
+                "/api/v1/markets/next-day-plans",
                 params={"observation_date": "2026-11-11"},
             )
             assert empty_day.status_code == 200
             assert empty_day.json()["data"] == []
             missing = web.get(
-                "/api/v1/market/next-day-plans/next-day-plan:sha256:" + "0" * 64
+                "/api/v1/markets/next-day-plans/next-day-plan:sha256:" + "0" * 64
             )
             assert missing.status_code == 404
             invalid = web.post(
-                "/api/v1/market/next-day-plans",
+                "/api/v1/markets/next-day-plans",
                 json={**_body(), "candidate_notes": []},
             )
             assert invalid.status_code == 422
             bad_reason = web.post(
-                "/api/v1/market/next-day-plans",
+                "/api/v1/markets/next-day-plans",
                 json={
                     **_body(),
                     "candidate_notes": [{"instrument_id": 600779, "reason": " "}],
@@ -231,7 +231,7 @@ def test_http_plan_record_reopen_and_original_date_freeze(tmp_path: Path) -> Non
     reopened_app, reopened_pool = _app(tmp_path / "plans.sqlite")
     try:
         with TestClient(reopened_app) as web:
-            listed = web.get("/api/v1/market/next-day-plans")
+            listed = web.get("/api/v1/markets/next-day-plans")
             assert listed.status_code == 200
             assert len(listed.json()["data"]) == 2
     finally:
@@ -246,7 +246,7 @@ def test_http_plan_record_accepts_and_echoes_a_source_judgment_reference(
         with TestClient(app, raise_server_exceptions=False) as web:
             # A dangling (never-saved) judgment id fails closed at record time.
             dangling = web.post(
-                "/api/v1/market/next-day-plans",
+                "/api/v1/markets/next-day-plans",
                 json={
                     **_body(),
                     "source_judgment_id": "research-judgment:sha256:" + "a" * 64,
@@ -254,7 +254,7 @@ def test_http_plan_record_accepts_and_echoes_a_source_judgment_reference(
             )
             assert dangling.status_code == 422, dangling.text
             assert dangling.json()["error_code"] == "SOURCE_JUDGMENT_NOT_FOUND"
-            listed = web.get("/api/v1/market/next-day-plans")
+            listed = web.get("/api/v1/markets/next-day-plans")
             assert listed.status_code == 200
             assert listed.json()["data"] == []
 
@@ -263,7 +263,7 @@ def test_http_plan_record_accepts_and_echoes_a_source_judgment_reference(
             assert judgment.status_code == 201, judgment.text
             judgment_id = judgment.json()["data"]["judgment_id"]
             created = web.post(
-                "/api/v1/market/next-day-plans",
+                "/api/v1/markets/next-day-plans",
                 json={**_body(), "source_judgment_id": judgment_id},
             )
             assert created.status_code == 201, created.text
@@ -271,15 +271,15 @@ def test_http_plan_record_accepts_and_echoes_a_source_judgment_reference(
             assert data["source_judgment_id"] == judgment_id
             # The source reference is content: the same plan without it is a
             # different identity (the judgment-conclusion path stays distinct).
-            plain = web.post("/api/v1/market/next-day-plans", json=_body())
+            plain = web.post("/api/v1/markets/next-day-plans", json=_body())
             assert plain.status_code == 201
             assert plain.json()["data"]["plan_id"] != data["plan_id"]
             assert plain.json()["data"]["source_judgment_id"] is None
             # Reopen by id keeps the source; the saved list exposes it too.
-            reopened = web.get(f"/api/v1/market/next-day-plans/{data['plan_id']}")
+            reopened = web.get(f"/api/v1/markets/next-day-plans/{data['plan_id']}")
             assert reopened.status_code == 200
             assert reopened.json()["data"]["source_judgment_id"] == judgment_id
-            listed = web.get("/api/v1/market/next-day-plans")
+            listed = web.get("/api/v1/markets/next-day-plans")
             sourced = [
                 item
                 for item in listed.json()["data"]
@@ -289,7 +289,7 @@ def test_http_plan_record_accepts_and_echoes_a_source_judgment_reference(
             assert sourced[0]["source_judgment_id"] == judgment_id
             # 非 judgment 身份的来源值 fail closed（DTO 格式合同）。
             malformed = web.post(
-                "/api/v1/market/next-day-plans",
+                "/api/v1/markets/next-day-plans",
                 json={**_body(), "source_judgment_id": "next-day-plan:sha256:x"},
             )
             assert malformed.status_code == 422
@@ -305,7 +305,7 @@ def test_http_plan_record_accepts_and_echoes_a_source_review_reference(
         with TestClient(app, raise_server_exceptions=False) as web:
             # A dangling (never-saved) review id fails closed at record time.
             dangling = web.post(
-                "/api/v1/market/next-day-plans",
+                "/api/v1/markets/next-day-plans",
                 json={
                     **_body(),
                     "source_review_id": "account-review:sha256:" + "b" * 64,
@@ -313,7 +313,7 @@ def test_http_plan_record_accepts_and_echoes_a_source_review_reference(
             )
             assert dangling.status_code == 422, dangling.text
             assert dangling.json()["error_code"] == "SOURCE_REVIEW_NOT_FOUND"
-            listed = web.get("/api/v1/market/next-day-plans")
+            listed = web.get("/api/v1/markets/next-day-plans")
             assert listed.status_code == 200
             assert listed.json()["data"] == []
 
@@ -322,7 +322,7 @@ def test_http_plan_record_accepts_and_echoes_a_source_review_reference(
             assert review.status_code == 201, review.text
             review_id = review.json()["data"]["review_id"]
             created = web.post(
-                "/api/v1/market/next-day-plans",
+                "/api/v1/markets/next-day-plans",
                 json={**_body(), "source_review_id": review_id},
             )
             assert created.status_code == 201, created.text
@@ -331,15 +331,15 @@ def test_http_plan_record_accepts_and_echoes_a_source_review_reference(
             assert data["source_judgment_id"] is None
             # The review reference is content: the same plan without it is a
             # different identity (the review-conclusion path stays distinct).
-            plain = web.post("/api/v1/market/next-day-plans", json=_body())
+            plain = web.post("/api/v1/markets/next-day-plans", json=_body())
             assert plain.status_code == 201
             assert plain.json()["data"]["plan_id"] != data["plan_id"]
             assert plain.json()["data"]["source_review_id"] is None
             # Reopen by id keeps the source; the saved list exposes it too.
-            reopened = web.get(f"/api/v1/market/next-day-plans/{data['plan_id']}")
+            reopened = web.get(f"/api/v1/markets/next-day-plans/{data['plan_id']}")
             assert reopened.status_code == 200
             assert reopened.json()["data"]["source_review_id"] == review_id
-            listed = web.get("/api/v1/market/next-day-plans")
+            listed = web.get("/api/v1/markets/next-day-plans")
             sourced = [
                 item
                 for item in listed.json()["data"]
@@ -349,7 +349,7 @@ def test_http_plan_record_accepts_and_echoes_a_source_review_reference(
             assert sourced[0]["source_review_id"] == review_id
             # 非 review 身份的来源值 fail closed（DTO 格式合同）。
             malformed = web.post(
-                "/api/v1/market/next-day-plans",
+                "/api/v1/markets/next-day-plans",
                 json={**_body(), "source_review_id": "research-judgment:sha256:x"},
             )
             assert malformed.status_code == 422

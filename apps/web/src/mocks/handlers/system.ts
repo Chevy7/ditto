@@ -95,7 +95,7 @@ let mockAlertRules: AlertRulePreferenceResponse[] = DEFAULT_ALERT_RULES.map((r) 
 
 export const systemHandlers: RequestHandler[] = [
 	closeReadinessHandler,
-	http.get("/api/v1/status", () =>
+	http.get("/api/v1/system/status", () =>
 		HttpResponse.json({
 			environment: "mock-local",
 			features: { backtest: true, data_collection: true, data_validation: true, trading: true },
@@ -528,7 +528,7 @@ export const systemHandlers: RequestHandler[] = [
 		});
 	}),
 
-	http.post("/api/v1/system/intraday-cache/prune", () =>
+	http.post("/api/v1/system/actions/prune-intraday-cache", () =>
 		HttpResponse.json({
 			data: {
 				freshness_semantics: "intraday_cached_non_pit",
@@ -635,22 +635,25 @@ export const systemHandlers: RequestHandler[] = [
 
 	http.post("/api/v1/system/actions/bootstrap", async ({ request }) => {
 		const body = (await request.json().catch(() => ({}))) as { start_date?: string; end_date?: string | null };
-		return HttpResponse.json({
-			data: {
-				job_id: "bootstrap-mock",
-				status: "completed",
-				start_date: body.start_date ?? "2025-01-01",
-				end_date: body.end_date ?? null,
-				total_datasets: 26,
-				completed_datasets: 26,
-				failed_datasets: 0,
-				progress_pct: 100,
-				current_dataset: null,
-				started_at: "2026-10-16T13:15:00+08:00",
-				finished_at: "2026-10-16T13:16:00+08:00",
-				error: null,
-				datasets: [],
+		return HttpResponse.json(
+			{
+				data: {
+					job_id: "bootstrap-mock",
+					status: "completed",
+					start_date: body.start_date ?? "2025-01-01",
+					end_date: body.end_date ?? null,
+					total_datasets: 26,
+					completed_datasets: 26,
+					failed_datasets: 0,
+					progress_pct: 100,
+					current_dataset: null,
+					started_at: "2026-10-16T13:15:00+08:00",
+					finished_at: "2026-10-16T13:16:00+08:00",
+					error: null,
+					datasets: [],
+				},
 			},
-		});
+			{ status: 202 },
+		);
 	}),
 ];

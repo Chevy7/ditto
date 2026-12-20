@@ -302,7 +302,7 @@ def _to_etf_rotation_response(view: ETFRotationView) -> ETFRotationResponse:
 @router.get(
     "/macro-quadrants",
     response_model=APIResponse[MacroQuadrantsResponse],
-    operation_id="get_markets_macro_quadrants",
+    operation_id="markets_get_macro_quadrants",
 )
 @inject
 async def get_markets_macro_quadrants(
@@ -328,7 +328,7 @@ async def get_markets_macro_quadrants(
 @router.get(
     "/industry-heatmap",
     response_model=APIResponse[IndustryHeatmapResponse],
-    operation_id="get_markets_industry_heatmap",
+    operation_id="markets_get_industry_heatmap",
 )
 @inject
 async def get_markets_industry_heatmap(
@@ -349,7 +349,7 @@ async def get_markets_industry_heatmap(
 @router.get(
     "/etf-rotation",
     response_model=APIResponse[ETFRotationResponse],
-    operation_id="get_markets_etf_rotation",
+    operation_id="markets_get_etf_rotation",
 )
 @inject
 async def get_markets_etf_rotation(

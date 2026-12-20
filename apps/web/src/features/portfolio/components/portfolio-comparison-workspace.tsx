@@ -253,6 +253,7 @@ function ScenarioPanel({ identity }: { readonly identity: PortfolioComparisonIde
 							.filter((value) => Number.isInteger(value) && value > 0);
 						scenario.mutate({
 							...identity,
+							phase: identity.phase ?? "POST_CLOSE",
 							baseline_kind: baselineKind,
 							excluded_instrument_ids: parsedIds,
 							max_position_weight: maxPositionWeight,
@@ -482,7 +483,7 @@ export function PortfolioComparisonWorkspace({ identity }: PortfolioComparisonWo
 			<div className="mt-4 grid gap-4">
 				<PortfolioDriftChart comparison={comparison.data} />
 				<AttributionPanel comparison={comparison.data} />
-				<ModelHistoryPanel strategyId={identity.strategy_id} asOf={identity.as_of} />
+				<ModelHistoryPanel strategyId={identity.strategy_id} asOf={identity.as_of_date} />
 				<ScenarioPanel identity={identity} />
 			</div>
 		</div>

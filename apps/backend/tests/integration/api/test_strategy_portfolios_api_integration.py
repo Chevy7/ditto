@@ -208,40 +208,38 @@ def test_openapi_schema_exposes_strategy_portfolio_routes() -> None:
     """OpenAPI schema exposes all 7 StrategyPortfolio routes with operation_ids."""
     schema = create_openapi_app(include_debug=False).openapi()
     paths = schema["paths"]
-    assert "/api/v1/strategies/v3/portfolios" in paths
-    assert "/api/v1/strategies/v3/portfolios/{portfolio_id}" in paths
-    assert "/api/v1/strategies/v3/portfolios/{portfolio_id}/analytics" in paths
-    assert "/api/v1/strategies/v3/portfolios/{portfolio_id}/netted-signals" in paths
+    assert "/api/v1/strategy-portfolios" in paths
+    assert "/api/v1/strategy-portfolios/{portfolio_id}" in paths
+    assert "/api/v1/strategy-portfolios/{portfolio_id}/analytics" in paths
+    assert "/api/v1/strategy-portfolios/{portfolio_id}/netted-signals" in paths
     assert (
-        paths["/api/v1/strategies/v3/portfolios"]["get"]["operationId"]
+        paths["/api/v1/strategy-portfolios"]["get"]["operationId"]
         == "strategy_portfolios_list"
     )
     assert (
-        paths["/api/v1/strategies/v3/portfolios"]["post"]["operationId"]
+        paths["/api/v1/strategy-portfolios"]["post"]["operationId"]
         == "strategy_portfolios_create"
     )
     assert (
-        paths["/api/v1/strategies/v3/portfolios/{portfolio_id}"]["get"]["operationId"]
+        paths["/api/v1/strategy-portfolios/{portfolio_id}"]["get"]["operationId"]
         == "strategy_portfolios_get"
     )
     assert (
-        paths["/api/v1/strategies/v3/portfolios/{portfolio_id}"]["put"]["operationId"]
+        paths["/api/v1/strategy-portfolios/{portfolio_id}"]["put"]["operationId"]
         == "strategy_portfolios_update"
     )
     assert (
-        paths["/api/v1/strategies/v3/portfolios/{portfolio_id}"]["delete"][
-            "operationId"
-        ]
+        paths["/api/v1/strategy-portfolios/{portfolio_id}"]["delete"]["operationId"]
         == "strategy_portfolios_delete"
     )
     assert (
-        paths["/api/v1/strategies/v3/portfolios/{portfolio_id}/analytics"]["get"][
+        paths["/api/v1/strategy-portfolios/{portfolio_id}/analytics"]["get"][
             "operationId"
         ]
-        == "strategy_portfolios_analytics"
+        == "strategy_portfolios_get_analytics"
     )
     assert (
-        paths["/api/v1/strategies/v3/portfolios/{portfolio_id}/netted-signals"]["post"][
+        paths["/api/v1/strategy-portfolios/{portfolio_id}/netted-signals"]["post"][
             "operationId"
         ]
         == "strategy_portfolios_netted_signals"
@@ -387,25 +385,22 @@ def _create_member_strategies(client: TestClient) -> None:
         ("strat-draft", "DraftOnly", "ts_pct_change(eq.close, 3)"),
     ):
         r = client.post(
-            "/api/v1/strategies/v3/specs",
+            "/api/v1/strategies",
             json=_create_strategy_payload(sid, name, expr),
         )
         assert r.status_code == 201, r.text
     for sid in ("strat-mom", "strat-rev"):
         r_act = client.post(
-            f"/api/v1/strategies/v3/specs/{sid}/activate",
+            f"/api/v1/strategies/{sid}/activate",
             json={"auto_follow_paper": False},
         )
         assert r_act.status_code == 200, r_act.text
 
 
 def _assert_portfolio_crud_and_validation(client: TestClient) -> None:
-    assert (
-        client.get("/api/v1/strategies/v3/portfolios").json()["data"]["portfolios"]
-        == []
-    )
+    assert client.get("/api/v1/strategy-portfolios").json()["data"]["portfolios"] == []
     r_too_few = client.post(
-        "/api/v1/strategies/v3/portfolios",
+        "/api/v1/strategy-portfolios",
         json={
             "portfolio_id": "port-bad",
             "name": "One Member",
@@ -416,7 +411,7 @@ def _assert_portfolio_crud_and_validation(client: TestClient) -> None:
     assert r_too_few.status_code == 422
 
     r_draft = client.post(
-        "/api/v1/strategies/v3/portfolios",
+        "/api/v1/strategy-portfolios",
         json={
             "portfolio_id": "port-draft",
             "name": "With Draft",
@@ -430,7 +425,7 @@ def _assert_portfolio_crud_and_validation(client: TestClient) -> None:
     assert r_draft.status_code == 409
 
     r_create = client.post(
-        "/api/v1/strategies/v3/portfolios",
+        "/api/v1/strategy-portfolios",
         json={
             "portfolio_id": "port-core",
             "name": "Core Mom+Rev",
@@ -445,7 +440,7 @@ def _assert_portfolio_crud_and_validation(client: TestClient) -> None:
     assert r_create.status_code == 201, r_create.text
     assert r_create.json()["data"]["portfolio_id"] == "port-core"
     assert (
-        client.get("/api/v1/strategies/v3/portfolios/port-core").json()["data"]["name"]
+        client.get("/api/v1/strategy-portfolios/port-core").json()["data"]["name"]
         == "Core Mom+Rev"
     )
 
@@ -463,7 +458,7 @@ def test_strategy_portfolios_crud_analytics_netting_and_wave2_asgi(
 
         as_of_d = days[-2]
         r_ana = client.get(
-            "/api/v1/strategies/v3/portfolios/port-core/analytics",
+            "/api/v1/strategy-portfolios/port-core/analytics",
             params={
                 "as_of_date": as_of_d.isoformat(),
                 "lookback_days": 30,
@@ -483,7 +478,7 @@ def test_strategy_portfolios_crud_analytics_netting_and_wave2_asgi(
             )
         )
         r_net = client.post(
-            "/api/v1/strategies/v3/portfolios/port-core/netted-signals",
+            "/api/v1/strategy-portfolios/port-core/netted-signals",
             json={
                 "signal_date": days[-2].isoformat(),
                 "total_capital_cny": 1_000_000.0,
@@ -508,7 +503,7 @@ def test_strategy_portfolios_crud_analytics_netting_and_wave2_asgi(
         assert asyncio.run(_run_wave2()) == 1
 
         r_put = client.put(
-            "/api/v1/strategies/v3/portfolios/port-core",
+            "/api/v1/strategy-portfolios/port-core",
             json={
                 "name": "Core RiskParity",
                 "weighting_mode": "risk_parity",
@@ -523,9 +518,7 @@ def test_strategy_portfolios_crud_analytics_netting_and_wave2_asgi(
         assert r_put.status_code == 200, r_put.text
         assert r_put.json()["data"]["weighting_mode"] == "risk_parity"
 
-        r_del = client.delete("/api/v1/strategies/v3/portfolios/port-core")
+        r_del = client.delete("/api/v1/strategy-portfolios/port-core")
         assert r_del.status_code == 200, r_del.text
         assert r_del.json()["data"]["deleted"] is True
-        assert (
-            client.get("/api/v1/strategies/v3/portfolios/port-core").status_code == 404
-        )
+        assert client.get("/api/v1/strategy-portfolios/port-core").status_code == 404

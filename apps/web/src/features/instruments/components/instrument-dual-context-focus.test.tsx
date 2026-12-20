@@ -122,7 +122,7 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 
 		// When only ONE object exists (no today plan), switcher MUST NOT render
 		server.use(
-			http.get("/api/v1/market/instruments/:instrumentId/dual-context", ({ params }) =>
+			http.get("/api/v1/instruments/:instrumentId/dual-context", ({ params }) =>
 				HttpResponse.json({
 					data: {
 						instrument_id: Number(params["instrumentId"]),
@@ -177,7 +177,7 @@ describe("InstrumentChartView & MetaStrip Stage N3B — Dual-Object In-Place Swi
 		});
 
 		server.use(
-			http.get("/api/v1/market/instruments/:instrumentId/dual-context", ({ params }) =>
+			http.get("/api/v1/instruments/:instrumentId/dual-context", ({ params }) =>
 				HttpResponse.json({
 					data: {
 						instrument_id: Number(params["instrumentId"]),

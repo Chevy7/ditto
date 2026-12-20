@@ -399,7 +399,7 @@ def test_strategy_v3_track2_5pct_vs_25pct_triggers_and_persistence_readback(
 
     for sid, cap in (("strat-cap-25", 0.25), ("strat-cap-05", 0.05)):
         r = client.post(
-            "/api/v1/strategies/v3/specs",
+            "/api/v1/strategies",
             json=_strategy_payload(
                 sid, name=f"Cap {int(cap * 100)}%", max_single_weight=cap
             ),
@@ -407,7 +407,7 @@ def test_strategy_v3_track2_5pct_vs_25pct_triggers_and_persistence_readback(
         assert r.status_code == 201, r.text
 
     r_25 = client.post(
-        "/api/v1/strategies/v3/specs/strat-cap-25/full-backtest",
+        "/api/v1/strategies/strat-cap-25/full-backtest",
         json={
             "start_date": start_s,
             "end_date": end_s,
@@ -421,7 +421,7 @@ def test_strategy_v3_track2_5pct_vs_25pct_triggers_and_persistence_readback(
     d25 = r_25.json()["data"]
 
     r_05 = client.post(
-        "/api/v1/strategies/v3/specs/strat-cap-05/full-backtest",
+        "/api/v1/strategies/strat-cap-05/full-backtest",
         json={
             "start_date": start_s,
             "end_date": end_s,
@@ -453,7 +453,7 @@ def test_strategy_v3_track2_5pct_vs_25pct_triggers_and_persistence_readback(
     )
 
     r_25_again = client.post(
-        "/api/v1/strategies/v3/specs/strat-cap-25/full-backtest",
+        "/api/v1/strategies/strat-cap-25/full-backtest",
         json={
             "start_date": start_s,
             "end_date": end_s,
@@ -478,7 +478,7 @@ def test_strategy_v3_track2_breadth_100pct_april_and_filter_rules(
 
     # 100% breadth gate (Stock 1 declines -> breadth < 100% on every day)
     r_c = client.post(
-        "/api/v1/strategies/v3/specs",
+        "/api/v1/strategies",
         json=_strategy_payload(
             "strat-breadth-100",
             name="Breadth 100%",
@@ -487,7 +487,7 @@ def test_strategy_v3_track2_breadth_100pct_april_and_filter_rules(
     )
     assert r_c.status_code == 201, r_c.text
     r_b = client.post(
-        "/api/v1/strategies/v3/specs/strat-breadth-100/full-backtest",
+        "/api/v1/strategies/strat-breadth-100/full-backtest",
         json={
             "start_date": start_s,
             "end_date": end_s,
@@ -504,7 +504,7 @@ def test_strategy_v3_track2_breadth_100pct_april_and_filter_rules(
 
     # April small-cap empty rule (days span March -> April 2025)
     r_ap_spec = client.post(
-        "/api/v1/strategies/v3/specs",
+        "/api/v1/strategies",
         json=_strategy_payload(
             "strat-april",
             name="April Empty",
@@ -513,7 +513,7 @@ def test_strategy_v3_track2_breadth_100pct_april_and_filter_rules(
     )
     assert r_ap_spec.status_code == 201, r_ap_spec.text
     r_ap = client.post(
-        "/api/v1/strategies/v3/specs/strat-april/full-backtest",
+        "/api/v1/strategies/strat-april/full-backtest",
         json={
             "start_date": start_s,
             "end_date": end_s,
@@ -527,7 +527,7 @@ def test_strategy_v3_track2_breadth_100pct_april_and_filter_rules(
 
     # Market-cap + filter_rules enforced in both Track 1 fast-screen and Track 2
     r_flt_spec = client.post(
-        "/api/v1/strategies/v3/specs",
+        "/api/v1/strategies",
         json=_strategy_payload(
             "strat-filtered",
             name="Filtered PE",
@@ -537,17 +537,17 @@ def test_strategy_v3_track2_breadth_100pct_april_and_filter_rules(
     )
     assert r_flt_spec.status_code == 201, r_flt_spec.text
     r_base_spec = client.post(
-        "/api/v1/strategies/v3/specs",
+        "/api/v1/strategies",
         json=_strategy_payload("strat-unfiltered", name="Unfiltered"),
     )
     assert r_base_spec.status_code == 201, r_base_spec.text
 
     r_fs_flt = client.post(
-        "/api/v1/strategies/v3/specs/strat-filtered/fast-screen",
+        "/api/v1/strategies/strat-filtered/fast-screen",
         json={"start_date": start_s, "end_date": end_s, "initial_cash": 200_000.0},
     )
     r_fs_base = client.post(
-        "/api/v1/strategies/v3/specs/strat-unfiltered/fast-screen",
+        "/api/v1/strategies/strat-unfiltered/fast-screen",
         json={"start_date": start_s, "end_date": end_s, "initial_cash": 200_000.0},
     )
     assert r_fs_flt.status_code == 200, r_fs_flt.text
@@ -557,7 +557,7 @@ def test_strategy_v3_track2_breadth_100pct_april_and_filter_rules(
     )
 
     r_t2_flt = client.post(
-        "/api/v1/strategies/v3/specs/strat-filtered/full-backtest",
+        "/api/v1/strategies/strat-filtered/full-backtest",
         json={
             "start_date": start_s,
             "end_date": end_s,
@@ -567,7 +567,7 @@ def test_strategy_v3_track2_breadth_100pct_april_and_filter_rules(
         },
     )
     r_t2_base = client.post(
-        "/api/v1/strategies/v3/specs/strat-unfiltered/full-backtest",
+        "/api/v1/strategies/strat-unfiltered/full-backtest",
         json={
             "start_date": start_s,
             "end_date": end_s,
@@ -595,12 +595,9 @@ def test_strategy_v3_track2_future_sentinel_zero_lookahead(
     start_s = days[10].isoformat()
     end_s = days[cut_idx].isoformat()
     with c_base:
-        assert (
-            c_base.post("/api/v1/strategies/v3/specs", json=spec_body).status_code
-            == 201
-        )
+        assert c_base.post("/api/v1/strategies", json=spec_body).status_code == 201
         r1 = c_base.post(
-            "/api/v1/strategies/v3/specs/strat-pit/full-backtest",
+            "/api/v1/strategies/strat-pit/full-backtest",
             json={
                 "start_date": start_s,
                 "end_date": end_s,
@@ -617,11 +614,9 @@ def test_strategy_v3_track2_future_sentinel_zero_lookahead(
         tmp_path / "mut", monkeypatch, mutate_after_idx=cut_idx
     )
     with c_mut:
-        assert (
-            c_mut.post("/api/v1/strategies/v3/specs", json=spec_body).status_code == 201
-        )
+        assert c_mut.post("/api/v1/strategies", json=spec_body).status_code == 201
         r2 = c_mut.post(
-            "/api/v1/strategies/v3/specs/strat-pit/full-backtest",
+            "/api/v1/strategies/strat-pit/full-backtest",
             json={
                 "start_date": start_s,
                 "end_date": end_s,
@@ -644,7 +639,7 @@ def _assert_zero_raw_id_paper_ergonomics(
     client: TestClient,
     days: list[date],
 ) -> None:
-    r_accts = client.get("/api/v1/paper/accounts")
+    r_accts = client.get("/api/v1/portfolio/paper/accounts")
     assert r_accts.status_code == 200, r_accts.text
     acct_rows = {a["account_id"]: a for a in r_accts.json()["data"]["accounts"]}
     assert "paper:strat-alpha" in acct_rows
@@ -657,7 +652,7 @@ def _assert_zero_raw_id_paper_ergonomics(
 
     sess_day = days[12].isoformat()
     r_sess = client.post(
-        "/api/v1/paper/sessions",
+        "/api/v1/portfolio/paper/sessions",
         json={"account_id": "paper:strat-alpha", "trade_date": sess_day},
     )
     assert r_sess.status_code == 201, r_sess.text
@@ -668,13 +663,15 @@ def _assert_zero_raw_id_paper_ergonomics(
 
     acct_after = {
         a["account_id"]: a
-        for a in client.get("/api/v1/paper/accounts").json()["data"]["accounts"]
+        for a in client.get("/api/v1/portfolio/paper/accounts").json()["data"][
+            "accounts"
+        ]
     }["paper:strat-alpha"]
     assert acct_after["latest_session_id"] == sess_data["session_id"]
     assert acct_after["latest_session_trade_date"] == sess_day
 
     r_hist = client.get(
-        "/api/v1/paper/accounts/paper:strat-alpha/history",
+        "/api/v1/portfolio/paper/accounts/paper:strat-alpha/history",
         params={
             "start_date": days[-4].isoformat(),
             "end_date": days[-1].isoformat(),
@@ -696,13 +693,13 @@ def test_strategy_v3_dedicated_paper_activation_conflict_and_ergonomics(
 
     for sid, name in (("strat-alpha", "Alpha Core"), ("strat-beta", "Beta Challenger")):
         r = client.post(
-            "/api/v1/strategies/v3/specs",
+            "/api/v1/strategies",
             json=_strategy_payload(sid, name=name),
         )
         assert r.status_code == 201, r.text
 
     r_act_a = client.post(
-        "/api/v1/strategies/v3/specs/strat-alpha/activate",
+        "/api/v1/strategies/strat-alpha/activate",
         json={
             "paper_binding_mode": "auto_create_dedicated",
             "initial_cash": 250_000.0,
@@ -721,13 +718,13 @@ def test_strategy_v3_dedicated_paper_activation_conflict_and_ergonomics(
     assert binding_a["initial_cash"] == pytest.approx(250_000.0)
     assert binding_a["next_signal_date"] is not None
 
-    r_get_a = client.get("/api/v1/strategies/v3/specs/strat-alpha")
+    r_get_a = client.get("/api/v1/strategies/strat-alpha")
     assert r_get_a.status_code == 200, r_get_a.text
     assert r_get_a.json()["data"]["paper_binding"]["account_id"] == "paper:strat-alpha"
 
     # Binding strat-beta to occupied paper:strat-alpha without confirm_rebind -> 409
     r_conflict = client.post(
-        "/api/v1/strategies/v3/specs/strat-beta/activate",
+        "/api/v1/strategies/strat-beta/activate",
         json={
             "paper_binding_mode": "bind_existing",
             "target_paper_account_id": "paper:strat-alpha",
@@ -743,18 +740,17 @@ def test_strategy_v3_dedicated_paper_activation_conflict_and_ergonomics(
 
     # ZERO partial mutation on conflict: strat-beta stays draft & binding intact
     assert (
-        client.get("/api/v1/strategies/v3/specs/strat-beta").json()["data"]["state"]
-        == "draft"
+        client.get("/api/v1/strategies/strat-beta").json()["data"]["state"] == "draft"
     )
     assert (
-        client.get("/api/v1/paper/accounts/paper:strat-alpha/auto-follow").json()[
-            "data"
-        ]["strategy_id"]
+        client.get(
+            "/api/v1/portfolio/paper/accounts/paper:strat-alpha/auto-follow"
+        ).json()["data"]["strategy_id"]
         == "strat-alpha"
     )
 
     r_rebind = client.post(
-        "/api/v1/strategies/v3/specs/strat-beta/activate",
+        "/api/v1/strategies/strat-beta/activate",
         json={
             "paper_binding_mode": "bind_existing",
             "target_paper_account_id": "paper:strat-alpha",

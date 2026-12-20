@@ -74,7 +74,7 @@ export async function fetchReviewCockpit(params: {
 	readonly strategyId?: string | undefined;
 	readonly benchmarkIndexCode?: string | undefined;
 }): Promise<ReviewCockpitResponse> {
-	return apiClient.get("/api/v1/portfolio/review/cockpit", {
+	return apiClient.get("/api/v1/portfolio/reviews/cockpit", {
 		params: {
 			query: {
 				account_id: params.accountId,
@@ -96,7 +96,7 @@ export async function fetchReviewTrades(params: {
 	readonly tag?: string | undefined;
 	readonly includeOverlays?: boolean | undefined;
 }): Promise<ReviewTradesResponse> {
-	return apiClient.get("/api/v1/portfolio/review/trades", {
+	return apiClient.get("/api/v1/portfolio/reviews/trades", {
 		params: {
 			query: {
 				account_id: params.accountId,
@@ -115,7 +115,7 @@ export async function fetchReviewTagStats(params: {
 	readonly startDate: string;
 	readonly endDate: string;
 }): Promise<ReviewTagStatsResponse> {
-	return apiClient.get("/api/v1/portfolio/review/tag-stats", {
+	return apiClient.get("/api/v1/portfolio/reviews/tag-stats", {
 		params: {
 			query: {
 				account_id: params.accountId,
@@ -131,7 +131,7 @@ export async function fetchReviewCalendar(params: {
 	readonly year: number;
 	readonly month: number;
 }): Promise<ReviewCalendarResponse> {
-	return apiClient.get("/api/v1/portfolio/review/calendar", {
+	return apiClient.get("/api/v1/portfolio/reviews/calendar", {
 		params: {
 			query: {
 				account_id: params.accountId,
@@ -147,12 +147,14 @@ export async function fetchReplayMoneyflow(params: {
 	readonly startDate: string;
 	readonly endDate: string;
 }): Promise<components["schemas"]["CapitalProfileResponse"]> {
-	return apiClient.post("/api/v1/capital/profile", {
-		body: {
-			instrument_id: params.instrumentId,
-			start_date: params.startDate,
-			end_date: params.endDate,
-			allow_experimental_data: false,
+	return apiClient.get("/api/v1/instruments/{instrument_id}/capital-profile", {
+		params: {
+			path: { instrument_id: params.instrumentId },
+			query: {
+				start_date: params.startDate,
+				end_date: params.endDate,
+				allow_experimental_data: false,
+			},
 		},
 	});
 }
@@ -168,7 +170,7 @@ export async function fetchReviewIntradayTca(
 	},
 	signal?: AbortSignal,
 ): Promise<IntradayTcaResponse> {
-	return apiClient.get("/api/v1/portfolio/review/intraday-tca", {
+	return apiClient.get("/api/v1/portfolio/reviews/intraday-tca", {
 		params: {
 			query: {
 				account_id: params.accountId,
@@ -193,7 +195,7 @@ export async function fetchLiveBacktestDrift(
 	},
 	signal?: AbortSignal,
 ): Promise<LiveBacktestDriftResponse> {
-	return apiClient.get("/api/v1/portfolio/review/live-backtest-drift", {
+	return apiClient.get("/api/v1/portfolio/reviews/live-backtest-drift", {
 		params: {
 			query: {
 				paper_account_id: params.paperAccountId,
@@ -218,7 +220,7 @@ export async function exportReviewMarkdownReport(
 	},
 	signal?: AbortSignal,
 ): Promise<ReviewMarkdownExportResponse> {
-	return apiClient.get("/api/v1/portfolio/review/report-markdown", {
+	return apiClient.get("/api/v1/portfolio/reviews/report-markdown", {
 		params: {
 			query: {
 				account_id: params.accountId,

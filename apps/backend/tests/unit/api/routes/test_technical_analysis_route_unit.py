@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Coroutine
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
@@ -53,12 +53,10 @@ class _Source:
 
 def _body() -> TechnicalAnalysisRequest:
     return TechnicalAnalysisRequest(
-        instrument_id=InstrumentId(600519),
         instrument_name="贵州茅台",
         ticker="600519.SH",
-        as_of=_AS_OF,
-        knowledge_cutoff=_AS_OF,
-        publication_cutoff=_AS_OF,
+        as_of_date=date(2026, 8, 31),
+        phase="POST_CLOSE",
         source_snapshot_ids=("lake-v2:eq_bars_daily:gen-1",),
         spec=TechnicalAnalysisSpecRequest(
             spec_id="technical-core",
@@ -115,6 +113,7 @@ def test_route_returns_exact_snapshot_with_indicator_and_level_evidence() -> Non
     ):
         response = asyncio.run(
             handler(
+                instrument_id=InstrumentId(600519),
                 body=_body(),
                 facade=facade,
             )

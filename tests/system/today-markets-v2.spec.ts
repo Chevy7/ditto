@@ -286,7 +286,7 @@ test.describe.serial("Batch 1B-2: Today v2, Markets v2 (Macro / 5000-stock Heatm
 		page.on("request", (req) => {
 			const url = req.url();
 			if (url.includes("/api/v1/today/live-pulse")) pulseCalls += 1;
-			if (url.includes("/api/v1/market/live/quotes")) quoteCalls += 1;
+			if (url.includes("/api/v1/markets/live/quotes")) quoteCalls += 1;
 		});
 
 		await page.goto(`${webOrigin}/`, { waitUntil: "networkidle" });

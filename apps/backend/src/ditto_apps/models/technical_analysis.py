@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal, cast
 
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import QueryPhase
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 __all__ = [
@@ -71,12 +72,10 @@ class TechnicalAnalysisRequest(BaseModel):
 
     model_config = _REQUEST_CONFIG
 
-    instrument_id: InstrumentId = Field(gt=0)
     instrument_name: str = Field(min_length=1)
     ticker: str = Field(min_length=1)
-    as_of: HttpDateTime
-    knowledge_cutoff: HttpDateTime
-    publication_cutoff: HttpDateTime
+    as_of_date: date = Field(strict=False)
+    phase: QueryPhase = "POST_CLOSE"
     source_snapshot_ids: SnapshotIds | None = None
     spec: TechnicalAnalysisSpecRequest
     selection_run_id: str | None = None

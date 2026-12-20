@@ -49,7 +49,7 @@ const mockStrategyPortfolios: MockStrategyPortfolio[] = [
 ];
 
 export const strategyHandlers: RequestHandler[] = [
-	http.get("/api/v1/strategies/v3/specs", () =>
+	http.get("/api/v1/strategies", () =>
 		HttpResponse.json({
 			data: {
 				strategies: [
@@ -133,7 +133,7 @@ export const strategyHandlers: RequestHandler[] = [
 			},
 		}),
 	),
-	http.get("/api/v1/strategies/v3/specs/:id", ({ params }) =>
+	http.get("/api/v1/strategies/:id", ({ params }) =>
 		HttpResponse.json({
 			data: {
 				strategy_id: String(params["id"] ?? "seed_stock_selection_rotation"),
@@ -213,7 +213,7 @@ export const strategyHandlers: RequestHandler[] = [
 			},
 		}),
 	),
-	http.get("/api/v1/strategies/v3/specs/:id/diff", ({ params }) =>
+	http.get("/api/v1/strategies/:id/diff", ({ params }) =>
 		HttpResponse.json({
 			data: {
 				strategy_id: String(params["id"] ?? "seed_stock_selection_rotation"),
@@ -226,12 +226,12 @@ export const strategyHandlers: RequestHandler[] = [
 		}),
 	),
 	// Stage N4: StrategyPortfolio multi-strategy CRUD, analytics & Wave 2 cross-strategy netting
-	http.get("/api/v1/strategies/v3/portfolios", ({ request }) => {
+	http.get("/api/v1/strategy-portfolios", ({ request }) => {
 		const status = new URL(request.url).searchParams.get("status");
 		const list = status ? mockStrategyPortfolios.filter((p) => p.status === status) : mockStrategyPortfolios;
 		return HttpResponse.json({ data: { portfolios: list } });
 	}),
-	http.post("/api/v1/strategies/v3/portfolios", async ({ request }) => {
+	http.post("/api/v1/strategy-portfolios", async ({ request }) => {
 		const body = (await request.json()) as {
 			readonly portfolio_id?: string | null;
 			readonly name: string;
@@ -263,14 +263,14 @@ export const strategyHandlers: RequestHandler[] = [
 		mockStrategyPortfolios.unshift(created);
 		return HttpResponse.json({ data: created }, { status: 201 });
 	}),
-	http.get("/api/v1/strategies/v3/portfolios/:portfolioId", ({ params }) => {
+	http.get("/api/v1/strategy-portfolios/:portfolioId", ({ params }) => {
 		const found = mockStrategyPortfolios.find((p) => p.portfolio_id === params["portfolioId"]);
 		if (!found) {
 			return HttpResponse.json({ detail: "portfolio not found", error_code: "NOT_FOUND" }, { status: 404 });
 		}
 		return HttpResponse.json({ data: found });
 	}),
-	http.put("/api/v1/strategies/v3/portfolios/:portfolioId", async ({ params, request }) => {
+	http.put("/api/v1/strategy-portfolios/:portfolioId", async ({ params, request }) => {
 		const idx = mockStrategyPortfolios.findIndex((p) => p.portfolio_id === params["portfolioId"]);
 		if (idx < 0) {
 			return HttpResponse.json({ detail: "portfolio not found", error_code: "NOT_FOUND" }, { status: 404 });
@@ -305,13 +305,16 @@ export const strategyHandlers: RequestHandler[] = [
 		mockStrategyPortfolios[idx] = updated;
 		return HttpResponse.json({ data: updated });
 	}),
-	http.delete("/api/v1/strategies/v3/portfolios/:portfolioId", ({ params }) => {
+	http.delete("/api/v1/strategy-portfolios/:portfolioId", ({ params }) => {
 		const id = String(params["portfolioId"]);
 		const idx = mockStrategyPortfolios.findIndex((p) => p.portfolio_id === id);
-		if (idx >= 0) mockStrategyPortfolios.splice(idx, 1);
-		return HttpResponse.json({ data: { portfolio_id: id, deleted: idx >= 0 } });
+		if (idx < 0) {
+			return HttpResponse.json({ detail: "portfolio not found", error_code: "NOT_FOUND" }, { status: 404 });
+		}
+		mockStrategyPortfolios.splice(idx, 1);
+		return HttpResponse.json({ data: { deleted_id: id, deleted: true } });
 	}),
-	http.get("/api/v1/strategies/v3/portfolios/:portfolioId/analytics", ({ params, request }) => {
+	http.get("/api/v1/strategy-portfolios/:portfolioId/analytics", ({ params, request }) => {
 		const id = String(params["portfolioId"]);
 		const found = mockStrategyPortfolios.find((p) => p.portfolio_id === id) ?? mockStrategyPortfolios[0]!;
 		const sp = new URL(request.url).searchParams;
@@ -369,7 +372,7 @@ export const strategyHandlers: RequestHandler[] = [
 			},
 		});
 	}),
-	http.post("/api/v1/strategies/v3/portfolios/:portfolioId/netted-signals", async ({ params, request }) => {
+	http.post("/api/v1/strategy-portfolios/:portfolioId/netted-signals", async ({ params, request }) => {
 		const id = String(params["portfolioId"]);
 		const found = mockStrategyPortfolios.find((p) => p.portfolio_id === id) ?? mockStrategyPortfolios[0]!;
 		const body = (await request.json()) as {

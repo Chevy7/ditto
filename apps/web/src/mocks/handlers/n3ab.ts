@@ -493,7 +493,7 @@ export const n3abPortfolioHandlers: RequestHandler[] = [
 		return HttpResponse.json({ data: response });
 	}),
 
-	http.post("/api/v1/portfolio/signals/veto-preview", async ({ request }) => {
+	http.post("/api/v1/portfolio/signals/veto/preview", async ({ request }) => {
 		const body = (await request.json()) as VetoPreviewRequest;
 		const startingCash = body.starting_cash ?? 80_885;
 		const target = body.target;
@@ -751,18 +751,18 @@ export const n3abMarketsHandlers: RequestHandler[] = [
 
 	http.delete("/api/v1/markets/calendar/events/:eventId", ({ params }) => {
 		const eventId = String(params["eventId"]);
-		const deleted = customCalendarStore.delete(eventId);
-		return HttpResponse.json({ data: { event_id: eventId, deleted } });
+		customCalendarStore.delete(eventId);
+		return HttpResponse.json({ data: { deleted_id: eventId, deleted: true } });
 	}),
 
-	http.get("/api/v1/market/watchlist/items", () => {
+	http.get("/api/v1/markets/watchlist/items", () => {
 		const items = [...watchlistStore.values()]
 			.map((item) => buildWatchlistItem(item.instrument_id, {}, item))
 			.sort((a, b) => a.sort_order - b.sort_order);
 		return HttpResponse.json({ data: { items } });
 	}),
 
-	http.put("/api/v1/market/watchlist/items", async ({ request }) => {
+	http.put("/api/v1/markets/watchlist/items", async ({ request }) => {
 		const body = (await request.json()) as ImportLegacyWatchlistRequest;
 		for (const raw of body.items ?? []) {
 			const saved = buildWatchlistItem(raw.instrument_id, raw, watchlistStore.get(raw.instrument_id));
@@ -772,7 +772,7 @@ export const n3abMarketsHandlers: RequestHandler[] = [
 		return HttpResponse.json({ data: { items } });
 	}),
 
-	http.put("/api/v1/market/watchlist/items/:instrumentId", async ({ params, request }) => {
+	http.put("/api/v1/markets/watchlist/items/:instrumentId", async ({ params, request }) => {
 		const instrumentId = Number(params["instrumentId"]);
 		const body = (await request.json()) as UpsertWatchlistItemRequest;
 		const saved = buildWatchlistItem(instrumentId, body, watchlistStore.get(instrumentId));
@@ -780,13 +780,13 @@ export const n3abMarketsHandlers: RequestHandler[] = [
 		return HttpResponse.json({ data: saved });
 	}),
 
-	http.delete("/api/v1/market/watchlist/items/:instrumentId", ({ params }) => {
+	http.delete("/api/v1/markets/watchlist/items/:instrumentId", ({ params }) => {
 		const instrumentId = Number(params["instrumentId"]);
-		const deleted = watchlistStore.delete(instrumentId);
-		return HttpResponse.json({ data: { instrument_id: instrumentId, deleted } });
+		watchlistStore.delete(instrumentId);
+		return HttpResponse.json({ data: { deleted_id: String(instrumentId), deleted: true } });
 	}),
 
-	http.post("/api/v1/market/watchlist/import-legacy", async ({ request }) => {
+	http.post("/api/v1/markets/watchlist/import-legacy", async ({ request }) => {
 		const body = (await request.json()) as ImportLegacyWatchlistRequest;
 		let importedCount = 0;
 		let skippedCount = 0;
@@ -810,7 +810,7 @@ export const n3abMarketsHandlers: RequestHandler[] = [
 ];
 
 export const n3abInstrumentsHandlers: RequestHandler[] = [
-	http.get("/api/v1/market/instruments/:instrumentId/dual-context", ({ params, request }) => {
+	http.get("/api/v1/instruments/:instrumentId/dual-context", ({ params, request }) => {
 		const instrumentId = Number(params["instrumentId"]);
 		const url = new URL(request.url);
 		const asOfDate = url.searchParams.get("as_of_date") ?? "2026-10-15";
@@ -901,7 +901,7 @@ export const n3abInstrumentsHandlers: RequestHandler[] = [
 		return HttpResponse.json({ data: response });
 	}),
 
-	http.get("/api/v1/market/observations", ({ request }) => {
+	http.get("/api/v1/markets/observations", ({ request }) => {
 		const url = new URL(request.url);
 		const instrumentId = url.searchParams.get("instrument_id");
 		const observations = [...observationStore.values()].filter(
@@ -910,7 +910,7 @@ export const n3abInstrumentsHandlers: RequestHandler[] = [
 		return HttpResponse.json({ data: { observations } });
 	}),
 
-	http.post("/api/v1/market/observations", async ({ request }) => {
+	http.post("/api/v1/markets/observations", async ({ request }) => {
 		const body = (await request.json()) as CreateObservationRequest;
 		const observationId = body.observation_id ?? `obs-${seqCounter++}`;
 		const saved: InstrumentObservationResponse = {
@@ -927,9 +927,9 @@ export const n3abInstrumentsHandlers: RequestHandler[] = [
 		return HttpResponse.json({ data: saved }, { status: 201 });
 	}),
 
-	http.delete("/api/v1/market/observations/:observationId", ({ params }) => {
+	http.delete("/api/v1/markets/observations/:observationId", ({ params }) => {
 		const observationId = String(params["observationId"]);
-		const deleted = observationStore.delete(observationId);
-		return HttpResponse.json({ data: { observation_id: observationId, deleted } });
+		observationStore.delete(observationId);
+		return HttpResponse.json({ data: { deleted_id: observationId, deleted: true } });
 	}),
 ];

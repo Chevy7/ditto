@@ -56,7 +56,7 @@ it("records candidate reasons and the next-day plan, then reopens the saved entr
 	const posted: unknown[] = [];
 	let recorded = false;
 	server.use(
-		http.get("/api/v1/market/next-day-plans", () =>
+		http.get("/api/v1/markets/next-day-plans", () =>
 			HttpResponse.json({
 				data: recorded
 					? [
@@ -71,12 +71,12 @@ it("records candidate reasons and the next-day plan, then reopens the saved entr
 					: [],
 			}),
 		),
-		http.post("/api/v1/market/next-day-plans", async ({ request }) => {
+		http.post("/api/v1/markets/next-day-plans", async ({ request }) => {
 			posted.push(await request.json());
 			recorded = true;
 			return HttpResponse.json({ data: storedPlan }, { status: 201 });
 		}),
-		http.get("/api/v1/market/next-day-plans/:id", ({ params }) => {
+		http.get("/api/v1/markets/next-day-plans/:id", ({ params }) => {
 			expect(decodeURIComponent(String(params["id"]))).toBe(storedPlan.plan_id);
 			return HttpResponse.json({ data: storedPlan });
 		}),
@@ -100,7 +100,7 @@ it("records candidate reasons and the next-day plan, then reopens the saved entr
 
 it("shows the recorded list across reloads and keeps each original observation date", async () => {
 	server.use(
-		http.get("/api/v1/market/next-day-plans", () =>
+		http.get("/api/v1/markets/next-day-plans", () =>
 			HttpResponse.json({
 				data: [
 					{
@@ -139,8 +139,8 @@ it("fails honestly on a rejected record and keeps the draft for retry", async ()
 	const attempts: number[] = [];
 	let failures = 1;
 	server.use(
-		http.get("/api/v1/market/next-day-plans", () => HttpResponse.json({ data: [] })),
-		http.post("/api/v1/market/next-day-plans", () => {
+		http.get("/api/v1/markets/next-day-plans", () => HttpResponse.json({ data: [] })),
+		http.post("/api/v1/markets/next-day-plans", () => {
 			attempts.push(1);
 			if (failures > 0) {
 				failures -= 1;
@@ -168,7 +168,7 @@ it("fails honestly on a rejected record and keeps the draft for retry", async ()
 
 it("requires the anchor or a hand-filled date before saving", async () => {
 	const user = userEvent.setup();
-	server.use(http.get("/api/v1/market/next-day-plans", () => HttpResponse.json({ data: [] })));
+	server.use(http.get("/api/v1/markets/next-day-plans", () => HttpResponse.json({ data: [] })));
 	renderPanel({ defaultObservationDate: null });
 	expect(screen.getByText(/最近完整交易日尚未落定/)).toBeInTheDocument();
 	await user.click(await screen.findByRole("checkbox", { name: /标的510888/ }));
@@ -183,8 +183,8 @@ it("drops candidates that left the watchlist from the save payload", async () =>
 	const user = userEvent.setup();
 	const posted: unknown[] = [];
 	server.use(
-		http.get("/api/v1/market/next-day-plans", () => HttpResponse.json({ data: [] })),
-		http.post("/api/v1/market/next-day-plans", async ({ request }) => {
+		http.get("/api/v1/markets/next-day-plans", () => HttpResponse.json({ data: [] })),
+		http.post("/api/v1/markets/next-day-plans", async ({ request }) => {
 			posted.push(await request.json());
 			return HttpResponse.json({ data: storedPlan }, { status: 201 });
 		}),
@@ -210,8 +210,8 @@ it("trims padded reasons and plan text before submission", async () => {
 	const user = userEvent.setup();
 	const posted: unknown[] = [];
 	server.use(
-		http.get("/api/v1/market/next-day-plans", () => HttpResponse.json({ data: [] })),
-		http.post("/api/v1/market/next-day-plans", async ({ request }) => {
+		http.get("/api/v1/markets/next-day-plans", () => HttpResponse.json({ data: [] })),
+		http.post("/api/v1/markets/next-day-plans", async ({ request }) => {
 			posted.push(await request.json());
 			return HttpResponse.json({ data: storedPlan }, { status: 201 });
 		}),
@@ -233,7 +233,7 @@ it("saves with the source judgment from the research hand-off link", async () =>
 	const posted: unknown[] = [];
 	let recorded = false;
 	server.use(
-		http.get("/api/v1/market/next-day-plans", () =>
+		http.get("/api/v1/markets/next-day-plans", () =>
 			HttpResponse.json({
 				data: recorded
 					? [
@@ -249,7 +249,7 @@ it("saves with the source judgment from the research hand-off link", async () =>
 					: [],
 			}),
 		),
-		http.post("/api/v1/market/next-day-plans", async ({ request }) => {
+		http.post("/api/v1/markets/next-day-plans", async ({ request }) => {
 			posted.push(await request.json());
 			recorded = true;
 			return HttpResponse.json({ data: { ...storedPlan, source_judgment_id: judgmentId } }, { status: 201 });
@@ -282,8 +282,8 @@ it("treats a malformed judgment query param as absent: no source line, no source
 	const user = userEvent.setup();
 	const posted: unknown[] = [];
 	server.use(
-		http.get("/api/v1/market/next-day-plans", () => HttpResponse.json({ data: [] })),
-		http.post("/api/v1/market/next-day-plans", async ({ request }) => {
+		http.get("/api/v1/markets/next-day-plans", () => HttpResponse.json({ data: [] })),
+		http.post("/api/v1/markets/next-day-plans", async ({ request }) => {
 			posted.push(await request.json());
 			return HttpResponse.json({ data: storedPlan }, { status: 201 });
 		}),
@@ -311,8 +311,8 @@ it("omits the source key when no judgment hand-off is present", async () => {
 	const user = userEvent.setup();
 	const posted: unknown[] = [];
 	server.use(
-		http.get("/api/v1/market/next-day-plans", () => HttpResponse.json({ data: [] })),
-		http.post("/api/v1/market/next-day-plans", async ({ request }) => {
+		http.get("/api/v1/markets/next-day-plans", () => HttpResponse.json({ data: [] })),
+		http.post("/api/v1/markets/next-day-plans", async ({ request }) => {
 			posted.push(await request.json());
 			return HttpResponse.json({ data: storedPlan }, { status: 201 });
 		}),
@@ -334,7 +334,7 @@ it("carries the review return trip (票 778): save the plan with the persisted r
 	const posted: unknown[] = [];
 	let recorded = false;
 	server.use(
-		http.get("/api/v1/market/next-day-plans", () =>
+		http.get("/api/v1/markets/next-day-plans", () =>
 			HttpResponse.json({
 				data: recorded
 					? [
@@ -350,7 +350,7 @@ it("carries the review return trip (票 778): save the plan with the persisted r
 					: [],
 			}),
 		),
-		http.post("/api/v1/market/next-day-plans", async ({ request }) => {
+		http.post("/api/v1/markets/next-day-plans", async ({ request }) => {
 			posted.push(await request.json());
 			recorded = true;
 			return HttpResponse.json({ data: { ...storedPlan, source_review_id: reviewId } }, { status: 201 });
@@ -394,8 +394,8 @@ it("treats a malformed fromReview query param as absent: no fabricated return li
 	const user = userEvent.setup();
 	const posted: unknown[] = [];
 	server.use(
-		http.get("/api/v1/market/next-day-plans", () => HttpResponse.json({ data: [] })),
-		http.post("/api/v1/market/next-day-plans", async ({ request }) => {
+		http.get("/api/v1/markets/next-day-plans", () => HttpResponse.json({ data: [] })),
+		http.post("/api/v1/markets/next-day-plans", async ({ request }) => {
 			posted.push(await request.json());
 			return HttpResponse.json({ data: storedPlan }, { status: 201 });
 		}),

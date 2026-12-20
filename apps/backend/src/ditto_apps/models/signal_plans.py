@@ -189,7 +189,6 @@ class BookSignalPlanLegRequest(BaseModel):
     note: str = Field(default="", max_length=2000)
     tags: list[str] = Field(default_factory=list, max_length=16)
     signal_id: str | None = Field(default=None, min_length=1, max_length=256)
-    idempotency_key: str | None = Field(default=None, min_length=1, max_length=256)
     executed_at: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}:\d{2}$")
 
 
@@ -211,7 +210,6 @@ class UndoLastSignalPlanLegRequest(BaseModel):
     trade_date: date | None = Field(default=None, strict=False)
     settlement_date: date | None = Field(default=None, strict=False)
     note: str = Field(default="", max_length=2000)
-    idempotency_key: str | None = Field(default=None, min_length=1, max_length=256)
 
 
 class RestoredLegDraftResponse(BaseModel):

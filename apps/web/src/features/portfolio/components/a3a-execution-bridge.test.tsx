@@ -101,7 +101,7 @@ describe("Stage A3A Execution Bridge UI", () => {
 		const postedEvents: unknown[] = [];
 
 		server.use(
-			http.post("/api/v1/portfolio/accounts/manual-a/reconcile-snapshot", async () =>
+			http.post("/api/v1/portfolio/accounts/manual-a/snapshot-reconciliations", async () =>
 				HttpResponse.json({
 					data: {
 						account_id: "manual-a",
@@ -148,8 +148,9 @@ describe("Stage A3A Execution Bridge UI", () => {
 					},
 				}),
 			),
-			http.post("/api/v1/manual/accounts/manual-a/events", async ({ request }) => {
-				postedEvents.push(await request.json());
+			http.post("/api/v1/portfolio/accounts/manual-a/events", async ({ request }) => {
+				const body = (await request.json()) as Record<string, unknown>;
+				postedEvents.push({ ...body, idempotency_key: request.headers.get("Idempotency-Key") });
 				return HttpResponse.json({ data: { status: "created" } }, { status: 201 });
 			}),
 		);
@@ -386,7 +387,7 @@ describe("Stage A3A Execution Bridge UI", () => {
 		const postedEvents: unknown[] = [];
 
 		server.use(
-			http.post("/api/v1/portfolio/accounts/manual-a/reconcile-snapshot", async () =>
+			http.post("/api/v1/portfolio/accounts/manual-a/snapshot-reconciliations", async () =>
 				HttpResponse.json({
 					data: {
 						account_id: "manual-a",
@@ -437,8 +438,9 @@ describe("Stage A3A Execution Bridge UI", () => {
 					},
 				}),
 			),
-			http.post("/api/v1/manual/accounts/manual-a/events", async ({ request }) => {
-				postedEvents.push(await request.json());
+			http.post("/api/v1/portfolio/accounts/manual-a/events", async ({ request }) => {
+				const body = (await request.json()) as Record<string, unknown>;
+				postedEvents.push({ ...body, idempotency_key: request.headers.get("Idempotency-Key") });
 				return HttpResponse.json({ data: { status: "created" } }, { status: 201 });
 			}),
 		);

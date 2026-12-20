@@ -506,11 +506,11 @@ def test_today_route_390_reconciliation_and_operation_ids(
     assert all(op is not None for op in raw_ops)
     op_ids = [op for op in raw_ops if op is not None]
     assert sorted(op_ids) == [
-        "get_instrument_risk_profile",
-        "get_markets_etf_rotation",
-        "get_markets_industry_heatmap",
-        "get_markets_macro_quadrants",
-        "get_today_summary",
+        "instruments_get_risk_profile",
+        "markets_get_etf_rotation",
+        "markets_get_industry_heatmap",
+        "markets_get_macro_quadrants",
+        "today_get_summary",
     ]
     assert all(_OP_ID_PATTERN.fullmatch(op) for op in op_ids)
 
@@ -754,7 +754,7 @@ def test_markets_v2_and_risk_profile_routes(tmp_path: Path) -> None:
         assert not hasattr(markets_v2_models, "EtfRotationResponse")
 
         r_risk = client.get(
-            "/api/v1/metadata/instruments/100003/risk-profile",
+            "/api/v1/instruments/100003/risk-profile",
             params={
                 "as_of_date": "2026-06-02",
                 "phase": "POST_CLOSE",
@@ -769,7 +769,7 @@ def test_markets_v2_and_risk_profile_routes(tmp_path: Path) -> None:
             "可见股东"
         ]
 
-        r_risk_404 = client.get("/api/v1/metadata/instruments/999999/risk-profile")
+        r_risk_404 = client.get("/api/v1/instruments/999999/risk-profile")
         assert r_risk_404.status_code == 404
 
 
@@ -781,7 +781,7 @@ def test_markets_v2_and_risk_profile_routes(tmp_path: Path) -> None:
         "/api/v1/markets/macro-quadrants",
         "/api/v1/markets/industry-heatmap",
         "/api/v1/markets/etf-rotation",
-        "/api/v1/metadata/instruments/100001/risk-profile",
+        "/api/v1/instruments/100001/risk-profile",
     ],
 )
 def test_v2_routes_reject_partial_or_invalid_query_clock_with_422(

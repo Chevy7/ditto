@@ -55,8 +55,6 @@ from ditto_apps.models.paper import (
     PaperInstrumentRulesRequest,
     PaperMarketSnapshotRequest,
     PausePaperSessionRequest,
-    ReconcilePaperSessionRequest,
-    RecoverPaperSessionRequest,
 )
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
@@ -92,7 +90,6 @@ def _original[T](
 
 def _operate_body() -> OperatePaperOrderRequest:
     return OperatePaperOrderRequest(
-        idempotency_key="operate-1",
         order_id="paper-order-1",
         instrument_id=600519,
         side="buy",
@@ -107,7 +104,8 @@ def _operate_body() -> OperatePaperOrderRequest:
             source="tushare",
             source_snapshot_id="snapshot-1",
             observed_at=NOW,
-            publication_cutoff=NOW,
+            as_of_date=date(2026, 8, 31),
+            phase="PRE_OPEN",
             open=9.8,
             high=10.2,
             low=9.7,
@@ -147,14 +145,12 @@ def test_paper_request_models_accept_standard_json_wire_values() -> None:
         opened_at=NOW,
         trade_date=date(2026, 8, 31),
         initial_cash=Decimal("100000"),
-        idempotency_key="paper-account-create-1",
     )
     session = CreatePaperSessionRequest(
         session_id="paper-session-1",
         account_id="paper-account-1",
         strategy_id="strategy-1",
         trade_date=date(2026, 8, 31),
-        idempotency_key="paper-session-create-1",
     )
     execution = _operate_body()
 
@@ -181,7 +177,6 @@ def test_paper_session_body_rejects_governed_prefix_forgery(prefix: str) -> None
             account_id="paper-a",
             strategy_id=f"{prefix}momentum:v1",
             trade_date=date(2026, 9, 2),
-            idempotency_key="forgery-attempt",
         )
 
 
@@ -241,9 +236,9 @@ def test_paper_routes_complete_local_workflow(
                     opened_at=NOW,
                     trade_date=date(2026, 8, 31),
                     initial_cash=Decimal("100000"),
-                    idempotency_key="paper-account-create-1",
                 ),
                 handler=account_handler,
+                idempotency_key="paper-account-create-1",
             )
         )
         session = asyncio.run(
@@ -253,10 +248,10 @@ def test_paper_routes_complete_local_workflow(
                     account_id="paper-account-1",
                     strategy_id="strategy-1",
                     trade_date=date(2026, 8, 31),
-                    idempotency_key="paper-session-create-1",
                     start_immediately=True,
                 ),
                 handler=session_handler,
+                idempotency_key="paper-session-create-1",
             )
         )
         execution = asyncio.run(
@@ -264,6 +259,7 @@ def test_paper_routes_complete_local_workflow(
                 session_id="paper-session-1",
                 body=body,
                 process=operator,
+                idempotency_key="operate-1",
             )
         )
         replay = asyncio.run(
@@ -271,6 +267,7 @@ def test_paper_routes_complete_local_workflow(
                 session_id="paper-session-1",
                 body=body,
                 process=operator,
+                idempotency_key="operate-1",
             )
         )
         assert replay.data.status == "replayed"
@@ -282,12 +279,13 @@ def test_paper_routes_complete_local_workflow(
                     session_id="paper-session-1",
                     body=OperatePaperOrderRequest.model_validate(changed),
                     process=operator,
+                    idempotency_key="operate-1",
                 )
             )
         ledger = asyncio.run(
             _original(get_paper_account_ledger)(
                 account_id="paper-account-1",
-                as_of=date(2026, 8, 31),
+                as_of_date=date(2026, 8, 31),
                 query=AccountLedgerQuery(journal=journal),
             )
         )
@@ -300,25 +298,25 @@ def test_paper_routes_complete_local_workflow(
         reconciliation = asyncio.run(
             _original(reconcile_paper_session)(
                 session_id="paper-session-1",
-                body=ReconcilePaperSessionRequest(idempotency_key="eod-1"),
                 handler=session_handler,
+                idempotency_key="eod-1",
             )
         )
         paused = asyncio.run(
             _original(pause_paper_session)(
                 session_id="paper-session-1",
                 body=PausePaperSessionRequest(
-                    idempotency_key="pause-1",
                     reason="EOD complete",
                 ),
                 handler=session_handler,
+                idempotency_key="pause-1",
             )
         )
         recovered = asyncio.run(
             _original(recover_paper_session)(
                 session_id="paper-session-1",
-                body=RecoverPaperSessionRequest(idempotency_key="recover-1"),
                 process=operator,
+                idempotency_key="recover-1",
             )
         )
 
@@ -362,15 +360,15 @@ def test_paper_ledger_route_binds_reads_to_the_recorded_cutoff(tmp_path: Path) -
                     opened_at=NOW,
                     trade_date=date(2026, 8, 31),
                     initial_cash=Decimal("100000"),
-                    idempotency_key="paper-account-create-1",
                 ),
                 handler=account_handler,
+                idempotency_key="paper-account-create-1",
             )
         )
         bound = asyncio.run(
             _original(get_paper_account_ledger)(
                 account_id="paper-account-1",
-                as_of=date(2026, 8, 31),
+                as_of_date=date(2026, 8, 31),
                 query=AccountLedgerQuery(journal=journal),
                 recorded_through=NOW,
             )
@@ -381,7 +379,7 @@ def test_paper_ledger_route_binds_reads_to_the_recorded_cutoff(tmp_path: Path) -
             asyncio.run(
                 _original(get_paper_account_ledger)(
                     account_id="paper-account-1",
-                    as_of=date(2026, 8, 31),
+                    as_of_date=date(2026, 8, 31),
                     query=AccountLedgerQuery(journal=journal),
                     recorded_through=NOW - timedelta(minutes=1),
                 )
@@ -400,18 +398,34 @@ def _paper_openapi_schema() -> dict[str, Any]:
 def test_paper_openapi_surface_has_stable_operation_ids() -> None:
     schema = _paper_openapi_schema()
     expected = {
-        "/api/v1/paper/accounts": "paper_list_accounts",
-        "/api/v1/paper/accounts/{account_id}/ledger": "paper_get_account_ledger",
-        "/api/v1/paper/accounts/{account_id}/history": "paper_get_account_history",
-        "/api/v1/paper/accounts/{account_id}/sessions": "paper_list_account_sessions",
-        "/api/v1/paper/sessions": "paper_create_session",
-        "/api/v1/paper/sessions/{session_id}": "paper_get_session",
-        "/api/v1/paper/sessions/{session_id}/orders": "paper_operate_order",
-        "/api/v1/paper/sessions/{session_id}/pause": "paper_pause_session",
-        "/api/v1/paper/sessions/{session_id}/reconcile": "paper_reconcile_session",
-        "/api/v1/paper/sessions/{session_id}/recover": "paper_recover_session",
-        "/api/v1/paper/sessions/{session_id}/signal-suggestions": (
-            "paper_get_session_signal_suggestions"
+        "/api/v1/portfolio/paper/accounts": "portfolio_list_paper_accounts",
+        "/api/v1/portfolio/paper/accounts/{account_id}/ledger": (
+            "portfolio_get_paper_account_ledger"
+        ),
+        "/api/v1/portfolio/paper/accounts/{account_id}/history": (
+            "portfolio_get_paper_account_history"
+        ),
+        "/api/v1/portfolio/paper/accounts/{account_id}/sessions": (
+            "portfolio_list_paper_account_sessions"
+        ),
+        "/api/v1/portfolio/paper/sessions": "portfolio_create_paper_session",
+        "/api/v1/portfolio/paper/sessions/{session_id}": (
+            "portfolio_get_paper_session"
+        ),
+        "/api/v1/portfolio/paper/sessions/{session_id}/orders": (
+            "portfolio_operate_paper_order"
+        ),
+        "/api/v1/portfolio/paper/sessions/{session_id}/pause": (
+            "portfolio_pause_paper_session"
+        ),
+        "/api/v1/portfolio/paper/sessions/{session_id}/reconcile": (
+            "portfolio_reconcile_paper_session"
+        ),
+        "/api/v1/portfolio/paper/sessions/{session_id}/recover": (
+            "portfolio_recover_paper_session"
+        ),
+        "/api/v1/portfolio/paper/sessions/{session_id}/signal-suggestions": (
+            "portfolio_get_paper_session_signal_suggestions"
         ),
     }
     for path, operation_id in expected.items():
@@ -477,9 +491,9 @@ def test_paper_history_route_replays_session_bound_series(tmp_path: Path) -> Non
                     opened_at=NOW,
                     trade_date=date(2026, 8, 31),
                     initial_cash=Decimal("100"),
-                    idempotency_key="paper-history-account-1",
                 ),
                 handler=account_handler,
+                idempotency_key="paper-history-account-1",
             )
         )
         asyncio.run(
@@ -489,10 +503,10 @@ def test_paper_history_route_replays_session_bound_series(tmp_path: Path) -> Non
                     account_id="paper-history-1",
                     strategy_id="strategy-1",
                     trade_date=date(2026, 8, 31),
-                    idempotency_key="paper-history-session-1",
                     start_immediately=True,
                 ),
                 handler=session_handler,
+                idempotency_key="paper-history-session-1",
             )
         )
         _deposit(journal, "paper-history-1")
@@ -504,8 +518,8 @@ def test_paper_history_route_replays_session_bound_series(tmp_path: Path) -> Non
                     session_id="paper-history-session-1",
                     start_date=date(2026, 8, 31),
                     end_date=date(2026, 9, 1),
-                    knowledge_cutoff=datetime(2026, 9, 1, 12, 0, tzinfo=UTC),
-                    publication_cutoff=datetime(2026, 9, 1, 12, 0, tzinfo=UTC),
+                    as_of_date=date(2026, 9, 1),
+                    phase="POST_CLOSE",
                     data_version_ids=(_history_snapshot().snapshot_id,),
                     ledger_event_count=len(events),
                     ledger_hash=ledger_hash(events),
@@ -560,9 +574,9 @@ def test_paper_history_route_rejects_session_account_conflict(tmp_path: Path) ->
                         opened_at=NOW,
                         trade_date=date(2026, 8, 31),
                         initial_cash=Decimal("100"),
-                        idempotency_key=f"paper-history-account-{suffix}",
                     ),
                     handler=account_handler,
+                    idempotency_key=f"paper-history-account-{suffix}",
                 )
             )
             asyncio.run(
@@ -572,10 +586,10 @@ def test_paper_history_route_rejects_session_account_conflict(tmp_path: Path) ->
                         account_id=account_id,
                         strategy_id="strategy-1",
                         trade_date=date(2026, 8, 31),
-                        idempotency_key=f"paper-history-session-{suffix}",
                         start_immediately=True,
                     ),
                     handler=session_handler,
+                    idempotency_key=f"paper-history-session-{suffix}",
                 )
             )
         events = journal.list_events("paper-history-2")
@@ -589,8 +603,8 @@ def test_paper_history_route_rejects_session_account_conflict(tmp_path: Path) ->
                         session_id="paper-history-session-3",
                         start_date=date(2026, 8, 31),
                         end_date=date(2026, 9, 1),
-                        knowledge_cutoff=datetime(2026, 9, 1, 12, 0, tzinfo=UTC),
-                        publication_cutoff=datetime(2026, 9, 1, 12, 0, tzinfo=UTC),
+                        as_of_date=date(2026, 9, 1),
+                        phase="POST_CLOSE",
                         data_version_ids=(_history_snapshot().snapshot_id,),
                         ledger_event_count=len(events),
                         ledger_hash=ledger_hash(events),
@@ -625,9 +639,9 @@ def test_paper_history_route_maps_missing_session_to_not_found(tmp_path: Path) -
                     opened_at=NOW,
                     trade_date=date(2026, 8, 31),
                     initial_cash=Decimal("100"),
-                    idempotency_key="paper-history-account-4",
                 ),
                 handler=account_handler,
+                idempotency_key="paper-history-account-4",
             )
         )
         events = journal.list_events("paper-history-4")
@@ -639,8 +653,8 @@ def test_paper_history_route_maps_missing_session_to_not_found(tmp_path: Path) -
                         session_id="paper-history-session-never-created",
                         start_date=date(2026, 8, 31),
                         end_date=date(2026, 9, 1),
-                        knowledge_cutoff=datetime(2026, 9, 1, 12, 0, tzinfo=UTC),
-                        publication_cutoff=datetime(2026, 9, 1, 12, 0, tzinfo=UTC),
+                        as_of_date=date(2026, 9, 1),
+                        phase="POST_CLOSE",
                         data_version_ids=(_history_snapshot().snapshot_id,),
                         ledger_event_count=len(events),
                         ledger_hash=ledger_hash(events),
@@ -660,8 +674,8 @@ def test_paper_history_query_params_coerce_plain_query_strings() -> None:
             "session_id": "paper-session-1",
             "start_date": "2026-08-31",
             "end_date": "2026-09-01",
-            "knowledge_cutoff": "2026-09-01T12:00:00+08:00",
-            "publication_cutoff": "2026-09-01T12:00:00+08:00",
+            "as_of_date": "2026-09-01",
+            "phase": "POST_CLOSE",
             "data_version_ids": ["snapshot:stock_daily:1"],
             "ledger_event_count": "2",
             "ledger_hash": "account-ledger:sha256:x",
@@ -681,7 +695,9 @@ def test_paper_history_openapi_declares_the_series_contract() -> None:
     assert "ledger_revision" in properties
     assert "points" in properties
     assert "segments" in properties
-    operation = schema["paths"]["/api/v1/paper/accounts/{account_id}/history"]["get"]
+    operation = schema["paths"][
+        "/api/v1/portfolio/paper/accounts/{account_id}/history"
+    ]["get"]
     parameter_names = {parameter["name"] for parameter in operation["parameters"]}
     assert "session_id" in parameter_names
     assert "ledger_event_count" in parameter_names
@@ -733,9 +749,9 @@ def test_paper_catalog_routes_list_kind_filtered_accounts_and_sessions(
                         opened_at=NOW,
                         trade_date=opened,
                         initial_cash=Decimal("100"),
-                        idempotency_key=f"paper-catalog-{account_id}",
                     ),
                     handler=account_handler,
+                    idempotency_key=f"paper-catalog-{account_id}",
                 )
             )
         for day, suffix in ((date(2026, 8, 31), "a"), (date(2026, 9, 1), "b")):
@@ -746,10 +762,10 @@ def test_paper_catalog_routes_list_kind_filtered_accounts_and_sessions(
                         account_id="paper-catalog-1",
                         strategy_id="strategy-catalog",
                         trade_date=day,
-                        idempotency_key=f"paper-catalog-session-{suffix}",
                         start_immediately=True,
                     ),
                     handler=session_handler,
+                    idempotency_key=f"paper-catalog-session-{suffix}",
                 )
             )
         accounts = asyncio.run(

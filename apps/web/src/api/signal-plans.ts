@@ -52,12 +52,17 @@ export const signalPlanKeys = {
 export type UpsertSignalPlanInput = Omit<UpsertSignalPlanRequest, "status"> & {
 	readonly status?: UpsertSignalPlanRequest["status"] | undefined;
 };
+export type DeleteReceipt = components["schemas"]["DeleteReceipt"];
+
 export type BookSignalPlanLegInput = Omit<BookSignalPlanLegRequest, "fees" | "tax" | "note"> & {
 	readonly fees?: BookSignalPlanLegRequest["fees"] | undefined;
 	readonly tax?: BookSignalPlanLegRequest["tax"] | undefined;
 	readonly note?: BookSignalPlanLegRequest["note"] | undefined;
+	readonly idempotency_key?: string | undefined;
 };
-export type UndoLastSignalPlanLegInput = Partial<UndoLastSignalPlanLegRequest>;
+export type UndoLastSignalPlanLegInput = Partial<UndoLastSignalPlanLegRequest> & {
+	readonly idempotency_key?: string | undefined;
+};
 export type BatchSimulateInput = Omit<BatchSimulateRequest, "max_industry_weight" | "single_risk_1r_budget_rate"> & {
 	readonly max_industry_weight?: number | undefined;
 	readonly single_risk_1r_budget_rate?: number | undefined;
@@ -139,9 +144,13 @@ export async function bookSignalPlanLeg(
 	planId: string,
 	body?: BookSignalPlanLegInput,
 ): Promise<BookSignalPlanLegResponse> {
+	const { idempotency_key: idempotencyKey, ...rest } = body ?? {};
 	return apiClient.post("/api/v1/portfolio/signal-plans/{plan_id}/book", {
-		params: { path: { plan_id: planId } },
-		body: body ? ({ fees: 0, tax: 0, note: "", ...body } as BookSignalPlanLegRequest) : null,
+		params: {
+			path: { plan_id: planId },
+			...(idempotencyKey ? { header: { "Idempotency-Key": idempotencyKey } } : {}),
+		},
+		body: body ? ({ fees: 0, tax: 0, note: "", ...rest } as BookSignalPlanLegRequest) : null,
 	});
 }
 
@@ -149,9 +158,13 @@ export async function undoLastSignalPlanLeg(
 	planId: string,
 	body?: UndoLastSignalPlanLegInput,
 ): Promise<UndoLastSignalPlanLegResponse> {
+	const { idempotency_key: idempotencyKey, ...rest } = body ?? {};
 	return apiClient.post("/api/v1/portfolio/signal-plans/{plan_id}/undo-last-leg", {
-		params: { path: { plan_id: planId } },
-		body: body ? ({ actor: "trader", note: "", ...body } as UndoLastSignalPlanLegRequest) : null,
+		params: {
+			path: { plan_id: planId },
+			...(idempotencyKey ? { header: { "Idempotency-Key": idempotencyKey } } : {}),
+		},
+		body: body ? ({ actor: "trader", note: "", ...rest } as UndoLastSignalPlanLegRequest) : null,
 	});
 }
 
@@ -167,7 +180,7 @@ export async function unvetoSignalPlan(planId: string): Promise<SignalPlanDetail
 	});
 }
 
-export async function deleteSignalPlan(planId: string): Promise<boolean> {
+export async function deleteSignalPlan(planId: string): Promise<DeleteReceipt> {
 	return apiClient.delete("/api/v1/portfolio/signal-plans/{plan_id}", {
 		params: { path: { plan_id: planId } },
 	});
@@ -180,7 +193,7 @@ export async function batchSimulateSignals(body: BatchSimulateInput): Promise<Ba
 }
 
 export async function previewSignalVeto(body: VetoPreviewInput): Promise<VetoPreviewResponse> {
-	return apiClient.post("/api/v1/portfolio/signals/veto-preview", {
+	return apiClient.post("/api/v1/portfolio/signals/veto/preview", {
 		body: { max_industry_weight: 0.3, single_risk_1r_budget_rate: 0.01, ...body } as VetoPreviewRequest,
 	});
 }

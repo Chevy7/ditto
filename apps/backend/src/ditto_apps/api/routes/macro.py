@@ -22,7 +22,7 @@ from ditto_apps.models.macro import (
     to_indicator_list,
 )
 
-router = APIRouter(prefix="/macro", tags=["macro"])
+router = APIRouter(prefix="/markets/macro", tags=["markets"])
 
 
 class _ExperimentalKwargs(TypedDict, total=False):
@@ -70,7 +70,7 @@ def _list_indicators(
 @router.post(
     "/indicators",
     response_model=APIResponse[list[Indicator]],
-    operation_id="macro_post_indicators",
+    operation_id="markets_query_macro_indicators",
 )
 @inject
 async def post_indicators(
@@ -108,7 +108,7 @@ async def post_indicators(
 @router.get(
     "/indicators/metadata",
     response_model=APIResponse[list[Indicator]],
-    operation_id="macro_get_indicators_metadata",
+    operation_id="markets_get_macro_indicators_metadata",
 )
 @inject
 async def get_indicators_metadata(

@@ -24,7 +24,7 @@ describe("ManualAccountWorkspace Stage N4 — ALL_MANUAL Consolidated Read-Only 
 	it("shows '全部实盘合并 (ALL_MANUAL)' option in Manual account selector and invokes onAccountSelected('ALL_MANUAL')", async () => {
 		const onAccountSelected = vi.fn();
 		server.use(
-			http.get("/api/v1/manual/accounts", () =>
+			http.get("/api/v1/portfolio/accounts", () =>
 				HttpResponse.json({
 					data: {
 						accounts: [
@@ -65,7 +65,7 @@ describe("ManualAccountWorkspace Stage N4 — ALL_MANUAL Consolidated Read-Only 
 		const seenLedgerUrls: string[] = [];
 		const seenRiskUrls: string[] = [];
 		server.use(
-			http.get("/api/v1/manual/accounts/:accountId/ledger", ({ request }) => {
+			http.get("/api/v1/portfolio/accounts/:accountId/ledger", ({ request }) => {
 				seenLedgerUrls.push(request.url);
 				return HttpResponse.json({
 					data: {
@@ -228,7 +228,7 @@ describe("ManualAccountWorkspace Stage N4 — ALL_MANUAL Consolidated Read-Only 
 		expect(industryCard).toHaveTextContent("33.4%");
 
 		// Ledger request used consolidated_manual=true
-		expect(seenLedgerUrls[0]).toContain("/api/v1/manual/accounts/ALL_MANUAL/ledger");
+		expect(seenLedgerUrls[0]).toContain("/api/v1/portfolio/accounts/ALL_MANUAL/ledger");
 		expect(seenLedgerUrls[0]).toContain("consolidated_manual=true");
 		expect(seenRiskUrls[0]).toContain("consolidated_manual=true");
 

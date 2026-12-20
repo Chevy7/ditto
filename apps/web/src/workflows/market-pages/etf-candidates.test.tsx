@@ -17,10 +17,10 @@ function wrapper() {
 it("selects a real ETF entity and exposes asynchronous NAV and missing evidence", async () => {
 	const user = userEvent.setup();
 	server.use(
-		http.get("/api/v1/metadata/etf-reference-snapshots", () =>
+		http.get("/api/v1/markets/etf-reference-snapshots", () =>
 			HttpResponse.json({ data: ["snapshot:recorded:etf:one"] }),
 		),
-		http.get("/api/v1/metadata/etf-candidates", ({ request }) => {
+		http.get("/api/v1/markets/etf-candidates", ({ request }) => {
 			const exposure = new URL(request.url).searchParams.get("exposure");
 			const price = {
 				value: 1.2,

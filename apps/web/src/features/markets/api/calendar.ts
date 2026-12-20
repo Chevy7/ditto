@@ -7,7 +7,7 @@ export type CalendarPlanProgressResponse = components["schemas"]["CalendarPlanPr
 export type CalendarCustomEventResponse = components["schemas"]["CalendarCustomEventResponse"];
 export type CreateCalendarCustomEventRequest = components["schemas"]["CreateCalendarCustomEventRequest"];
 export type UpdateCalendarCustomEventRequest = components["schemas"]["UpdateCalendarCustomEventRequest"];
-export type DeleteCalendarCustomEventResponse = components["schemas"]["DeleteCalendarCustomEventResponse"];
+export type DeleteReceipt = components["schemas"]["DeleteReceipt"];
 
 export interface FetchMarketsCalendarParams {
 	readonly startDate: string;
@@ -60,7 +60,7 @@ export async function updateCalendarCustomEvent(
 	});
 }
 
-export async function deleteCalendarCustomEvent(eventId: string): Promise<DeleteCalendarCustomEventResponse> {
+export async function deleteCalendarCustomEvent(eventId: string): Promise<DeleteReceipt> {
 	return apiClient.delete("/api/v1/markets/calendar/events/{event_id}", {
 		params: { path: { event_id: eventId } },
 	});

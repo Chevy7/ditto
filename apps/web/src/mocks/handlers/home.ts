@@ -11,7 +11,7 @@ import {
 	mockRecentSignals,
 } from "../fixtures/home";
 
-export const closeReadinessHandler = http.get("/api/v1/ingestion/close-readiness", ({ request }) =>
+export const closeReadinessHandler = http.get("/api/v1/system/close-readiness", ({ request }) =>
 	HttpResponse.json({
 		data: {
 			trade_date: new URL(request.url).searchParams.get("trade_date") ?? "2026-07-02",

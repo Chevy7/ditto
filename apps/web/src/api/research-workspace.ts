@@ -29,7 +29,7 @@ export type PrivateResearchNoteResponse = components["schemas"]["PrivateResearch
 export type PrivateResearchNoteListResponse = components["schemas"]["PrivateResearchNoteListResponse"];
 export type CreatePrivateNoteRequest = components["schemas"]["CreatePrivateNoteRequest"];
 export type UpdatePrivateNoteRequest = components["schemas"]["UpdatePrivateNoteRequest"];
-export type DeleteResearchResourceResponse = components["schemas"]["DeleteResearchResourceResponse"];
+export type DeleteResearchResourceResponse = components["schemas"]["DeleteReceipt"];
 
 const MONTH_QUERY_PATTERN = /^(?:(\d{4})|(\d{2}))-(0[1-9]|1[0-2])$/u;
 

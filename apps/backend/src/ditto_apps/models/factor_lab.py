@@ -541,12 +541,3 @@ class ExternalAlphaSignalResponse(BaseModel):
     checksum_sha256: str
     registered_at: str
     updated_at: str
-
-
-class DeleteResearchItemResponse(BaseModel):
-    """Deletion receipt for custom factor or external signal registration."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    deleted: bool
-    item_id: str

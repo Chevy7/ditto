@@ -13,8 +13,8 @@ const FALLBACK_IDENTITY: ModelHistoryIdentity = {
 	start_date: "",
 	end_date: "",
 	initial_capital: "0",
-	knowledge_cutoff: "",
-	publication_cutoff: "",
+	as_of_date: null,
+	phase: "POST_CLOSE",
 	data_version_ids: [],
 };
 
@@ -137,8 +137,8 @@ export function ModelHistoryPanel({ strategyId, asOf }: { readonly strategyId: s
 								start_date: startDate,
 								end_date: endDate,
 								initial_capital: capital.toFixed(2),
-								knowledge_cutoff: cutoff,
-								publication_cutoff: cutoff,
+								as_of_date: cutoff.slice(0, 10) || endDate,
+								phase: "POST_CLOSE",
 								data_version_ids: dataVersionIds,
 								...(artifactIds.length > 0 ? { artifact_ids: artifactIds } : {}),
 							});

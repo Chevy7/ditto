@@ -53,4 +53,7 @@ async def list_research_factors(
 ) -> APIResponse[list[FactorDescriptorResponse]]:
     """列出受控核心因子目录(governed catalog order)."""
     factors = await run_blocking(facade.list_factors)
-    return APIResponse(data=[_to_factor_response(factor) for factor in factors])
+    return APIResponse(
+        data=[_to_factor_response(factor) for factor in factors],
+        read_semantics="latest_available",
+    )

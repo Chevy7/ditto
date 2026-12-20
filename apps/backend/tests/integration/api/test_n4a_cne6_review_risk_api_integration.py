@@ -312,7 +312,7 @@ def n4a_client(
 def _seed_manual_n4a_account(client: TestClient, days: list[date]) -> None:
     assert (
         client.post(
-            "/api/v1/manual/accounts",
+            "/api/v1/portfolio/accounts",
             json={
                 "account_id": "manual-n4a",
                 "name": "Manual N4A",
@@ -323,12 +323,12 @@ def _seed_manual_n4a_account(client: TestClient, days: list[date]) -> None:
     )
     assert (
         client.post(
-            "/api/v1/manual/accounts/manual-n4a/events",
+            "/api/v1/portfolio/accounts/manual-n4a/events",
+            headers={"Idempotency-Key": "n4a-open"},
             json={
                 "event_type": "opening_cash",
                 "trade_date": days[30].isoformat(),
                 "settlement_date": days[30].isoformat(),
-                "idempotency_key": "n4a-open",
                 "actor": "tester",
                 "gross_amount": "1500000",
                 "net_cash": "1500000",
@@ -341,12 +341,12 @@ def _seed_manual_n4a_account(client: TestClient, days: list[date]) -> None:
     ):
         gross = float(qty) * float(price)
         r_buy = client.post(
-            "/api/v1/manual/accounts/manual-n4a/events",
+            "/api/v1/portfolio/accounts/manual-n4a/events",
+            headers={"Idempotency-Key": f"n4a-buy-{idx}"},
             json={
                 "event_type": "buy",
                 "trade_date": days[30].isoformat(),
                 "settlement_date": days[31].isoformat(),
-                "idempotency_key": f"n4a-buy-{idx}",
                 "actor": "tester",
                 "instrument_id": iid,
                 "quantity": qty,
@@ -424,7 +424,7 @@ def test_n4a_review_style_and_risk_scenario_recompute_asgi(
 
     # 1. Review Cockpit 6-style Carino Attribution closure
     r_cockpit = client.get(
-        "/api/v1/portfolio/review/cockpit",
+        "/api/v1/portfolio/reviews/cockpit",
         params={
             "account_id": "manual-n4a",
             "start_date": days[40].isoformat(),

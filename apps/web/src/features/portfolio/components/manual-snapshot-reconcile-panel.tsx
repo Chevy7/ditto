@@ -65,7 +65,8 @@ export function ManualSnapshotReconcilePanel({
 				return;
 			}
 			const report = await reconcileManualAccountSnapshot(accountId, {
-				as_of: asOf,
+				as_of_date: asOf,
+				phase: "POST_CLOSE",
 				broker_cash: brokerCash.trim() || "0",
 				broker_positions: [],
 				snapshot_text: snapshotText.trim() || null,

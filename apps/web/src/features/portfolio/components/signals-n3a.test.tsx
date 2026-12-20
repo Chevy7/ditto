@@ -225,7 +225,7 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 					},
 				}),
 			),
-			http.get("/api/v1/manual/accounts/:accountId/ledger", ({ params }) =>
+			http.get("/api/v1/portfolio/accounts/:accountId/ledger", ({ params }) =>
 				HttpResponse.json({
 					data: {
 						snapshot: {

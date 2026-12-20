@@ -270,7 +270,7 @@ describe("ordinary versioned backtest submission", () => {
 		const user = userEvent.setup();
 		const requests: { key: string | null; body: unknown }[] = [];
 		server.use(
-			http.get("/api/v1/strategies/v3/specs", () =>
+			http.get("/api/v1/strategies", () =>
 				HttpResponse.json({
 					data: {
 						strategies: [

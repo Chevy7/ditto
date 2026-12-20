@@ -37,15 +37,15 @@ describe("useIndicatorSeries QueryClock PIT truncation", () => {
 	it("sends clamped end_date in historical QueryClock mode and disables queries when clamped end < start", async () => {
 		const capturedEndDates: string[] = [];
 		server.use(
-			http.post("/api/v1/market/indicator-series", async ({ request }) => {
-				const body = (await request.json()) as { end_date: string };
-				capturedEndDates.push(body.end_date);
+			http.get("/api/v1/instruments/:id/indicator-series", ({ request }) => {
+				const endDate = new URL(request.url).searchParams.get("end_date") ?? "";
+				capturedEndDates.push(endDate);
 				return HttpResponse.json({
 					data: {
 						instrument_id: 1000001,
 						adjustment: "none",
 						registry_version: "technical-indicator-registry.v1",
-						trade_dates: [body.end_date],
+						trade_dates: [endDate],
 						series: [{ name: "ma_5", window: 5, values: [100.0] }],
 					},
 				});

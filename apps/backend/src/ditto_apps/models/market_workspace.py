@@ -14,8 +14,6 @@ from ditto_apps.models.system_ops import QueryClockBoundaryResponse
 __all__ = [
     "BatchUpsertWatchlistRequest",
     "CreateObservationRequest",
-    "DeleteObservationResponse",
-    "DeleteWatchlistItemResponse",
     "DualContextCandidateResponse",
     "DualContextPlanProgressResponse",
     "DualContextTemporalTriadResponse",
@@ -141,15 +139,6 @@ class ImportLegacyWatchlistResponse(BaseModel):
     items: tuple[WatchlistItemResponse, ...]
 
 
-class DeleteWatchlistItemResponse(BaseModel):
-    """Confirmation payload after deleting a watchlist item."""
-
-    model_config = _RESPONSE_CONFIG
-
-    instrument_id: int
-    deleted: bool
-
-
 class CreateObservationRequest(BaseModel):
     """Create an independent dual-temporal instrument observation."""
 
@@ -185,15 +174,6 @@ class InstrumentObservationListResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
     observations: tuple[InstrumentObservationResponse, ...]
-
-
-class DeleteObservationResponse(BaseModel):
-    """Confirmation payload after deleting an observation."""
-
-    model_config = _RESPONSE_CONFIG
-
-    observation_id: str
-    deleted: bool
 
 
 class DualContextTemporalTriadResponse(BaseModel):
