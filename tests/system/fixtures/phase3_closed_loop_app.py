@@ -288,7 +288,7 @@ def _seed_lake(
                 {
                     "instrument_id": iid,
                     "trade_date": td,
-                    "ts_code": ts_code,
+                    "ticker": ts_code,
                     "board": board,
                     "open": op,
                     "high": hi,
@@ -314,33 +314,35 @@ def _seed_lake(
                 {
                     "instrument_id": iid,
                     "trade_date": td,
-                    "ts_code": ts_code,
+                    "ticker": ts_code,
                     "pe": round(10.0 + stock_idx * 2.5, 2),
                     "pe_ttm": round(10.0 + stock_idx * 2.5, 2),
                     "pb": round(1.2 + stock_idx * 0.3, 2),
                     "ps": round(1.8 + stock_idx * 0.2, 2),
                     "ps_ttm": round(1.8 + stock_idx * 0.2, 2),
-                    "dv_ratio": 0.025,
-                    "dv_ttm": 0.025,
-                    "total_mv": circ_mv * 1.05,
-                    "circ_mv": circ_mv,
-                    "free_share": circ_mv / max(cl, 1.0),
-                    "turnover_rate_f": round(0.015 + (stock_idx % 4) * 0.005, 4),
+                    "dividend_yield": 0.025,
+                    "dividend_yield_ttm": 0.025,
+                    "total_market_cap": circ_mv * 1.05,
+                    "float_market_cap": circ_mv,
+                    "free_float_shares": circ_mv / max(cl, 1.0),
+                    "free_float_turnover_rate": round(
+                        0.015 + (stock_idx % 4) * 0.005, 4
+                    ),
                     "volume_ratio": 1.15,
                 }
             )
             pre_close = cl
 
-    writer.write_partition("equity_daily", pl.DataFrame(eq_rows), partition_key="2026")
+    writer.write_partition("eq_bars_daily", pl.DataFrame(eq_rows), partition_key="2026")
     writer.write_partition(
-        "equity_daily_basic", pl.DataFrame(basic_rows), partition_key="2026"
+        "eq_valuation_daily", pl.DataFrame(basic_rows), partition_key="2026"
     )
     writer.write_partition(
-        "ref_industry_member",
+        "ref_industry_membership_intervals",
         pl.DataFrame(
             {
                 "instrument_id": [s[0] for s in _STOCKS],
-                "ts_code": [s[1] for s in _STOCKS],
+                "ticker": [s[1] for s in _STOCKS],
                 "industry_code": [_IND_CODE[s[6]] for s in _STOCKS],
                 "industry_name": [s[6] for s in _STOCKS],
                 "effective_from": [date(2020, 1, 1)] * len(_STOCKS),
@@ -365,68 +367,73 @@ def _seed_lake(
                 "pre_close": idx_prev,
                 "volume": 1.2e8,
                 "amount": 3.0e11,
-                "pct_change": round((idx_close - idx_prev) / idx_prev, 6),
+                "change_rate": round((idx_close - idx_prev) / idx_prev, 6),
             }
         )
         idx_prev = idx_close
-    writer.write_partition("index_daily", pl.DataFrame(idx_rows), partition_key="2026")
+    writer.write_partition(
+        "idx_bars_daily", pl.DataFrame(idx_rows), partition_key="2026"
+    )
     # Seed ready minefield tables with aged benign rows so strict readiness guard passes
     # without excluding any active test stocks in the 30-day window.
     aged_date = date(2025, 1, 15)
     writer.write_partition(
-        "smart_share_float",
+        "corp_share_unlock_events",
         pl.DataFrame(
             {
                 "instrument_id": [_STOCKS[0][0]],
-                "ts_code": [_STOCKS[0][1]],
+                "ticker": [_STOCKS[0][1]],
                 "ann_date": [aged_date],
-                "float_date": [date(2025, 2, 1)],
-                "float_share": [100_000.0],
-                "float_ratio": [0.001],
+                "unlock_date": [date(2025, 2, 1)],
+                "unlock_shares": [100_000.0],
+                "unlock_share_ratio": [0.001],
                 "holder_name": ["历史解禁样本"],
                 "share_type": ["首发原股东限售股份"],
             }
         ),
     )
     writer.write_partition(
-        "smart_holder_trade",
+        "corp_insider_trade_events",
         pl.DataFrame(
             {
                 "instrument_id": [_STOCKS[0][0]],
-                "ts_code": [_STOCKS[0][1]],
+                "ticker": [_STOCKS[0][1]],
                 "ann_date": [aged_date],
                 "holder_name": ["历史增持样本"],
                 "holder_type": ["C"],
-                "in_de": ["IN"],
-                "change_vol": [50_000.0],
+                "trade_direction": ["increase"],
+                "change_shares": [50_000.0],
                 "change_ratio": [0.001],
-                "after_share": [1_000_000.0],
-                "after_ratio": [0.05],
+                "post_trade_shares": [1_000_000.0],
+                "post_trade_holding_ratio": [0.05],
                 "avg_price": [10.0],
-                "total_share": [20_000_000.0],
+                "total_shares": [20_000_000.0],
                 "begin_date": [aged_date],
                 "close_date": [aged_date],
             }
         ),
     )
     writer.write_partition(
-        "equity_earnings_events",
+        "fin_earnings_events",
         pl.DataFrame(
             {
                 "instrument_id": [_STOCKS[0][0]],
-                "ts_code": [_STOCKS[0][1]],
+                "ticker": [_STOCKS[0][1]],
                 "event_type": ["forecast"],
-                "end_date": [date(2024, 12, 31)],
+                "period_end_date": [date(2024, 12, 31)],
                 "ann_date": [aged_date],
-                "p_change_min": [0.15],
-                "p_change_max": [0.25],
+                "net_profit_yoy_min": [0.15],
+                "net_profit_yoy_max": [0.25],
                 "net_profit_min": [5e8],
                 "net_profit_max": [6e8],
-                "revenue": [None],
-                "n_income": [None],
+                "total_revenue": [None],
+                "net_profit_parent": [None],
                 "summary": ["历史预增样本"],
             },
-            schema_overrides={"revenue": pl.Float64, "n_income": pl.Float64},
+            schema_overrides={
+                "total_revenue": pl.Float64,
+                "net_profit_parent": pl.Float64,
+            },
         ),
     )
 

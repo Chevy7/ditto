@@ -1037,3 +1037,13 @@ def test_empty_initialized_catalog_is_idempotent_noop(tmp_path: Path) -> None:
     StateControlStore(tmp_path)
     report = execute_lake_schema_migration(tmp_path, min_free_bytes=1024)
     assert report.status == "NOOP_ALREADY_MIGRATED"
+    serialized = report.to_dict()
+    assert serialized["status"] == "NOOP_ALREADY_MIGRATED"
+
+    # Low free disk space preflight fails closed with LakeSchemaMigrationSpaceError
+    from ditto_application.processes.ingestion.lake_schema_migration import (
+        LakeSchemaMigrationSpaceError,
+    )
+
+    with pytest.raises(LakeSchemaMigrationSpaceError, match="Insufficient free disk"):
+        dry_run_lake_schema_migration(tmp_path, min_free_bytes=10**18)
