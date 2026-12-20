@@ -1726,3 +1726,89 @@ def test_edge_branches_corporate_events_schemas_writer_and_fetchers(
         "smart_pledge_margin", clock=QueryClock.pre_open(date(2026, 6, 15))
     )
     assert other_vis["record_type"].to_list() == ["other_event"]
+
+
+@pytest.mark.unit
+def test_smart_limit_list_drops_suspended_zero_close_placeholder_rows(
+    tmp_path: Path,
+) -> None:
+    """Live sign-off regression: limit_list_d zero-close ghost rows are dropped."""
+    from ditto_data.services._lake_v2_fetchers import fetch_smart_limit_list_dates
+
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="603959.SH",
+                ticker="603959",
+                name="百利科技",
+                asset_class="stock",
+                exchange="SSE",
+                board="main",
+                list_date=date(2016, 5, 17),
+            ),
+            InstrumentMasterRow(
+                instrument_id=102,
+                ts_code="600519.SH",
+                ticker="600519",
+                name="贵州茅台",
+                asset_class="stock",
+                exchange="SSE",
+                board="main",
+                list_date=date(2001, 8, 27),
+            ),
+        ]
+    )
+
+    class _MixedClient:
+        def query(self, api_name: str, **_params: object) -> pl.DataFrame:
+            assert api_name == "limit_list_d"
+            return pl.DataFrame(
+                {
+                    "ts_code": ["603959.SH", "600519.SH"],
+                    "trade_date": ["20260427", "20260427"],
+                    "limit": ["D", "U"],
+                    "close": [0.0, 1500.0],
+                    "pct_chg": [-100.0, 10.0],
+                    "amount": [0.0, 5_000_000.0],
+                    "limit_amount": [0.0, None],
+                    "fd_amount": [0.0, 1_000_000.0],
+                    "first_time": [None, "093000"],
+                    "last_time": ["0", "145900"],
+                    "open_times": [0, 0],
+                    "up_stat": [None, "1/1"],
+                    "limit_times": [1, 1],
+                    "turnover_ratio": [0.0, 2.5],
+                }
+            )
+
+    res = fetch_smart_limit_list_dates(
+        client=cast("TushareClient", _MixedClient()),
+        control_store=store,
+        trade_dates=(date(2026, 4, 27),),
+    )
+    assert res.height == 1
+    assert res["ts_code"].to_list() == ["600519.SH"]
+    gate = LakeDQGateService(control_store=store)
+    outcome = gate.evaluate("smart_limit_list", res)
+    assert outcome.status == "ready"
+
+    class _OnlyGhostClient:
+        def query(self, api_name: str, **_params: object) -> pl.DataFrame:
+            assert api_name == "limit_list_d"
+            return pl.DataFrame(
+                {
+                    "ts_code": ["603959.SH"],
+                    "trade_date": ["20260427"],
+                    "limit": ["D"],
+                    "close": [0.0],
+                }
+            )
+
+    empty_res = fetch_smart_limit_list_dates(
+        client=cast("TushareClient", _OnlyGhostClient()),
+        control_store=store,
+        trade_dates=(date(2026, 4, 27),),
+    )
+    assert empty_res.is_empty()

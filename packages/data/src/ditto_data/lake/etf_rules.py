@@ -130,9 +130,6 @@ _TWENTY_PCT_INDEX_PREFIXES = (
     "000685",
     "000698",
     "931643",
-    "931695",
-    "931775",
-    "931782",
 )
 _OVERSEAS_INDEX_PUBLISHERS = (
     "标普",

@@ -512,11 +512,14 @@ class MacroFredAdapter(BaseFredAdapter):
             if indicator.need_pit:
                 must_sync = code not in existing_codes
                 if not must_sync:
-                    new_vintages = self._client.get_series_vintage_dates(
+                    # FRED /series/vintagedates returns HTTP 500 Internal Server Error
+                    # on quarterly/monthly series when ``realtime_start`` matches zero
+                    # vintages. Fetch the compact full vintage list (~100-800 dates)
+                    # and filter ``>= probe_start`` locally instead.
+                    all_vintages = self._client.get_series_vintage_dates(
                         indicator.series_id,
-                        realtime_start=probe_start,
                     )
-                    must_sync = bool(new_vintages)
+                    must_sync = any(v >= probe_start for v in all_vintages)
                 if not must_sync:
                     continue
                 full_df = self.fetch_alfred_vintages(

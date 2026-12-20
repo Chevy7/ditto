@@ -3122,7 +3122,7 @@ def fetch_smart_limit_list_dates(
     cleaned = with_limit.filter(valid_mask)
     if cleaned.is_empty():
         return empty_lake_frame("smart_limit_list")
-    return cleaned.select(
+    projected = cleaned.select(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
         pl.col("ts_code").cast(pl.String),
@@ -3142,7 +3142,22 @@ def fetch_smart_limit_list_dates(
         if "limit_times" in cleaned.columns
         else pl.lit(None, dtype=pl.Int64).alias("limit_times"),
         _opt_float(cleaned, "turnover_ratio", 0.01).alias("turnover_ratio"),
-    ).unique(subset=["instrument_id", "trade_date", "limit_type"], keep="last")
+    )
+    # Tushare ``limit_list_d`` occasionally emits suspended-day placeholder rows
+    # with ``close == 0.0`` and ``amount == 0.0``; drop non-positive closes.
+    positive_close = pl.col("close").is_not_null() & (pl.col("close") > 0.0)
+    ghost_count = projected.filter(~positive_close).height
+    if ghost_count > 0:
+        _LOGGER.info(
+            "Dropping %d smart_limit_list suspended placeholder row(s) with close <= 0",
+            ghost_count,
+        )
+    filtered = projected.filter(positive_close)
+    if filtered.is_empty():
+        return empty_lake_frame("smart_limit_list")
+    return filtered.unique(
+        subset=["instrument_id", "trade_date", "limit_type"], keep="last"
+    )
 
 
 def _weekly_snapshot_dates(

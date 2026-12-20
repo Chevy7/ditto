@@ -500,6 +500,33 @@ def test_fred_60_indicators_decimal_rate_vintagedates_and_h15_h41_h10_nfci_pit(
     assert nfci_fri.height == 1
     assert nfci_fri["value"].item() == pytest.approx(-0.42)
 
+    # Regression (local-214 live sign-off): incremental PIT vintage probe must omit
+    # realtime_start so FRED /series/vintagedates does not HTTP 500 on empty windows,
+    # and must filter ``>= probe_start`` locally instead.
+    stub.vintage_calls.clear()
+    stub.obs_calls.clear()
+    existing_only_unrate = synced.filter(pl.col("indicator_code") == "US_UNRATE")
+    adapter.sync_alfred_incremental(
+        ["US_UNRATE"],
+        existing_frame=existing_only_unrate,
+        target_date=date(2026, 5, 15),
+        last_sync_date=date(2026, 5, 10),
+    )
+    assert stub.vintage_calls == [{"series_id": "UNRATE", "realtime_start": None}]
+    # Vintage 2026-05-08 < probe_start 2026-05-10 -> filtered locally, 0 obs fetches
+    assert stub.obs_calls == []
+
+    stub.vintage_calls.clear()
+    adapter.sync_alfred_incremental(
+        ["US_UNRATE"],
+        existing_frame=existing_only_unrate,
+        target_date=date(2026, 5, 15),
+        last_sync_date=date(2026, 5, 1),
+    )
+    assert stub.vintage_calls == [{"series_id": "UNRATE", "realtime_start": None}]
+    # Vintage 2026-05-08 >= probe_start 2026-05-01 -> triggers full PIT sync
+    assert len(stub.obs_calls) == 1
+
 
 @pytest.mark.pit
 def test_etf_lagged_premium_excludes_same_day_nav_available_date_and_atomic_replace(

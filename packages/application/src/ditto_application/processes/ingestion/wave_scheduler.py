@@ -26,7 +26,11 @@ from ditto_data.lake.writer import (
     LakeWriteOptions,
     LakeWriteReceipt,
 )
-from ditto_data.quality.lake_dq_gate import LakeDQGateError, LakeDQGateService
+from ditto_data.quality.lake_dq_gate import (
+    LakeDQEvaluationOptions,
+    LakeDQGateError,
+    LakeDQGateService,
+)
 from ditto_data.state.control_store import (
     DQAnomalyInput,
     IngestionRunInput,
@@ -1051,7 +1055,10 @@ class DataLakeWaveScheduler:
                     prior_frame=prior_frame,
                     dividend_ex_dates=div_ex_dates,
                     target_date=target_date,
-                    source_degraded_reason=payload.degraded_reason,
+                    options=LakeDQEvaluationOptions(
+                        source_degraded_reason=payload.degraded_reason,
+                        incremental_merge=payload.merge_existing,
+                    ),
                 )
                 wm_status: Literal["ready", "degraded"] = (
                     "degraded" if gate_outcome.status == "degraded" else "ready"
