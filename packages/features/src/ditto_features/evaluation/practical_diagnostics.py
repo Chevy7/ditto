@@ -551,13 +551,14 @@ def _compute_latest_cross_section(
 
     def _row_to_entry(row: dict[str, object]) -> CrossSectionEntry:
         close_val = row.get("adj_close", row.get("close"))
-        circ_mv_val = row.get("circ_mv")
-        pct_val = row.get("pct_change")
+        circ_mv_val = row.get("float_market_cap", row.get("circ_mv"))
+        pct_val = row.get("change_rate", row.get("pct_change"))
         raw_iid = row["instrument_id"]
+        code_val = row.get("ticker") or row.get("ts_code")
         return CrossSectionEntry(
             instrument_id=int(raw_iid) if isinstance(raw_iid, int | float) else 0,
-            ts_code=str(row.get("ts_code") or row["instrument_id"]),
-            name=str(row.get("name") or row.get("ts_code") or row["instrument_id"]),
+            ts_code=str(code_val or row["instrument_id"]),
+            name=str(row.get("name") or code_val or row["instrument_id"]),
             industry=str(row.get("industry") or "未分类"),
             factor_value=_safe_float(row.get(factor_col)),
             close=_safe_float(close_val) if close_val is not None else None,
@@ -611,10 +612,15 @@ def _compute_latest_cross_section(
 
     # Market-cap quintile deviations: Top-K vs universe
     mcap_deviations: list[DeviationBarItem] = []
-    if "circ_mv" in latest.columns:
+    mv_col = (
+        "float_market_cap"
+        if "float_market_cap" in latest.columns
+        else ("circ_mv" if "circ_mv" in latest.columns else None)
+    )
+    if mv_col is not None:
         mcap_valid = latest.filter(
-            pl.col("circ_mv").cast(pl.Float64, strict=False).is_finite()
-            & (pl.col("circ_mv") > 0)
+            pl.col(mv_col).cast(pl.Float64, strict=False).is_finite()
+            & (pl.col(mv_col) > 0)
         )
         if mcap_valid.height >= _MCAP_BUCKETS:
             bucket_labels = ["微盘", "小盘", "中盘", "中大盘", "大盘"]
@@ -622,7 +628,7 @@ def _compute_latest_cross_section(
             mcap_bucketed = mcap_valid.with_columns(
                 (
                     (
-                        (pl.col("circ_mv").rank(method="average") - 1.0)
+                        (pl.col(mv_col).rank(method="average") - 1.0)
                         * 5.0
                         / float(mcap_n)
                     )

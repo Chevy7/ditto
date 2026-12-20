@@ -79,7 +79,7 @@ def _build_track2_equity_rows(
             eq_rows.append(
                 {
                     "instrument_id": i,
-                    "ts_code": f"60000{i}.SH",
+                    "ticker": f"60000{i}.SH",
                     "board": "main",
                     "trade_date": d,
                     "open": open_p,
@@ -92,7 +92,6 @@ def _build_track2_equity_rows(
                     "adj_factor": 1.0,
                     "adj_status": "OK",
                     "limit_rule": "10pct",
-                    "pct_chg": (close / pre_close - 1.0) * 100.0,
                     "up_limit": up_limit,
                     "down_limit": down_limit,
                     "is_suspended": is_susp,
@@ -100,11 +99,6 @@ def _build_track2_equity_rows(
                     "is_limit_up": close >= up_limit - 1e-6,
                     "is_limit_down": close <= down_limit + 1e-6,
                     "is_one_word_limit": is_ow,
-                    "circ_mv": 5_000_000_000.0 * i,
-                    "total_mv": 6_000_000_000.0 * i,
-                    "pe_ttm": 10.0 + i * 3.0,
-                    "pb": 2.0,
-                    "turnover_rate": 1.5,
                     "source": "test",
                 }
             )
@@ -112,18 +106,18 @@ def _build_track2_equity_rows(
                 {
                     "instrument_id": i,
                     "trade_date": d,
-                    "ts_code": f"60000{i}.SH",
+                    "ticker": f"60000{i}.SH",
                     "pe": 10.0 + i * 3.0,
                     "pe_ttm": 10.0 + i * 3.0,
                     "pb": 2.0,
                     "ps": 1.5,
                     "ps_ttm": 1.5,
-                    "dv_ratio": 1.0,
-                    "dv_ttm": 1.0,
-                    "total_mv": 6_000_000_000.0 * i,
-                    "circ_mv": 5_000_000_000.0 * i,
-                    "free_share": 100_000_000.0,
-                    "turnover_rate_f": 1.5,
+                    "dividend_yield": 1.0,
+                    "dividend_yield_ttm": 1.0,
+                    "total_market_cap": 6_000_000_000.0 * i,
+                    "float_market_cap": 5_000_000_000.0 * i,
+                    "free_float_shares": 100_000_000.0,
+                    "free_float_turnover_rate": 1.5,
                     "volume_ratio": 1.0,
                 }
             )
@@ -131,7 +125,7 @@ def _build_track2_equity_rows(
         ind_rows.append(
             {
                 "instrument_id": i,
-                "ts_code": f"60000{i}.SH",
+                "ticker": f"60000{i}.SH",
                 "industry_code": "SW_TECH" if i <= 3 else "SW_FIN",
                 "industry_name": "电子" if i <= 3 else "银行",
                 "effective_from": date(2020, 1, 1),
@@ -181,34 +175,33 @@ def _seed_track2_lake(
     eq_rows, basic_rows, ind_rows = _build_track2_equity_rows(
         days, mutate_after_idx=mutate_after_idx
     )
-    writer.write_partition("equity_daily", pl.DataFrame(eq_rows), partition_key="2025")
+    writer.write_partition("eq_bars_daily", pl.DataFrame(eq_rows), partition_key="2025")
     writer.write_partition(
-        "equity_daily_basic", pl.DataFrame(basic_rows), partition_key="2025"
+        "eq_valuation_daily", pl.DataFrame(basic_rows), partition_key="2025"
     )
     writer.write_partition(
-        "ref_industry_member", pl.DataFrame(ind_rows), partition_key="all"
+        "ref_industry_membership_intervals", pl.DataFrame(ind_rows), partition_key="all"
     )
     # Cash dividend on Stock 4 (top-3 eligible, held through days[17])
     div_df = pl.DataFrame(
         [
             {
                 "instrument_id": 4,
-                "ts_code": "600004.SH",
+                "ticker": "600004.SH",
                 "ann_date": days[8],
                 "imp_ann_date": days[8],
                 "record_date": days[15],
                 "ex_date": days[16],
                 "pay_date": days[18],
-                "cash_div": 0.5,
-                "cash_div_tax": 0.5,
-                "stk_div": 0.0,
-                "stk_bo_rate": 0.0,
-                "stk_co_rate": 0.0,
-                "div_proc": "实施",
+                "cash_div_per_share_pretax": 0.5,
+                "stock_div_per_share": 0.0,
+                "bonus_share_ratio": 0.0,
+                "transfer_share_ratio": 0.0,
+                "stage": "实施",
             }
         ]
     )
-    writer.write_partition("ref_dividend", div_df, partition_key="all")
+    writer.write_partition("corp_dividend_events", div_df, partition_key="all")
     return days
 
 

@@ -280,13 +280,13 @@ def _build_test_harness(
     )
     writer = LakePartitionWriter(lake_root=state_root / "lake", control_store=store)
     writer.write_partition(
-        "equity_daily",
+        "eq_bars_daily",
         pl.DataFrame(
             [
                 {
                     "instrument_id": 101,
                     "trade_date": date(2026, 12, 10),
-                    "ts_code": "000001.SZ",
+                    "ticker": "000001.SZ",
                     "board": "main",
                     "open": 9.9,
                     "high": 10.2,
@@ -310,7 +310,7 @@ def _build_test_harness(
                 {
                     "instrument_id": 101,
                     "trade_date": date(2026, 12, 11),
-                    "ts_code": "000001.SZ",
+                    "ticker": "000001.SZ",
                     "board": "main",
                     "open": 10.1,
                     "high": 10.5,

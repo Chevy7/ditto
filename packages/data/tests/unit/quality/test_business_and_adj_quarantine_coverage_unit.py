@@ -403,6 +403,6 @@ class TestAdjQuarantineEdgeCases:
             refetch_instrument=_refetch,
             control_store=store,
         )
-        recorded = store.list_dq_anomalies(dataset_key="equity_daily")
+        recorded = store.list_dq_anomalies(dataset_key="eq_bars_daily")
         assert len(recorded) == 1
         assert recorded[0].ts_code == "920627.BJ"

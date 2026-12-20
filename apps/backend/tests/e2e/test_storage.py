@@ -53,7 +53,7 @@ class TestStorage:
         )
         assert receipt.row_count == expected_rows
 
-        actual_count = e2e_lake.reader.read_dataset("equity_daily").height
+        actual_count = e2e_lake.reader.read_dataset("eq_bars_daily").height
         assert actual_count == expected_rows, (
             f"读取行数不匹配: 期望 {expected_rows}, 实际 {actual_count}"
         )
@@ -69,14 +69,14 @@ class TestStorage:
         clock = QueryClock.post_close(date(2024, 1, 10))
 
         df_by_id = e2e_lake.query.query(
-            "equity_daily", clock=clock, instrument_ids=[1000001]
+            "eq_bars_daily", clock=clock, instrument_ids=[1000001]
         )
         assert df_by_id.height == 3, (
             f"按 instrument_id 查询结果不正确: 期望 3, 实际 {df_by_id.height}"
         )
 
         df_by_date = e2e_lake.query.query(
-            "equity_daily",
+            "eq_bars_daily",
             clock=clock,
             start_date=date(2024, 1, 2),
             end_date=date(2024, 1, 3),
@@ -86,7 +86,7 @@ class TestStorage:
         )
 
         df_combined = e2e_lake.query.query(
-            "equity_daily",
+            "eq_bars_daily",
             clock=clock,
             instrument_ids=[1000001],
             start_date=date(2024, 1, 3),
@@ -97,7 +97,7 @@ class TestStorage:
         )
 
         df_empty = e2e_lake.query.query(
-            "equity_daily", clock=clock, instrument_ids=[9999999]
+            "eq_bars_daily", clock=clock, instrument_ids=[9999999]
         )
         assert df_empty.height == 0, (
             f"查询不存在的 ID 应返回空结果: 实际 {df_empty.height}"
@@ -127,7 +127,7 @@ class TestStorage:
             f"相同数据重复写入应无修改: 实际修改 {second_receipt.rows_modified}"
         )
 
-        total_count = e2e_lake.reader.read_dataset("equity_daily").height
+        total_count = e2e_lake.reader.read_dataset("eq_bars_daily").height
         assert total_count == expected_rows, (
             f"总记录数应保持不变: 期望 {expected_rows}, 实际 {total_count}"
         )
@@ -183,7 +183,7 @@ class TestStorage:
         write_e2e_equity_bars(lake.writer, df_2024, year=2024)
 
         df_range = lake.query.query(
-            "equity_daily",
+            "eq_bars_daily",
             clock=QueryClock.post_close(date(2024, 1, 10)),
             start_date=date(2023, 12, 28),
             end_date=date(2024, 1, 4),
@@ -213,7 +213,7 @@ class TestStorage:
                 e2e_lake.writer, ticker_df, year=2024, merge_existing=True
             )
 
-        stored = e2e_lake.reader.read_dataset("equity_daily")
+        stored = e2e_lake.reader.read_dataset("eq_bars_daily")
         expected_total = len(tickers) * records_per_ticker
         assert stored.height == expected_total, (
             f"总记录数不正确: 期望 {expected_total}, 实际 {stored.height}"
@@ -238,7 +238,7 @@ class TestStorage:
         """S2-06: 原子写入失败回滚与恢复验证."""
         valid_df = sample_bars_df.slice(0, 2)
         write_e2e_equity_bars(e2e_lake.writer, valid_df, year=2024)
-        initial_count = e2e_lake.reader.read_dataset("equity_daily").height
+        initial_count = e2e_lake.reader.read_dataset("eq_bars_daily").height
 
         def mock_replace_with_failure(*_args, **_kwargs):
             raise OSError("模拟磁盘写入失败")
@@ -254,7 +254,7 @@ class TestStorage:
                     e2e_lake.writer, new_df, year=2024, merge_existing=True
                 )
 
-        final_count = e2e_lake.reader.read_dataset("equity_daily").height
+        final_count = e2e_lake.reader.read_dataset("eq_bars_daily").height
         assert final_count == initial_count, (
             f"写入失败后数据不应改变: 期望 {initial_count}, 实际 {final_count}"
         )
@@ -265,7 +265,7 @@ class TestStorage:
         assert receipt.rows_added == 1, (
             f"恢复后写入应成功: 实际新增 {receipt.rows_added}"
         )
-        recovered_count = e2e_lake.reader.read_dataset("equity_daily").height
+        recovered_count = e2e_lake.reader.read_dataset("eq_bars_daily").height
         assert recovered_count == initial_count + 1, (
             f"恢复后数据应增加 1 条: 期望 {initial_count + 1}, 实际 {recovered_count}"
         )

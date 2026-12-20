@@ -259,7 +259,7 @@ def _build_fixture_rows(
             eq_rows.append(
                 {
                     "instrument_id": i,
-                    "ts_code": f"60000{i}.SH",
+                    "ticker": f"60000{i}.SH",
                     "board": "main",
                     "trade_date": d,
                     "open": open_p,
@@ -272,7 +272,6 @@ def _build_fixture_rows(
                     "adj_factor": 1.0,
                     "adj_status": "OK",
                     "limit_rule": "10pct",
-                    "pct_chg": (close / pre_close - 1.0) * 100.0,
                     "up_limit": up_limit,
                     "down_limit": down_limit,
                     "is_suspended": False,
@@ -280,11 +279,6 @@ def _build_fixture_rows(
                     "is_limit_up": False,
                     "is_limit_down": False,
                     "is_one_word_limit": False,
-                    "circ_mv": 5_000_000_000.0 * i,
-                    "total_mv": 6_000_000_000.0 * i,
-                    "pe_ttm": 15.0,
-                    "pb": 2.0,
-                    "turnover_rate": 1.5,
                     "source": "test",
                 }
             )
@@ -292,18 +286,18 @@ def _build_fixture_rows(
                 {
                     "instrument_id": i,
                     "trade_date": d,
-                    "ts_code": f"60000{i}.SH",
+                    "ticker": f"60000{i}.SH",
                     "pe": 15.0,
                     "pe_ttm": 15.0,
                     "pb": 2.0,
                     "ps": 1.5,
                     "ps_ttm": 1.5,
-                    "dv_ratio": 1.0,
-                    "dv_ttm": 1.0,
-                    "total_mv": 6_000_000_000.0 * i,
-                    "circ_mv": 5_000_000_000.0 * i,
-                    "free_share": 100_000_000.0,
-                    "turnover_rate_f": 1.5,
+                    "dividend_yield": 0.01,
+                    "dividend_yield_ttm": 0.01,
+                    "total_market_cap": 6_000_000_000.0 * i,
+                    "float_market_cap": 5_000_000_000.0 * i,
+                    "free_float_shares": 100_000_000.0,
+                    "free_float_turnover_rate": 0.015,
                     "volume_ratio": 1.0,
                 }
             )
@@ -311,7 +305,7 @@ def _build_fixture_rows(
         ind_rows.append(
             {
                 "instrument_id": i,
-                "ts_code": f"60000{i}.SH",
+                "ticker": f"60000{i}.SH",
                 "industry_code": "SW_ELEC" if i <= 3 else "SW_BANK",
                 "industry_name": "电子" if i <= 3 else "银行",
                 "effective_from": date(2020, 1, 1),
@@ -333,7 +327,7 @@ def _build_fixture_rows(
         etf_rows.append(
             {
                 "instrument_id": _DEF_ETF_ID,
-                "ts_code": "511010.SH",
+                "ticker": "511010.SH",
                 "trade_date": d,
                 "open": o,
                 "high": round(max(o, c) * 1.001, 3),
@@ -342,10 +336,10 @@ def _build_fixture_rows(
                 "pre_close": pre_c,
                 "volume": 5_000_000.0,
                 "amount": round(c * 5_000_000.0, 2),
-                "fund_adj": 1.0,
+                "adj_factor": 1.0,
                 "adj_status": "OK",
                 "etf_category": "bond",
-                "limit_pct": 0.10,
+                "price_limit_rate": 0.10,
                 "settlement_cycle": 0,
                 "unit_nav": c,
                 "accum_nav": c,
@@ -353,7 +347,7 @@ def _build_fixture_rows(
                 "nav_premium_rate": 0.0,
                 "lagged_premium_rate": 0.0,
                 "nav_available_date": d,
-                "fund_share": 1_000_000.0,
+                "fund_shares": 1_000_000.0,
                 "share_change_1d": 0.0,
                 "est_net_flow_cny": 0.0,
                 "share_as_of_date": d - timedelta(days=1),
@@ -426,14 +420,16 @@ def _seed_cross_asset_lake(
     eq_rows, basic_rows, ind_rows, etf_rows = _build_fixture_rows(
         days, mode=mode, mutate_after_date=mutate_after_date
     )
-    writer.write_partition("equity_daily", pl.DataFrame(eq_rows), partition_key="2025")
+    writer.write_partition("eq_bars_daily", pl.DataFrame(eq_rows), partition_key="2025")
     writer.write_partition(
-        "equity_daily_basic", pl.DataFrame(basic_rows), partition_key="2025"
+        "eq_valuation_daily", pl.DataFrame(basic_rows), partition_key="2025"
     )
     writer.write_partition(
-        "ref_industry_member", pl.DataFrame(ind_rows), partition_key="all"
+        "ref_industry_membership_intervals", pl.DataFrame(ind_rows), partition_key="all"
     )
-    writer.write_partition("etf_daily", pl.DataFrame(etf_rows), partition_key="2025")
+    writer.write_partition(
+        "etf_bars_nav_daily", pl.DataFrame(etf_rows), partition_key="2025"
+    )
 
     panel_builder = FactorPanelBuilder(lake_query=lake_query, control_store=store)
     dual_speed = DualSpeedBacktestService(
@@ -881,7 +877,7 @@ def test_track2_2_to_1_split_does_not_corrupt_vol_or_trigger_fake_trailing_stop(
         # prices and doubles adj_factor so adj_close stays identical!
         split_day = fx.days[25]
         raw_eq = fx.lake_query.query(
-            "equity_daily",
+            "eq_bars_daily",
             clock=QueryClock.post_close(fx.days[-1]),
             start_date=fx.days[0],
             end_date=fx.days[-1],
@@ -908,7 +904,7 @@ def test_track2_2_to_1_split_does_not_corrupt_vol_or_trigger_fake_trailing_stop(
         writer = LakePartitionWriter(lake_root=root / "lake", control_store=fx.store)
         for yr in sorted({d.year for d in fx.days}):
             yr_df = eq_df.filter(pl.col("trade_date").dt.year() == yr)
-            writer.write_partition("equity_daily", yr_df, partition_key=str(yr))
+            writer.write_partition("eq_bars_daily", yr_df, partition_key=str(yr))
         return fx
 
     fx_plain = _seed_split_lake(tmp_path / "plain", with_split=False)
@@ -978,7 +974,7 @@ def test_etf_fund_adj_applied_in_load_adjusted_close_series(tmp_path: Path) -> N
     try:
         d1, d2, d3 = fx.days[5], fx.days[6], fx.days[7]
         raw_etf = fx.lake_query.query(
-            "etf_daily",
+            "etf_bars_nav_daily",
             clock=QueryClock.post_close(fx.days[-1]),
             start_date=fx.days[0],
             end_date=fx.days[-1],
@@ -988,16 +984,16 @@ def test_etf_fund_adj_applied_in_load_adjusted_close_series(tmp_path: Path) -> N
             if row["trade_date"] == d1:
                 row["open"] = row["high"] = row["low"] = row["close"] = 4.0
                 row["pre_close"] = 4.0
-                row["fund_adj"] = 1.0
+                row["adj_factor"] = 1.0
             elif row["trade_date"] in {d2, d3}:
                 row["open"] = row["high"] = row["low"] = row["close"] = 2.0
                 row["pre_close"] = 2.0
-                row["fund_adj"] = 2.0
+                row["adj_factor"] = 2.0
         etf_df = pl.DataFrame(rows, schema=raw_etf.schema)
         writer = LakePartitionWriter(
             lake_root=tmp_path / "lake", control_store=fx.store
         )
-        writer.write_partition("etf_daily", etf_df, partition_key=str(d1.year))
+        writer.write_partition("etf_bars_nav_daily", etf_df, partition_key=str(d1.year))
 
         series = load_adjusted_close_series(
             fx.lake_query,
@@ -1024,7 +1020,7 @@ def test_adjusted_close_series_leaves_out_a_bar_without_a_usable_factor(
     try:
         d1, d2, d3 = fx.days[5], fx.days[6], fx.days[7]
         raw_etf = fx.lake_query.query(
-            "etf_daily",
+            "etf_bars_nav_daily",
             clock=QueryClock.post_close(fx.days[-1]),
             start_date=fx.days[0],
             end_date=fx.days[-1],
@@ -1034,19 +1030,19 @@ def test_adjusted_close_series_leaves_out_a_bar_without_a_usable_factor(
             if row["trade_date"] == d1:
                 row["open"] = row["high"] = row["low"] = row["close"] = 4.0
                 row["pre_close"] = 4.0
-                row["fund_adj"] = 1.0
+                row["adj_factor"] = 1.0
             elif row["trade_date"] in {d2, d3}:
                 row["open"] = row["high"] = row["low"] = row["close"] = 2.0
                 row["pre_close"] = 2.0
-                row["fund_adj"] = 2.0
+                row["adj_factor"] = 2.0
             if row["trade_date"] == d2:
                 # A suspended valuation the supplier gave no factor for.
-                row["fund_adj"] = None
+                row["adj_factor"] = None
         writer = LakePartitionWriter(
             lake_root=tmp_path / "lake", control_store=fx.store
         )
         writer.write_partition(
-            "etf_daily",
+            "etf_bars_nav_daily",
             pl.DataFrame(rows, schema=raw_etf.schema),
             partition_key=str(d1.year),
         )

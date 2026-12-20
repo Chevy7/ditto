@@ -277,7 +277,7 @@ class WatchlistQuotesQueryService:
         frames: list[pl.DataFrame] = []
         for ac, ac_ids in ids_by_asset_class.items():
             if ac in {"stock", "etf"}:
-                dataset_key = "etf_daily" if ac == "etf" else "equity_daily"
+                dataset_key = "etf_bars_nav_daily" if ac == "etf" else "eq_bars_daily"
                 resolved_clock = self._lake_market.resolve_clock(
                     dataset_key,
                     clock=clock,
@@ -299,14 +299,14 @@ class WatchlistQuotesQueryService:
                     frames.append(df.select(["instrument_id", "trade_date", "close"]))
             elif ac == "index" and index_code_to_id:
                 resolved_clock = self._lake_market.resolve_clock(
-                    "index_daily",
+                    "idx_bars_daily",
                     clock=clock,
                     as_of_date=end_date,
                 )
                 if resolved_clock is None:
                     continue
                 idx_df = self._lake_market.query_dataset(
-                    "index_daily",
+                    "idx_bars_daily",
                     clock=resolved_clock,
                     end=end_date,
                 )

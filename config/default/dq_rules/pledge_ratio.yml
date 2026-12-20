@@ -19,14 +19,9 @@ technical:
       total_shares: float
     message: "字段类型不匹配"
 
-# 业务类: 业务规则（Lake v2: smart_pledge_margin 真实列名，写入时警告但不阻断）
+# 业务类: 业务规则（Lake v2: corp_equity_pledge_weekly 真实列名，写入时警告但不阻断）
 business:
   - rule: expression
     name: pledge_ratio_range
     expr: "pledge_ratio >= 0 AND pledge_ratio <= 1"
     message: "质押比例应在 [0, 1] 范围内"
-
-  - rule: expression
-    name: valid_record_type
-    expr: "record_type IN ('margin', 'pledge', 'margin_eligible')"
-    message: "record_type 必须为 margin/pledge/margin_eligible 之一"

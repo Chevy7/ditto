@@ -232,7 +232,7 @@ class BacktestHistoricalCoverageQuery:
         lake_market = self._lake_market
         if lake_market is None:
             raise AppQueryError("backtest historical coverage source is not configured")
-        dataset_key = "equity_daily"
+        dataset_key = "eq_bars_daily"
         wm = lake_market.control_store.get_watermark(dataset_key)
         min_cal, max_cal = lake_market.control_store.calendar_bounds()
         if (

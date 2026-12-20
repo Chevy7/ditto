@@ -218,7 +218,7 @@ def project_historical_universe_from_lake(
             }
         )
 
-    dataset_key = "etf_daily" if asset_class == "etf" else "equity_daily"
+    dataset_key = "etf_bars_nav_daily" if asset_class == "etf" else "eq_bars_daily"
     bars = lake_query.query(dataset_key, clock=validated_clock)
     if bars.is_empty():
         status = pl.DataFrame(
@@ -240,7 +240,9 @@ def project_historical_universe_from_lake(
 
     membership: pl.DataFrame | None = None
     if index_id is not None:
-        weights = lake_query.query("index_weights", clock=validated_clock)
+        weights = lake_query.query(
+            "idx_constituent_weights_monthly", clock=validated_clock
+        )
         if not weights.is_empty():
             weights_for_idx = weights.filter(pl.col("index_code") == index_id)
             if not weights_for_idx.is_empty():

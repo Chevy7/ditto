@@ -27,24 +27,26 @@ def read_index_weight_observations(
     Read PIT-visible index weight observations for one index.
 
     ``LakeQueryService`` enforces ``PRE_OPEN(next_trading_day(obs_date))``
-    visibility for ``index_weights``.
+    visibility for ``idx_constituent_weights_monthly``.
     """
     frame = lake_market.query_dataset(
-        "index_weights",
+        "idx_constituent_weights_monthly",
         clock=clock,
         start=start,
         end=clock.as_of_date,
     )
     if frame.is_empty():
         return frame.with_columns(
-            pl.lit(lake_market.version_id("index_weights")).alias("data_version_id")
+            pl.lit(lake_market.version_id("idx_constituent_weights_monthly")).alias(
+                "data_version_id"
+            )
         )
     filtered = frame.filter(pl.col("index_code") == index_id)
-    version_id = lake_market.version_id("index_weights")
+    version_id = lake_market.version_id("idx_constituent_weights_monthly")
     return filtered.with_columns(
         pl.col("index_code").alias("index_id"),
         pl.col("obs_date").alias("trade_date"),
-        pl.col("ts_code").alias("source_ticker"),
+        pl.col("ticker").alias("source_ticker"),
         pl.lit(version_id).alias("data_version_id"),
     )
 
@@ -68,7 +70,11 @@ def visible_index_weight_basket(
         unbound = latest.filter(pl.col("instrument_id").is_null())
         # Cash A-share registry excludes Shanghai B shares, which remain in SSE weights.
         if allow_external_sse_members:
-            ticker_col = "ts_code" if "ts_code" in unbound.columns else "source_ticker"
+            ticker_col = (
+                "ticker"
+                if "ticker" in unbound.columns
+                else ("ts_code" if "ts_code" in unbound.columns else "source_ticker")
+            )
             if ticker_col in unbound.columns:
                 unbound = unbound.filter(
                     ~(

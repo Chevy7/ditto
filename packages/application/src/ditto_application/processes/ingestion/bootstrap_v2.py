@@ -140,7 +140,7 @@ class DataLakeBootstrapV2:
         skipped = 0
         eff_start_year = (
             max(2007, start_year - 2)
-            if dataset_key == "equity_financial_raw"
+            if dataset_key == "fin_statements_pit"
             else start_year
         )
         for year in range(eff_start_year, end_year + 1):

@@ -42,31 +42,40 @@ def test_capital_store_margin_and_pledge_sorted_newest_first(tmp_path: Path) -> 
         if is_open and date(2026, 10, 19) <= d <= date(2026, 11, 3)
     ]
     pledge_days = [date(2026, 10, 9), date(2026, 10, 16), date(2026, 10, 23)]
-    frame = pl.DataFrame(
+    margin_frame = pl.DataFrame(
         {
-            "instrument_id": [1] * (len(margin_days) + len(pledge_days)),
-            "trade_date": margin_days + pledge_days,
-            "ts_code": ["000001.SZ"] * (len(margin_days) + len(pledge_days)),
-            "record_type": ["margin"] * len(margin_days)
-            + ["pledge"] * len(pledge_days),
-            "margin_buy_balance": [1e8 + float(i) for i in range(len(margin_days))]
-            + [None] * len(pledge_days),
-            "short_sell_balance": [None] * (len(margin_days) + len(pledge_days)),
-            "margin_buy_amount": [None] * (len(margin_days) + len(pledge_days)),
-            "short_sell_volume": [None] * (len(margin_days) + len(pledge_days)),
-            "pledge_ratio": [None] * len(margin_days) + [5.0, 6.5, 8.2],
-            "total_shares": [None] * len(margin_days) + [1000.0] * len(pledge_days),
+            "instrument_id": [1] * len(margin_days),
+            "trade_date": margin_days,
+            "ticker": ["000001.SZ"] * len(margin_days),
+            "margin_buy_balance": [1e8 + float(i) for i in range(len(margin_days))],
+            "short_sell_balance": [None] * len(margin_days),
+            "margin_buy_amount": [None] * len(margin_days),
+            "short_sell_volume": [None] * len(margin_days),
         },
         schema_overrides={
             "margin_buy_balance": pl.Float64,
             "short_sell_balance": pl.Float64,
             "margin_buy_amount": pl.Float64,
             "short_sell_volume": pl.Float64,
+        },
+    )
+    pledge_frame = pl.DataFrame(
+        {
+            "instrument_id": [1] * len(pledge_days),
+            "trade_date": pledge_days,
+            "ticker": ["000001.SZ"] * len(pledge_days),
+            "pledge_ratio": [0.050, 0.065, 0.082],
+            "total_shares": [1000.0] * len(pledge_days),
+        },
+        schema_overrides={
             "pledge_ratio": pl.Float64,
             "total_shares": pl.Float64,
         },
     )
-    writer.write_partition("smart_pledge_margin", frame, partition_key="2026")
+    writer.write_partition("eq_margin_daily", margin_frame, partition_key="2026")
+    writer.write_partition(
+        "corp_equity_pledge_weekly", pledge_frame, partition_key="2026"
+    )
 
     capital_store = CapitalStore(lake_query=query_svc, control_store=store)
     clock = QueryClock.post_close(date(2026, 11, 6))
@@ -92,4 +101,4 @@ def test_capital_store_margin_and_pledge_sorted_newest_first(tmp_path: Path) -> 
         date(2026, 10, 16),
         date(2026, 10, 9),
     ]
-    assert pledge_df.head(1)["pledge_ratio"].item() == pytest.approx(8.2)
+    assert pledge_df.head(1)["pledge_ratio"].item() == pytest.approx(0.082)

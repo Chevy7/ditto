@@ -20,11 +20,11 @@ from ditto_data.services._lake_v2_extended_fetchers import (
     fetch_equity_financial_raw_window,
 )
 from ditto_data.services._lake_v2_fetchers import (
+    fetch_corp_equity_pledge_weekly_dates,
     fetch_equity_daily_dates,
     fetch_equity_financial_raw_year,
     fetch_ref_dividend_range,
     fetch_smart_industry_flow_dates,
-    fetch_smart_pledge_margin_dates,
     fetch_smart_share_float_range,
 )
 from ditto_data.sources.bond.cn_bond_yield import (
@@ -230,12 +230,12 @@ def test_local209_bse_alias_sync_normalizes_old_codes_and_flags_unmapped(
         since=date(2025, 5, 10),
     )
     assert sorted(
-        zip(df["instrument_id"].to_list(), df["ts_code"].to_list(), strict=True)
+        zip(df["instrument_id"].to_list(), df["ticker"].to_list(), strict=True)
     ) == [
         (101, "920799.BJ"),
         (102, "833874.BJ"),
     ]
-    anomalies = store.list_dq_anomalies(dataset_key="ref_dividend", limit=10)
+    anomalies = store.list_dq_anomalies(dataset_key="corp_dividend_events", limit=10)
     assert len(anomalies) == 1
     assert anomalies[0].rule_code == "UNMAPPED_TS_CODE_DROPPED"
     assert "609999.SH" in anomalies[0].reason
@@ -326,11 +326,11 @@ def test_probe_fixes_share_float_ann_date_report_type_1_and_fanout(
     raw_fin = pl.DataFrame(
         {
             "instrument_id": [1, 1, 1],
-            "ts_code": ["000001.SZ"] * 3,
+            "ticker": ["000001.SZ"] * 3,
             "statement_type": ["income"] * 3,
-            "end_date": [date(2025, 3, 31)] * 3,
+            "period_end_date": [date(2025, 3, 31)] * 3,
             "ann_date": [date(2025, 4, 20)] * 3,
-            "f_ann_date": [date(2025, 4, 20)] * 3,
+            "first_ann_date": [date(2025, 4, 20)] * 3,
             "report_type": [1, 2, 6],
             "update_flag": [1, 1, 1],
             "revenue": [1000.0, 250.0, 50.0],
@@ -340,14 +340,14 @@ def test_probe_fixes_share_float_ann_date_report_type_1_and_fanout(
     assert dedup.frame.height == 1
     assert dedup.frame["revenue"].to_list() == [1000.0]
 
-    # 4. smart_industry_flow & pledge_stat fan out via query_each.
+    # 4. idx_ths_sector_moneyflow_daily & pledge_stat fan out via query_each.
     fan_client = _StubClient(lambda _api, _p: pl.DataFrame())
     fetch_smart_industry_flow_dates(
         settings=DataSourceSettings(tushare_token="tok"),
         client=cast(TushareClient, fan_client),
         trade_dates=(date(2026, 6, 1), date(2026, 6, 2)),
     )
-    fetch_smart_pledge_margin_dates(
+    fetch_corp_equity_pledge_weekly_dates(
         client=cast(TushareClient, fan_client),
         control_store=store,
         trade_dates=(date(2026, 6, 1), date(2026, 6, 2)),
@@ -371,16 +371,18 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
 ) -> None:
     """PR-2: available_from clamping, Wave 4 3-day etf_daily, and B24 macro_cn_macro."""
     # available_from prevents pre-inception bootstrap fetches.
-    assert LAKE_DATASET_SPECS["smart_industry_flow"].available_from == date(2024, 9, 11)
-    assert LAKE_DATASET_SPECS["equity_cyq_perf"].available_from == date(2018, 1, 2)
+    assert LAKE_DATASET_SPECS["idx_ths_sector_moneyflow_daily"].available_from == date(
+        2024, 9, 11
+    )
+    assert LAKE_DATASET_SPECS["eq_chip_dist_daily"].available_from == date(2018, 1, 2)
     assert (
         lake_v2_runtime._clamped_bootstrap_range(
-            "smart_industry_flow", date(2015, 1, 1), date(2024, 9, 10)
+            "idx_ths_sector_moneyflow_daily", date(2015, 1, 1), date(2024, 9, 10)
         )
         is None
     )
     assert lake_v2_runtime._clamped_bootstrap_range(
-        "smart_industry_flow", date(2024, 1, 1), date(2025, 12, 31)
+        "idx_ths_sector_moneyflow_daily", date(2024, 1, 1), date(2025, 12, 31)
     ) == (date(2024, 9, 11), date(2025, 12, 31))
 
     # Wave 4 etf_daily re-reads previous 3 trading days.
@@ -408,7 +410,7 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
         control_store=store,
         source_settings=DataSourceSettings(tushare_token="tok"),
     )
-    w4["etf_daily"](date(2026, 6, 10))
+    w4["etf_bars_nav_daily"](date(2026, 6, 10))
     assert seen_dates == [(date(2026, 6, 5), date(2026, 6, 8), date(2026, 6, 9))]
 
     # B24: empty lake first evening -> optional_skip instead of crashing Wave 1.
@@ -447,10 +449,11 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
         cn_bond_provider=cast(CnBondYieldProvider, bond),
         lake_reader=reader,
     )
-    batch_empty = handlers["macro_cn_macro"](date(2026, 6, 10))
+    batch_empty = handlers["macro_cn_indicators_pit"](date(2026, 6, 10))
     assert batch_empty.optional_skip is True
     assert (
-        batch_empty.degraded_reason == "macro_cn_macro_empty_lake_curve_not_published"
+        batch_empty.degraded_reason
+        == "macro_cn_indicators_pit_empty_lake_curve_not_published"
     )
 
     # Spec (c)3: Wave 3 override does NOT skip on empty lake (fails closed).
@@ -459,11 +462,11 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
         lake_reader=reader,
     )
     with pytest.raises(EmptyLakeBondCurveUnavailableError):
-        w3["macro_cn_macro"](date(2026, 6, 10))
+        w3["macro_cn_indicators_pit"](date(2026, 6, 10))
 
     # Once lake has a prior partition, prior_frame IS passed to cn_bond_provider.fetch!
     writer.write_partition(
-        "macro_cn_macro",
+        "macro_cn_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": ["CN_YIELD_10Y"],
@@ -477,7 +480,7 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
         ),
         partition_key="all",
     )
-    batch_prior = handlers["macro_cn_macro"](date(2026, 6, 10))
+    batch_prior = handlers["macro_cn_indicators_pit"](date(2026, 6, 10))
     assert batch_prior.optional_skip is False
     assert bond.saw_prior == [False, False, True]
 
@@ -561,7 +564,7 @@ def test_correctness_ref_dividend_window_ignores_older_historical_refetch(
         IngestionRunInput(
             run_id="daily-2026",
             wave="wave2",
-            dataset_key="ref_dividend",
+            dataset_key="corp_dividend_events",
             source="tushare",
             target_date=date(2026, 6, 15),
             status="success",
@@ -575,7 +578,7 @@ def test_correctness_ref_dividend_window_ignores_older_historical_refetch(
         IngestionRunInput(
             run_id="backfill-2020",
             wave="wave2",
-            dataset_key="ref_dividend",
+            dataset_key="corp_dividend_events",
             source="tushare",
             target_date=date(2020, 6, 1),
             status="success",

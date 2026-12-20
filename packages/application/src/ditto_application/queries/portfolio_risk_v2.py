@@ -1098,7 +1098,7 @@ class PortfolioRiskOverviewQueryService:
     ) -> dict[date, float]:
         clock = QueryClock.post_close(as_of_date)
         idx_df = self._lake_query.query(
-            "index_daily",
+            "idx_bars_daily",
             clock=clock,
             start_date=shift_date_clamped(as_of_date, -lookback_cal_days),
             end_date=as_of_date,

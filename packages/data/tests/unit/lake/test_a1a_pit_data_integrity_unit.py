@@ -23,9 +23,10 @@ from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.services._lake_v2_fetchers import (
     _attach_pit_names,
     _price_limit_rule_expr,
+    fetch_corp_equity_pledge_weekly_dates,
+    fetch_eq_margin_daily_dates,
     fetch_etf_daily_dates,
     fetch_ref_industry_member,
-    fetch_smart_pledge_margin_dates,
 )
 from ditto_data.services.lake_v2_runtime import (
     _build_bootstrap_dispatch,
@@ -85,21 +86,21 @@ def test_financial_restatement_later_ann_date_does_not_leak_into_prior_pit(
     raw = pl.DataFrame(
         {
             "instrument_id": [1, 1],
-            "ts_code": ["000001.SZ", "000001.SZ"],
-            "end_date": [date(2023, 12, 31), date(2023, 12, 31)],
-            "f_ann_date": [date(2024, 4, 22), date(2024, 4, 22)],
+            "ticker": ["000001.SZ", "000001.SZ"],
+            "period_end_date": [date(2023, 12, 31), date(2023, 12, 31)],
+            "first_ann_date": [date(2024, 4, 22), date(2024, 4, 22)],
             "ann_date": [date(2024, 4, 22), date(2025, 4, 10)],
             "statement_type": ["income", "income"],
             "report_type": [1, 1],
             "update_flag": [0, 1],
             "total_revenue": [1000.0, 9999.0],
-            "operate_profit": [200.0, 1999.0],
-            "n_income": [100.0, 999.0],
+            "operating_profit": [200.0, 1999.0],
+            "net_profit_parent": [100.0, 999.0],
             "basic_eps": [1.0, 9.99],
             "total_assets": [None, None],
-            "total_liab": [None, None],
-            "total_hldr_eqy_exc_min_int": [None, None],
-            "n_cashflow_act": [None, None],
+            "total_liabilities": [None, None],
+            "parent_equity": [None, None],
+            "operating_cash_flow": [None, None],
         }
     )
 
@@ -107,7 +108,7 @@ def test_financial_restatement_later_ann_date_does_not_leak_into_prior_pit(
     assert dedup.frame.height == 2
 
     writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
-    writer.write_partition("equity_financial_raw", dedup.frame, partition_key="2024")
+    writer.write_partition("fin_statements_pit", dedup.frame, partition_key="2024")
     reader = LakePartitionReader(tmp_path / "lake")
     lake = LakeQueryService(
         cache=LakeHotCache(reader=reader, control_store=store),
@@ -115,13 +116,13 @@ def test_financial_restatement_later_ann_date_does_not_leak_into_prior_pit(
     )
 
     vis_2024 = lake.query(
-        "equity_financial_raw", clock=QueryClock.post_close(date(2024, 6, 3))
+        "fin_statements_pit", clock=QueryClock.post_close(date(2024, 6, 3))
     )
     assert vis_2024.height == 1
     assert vis_2024["total_revenue"][0] == pytest.approx(1000.0)
 
     vis_2025 = lake.query(
-        "equity_financial_raw", clock=QueryClock.post_close(date(2025, 4, 15))
+        "fin_statements_pit", clock=QueryClock.post_close(date(2025, 4, 15))
     )
     assert vis_2025.height == 2
     assert sorted(vis_2025["total_revenue"].to_list()) == pytest.approx(
@@ -146,7 +147,7 @@ def test_lake_query_service_fails_closed_on_unknown_visibility_rule(
         control_store=store,
     )
     bad_spec = replace(
-        get_lake_dataset_spec("equity_daily"), visibility_rule="unknown_rule"
+        get_lake_dataset_spec("eq_bars_daily"), visibility_rule="unknown_rule"
     )
     with pytest.raises(ValueError, match="Unsupported lake visibility_rule"):
         lake._apply_visibility_rule(
@@ -304,7 +305,7 @@ def test_single_day_etf_wave_uses_prior_share_and_causal_qdii_lagged_premium(
         {
             "instrument_id": [2_000_001],
             "trade_date": [date(2025, 1, 2)],
-            "ts_code": ["513100.SH"],
+            "ticker": ["513100.SH"],
             "etf_category": ["cross_border"],
             "open": [1.0],
             "high": [1.02],
@@ -313,7 +314,7 @@ def test_single_day_etf_wave_uses_prior_share_and_causal_qdii_lagged_premium(
             "pre_close": [1.0],
             "volume": [100_000.0],
             "amount": [101_000.0],
-            "fund_adj": [1.0],
+            "adj_factor": [1.0],
             "adj_status": ["OK"],
             "unit_nav": [1.0],
             "accum_nav": [1.0],
@@ -321,16 +322,16 @@ def test_single_day_etf_wave_uses_prior_share_and_causal_qdii_lagged_premium(
             "nav_available_date": [date(2025, 1, 4)],
             "nav_premium_rate": [None],
             "lagged_premium_rate": [None],
-            "fund_share": [1_000_000.0],
+            "fund_shares": [1_000_000.0],
             "share_as_of_date": [date(2025, 1, 2)],
             "share_change_1d": [None],
             "est_net_flow_cny": [None],
             "settlement_cycle": [0],
-            "limit_pct": [0.10],
+            "price_limit_rate": [0.10],
             "source": ["tushare"],
         }
     )
-    writer.write_partition("etf_daily", prior_day, partition_key="2025")
+    writer.write_partition("etf_bars_nav_daily", prior_day, partition_key="2025")
     reader = LakePartitionReader(tmp_path / "lake")
 
     class _EtfClient:
@@ -436,13 +437,21 @@ def test_pledge_margin_fetches_both_margin_and_pledge_stat(tmp_path: Path) -> No
                 )
             return pl.DataFrame()
 
-    df = fetch_smart_pledge_margin_dates(
+    margin_df = fetch_eq_margin_daily_dates(
         client=cast(TushareClient, _Client()),
         control_store=store,
         trade_dates=(date(2025, 5, 6),),
-    ).sort("record_type")
-    assert df["record_type"].to_list() == ["margin", "pledge"]
-    pledge = df.filter(pl.col("record_type") == "pledge").row(0, named=True)
+    )
+    assert margin_df.height == 1
+    assert margin_df["margin_buy_balance"][0] == pytest.approx(1e8)
+
+    pledge_df = fetch_corp_equity_pledge_weekly_dates(
+        client=cast(TushareClient, _Client()),
+        control_store=store,
+        trade_dates=(date(2025, 5, 6),),
+    )
+    assert pledge_df.height == 1
+    pledge = pledge_df.row(0, named=True)
     # T1.6: Tushare pledge_ratio (0..100) is scaled * 0.01 into canonical decimal 0..1.
     assert pledge["pledge_ratio"] == pytest.approx(0.185)
     assert pledge["total_shares"] == pytest.approx(1_000_000_000.0)
@@ -563,7 +572,7 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
         {
             "instrument_id": [2_000_001, 2_000_001],
             "trade_date": [date(2025, 1, 1), date(2025, 1, 2)],
-            "ts_code": ["513100.SH", "513100.SH"],
+            "ticker": ["513100.SH", "513100.SH"],
             "etf_category": ["cross_border", "cross_border"],
             "open": [1.0, 1.0],
             "high": [1.0, 1.02],
@@ -572,7 +581,7 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
             "pre_close": [1.0, 1.0],
             "volume": [100_000.0, 100_000.0],
             "amount": [100_000.0, 101_000.0],
-            "fund_adj": [1.0, 1.0],
+            "adj_factor": [1.0, 1.0],
             "adj_status": ["OK", "OK"],
             "unit_nav": [1.0, 1.15],
             "accum_nav": [1.0, 1.15],
@@ -583,16 +592,16 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
             "nav_available_date": [date(2025, 1, 2), date(2025, 1, 3)],
             "nav_premium_rate": [None, None],
             "lagged_premium_rate": [None, None],
-            "fund_share": [900_000.0, 1_000_000.0],
+            "fund_shares": [900_000.0, 1_000_000.0],
             "share_as_of_date": [date(2025, 1, 1), date(2025, 1, 2)],
             "share_change_1d": [None, 100_000.0],
             "est_net_flow_cny": [None, None],
             "settlement_cycle": [0, 0],
-            "limit_pct": [0.10, 0.10],
+            "price_limit_rate": [0.10, 0.10],
             "source": ["tushare", "tushare"],
         }
     )
-    writer.write_partition("etf_daily", prior_rows, partition_key="2025")
+    writer.write_partition("etf_bars_nav_daily", prior_rows, partition_key="2025")
     reader = LakePartitionReader(tmp_path / "lake")
 
     class _QdiiClient:
@@ -661,7 +670,7 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
         pl.lit(date(2025, 1, 8)).alias("nav_available_date")
     )
     writer.write_partition(
-        "etf_daily",
+        "etf_bars_nav_daily",
         pl.concat([prior_rows, out_delayed_nav], how="diagonal_relaxed"),
         partition_key="2025",
     )
@@ -670,36 +679,36 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
         control_store=store,
     )
     bar_day = query_svc.query(
-        "etf_daily",
+        "etf_bars_nav_daily",
         clock=QueryClock.post_close(date(2025, 1, 3)),
         start_date=date(2025, 1, 3),
         end_date=date(2025, 1, 3),
     )
     assert bar_day["unit_nav"][0] is None
-    assert bar_day["fund_share"][0] is None
+    assert bar_day["fund_shares"][0] is None
     assert bar_day["est_net_flow_cny"][0] is None
     assert bar_day["lagged_premium_rate"][0] == pytest.approx(0.04)
 
     # PRE_OPEN(2025-01-06): shares visible, the day's own NAV still masked.
     masked = query_svc.query(
-        "etf_daily",
+        "etf_bars_nav_daily",
         clock=QueryClock.pre_open(date(2025, 1, 6)),
         start_date=date(2025, 1, 3),
         end_date=date(2025, 1, 3),
     )
     assert masked.height == 1
-    assert masked["fund_share"][0] == pytest.approx(1_200_000.0)
+    assert masked["fund_shares"][0] == pytest.approx(1_200_000.0)
     assert masked["unit_nav"][0] is None
     assert masked["est_net_flow_cny"][0] == pytest.approx(200_000.0)
     still_masked = query_svc.query(
-        "etf_daily",
+        "etf_bars_nav_daily",
         clock=QueryClock.post_close(date(2025, 1, 8)),
         start_date=date(2025, 1, 3),
         end_date=date(2025, 1, 3),
     )
     assert still_masked["unit_nav"][0] is None
     visible = query_svc.query(
-        "etf_daily",
+        "etf_bars_nav_daily",
         clock=QueryClock.pre_open(date(2025, 1, 9)),
         start_date=date(2025, 1, 3),
         end_date=date(2025, 1, 3),
@@ -710,7 +719,7 @@ def test_qdii_single_day_prior_nav_causal_flow_and_query_mask_pit(
 
 @pytest.mark.unit
 def test_etf_prior_share_fallback_restricted_to_first_row_only(tmp_path: Path) -> None:
-    """Missing middle session fund_share must not reuse batch-start _prior_share."""
+    """Missing middle session fund_shares must not reuse batch-start _prior_share."""
     store = StateControlStore(tmp_path / "state")
     _seed_cal(store, date(2025, 1, 1), date(2025, 1, 31))
     store.upsert_instruments(
@@ -732,12 +741,12 @@ def test_etf_prior_share_fallback_restricted_to_first_row_only(tmp_path: Path) -
     )
     writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
     writer.write_partition(
-        "etf_daily",
+        "etf_bars_nav_daily",
         pl.DataFrame(
             {
                 "instrument_id": [2_000_002],
                 "trade_date": [date(2025, 1, 2)],
-                "ts_code": ["510300.SH"],
+                "ticker": ["510300.SH"],
                 "etf_category": ["broad_equity"],
                 "open": [4.0],
                 "high": [4.0],
@@ -746,7 +755,7 @@ def test_etf_prior_share_fallback_restricted_to_first_row_only(tmp_path: Path) -
                 "pre_close": [4.0],
                 "volume": [10_000.0],
                 "amount": [40_000.0],
-                "fund_adj": [1.0],
+                "adj_factor": [1.0],
                 "adj_status": ["OK"],
                 "unit_nav": [4.0],
                 "accum_nav": [4.0],
@@ -754,12 +763,12 @@ def test_etf_prior_share_fallback_restricted_to_first_row_only(tmp_path: Path) -
                 "nav_available_date": [date(2025, 1, 2)],
                 "nav_premium_rate": [0.0],
                 "lagged_premium_rate": [0.0],
-                "fund_share": [1_000_000.0],
+                "fund_shares": [1_000_000.0],
                 "share_as_of_date": [date(2025, 1, 2)],
                 "share_change_1d": [None],
                 "est_net_flow_cny": [None],
                 "settlement_cycle": [1],
-                "limit_pct": [0.10],
+                "price_limit_rate": [0.10],
                 "source": ["tushare"],
             }
         ),
@@ -868,7 +877,7 @@ def test_pledge_ratio_preserves_monotonic_percentage_points_and_concat_empty(
                 )
             return pl.DataFrame()
 
-    df = fetch_smart_pledge_margin_dates(
+    df = fetch_corp_equity_pledge_weekly_dates(
         client=cast(TushareClient, _PledgeClient()),
         control_store=store,
         trade_dates=(date(2025, 5, 6),),
@@ -877,7 +886,7 @@ def test_pledge_ratio_preserves_monotonic_percentage_points_and_concat_empty(
     assert ratios == pytest.approx([0.0085, 0.01, 0.0963])
     assert ratios[0] < ratios[1] < ratios[2]
 
-    empty_ind = _concat_or_empty("smart_industry_flow", [])
+    empty_ind = _concat_or_empty("idx_ths_sector_moneyflow_daily", [])
     assert empty_ind.is_empty()
     assert "trade_date" in empty_ind.columns
 
@@ -962,7 +971,7 @@ def test_etf_zone_nav_keeps_qdii_visibility_lag_pit(tmp_path: Path) -> None:
     ]
 
     writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
-    writer.write_partition("etf_daily", out, partition_key="2026")
+    writer.write_partition("etf_bars_nav_daily", out, partition_key="2026")
     query_svc = LakeQueryService(
         cache=LakeHotCache(
             reader=LakePartitionReader(tmp_path / "lake"), control_store=store
@@ -971,7 +980,9 @@ def test_etf_zone_nav_keeps_qdii_visibility_lag_pit(tmp_path: Path) -> None:
     )
 
     def unit_nav(clock: QueryClock, day: date) -> list[float | None]:
-        rows = query_svc.query("etf_daily", clock=clock, start_date=day, end_date=day)
+        rows = query_svc.query(
+            "etf_bars_nav_daily", clock=clock, start_date=day, end_date=day
+        )
         return rows["unit_nav"].to_list()
 
     # Future sentinel: Fri 06-12 QDII NAV (avail Tue 06-16) cannot leak on Mon 06-15.

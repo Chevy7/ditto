@@ -26,25 +26,25 @@ from ditto_application.queries.metadata import MetadataQueryFacade
 __all__ = ["QualityBatchCoordinator"]
 
 _DATASET_TO_LAKE_KEY: dict[str, str] = {
-    "stock_daily": "equity_daily",
-    "adj_factor": "equity_daily",
-    "stock_status": "equity_daily",
-    "valuation_metrics": "equity_daily_basic",
-    "moneyflow": "equity_moneyflow",
-    "cyq_perf": "equity_cyq_perf",
-    "balance_sheet": "equity_financial_raw",
-    "income_statement": "equity_financial_raw",
-    "cash_flow": "equity_financial_raw",
-    "dividend": "ref_dividend",
-    "corporate_actions": "ref_dividend",
-    "etf_daily": "etf_daily",
-    "index_daily": "index_daily",
-    "index_weight": "index_weights",
-    "margin_trading": "smart_pledge_margin",
-    "pledge_ratio": "smart_pledge_margin",
-    "macro_indicators": "macro_cn_macro",
-    "fx_daily": "macro_fx_commodity",
-    "commodity_daily": "macro_fx_commodity",
+    "stock_daily": "eq_bars_daily",
+    "adj_factor": "eq_bars_daily",
+    "stock_status": "eq_bars_daily",
+    "valuation_metrics": "eq_valuation_daily",
+    "moneyflow": "eq_moneyflow_daily",
+    "cyq_perf": "eq_chip_dist_daily",
+    "balance_sheet": "fin_statements_pit",
+    "income_statement": "fin_statements_pit",
+    "cash_flow": "fin_statements_pit",
+    "dividend": "corp_dividend_events",
+    "corporate_actions": "corp_dividend_events",
+    "etf_daily": "etf_bars_nav_daily",
+    "index_daily": "idx_bars_daily",
+    "index_weight": "idx_constituent_weights_monthly",
+    "margin_trading": "eq_margin_daily",
+    "pledge_ratio": "corp_equity_pledge_weekly",
+    "macro_indicators": "macro_cn_indicators_pit",
+    "fx_daily": "mkt_fx_commodity_bars_daily",
+    "commodity_daily": "mkt_fx_commodity_bars_daily",
 }
 
 
@@ -247,7 +247,7 @@ class QualityBatchCoordinator:
     def _resolve_trade_date(self, trade_date: str | None) -> str:
         if trade_date is not None:
             return trade_date
-        latest = self._lake_market.latest_business_date("equity_daily")
+        latest = self._lake_market.latest_business_date("eq_bars_daily")
         if latest is not None:
             return latest.isoformat()
         resolved = self._metadata.get_last_trading_day()

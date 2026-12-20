@@ -3,8 +3,48 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TypedDict, Unpack
 
+from ditto_data.lake.contracts import FieldDimension, get_lake_field_contract
 from ditto_features.expression.registry import P0_OPERATOR_SPECS
+
+_DIMENSION_UNIT_LABELS: dict[FieldDimension, str] = {
+    "id": "ID",
+    "code": "代码",
+    "date": "日期",
+    "enum": "分类",
+    "text": "文本",
+    "boolean": "布尔",
+    "price_cny": "CNY",
+    "currency_cny": "CNY",
+    "price_native": "原币",
+    "shares": "股",
+    "count": "次",
+    "decimal_rate": "小数",
+    "multiple": "倍",
+    "index_level": "点",
+}
+
+
+class _ContractDocOverrides(TypedDict, total=False):
+    contract_column: str | None
+    unit_override: str | None
+
+
+def _contract_field_doc(
+    name: str,
+    namespace: str,
+    label: str,
+    dataset: str,
+    wave: str,
+    pit_rule: str,
+    **overrides: Unpack[_ContractDocOverrides],
+) -> SchemaFieldDoc:
+    col_key = overrides.get("contract_column") or name.split(".", maxsplit=1)[-1]
+    contract = get_lake_field_contract(dataset, col_key)
+    unit = overrides.get("unit_override") or _DIMENSION_UNIT_LABELS[contract.dimension]
+    return SchemaFieldDoc(name, namespace, label, unit, dataset, wave, pit_rule)
+
 
 __all__ = [
     "FactorLabPreset",
@@ -56,228 +96,201 @@ class FactorLabPreset:
 
 _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
     # eq.* — A-share equity daily, valuation, flow, chip, margin, industry
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.open",
         "eq",
         "复权开盘价",
-        "CNY",
-        "equity_daily",
+        "eq_bars_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.high",
         "eq",
         "复权最高价",
-        "CNY",
-        "equity_daily",
+        "eq_bars_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.low",
         "eq",
         "复权最低价",
-        "CNY",
-        "equity_daily",
+        "eq_bars_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.close",
         "eq",
         "复权收盘价",
-        "CNY",
-        "equity_daily",
+        "eq_bars_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.raw_open",
         "eq",
         "未复权真实开盘价",
-        "CNY",
-        "equity_daily",
+        "eq_bars_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
+        contract_column="open",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.raw_close",
         "eq",
         "未复权真实收盘价",
-        "CNY",
-        "equity_daily",
+        "eq_bars_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
+        contract_column="close",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.vwap",
         "eq",
         "日均成交均价",
-        "CNY",
-        "equity_daily",
+        "eq_bars_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
+        contract_column="close",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.volume",
         "eq",
         "成交量",
-        "股",
-        "equity_daily",
+        "eq_bars_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.amount",
         "eq",
         "成交额",
-        "CNY",
-        "equity_daily",
+        "eq_bars_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.adv_20d",
         "eq",
         "20日日均成交额",
-        "CNY",
-        "equity_daily",
+        "eq_bars_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
+        contract_column="amount",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.pe_ttm",
         "eq",
         "滚动市盈率 PE-TTM",
-        "倍",
-        "equity_daily_basic",
+        "eq_valuation_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.pb",
         "eq",
         "市净率 PB",
-        "倍",
-        "equity_daily_basic",
+        "eq_valuation_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.ps_ttm",
         "eq",
         "滚动市销率 PS-TTM",
-        "倍",
-        "equity_daily_basic",
+        "eq_valuation_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
-        "eq.dv_ttm",
+    _contract_field_doc(
+        "eq.dividend_yield_ttm",
         "eq",
         "滚动股息率",
-        "小数",
-        "equity_daily_basic",
+        "eq_valuation_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
-        "eq.total_mv",
+    _contract_field_doc(
+        "eq.total_market_cap",
         "eq",
         "总市值",
-        "CNY",
-        "equity_daily_basic",
+        "eq_valuation_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
-        "eq.circ_mv",
+    _contract_field_doc(
+        "eq.float_market_cap",
         "eq",
         "流通市值",
-        "CNY",
-        "equity_daily_basic",
+        "eq_valuation_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
-        "eq.log_circ_mv",
+    _contract_field_doc(
+        "eq.log_float_market_cap",
         "eq",
         "对数流通市值",
-        "log(CNY)",
-        "equity_daily_basic",
+        "eq_valuation_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
+        contract_column="float_market_cap",
+        unit_override="log(CNY)",
     ),
-    SchemaFieldDoc(
-        "eq.turnover_rate_f",
+    _contract_field_doc(
+        "eq.free_float_turnover_rate",
         "eq",
         "自由流通换手率",
-        "小数",
-        "equity_daily_basic",
+        "eq_valuation_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.volume_ratio",
         "eq",
         "量比",
-        "倍",
-        "equity_daily_basic",
+        "eq_valuation_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.net_amount",
         "eq",
         "主力净流入额",
-        "CNY",
-        "equity_moneyflow",
+        "eq_moneyflow_daily",
         "Wave 2 (20:15)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.net_amount_rate",
         "eq",
         "主力净流入占比",
-        "小数",
-        "equity_moneyflow",
+        "eq_moneyflow_daily",
         "Wave 2 (20:15)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.winner_rate",
         "eq",
         "筹码胜率",
-        "小数",
-        "equity_cyq_perf",
+        "eq_chip_dist_daily",
         "Wave 2 (20:15)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
-        "eq.cost_50pct",
+    _contract_field_doc(
+        "eq.chip_cost_p50",
         "eq",
         "筹码中位成本",
-        "CNY",
-        "equity_cyq_perf",
+        "eq_chip_dist_daily",
         "Wave 2 (20:15)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
-        "eq.weight_avg",
-        "eq",
-        "筹码加权平均成本 (未复权, 需配 eq.raw_close)",
-        "CNY",
-        "equity_cyq_perf",
-        "Wave 2 (20:15)",
-        "POST_CLOSE(D)",
-    ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.weighted_avg_cost",
         "eq",
-        "筹码加权平均成本别名 (未复权, 需配 eq.raw_close)",
-        "CNY",
-        "equity_cyq_perf",
+        "筹码加权平均成本 (未复权, 需配 eq.raw_close)",
+        "eq_chip_dist_daily",
         "Wave 2 (20:15)",
         "POST_CLOSE(D)",
     ),
@@ -286,354 +299,331 @@ _SCHEMA_FIELDS: tuple[SchemaFieldDoc, ...] = (
         "eq",
         "财报逾期未发或推迟预约>=7天预警标志",
         "布尔",
-        "equity_earnings_events",
+        "fin_earnings_events",
         "Wave 2 (20:15)",
         "PRE_OPEN(next_open(ann_date))",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.margin_buy_balance",
         "eq",
         "融资余额",
-        "CNY",
-        "smart_pledge_margin",
+        "eq_margin_daily",
         "Wave 4 (08:45)",
         "PRE_OPEN(D+1)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.pledge_ratio",
         "eq",
         "质押比例",
-        "小数",
-        "smart_pledge_margin",
-        "Wave 3 (22:15)",
-        "POST_CLOSE(D)",
+        "corp_equity_pledge_weekly",
+        "Weekly (Sat 07:00)",
+        "PRE_OPEN(next_open(D))",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.industry",
         "eq",
         "申万一级行业",
-        "分类",
-        "ref_industry_member",
-        "Wave 3 (22:15)",
+        "ref_industry_membership_intervals",
+        "Monthly (First Sat 04:00)",
         "half-open [from,to)",
+        contract_column="industry_name",
+        unit_override="分类",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "eq.industry_net_amount",
         "eq",
         "申万行业主力净流入",
-        "CNY",
-        "smart_industry_flow",
+        "idx_ths_sector_moneyflow_daily",
         "Wave 2 (20:15)",
         "POST_CLOSE(D)",
+        contract_column="net_amount",
     ),
     # fin.* — PIT quarterly & TTM fundamentals
-    SchemaFieldDoc(
+    _contract_field_doc(
         "fin.roe_ttm",
         "fin",
         "TTM 净资产收益率",
-        "小数",
-        "equity_financial_ttm",
-        "Wave 3 (22:15)",
-        "POST_CLOSE(f_ann_date)",
+        "fin_metrics_ttm",
+        "Wave 2 (20:15)",
+        "POST_CLOSE(first_ann_date)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "fin.roa_ttm",
         "fin",
         "TTM 总资产收益率",
-        "小数",
-        "equity_financial_ttm",
-        "Wave 3 (22:15)",
-        "POST_CLOSE(f_ann_date)",
+        "fin_metrics_ttm",
+        "Wave 2 (20:15)",
+        "POST_CLOSE(first_ann_date)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "fin.gross_margin",
         "fin",
         "毛利率",
-        "小数",
-        "equity_financial_ttm",
-        "Wave 3 (22:15)",
-        "POST_CLOSE(f_ann_date)",
+        "fin_metrics_ttm",
+        "Wave 2 (20:15)",
+        "POST_CLOSE(first_ann_date)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "fin.net_margin",
         "fin",
         "净利率",
-        "小数",
-        "equity_financial_ttm",
-        "Wave 3 (22:15)",
-        "POST_CLOSE(f_ann_date)",
+        "fin_metrics_ttm",
+        "Wave 2 (20:15)",
+        "POST_CLOSE(first_ann_date)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "fin.debt_to_assets",
         "fin",
         "资产负债率",
-        "小数",
-        "equity_financial_ttm",
-        "Wave 3 (22:15)",
-        "POST_CLOSE(f_ann_date)",
+        "fin_metrics_ttm",
+        "Wave 2 (20:15)",
+        "POST_CLOSE(first_ann_date)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "fin.current_ratio",
         "fin",
         "流动比率",
-        "倍",
-        "equity_financial_ttm",
-        "Wave 3 (22:15)",
-        "POST_CLOSE(f_ann_date)",
+        "fin_metrics_ttm",
+        "Wave 2 (20:15)",
+        "POST_CLOSE(first_ann_date)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "fin.revenue_yoy_q",
         "fin",
         "单季营收同比",
-        "小数",
-        "equity_financial_ttm",
-        "Wave 3 (22:15)",
-        "POST_CLOSE(f_ann_date)",
+        "fin_metrics_ttm",
+        "Wave 2 (20:15)",
+        "POST_CLOSE(first_ann_date)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "fin.net_profit_yoy_q",
         "fin",
         "单季净利同比",
-        "小数",
-        "equity_financial_ttm",
-        "Wave 3 (22:15)",
-        "POST_CLOSE(f_ann_date)",
+        "fin_metrics_ttm",
+        "Wave 2 (20:15)",
+        "POST_CLOSE(first_ann_date)",
     ),
-    SchemaFieldDoc(
-        "fin.profit_dedt_yoy_q",
+    _contract_field_doc(
+        "fin.deducted_net_profit_yoy_q",
         "fin",
         "单季扣非净利同比",
-        "小数",
-        "equity_financial_ttm",
-        "Wave 3 (22:15)",
-        "POST_CLOSE(f_ann_date)",
+        "fin_metrics_ttm",
+        "Wave 2 (20:15)",
+        "POST_CLOSE(first_ann_date)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "fin.roe_delta_yoy",
         "fin",
         "单季 ROE 同比变化",
-        "小数",
-        "equity_financial_ttm",
-        "Wave 3 (22:15)",
-        "POST_CLOSE(f_ann_date)",
+        "fin_metrics_ttm",
+        "Wave 2 (20:15)",
+        "POST_CLOSE(first_ann_date)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "fin.roe_stability_8q",
         "fin",
         "8季 ROE 稳定性",
-        "比率",
-        "equity_financial_ttm",
-        "Wave 3 (22:15)",
-        "POST_CLOSE(f_ann_date)",
+        "fin_metrics_ttm",
+        "Wave 2 (20:15)",
+        "POST_CLOSE(first_ann_date)",
+        unit_override="比率",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "fin.fcff_ttm",
         "fin",
         "TTM 自由现金流",
-        "CNY",
-        "equity_financial_ttm",
-        "Wave 3 (22:15)",
-        "POST_CLOSE(f_ann_date)",
+        "fin_metrics_ttm",
+        "Wave 2 (20:15)",
+        "POST_CLOSE(first_ann_date)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "fin.ocf_ttm",
         "fin",
         "TTM 经营现金流",
-        "CNY",
-        "equity_financial_ttm",
-        "Wave 3 (22:15)",
-        "POST_CLOSE(f_ann_date)",
+        "fin_metrics_ttm",
+        "Wave 2 (20:15)",
+        "POST_CLOSE(first_ann_date)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "fin.eps_ttm",
         "fin",
         "TTM 每股收益",
-        "CNY",
-        "equity_financial_ttm",
-        "Wave 3 (22:15)",
-        "POST_CLOSE(f_ann_date)",
+        "fin_metrics_ttm",
+        "Wave 2 (20:15)",
+        "POST_CLOSE(first_ann_date)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "fin.bps",
         "fin",
         "每股净资产",
-        "CNY",
-        "equity_financial_ttm",
-        "Wave 3 (22:15)",
-        "POST_CLOSE(f_ann_date)",
+        "fin_metrics_ttm",
+        "Wave 2 (20:15)",
+        "POST_CLOSE(first_ann_date)",
     ),
     # etf.* — ETF daily price, NAV, premium, share flows
-    SchemaFieldDoc(
+    _contract_field_doc(
         "etf.open",
         "etf",
         "ETF 复权开盘价",
-        "CNY",
-        "etf_daily",
+        "etf_bars_nav_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "etf.high",
         "etf",
         "ETF 复权最高价",
-        "CNY",
-        "etf_daily",
+        "etf_bars_nav_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "etf.low",
         "etf",
         "ETF 复权最低价",
-        "CNY",
-        "etf_daily",
+        "etf_bars_nav_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "etf.close",
         "etf",
         "ETF 复权收盘价",
-        "CNY",
-        "etf_daily",
+        "etf_bars_nav_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "etf.raw_open",
         "etf",
         "ETF 未复权真实开盘价",
-        "CNY",
-        "etf_daily",
+        "etf_bars_nav_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
+        contract_column="open",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "etf.raw_close",
         "etf",
         "ETF 未复权真实收盘价",
-        "CNY",
-        "etf_daily",
+        "etf_bars_nav_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
+        contract_column="close",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "etf.vwap",
         "etf",
         "ETF 日均成交价",
-        "CNY",
-        "etf_daily",
+        "etf_bars_nav_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
+        contract_column="close",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "etf.volume",
         "etf",
         "ETF 成交量",
-        "份",
-        "etf_daily",
+        "etf_bars_nav_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
+        unit_override="份",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "etf.amount",
         "etf",
         "ETF 成交额",
-        "CNY",
-        "etf_daily",
+        "etf_bars_nav_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "etf.nav_premium_rate",
         "etf",
         "ETF 折溢价率",
-        "小数",
-        "etf_daily",
-        "Wave 2 (20:15)",
+        "etf_bars_nav_daily",
+        "Wave 3 (22:15)",
         "POST_CLOSE(nav_avail)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "etf.lagged_premium_rate",
         "etf",
         "跨境 QDII 滞后折溢价率",
-        "小数",
-        "etf_daily",
-        "Wave 2 (20:15)",
+        "etf_bars_nav_daily",
+        "Wave 3 (22:15)",
         "POST_CLOSE(D+lag)",
     ),
-    SchemaFieldDoc(
-        "etf.fund_share",
+    _contract_field_doc(
+        "etf.fund_shares",
         "etf",
         "ETF 场内份额",
-        "份",
-        "etf_daily",
+        "etf_bars_nav_daily",
         "Wave 4 (08:45)",
         "PRE_OPEN(D+1)",
+        unit_override="份",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "etf.share_change_1d",
         "etf",
         "ETF 日份额变动",
-        "份",
-        "etf_daily",
+        "etf_bars_nav_daily",
         "Wave 4 (08:45)",
         "PRE_OPEN(D+1)",
+        unit_override="份",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "etf.est_net_flow_cny",
         "etf",
         "ETF 估算净申赎额",
-        "CNY",
-        "etf_daily",
+        "etf_bars_nav_daily",
         "Wave 4 (08:45)",
         "PRE_OPEN(D+1)",
     ),
     # macro.* — CN rates/macro, US FRED ALFRED, ERP, futures basis
-    SchemaFieldDoc(
+    _contract_field_doc(
         "macro.cn_10y",
         "macro",
         "中国10年期国债收益率",
-        "小数",
-        "macro_cn_macro",
+        "macro_cn_indicators_pit",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
+        contract_column="value",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "macro.us_10y",
         "macro",
         "美国10年期国债收益率",
-        "小数",
-        "macro_us_fred",
+        "macro_us_indicators_pit",
         "Wave 4 (08:45)",
         "PRE_OPEN(first_cn>U)",
+        contract_column="value",
     ),
     SchemaFieldDoc(
         "macro.csi300_erp",
         "macro",
         "沪深300股债风险溢价 ERP",
         "小数",
-        "index_valuation",
+        "idx_valuation_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "macro.im_basis_ann",
         "macro",
         "IM 中证1000期货年化贴水率",
-        "小数",
-        "index_futures_basis",
+        "fut_index_basis_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
+        contract_column="annualized_basis_rate",
     ),
-    SchemaFieldDoc(
+    _contract_field_doc(
         "macro.ic_basis_ann",
         "macro",
         "IC 中证500期货年化贴水率",
-        "小数",
-        "index_futures_basis",
+        "fut_index_basis_daily",
         "Wave 1 (17:30)",
         "POST_CLOSE(D)",
+        contract_column="annualized_basis_rate",
     ),
 )
 
@@ -698,7 +688,7 @@ _PRESETS: tuple[FactorLabPreset, ...] = (
         expression=(
             "roe_clean = cs_winsorize_mad("
             "cs_fill_industry_median(fin.roe_ttm, eq.industry), 3.0);\n"
-            "size_score = -cs_zscore(eq.log_circ_mv);\n"
+            "size_score = -cs_zscore(eq.log_float_market_cap);\n"
             "0.6 * size_score + 0.4 * cs_zscore(roe_clean)"
         ),
         description=(
@@ -715,7 +705,9 @@ _PRESETS: tuple[FactorLabPreset, ...] = (
             "ret5 = ts_pct_change(eq.close, 5);\n"
             "vol20 = ts_std(ts_pct_change(eq.close, 1), 20);\n"
             "raw = -ret5 / (vol20 + 1e-6);\n"
-            "cs_neutralize(cs_winsorize_mad(raw, 3.0), eq.industry, eq.log_circ_mv)"
+            "cs_neutralize(\n"
+            "    cs_winsorize_mad(raw, 3.0), eq.industry, eq.log_float_market_cap\n"
+            ")"
         ),
         description=(
             "5 日反转经 20 日波动率缩放后做行业+市值中性化, 检验纯多头扣费后超额。"

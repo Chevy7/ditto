@@ -150,7 +150,7 @@ class TestMarketQueryFacadeGetIndexWeights:
         )
         writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
         writer.write_partition(
-            "index_weights",
+            "idx_constituent_weights_monthly",
             pl.DataFrame(
                 {
                     "index_code": ["000300.SH"] * 4,
@@ -161,7 +161,7 @@ class TestMarketQueryFacadeGetIndexWeights:
                         date(2026, 11, 30),
                     ],
                     "instrument_id": [1, 2, 1, 3],
-                    "ts_code": ["600001.SH", "600002.SH", "600001.SH", "600003.SH"],
+                    "ticker": ["600001.SH", "600002.SH", "600001.SH", "600003.SH"],
                     "weight": [65.0, 35.0, 25.0, 75.0],
                 }
             ),

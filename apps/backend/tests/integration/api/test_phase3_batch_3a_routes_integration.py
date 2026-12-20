@@ -78,7 +78,7 @@ def _seed_lake(state_root: Path) -> list[date]:
             eq_rows.append(
                 {
                     "instrument_id": i,
-                    "ts_code": f"60000{i}.SH" if i < 6 else "688981.SH",
+                    "ticker": f"60000{i}.SH" if i < 6 else "688981.SH",
                     "board": "main" if i < 6 else "star",
                     "trade_date": d,
                     "open": open_p,
@@ -91,7 +91,6 @@ def _seed_lake(state_root: Path) -> list[date]:
                     "adj_factor": 1.0,
                     "adj_status": "OK",
                     "limit_rule": "10pct" if i < 6 else "20pct",
-                    "pct_chg": (close / pre_close - 1.0) * 100.0,
                     "up_limit": round(pre_close * 1.10, 2),
                     "down_limit": round(pre_close * 0.90, 2),
                     "is_suspended": False,
@@ -99,11 +98,6 @@ def _seed_lake(state_root: Path) -> list[date]:
                     "is_limit_up": False,
                     "is_limit_down": False,
                     "is_one_word_limit": False,
-                    "circ_mv": 5_000_000_000.0 * i,
-                    "total_mv": 6_000_000_000.0 * i,
-                    "pe_ttm": 15.0 + i,
-                    "pb": 2.0,
-                    "turnover_rate": 1.5,
                     "source": "test",
                 }
             )
@@ -111,16 +105,16 @@ def _seed_lake(state_root: Path) -> list[date]:
         ind_rows.append(
             {
                 "instrument_id": i,
-                "ts_code": f"60000{i}.SH" if i < 6 else "688981.SH",
+                "ticker": f"60000{i}.SH" if i < 6 else "688981.SH",
                 "industry_code": "SW_TECH" if i <= 3 else "SW_FIN",
                 "industry_name": "电子" if i <= 3 else "银行",
                 "effective_from": date(2020, 1, 1),
                 "effective_to": None,
             }
         )
-    writer.write_partition("equity_daily", pl.DataFrame(eq_rows), partition_key="2025")
+    writer.write_partition("eq_bars_daily", pl.DataFrame(eq_rows), partition_key="2025")
     writer.write_partition(
-        "ref_industry_member", pl.DataFrame(ind_rows), partition_key="all"
+        "ref_industry_membership_intervals", pl.DataFrame(ind_rows), partition_key="all"
     )
     return days
 

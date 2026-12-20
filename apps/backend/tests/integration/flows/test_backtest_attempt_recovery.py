@@ -166,7 +166,7 @@ def _seed_lake_backtest_inputs() -> str:
             ),
             state="draft",
         )
-        return container.get(LakeMarketReader).version_id("etf_daily")
+        return container.get(LakeMarketReader).version_id("etf_bars_nav_daily")
 
 
 def _execution_facts(run_id: str):

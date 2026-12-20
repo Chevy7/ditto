@@ -247,14 +247,14 @@ def test_today_breadth_fallback_limits_suspended_and_core_indices(
                 "trade_date": [d2, d2],
                 "close": [3570.0, 5252.0],
                 "pre_close": [3500.0, 5200.0],
-                "pct_change": [None, 0.01],
+                "change_rate": [None, 0.01],
             },
             schema={
                 "index_code": pl.String,
                 "trade_date": pl.Date,
                 "close": pl.Float64,
                 "pre_close": pl.Float64,
-                "pct_change": pl.Float64,
+                "change_rate": pl.Float64,
             },
         ),
     )
@@ -409,7 +409,7 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
 
     # Non-matching indicator & index codes first
     fx.writer.write_partition(
-        "macro_cn_macro",
+        "macro_cn_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": ["CN_CPI"],
@@ -423,13 +423,13 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
         ),
     )
     fx.writer.write_partition(
-        "index_valuation",
+        "idx_valuation_daily",
         pl.DataFrame(
             {
                 "index_code": ["000905.SH"],
                 "trade_date": [d2],
-                "total_mv": [1e13],
-                "float_mv": [5e12],
+                "total_market_cap": [1e13],
+                "float_market_cap": [5e12],
                 "pe": [20.0],
                 "pe_ttm": [20.0],
                 "pb": [1.5],
@@ -466,36 +466,36 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
         ),
     )
     fx.writer.write_partition(
-        "smart_share_float",
+        "corp_share_unlock_events",
         pl.DataFrame(
             {
                 "instrument_id": [1_000_001],
-                "ts_code": ["000001.SH"],
+                "ticker": ["000001.SH"],
                 "ann_date": [d1],
-                "float_date": [date(2026, 6, 15)],
-                "float_share": [1e6],
-                "float_ratio": [0.05],
+                "unlock_date": [date(2026, 6, 15)],
+                "unlock_shares": [1e6],
+                "unlock_share_ratio": [0.05],
                 "holder_name": ["股东A"],
                 "share_type": ["定增解禁"],
             }
         ),
     )
     fx.writer.write_partition(
-        "smart_holder_trade",
+        "corp_insider_trade_events",
         pl.DataFrame(
             {
                 "instrument_id": [1_000_001, 1_000_003],
-                "ts_code": ["000001.SH", "000003.SH"],
+                "ticker": ["000001.SH", "000003.SH"],
                 "ann_date": [d1, d1],
                 "holder_name": ["增持股东", "减持股东"],
                 "holder_type": ["P", "P"],
-                "in_de": ["IN", "DE"],
-                "change_vol": [1000.0, 2000.0],
+                "trade_direction": ["increase", "decrease"],
+                "change_shares": [1000.0, 2000.0],
                 "change_ratio": [0.01, 0.02],
-                "after_share": [5000.0, 3000.0],
-                "after_ratio": [0.05, 0.03],
+                "post_trade_shares": [5000.0, 3000.0],
+                "post_trade_holding_ratio": [0.05, 0.03],
                 "avg_price": [10.0, 10.0],
-                "total_share": [100_000.0, 100_000.0],
+                "total_shares": [100_000.0, 100_000.0],
                 "begin_date": [d1, d1],
                 "close_date": [d1, d1],
             }
@@ -503,7 +503,7 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
     )
     fx.store.record_dq_anomaly(
         DQAnomalyInput(
-            dataset_key="equity_daily",
+            dataset_key="eq_bars_daily",
             trade_date=d2,
             instrument_id=1_000_004,
             ts_code="000004.SH",
@@ -551,7 +551,7 @@ def test_today_macro_pulse_full_and_nan_yield(tmp_path: Path) -> None:
         ),
     )
     fx.writer.write_partition(
-        "macro_cn_macro",
+        "macro_cn_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": ["CN_BOND_YIELD_10Y"],
@@ -565,7 +565,7 @@ def test_today_macro_pulse_full_and_nan_yield(tmp_path: Path) -> None:
         ),
     )
     fx.writer.write_partition(
-        "macro_us_fred",
+        "macro_us_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": [
@@ -579,20 +579,20 @@ def test_today_macro_pulse_full_and_nan_yield(tmp_path: Path) -> None:
                 "realtime_start": [d1] * 4,
                 "realtime_end": [date(9999, 12, 31)] * 4,
                 "value": [4.25, 7_200_000.0, 700_000.0, 300.0],
-                "need_pit": [False] * 4,
+                "is_pit_revised": [False] * 4,
                 "frequency": ["daily", "weekly", "weekly", "daily"],
                 "unit": ["%", "百万美元", "百万美元", "十亿美元"],
             }
         ),
     )
     fx.writer.write_partition(
-        "index_valuation",
+        "idx_valuation_daily",
         pl.DataFrame(
             {
                 "index_code": ["000300.SH"],
                 "trade_date": [d1],
-                "total_mv": [5e13],
-                "float_mv": [3e13],
+                "total_market_cap": [5e13],
+                "float_market_cap": [3e13],
                 "pe": [12.0],
                 "pe_ttm": [12.5],
                 "pb": [1.3],
@@ -609,7 +609,7 @@ def test_today_macro_pulse_full_and_nan_yield(tmp_path: Path) -> None:
 
     # NaN CN yield exercises raw_cn is None branch
     fx.writer.write_partition(
-        "macro_cn_macro",
+        "macro_cn_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": ["CN_BOND_YIELD_10Y"],
@@ -930,7 +930,7 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
         svc.get_macro_quadrants(clock=QueryClock.post_close(d2), lookback_years=0)
 
     fx.writer.write_partition(
-        "macro_cn_macro",
+        "macro_cn_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": ["CN_BOND_YIELD_10Y"],
@@ -944,13 +944,13 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
         ),
     )
     fx.writer.write_partition(
-        "index_valuation",
+        "idx_valuation_daily",
         pl.DataFrame(
             {
                 "index_code": ["000905.SH"],
                 "trade_date": [d2],
-                "total_mv": [1e13],
-                "float_mv": [5e12],
+                "total_market_cap": [1e13],
+                "float_market_cap": [5e12],
                 "pe": [15.0],
                 "pe_ttm": [15.0],
                 "pb": [1.5],
@@ -960,7 +960,7 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
         partition_key="2026",
     )
     fx.writer.write_partition(
-        "macro_us_fred",
+        "macro_us_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": ["FX_USDCNY_H10"],
@@ -969,24 +969,25 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
                 "realtime_start": [d1],
                 "realtime_end": [date(9999, 12, 31)],
                 "value": [7.25],
-                "need_pit": [False],
+                "is_pit_revised": [False],
                 "frequency": ["daily"],
                 "unit": ["CNY/USD"],
             }
         ),
     )
     fx.writer.write_partition(
-        "macro_fx_commodity",
+        "mkt_fx_commodity_bars_daily",
         pl.DataFrame(
             {
                 "symbol": ["IXIC"],
                 "trade_date": [d1],
                 "category": ["index"],
                 "close": [17500.0],
-                "pct_change": [0.01],
+                "change_rate": [0.01],
                 "source": ["tushare"],
             }
         ),
+        partition_key="2026",
     )
     quad = svc.get_macro_quadrants(clock=QueryClock.post_close(d2), lookback_years=1)
     assert quad.q1_erp_bands.points == ()
@@ -995,13 +996,13 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
 
     # Q1 joined.is_empty(): CSI300 date strictly earlier than CN 10Y date
     fx.writer.write_partition(
-        "index_valuation",
+        "idx_valuation_daily",
         pl.DataFrame(
             {
                 "index_code": ["000300.SH"],
                 "trade_date": [d1],
-                "total_mv": [1e13],
-                "float_mv": [5e12],
+                "total_market_cap": [1e13],
+                "float_market_cap": [5e12],
                 "pe": [12.0],
                 "pe_ttm": [12.0],
                 "pb": [1.2],
@@ -1019,13 +1020,13 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
 
     # Q1 inf pe_ttm -> lines 888 & 902; then valid pe_ttm -> lines 889-922
     fx.writer.write_partition(
-        "index_valuation",
+        "idx_valuation_daily",
         pl.DataFrame(
             {
                 "index_code": ["000300.SH"],
                 "trade_date": [d2],
-                "total_mv": [1e13],
-                "float_mv": [5e12],
+                "total_market_cap": [1e13],
+                "float_market_cap": [5e12],
                 "pe": [12.0],
                 "pe_ttm": [float("inf")],
                 "pb": [1.2],
@@ -1042,13 +1043,13 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
     )
 
     fx.writer.write_partition(
-        "index_valuation",
+        "idx_valuation_daily",
         pl.DataFrame(
             {
                 "index_code": ["000300.SH"],
                 "trade_date": [d2],
-                "total_mv": [1e13],
-                "float_mv": [5e12],
+                "total_market_cap": [1e13],
+                "float_market_cap": [5e12],
                 "pe": [12.0],
                 "pe_ttm": [12.5],
                 "pb": [1.2],
@@ -1075,12 +1076,12 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
     )
 
     fx.writer.write_partition(
-        "index_futures_basis",
+        "fut_index_basis_daily",
         pl.DataFrame(
             {
                 "trade_date": [d2],
                 "product": ["TF"],
-                "ts_code": ["TF2606.CFX"],
+                "ticker": ["TF2606.CFX"],
                 "spot_index_code": ["000001.SH"],
                 "futures_close": [100.0],
                 "futures_settle": [100.0],
@@ -1117,17 +1118,17 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
         ),
     )
     fx.writer.write_partition(
-        "smart_limit_list",
+        "eq_limit_hit_daily",
         pl.DataFrame(
             {
                 "instrument_id": [1_000_002],
                 "trade_date": [d2],
-                "ts_code": ["000002.SH"],
+                "ticker": ["000002.SH"],
                 "limit_type": ["U"],
                 "close": [11.0],
-                "pct_change": [0.10],
+                "change_rate": [0.10],
                 "amount": [1e8],
-                "limit_amount": [1e7],
+                "limit_turnover_amount": [1e7],
                 "open_times": [0],
                 "limit_times": [1],
             }
@@ -1141,12 +1142,12 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
     )
 
     fx.writer.write_partition(
-        "index_futures_basis",
+        "fut_index_basis_daily",
         pl.DataFrame(
             {
                 "trade_date": [d2],
                 "product": ["IM"],
-                "ts_code": ["IM2606.CFX"],
+                "ticker": ["IM2606.CFX"],
                 "spot_index_code": ["000852.SH"],
                 "futures_close": [5580.0],
                 "futures_settle": [5580.0],
@@ -1161,7 +1162,7 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
     )
     # ALFRED: realtime_start past calendar end -> LookupError -> empty visible_rt
     fx.writer.write_partition(
-        "macro_us_fred",
+        "macro_us_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": ["US_PAYEMS"],
@@ -1170,7 +1171,7 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
                 "realtime_start": [date(2026, 6, 30)],
                 "realtime_end": [date(9999, 12, 31)],
                 "value": [150_000.0],
-                "need_pit": [True],
+                "is_pit_revised": [True],
                 "frequency": ["monthly"],
                 "unit": ["k"],
             }
@@ -1186,7 +1187,7 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
 
     # Single vintage + NaN latest vintage -> _pair_latest_alfred_revision returns None
     fx.writer.write_partition(
-        "macro_us_fred",
+        "macro_us_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": ["US_PAYEMS", "US_CPI", "US_CPI"],
@@ -1195,7 +1196,7 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
                 "realtime_start": [open_days[0], open_days[0], open_days[1]],
                 "realtime_end": [date(9999, 12, 31)] * 3,
                 "value": [150_000.0, 310.0, float("nan")],
-                "need_pit": [True, True, True],
+                "is_pit_revised": [True, True, True],
                 "frequency": ["monthly"] * 3,
                 "unit": ["k", "idx", "idx"],
             }
@@ -1222,12 +1223,12 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
                     "realtime_start": rt_d,
                     "realtime_end": date(9999, 12, 31),
                     "value": 100.0 + idx + shift,
-                    "need_pit": True,
+                    "is_pit_revised": True,
                     "frequency": "monthly",
                     "unit": "k",
                 }
             )
-    fx.writer.write_partition("macro_us_fred", pl.DataFrame(rows_32))
+    fx.writer.write_partition("macro_us_indicators_pit", pl.DataFrame(rows_32))
     vintages = svc.get_macro_quadrants(
         clock=QueryClock.post_close(date(2026, 6, 10)), lookback_years=2
     ).q4_futures_sentiment.alfred_vintages
@@ -1260,26 +1261,26 @@ def test_markets_v2_heatmap_and_etf_rotation_edge_cases(tmp_path: Path) -> None:
         ),
     )
     fx.writer.write_partition(
-        "smart_industry_flow",
+        "idx_ths_sector_moneyflow_daily",
         pl.DataFrame(
             {
                 "trade_date": [d2, d2],
-                "ts_code": ["801780.SI", "801010.SI"],
-                "industry": ["银行", "农业"],
+                "sector_code": ["801780.SI", "801010.SI"],
+                "sector_name": ["银行", "农业"],
                 "lead_stock": ["600001.SH", "600002.SH"],
-                "pct_change": [0.01, 0.02],
-                "company_num": [1, 1],
+                "change_rate": [0.01, 0.02],
+                "constituent_count": [1, 1],
                 "net_buy_amount": [1e7, 2e7],
                 "net_sell_amount": [1e7, 1e7],
                 "net_amount": [None, 1e7],
             },
             schema={
                 "trade_date": pl.Date,
-                "ts_code": pl.String,
-                "industry": pl.String,
+                "sector_code": pl.String,
+                "sector_name": pl.String,
                 "lead_stock": pl.String,
-                "pct_change": pl.Float64,
-                "company_num": pl.Int64,
+                "change_rate": pl.Float64,
+                "constituent_count": pl.Int64,
                 "net_buy_amount": pl.Float64,
                 "net_sell_amount": pl.Float64,
                 "net_amount": pl.Float64,
@@ -1288,23 +1289,23 @@ def test_markets_v2_heatmap_and_etf_rotation_edge_cases(tmp_path: Path) -> None:
         partition_key="2026",
     )
     fx.writer.write_partition(
-        "equity_daily_basic",
+        "eq_valuation_daily",
         pl.DataFrame(
             {
                 "instrument_id": [1_000_002],
                 "trade_date": [d2],
-                "ts_code": ["000002.SH"],
+                "ticker": ["000002.SH"],
                 "pe": [10.0],
                 "pe_ttm": [10.0],
                 "pb": [1.0],
                 "ps": [1.0],
                 "ps_ttm": [1.0],
-                "dv_ratio": [0.03],
-                "dv_ttm": [0.03],
-                "total_mv": [1e10],
-                "circ_mv": [5e9],
-                "free_share": [1e8],
-                "turnover_rate_f": [0.02],
+                "dividend_yield": [0.03],
+                "dividend_yield_ttm": [0.03],
+                "total_market_cap": [1e10],
+                "float_market_cap": [5e9],
+                "free_float_shares": [1e8],
+                "free_float_turnover_rate": [0.02],
                 "volume_ratio": [1.0],
             }
         ),
@@ -1316,7 +1317,7 @@ def test_markets_v2_heatmap_and_etf_rotation_edge_cases(tmp_path: Path) -> None:
     # Classified members: missing_quote (pre_close=0), active, flat_zero, suspended,
     # and missing_quote (no quote row for 1_000_005)
     fx.writer.write_partition(
-        "ref_industry_member",
+        "ref_industry_membership_intervals",
         pl.DataFrame(
             {
                 "instrument_id": [
@@ -1326,7 +1327,7 @@ def test_markets_v2_heatmap_and_etf_rotation_edge_cases(tmp_path: Path) -> None:
                     1_000_004,
                     1_000_005,
                 ],
-                "ts_code": [f"00000{i}.SH" for i in range(1, 6)],
+                "ticker": [f"00000{i}.SH" for i in range(1, 6)],
                 "industry_code": ["801010.SI"] * 5,
                 "industry_name": ["农业"] * 5,
                 "effective_from": [date(2020, 1, 1)] * 5,
@@ -1374,13 +1375,13 @@ def test_markets_v2_heatmap_and_etf_rotation_edge_cases(tmp_path: Path) -> None:
                 ],
                 "trade_date": [d2, d1, d2, d1, d2],
                 "close": [0.0, 4.0, 4.4, 100.0, 101.0],
-                "fund_adj": [None, None, None, None, 2.0],
+                "adj_factor": [None, None, None, None, 2.0],
             },
             schema={
                 "instrument_id": pl.Int64,
                 "trade_date": pl.Date,
                 "close": pl.Float64,
-                "fund_adj": pl.Float64,
+                "adj_factor": pl.Float64,
             },
         ),
     )

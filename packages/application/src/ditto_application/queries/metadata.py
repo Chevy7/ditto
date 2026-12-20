@@ -113,13 +113,13 @@ class MetadataQueryFacade:
         if self._lake_market is None:
             return pl.DataFrame(schema=_INDUSTRY_SCHEMA)
         effective_clock = self._lake_market.resolve_clock(
-            "ref_industry_member",
+            "ref_industry_membership_intervals",
             clock=clock,
         )
         if effective_clock is None:
             return pl.DataFrame(schema=_INDUSTRY_SCHEMA)
         raw = self._lake_market.query_dataset(
-            "ref_industry_member",
+            "ref_industry_membership_intervals",
             clock=effective_clock,
         )
         if raw.is_empty():
@@ -380,7 +380,7 @@ class MetadataQueryFacade:
         if asof is not None:
             return self._service.get_last_trading_day(asof)
         if self._lake_market is not None:
-            wm_day = self._lake_market.latest_business_date("equity_daily")
+            wm_day = self._lake_market.latest_business_date("eq_bars_daily")
             if wm_day is not None:
                 return self._service.get_last_trading_day(wm_day)
             _min_d, max_d = self._lake_market.control_store.calendar_bounds()

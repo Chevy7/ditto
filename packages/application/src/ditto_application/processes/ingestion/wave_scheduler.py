@@ -103,28 +103,28 @@ _DEFAULT_MAX_WAVE_WORKERS: Final[int] = 3
 
 # Explicit intra-wave topological edges (dataset -> upstream datasets in same wave).
 _INTRA_WAVE_DEPENDENCIES: Final[dict[str, tuple[str, ...]]] = {
-    "equity_financial_ttm": ("equity_financial_raw",),
-    "index_futures_basis": ("index_daily",),
-    "index_valuation": ("index_daily",),
-    "etf_daily": ("etf_dividend",),
+    "fin_metrics_ttm": ("fin_statements_pit",),
+    "fut_index_basis_daily": ("idx_bars_daily",),
+    "idx_valuation_daily": ("idx_bars_daily",),
+    "etf_bars_nav_daily": ("etf_dividend_events",),
 }
 
 # local-206 B20: daily-published datasets that must never record 0 rows as
 # ``success`` on an open trading day.
 _DAILY_NON_EMPTY_DATASETS: Final[frozenset[str]] = frozenset(
     {
-        "equity_daily",
-        "equity_daily_basic",
-        "equity_moneyflow",
-        "equity_cyq_perf",
-        "etf_daily",
-        "index_daily",
-        "index_valuation",
-        "index_futures_basis",
-        "smart_limit_list",
-        "smart_top_list_inst",
-        "smart_industry_flow",
-        "smart_pledge_margin",
+        "eq_bars_daily",
+        "eq_valuation_daily",
+        "eq_moneyflow_daily",
+        "eq_chip_dist_daily",
+        "etf_bars_nav_daily",
+        "idx_bars_daily",
+        "idx_valuation_daily",
+        "fut_index_basis_daily",
+        "eq_limit_hit_daily",
+        "eq_dragon_tiger_inst_daily",
+        "idx_ths_sector_moneyflow_daily",
+        "eq_margin_daily",
     }
 )
 
@@ -327,9 +327,11 @@ class DataLakeWaveScheduler:
         handler: Callable[[date], WaveTaskPayload],
         target_date: date,
     ) -> WaveTaskPayload:
-        """Re-read the previous 3 trading days for ``etf_daily`` in Wave 4."""
-        if ("wave4", "etf_daily") in self._wave_dataset_handlers:
-            return self._wave_dataset_handlers[("wave4", "etf_daily")](target_date)
+        """Re-read the previous 3 trading days for ``etf_bars_nav_daily`` in Wave 4."""
+        if ("wave4", "etf_bars_nav_daily") in self._wave_dataset_handlers:
+            return self._wave_dataset_handlers[("wave4", "etf_bars_nav_daily")](
+                target_date
+            )
         try:
             prev_day = self._store.prev_trading_day(target_date)
             start_day = self._store.offset_trading_days(prev_day, -2)
@@ -413,7 +415,7 @@ class DataLakeWaveScheduler:
         effective_wave: str,
     ) -> WaveTaskPayload:
         spec = LAKE_DATASET_SPECS[dataset_key]
-        if effective_wave == "wave4" and dataset_key == "etf_daily":
+        if effective_wave == "wave4" and dataset_key == "etf_bars_nav_daily":
             first = self._invoke_wave4_etf_reread(
                 handler=handler, target_date=target_date
             )
@@ -539,9 +541,11 @@ class DataLakeWaveScheduler:
 
     def _load_dividend_ex_dates_for_gate(self, dataset_key: str) -> pl.DataFrame | None:
         div_key = (
-            "ref_dividend"
-            if dataset_key == "equity_daily"
-            else ("etf_dividend" if dataset_key == "etf_daily" else None)
+            "corp_dividend_events"
+            if dataset_key == "eq_bars_daily"
+            else (
+                "etf_dividend_events" if dataset_key == "etf_bars_nav_daily" else None
+            )
         )
         if div_key is None:
             return None
@@ -551,7 +555,9 @@ class DataLakeWaveScheduler:
         part = reader.read_partition(div_key, "all")
         if part.is_empty() or not {"instrument_id", "ex_date"}.issubset(part.columns):
             return None
-        if div_key == "etf_dividend" and "div_proc" in part.columns:
+        if div_key == "etf_dividend_events" and (
+            "stage" in part.columns or "div_proc" in part.columns
+        ):
             part = filter_implemented_etf_dividends(part)
         return part.select("instrument_id", "ex_date").drop_nulls()
 
@@ -622,11 +628,7 @@ class DataLakeWaveScheduler:
             filtered = filtered.filter(
                 pl.col("close").is_not_null() & (pl.col("close") > 0.0)
             )
-        adj_col = (
-            "adj_factor"
-            if "adj_factor" in filtered.columns
-            else ("fund_adj" if "fund_adj" in filtered.columns else None)
-        )
+        adj_col = "adj_factor" if "adj_factor" in filtered.columns else None
         if adj_col is not None:
             filtered = filtered.filter(
                 pl.col(adj_col).is_not_null() & (pl.col(adj_col) > 0.0)
@@ -644,7 +646,7 @@ class DataLakeWaveScheduler:
         dataset_key: str,
         incoming: pl.DataFrame,
     ) -> pl.DataFrame | None:
-        if dataset_key not in {"equity_daily", "etf_daily"}:
+        if dataset_key not in {"eq_bars_daily", "etf_bars_nav_daily"}:
             return None
         min_date = self._min_incoming_trade_date(incoming)
         reader = self._resolve_lake_reader()

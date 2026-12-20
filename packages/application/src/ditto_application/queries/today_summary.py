@@ -64,9 +64,9 @@ CORE_INDEX_DEFINITIONS: Final[tuple[tuple[str, str], ...]] = (
 )
 
 _DEFAULT_CLOCK_DATASETS: Final[tuple[str, ...]] = (
-    "equity_daily",
-    "etf_daily",
-    "index_daily",
+    "eq_bars_daily",
+    "etf_bars_nav_daily",
+    "idx_bars_daily",
 )
 _CSI300_CODE: Final[str] = "000300.SH"
 _LARGE_MOVE_THRESHOLD: Final[float] = 0.05
@@ -420,7 +420,7 @@ class TodaySummaryQueryService:
         )
 
     def _build_market_breadth(self, clock: QueryClock) -> MarketBreadthView:
-        eq_df = query_recent_with_fallback(self._lake, "equity_daily", clock=clock)
+        eq_df = query_recent_with_fallback(self._lake, "eq_bars_daily", clock=clock)
         latest_trade_date = latest_visible_date(eq_df, "trade_date")
 
         up_cnt = 0
@@ -459,7 +459,7 @@ class TodaySummaryQueryService:
         up_ratio = (up_cnt / valid_cnt) if valid_cnt > 0 else None
 
         limit_df = query_recent_with_fallback(
-            self._lake, "smart_limit_list", clock=clock
+            self._lake, "eq_limit_hit_daily", clock=clock
         )
         limit_date = latest_trade_date or latest_visible_date(limit_df, "trade_date")
         limit_up, limit_down, broken = count_limit_list_on_date(limit_df, limit_date)
@@ -483,7 +483,7 @@ class TodaySummaryQueryService:
         )
 
     def _build_core_indices(self, clock: QueryClock) -> tuple[CoreIndexQuoteView, ...]:
-        idx_df = query_recent_with_fallback(self._lake, "index_daily", clock=clock)
+        idx_df = query_recent_with_fallback(self._lake, "idx_bars_daily", clock=clock)
         if idx_df.is_empty():
             return ()
 
@@ -508,7 +508,7 @@ class TodaySummaryQueryService:
             td = td_raw if isinstance(td_raw, date) else None
             close_v = safe_float(row.get("close"))
             pre_v = safe_float(row.get("pre_close"))
-            pct_v = safe_float(row.get("pct_change"))
+            pct_v = safe_float(row.get("change_rate"))
             if (
                 pct_v is None
                 and close_v is not None
@@ -616,7 +616,7 @@ class TodaySummaryQueryService:
         recent_start = shift_date_clamped(min_d, -_PRICE_CARRY_FORWARD_LOOKBACK_DAYS)
         closes_by_id: dict[int, dict[date, float]] = {}
 
-        for dataset_key in ("equity_daily", "etf_daily"):
+        for dataset_key in ("eq_bars_daily", "etf_bars_nav_daily"):
             self._ingest_close_frame(
                 self._lake.query(
                     dataset_key,
@@ -635,7 +635,7 @@ class TodaySummaryQueryService:
             if not any(td <= min_d for td in closes_by_id.get(iid, ()))
         ]
         if missing_for_min:
-            for dataset_key in ("equity_daily", "etf_daily"):
+            for dataset_key in ("eq_bars_daily", "etf_bars_nav_daily"):
                 self._ingest_close_frame(
                     self._lake.query(
                         dataset_key,
@@ -765,7 +765,7 @@ class TodaySummaryQueryService:
         *,
         breadth: MarketBreadthView,
     ) -> MacroSentimentPulseView:
-        cn_df = self._lake.query("macro_cn_macro", clock=clock)
+        cn_df = self._lake.query("macro_cn_indicators_pit", clock=clock)
         cn_10y: float | None = None
         cn_10y_date: date | None = None
         if not cn_df.is_empty():
@@ -781,7 +781,7 @@ class TodaySummaryQueryService:
                 obs_cn = last_cn["obs_date"]
                 cn_10y_date = obs_cn if isinstance(obs_cn, date) else None
 
-        fred_df = self._lake.query("macro_us_fred", clock=clock)
+        fred_df = self._lake.query("macro_us_indicators_pit", clock=clock)
         us_10y_date, us_10y_raw, us_10y_unit = _latest_fred_point(
             fred_df,
             series_id="DGS10",
@@ -821,7 +821,7 @@ class TodaySummaryQueryService:
             liq_dates = [d for d in (walcl_d, tga_d, rrp_d) if d is not None]
             fed_liq_date = max(liq_dates) if liq_dates else None
 
-        val_df = self._lake.query("index_valuation", clock=clock)
+        val_df = self._lake.query("idx_valuation_daily", clock=clock)
         csi300_pe: float | None = None
         csi300_val_date: date | None = None
         if not val_df.is_empty():
@@ -868,20 +868,20 @@ class TodaySummaryQueryService:
         window_end = shift_date_clamped(clock.as_of_date, _WATCHLIST_MINEFIELD_DAYS)
 
         float_df = self._lake.query(
-            "smart_share_float",
+            "corp_share_unlock_events",
             clock=clock,
             instrument_ids=ordered_ids,
         )
         if not float_df.is_empty():
             active_unlocks = float_df.filter(
-                (pl.col("float_date") >= window_start)
-                & (pl.col("float_date") <= window_end)
+                (pl.col("unlock_date") >= window_start)
+                & (pl.col("unlock_date") <= window_end)
             )
             for iid in active_unlocks.get_column("instrument_id").unique().to_list():
                 flags_by_id.setdefault(int(iid), set()).add("SHARE_UNLOCK")
 
         holder_df = self._lake.query(
-            "smart_holder_trade",
+            "corp_insider_trade_events",
             clock=clock,
             instrument_ids=ordered_ids,
         )
@@ -1036,7 +1036,7 @@ class TodaySummaryQueryService:
             for row in load_instrument_master(self._store, instrument_ids=ordered_ids)
         }
         latest_bars: dict[int, dict[str, object]] = {}
-        for dataset_key in ("equity_daily", "etf_daily"):
+        for dataset_key in ("eq_bars_daily", "etf_bars_nav_daily"):
             df = query_recent_with_fallback(
                 self._lake,
                 dataset_key,
@@ -1073,7 +1073,7 @@ class TodaySummaryQueryService:
             ts_code = (
                 meta.ts_code
                 if meta is not None
-                else (str(bar["ts_code"]) if bar and bar.get("ts_code") else str(iid))
+                else (str(bar["ticker"]) if bar and bar.get("ticker") else str(iid))
             )
             name = meta.name if meta is not None else ts_code
             asset_class = meta.asset_class if meta is not None else "unknown"

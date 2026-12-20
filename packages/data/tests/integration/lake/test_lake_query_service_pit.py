@@ -49,7 +49,7 @@ def _build_env(
 def test_query_service_fails_closed_on_missing_clock(tmp_path: Path) -> None:
     _, _, service = _build_env(tmp_path)
     with pytest.raises(TypeError):
-        service.query("equity_daily", clock=cast(Any, None))
+        service.query("eq_bars_daily", clock=cast(Any, None))
 
 
 @pytest.mark.pit
@@ -60,14 +60,14 @@ def test_pit_post_close_daily_families_and_quarantine(tmp_path: Path) -> None:
     d_target = date(2026, 6, 5)
     d_future = date(2026, 6, 8)
 
-    # 1. equity_daily (+ SUSPECT_JUMP quarantine row)
+    # 1. eq_bars_daily (+ SUSPECT_JUMP quarantine row)
     writer.write_partition(
-        "equity_daily",
+        "eq_bars_daily",
         pl.DataFrame(
             {
                 "instrument_id": [1, 1, 1, 2],
                 "trade_date": [d_allowed, d_target, d_future, d_target],
-                "ts_code": ["000001.SZ", "000001.SZ", "000001.SZ", "920001.BJ"],
+                "ticker": ["000001.SZ", "000001.SZ", "000001.SZ", "920001.BJ"],
                 "board": ["main", "main", "main", "bse"],
                 "open": [10.0, 11.0, 9999.0, 5.0],
                 "high": [10.5, 11.5, 9999.0, 5.5],
@@ -92,61 +92,61 @@ def test_pit_post_close_daily_families_and_quarantine(tmp_path: Path) -> None:
         partition_key="2026",
     )
 
-    pre = service.query("equity_daily", clock=QueryClock.pre_open(d_target))
+    pre = service.query("eq_bars_daily", clock=QueryClock.pre_open(d_target))
     assert pre["trade_date"].to_list() == [d_allowed]
 
-    post = service.query("equity_daily", clock=QueryClock.post_close(d_target))
+    post = service.query("eq_bars_daily", clock=QueryClock.post_close(d_target))
     assert post["trade_date"].to_list() == [d_allowed, d_target]
     assert post["instrument_id"].to_list() == [1, 1]  # SUSPECT_JUMP quarantined out
     assert 9999.0 not in post["close"].to_list()
 
     post_with_q = service.query(
-        "equity_daily",
+        "eq_bars_daily",
         clock=QueryClock.post_close(d_target),
         include_quarantined=True,
     )
     assert set(post_with_q["instrument_id"].to_list()) == {1, 2}
 
-    # 2. equity_daily_basic, moneyflow, cyq_perf, limit_list, top_list_inst,
-    #    industry_flow, index_valuation, index_futures_basis, macro_fx_commodity
+    # 2. eq_valuation_daily, moneyflow, chip_dist, limit_hit, dragon_tiger,
+    #    sector_moneyflow, idx_valuation_daily, fut_index_basis_daily, fx_commodity
     writer.write_partition(
-        "equity_daily_basic",
+        "eq_valuation_daily",
         pl.DataFrame(
             {
                 "instrument_id": [1, 1],
                 "trade_date": [d_target, d_future],
-                "ts_code": ["000001.SZ", "000001.SZ"],
+                "ticker": ["000001.SZ", "000001.SZ"],
                 "pe": [8.0, 999.0],
                 "pe_ttm": [7.5, 999.0],
                 "pb": [0.7, 999.0],
                 "ps": [1.2, 999.0],
                 "ps_ttm": [1.1, 999.0],
-                "dv_ratio": [0.04, 0.99],
-                "dv_ttm": [0.045, 0.99],
-                "total_mv": [2e11, 9e12],
-                "circ_mv": [1.8e11, 9e12],
-                "free_share": [1e10, 1e10],
-                "turnover_rate_f": [0.015, 0.99],
+                "dividend_yield": [0.04, 0.99],
+                "dividend_yield_ttm": [0.045, 0.99],
+                "total_market_cap": [2e11, 9e12],
+                "float_market_cap": [1.8e11, 9e12],
+                "free_float_shares": [1e10, 1e10],
+                "free_float_turnover_rate": [0.015, 0.99],
                 "volume_ratio": [1.2, 99.0],
             }
         ),
         partition_key="2026",
     )
     assert service.query(
-        "equity_daily_basic", clock=QueryClock.pre_open(d_target)
+        "eq_valuation_daily", clock=QueryClock.pre_open(d_target)
     ).is_empty()
     basic_post = service.query(
-        "equity_daily_basic", clock=QueryClock.post_close(d_target)
+        "eq_valuation_daily", clock=QueryClock.post_close(d_target)
     )
     assert basic_post["trade_date"].to_list() == [d_target]
 
     writer.write_partition(
-        "index_futures_basis",
+        "fut_index_basis_daily",
         pl.DataFrame(
             {
                 "trade_date": [d_target, d_future],
                 "product": ["IF", "IF"],
-                "ts_code": ["IF.CFX", "IF.CFX"],
+                "ticker": ["IF.CFX", "IF.CFX"],
                 "spot_index_code": ["000300.SH", "000300.SH"],
                 "futures_close": [3980.0, 9999.0],
                 "futures_settle": [3982.0, 9999.0],
@@ -161,11 +161,11 @@ def test_pit_post_close_daily_families_and_quarantine(tmp_path: Path) -> None:
         partition_key="all",
     )
     assert service.query(
-        "index_futures_basis", clock=QueryClock.pre_open(d_target)
+        "fut_index_basis_daily", clock=QueryClock.pre_open(d_target)
     ).is_empty()
-    assert service.query("index_futures_basis", clock=QueryClock.post_close(d_target))[
-        "trade_date"
-    ].to_list() == [d_target]
+    assert service.query(
+        "fut_index_basis_daily", clock=QueryClock.post_close(d_target)
+    )["trade_date"].to_list() == [d_target]
 
 
 @pytest.mark.pit
@@ -178,43 +178,62 @@ def test_pit_margin_and_etf_shares_visible_only_at_pre_open_d_plus_1(
     mon = date(2026, 6, 8)  # next CN trading day after Fri
 
     writer.write_partition(
-        "smart_pledge_margin",
+        "eq_margin_daily",
         pl.DataFrame(
             {
-                "instrument_id": [1, 1],
-                "trade_date": [fri, fri],
-                "ts_code": ["000001.SZ", "000001.SZ"],
-                "record_type": ["margin", "pledge"],
-                "margin_buy_balance": [1e9, None],
-                "short_sell_balance": [1e7, None],
-                "margin_buy_amount": [5e7, None],
-                "short_sell_volume": [1000.0, None],
-                "pledge_ratio": [None, 0.05],
-                "total_shares": [None, 1e10],
+                "instrument_id": [1],
+                "trade_date": [fri],
+                "ticker": ["000001.SZ"],
+                "margin_buy_balance": [1e9],
+                "short_sell_balance": [1e7],
+                "margin_buy_amount": [5e7],
+                "short_sell_volume": [1000.0],
+                "is_margin_eligible": [True],
+            }
+        ),
+        partition_key="2026",
+    )
+    writer.write_partition(
+        "corp_equity_pledge_weekly",
+        pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "trade_date": [fri],
+                "ticker": ["000001.SZ"],
+                "pledge_ratio": [0.05],
+                "total_shares": [1e10],
             }
         ),
         partition_key="2026",
     )
 
     # At POST_CLOSE(Fri): neither margin nor Fri pledge announcement is visible (T1.8)
-    fri_post = service.query("smart_pledge_margin", clock=QueryClock.post_close(fri))
-    assert fri_post.is_empty()
+    assert service.query("eq_margin_daily", clock=QueryClock.post_close(fri)).is_empty()
+    assert service.query(
+        "corp_equity_pledge_weekly", clock=QueryClock.post_close(fri)
+    ).is_empty()
 
     # At PRE_OPEN(Mon): both Fri margin and Fri pledge become visible!
-    mon_pre = service.query("smart_pledge_margin", clock=QueryClock.pre_open(mon))
-    assert set(mon_pre["record_type"].to_list()) == {"margin", "pledge"}
+    mon_margin = service.query("eq_margin_daily", clock=QueryClock.pre_open(mon))
+    assert mon_margin.height == 1
+    assert mon_margin["margin_buy_balance"][0] == pytest.approx(1e9)
+    mon_pledge = service.query(
+        "corp_equity_pledge_weekly", clock=QueryClock.pre_open(mon)
+    )
+    assert mon_pledge.height == 1
+    assert mon_pledge["pledge_ratio"][0] == pytest.approx(0.05)
 
     # ETF daily: price at POST_CLOSE(Fri); shares & domestic NAV at PRE_OPEN(Mon);
     # QDII NAV (nav_available_date=Tue) at PRE_OPEN(Wed).
     tue = date(2026, 6, 9)
     wed = date(2026, 6, 10)
     writer.write_partition(
-        "etf_daily",
+        "etf_bars_nav_daily",
         pl.DataFrame(
             {
                 "instrument_id": [10, 20],
                 "trade_date": [fri, fri],
-                "ts_code": ["510300.SH", "513100.SH"],
+                "ticker": ["510300.SH", "513100.SH"],
                 "etf_category": ["broad_equity", "cross_border_qdii"],
                 "open": [4.0, 1.5],
                 "high": [4.1, 1.6],
@@ -223,7 +242,7 @@ def test_pit_margin_and_etf_shares_visible_only_at_pre_open_d_plus_1(
                 "pre_close": [4.0, 1.5],
                 "volume": [1e7, 5e6],
                 "amount": [4e7, 7.5e6],
-                "fund_adj": [1.0, 1.0],
+                "adj_factor": [1.0, 1.0],
                 "adj_status": ["OK", "OK"],
                 "unit_nav": [4.04, 1.52],
                 "accum_nav": [4.04, 1.52],
@@ -231,26 +250,26 @@ def test_pit_margin_and_etf_shares_visible_only_at_pre_open_d_plus_1(
                 "nav_available_date": [fri, tue],  # QDII D+2 trading/calendar arrival
                 "nav_premium_rate": [0.0025, None],
                 "lagged_premium_rate": [0.0025, 0.0197],
-                "fund_share": [1e9, 2e8],
+                "fund_shares": [1e9, 2e8],
                 "share_as_of_date": [fri, fri],
                 "share_change_1d": [1e7, 5e6],
                 "est_net_flow_cny": [4.05e7, 7.75e6],
                 "settlement_cycle": [1, 0],
-                "limit_pct": [0.10, 0.10],
+                "price_limit_rate": [0.10, 0.10],
                 "source": ["tushare", "tushare"],
             }
         ),
         partition_key="2026",
     )
 
-    etf_fri_post = service.query("etf_daily", clock=QueryClock.post_close(fri))
-    rows_fri = {r["ts_code"]: r for r in etf_fri_post.to_dicts()}
+    etf_fri_post = service.query("etf_bars_nav_daily", clock=QueryClock.post_close(fri))
+    rows_fri = {r["ticker"]: r for r in etf_fri_post.to_dicts()}
     # Prices visible for both
     assert rows_fri["510300.SH"]["close"] == 4.05
     assert rows_fri["513100.SH"]["close"] == 1.55
     # Shares MUST be masked at POST_CLOSE(Fri)
-    assert rows_fri["510300.SH"]["fund_share"] is None
-    assert rows_fri["513100.SH"]["fund_share"] is None
+    assert rows_fri["510300.SH"]["fund_shares"] is None
+    assert rows_fri["513100.SH"]["fund_shares"] is None
     # Domestic NAV & QDII NAV MUST be masked at POST_CLOSE(Fri) (T1.8)
     assert rows_fri["510300.SH"]["unit_nav"] is None
     assert rows_fri["510300.SH"]["nav_premium_rate"] is None
@@ -262,22 +281,22 @@ def test_pit_margin_and_etf_shares_visible_only_at_pre_open_d_plus_1(
     assert rows_fri["513100.SH"]["est_net_flow_cny"] is None
     assert rows_fri["510300.SH"]["est_net_flow_cny"] is None
 
-    etf_mon_pre = service.query("etf_daily", clock=QueryClock.pre_open(mon))
-    rows_mon = {r["ts_code"]: r for r in etf_mon_pre.to_dicts()}
-    assert rows_mon["510300.SH"]["fund_share"] == 1e9
+    etf_mon_pre = service.query("etf_bars_nav_daily", clock=QueryClock.pre_open(mon))
+    rows_mon = {r["ticker"]: r for r in etf_mon_pre.to_dicts()}
+    assert rows_mon["510300.SH"]["fund_shares"] == 1e9
     assert rows_mon["510300.SH"]["unit_nav"] == 4.04
-    assert rows_mon["513100.SH"]["fund_share"] == 2e8
+    assert rows_mon["513100.SH"]["fund_shares"] == 2e8
     assert rows_mon["513100.SH"]["unit_nav"] is None  # Still waiting for Wed PRE_OPEN!
     # Shares arrived; both flows use a NAV that was already known on Friday
     assert rows_mon["513100.SH"]["est_net_flow_cny"] == pytest.approx(7.75e6)
     assert rows_mon["510300.SH"]["est_net_flow_cny"] == pytest.approx(4.05e7)
 
-    etf_tue_post = service.query("etf_daily", clock=QueryClock.post_close(tue))
-    rows_tue = {r["ts_code"]: r for r in etf_tue_post.to_dicts()}
+    etf_tue_post = service.query("etf_bars_nav_daily", clock=QueryClock.post_close(tue))
+    rows_tue = {r["ticker"]: r for r in etf_tue_post.to_dicts()}
     assert rows_tue["513100.SH"]["unit_nav"] is None
 
-    etf_wed_pre = service.query("etf_daily", clock=QueryClock.pre_open(wed))
-    rows_wed = {r["ts_code"]: r for r in etf_wed_pre.to_dicts()}
+    etf_wed_pre = service.query("etf_bars_nav_daily", clock=QueryClock.pre_open(wed))
+    rows_wed = {r["ticker"]: r for r in etf_wed_pre.to_dicts()}
     assert rows_wed["513100.SH"]["unit_nav"] == 1.52
     assert rows_wed["513100.SH"]["nav_as_of_date"] == fri
     assert rows_wed["513100.SH"]["lagged_premium_rate"] == pytest.approx(0.0197)
@@ -294,20 +313,20 @@ def test_pit_financial_and_event_disclosures_weekend_shift_and_null_drop(
     mon = date(2026, 6, 8)
 
     writer.write_partition(
-        "equity_financial_ttm",
+        "fin_metrics_ttm",
         pl.DataFrame(
             {
                 "instrument_id": [1, 2, 3, 4],
-                "ts_code": ["000001.SZ", "000002.SZ", "600000.SH", "600036.SH"],
-                "end_date": [date(2026, 3, 31)] * 4,
-                "f_ann_date": [fri, sat, None, None],
+                "ticker": ["000001.SZ", "000002.SZ", "600000.SH", "600036.SH"],
+                "period_end_date": [date(2026, 3, 31)] * 4,
+                "first_ann_date": [fri, sat, None, None],
                 "ann_date": [fri, sat, fri, None],
                 "available_date": [fri, mon, fri, None],
                 "revenue_q": [1e9, 2e9, 3e9, 9e12],
                 "net_profit_q": [1e8, 2e8, 3e8, 9e12],
                 "revenue_ttm": [4e9, 8e9, 12e9, 9e12],
                 "net_profit_ttm": [4e8, 8e8, 12e8, 9e12],
-                "profit_dedt_ttm": [3.8e8, 7.5e8, 11e8, 9e12],
+                "deducted_net_profit_ttm": [3.8e8, 7.5e8, 11e8, 9e12],
                 "roe_q": [0.03, 0.04, 0.05, 0.99],
                 "fcff_ttm": [2e8, 3e8, 4e8, 9e12],
             }
@@ -316,39 +335,37 @@ def test_pit_financial_and_event_disclosures_weekend_shift_and_null_drop(
     )
 
     # PRE_OPEN(Fri) & POST_CLOSE(Fri): none visible (T1.8 PRE_OPEN next trading day)
-    assert service.query(
-        "equity_financial_ttm", clock=QueryClock.pre_open(fri)
-    ).is_empty()
-    assert service.query(
-        "equity_financial_ttm", clock=QueryClock.post_close(fri)
-    ).is_empty()
+    assert service.query("fin_metrics_ttm", clock=QueryClock.pre_open(fri)).is_empty()
+    assert service.query("fin_metrics_ttm", clock=QueryClock.post_close(fri)).is_empty()
     # PRE_OPEN(Mon): #1, #2 (Sat), #3 visible; #4 (both null) stays dropped.
-    mon_pre = service.query("equity_financial_ttm", clock=QueryClock.pre_open(mon))
+    mon_pre = service.query("fin_metrics_ttm", clock=QueryClock.pre_open(mon))
     assert sorted(mon_pre["instrument_id"].to_list()) == [1, 2, 3]
 
-    # Event disclosure: smart_share_float with weekend ann_date
+    # Event disclosure: corp_share_unlock_events with weekend ann_date
     writer.write_partition(
-        "smart_share_float",
+        "corp_share_unlock_events",
         pl.DataFrame(
             {
                 "instrument_id": [1, 2],
-                "ts_code": ["000001.SZ", "000002.SZ"],
+                "ticker": ["000001.SZ", "000002.SZ"],
                 "ann_date": [fri, sat],
-                "float_date": [date(2026, 6, 20), date(2026, 6, 25)],
-                "float_share": [1e6, 2e6],
-                "float_ratio": [0.02, 0.05],
+                "unlock_date": [date(2026, 6, 20), date(2026, 6, 25)],
+                "unlock_shares": [1e6, 2e6],
+                "unlock_share_ratio": [0.02, 0.05],
                 "holder_name": ["股东A", "股东B"],
                 "share_type": ["首发原股东限售股份", "定增限售股份"],
             }
         ),
         partition_key="all",
     )
-    assert service.query("smart_share_float", clock=QueryClock.pre_open(fri)).is_empty()
     assert service.query(
-        "smart_share_float", clock=QueryClock.post_close(fri)
+        "corp_share_unlock_events", clock=QueryClock.pre_open(fri)
+    ).is_empty()
+    assert service.query(
+        "corp_share_unlock_events", clock=QueryClock.post_close(fri)
     ).is_empty()
     assert sorted(
-        service.query("smart_share_float", clock=QueryClock.pre_open(mon))[
+        service.query("corp_share_unlock_events", clock=QueryClock.pre_open(mon))[
             "instrument_id"
         ].to_list()
     ) == [1, 2]
@@ -364,37 +381,39 @@ def test_pit_index_weights_industry_half_open_global_alfred_and_cn_macro(
     mon = date(2026, 6, 8)
     tue = date(2026, 6, 9)
 
-    # 1. index_weights: obs_date=Fri -> PRE_OPEN(Mon)
+    # 1. idx_constituent_weights_monthly: obs_date=Fri -> PRE_OPEN(Mon)
     writer.write_partition(
-        "index_weights",
+        "idx_constituent_weights_monthly",
         pl.DataFrame(
             {
                 "index_code": ["000300.SH", "000300.SH"],
                 "instrument_id": [1, 2],
-                "ts_code": ["000001.SZ", "600519.SH"],
+                "ticker": ["000001.SZ", "600519.SH"],
                 "obs_date": [fri, mon],
                 "weight": [0.05, 0.08],
             }
         ),
         partition_key="2026",
     )
-    assert service.query("index_weights", clock=QueryClock.post_close(fri)).is_empty()
-    assert service.query("index_weights", clock=QueryClock.pre_open(mon))[
-        "obs_date"
-    ].to_list() == [fri]
+    assert service.query(
+        "idx_constituent_weights_monthly", clock=QueryClock.post_close(fri)
+    ).is_empty()
+    assert service.query(
+        "idx_constituent_weights_monthly", clock=QueryClock.pre_open(mon)
+    )["obs_date"].to_list() == [fri]
     assert sorted(
-        service.query("index_weights", clock=QueryClock.pre_open(tue))[
-            "obs_date"
-        ].to_list()
+        service.query(
+            "idx_constituent_weights_monthly", clock=QueryClock.pre_open(tue)
+        )["obs_date"].to_list()
     ) == [fri, mon]
 
-    # 2. ref_industry_member: half-open [effective_from, effective_to)
+    # 2. ref_industry_membership_intervals: half-open [effective_from, effective_to)
     writer.write_partition(
-        "ref_industry_member",
+        "ref_industry_membership_intervals",
         pl.DataFrame(
             {
                 "instrument_id": [1, 1],
-                "ts_code": ["000001.SZ", "000001.SZ"],
+                "ticker": ["000001.SZ", "000001.SZ"],
                 "industry_code": ["801780.SI", "801790.SI"],
                 "industry_name": ["银行", "非银金融"],
                 "effective_from": [date(2026, 6, 1), mon],
@@ -403,14 +422,18 @@ def test_pit_index_weights_industry_half_open_global_alfred_and_cn_macro(
         ),
         partition_key="all",
     )
-    ind_fri = service.query("ref_industry_member", clock=QueryClock.post_close(fri))
+    ind_fri = service.query(
+        "ref_industry_membership_intervals", clock=QueryClock.post_close(fri)
+    )
     assert ind_fri["industry_code"].to_list() == ["801780.SI"]
-    ind_mon = service.query("ref_industry_member", clock=QueryClock.pre_open(mon))
+    ind_mon = service.query(
+        "ref_industry_membership_intervals", clock=QueryClock.pre_open(mon)
+    )
     assert ind_mon["industry_code"].to_list() == ["801790.SI"]
 
-    # 3. index_daily: CN POST_CLOSE(D) vs Global PRE_OPEN(first CN trading day > U)
+    # 3. idx_bars_daily: CN POST_CLOSE(D) vs Global PRE_OPEN(first CN trading day > U)
     writer.write_partition(
-        "index_daily",
+        "idx_bars_daily",
         pl.DataFrame(
             {
                 "index_code": ["000300.SH", "SPX"],
@@ -423,23 +446,23 @@ def test_pit_index_weights_industry_half_open_global_alfred_and_cn_macro(
                 "pre_close": [4000.0, 5500.0],
                 "volume": [1e9, 2e9],
                 "amount": [3e11, 0.0],
-                "pct_change": [0.0025, 0.0018],
+                "change_rate": [0.0025, 0.0018],
             }
         ),
         partition_key="2026",
     )
-    assert service.query("index_daily", clock=QueryClock.post_close(fri))[
+    assert service.query("idx_bars_daily", clock=QueryClock.post_close(fri))[
         "index_code"
     ].to_list() == ["000300.SH"]
     assert sorted(
-        service.query("index_daily", clock=QueryClock.pre_open(mon))[
+        service.query("idx_bars_daily", clock=QueryClock.pre_open(mon))[
             "index_code"
         ].to_list()
     ) == ["000300.SH", "SPX"]
 
-    # 4. macro_us_fred: daily market (need_pit=False) + ALFRED revised (need_pit=True)
+    # 4. macro_us_indicators_pit: daily market (is_pit_revised=False) + ALFRED revised
     writer.write_partition(
-        "macro_us_fred",
+        "macro_us_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": ["US_BOND_YIELD_10Y", "US_CPI_INDEX", "US_CPI_INDEX"],
@@ -448,7 +471,7 @@ def test_pit_index_weights_industry_half_open_global_alfred_and_cn_macro(
                 "realtime_start": [fri, fri, mon],
                 "realtime_end": [date(9999, 12, 31), mon, date(9999, 12, 31)],
                 "value": [0.0425, 315.1, 315.9],
-                "need_pit": [False, True, True],
+                "is_pit_revised": [False, True, True],
                 "frequency": ["daily", "monthly", "monthly"],
                 "unit": ["decimal", "index", "index"],
             }
@@ -456,19 +479,22 @@ def test_pit_index_weights_industry_half_open_global_alfred_and_cn_macro(
         partition_key="all",
     )
     # At POST_CLOSE(Fri): US Fri close & US Fri ALFRED release not yet arrived in CN!
-    assert service.query("macro_us_fred", clock=QueryClock.post_close(fri)).is_empty()
+    assert service.query(
+        "macro_us_indicators_pit", clock=QueryClock.post_close(fri)
+    ).is_empty()
     # At PRE_OPEN(Mon): DGS10(Fri) and initial CPI (315.1) visible; Mon revision hidden.
-    fred_mon = service.query("macro_us_fred", clock=QueryClock.pre_open(mon))
+    fred_mon = service.query("macro_us_indicators_pit", clock=QueryClock.pre_open(mon))
     fred_mon_map = {r["indicator_code"]: r["value"] for r in fred_mon.to_dicts()}
     assert fred_mon_map == {"US_BOND_YIELD_10Y": 0.0425, "US_CPI_INDEX": 315.1}
     # At PRE_OPEN(Tue): revised CPI (realtime_start=Mon -> 315.9) replaces 315.1!
-    fred_tue = service.query("macro_us_fred", clock=QueryClock.pre_open(tue))
+    fred_tue = service.query("macro_us_indicators_pit", clock=QueryClock.pre_open(tue))
     fred_tue_map = {r["indicator_code"]: r["value"] for r in fred_tue.to_dicts()}
     assert fred_tue_map == {"US_BOND_YIELD_10Y": 0.0425, "US_CPI_INDEX": 315.9}
 
-    # 5. macro_cn_macro: bond curve POST_CLOSE(D); PMI +1d, CPI +12d, M2 +15d, GDP +20d
+    # 5. macro_cn_indicators_pit: bond POST_CLOSE(D);
+    #    PMI +1d, CPI +12d, M2 +15d, GDP +20d empirical availability lags.
     writer.write_partition(
-        "macro_cn_macro",
+        "macro_cn_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": [
@@ -525,7 +551,7 @@ def test_pit_index_weights_industry_half_open_global_alfred_and_cn_macro(
         partition_key="all",
     )
     # June 5 POST_CLOSE: bond, PMI (Jun 1), LPR (Jun 5) visible; CPI/M2/GDP excluded.
-    cn_jun5 = service.query("macro_cn_macro", clock=QueryClock.post_close(fri))
+    cn_jun5 = service.query("macro_cn_indicators_pit", clock=QueryClock.post_close(fri))
     assert set(cn_jun5["indicator_code"].to_list()) == {
         "CN_BOND_YIELD_10Y",
         "CN_PMI_MFG",
@@ -533,23 +559,23 @@ def test_pit_index_weights_industry_half_open_global_alfred_and_cn_macro(
     }
     # June 12 PRE_OPEN: CPI (+12d = Jun 12) hidden; visible at June 12 POST_CLOSE.
     cn_jun12_pre = service.query(
-        "macro_cn_macro", clock=QueryClock.pre_open(date(2026, 6, 12))
+        "macro_cn_indicators_pit", clock=QueryClock.pre_open(date(2026, 6, 12))
     )
     assert "CN_CPI_YOY" not in cn_jun12_pre["indicator_code"].to_list()
     cn_jun12_post = service.query(
-        "macro_cn_macro", clock=QueryClock.post_close(date(2026, 6, 12))
+        "macro_cn_indicators_pit", clock=QueryClock.post_close(date(2026, 6, 12))
     )
     assert "CN_CPI_YOY" in cn_jun12_post["indicator_code"].to_list()
     assert "CN_M2_YOY" not in cn_jun12_post["indicator_code"].to_list()
     # June 15 POST_CLOSE: M2 (+15d = Jun 15) visible; Q2 GDP (+20d) excluded.
     cn_jun15_post = service.query(
-        "macro_cn_macro", clock=QueryClock.post_close(date(2026, 6, 15))
+        "macro_cn_indicators_pit", clock=QueryClock.post_close(date(2026, 6, 15))
     )
     assert "CN_M2_YOY" in cn_jun15_post["indicator_code"].to_list()
     assert "CN_GDP_YOY" not in cn_jun15_post["indicator_code"].to_list()
     # On July 20 POST_CLOSE: Q2 GDP visible
     cn_jul20_post = service.query(
-        "macro_cn_macro", clock=QueryClock.post_close(date(2026, 7, 20))
+        "macro_cn_indicators_pit", clock=QueryClock.post_close(date(2026, 7, 20))
     )
     assert "CN_GDP_YOY" in cn_jul20_post["indicator_code"].to_list()
 
@@ -565,13 +591,13 @@ def test_pit_remaining_lake_tables_future_sentinel_pairs(tmp_path: Path) -> None
     # POST_CLOSE(Fri) tables with Mon future sentinel
     post_close_samples: list[tuple[str, str, pl.DataFrame]] = [
         (
-            "equity_moneyflow",
+            "eq_moneyflow_daily",
             "2026",
             pl.DataFrame(
                 {
                     "instrument_id": [1, 1],
                     "trade_date": [fri, mon],
-                    "ts_code": ["000001.SZ", "000001.SZ"],
+                    "ticker": ["000001.SZ", "000001.SZ"],
                     "source_caliber": ["tushare", "tushare"],
                     "net_amount": [1e6, 9e9],
                     "buy_elg_amount": [5e5, 5e9],
@@ -587,53 +613,53 @@ def test_pit_remaining_lake_tables_future_sentinel_pairs(tmp_path: Path) -> None
             ),
         ),
         (
-            "equity_cyq_perf",
+            "eq_chip_dist_daily",
             "2026",
             pl.DataFrame(
                 {
                     "instrument_id": [1, 1],
                     "trade_date": [fri, mon],
-                    "ts_code": ["000001.SZ", "000001.SZ"],
-                    "his_low": [8.0, 8.0],
-                    "his_high": [15.0, 15.0],
-                    "cost_5pct": [9.0, 9.0],
-                    "cost_15pct": [9.5, 9.5],
-                    "cost_50pct": [10.5, 10.5],
-                    "cost_85pct": [11.5, 11.5],
-                    "cost_95pct": [12.0, 12.0],
-                    "weight_avg": [10.6, 10.6],
+                    "ticker": ["000001.SZ", "000001.SZ"],
+                    "hist_low_price": [8.0, 8.0],
+                    "hist_high_price": [15.0, 15.0],
+                    "chip_cost_p05": [9.0, 9.0],
+                    "chip_cost_p15": [9.5, 9.5],
+                    "chip_cost_p50": [10.5, 10.5],
+                    "chip_cost_p85": [11.5, 11.5],
+                    "chip_cost_p95": [12.0, 12.0],
+                    "weighted_avg_cost": [10.6, 10.6],
                     "winner_rate": [0.65, 0.99],
                 }
             ),
         ),
         (
-            "smart_limit_list",
+            "eq_limit_hit_daily",
             "2026",
             pl.DataFrame(
                 {
                     "instrument_id": [1, 1],
                     "trade_date": [fri, mon],
-                    "ts_code": ["000001.SZ", "000001.SZ"],
+                    "ticker": ["000001.SZ", "000001.SZ"],
                     "limit_type": ["U", "U"],
                     "close": [11.0, 12.1],
-                    "pct_change": [0.10, 0.10],
+                    "change_rate": [0.10, 0.10],
                     "amount": [1e8, 2e8],
-                    "limit_amount": [5e7, 9e7],
+                    "limit_turnover_amount": [5e7, 9e7],
                     "open_times": [0, 0],
                     "limit_times": [1, 2],
                 }
             ),
         ),
         (
-            "smart_top_list_inst",
+            "eq_dragon_tiger_inst_daily",
             "2026",
             pl.DataFrame(
                 {
                     "instrument_id": [1, 1],
                     "trade_date": [fri, mon],
-                    "ts_code": ["000001.SZ", "000001.SZ"],
+                    "ticker": ["000001.SZ", "000001.SZ"],
                     "side": ["0", "0"],
-                    "exalter": ["机构专用", "机构专用"],
+                    "seat_name": ["机构专用", "机构专用"],
                     "reason": ["涨停", "涨停"],
                     "buy_amount": [1e7, 9e8],
                     "sell_amount": [0.0, 0.0],
@@ -642,16 +668,16 @@ def test_pit_remaining_lake_tables_future_sentinel_pairs(tmp_path: Path) -> None
             ),
         ),
         (
-            "smart_industry_flow",
+            "idx_ths_sector_moneyflow_daily",
             "2026",
             pl.DataFrame(
                 {
                     "trade_date": [fri, mon],
-                    "ts_code": ["881101.TI", "881101.TI"],
-                    "industry": ["银行", "银行"],
+                    "sector_code": ["881101.TI", "881101.TI"],
+                    "sector_name": ["银行", "银行"],
                     "lead_stock": ["平安银行", "平安银行"],
-                    "pct_change": [0.01, 0.09],
-                    "company_num": [42, 42],
+                    "change_rate": [0.01, 0.09],
+                    "constituent_count": [42, 42],
                     "net_buy_amount": [2e9, 9e9],
                     "net_sell_amount": [1e9, 1e9],
                     "net_amount": [1e9, 8e9],
@@ -666,15 +692,15 @@ def test_pit_remaining_lake_tables_future_sentinel_pairs(tmp_path: Path) -> None
         assert visible.height == 1, key
         assert visible["trade_date"].to_list() == [fri], key
 
-    # index_valuation & macro_fx_commodity follow next_pre_open_trade_date visibility
+    # idx_valuation_daily & mkt_fx_commodity_bars_daily follow next_pre_open_trade_date
     writer.write_dataset_frame(
-        "index_valuation",
+        "idx_valuation_daily",
         pl.DataFrame(
             {
                 "index_code": ["000300.SH", "000300.SH"],
                 "trade_date": [fri, mon],
-                "total_mv": [5e13, 6e13],
-                "float_mv": [3e13, 4e13],
+                "total_market_cap": [5e13, 6e13],
+                "float_market_cap": [3e13, 4e13],
                 "pe": [12.0, 99.0],
                 "pe_ttm": [11.5, 99.0],
                 "pb": [1.3, 9.9],
@@ -682,156 +708,160 @@ def test_pit_remaining_lake_tables_future_sentinel_pairs(tmp_path: Path) -> None
             }
         ),
     )
-    assert service.query("index_valuation", clock=QueryClock.post_close(fri)).is_empty()
-    iv_mon = service.query("index_valuation", clock=QueryClock.pre_open(mon))
+    assert service.query(
+        "idx_valuation_daily", clock=QueryClock.post_close(fri)
+    ).is_empty()
+    iv_mon = service.query("idx_valuation_daily", clock=QueryClock.pre_open(mon))
     assert iv_mon["trade_date"].to_list() == [fri]
 
-    # macro_fx_commodity follows offshore next_pre_open_trade_date visibility
+    # mkt_fx_commodity_bars_daily follows offshore next_pre_open_trade_date visibility
     writer.write_partition(
-        "macro_fx_commodity",
+        "mkt_fx_commodity_bars_daily",
         pl.DataFrame(
             {
                 "symbol": ["USDCNH", "USDCNH"],
                 "trade_date": [fri, mon],
                 "category": ["fx", "fx"],
                 "close": [7.21, 9.99],
-                "pct_change": [0.001, 0.38],
+                "change_rate": [0.001, 0.38],
                 "source": ["tushare", "tushare"],
             }
         ),
-        partition_key="all",
+        partition_key="2026",
     )
     assert service.query(
-        "macro_fx_commodity", clock=QueryClock.post_close(fri)
+        "mkt_fx_commodity_bars_daily", clock=QueryClock.post_close(fri)
     ).is_empty()
-    fx_mon = service.query("macro_fx_commodity", clock=QueryClock.pre_open(mon))
+    fx_mon = service.query(
+        "mkt_fx_commodity_bars_daily", clock=QueryClock.pre_open(mon)
+    )
     assert fx_mon["trade_date"].to_list() == [fri]
 
     # Event & financial tables: Fri -> POST_CLOSE(Fri); Sat -> PRE_OPEN(Mon).
     event_samples: list[tuple[str, str, pl.DataFrame]] = [
         (
-            "equity_financial_raw",
+            "fin_statements_pit",
             "2026",
             pl.DataFrame(
                 {
                     "instrument_id": [1, 2],
-                    "ts_code": ["000001.SZ", "000002.SZ"],
-                    "end_date": [date(2026, 3, 31)] * 2,
-                    "f_ann_date": [fri, sat],
+                    "ticker": ["000001.SZ", "000002.SZ"],
+                    "period_end_date": [date(2026, 3, 31)] * 2,
+                    "first_ann_date": [fri, sat],
                     "ann_date": [fri, sat],
                     "statement_type": ["income", "income"],
                     "report_type": [1, 1],
                     "update_flag": [1, 1],
                     "total_revenue": [1e9, 2e9],
-                    "n_income": [1e8, 2e8],
+                    "net_profit_parent": [1e8, 2e8],
                     "total_assets": [1e10, 2e10],
-                    "total_liab": [5e9, 1e10],
-                    "total_hldr_eqy_exc_min_int": [5e9, 1e10],
-                    "n_cashflow_act": [2e8, 3e8],
+                    "total_liabilities": [5e9, 1e10],
+                    "parent_equity": [5e9, 1e10],
+                    "operating_cash_flow": [2e8, 3e8],
                 }
             ),
         ),
         (
-            "equity_earnings_events",
+            "fin_earnings_events",
             "all",
             pl.DataFrame(
                 {
                     "instrument_id": [1, 2],
-                    "ts_code": ["000001.SZ", "000002.SZ"],
+                    "ticker": ["000001.SZ", "000002.SZ"],
                     "event_type": ["forecast", "express"],
-                    "end_date": [date(2026, 6, 30)] * 2,
+                    "period_end_date": [date(2026, 6, 30)] * 2,
                     "ann_date": [fri, sat],
-                    "p_change_min": [0.10, None],
-                    "p_change_max": [0.20, None],
+                    "net_profit_yoy_min": [0.10, None],
+                    "net_profit_yoy_max": [0.20, None],
                     "net_profit_min": [1e8, None],
                     "net_profit_max": [1.2e8, None],
-                    "revenue": [None, 5e9],
-                    "n_income": [None, 3e8],
+                    "total_revenue": [None, 5e9],
+                    "net_profit_parent": [None, 3e8],
                     "summary": ["预增", "快报"],
                 }
             ),
         ),
         (
-            "smart_repurchase",
+            "corp_repurchase_events",
             "all",
             pl.DataFrame(
                 {
                     "instrument_id": [1, 2],
-                    "ts_code": ["000001.SZ", "000002.SZ"],
+                    "ticker": ["000001.SZ", "000002.SZ"],
                     "ann_date": [fri, sat],
-                    "end_date": [fri, sat],
-                    "exp_date": [date(2026, 12, 31)] * 2,
-                    "proc": ["实施", "完成"],
-                    "vol": [1e6, 2e6],
+                    "cutoff_date": [fri, sat],
+                    "expiration_date": [date(2026, 12, 31)] * 2,
+                    "stage": ["实施", "完成"],
+                    "repurchased_shares": [1e6, 2e6],
                     "amount": [1e7, 2e7],
                 }
             ),
         ),
         (
-            "smart_holder_number",
+            "corp_holder_count_events",
             "all",
             pl.DataFrame(
                 {
                     "instrument_id": [1, 2],
-                    "ts_code": ["000001.SZ", "000002.SZ"],
+                    "ticker": ["000001.SZ", "000002.SZ"],
                     "ann_date": [fri, sat],
-                    "end_date": [date(2026, 5, 31)] * 2,
-                    "holder_num": [300_000.0, 150_000.0],
+                    "record_date": [date(2026, 5, 31)] * 2,
+                    "holder_count": [300_000, 150_000],
                 }
             ),
         ),
         (
-            "smart_holder_trade",
+            "corp_insider_trade_events",
             "all",
             pl.DataFrame(
                 {
                     "instrument_id": [1, 2],
-                    "ts_code": ["000001.SZ", "000002.SZ"],
+                    "ticker": ["000001.SZ", "000002.SZ"],
                     "ann_date": [fri, sat],
                     "holder_name": ["股东甲", "股东乙"],
                     "holder_type": ["C", "P"],
-                    "in_de": ["DE", "IN"],
-                    "change_vol": [5e5, 1e6],
+                    "trade_direction": ["decrease", "increase"],
+                    "change_shares": [5e5, 1e6],
                     "change_ratio": [0.005, 0.01],
-                    "after_share": [1e7, 2e7],
-                    "after_ratio": [0.05, 0.10],
+                    "post_trade_shares": [1e7, 2e7],
+                    "post_trade_holding_ratio": [0.05, 0.10],
                     "avg_price": [11.0, 20.0],
-                    "total_share": [2e8, 2e8],
+                    "total_shares": [2e8, 2e8],
                     "begin_date": [fri, sat],
                     "close_date": [fri, sat],
                 }
             ),
         ),
         (
-            "etf_dividend",
+            "etf_dividend_events",
             "all",
             pl.DataFrame(
                 {
                     "instrument_id": [10, 20],
-                    "ts_code": ["510300.SH", "510500.SH"],
+                    "ticker": ["510300.SH", "510500.SH"],
                     "ann_date": [fri, sat],
                     "ex_date": [mon, date(2026, 6, 10)],
                     "record_date": [fri, mon],
                     "pay_date": [date(2026, 6, 12), date(2026, 6, 15)],
-                    "div_cash": [0.05, 0.08],
+                    "cash_div_per_unit": [0.05, 0.08],
                 }
             ),
         ),
         (
-            "ref_dividend",
+            "corp_dividend_events",
             "all",
             pl.DataFrame(
                 {
                     "instrument_id": [1, 2],
-                    "ts_code": ["000001.SZ", "000002.SZ"],
+                    "ticker": ["000001.SZ", "000002.SZ"],
                     "ann_date": [fri, sat],
                     "imp_ann_date": [fri, sat],
                     "ex_date": [mon, date(2026, 6, 10)],
                     "record_date": [fri, mon],
                     "pay_date": [date(2026, 6, 12), date(2026, 6, 15)],
-                    "cash_div_tax": [0.5, 1.0],
-                    "stk_div": [0.0, 0.0],
-                    "div_proc": ["实施", "实施"],
+                    "cash_div_per_share_pretax": [0.5, 1.0],
+                    "stock_div_per_share": [0.0, 0.0],
+                    "stage": ["实施", "实施"],
                 }
             ),
         ),
@@ -859,20 +889,20 @@ def test_pit_announcement_and_financial_fail_closed_on_missing_calendar(
 
     holiday_thursday = date(2026, 10, 1)  # Thursday, statutory holiday!
     writer.write_partition(
-        "equity_financial_ttm",
+        "fin_metrics_ttm",
         pl.DataFrame(
             {
                 "instrument_id": [1],
-                "ts_code": ["000001.SZ"],
-                "end_date": [date(2026, 6, 30)],
-                "f_ann_date": [holiday_thursday],
+                "ticker": ["000001.SZ"],
+                "period_end_date": [date(2026, 6, 30)],
+                "first_ann_date": [holiday_thursday],
                 "ann_date": [holiday_thursday],
                 "available_date": [holiday_thursday],
                 "revenue_q": [1e9],
                 "net_profit_q": [1e8],
                 "revenue_ttm": [4e9],
                 "net_profit_ttm": [4e8],
-                "profit_dedt_ttm": [3.8e8],
+                "deducted_net_profit_ttm": [3.8e8],
                 "roe_q": [0.03],
                 "fcff_ttm": [2e8],
             }
@@ -880,15 +910,15 @@ def test_pit_announcement_and_financial_fail_closed_on_missing_calendar(
         partition_key="all",
     )
     writer.write_partition(
-        "smart_share_float",
+        "corp_share_unlock_events",
         pl.DataFrame(
             {
                 "instrument_id": [1],
-                "ts_code": ["000001.SZ"],
+                "ticker": ["000001.SZ"],
                 "ann_date": [holiday_thursday],
-                "float_date": [date(2026, 10, 15)],
-                "float_share": [1e6],
-                "float_ratio": [0.02],
+                "unlock_date": [date(2026, 10, 15)],
+                "unlock_shares": [1e6],
+                "unlock_share_ratio": [0.02],
                 "holder_name": ["股东A"],
                 "share_type": ["首发原股东限售股份"],
             }
@@ -897,10 +927,10 @@ def test_pit_announcement_and_financial_fail_closed_on_missing_calendar(
     )
 
     assert service.query(
-        "equity_financial_ttm", clock=QueryClock.post_close(holiday_thursday)
+        "fin_metrics_ttm", clock=QueryClock.post_close(holiday_thursday)
     ).is_empty()
     assert service.query(
-        "smart_share_float", clock=QueryClock.post_close(holiday_thursday)
+        "corp_share_unlock_events", clock=QueryClock.post_close(holiday_thursday)
     ).is_empty()
 
 
@@ -913,7 +943,7 @@ def test_pit_index_daily_allowlists_cn_markets_and_defers_us_hk_global(
     fri = date(2026, 6, 5)
     mon = date(2026, 6, 8)
     writer.write_partition(
-        "index_daily",
+        "idx_bars_daily",
         pl.DataFrame(
             {
                 "index_code": ["000300.SH", "000905.SH", "SPX", "HSI", "NDX"],
@@ -926,19 +956,19 @@ def test_pit_index_daily_allowlists_cn_markets_and_defers_us_hk_global(
                 "pre_close": [4000.0] * 5,
                 "volume": [1e9] * 5,
                 "amount": [3e11] * 5,
-                "pct_change": [0.0025] * 5,
+                "change_rate": [0.0025] * 5,
             }
         ),
         partition_key="2026",
     )
     fri_codes = set(
-        service.query("index_daily", clock=QueryClock.post_close(fri))[
+        service.query("idx_bars_daily", clock=QueryClock.post_close(fri))[
             "index_code"
         ].to_list()
     )
     assert fri_codes == {"000300.SH", "000905.SH"}
     mon_codes = set(
-        service.query("index_daily", clock=QueryClock.pre_open(mon))[
+        service.query("idx_bars_daily", clock=QueryClock.pre_open(mon))[
             "index_code"
         ].to_list()
     )
@@ -958,7 +988,7 @@ def test_pit_alfred_null_retraction_and_non_daily_realtime_start(
     tue = date(2026, 6, 9)
 
     writer.write_partition(
-        "macro_us_fred",
+        "macro_us_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": [
@@ -971,7 +1001,7 @@ def test_pit_alfred_null_retraction_and_non_daily_realtime_start(
                 "realtime_start": [fri, mon, fri],
                 "realtime_end": [mon, date(9999, 12, 31), date(9999, 12, 31)],
                 "value": [315.1, None, 6_800_000.0],
-                "need_pit": [True, True, False],
+                "is_pit_revised": [True, True, False],
                 "frequency": ["monthly", "monthly", "weekly"],
                 "unit": ["index", "index", "million_usd"],
             }
@@ -979,16 +1009,20 @@ def test_pit_alfred_null_retraction_and_non_daily_realtime_start(
         partition_key="all",
     )
     # Weekly WALCL (obs=Wed, realtime_start=Fri) MUST NOT leak on Thu or Fri!
-    assert service.query("macro_us_fred", clock=QueryClock.pre_open(thu)).is_empty()
-    assert service.query("macro_us_fred", clock=QueryClock.post_close(fri)).is_empty()
+    assert service.query(
+        "macro_us_indicators_pit", clock=QueryClock.pre_open(thu)
+    ).is_empty()
+    assert service.query(
+        "macro_us_indicators_pit", clock=QueryClock.post_close(fri)
+    ).is_empty()
 
     # At PRE_OPEN(Mon): initial CPI (315.1) and WALCL (released Fri) visible.
-    mon_df = service.query("macro_us_fred", clock=QueryClock.pre_open(mon))
+    mon_df = service.query("macro_us_indicators_pit", clock=QueryClock.pre_open(mon))
     mon_map = {r["indicator_code"]: r["value"] for r in mon_df.to_dicts()}
     assert mon_map == {"US_CPI_INDEX": 315.1, "US_FED_BALANCE_SHEET": 6_800_000.0}
 
     # At PRE_OPEN(Tue): Mon null retraction suppresses CPI (no fallback to 315.1).
-    tue_df = service.query("macro_us_fred", clock=QueryClock.pre_open(tue))
+    tue_df = service.query("macro_us_indicators_pit", clock=QueryClock.pre_open(tue))
     tue_map = {r["indicator_code"]: r["value"] for r in tue_df.to_dicts()}
     assert "US_CPI_INDEX" not in tue_map
     assert tue_map == {"US_FED_BALANCE_SHEET": 6_800_000.0}
@@ -996,24 +1030,24 @@ def test_pit_alfred_null_retraction_and_non_daily_realtime_start(
 
 @pytest.mark.pit
 def test_pit_financial_date_range_coalesces_null_f_ann_date(tmp_path: Path) -> None:
-    """start_date/end_date filter must not drop rows where f_ann_date is null."""
+    """start_date/end_date filter must not drop rows where first_ann_date is null."""
     _, writer, service = _build_env(tmp_path)
     fri = date(2026, 6, 5)
     writer.write_partition(
-        "equity_financial_ttm",
+        "fin_metrics_ttm",
         pl.DataFrame(
             {
                 "instrument_id": [3],
-                "ts_code": ["600000.SH"],
-                "end_date": [date(2026, 3, 31)],
-                "f_ann_date": pl.Series([None], dtype=pl.Date),
+                "ticker": ["600000.SH"],
+                "period_end_date": [date(2026, 3, 31)],
+                "first_ann_date": pl.Series([None], dtype=pl.Date),
                 "ann_date": [fri],
                 "available_date": [fri],
                 "revenue_q": [3e9],
                 "net_profit_q": [3e8],
                 "revenue_ttm": [12e9],
                 "net_profit_ttm": [12e8],
-                "profit_dedt_ttm": [11e8],
+                "deducted_net_profit_ttm": [11e8],
                 "roe_q": [0.05],
                 "fcff_ttm": [4e8],
             }
@@ -1022,7 +1056,7 @@ def test_pit_financial_date_range_coalesces_null_f_ann_date(tmp_path: Path) -> N
     )
     mon = date(2026, 6, 8)
     df = service.query(
-        "equity_financial_ttm",
+        "fin_metrics_ttm",
         clock=QueryClock.pre_open(mon),
         start_date=date(2026, 6, 1),
         end_date=date(2026, 6, 10),
@@ -1032,30 +1066,30 @@ def test_pit_financial_date_range_coalesces_null_f_ann_date(tmp_path: Path) -> N
     # Exercise instrument_ids, empty dataset, and start/end date filters
     assert (
         service.query(
-            "equity_financial_ttm",
+            "fin_metrics_ttm",
             clock=QueryClock.pre_open(mon),
             instrument_ids=[3],
         ).height
         == 1
     )
     assert service.query(
-        "equity_financial_ttm",
+        "fin_metrics_ttm",
         clock=QueryClock.pre_open(mon),
         instrument_ids=[999],
     ).is_empty()
     assert service.query(
-        "equity_daily",
+        "eq_bars_daily",
         clock=QueryClock.post_close(fri),
         start_date=date(2026, 6, 1),
         end_date=date(2026, 6, 10),
     ).is_empty()
 
     writer.write_partition(
-        "ref_industry_member",
+        "ref_industry_membership_intervals",
         pl.DataFrame(
             {
                 "instrument_id": [1],
-                "ts_code": ["000001.SZ"],
+                "ticker": ["000001.SZ"],
                 "industry_code": ["801780.SI"],
                 "industry_name": ["银行"],
                 "effective_from": [date(2026, 6, 1)],
@@ -1066,7 +1100,7 @@ def test_pit_financial_date_range_coalesces_null_f_ann_date(tmp_path: Path) -> N
     )
     assert (
         service.query(
-            "ref_industry_member",
+            "ref_industry_membership_intervals",
             clock=QueryClock.post_close(fri),
             start_date=date(2026, 6, 1),
             end_date=date(2026, 6, 10),
@@ -1078,13 +1112,13 @@ def test_pit_financial_date_range_coalesces_null_f_ann_date(tmp_path: Path) -> N
     huge_neg = -(1 << 100)
     huge_pos = 1 << 100
     assert service.query(
-        "ref_industry_member",
+        "ref_industry_membership_intervals",
         clock=QueryClock.post_close(fri),
         instrument_ids=[huge_neg, huge_pos],
     ).is_empty()
     assert (
         service.query(
-            "ref_industry_member",
+            "ref_industry_membership_intervals",
             clock=QueryClock.post_close(fri),
             instrument_ids=[huge_neg, 1, huge_pos],
         ).height

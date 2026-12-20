@@ -736,12 +736,12 @@ class ETFCandidateQuery:
         recorded_ids = [snap_id for _ts, snap_id in recorded]
 
         if self._lake_market is not None:
-            wm = self._lake_market.control_store.get_watermark("etf_daily")
+            wm = self._lake_market.control_store.get_watermark("etf_bars_nav_daily")
             lake_ids: list[str] = []
             if wm is not None and wm.lake_generation_id > 0:
                 floor = max(0, wm.lake_generation_id - 20)
                 lake_ids = [
-                    f"lake-v2:etf_daily:gen-{gen}"
+                    f"lake-v2:etf_bars_nav_daily:gen-{gen}"
                     for gen in range(wm.lake_generation_id, floor, -1)
                 ]
             return list(dict.fromkeys([*recorded_ids, *lake_ids]))
@@ -1011,11 +1011,11 @@ class ETFCandidateQuery:
             share_rows = [
                 b
                 for b in bars
-                if b.get("fund_share") is not None and b.get("unit_nav") is not None
+                if b.get("fund_shares") is not None and b.get("unit_nav") is not None
             ]
             if share_rows:
                 aum_row = share_rows[-1]
-                aum_val = float(str(aum_row["fund_share"])) * float(
+                aum_val = float(str(aum_row["fund_shares"])) * float(
                     str(aum_row["unit_nav"])
                 )
                 aum_meta = _FieldMeta(

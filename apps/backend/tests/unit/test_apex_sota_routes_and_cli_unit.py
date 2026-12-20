@@ -134,7 +134,7 @@ def test_setup_cli_probe_diagnosis_and_json_text_modes(
         save_token=True,
         probe_fn=lambda _t: (5000, None),
     )
-    assert d_pro.ready_datasets == 26
+    assert d_pro.ready_datasets == 27
     assert "专业档" in d_pro.tier_summary
     assert (tmp_path / "config" / "tushare.env").is_file()
 
@@ -175,7 +175,7 @@ def test_setup_cli_probe_diagnosis_and_json_text_modes(
         )
         out_json = capsys.readouterr().out
         parsed = orjson.loads(out_json)
-        assert parsed["total_datasets"] == 26
+        assert parsed["total_datasets"] == 27
         assert parsed["detected_points"] == 2000
 
     with patch(
@@ -426,11 +426,11 @@ async def test_a3b_a4b_crud_joint_sim_and_bootstrap_routes() -> None:
         finished_at=None,
         start_date="2023-01-01",
         end_date="2026-10-15",
-        total_datasets=26,
+        total_datasets=27,
         completed_datasets=5,
         failed_datasets=0,
         progress_pct=19.2,
-        current_dataset="equity_daily",
+        current_dataset="eq_bars_daily",
         datasets=(),
         error=None,
     )
@@ -502,16 +502,16 @@ def test_tencent_fallback_error_paths_subprocess_env_and_lake_cache(
 
     reader = MagicMock()
     reader.list_partitions.side_effect = lambda ds: (
-        ("2025", "2026") if ds == "equity_daily" else ("2026",)
+        ("2025", "2026") if ds == "eq_bars_daily" else ("2026",)
     )
     reader.read_partition.return_value = pl.DataFrame({"x": list(range(64))})
     ctrl = MagicMock()
     ctrl.partition_generations.return_value = {"2025": 1, "2026": 1}
     cache = LakeHotCache(reader=reader, control_store=ctrl, max_memory_bytes=256)
-    out = cache.get_dataset("equity_daily", years=(2025, 2026))
+    out = cache.get_dataset("eq_bars_daily", years=(2025, 2026))
     assert len(out) == 128
     # Trigger eviction of older partition when a second dataset exceeds byte budget
-    cache.get_dataset("etf_daily", years=(2026,))
+    cache.get_dataset("etf_bars_nav_daily", years=(2026,))
     assert cache.resident_bytes() <= 1024
 
 
@@ -521,10 +521,10 @@ async def test_setup_tier_matrix_tushare_env_load_and_shanghai_bootstrap_default
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify 26-table tier matrix, tushare.env loading & Shanghai default end_date."""
-    # 1) TUSHARE_TIER_MATRIX keys match LAKE_DATASET_SPECS 1:1 (index_weights).
+    """Verify 27-table tier matrix, tushare.env loading & Shanghai default end_date."""
+    # 1) TUSHARE_TIER_MATRIX keys match LAKE_DATASET_SPECS 1:1.
     assert set(TUSHARE_TIER_MATRIX.keys()) == set(LAKE_DATASET_SPECS.keys())
-    assert "index_weights" in TUSHARE_TIER_MATRIX
+    assert "idx_constituent_weights_monthly" in TUSHARE_TIER_MATRIX
     assert "ref_index_weight" not in TUSHARE_TIER_MATRIX
 
     # 2) save_local_tushare_token -> resolve_runtime_secret -> ConfigProvider.

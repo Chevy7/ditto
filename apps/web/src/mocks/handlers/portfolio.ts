@@ -1026,7 +1026,7 @@ export const portfolioHandlers: RequestHandler[] = [
 					revision_events: [
 						{
 							drift_id: 101,
-							dataset_key: "equity_daily",
+							dataset_key: "eq_bars_daily",
 							partition_key: "2026",
 							business_date_min: "2026-10-08",
 							business_date_max: "2026-10-09",

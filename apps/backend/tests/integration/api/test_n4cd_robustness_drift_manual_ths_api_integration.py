@@ -107,12 +107,12 @@ def _seed_n4cd_lake(
                 "low": min(prev_idx, idx_px) * 0.996,
                 "close": idx_px,
                 "pre_close": prev_idx,
-                "pct_change": float(mkt_rets[t_idx]),
+                "change_rate": float(mkt_rets[t_idx]),
                 "volume": 2e8,
                 "amount": 3e11,
             }
         )
-    _write_yearly_partitions(writer, "index_daily", idx_rows)
+    _write_yearly_partitions(writer, "idx_bars_daily", idx_rows)
 
     eq_rows: list[dict[str, object]] = []
     basic_rows: list[dict[str, object]] = []
@@ -122,7 +122,7 @@ def _seed_n4cd_lake(
         ind_rows.append(
             {
                 "instrument_id": i,
-                "ts_code": f"6002{i:02d}.SH",
+                "ticker": f"6002{i:02d}.SH",
                 "industry_code": f"SW_{i % 3}",
                 "industry_name": industries[i % 3],
                 "effective_from": date(2020, 1, 1),
@@ -142,7 +142,7 @@ def _seed_n4cd_lake(
             eq_rows.append(
                 {
                     "instrument_id": i,
-                    "ts_code": f"6002{i:02d}.SH",
+                    "ticker": f"6002{i:02d}.SH",
                     "board": "main",
                     "trade_date": d,
                     "open": round(open_px, 4),
@@ -168,36 +168,36 @@ def _seed_n4cd_lake(
             basic_rows.append(
                 {
                     "instrument_id": i,
-                    "ts_code": f"6002{i:02d}.SH",
+                    "ticker": f"6002{i:02d}.SH",
                     "trade_date": d,
                     "pe": 14.0 + i,
                     "pe_ttm": 13.0 + i,
                     "pb": 1.4 + 0.15 * i,
                     "ps": 2.0,
                     "ps_ttm": 2.0,
-                    "dv_ratio": 0.02,
-                    "dv_ttm": 0.02,
-                    "total_mv": circ_mv * 1.2,
-                    "circ_mv": circ_mv,
-                    "free_share": circ_mv / px,
-                    "turnover_rate_f": 0.025 + 0.002 * i,
+                    "dividend_yield": 0.02,
+                    "dividend_yield_ttm": 0.02,
+                    "total_market_cap": circ_mv * 1.2,
+                    "float_market_cap": circ_mv,
+                    "free_float_shares": circ_mv / px,
+                    "free_float_turnover_rate": 0.025 + 0.002 * i,
                     "volume_ratio": 1.0,
                 }
             )
 
-    _write_yearly_partitions(writer, "equity_daily", eq_rows)
-    _write_yearly_partitions(writer, "equity_daily_basic", basic_rows)
+    _write_yearly_partitions(writer, "eq_bars_daily", eq_rows)
+    _write_yearly_partitions(writer, "eq_valuation_daily", basic_rows)
     writer.write_partition(
-        "ref_industry_member", pl.DataFrame(ind_rows), partition_key="all"
+        "ref_industry_membership_intervals", pl.DataFrame(ind_rows), partition_key="all"
     )
     writer.write_partition(
-        "index_weights",
+        "idx_constituent_weights_monthly",
         pl.DataFrame(
             [
                 {
                     "index_code": "000300.SH",
                     "instrument_id": i,
-                    "ts_code": f"6002{i:02d}.SH",
+                    "ticker": f"6002{i:02d}.SH",
                     "obs_date": days[0],
                     "weight": 1.0 / float(n_stocks),
                 }
@@ -336,12 +336,12 @@ def test_n4c_robustness_3pack_and_pit_future_sentinel(
     # PIT future sentinel: write a future date after as_of_date with 10x price spike
     future_day = date(2026, 1, 5)
     writer.write_partition(
-        "equity_daily",
+        "eq_bars_daily",
         pl.DataFrame(
             [
                 {
                     "instrument_id": i,
-                    "ts_code": f"6002{i:02d}.SH",
+                    "ticker": f"6002{i:02d}.SH",
                     "board": "main",
                     "trade_date": future_day,
                     "open": 9999.0,
@@ -714,7 +714,7 @@ def test_n4c_all_manual_consolidated_view_and_fail_closed_write_guard(
     assert float(pos_by_id[1]["average_cost"]) == pytest.approx(11.0)
 
     # 3. Consolidated History via ALL_MANUAL revision
-    eq_gen = store.latest_generation_id("equity_daily")
+    eq_gen = store.latest_generation_id("eq_bars_daily")
     rev = all_data["ledger_revision"]
     cutoff_iso = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
     hist_res = client.get(
@@ -724,7 +724,7 @@ def test_n4c_all_manual_consolidated_view_and_fail_closed_write_guard(
             "end_date": d_asof,
             "knowledge_cutoff": cutoff_iso,
             "publication_cutoff": cutoff_iso,
-            "data_version_ids": [f"lake-v2:equity_daily:g{eq_gen}"],
+            "data_version_ids": [f"lake-v2:eq_bars_daily:g{eq_gen}"],
             "ledger_event_count": rev["event_count"],
             "ledger_hash": rev["ledger_hash"],
         },
@@ -844,7 +844,7 @@ def test_n4c_live_backtest_drift_and_markdown_export_end_to_end(
     # Inject an upstream historical_drift_log overlapping [win_start, win_end]
     store.commit_lake_write(
         LakeCommitRecord(
-            dataset_key="equity_daily",
+            dataset_key="eq_bars_daily",
             partition_key="2024",
             wave="wave1",
             latest_business_date=days[-1],

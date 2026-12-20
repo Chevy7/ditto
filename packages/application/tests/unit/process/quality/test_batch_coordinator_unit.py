@@ -107,7 +107,7 @@ def test_batch_coordinator_marks_failed_watermark_and_open_anomalies(
     store, lake_market = _lake_market(tmp_path)
     store.commit_lake_write(
         LakeCommitRecord(
-            dataset_key="equity_daily",
+            dataset_key="eq_bars_daily",
             partition_key="2026",
             wave="wave_1",
             latest_business_date=date(2026, 7, 16),
@@ -119,7 +119,7 @@ def test_batch_coordinator_marks_failed_watermark_and_open_anomalies(
     )
     store.record_dq_anomaly(
         DQAnomalyInput(
-            dataset_key="equity_daily",
+            dataset_key="eq_bars_daily",
             severity="L2_QUARANTINE_ROW",
             rule_code="adj_jump",
             reason="suspect adj jump",
@@ -165,7 +165,7 @@ def test_batch_coordinator_returns_normalized_evidence_and_l3_status(
     store, lake_market = _lake_market(tmp_path)
     store.commit_lake_write(
         LakeCommitRecord(
-            dataset_key="equity_daily_basic",
+            dataset_key="eq_valuation_daily",
             partition_key="2026",
             wave="wave_1",
             latest_business_date=date(2026, 7, 16),
@@ -201,11 +201,11 @@ def test_batch_coordinator_returns_normalized_evidence_and_l3_status(
     assert row.l3_status == "not_applicable"
     assert row.quality_evidence == {
         "status": "passed",
-        "dataset_key": "equity_daily_basic",
+        "dataset_key": "eq_valuation_daily",
         "anomalies": 0,
     }
     assert row.evidence == {
-        "dataset_key": "equity_daily_basic",
+        "dataset_key": "eq_valuation_daily",
         "watermark_status": "ready",
         "latest_business_date": "2026-07-16",
         "lake_generation_id": 1,
@@ -350,7 +350,7 @@ def test_batch_coordinator_sends_one_batch_alert_for_alert_severity_issues(
         "failed_rules": ["price_outlier"],
         "error_count": 1,
     }
-    anomalies = store.list_dq_anomalies(dataset_key="equity_daily")
+    anomalies = store.list_dq_anomalies(dataset_key="eq_bars_daily")
     assert len(anomalies) == 1
     assert anomalies[0].rule_code == "price_outlier"
 
@@ -360,7 +360,7 @@ def test_valid_watermark_still_fails_when_l3_fails(tmp_path: Path) -> None:
     store, lake_market = _lake_market(tmp_path)
     store.commit_lake_write(
         LakeCommitRecord(
-            dataset_key="equity_daily",
+            dataset_key="eq_bars_daily",
             partition_key="2026",
             wave="wave_1",
             latest_business_date=date(2026, 7, 16),

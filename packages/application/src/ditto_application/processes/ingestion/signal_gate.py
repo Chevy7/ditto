@@ -24,11 +24,11 @@ __all__ = [
 # (hard-blocking on both transient errors and permission denials).
 BASE_TIER1_SIGNAL_DATASETS: Final[frozenset[str]] = frozenset(
     {
-        "equity_daily",
-        "equity_daily_basic",
-        "etf_daily",
-        "index_daily",
-        "smart_limit_list",
+        "eq_bars_daily",
+        "eq_valuation_daily",
+        "etf_bars_nav_daily",
+        "idx_bars_daily",
+        "eq_limit_hit_daily",
     }
 )
 
@@ -37,58 +37,67 @@ _IDENTIFIER_RE: Final[re.Pattern[str]] = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")
 # Token / column-name prefix hints mapping StrategySpecV3 DSL expressions and
 # screener filter rules onto their backing Lake v2 dataset keys.
 _DSL_PREFIX_TO_DATASET: Final[tuple[tuple[str, str], ...]] = (
-    ("net_amount", "equity_moneyflow"),
-    ("buy_elg", "equity_moneyflow"),
-    ("sell_elg", "equity_moneyflow"),
-    ("buy_lg", "equity_moneyflow"),
-    ("sell_lg", "equity_moneyflow"),
-    ("moneyflow", "equity_moneyflow"),
-    ("mf_", "equity_moneyflow"),
-    ("winner_rate", "equity_cyq_perf"),
-    ("cost_50pct", "equity_cyq_perf"),
-    ("weight_avg", "equity_cyq_perf"),
-    ("cyq_", "equity_cyq_perf"),
-    ("roe_", "equity_financial_ttm"),
-    ("roa_", "equity_financial_ttm"),
-    ("revenue_", "equity_financial_ttm"),
-    ("net_profit_", "equity_financial_ttm"),
-    ("profit_dedt", "equity_financial_ttm"),
-    ("fcff_", "equity_financial_ttm"),
-    ("ocf_", "equity_financial_ttm"),
-    ("op_profit_", "equity_financial_ttm"),
-    ("eps_", "equity_financial_ttm"),
-    ("gross_margin", "equity_financial_ttm"),
-    ("net_margin", "equity_financial_ttm"),
-    ("debt_to_assets", "equity_financial_ttm"),
-    ("current_ratio", "equity_financial_ttm"),
-    ("bps", "equity_financial_ttm"),
-    ("ocfps", "equity_financial_ttm"),
-    ("delayed_disclosure_flag", "equity_earnings_events"),
-    ("has_non_standard_audit", "equity_earnings_events"),
-    ("margin_buy", "smart_pledge_margin"),
-    ("short_sell", "smart_pledge_margin"),
-    ("pledge_ratio", "smart_pledge_margin"),
-    ("holder_num", "smart_holder_number"),
-    ("limit_times", "smart_limit_list"),
-    ("open_times", "smart_limit_list"),
-    ("limit_amount", "smart_limit_list"),
-    ("inst_net_buy", "smart_top_list_inst"),
-    ("top_list", "smart_top_list_inst"),
-    ("ind_net_amount", "smart_industry_flow"),
-    ("industry_flow", "smart_industry_flow"),
-    ("basis_rate", "index_futures_basis"),
-    ("futures_basis", "index_futures_basis"),
-    ("cn_cpi", "macro_cn_macro"),
-    ("cn_ppi", "macro_cn_macro"),
-    ("cn_pmi", "macro_cn_macro"),
-    ("cn_m2", "macro_cn_macro"),
-    ("cn_bond_yield", "macro_cn_macro"),
-    ("shibor", "macro_cn_macro"),
-    ("lpr_", "macro_cn_macro"),
-    ("us_", "macro_us_fred"),
-    ("vix", "macro_us_fred"),
-    ("dxy", "macro_us_fred"),
-    ("fed_", "macro_us_fred"),
+    ("net_amount", "eq_moneyflow_daily"),
+    ("buy_elg", "eq_moneyflow_daily"),
+    ("sell_elg", "eq_moneyflow_daily"),
+    ("buy_lg", "eq_moneyflow_daily"),
+    ("sell_lg", "eq_moneyflow_daily"),
+    ("moneyflow", "eq_moneyflow_daily"),
+    ("mf_", "eq_moneyflow_daily"),
+    ("winner_rate", "eq_chip_dist_daily"),
+    ("chip_cost_", "eq_chip_dist_daily"),
+    ("weighted_avg_cost", "eq_chip_dist_daily"),
+    ("hist_low_price", "eq_chip_dist_daily"),
+    ("hist_high_price", "eq_chip_dist_daily"),
+    ("cost_50pct", "eq_chip_dist_daily"),
+    ("weight_avg", "eq_chip_dist_daily"),
+    ("cyq_", "eq_chip_dist_daily"),
+    ("roe_", "fin_metrics_ttm"),
+    ("roa_", "fin_metrics_ttm"),
+    ("revenue_", "fin_metrics_ttm"),
+    ("net_profit_", "fin_metrics_ttm"),
+    ("deducted_net_profit_", "fin_metrics_ttm"),
+    ("profit_dedt", "fin_metrics_ttm"),
+    ("fcff_", "fin_metrics_ttm"),
+    ("ocf_", "fin_metrics_ttm"),
+    ("op_profit_", "fin_metrics_ttm"),
+    ("eps_", "fin_metrics_ttm"),
+    ("gross_margin", "fin_metrics_ttm"),
+    ("net_margin", "fin_metrics_ttm"),
+    ("debt_to_assets", "fin_metrics_ttm"),
+    ("current_ratio", "fin_metrics_ttm"),
+    ("bps", "fin_metrics_ttm"),
+    ("ocfps", "fin_metrics_ttm"),
+    ("delayed_disclosure_flag", "fin_earnings_events"),
+    ("has_non_standard_audit", "fin_earnings_events"),
+    ("margin_buy", "eq_margin_daily"),
+    ("short_sell", "eq_margin_daily"),
+    ("is_margin_eligible", "eq_margin_daily"),
+    ("pledge_ratio", "corp_equity_pledge_weekly"),
+    ("holder_count", "corp_holder_count_events"),
+    ("holder_num", "corp_holder_count_events"),
+    ("limit_times", "eq_limit_hit_daily"),
+    ("open_times", "eq_limit_hit_daily"),
+    ("limit_turnover_amount", "eq_limit_hit_daily"),
+    ("seal_order_amount", "eq_limit_hit_daily"),
+    ("limit_amount", "eq_limit_hit_daily"),
+    ("inst_net_buy", "eq_dragon_tiger_inst_daily"),
+    ("top_list", "eq_dragon_tiger_inst_daily"),
+    ("ind_net_amount", "idx_ths_sector_moneyflow_daily"),
+    ("industry_flow", "idx_ths_sector_moneyflow_daily"),
+    ("basis_rate", "fut_index_basis_daily"),
+    ("futures_basis", "fut_index_basis_daily"),
+    ("cn_cpi", "macro_cn_indicators_pit"),
+    ("cn_ppi", "macro_cn_indicators_pit"),
+    ("cn_pmi", "macro_cn_indicators_pit"),
+    ("cn_m2", "macro_cn_indicators_pit"),
+    ("cn_bond_yield", "macro_cn_indicators_pit"),
+    ("shibor", "macro_cn_indicators_pit"),
+    ("lpr_", "macro_cn_indicators_pit"),
+    ("us_", "macro_us_indicators_pit"),
+    ("vix", "macro_us_indicators_pit"),
+    ("dxy", "macro_us_indicators_pit"),
+    ("fed_", "macro_us_indicators_pit"),
 )
 
 _DAILY_RUN_SCAN_LIMIT: Final[int] = 40
@@ -122,16 +131,16 @@ def extract_strategy_dsl_datasets(
     for spec in specs:
         u = spec.universe
         if u.exclude_recent_unlock_30d:
-            deps.add("smart_share_float")
+            deps.add("corp_share_unlock_events")
         if u.exclude_recent_holder_reduce_30d:
-            deps.add("smart_holder_trade")
+            deps.add("corp_insider_trade_events")
         if u.exclude_recent_earnings_loss_30d or u.exclude_non_standard_audit:
-            deps.add("equity_earnings_events")
+            deps.add("fin_earnings_events")
         if u.asset_class == "etf":
-            deps.add("etf_daily")
+            deps.add("etf_bars_nav_daily")
         else:
-            deps.add("equity_daily")
-            deps.add("equity_daily_basic")
+            deps.add("eq_bars_daily")
+            deps.add("eq_valuation_daily")
 
         for term in spec.alpha.factors:
             deps.update(_infer_datasets_from_text(term.expression))
@@ -140,9 +149,9 @@ def extract_strategy_dsl_datasets(
             deps.update(_infer_datasets_from_text(rule.column))
 
         if spec.regime.macro_regime_filter != "none":
-            deps.add("macro_cn_macro")
+            deps.add("macro_cn_indicators_pit")
         if spec.regime.benchmark_ma_window is not None:
-            deps.add("index_daily")
+            deps.add("idx_bars_daily")
     return frozenset(deps)
 
 

@@ -36,7 +36,7 @@ def _make_equity_daily_frame() -> pl.DataFrame:
         {
             "instrument_id": [1, 1, 1, 2, 2, 2, 3, 3, 3],
             "trade_date": [d1, d2, d3, d1, d2, d3, d1, d2, d3],
-            "ts_code": [
+            "ticker": [
                 "000001.SZ",
                 "000001.SZ",
                 "000001.SZ",  # Healthy with real ex-div on d2
@@ -109,7 +109,7 @@ def test_bse_adj_jump_refetch_heals_one_and_quarantines_persistent_without_block
 
     result = quarantine_adj_factor_jumps(
         frame,
-        dataset_key="equity_daily",
+        dataset_key="eq_bars_daily",
         dividend_ex_dates=ex_divs,
         refetch_instrument=_refetch,
         control_store=store,
@@ -122,8 +122,7 @@ def test_bse_adj_jump_refetch_heals_one_and_quarantines_persistent_without_block
 
     # 000001.SZ & healed 920145.BJ stay OK; 920627.BJ d2 & d3 are SUSPECT_JUMP
     by_key = {
-        (r["ts_code"], r["trade_date"]): r["adj_status"]
-        for r in result.frame.to_dicts()
+        (r["ticker"], r["trade_date"]): r["adj_status"] for r in result.frame.to_dicts()
     }
     assert by_key[("000001.SZ", d2)] == ADJ_STATUS_OK
     assert by_key[("920145.BJ", d2)] == ADJ_STATUS_OK
@@ -132,7 +131,7 @@ def test_bse_adj_jump_refetch_heals_one_and_quarantines_persistent_without_block
 
     # Recorded in dq_anomalies as L2_QUARANTINE_ROW / ADJ_SUSPECT_JUMP
     anomalies = store.list_dq_anomalies(
-        dataset_key="equity_daily", disposition="quarantined"
+        dataset_key="eq_bars_daily", disposition="quarantined"
     )
     assert len(anomalies) == 2
     assert all(a.severity == "L2_QUARANTINE_ROW" for a in anomalies)
@@ -146,17 +145,17 @@ def test_bse_adj_jump_refetch_heals_one_and_quarantines_persistent_without_block
     reader = LakePartitionReader(lake_root=lake_root)
     cache = LakeHotCache(reader=reader, control_store=store)
     qsvc = LakeQueryService(cache=cache, control_store=store)
-    writer.write_partition("equity_daily", result.frame, partition_key="2026")
+    writer.write_partition("eq_bars_daily", result.frame, partition_key="2026")
 
-    default_view = qsvc.query("equity_daily", clock=QueryClock.post_close(d3))
-    suspect_rows = default_view.filter(pl.col("ts_code") == "920627.BJ")
+    default_view = qsvc.query("eq_bars_daily", clock=QueryClock.post_close(d3))
+    suspect_rows = default_view.filter(pl.col("ticker") == "920627.BJ")
     assert suspect_rows["trade_date"].to_list() == [d1]
-    assert default_view.filter(pl.col("ts_code") == "000001.SZ").height == 3
-    assert default_view.filter(pl.col("ts_code") == "920145.BJ").height == 3
+    assert default_view.filter(pl.col("ticker") == "000001.SZ").height == 3
+    assert default_view.filter(pl.col("ticker") == "920145.BJ").height == 3
 
     # Disclosure mode (include_quarantined=True) surfaces quarantined rows for UI
     disclosure_view = qsvc.query(
-        "equity_daily", clock=QueryClock.post_close(d3), include_quarantined=True
+        "eq_bars_daily", clock=QueryClock.post_close(d3), include_quarantined=True
     )
     assert (
         disclosure_view.filter(pl.col("adj_status") == ADJ_STATUS_SUSPECT_JUMP).height
@@ -172,14 +171,14 @@ def test_lake_dq_gate_enforces_three_levels_l1_l2_l3(tmp_path: Path) -> None:
 
     # L1 reject: missing required columns
     with pytest.raises(LakeDQGateError):
-        gate.evaluate("equity_daily", pl.DataFrame({"instrument_id": [1]}))
-    l1_anoms = store.list_dq_anomalies(dataset_key="equity_daily", disposition="open")
+        gate.evaluate("eq_bars_daily", pl.DataFrame({"instrument_id": [1]}))
+    l1_anoms = store.list_dq_anomalies(dataset_key="eq_bars_daily", disposition="open")
     assert any(a.severity == "L1_REJECT_WRITE" for a in l1_anoms)
 
     # L2 quarantine + L3 business warning degrade
-    frame = _make_equity_daily_frame().filter(pl.col("ts_code") == "920627.BJ")
+    frame = _make_equity_daily_frame().filter(pl.col("ticker") == "920627.BJ")
     outcome = gate.evaluate(
-        "equity_daily",
+        "eq_bars_daily",
         frame,
         business_rules=[
             {
@@ -210,7 +209,7 @@ def test_prior_frame_detects_single_day_jump_alternating_and_infers_ex_dividend(
         {
             "instrument_id": [1, 2, 3, 3],
             "trade_date": [d2, d2, d1, d2],
-            "ts_code": ["600261.SH", "920145.BJ", "920627.BJ", "920627.BJ"],
+            "ticker": ["600261.SH", "920145.BJ", "920627.BJ", "920627.BJ"],
             "board": ["main", "bse", "bse", "bse"],
             "open": [16.5, 10.0, 10.0, 10.0],
             "high": [16.8, 10.5, 10.5, 10.5],
@@ -240,7 +239,7 @@ def test_prior_frame_detects_single_day_jump_alternating_and_infers_ex_dividend(
         {
             "instrument_id": [1, 2, 3],
             "trade_date": [d3, d3, d3],
-            "ts_code": ["600261.SH", "920145.BJ", "920627.BJ"],
+            "ticker": ["600261.SH", "920145.BJ", "920627.BJ"],
             "board": ["main", "bse", "bse"],
             "open": [10.8, 10.2, 10.2],
             "high": [10.9, 10.5, 10.5],
@@ -265,7 +264,7 @@ def test_prior_frame_detects_single_day_jump_alternating_and_infers_ex_dividend(
 
     gate = LakeDQGateService(control_store=store)
     outcome = gate.evaluate(
-        "equity_daily",
+        "eq_bars_daily",
         incoming,
         prior_frame=prior,
         target_date=d3,
@@ -274,7 +273,7 @@ def test_prior_frame_detects_single_day_jump_alternating_and_infers_ex_dividend(
     assert outcome.frame.height == 3
     assert outcome.frame["trade_date"].to_list() == [d3, d3, d3]
     status_by_code = {
-        row["ts_code"]: row["adj_status"] for row in outcome.frame.to_dicts()
+        row["ticker"]: row["adj_status"] for row in outcome.frame.to_dicts()
     }
     assert status_by_code == {
         "600261.SH": ADJ_STATUS_OK,
@@ -299,14 +298,14 @@ def test_lake_dq_gate_loads_default_yaml_l2_business_rules_when_none(
     gate = LakeDQGateService(control_store=store)
     bad_ohlc = (
         _make_equity_daily_frame()
-        .filter(pl.col("ts_code") == "000001.SZ")
+        .filter(pl.col("ticker") == "000001.SZ")
         .head(1)
         .with_columns(
             pl.lit(8.0).alias("high"),  # violates high >= low (9.8) in stock_daily.yml
         )
     )
     outcome = gate.evaluate(
-        "equity_daily",
+        "eq_bars_daily",
         bad_ohlc,
         target_date=date(2026, 6, 1),
     )
@@ -314,5 +313,5 @@ def test_lake_dq_gate_loads_default_yaml_l2_business_rules_when_none(
     assert any(
         issue.rule_name == "ohlc_consistency" for issue in outcome.business_issues
     )
-    anoms = store.list_dq_anomalies(dataset_key="equity_daily", disposition="open")
+    anoms = store.list_dq_anomalies(dataset_key="eq_bars_daily", disposition="open")
     assert any(a.rule_code == "L2_BUSINESS_OHLC_CONSISTENCY" for a in anoms)

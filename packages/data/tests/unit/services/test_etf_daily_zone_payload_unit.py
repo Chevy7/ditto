@@ -79,7 +79,7 @@ def test_fetch_etf_daily_on_retained_real_payload(tmp_path: Path) -> None:
     frame = fetch_etf_daily_dates(
         client=cast(TushareClient, client), control_store=store, trade_dates=(_DAY,)
     )
-    by_code = {r["ts_code"]: r for r in frame.to_dicts()}
+    by_code = {r["ticker"]: r for r in frame.to_dicts()}
     assert set(by_code) == {"510300.SH", "513010.SH", "159501.SZ", "180101.SZ"}
     # Zone nav is the session's own unit NAV: it equals fund_nav's same-day value.
     reference = {r["ts_code"]: r["unit_nav"] for r in payload["fund_nav_by_date"]}
@@ -87,11 +87,11 @@ def test_fetch_etf_daily_on_retained_real_payload(tmp_path: Path) -> None:
     assert plain["unit_nav"] == reference["510300.SH"] == pytest.approx(4.8077)
     assert plain["nav_as_of_date"] == _DAY
     # total_share arrives in 万份, the same unit as fund_share's fd_share.
-    assert plain["fund_share"] == pytest.approx(2_862_408.77 * 10_000.0)
+    assert plain["fund_shares"] == pytest.approx(2_862_408.77 * 10_000.0)
     assert plain["share_as_of_date"] == _DAY
     assert plain["accum_nav"] is None
     assert plain["close"] == pytest.approx(4.818)
-    assert plain["fund_adj"] == pytest.approx(1.2671)
+    assert plain["adj_factor"] == pytest.approx(1.2671)
     assert plain["adj_status"] == "OK"
 
     hk = by_code["513010.SH"]
@@ -103,13 +103,13 @@ def test_fetch_etf_daily_on_retained_real_payload(tmp_path: Path) -> None:
     us = by_code["159501.SZ"]
     assert us["unit_nav"] == pytest.approx(1.8919)
     assert us["nav_as_of_date"] == _DAY
-    assert us["fund_share"] == pytest.approx(631_498.6575 * 10_000.0)
+    assert us["fund_shares"] == pytest.approx(631_498.6575 * 10_000.0)
 
     # REIT absent from the zone: share per code, no NAV from either source.
     reit = by_code["180101.SZ"]
     assert reit["unit_nav"] is None
     assert reit["nav_as_of_date"] is None
-    assert reit["fund_share"] == pytest.approx(142_113.0866 * 10_000.0)
+    assert reit["fund_shares"] == pytest.approx(142_113.0866 * 10_000.0)
 
     assert client.by_code_calls == [
         ("fund_nav", "159501.SZ,180101.SZ"),

@@ -179,7 +179,7 @@ def test_drift_helpers_halt_keywords_and_overlap_window() -> None:
 
     zero_diff = HistoricalDriftRow(
         drift_id=0,
-        dataset_key="equity_daily",
+        dataset_key="eq_bars_daily",
         partition_key="2026",
         business_date_min=date(2026, 5, 1),
         business_date_max=date(2026, 5, 10),
@@ -505,7 +505,7 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
                 "is_suspended": [True, False, False],
             }
         )
-        lake = _StubLakeQuery({"equity_daily": eq_df})
+        lake = _StubLakeQuery({"eq_bars_daily": eq_df})
 
         # Empty persisted NAV raises BACKTEST_RUN_NOT_FOUND
         empty_bt = _StubBacktestQuery(nav_rows=[], trades=[])
@@ -533,7 +533,7 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
         # Persisted NAV rows (invalid + valid) & trades with inferred window
         control.commit_lake_write(
             LakeCommitRecord(
-                dataset_key="equity_daily",
+                dataset_key="eq_bars_daily",
                 partition_key="2026",
                 wave="wave1",
                 latest_business_date=date(2026, 5, 6),

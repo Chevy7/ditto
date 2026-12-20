@@ -65,7 +65,7 @@ def _load(frames: dict[str, pl.DataFrame], instrument_ids: list[int]) -> dict[in
 
 def test_execution_bars_read_equity_limits_from_lake_columns() -> None:
     bars = _load(
-        {"equity_daily": _frame(up_limit=9.9, down_limit=8.1)},
+        {"eq_bars_daily": _frame(up_limit=9.9, down_limit=8.1)},
         [1],
     )
     assert (bars[1].limit_up, bars[1].limit_down) == (9.9, 8.1)
@@ -73,7 +73,11 @@ def test_execution_bars_read_equity_limits_from_lake_columns() -> None:
 
 def test_execution_bars_derive_etf_limits_from_pre_close_and_limit_pct() -> None:
     bars = _load(
-        {"etf_daily": _frame(instrument_id=2, pre_close=1.234, limit_pct=0.10)},
+        {
+            "etf_bars_nav_daily": _frame(
+                instrument_id=2, pre_close=1.234, price_limit_rate=0.10
+            )
+        },
         [2],
     )
     assert (bars[2].limit_up, bars[2].limit_down) == (1.357, 1.111)
@@ -81,7 +85,7 @@ def test_execution_bars_derive_etf_limits_from_pre_close_and_limit_pct() -> None
 
 def test_execution_bars_default_a_missing_etf_limit_pct_to_ten_percent() -> None:
     # A missing ratio must not silently switch limit interception off.
-    bars = _load({"etf_daily": _frame(instrument_id=2, pre_close=2.0)}, [2])
+    bars = _load({"etf_bars_nav_daily": _frame(instrument_id=2, pre_close=2.0)}, [2])
     assert (bars[2].limit_up, bars[2].limit_down) == (2.2, 1.8)
 
 
@@ -108,14 +112,14 @@ def test_etf_limit_expression_matches_the_rule_on_every_tick(ratio: float) -> No
 def test_execution_bars_recognise_a_limit_down_on_a_rounding_tie() -> None:
     bars = _load(
         {
-            "etf_daily": _frame(
+            "etf_bars_nav_daily": _frame(
                 instrument_id=2,
                 open=0.185,
                 high=0.185,
                 low=0.185,
                 close=0.185,
                 pre_close=0.205,
-                limit_pct=0.10,
+                price_limit_rate=0.10,
             )
         },
         [2],
@@ -124,14 +128,20 @@ def test_execution_bars_recognise_a_limit_down_on_a_rounding_tie() -> None:
     assert bars[2].limit_down == bars[2].close
     # One tick below the real limit-up (0.523 after 0.475) is not at the limit.
     bars = _load(
-        {"etf_daily": _frame(instrument_id=2, pre_close=0.475, limit_pct=0.10)},
+        {
+            "etf_bars_nav_daily": _frame(
+                instrument_id=2, pre_close=0.475, price_limit_rate=0.10
+            )
+        },
         [2],
     )
     assert bars[2].limit_up == 0.523
 
 
 def test_backtest_etf_bars_carry_the_same_exchange_limits() -> None:
-    frame = pl.DataFrame({"pre_close": [0.205, 0.475], "limit_pct": [0.10, 0.10]})
+    frame = pl.DataFrame(
+        {"pre_close": [0.205, 0.475], "price_limit_rate": [0.10, 0.10]}
+    )
 
     limits = frame.with_columns(
         _asset_bar_expressions(frame, asset_class="etf")
@@ -148,7 +158,7 @@ def test_execution_bars_without_equity_limits_stay_unset_and_are_logged(
         logging.WARNING,
         logger="ditto_application.processes.execution.wave2_signal_automation",
     ):
-        bars = _load({"equity_daily": _frame(up_limit=None, down_limit=None)}, [1])
+        bars = _load({"eq_bars_daily": _frame(up_limit=None, down_limit=None)}, [1])
 
     assert (bars[1].limit_up, bars[1].limit_down) == (None, None)
     assert "limit interception is off for 1 instrument(s): [1]" in caplog.text
@@ -161,7 +171,7 @@ def test_limit_up_one_word_bar_defers_a_buy_through_the_paper_matcher(
     seed_paper_account_and_session(database)
     bars = _load(
         {
-            "equity_daily": _frame(
+            "eq_bars_daily": _frame(
                 instrument_id=600519,
                 open=9.9,
                 high=9.9,

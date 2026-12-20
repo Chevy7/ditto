@@ -41,9 +41,9 @@ class TestLakeFinancialReconcileContext:
         raw = pl.DataFrame(
             {
                 "instrument_id": [1, 1, 2, 2],
-                "ts_code": ["000001.SH", "000001.SH", "000002.SH", "000002.SH"],
-                "end_date": [date(2024, 12, 31)] * 4,
-                "f_ann_date": [date(2025, 4, 15)] * 4,
+                "ticker": ["000001.SH", "000001.SH", "000002.SH", "000002.SH"],
+                "period_end_date": [date(2024, 12, 31)] * 4,
+                "first_ann_date": [date(2025, 4, 15)] * 4,
                 "ann_date": [date(2025, 4, 15)] * 4,
                 "statement_type": [
                     "income",
@@ -54,30 +54,30 @@ class TestLakeFinancialReconcileContext:
                 "report_type": [1, 1, 1, 1],
                 "update_flag": [0, 0, 0, 0],
                 "total_revenue": [100.0, 0.0, 200.0, 0.0],
-                "n_income": [20.0, 0.0, 40.0, 0.0],
+                "net_profit_parent": [20.0, 0.0, 40.0, 0.0],
                 "total_assets": [0.0, 500.0, 0.0, 0.0],
-                "total_liab": [0.0, 200.0, 0.0, 0.0],
-                "total_hldr_eqy_exc_min_int": [0.0, 300.0, 0.0, 0.0],
-                "n_cashflow_act": [0.0, 0.0, 0.0, 35.0],
+                "total_liabilities": [0.0, 200.0, 0.0, 0.0],
+                "parent_equity": [0.0, 300.0, 0.0, 0.0],
+                "operating_cash_flow": [0.0, 0.0, 0.0, 35.0],
             },
             schema={
                 "instrument_id": pl.Int64,
-                "ts_code": pl.String,
-                "end_date": pl.Date,
-                "f_ann_date": pl.Date,
+                "ticker": pl.String,
+                "period_end_date": pl.Date,
+                "first_ann_date": pl.Date,
                 "ann_date": pl.Date,
                 "statement_type": pl.String,
                 "report_type": pl.Int64,
                 "update_flag": pl.Int64,
                 "total_revenue": pl.Float64,
-                "n_income": pl.Float64,
+                "net_profit_parent": pl.Float64,
                 "total_assets": pl.Float64,
-                "total_liab": pl.Float64,
-                "total_hldr_eqy_exc_min_int": pl.Float64,
-                "n_cashflow_act": pl.Float64,
+                "total_liabilities": pl.Float64,
+                "parent_equity": pl.Float64,
+                "operating_cash_flow": pl.Float64,
             },
         )
-        fx.writer.write_partition("equity_financial_raw", raw, partition_key="2025")
+        fx.writer.write_partition("fin_statements_pit", raw, partition_key="2025")
         return fx
 
     def test_rejects_unsupported_financial_dataset(self, tmp_path: Path) -> None:
@@ -138,7 +138,7 @@ class TestLakeFinancialReconcileContext:
                 clock: object,
                 instrument_ids: list[int] | None = None,
             ) -> pl.DataFrame:
-                assert dataset_key == "equity_financial_raw"
+                assert dataset_key == "fin_statements_pit"
                 assert clock is not None
                 assert instrument_ids is None
                 return payload
@@ -162,13 +162,13 @@ class TestLakeComparisonAndInstrumentStores:
         store = StateControlStore(tmp_path / "state")
         adapter = LakeComparisonStore(store)
 
-        adapter.write_comparison("2025-05-01", pl.DataFrame(), "equity_daily")
-        assert store.list_dq_anomalies(dataset_key="equity_daily") == []
+        adapter.write_comparison("2025-05-01", pl.DataFrame(), "eq_bars_daily")
+        assert store.list_dq_anomalies(dataset_key="eq_bars_daily") == []
 
         diff = pl.DataFrame({"instrument_id": [1, 2], "diff": [0.05, -0.03]})
-        adapter.write_comparison("2025-05-01T15:00:00Z", diff, "equity_daily")
+        adapter.write_comparison("2025-05-01T15:00:00Z", diff, "eq_bars_daily")
 
-        anomalies = store.list_dq_anomalies(dataset_key="equity_daily")
+        anomalies = store.list_dq_anomalies(dataset_key="eq_bars_daily")
         assert len(anomalies) == 1
         assert anomalies[0].trade_date == date(2025, 5, 1)
         assert anomalies[0].severity == "L3_DEGRADE_WITH_BADGE"

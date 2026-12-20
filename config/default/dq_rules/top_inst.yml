@@ -24,7 +24,7 @@ technical:
       seat_ordinal: uint
     message: "字段类型不匹配"
 
-# 业务类: 业务规则（Lake v2: smart_top_list_inst 真实列名，写入时警告但不阻断）
+# 业务类: 业务规则（Lake v2: eq_dragon_tiger_inst_daily 真实列名，写入时警告但不阻断）
 business:
   - rule: range_check
     column: buy_amount

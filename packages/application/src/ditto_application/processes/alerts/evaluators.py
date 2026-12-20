@@ -198,15 +198,15 @@ def _build_corporate_event(
 def _extract_share_float_rows(
     frame: pl.DataFrame,
 ) -> list[tuple[int, _CorporateEventType, date, str]]:
-    if frame.is_empty() or "float_date" not in frame.columns:
+    if frame.is_empty() or "unlock_date" not in frame.columns:
         return []
     aggregated = aggregate_share_float_by_unlock_date(frame)
     out: list[tuple[int, _CorporateEventType, date, str]] = []
     for row in aggregated.to_dicts():
-        ev_date = _parse_date_value(row.get("float_date"))
+        ev_date = _parse_date_value(row.get("unlock_date"))
         if ev_date is None:
             continue
-        ratio = row.get("float_ratio")
+        ratio = row.get("unlock_share_ratio")
         detail = f"解禁占比 {float(ratio) * 100:.2f}%" if ratio is not None else ""
         out.append((int(row["instrument_id"]), "share_unlock", ev_date, detail))
     return out
@@ -234,7 +234,7 @@ def _extract_dividend_rows(
         ev_date = _parse_date_value(row.get("ex_date"))
         if ev_date is None:
             continue
-        cash_div = row.get("cash_div_tax")
+        cash_div = row.get("cash_div_per_share_pretax")
         detail = f"每股派息 {float(cash_div):.2f}" if cash_div is not None else ""
         out.append((int(row["instrument_id"]), "dividend_ex_date", ev_date, detail))
     return out
@@ -248,7 +248,7 @@ def _extract_earnings_rows(
     date_col = (
         "event_date"
         if "event_date" in frame.columns
-        else ("end_date" if "end_date" in frame.columns else None)
+        else ("period_end_date" if "period_end_date" in frame.columns else None)
     )
     if date_col is None:
         return []
@@ -289,7 +289,7 @@ def evaluate_upcoming_corporate_events_3d(
         _extract_share_float_rows(
             _query_pit_events_frame(
                 lake_query,
-                "smart_share_float",
+                "corp_share_unlock_events",
                 clock=clock,
                 instrument_ids=holding_ids,
             )
@@ -299,7 +299,7 @@ def evaluate_upcoming_corporate_events_3d(
         _extract_dividend_rows(
             _query_pit_events_frame(
                 lake_query,
-                "ref_dividend",
+                "corp_dividend_events",
                 clock=clock,
                 instrument_ids=holding_ids,
             ),
@@ -312,7 +312,7 @@ def evaluate_upcoming_corporate_events_3d(
         _extract_earnings_rows(
             _query_pit_events_frame(
                 lake_query,
-                "equity_earnings_events",
+                "fin_earnings_events",
                 clock=clock,
                 instrument_ids=holding_ids,
             )

@@ -27,9 +27,9 @@ def _pit_context(cutoff: datetime) -> PITQueryContext:
         publication_cutoff=cutoff,
         source_snapshots=(
             DatasetSnapshot(
-                dataset_id="equity_daily",
+                dataset_id="eq_bars_daily",
                 dataset_version="lake-v2",
-                source_snapshot_ids=("lake-v2:equity_daily:gen-1",),
+                source_snapshot_ids=("lake-v2:eq_bars_daily:gen-1",),
                 created_at=cutoff,
             ),
         ),
@@ -79,7 +79,7 @@ def test_market_context_source_excludes_future_rows_and_computes_core_facts(
         ),
     )
     fx.writer.write_partition(
-        "macro_cn_macro",
+        "macro_cn_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": ["PMI", "PMI", "PMI"],
@@ -134,12 +134,12 @@ def test_market_context_global_index_and_fred_are_display_only(
                 ],
                 "market": ["US", "US", "US"],
                 "close": [5500.0, 9999.0, 17500.0],
-                "pct_change": [1.2, 80.0, -0.5],
+                "change_rate": [1.2, 80.0, -0.5],
             }
         ),
     )
     fx.writer.write_partition(
-        "macro_us_fred",
+        "macro_us_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": ["US_10Y", "US_10Y"],
@@ -148,7 +148,7 @@ def test_market_context_global_index_and_fred_are_display_only(
                 "realtime_start": [date(2026, 8, 28), date(2026, 8, 31)],
                 "realtime_end": [date(9999, 12, 31), date(9999, 12, 31)],
                 "value": [4.15, 99.0],
-                "need_pit": [True, True],
+                "is_pit_revised": [True, True],
                 "frequency": ["daily", "daily"],
                 "unit": ["percent", "percent"],
             }
@@ -246,9 +246,9 @@ def test_market_context_source_clamps_extreme_early_cutoff_without_future_leakag
         publication_cutoff=early_cutoff,
         source_snapshots=(
             DatasetSnapshot(
-                dataset_id="equity_daily",
+                dataset_id="eq_bars_daily",
                 dataset_version="lake-v2",
-                source_snapshot_ids=("lake-v2:equity_daily:gen-1",),
+                source_snapshot_ids=("lake-v2:eq_bars_daily:gen-1",),
                 created_at=early_cutoff,
             ),
         ),

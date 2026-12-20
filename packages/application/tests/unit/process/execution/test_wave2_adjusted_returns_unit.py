@@ -48,7 +48,7 @@ class _FakeLake:
         return self._frames.get(dataset, pl.DataFrame())
 
 
-def _proxy_returns(frame: pl.DataFrame, *, dataset: str = "equity_daily"):
+def _proxy_returns(frame: pl.DataFrame, *, dataset: str = "eq_bars_daily"):
     owner = cast(
         Wave2EodSignalAutomation,
         SimpleNamespace(_lake_query=_FakeLake({dataset: frame})),
@@ -62,7 +62,7 @@ def _proxy_returns(frame: pl.DataFrame, *, dataset: str = "equity_daily"):
 
 def _drawdown_prices(frame: pl.DataFrame) -> dict[str, dict[int, float]]:
     return _load_daily_closes_by_date(
-        cast(LakeQueryService, _FakeLake({"equity_daily": frame})),
+        cast(LakeQueryService, _FakeLake({"eq_bars_daily": frame})),
         instrument_ids=[1],
         start_date=_DATES[0],
         end_date=_DATES[-1],
@@ -79,7 +79,9 @@ def test_proxy_returns_do_not_read_a_split_as_a_crash() -> None:
 
 
 def test_proxy_returns_adjust_etf_bars_with_fund_adj() -> None:
-    returns = _proxy_returns(_bars(factor_col="fund_adj"), dataset="etf_daily")
+    returns = _proxy_returns(
+        _bars(factor_col="adj_factor"), dataset="etf_bars_nav_daily"
+    )
 
     assert returns[1] == pytest.approx(0.0, abs=1e-6)
 

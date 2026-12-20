@@ -309,9 +309,9 @@ class InstrumentRiskProfileQueryService:
 
         meta = get_instrument_master(self._store, instrument_id)
         clock_order = (
-            ("etf_daily", "equity_daily")
+            ("etf_bars_nav_daily", "eq_bars_daily")
             if meta is not None and meta.asset_class == "etf"
-            else ("equity_daily", "etf_daily")
+            else ("eq_bars_daily", "etf_bars_nav_daily")
         )
         resolved_clock = resolve_default_clock(self._store, clock_order, clock=clock)
 
@@ -505,9 +505,9 @@ class InstrumentRiskProfileQueryService:
         clock: QueryClock,
     ) -> _BarRiskSnapshot:
         dataset_order = (
-            ("etf_daily", "equity_daily")
+            ("etf_bars_nav_daily", "eq_bars_daily")
             if meta is not None and meta.asset_class == "etf"
-            else ("equity_daily", "etf_daily")
+            else ("eq_bars_daily", "etf_bars_nav_daily")
         )
         for dataset_key in dataset_order:
             df = query_recent_with_fallback(
@@ -535,11 +535,11 @@ class InstrumentRiskProfileQueryService:
                 str(r.get("adj_status") or "") == _ADJ_QUARANTINED_STATUS for r in rows
             )
             is_st = (
-                bool(latest.get("is_st")) if dataset_key == "equity_daily" else False
+                bool(latest.get("is_st")) if dataset_key == "eq_bars_daily" else False
             )
             is_susp = (
                 bool(latest.get("is_suspended"))
-                if dataset_key == "equity_daily"
+                if dataset_key == "eq_bars_daily"
                 else False
             )
 
@@ -549,7 +549,7 @@ class InstrumentRiskProfileQueryService:
             etf_cat: str | None = None
             settle_cyc: int | None = None
             lim_pct: float | None = None
-            if dataset_key == "etf_daily":
+            if dataset_key == "etf_bars_nav_daily":
                 nav_prem = safe_float(latest.get("nav_premium_rate"))
                 lagged_prem = safe_float(latest.get("lagged_premium_rate"))
                 etf_cat = (
@@ -562,7 +562,7 @@ class InstrumentRiskProfileQueryService:
                     if latest.get("settlement_cycle") is not None
                     else None
                 )
-                lim_pct = safe_float(latest.get("limit_pct"))
+                lim_pct = safe_float(latest.get("price_limit_rate"))
                 nav_as_of, lagged_prem = resolve_lagged_etf_premium(
                     rows,
                     latest_close=latest_close,
@@ -585,7 +585,7 @@ class InstrumentRiskProfileQueryService:
                 settlement_cycle=settle_cyc,
                 limit_pct=lim_pct,
                 ts_code_fallback=(
-                    str(latest["ts_code"]) if latest.get("ts_code") else None
+                    str(latest["ticker"]) if latest.get("ticker") else None
                 ),
             )
         return _empty_bar_snapshot()
@@ -598,7 +598,7 @@ class InstrumentRiskProfileQueryService:
         window_days: int,
     ) -> tuple[ShareFloatEventView, ...]:
         df = self._lake.query(
-            "smart_share_float",
+            "corp_share_unlock_events",
             clock=clock,
             instrument_ids=[instrument_id],
         )
@@ -608,21 +608,21 @@ class InstrumentRiskProfileQueryService:
         win_start = shift_date_clamped(clock.as_of_date, -window_days)
         win_end = shift_date_clamped(clock.as_of_date, window_days)
         filtered = df.filter(
-            ((pl.col("float_date") >= win_start) & (pl.col("float_date") <= win_end))
+            ((pl.col("unlock_date") >= win_start) & (pl.col("unlock_date") <= win_end))
             | (pl.col("ann_date") >= win_start)
-        ).sort(["float_date", "ann_date"], descending=[False, True])
+        ).sort(["unlock_date", "ann_date"], descending=[False, True])
         events: list[ShareFloatEventView] = []
         for row in filtered.to_dicts():
             ann_d = row.get("ann_date")
-            flt_d = row.get("float_date")
+            flt_d = row.get("unlock_date")
             if not isinstance(ann_d, date) or not isinstance(flt_d, date):
                 continue
             events.append(
                 ShareFloatEventView(
                     ann_date=ann_d,
                     float_date=flt_d,
-                    float_share=safe_float(row.get("float_share")),
-                    float_ratio=safe_float(row.get("float_ratio")),
+                    float_share=safe_float(row.get("unlock_shares")),
+                    float_ratio=safe_float(row.get("unlock_share_ratio")),
                     holder_name=str(row.get("holder_name") or ""),
                     share_type=str(row.get("share_type") or ""),
                 )
@@ -642,7 +642,7 @@ class InstrumentRiskProfileQueryService:
         # ago remain visible while their execution window [begin_date, close_date] is
         # still active on clock.as_of_date (aligned with TodaySummary & PanelBuilder).
         df = self._lake.query(
-            "smart_holder_trade",
+            "corp_insider_trade_events",
             clock=clock,
             instrument_ids=[instrument_id],
         )
@@ -686,11 +686,11 @@ class InstrumentRiskProfileQueryService:
                         if row.get("holder_type") is not None
                         else None
                     ),
-                    in_de=str(row.get("in_de") or ""),
-                    change_vol=safe_float(row.get("change_vol")),
+                    in_de=str(row.get("trade_direction") or ""),
+                    change_vol=safe_float(row.get("change_shares")),
                     change_ratio=safe_float(row.get("change_ratio")),
-                    after_share=safe_float(row.get("after_share")),
-                    after_ratio=safe_float(row.get("after_ratio")),
+                    after_share=safe_float(row.get("post_trade_shares")),
+                    after_ratio=safe_float(row.get("post_trade_holding_ratio")),
                     avg_price=safe_float(row.get("avg_price")),
                     begin_date=begin_d if isinstance(begin_d, date) else None,
                     close_date=close_d if isinstance(close_d, date) else None,
@@ -708,7 +708,7 @@ class InstrumentRiskProfileQueryService:
     ) -> tuple[RepurchaseEventView, ...]:
         win_start = shift_date_clamped(clock.as_of_date, -window_days)
         df = self._lake.query(
-            "smart_repurchase",
+            "corp_repurchase_events",
             clock=clock,
             start_date=win_start,
             instrument_ids=[instrument_id],
@@ -721,15 +721,15 @@ class InstrumentRiskProfileQueryService:
             ann_d = row.get("ann_date")
             if not isinstance(ann_d, date):
                 continue
-            end_d = row.get("end_date")
-            exp_d = row.get("exp_date")
+            end_d = row.get("cutoff_date")
+            exp_d = row.get("expiration_date")
             events.append(
                 RepurchaseEventView(
                     ann_date=ann_d,
                     end_date=end_d if isinstance(end_d, date) else None,
                     exp_date=exp_d if isinstance(exp_d, date) else None,
-                    proc=str(row.get("proc") or ""),
-                    vol=safe_float(row.get("vol")),
+                    proc=str(row.get("stage") or ""),
+                    vol=safe_float(row.get("repurchased_shares")),
                     amount=safe_float(row.get("amount")),
                 )
             )
@@ -744,7 +744,7 @@ class InstrumentRiskProfileQueryService:
     ) -> tuple[EarningsEventView, ...]:
         win_start = shift_date_clamped(clock.as_of_date, -window_days)
         df = self._lake.query(
-            "equity_earnings_events",
+            "fin_earnings_events",
             clock=clock,
             start_date=win_start,
             instrument_ids=[instrument_id],
@@ -756,18 +756,18 @@ class InstrumentRiskProfileQueryService:
             ann_d = row.get("ann_date")
             if not isinstance(ann_d, date):
                 continue
-            end_d = row.get("end_date")
+            end_d = row.get("period_end_date")
             events.append(
                 EarningsEventView(
                     ann_date=ann_d,
                     end_date=end_d if isinstance(end_d, date) else None,
                     event_type=str(row.get("event_type") or ""),
-                    p_change_min=safe_float(row.get("p_change_min")),
-                    p_change_max=safe_float(row.get("p_change_max")),
+                    p_change_min=safe_float(row.get("net_profit_yoy_min")),
+                    p_change_max=safe_float(row.get("net_profit_yoy_max")),
                     net_profit_min=safe_float(row.get("net_profit_min")),
                     net_profit_max=safe_float(row.get("net_profit_max")),
-                    revenue=safe_float(row.get("revenue")),
-                    n_income=safe_float(row.get("n_income")),
+                    revenue=safe_float(row.get("total_revenue")),
+                    n_income=safe_float(row.get("net_profit_parent")),
                     summary=(
                         str(row["summary"]) if row.get("summary") is not None else None
                     ),

@@ -1642,7 +1642,7 @@ class ReviewCockpitQueryService:
         end_date: date,
     ) -> tuple[AppOhlcBar, ...]:
         clock = QueryClock.post_close(end_date)
-        for dataset in ("equity_daily", "etf_daily"):
+        for dataset in ("eq_bars_daily", "etf_bars_nav_daily"):
             df = self._lake_query.query(
                 dataset,
                 clock=clock,

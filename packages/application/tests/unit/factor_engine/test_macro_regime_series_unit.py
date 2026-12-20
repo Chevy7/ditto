@@ -76,7 +76,7 @@ def _seed_macro_lake(
             eq_rows.append(
                 {
                     "instrument_id": i,
-                    "ts_code": f"6000{i:02d}.SH",
+                    "ticker": f"6000{i:02d}.SH",
                     "board": "main",
                     "trade_date": d,
                     "open": pre,
@@ -99,7 +99,7 @@ def _seed_macro_lake(
                     "source": "test",
                 }
             )
-    writer.write_partition("equity_daily", pl.DataFrame(eq_rows), partition_key="2024")
+    writer.write_partition("eq_bars_daily", pl.DataFrame(eq_rows), partition_key="2024")
 
     if include_macro:
         # Index daily: low vol first half (~8% ann), high vol second half (~39% ann)
@@ -124,11 +124,11 @@ def _seed_macro_lake(
                     "pre_close": prev_px,
                     "volume": 1e9,
                     "amount": 1e11,
-                    "pct_change": step,
+                    "change_rate": step,
                 }
             )
         writer.write_partition(
-            "index_daily", pl.DataFrame(idx_rows), partition_key="2024"
+            "idx_bars_daily", pl.DataFrame(idx_rows), partition_key="2024"
         )
 
         # Index valuation + CN 10Y yield -> high ERP early (~6.8%), low later (~2.2%)
@@ -136,8 +136,8 @@ def _seed_macro_lake(
             {
                 "index_code": "000300.SH",
                 "trade_date": d,
-                "total_mv": 5e13,
-                "float_mv": 3e13,
+                "total_market_cap": 5e13,
+                "float_market_cap": 3e13,
                 "pe": 11.0 if t_idx < 40 else 22.0,
                 "pe_ttm": 11.0 if t_idx < 40 else 22.0,
                 "pb": 1.3 if t_idx < 40 else 2.2,
@@ -145,7 +145,7 @@ def _seed_macro_lake(
             }
             for t_idx, d in enumerate(days)
         ]
-        writer.write_dataset_frame("index_valuation", pl.DataFrame(val_rows))
+        writer.write_dataset_frame("idx_valuation_daily", pl.DataFrame(val_rows))
 
         cn_rows = [
             {
@@ -159,7 +159,7 @@ def _seed_macro_lake(
             }
             for d in days
         ]
-        writer.write_partition("macro_cn_macro", pl.DataFrame(cn_rows))
+        writer.write_partition("macro_cn_indicators_pit", pl.DataFrame(cn_rows))
 
         # FRED WALCL expanding first half, contracting second half
         fred_rows: list[dict[str, object]] = []
@@ -182,12 +182,12 @@ def _seed_macro_lake(
                         "realtime_start": d,
                         "realtime_end": date(9999, 12, 31),
                         "value": val,
-                        "need_pit": False,
+                        "is_pit_revised": False,
                         "frequency": "D",
                         "unit": unit,
                     }
                 )
-        writer.write_partition("macro_us_fred", pl.DataFrame(fred_rows))
+        writer.write_partition("macro_us_indicators_pit", pl.DataFrame(fred_rows))
 
     return lake_query, store, days
 
@@ -286,14 +286,14 @@ def test_macro_regime_series_pit_future_sentinel_invariance(tmp_path: Path) -> N
     # Rewrite index_valuation with extreme values strictly after cutoff
     writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
     val_df = lake_query.query(
-        "index_valuation", clock=QueryClock.post_close(days[-1])
+        "idx_valuation_daily", clock=QueryClock.post_close(days[-1])
     ).with_columns(
         pl.when(pl.col("trade_date") > cutoff)
         .then(pl.lit(1000.0))
         .otherwise(pl.col("pe_ttm"))
         .alias("pe_ttm")
     )
-    writer.write_dataset_frame("index_valuation", val_df)
+    writer.write_dataset_frame("idx_valuation_daily", val_df)
 
     after = build_macro_regime_series(
         lake_query,

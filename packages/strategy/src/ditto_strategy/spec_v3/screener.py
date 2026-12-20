@@ -193,13 +193,19 @@ def apply_market_cap_bounds(
     if frame.is_empty():
         return frame
     mv_col: str | None = None
-    for candidate in ("eq.total_mv", "total_mv"):
+    for candidate in (
+        "eq.total_market_cap",
+        "total_market_cap",
+        "eq.total_mv",
+        "total_mv",
+    ):
         if candidate in frame.columns:
             mv_col = candidate
             break
     if mv_col is None:
         raise StrategySpecV3Error(
-            "market-cap filter requires 'eq.total_mv' or 'total_mv' column in panel"
+            "market-cap filter requires 'eq.total_market_cap' or "
+            "'total_market_cap' column in panel"
         )
     col = pl.col(mv_col).cast(pl.Float64, strict=False)
     out = frame.filter(col.is_not_null() & col.is_finite())

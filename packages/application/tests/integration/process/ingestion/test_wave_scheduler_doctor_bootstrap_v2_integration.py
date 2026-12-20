@@ -47,7 +47,7 @@ def _sample_equity_daily(day: date) -> pl.DataFrame:
         {
             "instrument_id": [1, 2],
             "trade_date": [day, day],
-            "ts_code": ["000001.SZ", "600519.SH"],
+            "ticker": ["000001.SZ", "600519.SH"],
             "board": ["main", "main"],
             "open": [10.0, 1500.0],
             "high": [10.5, 1520.0],
@@ -112,7 +112,7 @@ def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
             run_with_empty_suspect_retries(
                 pl.DataFrame,
                 config=EmptySuspectRetryConfig(
-                    dataset_key="equity_daily_basic",
+                    dataset_key="eq_valuation_daily",
                     wave="wave1",
                     target_date=day,
                     baseline_row_count=5000,
@@ -128,18 +128,18 @@ def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
                 {
                     "instrument_id": [1],
                     "trade_date": [day],
-                    "ts_code": ["000001.SZ"],
+                    "ticker": ["000001.SZ"],
                     "pe": [8.5],
                     "pe_ttm": [8.1],
                     "pb": [0.75],
                     "ps": [1.4],
                     "ps_ttm": [1.35],
-                    "dv_ratio": [0.045],
-                    "dv_ttm": [0.048],
-                    "total_mv": [2e11],
-                    "circ_mv": [1.8e11],
-                    "free_share": [1.5e10],
-                    "turnover_rate_f": [0.02],
+                    "dividend_yield": [0.045],
+                    "dividend_yield_ttm": [0.048],
+                    "total_market_cap": [2e11],
+                    "float_market_cap": [1.8e11],
+                    "free_float_shares": [1.5e10],
+                    "free_float_turnover_rate": [0.02],
                     "volume_ratio": [1.2],
                 }
             ),
@@ -151,19 +151,19 @@ def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
         lake_writer=writer,
         backup_service=_run_core_ditto_backup,
         task_handlers={
-            "equity_daily": lambda d: WaveTaskPayload(
+            "eq_bars_daily": lambda d: WaveTaskPayload(
                 frame=_sample_equity_daily(d), partition_key=str(d.year)
             ),
-            "equity_daily_basic": _daily_basic_handler,
-            "macro_cn_macro": lambda d: WaveTaskPayload(
+            "eq_valuation_daily": _daily_basic_handler,
+            "macro_cn_indicators_pit": lambda d: WaveTaskPayload(
                 frame=_sample_cn_bond(d), partition_key="all"
             ),
-            "equity_moneyflow": lambda d: WaveTaskPayload(
+            "eq_moneyflow_daily": lambda d: WaveTaskPayload(
                 frame=pl.DataFrame(
                     {
                         "instrument_id": [1],
                         "trade_date": [d],
-                        "ts_code": ["000001.SZ"],
+                        "ticker": ["000001.SZ"],
                         "source_caliber": ["tushare"],
                         "buy_elg_amount": [1e6],
                         "sell_elg_amount": [5e5],
@@ -173,11 +173,8 @@ def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
                         "sell_md_amount": [1e6],
                         "buy_sm_amount": [5e5],
                         "sell_sm_amount": [5e5],
-                        "net_mf_amount": [1.5e6],
-                        "net_mf_vol": [1000.0],
                         "net_amount": [1.5e6],
                         "net_amount_rate": [0.03],
-                        "source": ["tushare"],
                     }
                 ),
                 partition_key=str(d.year),
@@ -198,19 +195,19 @@ def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
 
     # Wave 1: equity_daily_basic fails; sibling tables must still succeed.
     wave1 = scheduler.run_wave("wave1", target_date=date(2026, 6, 5))
-    assert "equity_daily_basic" in wave1.failed_datasets
-    wm_eq = store.get_watermark("equity_daily")
+    assert "eq_valuation_daily" in wave1.failed_datasets
+    wm_eq = store.get_watermark("eq_bars_daily")
     assert wm_eq is not None
     assert wm_eq.latest_business_date == date(2026, 6, 5)
-    wm_basic = store.get_watermark("equity_daily_basic")
+    wm_basic = store.get_watermark("eq_valuation_daily")
     assert wm_basic is not None
     assert wm_basic.status == "empty_suspect"
     assert wm_basic.source == "fuyao_fallback"
     # Guard already recorded -> scheduler must NOT duplicate dq_anomalies or runs!
-    basic_anomalies = store.list_dq_anomalies(dataset_key="equity_daily_basic")
+    basic_anomalies = store.list_dq_anomalies(dataset_key="eq_valuation_daily")
     assert len(basic_anomalies) == 1
     assert basic_anomalies[0].severity == "L1_REJECT_WRITE"
-    basic_runs = store.list_ingestion_runs(dataset_key="equity_daily_basic")
+    basic_runs = store.list_ingestion_runs(dataset_key="eq_valuation_daily")
     assert len(basic_runs) == 1
 
     # Recovery rerun: once equity_daily_basic succeeds, wave1 latest_status recovers!
@@ -229,7 +226,7 @@ def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
     # Also verify unrecorded EmptySuspectError raised directly by handler uses L1
     def _direct_empty(_day: date) -> WaveTaskPayload:
         raise EmptySuspectError(
-            dataset_key="index_daily",
+            dataset_key="idx_bars_daily",
             target_date=date(2026, 6, 5),
             row_count=0,
             baseline_row_count=100,
@@ -242,12 +239,12 @@ def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
         control_store=store,
         lake_writer=writer,
         backup_service=_run_core_ditto_backup,
-        task_handlers={"index_daily": _direct_empty},
+        task_handlers={"idx_bars_daily": _direct_empty},
     )
     scheduler_direct.run_single_dataset(
-        "index_daily", target_date=date(2026, 6, 5), wave="wave1"
+        "idx_bars_daily", target_date=date(2026, 6, 5), wave="wave1"
     )
-    idx_anomalies = store.list_dq_anomalies(dataset_key="index_daily")
+    idx_anomalies = store.list_dq_anomalies(dataset_key="idx_bars_daily")
     assert len(idx_anomalies) == 1
     assert idx_anomalies[0].severity == "L1_REJECT_WRITE"
 
@@ -283,10 +280,10 @@ def test_operator_actions_date_range_refetch_and_doctor_checksum_detection(
         lake_writer=writer,
         backup_service=lambda: backup.backup(profile="core", dbs=("reference",)),
         task_handlers={
-            "equity_daily": lambda d: WaveTaskPayload(
+            "eq_bars_daily": lambda d: WaveTaskPayload(
                 frame=_sample_equity_daily(d), partition_key=str(d.year)
             ),
-            "macro_cn_macro": lambda d: WaveTaskPayload(
+            "macro_cn_indicators_pit": lambda d: WaveTaskPayload(
                 frame=_sample_cn_bond(d), partition_key="all"
             ),
         },
@@ -302,10 +299,12 @@ def test_operator_actions_date_range_refetch_and_doctor_checksum_detection(
     )
 
     # Seed bond file + backup + range refetch equity_daily across 2 days
-    scheduler.run_single_dataset("macro_cn_macro", target_date=date(2026, 6, 5))
+    scheduler.run_single_dataset(
+        "macro_cn_indicators_pit", target_date=date(2026, 6, 5)
+    )
     backup.backup(profile="core", dbs=("reference",))
     range_outcome = actions.refetch_dataset(
-        dataset_key="equity_daily",
+        dataset_key="eq_bars_daily",
         target_date=date(2026, 6, 5),
         start_date=date(2026, 6, 4),
         end_date=date(2026, 6, 5),
@@ -314,7 +313,7 @@ def test_operator_actions_date_range_refetch_and_doctor_checksum_detection(
     assert range_outcome.rows_written == 4
     with pytest.raises(AppProcessError, match="end_date"):
         actions.refetch_dataset(
-            dataset_key="equity_daily",
+            dataset_key="eq_bars_daily",
             target_date=date(2026, 6, 5),
             start_date=date(2026, 6, 6),
             end_date=date(2026, 6, 4),
@@ -329,12 +328,13 @@ def test_operator_actions_date_range_refetch_and_doctor_checksum_detection(
     assert doc_report.parquet_errors == ()
 
     # Silently corrupt a Parquet file -> doctor SHA-256 checksum check MUST catch!
-    bond_file = lake_root / "macro" / "cn_macro.parquet"
+    bond_file = lake_root / "macro" / "cn_indicators_pit.parquet"
     bond_file.write_bytes(bond_file.read_bytes() + b"\x00")
     corrupt_report = doctor.run()
     assert corrupt_report.ok is False
     assert any(
-        "checksum" in err or "cn_macro" in err for err in corrupt_report.parquet_errors
+        "checksum" in err or "cn_indicators_pit" in err
+        for err in corrupt_report.parquet_errors
     )
 
 
@@ -384,23 +384,23 @@ def test_bootstrap_v2_resumes_and_never_checkpoints_empty_partitions(
                 )
             ],
             yearly_dataset_fetcher=_fetch_year,
-            dataset_keys=("equity_daily",),
+            dataset_keys=("eq_bars_daily",),
         ),
     )
 
     # First run writes 2024, gets empty frame for 2025 -> 2025 MUST NOT be checkpointed!
     first_report = bootstrap.run(start_year=2024, end_year=2025)
     assert first_report.completed_partitions == 1
-    assert store.load_bootstrap_checkpoint() == {"equity_daily:2024"}
+    assert store.load_bootstrap_checkpoint() == {"eq_bars_daily:2024"}
 
     # Second run skips 2024 and retries 2025 once upstream recovers!
     return_empty_2025 = False
     second_report = bootstrap.run(start_year=2024, end_year=2025)
     assert second_report.ok is True
     assert fetched_years == [
-        ("equity_daily", 2024),
-        ("equity_daily", 2025),
-        ("equity_daily", 2025),
+        ("eq_bars_daily", 2024),
+        ("eq_bars_daily", 2025),
+        ("eq_bars_daily", 2025),
     ]
     assert second_report.completed_partitions == 2
     assert second_report.skipped_from_checkpoint == 1
@@ -617,14 +617,14 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
         lake_writer=writer,
         backup_service=backup,
         task_handlers={
-            "equity_daily": lambda d: WaveTaskPayload(
+            "eq_bars_daily": lambda d: WaveTaskPayload(
                 frame=pl.DataFrame(),
                 partition_key="2026",
                 optional_skip=True,
                 degraded_reason="proxy_unsupported",
             ),
-            "macro_cn_macro": _raise_err,
-            "equity_moneyflow": lambda d: WaveTaskPayload(
+            "macro_cn_indicators_pit": _raise_err,
+            "eq_moneyflow_daily": lambda d: WaveTaskPayload(
                 frame=pl.DataFrame(),
                 partition_key="2026",
                 optional_skip=True,
@@ -638,12 +638,12 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     assert bad.status == "failed"
 
     skip_res = edge_sched.run_single_dataset(
-        "equity_daily", target_date=date(2026, 6, 5)
+        "eq_bars_daily", target_date=date(2026, 6, 5)
     )
     assert skip_res.status == "skipped"
 
     err_res = edge_sched.run_single_dataset(
-        "macro_cn_macro", target_date=date(2026, 6, 5)
+        "macro_cn_indicators_pit", target_date=date(2026, 6, 5)
     )
     assert err_res.status == "failed"
 
@@ -659,7 +659,7 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
             calendar_fetcher=lambda: [(date(2026, 6, 5), True)],
             instrument_fetcher=lambda: [],
             yearly_dataset_fetcher=lambda _k, _y: _sample_cn_bond(date(2026, 6, 5)),
-            dataset_keys=("macro_cn_macro",),
+            dataset_keys=("macro_cn_indicators_pit",),
         ),
     )
     with pytest.raises(AppProcessError, match="end_year"):
@@ -696,27 +696,27 @@ def test_bootstrap_v2_partitions_financial_raw_by_f_ann_date_year(
     )
 
     def _fetch_fin(dataset_key: str, year: int) -> pl.DataFrame:
-        assert dataset_key == "equity_financial_raw"
+        assert dataset_key == "fin_statements_pit"
         if year != 2023:
             return pl.DataFrame()
         return pl.DataFrame(
             {
                 "instrument_id": [1],
-                "ts_code": ["000001.SZ"],
-                "end_date": [date(2023, 12, 31)],
-                "f_ann_date": [date(2024, 4, 20)],
+                "ticker": ["000001.SZ"],
+                "period_end_date": [date(2023, 12, 31)],
+                "first_ann_date": [date(2024, 4, 20)],
                 "ann_date": [date(2024, 4, 20)],
                 "statement_type": ["income"],
                 "report_type": [1],
                 "update_flag": [0],
                 "total_revenue": [1.5e11],
-                "operate_profit": [4.0e10],
-                "n_income": [3.5e10],
+                "operating_profit": [4.0e10],
+                "net_profit_parent": [3.5e10],
                 "basic_eps": [1.85],
                 "total_assets": [5.0e12],
-                "total_liab": [4.5e12],
-                "total_hldr_eqy_exc_min_int": [5.0e11],
-                "n_cashflow_act": [6.0e10],
+                "total_liabilities": [4.5e12],
+                "parent_equity": [5.0e11],
+                "operating_cash_flow": [6.0e10],
             }
         )
 
@@ -746,23 +746,23 @@ def test_bootstrap_v2_partitions_financial_raw_by_f_ann_date_year(
                 )
             ],
             yearly_dataset_fetcher=_fetch_fin,
-            dataset_keys=("equity_financial_raw",),
+            dataset_keys=("fin_statements_pit",),
         ),
     )
 
     report = bootstrap.run(start_year=2023, end_year=2023)
     assert report.completed_partitions == 1
-    assert reader.list_partitions("equity_financial_raw") == ("2024",)
+    assert reader.list_partitions("fin_statements_pit") == ("2024",)
 
     queried = lake_query.query(
-        "equity_financial_raw",
+        "fin_statements_pit",
         clock=QueryClock.post_close(date(2024, 5, 1)),
         start_date=date(2024, 1, 1),
         end_date=date(2024, 5, 1),
     )
     assert queried.height == 1
-    assert queried["end_date"].to_list() == [date(2023, 12, 31)]
-    assert queried["f_ann_date"].to_list() == [date(2024, 4, 20)]
+    assert queried["period_end_date"].to_list() == [date(2023, 12, 31)]
+    assert queried["first_ann_date"].to_list() == [date(2024, 4, 20)]
 
 
 @pytest.mark.integration
@@ -812,14 +812,14 @@ def test_wave_scheduler_passes_prior_day_frame_to_dq_gate_for_cross_day_adj_scan
         control_store=store,
         lake_writer=writer,
         lake_reader=reader,
-        task_handlers={"equity_daily": _day_bars},
+        task_handlers={"eq_bars_daily": _day_bars},
     )
-    out1 = scheduler.run_single_dataset("equity_daily", target_date=d1)
+    out1 = scheduler.run_single_dataset("eq_bars_daily", target_date=d1)
     assert out1.status == "success"
-    out2 = scheduler.run_single_dataset("equity_daily", target_date=d2)
+    out2 = scheduler.run_single_dataset("eq_bars_daily", target_date=d2)
     assert out2.status in {"success", "degraded"}
 
-    persisted = reader.read_partition("equity_daily", "2026").filter(
+    persisted = reader.read_partition("eq_bars_daily", "2026").filter(
         pl.col("trade_date") == d2
     )
     status_by_id = dict(
@@ -902,7 +902,12 @@ def test_system_data_health_use_readiness_transitions_partial_ready_and_blocked(
         )
 
     # 1. Partial lake: seed market_watch required tables only
-    for ds in ("equity_daily", "etf_daily", "index_daily", "macro_cn_macro"):
+    for ds in (
+        "eq_bars_daily",
+        "etf_bars_nav_daily",
+        "idx_bars_daily",
+        "macro_cn_indicators_pit",
+    ):
         _seed_ready(ds)
     partial = health_svc.get_data_health()
     by_use = {u.use_key: u for u in partial.use_readiness}
@@ -915,21 +920,21 @@ def test_system_data_health_use_readiness_transitions_partial_ready_and_blocked(
     assert by_use["market_watch"].recovery_action is None
     assert by_use["factor_research"].status == "not_initialized"
     assert by_use["factor_research"].latest_available_date is None
-    assert "equity_financial_ttm" in by_use["factor_research"].missing_datasets
+    assert "fin_metrics_ttm" in by_use["factor_research"].missing_datasets
     assert by_use["factor_research"].recovery_action is not None
 
     # 2. Full core datasets ready + auxiliary optional_skip -> overall healthy
     for ds in (
-        "equity_daily_basic",
-        "equity_financial_raw",
-        "equity_financial_ttm",
-        "index_valuation",
+        "eq_valuation_daily",
+        "fin_statements_pit",
+        "fin_metrics_ttm",
+        "idx_valuation_daily",
     ):
         _seed_ready(ds)
     store.record_ingestion_run(
         IngestionRunInput(
             wave="wave2",
-            dataset_key="equity_cyq_perf",
+            dataset_key="eq_chip_dist_daily",
             target_date=day,
             status="skipped",
             source="tushare",
@@ -959,7 +964,7 @@ def test_system_data_health_use_readiness_transitions_partial_ready_and_blocked(
     store.record_ingestion_run(
         IngestionRunInput(
             wave="wave1",
-            dataset_key="equity_daily",
+            dataset_key="eq_bars_daily",
             target_date=day,
             status="empty_suspect",
             source="tushare",
@@ -970,11 +975,11 @@ def test_system_data_health_use_readiness_transitions_partial_ready_and_blocked(
     blocked = health_svc.get_data_health()
     assert blocked.service_alive is True
     assert blocked.overall_status == "critical"
-    assert blocked.recommended_action == "refetch:equity_daily"
+    assert blocked.recommended_action == "refetch:eq_bars_daily"
     blocked_by_use = {u.use_key: u for u in blocked.use_readiness}
     assert blocked_by_use["market_watch"].status == "blocked"
     assert blocked_by_use["market_watch"].latest_available_date is None
-    assert blocked_by_use["market_watch"].recovery_action == "refetch:equity_daily"
+    assert blocked_by_use["market_watch"].recovery_action == "refetch:eq_bars_daily"
 
 
 @pytest.mark.integration
@@ -996,7 +1001,7 @@ def test_wave_scheduler_empty_suspect_retries_and_baseline_drop_guard(
             {
                 "instrument_id": list(range(1, n + 1)),
                 "trade_date": [day] * n,
-                "ts_code": [f"{i:06d}.SZ" for i in range(1, n + 1)],
+                "ticker": [f"{i:06d}.SZ" for i in range(1, n + 1)],
                 "board": ["main"] * n,
                 "open": [10.0] * n,
                 "high": [10.5] * n,
@@ -1043,25 +1048,25 @@ def test_wave_scheduler_empty_suspect_retries_and_baseline_drop_guard(
     scheduler = DataLakeWaveScheduler(
         control_store=store,
         lake_writer=writer,
-        task_handlers={"equity_daily": _handler},
+        task_handlers={"eq_bars_daily": _handler},
     ).with_empty_suspect_policy(max_attempts=3, backoff_seconds=0.0)
 
     # 1. Open trading day with 0 rows -> retries 3x, fails closed, no watermark date
-    out_empty = scheduler.run_single_dataset("equity_daily", target_date=d1)
+    out_empty = scheduler.run_single_dataset("eq_bars_daily", target_date=d1)
     assert out_empty.status == "empty_suspect"
     assert len(calls) == 3
-    wm = store.get_watermark("equity_daily")
+    wm = store.get_watermark("eq_bars_daily")
     assert wm is not None
     assert wm.status == "empty_suspect"
     assert wm.latest_business_date is None
     assert any(
         a.rule_code == "EMPTY_SUSPECT" and a.severity == "L1_REJECT_WRITE"
-        for a in store.list_dq_anomalies(dataset_key="equity_daily")
+        for a in store.list_dq_anomalies(dataset_key="eq_bars_daily")
     )
 
     # 2. Closed day with 0 rows -> passes without EMPTY_SUSPECT retry
     calls.clear()
-    out_closed = scheduler.run_single_dataset("equity_daily", target_date=d_closed)
+    out_closed = scheduler.run_single_dataset("eq_bars_daily", target_date=d_closed)
     assert out_closed.status == "success"
     assert len(calls) == 1
 
@@ -1069,16 +1074,16 @@ def test_wave_scheduler_empty_suspect_retries_and_baseline_drop_guard(
     # 50% drop vs single-day baseline 10 triggers 3 retries & preserves d1 watermark!
     mode = "full"
     calls.clear()
-    out_d1 = scheduler.run_single_dataset("equity_daily", target_date=d1)
+    out_d1 = scheduler.run_single_dataset("eq_bars_daily", target_date=d1)
     assert out_d1.status == "success"
     assert len(calls) == 1
 
     mode = "drop"
     calls.clear()
-    out_drop = scheduler.run_single_dataset("equity_daily", target_date=d2)
+    out_drop = scheduler.run_single_dataset("eq_bars_daily", target_date=d2)
     assert out_drop.status == "empty_suspect"
     assert len(calls) == 3
-    wm_after = store.get_watermark("equity_daily")
+    wm_after = store.get_watermark("eq_bars_daily")
     assert wm_after is not None
     assert wm_after.status == "empty_suspect"
     assert wm_after.latest_business_date == d1
@@ -1101,18 +1106,18 @@ def test_wave_scheduler_optional_skip_logs_l3_and_unblocks_wave2_signal(
         control_store=store,
         lake_writer=writer,
         task_handlers={
-            "equity_cyq_perf": lambda d: WaveTaskPayload(
+            "eq_chip_dist_daily": lambda d: WaveTaskPayload(
                 frame=pl.DataFrame(),
                 partition_key=str(d.year),
                 degraded_reason="tushare_permission_denied: 403 积分不足",
                 optional_skip=True,
             ),
-            "equity_moneyflow": lambda d: WaveTaskPayload(
+            "eq_moneyflow_daily": lambda d: WaveTaskPayload(
                 frame=pl.DataFrame(
                     {
                         "instrument_id": [1],
                         "trade_date": [d],
-                        "ts_code": ["000001.SZ"],
+                        "ticker": ["000001.SZ"],
                         "source_caliber": ["tushare_standard"],
                         "net_amount": [1e6],
                         "buy_elg_amount": [5e5],
@@ -1135,21 +1140,21 @@ def test_wave_scheduler_optional_skip_logs_l3_and_unblocks_wave2_signal(
     report = scheduler.run_wave(
         "wave2",
         target_date=day,
-        only_datasets=("equity_cyq_perf", "equity_moneyflow"),
+        only_datasets=("eq_chip_dist_daily", "eq_moneyflow_daily"),
     )
     assert report.failed_datasets == ()
-    assert report.skipped_datasets == ("equity_cyq_perf",)
+    assert report.skipped_datasets == ("eq_chip_dist_daily",)
     assert report.triggered_downstream_signal is True
     assert eod_signals == [day]
 
-    wm = store.get_watermark("equity_cyq_perf")
+    wm = store.get_watermark("eq_chip_dist_daily")
     assert wm is not None
     assert wm.status == "optional_skip"
     assert wm.optional_skip is True
     assert wm.degraded_reason is not None
     assert "403" in wm.degraded_reason
 
-    anomalies = store.list_dq_anomalies(dataset_key="equity_cyq_perf")
+    anomalies = store.list_dq_anomalies(dataset_key="eq_chip_dist_daily")
     assert any(
         a.severity == "L3_DEGRADE_WITH_BADGE"
         and a.rule_code == "OPTIONAL_SKIP_DEGRADED"
@@ -1172,21 +1177,21 @@ def test_wave_scheduler_splits_cross_year_frame_into_separate_yearly_partitions(
     cross_year = pl.DataFrame(
         {
             "instrument_id": [1, 1],
-            "ts_code": ["000001.SZ", "000001.SZ"],
-            "end_date": [date(2025, 9, 30), date(2025, 12, 31)],
-            "f_ann_date": [date(2025, 12, 28), date(2026, 1, 4)],
+            "ticker": ["000001.SZ", "000001.SZ"],
+            "period_end_date": [date(2025, 9, 30), date(2025, 12, 31)],
+            "first_ann_date": [date(2025, 12, 28), date(2026, 1, 4)],
             "ann_date": [date(2025, 12, 28), date(2026, 1, 4)],
             "statement_type": ["income", "income"],
             "report_type": [1, 1],
             "update_flag": [0, 0],
             "total_revenue": [1000.0, 1500.0],
-            "operate_profit": [300.0, 450.0],
-            "n_income": [200.0, 300.0],
+            "operating_profit": [300.0, 450.0],
+            "net_profit_parent": [200.0, 300.0],
             "basic_eps": [0.5, 0.8],
             "total_assets": [None, None],
-            "total_liab": [None, None],
-            "total_hldr_eqy_exc_min_int": [None, None],
-            "n_cashflow_act": [None, None],
+            "total_liabilities": [None, None],
+            "parent_equity": [None, None],
+            "operating_cash_flow": [None, None],
         }
     )
 
@@ -1195,20 +1200,20 @@ def test_wave_scheduler_splits_cross_year_frame_into_separate_yearly_partitions(
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={
-            "equity_financial_raw": lambda d: WaveTaskPayload(
+            "fin_statements_pit": lambda d: WaveTaskPayload(
                 frame=cross_year, partition_key=str(d.year)
             )
         },
     )
-    out = scheduler.run_single_dataset("equity_financial_raw", target_date=day)
+    out = scheduler.run_single_dataset("fin_statements_pit", target_date=day)
     assert out.status == "success"
-    assert reader.list_partitions("equity_financial_raw") == ("2025", "2026")
-    p2025 = reader.read_partition("equity_financial_raw", "2025")
-    p2026 = reader.read_partition("equity_financial_raw", "2026")
-    assert p2025["f_ann_date"].to_list() == [date(2025, 12, 28)]
-    assert p2026["f_ann_date"].to_list() == [date(2026, 1, 4)]
+    assert reader.list_partitions("fin_statements_pit") == ("2025", "2026")
+    p2025 = reader.read_partition("fin_statements_pit", "2025")
+    p2026 = reader.read_partition("fin_statements_pit", "2026")
+    assert p2025["first_ann_date"].to_list() == [date(2025, 12, 28)]
+    assert p2026["first_ann_date"].to_list() == [date(2026, 1, 4)]
     # Correctness #10: distinct per-year run_ids preserve both partition audit rows
-    runs = store.list_ingestion_runs(dataset_key="equity_financial_raw", limit=10)
+    runs = store.list_ingestion_runs(dataset_key="fin_statements_pit", limit=10)
     assert len(runs) == 2
     assert sum(r.rows_written for r in runs) == 2
 
@@ -1238,7 +1243,7 @@ def test_fuyao_fallback_equity_daily_commits_as_degraded_not_quarantined(
         {
             "instrument_id": [1_000_001],
             "trade_date": [day],
-            "ts_code": ["000001.SZ"],
+            "ticker": ["000001.SZ"],
             "board": ["main"],
             "open": [10.0],
             "high": [10.3],
@@ -1266,7 +1271,7 @@ def test_fuyao_fallback_equity_daily_commits_as_degraded_not_quarantined(
         lake_writer=writer,
         lake_reader=reader,
         task_handlers={
-            "equity_daily": lambda d: WaveTaskPayload(
+            "eq_bars_daily": lambda d: WaveTaskPayload(
                 frame=fuyao_frame,
                 partition_key=str(d.year),
                 source="fuyao_fallback",
@@ -1274,18 +1279,18 @@ def test_fuyao_fallback_equity_daily_commits_as_degraded_not_quarantined(
             )
         },
     )
-    outcome = scheduler.run_single_dataset("equity_daily", target_date=day)
+    outcome = scheduler.run_single_dataset("eq_bars_daily", target_date=day)
     assert outcome.status == "degraded"
 
-    wm = store.get_watermark("equity_daily")
+    wm = store.get_watermark("eq_bars_daily")
     assert wm is not None
     assert wm.status == "degraded"
     assert wm.source == "fuyao_fallback"
 
-    anomalies = store.list_dq_anomalies(dataset_key="equity_daily")
+    anomalies = store.list_dq_anomalies(dataset_key="eq_bars_daily")
     assert not any(a.rule_code == "ADJ_SUSPECT_JUMP" for a in anomalies)
 
-    visible = query_svc.query("equity_daily", clock=QueryClock.post_close(day))
+    visible = query_svc.query("eq_bars_daily", clock=QueryClock.post_close(day))
     assert visible.height == 1
     assert visible["source"][0] == "fuyao_fallback"
     assert visible["adj_status"][0] == ADJ_STATUS_MISSING
@@ -1305,7 +1310,7 @@ def test_pre_open_wave4_etf_daily_empty_does_not_poison_watermark(
     store.upsert_trading_calendar("SSE", [(prev_day, True), (day, True)])
     store.commit_lake_write(
         LakeCommitRecord(
-            dataset_key="etf_daily",
+            dataset_key="etf_bars_nav_daily",
             partition_key="2026",
             wave="wave1",
             latest_business_date=prev_day,
@@ -1323,7 +1328,7 @@ def test_pre_open_wave4_etf_daily_empty_does_not_poison_watermark(
     def _empty_pre_open(d: date) -> WaveTaskPayload:
         called_dates.append(d)
         return WaveTaskPayload(
-            frame=empty_lake_frame("etf_daily"),
+            frame=empty_lake_frame("etf_bars_nav_daily"),
             partition_key=str(d.year),
         )
 
@@ -1331,19 +1336,21 @@ def test_pre_open_wave4_etf_daily_empty_does_not_poison_watermark(
         control_store=store,
         lake_writer=writer,
         lake_reader=reader,
-        task_handlers={"etf_daily": _empty_pre_open},
+        task_handlers={"etf_bars_nav_daily": _empty_pre_open},
     ).with_empty_suspect_policy(max_attempts=3, backoff_seconds=0.0)
 
-    report = scheduler.run_wave("wave4", target_date=day, only_datasets=("etf_daily",))
+    report = scheduler.run_wave(
+        "wave4", target_date=day, only_datasets=("etf_bars_nav_daily",)
+    )
     assert called_dates == [prev_day]
     assert report.failed_datasets == ()
-    assert report.skipped_datasets == ("etf_daily",)
+    assert report.skipped_datasets == ("etf_bars_nav_daily",)
 
-    wm = store.get_watermark("etf_daily")
+    wm = store.get_watermark("etf_bars_nav_daily")
     assert wm is not None
     assert wm.status == "ready"
     assert wm.latest_business_date == prev_day
-    assert store.list_dq_anomalies(dataset_key="etf_daily") == []
+    assert store.list_dq_anomalies(dataset_key="etf_bars_nav_daily") == []
 
     fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path / "state")
     health = SystemDataHealthQueryService(
@@ -1388,7 +1395,7 @@ def test_suspended_null_ohlc_row_preserves_valuation_panel_return_and_prior_scan
         {
             "instrument_id": [1_000_001, 1_000_001, 1_000_001],
             "trade_date": [d_prev, d_susp, d_resume],
-            "ts_code": ["000001.SZ", "000001.SZ", "000001.SZ"],
+            "ticker": ["000001.SZ", "000001.SZ", "000001.SZ"],
             "board": ["main", "main", "main"],
             "open": [14.8, None, 16.0],
             "high": [15.2, None, 16.8],
@@ -1410,7 +1417,7 @@ def test_suspended_null_ohlc_row_preserves_valuation_panel_return_and_prior_scan
             "source": ["tushare", "tushare", "tushare"],
         }
     )
-    writer.write_partition("equity_daily", bars, partition_key="2026")
+    writer.write_partition("eq_bars_daily", bars, partition_key="2026")
 
     # 1. Valuation carries forward d_prev close=15.0 on suspended day d_susp
     prices = load_close_prices_on(query_svc, d_susp)
@@ -1436,7 +1443,7 @@ def test_suspended_null_ohlc_row_preserves_valuation_panel_return_and_prior_scan
         task_handlers={},
     )
     incoming_resume = bars.filter(pl.col("trade_date") == d_resume)
-    prior = scheduler._load_prior_bar_frame("equity_daily", incoming_resume)
+    prior = scheduler._load_prior_bar_frame("eq_bars_daily", incoming_resume)
     assert prior is not None
     assert prior["trade_date"].to_list() == [d_prev]
     assert prior["close"][0] == pytest.approx(15.0)
@@ -1455,7 +1462,7 @@ def test_empty_lake_with_failed_equity_daily_remains_uninitialized(
     store.record_ingestion_run(
         IngestionRunInput(
             wave="wave1",
-            dataset_key="equity_daily",
+            dataset_key="eq_bars_daily",
             target_date=day,
             status="empty_suspect",
             source="tushare",
@@ -1579,11 +1586,11 @@ def test_wave2_auth_and_rate_limit_errors_block_eod_signal(
     report = scheduler.run_wave(
         "wave2",
         target_date=day,
-        only_datasets=("equity_financial_raw", "smart_top_list_inst"),
+        only_datasets=("fin_statements_pit", "eq_dragon_tiger_inst_daily"),
     )
     assert set(report.failed_datasets) == {
-        "equity_financial_raw",
-        "smart_top_list_inst",
+        "fin_statements_pit",
+        "eq_dragon_tiger_inst_daily",
     }
     assert report.skipped_datasets == ()
     assert report.triggered_downstream_signal is False

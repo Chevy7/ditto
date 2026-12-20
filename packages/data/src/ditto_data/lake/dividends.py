@@ -113,18 +113,18 @@ class ResolvedDividendsResult:
 
 _RESOLVED_SCHEMA: Final[dict[str, pl.DataType | type[pl.DataType]]] = {
     "instrument_id": pl.Int64,
-    "ts_code": pl.String,
+    "ticker": pl.String,
     "ann_date": pl.Date,
     "imp_ann_date": pl.Date,
     "ex_date": pl.Date,
     "record_date": pl.Date,
     "pay_date": pl.Date,
-    "cash_div_tax": pl.Float64,
-    "stk_div": pl.Float64,
-    "stk_bo_rate": pl.Float64,
-    "stk_co_rate": pl.Float64,
+    "cash_div_per_share_pretax": pl.Float64,
+    "stock_div_per_share": pl.Float64,
+    "bonus_share_ratio": pl.Float64,
+    "transfer_share_ratio": pl.Float64,
     "share_listing_date": pl.Date,
-    "div_proc": pl.String,
+    "stage": pl.String,
     "resolution_source": pl.String,
     "ruling_basis": pl.String,
 }
@@ -752,10 +752,10 @@ def _latest_date(rows: Sequence[dict[str, object]], col: str) -> date | None:
 
 
 def _amount_tuple(row: dict[str, object]) -> tuple[float, float]:
-    cash = _as_float(row.get("cash_div_tax"))
+    cash = _as_float(row.get("cash_div_per_share_pretax"))
     if cash == 0.0 and "cash_div" in row:
         cash = _as_float(row.get("cash_div"))
-    stk = _as_float(row.get("stk_div"))
+    stk = _as_float(row.get("stock_div_per_share"))
     return cash, stk
 
 
@@ -796,10 +796,10 @@ def _deduplicate_same_amount_rows(
 
 def _has_special_dividend_shape(rows: Sequence[dict[str, object]]) -> bool:
     for row in rows:
-        proc = str(row.get("div_proc") or "").strip()
+        proc = str(row.get("stage") or "").strip()
         if proc == "特别分红实施":
             return True
-        end_d = _as_date(row.get("end_date"))
+        end_d = _as_date(row.get("period_end_date"))
         ann_d = _as_date(row.get("ann_date"))
         if end_d is not None and ann_d is not None and end_d == ann_d:
             return True
@@ -808,10 +808,10 @@ def _has_special_dividend_shape(rows: Sequence[dict[str, object]]) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class _ResolvedAmounts:
-    cash_div_tax: float
-    stk_div: float
-    stk_bo_rate: float | None
-    stk_co_rate: float | None
+    cash_div_per_share_pretax: float
+    stock_div_per_share: float
+    bonus_share_ratio: float | None
+    transfer_share_ratio: float | None
     resolution_source: str
     ruling_basis: str = ""
     override_imp_ann: date | None = None
@@ -826,7 +826,7 @@ def _opt_float(row: dict[str, object], key: str) -> float | None:
 def _build_resolved_row(
     *,
     iid: int,
-    ts_code: str,
+    ticker: str,
     ex_date: date,
     rows: Sequence[dict[str, object]],
     amounts: _ResolvedAmounts,
@@ -838,18 +838,18 @@ def _build_resolved_row(
     listing_d = _latest_date(rows, "share_listing_date")
     return {
         "instrument_id": iid,
-        "ts_code": ts_code,
+        "ticker": ticker,
         "ann_date": ann_d,
         "imp_ann_date": imp_ann,
         "ex_date": ex_date,
         "record_date": record_d,
         "pay_date": pay_d,
-        "cash_div_tax": float(amounts.cash_div_tax),
-        "stk_div": float(amounts.stk_div),
-        "stk_bo_rate": amounts.stk_bo_rate,
-        "stk_co_rate": amounts.stk_co_rate,
+        "cash_div_per_share_pretax": float(amounts.cash_div_per_share_pretax),
+        "stock_div_per_share": float(amounts.stock_div_per_share),
+        "bonus_share_ratio": amounts.bonus_share_ratio,
+        "transfer_share_ratio": amounts.transfer_share_ratio,
         "share_listing_date": listing_d,
-        "div_proc": "实施",
+        "stage": "实施",
         "resolution_source": amounts.resolution_source,
         "ruling_basis": amounts.ruling_basis,
     }
@@ -887,7 +887,7 @@ def _is_ruling_visible(
 def _resolve_with_ruling(
     *,
     iid: int,
-    ts_code: str,
+    ticker: str,
     ex_date: date,
     rows: Sequence[dict[str, object]],
     ruling: DividendRuling,
@@ -897,7 +897,7 @@ def _resolve_with_ruling(
     if ruling.action == "exclude_unruled":
         return None, DividendUnresolvedConflict(
             instrument_id=iid,
-            ts_code=ts_code,
+            ts_code=ticker,
             ex_date=ex_date,
             reason=ruling.basis or "excluded_pending_ruling",
             row_count=len(rows),
@@ -905,24 +905,24 @@ def _resolve_with_ruling(
     bo_rate = (
         ruling.stk_bo_rate
         if ruling.stk_bo_rate is not None
-        else _opt_float(rows[-1], "stk_bo_rate")
+        else _opt_float(rows[-1], "bonus_share_ratio")
     )
     co_rate = (
         ruling.stk_co_rate
         if ruling.stk_co_rate is not None
-        else _opt_float(rows[-1], "stk_co_rate")
+        else _opt_float(rows[-1], "transfer_share_ratio")
     )
     return (
         _build_resolved_row(
             iid=iid,
-            ts_code=ts_code,
+            ticker=ticker,
             ex_date=ex_date,
             rows=rows,
             amounts=_ResolvedAmounts(
-                cash_div_tax=ruling.cash_div_tax,
-                stk_div=ruling.stk_div,
-                stk_bo_rate=bo_rate,
-                stk_co_rate=co_rate,
+                cash_div_per_share_pretax=ruling.cash_div_tax,
+                stock_div_per_share=ruling.stk_div,
+                bonus_share_ratio=bo_rate,
+                transfer_share_ratio=co_rate,
                 resolution_source="ruling_override",
                 ruling_basis=ruling.basis,
                 override_imp_ann=ruling.imp_ann_date,
@@ -937,7 +937,7 @@ def _resolve_with_ruling(
 def _resolve_unruled_group(
     *,
     iid: int,
-    ts_code: str,
+    ticker: str,
     ex_date: date,
     rows: list[dict[str, object]],
 ) -> tuple[dict[str, object] | None, DividendUnresolvedConflict | None]:
@@ -948,14 +948,14 @@ def _resolve_unruled_group(
         return (
             _build_resolved_row(
                 iid=iid,
-                ts_code=ts_code,
+                ticker=ticker,
                 ex_date=ex_date,
                 rows=rows,
                 amounts=_ResolvedAmounts(
-                    cash_div_tax=cash,
-                    stk_div=stk,
-                    stk_bo_rate=_opt_float(rep, "stk_bo_rate"),
-                    stk_co_rate=_opt_float(rep, "stk_co_rate"),
+                    cash_div_per_share_pretax=cash,
+                    stock_div_per_share=stk,
+                    bonus_share_ratio=_opt_float(rep, "bonus_share_ratio"),
+                    transfer_share_ratio=_opt_float(rep, "transfer_share_ratio"),
                     resolution_source=(
                         "single" if len(rows) == 1 else "dedup_same_amount"
                     ),
@@ -965,9 +965,9 @@ def _resolve_unruled_group(
         )
 
     # Rule 3 allows summing ONLY when distinct-amount rows carry distinct non-null
-    # end_date periods with no special-dividend or pure-stock-transfer ambiguity;
+    # period_end_date periods with no special-dividend or pure-stock-transfer ambiguity;
     # otherwise Rule 4 fails closed (exclude & mark, never guess).
-    end_dates = [_as_date(r.get("end_date")) for r in deduped]
+    end_dates = [_as_date(r.get("period_end_date")) for r in deduped]
     special_shape = _has_special_dividend_shape(rows)
     pure_transfer = all(
         _amount_tuple(r)[0] == 0.0 and _amount_tuple(r)[1] > 0.0 for r in deduped
@@ -986,25 +986,29 @@ def _resolve_unruled_group(
             suffix = ":same_or_missing_end_date"
         return None, DividendUnresolvedConflict(
             instrument_id=iid,
-            ts_code=ts_code,
+            ts_code=ticker,
             ex_date=ex_date,
             reason="ambiguous_multi_row_dividend_without_ruling" + suffix,
             row_count=len(rows),
         )
 
-    bo_vals = [v for r in deduped if (v := _opt_float(r, "stk_bo_rate")) is not None]
-    co_vals = [v for r in deduped if (v := _opt_float(r, "stk_co_rate")) is not None]
+    bo_vals = [
+        v for r in deduped if (v := _opt_float(r, "bonus_share_ratio")) is not None
+    ]
+    co_vals = [
+        v for r in deduped if (v := _opt_float(r, "transfer_share_ratio")) is not None
+    ]
     return (
         _build_resolved_row(
             iid=iid,
-            ts_code=ts_code,
+            ticker=ticker,
             ex_date=ex_date,
             rows=rows,
             amounts=_ResolvedAmounts(
-                cash_div_tax=sum(_amount_tuple(r)[0] for r in deduped),
-                stk_div=sum(_amount_tuple(r)[1] for r in deduped),
-                stk_bo_rate=sum(bo_vals) if bo_vals else None,
-                stk_co_rate=sum(co_vals) if co_vals else None,
+                cash_div_per_share_pretax=sum(_amount_tuple(r)[0] for r in deduped),
+                stock_div_per_share=sum(_amount_tuple(r)[1] for r in deduped),
+                bonus_share_ratio=sum(bo_vals) if bo_vals else None,
+                transfer_share_ratio=sum(co_vals) if co_vals else None,
                 resolution_source="sum_distinct_periods",
             ),
         ),
@@ -1018,9 +1022,9 @@ def _group_implemented_rows(
     if frame.is_empty() or "ex_date" not in frame.columns:
         return {}
     working = frame
-    if "div_proc" in working.columns:
+    if "stage" in working.columns:
         working = working.filter(
-            pl.col("div_proc")
+            pl.col("stage")
             .cast(pl.String)
             .fill_null("")
             .str.strip_chars()
@@ -1049,25 +1053,25 @@ def _inject_missing_rulings(
         {int(i) for i in instrument_ids} if instrument_ids is not None else None
     )
     injected: list[dict[str, object]] = []
-    for (ts_code, ex_d), ruling in sorted(active_rulings.items()):
-        if ruling.action != "inject_missing" or (ts_code, ex_d) in seen_keys:
+    for (ticker, ex_d), ruling in sorted(active_rulings.items()):
+        if ruling.action != "inject_missing" or (ticker, ex_d) in seen_keys:
             continue
         if not _is_ruling_visible(ruling, clock=clock, control_store=control_store):
             continue
-        iid = control_store.resolve_instrument_id(ts_code)
+        iid = control_store.resolve_instrument_id(ticker)
         if iid is None or (allowed_ids is not None and iid not in allowed_ids):
             continue
         injected.append(
             _build_resolved_row(
                 iid=iid,
-                ts_code=ts_code,
+                ticker=ticker,
                 ex_date=ex_d,
                 rows=(),
                 amounts=_ResolvedAmounts(
-                    cash_div_tax=ruling.cash_div_tax,
-                    stk_div=ruling.stk_div,
-                    stk_bo_rate=ruling.stk_bo_rate,
-                    stk_co_rate=ruling.stk_co_rate,
+                    cash_div_per_share_pretax=ruling.cash_div_tax,
+                    stock_div_per_share=ruling.stk_div,
+                    bonus_share_ratio=ruling.stk_bo_rate,
+                    transfer_share_ratio=ruling.stk_co_rate,
                     resolution_source="ruling_injected",
                     ruling_basis=ruling.basis,
                     override_imp_ann=ruling.imp_ann_date,
@@ -1088,7 +1092,7 @@ def resolve_implemented_dividends(
     rulings: dict[tuple[str, date], DividendRuling] | None = None,
 ) -> ResolvedDividendsResult:
     """
-    Resolve raw ``ref_dividend`` rows into one implemented event per ``(iid, ex_date)``.
+    Resolve raw ``corp_dividend_events`` into one event per ``(iid, ex_date)``.
 
     Shared authoritative entry point for backtest, Track 2, alerts, and Markets
     Calendar (``local-208`` D2, D7, D8).
@@ -1101,17 +1105,15 @@ def resolve_implemented_dividends(
     grouped = _group_implemented_rows(frame)
     for iid, ex_d in sorted(grouped):
         rows = grouped[(iid, ex_d)]
-        ts_code = str(rows[-1].get("ts_code") or "").strip().upper()
-        seen_keys.add((ts_code, ex_d))
-        ruling = active_rulings.get((ts_code, ex_d))
+        ticker = str(rows[-1].get("ticker") or "").strip().upper()
+        seen_keys.add((ticker, ex_d))
+        ruling = active_rulings.get((ticker, ex_d))
         row_out, conflict = (
             _resolve_with_ruling(
-                iid=iid, ts_code=ts_code, ex_date=ex_d, rows=rows, ruling=ruling
+                iid=iid, ticker=ticker, ex_date=ex_d, rows=rows, ruling=ruling
             )
             if ruling is not None
-            else _resolve_unruled_group(
-                iid=iid, ts_code=ts_code, ex_date=ex_d, rows=rows
-            )
+            else _resolve_unruled_group(iid=iid, ticker=ticker, ex_date=ex_d, rows=rows)
         )
         if row_out is not None:
             resolved_rows.append(row_out)
@@ -1150,10 +1152,10 @@ def resolve_implemented_dividends(
 
 def annotate_raw_dividends(frame: pl.DataFrame) -> pl.DataFrame:
     """
-    Annotate raw ``ref_dividend`` rows for human inspection (``local-208`` D7).
+    Annotate raw ``corp_dividend_events`` rows for human inspection (``local-208`` D7).
 
     Preserves all rows verbatim while adding:
-    - ``is_stage_row``: True when ``div_proc`` is not an implemented stage.
+    - ``is_stage_row``: True when ``stage`` is not an implemented stage.
     - ``is_duplicate_ex_date``: True when multiple rows share
       ``(instrument_id, ex_date)``.
     """
@@ -1163,12 +1165,12 @@ def annotate_raw_dividends(frame: pl.DataFrame) -> pl.DataFrame:
             pl.lit(False, dtype=pl.Boolean).alias("is_duplicate_ex_date"),
         )
     is_stage = (
-        ~pl.col("div_proc")
+        ~pl.col("stage")
         .cast(pl.String)
         .fill_null("")
         .str.strip_chars()
         .is_in(list(IMPLEMENTED_DIV_PROCS))
-        if "div_proc" in frame.columns
+        if "stage" in frame.columns
         else pl.lit(False, dtype=pl.Boolean)
     )
     is_dup = (

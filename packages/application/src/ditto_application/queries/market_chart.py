@@ -360,7 +360,9 @@ class MarketChartQueryFacade:
     def get_chart(self, request: MarketChartRequest) -> MarketChartView:
         """Return candles visible at the request's QueryClock / cutoff."""
         bounded, as_of, clock = _bounded_chart_request(request)
-        dataset_key = "etf_daily" if bounded.asset_class == "etf" else "equity_daily"
+        dataset_key = (
+            "etf_bars_nav_daily" if bounded.asset_class == "etf" else "eq_bars_daily"
+        )
         version_id = self._lake_market.version_id(dataset_key)
         calendar_id = f"lake-v2:trading_calendar:{bounded.exchange}"
 
@@ -414,7 +416,7 @@ class MarketChartQueryFacade:
         except (ValueError, OSError, pl.exceptions.PolarsError) as exc:
             raise AppQueryError(f"lake chart query failed: {exc}") from exc
 
-        adj_col = "fund_adj" if asset_literal == "etf" else "adj_factor"
+        adj_col = "adj_factor"
         by_day, suspensions, sources_seen = _extract_daily_rows(frame, adj_col=adj_col)
 
         missing_sessions = tuple(

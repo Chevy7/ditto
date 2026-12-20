@@ -148,14 +148,14 @@ class MacroQueryFacade:
                 resolved_clock = QueryClock.post_close(end)
             if resolved_clock is None:
                 resolved_clock = self._lake_market.resolve_clock(
-                    "macro_cn_macro"
-                ) or self._lake_market.resolve_clock("macro_us_fred")
+                    "macro_cn_indicators_pit"
+                ) or self._lake_market.resolve_clock("macro_us_indicators_pit")
             if resolved_clock is None:
                 return pl.DataFrame(schema=_EMPTY_MACRO_SCHEMA)
 
             frames: list[pl.DataFrame] = []
             cn_df = self._lake_market.query_dataset(
-                "macro_cn_macro",
+                "macro_cn_indicators_pit",
                 clock=resolved_clock,
                 start=start,
                 end=end,
@@ -176,7 +176,7 @@ class MacroQueryFacade:
                 )
 
             us_df = self._lake_market.query_dataset(
-                "macro_us_fred",
+                "macro_us_indicators_pit",
                 clock=resolved_clock,
                 start=start,
                 end=end,

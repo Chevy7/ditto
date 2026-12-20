@@ -71,7 +71,7 @@ const snapshot = {
 	research_case_id: null,
 	selection_run_id: null,
 	snapshot_id: `technical-analysis:sha256:${"f".repeat(64)}`,
-	source_snapshot_ids: ["lake-v2:equity_daily:gen-1"],
+	source_snapshot_ids: ["lake-v2:eq_bars_daily:gen-1"],
 	spec_hash: "a".repeat(64),
 	status: "ready",
 	timeframe_summaries: [

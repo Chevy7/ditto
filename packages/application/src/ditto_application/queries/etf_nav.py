@@ -50,12 +50,12 @@ def read_etf_nav(
     end: date | None = None,
 ) -> pl.DataFrame:
     """
-    Read PIT-visible ETF NAV rows from ``etf_daily`` at ``clock``.
+    Read PIT-visible ETF NAV rows from ``etf_bars_nav_daily`` at ``clock``.
 
     ``LakeQueryService`` already enforces domestic D+0 vs QDII D+lag NAV masking.
     """
     frame = lake_market.query_dataset(
-        "etf_daily",
+        "etf_bars_nav_daily",
         clock=clock,
         start=start,
         end=end,
@@ -83,7 +83,7 @@ def read_etf_nav_display(
     if lake_market is None:
         return _empty_etf_nav_display(COVERAGE_MEASURED_AT)
     effective_clock = lake_market.resolve_clock(
-        "etf_daily",
+        "etf_bars_nav_daily",
         clock=clock,
         as_of_date=end,
     )
@@ -97,14 +97,14 @@ def read_etf_nav_display(
         start=start,
         end=end,
     )
-    version_id = lake_market.version_id("etf_daily")
+    version_id = lake_market.version_id("etf_bars_nav_daily")
     if not rows.is_empty():
         min_d = rows["trade_date"].min()
         max_d = rows["trade_date"].max()
         measured_start = min_d.isoformat() if isinstance(min_d, date) else None
         measured_end = max_d.isoformat() if isinstance(max_d, date) else None
     else:
-        wm_day = lake_market.latest_business_date("etf_daily")
+        wm_day = lake_market.latest_business_date("etf_bars_nav_daily")
         measured_start = None
         measured_end = wm_day.isoformat() if wm_day is not None else None
 

@@ -64,7 +64,7 @@ def publish_fixture_market(
     for dataset in ordered:
         _, frame = rows[dataset]
         write_fixture_dataset(state_root, dataset, frame)
-    primary = "etf_daily" if asset_class == "etf" else "equity_daily"
+    primary = "etf_bars_nav_daily" if asset_class == "etf" else "eq_bars_daily"
     return lake_version_id(state_root, primary)
 
 
@@ -75,6 +75,6 @@ def publish_fixture_etf_nav(
     *,
     observed: datetime,
 ) -> None:
-    """Overlay ETF unit_nav rows onto Lake v2 ``etf_daily`` partitions."""
+    """Overlay ETF unit_nav rows onto Lake v2 ``etf_bars_nav_daily`` partitions."""
     _ = (client, observed)
     write_fixture_dataset(state_root, "etf_nav", points)

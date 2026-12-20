@@ -63,34 +63,35 @@ class SetupDiagnosis:
     probe_error: str | None = None
 
 
-# Explicit Tushare points requirement per lake dataset (authoritative 26 tables)
+# Explicit Tushare points requirement per lake dataset (authoritative 27 tables)
 TUSHARE_TIER_MATRIX: Final[dict[str, tuple[int, str]]] = {
-    "equity_daily": (120, "日线行情与复权因子"),
-    "equity_daily_basic": (2000, "PE/PB/换手率/总市值"),
-    "etf_daily": (2000, "ETF 日线/份额/复权"),
-    "etf_dividend": (2000, "ETF 分红"),
-    "index_daily": (2000, "宽基与申万指数行情"),
-    "index_valuation": (2000, "指数估值 PE/PB"),
-    "index_futures_basis": (2000, "股指期货主力贴水/升水"),
-    "equity_moneyflow": (2000, "个股资金流"),
-    "equity_cyq_perf": (5000, "筹码胜率与分布"),
-    "smart_limit_list": (2000, "涨跌停与连板统计"),
-    "smart_top_list_inst": (2000, "龙虎榜及机构席位"),
-    "smart_industry_flow": (2000, "行业资金流"),
-    "equity_financial_raw": (2000, "PIT 原始三表与快报"),
-    "equity_financial_ttm": (2000, "PIT TTM 派生财务"),
-    "equity_earnings_events": (2000, "业绩预告/快报事件"),
-    "smart_share_float": (2000, "限售股解禁排雷"),
-    "smart_repurchase": (2000, "上市公司回购"),
-    "smart_holder_trade": (2000, "重要股东增减持"),
-    "smart_holder_number": (2000, "股东户数筹码集中度"),
-    "smart_pledge_margin": (2000, "股权质押与两融余额"),
-    "ref_dividend": (2000, "分红送转参考表"),
-    "ref_industry_member": (2000, "申万行业 PIT 历史归属"),
-    "index_weights": (2000, "指数成分股权重"),
-    "macro_cn_macro": (2000, "中国宏观利率与社融/PMI"),
-    "macro_us_fred": (0, "FRED 海外宏观 (无需 Tushare 积分)"),
-    "macro_fx_commodity": (0, "汇率与大宗商品 (无需 Tushare 积分)"),
+    "eq_bars_daily": (120, "日线行情与复权因子"),
+    "eq_valuation_daily": (2000, "PE/PB/换手率/总市值"),
+    "etf_bars_nav_daily": (2000, "ETF 日线/份额/复权"),
+    "etf_dividend_events": (2000, "ETF 分红"),
+    "idx_bars_daily": (2000, "宽基与申万指数行情"),
+    "idx_valuation_daily": (2000, "指数估值 PE/PB"),
+    "fut_index_basis_daily": (2000, "股指期货主力贴水/升水"),
+    "eq_moneyflow_daily": (2000, "个股资金流"),
+    "eq_chip_dist_daily": (5000, "筹码胜率与分布"),
+    "eq_limit_hit_daily": (2000, "涨跌停与连板统计"),
+    "eq_dragon_tiger_inst_daily": (2000, "龙虎榜及机构席位"),
+    "idx_ths_sector_moneyflow_daily": (2000, "行业资金流"),
+    "fin_statements_pit": (2000, "PIT 原始三表与快报"),
+    "fin_metrics_ttm": (2000, "PIT TTM 派生财务"),
+    "fin_earnings_events": (2000, "业绩预告/快报事件"),
+    "corp_share_unlock_events": (2000, "限售股解禁排雷"),
+    "corp_repurchase_events": (2000, "上市公司回购"),
+    "corp_insider_trade_events": (2000, "重要股东增减持"),
+    "corp_holder_count_events": (2000, "股东户数筹码集中度"),
+    "eq_margin_daily": (2000, "个股两融余额与标的资格"),
+    "corp_equity_pledge_weekly": (2000, "上市公司股权质押比例"),
+    "corp_dividend_events": (2000, "分红送转参考表"),
+    "ref_industry_membership_intervals": (2000, "申万行业 PIT 历史归属"),
+    "idx_constituent_weights_monthly": (2000, "指数成分股权重"),
+    "macro_cn_indicators_pit": (2000, "中国宏观利率与社融/PMI"),
+    "macro_us_indicators_pit": (0, "FRED 海外宏观 (无需 Tushare 积分)"),
+    "mkt_fx_commodity_bars_daily": (0, "汇率与大宗商品 (无需 Tushare 积分)"),
 }
 
 
@@ -225,7 +226,9 @@ def run_setup_diagnosis(
     elif detected_points is None:
         tier_summary = "Tushare 连通性检测失败 (请检查网络或 Token 有效性)"
     elif detected_points >= _POINTS_PRO:
-        tier_summary = f"专业档 ({detected_points}+ 积分): 全量 26/26 表就绪"
+        tier_summary = (
+            f"专业档 ({detected_points}+ 积分): 全量 {ready}/{len(matrix)} 表就绪"
+        )
     elif detected_points >= _POINTS_STANDARD:
         tier_summary = (
             f"标准档 ({detected_points} 积分): {ready}/{len(matrix)} 表就绪, "

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
+from ditto_features.expression.aliases import normalize_dsl_column_ref
 from ditto_features.expression.ast import (
     BinaryOpNode,
     CallNode,
@@ -224,9 +225,12 @@ class ColumnRefParselet:
             raise AssertionError("unreachable")
         identifier = left
         column = parser.expect_token("IDENT")
+        norm_dataset, norm_column = normalize_dsl_column_ref(
+            identifier.name, column.value
+        )
         return ColumnRefNode(
-            dataset=identifier.name,
-            column=column.value,
+            dataset=norm_dataset,
+            column=norm_column,
             span=merge_spans(identifier.span, column.span),
         )
 

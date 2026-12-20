@@ -38,21 +38,21 @@ def _make_fin_raw(year: int) -> pl.DataFrame:
             rows.append(
                 {
                     "instrument_id": 1,
-                    "ts_code": "600001.SH",
-                    "end_date": date(year, q_month, q_day),
-                    "f_ann_date": date(ann_year, ann_m, ann_d),
+                    "ticker": "600001.SH",
+                    "period_end_date": date(year, q_month, q_day),
+                    "first_ann_date": date(ann_year, ann_m, ann_d),
                     "ann_date": date(ann_year, ann_m, ann_d),
                     "statement_type": stmt,
                     "report_type": 1,
                     "update_flag": 0,
                     "total_revenue": rev if stmt == "income" else None,
-                    "operate_profit": rev * 0.25 if stmt == "income" else None,
-                    "n_income": ni if stmt == "income" else None,
+                    "operating_profit": rev * 0.25 if stmt == "income" else None,
+                    "net_profit_parent": ni if stmt == "income" else None,
                     "basic_eps": ni / 100.0 if stmt == "income" else None,
                     "total_assets": 2000.0 if stmt == "balance" else None,
-                    "total_liab": 800.0 if stmt == "balance" else None,
-                    "total_hldr_eqy_exc_min_int": 1200.0 if stmt == "balance" else None,
-                    "n_cashflow_act": ni * 1.1 if stmt == "cashflow" else None,
+                    "total_liabilities": 800.0 if stmt == "balance" else None,
+                    "parent_equity": 1200.0 if stmt == "balance" else None,
+                    "operating_cash_flow": ni * 1.1 if stmt == "cashflow" else None,
                 }
             )
     return pl.DataFrame(rows)
@@ -94,7 +94,7 @@ def test_bootstrap_single_year_2026_prefetches_2024_2025_financial_warmup(
         ]
 
     def _yearly_fetcher(dataset_key: str, year: int) -> pl.DataFrame:
-        if dataset_key == "equity_financial_raw":
+        if dataset_key == "fin_statements_pit":
             requested_fin_years.append(year)
             return _make_fin_raw(year)
         return pl.DataFrame()
@@ -107,7 +107,7 @@ def test_bootstrap_single_year_2026_prefetches_2024_2025_financial_warmup(
             calendar_fetcher=_calendar_fetcher,
             instrument_fetcher=_instrument_fetcher,
             yearly_dataset_fetcher=_yearly_fetcher,
-            dataset_keys=("equity_financial_raw",),
+            dataset_keys=("fin_statements_pit",),
         ),
         dq_gate=LakeDQGateService(control_store=store),
     )
@@ -116,7 +116,7 @@ def test_bootstrap_single_year_2026_prefetches_2024_2025_financial_warmup(
 
 
 def test_non_null_sla_gate_and_doctor_flag_all_null_ttm(tmp_path: Path) -> None:
-    assert "equity_financial_ttm" in EXPECTED_NON_NULL_SLAS
+    assert "fin_metrics_ttm" in EXPECTED_NON_NULL_SLAS
     store = StateControlStore(tmp_path / "control.sqlite")
     lake_root = tmp_path / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
@@ -125,37 +125,37 @@ def test_non_null_sla_gate_and_doctor_flag_all_null_ttm(tmp_path: Path) -> None:
     all_null_ttm = pl.DataFrame(
         {
             "instrument_id": [1, 2],
-            "ts_code": ["600001.SH", "600002.SH"],
-            "end_date": [date(2026, 3, 31), date(2026, 3, 31)],
-            "f_ann_date": [date(2026, 4, 28), date(2026, 4, 28)],
+            "ticker": ["600001.SH", "600002.SH"],
+            "period_end_date": [date(2026, 3, 31), date(2026, 3, 31)],
+            "first_ann_date": [date(2026, 4, 28), date(2026, 4, 28)],
             "ann_date": [date(2026, 4, 28), date(2026, 4, 28)],
             "available_date": [date(2026, 4, 29), date(2026, 4, 29)],
             "revenue_q": [100.0, 200.0],
             "net_profit_q": [10.0, 20.0],
             "revenue_ttm": [None, None],
             "net_profit_ttm": [None, None],
-            "profit_dedt_ttm": [None, None],
+            "deducted_net_profit_ttm": [None, None],
             "roe_q": [0.05, 0.06],
             "fcff_ttm": [None, None],
         }
     )
 
     gate = LakeDQGateService(control_store=store)
-    outcome = gate.evaluate("equity_financial_ttm", all_null_ttm)
+    outcome = gate.evaluate("fin_metrics_ttm", all_null_ttm)
     assert outcome.status == "degraded"
     assert outcome.degraded_reason is not None
     assert "revenue_ttm" in outcome.degraded_reason
-    anomalies = store.list_dq_anomalies(dataset_key="equity_financial_ttm")
+    anomalies = store.list_dq_anomalies(dataset_key="fin_metrics_ttm")
     assert any(a.rule_code == "NON_NULL_SLA_BREACH" for a in anomalies)
 
-    writer.write_partition("equity_financial_ttm", all_null_ttm, partition_key="all")
+    writer.write_partition("fin_metrics_ttm", all_null_ttm, partition_key="all")
     doctor = DataLakeDoctorV2(lake_reader=reader, control_store=store)
     report = doctor.run()
     assert report.ok is False
     sla_checks = [c for c in report.checks if c.name == "non_null_sla"]
     assert len(sla_checks) == 1
     assert sla_checks[0].status == "fail"
-    assert "equity_financial_ttm" in sla_checks[0].detail
+    assert "fin_metrics_ttm" in sla_checks[0].detail
 
 
 def test_wave_scheduler_honors_merge_existing_false_for_macro_us_fred(
@@ -177,10 +177,10 @@ def test_wave_scheduler_honors_merge_existing_false_for_macro_us_fred(
             "value": [0.0425],
             "unit": ["decimal_rate"],
             "frequency": ["daily"],
-            "need_pit": [False],
+            "is_pit_revised": [False],
         }
     )
-    writer.write_dataset_frame("macro_us_fred", stale)
+    writer.write_dataset_frame("macro_us_indicators_pit", stale)
 
     fresh = stale.with_columns(pl.lit(date(2026, 5, 12)).alias("realtime_start"))
     scheduler = DataLakeWaveScheduler(
@@ -188,7 +188,7 @@ def test_wave_scheduler_honors_merge_existing_false_for_macro_us_fred(
         lake_writer=writer,
         dq_gate=LakeDQGateService(control_store=store),
         task_handlers={
-            "macro_us_fred": lambda _d: WaveTaskPayload(
+            "macro_us_indicators_pit": lambda _d: WaveTaskPayload(
                 frame=fresh,
                 partition_key="all",
                 merge_existing=False,
@@ -196,11 +196,11 @@ def test_wave_scheduler_honors_merge_existing_false_for_macro_us_fred(
         },
     )
     outcome = scheduler.run_single_dataset(
-        "macro_us_fred",
+        "macro_us_indicators_pit",
         target_date=date(2026, 5, 15),
     )
     assert outcome.status == "success"
-    persisted = reader.read_dataset("macro_us_fred")
+    persisted = reader.read_dataset("macro_us_indicators_pit")
     assert persisted.height == 1
     assert persisted["realtime_start"].item() == date(2026, 5, 12)
 
@@ -215,26 +215,24 @@ def test_incremental_small_batch_skips_partial_statistical_sla_but_fails_all_nul
     small_partial = pl.DataFrame(
         {
             "instrument_id": [101, 102],
-            "ts_code": ["000001.SZ", "000002.SZ"],
-            "end_date": [date(2026, 9, 30), date(2026, 9, 30)],
+            "ticker": ["000001.SZ", "000002.SZ"],
+            "period_end_date": [date(2026, 9, 30), date(2026, 9, 30)],
             "ann_date": [date(2026, 12, 18), date(2026, 12, 18)],
-            "f_ann_date": [date(2026, 12, 18), date(2026, 12, 18)],
-            "report_type": ["1", "1"],
+            "first_ann_date": [date(2026, 12, 18), date(2026, 12, 18)],
+            "report_type": [1, 1],
             "statement_type": ["income", "income"],
             "update_flag": [0, 0],
             "total_revenue": [100.0, 200.0],
-            "n_income": [10.0, None],
-            "n_income_attr_p": [9.0, None],
+            "net_profit_parent": [10.0, None],
             "total_assets": [None, None],
-            "total_liab": [None, None],
-            "total_hldr_eqy_exc_min_int": [None, None],
-            "n_cashflow_act": [None, None],
-            "ebit": [None, None],
+            "total_liabilities": [None, None],
+            "parent_equity": [None, None],
+            "operating_cash_flow": [None, None],
             "basic_eps": [None, None],
         }
     )
     inc_outcome = gate.evaluate(
-        "equity_financial_raw",
+        "fin_statements_pit",
         small_partial,
         options=LakeDQEvaluationOptions(incremental_merge=True),
     )
@@ -242,26 +240,26 @@ def test_incremental_small_batch_skips_partial_statistical_sla_but_fails_all_nul
 
     # Full-partition check (incremental_merge=False) stays strict
     full_outcome = gate.evaluate(
-        "equity_financial_raw",
+        "fin_statements_pit",
         small_partial,
         options=LakeDQEvaluationOptions(incremental_merge=False),
     )
     assert full_outcome.status == "degraded"
     assert full_outcome.degraded_reason is not None
-    assert "n_income" in full_outcome.degraded_reason
+    assert "net_profit_parent" in full_outcome.degraded_reason
 
     # All-null batch (0/2) still degrades even when incremental_merge=True
     all_null = small_partial.with_columns(
-        pl.lit(None, dtype=pl.Float64).alias("n_income")
+        pl.lit(None, dtype=pl.Float64).alias("net_profit_parent")
     )
     zero_outcome = gate.evaluate(
-        "equity_financial_raw",
+        "fin_statements_pit",
         all_null,
         options=LakeDQEvaluationOptions(incremental_merge=True),
     )
     assert zero_outcome.status == "degraded"
     assert zero_outcome.degraded_reason is not None
-    assert "n_income" in zero_outcome.degraded_reason
+    assert "net_profit_parent" in zero_outcome.degraded_reason
 
 
 def test_bootstrap_single_file_checkpoint_is_scoped_by_year_range(
@@ -301,20 +299,26 @@ def test_bootstrap_single_file_checkpoint_is_scoped_by_year_range(
             ],
             instrument_fetcher=lambda: [],
             yearly_dataset_fetcher=_fetch,
-            dataset_keys=("macro_cn_macro",),
+            dataset_keys=("macro_cn_indicators_pit",),
         ),
     )
 
     rep_2026 = bootstrap.run(start_year=2026, end_year=2026)
     assert rep_2026.skipped_from_checkpoint == 0
-    assert calls == [("macro_cn_macro", 2026)]
+    assert calls == [("macro_cn_indicators_pit", 2026)]
 
     # Different historical range 2014-2015 MUST fetch instead of colliding on ':all'
     rep_hist = bootstrap.run(start_year=2014, end_year=2015)
     assert rep_hist.skipped_from_checkpoint == 0
-    assert calls == [("macro_cn_macro", 2026), ("macro_cn_macro", 2015)]
+    assert calls == [
+        ("macro_cn_indicators_pit", 2026),
+        ("macro_cn_indicators_pit", 2015),
+    ]
 
     # Re-running the exact same 2014-2015 range skips cleanly via checkpoint
     rep_hist_repeat = bootstrap.run(start_year=2014, end_year=2015)
     assert rep_hist_repeat.skipped_from_checkpoint == 1
-    assert calls == [("macro_cn_macro", 2026), ("macro_cn_macro", 2015)]
+    assert calls == [
+        ("macro_cn_indicators_pit", 2026),
+        ("macro_cn_indicators_pit", 2015),
+    ]

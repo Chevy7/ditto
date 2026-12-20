@@ -22,13 +22,13 @@ technical:
       market_cap: float
     message: "字段类型不匹配"
 
-# 业务类: 业务规则（Lake v2: equity_daily_basic 真实列名，写入时警告但不阻断）
+# 业务类: 业务规则（Lake v2: eq_valuation_daily 真实列名，写入时警告但不阻断）
 business:
   - rule: positive
-    columns: [total_mv, circ_mv]
+    columns: [total_market_cap, float_market_cap]
     message: "总市值与流通市值必须为正数"
 
   - rule: range_check
-    column: turnover_rate_f
+    column: free_float_turnover_rate
     min: 0.0
     message: "自由流通换手率不应为负数"

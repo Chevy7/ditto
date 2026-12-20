@@ -1,5 +1,5 @@
 """
-Canonical stage classification and risk-window filtering for ``smart_holder_trade``.
+Canonical stage classification and risk filtering for ``corp_insider_trade_events``.
 
 Single authoritative implementation shared by ``CapitalStore``, factor panel
 minefield masks, instrument risk profile, today summary, and market calendar
@@ -23,16 +23,16 @@ __all__ = [
 type HolderTradeStage = Literal["plan", "plan_summary", "actual"]
 
 REDUCTION_DIRECTION_TOKENS: Final[frozenset[str]] = frozenset(
-    {"DE", "SELL", "减", "减持"}
+    {"DECREASE", "DE", "SELL", "减", "减持"}
 )
 
 _PLAN_STAGE_KEYWORDS: Final[tuple[str, ...]] = ("预案", "计划")
 
 
-def _is_plan_stage_text(cur_stage: object) -> bool:
-    if not isinstance(cur_stage, str):
+def _is_plan_stage_text(disclosure_stage: object) -> bool:
+    if not isinstance(disclosure_stage, str):
         return False
-    return any(kw in cur_stage for kw in _PLAN_STAGE_KEYWORDS)
+    return any(kw in disclosure_stage for kw in _PLAN_STAGE_KEYWORDS)
 
 
 _MIN_SUMMARY_SIBLINGS = 2
@@ -81,16 +81,16 @@ def _is_plan_summary_candidate(
 
 def classify_holder_trade_stage(frame: pl.DataFrame) -> pl.DataFrame:
     """
-    Classify ``smart_holder_trade`` rows into ``plan`` / ``plan_summary`` / ``actual``.
+    Classify ``corp_insider_trade_events`` into ``plan``/``plan_summary``/``actual``.
 
     Strict 4-tier priority table (``local-213`` D1):
-    1. ``cur_stage`` non-null and contains ``"预案"`` or ``"计划"`` -> ``"plan"``
+    1. ``disclosure_stage`` non-null and contains ``"预案"`` or ``"计划"`` -> ``"plan"``
     2. ``close_date > ann_date`` -> ``"plan"``
-    3. Within the same ``(instrument_id, ann_date, holder_name, in_de)`` group of >= 2
-       rows, a non-plan row whose ``[begin_date, close_date]`` covers >= 2 sibling
-       detail intervals (at least strictly narrower than the summary interval) AND
-       (``after_share IS NULL`` or (``after_share == 0`` and sibling details contain
-       ``after_share > 0``)) -> ``"plan_summary"``
+    3. Within the same ``(instrument_id, ann_date, holder_name, trade_direction)``
+       group of >= 2 rows, a non-plan row whose ``[begin_date, close_date]`` covers
+       >= 2 sibling detail intervals (strictly narrower than the summary interval) AND
+       (``post_trade_shares IS NULL`` or (``post_trade_shares == 0`` and sibling
+       details contain ``post_trade_shares > 0``)) -> ``"plan_summary"``
     4. All remaining rows -> ``"actual"``
     """
     if frame.is_empty():
@@ -103,11 +103,11 @@ def classify_holder_trade_stage(frame: pl.DataFrame) -> pl.DataFrame:
     inst_col = _col_or_nones(frame, cols, "instrument_id", n)
     ann_col = _col_or_nones(frame, cols, "ann_date", n)
     holder_col = _col_or_nones(frame, cols, "holder_name", n)
-    in_de_col = _col_or_nones(frame, cols, "in_de", n)
+    direction_col = _col_or_nones(frame, cols, "trade_direction", n)
     begin_col = _col_or_nones(frame, cols, "begin_date", n)
     close_col = _col_or_nones(frame, cols, "close_date", n)
-    after_col = _col_or_nones(frame, cols, "after_share", n)
-    cur_stage_col = _col_or_nones(frame, cols, "cur_stage", n)
+    after_col = _col_or_nones(frame, cols, "post_trade_shares", n)
+    stage_col = _col_or_nones(frame, cols, "disclosure_stage", n)
 
     stages: list[HolderTradeStage] = ["actual"] * n
     groups: dict[tuple[object, object, object, object], list[int]] = {}
@@ -115,12 +115,12 @@ def classify_holder_trade_stage(frame: pl.DataFrame) -> pl.DataFrame:
     for i in range(n):
         ann_d = ann_col[i]
         close_d = close_col[i]
-        if _is_plan_stage_text(cur_stage_col[i]) or (
+        if _is_plan_stage_text(stage_col[i]) or (
             isinstance(close_d, date) and isinstance(ann_d, date) and close_d > ann_d
         ):
             stages[i] = "plan"
             continue
-        key = (inst_col[i], ann_d, holder_col[i], in_de_col[i])
+        key = (inst_col[i], ann_d, holder_col[i], direction_col[i])
         groups.setdefault(key, []).append(i)
 
     for idxs in groups.values():
@@ -140,19 +140,10 @@ def filter_active_reduction_risk(
     lookback_days: int = 30,
 ) -> pl.DataFrame:
     """
-    Filter PIT-visible ``smart_holder_trade`` rows for active reduction minefield risk.
+    Filter PIT-visible ``corp_insider_trade_events`` for active reduction risk.
 
     Assumes caller has already truncated ``frame`` to PIT-visible records at
     ``QueryClock`` (``PRE_OPEN(next_trading_day(ann_date)) <= clock``).
-
-    Matches ``in_de`` reduction rows where either:
-    - ``trade_stage == "plan"`` and ``as_of_date <= close_date`` and
-      ``(begin_date IS NULL or begin_date <= as_of_date + lookback_days)``
-    - ``trade_stage == "actual"`` and ``close_date >= as_of_date - lookback_days``
-      (falling back to ``ann_date`` if ``close_date`` is missing on legacy rows)
-
-    ``"plan_summary"`` rows are excluded to prevent double counting or blocking
-    expired plans.
     """
     classified = (
         frame if "trade_stage" in frame.columns else classify_holder_trade_stage(frame)
@@ -160,10 +151,12 @@ def filter_active_reduction_risk(
     if classified.is_empty():
         return classified
 
-    in_de_upper = pl.col("in_de").cast(pl.String).str.strip_chars().str.to_uppercase()
-    is_reduction = in_de_upper.is_in(["DE", "SELL"]) | pl.col("in_de").cast(
-        pl.String
-    ).str.contains("减")
+    dir_upper = (
+        pl.col("trade_direction").cast(pl.String).str.strip_chars().str.to_uppercase()
+    )
+    is_reduction = dir_upper.is_in(["DECREASE", "DE", "SELL"]) | pl.col(
+        "trade_direction"
+    ).cast(pl.String).str.contains("减")
 
     future_bound = as_of_date + timedelta(days=lookback_days)
     past_bound = as_of_date - timedelta(days=lookback_days)

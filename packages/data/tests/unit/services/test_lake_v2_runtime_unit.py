@@ -170,7 +170,7 @@ class _StubFredAdapter:
                 "realtime_start": [date.fromisoformat(end_date)],
                 "realtime_end": [date(9999, 12, 31)],
                 "value": [0.042],
-                "need_pit": [False],
+                "is_pit_revised": [False],
                 "frequency": ["daily"],
                 "unit": ["decimal"],
             }
@@ -234,27 +234,27 @@ def test_build_lake_v2_wave_handlers_and_bootstrap_fetchers(
         source_settings=settings,
     )
     assert {
-        "equity_daily",
-        "equity_daily_basic",
-        "etf_daily",
-        "index_daily",
-        "index_valuation",
-        "index_futures_basis",
-        "macro_cn_macro",
-        "macro_us_fred",
-        "smart_industry_flow",
-        "smart_holder_number",
-        "smart_holder_trade",
+        "eq_bars_daily",
+        "eq_valuation_daily",
+        "etf_bars_nav_daily",
+        "idx_bars_daily",
+        "idx_valuation_daily",
+        "fut_index_basis_daily",
+        "macro_cn_indicators_pit",
+        "macro_us_indicators_pit",
+        "idx_ths_sector_moneyflow_daily",
+        "corp_holder_count_events",
+        "corp_insider_trade_events",
     }.issubset(set(handlers))
 
     day = date(2026, 6, 5)
-    assert handlers["macro_cn_macro"](day).frame.height == 1
-    assert handlers["macro_us_fred"](day).frame.height == 1
-    assert handlers["smart_industry_flow"](day).frame.height == 1
+    assert handlers["macro_cn_indicators_pit"](day).frame.height == 1
+    assert handlers["macro_us_indicators_pit"](day).frame.height == 1
+    assert handlers["idx_ths_sector_moneyflow_daily"](day).frame.height == 1
 
-    hn_batch = handlers["smart_holder_number"](day)
+    hn_batch = handlers["corp_holder_count_events"](day)
     assert hn_batch.frame["instrument_id"].to_list() == [1001]
-    ht_batch = handlers["smart_holder_trade"](day)
+    ht_batch = handlers["corp_insider_trade_events"](day)
     assert ht_batch.frame["instrument_id"].to_list() == [1001]
 
     # Bootstrap fetchers require tushare_token
@@ -274,10 +274,10 @@ def test_build_lake_v2_wave_handlers_and_bootstrap_fetchers(
         start_year=2025,
         end_year=2026,
     )
-    assert "macro_cn_macro" in fetchers.dataset_keys
-    assert "macro_us_fred" in fetchers.dataset_keys
-    assert "equity_daily" in fetchers.dataset_keys
-    assert "equity_financial_ttm" in fetchers.dataset_keys
+    assert "macro_cn_indicators_pit" in fetchers.dataset_keys
+    assert "macro_us_indicators_pit" in fetchers.dataset_keys
+    assert "eq_bars_daily" in fetchers.dataset_keys
+    assert "fin_metrics_ttm" in fetchers.dataset_keys
     cal_rows = list(fetchers.calendar_fetcher())
     assert cal_rows == [(date(2026, 6, 5), True), (date(2026, 6, 6), False)]
 
@@ -288,8 +288,8 @@ def test_build_lake_v2_wave_handlers_and_bootstrap_fetchers(
     assert by_code["510300.SH"].asset_class == "etf"
     assert "163406.SZ" not in by_code  # LOF filtered out
 
-    assert fetchers.yearly_dataset_fetcher("macro_cn_macro", 2026).height == 1
-    assert fetchers.yearly_dataset_fetcher("macro_us_fred", 2026).height == 1
+    assert fetchers.yearly_dataset_fetcher("macro_cn_indicators_pit", 2026).height == 1
+    assert fetchers.yearly_dataset_fetcher("macro_us_indicators_pit", 2026).height == 1
     assert fetchers.yearly_dataset_fetcher("unknown_key", 2026).is_empty()
 
 
@@ -456,9 +456,9 @@ def test_fetch_equity_daily_infers_exchange_ex_dividend_and_catches_corrupt_jump
             end_date=date(2014, 6, 20),
         ),
     )
-    frame = gate.evaluate("equity_daily", raw_frame).frame
+    frame = gate.evaluate("eq_bars_daily", raw_frame).frame
     by_pair = {
-        (row["ts_code"], row["trade_date"]): row["adj_status"]
+        (row["ticker"], row["trade_date"]): row["adj_status"]
         for row in frame.iter_rows(named=True)
     }
     assert by_pair[("600261.SH", date(2014, 6, 20))] == "OK"
@@ -548,19 +548,17 @@ def test_fetch_equity_financial_raw_preserves_report_type_priority_and_coalesces
     assert all("update_flag" in f.split(",") for f in fina_fields_seen)
     assert "update_flag" in fina_df.columns
 
-    by_code_rt = {
-        (row["ts_code"], row["report_type"]): row for row in raw_df.to_dicts()
-    }
-    # 000001.SZ keeps updated n_income=25.0 AND backfills total_revenue=100.0!
+    by_code_rt = {(row["ticker"], row["report_type"]): row for row in raw_df.to_dicts()}
+    # 000001.SZ keeps updated net_profit_parent=25.0 AND backfills total_revenue=100.0!
     assert by_code_rt[("000001.SZ", 1)]["total_revenue"] == pytest.approx(100.0)
-    assert by_code_rt[("000001.SZ", 1)]["n_income"] == pytest.approx(25.0)
+    assert by_code_rt[("000001.SZ", 1)]["net_profit_parent"] == pytest.approx(25.0)
     # 600519.SH preserves BOTH report_type=1 AND report_type=4 under the
-    # local-215 5-col PK (instrument_id, end_date, f_ann_date, statement_type,
-    # report_type)!
+    # local-215 5-col PK (instrument_id, period_end_date, first_ann_date,
+    # statement_type, report_type)!
     assert ("600519.SH", 1) in by_code_rt
     assert ("600519.SH", 4) in by_code_rt
     assert by_code_rt[("600519.SH", 1)]["total_revenue"] == pytest.approx(200.0)
-    assert by_code_rt[("600519.SH", 1)]["n_income"] == pytest.approx(70.0)
+    assert by_code_rt[("600519.SH", 1)]["net_profit_parent"] == pytest.approx(70.0)
     assert by_code_rt[("600519.SH", 4)]["total_revenue"] == pytest.approx(80.0)
 
 
@@ -600,31 +598,31 @@ def test_bootstrap_calendar_extends_end_year_plus_one_and_resumes_from_disk(
     # Pre-persist 2024 & 2025 equity_financial_raw and index_daily partitions on disk
     # (simulating a prior bootstrap run that checkpointed them before crashing).
     bundle.partition_writer.write_partition(
-        "equity_financial_raw",
+        "fin_statements_pit",
         pl.DataFrame(
             {
                 "instrument_id": [101],
-                "ts_code": ["000001.SZ"],
-                "end_date": [date(2024, 12, 31)],
-                "f_ann_date": [date(2025, 4, 15)],
+                "ticker": ["000001.SZ"],
+                "period_end_date": [date(2024, 12, 31)],
+                "first_ann_date": [date(2025, 4, 15)],
                 "ann_date": [date(2025, 4, 15)],
                 "statement_type": ["income"],
                 "report_type": [1],
                 "update_flag": [0],
                 "total_revenue": [500.0],
-                "operate_profit": [100.0],
-                "n_income": [60.0],
+                "operating_profit": [100.0],
+                "net_profit_parent": [60.0],
                 "basic_eps": [0.60],
                 "total_assets": [1000.0],
-                "total_liab": [400.0],
-                "total_hldr_eqy_exc_min_int": [600.0],
-                "n_cashflow_act": [70.0],
+                "total_liabilities": [400.0],
+                "parent_equity": [600.0],
+                "operating_cash_flow": [70.0],
             }
         ),
         partition_key="2024",
     )
     bundle.partition_writer.write_partition(
-        "index_daily",
+        "idx_bars_daily",
         pl.DataFrame(
             {
                 "index_code": ["000300.SH"],
@@ -637,7 +635,7 @@ def test_bootstrap_calendar_extends_end_year_plus_one_and_resumes_from_disk(
                 "pre_close": [3500.0],
                 "volume": [1e8],
                 "amount": [2e11],
-                "pct_change": [0.0028],
+                "change_rate": [0.0028],
             }
         ),
         partition_key="2024",
@@ -710,15 +708,15 @@ def test_bootstrap_calendar_extends_end_year_plus_one_and_resumes_from_disk(
     assert cal_call["start_date"] == "20240101"
     assert cal_call["end_date"] == "20251231"
 
-    # #6a: equity_financial_ttm resumes without in-memory acc_fin_raw
-    ttm = fetchers.yearly_dataset_fetcher("equity_financial_ttm", 2024)
+    # #6a: fin_metrics_ttm resumes without in-memory acc_fin_raw
+    ttm = fetchers.yearly_dataset_fetcher("fin_metrics_ttm", 2024)
     assert ttm.height == 1
     row = ttm.to_dicts()[0]
     assert row["revenue_ttm"] == pytest.approx(500.0)
-    assert row["profit_dedt_ttm"] == pytest.approx(55.0)
+    assert row["deducted_net_profit_ttm"] == pytest.approx(55.0)
 
-    # #6b: index_futures_basis reads persisted index_daily without re-fetching Tushare
-    fetchers.yearly_dataset_fetcher("index_futures_basis", 2024)
+    # #6b: fut_index_basis_daily reads persisted idx_bars_daily without Tushare refetch
+    fetchers.yearly_dataset_fetcher("fut_index_basis_daily", 2024)
     assert basis_spot_rows == [1]
     assert not any(api == "index_daily" for api, _ in recorded_calls)
 
@@ -835,9 +833,11 @@ def test_fetch_equity_daily_pit_namechange_st_and_missing_adj_quarantine(
         trade_dates=(date(2024, 4, 29), date(2024, 5, 6)),
     )
     frame = (
-        LakeDQGateService(control_store=store).evaluate("equity_daily", raw_frame).frame
+        LakeDQGateService(control_store=store)
+        .evaluate("eq_bars_daily", raw_frame)
+        .frame
     )
-    by_key = {(row["ts_code"], row["trade_date"]): row for row in frame.to_dicts()}
+    by_key = {(row["ticker"], row["trade_date"]): row for row in frame.to_dicts()}
     # PIT ST & limit_rule from namechange: NOT ST on Apr 29, ST on May 6
     apr29 = by_key[("000001.SZ", date(2024, 4, 29))]
     may06 = by_key[("000001.SZ", date(2024, 5, 6))]
@@ -957,9 +957,11 @@ def test_fetch_etf_daily_computes_share_change_flow_and_quarantines_missing_adj(
         trade_dates=(date(2026, 6, 4), date(2026, 6, 5)),
     )
     frame = (
-        LakeDQGateService(control_store=store).evaluate("etf_daily", raw_frame).frame
+        LakeDQGateService(control_store=store)
+        .evaluate("etf_bars_nav_daily", raw_frame)
+        .frame
     )
-    by_key = {(r["ts_code"], r["trade_date"]): r for r in frame.to_dicts()}
+    by_key = {(r["ticker"], r["trade_date"]): r for r in frame.to_dicts()}
     d1_row = by_key[("510300.SH", date(2026, 6, 4))]
     d2_row = by_key[("510300.SH", date(2026, 6, 5))]
     assert d1_row["share_change_1d"] is None
@@ -969,7 +971,7 @@ def test_fetch_etf_daily_computes_share_change_flow_and_quarantines_missing_adj(
     assert d2_row["adj_status"] == "OK"
 
     missing_adj = by_key[("510500.SH", date(2026, 6, 4))]
-    assert missing_adj["fund_adj"] is None
+    assert missing_adj["adj_factor"] is None
     assert missing_adj["adj_status"] == "SUSPECT_JUMP"
 
 
@@ -1148,7 +1150,7 @@ def test_fetch_etf_daily_takes_nav_and_shares_from_etf_zone_with_fund_fallback(
         control_store=_etf_zone_store(tmp_path),
         trade_dates=(date(2026, 6, 11), date(2026, 6, 12), date(2026, 6, 15)),
     )
-    by_key = {(r["ts_code"], r["trade_date"]): r for r in frame.to_dicts()}
+    by_key = {(r["ticker"], r["trade_date"]): r for r in frame.to_dicts()}
     assert len(by_key) == 9
 
     # Zone wins wherever it has a value, even where the fallback disagrees.
@@ -1157,26 +1159,26 @@ def test_fetch_etf_daily_takes_nav_and_shares_from_etf_zone_with_fund_fallback(
     assert plain_11["accum_nav"] is None
     assert plain_11["nav_as_of_date"] == date(2026, 6, 11)
     # The zone share is null on 06-11, so the by-code share fills in.
-    assert plain_11["fund_share"] == pytest.approx(995 * 10_000.0)
+    assert plain_11["fund_shares"] == pytest.approx(995 * 10_000.0)
     assert plain_11["share_as_of_date"] == date(2026, 6, 11)
     plain_12 = by_key[("510300.SH", date(2026, 6, 12))]
     assert plain_12["unit_nav"] == pytest.approx(4.0)
-    assert plain_12["fund_share"] == pytest.approx(1000 * 10_000.0)
+    assert plain_12["fund_shares"] == pytest.approx(1000 * 10_000.0)
 
     cross_11 = by_key[("513100.SH", date(2026, 6, 11))]
     assert cross_11["unit_nav"] == pytest.approx(1.19)
-    assert cross_11["fund_share"] == pytest.approx(490 * 10_000.0)
+    assert cross_11["fund_shares"] == pytest.approx(490 * 10_000.0)
     # Zone nav null on 06-12: filled per code from fund_nav, zone share kept.
     cross_12 = by_key[("513100.SH", date(2026, 6, 12))]
     assert cross_12["unit_nav"] == pytest.approx(1.2)
     assert cross_12["nav_as_of_date"] == date(2026, 6, 12)
-    assert cross_12["fund_share"] == pytest.approx(500 * 10_000.0)
+    assert cross_12["fund_shares"] == pytest.approx(500 * 10_000.0)
 
     # REIT is not in the zone at all: share filled per code, NAV stays unknown.
     reit_11 = by_key[("180101.SZ", date(2026, 6, 11))]
     assert reit_11["unit_nav"] is None
-    assert reit_11["fund_share"] == pytest.approx(295 * 10_000.0)
-    assert by_key[("180101.SZ", date(2026, 6, 12))]["fund_share"] == pytest.approx(
+    assert reit_11["fund_shares"] == pytest.approx(295 * 10_000.0)
+    assert by_key[("180101.SZ", date(2026, 6, 12))]["fund_shares"] == pytest.approx(
         300 * 10_000.0
     )
 
@@ -1184,8 +1186,8 @@ def test_fetch_etf_daily_takes_nav_and_shares_from_etf_zone_with_fund_fallback(
     evening = by_key[("510300.SH", date(2026, 6, 15))]
     assert evening["unit_nav"] == pytest.approx(4.1)
     assert evening["accum_nav"] is None
-    assert evening["fund_share"] == pytest.approx(1010 * 10_000.0)
-    assert by_key[("180101.SZ", date(2026, 6, 15))]["fund_share"] == pytest.approx(
+    assert evening["fund_shares"] == pytest.approx(1010 * 10_000.0)
+    assert by_key[("180101.SZ", date(2026, 6, 15))]["fund_shares"] == pytest.approx(
         300 * 10_000.0
     )
     # By-code rows only count for days the zone published.
@@ -1230,13 +1232,13 @@ def test_fetch_etf_daily_keeps_bars_when_etf_zone_fails(tmp_path: Path) -> None:
         control_store=_etf_zone_store(tmp_path),
         trade_dates=(date(2026, 6, 15),),
     )
-    by_code = {r["ts_code"]: r for r in frame.to_dicts()}
+    by_code = {r["ticker"]: r for r in frame.to_dicts()}
     assert set(by_code) == set(_EtfZoneClient._CODES)
     row = by_code["510300.SH"]
     assert row["close"] == pytest.approx(4.0)
     assert row["unit_nav"] == pytest.approx(4.1)
     assert row["accum_nav"] is None
-    assert row["fund_share"] == pytest.approx(1010 * 10_000.0)
+    assert row["fund_shares"] == pytest.approx(1010 * 10_000.0)
     assert not any("ts_code" in p for _, p in client.calls)
 
 
@@ -1310,14 +1312,14 @@ def test_fetch_etf_daily_f7_null_nav_ann_date_off_date_and_pending_permission(
         control_store=_etf_zone_store(tmp_path),
         trade_dates=(date(2026, 6, 11), date(2026, 6, 12), date(2026, 6, 15)),
     )
-    by_key = {(r["ts_code"], r["trade_date"]): r for r in frame.to_dicts()}
+    by_key = {(r["ticker"], r["trade_date"]): r for r in frame.to_dicts()}
 
     # 1. Null unit_nav / fd_share must NOT stamp phantom PIT as-of/available dates.
     pending_plain = by_key[("510300.SH", date(2026, 6, 15))]
     assert pending_plain["unit_nav"] is None
     assert pending_plain["nav_as_of_date"] is None
     assert pending_plain["nav_available_date"] is None
-    assert pending_plain["fund_share"] is None
+    assert pending_plain["fund_shares"] is None
     assert pending_plain["share_as_of_date"] is None
 
     # 2. Duplicate fund_nav rows deterministically select the latest ann_date.
@@ -1328,7 +1330,7 @@ def test_fetch_etf_daily_f7_null_nav_ann_date_off_date_and_pending_permission(
     # 3. Off-date pending rows must NEVER overwrite published zone values.
     published_plain = by_key[("510300.SH", date(2026, 6, 12))]
     assert published_plain["unit_nav"] == pytest.approx(4.0)
-    assert published_plain["fund_share"] == pytest.approx(1000 * 10_000.0)
+    assert published_plain["fund_shares"] == pytest.approx(1000 * 10_000.0)
 
     # 4. Permission denial on pending-day fund_nav or fund_share must propagate.
     class _DeniedPendingClient(_EtfZoneClient):
@@ -1406,13 +1408,13 @@ def test_smart_share_float_units_and_empty_smart_holder_schema(
         end_date=date(2026, 6, 15),
     )
     assert sf.height == 1
-    assert sf.to_dicts()[0]["float_share"] == pytest.approx(500_000.0)
-    assert sf.to_dicts()[0]["float_ratio"] == pytest.approx(0.025)
+    assert sf.to_dicts()[0]["unlock_shares"] == pytest.approx(500_000.0)
+    assert sf.to_dicts()[0]["unlock_share_ratio"] == pytest.approx(0.025)
 
     settings = DataSourceSettings(tushare_token="tok-empty")
     for kind, ds_key in (
-        ("number", "smart_holder_number"),
-        ("trade", "smart_holder_trade"),
+        ("number", "corp_holder_count_events"),
+        ("trade", "corp_insider_trade_events"),
     ):
         empty = fetch_smart_holder_window(
             settings=settings,

@@ -254,7 +254,7 @@ def test_stock_price_limits_2026_07_06_regime_sentinel_and_divergence(
         control_store=store,
         trade_dates=[d_before, d_after],
     )
-    by_key = {(r["ts_code"], r["trade_date"]): r for r in frame.to_dicts()}
+    by_key = {(r["ticker"], r["trade_date"]): r for r in frame.to_dicts()}
 
     assert by_key[("600001.SH", d_before)]["board"] == "main"
     assert by_key[("600001.SH", d_before)]["limit_rule"] == "st_5pct"
@@ -275,7 +275,7 @@ def test_stock_price_limits_2026_07_06_regime_sentinel_and_divergence(
     assert ipo_row["limit_rule"] == "unrestricted"
     assert ipo_row["limit_source"] == "exchange"
 
-    anomalies = store.list_dq_anomalies(dataset_key="equity_daily")
+    anomalies = store.list_dq_anomalies(dataset_key="eq_bars_daily")
     assert any(a.rule_code == "PRICE_LIMIT_RULE_DIVERGENCE" for a in anomalies)
 
 
@@ -386,7 +386,7 @@ def test_etf_price_limits_exchange_2026_vs_fallback_2018_and_adapter(
         control_store=store,
         trade_dates=[d_2018, d_2026],
     )
-    by_key = {(r["ts_code"], r["trade_date"]): r for r in frame.to_dicts()}
+    by_key = {(r["ticker"], r["trade_date"]): r for r in frame.to_dicts()}
 
     row_2018 = by_key[("510300.SH", d_2018)]
     assert row_2018["limit_source"] == "rule_fallback"
@@ -401,7 +401,7 @@ def test_etf_price_limits_exchange_2026_vs_fallback_2018_and_adapter(
     assert row_2026["down_limit"] == 3.600
     assert row_2026["is_limit_up"] is True
 
-    anomalies = store.list_dq_anomalies(dataset_key="etf_daily")
+    anomalies = store.list_dq_anomalies(dataset_key="etf_bars_nav_daily")
     assert any(a.rule_code == "PRICE_LIMIT_RULE_DIVERGENCE" for a in anomalies)
 
 

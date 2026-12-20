@@ -562,7 +562,7 @@ def _history_query(journal: SqliteAccountEventJournal) -> GetManualHistoryQuery:
 
 
 def _history_snapshot() -> SimpleNamespace:
-    return SimpleNamespace(snapshot_id="lake-v2:equity_daily:gen-1")
+    return SimpleNamespace(snapshot_id="lake-v2:eq_bars_daily:gen-1")
 
 
 def test_manual_history_route_replays_cash_flow_adjusted_series(tmp_path) -> None:

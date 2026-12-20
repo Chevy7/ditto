@@ -582,7 +582,7 @@ class InstrumentFacade:
         """Return PIT ST status from ``equity_daily`` at ``clock`` or name fallback."""
         if self._lake_query is not None and clock is not None:
             bars = self._lake_query.query(
-                "equity_daily",
+                "eq_bars_daily",
                 clock=clock,
                 instrument_ids=list(instrument_ids),
             )
@@ -608,11 +608,13 @@ class InstrumentFacade:
             return pl.DataFrame()
         effective_clock = clock
         if effective_clock is None:
-            wm = self._store.get_watermark("ref_industry_member")
+            wm = self._store.get_watermark("ref_industry_membership_intervals")
             if wm is None or wm.latest_business_date is None:
                 return pl.DataFrame()
             effective_clock = QueryClock.post_close(wm.latest_business_date)
-        df = self._lake_query.query("ref_industry_member", clock=effective_clock)
+        df = self._lake_query.query(
+            "ref_industry_membership_intervals", clock=effective_clock
+        )
         if df.is_empty():
             return df
         code_col, name_col = "industry_code", "industry_name"
@@ -649,14 +651,15 @@ class InstrumentFacade:
 
     def list_etf_reference_snapshots(self) -> list[dict[str, Any]]:
         """Expose current Lake v2 ETF rules generation as snapshot summary."""
-        wm = self._store.get_watermark("etf_daily")
+        wm = self._store.get_watermark("etf_bars_nav_daily")
         etf_count = len(self._store.list_instruments(asset_class="etf"))
         if etf_count == 0 and wm is None:
             return []
         return [
             {
                 "snapshot_id": (
-                    f"lake-v2:etf_daily:gen-{wm.lake_generation_id if wm else 0}"
+                    "lake-v2:etf_bars_nav_daily:"
+                    f"gen-{wm.lake_generation_id if wm else 0}"
                 ),
                 "as_of_date": (
                     wm.latest_business_date.isoformat()

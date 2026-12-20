@@ -56,6 +56,7 @@ from ditto_features.derived_types import (
     DerivedSpec,
     MaterializationProfile,
 )
+from ditto_features.expression.aliases import normalize_dsl_column_name
 from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_features.expression.contracts import CompiledDerivedExpression
 from ditto_features.expression.diagnostics import ExpressionCompileError
@@ -633,9 +634,9 @@ def extra_filter_dependencies(
     """Return extra Lake v2 panel columns needed by market-cap & filter rules."""
     deps: list[str] = []
     if min_market_cap is not None or max_market_cap is not None:
-        deps.append("eq.total_mv")
+        deps.append("eq.total_market_cap")
     for rule in filter_rules:
-        col = rule.column.strip()
+        col = normalize_dsl_column_name(rule.column.strip())
         if col.startswith(("eq.", "fin.", "etf.", "macro.")):
             deps.append(col)
     return tuple(dict.fromkeys(deps))
@@ -961,7 +962,13 @@ def _filter_rule_expr(
     frame: pl.DataFrame,
     rule: ScreenerFilterRule,
 ) -> pl.Expr:
-    col_name = rule.column.strip()
+    raw_name = rule.column.strip()
+    canonical_name = normalize_dsl_column_name(raw_name)
+    col_name = (
+        canonical_name
+        if canonical_name in frame.columns
+        else (raw_name if raw_name in frame.columns else canonical_name)
+    )
     if col_name not in frame.columns:
         raise AppCommandError(f"unknown filter rule column: {col_name!r}")
     col = pl.col(col_name).cast(pl.Float64, strict=False)
@@ -992,11 +999,22 @@ def mask_ineligible_scores(
     )
     if min_market_cap is not None or max_market_cap is not None:
         mv_col = next(
-            (c for c in ("eq.total_mv", "total_mv") if c in frame.columns), None
+            (
+                c
+                for c in (
+                    "eq.total_market_cap",
+                    "total_market_cap",
+                    "eq.total_mv",
+                    "total_mv",
+                )
+                if c in frame.columns
+            ),
+            None,
         )
         if mv_col is None:
             raise AppCommandError(
-                "market-cap filter requires 'eq.total_mv' or 'total_mv' column in panel"
+                "market-cap filter requires 'eq.total_market_cap' or "
+                "'total_market_cap' column in panel"
             )
         mv = pl.col(mv_col).cast(pl.Float64, strict=False)
         eligible = eligible & mv.is_not_null() & mv.is_finite()

@@ -167,9 +167,9 @@ def _synthetic_daily_bars(
 def _seed_isolated_runtime(state: Path) -> None:
     """Seed minimal Lake v2 Parquet + SQLite records for read-only conformance."""
     create_fresh_runtime(state)
-    reset_fixture_lake_dataset(state, "etf_daily")
-    reset_fixture_lake_dataset(state, "equity_daily")
-    reset_fixture_lake_dataset(state, "index_daily")
+    reset_fixture_lake_dataset(state, "etf_bars_nav_daily")
+    reset_fixture_lake_dataset(state, "eq_bars_daily")
+    reset_fixture_lake_dataset(state, "idx_bars_daily")
 
     register_fixture_instrument(
         state,

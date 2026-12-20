@@ -24,7 +24,7 @@ technical:
       open_times: int
     message: "字段类型不匹配"
 
-# 业务类: 业务规则（Lake v2: smart_limit_list 真实列名，写入时警告但不阻断）
+# 业务类: 业务规则（Lake v2: eq_limit_hit_daily 真实列名，写入时警告但不阻断）
 business:
   - rule: expression
     name: valid_limit_type

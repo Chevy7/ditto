@@ -11,6 +11,7 @@ from typing import Final
 
 import polars as pl
 
+from ditto_data.lake.contracts import validate_parquet_lineage_metadata
 from ditto_data.lake.layout import (
     LAKE_DATASET_SPECS,
     get_lake_dataset_spec,
@@ -209,6 +210,7 @@ class LakePartitionReader:
                 checked += 1
                 try:
                     actual_cols = set(pl.read_parquet_schema(pq_path))
+                    raw_meta = pl.read_parquet_metadata(pq_path)
                 except Exception as exc:
                     schema_errors.append(
                         f"{dataset_key}/{part_key}: unreadable ({exc})"
@@ -219,6 +221,9 @@ class LakePartitionReader:
                     schema_errors.append(
                         f"{dataset_key}/{part_key}: missing columns {missing}"
                     )
+                meta_errors = validate_parquet_lineage_metadata(dataset_key, raw_meta)
+                if meta_errors:
+                    schema_errors.append(f"{dataset_key}/{part_key}: {meta_errors[0]}")
                 expected_sha = expected_hashes.get(part_key)
                 if expected_sha and _sha256_file(pq_path) != expected_sha:
                     checksum_errors.append(

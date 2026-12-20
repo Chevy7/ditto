@@ -14,10 +14,10 @@ from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.quality.lake_dq_gate import LakeDQGateService
 from ditto_data.services._lake_v2_fetchers import (
+    fetch_corp_equity_pledge_weekly_dates,
     fetch_equity_moneyflow_dates,
     fetch_etf_daily_dates,
     fetch_ref_dividend_range,
-    fetch_smart_pledge_margin_dates,
 )
 from ditto_data.services.fundamental_store import FundamentalStore
 from ditto_data.sources.tushare.client import TushareClient
@@ -120,16 +120,15 @@ def test_pledge_ratio_decimal_and_passes_dq_gate(tmp_path: Path) -> None:
             )
         }
     )
-    df = fetch_smart_pledge_margin_dates(
+    df = fetch_corp_equity_pledge_weekly_dates(
         client=cast("TushareClient", client),
         control_store=store,
         trade_dates=[fri],
     )
-    pledge_rows = df.filter(pl.col("record_type") == "pledge")
-    assert pledge_rows.height == 1
-    assert pledge_rows["pledge_ratio"].item() == pytest.approx(0.185)
+    assert df.height == 1
+    assert df["pledge_ratio"].item() == pytest.approx(0.185)
     gate = LakeDQGateService(control_store=store)
-    outcome = gate.evaluate("smart_pledge_margin", df)
+    outcome = gate.evaluate("corp_equity_pledge_weekly", df)
     assert outcome.status == "ready"
     assert outcome.business_issues == ()
 
@@ -165,7 +164,7 @@ def test_ref_dividend_base_share_scales_wan_shares_to_shares(tmp_path: Path) -> 
         target_date=date(2026, 6, 1),
     )
     assert df.height == 1
-    assert df["base_share"].item() == pytest.approx(1_256_200_000.0)
+    assert df["base_shares"].item() == pytest.approx(1_256_200_000.0)
 
 
 def test_money_market_etf_100_yuan_quote_premium_normalized(tmp_path: Path) -> None:
@@ -216,7 +215,7 @@ def test_money_market_etf_100_yuan_quote_premium_normalized(tmp_path: Path) -> N
         control_store=store,
         trade_dates=[day],
     )
-    by_code = {r["ts_code"]: r for r in df.to_dicts()}
+    by_code = {r["ticker"]: r for r in df.to_dicts()}
     p_990 = by_code["511990.SH"]["nav_premium_rate"]
     p_880 = by_code["511880.SH"]["nav_premium_rate"]
     assert p_990 is not None
@@ -267,25 +266,25 @@ def test_fundamental_store_accepts_both_balance_and_balancesheet(
     lake_root = tmp_path / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
     writer.write_partition(
-        "equity_financial_raw",
+        "fin_statements_pit",
         pl.DataFrame(
             {
                 "instrument_id": [1],
-                "ts_code": ["600519.SH"],
-                "end_date": [date(2026, 3, 31)],
-                "f_ann_date": [date(2026, 4, 28)],
+                "ticker": ["600519.SH"],
+                "period_end_date": [date(2026, 3, 31)],
+                "first_ann_date": [date(2026, 4, 28)],
                 "ann_date": [date(2026, 4, 28)],
                 "statement_type": ["balance"],
                 "report_type": [1],
                 "update_flag": [0],
                 "total_revenue": [None],
-                "operate_profit": [None],
-                "n_income": [None],
+                "operating_profit": [None],
+                "net_profit_parent": [None],
                 "basic_eps": [None],
                 "total_assets": [2e11],
-                "total_liab": [5e10],
-                "total_hldr_eqy_exc_min_int": [1.5e11],
-                "n_cashflow_act": [None],
+                "total_liabilities": [5e10],
+                "parent_equity": [1.5e11],
+                "operating_cash_flow": [None],
             }
         ),
         partition_key="2026",

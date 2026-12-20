@@ -159,7 +159,7 @@ class MacroService:
         asof_d = _parse_date_opt(asof)
         if asof_d is not None:
             return QueryClock.post_close(asof_d)
-        for key in ("macro_cn_macro", "macro_us_fred"):
+        for key in ("macro_cn_indicators_pit", "macro_us_indicators_pit"):
             wm = self._store.get_watermark(key)
             if wm is not None and wm.latest_business_date is not None:
                 return QueryClock.post_close(wm.latest_business_date)
@@ -185,7 +185,7 @@ class MacroService:
         frames: list[pl.DataFrame] = []
 
         cn_df = self._lake.query(
-            "macro_cn_macro",
+            "macro_cn_indicators_pit",
             clock=resolved,
             start_date=start_d,
             end_date=end_d,
@@ -204,7 +204,7 @@ class MacroService:
             )
 
         us_df = self._lake.query(
-            "macro_us_fred",
+            "macro_us_indicators_pit",
             clock=resolved,
             start_date=start_d,
             end_date=end_d,

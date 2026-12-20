@@ -43,7 +43,7 @@ describe("SystemPage v2", () => {
 		expect(screen.getByTestId("system-scheduler-card")).toHaveTextContent("Asia/Shanghai");
 		expect(screen.getByTestId("system-backup-card")).toHaveTextContent("workstation, reference");
 		expect(screen.getByTestId("system-databases-card")).toHaveTextContent("workstation.sqlite (v5)");
-		expect(screen.getByTestId("system-watermarks-table")).toHaveTextContent("equity_daily");
+		expect(screen.getByTestId("system-watermarks-table")).toHaveTextContent("eq_bars_daily");
 		expect(screen.getByTestId("system-anomalies-table")).toHaveTextContent("ADJ_SUSPECT_JUMP");
 		expect(screen.getByTestId("system-drift-panel")).toHaveTextContent("macro_fred_alfred");
 	});
@@ -64,9 +64,9 @@ describe("SystemPage v2", () => {
 		await screen.findByTestId("system-watermarks-table");
 
 		fireEvent.change(screen.getByTestId("system-refetch-date"), { target: { value: "2026-10-15" } });
-		fireEvent.click(screen.getByTestId("system-refetch-equity_daily"));
+		fireEvent.click(screen.getByTestId("system-refetch-eq_bars_daily"));
 		await waitFor(() => {
-			expect(screen.getByTestId("system-action-receipt")).toHaveTextContent("定点重拉回执 · equity_daily");
+			expect(screen.getByTestId("system-action-receipt")).toHaveTextContent("定点重拉回执 · eq_bars_daily");
 		});
 
 		fireEvent.click(screen.getByTestId("system-action-doctor"));
@@ -110,10 +110,10 @@ describe("SystemPage v2", () => {
 		render(<SystemPage />, { wrapper: createWrapper() });
 		await screen.findByTestId("system-watermarks-table");
 
-		fireEvent.click(screen.getByTestId("system-refetch-equity_daily"));
+		fireEvent.click(screen.getByTestId("system-refetch-eq_bars_daily"));
 		await waitFor(() => {
-			expect(screen.getByTestId("system-refetch-equity_daily")).toBeDisabled();
-			expect(screen.getByTestId("system-refetch-etf_daily")).toBeDisabled();
+			expect(screen.getByTestId("system-refetch-eq_bars_daily")).toBeDisabled();
+			expect(screen.getByTestId("system-refetch-etf_bars_nav_daily")).toBeDisabled();
 			expect(pending.resolve).toBeDefined();
 		});
 
@@ -121,7 +121,7 @@ describe("SystemPage v2", () => {
 			HttpResponse.json({
 				data: {
 					ok: true,
-					dataset_key: "equity_daily",
+					dataset_key: "eq_bars_daily",
 					status: "completed",
 					rows_fetched: 100,
 					rows_written: 100,
@@ -131,7 +131,7 @@ describe("SystemPage v2", () => {
 			}),
 		);
 		await waitFor(() => {
-			expect(screen.getByTestId("system-action-receipt")).toHaveTextContent("定点重拉回执 · equity_daily");
+			expect(screen.getByTestId("system-action-receipt")).toHaveTextContent("定点重拉回执 · eq_bars_daily");
 		});
 	});
 
@@ -153,8 +153,8 @@ describe("SystemPage v2", () => {
 								label: "看盘",
 								status: "not_initialized",
 								latest_available_date: null,
-								required_datasets: ["equity_daily"],
-								missing_datasets: ["equity_daily"],
+								required_datasets: ["eq_bars_daily"],
+								missing_datasets: ["eq_bars_daily"],
 								degraded_datasets: [],
 								recovery_action: "bootstrap_lake",
 							},
@@ -163,10 +163,10 @@ describe("SystemPage v2", () => {
 								label: "选股",
 								status: "blocked",
 								latest_available_date: null,
-								required_datasets: ["equity_daily"],
-								missing_datasets: ["equity_daily"],
+								required_datasets: ["eq_bars_daily"],
+								missing_datasets: ["eq_bars_daily"],
 								degraded_datasets: [],
-								recovery_action: "refetch:equity_daily",
+								recovery_action: "refetch:eq_bars_daily",
 							},
 						],
 						affected_uses: ["market_watch", "selection", "trading_calendar_unseeded"],
@@ -174,8 +174,8 @@ describe("SystemPage v2", () => {
 						waves: [],
 						datasets: [
 							{
-								dataset_key: "equity_daily",
-								family: "equity_daily",
+								dataset_key: "eq_bars_daily",
+								family: "eq_bars_daily",
 								wave: "wave1",
 								latest_business_date: null,
 								row_count: 0,
@@ -265,7 +265,7 @@ describe("SystemPage v2", () => {
 
 		fireEvent.click(screen.getByTestId("system-use-recover-selection"));
 		await waitFor(() => {
-			expect(refetchedDatasets).toEqual(["equity_daily"]);
+			expect(refetchedDatasets).toEqual(["eq_bars_daily"]);
 		});
 	});
 
@@ -286,9 +286,9 @@ describe("SystemPage v2", () => {
 								label: "看盘",
 								status: "degraded",
 								latest_available_date: "2026-10-16",
-								required_datasets: ["equity_daily"],
+								required_datasets: ["eq_bars_daily"],
 								missing_datasets: [],
-								degraded_datasets: ["equity_daily"],
+								degraded_datasets: ["eq_bars_daily"],
 								recovery_action: "restore_primary_source",
 							},
 							{
@@ -296,8 +296,8 @@ describe("SystemPage v2", () => {
 								label: "因子研究",
 								status: "not_initialized",
 								latest_available_date: null,
-								required_datasets: ["equity_financial_ttm"],
-								missing_datasets: ["equity_financial_ttm"],
+								required_datasets: ["fin_metrics_ttm"],
+								missing_datasets: ["fin_metrics_ttm"],
 								degraded_datasets: [],
 								recovery_action: "trigger_wave:wave2",
 							},
@@ -306,9 +306,9 @@ describe("SystemPage v2", () => {
 								label: "复盘",
 								status: "degraded",
 								latest_available_date: "2026-10-16",
-								required_datasets: ["index_valuation"],
+								required_datasets: ["idx_valuation_daily"],
 								missing_datasets: [],
-								degraded_datasets: ["index_valuation"],
+								degraded_datasets: ["idx_valuation_daily"],
 								recovery_action: "manual_vendor_check",
 							},
 						],
@@ -418,7 +418,7 @@ describe("SystemPage v2", () => {
 								last_run_at: null,
 								next_run_at: null,
 								last_duration_ms: null,
-								failed_datasets: ["equity_daily"],
+								failed_datasets: ["eq_bars_daily"],
 							},
 						],
 						datasets: [],

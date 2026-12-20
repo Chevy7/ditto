@@ -85,17 +85,17 @@ def _seed_store(tmp_path: Path) -> StateControlStore:
 
 
 def test_smart_holder_trade_pk_and_bootstrap_membership() -> None:
-    spec = get_lake_dataset_spec("smart_holder_trade")
+    spec = get_lake_dataset_spec("corp_insider_trade_events")
     assert spec.primary_key_columns == (
         "instrument_id",
         "ann_date",
         "holder_name",
-        "in_de",
+        "trade_direction",
         "begin_date",
         "close_date",
     )
-    assert "begin_date" in NULLABLE_PK_COLUMNS["smart_holder_trade"]
-    assert "smart_holder_trade" in _DEFAULT_BOOTSTRAP_DATASETS
+    assert "begin_date" in NULLABLE_PK_COLUMNS["corp_insider_trade_events"]
+    assert "corp_insider_trade_events" in _DEFAULT_BOOTSTRAP_DATASETS
 
 
 def test_fetch_holder_trade_requests_dates_and_handles_omitted_cur_stage() -> None:
@@ -212,12 +212,12 @@ def test_smart_holder_window_preserves_plan_and_actuals_and_merges_null_begin_da
     assert fetched.filter(pl.col("instrument_id") == 101).height == 3
     assert fetched.filter(pl.col("instrument_id") == 202).height == 1
 
-    anomalies = store.list_dq_anomalies(dataset_key="smart_holder_trade")
+    anomalies = store.list_dq_anomalies(dataset_key="corp_insider_trade_events")
     assert any(a.rule_code == "HOLDER_TRADE_MISSING_PK_DROPPED" for a in anomalies)
 
     writer = LakePartitionWriter(lake_root=tmp_path / "lake", control_store=store)
     receipt1 = writer.write_partition(
-        "smart_holder_trade",
+        "corp_insider_trade_events",
         fetched,
         partition_key="all",
         options=LakeWriteOptions(merge_existing=True),
@@ -225,7 +225,7 @@ def test_smart_holder_window_preserves_plan_and_actuals_and_merges_null_begin_da
     assert receipt1.row_count == 4
     # Re-write with merge_existing=True to confirm nulls_equal=True keeps 4 rows
     receipt2 = writer.write_partition(
-        "smart_holder_trade",
+        "corp_insider_trade_events",
         fetched,
         partition_key="all",
         options=LakeWriteOptions(merge_existing=True),
@@ -260,9 +260,9 @@ def test_fetch_smart_holder_number_drops_null_holder_num_and_verbatim_dups(
         kind="number",
         lookback_days=30,
     )
-    assert fetched["holder_num"].null_count() == 0
+    assert fetched["holder_count"].null_count() == 0
     assert fetched.height < 100  # duplicate and null dropped
-    assert store.list_dq_anomalies(dataset_key="smart_holder_number") == []
+    assert store.list_dq_anomalies(dataset_key="corp_holder_count_events") == []
 
     # Excessive null/NaN outage (>2% or 100%) MUST record an L3 DQ anomaly
     outage_raw = pl.DataFrame(
@@ -282,7 +282,7 @@ def test_fetch_smart_holder_number_drops_null_holder_num_and_verbatim_dups(
         lookback_days=30,
     )
     assert outage_fetched.is_empty()
-    anomalies = store.list_dq_anomalies(dataset_key="smart_holder_number")
+    anomalies = store.list_dq_anomalies(dataset_key="corp_holder_count_events")
     assert any(a.rule_code == "HOLDER_NUMBER_EXCESSIVE_NULL_DROPPED" for a in anomalies)
 
 
@@ -299,7 +299,7 @@ def test_classify_holder_trade_stage_four_tier_truth_table() -> None:
                 date(2026, 5, 10),
             ],
             "holder_name": ["A", "B", "C", "C", "C", "D"],
-            "in_de": ["DE", "DE", "DE", "DE", "DE", "DE"],
+            "trade_direction": ["decrease"] * 6,
             "begin_date": [
                 date(2026, 4, 15),
                 None,
@@ -309,15 +309,19 @@ def test_classify_holder_trade_stage_four_tier_truth_table() -> None:
                 date(2026, 5, 2),
             ],
             "close_date": [
-                date(2026, 4, 10),  # <= ann_date, but cur_stage says 预案 -> P1 plan
-                date(2026, 7, 10),  # cur_stage None, close_date > ann_date -> P2 plan
+                date(
+                    2026, 4, 10
+                ),  # <= ann_date, but disclosure_stage says 预案 -> P1 plan
+                date(
+                    2026, 7, 10
+                ),  # disclosure_stage None, close_date > ann_date -> P2 plan
                 date(2026, 5, 8),  # summary
                 date(2026, 4, 5),  # child 1
                 date(2026, 5, 8),  # child 2
                 date(2026, 5, 9),  # plain actual
             ],
-            "after_share": [100.0, None, None, 800.0, 600.0, 500.0],
-            "cur_stage": ["减持预案", None, None, None, None, "实施进展"],
+            "post_trade_shares": [100.0, None, None, 800.0, 600.0, 500.0],
+            "disclosure_stage": ["减持预案", None, None, None, None, "实施进展"],
         }
     )
     classified = classify_holder_trade_stage(frame)
@@ -346,7 +350,15 @@ def test_filter_active_reduction_risk_rules() -> None:
                 date(2026, 5, 10),  # 7: plan_summary -> ignored
             ],
             "holder_name": ["H1", "H2", "H3", "H4", "H5", "H6", "H7"],
-            "in_de": ["DE", "DE", "DE", "DE", "DE", "IN", "DE"],
+            "trade_direction": [
+                "decrease",
+                "decrease",
+                "decrease",
+                "decrease",
+                "decrease",
+                "increase",
+                "decrease",
+            ],
             "begin_date": [
                 None,
                 date(2026, 7, 1),
@@ -365,8 +377,8 @@ def test_filter_active_reduction_risk_rules() -> None:
                 date(2026, 5, 5),
                 date(2026, 5, 5),
             ],
-            "after_share": [None, None, None, 100.0, 100.0, 200.0, None],
-            "cur_stage": ["预案", "计划", "预案", "进展", "进展", "进展", None],
+            "post_trade_shares": [None, None, None, 100.0, 100.0, 200.0, None],
+            "disclosure_stage": ["预案", "计划", "预案", "进展", "进展", "进展", None],
             "trade_stage": [
                 "plan",
                 "plan",
@@ -403,7 +415,7 @@ def test_filter_active_reduction_risk_rules() -> None:
             "instrument_id": [1, 1, 1, 1],
             "ann_date": [date(2026, 5, 10)] * 4,
             "holder_name": ["S"] * 4,
-            "in_de": ["DE"] * 4,
+            "trade_direction": ["decrease"] * 4,
             "begin_date": [
                 date(2026, 4, 1),
                 date(2026, 4, 1),
@@ -416,8 +428,8 @@ def test_filter_active_reduction_risk_rules() -> None:
                 date(2026, 5, 8),
                 None,
             ],
-            "after_share": [0.0, 500.0, 300.0, None],
-            "cur_stage": [None, None, None, None],
+            "post_trade_shares": [0.0, 500.0, 300.0, None],
+            "disclosure_stage": [None, None, None, None],
         }
     )
     stages = classify_holder_trade_stage(zero_after_summary)["trade_stage"].to_list()

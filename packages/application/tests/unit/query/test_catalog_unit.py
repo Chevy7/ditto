@@ -166,7 +166,7 @@ class TestCatalogQueryFacadeSourceHealth:
         store.upsert_trading_calendar("SSE", [(date(2026, 11, 27), True)])
         store.commit_lake_write(
             LakeCommitRecord(
-                dataset_key="equity_daily",
+                dataset_key="eq_bars_daily",
                 partition_key="2026",
                 wave="wave1",
                 latest_business_date=date(2026, 11, 27),
@@ -185,7 +185,7 @@ class TestCatalogQueryFacadeSourceHealth:
         assert report.selected_source == "tushare"
         assert report.selected_freshness_status == "fresh"
         assert report.selected_source_health.row_count == 5100
-        assert report.selected_source_health.storage_uri == "lake-v2://equity_daily"
+        assert report.selected_source_health.storage_uri == "lake-v2://eq_bars_daily"
         assert report.unsupported_sources == ("fred",)
         assert report.attention_reasons == ("unsupported_sources_present",)
 
@@ -202,9 +202,9 @@ class TestCatalogQueryFacadeSourceHealth:
         )
         store.commit_lake_write(
             LakeCommitRecord(
-                dataset_key="smart_pledge_margin",
+                dataset_key="corp_equity_pledge_weekly",
                 partition_key="2026",
-                wave="wave2",
+                wave="weekly",
                 latest_business_date=date(2026, 11, 26),
                 row_count=120,
                 checksum_sha256="b" * 64,
@@ -250,7 +250,7 @@ class TestCatalogQueryFacadeSourceHealth:
         store.upsert_trading_calendar("SSE", [(date(2026, 11, 27), True)])
         store.commit_lake_write(
             LakeCommitRecord(
-                dataset_key="equity_cyq_perf",
+                dataset_key="eq_chip_dist_daily",
                 partition_key="2026",
                 wave="wave2",
                 latest_business_date=None,
@@ -262,7 +262,7 @@ class TestCatalogQueryFacadeSourceHealth:
         )
         store.commit_lake_write(
             LakeCommitRecord(
-                dataset_key="etf_daily",
+                dataset_key="etf_bars_nav_daily",
                 partition_key="2026",
                 wave="wave1",
                 latest_business_date=date(2026, 11, 26),
@@ -339,7 +339,7 @@ class TestCatalogQueryFacadeSourceHealthSummary:
         store.upsert_trading_calendar("SSE", [(date(2024, 12, 27), True)])
         store.commit_lake_write(
             LakeCommitRecord(
-                dataset_key="equity_daily",
+                dataset_key="eq_bars_daily",
                 partition_key="2024",
                 wave="wave1",
                 latest_business_date=date(2024, 12, 27),

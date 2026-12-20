@@ -414,7 +414,7 @@ class MarketsCalendarService:
             return {}
         try:
             df = self._lake.query(
-                "equity_daily",
+                "eq_bars_daily",
                 clock=clock,
                 instrument_ids=list(dict.fromkeys(instrument_ids)),
             )
@@ -437,14 +437,14 @@ class MarketsCalendarService:
         meta_by_id: dict[int, InstrumentMasterRow],
     ) -> tuple[str, str]:
         meta = meta_by_id.get(iid)
-        ts_code = meta.ts_code if meta is not None else str(row.get("ts_code") or iid)
+        ts_code = meta.ts_code if meta is not None else str(row.get("ticker") or iid)
         name = meta.name if meta is not None else ts_code
         return ts_code, name
 
     def _collect_dividend_events(
         self, ctx: _LakeCalendarContext
     ) -> list[CalendarEventItemView]:
-        raw_div_df = self._safe_query_lake("ref_dividend", clock=ctx.clock)
+        raw_div_df = self._safe_query_lake("corp_dividend_events", clock=ctx.clock)
         div_df = resolve_implemented_dividends(
             raw_div_df,
             clock=ctx.clock,
@@ -460,7 +460,7 @@ class MarketsCalendarService:
                 continue
             iid = int(row["instrument_id"])
             ts_code, name = self._resolve_meta(iid, row, ctx.meta_by_id)
-            cash_div = _safe_float(row.get("cash_div_tax"))
+            cash_div = _safe_float(row.get("cash_div_per_share_pretax"))
             status, alert_active, shares, plan_prog = self._resolve_holding_status(
                 instrument_id=iid,
                 shares_by_iid=ctx.shares_by_iid,
@@ -476,7 +476,7 @@ class MarketsCalendarService:
             summary = (
                 f"每股派息 ¥{cash_div:.4f}{payout_txt}"
                 if cash_div is not None
-                else str(row.get("div_proc") or "分红除权除息")
+                else str(row.get("stage") or "分红除权除息")
             )
             out.append(
                 CalendarEventItemView(
@@ -507,14 +507,14 @@ class MarketsCalendarService:
     def _collect_share_unlock_events(
         self, ctx: _LakeCalendarContext
     ) -> list[CalendarEventItemView]:
-        flt_df = self._safe_query_lake("smart_share_float", clock=ctx.clock)
+        flt_df = self._safe_query_lake("corp_share_unlock_events", clock=ctx.clock)
         if flt_df.is_empty():
             return []
         flt_df = aggregate_share_float_by_unlock_date(flt_df)
         flt_rows = [
             r
             for r in flt_df.to_dicts()
-            if (fd := _parse_date(r.get("float_date"))) is not None
+            if (fd := _parse_date(r.get("unlock_date"))) is not None
             and ctx.start_date <= fd <= ctx.end_date
         ]
         if not flt_rows:
@@ -525,13 +525,13 @@ class MarketsCalendarService:
         ref_date = ctx.clock.as_of_date
         out: list[CalendarEventItemView] = []
         for row in flt_rows:
-            ev_date = _parse_date(row.get("float_date"))
+            ev_date = _parse_date(row.get("unlock_date"))
             if ev_date is None:
                 continue
             iid = int(row["instrument_id"])
             ts_code, name = self._resolve_meta(iid, row, ctx.meta_by_id)
-            flt_share = _safe_float(row.get("float_share"))
-            flt_ratio = _safe_float(row.get("float_ratio"))
+            flt_share = _safe_float(row.get("unlock_shares"))
+            flt_ratio = _safe_float(row.get("unlock_share_ratio"))
             close_px = closes.get(iid)
             est_val = (
                 round(flt_share * close_px, 2)
@@ -584,7 +584,7 @@ class MarketsCalendarService:
     def _collect_earnings_events(
         self, ctx: _LakeCalendarContext
     ) -> list[CalendarEventItemView]:
-        earn_df = self._safe_query_lake("equity_earnings_events", clock=ctx.clock)
+        earn_df = self._safe_query_lake("fin_earnings_events", clock=ctx.clock)
         if earn_df.is_empty():
             return []
         ref_date = ctx.clock.as_of_date
@@ -628,7 +628,7 @@ class MarketsCalendarService:
     def _collect_repurchase_events(
         self, ctx: _LakeCalendarContext
     ) -> list[CalendarEventItemView]:
-        rep_df = self._safe_query_lake("smart_repurchase", clock=ctx.clock)
+        rep_df = self._safe_query_lake("corp_repurchase_events", clock=ctx.clock)
         if rep_df.is_empty():
             return []
         rep_df = classify_and_dedup_repurchases(rep_df)
@@ -640,7 +640,7 @@ class MarketsCalendarService:
                 continue
             iid = int(row["instrument_id"])
             ts_code, name = self._resolve_meta(iid, row, ctx.meta_by_id)
-            proc = str(row.get("proc") or "")
+            proc = str(row.get("stage") or "")
             status, alert_active, shares, plan_prog = self._resolve_holding_status(
                 instrument_id=iid,
                 shares_by_iid=ctx.shares_by_iid,
@@ -673,7 +673,7 @@ class MarketsCalendarService:
     def _collect_holder_trade_events(
         self, ctx: _LakeCalendarContext
     ) -> list[CalendarEventItemView]:
-        ht_df = self._safe_query_lake("smart_holder_trade", clock=ctx.clock)
+        ht_df = self._safe_query_lake("corp_insider_trade_events", clock=ctx.clock)
         if ht_df.is_empty():
             return []
         classified = classify_holder_trade_stage(ht_df)
@@ -690,7 +690,7 @@ class MarketsCalendarService:
                 continue
             iid = int(row["instrument_id"])
             ts_code, name = self._resolve_meta(iid, row, ctx.meta_by_id)
-            in_de = str(row.get("in_de") or "")
+            in_de = str(row.get("trade_direction") or "")
             holder = str(row.get("holder_name") or "")
             begin_d = _parse_date(row.get("begin_date"))
             close_d = _parse_date(row.get("close_date"))

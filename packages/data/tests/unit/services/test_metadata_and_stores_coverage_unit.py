@@ -89,46 +89,46 @@ class TestFundamentalStoreCoverage:
         with pytest.raises(ValueError, match="Cannot resolve QueryClock"):
             fstore.get_financial_raw()
 
-        # Write financial_raw, earnings_events, ref_dividend, etf_dividend
+        # Write fin_statements_pit, fin_earnings_events, and dividend event tables
         raw_df = pl.DataFrame(
             {
                 "instrument_id": [1, 1],
-                "ts_code": ["000001.SZ", "000001.SZ"],
-                "end_date": [date(2025, 3, 31), date(2025, 3, 31)],
-                "f_ann_date": [date(2025, 4, 18), date(2025, 4, 18)],
+                "ticker": ["000001.SZ", "000001.SZ"],
+                "period_end_date": [date(2025, 3, 31), date(2025, 3, 31)],
+                "first_ann_date": [date(2025, 4, 18), date(2025, 4, 18)],
                 "ann_date": [date(2025, 4, 18), date(2025, 4, 18)],
                 "statement_type": ["income", "balance"],
                 "report_type": [1, 1],
                 "update_flag": [0, 0],
                 "total_revenue": [1000.0, None],
-                "operate_profit": [200.0, None],
-                "n_income": [150.0, None],
+                "operating_profit": [200.0, None],
+                "net_profit_parent": [150.0, None],
                 "basic_eps": [0.5, None],
                 "total_assets": [None, 5000.0],
-                "total_liab": [None, 2000.0],
-                "total_hldr_eqy_exc_min_int": [None, 3000.0],
-                "n_cashflow_act": [None, None],
+                "total_liabilities": [None, 2000.0],
+                "parent_equity": [None, 3000.0],
+                "operating_cash_flow": [None, None],
             },
             schema_overrides={
                 "total_revenue": pl.Float64,
-                "operate_profit": pl.Float64,
-                "n_income": pl.Float64,
+                "operating_profit": pl.Float64,
+                "net_profit_parent": pl.Float64,
                 "basic_eps": pl.Float64,
                 "total_assets": pl.Float64,
-                "total_liab": pl.Float64,
-                "total_hldr_eqy_exc_min_int": pl.Float64,
-                "n_cashflow_act": pl.Float64,
+                "total_liabilities": pl.Float64,
+                "parent_equity": pl.Float64,
+                "operating_cash_flow": pl.Float64,
             },
         )
         receipt = writer.write_partition(
-            "equity_financial_raw",
+            "fin_statements_pit",
             raw_df,
             partition_key="2025",
         )
         # Advance dataset watermark past 2025-04-18 announcement date (T1.8 PRE_OPEN)
         store.commit_lake_write(
             LakeCommitRecord(
-                dataset_key="equity_financial_raw",
+                dataset_key="fin_statements_pit",
                 partition_key="2025",
                 wave="wave3",
                 latest_business_date=date(2025, 4, 25),
@@ -140,63 +140,61 @@ class TestFundamentalStoreCoverage:
         earnings_df = pl.DataFrame(
             {
                 "instrument_id": [1, 1],
-                "ts_code": ["000001.SZ", "000001.SZ"],
+                "ticker": ["000001.SZ", "000001.SZ"],
                 "event_type": ["forecast", "express"],
-                "end_date": [date(2025, 3, 31), date(2025, 3, 31)],
+                "period_end_date": [date(2025, 3, 31), date(2025, 3, 31)],
                 "ann_date": [date(2025, 4, 15), date(2025, 4, 18)],
-                "p_change_min": [10.0, None],
-                "p_change_max": [20.0, None],
+                "net_profit_yoy_min": [0.10, None],
+                "net_profit_yoy_max": [0.20, None],
                 "net_profit_min": [100.0, None],
                 "net_profit_max": [120.0, None],
-                "revenue": [None, 1000.0],
-                "n_income": [None, 110.0],
+                "total_revenue": [None, 1000.0],
+                "net_profit_parent": [None, 110.0],
                 "summary": ["up", "ok"],
             },
             schema_overrides={
-                "p_change_min": pl.Float64,
-                "p_change_max": pl.Float64,
+                "net_profit_yoy_min": pl.Float64,
+                "net_profit_yoy_max": pl.Float64,
                 "net_profit_min": pl.Float64,
                 "net_profit_max": pl.Float64,
-                "revenue": pl.Float64,
-                "n_income": pl.Float64,
+                "total_revenue": pl.Float64,
+                "net_profit_parent": pl.Float64,
             },
         )
-        writer.write_partition(
-            "equity_earnings_events", earnings_df, partition_key="2025"
-        )
+        writer.write_partition("fin_earnings_events", earnings_df, partition_key="all")
 
         ref_div = pl.DataFrame(
             {
                 "instrument_id": [1],
-                "ts_code": ["000001.SZ"],
+                "ticker": ["000001.SZ"],
                 "ann_date": [date(2025, 4, 10)],
                 "imp_ann_date": [date(2025, 4, 10)],
                 "ex_date": [date(2025, 5, 10)],
                 "record_date": [date(2025, 5, 9)],
                 "pay_date": [date(2025, 5, 11)],
-                "cash_div_tax": [0.5],
-                "stk_div": [0.0],
-                "stk_bo_rate": [0.0],
-                "stk_co_rate": [0.0],
+                "cash_div_per_share_pretax": [0.5],
+                "stock_div_per_share": [0.0],
+                "bonus_share_ratio": [0.0],
+                "transfer_share_ratio": [0.0],
                 "share_listing_date": [None],
-                "div_proc": ["实施"],
+                "stage": ["实施"],
             },
             schema_overrides={"share_listing_date": pl.Date},
         )
-        writer.write_partition("ref_dividend", ref_div, partition_key="all")
+        writer.write_partition("corp_dividend_events", ref_div, partition_key="all")
 
         etf_div = pl.DataFrame(
             {
                 "instrument_id": [2],
-                "ts_code": ["510300.SH"],
+                "ticker": ["510300.SH"],
                 "ann_date": [date(2025, 4, 10)],
                 "ex_date": [date(2025, 5, 12)],
                 "record_date": [date(2025, 5, 11)],
                 "pay_date": [date(2025, 5, 15)],
-                "div_cash": [0.08],
+                "cash_div_per_unit": [0.08],
             }
         )
-        writer.write_partition("etf_dividend", etf_div, partition_key="all")
+        writer.write_partition("etf_dividend_events", etf_div, partition_key="all")
 
         # Watermark fallback (clock=None, end=None): watermark past ann_date (T1.8)
         all_raw = fstore.get_financial_raw()
@@ -227,7 +225,7 @@ class TestFundamentalStoreCoverage:
         etf_divs = fstore.get_dividend(clock=clock, etf=True)
         assert stock_divs.height == 1
         assert etf_divs.height == 1
-        assert etf_divs["div_cash"][0] == pytest.approx(0.08)
+        assert etf_divs["cash_div_per_unit"][0] == pytest.approx(0.08)
 
 
 class TestCapitalStoreCoverage:
@@ -242,38 +240,38 @@ class TestCapitalStoreCoverage:
         clock = QueryClock.post_close(d1)
 
         stub_frames: dict[str, pl.DataFrame] = {
-            "equity_daily_basic": pl.DataFrame(
+            "eq_valuation_daily": pl.DataFrame(
                 {"instrument_id": [1], "trade_date": [d1], "pe": [12.0]}
             ),
-            "equity_cyq_perf": pl.DataFrame(
-                {"instrument_id": [1], "trade_date": [d1], "winner_rate": [55.0]}
+            "eq_chip_dist_daily": pl.DataFrame(
+                {"instrument_id": [1], "trade_date": [d1], "winner_rate": [0.55]}
             ),
-            "index_weights": pl.DataFrame(
+            "idx_constituent_weights_monthly": pl.DataFrame(
                 {
                     "index_code": ["000300.SH", "000905.SH"],
                     "instrument_id": [1, 2],
                     "obs_date": [d1, d1],
-                    "weight": [5.0, 2.0],
+                    "weight": [0.05, 0.02],
                 }
             ),
-            "index_valuation": pl.DataFrame(
+            "idx_valuation_daily": pl.DataFrame(
                 {
                     "index_code": ["000300.SH", "000905.SH"],
                     "trade_date": [d1, d1],
                     "pe": [11.5, 22.0],
                 }
             ),
-            "smart_share_float": pl.DataFrame(
-                {"instrument_id": [1], "ann_date": [d1], "float_share": [1000.0]}
+            "corp_share_unlock_events": pl.DataFrame(
+                {"instrument_id": [1], "ann_date": [d1], "unlock_shares": [1000.0]}
             ),
-            "smart_repurchase": pl.DataFrame(
+            "corp_repurchase_events": pl.DataFrame(
                 {"instrument_id": [1], "ann_date": [d1], "amount": [50000.0]}
             ),
-            "smart_holder_number": pl.DataFrame(
-                {"instrument_id": [1], "ann_date": [d1], "holder_num": [12000]}
+            "corp_holder_count_events": pl.DataFrame(
+                {"instrument_id": [1], "ann_date": [d1], "holder_count": [12000]}
             ),
-            "smart_holder_trade": pl.DataFrame(
-                {"instrument_id": [1], "ann_date": [d1], "change_vol": [5000.0]}
+            "corp_insider_trade_events": pl.DataFrame(
+                {"instrument_id": [1], "ann_date": [d1], "change_shares": [5000.0]}
             ),
         }
         stub_lake = _StubLakeQuery(stub_frames)
@@ -289,7 +287,7 @@ class TestCapitalStoreCoverage:
         # Commit watermark so clock resolves from watermark
         store.commit_lake_write(
             LakeCommitRecord(
-                dataset_key="equity_daily_basic",
+                dataset_key="eq_valuation_daily",
                 partition_key="2025",
                 wave="w1",
                 latest_business_date=d1,
@@ -305,13 +303,14 @@ class TestCapitalStoreCoverage:
         assert cstore.get_pledge_ratio(clock=clock).is_empty()
 
         # Pledge-only -> empty margin; margin-only -> empty pledge
-        stub_frames["smart_pledge_margin"] = pl.DataFrame(
-            {"instrument_id": [1], "trade_date": [d1], "record_type": ["pledge"]}
+        stub_frames["corp_equity_pledge_weekly"] = pl.DataFrame(
+            {"instrument_id": [1], "trade_date": [d1], "pledge_ratio": [0.1]}
         )
         assert cstore.get_margin_trading(clock=clock).is_empty()
 
-        stub_frames["smart_pledge_margin"] = pl.DataFrame(
-            {"instrument_id": [1], "trade_date": [d1], "record_type": ["margin"]}
+        del stub_frames["corp_equity_pledge_weekly"]
+        stub_frames["eq_margin_daily"] = pl.DataFrame(
+            {"instrument_id": [1], "trade_date": [d1], "margin_buy_balance": [1e8]}
         )
         assert cstore.get_pledge_ratio(clock=clock).is_empty()
 
@@ -345,7 +344,7 @@ class TestMarketServiceCoverage:
         clock = QueryClock.post_close(d1)
 
         stub_frames: dict[str, pl.DataFrame] = {
-            "etf_daily": pl.DataFrame(
+            "etf_bars_nav_daily": pl.DataFrame(
                 {
                     "instrument_id": [10, 11],
                     "trade_date": [d1, d1],
@@ -354,14 +353,14 @@ class TestMarketServiceCoverage:
                     "low": [3.4, 3.9],
                     "close": [3.55, 4.05],
                     "pre_close": [3.5, 4.0],
-                    "fund_adj": [1.2, 1.0],
+                    "adj_factor": [1.2, 1.0],
                     "unit_nav": [3.54, None],
                     "accum_nav": [4.10, None],
                     "nav_as_of_date": [d1, None],
                     "nav_available_date": [d1, None],
                     "nav_premium_rate": [0.002, None],
                     "lagged_premium_rate": [0.001, None],
-                    "fund_share": [1e8, None],
+                    "fund_shares": [1e8, None],
                     "share_as_of_date": [d1, None],
                     "share_change_1d": [1e6, None],
                     "est_net_flow_cny": [3.5e6, None],
@@ -373,34 +372,34 @@ class TestMarketServiceCoverage:
                     "nav_available_date": pl.Date,
                     "nav_premium_rate": pl.Float64,
                     "lagged_premium_rate": pl.Float64,
-                    "fund_share": pl.Float64,
+                    "fund_shares": pl.Float64,
                     "share_as_of_date": pl.Date,
                     "share_change_1d": pl.Float64,
                     "est_net_flow_cny": pl.Float64,
                 },
             ),
-            "index_daily": pl.DataFrame(
+            "idx_bars_daily": pl.DataFrame(
                 {
                     "index_code": ["000300.SH", "000905.SH"],
                     "trade_date": [d1, d1],
                     "close": [3800.0, 5600.0],
                 }
             ),
-            "index_futures_basis": pl.DataFrame(
+            "fut_index_basis_daily": pl.DataFrame(
                 {
                     "symbol": ["IF", "IC"],
                     "trade_date": [d1, d1],
                     "basis": [-10.0, -25.0],
                 }
             ),
-            "macro_fx_commodity": pl.DataFrame(
+            "mkt_fx_commodity_bars_daily": pl.DataFrame(
                 {
                     "symbol": ["USDCNY", "XAUUSD"],
                     "trade_date": [d1, d1],
                     "close": [7.2, 2400.0],
                 }
             ),
-            "smart_limit_list": pl.DataFrame(
+            "eq_limit_hit_daily": pl.DataFrame(
                 {
                     "instrument_id": [1],
                     "trade_date": [d1],
@@ -425,7 +424,7 @@ class TestMarketServiceCoverage:
         # Clock resolution from watermark
         store.commit_lake_write(
             LakeCommitRecord(
-                dataset_key="smart_limit_list",
+                dataset_key="eq_limit_hit_daily",
                 partition_key="2025",
                 wave="w1",
                 latest_business_date=d1,
@@ -447,7 +446,7 @@ class TestMarketServiceCoverage:
         assert share_df["instrument_id"][0] == 10
 
         # Empty ETF bars -> empty NAV and share projections
-        stub_frames["etf_daily"] = pl.DataFrame()
+        stub_frames["etf_bars_nav_daily"] = pl.DataFrame()
         assert svc.get_etf_nav(clock=clock).is_empty()
         assert svc.get_fund_share(clock=clock).is_empty()
 
@@ -697,16 +696,16 @@ class TestMetadataServiceCoverage:
             ]
         )
 
-        # With LakeQueryService stub: ST from equity_daily + empty equity_daily fallback
+        # With LakeQueryService stub: ST from eq_bars_daily + empty bars fallback
         stub_frames: dict[str, pl.DataFrame] = {
-            "equity_daily": pl.DataFrame(
+            "eq_bars_daily": pl.DataFrame(
                 {
                     "instrument_id": [1_000_001, 1_000_001, 1_000_002],
                     "trade_date": [date(2025, 5, 5), d1, d1],
                     "is_st": [False, True, False],
                 }
             ),
-            "ref_industry_member": pl.DataFrame(),
+            "ref_industry_membership_intervals": pl.DataFrame(),
         }
         lake_svc = MetadataService(
             control_store=store,
@@ -716,7 +715,7 @@ class TestMetadataServiceCoverage:
             [1_000_001, 1_000_002], clock=clock
         ) == {1_000_001: True, 1_000_002: False}
 
-        stub_frames["equity_daily"] = pl.DataFrame()
+        stub_frames["eq_bars_daily"] = pl.DataFrame()
         assert lake_svc.instrument.get_st_status_batch(
             [1_000_001, 1_000_002], clock=clock
         ) == {1_000_001: False, 1_000_002: True}
@@ -725,7 +724,7 @@ class TestMetadataServiceCoverage:
         assert lake_svc.instrument.find_industries().is_empty()
         store.commit_lake_write(
             LakeCommitRecord(
-                dataset_key="ref_industry_member",
+                dataset_key="ref_industry_membership_intervals",
                 partition_key="all",
                 wave="w1",
                 latest_business_date=d1,
@@ -735,8 +734,8 @@ class TestMetadataServiceCoverage:
         )
         assert lake_svc.instrument.find_industries().is_empty()
 
-        # L1/L2/L3 column variants in ref_industry_member
-        stub_frames["ref_industry_member"] = pl.DataFrame(
+        # L1/L2/L3 column variants in ref_industry_membership_intervals
+        stub_frames["ref_industry_membership_intervals"] = pl.DataFrame(
             {
                 "industry_l1_code": ["801780"],
                 "industry_l1_name": ["银行"],
@@ -756,7 +755,7 @@ class TestMetadataServiceCoverage:
             "industry_id"
         ].to_list() == ["857821"]
 
-        stub_frames["ref_industry_member"] = pl.DataFrame(
+        stub_frames["ref_industry_membership_intervals"] = pl.DataFrame(
             {"industry_code": ["801010"], "industry_name": ["农林牧渔"]}
         )
         assert lake_svc.instrument.find_industries(clock=clock)[

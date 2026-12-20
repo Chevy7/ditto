@@ -123,10 +123,10 @@ def test_st_fallback_tier2_bak_basic_when_stock_st_empty(tmp_path: Path) -> None
         control_store=store,
         trade_dates=[day],
     )
-    by_code = {r["ts_code"]: r for r in frame.to_dicts()}
+    by_code = {r["ticker"]: r for r in frame.to_dicts()}
     assert by_code["600001.SH"]["is_st"] is True
     assert by_code["600002.SH"]["is_st"] is False
-    anomalies = store.list_dq_anomalies(dataset_key="equity_daily")
+    anomalies = store.list_dq_anomalies(dataset_key="eq_bars_daily")
     assert any(a.rule_code == "STOCK_ST_FALLBACK_ACTIVATED" for a in anomalies)
 
 
@@ -274,7 +274,7 @@ def test_l1_strict_cast_and_enum_domain_guards() -> None:
         {
             "instrument_id": [1],
             "trade_date": [date(2026, 7, 9)],
-            "ts_code": ["600001.SH"],
+            "ticker": ["600001.SH"],
             "board": ["main"],
             "open": [10.0],
             "high": [11.0],
@@ -298,37 +298,37 @@ def test_l1_strict_cast_and_enum_domain_guards() -> None:
         }
     )
     with pytest.raises(ValueError, match="strict cast"):
-        validate_and_align_frame("equity_daily", dirty_numeric)
+        validate_and_align_frame("eq_bars_daily", dirty_numeric)
 
     chinese_board = dirty_numeric.with_columns(
         pl.lit(10.5).alias("close"),
         pl.lit("主板").alias("board"),
     )
     with pytest.raises(ValueError, match="board"):
-        validate_and_align_frame("equity_daily", chinese_board)
+        validate_and_align_frame("eq_bars_daily", chinese_board)
 
     bad_stmt = pl.DataFrame(
         {
             "instrument_id": [1],
-            "ts_code": ["600001.SH"],
-            "end_date": [date(2026, 3, 31)],
-            "f_ann_date": [date(2026, 4, 28)],
+            "ticker": ["600001.SH"],
+            "period_end_date": [date(2026, 3, 31)],
+            "first_ann_date": [date(2026, 4, 28)],
             "ann_date": [date(2026, 4, 28)],
             "statement_type": ["balancesheet"],
             "report_type": [1],
             "update_flag": [0],
             "total_revenue": [1e9],
-            "operate_profit": [1e8],
-            "n_income": [1e8],
+            "operating_profit": [1e8],
+            "net_profit_parent": [1e8],
             "basic_eps": [1.0],
             "total_assets": [1e10],
-            "total_liab": [5e9],
-            "total_hldr_eqy_exc_min_int": [5e9],
-            "n_cashflow_act": [2e8],
+            "total_liabilities": [5e9],
+            "parent_equity": [5e9],
+            "operating_cash_flow": [2e8],
         }
     )
     with pytest.raises(ValueError, match="statement_type"):
-        validate_and_align_frame("equity_financial_raw", bad_stmt)
+        validate_and_align_frame("fin_statements_pit", bad_stmt)
 
 
 def test_unrestricted_ipo_excluded_from_limit_coverage_and_st_uncovered_records_l3(
@@ -395,8 +395,8 @@ def test_unrestricted_ipo_excluded_from_limit_coverage_and_st_uncovered_records_
         control_store=store,
         trade_dates=[day],
     )
-    by_code = {r["ts_code"]: r for r in frame.to_dicts()}
+    by_code = {r["ticker"]: r for r in frame.to_dicts()}
     assert by_code["600999.SH"]["limit_rule"] == "unrestricted"
     assert by_code["600999.SH"]["up_limit"] is None
-    anomalies = store.list_dq_anomalies(dataset_key="equity_daily")
+    anomalies = store.list_dq_anomalies(dataset_key="eq_bars_daily")
     assert any(a.rule_code == "ST_SOURCE_UNCOVERED" for a in anomalies)

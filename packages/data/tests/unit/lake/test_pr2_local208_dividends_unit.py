@@ -73,7 +73,7 @@ def test_d1_10_column_pk_preserves_stage_and_multi_row_same_ex_date_events(
     tmp_path: Path,
 ) -> None:
     """D1: 10-col PK keeps stage rows + multi-row same-(ann_date, ex_date) intact."""
-    spec = LAKE_DATASET_SPECS["ref_dividend"]
+    spec = LAKE_DATASET_SPECS["corp_dividend_events"]
     assert spec.date_column == "imp_ann_date"
     # local-214 D2.5: 3 Float64 PK columns replaced with deterministic terms_hash.
     assert len(spec.primary_key_columns) == 8
@@ -86,7 +86,7 @@ def test_d1_10_column_pk_preserves_stage_and_multi_row_same_ex_date_events(
     df = pl.DataFrame(
         {
             "instrument_id": [1, 1, 1, 1],
-            "ts_code": ["601088.SH"] * 4,
+            "ticker": ["601088.SH"] * 4,
             "ann_date": [
                 date(2017, 3, 18),
                 date(2017, 7, 3),
@@ -100,7 +100,7 @@ def test_d1_10_column_pk_preserves_stage_and_multi_row_same_ex_date_events(
                 date(2017, 7, 3),
             ],
             "ex_date": [date(2017, 7, 7)] * 4,
-            "end_date": [
+            "period_end_date": [
                 date(2016, 12, 31),
                 date(2016, 12, 31),
                 date(2016, 12, 31),
@@ -109,16 +109,21 @@ def test_d1_10_column_pk_preserves_stage_and_multi_row_same_ex_date_events(
             "base_date": [date(2016, 12, 31)] * 4,
             "record_date": [date(2017, 7, 6)] * 4,
             "pay_date": [date(2017, 7, 7)] * 4,
-            "cash_div_tax": [0.46, 0.46, 2.51, 2.97],
-            "stk_div": [0.0, 0.0, 0.0, 0.0],
-            "div_proc": ["预案", "实施", "实施", "实施"],
+            "cash_div_per_share_pretax": [0.46, 0.46, 2.51, 2.97],
+            "stock_div_per_share": [0.0, 0.0, 0.0, 0.0],
+            "stage": ["预案", "实施", "实施", "实施"],
         }
     )
-    receipt = writer.write_partition("ref_dividend", df, partition_key="all")
+    receipt = writer.write_partition("corp_dividend_events", df, partition_key="all")
     assert receipt.row_count == 4
-    stored = reader.read_partition("ref_dividend", "all")
+    stored = reader.read_partition("corp_dividend_events", "all")
     assert stored.height == 4
-    assert sorted(stored["cash_div_tax"].to_list()) == [0.46, 0.46, 2.51, 2.97]
+    assert sorted(stored["cash_div_per_share_pretax"].to_list()) == [
+        0.46,
+        0.46,
+        2.51,
+        2.97,
+    ]
 
 
 @pytest.mark.unit
@@ -165,21 +170,21 @@ def test_d2_resolution_covers_all_19_non_t1_taxonomy_cases_and_upstream_errors(
             rows.append(
                 {
                     "instrument_id": idx,
-                    "ts_code": ts_code,
+                    "ticker": ts_code,
                     "ann_date": _parse_d8(kv["ann"]) or (ex_d - timedelta(days=10)),
                     "imp_ann_date": _parse_d8(kv["imp"]) or (ex_d - timedelta(days=5)),
                     "ex_date": ex_d,
-                    "end_date": _parse_d8(kv["end"]),
+                    "period_end_date": _parse_d8(kv["end"]),
                     "record_date": ex_d - timedelta(days=1),
                     "pay_date": ex_d,
-                    "cash_div_tax": float(kv["cash"]),
-                    "stk_div": float(kv["stk"]),
-                    "div_proc": "实施",
+                    "cash_div_per_share_pretax": float(kv["cash"]),
+                    "stock_div_per_share": float(kv["stk"]),
+                    "stage": "实施",
                 }
             )
 
     res = resolve_implemented_dividends(pl.DataFrame(rows))
-    by_key = {(row["ts_code"], row["ex_date"]): row for row in res.frame.to_dicts()}
+    by_key = {(row["ticker"], row["ex_date"]): row for row in res.frame.to_dicts()}
     conflict_keys = {(c.ts_code, c.ex_date) for c in res.unresolved_conflicts}
 
     # Every one of the 19 groups is either cleanly resolved (1 row) or explicitly
@@ -193,7 +198,9 @@ def test_d2_resolution_covers_all_19_non_t1_taxonomy_cases_and_upstream_errors(
             assert key in conflict_keys
         else:
             assert key in by_key, f"Missing resolved event for {key}"
-            assert by_key[key]["cash_div_tax"] == pytest.approx(exp_val, abs=1e-4)
+            assert by_key[key]["cash_div_per_share_pretax"] == pytest.approx(
+                exp_val, abs=1e-4
+            )
 
     # Verify the 3 upstream errors: Ninebot CDR (4 dates / 10), Baofeng 2021-05-20,
     # and DeRUCCI 001323.SZ 2025-06-09 (inject_missing with PIT cutoff).
@@ -207,32 +214,33 @@ def test_d2_resolution_covers_all_19_non_t1_taxonomy_cases_and_upstream_errors(
         [
             {
                 "instrument_id": 9001,
-                "ts_code": "689009.SH",
+                "ticker": "689009.SH",
                 "ann_date": ex_d - timedelta(days=5),
                 "imp_ann_date": ex_d - timedelta(days=5),
                 "ex_date": ex_d,
-                "cash_div_tax": raw_val,
-                "stk_div": 0.0,
-                "div_proc": "实施",
+                "cash_div_per_share_pretax": raw_val,
+                "stock_div_per_share": 0.0,
+                "stage": "实施",
             }
             for ex_d, raw_val, _ in ninebot_expected
         ]
         + [
             {
                 "instrument_id": 9002,
-                "ts_code": "600989.SH",
+                "ticker": "600989.SH",
                 "ann_date": date(2021, 5, 13),
                 "imp_ann_date": date(2021, 5, 13),
                 "ex_date": date(2021, 5, 20),
-                "cash_div_tax": 0.32091,
-                "stk_div": 0.0,
-                "div_proc": "实施",
+                "cash_div_per_share_pretax": 0.32091,
+                "stock_div_per_share": 0.0,
+                "stage": "实施",
             }
         ]
     )
     nb_res = resolve_implemented_dividends(ninebot_df)
     nb_map = {
-        (r["ts_code"], r["ex_date"]): r["cash_div_tax"] for r in nb_res.frame.to_dicts()
+        (r["ticker"], r["ex_date"]): r["cash_div_per_share_pretax"]
+        for r in nb_res.frame.to_dicts()
     }
     for ex_d, _, exp_cdr in ninebot_expected:
         assert nb_map[("689009.SH", ex_d)] == pytest.approx(exp_cdr, abs=1e-6)
@@ -256,7 +264,9 @@ def test_d2_resolution_covers_all_19_non_t1_taxonomy_cases_and_upstream_errors(
         instrument_ids=[1323],
     )
     assert after_ann.frame.height == 1
-    assert after_ann.frame["cash_div_tax"].to_list() == [pytest.approx(1.0)]
+    assert after_ann.frame["cash_div_per_share_pretax"].to_list() == [
+        pytest.approx(1.0)
+    ]
     assert after_ann.frame["resolution_source"].to_list() == ["ruling_injected"]
 
 
@@ -276,18 +286,18 @@ def test_d8_21_stk_div_rulings_and_unruled_conflict_fail_closed() -> None:
     assert len(d8_override) == 14
     assert len(d8_exclude) == 7
 
-    # Unruled ambiguous same-end_date different-amount rows MUST fail closed (Rule 4).
+    # Unruled ambiguous same-period different-amount rows MUST fail closed (Rule 4).
     ambiguous = pl.DataFrame(
         {
             "instrument_id": [55, 55],
-            "ts_code": ["600999.SH", "600999.SH"],
+            "ticker": ["600999.SH", "600999.SH"],
             "ann_date": [date(2026, 6, 1), date(2026, 6, 1)],
             "imp_ann_date": [date(2026, 6, 2), date(2026, 6, 2)],
             "ex_date": [date(2026, 6, 10), date(2026, 6, 10)],
-            "end_date": [date(2025, 12, 31), date(2025, 12, 31)],
-            "cash_div_tax": [0.50, 0.80],
-            "stk_div": [0.0, 0.0],
-            "div_proc": ["实施", "实施"],
+            "period_end_date": [date(2025, 12, 31), date(2025, 12, 31)],
+            "cash_div_per_share_pretax": [0.50, 0.80],
+            "stock_div_per_share": [0.0, 0.0],
+            "stage": ["实施", "实施"],
         }
     )
     res = resolve_implemented_dividends(ambiguous)
@@ -295,13 +305,13 @@ def test_d8_21_stk_div_rulings_and_unruled_conflict_fail_closed() -> None:
     assert len(res.unresolved_conflicts) == 1
     assert res.unresolved_conflicts[0].ts_code == "600999.SH"
 
-    # Unruled distinct non-null end_date rows (e.g. annual + Q1) sum cleanly (Rule 3).
+    # Unruled distinct non-null period rows (e.g. annual + Q1) sum cleanly (Rule 3).
     distinct_periods = ambiguous.with_columns(
-        pl.Series("end_date", [date(2025, 12, 31), date(2026, 3, 31)])
+        pl.Series("period_end_date", [date(2025, 12, 31), date(2026, 3, 31)])
     )
     summed = resolve_implemented_dividends(distinct_periods)
     assert summed.frame.height == 1
-    assert summed.frame["cash_div_tax"].to_list() == [pytest.approx(1.30)]
+    assert summed.frame["cash_div_per_share_pretax"].to_list() == [pytest.approx(1.30)]
     assert summed.frame["resolution_source"].to_list() == ["sum_distinct_periods"]
 
 
@@ -310,7 +320,7 @@ def test_d8_21_stk_div_rulings_and_unruled_conflict_fail_closed() -> None:
 def test_d3_pit_uses_imp_ann_date_not_proposal_ann_date_and_hides_stage_rows(
     tmp_path: Path,
 ) -> None:
-    """D3 future-sentinel: ref_dividend is invisible until imp_ann_date."""
+    """D3 future-sentinel: corp_dividend_events is invisible until imp_ann_date."""
     store = StateControlStore(tmp_path / "state")
     _seed_calendar(store, date(2026, 3, 1), date(2026, 6, 30))
     _seed_stock(store, 1, "600519.SH")
@@ -324,19 +334,19 @@ def test_d3_pit_uses_imp_ann_date_not_proposal_ann_date_and_hides_stage_rows(
     )
 
     writer.write_partition(
-        "ref_dividend",
+        "corp_dividend_events",
         pl.DataFrame(
             {
                 "instrument_id": [1, 1],
-                "ts_code": ["600519.SH", "600519.SH"],
+                "ticker": ["600519.SH", "600519.SH"],
                 "ann_date": [date(2026, 4, 1), date(2026, 4, 1)],
                 "imp_ann_date": [None, date(2026, 5, 11)],
                 "ex_date": [date(2026, 5, 20), date(2026, 5, 20)],
                 "record_date": [date(2026, 5, 19), date(2026, 5, 19)],
                 "pay_date": [date(2026, 5, 20), date(2026, 5, 20)],
-                "cash_div_tax": [10.0, 10.0],
-                "stk_div": [0.0, 0.0],
-                "div_proc": ["预案", "实施"],
+                "cash_div_per_share_pretax": [10.0, 10.0],
+                "stock_div_per_share": [0.0, 0.0],
+                "stage": ["预案", "实施"],
             }
         ),
         partition_key="all",
@@ -344,21 +354,23 @@ def test_d3_pit_uses_imp_ann_date_not_proposal_ann_date_and_hides_stage_rows(
 
     # After proposal ann_date (Apr 1) but BEFORE imp_ann_date (May 11): ZERO rows!
     assert query_svc.query(
-        "ref_dividend", clock=QueryClock.post_close(date(2026, 4, 15))
+        "corp_dividend_events", clock=QueryClock.post_close(date(2026, 4, 15))
     ).is_empty()
     assert query_svc.query(
-        "ref_dividend", clock=QueryClock.pre_open(date(2026, 5, 11))
+        "corp_dividend_events", clock=QueryClock.pre_open(date(2026, 5, 11))
     ).is_empty()
 
     # On POST_CLOSE(imp_ann_date = May 11): still hidden (T1.8 PRE_OPEN next day)!
     assert query_svc.query(
-        "ref_dividend", clock=QueryClock.post_close(date(2026, 5, 11))
+        "corp_dividend_events", clock=QueryClock.post_close(date(2026, 5, 11))
     ).is_empty()
 
     # On PRE_OPEN(May 12): only implemented row visible!
-    vis = query_svc.query("ref_dividend", clock=QueryClock.pre_open(date(2026, 5, 12)))
+    vis = query_svc.query(
+        "corp_dividend_events", clock=QueryClock.pre_open(date(2026, 5, 12))
+    )
     assert vis.height == 1
-    assert vis["div_proc"].to_list() == ["实施"]
+    assert vis["stage"].to_list() == ["实施"]
 
     # Raw inspection query preserves stage rows and annotates them for UI/human view.
     raw = annotate_raw_dividends(
@@ -382,36 +394,36 @@ def test_d4a_replace_window_eliminates_rescheduled_ghost_dividend(
     initial = pl.DataFrame(
         {
             "instrument_id": [1, 1],
-            "ts_code": ["000001.SZ", "000001.SZ"],
+            "ticker": ["000001.SZ", "000001.SZ"],
             "ann_date": [date(2025, 4, 1), date(2026, 4, 1)],
             "imp_ann_date": [date(2025, 5, 10), date(2026, 5, 12)],
             "ex_date": [date(2025, 5, 20), date(2026, 5, 20)],
             "record_date": [date(2025, 5, 19), date(2026, 5, 19)],
             "pay_date": [date(2025, 5, 20), date(2026, 5, 20)],
-            "cash_div_tax": [0.5, 0.8],
-            "stk_div": [0.0, 0.0],
-            "div_proc": ["实施", "实施"],
+            "cash_div_per_share_pretax": [0.5, 0.8],
+            "stock_div_per_share": [0.0, 0.0],
+            "stage": ["实施", "实施"],
         }
     )
-    writer.write_partition("ref_dividend", initial, partition_key="all")
+    writer.write_partition("corp_dividend_events", initial, partition_key="all")
 
     # Upstream reschedules ex_date from 2026-05-20 to 2026-05-25 inside rolling window.
     rescheduled = pl.DataFrame(
         {
             "instrument_id": [1],
-            "ts_code": ["000001.SZ"],
+            "ticker": ["000001.SZ"],
             "ann_date": [date(2026, 4, 1)],
             "imp_ann_date": [date(2026, 5, 12)],
             "ex_date": [date(2026, 5, 25)],
             "record_date": [date(2026, 5, 24)],
             "pay_date": [date(2026, 5, 25)],
-            "cash_div_tax": [0.8],
-            "stk_div": [0.0],
-            "div_proc": ["实施"],
+            "cash_div_per_share_pretax": [0.8],
+            "stock_div_per_share": [0.0],
+            "stage": ["实施"],
         }
     )
     writer.write_partition(
-        "ref_dividend",
+        "corp_dividend_events",
         rescheduled,
         partition_key="all",
         options=LakeWriteOptions(
@@ -419,7 +431,7 @@ def test_d4a_replace_window_eliminates_rescheduled_ghost_dividend(
         ),
     )
 
-    stored = reader.read_partition("ref_dividend", "all").sort("ex_date")
+    stored = reader.read_partition("corp_dividend_events", "all").sort("ex_date")
     # 2025 historical row preserved; old 2026-05-20 ghost removed; 2026-05-25 stored!
     assert stored["ex_date"].to_list() == [date(2025, 5, 20), date(2026, 5, 25)]
 
@@ -482,10 +494,10 @@ def test_d6_eltdx_fetch_capital_changes_and_reconciliation_dq_anomalies(
     )
     primary = pl.DataFrame(
         {
-            "ts_code": ["600519.SH", exempt_code, "000001.SZ"],
+            "ticker": ["600519.SH", exempt_code, "000001.SZ"],
             "ex_date": [date(2026, 6, 20), exempt_date, date(2026, 6, 20)],
-            "cash_div_tax": [25.0, 0.50, 0.50],
-            "div_proc": ["实施", "实施", "实施"],
+            "cash_div_per_share_pretax": [25.0, 0.50, 0.50],
+            "stage": ["实施", "实施", "实施"],
         }
     )
     tdx_records = (
@@ -524,7 +536,7 @@ def test_d6_eltdx_fetch_capital_changes_and_reconciliation_dq_anomalies(
         ("000001.SZ", "cash_mismatch"),
         ("000002.SZ", "missing_in_tushare"),
     }
-    anomalies = store.list_dq_anomalies(dataset_key="ref_dividend", limit=20)
+    anomalies = store.list_dq_anomalies(dataset_key="corp_dividend_events", limit=20)
     assert len(anomalies) == 2
     assert {a.rule_code for a in anomalies} == {"DIVIDEND_ELTDX_RECONCILE_DIFF"}
 
@@ -582,23 +594,23 @@ def test_correctness_writer_upgrades_legacy_12_col_ref_dividend_parquet(
     writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
     reader = LakePartitionReader(lake_root=lake_root)
 
-    # Write a legacy pre-PR-2 12-column ref_dividend parquet directly to disk.
-    target = lake_root / "reference" / "dividend.parquet"
+    # Write a legacy pre-PR-2 12-column corp_dividend_events parquet directly to disk.
+    target = lake_root / "corp" / "dividend_events.parquet"
     target.parent.mkdir(parents=True, exist_ok=True)
     legacy = pl.DataFrame(
         {
             "instrument_id": [1],
-            "ts_code": ["000001.SZ"],
+            "ticker": ["000001.SZ"],
             "ann_date": [date(2025, 4, 1)],
             "ex_date": [date(2025, 5, 20)],
             "record_date": [date(2025, 5, 19)],
             "pay_date": [date(2025, 5, 20)],
-            "cash_div_tax": [0.5],
-            "stk_div": [0.0],
-            "stk_bo_rate": [0.0],
-            "stk_co_rate": [0.0],
+            "cash_div_per_share_pretax": [0.5],
+            "stock_div_per_share": [0.0],
+            "bonus_share_ratio": [0.0],
+            "transfer_share_ratio": [0.0],
             "share_listing_date": [None],
-            "div_proc": ["实施"],
+            "stage": ["实施"],
         },
         schema_overrides={"share_listing_date": pl.Date},
     )
@@ -607,20 +619,20 @@ def test_correctness_writer_upgrades_legacy_12_col_ref_dividend_parquet(
     incoming = pl.DataFrame(
         {
             "instrument_id": [1],
-            "ts_code": ["000001.SZ"],
+            "ticker": ["000001.SZ"],
             "ann_date": [date(2026, 4, 1)],
             "imp_ann_date": [date(2026, 5, 10)],
             "ex_date": [date(2026, 5, 20)],
             "record_date": [date(2026, 5, 19)],
             "pay_date": [date(2026, 5, 20)],
-            "cash_div_tax": [0.8],
-            "stk_div": [0.0],
-            "div_proc": ["实施"],
+            "cash_div_per_share_pretax": [0.8],
+            "stock_div_per_share": [0.0],
+            "stage": ["实施"],
         }
     )
     # Merge + replace_window must succeed without ColumnNotFoundError on drift.
     r1 = writer.write_partition(
-        "ref_dividend",
+        "corp_dividend_events",
         incoming,
         partition_key="all",
         options=LakeWriteOptions(
@@ -629,12 +641,12 @@ def test_correctness_writer_upgrades_legacy_12_col_ref_dividend_parquet(
         ),
     )
     assert r1.row_count == 2
-    assert reader.read_partition("ref_dividend", "all").height == 2
+    assert reader.read_partition("corp_dividend_events", "all").height == 2
 
     # Full overwrite (merge_existing=False) against legacy parquet also succeeds!
     legacy.write_parquet(target)
     r2 = writer.write_partition(
-        "ref_dividend", incoming, partition_key="all", merge_existing=False
+        "corp_dividend_events", incoming, partition_key="all", merge_existing=False
     )
     assert r2.row_count == 1
 
@@ -658,14 +670,14 @@ def test_spec_v1_nonholder_migration_pure_transfer_fail_closed_and_lifecycle_rec
     pure_transfer = pl.DataFrame(
         {
             "instrument_id": [77, 77],
-            "ts_code": ["600888.SH", "600888.SH"],
+            "ticker": ["600888.SH", "600888.SH"],
             "ann_date": [date(2026, 5, 1), date(2026, 5, 2)],
             "imp_ann_date": [date(2026, 5, 10), date(2026, 5, 10)],
             "ex_date": [date(2026, 5, 20), date(2026, 5, 20)],
-            "end_date": [date(2025, 12, 31), date(2026, 3, 31)],
-            "cash_div_tax": [0.0, 0.0],
-            "stk_div": [0.5, 1.0],
-            "div_proc": ["实施", "实施"],
+            "period_end_date": [date(2025, 12, 31), date(2026, 3, 31)],
+            "cash_div_per_share_pretax": [0.0, 0.0],
+            "stock_div_per_share": [0.5, 1.0],
+            "stage": ["实施", "实施"],
         }
     )
     pt_res = resolve_implemented_dividends(pure_transfer)
@@ -678,10 +690,10 @@ def test_spec_v1_nonholder_migration_pure_transfer_fail_closed_and_lifecycle_rec
     primary = pl.DataFrame(
         {
             "instrument_id": [1],
-            "ts_code": ["001267.SZ"],
+            "ticker": ["001267.SZ"],
             "ex_date": [date(2022, 5, 10)],
-            "cash_div_tax": [0.5],
-            "div_proc": ["实施"],
+            "cash_div_per_share_pretax": [0.5],
+            "stage": ["实施"],
         }
     )
     tdx = (
@@ -724,10 +736,10 @@ def test_query_raw_dividends_edge_cases_and_dividend_helpers(
     assert _as_float("nan") == 0.0
     assert _as_date("20260515") == date(2026, 5, 15)
     assert _as_date("2026-99-99") is None
-    assert _has_special_dividend_shape([{"div_proc": "特别分红实施"}]) is True
+    assert _has_special_dividend_shape([{"stage": "特别分红实施"}]) is True
     assert (
         _has_special_dividend_shape(
-            [{"div_proc": "实施", "end_date": "20260510", "ann_date": "20260510"}]
+            [{"stage": "实施", "period_end_date": "20260510", "ann_date": "20260510"}]
         )
         is True
     )
@@ -747,20 +759,20 @@ def test_query_raw_dividends_edge_cases_and_dividend_helpers(
 
     clock = QueryClock.post_close(date(2026, 5, 11))
 
-    # Empty ref_dividend returns empty frame.
+    # Empty corp_dividend_events returns empty frame.
     assert _svc().query_raw_dividends(clock=clock).is_empty()
 
     # Legacy 12-col parquet without imp_ann_date falls back to ann_date.
-    target = lake_root / "reference" / "dividend.parquet"
+    target = lake_root / "corp" / "dividend_events.parquet"
     target.parent.mkdir(parents=True, exist_ok=True)
     pl.DataFrame(
         {
             "instrument_id": [1],
-            "ts_code": ["600519.SH"],
+            "ticker": ["600519.SH"],
             "ann_date": [date(2026, 5, 12)],
             "ex_date": [date(2026, 5, 20)],
-            "cash_div_tax": [1.0],
-            "div_proc": ["实施"],
+            "cash_div_per_share_pretax": [1.0],
+            "stage": ["实施"],
         }
     ).write_parquet(target)
     svc_legacy = _svc()
@@ -783,12 +795,12 @@ def test_query_raw_dividends_edge_cases_and_dividend_helpers(
     pl.DataFrame(
         {
             "instrument_id": [1],
-            "ts_code": ["600519.SH"],
+            "ticker": ["600519.SH"],
             "ann_date": pl.Series([None], dtype=pl.Date),
             "imp_ann_date": pl.Series([None], dtype=pl.Date),
             "ex_date": [date(2026, 5, 20)],
-            "cash_div_tax": [1.0],
-            "div_proc": ["实施"],
+            "cash_div_per_share_pretax": [1.0],
+            "stage": ["实施"],
         }
     ).write_parquet(target)
     assert _svc().query_raw_dividends(clock=clock).is_empty()

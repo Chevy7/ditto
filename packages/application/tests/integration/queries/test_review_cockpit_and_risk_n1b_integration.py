@@ -164,7 +164,7 @@ def _eq_row(iid: int, ts_code: str, d: date, close: float) -> dict[str, object]:
     return {
         "instrument_id": iid,
         "trade_date": d,
-        "ts_code": ts_code,
+        "ticker": ts_code,
         "board": "main",
         "open": close,
         "high": close * 1.02,
@@ -300,12 +300,12 @@ def _setup_stores(
     )
     writer = LakePartitionWriter(lake_root=lake_root, control_store=control)
     for yr, rows in eq_rows_by_year.items():
-        writer.write_partition("equity_daily", pl.DataFrame(rows), partition_key=yr)
-    writer.write_partition("ref_industry_member", pl.DataFrame(ind_rows))
+        writer.write_partition("eq_bars_daily", pl.DataFrame(rows), partition_key=yr)
+    writer.write_partition("ref_industry_membership_intervals", pl.DataFrame(ind_rows))
     if index_weight_rows_by_year:
         for yr, rows in index_weight_rows_by_year.items():
             writer.write_partition(
-                "index_weights", pl.DataFrame(rows), partition_key=yr
+                "idx_constituent_weights_monthly", pl.DataFrame(rows), partition_key=yr
             )
     reader = LakePartitionReader(lake_root=lake_root)
     cache = LakeHotCache(reader=reader, control_store=control)
@@ -331,7 +331,7 @@ def test_review_comparability_guard_blocks_all_silent_fallbacks(
     ind_rows = [
         {
             "instrument_id": 1,
-            "ts_code": "000001.SZ",
+            "ticker": "000001.SZ",
             "industry_code": "SW_BANK",
             "industry_name": "银行",
             "effective_from": date(2015, 1, 1),
@@ -339,7 +339,7 @@ def test_review_comparability_guard_blocks_all_silent_fallbacks(
         },
         {
             "instrument_id": 2,
-            "ts_code": "600519.SH",
+            "ticker": "600519.SH",
             "industry_code": "SW_ELEC",
             "industry_name": "电子",
             "effective_from": date(2015, 1, 1),
@@ -512,7 +512,7 @@ def test_review_rebalancing_model_8_step_waterfall_and_veto_counterfactual_pit(
     ind_rows = [
         {
             "instrument_id": 1,
-            "ts_code": "000001.SZ",
+            "ticker": "000001.SZ",
             "industry_code": "SW_BANK",
             "industry_name": "银行",
             "effective_from": date(2015, 1, 1),
@@ -520,7 +520,7 @@ def test_review_rebalancing_model_8_step_waterfall_and_veto_counterfactual_pit(
         },
         {
             "instrument_id": 2,
-            "ts_code": "600519.SH",
+            "ticker": "600519.SH",
             "industry_code": "SW_ELEC",
             "industry_name": "电子",
             "effective_from": date(2015, 1, 1),
@@ -758,7 +758,7 @@ def _seed_cross_year_brinson_data(
     ind_rows = [
         {
             "instrument_id": 1,
-            "ts_code": "000001.SZ",
+            "ticker": "000001.SZ",
             "industry_code": "SW_BANK",
             "industry_name": "银行",
             "effective_from": date(2015, 1, 1),
@@ -766,7 +766,7 @@ def _seed_cross_year_brinson_data(
         },
         {
             "instrument_id": 2,
-            "ts_code": "600519.SH",
+            "ticker": "600519.SH",
             "industry_code": "SW_ELEC",
             "industry_name": "电子",
             "effective_from": date(2015, 1, 1),
@@ -774,7 +774,7 @@ def _seed_cross_year_brinson_data(
         },
         {
             "instrument_id": 2,
-            "ts_code": "600519.SH",
+            "ticker": "600519.SH",
             "industry_code": "SW_FOOD",
             "industry_name": "食品饮料",
             "effective_from": d_26_08,
@@ -782,7 +782,7 @@ def _seed_cross_year_brinson_data(
         },
         {
             "instrument_id": 2,
-            "ts_code": "600519.SH",
+            "ticker": "600519.SH",
             "industry_code": "SW_FUTURE",
             "industry_name": "未来行业哨兵",
             "effective_from": d_26_12,
@@ -793,28 +793,28 @@ def _seed_cross_year_brinson_data(
         {
             "index_code": "000300.SH",
             "instrument_id": 1,
-            "ts_code": "000001.SZ",
+            "ticker": "000001.SZ",
             "obs_date": d_25_31,
             "weight": 0.70,
         },
         {
             "index_code": "000300.SH",
             "instrument_id": 2,
-            "ts_code": "600519.SH",
+            "ticker": "600519.SH",
             "obs_date": d_25_31,
             "weight": 0.30,
         },
         {
             "index_code": "000905.SH",
             "instrument_id": 1,
-            "ts_code": "000001.SZ",
+            "ticker": "000001.SZ",
             "obs_date": d_25_31,
             "weight": 0.20,
         },
         {
             "index_code": "000905.SH",
             "instrument_id": 2,
-            "ts_code": "600519.SH",
+            "ticker": "600519.SH",
             "obs_date": d_25_31,
             "weight": 0.80,
         },
@@ -823,14 +823,14 @@ def _seed_cross_year_brinson_data(
         {
             "index_code": "000300.SH",
             "instrument_id": 1,
-            "ts_code": "000001.SZ",
+            "ticker": "000001.SZ",
             "obs_date": d_26_06,
             "weight": 0.60,
         },
         {
             "index_code": "000300.SH",
             "instrument_id": 2,
-            "ts_code": "600519.SH",
+            "ticker": "600519.SH",
             "obs_date": d_26_06,
             "weight": 0.40,
         },
@@ -958,21 +958,21 @@ def test_review_brinson_pit_index_weights_cross_year_carino_and_fallback(
 
         # 3. PIT future-sentinel: obs_date=Jan 9 (visible on Jan 12 > Jan 9)
         writer.write_partition(
-            "index_weights",
+            "idx_constituent_weights_monthly",
             pl.DataFrame(
                 [
                     *iw_2026,
                     {
                         "index_code": "000300.SH",
                         "instrument_id": 1,
-                        "ts_code": "000001.SZ",
+                        "ticker": "000001.SZ",
                         "obs_date": d_26_09,
                         "weight": 0.01,
                     },
                     {
                         "index_code": "000300.SH",
                         "instrument_id": 2,
-                        "ts_code": "600519.SH",
+                        "ticker": "600519.SH",
                         "obs_date": d_26_09,
                         "weight": 0.99,
                     },
@@ -1089,7 +1089,7 @@ def test_portfolio_risk_4_states_realized_vs_simulated_and_factor_sample(
     ind_rows = [
         {
             "instrument_id": 1,
-            "ts_code": "000001.SZ",
+            "ticker": "000001.SZ",
             "industry_code": "SW_BANK",
             "industry_name": "银行",
             "effective_from": date(2015, 1, 1),

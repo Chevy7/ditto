@@ -147,11 +147,11 @@ def _seed_workspace(tmp_path: Path):
 
     # Seed PIT-visible & future-sentinel corporate events in Lake v2.
     writer.write_partition(
-        "ref_dividend",
+        "corp_dividend_events",
         pl.DataFrame(
             {
                 "instrument_id": [603501, 688981, 688981],
-                "ts_code": ["603501.SH", "688981.SH", "688981.SH"],
+                "ticker": ["603501.SH", "688981.SH", "688981.SH"],
                 "ann_date": [
                     date(2026, 12, 14),
                     date(2026, 12, 14),
@@ -173,28 +173,28 @@ def _seed_workspace(tmp_path: Path):
                     date(2026, 12, 21),
                     date(2026, 12, 22),
                 ],
-                "cash_div_tax": [
+                "cash_div_per_share_pretax": [
                     0.50,
                     1.25,
                     99.99,
                 ],  # 3rd row is future sentinel (ann=12-18)!
-                "stk_div": [0.0, 0.0, 0.0],
-                "div_proc": ["实施", "实施", "实施"],
+                "stock_div_per_share": [0.0, 0.0, 0.0],
+                "stage": ["实施", "实施", "实施"],
             }
         ),
         partition_key="all",
         source="tushare",
     )
     writer.write_partition(
-        "smart_share_float",
+        "corp_share_unlock_events",
         pl.DataFrame(
             {
                 "instrument_id": [688981],
-                "ts_code": ["688981.SH"],
+                "ticker": ["688981.SH"],
                 "ann_date": [date(2026, 12, 14)],
-                "float_date": [date(2026, 12, 21)],
-                "float_share": [10_000_000.0],
-                "float_ratio": [0.045],
+                "unlock_date": [date(2026, 12, 21)],
+                "unlock_shares": [10_000_000.0],
+                "unlock_share_ratio": [0.045],
                 "holder_name": ["Strategic Fund"],
                 "share_type": ["首发原股东限售股份"],
             }
@@ -1196,7 +1196,7 @@ def test_blind_replay_supports_etf_daily_and_prefers_5m_intraday_bars(
         etf_df = pl.DataFrame(
             {
                 "instrument_id": [510300] * n_etf,
-                "ts_code": ["510300.SH"] * n_etf,
+                "ticker": ["510300.SH"] * n_etf,
                 "trade_date": etf_days,
                 "etf_category": ["broad_index"] * n_etf,
                 "open": [4.0 + i * 0.05 for i in range(n_etf)],
@@ -1206,7 +1206,7 @@ def test_blind_replay_supports_etf_daily_and_prefers_5m_intraday_bars(
                 "pre_close": [4.0 + max(i - 1, 0) * 0.05 for i in range(n_etf)],
                 "volume": [100_000.0] * n_etf,
                 "amount": [405_000.0] * n_etf,
-                "fund_adj": [1.0] * n_etf,
+                "adj_factor": [1.0] * n_etf,
                 "adj_status": ["OK"] * n_etf,
                 "unit_nav": [4.05 + i * 0.05 for i in range(n_etf)],
                 "accum_nav": [4.05 + i * 0.05 for i in range(n_etf)],
@@ -1214,18 +1214,17 @@ def test_blind_replay_supports_etf_daily_and_prefers_5m_intraday_bars(
                 "nav_available_date": etf_days,
                 "nav_premium_rate": [0.0] * n_etf,
                 "lagged_premium_rate": [0.0] * n_etf,
-                "fund_share": [1_000_000.0] * n_etf,
+                "fund_shares": [1_000_000.0] * n_etf,
                 "share_as_of_date": etf_days,
                 "share_change_1d": [0.0] * n_etf,
                 "est_net_flow_cny": [0.0] * n_etf,
                 "settlement_cycle": [1] * n_etf,
-                "limit_pct": [0.10] * n_etf,
-                "knowledge_date": etf_days,
+                "price_limit_rate": [0.10] * n_etf,
                 "source": ["test"] * n_etf,
             }
         )
         writer.write_partition(
-            "etf_daily",
+            "etf_bars_nav_daily",
             etf_df,
             partition_key="2026",
             source="test",

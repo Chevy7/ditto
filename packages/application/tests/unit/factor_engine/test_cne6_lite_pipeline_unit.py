@@ -219,7 +219,7 @@ def test_factor_lab_cne6_lite_neutralization_pit_future_sentinel(
                 "pre_close": prev_idx,
                 "volume": 1e9,
                 "amount": 1e11,
-                "pct_change": idx_px / prev_idx - 1.0,
+                "change_rate": idx_px / prev_idx - 1.0,
             }
         )
 
@@ -232,7 +232,7 @@ def test_factor_lab_cne6_lite_neutralization_pit_future_sentinel(
             eq_rows.append(
                 {
                     "instrument_id": i,
-                    "ts_code": f"6000{i:02d}.SH",
+                    "ticker": f"6000{i:02d}.SH",
                     "board": "main",
                     "trade_date": d,
                     "open": pre,
@@ -258,26 +258,26 @@ def test_factor_lab_cne6_lite_neutralization_pit_future_sentinel(
             basic_rows.append(
                 {
                     "instrument_id": i,
-                    "ts_code": f"6000{i:02d}.SH",
+                    "ticker": f"6000{i:02d}.SH",
                     "trade_date": d,
                     "pe": 10.0 + i,
                     "pe_ttm": 10.0 + i,
                     "pb": 1.2 + 0.2 * i,
                     "ps": 2.0,
                     "ps_ttm": 2.0,
-                    "dv_ratio": 0.02,
-                    "dv_ttm": 0.02,
-                    "total_mv": 6_000_000_000.0 * i,
-                    "circ_mv": 5_000_000_000.0 * i,
-                    "free_share": 500_000_000.0,
-                    "turnover_rate_f": 0.01 + 0.002 * i,
+                    "dividend_yield": 0.02,
+                    "dividend_yield_ttm": 0.02,
+                    "total_market_cap": 6_000_000_000.0 * i,
+                    "float_market_cap": 5_000_000_000.0 * i,
+                    "free_float_shares": 500_000_000.0,
+                    "free_float_turnover_rate": 0.01 + 0.002 * i,
                     "volume_ratio": 1.0,
                 }
             )
         ind_rows.append(
             {
                 "instrument_id": i,
-                "ts_code": f"6000{i:02d}.SH",
+                "ticker": f"6000{i:02d}.SH",
                 "industry_code": "SW_A" if i <= 8 else "SW_B",
                 "industry_name": "银行" if i <= 8 else "电子",
                 "effective_from": date(2020, 1, 1),
@@ -285,12 +285,14 @@ def test_factor_lab_cne6_lite_neutralization_pit_future_sentinel(
             }
         )
 
-    writer.write_partition("equity_daily", pl.DataFrame(eq_rows), partition_key="2024")
+    writer.write_partition("eq_bars_daily", pl.DataFrame(eq_rows), partition_key="2024")
     writer.write_partition(
-        "equity_daily_basic", pl.DataFrame(basic_rows), partition_key="2024"
+        "eq_valuation_daily", pl.DataFrame(basic_rows), partition_key="2024"
     )
-    writer.write_partition("ref_industry_member", pl.DataFrame(ind_rows))
-    writer.write_partition("index_daily", pl.DataFrame(idx_rows), partition_key="2024")
+    writer.write_partition("ref_industry_membership_intervals", pl.DataFrame(ind_rows))
+    writer.write_partition(
+        "idx_bars_daily", pl.DataFrame(idx_rows), partition_key="2024"
+    )
 
     cutoff = days[69]
     start_d = days[30]
@@ -317,7 +319,7 @@ def test_factor_lab_cne6_lite_neutralization_pit_future_sentinel(
         .otherwise(pl.col("close"))
         .alias("close")
     )
-    writer.write_partition("equity_daily", poisoned_eq_df, partition_key="2024")
+    writer.write_partition("eq_bars_daily", poisoned_eq_df, partition_key="2024")
     out_after = svc.evaluate(req)
     assert out_after.diagnostics.mean_rank_ic == pytest.approx(
         out_before.diagnostics.mean_rank_ic, abs=1e-12

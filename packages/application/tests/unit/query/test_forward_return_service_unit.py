@@ -44,7 +44,7 @@ def _seed_market(
     )
     closes_1 = [10.0, 20.0, 22.0, 44.0, 110.0, 121.0, 242.0]
     closes_2 = [10.0, 20.0, 22.0, 44.0, 110.0, 121.0, 242.0]
-    adj_col = "fund_adj" if asset_class == "etf" else "adj_factor"
+    adj_col = "adj_factor"
     adj_vals = [1.0, 1.0, 2.0, 2.0, 2.0, 2.0, 2.0] if split_on_day2 else [1.0] * 7
     bars = pl.DataFrame(
         {

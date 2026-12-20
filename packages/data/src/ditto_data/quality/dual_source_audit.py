@@ -113,7 +113,7 @@ class AdjResidualAuditOptions:
     """Configuration knobs for adjustment-factor residual auditing."""
 
     lookback_days: int = _DEFAULT_LOOKBACK_DAYS
-    datasets: tuple[str, ...] = ("equity_daily", "etf_daily")
+    datasets: tuple[str, ...] = ("eq_bars_daily", "etf_bars_nav_daily")
     adj_jump_tol: float = _ADJ_JUMP_TOL
     residual_tol: float = _RESIDUAL_TOL
 
@@ -168,7 +168,7 @@ def _load_recent_bars(
             )
             or selected
         )
-    cols = ["instrument_id", "ts_code", "trade_date", "close", adj_col]
+    cols = ["instrument_id", "ticker", "trade_date", "close", adj_col]
     frame = lake_reader.read_dataset(dataset_key, partition_keys=selected, columns=cols)
     if frame.is_empty():
         return frame
@@ -191,16 +191,20 @@ def _load_dividend_ratios_map(
     dataset_key: str,
 ) -> dict[tuple[int, date], tuple[float, float]]:
     """Return ``{(instrument_id, ex_date): (cash_per_share, stock_ratio)}``."""
-    div_key = "ref_dividend" if dataset_key == "equity_daily" else "etf_dividend"
+    div_key = (
+        "corp_dividend_events"
+        if dataset_key == "eq_bars_daily"
+        else "etf_dividend_events"
+    )
     if "all" not in lake_reader.list_partitions(div_key):
         return {}
     div_df = lake_reader.read_partition(div_key, "all")
     if div_df.is_empty() or not {"instrument_id", "ex_date"}.issubset(div_df.columns):
         return {}
-    if div_key == "etf_dividend":
+    if div_key == "etf_dividend_events":
         div_df = filter_implemented_etf_dividends(div_df)
-    elif "div_proc" in div_df.columns:
-        div_df = div_df.filter(pl.col("div_proc").cast(pl.String) == "实施")
+    elif "stage" in div_df.columns:
+        div_df = div_df.filter(pl.col("stage").cast(pl.String) == "实施")
 
     out: dict[tuple[int, date], tuple[float, float]] = {}
     for row in div_df.iter_rows(named=True):
@@ -208,11 +212,11 @@ def _load_dividend_ratios_map(
         ex_d = row.get("ex_date")
         if not isinstance(iid, int) or not isinstance(ex_d, date):
             continue
-        if div_key == "ref_dividend":
-            cash = float(row.get("cash_div_tax") or 0.0)
-            stk = float(row.get("stk_div") or 0.0)
+        if div_key == "corp_dividend_events":
+            cash = float(row.get("cash_div_per_share_pretax") or 0.0)
+            stk = float(row.get("stock_div_per_share") or 0.0)
         else:
-            cash = float(row.get("div_cash") or 0.0)
+            cash = float(row.get("cash_div_per_unit") or 0.0)
             stk = 0.0
         prev_cash, prev_stk = out.get((iid, ex_d), (0.0, 0.0))
         out[(iid, ex_d)] = (prev_cash + cash, prev_stk + stk)
@@ -226,7 +230,7 @@ def _detect_dataset_residuals(
     target_date: date | None,
     opts: AdjResidualAuditOptions,
 ) -> list[tuple[str, int, str, date, float, float, float]]:
-    adj_col = "adj_factor" if dataset_key == "equity_daily" else "fund_adj"
+    adj_col = "adj_factor"
     bars = _load_recent_bars(
         lake_reader,
         dataset_key,
@@ -271,7 +275,7 @@ def _detect_dataset_residuals(
     suspects: list[tuple[str, int, str, date, float, float, float]] = []
     for row in ordered.iter_rows(named=True):
         iid = int(row["instrument_id"])
-        ts_code = str(row["ts_code"])
+        ticker = str(row["ticker"])
         td = row["trade_date"]
         if not isinstance(td, date):
             continue
@@ -284,7 +288,7 @@ def _detect_dataset_residuals(
         r_div = prev_close * (1.0 + stk_div) / denom
         residual = abs(r_adj - r_div)
         if residual > opts.residual_tol:
-            suspects.append((dataset_key, iid, ts_code, td, r_adj, r_div, residual))
+            suspects.append((dataset_key, iid, ticker, td, r_adj, r_div, residual))
     return suspects
 
 
@@ -307,7 +311,7 @@ def _classify_xdxr_match(
         if rec.category in _CAT_SPLIT_CONSOLIDATION:
             label = (
                 "ETF_SHARE_CONVERSION"
-                if dataset_key == "etf_daily"
+                if dataset_key == "etf_bars_nav_daily"
                 else "SHARE_SPLIT_OR_CONSOLIDATION"
             )
             return label, rec.category
@@ -332,7 +336,7 @@ def _verify_refetched_adj_jump(
     residual_tol: float,
 ) -> tuple[bool, str]:
     """Verify whether freshly refetched adj_factor resolves the unexplained jump."""
-    adj_col = "adj_factor" if dataset_key == "equity_daily" else "fund_adj"
+    adj_col = "adj_factor"
     if (
         refetched_df.is_empty()
         or "trade_date" not in refetched_df.columns
@@ -381,7 +385,7 @@ def audit_adj_factor_residuals_with_eltdx(
     """
     opts = options or AdjResidualAuditOptions()
     valid_datasets = tuple(
-        ds for ds in opts.datasets if ds in {"equity_daily", "etf_daily"}
+        ds for ds in opts.datasets if ds in {"eq_bars_daily", "etf_bars_nav_daily"}
     )
     all_suspects: list[tuple[str, int, str, date, float, float, float]] = []
     for ds in valid_datasets:
@@ -446,7 +450,7 @@ def audit_adj_factor_residuals_with_eltdx(
 
         refetch_fn = (
             equity_refetch_instrument
-            if ds == "equity_daily"
+            if ds == "eq_bars_daily"
             else etf_refetch_instrument
         )
         did_refetch = False

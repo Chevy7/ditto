@@ -149,7 +149,7 @@ def _global_index_display_metrics(
         close = row.get("close")
         if close is None:
             continue
-        pct = row.get("pct_change")
+        pct = row.get("change_rate")
         trend: Literal["rising", "falling", "unknown"]
         if pct is None:
             trend = "unknown"
@@ -221,18 +221,18 @@ class PublishedMarketContextSource:
                 adj=AdjType.NONE,
             )
             index_df = self._lake_market.query_dataset(
-                "index_daily",
+                "idx_bars_daily",
                 clock=clock,
                 start=shift_date_clamped(day, -60),
                 end=day,
             )
             cn_macro_df = self._lake_market.query_dataset(
-                "macro_cn_macro",
+                "macro_cn_indicators_pit",
                 clock=clock,
                 end=day,
             )
             fred_df = self._lake_market.query_dataset(
-                "macro_us_fred",
+                "macro_us_indicators_pit",
                 clock=clock,
                 end=day,
             )
@@ -241,9 +241,9 @@ class PublishedMarketContextSource:
                 f"market context lake query failed closed: {exc}"
             ) from exc
 
-        equity_ref = self._lake_market.version_id("equity_daily")
-        index_ref = self._lake_market.version_id("index_daily")
-        fred_ref = self._lake_market.version_id("macro_us_fred")
+        equity_ref = self._lake_market.version_id("eq_bars_daily")
+        index_ref = self._lake_market.version_id("idx_bars_daily")
+        fred_ref = self._lake_market.version_id("macro_us_indicators_pit")
 
         breadth = _breadth(equity_df)
         advancing: int | None = None

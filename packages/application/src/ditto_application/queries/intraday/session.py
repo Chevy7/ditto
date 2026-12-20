@@ -174,9 +174,9 @@ class LakeAdjFactorReader:
         """Read positive adjustment factors on ``[start_date, end_date]`` read-only."""
         meta = self._store.get_instrument(instrument_id)
         dataset = (
-            "etf_daily"
+            "etf_bars_nav_daily"
             if meta is not None and meta.asset_class == "etf"
-            else "equity_daily"
+            else "eq_bars_daily"
         )
         try:
             frame = self._lake.query(
@@ -190,11 +190,7 @@ class LakeAdjFactorReader:
             return {}
         if frame.is_empty():
             return {}
-        factor_col = (
-            "adj_factor"
-            if "adj_factor" in frame.columns
-            else ("fund_adj" if "fund_adj" in frame.columns else None)
-        )
+        factor_col = "adj_factor" if "adj_factor" in frame.columns else None
         if factor_col is None or "trade_date" not in frame.columns:
             return {}
         out: dict[date, float] = {}
@@ -213,8 +209,8 @@ class LakeAdjFactorReader:
 
 def _dataset_for_meta(meta: InstrumentMasterRow | None) -> str:
     if meta is not None and meta.asset_class == "etf":
-        return "etf_daily"
-    return "equity_daily"
+        return "etf_bars_nav_daily"
+    return "eq_bars_daily"
 
 
 def read_daily_reference_metrics(
@@ -226,7 +222,7 @@ def read_daily_reference_metrics(
     lookback_calendar_days: int = 50,
 ) -> DailyReferenceMetrics:
     """Read PIT-safe ``PRE_OPEN(as_of_date)`` prev OHLC, ATR_20, and ADV_20 (shares)."""
-    dataset = "etf_daily" if asset_class == "etf" else "equity_daily"
+    dataset = "etf_bars_nav_daily" if asset_class == "etf" else "eq_bars_daily"
     start = as_of_date - timedelta(days=lookback_calendar_days)
     try:
         frame = lake_query.query(
@@ -309,7 +305,7 @@ def read_day_ohlc_from_lake(
     trade_date: date,
 ) -> tuple[float | None, float | None, float | None, float | None, float | None]:
     """Return ``(pre_close, open, high, low, close)`` for ``trade_date`` from lake."""
-    dataset = "etf_daily" if asset_class == "etf" else "equity_daily"
+    dataset = "etf_bars_nav_daily" if asset_class == "etf" else "eq_bars_daily"
     try:
         frame = lake_query.query(
             dataset,

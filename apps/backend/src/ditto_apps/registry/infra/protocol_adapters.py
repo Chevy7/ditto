@@ -121,7 +121,7 @@ class LakeFinancialReconcileContext:
                 return pl.DataFrame()
             iids = resolved
         frame = self._lake.query(
-            "equity_financial_raw",
+            "fin_statements_pit",
             clock=clock,
             instrument_ids=iids,
         )

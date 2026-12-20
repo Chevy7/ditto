@@ -410,7 +410,7 @@ export const instrumentsHandlers: RequestHandler[] = [
 						? [
 								{
 									anomaly_id: 901,
-									dataset_key: "equity_daily",
+									dataset_key: "eq_bars_daily",
 									trade_date: "2026-12-09",
 									severity: "L2_QUARANTINE_ROW",
 									rule_code: "ADJ_FACTOR_UNEXPLAINED_JUMP",

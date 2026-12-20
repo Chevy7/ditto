@@ -32,6 +32,7 @@ from ditto_features.derived_types import (
     DerivedSpec,
     MaterializationProfile,
 )
+from ditto_features.expression.aliases import normalize_dsl_column_name
 from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
@@ -225,17 +226,17 @@ def _bar_price_limits(
     """
     Exchange limit prices for one lake bar.
 
-    ``equity_daily`` stores ``up_limit``/``down_limit``. ``etf_daily`` only stores
-    ``pre_close`` and ``limit_pct``, so its limits come from the shared
-    ``etf_price_limits`` rule; a missing ratio falls back to the 10% main board
-    ETF default instead of switching interception off.
+    ``eq_bars_daily`` stores ``up_limit``/``down_limit``. ``etf_bars_nav_daily``
+    only stores ``pre_close`` and ``price_limit_rate``, so its limits come from
+    the shared ``etf_price_limits`` rule; a missing ratio falls back to the 10%
+    main board ETF default instead of switching interception off.
     """
-    if dataset == "equity_daily":
+    if dataset == "eq_bars_daily":
         return _limit_number(row.get("up_limit")), _limit_number(row.get("down_limit"))
     pre_close = _limit_number(row.get("pre_close"))
     if pre_close is None:
         return None, None
-    return etf_price_limits(pre_close, row.get("limit_pct"))
+    return etf_price_limits(pre_close, row.get("price_limit_rate"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -1055,7 +1056,7 @@ class Wave2EodSignalAutomation:
         start_d = as_of_date - timedelta(days=int(lookback_days * 1.8) + 10)
         clock = QueryClock.post_close(as_of_date)
         frames: list[pl.DataFrame] = []
-        for dataset in ("equity_daily", "etf_daily"):
+        for dataset in ("eq_bars_daily", "etf_bars_nav_daily"):
             df = self._lake_query.query(
                 dataset,
                 clock=clock,
@@ -1105,7 +1106,7 @@ class Wave2EodSignalAutomation:
         """Load strictly PIT-visible close price on or before ``signal_date``."""
         clock = QueryClock.post_close(signal_date)
         start = signal_date - timedelta(days=15)
-        for dataset in ("etf_daily", "equity_daily"):
+        for dataset in ("etf_bars_nav_daily", "eq_bars_daily"):
             df = self._lake_query.query(
                 dataset,
                 clock=clock,
@@ -1771,7 +1772,7 @@ class Wave2EodSignalAutomation:
                     decision_at=decision_at,
                     execution_at=execution_at,
                     market=PaperMarketSnapshotInput(
-                        dataset_id="etf_daily" if is_etf else "equity_daily",
+                        dataset_id="etf_bars_nav_daily" if is_etf else "eq_bars_daily",
                         source="lake_v2",
                         source_snapshot_id=f"lake-v2:{trade_date.isoformat()}",
                         observed_at=execution_at,
@@ -1828,7 +1829,7 @@ class Wave2EodSignalAutomation:
     ) -> tuple[float, ...] | None:
         try:
             idx_df = self._lake_query.query(
-                "index_daily",
+                "idx_bars_daily",
                 clock=QueryClock.post_close(signal_date),
                 start_date=signal_date - timedelta(days=int(window * 2) + 30),
                 end_date=signal_date,
@@ -1871,7 +1872,7 @@ class Wave2EodSignalAutomation:
         clock = QueryClock.post_close(trade_date)
         bars: dict[int, _ExecBar] = {}
         without_limits: list[int] = []
-        for dataset in ("equity_daily", "etf_daily"):
+        for dataset in ("eq_bars_daily", "etf_bars_nav_daily"):
             df = self._lake_query.query(
                 dataset,
                 clock=clock,
@@ -1998,7 +1999,7 @@ def _load_daily_closes_by_date(
     if not instrument_ids:
         return prices_by_date
     clock = QueryClock.post_close(end_date)
-    for ds in ("equity_daily", "etf_daily"):
+    for ds in ("eq_bars_daily", "etf_bars_nav_daily"):
         try:
             df = lake_query.query(
                 ds,
@@ -2107,7 +2108,7 @@ def _load_peak_and_latest_closes(
     peak_by_iid: dict[int, float] = {}
     latest_by_iid: dict[int, float] = {}
     clock = QueryClock.post_close(signal_date)
-    for ds in ("equity_daily", "etf_daily"):
+    for ds in ("eq_bars_daily", "etf_bars_nav_daily"):
         try:
             hist_df = lake_query.query(
                 ds,
@@ -2121,7 +2122,7 @@ def _load_peak_and_latest_closes(
             continue
         if hist_df.is_empty() or "close" not in hist_df.columns:
             continue
-        adj_col = "adj_factor" if ds == "equity_daily" else "fund_adj"
+        adj_col = "adj_factor"
         if adj_col in hist_df.columns:
             px_expr = (
                 pl.when(
@@ -2834,9 +2835,9 @@ def _resolve_signal_lookback_and_deps(
         spec.universe.min_market_cap is not None
         or spec.universe.max_market_cap is not None
     ):
-        deps_list.append("eq.total_mv")
+        deps_list.append("eq.total_market_cap")
     for rule in spec.alpha.filter_rules:
-        col = rule.column.strip()
+        col = normalize_dsl_column_name(rule.column.strip())
         if col.startswith(("eq.", "fin.", "etf.", "macro.")):
             deps_list.append(col)
     return lookback, tuple(dict.fromkeys(deps_list))

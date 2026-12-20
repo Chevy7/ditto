@@ -93,7 +93,7 @@ class RuntimeDerivedInputProvider:
         if sessions.is_empty():
             msg = f"close factor date is not an open session: {trade_date}"
             raise AppProcessError(msg)
-        asset_class = "etf" if dataset_key == "etf_daily" else "stock"
+        asset_class = "etf" if dataset_key == "etf_bars_nav_daily" else "stock"
         active_ids = sorted(
             row.instrument_id
             for row in self._lake_market.control_store.list_instruments(
@@ -131,7 +131,9 @@ class RuntimeDerivedInputProvider:
         if market and etf:
             raise AppProcessError("cannot mix stock and ETF base dependencies")
         primary_asset: str = "etf" if etf else "stock"
-        primary_dataset = "etf_daily" if primary_asset == "etf" else "equity_daily"
+        primary_dataset = (
+            "etf_bars_nav_daily" if primary_asset == "etf" else "eq_bars_daily"
+        )
         clock = QueryClock.post_close(end)
 
         data_version_id, dataset_key = self._resolve_input_version(
@@ -364,7 +366,7 @@ class RuntimeDerivedInputProvider:
                 adj=adj,
             )
             return self._with_availability(frame), self._lake_market.version_id(
-                "equity_daily"
+                "eq_bars_daily"
             )
         if catalog_dataset_id == "etf_daily":
             return self._load_etf_daily_contract(
@@ -384,18 +386,22 @@ class RuntimeDerivedInputProvider:
             )
         if catalog_dataset_id == "valuation_metrics":
             raw = self._lake_market.query_dataset(
-                "equity_daily_basic",
+                "eq_valuation_daily",
                 clock=clock,
                 start=start,
                 end=end,
                 instrument_ids=instrument_ids or None,
             )
-            if not raw.is_empty() and "free_share" in raw.columns:
+            if (
+                not raw.is_empty()
+                and "free_share" in raw.columns
+                and "free_float_shares" not in raw.columns
+            ):
                 raw = raw.with_columns(pl.col("free_share").alias("free_float_shares"))
             calendar = self._lake_market.calendar(start, end)
             shifted = _previous_session_free_float(raw, calendar)
             return self._with_availability(shifted), self._lake_market.version_id(
-                "equity_daily_basic"
+                "eq_valuation_daily"
             )
         frame = self._lake_market.query_dataset(
             catalog_dataset_id,
@@ -418,15 +424,13 @@ class RuntimeDerivedInputProvider:
         adj: AdjType,
     ) -> tuple[pl.DataFrame, str]:
         frame = self._lake_market.query_dataset(
-            "etf_daily",
+            "etf_bars_nav_daily",
             clock=clock,
             start=start,
             end=end,
             instrument_ids=instrument_ids or None,
         )
         if not frame.is_empty() and adj != AdjType.NONE:
-            if "fund_adj" in frame.columns and "adj_factor" not in frame.columns:
-                frame = frame.with_columns(pl.col("fund_adj").alias("adj_factor"))
             frame = apply_lake_adjustment(frame, adj=adj, asof=clock.as_of_date)
         if not frame.is_empty() and "pct_change" not in frame.columns:
             valid_pre_close = pl.col("pre_close").is_not_null() & (
@@ -438,7 +442,9 @@ class RuntimeDerivedInputProvider:
                 .otherwise(None)
                 .alias("pct_change")
             )
-        return self._with_availability(frame), self._lake_market.version_id("etf_daily")
+        return self._with_availability(frame), self._lake_market.version_id(
+            "etf_bars_nav_daily"
+        )
 
     def _load_stock_status_contract(
         self,
@@ -450,7 +456,7 @@ class RuntimeDerivedInputProvider:
         instrument_ids: list[int],
     ) -> tuple[pl.DataFrame, str]:
         frame = self._lake_market.query_dataset(
-            "equity_daily",
+            "eq_bars_daily",
             clock=clock,
             start=start,
             end=end,
@@ -472,7 +478,7 @@ class RuntimeDerivedInputProvider:
             if extras:
                 frame = frame.with_columns(extras)
         return self._with_availability(frame), self._lake_market.version_id(
-            "equity_daily"
+            "eq_bars_daily"
         )
 
     @staticmethod

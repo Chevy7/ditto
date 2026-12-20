@@ -37,14 +37,14 @@ type ContextStatus = Literal["ready", "degraded", "blocked"]
 type ImpactDirection = Literal["supportive", "pressuring", "neutral"]
 
 _LAKE_CONTEXT_DATASETS: tuple[str, ...] = (
-    "equity_daily",
-    "index_daily",
-    "macro_cn_macro",
-    "macro_us_fred",
+    "eq_bars_daily",
+    "idx_bars_daily",
+    "macro_cn_indicators_pit",
+    "macro_us_indicators_pit",
 )
 _LAKE_CONTEXT_WINDOW_DAYS: dict[str, int] = {
-    "equity_daily": 14,
-    "index_daily": 60,
+    "eq_bars_daily": 14,
+    "idx_bars_daily": 60,
 }
 _UNUSABLE_WATERMARK_STATUSES: frozenset[str] = frozenset(
     {"failed", "pending", "optional_skip", "empty_suspect"}
@@ -264,7 +264,7 @@ def _dataset_from_token(token: str) -> str:
         parts = token.split(":")
         if len(parts) >= _LAKE_TOKEN_MIN_PARTS and parts[1]:
             return parts[1]
-    return "equity_daily"
+    return "eq_bars_daily"
 
 
 class MarketContextFacade:

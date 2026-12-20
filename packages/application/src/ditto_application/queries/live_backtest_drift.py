@@ -72,11 +72,10 @@ _HALT_LIMIT_KEYWORDS: Final[tuple[str, ...]] = (
 )
 _DRIFT_DATASETS: Final[frozenset[str]] = frozenset(
     {
-        "equity_daily",
-        "etf_daily",
-        "equity_adj_factor",
-        "equity_daily_basic",
-        "index_daily",
+        "eq_bars_daily",
+        "etf_bars_nav_daily",
+        "eq_valuation_daily",
+        "idx_bars_daily",
     }
 )
 
@@ -411,15 +410,13 @@ class LiveBacktestDriftQueryService:
     ) -> tuple[AppDataRevisionLogInput, ...]:
         relevant_datasets = frozenset(
             {
-                "equity_daily",
-                "equity_adj_factor",
-                "equity_daily_basic",
-                "equity_financial_raw",
-                "equity_financial_ttm",
-                "etf_daily",
-                "etf_adj_factor",
-                "etf_dividend",
-                "index_daily",
+                "eq_bars_daily",
+                "eq_valuation_daily",
+                "fin_statements_pit",
+                "fin_metrics_ttm",
+                "etf_bars_nav_daily",
+                "etf_dividend_events",
+                "idx_bars_daily",
             }
         )
         touched_tokens: set[str] = set()
@@ -519,7 +516,7 @@ class LiveBacktestDriftQueryService:
 
         resolved_end = end_date
         if resolved_end is None:
-            wm = self._control_store.get_watermark("equity_daily")
+            wm = self._control_store.get_watermark("eq_bars_daily")
             wm_date = wm.latest_business_date if wm is not None else None
             candidates = list(all_dates)
             if wm_date is not None:
@@ -877,7 +874,7 @@ class LiveBacktestDriftQueryService:
         clock = QueryClock.post_close(end_date)
         prices: dict[tuple[date, int], float] = {}
         halts: set[tuple[date, int]] = set()
-        for dataset in ("equity_daily", "etf_daily"):
+        for dataset in ("eq_bars_daily", "etf_bars_nav_daily"):
             df = self._lake_query.query(
                 dataset,
                 clock=clock,

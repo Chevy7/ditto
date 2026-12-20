@@ -73,7 +73,7 @@ def test_panel_builder_fails_closed_missing_adj_and_resolves_cn_bond_10y(
         {
             "instrument_id": [101, 101],
             "trade_date": [d1, d2],
-            "ts_code": ["000001.SZ", "000001.SZ"],
+            "ticker": ["000001.SZ", "000001.SZ"],
             "board": ["main", "main"],
             "open": [10.0, 11.0],
             "high": [10.5, 10.6],
@@ -96,7 +96,7 @@ def test_panel_builder_fails_closed_missing_adj_and_resolves_cn_bond_10y(
             "source": ["tushare", "fuyao_fallback"],
         }
     )
-    writer.write_partition("equity_daily", eq_df, partition_key="2025")
+    writer.write_partition("eq_bars_daily", eq_df, partition_key="2025")
 
     cn_macro = pl.DataFrame(
         {
@@ -110,7 +110,7 @@ def test_panel_builder_fails_closed_missing_adj_and_resolves_cn_bond_10y(
             "source": ["eastmoney"],
         }
     )
-    writer.write_partition("macro_cn_macro", cn_macro, partition_key="all")
+    writer.write_partition("macro_cn_indicators_pit", cn_macro, partition_key="all")
 
     idx_val = pl.DataFrame(
         {
@@ -119,14 +119,12 @@ def test_panel_builder_fails_closed_missing_adj_and_resolves_cn_bond_10y(
             "pe": [12.5, 12.5],
             "pe_ttm": [12.5, 12.5],  # earnings yield = 0.08
             "pb": [1.3, 1.3],
-            "dv_ttm": [0.03, 0.03],
             "turnover_rate": [0.01, 0.01],
-            "total_mv": [5e13, 5e13],
-            "float_mv": [4e13, 4e13],
-            "source": ["tushare", "tushare"],
+            "total_market_cap": [5e13, 5e13],
+            "float_market_cap": [4e13, 4e13],
         }
     )
-    writer.write_dataset_frame("index_valuation", idx_val)
+    writer.write_dataset_frame("idx_valuation_daily", idx_val)
     lake._cache.invalidate()
 
     builder = FactorPanelBuilder(lake_query=lake, control_store=store)

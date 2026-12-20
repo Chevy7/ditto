@@ -300,7 +300,7 @@ describe("AppShell workflow", () => {
 				HttpResponse.json({
 					data: {
 						ok: false,
-						dataset_key: "equity_daily",
+						dataset_key: "eq_bars_daily",
 						status: "failed",
 						rows_fetched: 0,
 						rows_written: 0,

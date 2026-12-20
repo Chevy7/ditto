@@ -41,7 +41,7 @@ def _build_env(
 
 def _seed_macro_partitions(writer: LakePartitionWriter) -> None:
     writer.write_partition(
-        "macro_cn_macro",
+        "macro_cn_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": ["CN_BOND_YIELD_10Y", "CN_CPI", "CN_GDP"],
@@ -60,7 +60,7 @@ def _seed_macro_partitions(writer: LakePartitionWriter) -> None:
         partition_key="all",
     )
     writer.write_partition(
-        "macro_us_fred",
+        "macro_us_indicators_pit",
         pl.DataFrame(
             {
                 "indicator_code": [
@@ -81,7 +81,7 @@ def _seed_macro_partitions(writer: LakePartitionWriter) -> None:
                     date(2026, 6, 8),
                 ],
                 "value": [0.0425, 315.1, 315.9],
-                "need_pit": [False, True, True],
+                "is_pit_revised": [False, True, True],
                 "frequency": ["daily", "monthly", "monthly"],
                 "unit": ["%", "index", "index"],
             }

@@ -22,6 +22,7 @@ from ditto_features.derived_types import (
     DerivedSpec,
     MaterializationProfile,
 )
+from ditto_features.expression.aliases import normalize_dsl_column_name
 from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_features.expression.diagnostics import ExpressionCompileError
 from ditto_kernel.query_clock import QueryClock
@@ -1392,9 +1393,9 @@ def _collect_panel_dependencies(
 ) -> tuple[str, ...]:
     deps: list[str] = list(compiled_deps)
     if min_market_cap is not None or max_market_cap is not None:
-        deps.append("eq.total_mv")
+        deps.append("eq.total_market_cap")
     for rule in filter_rules:
-        col = rule.column.strip()
+        col = normalize_dsl_column_name(rule.column.strip())
         if col.startswith(("eq.", "fin.", "etf.", "macro.")):
             deps.append(col)
     return tuple(dict.fromkeys(deps))

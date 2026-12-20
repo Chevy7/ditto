@@ -687,7 +687,7 @@ def _seed_lake(tmp_path: Path) -> tuple[StateControlStore, LakeQueryService]:
             {
                 "instrument_id": 1,
                 "trade_date": d,
-                "ts_code": "000001.SZ",
+                "ticker": "000001.SZ",
                 "board": "main",
                 "open": px1,
                 "high": px1 + 1.0,
@@ -713,7 +713,7 @@ def _seed_lake(tmp_path: Path) -> tuple[StateControlStore, LakeQueryService]:
             {
                 "instrument_id": 2,
                 "trade_date": d,
-                "ts_code": "600519.SH",
+                "ticker": "600519.SH",
                 "board": "main",
                 "open": 10.0,
                 "high": 10.5,
@@ -739,18 +739,18 @@ def _seed_lake(tmp_path: Path) -> tuple[StateControlStore, LakeQueryService]:
             {
                 "instrument_id": 1,
                 "trade_date": d,
-                "ts_code": "000001.SZ",
+                "ticker": "000001.SZ",
                 "pe": 10.0,
                 "pe_ttm": 10.0,
                 "pb": 1.2,
                 "ps": 2.0,
                 "ps_ttm": 2.0,
-                "dv_ratio": 0.03,
-                "dv_ttm": 0.03,
-                "total_mv": 60_000_000_000.0,  # 600亿 -> 大盘
-                "circ_mv": 50_000_000_000.0,
-                "free_share": 5_000_000_000.0,
-                "turnover_rate_f": 0.01,
+                "dividend_yield": 0.03,
+                "dividend_yield_ttm": 0.03,
+                "total_market_cap": 60_000_000_000.0,  # 600亿 -> 大盘
+                "float_market_cap": 50_000_000_000.0,
+                "free_float_shares": 5_000_000_000.0,
+                "free_float_turnover_rate": 0.01,
                 "volume_ratio": 1.0,
             }
         )
@@ -758,32 +758,32 @@ def _seed_lake(tmp_path: Path) -> tuple[StateControlStore, LakeQueryService]:
             {
                 "instrument_id": 2,
                 "trade_date": d,
-                "ts_code": "600519.SH",
+                "ticker": "600519.SH",
                 "pe": 20.0,
                 "pe_ttm": 20.0,
                 "pb": 3.0,
                 "ps": 4.0,
                 "ps_ttm": 4.0,
-                "dv_ratio": 0.01,
-                "dv_ttm": 0.01,
-                "total_mv": 5_000_000_000.0,  # 50亿 -> 小盘
-                "circ_mv": 4_000_000_000.0,
-                "free_share": 400_000_000.0,
-                "turnover_rate_f": 0.02,
+                "dividend_yield": 0.01,
+                "dividend_yield_ttm": 0.01,
+                "total_market_cap": 5_000_000_000.0,  # 50亿 -> 小盘
+                "float_market_cap": 4_000_000_000.0,
+                "free_float_shares": 400_000_000.0,
+                "free_float_turnover_rate": 0.02,
                 "volume_ratio": 1.0,
             }
         )
-    writer.write_partition("equity_daily", pl.DataFrame(eq_rows), partition_key="2026")
+    writer.write_partition("eq_bars_daily", pl.DataFrame(eq_rows), partition_key="2026")
     writer.write_partition(
-        "equity_daily_basic", pl.DataFrame(basic_rows), partition_key="2026"
+        "eq_valuation_daily", pl.DataFrame(basic_rows), partition_key="2026"
     )
     writer.write_partition(
-        "ref_industry_member",
+        "ref_industry_membership_intervals",
         pl.DataFrame(
             [
                 {
                     "instrument_id": 1,
-                    "ts_code": "000001.SZ",
+                    "ticker": "000001.SZ",
                     "industry_code": "SW_BANK",
                     "industry_name": "银行",
                     "effective_from": date(2015, 1, 1),
@@ -791,7 +791,7 @@ def _seed_lake(tmp_path: Path) -> tuple[StateControlStore, LakeQueryService]:
                 },
                 {
                     "instrument_id": 2,
-                    "ts_code": "600519.SH",
+                    "ticker": "600519.SH",
                     "industry_code": "SW_ELEC",
                     "industry_name": "电子",
                     "effective_from": date(2015, 1, 1),

@@ -118,7 +118,7 @@ def _seed_synthetic_lake(root: Path) -> tuple[LakeQueryService, StateControlStor
             eq_rows.append(
                 {
                     "instrument_id": i,
-                    "ts_code": f"60000{i}.SH",
+                    "ticker": f"60000{i}.SH",
                     "board": "main",
                     "trade_date": d,
                     "open": open_p,
@@ -131,7 +131,6 @@ def _seed_synthetic_lake(root: Path) -> tuple[LakeQueryService, StateControlStor
                     "adj_factor": 1.0,
                     "adj_status": "OK",
                     "limit_rule": "10pct",
-                    "pct_chg": (close / pre_close - 1.0) * 100.0,
                     "up_limit": round(pre_close * 1.10, 2),
                     "down_limit": round(pre_close * 0.90, 2),
                     "is_suspended": False,
@@ -139,11 +138,6 @@ def _seed_synthetic_lake(root: Path) -> tuple[LakeQueryService, StateControlStor
                     "is_limit_up": False,
                     "is_limit_down": False,
                     "is_one_word_limit": False,
-                    "circ_mv": 5_000_000_000.0 * i,
-                    "total_mv": 6_000_000_000.0 * i,
-                    "pe_ttm": 15.0 + i,
-                    "pb": 2.0 + 0.2 * i,
-                    "turnover_rate": 1.5,
                     "source": "test",
                 }
             )
@@ -151,7 +145,7 @@ def _seed_synthetic_lake(root: Path) -> tuple[LakeQueryService, StateControlStor
         ind_rows.append(
             {
                 "instrument_id": i,
-                "ts_code": f"60000{i}.SH",
+                "ticker": f"60000{i}.SH",
                 "industry_code": "SW_TECH" if i <= 4 else "SW_FIN",
                 "industry_name": "Tech" if i <= 4 else "Finance",
                 "effective_from": date(2020, 1, 1),
@@ -160,12 +154,12 @@ def _seed_synthetic_lake(root: Path) -> tuple[LakeQueryService, StateControlStor
         )
 
     writer.write_partition(
-        "equity_daily",
+        "eq_bars_daily",
         pl.DataFrame(eq_rows),
         partition_key="2024",
     )
     writer.write_partition(
-        "ref_industry_member",
+        "ref_industry_membership_intervals",
         pl.DataFrame(ind_rows),
     )
     return lake_query, store
