@@ -1860,6 +1860,36 @@ class StateControlStore:
             ).fetchone()
         return int(row["max_gen"]) if row is not None else 0
 
+    def latest_partition_generation(
+        self,
+        dataset_key: str,
+        partition_key: str,
+    ) -> LakeGenerationRow | None:
+        """Return latest committed generation row for one ``(dataset, partition)``."""
+        with self._connect_catalog(readonly=True) as conn:
+            row = conn.execute(
+                """
+                SELECT lake_generation_id, dataset_key, partition_key,
+                       row_count, checksum_sha256, source, committed_at
+                FROM lake_generations
+                WHERE dataset_key = ? AND partition_key = ?
+                ORDER BY lake_generation_id DESC
+                LIMIT 1
+                """,
+                (dataset_key, partition_key),
+            ).fetchone()
+        if row is None:
+            return None
+        return LakeGenerationRow(
+            lake_generation_id=int(row["lake_generation_id"]),
+            dataset_key=str(row["dataset_key"]),
+            partition_key=str(row["partition_key"]),
+            row_count=int(row["row_count"]),
+            checksum_sha256=str(row["checksum_sha256"]),
+            source=str(row["source"]),
+            committed_at=str(row["committed_at"]),
+        )
+
     def partition_generations(self, dataset_key: str) -> dict[str, int]:
         """Return ``{partition_key: max_lake_generation_id}`` for cache refresh."""
         with self._connect_catalog(readonly=True) as conn:

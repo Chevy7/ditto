@@ -667,7 +667,7 @@ def test_pit_remaining_lake_tables_future_sentinel_pairs(tmp_path: Path) -> None
         assert visible["trade_date"].to_list() == [fri], key
 
     # index_valuation & macro_fx_commodity follow next_pre_open_trade_date visibility
-    writer.write_partition(
+    writer.write_dataset_frame(
         "index_valuation",
         pl.DataFrame(
             {
@@ -681,7 +681,6 @@ def test_pit_remaining_lake_tables_future_sentinel_pairs(tmp_path: Path) -> None
                 "turnover_rate": [0.005, 0.09],
             }
         ),
-        partition_key="all",
     )
     assert service.query("index_valuation", clock=QueryClock.post_close(fri)).is_empty()
     iv_mon = service.query("index_valuation", clock=QueryClock.pre_open(mon))

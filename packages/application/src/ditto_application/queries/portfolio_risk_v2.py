@@ -1321,6 +1321,8 @@ class PortfolioRiskOverviewQueryService:
                 exclude_recent_unlock_30d=u.exclude_recent_unlock_30d,
                 exclude_recent_holder_reduce_30d=u.exclude_recent_holder_reduce_30d,
                 exclude_recent_earnings_loss_30d=u.exclude_recent_earnings_loss_30d,
+                exclude_non_standard_audit=u.exclude_non_standard_audit,
+                exclude_face_value_delisting_risk=u.exclude_face_value_delisting_risk,
             )
             a = spec.alpha
             pre_cfg = PreprocessConfig(

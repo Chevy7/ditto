@@ -377,7 +377,7 @@ def _seed_post_close_datasets(
             "turnover_rate": [0.005] * n,
         }
     )
-    writer.write_partition("index_valuation", idx_val_df, partition_key="all")
+    writer.write_dataset_frame("index_valuation", idx_val_df)
     raw_frames["index_valuation"] = idx_val_df
 
     # 9. index_futures_basis
@@ -718,6 +718,7 @@ def _seed_financial_and_event_datasets(
             "event_type": ["forecast"] * m,
             "end_date": [date(2026, 6, 30)] * m,
             "ann_date": list(_EVENT_DATES),
+            "update_flag": [0] * m,
             "p_change_min": [0.10] * m,
             "p_change_max": [0.20] * m,
             "net_profit_min": [1e8] * m,

@@ -63,6 +63,8 @@ _DSL_PREFIX_TO_DATASET: Final[tuple[tuple[str, str], ...]] = (
     ("current_ratio", "equity_financial_ttm"),
     ("bps", "equity_financial_ttm"),
     ("ocfps", "equity_financial_ttm"),
+    ("delayed_disclosure_flag", "equity_earnings_events"),
+    ("has_non_standard_audit", "equity_earnings_events"),
     ("margin_buy", "smart_pledge_margin"),
     ("short_sell", "smart_pledge_margin"),
     ("pledge_ratio", "smart_pledge_margin"),
@@ -123,7 +125,7 @@ def extract_strategy_dsl_datasets(
             deps.add("smart_share_float")
         if u.exclude_recent_holder_reduce_30d:
             deps.add("smart_holder_trade")
-        if u.exclude_recent_earnings_loss_30d:
+        if u.exclude_recent_earnings_loss_30d or u.exclude_non_standard_audit:
             deps.add("equity_earnings_events")
         if u.asset_class == "etf":
             deps.add("etf_daily")

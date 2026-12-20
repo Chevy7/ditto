@@ -23,12 +23,14 @@ from ditto_data.lake.schemas import empty_lake_frame
 from ditto_data.state.control_store import StateControlStore
 
 __all__ = [
+    "DEFAULT_HOT_TAIL_YEARS",
     "DEFAULT_LAKE_CACHE_MAX_BYTES",
     "CachedPartition",
     "LakeHotCache",
 ]
 
 DEFAULT_LAKE_CACHE_MAX_BYTES = 512 * 1024 * 1024  # 512 MiB
+DEFAULT_HOT_TAIL_YEARS = 2
 
 
 def _configured_max_cache_bytes() -> int:
@@ -61,6 +63,7 @@ class LakeHotCache:
         reader: LakePartitionReader,
         control_store: StateControlStore,
         max_memory_bytes: int | None = None,
+        hot_tail_years: int = DEFAULT_HOT_TAIL_YEARS,
     ) -> None:
         self._reader = reader
         self._control_store = control_store
@@ -69,9 +72,30 @@ class LakeHotCache:
             if max_memory_bytes is not None
             else _configured_max_cache_bytes()
         )
+        self._hot_tail_years = max(0, int(hot_tail_years))
         self._lock = threading.RLock()
         self._lru: OrderedDict[tuple[str, str], CachedPartition] = OrderedDict()
         self._resident_bytes = 0
+
+    @property
+    def reader(self) -> LakePartitionReader:
+        """Return underlying read-only Tier 1 Parquet partition reader."""
+        return self._reader
+
+    @property
+    def hot_tail_years(self) -> int:
+        """Return number of trailing year partitions kept resident in the hot LRU."""
+        return self._hot_tail_years
+
+    def hot_partition_keys(self, dataset_key: str) -> tuple[str, ...]:
+        """Return partition keys eligible to stay resident in the hot LRU cache."""
+        spec = get_lake_dataset_spec(dataset_key)
+        disk_partitions = self._reader.list_partitions(dataset_key)
+        if not spec.partitioned_by_year:
+            return disk_partitions
+        if self._hot_tail_years <= 0:
+            return ()
+        return disk_partitions[-self._hot_tail_years :]
 
     def _pop_entry(self, key: tuple[str, str]) -> None:
         removed = self._lru.pop(key, None)
@@ -96,17 +120,30 @@ class LakeHotCache:
         disk_partitions: tuple[str, ...],
         target_partitions: tuple[str, ...],
         latest_gens: dict[str, int],
+        *,
+        partitioned_by_year: bool,
     ) -> list[pl.DataFrame]:
-        disk_set = set(disk_partitions)
+        hot_set = (
+            set(disk_partitions[-self._hot_tail_years :])
+            if partitioned_by_year and self._hot_tail_years > 0
+            else (set() if partitioned_by_year else set(disk_partitions))
+        )
         stale_keys = [
-            key for key in self._lru if key[0] == dataset_key and key[1] not in disk_set
+            key for key in self._lru if key[0] == dataset_key and key[1] not in hot_set
         ]
         for key in stale_keys:
             self._pop_entry(key)
 
-        protected = {(dataset_key, pk) for pk in target_partitions}
+        protected = {(dataset_key, pk) for pk in target_partitions if pk in hot_set}
         frames: list[pl.DataFrame] = []
         for part_key in target_partitions:
+            if part_key not in hot_set:
+                # Cold historical partition: stream directly from disk without
+                # polluting or evicting the 2-year hot tail LRU.
+                cold_frame = self._reader.read_partition(dataset_key, part_key)
+                if cold_frame.height > 0:
+                    frames.append(cold_frame)
+                continue
             cache_key = (dataset_key, part_key)
             expected_gen = latest_gens.get(part_key, 0)
             existing = self._lru.get(cache_key)
@@ -156,6 +193,7 @@ class LakeHotCache:
                 disk_partitions=disk_partitions,
                 target_partitions=target_partitions,
                 latest_gens=latest_gens,
+                partitioned_by_year=spec.partitioned_by_year,
             )
             if not frames:
                 return empty_lake_frame(dataset_key)

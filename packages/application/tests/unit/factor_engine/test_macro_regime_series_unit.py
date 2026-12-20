@@ -145,7 +145,7 @@ def _seed_macro_lake(
             }
             for t_idx, d in enumerate(days)
         ]
-        writer.write_partition("index_valuation", pl.DataFrame(val_rows))
+        writer.write_dataset_frame("index_valuation", pl.DataFrame(val_rows))
 
         cn_rows = [
             {
@@ -293,7 +293,7 @@ def test_macro_regime_series_pit_future_sentinel_invariance(tmp_path: Path) -> N
         .otherwise(pl.col("pe_ttm"))
         .alias("pe_ttm")
     )
-    writer.write_partition("index_valuation", val_df)
+    writer.write_dataset_frame("index_valuation", val_df)
 
     after = build_macro_regime_series(
         lake_query,

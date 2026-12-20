@@ -21,7 +21,15 @@ from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import empty_lake_frame
 from ditto_data.quality.adj_quarantine import ADJ_STATUS_MISSING
 from ditto_data.services._lake_v2_fetchers import (
+    _BALANCESHEET_VALUE_MAP,
+    _BALANCESHEET_VIP_FIELDS,
+    _CASHFLOW_VALUE_MAP,
+    _CASHFLOW_VIP_FIELDS,
     _FINA_INDICATOR_VIP_FIELDS,
+    _FINANCIAL_RAW_NUMERIC_COLS,
+    _FINANCIAL_REPORT_TYPES,
+    _INCOME_VALUE_MAP,
+    _INCOME_VIP_FIELDS,
     CORE_CN_INDICES,
     _collect_daily_parts,
     _DailyCollectOptions,
@@ -32,19 +40,23 @@ from ditto_data.services._lake_v2_fetchers import (
     _opt_str,
     _price_limit_rule_expr,
     _query_range_with_bisection,
+    _safe_query,
     _statement_frame,
     resolve_equity_instrument_ids,
 )
 from ditto_data.sources.fuyao.source import FuyaoSource
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.state.control_store import DQAnomalyInput, StateControlStore
 
 __all__ = [
+    "CN_MACRO_INDICATOR_METADATA",
     "CORE_COMMODITY_CODES",
     "CORE_FX_CODES",
+    "CnMacroIndicatorMeta",
     "fetch_cn_macro_series_range",
     "fetch_equity_cyq_perf_dates",
     "fetch_equity_daily_fuyao",
+    "fetch_equity_financial_raw_recent_periods",
     "fetch_equity_financial_raw_window",
     "fetch_equity_financial_ttm_incremental",
     "fetch_etf_dividend_range",
@@ -73,7 +85,61 @@ _THOUSANDS_TO_YUAN: Final[float] = 1000.0
 _FX_PCT_CHANGE_WARMUP_DAYS: Final[int] = 10
 _CN_MACRO_DAILY_LOOKBACK_DAYS: Final[int] = 45
 _CN_MACRO_MONTHLY_LOOKBACK_DAYS: Final[int] = 95
+_CN_MACRO_SPRING_FESTIVAL_GRACE_DAYS: Final[int] = 5
 _YYYYMM_LEN: Final[int] = 6
+_YUAN_PER_YI: Final[float] = 1e8
+_YUAN_PER_WAN_YI: Final[float] = 1e12
+
+
+@dataclass(frozen=True, slots=True)
+class CnMacroIndicatorMeta:
+    """Explicit dimension & statistical-regime metadata for CN macro indicators."""
+
+    indicator_code: str
+    unit: str  # "decimal_rate" | "diffusion_index" | "currency_cny"
+    frequency: str  # "daily" | "monthly" | "quarterly"
+    regime_break_date: date | None = None
+    regime_break_note: str | None = None
+
+
+CN_MACRO_INDICATOR_METADATA: Final[dict[str, CnMacroIndicatorMeta]] = {
+    "CN_CPI": CnMacroIndicatorMeta("CN_CPI", "decimal_rate", "monthly"),
+    "CN_PPI": CnMacroIndicatorMeta("CN_PPI", "decimal_rate", "monthly"),
+    "CN_PMI": CnMacroIndicatorMeta("CN_PMI", "diffusion_index", "monthly"),
+    "CN_M1": CnMacroIndicatorMeta(
+        "CN_M1",
+        "decimal_rate",
+        "monthly",
+        regime_break_date=date(2025, 1, 1),
+        regime_break_note=(
+            "PBoC 2025-01 M1 redefinition including personal demand deposits "
+            "and non-bank payment institution customer reserves"
+        ),
+    ),
+    "CN_M2": CnMacroIndicatorMeta("CN_M2", "decimal_rate", "monthly"),
+    "CN_TSF_INC": CnMacroIndicatorMeta("CN_TSF_INC", "currency_cny", "monthly"),
+    "CN_TSF_YOY": CnMacroIndicatorMeta("CN_TSF_YOY", "decimal_rate", "monthly"),
+    "CN_TSF_STK": CnMacroIndicatorMeta("CN_TSF_STK", "currency_cny", "monthly"),
+    "CN_GDP_YOY": CnMacroIndicatorMeta("CN_GDP_YOY", "decimal_rate", "quarterly"),
+    "SHIBOR_ON": CnMacroIndicatorMeta("SHIBOR_ON", "decimal_rate", "daily"),
+    "LPR_1Y": CnMacroIndicatorMeta("LPR_1Y", "decimal_rate", "monthly"),
+    "LPR_5Y": CnMacroIndicatorMeta("LPR_5Y", "decimal_rate", "monthly"),
+    "CN_MARGIN_BALANCE": CnMacroIndicatorMeta(
+        "CN_MARGIN_BALANCE", "currency_cny", "daily"
+    ),
+    "CN_BOND_YIELD_1Y": CnMacroIndicatorMeta(
+        "CN_BOND_YIELD_1Y", "decimal_rate", "daily"
+    ),
+    "CN_BOND_YIELD_2Y": CnMacroIndicatorMeta(
+        "CN_BOND_YIELD_2Y", "decimal_rate", "daily"
+    ),
+    "CN_BOND_YIELD_5Y": CnMacroIndicatorMeta(
+        "CN_BOND_YIELD_5Y", "decimal_rate", "daily"
+    ),
+    "CN_BOND_YIELD_10Y": CnMacroIndicatorMeta(
+        "CN_BOND_YIELD_10Y", "decimal_rate", "daily"
+    ),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,21 +149,175 @@ class _CnMonthlySeriesSpec:
     field: str
     release_lag_days: int
     scale: float
+    unit: str
 
 
-# Empirical publication lag table from Data Layer v2 architecture:
-# PMI +1d, CPI/PPI +12d, M2 +15d; percentage values normalized to decimal.
+# Empirical publication lag table (fallback when cn_schedule has no entry):
+# PMI +1d, CPI/PPI +12d, M1/M2/TSF +15d, GDP +20d; Jan/Feb add +5d Spring Festival
+# grace when cn_schedule is unavailable.
 _CN_MONTHLY_SPECS: Final[tuple[_CnMonthlySeriesSpec, ...]] = (
-    _CnMonthlySeriesSpec("CN_CPI", "cn_cpi", "nt_yoy", 12, _PCT_TO_DECIMAL),
-    _CnMonthlySeriesSpec("CN_PPI", "cn_ppi", "ppi_yoy", 12, _PCT_TO_DECIMAL),
-    _CnMonthlySeriesSpec("CN_PMI", "cn_pmi", "pmi010000", 1, 1.0),
-    _CnMonthlySeriesSpec("CN_M2", "cn_m", "m2_yoy", 15, _PCT_TO_DECIMAL),
+    _CnMonthlySeriesSpec(
+        "CN_CPI", "cn_cpi", "nt_yoy", 12, _PCT_TO_DECIMAL, "decimal_rate"
+    ),
+    _CnMonthlySeriesSpec(
+        "CN_PPI", "cn_ppi", "ppi_yoy", 12, _PCT_TO_DECIMAL, "decimal_rate"
+    ),
+    _CnMonthlySeriesSpec("CN_PMI", "cn_pmi", "pmi010000", 1, 1.0, "diffusion_index"),
 )
+
+_CN_SCHEDULE_KEYWORDS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
+    ("CN_CPI", ("CPI", "居民消费价格")),
+    ("CN_PPI", ("PPI", "工业生产者")),
+    ("CN_PMI", ("PMI", "采购经理")),
+    ("CN_M1", ("M1", "M2", "货币供应")),
+    ("CN_M2", ("M2", "货币供应")),
+    ("CN_TSF_INC", ("社会融资", "社融", "TSF")),
+    ("CN_TSF_YOY", ("社会融资", "社融", "TSF")),
+    ("CN_TSF_STK", ("社会融资", "社融", "TSF")),
+    ("CN_GDP_YOY", ("GDP", "国内生产总值")),
+)
+
+
+_COMPACT_DATE_LEN: Final[int] = 8
+_SPRING_FESTIVAL_MIN_LAG_DAYS: Final[int] = 10
+_CN_PMI_SAME_MONTH_DAY_MIN: Final[int] = 25
+
+
+def _parse_iso_or_compact_date(raw: object) -> date | None:
+    if isinstance(raw, date):
+        return raw
+    if raw is None:
+        return None
+    cleaned = str(raw).strip().replace("-", "")[:_COMPACT_DATE_LEN]
+    if len(cleaned) == _COMPACT_DATE_LEN and cleaned.isdigit():
+        try:
+            return date(int(cleaned[:4]), int(cleaned[4:6]), int(cleaned[6:8]))
+        except ValueError:
+            return None
+    return None
+
+
+def _register_schedule_row(
+    row: dict[str, object],
+    *,
+    cols: set[str],
+    publish_map: dict[tuple[str, tuple[int, int]], date],
+) -> None:
+    country = str(row.get("country") or "").strip().upper()
+    if country and country not in {"CN", "CHINA", "中国"}:
+        return
+    pub_d = _parse_iso_or_compact_date(
+        row.get("publish_date") if "publish_date" in cols else row.get("date")
+    )
+    if pub_d is None and "date" in cols:
+        pub_d = _parse_iso_or_compact_date(row.get("date"))
+    if pub_d is None:
+        return
+    text = " ".join(
+        str(row.get(k) or "") for k in ("indicator", "event", "title") if k in cols
+    ).upper()
+    if not text.strip():
+        return
+    explicit_period = (
+        _parse_iso_or_compact_date(row.get("period_end"))
+        if "period_end" in cols
+        else None
+    )
+    ref_ym = (
+        (explicit_period.year, explicit_period.month)
+        if explicit_period is not None
+        else (
+            (pub_d.year - 1, 12) if pub_d.month == 1 else (pub_d.year, pub_d.month - 1)
+        )
+    )
+    for ind_code, keywords in _CN_SCHEDULE_KEYWORDS:
+        if not any(kw.upper() in text for kw in keywords):
+            continue
+        if ind_code == "CN_GDP_YOY" and explicit_period is None:
+            q_month = {1: 12, 4: 3, 7: 6, 10: 9}.get(pub_d.month)
+            if q_month is None:
+                continue
+            q_year = pub_d.year - 1 if pub_d.month == 1 else pub_d.year
+            publish_map[(ind_code, (q_year, q_month))] = pub_d
+        elif (
+            ind_code == "CN_PMI"
+            and explicit_period is None
+            and pub_d.day >= _CN_PMI_SAME_MONTH_DAY_MIN
+        ):
+            publish_map[(ind_code, (pub_d.year, pub_d.month))] = pub_d
+        else:
+            publish_map[(ind_code, ref_ym)] = pub_d
+
+
+def _fetch_cn_schedule_publish_map(
+    client: TushareClient,
+    *,
+    start_date: date,
+    end_date: date,
+) -> dict[tuple[str, tuple[int, int]], date]:
+    """
+    Fetch ``cn_schedule`` official release dates by ``(indicator, (year, month))``.
+
+    Maps a release event published in month ``(pub_y, pub_m)`` to the preceding
+    reference period ``(ref_y, ref_m)`` (or explicit period_end column when
+    provided), preferring official publish dates over empirical lags (especially
+    for Spring Festival months).
+    """
+    raw = _safe_query(
+        client,
+        "cn_schedule",
+        "date,publish_date,period_end,indicator,event,title,country",
+        start_date=start_date.strftime("%Y%m%d"),
+        end_date=(end_date + timedelta(days=45)).strftime("%Y%m%d"),
+    )
+    if raw.is_empty():
+        return {}
+    publish_map: dict[tuple[str, tuple[int, int]], date] = {}
+    cols = set(raw.columns)
+    for row in raw.iter_rows(named=True):
+        _register_schedule_row(row, cols=cols, publish_map=publish_map)
+    return publish_map
+
+
+def _apply_schedule_or_empirical_avail_dates(
+    parsed: pl.DataFrame,
+    *,
+    indicator_code: str,
+    release_lag_days: int,
+    schedule_map: dict[tuple[str, tuple[int, int]], date],
+) -> pl.DataFrame:
+    """Resolve ``available_date`` and ``source`` from ``cn_schedule`` or lag."""
+    avail_dates: list[date] = []
+    sources: list[str] = []
+    for row in parsed.select("obs_date", "period_end").iter_rows(named=True):
+        obs_d = row["obs_date"]
+        per_end = row["period_end"]
+        scheduled = schedule_map.get((indicator_code, (per_end.year, per_end.month)))
+        if scheduled is not None:
+            avail_dates.append(scheduled)
+            sources.append("tushare:cn_schedule")
+        else:
+            grace = (
+                _CN_MACRO_SPRING_FESTIVAL_GRACE_DAYS
+                if (
+                    obs_d.month in (1, 2)
+                    and release_lag_days >= _SPRING_FESTIVAL_MIN_LAG_DAYS
+                )
+                else 0
+            )
+            avail_dates.append(per_end + timedelta(days=release_lag_days + grace))
+            sources.append("tushare")
+    return parsed.with_columns(
+        pl.Series("available_date", avail_dates, dtype=pl.Date),
+        pl.Series("source", sources, dtype=pl.String),
+    )
 
 
 def _parse_cn_monthly_frame(
     raw: pl.DataFrame,
     spec: _CnMonthlySeriesSpec,
+    *,
+    schedule_map: dict[tuple[str, tuple[int, int]], date] | None = None,
 ) -> pl.DataFrame:
     if raw.is_empty() or "month" not in raw.columns or spec.field not in raw.columns:
         return empty_lake_frame("macro_cn_macro")
@@ -120,11 +340,115 @@ def _parse_cn_monthly_frame(
     ).drop_nulls(subset=["obs_date", "value"])
     if parsed.is_empty():
         return empty_lake_frame("macro_cn_macro")
-    period_end = pl.col("obs_date").dt.month_end()
-    return parsed.with_columns(
-        period_end.alias("period_end"),
-        period_end.dt.offset_by(f"{spec.release_lag_days}d").alias("available_date"),
+    with_end = parsed.with_columns(
+        pl.col("obs_date").dt.month_end().alias("period_end")
+    )
+    with_avail = _apply_schedule_or_empirical_avail_dates(
+        with_end,
+        indicator_code=spec.indicator_code,
+        release_lag_days=spec.release_lag_days,
+        schedule_map=schedule_map or {},
+    )
+    return with_avail.with_columns(
         pl.lit("monthly", dtype=pl.String).alias("frequency"),
+        pl.lit(spec.unit, dtype=pl.String).alias("unit"),
+    ).select(
+        "indicator_code",
+        "obs_date",
+        "period_end",
+        "available_date",
+        "value",
+        "frequency",
+        "unit",
+        "source",
+    )
+
+
+def _parse_cn_gdp_frame(
+    raw: pl.DataFrame,
+    *,
+    schedule_map: dict[tuple[str, tuple[int, int]], date],
+) -> pl.DataFrame:
+    if raw.is_empty() or "quarter" not in raw.columns or "gdp_yoy" not in raw.columns:
+        return empty_lake_frame("macro_cn_macro")
+    q_end_month_day = {1: (3, 31), 2: (6, 30), 3: (9, 30), 4: (12, 31)}
+    rows: list[dict[str, object]] = []
+    for row in raw.select("quarter", "gdp_yoy").iter_rows(named=True):
+        q_str = str(row.get("quarter") or "").strip().upper()
+        val_raw = row.get("gdp_yoy")
+        if not q_str or val_raw is None:
+            continue
+        try:
+            val = float(val_raw) * _PCT_TO_DECIMAL
+        except (TypeError, ValueError):
+            continue
+        if "Q" not in q_str:
+            continue
+        year_s, q_s = q_str.split("Q", maxsplit=1)
+        if not (year_s.isdigit() and q_s.isdigit()):
+            continue
+        yr, qn = int(year_s), int(q_s)
+        md = q_end_month_day.get(qn)
+        if md is None:
+            continue
+        per_end = date(yr, md[0], md[1])
+        obs_d = date(yr, md[0], 1)
+        scheduled = schedule_map.get(("CN_GDP_YOY", (yr, md[0])))
+        avail_d = scheduled if scheduled is not None else per_end + timedelta(days=20)
+        src_tag = "tushare:cn_schedule" if scheduled is not None else "tushare"
+        rows.append(
+            {
+                "indicator_code": "CN_GDP_YOY",
+                "obs_date": obs_d,
+                "period_end": per_end,
+                "available_date": avail_d,
+                "value": val,
+                "frequency": "quarterly",
+                "unit": "decimal_rate",
+                "source": src_tag,
+            }
+        )
+    if not rows:
+        return empty_lake_frame("macro_cn_macro")
+    return pl.DataFrame(rows, schema=empty_lake_frame("macro_cn_macro").schema)
+
+
+def _parse_cn_exchange_margin_frame(
+    raw: pl.DataFrame,
+    *,
+    control_store: StateControlStore | None = None,
+) -> pl.DataFrame:
+    """Aggregate SSE/SZSE/BSE ``margin`` daily balance into ``CN_MARGIN_BALANCE``."""
+    _ = control_store
+    if raw.is_empty() or "trade_date" not in raw.columns:
+        return empty_lake_frame("macro_cn_macro")
+    bal_col = (
+        "rzrqye"
+        if "rzrqye" in raw.columns
+        else ("rzye" if "rzye" in raw.columns else None)
+    )
+    if bal_col is None:
+        return empty_lake_frame("macro_cn_macro")
+    agg = (
+        raw.select(
+            _date_expr("trade_date").alias("obs_date"),
+            _opt_float(raw, bal_col).alias("_bal"),
+        )
+        .drop_nulls(subset=["obs_date", "_bal"])
+        .group_by("obs_date")
+        .agg(pl.col("_bal").sum().alias("value"))
+        .sort("obs_date")
+    )
+    if agg.is_empty():
+        return empty_lake_frame("macro_cn_macro")
+    # Store obs_date as available_date; LakeQueryService._apply_cn_macro_visibility
+    # enforces PRE_OPEN(next_trading_day(available_date)) for CN_MARGIN_BALANCE.
+    return agg.with_columns(
+        pl.lit("CN_MARGIN_BALANCE", dtype=pl.String).alias("indicator_code"),
+        pl.col("obs_date").alias("period_end"),
+        pl.col("obs_date").alias("available_date"),
+        pl.lit("daily", dtype=pl.String).alias("frequency"),
+        pl.lit("currency_cny", dtype=pl.String).alias("unit"),
         pl.lit("tushare", dtype=pl.String).alias("source"),
     ).select(
         "indicator_code",
@@ -133,6 +457,7 @@ def _parse_cn_monthly_frame(
         "available_date",
         "value",
         "frequency",
+        "unit",
         "source",
     )
 
@@ -143,6 +468,7 @@ def _parse_daily_rate_series(
     indicator_code: str,
     candidate_fields: Sequence[str],
     frequency: str,
+    unit: str = "decimal_rate",
 ) -> pl.DataFrame:
     if raw.is_empty() or "date" not in raw.columns:
         return empty_lake_frame("macro_cn_macro")
@@ -161,6 +487,7 @@ def _parse_daily_rate_series(
         # SHIBOR and LPR publish on the observation date (+0d lag).
         pl.col("obs_date").alias("available_date"),
         pl.lit(frequency, dtype=pl.String).alias("frequency"),
+        pl.lit(unit, dtype=pl.String).alias("unit"),
         pl.lit("tushare", dtype=pl.String).alias("source"),
     ).select(
         "indicator_code",
@@ -169,38 +496,19 @@ def _parse_daily_rate_series(
         "available_date",
         "value",
         "frequency",
+        "unit",
         "source",
     )
 
 
-def fetch_cn_macro_series_range(
-    *,
+def _fetch_cn_daily_rates_and_margin(
     client: TushareClient,
-    start_date: date,
+    *,
+    daily_start: date,
     end_date: date,
-) -> pl.DataFrame:
-    """Fetch CN macro 6 series (CPI/PPI/PMI/M2/SHIBOR/LPR) with empirical PIT lags."""
-    monthly_start = min(
-        start_date, end_date - timedelta(days=_CN_MACRO_MONTHLY_LOOKBACK_DAYS)
-    )
-    daily_start = min(
-        start_date, end_date - timedelta(days=_CN_MACRO_DAILY_LOOKBACK_DAYS)
-    )
-    start_m = monthly_start.strftime("%Y%m")
-    end_m = end_date.strftime("%Y%m")
+    control_store: StateControlStore | None,
+) -> list[pl.DataFrame]:
     frames: list[pl.DataFrame] = []
-
-    for spec in _CN_MONTHLY_SPECS:
-        raw = client.query(
-            api_name=spec.api_name,
-            fields=f"month,{spec.field}",
-            start_m=start_m,
-            end_m=end_m,
-        )
-        parsed = _parse_cn_monthly_frame(raw, spec)
-        if not parsed.is_empty():
-            frames.append(parsed)
-
     shibor_raw = _query_range_with_bisection(
         client,
         "shibor",
@@ -237,6 +545,122 @@ def fetch_cn_macro_series_range(
         if not lpr_df.is_empty():
             frames.append(lpr_df)
 
+    margin_raw = _safe_query(
+        client,
+        "margin",
+        "trade_date,exchange_id,rzye,rzmre,rzche,rqye,rqmcl,rzrqye",
+        start_date=daily_start.strftime("%Y%m%d"),
+        end_date=end_date.strftime("%Y%m%d"),
+    )
+    margin_df = _parse_cn_exchange_margin_frame(margin_raw, control_store=control_store)
+    if not margin_df.is_empty():
+        frames.append(margin_df)
+    return frames
+
+
+def fetch_cn_macro_series_range(
+    *,
+    client: TushareClient,
+    start_date: date,
+    end_date: date,
+    control_store: StateControlStore | None = None,
+) -> pl.DataFrame:
+    """
+    Fetch CN macro series with ``cn_schedule`` official release dates & explicit units.
+
+    Covers CPI/PPI/PMI, single-call ``cn_m`` (both ``CN_M1`` with 2025-01 break
+    metadata and ``CN_M2``), ``sf_month`` (TSF), ``cn_gdp``, SHIBOR, LPR, and
+    3-exchange aggregate ``margin`` balance (``CN_MARGIN_BALANCE``).
+    """
+    monthly_start = min(
+        start_date, end_date - timedelta(days=_CN_MACRO_MONTHLY_LOOKBACK_DAYS)
+    )
+    daily_start = min(
+        start_date, end_date - timedelta(days=_CN_MACRO_DAILY_LOOKBACK_DAYS)
+    )
+    start_m = monthly_start.strftime("%Y%m")
+    end_m = end_date.strftime("%Y%m")
+    schedule_map = _fetch_cn_schedule_publish_map(
+        client, start_date=monthly_start, end_date=end_date
+    )
+    frames: list[pl.DataFrame] = []
+
+    for spec in _CN_MONTHLY_SPECS:
+        raw = client.query(
+            api_name=spec.api_name,
+            fields=f"month,{spec.field}",
+            start_m=start_m,
+            end_m=end_m,
+        )
+        parsed = _parse_cn_monthly_frame(raw, spec, schedule_map=schedule_map)
+        if not parsed.is_empty():
+            frames.append(parsed)
+
+    # Zero extra request: extract BOTH CN_M1 and CN_M2 from one cn_m response.
+    cn_m_raw = client.query(
+        api_name="cn_m",
+        fields="month,m1_yoy,m2_yoy",
+        start_m=start_m,
+        end_m=end_m,
+    )
+    for m_spec in (
+        _CnMonthlySeriesSpec(
+            "CN_M1", "cn_m", "m1_yoy", 15, _PCT_TO_DECIMAL, "decimal_rate"
+        ),
+        _CnMonthlySeriesSpec(
+            "CN_M2", "cn_m", "m2_yoy", 15, _PCT_TO_DECIMAL, "decimal_rate"
+        ),
+    ):
+        m_df = _parse_cn_monthly_frame(cn_m_raw, m_spec, schedule_map=schedule_map)
+        if not m_df.is_empty():
+            frames.append(m_df)
+
+    # TSF (Total Social Financing): monthly increment (CNY) + stock / YoY.
+    sf_raw = _safe_query(
+        client,
+        "sf_month",
+        "month,inc_month,stk_endval,stk_yoy",
+        start_m=start_m,
+        end_m=end_m,
+    )
+    for sf_spec in (
+        _CnMonthlySeriesSpec(
+            "CN_TSF_INC", "sf_month", "inc_month", 15, _YUAN_PER_YI, "currency_cny"
+        ),
+        _CnMonthlySeriesSpec(
+            "CN_TSF_STK", "sf_month", "stk_endval", 15, _YUAN_PER_WAN_YI, "currency_cny"
+        ),
+        _CnMonthlySeriesSpec(
+            "CN_TSF_YOY", "sf_month", "stk_yoy", 15, _PCT_TO_DECIMAL, "decimal_rate"
+        ),
+    ):
+        sf_df = _parse_cn_monthly_frame(sf_raw, sf_spec, schedule_map=schedule_map)
+        if not sf_df.is_empty():
+            frames.append(sf_df)
+
+    # Quarterly CN GDP YoY.
+    gdp_start_q = f"{monthly_start.year}Q{(monthly_start.month - 1) // 3 + 1}"
+    gdp_end_q = f"{end_date.year}Q{(end_date.month - 1) // 3 + 1}"
+    gdp_raw = _safe_query(
+        client,
+        "cn_gdp",
+        "quarter,gdp,gdp_yoy",
+        start_q=gdp_start_q,
+        end_q=gdp_end_q,
+    )
+    gdp_df = _parse_cn_gdp_frame(gdp_raw, schedule_map=schedule_map)
+    if not gdp_df.is_empty():
+        frames.append(gdp_df)
+
+    frames.extend(
+        _fetch_cn_daily_rates_and_margin(
+            client,
+            daily_start=daily_start,
+            end_date=end_date,
+            control_store=control_store,
+        )
+    )
+
     if not frames:
         return empty_lake_frame("macro_cn_macro")
     return pl.concat(frames, how="diagonal_relaxed").unique(
@@ -244,116 +668,175 @@ def fetch_cn_macro_series_range(
     )
 
 
-def _load_overlapping_financial_raw(
+def _record_backfilled_null_erasures(
+    joined: pl.DataFrame,
+    *,
+    numeric_cols: Sequence[str],
+    control_store: StateControlStore | None,
+) -> None:
+    if control_store is None:
+        return
+    erased_mask = pl.any_horizontal(
+        [
+            pl.col(f"{col}_new").is_null() & pl.col(f"{col}_old").is_not_null()
+            for col in numeric_cols
+        ]
+    )
+    erased_rows = joined.filter(erased_mask)
+    if erased_rows.is_empty():
+        return
+    for row in erased_rows.iter_rows(named=True):
+        backfilled_cols = [
+            col
+            for col in numeric_cols
+            if row.get(f"{col}_new") is None and row.get(f"{col}_old") is not None
+        ]
+        iid = row.get("instrument_id")
+        td = row.get("f_ann_date")
+        ts_code = row.get("ts_code")
+        control_store.record_dq_anomaly(
+            DQAnomalyInput(
+                dataset_key="equity_financial_raw",
+                trade_date=td if isinstance(td, date) else None,
+                instrument_id=int(iid) if isinstance(iid, int) else None,
+                ts_code=str(ts_code) if ts_code is not None else None,
+                severity="L3_DEGRADE_WITH_BADGE",
+                rule_code="FINANCIAL_NULL_ERASE_BACKFILLED",
+                reason=(
+                    "Restatement NULL fields backfilled from persisted lake "
+                    f"disclosure: {', '.join(backfilled_cols)}"
+                ),
+                disposition="open",
+            )
+        )
+
+
+def _coalesce_incoming_financial_raw_with_lake(
     lake_reader: LakePartitionReader | None,
     incoming: pl.DataFrame,
+    *,
+    control_store: StateControlStore | None = None,
 ) -> pl.DataFrame:
-    """Load persisted ``equity_financial_raw`` rows matching incoming PKs."""
+    """
+    Backfill NULL numeric columns on incoming disclosures from persisted lake rows.
+
+    Per ``local-215`` D1.1:
+    1. ``incoming`` MUST already have ``f_ann_date`` aligned to the effective
+       disclosure anchor ``eff_ann_date``.
+    2. Loads overlapping persisted partitions covering ``eff_ann_date.dt.year()``
+       (and prior partitions up to ``max(year)`` for cross-year restatements of
+       the same ``(instrument_id, end_date, statement_type, report_type)``).
+    3. Applies causal field-level ``pl.coalesce(col_new, col_old)`` against the
+       latest persisted row with ``old.f_ann_date <= new.f_ann_date`` so a
+       single-column restatement never erases unchanged columns to ``NULL``.
+    """
     if lake_reader is None or incoming.is_empty():
-        return pl.DataFrame()
-    years = {
-        str(int(y))
+        return incoming
+    incoming_years = {
+        int(y)
         for y in incoming.get_column("f_ann_date")
         .dt.year()
         .drop_nulls()
         .unique()
         .to_list()
     }
-    available = set(lake_reader.list_partitions("equity_financial_raw"))
-    pk_cols = ["instrument_id", "end_date", "f_ann_date", "statement_type"]
-    incoming_pks = incoming.select(pk_cols).unique()
+    if not incoming_years:
+        return incoming
+    max_year = max(incoming_years)
+    available_years = [
+        part
+        for part in lake_reader.list_partitions("equity_financial_raw")
+        if part.isdigit() and int(part) <= max_year
+    ]
+    if not available_years:
+        return incoming
+
+    group_cols = ["instrument_id", "end_date", "statement_type", "report_type"]
+    incoming_groups = incoming.select(group_cols).unique()
     parts: list[pl.DataFrame] = []
-    for year in sorted(years & available):
-        part = lake_reader.read_partition("equity_financial_raw", year)
+    for year_key in sorted(available_years):
+        part = lake_reader.read_partition("equity_financial_raw", year_key)
         if part.is_empty():
             continue
-        matched = part.join(incoming_pks, on=pk_cols, how="semi")
+        if "report_type" not in part.columns:
+            part = part.with_columns(pl.lit(1, dtype=pl.Int64).alias("report_type"))
+        matched = part.join(incoming_groups, on=group_cols, how="semi")
         if not matched.is_empty():
             parts.append(matched)
     if not parts:
-        return pl.DataFrame()
-    return pl.concat(parts, how="diagonal_relaxed")
+        return incoming
+
+    old_all = pl.concat(parts, how="diagonal_relaxed").with_columns(
+        pl.coalesce(["f_ann_date", "ann_date"]).alias("_old_eff_ann")
+    )
+    numeric_cols = [
+        col
+        for col in _FINANCIAL_RAW_NUMERIC_COLS
+        if col in incoming.columns and col in old_all.columns
+    ]
+    if not numeric_cols:
+        return incoming
+
+    # Forward-fill non-null values chronologically per (iid, end_date, stmt, rt)
+    # so the latest persisted snapshot <= incoming.f_ann_date carries every
+    # previously reported non-null value.
+    old_ffilled = (
+        old_all.sort([*group_cols, "_old_eff_ann", "update_flag"])
+        .with_columns(
+            *(
+                pl.col(col).forward_fill().over(group_cols).alias(col)
+                for col in numeric_cols
+            )
+        )
+        .unique(subset=[*group_cols, "_old_eff_ann"], keep="last")
+        .select(
+            *group_cols,
+            "_old_eff_ann",
+            *(pl.col(col).alias(f"{col}_old") for col in numeric_cols),
+        )
+        .sort([*group_cols, "_old_eff_ann"])
+    )
+
+    # First rename incoming numeric cols to ``_new`` to make coalesce explicit.
+    staged_new = incoming.sort([*group_cols, "f_ann_date"]).rename(
+        {col: f"{col}_new" for col in numeric_cols}
+    )
+    joined = staged_new.join_asof(
+        old_ffilled,
+        left_on="f_ann_date",
+        right_on="_old_eff_ann",
+        by=group_cols,
+        strategy="backward",
+    )
+    _record_backfilled_null_erasures(
+        joined, numeric_cols=numeric_cols, control_store=control_store
+    )
+    coalesce_exprs = [
+        pl.coalesce(pl.col(f"{col}_new"), pl.col(f"{col}_old")).alias(col)
+        for col in numeric_cols
+    ]
+    drop_cols = [
+        "_old_eff_ann",
+        *(f"{col}_new" for col in numeric_cols),
+        *(f"{col}_old" for col in numeric_cols),
+    ]
+    return joined.with_columns(coalesce_exprs).drop(drop_cols)
 
 
-def fetch_equity_financial_raw_window(
+def _align_and_dedup_financial_raw(
+    raw_parts: list[pl.DataFrame],
     *,
-    client: TushareClient,
     control_store: StateControlStore,
-    start_date: date,
+    inst_df: pl.DataFrame,
     end_date: date,
-    lake_reader: LakePartitionReader | None = None,
+    lake_reader: LakePartitionReader | None,
 ) -> pl.DataFrame:
-    """Fetch VIP income/balance/cashflow disclosures announced in ``[start, end]``."""
-    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
-        "ts_code", "instrument_id"
-    )
-    if inst_df.is_empty():
-        return empty_lake_frame("equity_financial_raw")
-
-    raw_parts: list[pl.DataFrame] = []
-    inc = _query_range_with_bisection(
-        client,
-        "income_vip",
-        "ts_code,ann_date,f_ann_date,end_date,report_type,update_flag,"
-        + "total_revenue,operate_profit,n_income_attr_p,basic_eps",
-        start_date=start_date,
-        end_date=end_date,
-        extra_params={"report_type": "1"},
-    )
-    if not inc.is_empty():
-        raw_parts.append(
-            _statement_frame(
-                inc,
-                "income",
-                value_map={
-                    "total_revenue": "total_revenue",
-                    "operate_profit": "operate_profit",
-                    "n_income": "n_income_attr_p",
-                    "basic_eps": "basic_eps",
-                },
-            )
-        )
-    bs = _query_range_with_bisection(
-        client,
-        "balancesheet_vip",
-        "ts_code,ann_date,f_ann_date,end_date,report_type,update_flag,"
-        + "total_assets,total_liab,total_hldr_eqy_exc_min_int",
-        start_date=start_date,
-        end_date=end_date,
-        extra_params={"report_type": "1"},
-    )
-    if not bs.is_empty():
-        raw_parts.append(
-            _statement_frame(
-                bs,
-                "balance",
-                value_map={
-                    "total_assets": "total_assets",
-                    "total_liab": "total_liab",
-                    "total_hldr_eqy_exc_min_int": "total_hldr_eqy_exc_min_int",
-                },
-            )
-        )
-    cf = _query_range_with_bisection(
-        client,
-        "cashflow_vip",
-        "ts_code,ann_date,f_ann_date,end_date,report_type,update_flag,"
-        + "n_cashflow_act",
-        start_date=start_date,
-        end_date=end_date,
-        extra_params={"report_type": "1"},
-    )
-    if not cf.is_empty():
-        raw_parts.append(
-            _statement_frame(
-                cf,
-                "cashflow",
-                value_map={"n_cashflow_act": "n_cashflow_act"},
-            )
-        )
     if not raw_parts:
         return empty_lake_frame("equity_financial_raw")
 
+    # Step 1 (local-215 D1.1): compute effective disclosure anchor eff_ann_date
+    # FIRST and align f_ann_date to eff_ann_date before reading overlapping
+    # historical partitions. Never filter rows by update_flag.
     raw_joined = pl.concat(raw_parts, how="diagonal_relaxed").with_columns(
         pl.coalesce("f_ann_date", "ann_date").alias("f_ann_date"),
         pl.coalesce("ann_date", "f_ann_date").alias("ann_date"),
@@ -368,10 +851,13 @@ def fetch_equity_financial_raw_window(
         .then(pl.col("ann_date"))
         .otherwise(pl.coalesce("f_ann_date", "ann_date"))
     )
+    aligned_dates = (
+        raw_joined.with_columns(eff_ann.alias("f_ann_date"))
+        .drop_nulls(subset=["ts_code", "end_date", "f_ann_date"])
+        .filter(pl.col("f_ann_date") <= end_date)
+    )
     joined = resolve_equity_instrument_ids(
-        raw_joined.drop_nulls(subset=["ts_code", "end_date", "f_ann_date"]).filter(
-            eff_ann <= end_date
-        ),
+        aligned_dates,
         control_store=control_store,
         inst_df=inst_df,
         dataset_key="equity_financial_raw",
@@ -379,20 +865,175 @@ def fetch_equity_financial_raw_window(
     if joined.is_empty():
         return empty_lake_frame("equity_financial_raw")
 
-    # Preserve local-162 field-level NULL-erasure coalescing across waves by
-    # seeding existing rows for overlapping PKs ahead of incoming disclosures.
-    existing_overlap = _load_overlapping_financial_raw(lake_reader, joined)
-    dedup_input = (
-        pl.concat([existing_overlap, joined], how="diagonal_relaxed")
-        if not existing_overlap.is_empty()
-        else joined
-    )
-    return deduplicate_financial_disclosures(
-        dedup_input,
+    # Step 2: deduplicate incoming batch on 5-col PK, then coalesce NULL fields
+    # against overlapping persisted partitions loaded by eff_ann_date.dt.year().
+    incoming_dedup = deduplicate_financial_disclosures(
+        joined,
         control_store=control_store,
         dataset_key="equity_financial_raw",
         include_statement_type=True,
+        include_report_type=True,
     ).frame
+    return _coalesce_incoming_financial_raw_with_lake(
+        lake_reader, incoming_dedup, control_store=control_store
+    )
+
+
+def fetch_equity_financial_raw_window(
+    *,
+    client: TushareClient,
+    control_store: StateControlStore,
+    start_date: date,
+    end_date: date,
+    lake_reader: LakePartitionReader | None = None,
+    report_types: Sequence[str] = _FINANCIAL_REPORT_TYPES,
+) -> pl.DataFrame:
+    """Fetch VIP income/balance/cashflow (report_type 1/5/4) in ``[start, end]``."""
+    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+        "ts_code", "instrument_id"
+    )
+    if inst_df.is_empty():
+        return empty_lake_frame("equity_financial_raw")
+
+    raw_parts: list[pl.DataFrame] = []
+    for report_type in report_types:
+        inc = _query_range_with_bisection(
+            client,
+            "income_vip",
+            _INCOME_VIP_FIELDS,
+            start_date=start_date,
+            end_date=end_date,
+            extra_params={"report_type": report_type},
+        )
+        if not inc.is_empty():
+            if "report_type" not in inc.columns:
+                inc = inc.with_columns(
+                    pl.lit(int(report_type), dtype=pl.Int64).alias("report_type")
+                )
+            raw_parts.append(
+                _statement_frame(inc, "income", value_map=_INCOME_VALUE_MAP)
+            )
+        bs = _query_range_with_bisection(
+            client,
+            "balancesheet_vip",
+            _BALANCESHEET_VIP_FIELDS,
+            start_date=start_date,
+            end_date=end_date,
+            extra_params={"report_type": report_type},
+        )
+        if not bs.is_empty():
+            if "report_type" not in bs.columns:
+                bs = bs.with_columns(
+                    pl.lit(int(report_type), dtype=pl.Int64).alias("report_type")
+                )
+            raw_parts.append(
+                _statement_frame(bs, "balance", value_map=_BALANCESHEET_VALUE_MAP)
+            )
+        cf = _query_range_with_bisection(
+            client,
+            "cashflow_vip",
+            _CASHFLOW_VIP_FIELDS,
+            start_date=start_date,
+            end_date=end_date,
+            extra_params={"report_type": report_type},
+        )
+        if not cf.is_empty():
+            if "report_type" not in cf.columns:
+                cf = cf.with_columns(
+                    pl.lit(int(report_type), dtype=pl.Int64).alias("report_type")
+                )
+            raw_parts.append(
+                _statement_frame(cf, "cashflow", value_map=_CASHFLOW_VALUE_MAP)
+            )
+
+    return _align_and_dedup_financial_raw(
+        raw_parts,
+        control_store=control_store,
+        inst_df=inst_df,
+        end_date=end_date,
+        lake_reader=lake_reader,
+    )
+
+
+def fetch_equity_financial_raw_recent_periods(
+    *,
+    client: TushareClient,
+    control_store: StateControlStore,
+    target_date: date,
+    period_count: int = DISCLOSURE_PERIOD_WINDOW,
+    lake_reader: LakePartitionReader | None = None,
+    report_types: Sequence[str] = _FINANCIAL_REPORT_TYPES,
+) -> pl.DataFrame:
+    """
+    Monthly wave 8-period rescan capturing cross-year retroactive restatements.
+
+    Per ``local-215`` D1.1: queries ``income_vip``, ``balancesheet_vip``, and
+    ``cashflow_vip`` explicitly by the trailing ``period_count`` (default 8)
+    quarter-end ``period`` values across ``report_type`` in ``("1", "5", "4")``.
+    """
+    inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
+        "ts_code", "instrument_id"
+    )
+    if inst_df.is_empty():
+        return empty_lake_frame("equity_financial_raw")
+
+    periods = recent_quarter_ends(target_date.isoformat(), count=max(1, period_count))
+    raw_parts: list[pl.DataFrame] = []
+    for period in periods:
+        for report_type in report_types:
+            inc = _safe_query(
+                client,
+                "income_vip",
+                _INCOME_VIP_FIELDS,
+                period=period,
+                report_type=report_type,
+            )
+            if not inc.is_empty():
+                if "report_type" not in inc.columns:
+                    inc = inc.with_columns(
+                        pl.lit(int(report_type), dtype=pl.Int64).alias("report_type")
+                    )
+                raw_parts.append(
+                    _statement_frame(inc, "income", value_map=_INCOME_VALUE_MAP)
+                )
+            bs = _safe_query(
+                client,
+                "balancesheet_vip",
+                _BALANCESHEET_VIP_FIELDS,
+                period=period,
+                report_type=report_type,
+            )
+            if not bs.is_empty():
+                if "report_type" not in bs.columns:
+                    bs = bs.with_columns(
+                        pl.lit(int(report_type), dtype=pl.Int64).alias("report_type")
+                    )
+                raw_parts.append(
+                    _statement_frame(bs, "balance", value_map=_BALANCESHEET_VALUE_MAP)
+                )
+            cf = _safe_query(
+                client,
+                "cashflow_vip",
+                _CASHFLOW_VIP_FIELDS,
+                period=period,
+                report_type=report_type,
+            )
+            if not cf.is_empty():
+                if "report_type" not in cf.columns:
+                    cf = cf.with_columns(
+                        pl.lit(int(report_type), dtype=pl.Int64).alias("report_type")
+                    )
+                raw_parts.append(
+                    _statement_frame(cf, "cashflow", value_map=_CASHFLOW_VALUE_MAP)
+                )
+
+    return _align_and_dedup_financial_raw(
+        raw_parts,
+        control_store=control_store,
+        inst_df=inst_df,
+        end_date=target_date,
+        lake_reader=lake_reader,
+    )
 
 
 def _load_all_financial_raw_from_lake(
@@ -429,16 +1070,21 @@ def _load_existing_ttm_prior_ids(
     return {int(iid) for iid in prior["instrument_id"].drop_nulls().unique().to_list()}
 
 
+_FINA_INDICATOR_INCREMENTAL_PERIODS: Final[int] = 12
+
+
 def _fetch_trailing_fina_indicator(
     *,
     client: TushareClient,
     control_store: StateControlStore,
     inst_df: pl.DataFrame,
     target_date: date,
+    period_count: int = _FINA_INDICATOR_INCREMENTAL_PERIODS,
 ) -> pl.DataFrame:
-    """Fetch trailing report periods of VIP fina_indicator (PIT <= target)."""
+    """Fetch >=12 trailing report periods of VIP fina_indicator (PIT <= target)."""
     periods = recent_quarter_ends(
-        target_date.isoformat(), count=DISCLOSURE_PERIOD_WINDOW
+        target_date.isoformat(),
+        count=max(_FINA_INDICATOR_INCREMENTAL_PERIODS, period_count),
     )
     parts: list[pl.DataFrame] = []
     for period in periods:
@@ -504,6 +1150,8 @@ def fetch_equity_financial_ttm_incremental(
     target_date: date,
     lake_reader: LakePartitionReader | None = None,
     lookback_days: int = 14,
+    period_count: int = _FINA_INDICATOR_INCREMENTAL_PERIODS,
+    rebuild_all: bool = False,
 ) -> pl.DataFrame:
     """Incrementally rebuild causal PIT TTM rows for recently announced instruments."""
     inst_df = _instrument_lookup_df(control_store, asset_class="stock").select(
@@ -514,12 +1162,13 @@ def fetch_equity_financial_ttm_incremental(
 
     window_start = target_date - timedelta(days=lookback_days)
     # fina_indicator_vip filters by report period (not ann_date) and
-    # build_financial_ttm needs prior FY/Q-1/same-quarter history for TTM flows.
+    # build_financial_ttm needs >=12 trailing periods so 8Q stability never degrades.
     fina_df = _fetch_trailing_fina_indicator(
         client=client,
         control_store=control_store,
         inst_df=inst_df,
         target_date=target_date,
+        period_count=period_count,
     )
 
     lake_raw = _load_all_financial_raw_from_lake(lake_reader)
@@ -534,12 +1183,31 @@ def fetch_equity_financial_ttm_incremental(
     if lake_raw.is_empty():
         return empty_lake_frame("equity_financial_ttm")
 
-    raw_subset, affected_ids = _filter_affected_financial_raw(
-        lake_raw,
-        fina_df,
-        window_start=window_start,
-        target_date=target_date,
-    )
+    if rebuild_all:
+        eff_ann = (
+            pl.when(
+                (pl.col("update_flag") == 1)
+                & pl.col("f_ann_date").is_not_null()
+                & pl.col("ann_date").is_not_null()
+                & (pl.col("ann_date") > pl.col("f_ann_date"))
+            )
+            .then(pl.col("ann_date"))
+            .otherwise(pl.coalesce("f_ann_date", "ann_date"))
+            if "update_flag" in lake_raw.columns
+            else pl.coalesce("f_ann_date", "ann_date")
+        )
+        raw_subset = lake_raw.filter(eff_ann <= target_date)
+        affected_ids = {
+            int(iid)
+            for iid in raw_subset["instrument_id"].drop_nulls().unique().to_list()
+        }
+    else:
+        raw_subset, affected_ids = _filter_affected_financial_raw(
+            lake_raw,
+            fina_df,
+            window_start=window_start,
+            target_date=target_date,
+        )
     if raw_subset.is_empty():
         return empty_lake_frame("equity_financial_ttm")
 
@@ -555,6 +1223,9 @@ def fetch_equity_financial_ttm_incremental(
     ).frame
     if rebuilt.is_empty():
         return empty_lake_frame("equity_financial_ttm")
+
+    if rebuild_all:
+        return rebuilt
 
     # Preserve historical TTM rows (and their historical fina_indicator columns)
     # for instruments that already have pre-window TTM persisted on disk.

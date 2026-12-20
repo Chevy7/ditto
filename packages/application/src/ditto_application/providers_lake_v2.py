@@ -15,11 +15,17 @@ from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.services.lake_v2_runtime import (
     WaveFetchBatch,
     build_equity_adj_refetcher_for_settings,
+    build_etf_adj_refetcher_for_settings,
+    build_lake_v2_monthly_handlers,
     build_lake_v2_wave3_handlers,
     build_lake_v2_wave4_handlers,
     build_lake_v2_wave_handlers,
+    build_lake_v2_weekly_handlers,
     build_weekly_dividend_reconciler,
+    build_weekly_dual_source_auditor,
     refresh_instrument_master_and_aliases,
+    refresh_trading_calendar,
+    shared_tushare_wave_client,
 )
 from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 from ditto_data.state.control_store import (
@@ -38,7 +44,7 @@ from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupService,
 )
-from ditto_portfolio.account_ledger import AccountEventJournalPort
+from ditto_portfolio.account_ledger import AccountEventJournalPort, AccountEventType
 from ditto_strategy.contracts import StrategyCatalogReader
 from ditto_strategy.spec_v3.portfolio_store import SQLiteStrategyPortfolioStore
 from ditto_strategy.spec_v3.store import (
@@ -165,12 +171,14 @@ class WaveSchedulerSources:
 
 @dataclass(frozen=True, slots=True)
 class WaveSchedulerSignalContext:
-    """Signal automation, strategy/signal stores, and alert service bundle."""
+    """Signal automation, strategy/signal stores, holdings/watchlist, and alerts."""
 
     eod_signal_automation: Wave2EodSignalAutomation
     strategy_store: SQLiteStrategySpecV3Store
     signal_store: SQLiteEodSignalV3Store
     alert_service: TieredAlertService | None = None
+    account_journal: AccountEventJournalPort | None = None
+    market_store: MarketWorkspaceStorePort | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,6 +201,50 @@ class LiveBacktestDriftRuntimeDeps:
     paper_store: PaperSessionStorePort
     isolated_track2_runner: IsolatedTrack2RunnerFn
     backtest_query: BacktestQueryFacade
+
+
+def _resolve_priority_audit_ts_codes(
+    signal_context: WaveSchedulerSignalContext,
+    store: StateControlStore,
+) -> tuple[str, ...]:
+    """Collect current held + watchlist ``ts_code``s for weekly eltdx sampling."""
+    iids: set[int] = set()
+    if signal_context.account_journal is not None:
+        for acct in signal_context.account_journal.list_accounts():
+            qty_by_iid: dict[int, float] = {}
+            for ev in signal_context.account_journal.list_events(acct.account_id):
+                if ev.instrument_id is None:
+                    continue
+                iid = int(ev.instrument_id)
+                qty = float(ev.quantity)
+                if ev.event_type in (
+                    AccountEventType.SELL,
+                    AccountEventType.TRANSFER_OUT,
+                ):
+                    qty_by_iid[iid] = qty_by_iid.get(iid, 0.0) - abs(qty)
+                elif ev.event_type in (
+                    AccountEventType.OPENING_POSITION,
+                    AccountEventType.BUY,
+                    AccountEventType.TRANSFER_IN,
+                ):
+                    qty_by_iid[iid] = qty_by_iid.get(iid, 0.0) + abs(qty)
+            iids.update(iid for iid, net in qty_by_iid.items() if net > 0.0)
+    if signal_context.market_store is not None:
+        iids.update(
+            int(item.instrument_id)
+            for item in signal_context.market_store.list_watchlist_items()
+        )
+    if not iids:
+        return ()
+    return tuple(
+        sorted(
+            {
+                row.ts_code
+                for row in store.list_instruments()
+                if int(row.instrument_id) in iids and row.ts_code
+            }
+        )
+    )
 
 
 def _adapt_wave_handler(
@@ -387,14 +439,18 @@ class AppLakeV2Provider(Provider):
         eod_signal_automation: Wave2EodSignalAutomation,
         strategy_store: SQLiteStrategySpecV3Store,
         signal_store: SQLiteEodSignalV3Store,
+        account_journal: AccountEventJournalPort,
+        market_store: MarketWorkspaceStorePort,
         alert_service: TieredAlertService | None = None,
     ) -> WaveSchedulerSignalContext:
-        """Bundle signal automation, strategy/signal stores, and alert service."""
+        """Bundle signal automation, strategy/signal stores, holdings, and alerts."""
         return WaveSchedulerSignalContext(
             eod_signal_automation=eod_signal_automation,
             strategy_store=strategy_store,
             signal_store=signal_store,
             alert_service=alert_service,
+            account_journal=account_journal,
+            market_store=market_store,
         )
 
     @provide
@@ -472,6 +528,26 @@ class AppLakeV2Provider(Provider):
             control_store=store,
             capital_change_fetcher=wave_sources.capital_change_fetcher,
         )
+        weekly_dual_source_auditor = build_weekly_dual_source_auditor(
+            lake_reader=lake_reader,
+            control_store=store,
+            eltdx_adapter=wave_sources.capital_change_fetcher,
+            source_settings=wave_sources.source_settings,
+            priority_ts_codes_provider=lambda: _resolve_priority_audit_ts_codes(
+                signal_context, store
+            ),
+        )
+        on_monthly_calendar_refresh = (
+            (
+                lambda d: refresh_trading_calendar(
+                    control_store=store,
+                    source_settings=wave_sources.source_settings,
+                    target_date=d,
+                )
+            )
+            if wave_sources.source_settings.tushare_token
+            else None
+        )
         raw_wave3_handlers = build_lake_v2_wave3_handlers(
             cn_bond_provider=wave_sources.cn_bond_provider,
             source_settings=wave_sources.source_settings,
@@ -479,6 +555,15 @@ class AppLakeV2Provider(Provider):
             control_store=store,
         )
         raw_wave4_handlers = build_lake_v2_wave4_handlers(
+            control_store=store,
+            source_settings=wave_sources.source_settings,
+            lake_reader=lake_reader,
+        )
+        raw_weekly_handlers = build_lake_v2_weekly_handlers(
+            control_store=store,
+            source_settings=wave_sources.source_settings,
+        )
+        raw_monthly_handlers = build_lake_v2_monthly_handlers(
             control_store=store,
             source_settings=wave_sources.source_settings,
             lake_reader=lake_reader,
@@ -504,13 +589,29 @@ class AppLakeV2Provider(Provider):
                         ("wave4", key): _adapt_wave_handler(fn)
                         for key, fn in raw_wave4_handlers.items()
                     },
+                    **{
+                        ("weekly", key): _adapt_wave_handler(fn)
+                        for key, fn in raw_weekly_handlers.items()
+                    },
+                    **{
+                        ("monthly", key): _adapt_wave_handler(fn)
+                        for key, fn in raw_monthly_handlers.items()
+                    },
                 },
                 on_refresh_master=on_refresh_master,
                 on_weekly_dividend_reconcile=weekly_reconciler,
+                on_weekly_dual_source_audit=weekly_dual_source_auditor,
+                on_monthly_calendar_refresh=on_monthly_calendar_refresh,
                 active_strategy_datasets_resolver=_active_strategy_datasets,
                 is_eod_signal_emitted=_is_signal_emitted,
                 on_tier2_degraded_alert=_on_tier2_degraded_alert,
                 refetch_instrument=build_equity_adj_refetcher_for_settings(
+                    wave_sources.source_settings
+                ),
+                etf_refetch_instrument=build_etf_adj_refetcher_for_settings(
+                    wave_sources.source_settings
+                ),
+                wave_context_factory=lambda: shared_tushare_wave_client(
                     wave_sources.source_settings
                 ),
             )
@@ -538,6 +639,7 @@ class AppLakeV2Provider(Provider):
         store: StateControlStore,
         fallback_guard: FuyaoEmergencyFallbackGuard,
         source_settings: DataSourceSettings,
+        lake_reader: LakePartitionReader,
     ) -> SystemDataHealthQueryService:
         """Provide read-only System v2 data health query service."""
         return SystemDataHealthQueryService(
@@ -545,6 +647,7 @@ class AppLakeV2Provider(Provider):
             fallback_guard=fallback_guard,
             tushare_configured=bool(source_settings.tushare_token),
             fred_configured=bool(source_settings.fred_api_key),
+            lake_reader=lake_reader,
         )
 
     @provide

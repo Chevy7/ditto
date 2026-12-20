@@ -1,7 +1,7 @@
 # local-212 · Data Lake v2 全 26 表数据保证加固、Tushare 规范对齐与 `smart_holder_trade` 治理总纲规格
 
 - 本地 ID：`local-212`
-- 状态：进行中（Batch A `local-213` 与 Batch B `local-214` 均已完成验收并核销退出工作树；当前推进 Batch C [local-215](local-215.md)）
+- 状态：进行中（Batch A `local-213` 与 Batch B `local-214` 均已完成验收并核销退出工作树；Batch C [local-215](local-215.md) T3.1–T3.4 代码/规则/测试已完成待合并，合入后执行 T3.5 `2014–2015` 试回补终验）
 - 标签：`ready-for-agent`
 - 负责人：未认领
 - 父票：无（2026-12-19 全库 26 表实盘与 Tushare 规范审计总纲规格）
@@ -10,7 +10,7 @@
 - 证据归档：[2026-12-19 全 26 表实盘核验与交叉复核证据](../../evidence/2026-12-19-lake-v2-26-table-audit/README.md)
 - 关联：[ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0022](../../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) · [ADR 0023](../../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · `local-206` · `local-207` · `local-208` · `local-209` · `local-211`
 - Blocked by：无
-- 创建：2026-12-19 · 更新：2026-12-19
+- 创建：2026-12-19 · 更新：2026-12-20
 - GitHub 同步：无
 
 ## Problem Statement

@@ -436,6 +436,7 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
                 "turnover_rate": [0.02],
             }
         ),
+        partition_key="2026",
     )
 
     write_equity_bars(
@@ -598,6 +599,7 @@ def test_today_macro_pulse_full_and_nan_yield(tmp_path: Path) -> None:
                 "turnover_rate": [0.01],
             }
         ),
+        partition_key="2026",
     )
     svc = TodaySummaryQueryService(lake_query=fx.lake_query, control_store=fx.store)
     s = svc.get_summary(clock=QueryClock.post_close(d2), watchlist_ids=[1_000_001])
@@ -955,6 +957,7 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
                 "turnover_rate": [0.01],
             }
         ),
+        partition_key="2026",
     )
     fx.writer.write_partition(
         "macro_us_fred",
@@ -1005,6 +1008,7 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
                 "turnover_rate": [0.01],
             }
         ),
+        partition_key="2026",
     )
     assert (
         svc.get_macro_quadrants(
@@ -1028,6 +1032,7 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
                 "turnover_rate": [0.01],
             }
         ),
+        partition_key="2026",
     )
     assert (
         svc.get_macro_quadrants(
@@ -1050,6 +1055,7 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
                 "turnover_rate": [0.01],
             }
         ),
+        partition_key="2026",
     )
     q1_ok = svc.get_macro_quadrants(
         clock=QueryClock.pre_open(date(2026, 6, 3)), lookback_years=1

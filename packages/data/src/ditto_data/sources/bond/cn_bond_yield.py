@@ -91,6 +91,7 @@ _CN_BOND_OUTPUT_SCHEMA: Final[dict[str, pl.DataType | type[pl.DataType]]] = {
     "available_date": pl.Date,
     "value": pl.Float64,
     "frequency": pl.String,
+    "unit": pl.String,
     "source": pl.String,
 }
 
@@ -192,6 +193,7 @@ def _parse_chinabond_html(html: str, obs_date: date) -> list[dict[str, object]]:
                 "available_date": obs_date,
                 "value": decimal_val,
                 "frequency": "daily",
+                "unit": "decimal_rate",
                 "source": "chinabond",
             }
         )
@@ -484,6 +486,7 @@ class CnBondYieldProvider:
                         "available_date": obs_date,
                         "value": val,
                         "frequency": "daily",
+                        "unit": "decimal_rate",
                         "source": "eastmoney",
                     }
                 )
@@ -599,6 +602,7 @@ class CnBondYieldProvider:
                     "available_date": obs_date,
                     "value": val,
                     "frequency": "daily",
+                    "unit": "decimal_rate",
                     "source": "tushare_yc_cb",
                 }
             )
@@ -667,6 +671,7 @@ class CnBondYieldProvider:
                 pl.lit(target_date, dtype=pl.Date).alias("period_end"),
                 pl.lit(target_date, dtype=pl.Date).alias("available_date"),
                 pl.lit("daily", dtype=pl.String).alias("frequency"),
+                pl.lit("decimal_rate", dtype=pl.String).alias("unit"),
                 pl.lit(f"{provider_used}_carry_forward", dtype=pl.String).alias(
                     "source"
                 ),

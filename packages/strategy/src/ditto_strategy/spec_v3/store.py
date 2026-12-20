@@ -215,6 +215,10 @@ def _deserialize_universe(data: dict[str, object]) -> UniverseMaskBlock:
         exclude_recent_earnings_loss_30d=bool(
             data.get("exclude_recent_earnings_loss_30d", False)
         ),
+        exclude_non_standard_audit=bool(data.get("exclude_non_standard_audit", False)),
+        exclude_face_value_delisting_risk=bool(
+            data.get("exclude_face_value_delisting_risk", False)
+        ),
         min_market_cap=(
             float(cast(float | int, data["min_market_cap"]))
             if data.get("min_market_cap") is not None

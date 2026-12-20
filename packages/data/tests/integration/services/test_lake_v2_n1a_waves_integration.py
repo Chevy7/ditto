@@ -442,7 +442,7 @@ def _seven_new_tables_stub_handler(
                 "index_code": ["000300.SH", "000300.SH"],
                 "con_code": ["000001.SZ", "600519.SH"],
                 "trade_date": ["20260420", "20260420"],
-                "weight": [1.5, 5.2],
+                "weight": [45.0, 55.0],
             }
         ),
     }
@@ -624,8 +624,8 @@ def test_index_weights_and_macro_fx_commodity_handlers_enforce_units_and_pit(
             strict=True,
         )
     )
-    assert wt_by_code["000001.SZ"] == pytest.approx(0.015)
-    assert wt_by_code["600519.SH"] == pytest.approx(0.052)
+    assert wt_by_code["000001.SZ"] == pytest.approx(0.45)
+    assert wt_by_code["600519.SH"] == pytest.approx(0.55)
     writer.write_partition("index_weights", wt_dq.frame, partition_key="2026")
     assert lake_query.query(
         "index_weights", clock=QueryClock.post_close(day)

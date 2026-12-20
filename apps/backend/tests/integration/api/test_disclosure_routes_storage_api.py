@@ -76,7 +76,7 @@ def _seed_disclosure_lake(tmp_path: Path) -> LakeV2Fixture:
                 "turnover_rate": [0.6],
             }
         ),
-        partition_key="all",
+        partition_key="2026",
     )
     fx.writer.write_partition(
         "equity_earnings_events",

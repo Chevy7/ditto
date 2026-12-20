@@ -70,7 +70,7 @@ def _seed_n4a_reference_and_macro(
         ),
         partition_key="2024",
     )
-    writer.write_partition(
+    writer.write_dataset_frame(
         "index_valuation",
         pl.DataFrame(
             [

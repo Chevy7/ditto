@@ -890,6 +890,34 @@ class TushareClient:
             )
         return True
 
+    def probe_offset_echo(
+        self,
+        api_name: str,
+        fields: str,
+        *,
+        first_row_hash: int | None = None,
+        **params: str | int,
+    ) -> bool:
+        """
+        Probe ``offset=1, limit=1`` to detect endpoints that ignore ``offset``.
+
+        Returns ``True`` if the probe echoes row 0 (server ignores offset) and
+        ``False`` when offset advances cleanly or the endpoint has <= 1 row.
+        """
+        baseline_hash = first_row_hash
+        if baseline_hash is None:
+            head_data = self._query(api_name, fields, limit=1, offset=0, **params)
+            head_df = response_to_dataframe(head_data)
+            if head_df.is_empty():
+                return False
+            baseline_hash = hash(next(head_df.iter_rows()))
+        probe_data = self._query(api_name, fields, limit=1, offset=1, **params)
+        probe_df = response_to_dataframe(probe_data)
+        if probe_df.is_empty():
+            return False
+        probe_hash = hash(next(probe_df.iter_rows()))
+        return probe_hash == baseline_hash
+
     def close(self) -> None:
         """
         显式关闭 HTTP 客户端.

@@ -102,6 +102,8 @@ class UniverseMaskBlock:
     exclude_recent_unlock_30d: bool = False
     exclude_recent_holder_reduce_30d: bool = False
     exclude_recent_earnings_loss_30d: bool = False
+    exclude_non_standard_audit: bool = False
+    exclude_face_value_delisting_risk: bool = False
     min_market_cap: float | None = None
     max_market_cap: float | None = None
 
@@ -132,7 +134,7 @@ class UniverseMaskBlock:
 
     def to_canonical_dict(self) -> dict[str, object]:
         """Serialize deterministically for hashing and persistence."""
-        return {
+        out: dict[str, object] = {
             "asset_class": self.asset_class,
             "universe_id": self.universe_id,
             "instrument_ids": (
@@ -152,6 +154,11 @@ class UniverseMaskBlock:
             "min_market_cap": self.min_market_cap,
             "max_market_cap": self.max_market_cap,
         }
+        if self.exclude_non_standard_audit:
+            out["exclude_non_standard_audit"] = True
+        if self.exclude_face_value_delisting_risk:
+            out["exclude_face_value_delisting_risk"] = True
+        return out
 
 
 def _validate_market_cap_bounds(min_cap: float | None, max_cap: float | None) -> None:

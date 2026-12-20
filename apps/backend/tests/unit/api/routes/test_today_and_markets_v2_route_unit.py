@@ -294,6 +294,7 @@ def _seed_app(tmp_path: Path) -> FastAPI:
                 "turnover_rate": [0.01, 0.09],
             }
         ),
+        partition_key="2026",
     )
     writer.write_partition(
         "macro_cn_macro",

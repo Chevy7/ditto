@@ -168,7 +168,7 @@ def test_pre_open_next_trading_day_visibility_for_events_fin_etf_nav_and_index_v
         ),
         partition_key="2026",
     )
-    writer.write_partition(
+    writer.write_dataset_frame(
         "index_valuation",
         pl.DataFrame(
             {
@@ -182,7 +182,6 @@ def test_pre_open_next_trading_day_visibility_for_events_fin_etf_nav_and_index_v
                 "turnover_rate": [0.01],
             }
         ),
-        partition_key="all",
     )
 
     reader = LakePartitionReader(lake_root=lake_root)

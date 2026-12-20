@@ -17,6 +17,7 @@ __all__ = [
 TRADABLE_MASK_COL = "__tradable_mask__"
 
 DEFAULT_ALLOWED_BOARDS: tuple[str, ...] = ("MAIN", "CHINEXT", "STAR", "BSE")
+FACE_VALUE_DELISTING_MIN_PRICE: float = 2.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +33,8 @@ class TradableMaskConfig:
     exclude_recent_unlock_30d: bool = False
     exclude_recent_holder_reduce_30d: bool = False
     exclude_recent_earnings_loss_30d: bool = False
+    exclude_non_standard_audit: bool = False
+    exclude_face_value_delisting_risk: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +52,8 @@ class TradableMaskSummary:
     excluded_unlock: int
     excluded_holder_reduce: int
     excluded_earnings_loss: int
+    excluded_non_standard_audit: int = 0
+    excluded_face_value_delisting_risk: int = 0
 
 
 def _bool_col_is_true(panel: pl.DataFrame, col: str) -> pl.Expr:
@@ -61,6 +66,8 @@ def _build_exclusion_exprs(
     panel: pl.DataFrame,
     cfg: TradableMaskConfig,
 ) -> tuple[
+    pl.Expr,
+    pl.Expr,
     pl.Expr,
     pl.Expr,
     pl.Expr,
@@ -129,6 +136,27 @@ def _build_exclusion_exprs(
         if cfg.exclude_recent_earnings_loss_30d
         else pl.lit(False)
     )
+    ex_audit = (
+        _bool_col_is_true(panel, "has_non_standard_audit")
+        if cfg.exclude_non_standard_audit
+        else pl.lit(False)
+    )
+    raw_close_col = (
+        "eq.raw_close"
+        if "eq.raw_close" in panel.columns
+        else ("close" if "close" in panel.columns else None)
+    )
+    ex_face_value = (
+        (
+            pl.col(raw_close_col).is_not_null()
+            & (
+                pl.col(raw_close_col).cast(pl.Float64, strict=False)
+                < FACE_VALUE_DELISTING_MIN_PRICE
+            )
+        )
+        if cfg.exclude_face_value_delisting_risk and raw_close_col is not None
+        else pl.lit(False)
+    )
     return (
         ex_st,
         ex_susp,
@@ -139,6 +167,8 @@ def _build_exclusion_exprs(
         ex_unlock,
         ex_reduce,
         ex_loss,
+        ex_audit,
+        ex_face_value,
     )
 
 
@@ -149,7 +179,7 @@ def summarize_tradable_mask(
     """Compute tradable mask exclusion counts over ``panel`` (e.g. window-trimmed)."""
     cfg = config if config is not None else TradableMaskConfig()
     if panel.is_empty():
-        return TradableMaskSummary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        return TradableMaskSummary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
     (
         ex_st,
         ex_susp,
@@ -160,6 +190,8 @@ def summarize_tradable_mask(
         ex_unlock,
         ex_reduce,
         ex_loss,
+        ex_audit,
+        ex_face_value,
     ) = _build_exclusion_exprs(panel, cfg)
     mask_expr = (
         pl.col(TRADABLE_MASK_COL)
@@ -174,6 +206,8 @@ def summarize_tradable_mask(
             | ex_unlock
             | ex_reduce
             | ex_loss
+            | ex_audit
+            | ex_face_value
         )
     )
     counts = panel.select(
@@ -187,6 +221,8 @@ def summarize_tradable_mask(
         ex_unlock.cast(pl.Int64).sum().alias("unlock"),
         ex_reduce.cast(pl.Int64).sum().alias("reduce"),
         ex_loss.cast(pl.Int64).sum().alias("loss"),
+        ex_audit.cast(pl.Int64).sum().alias("audit"),
+        ex_face_value.cast(pl.Int64).sum().alias("face_value"),
     ).row(0, named=True)
     return TradableMaskSummary(
         total_rows=panel.height,
@@ -200,6 +236,8 @@ def summarize_tradable_mask(
         excluded_unlock=int(counts["unlock"] or 0),
         excluded_holder_reduce=int(counts["reduce"] or 0),
         excluded_earnings_loss=int(counts["loss"] or 0),
+        excluded_non_standard_audit=int(counts["audit"] or 0),
+        excluded_face_value_delisting_risk=int(counts["face_value"] or 0),
     )
 
 
@@ -213,7 +251,7 @@ def apply_tradable_mask(
         empty = panel.with_columns(
             pl.lit(True, dtype=pl.Boolean).alias(TRADABLE_MASK_COL)
         )
-        return empty, TradableMaskSummary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        return empty, TradableMaskSummary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 
     (
         ex_st,
@@ -225,6 +263,8 @@ def apply_tradable_mask(
         ex_unlock,
         ex_reduce,
         ex_loss,
+        ex_audit,
+        ex_face_value,
     ) = _build_exclusion_exprs(panel, cfg)
 
     mask_expr = ~(
@@ -237,6 +277,8 @@ def apply_tradable_mask(
         | ex_unlock
         | ex_reduce
         | ex_loss
+        | ex_audit
+        | ex_face_value
     )
     masked = panel.with_columns(mask_expr.alias(TRADABLE_MASK_COL))
     return masked, summarize_tradable_mask(masked, cfg)

@@ -65,8 +65,9 @@ _DType = pl.DataType | type[pl.DataType]
 # 帧原生携带 instrument_id 的数据集（adapter 内联 Int64 键）
 _NATIVE_INSTRUMENT_DATASETS = frozenset({"fx_daily", "commodity_daily"})
 # 已知不配置 type_check 的数据集（index_weight：weight dtype 随 API 推断漂移，
-# #515 后仅 not_null/unique；若未来加 type_check 须先固化其帧契约）
-_DATASETS_WITHOUT_TYPE_CHECK = frozenset({"index_weight"})
+# #515 后仅 not_null/unique；index_valuation：Lake v2 专属业务规则文件，由
+# LakeDQGateService L1 validate_and_align_frame 强制执行强类型校验）
+_DATASETS_WITHOUT_TYPE_CHECK = frozenset({"index_weight", "index_valuation"})
 
 
 def _repo_root() -> Path:

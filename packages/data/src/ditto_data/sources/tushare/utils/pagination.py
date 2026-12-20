@@ -30,7 +30,17 @@ ts_code 与 ann_date 必填一项，实测只给 start_date/end_date 也返回�
 
 from __future__ import annotations
 
-__all__ = ["resolve_page_size"]
+from typing import Final
+
+__all__ = [
+    "NO_OFFSET_ENDPOINTS",
+    "resolve_page_size",
+    "supports_offset_pagination",
+]
+
+# Endpoints known to ignore or corrupt ``offset`` under large windows (callers
+# must shard by narrow date windows with bisection instead of offset loops).
+NO_OFFSET_ENDPOINTS: Final[frozenset[str]] = frozenset({"share_float"})
 
 # 请求页宽：官方上限与当前 transport 实测值分别在条目中注明。
 _DOCUMENTED_PAGE_SIZES: dict[str, int] = {
@@ -86,7 +96,16 @@ _DOCUMENTED_PAGE_SIZES: dict[str, int] = {
     # margin_detail 全市场日 ~4,486 行=单页取尽；fund_share 日 ~1,809 行
     # 单页。两者接入晚于 #431 定档故此前落默认 2000。
     "margin_detail": 6000,  # doc_id=59
+    "margin": 4000,  # doc_id=58，三大交易所两融日汇总
     "fund_share": 2000,  # doc_id=207
+    "index_weight": 6000,  # doc_id=96，月度指数成分权重
+    "index_classify": 2000,  # doc_id=181，申万行业分类目录
+    "forecast_vip": 3500,  # doc_id=45，业绩预告 VIP
+    "express_vip": 3500,  # doc_id=46，业绩快报 VIP
+    "fina_audit_vip": 5000,  # doc_id=80，审计意见 VIP
+    "disclosure_date": 5000,  # doc_id=162，财报预约披露日
+    "cn_schedule": 2000,  # 官方宏观发布日程
+    "cn_gdp": 2000,  # 中国季度 GDP
 }
 
 _DEFAULT_PAGE_SIZE = 2000
@@ -95,3 +114,8 @@ _DEFAULT_PAGE_SIZE = 2000
 def resolve_page_size(api_name: str) -> int:
     """按端点契约返回自动翻页使用的请求页宽。"""
     return _DOCUMENTED_PAGE_SIZES.get(api_name, _DEFAULT_PAGE_SIZE)
+
+
+def supports_offset_pagination(api_name: str) -> bool:
+    """Return True when ``api_name`` supports automatic offset pagination."""
+    return api_name not in NO_OFFSET_ENDPOINTS

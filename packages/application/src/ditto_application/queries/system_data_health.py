@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Final, Literal
 from zoneinfo import ZoneInfo
 
+import polars as pl
 from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
+from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.state.control_store import (
     DatasetWatermarkRow,
     DQAnomalyRow,
@@ -22,8 +25,11 @@ from ditto_application.data_lake_waves import WAVE_DEFINITIONS
 __all__ = [
     "BUSINESS_USE_REQUIREMENTS",
     "DATASET_AFFECTED_USES",
+    "FRED_STALENESS_THRESHOLDS_DAYS",
+    "SILENT_DRIFT_LOOKBACK_DAYS",
     "BusinessUseSpec",
     "DatasetHealthEntry",
+    "StaleFredSeriesEntry",
     "SystemDataHealthQueryService",
     "SystemDataHealthView",
     "UpstreamSourceStatusView",
@@ -34,8 +40,16 @@ __all__ = [
 
 type UseReadinessStatus = Literal["ready", "degraded", "blocked", "not_initialized"]
 
+_LOGGER: Final = logging.getLogger(__name__)
 _SHANGHAI_TZ: Final[ZoneInfo] = ZoneInfo("Asia/Shanghai")
 _A_SHARE_CLOSE_HOUR: Final[int] = 15
+FRED_STALENESS_THRESHOLDS_DAYS: Final[dict[str, int]] = {
+    "daily": 7,
+    "weekly": 16,
+    "monthly": 48,
+    "quarterly": 115,
+}
+SILENT_DRIFT_LOOKBACK_DAYS: Final[int] = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,6 +219,17 @@ class UseReadinessEntry:
 
 
 @dataclass(frozen=True, slots=True)
+class StaleFredSeriesEntry:
+    """FRED indicator whose latest observation age exceeds its frequency threshold."""
+
+    indicator_code: str
+    frequency: str
+    latest_obs_date: date | None
+    age_days: int | None
+    threshold_days: int
+
+
+@dataclass(frozen=True, slots=True)
 class SystemDataHealthView:
     """Complete read-only projection powering ``GET /api/v1/system/data-health``."""
 
@@ -224,6 +249,8 @@ class SystemDataHealthView:
     latest_available_date: date | None = None
     recommended_action: str | None = None
     use_readiness: tuple[UseReadinessEntry, ...] = ()
+    stale_fred_series: tuple[StaleFredSeriesEntry, ...] = ()
+    silent_historical_drifts: tuple[HistoricalDriftRow, ...] = ()
 
 
 def _is_populated_watermark(wm: DatasetWatermarkRow | None) -> bool:
@@ -344,11 +371,111 @@ class SystemDataHealthQueryService:
         fallback_guard: FuyaoEmergencyFallbackGuard,
         tushare_configured: bool = True,
         fred_configured: bool = True,
+        lake_reader: LakePartitionReader | None = None,
     ) -> None:
         self._store = control_store
         self._fallback = fallback_guard
         self._tushare_configured = tushare_configured
         self._fred_configured = fred_configured
+        self._lake_reader = lake_reader
+
+    def _detect_stale_fred_series(
+        self,
+        *,
+        today: date,
+    ) -> tuple[StaleFredSeriesEntry, ...]:
+        """Flag FRED indicators exceeding frequency-aware staleness thresholds."""
+        if self._lake_reader is None or not self._fred_configured:
+            return ()
+        if "all" not in self._lake_reader.list_partitions("macro_us_fred"):
+            return ()
+        try:
+            fred_df = self._lake_reader.read_partition(
+                "macro_us_fred",
+                "all",
+                columns=["indicator_code", "obs_date", "frequency"],
+            )
+        except (OSError, pl.exceptions.PolarsError, RuntimeError, ValueError) as exc:
+            _LOGGER.warning(
+                "Failed to read macro_us_fred partition for staleness check: %s",
+                exc,
+            )
+            return (
+                StaleFredSeriesEntry(
+                    indicator_code="__FRED_LAKE_READ_ERROR__",
+                    frequency="daily",
+                    latest_obs_date=None,
+                    age_days=None,
+                    threshold_days=0,
+                ),
+            )
+        if fred_df.is_empty():
+            return ()
+        grouped = (
+            fred_df.sort(["indicator_code", "obs_date"])
+            .group_by("indicator_code")
+            .agg(
+                pl.col("obs_date").max().alias("max_obs"),
+                pl.col("frequency").drop_nulls().last().alias("freq"),
+            )
+            .sort("indicator_code")
+        )
+        stale: list[StaleFredSeriesEntry] = []
+        for row in grouped.iter_rows(named=True):
+            code = str(row["indicator_code"] or "").strip()
+            if not code:
+                continue
+            freq = str(row["freq"] or "monthly").strip().lower()
+            threshold = FRED_STALENESS_THRESHOLDS_DAYS.get(freq, 48)
+            latest_obs = row["max_obs"]
+            if not isinstance(latest_obs, date):
+                stale.append(
+                    StaleFredSeriesEntry(
+                        indicator_code=code,
+                        frequency=freq,
+                        latest_obs_date=None,
+                        age_days=None,
+                        threshold_days=threshold,
+                    )
+                )
+                continue
+            age = (today - latest_obs).days
+            if age > threshold:
+                stale.append(
+                    StaleFredSeriesEntry(
+                        indicator_code=code,
+                        frequency=freq,
+                        latest_obs_date=latest_obs,
+                        age_days=age,
+                        threshold_days=threshold,
+                    )
+                )
+        return tuple(stale)
+
+    @staticmethod
+    def _detect_silent_historical_drifts(
+        drift_logs: tuple[HistoricalDriftRow, ...],
+        *,
+        fallback_anchor: date,
+    ) -> tuple[HistoricalDriftRow, ...]:
+        """Highlight retroactive edits/deletions affecting >3-day-old dates."""
+        flagged: list[HistoricalDriftRow] = []
+        for row in drift_logs:
+            if row.rows_modified <= 0 and row.rows_removed <= 0:
+                continue
+            if row.business_date_min is None:
+                continue
+            anchor = fallback_anchor
+            if row.recorded_at:
+                try:
+                    anchor = datetime.fromisoformat(row.recorded_at).date()
+                except ValueError:
+                    anchor = row.business_date_max or fallback_anchor
+            elif row.business_date_max is not None:
+                anchor = row.business_date_max
+            if (anchor - row.business_date_min).days > SILENT_DRIFT_LOOKBACK_DAYS:
+                flagged.append(row)
+        return tuple(flagged)
 
     def _build_wave_summaries(
         self,
@@ -443,25 +570,23 @@ class SystemDataHealthQueryService:
             ),
         )
 
-    def get_data_health(self) -> SystemDataHealthView:
-        """Assemble the full read-only System v2 data health snapshot."""
-        now_shanghai = datetime.now(_SHANGHAI_TZ)
-        phase: Literal["PRE_OPEN", "POST_CLOSE"] = (
-            "POST_CLOSE" if now_shanghai.hour >= _A_SHARE_CLOSE_HOUR else "PRE_OPEN"
-        )
-        current_clock = QueryClock(as_of_date=now_shanghai.date(), phase=phase)
-
-        watermarks_by_key: dict[str, DatasetWatermarkRow] = {
-            row.dataset_key: row for row in self._store.list_watermarks()
-        }
-
+    @staticmethod
+    def _collect_dataset_health(
+        watermarks_by_key: dict[str, DatasetWatermarkRow],
+    ) -> tuple[
+        tuple[DatasetHealthEntry, ...],
+        set[str],
+        list[str],
+        list[date],
+        bool,
+        bool,
+    ]:
         dataset_entries: list[DatasetHealthEntry] = []
         affected_uses: set[str] = set()
         failed_datasets: list[str] = []
         available_dates: list[date] = []
         has_critical = False
         has_degraded = False
-
         for dataset_key in sorted(LAKE_DATASET_SPECS):
             spec = LAKE_DATASET_SPECS[dataset_key]
             wm = watermarks_by_key.get(dataset_key)
@@ -498,10 +623,48 @@ class SystemDataHealthQueryService:
                     updated_at=wm.updated_at if wm else None,
                 )
             )
+        return (
+            tuple(dataset_entries),
+            affected_uses,
+            failed_datasets,
+            available_dates,
+            has_critical,
+            has_degraded,
+        )
+
+    def get_data_health(self) -> SystemDataHealthView:
+        """Assemble the full read-only System v2 data health snapshot."""
+        now_shanghai = datetime.now(_SHANGHAI_TZ)
+        phase: Literal["PRE_OPEN", "POST_CLOSE"] = (
+            "POST_CLOSE" if now_shanghai.hour >= _A_SHARE_CLOSE_HOUR else "PRE_OPEN"
+        )
+        current_clock = QueryClock(as_of_date=now_shanghai.date(), phase=phase)
+
+        watermarks_by_key: dict[str, DatasetWatermarkRow] = {
+            row.dataset_key: row for row in self._store.list_watermarks()
+        }
+        (
+            dataset_entries,
+            affected_uses,
+            failed_datasets,
+            available_dates,
+            has_critical,
+            has_degraded,
+        ) = self._collect_dataset_health(watermarks_by_key)
 
         wave_summaries = self._build_wave_summaries(watermarks_by_key)
         anomalies = tuple(self._store.list_dq_anomalies(limit=100))
         drift_logs = tuple(self._store.list_drift_logs(limit=50))
+        stale_fred_series = self._detect_stale_fred_series(today=now_shanghai.date())
+        silent_historical_drifts = self._detect_silent_historical_drifts(
+            drift_logs, fallback_anchor=now_shanghai.date()
+        )
+        if stale_fred_series:
+            has_degraded = True
+            affected_uses.add("global_macro")
+        if silent_historical_drifts:
+            has_degraded = True
+            affected_uses.add("historical_drift_audit")
         budget = self._store.check_size_budget()
         if not budget.within_budget:
             has_critical = True
@@ -557,7 +720,7 @@ class SystemDataHealthQueryService:
             affected_uses=tuple(sorted(affected_uses)),
             current_clock=current_clock,
             waves=wave_summaries,
-            datasets=tuple(dataset_entries),
+            datasets=dataset_entries,
             anomalies=anomalies,
             drift_logs=drift_logs,
             sqlite_size_bytes=budget.total_bytes,
@@ -575,4 +738,6 @@ class SystemDataHealthQueryService:
                 failed_datasets=failed_datasets,
             ),
             use_readiness=use_readiness,
+            stale_fred_series=stale_fred_series,
+            silent_historical_drifts=silent_historical_drifts,
         )

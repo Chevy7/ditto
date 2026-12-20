@@ -596,7 +596,9 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
         cast(Wave2EodSignalAutomation, object()),
     )
     _ = app_provider.system_v2_operator_actions(sched, doc, backup, fallback)
-    _ = app_provider.system_data_health_query(store, fallback, DataSourceSettings())
+    _ = app_provider.system_data_health_query(
+        store, fallback, DataSourceSettings(), reader
+    )
     _ = app_provider.watchlist_quotes_query(
         lake_market,
         cast(MetadataQueryFacade, object()),

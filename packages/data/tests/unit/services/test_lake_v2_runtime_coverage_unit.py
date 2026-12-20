@@ -301,6 +301,28 @@ class TestLakeV2RuntimeCoverage:
         reader = LakePartitionReader(lake_root=lake_root)
         settings = DataSourceSettings(tushare_token="test-token")
 
+        # Stub TushareClient BEFORE calling _fetch_ttm_bootstrap so unit tests
+        # never construct a live client or hit the Tushare rate limiter.
+        class _EmptyFinaClient:
+            def __init__(self, **_kwargs: Any) -> None:
+                pass
+
+            def __enter__(self) -> _EmptyFinaClient:
+                return self
+
+            def __exit__(self, *_args: Any) -> None:
+                return None
+
+            def query(
+                self, api_name: str, fields: str = "", **params: Any
+            ) -> pl.DataFrame:
+                _ = (api_name, fields, params)
+                return pl.DataFrame()
+
+        monkeypatch.setattr(
+            "ditto_data.services.lake_v2_runtime.TushareClient", _EmptyFinaClient
+        )
+
         # No lake_reader & empty accumulators -> returns empty TTM frame
         assert _fetch_ttm_bootstrap(
             control_store=store,
@@ -359,25 +381,6 @@ class TestLakeV2RuntimeCoverage:
         )
 
         # Empty fina_indicator_vip exercises `if not fina_y.is_empty()` False branch
-        class _EmptyFinaClient:
-            def __init__(self, **_kwargs: Any) -> None:
-                pass
-
-            def __enter__(self) -> _EmptyFinaClient:
-                return self
-
-            def __exit__(self, *_args: Any) -> None:
-                return None
-
-            def query(
-                self, api_name: str, fields: str = "", **params: Any
-            ) -> pl.DataFrame:
-                _ = (api_name, fields, params)
-                return pl.DataFrame()
-
-        monkeypatch.setattr(
-            "ditto_data.services.lake_v2_runtime.TushareClient", _EmptyFinaClient
-        )
         ttm = _fetch_ttm_bootstrap(
             control_store=store,
             source_settings=settings,
