@@ -35,6 +35,7 @@ __all__ = [
     "EXPECTED_NON_NULL_SLAS",
     "LAKE_DQ_RULE_FILES",
     "ColumnNonNullSla",
+    "LakeDQEvaluationOptions",
     "LakeDQGateError",
     "LakeDQGateOutcome",
     "LakeDQGateService",
@@ -267,13 +268,27 @@ EXPECTED_NON_NULL_SLAS: Final[dict[str, tuple[ColumnNonNullSla, ...]]] = {
 }
 
 
+_INCREMENTAL_STATISTICAL_SLA_MIN_ROWS: Final[int] = 50
+
+
 def evaluate_non_null_slas(
     dataset_key: str,
     frame: pl.DataFrame,
     *,
     skip_columns: frozenset[str] = frozenset(),
+    min_statistical_sample_rows: int = 1,
 ) -> list[NonNullSlaViolation]:
-    """Evaluate declarative Non-Null SLA thresholds for ``dataset_key``."""
+    """
+    Evaluate declarative Non-Null SLA thresholds for ``dataset_key``.
+
+    When ``min_statistical_sample_rows > 1`` (used by incremental merge waves),
+    population-ratio SLAs (``min_non_null_ratio < 1.0``) with at least one
+    non-null observation and fewer than ``min_statistical_sample_rows`` rows
+    are deferred to full-partition ``doctor`` verification so tiny daily deltas
+    (e.g. 2 newly announced income rows or 27 newly listed IPO TTM rows) do not
+    falsely degrade the whole dataset watermark. Strict ``100%`` SLAs and total
+    all-null batches (``non_null == 0``) always trigger immediately.
+    """
     slas = EXPECTED_NON_NULL_SLAS.get(dataset_key)
     if not slas or frame.is_empty():
         return []
@@ -286,6 +301,13 @@ def evaluate_non_null_slas(
         if total == 0:
             continue
         non_null = target.get_column(sla.column).drop_nulls().len()
+        if (
+            min_statistical_sample_rows > 1
+            and sla.min_non_null_ratio < 1.0
+            and total < min_statistical_sample_rows
+            and non_null > 0
+        ):
+            continue
         ratio = non_null / total
         if ratio + 1e-12 < sla.min_non_null_ratio:
             violations.append(
@@ -344,6 +366,14 @@ class LakeDQGateOutcome:
     degraded_reason: str | None
     quarantined_anomalies: tuple[AdjJumpAnomaly, ...]
     business_issues: tuple[DQIssue, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class LakeDQEvaluationOptions:
+    """Optional wave-level evaluation context for :meth:`LakeDQGateService.evaluate`."""
+
+    source_degraded_reason: str | None = None
+    incremental_merge: bool = False
 
 
 class LakeDQGateService:
@@ -439,7 +469,7 @@ class LakeDQGateService:
         business_rules: list[dict[str, Any]] | None = None,
         dividend_ex_dates: pl.DataFrame | Iterable[tuple[int, date]] | None = None,
         target_date: date | None = None,
-        source_degraded_reason: str | None = None,
+        options: LakeDQEvaluationOptions | None = None,
     ) -> LakeDQGateOutcome:
         """
         Execute L1 -> L2 -> L3 checks for ``dataset_key``.
@@ -507,9 +537,10 @@ class LakeDQGateService:
             target_date=target_date,
         )
 
+        eval_opts = options or LakeDQEvaluationOptions()
         degraded_parts: list[str] = []
-        if source_degraded_reason:
-            degraded_parts.append(source_degraded_reason)
+        if eval_opts.source_degraded_reason:
+            degraded_parts.append(eval_opts.source_degraded_reason)
             if self._store is not None:
                 self._store.record_dq_anomaly(
                     DQAnomalyInput(
@@ -517,7 +548,7 @@ class LakeDQGateService:
                         trade_date=target_date,
                         severity="L3_DEGRADE_WITH_BADGE",
                         rule_code="SOURCE_DEGRADED",
-                        reason=source_degraded_reason,
+                        reason=eval_opts.source_degraded_reason,
                         disposition="open",
                     )
                 )
@@ -535,7 +566,14 @@ class LakeDQGateService:
             else frozenset()
         )
         sla_violations = evaluate_non_null_slas(
-            dataset_key, aligned, skip_columns=sla_skip
+            dataset_key,
+            aligned,
+            skip_columns=sla_skip,
+            min_statistical_sample_rows=(
+                _INCREMENTAL_STATISTICAL_SLA_MIN_ROWS
+                if eval_opts.incremental_merge
+                else 1
+            ),
         )
         if sla_violations:
             for v in sla_violations:

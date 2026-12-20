@@ -149,3 +149,20 @@ def test_etf_rules_preserves_nullable_column_schema_beyond_100_rows() -> None:
     classified = classify_etf_rules(frame)
     assert classified.height == rows
     assert classified["delist_date"][-1] == "20260401"
+
+
+@pytest.mark.unit
+def test_etf_rules_excludes_10pct_csi_sector_indices_from_20pct_prefixes() -> None:
+    """Real estate (931775) & Chengdu-Chongqing (931695) ETFs are 10%, not 20%."""
+    for ts_code, name, idx_code in (
+        ("512200.SH", "南方中证全指房地产ETF", "931775.CSI"),
+        ("515060.SH", "华夏中证全指房地产ETF", "931775.CSI"),
+        ("159623.SZ", "博时中证成渝地区双城经济圈成份ETF", "931695.CSI"),
+    ):
+        res = classify_etf_record(ts_code=ts_code, name=name, index_code=idx_code)
+        assert res.limit_pct == pytest.approx(0.10)
+
+    double_innov = classify_etf_record(
+        ts_code="588330.SH", name="双创50ETF", index_code="931643.CSI"
+    )
+    assert double_innov.limit_pct == pytest.approx(0.20)

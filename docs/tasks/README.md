@@ -2,21 +2,20 @@
 
 仓内轻量任务规格与执行队列唯一入口（规则见 [任务记录约定](../agents/issue-tracker.md)，状态标签见 [triage-labels.md](../agents/triage-labels.md)，横向设计标准见 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)）。
 
-- **当前队列收敛状态**：全仓共 **10 张活跃 `ready-for-agent` 票据**（Batch A `local-213` 已完成 T1.1–T1.11 全部实现、4 项实盘边界修复与本机 26/26 SLA 矩阵签收并核销退出工作树；Batch B [local-214](tickets/local-214.md) 已完成 T2.1–T2.4 代码/DQ/测试合入，待执行合并后本机 2026 复验签收；`0` 张 `backlog`、`0` 张 `needs-triage`）。
+- **当前队列收敛状态**：全仓共 **9 张活跃 `ready-for-agent` 票据**（Batch A `local-213` 与 Batch B `local-214` 均已完成实现、实盘边界修复与本机 26/26 SLA 矩阵签收并核销退出工作树；当前 Frontier 为 Batch C [local-215](tickets/local-215.md)；`0` 张 `backlog`、`0` 张 `needs-triage`）。
 - **编号水位**：历史与现行编号已使用至 `local-219`；新建票面从 **`local-220`** 起递增，禁止复用已退役编号。
 - **历史票据回溯基线**：2026-12-19 全仓大清洗与架构/契约治理定稿（完成并关闭 `local-210`）已将全部已合入主干、已被 ADR 0021–0024 取代、已并入主线规格或按 `wontfix` 关闭的 208 份历史票据（原 `docs/evidence/734-local-handoff/`）退出当前工作树，历史原文可通过 `git show 782f3a22c:docs/evidence/734-local-handoff/local-tickets/local-<NNN>.md` 精确查阅。
 
 ---
 
-## 一、主线一（Phase G1）：Data Lake v2 全表数据保证加固、双层懒下推与表/列英文规范化封板（4 票 · 当前最高优先级）
+## 一、主线一（Phase G1）：Data Lake v2 全表数据保证加固、双层懒下推与表/列英文规范化封板（3 票 · 当前最高优先级）
 
-权威规范见 [数据平台权威手册 v3.1](../../packages/data/docs/data-manual.md) 与 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)，实盘审计基线见 [2026-12-19 26 表核验与 SLA 矩阵](../evidence/2026-12-19-lake-v2-26-table-audit/README.md)。前置 Batch A `local-213` 已于 2026-12-19 完成 T1.1–T1.11 全部验收核销，接下来按 `local-214 → local-215 → local-217` 严格串行推进（完成后即可在独立运行窗口一键启动 `--start-year 2010` 16 年全史回补）：
+权威规范见 [数据平台权威手册 v3.1](../../packages/data/docs/data-manual.md) 与 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)，实盘审计基线见 [2026-12-19 26 表核验与 SLA 矩阵](../evidence/2026-12-19-lake-v2-26-table-audit/README.md)。前置 Batch A `local-213` 与 Batch B `local-214` 均已完成本机 26/26 SLA 复验并核销退出工作树，接下来按 `local-215 → local-217` 严格串行推进（完成后即可在独立运行窗口一键启动 `--start-year 2010` 16 年全史回补）：
 
 | 票号 | 标题 | 标签 / 当前状态 | 依赖与排期说明 |
 | --- | --- | --- | --- |
-| [local-212](tickets/local-212.md) | Data Lake v2 全 26 表数据保证加固、Tushare 规范对齐与 `smart_holder_trade` 治理总纲规格 | `ready-for-agent` · 总纲父票（Batch A 已核销，Batch B 代码已合入待本机复验） | 无阻塞；统领 Batch A/B/C 三批实施与 `2014–2015` 试回补终验 |
-| [local-214](tickets/local-214.md) | **Batch B（P1）**：ETF / 事件表 / 期指基差官方字段对齐、DQ YAML 全量重写、公共底座 fail-closed 与波次补跑/并发写锁加固（含 `local-206` B3） | `ready-for-agent` · **T2.1–T2.4 代码已合入，待本机 2026 复验签收** | 无阻塞（合入发布后重刷 2026 事件表/`etf_daily`/`index_futures_basis` 并复核 26 表 SLA） |
-| [local-215](tickets/local-215.md) | **Batch C（P1/P2）**：财报修订 PIT / TTM 数学深化、15000 积分跨资产补齐、LEAN 双价模态 `raw_close`、ArcticDB/Polars `scan_parquet` 双层读取、双源核验与 `2014–2015` 试回补 | `ready-for-agent` · 待认领 | Blocked by [local-214](tickets/local-214.md) |
+| [local-212](tickets/local-212.md) | Data Lake v2 全 26 表数据保证加固、Tushare 规范对齐与 `smart_holder_trade` 治理总纲规格 | `ready-for-agent` · 总纲父票（Batch A/B 均已核销，推进 Batch C） | 无阻塞；统领 Batch A/B/C 三批实施与 `2014–2015` 试回补终验 |
+| [local-215](tickets/local-215.md) | **Batch C（P1/P2）**：财报修订 PIT / TTM 数学深化、15000 积分跨资产补齐、LEAN 双价模态 `raw_close`、ArcticDB/Polars `scan_parquet` 双层读取、双源核验与 `2014–2015` 试回补 | `ready-for-agent` · **当前 Frontier，可立即认领** | 无阻塞（前置 `local-214` 已完成 26 表实机复验核销） |
 | [local-217](tickets/local-217.md) | **Phase G1 封板**：全 27 表 `<domain>_<entity>_<grain>` 表名与全湖 50+ 字段金融英文规范化、`smart_pledge_margin` 拆表及 OpenBB 式 `LakeFieldContract` Arrow 血缘元数据 | `ready-for-agent` · 离线 `<5s` 零重拉切换 | Blocked by [local-215](tickets/local-215.md)；解锁 `2010–2026` 16 年全史回补与 [local-218](tickets/local-218.md) |
 
 ---
@@ -49,12 +48,14 @@
 
 2026-12-19 大清洗复核出的剩余候选票据及已完结批次/独立微修复均已按维护者裁决核销或吸收进主线规格，不再保留碎片跟进票：
 
-- **`local-213`（Batch A P0：`smart_holder_trade` 端到端闭环、实盘 12 项 P0 止血、`PRE_OPEN` 可见性对齐与 2026 全 26 表实机止血签收，已实现合入并核销）**：T1.1–T1.10 代码/契约/测试已随 PR #77（`6d511539c`）合入 `main`；T1.11 已完成本机 `org.ditto.workstation` 发布切换、2024–2025 财报基期补拉与 2026 全 26 表止血重刷（[26 表签收证据](../evidence/2026-12-19-lake-v2-26-table-audit/README.md#3-batch-a-local-213-t111-2026-全-26-表实机止血与-sla-矩阵签收结果) 26/26 全绿、`ditto data doctor` 6/6 `pass`、跨波次信号门 Tier 1 全绿且 Tier 2 零降级、`/api/v1/system/data-health` `healthy`、`core` 热备完成），并随收尾 PR 补齐 T1.11 暴露的 4 项实盘边界修复（FRED 2,000-vintage 上限分片与 `api_key` 脱敏、`smart_holder_number` 空值过滤与异常断流告警、`BusinessChecker` 精确零成交与 `unrestricted` 豁免、`stock_daily.yml` `[0.95, 1.05]` 大宗交易折溢价容忍），正式退出工作树并解锁 [local-214](tickets/local-214.md)。
+- **`local-214`（Batch B P1：ETF / 事件表 / 期指基差官方字段对齐、7 份 DQ YAML 全量重写、公共底座四道防线、`weekly`/`monthly` 唤醒补跑、跨进程分区写锁与 `local-206` B3 回撤 fail-closed，已实现合入并核销）**：T2.1–T2.4 代码、DQ 规则与回归测试已随 PR #79（`090a167c3`）合入 `main`；本机同步生产 DQ 规则并切换 `org.ditto.workstation` 发布后，已完成主档三表校准（439 只退市 ETF 补齐 `delist_date`）、2026 年 9 张 Batch B 核心表全量复刷与 `wave4`/`wave1`/`wave2`/`wave3`/`weekly` 实机验证（[26 表签收证据 Section 4](../evidence/2026-12-19-lake-v2-26-table-audit/README.md#4-batch-b-local-214-2026-事件表--etf--期指基差实机复刷与-26-表-sla-复验签收结果) 26/26 水位全部 `ready`、`ditto data doctor` `ok: true`、跨波次信号门 `can_trigger=True`、`/api/v1/system/data-health` `healthy`、`core` 热备完成），并随收尾 PR 补齐实盘复验暴露的 4 项边界修复（FRED `vintagedates` 空窗 HTTP 500 规避、`smart_limit_list` 停牌零收盘幽灵行过滤、`etf_rules` 误归类 10% 指数前缀移除与 `LakeDQGateService` 增量小批次统计 Non-Null SLA 护栏），正式退出工作树并解锁 [local-215](tickets/local-215.md)。
+
+- **`local-213`（Batch A P0：`smart_holder_trade` 端到端闭环、实盘 12 项 P0 止血、`PRE_OPEN` 可见性对齐与 2026 全 26 表实机止血签收，已实现合入并核销）**：T1.1–T1.10 代码/契约/测试已随 PR #77（`6d511539c`）合入 `main`；T1.11 已完成本机 `org.ditto.workstation` 发布切换、2024–2025 财报基期补拉与 2026 全 26 表止血重刷（[26 表签收证据](../evidence/2026-12-19-lake-v2-26-table-audit/README.md#3-batch-a-local-213-t111-2026-全-26-表实机止血与-sla-矩阵签收结果) 26/26 全绿、`ditto data doctor` 6/6 `pass`、跨波次信号门 Tier 1 全绿且 Tier 2 零降级、`/api/v1/system/data-health` `healthy`、`core` 热备完成），并随收尾 PR #78（`98a035e5c`）补齐 T1.11 暴露的 4 项实盘边界修复（FRED 2,000-vintage 上限分片与 `api_key` 脱敏、`smart_holder_number` 空值过滤与异常断流告警、`BusinessChecker` 精确零成交与 `unrestricted` 豁免、`stock_daily.yml` `[0.95, 1.05]` 大宗交易折溢价容忍），正式退出工作树并解锁 `local-214`。
 
 - **`local-169`（`verify-push -- --full` 游离检出空范围静默跳过修复，已实现合入并关闭）**：已在 `tooling/agent_harness/runner.py` 修复 `verify_paths()` 与 `_resolve_verify_push_paths()`，确保游离发布检出或零 diff 传入 `-- --full` 时无条件执行完整三段阶梯（`task check`、`task test-system`、`task pit`），空范围不带 `-- --full` 时显式提示 `no checks were run` 及可照抄命令，并在 `deploy/macos/README.md` 与 `docs/runbooks/ops-manual.md` 补齐发布校验说明；同批随 `local-213` Batch A PR 合入 `main` 并退出工作树。
 
 - **`local-206`（`local-201` 评审残余 10 个 B 项，已拆分并入 + 关闭）**：
-  - `B3`（`wave2_signal_automation.py` 回撤行情查询异常静默吞错）→ 并入 [local-214](tickets/local-214.md) `D2` / `T2.2`；
+  - `B3`（`wave2_signal_automation.py` 回撤行情查询异常静默吞错）→ 并入 `local-214` `D2` / `T2.2`（已实现并核销）；
   - `B8`（三份末端标签防碰撞求解器合一）、`B10`（`useInstrumentSearchOptions` 种子 ID 主表名称解析）、`B11`（顶栏健康胶囊 `dataUpdatedAt` 与标的页身份陈旧提示）→ 并入 [local-202](tickets/local-202.md) `S2A`；
   - `B7`（全站剩余 ~30 处 `error.message` 统一接入 `describeApiError` 中文兜底）、`B9`（三份 17 路由清单单源化）→ 并入 [local-203](tickets/local-203.md) `S3C`；
   - `B2`（`Paper` 自动入账公司行为并将策略回撤扫描切回未复权收盘价 + 完整账本重放）→ 并入 [local-216](tickets/local-216.md) `D2` / `T2`；

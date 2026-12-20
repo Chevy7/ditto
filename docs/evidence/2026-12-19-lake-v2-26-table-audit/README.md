@@ -4,7 +4,7 @@
 - 基线提交：`main@6f8b629a9a426ee4512a40d540e07fd81e3ef401`（PR-1 [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) #72 + PR-2 #73 合入并完成五域存储迁移后）
 - 关联规格与任务票：
   - 总纲：[local-212](../../tasks/tickets/local-212.md)
-  - 执行批次：`local-213`（Batch A · 已完成 T1.1–T1.11 验收核销） · [local-214](../../tasks/tickets/local-214.md)（Batch B） · [local-215](../../tasks/tickets/local-215.md)（Batch C）
+  - 执行批次：`local-213`（Batch A · 已完成 T1.1–T1.11 验收核销） · `local-214`（Batch B · 已完成 T2.1–T2.4 与本机 2026 复验核销） · [local-215](../../tasks/tickets/local-215.md)（Batch C）
   - 后续收口：[local-217](../../tasks/tickets/local-217.md)（表名 `<domain>_<entity>_<grain>` 规范化与异构合表拆分） · [local-216](../../tasks/tickets/local-216.md)（Stage S5 · 个人实盘决策信任闭环）
 
 ## 1. 本机 2026 正式数据湖与代理只读实测核心证据
@@ -71,3 +71,31 @@ Batch A/B/C 收官及任何年度回补签收时，除 `doctor_ok=true` 与主�
   - 跨波次信号门（`2026-12-18`）：`can_trigger=True`，`blocked_tier1_datasets=()`，`degraded_tier2_datasets=()`；
   - `ditto ops backup-workstation --profile core`：`completed`（`ditto-core-20261219T142746535029Z.tar.gz`）；
   - `/api/v1/system/data-health`：`overall_status: "healthy"`，`affected_uses: []`，5/5 工作面全部 `ready`。
+
+## 4. Batch B (`local-214`) 2026 事件表 / ETF / 期指基差实机复刷与 26 表 SLA 复验签收结果
+
+- **签收日期**：2026-12-20
+- **基线提交**：`main@090a167c3`（PR #79，同步更新 `~/.config/ditto/config/default/dq_rules/` 7 份重写规则并切换 `org.ditto.workstation` 发布）+ 本批 4 项实盘边界修复：
+  1. **FRED `series/vintagedates` 空窗 HTTP 500 规避**（`fred/adapters/macro.py`）：季/月频 PIT 序列（如 `A191RL1Q225SBEA`）在无新发布的 `realtime_start` 窗口下 FRED 服务端直接返回 HTTP 500；改为无 `realtime_start` 拉取紧凑历史发布日列表并在本地过滤 `>= probe_start`，`wave4` 与 `weekly` 全部 60 序列稳定通过；
+  2. **`smart_limit_list` 停牌日零收盘幽灵行过滤**（`_lake_v2_fetchers.py`）：Tushare `limit_list_d` 在 2026 年返回 9 条停牌日占位行（`close=0.0`/`amount=0.0`，对应 `equity_daily` 全为 `is_suspended=true`），摄取侧过滤 `close <= 0` 后全量 26,730 行 100% 通过 `limit_list.yml` `positive(close)`；
+  3. **`etf_rules.py` 20% 涨跌幅指数前缀校准**（`lake/etf_rules.py`）：移除误归类的 10% 指数前缀 `931695`（成渝经济圈）、`931775`（中证全指房地产）与 `931782`，`512200.SH`/`515060.SH`/`159623.SZ` 归回 `limit_pct=0.10`，消除 `etf_daily` 交易所精确价旁路核验差异；
+  4. **`LakeDQGateService` 增量合并小批次统计 Non-Null SLA 护栏**（`lake_dq_gate.py`、`wave_scheduler.py`）：`wave_scheduler` 透传 `LakeDQEvaluationOptions(incremental_merge=payload.merge_existing)`，增量小批次（`< 50` 行且 `non_null > 0`）统计型 `< 100%` SLA 交由全量分区 `doctor` 裁决（仍对 `100%` 严门禁与 `0%` 全空批次立即告警），消除 Wave 2 单日 2 行利润表 / 27 行次新股 TTM 误降级整个分区水位。
+- **核心实测结果（26/26 全绿，全表 0 主键重复）**：
+  - **主档三表校准**：`instrument_master` 刷新 `7,914` 条、`instrument_alias` `248` 条；非在市 ETF `546` 只中已退市 `439` 只全部补齐精确 `delist_date`；8 类 ETF 规则分类全部落盘（`sector_theme=1,329`、`broad_equity=485`、`hk_connect=231`、`dividend=112`、`bond=88`、`cross_border_qdii=52`、`money_market=30`、`gold_commodity=21`）；
+  - **`etf_daily`**：`373,380` 行（233 交易日、`exchange=373,320 / rule_fallback=60`），`cross_border_qdii` `nav_available_date` 落周末 `0` 行（彻底消除 E7 周末前视；1,490 条周六可见日全部为 `lag=0` 境内/港股通 ETF 的真实周六官方 `ann_date`），货基最大绝对溢价率 `0.02155`；Wave 4 3 日重读列级 `coalesce` 实跑 `success`（5,335 行）；
+  - **`index_futures_basis`**：`932` 行（16 列，`IC`/`IF`/`IH`/`IM` 全覆盖），`dominant_contract` 与 `days_to_expiry` 100% 非空（`dte ∈ [1, 64]`，换月日 `roll_days=16`，交割日除零保护 `deliv_nonnull_ann=0`）；
+  - **7 张事件与参考表**：
+    - `etf_dividend`：`482` 行（17 列官方字段，`div_proc="实施"` 482/482，`ann_date`/`ex_date`/`div_cash` 100% 非空）；
+    - `ref_dividend`：`5,050` 行（18 列，`terms_hash` 100% 非空，`base_share` 中位数 `457,831,032.5` 股）；
+    - `ref_industry_member`：`7,931` 行（13 列，L1/L2/L3 100% 非空，`is_new` 为原生 `Boolean`）；
+    - `smart_holder_number`：`73,275` 行（`ann_date`/`end_date`/`holder_num` 均 0 空值）；
+    - `smart_repurchase`：`8,366` 行（10 列，未来 `ann_date` `0` 行，`high_limit` 非空 `89.72%`、`low_limit` 非空 `81.33%`、金额或股数非空 `90.74%`）；
+    - `smart_limit_list`：`26,730` 行（15 列，`U=16,598 / D=4,057 / Z=6,075`，涨停行 `fd_amount` 100% 非空，零收盘幽灵行 `0` 行，`DQ status=ready`）；
+    - `smart_share_float`：`1,408,239` 行（解禁日覆盖 `[2026-01-05 .. 2031-12-18]`，未来解禁窗新增 `296,052` 行，`ann_date`/`float_share` 100% 非空）；
+    - `smart_pledge_margin`：`1,133,480` 行（含 Wave 4 新增 `margin_secs` `margin_eligible=4,497`、`margin=1,021,809`、`pledge=107,174`）；
+  - **实机波次与运维门禁**：
+    - `wave4`（`2026-12-18` `macro_us_fred` `10,673` 行）、`wave1`（`2026-12-18`）、`wave2`（`2026-12-18` 13/13 全成功）、`wave3`（`2026-12-18` 含热备）、`weekly`（`2026-12-19` 6/6 全成功，含周六 `index_daily` 7 日补窗 `45` 行）全部 `failed_datasets=[]`；
+    - `ditto data doctor --reconcile-catalog` 与 `ditto data doctor`：`ok: true`（28 个 Parquet 文件 0 错、`watermarks=26/26` 全部 `ready`、`failed_or_suspect=0`、`non_null_sla: pass`、0 项遗留业务/SLA 告警）；
+    - 跨波次信号门（`2026-12-18`）：`can_trigger=True`，`blocked_tier1_datasets=()`，`degraded_tier2_datasets=()`；
+    - `ditto ops backup-workstation --profile core`：`completed`（`ditto-core-20261220T005550165366Z.tar.gz`，1,492,496 bytes）；
+    - `/api/v1/system/data-health`：`overall_status: "healthy"`，`affected_uses: []`，5/5 工作面全部 `ready`。

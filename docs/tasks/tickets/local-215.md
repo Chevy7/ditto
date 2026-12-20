@@ -7,9 +7,9 @@
 - 父票：[local-212](local-212.md)
 - 权威规范：[数据平台权威手册 v3.1](../../../packages/data/docs/data-manual.md) · [全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md)
 - 证据归档：[2026-12-19 全 26 表实盘核验与交叉复核证据](../../evidence/2026-12-19-lake-v2-26-table-audit/README.md)
-- 关联：[ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · [local-214](local-214.md)（上游） · [local-217](local-217.md)（下游表名规范化）
-- Blocked by：[local-214](local-214.md)
-- 创建：2026-12-19 · 更新：2026-12-19
+- 关联：[ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · `local-214`（上游，已核销） · [local-217](local-217.md)（下游表名规范化）
+- Blocked by：无（前置 Batch B `local-214` 已于 2026-12-20 完成实机复刷与 26 表 SLA 复验并核销）
+- 创建：2026-12-19 · 更新：2026-12-20
 - GitHub 同步：无
 
 ## 目标与范围

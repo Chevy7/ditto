@@ -19,6 +19,7 @@ from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.quality.lake_dq_gate import (
     EXPECTED_NON_NULL_SLAS,
+    LakeDQEvaluationOptions,
     LakeDQGateService,
 )
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
@@ -202,3 +203,62 @@ def test_wave_scheduler_honors_merge_existing_false_for_macro_us_fred(
     persisted = reader.read_dataset("macro_us_fred")
     assert persisted.height == 1
     assert persisted["realtime_start"].item() == date(2026, 5, 12)
+
+
+def test_incremental_small_batch_skips_partial_statistical_sla_but_fails_all_null(
+    tmp_path: Path,
+) -> None:
+    """Small Wave 2 financial deltas with >= 1 non-null must not falsely degrade."""
+    store = StateControlStore(tmp_path / "control.sqlite")
+    gate = LakeDQGateService(control_store=store)
+
+    small_partial = pl.DataFrame(
+        {
+            "instrument_id": [101, 102],
+            "ts_code": ["000001.SZ", "000002.SZ"],
+            "end_date": [date(2026, 9, 30), date(2026, 9, 30)],
+            "ann_date": [date(2026, 12, 18), date(2026, 12, 18)],
+            "f_ann_date": [date(2026, 12, 18), date(2026, 12, 18)],
+            "report_type": ["1", "1"],
+            "statement_type": ["income", "income"],
+            "update_flag": [0, 0],
+            "total_revenue": [100.0, 200.0],
+            "n_income": [10.0, None],
+            "n_income_attr_p": [9.0, None],
+            "total_assets": [None, None],
+            "total_liab": [None, None],
+            "total_hldr_eqy_exc_min_int": [None, None],
+            "n_cashflow_act": [None, None],
+            "ebit": [None, None],
+            "basic_eps": [None, None],
+        }
+    )
+    inc_outcome = gate.evaluate(
+        "equity_financial_raw",
+        small_partial,
+        options=LakeDQEvaluationOptions(incremental_merge=True),
+    )
+    assert inc_outcome.status == "ready"
+
+    # Full-partition check (incremental_merge=False) stays strict
+    full_outcome = gate.evaluate(
+        "equity_financial_raw",
+        small_partial,
+        options=LakeDQEvaluationOptions(incremental_merge=False),
+    )
+    assert full_outcome.status == "degraded"
+    assert full_outcome.degraded_reason is not None
+    assert "n_income" in full_outcome.degraded_reason
+
+    # All-null batch (0/2) still degrades even when incremental_merge=True
+    all_null = small_partial.with_columns(
+        pl.lit(None, dtype=pl.Float64).alias("n_income")
+    )
+    zero_outcome = gate.evaluate(
+        "equity_financial_raw",
+        all_null,
+        options=LakeDQEvaluationOptions(incremental_merge=True),
+    )
+    assert zero_outcome.status == "degraded"
+    assert zero_outcome.degraded_reason is not None
+    assert "n_income" in zero_outcome.degraded_reason
