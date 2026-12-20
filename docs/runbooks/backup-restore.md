@@ -4,7 +4,7 @@
 
 ## 1. 五域目录与恢复单元
 
-Ditto 运行时状态统一位于 `DITTO_STATE_ROOT` 下（原 `state/` 与 `metadata/metadata.sqlite` 已按 ADR 0024 彻底退役）：
+Ditto 运行时状态统一位于 `DITTO_STATE_ROOT` 下（原 `state/` 与 `metadata/metadata.sqlite` 已按 ADR 0024 彻底退役）；Parquet 黄金数据湖位于 `DITTO_DATA_ROOT/lake/`（默认等于 `DITTO_STATE_ROOT`，支持独立外置大容量盘挂载）：
 
 | 逻辑名 | 相对路径 | 数据性质 | `--profile core` 默认 | `--profile full` |
 |---|---|---|---|---|
@@ -89,7 +89,7 @@ uv run --no-sync ditto ops migrate-storage-v2 \
 
 1. 核验 `.tar.gz.sha256` 校验文件与归档完整性（拒绝软链接、绝对路径与 `..` 路径穿越）；
 2. 解包至临时目录，逐库复验文件 SHA-256、`PRAGMA integrity_check == ok`、单库逻辑 SHA-256 与整包 `combined_logical_sha256`；
-3. 探测服务运行锁（`runtime/.server.lock`）、目标 SQLite 活跃写锁（`BEGIN IMMEDIATE` 非阻塞探测）及数据湖写锁（`.writer.lock`）；**只要存在活跃锁，立即以 `WORKSTATION_RESTORE_ACTIVE_LOCK` fail-closed 拒写，严禁暴力删 `-wal/-shm` 覆写活库**；
+3. 探测服务运行锁（`runtime/.server.lock`）、目标 SQLite 活跃写锁（`BEGIN IMMEDIATE` 非阻塞探测）及数据湖写锁（`${DITTO_DATA_ROOT}/lake/.writer.lock`）；**只要存在活跃锁，立即以 `WORKSTATION_RESTORE_ACTIVE_LOCK` fail-closed 拒写，严禁暴力删 `-wal/-shm` 覆写活库**；
 4. 原子替换并在落盘后再次校验 `PRAGMA integrity_check` 与逻辑 SHA-256；回执显式输出 `restored_dbs` 与 `untouched_dbs`。
 
 ### 4.1 恢复演练（推荐先恢复至独立临时根）

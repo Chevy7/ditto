@@ -6,7 +6,7 @@
 `platform` 是横向纯技术基础设施，不含业务规则。
 
 `data`、`features`、`strategy`、`portfolio`、`risk`、`execution`、`backtest` 是**并列能力平面（peer capability planes）**；`analysis` 是纯研究与复盘统计平面，严禁被生产领域包反向导入。
-根 [`tach.toml`](../../tach.toml)（170+ 模块 + 精确公开接口）在单包 Python 工程内机器强制依赖方向与跨包 `_private` 封装。
+根 [`tach.toml`](../../tach.toml)（180+ 模块 + 12 包显式公开 `[[interfaces]]` + 私有 `*.storage.sqlite*` 包内 `visibility`）在单包 Python 工程内机器强制依赖方向与跨包 `_private` 封装。
 
 ## Placement Rules
 
@@ -14,25 +14,25 @@
 |---|---|
 | HTTP routes, Pydantic HTTP DTOs, CLI commands, embedded APScheduler wiring, DI composition root | `apps/backend` (`ditto_apps`) |
 | Cross-capability use case orchestration (`commands`, `queries`, `processes`, `providers`) | `packages/application` (`ditto_application`) |
-| Data sources (Tushare/FRED/`eltdx`), Data Lake v2 Parquet/SQLite stores, L0/L1/L2 DQ, `QueryClock` PIT queries | `packages/data` (`ditto_data`) |
-| Cross-table factor DSL, in-memory Polars evaluation, masks/neutralization, IC/quantile diagnostics | `packages/features` (`ditto_features`) |
-| 5-block `StrategySpecV3`, Screener v2, signal generation, multi-strategy allocation specs | `packages/strategy` (`ditto_strategy`) |
+| Data sources (Tushare/FRED/`eltdx`), OpenBB TET domain fetchers (`ingestion/fetchers/`), `ReferenceStore` (`reference/`), `LakeCatalogStore` (`catalog/`), L0/L1/L2 DQ, `QueryClock` PIT queries | `packages/data` (`ditto_data`) |
+| Cross-table factor DSL, in-memory Polars panel engine (`panel/` via `FactorLakePort`), masks/neutralization, IC/quantile diagnostics | `packages/features` (`ditto_features`) |
+| 5-block `StrategySpec` (`specs/`), Screener, EOD signal packages, multi-strategy allocation specs | `packages/strategy` (`ditto_strategy`) |
 | Portfolio accounting, single event-sourced ledger projection, valuation, rebalancing weights | `packages/portfolio` (`ditto_portfolio`) |
 | Pre-trade `1R`/lot constraints, CNE6-Lite factor exposure, stress & tail-risk checks | `packages/risk` (`ditto_risk`) |
-| Target-diff order planning, A-share trading reality rules, Paper sessions, `workstation.sqlite` journal & statement import | `packages/execution` (`ditto_execution`) |
-| Dual-speed backtest engines (Track 1 vectorized / Track 2 event-driven), simulated brokerage, performance stats | `packages/backtest` (`ditto_backtest`) |
-| Zero-I/O statistical validation (Walk-Forward/DSR/CSCV PBO), 4-leg Execution Alpha / Brinson review math, research judgments/plans/reviews | `packages/analysis` (`ditto_analysis`) |
-| Zero-dependency, zero-I/O shared value objects, `QueryClock`, enums, Protocols, exceptions | `packages/kernel` (`ditto_kernel`) |
+| Target-diff order planning, A-share trading reality rules, broker statement parsers (`statements/`), Paper sessions, `workstation.sqlite` journal | `packages/execution` (`ditto_execution`) |
+| Dual-speed backtest engines (Track 1 vectorized / Track 2 event-driven), port-based `LakeBacktestDataProvider`, simulated brokerage, performance stats | `packages/backtest` (`ditto_backtest`) |
+| Zero-I/O statistical validation (Walk-Forward/DSR/CSCV PBO), 4-leg Execution Alpha / Brinson review math, research judgments/plans/reviews & workspace (`workspace/`) | `packages/analysis` (`ditto_analysis`) |
+| Zero-dependency, zero-I/O shared value objects, `QueryClock`, `InstrumentMicrostructure` + `round_order_quantity`, `ReferenceReaderPort`, enums, Protocols, `DittoError` root | `packages/kernel` (`ditto_kernel`) |
 | Business-agnostic config loader, SQLite connection/migration helpers, file locks, logging/tracing | `packages/platform` (`ditto_platform`) |
 
 ## Five-Domain State & Storage Boundary ([ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md))
 
-`DITTO_STATE_ROOT` 下严格按 RPO 属性划分为五个正交物理子域与三套纯净 SQLite：
+`DITTO_STATE_ROOT`（三套 SQLite + 运行态）与 `DITTO_DATA_ROOT`（可选独立外置盘，存放 `lake/`；默认等于 `DITTO_STATE_ROOT`）严格按 RPO 属性划分为五个正交物理子域与三套纯净 SQLite：
 
-1. `workstation/workstation.sqlite`（及 `workstation/attachments/`）：**RPO=0**，唯一承载用户不可再生资产（Paper/Manual 单事件账本 `account_journal_*`、信号否决、次日计划、复盘判断、保存因子/策略/多策略组合、告警规则与试验计数）。
-2. `reference/reference.sqlite`：**RPO=0**，承载 `instrument_master`、`instrument_alias`（含北交所老代码映射）与 `trading_calendar`，与 `workstation.sqlite` 共同纳入每日默认 `core` 热备。
-3. `catalog/lake_catalog.sqlite`：**可重建**，承载数据湖代际 `lake_generations`、水位 `dataset_watermarks`、摄取日志 `ingestion_runs`、DQ 隔离 `dq_anomalies` 与历史漂移 `historical_drift_log`。
-4. `lake/`：**可重拉重建**，Zstd Parquet 黄金数据湖（按数据集与年份分区）。
+1. `workstation/workstation.sqlite`（`v6` `STRICT`，51 张纯净表，及 `workstation/attachments/`）：**RPO=0**，唯一承载用户不可再生资产（Paper/Manual 单事件账本 `ledger_accounts` / `ledger_events`、Paper 会话、策略 `strategy_specs` / 组合、EOD 信号 `eod_signal_packages`、自选/计划/观察/盲测 `(instrument_id, ticker)` 双锚点、复盘判断、自定义因子/外部信号、告警规则与试验计数），由 `WorkstationStorageProvider` 统一托管迁移。
+2. `reference/reference.sqlite`（`v2` `STRICT`，`ReferenceStore`）：**RPO=0**，承载 `instrument_master`（含 `price_limit_rate`）、`instrument_alias`（含北交所老代码映射）与 `trading_calendar`，对外通过窄只读 `ReferenceReaderPort` 暴露，与 `workstation.sqlite` 共同纳入每日默认 `core` 热备。
+3. `catalog/lake_catalog.sqlite`（`LakeCatalogStore`）：**可重建**，承载数据湖代际 `lake_generations`、水位 `dataset_watermarks`、摄取日志 `ingestion_runs`、DQ 隔离 `dq_anomalies`、历史漂移 `historical_drift_log` 与告警去重 `alert_dispatch_log`。
+4. `${DITTO_DATA_ROOT}/lake/`：**可重拉重建**，Zstd Parquet 黄金数据湖（按数据集与年份分区）。
 5. `runtime/`：**瞬态可丢弃**，存放 `.server.lock`、`wave_*.lock`、`scheduler_state.json` 与行情兜底熔断状态。
 
 ## Portfolio & Three-Account Comparison Boundary

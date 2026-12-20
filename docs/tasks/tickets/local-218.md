@@ -1,14 +1,14 @@
 # local-218 · Phase G2：后端深模块归位、五域存储接缝正交拆分、Nautilus 式标的微观结构模型与 `workstation.sqlite` `v6` 净化去版本化
 
 - 本地 ID：`local-218`
-- 状态：`ready-for-agent`
-- 标签：`ready-for-agent`
-- 负责人：未认领
+- 状态：`in-review`（G2A/G2B/G2C 及三轴评审修复已全部完成，待合入 `main` 并完成本机 `workstation.sqlite` `v6` 升库签收）
+- 标签：`in-review`
+- 负责人：Antigravity（`feat/local-218-phase-g2`）
 - 父票：无（全栈命名、Schema、API 与架构治理 Phase G2，衔接 `local-217` 与 [local-219](local-219.md)）
 - 权威规范：[全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [分层与抽象标准](../../architecture/boundaries-and-abstraction-standards.md)
 - 关联：[ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · `local-217`（上游，已核销） · [local-219](local-219.md)（下游） · [local-204](local-204.md)
 - Blocked by：无（前置 `local-217` 已于 PR #83 `3be5894c5` 合入并完成本机 T4 27/27 切表终验核销，现为当前最高优先级 Frontier 票）
-- 创建：2026-12-19 · 更新：2026-12-20（前置 `local-217` 核销，正式解锁）
+- 创建：2026-12-19 · 更新：2026-12-21（G2A/G2B/G2C 实现与三轴评审修复完成，准备合入）
 - GitHub 同步：无
 
 ## Problem Statement
@@ -127,3 +127,13 @@
 | **`G2A` · 五域接缝正交拆分与 `--data-root` 解耦** | 1. 建立 `ReferenceStore`（`ReferenceReaderPort`）与 `LakeCatalogStore`，迁移全部 `StateControlStore` 调用方并删除 `ditto_data/state/`<br>2. 删除影子 `RuntimeProvider.sqlite_pool`、`metadata_sqlite_migrations` 与启动期旧库回填；`TradingStorageProvider`/`ExecutionDatabase` 正名为 `WorkstationStorageProvider`/`WorkstationDatabase`<br>3. `RuntimePaths` 增补独立 `data_root` 并贯穿 CLI/Server/Backup | - 全仓 `StateControlStore`、`TradingStorageProvider`、`ExecutionDatabase`、`read_only_metadata` 引用清零<br>- 双目录 `--data-root != --state-root` 集成测试全绿<br>- 单独实例化 `get_data_providers()` 零 `SQLiteMigrationError` |
 | **`G2B` · `InstrumentMicrostructure` 与 SQLite `v6` `STRICT` 净化** | 1. 在 `ditto_kernel` 落地 `InstrumentMicrostructure` 与 `round_order_quantity`，统一切换 `position_sizing`、`ordinary_equity`、`ordinary_etf`、`target_diff`、`paper/reality`<br>2. 下线 pre-0021 磁盘因子物化与旧 v1 策略 SQLite 存储死代码<br>3. 落地 `reference.sqlite` `v2` 与 `workstation.sqlite` `v6` 在线备份+迁移（删 18+ 张退役表、表名复数去 `_v3`、补 `ticker` 双锚点、价格转 `TEXT` Decimal、时间戳统一 UTC `...Z`、账本/Paper 生成索引列、全表 `STRICT` + `json_valid`、清 13 处内联 DDL） | - 科创 `<200` 股与北交 `<100` 股买单 100% 归零，201/101 股合法递增通过<br>- `workstation.sqlite` 表总数由 73 张精简至 ~48 张纯 RPO=0 `STRICT` 表，v5→v6 迁移前后账本重放净值 0 误差<br>- 账本按日/标的追加与 Paper 列表查询 `EXPLAIN QUERY PLAN` 100% 走索引（0 全表 JSON 扫描） |
 | **`G2C` · 深模块归位、去 `v2`/`v3` 化与 `tach` 窄接口封板** | 1. `factor_engine` 迁入 `ditto_features.panel`，研究工作区存储迁入 `ditto_analysis`，交割单解析迁入 `ditto_execution`，备份库清单移出 `ditto_platform`，收拢 `ditto_application` 42 个顶层散文件，按 6 大资产域拆分 `_lake_v2_fetchers`<br>2. 25 个异常统一继承包根异常 `-> DittoError`（白名单归 0）；后端内部目录/文件/类/函数全面去 `v2`/`v3`（`StrategySpecV3 -> StrategySpec`）<br>3. 升级 `tach.toml` 为 12 包显式 `[[interfaces]]` 并细分 `ditto_backtest` 与 `ditto_apps` 子模块 | - `ditto_application` 总代码量下降 $\ge 15\%$，数据采集单文件均 `<= 800` 行<br>- `package_hygiene` 异常单根白名单 `== 0`、后端内部 `_v2`/`_v3` 模块文件（除离线迁移脚本与待 `local-219` 切换的薄路由模型外）`== 0`<br>- `task arch-check`、`task pit`、`task verify-push -- --full` 全绿；合并后本机 `workstation.sqlite` 无损升至 `v6` 并通过核心热备校验 |
+
+### 实施与验收交接记录（2026-12-21）
+
+- **分支与提交**：`feat/local-218-phase-g2`（基于 `main` `2739893fe`）
+  - `a297483de` — `G2A`：拆分 `StateControlStore` → `ReferenceStore`（`ReferenceReaderPort`）+ `LakeCatalogStore`，统一 `WorkstationDatabase`/`WorkstationStorageProvider`，移除影子 `RuntimeProvider.sqlite_pool` 与启动期旧库回填，真正解耦 `--data-root` 与 `--state-root`。
+  - `3cc0f0320` — `G2B`：`ditto_kernel.microstructure`（`InstrumentMicrostructure` + `round_order_quantity` 覆盖主板/创业板 `100+100`、科创 `200+1`、北交 `100+1`、ETF、可转债）、`reference.sqlite` `v2` `STRICT`（`price_limit_rate` + `'cb'`/`'repo'`）与 `workstation.sqlite` `v6` `STRICT`（51 张纯 RPO=0 表、删 21 张退役表、15 表去 `_v3`/复数正名、`(instrument_id, ticker)` 双锚点、Decimal `TEXT`、UTC `...Z`、`ledger_events`/`paper_sessions` 生成索引列 + 在线预备守卫）。
+  - `428efdd49` — `G2C`：25 个自定义异常单根化挂回 `DittoError`（`_LEGACY_NON_DITTO_EXCEPTIONS == 0`）；归位 `ditto_features.panel`、`ditto_analysis.workspace`、`ditto_execution.statements`、`ditto_application.config.backup_spec`、`ditto_data.ingestion.fetchers`（13 域文件最大 791 行）、`ditto_backtest.lake_provider`（经 `LakeBacktestMarketPort` 保持零 `ditto_platform` 传递依赖）；收拢 `ditto_application` 全部散落顶层文件（总 LOC `103,282 -> 87,570`，下降 **15.21%**）；全后端去 `v2`/`v3` 化且 `contracts/openapi/v1.json` **0 字节差异**；升级 `tach.toml` 为 12 包显式 `[[interfaces]]` + 私有 `*.storage.sqlite*` 包内 `visibility` + 负向探针测试。
+  - `e3ba729cc` — 三轴独立审查（Standards / Spec / Adversarial Correctness）修复：修复北交所 `board_segment == "bse"` 涨跌停取整/ST 30%/无涨跌停豁免、`execute_storage_migration_v2` 先落 `reference.sqlite` 再迁移 `workstation.sqlite` 避免 `UNKNOWN:<id>`、`ops restore-workstation` 分离根下探查 `<data_root>/lake/.writer.lock`、分离根 `config/tushare.env` 统一落 `state_root`、`reference.sqlite` `v2` 通过 Python `format_utc_iso` UDF 规范化非 UTC 偏移时间戳、预置 v6 重命名表合并跳过自增代理主键避免静默丢行、`LegacyCompatDatabase` 补齐 `broker_events` 并在只读容器跳过写 DDL，补齐 7 项回归测试。
+- **与 `local-219` 交接边界**：因本票严格保持既有 `/api/v1` OpenAPI 契约 0 差异（591/591 契约一致性测试全绿），仍在被待退场旧 `/api/v1` 端点消费的旧 v1/derived/lineage/broker 存储适配器统一隔离至一次性运行态文件 `${state_root}/runtime/_legacy_pre219_compat.sqlite`（`LegacyCompatDatabase`），不污染 `workstation/workstation.sqlite`；待 `local-219` 删除对应 44 个零消费端点时一并彻底移除 `LegacyCompatDatabase` 及旧栈代码。
+- **合并后本机签收**：合入 `main` 后在停服窗口升级本机 `workstation.sqlite` 至 `v6`（及 `reference.sqlite` 至 `v2`）并执行 `ditto ops backup-workstation --profile core` 验签，完成核销退出工作树并解锁 [local-219](local-219.md)。
