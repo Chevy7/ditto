@@ -522,7 +522,7 @@ export function SystemSettingsPage({
 
 						{/* 3. 运行时契约身份 */}
 						<Panel data-testid="settings-runtime-identity">
-							<PanelHeader title="运行时契约身份" subtitle="GET /api/v1/status" />
+							<PanelHeader title="运行时契约身份" subtitle="GET /api/v1/system/status" />
 							<PanelBody scrollable={false}>
 								{runtime.isLoading ? (
 									<div className="p-3">

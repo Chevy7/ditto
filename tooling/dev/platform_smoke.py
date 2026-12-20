@@ -66,16 +66,16 @@ def validate_payload(
         if miss := sorted(_REQ_CHECKS - ok):
             raise RuntimeError(f"/readyz missing checks: {miss}")
         return
-    if path == "/api/v1/status":
+    if path == "/api/v1/system/status":
         if payload.get("status") != "running":
-            raise RuntimeError("/api/v1/status must report status='running'")
+            raise RuntimeError("/api/v1/system/status must report status='running'")
         bad = {
             k: (cohort.get(e), payload.get(k))
             for k, e in _STATUS_FIELDS.items()
             if payload.get(k) != cohort.get(e)
         }
         if bad:
-            raise RuntimeError(f"/api/v1/status cohort mismatch: {bad}")
+            raise RuntimeError(f"/api/v1/system/status cohort mismatch: {bad}")
         return
     raise RuntimeError(f"unsupported platform smoke endpoint: {path}")
 
@@ -95,7 +95,7 @@ def run_platform_smoke(workspace_root: Path, *, timeout: float = 60.0) -> None:
         env.update(cohort, DITTO_CORS_ORIGINS=f"http://{_HOST}:{port}")
         proc = sup.spawn_managed(sup.backend_command(port), root, env)
         try:
-            for path in ("/healthz", "/readyz", "/api/v1/status"):
+            for path in ("/healthz", "/readyz", "/api/v1/system/status"):
                 sup.wait_until_ready(_HOST, port, path, proc, timeout)
                 validate_payload(path, fetch_json(_HOST, port, path, timeout), cohort)
         finally:

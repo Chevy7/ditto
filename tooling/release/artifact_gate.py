@@ -560,7 +560,7 @@ def _probe_http(
             f"readiness timed out ({readiness_timeout}s): "
             f"{last_err}; logs={logs[-2000:]}"
         )
-    st = _json_obj(_http_get(port, "/api/v1/status")[1], "container status")
+    st = _json_obj(_http_get(port, "/api/v1/system/status")[1], "container status")
     for k, exp in rel._asdict().items():
         _need(st.get(k) == exp, f"container status {k} mismatch")
     for pth in ("/", "/today"):

@@ -58,7 +58,7 @@ launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/org.ditto.workstation.
 ```bash
 # 验证后端就绪与同源工作台首页
 curl --fail http://127.0.0.1:8100/readyz
-curl --fail http://127.0.0.1:8100/api/v1/status
+curl --fail http://127.0.0.1:8100/api/v1/system/status
 open http://127.0.0.1:8100
 
 # 查看日志
