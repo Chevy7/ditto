@@ -548,7 +548,7 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await expect(tcaCard).toContainText("10:00-11:30 上午盘");
 
 		const barsRespPromise = page.waitForResponse(
-			(res) => res.url().endsWith("/api/v1/market/intraday/bars") && res.request().method() === "POST",
+			(res) => res.url().includes("/intraday/bars") && res.request().method() === "GET",
 		);
 		await tcaCard.getByRole("button", { name: /000001\.SZ/ }).first().click();
 		expect((await barsRespPromise).status()).toBe(200);

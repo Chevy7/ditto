@@ -493,7 +493,7 @@ function OrderComposer({
 		const instrument = Number(instrumentId);
 		const price = Number(close);
 		const previous = Number(prevClose);
-		const decisionAt = `${tradeDate}T15:00:00+08:00`;
+		const decisionAt = `${tradeDate}T20:30:00+08:00`;
 		try {
 			await onSubmit({
 				assumption: { assumption_id: "paper-default-v1", reference_price_field: "close", slippage_bps: 1, version: 1 },
@@ -503,6 +503,7 @@ function OrderComposer({
 				instrument_id: instrument,
 				market: {
 					amount: price * 1_000_000,
+					as_of_date: tradeDate,
 					avg_volume_20d: 1_000_000,
 					close: price,
 					dataset_id: assetClass === "stock" ? "stock_daily" : "etf_daily",
@@ -513,8 +514,8 @@ function OrderComposer({
 					low: price,
 					observed_at: decisionAt,
 					open: price,
+					phase: "POST_CLOSE",
 					prev_close: previous,
-					publication_cutoff: decisionAt,
 					source: OPERATOR_SNAPSHOT_SOURCE,
 					source_snapshot_id: sourceSnapshotId,
 					volume: 1_000_000,

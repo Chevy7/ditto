@@ -144,4 +144,19 @@ describe("paper history API", () => {
 		vi.stubGlobal("fetch", stubFetch({ segments: "not-a-list" }));
 		await expect(fetchPaperAccountHistory("paper-main", identity)).rejects.toThrow();
 	});
+
+	it("forwards explicit phase and omits data_version_ids when empty", async () => {
+		const fetchMock = stubFetch(historyPayload({ data_version_ids: ["server-resolved-gen"] }));
+		vi.stubGlobal("fetch", fetchMock);
+
+		await fetchPaperAccountHistory("paper-main", {
+			...identity,
+			phase: "PRE_OPEN",
+			data_version_ids: [],
+		});
+
+		const url = new URL(capturedRequest(fetchMock.mock.calls).url);
+		expect(url.searchParams.get("phase")).toBe("PRE_OPEN");
+		expect(url.searchParams.getAll("data_version_ids")).toEqual([]);
+	});
 });

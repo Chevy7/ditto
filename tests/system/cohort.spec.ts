@@ -277,7 +277,6 @@ test.describe
 				event_type: "opening_cash",
 				trade_date: "2026-09-04",
 				settlement_date: "2026-09-04",
-				idempotency_key: "system-manual-opening",
 				actor: "system-e2e",
 				gross_amount: "100000",
 			};
@@ -285,7 +284,7 @@ test.describe
 				await request.post(
 					`${apiOrigin}/api/v1/portfolio/accounts/system-manual/events`,
 					{
-						headers: contractHeaders,
+						headers: { ...contractHeaders, "Idempotency-Key": "system-manual-opening" },
 						data: openingBody,
 					},
 				),
@@ -301,7 +300,6 @@ test.describe
 				event_type: "buy",
 				trade_date: "2026-09-04",
 				settlement_date: "2026-09-07",
-				idempotency_key: "system-manual-buy",
 				actor: "system-e2e",
 				instrument_id: 600519,
 				quantity: "100",
@@ -312,7 +310,7 @@ test.describe
 				await request.post(
 					`${apiOrigin}/api/v1/portfolio/accounts/system-manual/events`,
 					{
-						headers: contractHeaders,
+						headers: { ...contractHeaders, "Idempotency-Key": "system-manual-buy" },
 						data: buyBody,
 					},
 				),
@@ -412,7 +410,7 @@ test.describe
 
 			const ledger = await expectJson(
 				await request.get(
-					`${apiOrigin}/api/v1/portfolio/accounts/system-manual/ledger?as_of=${LEDGER_CHECK_AS_OF}`,
+					`${apiOrigin}/api/v1/portfolio/accounts/system-manual/ledger?as_of_date=${LEDGER_CHECK_AS_OF}`,
 					{ headers: contractHeaders },
 				),
 				200,
@@ -438,14 +436,13 @@ test.describe
 		}) => {
 			const account = await expectJson(
 				await request.post(`${apiOrigin}/api/v1/portfolio/paper/accounts`, {
-					headers: contractHeaders,
+					headers: { ...contractHeaders, "Idempotency-Key": "system-paper-create" },
 					data: {
 						account_id: "system-paper",
 						name: "System Paper",
 						opened_at: "2026-09-04T00:00:00Z",
 						trade_date: "2026-09-04",
 						initial_cash: "100000",
-						idempotency_key: "system-paper-create",
 					},
 				}),
 				201,
@@ -458,13 +455,12 @@ test.describe
 
 			const session = await expectJson(
 				await request.post(`${apiOrigin}/api/v1/portfolio/paper/sessions`, {
-					headers: contractHeaders,
+					headers: { ...contractHeaders, "Idempotency-Key": "system-paper-session-create" },
 					data: {
 						session_id: "system-paper-session",
 						account_id: "system-paper",
 						strategy_id: "system-strategy",
 						trade_date: "2026-09-04",
-						idempotency_key: "system-paper-session-create",
 						start_immediately: true,
 					},
 				}),
@@ -670,8 +666,8 @@ test.describe
 						preset_key: "restart-topic",
 						formula: "cs_rank(fin.roe_ttm)",
 						universe_scope: "csi800",
-						date_start: "2025-01-01",
-						date_end: "2026-09-04",
+						start_date: "2025-01-01",
+						end_date: "2026-09-04",
 						cost_bps: 15,
 						question_type: "crash_breadth",
 						regime_highlight: "急跌",

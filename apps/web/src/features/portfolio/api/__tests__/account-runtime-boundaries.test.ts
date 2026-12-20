@@ -270,6 +270,11 @@ describe("paper account typed API boundary", () => {
 			strategy_id: "strat-1",
 			trade_date: "2026-09-04",
 		});
+		await createPaperSession({
+			account_id: "paper-a",
+			start_immediately: false,
+			trade_date: "2026-09-04",
+		});
 
 		const sessGetFetch = respondWith({ session: { session_id: "paper-s-1" }, orders: [], executions: [] });
 		vi.stubGlobal("fetch", sessGetFetch);
@@ -327,12 +332,23 @@ describe("paper account typed API boundary", () => {
 			trade_date: "2026-09-04",
 		};
 		await operatePaperOrder("paper-s-1", opBody);
+		const { publication_cutoff: _droppedCutoff, ...marketWithoutCutoff } = opBody.market;
+		await operatePaperOrder("paper-s-1", {
+			...opBody,
+			idempotency_key: "op-2",
+			market: { ...marketWithoutCutoff, as_of_date: "2026-09-03", phase: "PRE_OPEN" },
+		});
+		await operatePaperOrder("paper-s-1", {
+			...opBody,
+			idempotency_key: "op-3",
+			market: marketWithoutCutoff,
+		});
 		const opFetch = respondWith({ status: "created" }, 200);
 		vi.stubGlobal("fetch", opFetch);
 		await pausePaperSession("paper-s-1", { idempotency_key: "pause-1", reason: "done" });
 		await reconcilePaperSession("paper-s-1", { idempotency_key: "rec-1" });
 		await recoverPaperSession("paper-s-1", { idempotency_key: "recov-1" });
-		expect(orderFetch).toHaveBeenCalledTimes(1);
+		expect(orderFetch).toHaveBeenCalledTimes(3);
 		expect(opFetch).toHaveBeenCalledTimes(3);
 	});
 });

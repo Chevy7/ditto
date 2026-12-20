@@ -213,7 +213,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 
 		// Verify real immutable reversal event appended in Manual SQLite ledger
 		const ledgerRes = await page.request.get(
-			`${apiOrigin}/api/v1/portfolio/accounts/manual-n3-primary/ledger?as_of=2026-06-05`,
+			`${apiOrigin}/api/v1/portfolio/accounts/manual-n3-primary/ledger?as_of_date=2026-06-05`,
 			{ headers: API_HEADERS },
 		);
 		expect(ledgerRes.status()).toBe(200);

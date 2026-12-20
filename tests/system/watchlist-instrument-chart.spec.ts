@@ -162,16 +162,12 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 		await expect(page.getByTestId(`chart-gaps-${ETF_ID}`)).toContainText("缺失交易日");
 
 		// PIT future knowledge-date sentinel (ADR 0020)
-		const sentinelResponse = await page.request.post(`${apiOrigin}/api/v1/market/chart`, {
-			headers: { "X-Ditto-API-Contract-Version": "v1" },
-			data: {
-				instrument_id: ETF_ID,
-				start_date: "2026-01-05",
-				end_date: "2026-03-08",
-				period: "daily",
-				adjustment: "none",
+		const sentinelResponse = await page.request.get(
+			`${apiOrigin}/api/v1/instruments/${ETF_ID}/chart?start_date=2026-01-05&end_date=2026-03-08&period=daily&adjustment=none`,
+			{
+				headers: { "X-Ditto-API-Contract-Version": "v1" },
 			},
-		});
+		);
 		expect(sentinelResponse.status()).toBe(200);
 		const sentinel = (await sentinelResponse.json()).data as {
 			bars: Array<{ high: number }>;
@@ -249,7 +245,7 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 		await expect(block).not.toContainText("2026-10-20");
 
 		const response = page.waitForResponse(
-			(res) => res.url().endsWith("/capital/profile") && res.request().method() === "POST",
+			(res) => res.url().includes(`/api/v1/instruments/${STOCK_ID}/capital-profile`) && res.request().method() === "GET",
 		);
 		await page.getByRole("button", { name: "刷新资金画像" }).click();
 		const payload = (await (await response).json()).data.margin_trading;
@@ -272,7 +268,7 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 			waitUntil: "networkidle",
 		});
 
-		// Switch 日 → 60m → 15m → 5m against REAL FastAPI /api/v1/market/intraday/bars & Parquet cache (zero page.route mocks)
+		// Switch 日 → 60m → 15m → 5m against REAL FastAPI /api/v1/instruments/{id}/intraday/bars & Parquet cache (zero page.route mocks)
 		await page.getByRole("button", { name: "60m", exact: true }).click();
 		await expect(page.getByRole("button", { name: "60m", exact: true })).toHaveAttribute("aria-pressed", "true");
 		await page.getByRole("button", { name: "15m", exact: true }).click();
@@ -284,9 +280,11 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 		const mainRegion = page.getByRole("main");
 		await expect(mainRegion).toContainText("05-15 09:45");
 
-		// Toggle real backend VPOC distribution (/api/v1/market/intraday/volume-profile)
+		// Toggle real backend VPOC distribution (/api/v1/instruments/{id}/intraday/volume-profile)
 		const vpRespPromise = page.waitForResponse(
-			(res) => res.url().endsWith("/api/v1/market/intraday/volume-profile") && res.request().method() === "POST",
+			(res) =>
+				res.url().includes(`/api/v1/instruments/${STOCK_ID}/intraday/volume-profile`) &&
+				res.request().method() === "GET",
 		);
 		await page.getByTestId("intraday-toggle-vpoc").check();
 		expect((await vpRespPromise).status()).toBe(200);

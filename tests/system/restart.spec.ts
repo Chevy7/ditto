@@ -21,7 +21,7 @@ test("a clean API restart recovers the isolated manual and paper state", async (
 	});
 
 	const manual = await request.get(
-		`${apiOrigin}/api/v1/portfolio/accounts/system-manual/ledger?as_of=${LEDGER_CHECK_AS_OF}`,
+		`${apiOrigin}/api/v1/portfolio/accounts/system-manual/ledger?as_of_date=${LEDGER_CHECK_AS_OF}`,
 		{ headers: contractHeaders },
 	);
 	expect(manual.status()).toBe(200);

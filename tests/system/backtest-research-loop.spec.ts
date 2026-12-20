@@ -15,13 +15,15 @@ function screenDrawer(page: Page) {
 }
 
 async function fetchCalendarAnchor(page: Page): Promise<string> {
-	const response = await page.request.get(`${apiOrigin}/api/v1/system/data-health`, { headers: API_HEADERS });
+	const response = await page.request.get(`${apiOrigin}/api/v1/system/close-readiness`, { headers: API_HEADERS });
 	expect(response.status()).toBe(200);
 	const payload = (await response.json()).data as {
-		current_clock?: { as_of_date?: string };
-		datasets?: Array<{ dataset_key: string; latest_business_date: string | null }>;
+		workstation_baseline?: { scope_through?: Record<string, string | null> };
 	};
-	const anchor = payload.current_clock?.as_of_date ?? "";
+	const scope = payload.workstation_baseline?.scope_through ?? {};
+	const stock = scope["csi_a_share"] ?? null;
+	const etf = scope["csi_etf_broad"] ?? null;
+	const anchor = stock && etf ? (stock <= etf ? stock : etf) : (stock ?? etf ?? "");
 	expect(anchor).toBeTruthy();
 	return anchor;
 }

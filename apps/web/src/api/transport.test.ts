@@ -454,4 +454,58 @@ describe("typed API transport", () => {
 			],
 		});
 	});
+
+	it("normalizes RFC 6901 hash/dot pointers, ignores malformed items, and falls back to response trace headers", async () => {
+		const fetcher = vi.fn<(request: Request) => Promise<Response>>().mockResolvedValue(
+			Response.json(
+				{
+					status_code: 422,
+					error: "VALIDATION_ERROR",
+					error_code: "VALIDATION_ERROR",
+					detail: "Validation failed",
+					errors: [
+						null,
+						{ pointer: "#/missing_code" },
+						{ pointer: "#", code: "ROOT_ERROR", detail: "root invalid" },
+						{ pointer: "#/items/0/tag~1name~0v1", code: "BAD_ITEM", detail: "bad element" },
+						{ pointer: "query.as_of_date.0", code: "INVALID_DATE", detail: "invalid date" },
+					],
+				},
+				{
+					status: 422,
+					headers: {
+						"X-Request-ID": "hdr-req-1",
+						"X-Trace-ID": "hdr-trace-1",
+					},
+				},
+			),
+		);
+		const client = createApiClient({
+			apiBaseUrl: "http://127.0.0.1:8000",
+			apiContractVersion: "v1",
+			fetcher,
+		});
+
+		const error = await client.get("/api/v1/system/status").catch((reason: unknown) => reason);
+		expect(error).toBeInstanceOf(ApiError);
+		expect(error).toMatchObject({
+			requestId: "hdr-req-1",
+			traceId: "hdr-trace-1",
+			validationIssues: [
+				{ pointer: "#", location: [], code: "ROOT_ERROR", detail: "root invalid" },
+				{
+					pointer: "#/items/0/tag~1name~0v1",
+					location: ["items", 0, "tag/name~v1"],
+					code: "BAD_ITEM",
+					detail: "bad element",
+				},
+				{
+					pointer: "query.as_of_date.0",
+					location: ["query", "as_of_date", 0],
+					code: "INVALID_DATE",
+					detail: "invalid date",
+				},
+			],
+		});
+	});
 });
