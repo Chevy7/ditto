@@ -35,6 +35,7 @@ from ditto_data.services._lake_v2_extended_fetchers import (
 from ditto_data.services._lake_v2_fetchers import (
     CORE_GLOBAL_INDICES,
     _query_range_with_bisection,
+    build_etf_adj_refetcher,
     fetch_equity_daily_dates,
     fetch_equity_earnings_events_range,
     fetch_index_daily_range,
@@ -43,10 +44,15 @@ from ditto_data.services._lake_v2_fetchers import (
 )
 from ditto_data.services.lake_v2_runtime import (
     _DEFAULT_BOOTSTRAP_DATASETS,
+    _borrow_tushare_client,
+    build_etf_adj_refetcher_for_settings,
     build_lake_v2_monthly_handlers,
     build_lake_v2_runtime,
+    build_lake_v2_wave4_handlers,
+    build_lake_v2_weekly_handlers,
     build_weekly_dual_source_auditor,
     refresh_trading_calendar,
+    shared_tushare_wave_client,
 )
 from ditto_data.sources.eltdx.adapter import (
     EldtxDailyBar,
@@ -1590,3 +1596,272 @@ class _NullClientCtx:
 
     def __exit__(self, *_args: object) -> None:
         return None
+
+
+@pytest.mark.unit
+def test_dual_source_audit_etf_xdxr_refetch_verification_and_adapter_edges(
+    tmp_path: Path,
+) -> None:
+    """Cover ETF xdxr classification, refetch verification, and eltdx xdxr parsing."""
+    bundle = build_lake_v2_runtime(
+        data_root=tmp_path / "data",
+        state_root=tmp_path / "state",
+    )
+    store = bundle.control_store
+    writer = bundle.partition_writer
+    reader = bundle.partition_reader
+    d1, d2 = date(2026, 5, 11), date(2026, 5, 12)
+    store.upsert_trading_calendar("SSE", [(d1, True), (d2, True)])
+
+    # Seed etf_daily with 2 ETFs: 510300.SH (split cat 11) & 510500.SH (unexplained).
+    writer.write_partition(
+        "etf_daily",
+        pl.DataFrame(
+            {
+                "instrument_id": [10, 10, 11, 11],
+                "trade_date": [d1, d2, d1, d2],
+                "ts_code": ["510300.SH", "510300.SH", "510500.SH", "510500.SH"],
+                "etf_category": ["broad_equity"] * 4,
+                "open": [4.0, 2.0, 5.0, 5.0],
+                "high": [4.1, 2.1, 5.1, 5.1],
+                "low": [3.9, 1.9, 4.9, 4.9],
+                "close": [4.0, 2.0, 5.0, 5.0],
+                "pre_close": [4.0, 4.0, 5.0, 5.0],
+                "volume": [1e6] * 4,
+                "amount": [4e6] * 4,
+                "fund_adj": [1.0, 2.0, 1.0, 1.5],
+                "adj_status": ["OK"] * 4,
+                "unit_nav": [4.0, 2.0, 5.0, 5.0],
+                "accum_nav": [4.5, 4.5, 5.5, 5.5],
+                "nav_as_of_date": [d1, d2, d1, d2],
+                "nav_available_date": [d1, d2, d1, d2],
+                "nav_premium_rate": [0.0] * 4,
+                "lagged_premium_rate": [None] * 4,
+                "fund_share": [5e8] * 4,
+                "share_as_of_date": [d1, d2, d1, d2],
+                "share_change_1d": [0.0] * 4,
+                "est_net_flow_cny": [0.0] * 4,
+                "settlement_cycle": [1] * 4,
+                "limit_pct": [0.10] * 4,
+                "source": ["tushare"] * 4,
+            }
+        ),
+        partition_key="2026",
+    )
+    writer.write_partition(
+        "etf_dividend",
+        pl.DataFrame(
+            {
+                "instrument_id": [10],
+                "ts_code": ["510300.SH"],
+                "ann_date": [d1],
+                "ex_date": [d2],
+                "record_date": [d1],
+                "pay_date": [d2],
+                "div_cash": [0.0],
+                "div_proc": ["实施"],
+            }
+        ),
+        partition_key="all",
+    )
+
+    class _EtfXdxrStub:
+        def fetch_all_xdxr_records(
+            self, symbols: Sequence[str]
+        ) -> Sequence[EldtxXdxrRecord]:
+            _ = symbols
+            return (
+                EldtxXdxrRecord(
+                    ts_code="510300.SH",
+                    ex_date=d2,
+                    category=11,
+                    category_label="扩股/缩股",
+                ),
+            )
+
+    # Fresh refetch returns flat adj=1.0 -> resolves 510500.SH jump!
+    resolved_df = pl.DataFrame({"trade_date": [d1, d2], "fund_adj": [1.0, 1.0]})
+    rep = audit_adj_factor_residuals_with_eltdx(
+        lake_reader=reader,
+        control_store=store,
+        xdxr_fetcher=_EtfXdxrStub(),
+        target_date=None,
+        etf_refetch_instrument=lambda _code: resolved_df,
+    )
+    assert len(rep.classified_events) == 1
+    assert rep.classified_events[0].classification == "ETF_SHARE_CONVERSION"
+    assert len(rep.unexplained_events) == 1
+    assert rep.unexplained_events[0].refetch_triggered is True
+    assert rep.unexplained_events[0].refetch_resolved is True
+
+    # Refetch returning persisted jump & RuntimeError are both logged cleanly.
+    persisted_df = pl.DataFrame({"trade_date": [d1, d2], "fund_adj": [1.0, 1.5]})
+    rep2 = audit_adj_factor_residuals_with_eltdx(
+        lake_reader=reader,
+        control_store=store,
+        xdxr_fetcher=_EtfXdxrStub(),
+        target_date=d2,
+        etf_refetch_instrument=lambda _code: persisted_df,
+    )
+    assert rep2.unexplained_events[0].refetch_resolved is False
+
+    def _boom(_code: str) -> pl.DataFrame:
+        raise RuntimeError("transient refetch error")
+
+    rep3 = audit_adj_factor_residuals_with_eltdx(
+        lake_reader=reader,
+        control_store=store,
+        xdxr_fetcher=_EtfXdxrStub(),
+        target_date=d2,
+        etf_refetch_instrument=_boom,
+    )
+    assert rep3.unexplained_events[0].refetch_triggered is False
+
+    # Cover EldtxIntradayAdapter.fetch_all_xdxr_records + build_etf_adj_refetcher.
+    class _RawRec:
+        category = 2
+        date = d2
+        c1_value = 0.0
+        c2_value = 0.0
+        c3_value = 0.0
+        c4_value = 0.0
+
+    class _FakeBlock:
+        full_code = "SH600519"
+        records = (_RawRec(),)
+
+    class _FakeResult:
+        blocks = (_FakeBlock(),)
+
+    class _FakeCorp:
+        def capital_changes(self, *_a: object, **_k: object) -> _FakeResult:
+            return _FakeResult()
+
+    class _FakePool:
+        def execute(self, fn: Callable[[Any], Any]) -> Any:
+            return fn(type("_C", (), {"corporate": _FakeCorp()})())
+
+    adapter = EldtxIntradayAdapter(pool=cast(Any, _FakePool()))
+    recs = adapter.fetch_all_xdxr_records(["600519.SH"])
+    assert len(recs) == 1
+    assert recs[0].category == 2
+    assert adapter.fetch_all_xdxr_records([]) == ()
+    assert adapter.fetch_daily_bars(" ", count=5) == ()
+
+    refetcher = build_etf_adj_refetcher(
+        cast(
+            TushareClient,
+            _StubClient(
+                lambda _a, _p: pl.DataFrame(
+                    {
+                        "ts_code": ["510300.SH"],
+                        "trade_date": ["20260512"],
+                        "adj_factor": [1.25],
+                    }
+                )
+            ),
+        )
+    )
+    assert refetcher("510300.SH")["fund_adj"].item() == pytest.approx(1.25)
+    empty_refetcher = build_etf_adj_refetcher(
+        cast(TushareClient, _StubClient(lambda _a, _p: pl.DataFrame()))
+    )
+    assert empty_refetcher("510300.SH").is_empty()
+
+
+@pytest.mark.unit
+def test_runtime_shared_client_weekly_wave4_and_refetcher_factories(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cover shared_tushare_wave_client, weekly/wave4 handlers & error guards."""
+    bundle = build_lake_v2_runtime(
+        data_root=tmp_path / "data",
+        state_root=tmp_path / "state",
+    )
+    store = bundle.control_store
+    reader = bundle.partition_reader
+    mon = date(2026, 5, 11)
+    sat = date(2026, 5, 16)
+    store.upsert_trading_calendar("SSE", [(mon, True), (sat, False)])
+
+    # shared_tushare_wave_client: None/empty yields None; nested reuses same client.
+    with shared_tushare_wave_client(None) as c_none:
+        assert c_none is None
+
+    created: list[object] = []
+
+    def _fake_make(_s: DataSourceSettings) -> Any:
+        obj = _NullClientCtx(_StubClient(lambda _a, _p: pl.DataFrame()))
+        created.append(obj)
+        return obj
+
+    monkeypatch.setattr(
+        "ditto_data.services.lake_v2_runtime._make_tushare_client", _fake_make
+    )
+    settings = DataSourceSettings(tushare_token="tok")
+    with shared_tushare_wave_client(settings) as outer:
+        with shared_tushare_wave_client(settings) as inner:
+            assert inner is outer
+        with _borrow_tushare_client(settings) as borrowed:
+            assert borrowed is outer
+    assert len(created) == 1
+
+    # build_etf_adj_refetcher_for_settings returns None when unconfigured.
+    assert build_etf_adj_refetcher_for_settings(None) is None
+    etf_rf = build_etf_adj_refetcher_for_settings(settings)
+    assert etf_rf is not None
+    assert etf_rf("510300.SH").is_empty()
+
+    # Weekly & Wave 4 handler empty / non-empty paths.
+    assert (
+        build_lake_v2_weekly_handlers(control_store=store, source_settings=None) == {}
+    )
+    weekly_h = build_lake_v2_weekly_handlers(
+        control_store=store, source_settings=settings
+    )
+    assert weekly_h["index_daily"](sat).optional_skip is True
+
+    wave4_h = build_lake_v2_wave4_handlers(
+        control_store=store, source_settings=settings, lake_reader=reader
+    )
+    assert wave4_h["index_daily"](mon).optional_skip is True
+
+    # build_weekly_dual_source_auditor handles None / non-protocol / raising provider.
+    assert (
+        build_weekly_dual_source_auditor(
+            lake_reader=reader, control_store=store, eltdx_adapter=None
+        )
+        is None
+    )
+    assert (
+        build_weekly_dual_source_auditor(
+            lake_reader=reader, control_store=store, eltdx_adapter=object()
+        )
+        is None
+    )
+
+    class _BarsOnly:
+        def fetch_daily_bars(
+            self, _sym: str, *, count: int = 10
+        ) -> Sequence[EldtxDailyBar]:
+            _ = count
+            return ()
+
+        def fetch_market_stat(self) -> object:
+            raise RuntimeError("stat timeout")
+
+    def _bad_priority() -> Sequence[str]:
+        raise RuntimeError("priority store busy")
+
+    auditor = build_weekly_dual_source_auditor(
+        lake_reader=reader,
+        control_store=store,
+        eltdx_adapter=_BarsOnly(),
+        priority_ts_codes_provider=_bad_priority,
+    )
+    assert auditor is not None
+    res_rep, smp_rep = auditor(mon)
+    assert res_rep is None
+    assert smp_rep is not None
+    assert smp_rep.bars_checked == 0

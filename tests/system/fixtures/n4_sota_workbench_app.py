@@ -126,7 +126,7 @@ def _seed_macro_and_defensive_etf(
         ),
         partition_key="2024",
     )
-    writer.write_partition(
+    writer.write_dataset_frame(
         "index_valuation",
         pl.DataFrame(
             [

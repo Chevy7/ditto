@@ -574,7 +574,7 @@ def _seed_macro(writer: LakePartitionWriter) -> None:
         ),
         partition_key="2026",
     )
-    writer.write_partition(
+    writer.write_dataset_frame(
         "index_valuation",
         pl.DataFrame(
             {

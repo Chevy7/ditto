@@ -28,6 +28,10 @@ from ditto_application.processes.ingestion.wave_scheduler import (
     WaveSchedulerHooks,
     WaveTaskPayload,
 )
+from ditto_application.providers_lake_v2 import (
+    WaveSchedulerSignalContext,
+    _resolve_priority_audit_ts_codes,
+)
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
 from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
 from ditto_data.lake.cache import LakeHotCache
@@ -38,6 +42,7 @@ from ditto_data.state.control_store import (
     LakeCommitRecord,
 )
 from ditto_kernel.query_clock import QueryClock
+from ditto_portfolio.account_ledger import AccountEventType
 from ditto_strategy.spec_v3.models import UniverseMaskBlock
 
 
@@ -748,3 +753,110 @@ def test_system_health_ignores_recent_t1_merge_and_surfaces_fred_read_error(
     stale = svc._detect_stale_fred_series(today=d_t)
     assert len(stale) == 1
     assert stale[0].indicator_code == "__FRED_LAKE_READ_ERROR__"
+
+
+@pytest.mark.unit
+def test_resolve_priority_audit_ts_codes_merges_holdings_and_watchlist(
+    tmp_path: Path,
+) -> None:
+    """Cover _resolve_priority_audit_ts_codes with holdings (buy/sell) + watchlist."""
+    from typing import Any, cast
+
+    bundle = build_lake_v2_runtime(
+        data_root=tmp_path / "data",
+        state_root=tmp_path / "state",
+    )
+    store = bundle.control_store
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+                list_date=date(2000, 1, 1),
+                delist_date=None,
+                is_active=True,
+            ),
+            InstrumentMasterRow(
+                instrument_id=2,
+                ts_code="600519.SH",
+                ticker="600519",
+                name="贵州茅台",
+                asset_class="stock",
+                exchange="SSE",
+                board="main",
+                list_date=date(2001, 8, 27),
+                delist_date=None,
+                is_active=True,
+            ),
+            InstrumentMasterRow(
+                instrument_id=3,
+                ts_code="000002.SZ",
+                ticker="000002",
+                name="万科A",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+                list_date=date(2000, 1, 1),
+                delist_date=None,
+                is_active=True,
+            ),
+        ]
+    )
+
+    class _Acct:
+        account_id = "acct-1"
+
+    class _Ev:
+        def __init__(
+            self,
+            instrument_id: int | None,
+            event_type: AccountEventType,
+            quantity: float,
+        ) -> None:
+            self.instrument_id = instrument_id
+            self.event_type = event_type
+            self.quantity = quantity
+
+    class _Journal:
+        def list_accounts(self) -> list[_Acct]:
+            return [_Acct()]
+
+        def list_events(self, _aid: str) -> list[_Ev]:
+            return [
+                _Ev(None, AccountEventType.DEPOSIT, 0.0),
+                _Ev(1, AccountEventType.BUY, 200.0),
+                _Ev(1, AccountEventType.SELL, 100.0),
+                _Ev(2, AccountEventType.OPENING_POSITION, 100.0),
+                _Ev(2, AccountEventType.TRANSFER_OUT, 100.0),
+            ]
+
+    class _WatchItem:
+        def __init__(self, instrument_id: int) -> None:
+            self.instrument_id = instrument_id
+
+    class _MarketStore:
+        def list_watchlist_items(self) -> list[_WatchItem]:
+            return [_WatchItem(3)]
+
+    ctx = WaveSchedulerSignalContext(
+        eod_signal_automation=cast(Any, None),
+        strategy_store=cast(Any, None),
+        signal_store=cast(Any, None),
+        account_journal=cast(Any, _Journal()),
+        market_store=cast(Any, _MarketStore()),
+    )
+    codes = _resolve_priority_audit_ts_codes(ctx, store)
+    # Stock 1 held (net 100), Stock 2 sold out (net 0), Stock 3 watchlisted.
+    assert codes == ("000001.SZ", "000002.SZ")
+
+    empty_ctx = WaveSchedulerSignalContext(
+        eod_signal_automation=cast(Any, None),
+        strategy_store=cast(Any, None),
+        signal_store=cast(Any, None),
+    )
+    assert _resolve_priority_audit_ts_codes(empty_ctx, store) == ()

@@ -435,7 +435,7 @@ def _seed_lake(
         ),
         partition_key="2025",
     )
-    writer.write_partition(
+    writer.write_dataset_frame(
         "index_valuation",
         pl.DataFrame(
             [
