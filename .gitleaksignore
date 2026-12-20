@@ -22,10 +22,3 @@ e62366ff3ce3ff25cf78a2912a8920210dec2e9a:AGENTS.md:generic-api-key:27
 e62366ff3ce3ff25cf78a2912a8920210dec2e9a:apps/web/src/mocks/fixtures/strategy-live.ts:generic-api-key:159
 e62366ff3ce3ff25cf78a2912a8920210dec2e9a:apps/web/src/mocks/fixtures/strategy-live.ts:generic-api-key:237
 e62366ff3ce3ff25cf78a2912a8920210dec2e9a:apps/web/src/mocks/fixtures/strategy-live.ts:generic-api-key:249
-#
-# Current-tree fingerprints (3 live findings from `gitleaks dir` / staged protect).
-# These cover reviewed hashes and implementation identifiers while making any new
-# path/rule/line finding fail closed.
-apps/web/src/mocks/fixtures/strategy-live.ts:generic-api-key:158
-apps/web/src/mocks/fixtures/strategy-live.ts:generic-api-key:236
-apps/web/src/mocks/fixtures/strategy-live.ts:generic-api-key:248

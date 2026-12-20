@@ -214,7 +214,9 @@ def test_real_shards_and_generated_contract_selection(tmp_path: Path) -> None:
 
     tf = "apps/backend/tests/contract/test_openapi_conformance.py"
     sel = tmp_path / "sel.txt"
-    sel.write_text(f"{tf}::test_all_get_endpoints_conform_to_openapi[GET /]\n", "utf-8")
+    sel.write_text(
+        f"{tf}::test_all_get_endpoints_conform_to_openapi[GET /healthz]\n", "utf-8"
+    )
     cenv = {**base_env, "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring"}
     pt_s = (
         "-m pytest -o addopts= --import-mode=importlib -n 2 -q "
