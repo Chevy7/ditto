@@ -10,16 +10,19 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from ditto_execution.contracts import (
+from ditto_analysis.storage.sqlite.research import SqliteResearchWorkspaceStore
+from ditto_analysis.workspace import (
     BlindReplaySessionRecord,
-    CalendarCustomEventRecord,
-    ConfirmedPendingLegRecord,
     FalsifiedHypothesisRecord,
-    InstrumentObservationRecord,
-    OrderDraftBatchRecord,
     PrivateResearchNoteRecord,
     ResearchStudyDraftRecord,
     SavedComparisonEvidenceRecord,
+)
+from ditto_execution.contracts import (
+    CalendarCustomEventRecord,
+    ConfirmedPendingLegRecord,
+    InstrumentObservationRecord,
+    OrderDraftBatchRecord,
     SignalExecutionPlanRecord,
     SignalPlanFillLegRecord,
     WatchlistItemRecord,
@@ -30,9 +33,6 @@ from ditto_execution.di.storage import (
     apply_execution_v1_migration,
 )
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
-from ditto_execution.storage.sqlite.research_workspace import (
-    SqliteResearchWorkspaceStore,
-)
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
 from ditto_platform.foundation import (
     SQLiteClient,
@@ -42,8 +42,34 @@ from ditto_platform.foundation import (
     run_sqlite_migrations,
 )
 from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupLayout,
     WorkstationBackupService,
+    WorkstationBackupSpec,
 )
+
+_LOCAL_BACKUP_SPEC = WorkstationBackupSpec(
+    all_dbs=("workstation", "reference", "lake_catalog"),
+    default_core_dbs=("workstation", "reference"),
+    db_relative_paths={
+        "workstation": Path("workstation/workstation.sqlite"),
+        "reference": Path("reference/reference.sqlite"),
+        "lake_catalog": Path("catalog/lake_catalog.sqlite"),
+    },
+    attachments_relpath=Path("workstation/attachments"),
+    artifacts_relpath=Path("strategy-artifacts"),
+    artifacts_member_prefix="strategy-artifacts",
+    backup_dir_relpath=Path("backups/workstation"),
+    server_lock_relpath=Path("runtime/.server.lock"),
+    archive_prefix="ditto",
+    env_enabled_dbs="DITTO_BACKUP_ENABLED_DBS",
+    env_max_dir_bytes="DITTO_BACKUP_MAX_DIR_BYTES",
+    env_min_free_bytes="DITTO_BACKUP_MIN_FREE_BYTES",
+)
+
+
+def _backup_layout(root: Path) -> WorkstationBackupLayout:
+    return WorkstationBackupLayout(state_root=root, spec=_LOCAL_BACKUP_SPEC)
+
 
 _T0 = datetime(2026, 12, 16, 9, 30, tzinfo=UTC)
 _T1 = _T0 + timedelta(minutes=15)
@@ -569,7 +595,7 @@ def test_tier1_core_backup_and_sandbox_restore_preserves_all_11_n3_tables(
 
     # Run Tier-1 `--profile core` hot backup.
     backup_svc = WorkstationBackupService(
-        state_root=state_root,
+        _backup_layout(state_root),
         db_paths={"workstation": workstation_path},
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
@@ -583,7 +609,7 @@ def test_tier1_core_backup_and_sandbox_restore_preserves_all_11_n3_tables(
     sandbox_root.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(state_root / "workstation")
     restore_svc = WorkstationBackupService(
-        sandbox_root,
+        _backup_layout(sandbox_root),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     restore_receipt = restore_svc.restore(Path(receipt.archive_path))

@@ -22,6 +22,7 @@ import polars as pl
 import yaml
 
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
+from ditto_data.errors.persistence import ValidationError
 from ditto_data.lake.corporate_events import filter_implemented_etf_dividends
 from ditto_data.lake.schemas import validate_and_align_frame
 from ditto_data.quality.adj_quarantine import (
@@ -385,7 +386,7 @@ def _find_default_dq_rules_dir() -> Path | None:
     return None
 
 
-class LakeDQGateError(ValueError):
+class LakeDQGateError(ValidationError):
     """Raised when L1_REJECT_WRITE aborts a Lake v2 partition commit."""
 
     def __init__(self, dataset_key: str, reason: str) -> None:

@@ -1,16 +1,16 @@
 """Application catalog maturity helper tests."""
 
 import pytest
-from ditto_application.catalog_maturity import (
+from ditto_application.contracts.catalog_maturity import (
     assert_strategy_runtime_data_allowed,
     catalog_dataset_asset_class,
     strategy_runtime_dataset_ids,
 )
 from ditto_application.exceptions import AppBuilderError
-from ditto_application.strategy_spec_deserialization import (
+from ditto_strategy.alpha.seeds import SEED_STRATEGY_SPECS
+from ditto_strategy.alpha.spec_deserialization import (
     default_required_datasets_for_template,
 )
-from ditto_strategy.alpha.seeds import SEED_STRATEGY_SPECS
 from ditto_strategy.alpha.specs import StrategySpec
 
 

@@ -15,7 +15,7 @@ from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 from ditto_portfolio.account_ledger import AccountEventJournalPort, AccountKind
 from ditto_portfolio.account_projection import AccountLedgerRebuilder
-from ditto_strategy.spec_v3.store import EodSignalV3StorePort
+from ditto_strategy.specs.store import EodSignalStorePort
 
 from ditto_application.processes.alerts.service import (
     IntradayStopBreachCandidate,
@@ -47,7 +47,7 @@ class SchedulerAlertEvaluators:
 
 def summarize_wave2_signals(
     *,
-    signal_store: EodSignalV3StorePort,
+    signal_store: EodSignalStorePort,
     signal_date: date,
 ) -> Wave2SignalSummary | None:
     """Aggregate Wave 2 buy/sell/screened counts across active strategy packages."""
@@ -80,7 +80,7 @@ def summarize_wave2_signals(
 
 def evaluate_lake_preopen_signal_anomalies(
     *,
-    signal_store: EodSignalV3StorePort,
+    signal_store: EodSignalStorePort,
     reference_store: ReferenceReaderPort,
     trade_date: date,
 ) -> tuple[PreopenAuctionAnomaly, ...]:

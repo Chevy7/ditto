@@ -1,6 +1,6 @@
 """Stable command-facing facade for durable mutation idempotency."""
 
-from ditto_application.mutation_idempotency import (
+from ditto_application.runtime.mutation_idempotency import (
     IDEMPOTENCY_KEY_MAX_LENGTH,
     MutationIdempotency,
     build_mutation_idempotency,

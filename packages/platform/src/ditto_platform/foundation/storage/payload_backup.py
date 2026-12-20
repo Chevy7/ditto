@@ -8,6 +8,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from ditto_platform.exceptions import PlatformError
+
 __all__ = [
     "PayloadBackupError",
     "PayloadFileReport",
@@ -18,7 +20,7 @@ __all__ = [
 ]
 
 
-class PayloadBackupError(RuntimeError):
+class PayloadBackupError(PlatformError):
     """Raised when a payload tree cannot be copied and verified safely."""
 
 

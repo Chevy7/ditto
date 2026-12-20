@@ -7,7 +7,7 @@ import math
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Literal, cast
+from typing import Literal, Protocol, cast
 
 import orjson
 from ditto_kernel.identity import InstrumentId
@@ -303,3 +303,17 @@ class NextDayPlan:
     def plan_id(self) -> str:
         """Return the stable content-addressed Next Day Plan identity."""
         return f"next-day-plan:sha256:{self.content_hash}"
+
+
+class NextDayPlanStorePort(Protocol):
+    """Port for reading and persisting content-addressed next-day trading plans."""
+
+    def save(self, value: NextDayPlan, /) -> NextDayPlan: ...
+
+    def get(self, plan_id: str) -> NextDayPlan | None: ...
+
+    def list_recent(self, *, limit: int = 20) -> tuple[NextDayPlan, ...]: ...
+
+    def list_by_observation(
+        self, observation_date: str, *, limit: int = 20
+    ) -> tuple[NextDayPlan, ...]: ...

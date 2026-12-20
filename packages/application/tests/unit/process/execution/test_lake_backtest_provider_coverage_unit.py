@@ -9,9 +9,9 @@ from typing import Literal
 
 import polars as pl
 import pytest
-from ditto_application.exceptions import AppBuilderError, AppProcessError
-from ditto_application.processes.execution import _lake_backtest_provider as mod
-from ditto_application.processes.execution._lake_backtest_provider import (
+from ditto_backtest import lake_provider as mod
+from ditto_backtest.errors import BacktestError
+from ditto_backtest.lake_provider import (
     LakeBacktestDataProvider,
     assert_lake_version_usable,
     build_lake_etf_instrument_rules,
@@ -128,11 +128,11 @@ def test_parse_declared_int_variants() -> None:
         == 4
     )
 
-    with pytest.raises(AppBuilderError, match="invalid factor_drift_quanta"):
+    with pytest.raises(BacktestError, match="invalid factor_drift_quanta"):
         mod._parse_declared_int({"factor_drift_quanta": True}, "factor_drift_quanta")
-    with pytest.raises(AppBuilderError, match="invalid factor_drift_quanta"):
+    with pytest.raises(BacktestError, match="invalid factor_drift_quanta"):
         mod._parse_declared_int({"factor_drift_quanta": 1.5}, "factor_drift_quanta")
-    with pytest.raises(AppBuilderError, match="invalid factor_drift_quanta"):
+    with pytest.raises(BacktestError, match="invalid factor_drift_quanta"):
         mod._parse_declared_int({"factor_drift_quanta": "bad"}, "factor_drift_quanta")
 
 
@@ -191,7 +191,7 @@ def test_config_share_conversions_resolution_and_validation_edges(
     assert empty_meta is not None
     assert empty_meta.rows == 0
 
-    # Invalid ShareConversion ratio (ratio=1.0) raises AppBuilderError.
+    # Invalid ShareConversion ratio (ratio=1.0) raises BacktestError.
     conv_file.write_text(
         json.dumps(
             {
@@ -207,7 +207,7 @@ def test_config_share_conversions_resolution_and_validation_edges(
         ),
         encoding="utf-8",
     )
-    with pytest.raises(AppBuilderError, match="share conversion"):
+    with pytest.raises(BacktestError, match="share conversion"):
         load_lake_etf_share_conversions(
             fx.lake_market,
             clock=QueryClock.post_close(date(2022, 7, 10)),
@@ -216,7 +216,7 @@ def test_config_share_conversions_resolution_and_validation_edges(
             id_map=id_map,
         )
 
-    # Conflicting duplicate conversions on same identity raise AppBuilderError.
+    # Conflicting duplicate conversions on same identity raise BacktestError.
     conv_file.write_text(
         json.dumps(
             {
@@ -238,7 +238,7 @@ def test_config_share_conversions_resolution_and_validation_edges(
         ),
         encoding="utf-8",
     )
-    with pytest.raises(AppBuilderError, match="conflicting conversion"):
+    with pytest.raises(BacktestError, match="conflicting conversion"):
         load_lake_etf_share_conversions(
             fx.lake_market,
             clock=QueryClock.post_close(date(2022, 7, 10)),
@@ -492,9 +492,9 @@ def test_load_lake_stock_status_and_announced_halts(tmp_path: Path) -> None:
 
 def test_assert_version_roster_and_benchmark_resolution(tmp_path: Path) -> None:
     fx = build_lake_fixture(tmp_path, name="version_bench")
-    with pytest.raises(AppProcessError, match="invalid Lake v2 data_version_id"):
+    with pytest.raises(BacktestError, match="invalid Lake v2 data_version_id"):
         assert_lake_version_usable(fx.lake_market, "not-a-lake-version")
-    with pytest.raises(AppProcessError, match="watermark missing"):
+    with pytest.raises(BacktestError, match="watermark missing"):
         assert_lake_version_usable(fx.lake_market, "lake-v2:eq_bars_daily:gen-1")
 
     write_equity_bars(
@@ -504,11 +504,11 @@ def test_assert_version_roster_and_benchmark_resolution(tmp_path: Path) -> None:
         ),
     )
     fail_lake_dataset(fx, "eq_bars_daily")
-    with pytest.raises(AppProcessError, match="watermark is failed"):
+    with pytest.raises(BacktestError, match="watermark is failed"):
         assert_lake_version_usable(fx.lake_market, "lake-v2:eq_bars_daily:gen-1")
 
-    # Empty roster raises AppBuilderError.
-    with pytest.raises(AppBuilderError, match="no stock instruments available"):
+    # Empty roster raises BacktestError.
+    with pytest.raises(BacktestError, match="no stock instruments available"):
         resolve_lake_roster(
             fx.lake_market,
             asset_class="stock",
@@ -626,7 +626,7 @@ def test_rules_builders_and_fallback() -> None:
     assert "market_on_close" not in before_tr.order_types_supported
     assert "market_on_close" in after_tr.order_types_supported
 
-    # Invalid ETF reference triggers ValueError -> AppBuilderError.
+    # Invalid ETF reference triggers ValueError -> BacktestError.
     bad_ref = pl.DataFrame(
         [
             {
@@ -641,7 +641,7 @@ def test_rules_builders_and_fallback() -> None:
             }
         ]
     )
-    with pytest.raises(AppBuilderError):
+    with pytest.raises(BacktestError):
         build_lake_etf_instrument_rules(
             [sse_etf_span],
             start="2026-06-01",
@@ -1142,7 +1142,7 @@ def test_provider_carry_bar_and_etf_adj_edges(tmp_path: Path) -> None:
         end=date(2026, 5, 8),
         clock=QueryClock.post_close(date(2026, 5, 8)),
         instrument_ids=[100001],
-        adj=mod.AdjType.NONE,
+        adj="none",
     ).is_empty()
 
     # 2. _within_listing_bounds: unknown id (True), pre-list (False), on-delist (False).

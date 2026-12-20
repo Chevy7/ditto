@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 from dishka import Provider, Scope, provide
+from ditto_application.config.backup_spec import latest_ditto_backup_receipt
 from ditto_application.processes.alerts import (
     SchedulerAlertEvaluators,
     TieredAlertService,
@@ -15,13 +16,12 @@ from ditto_application.processes.alerts.preferences_store import (
     AlertPreferencesStorePort,
     SQLiteAlertPreferencesStore,
 )
-from ditto_application.processes.ingestion.wave_catchup import WaveCatchupProbe
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.ingestion.wave_catchup import WaveCatchupProbe
 from ditto_data.reference.store import ReferenceStore
 from ditto_platform.foundation import (
     SQLitePool,
     WorkstationDatabase,
-    latest_workstation_backup_receipt,
 )
 from ditto_platform.services import AlertManager
 
@@ -83,7 +83,7 @@ def read_latest_backup_summary(state_root: Path | None) -> BackupReceiptSummary:
     """Read and normalize the latest workstation backup receipt (never raises)."""
     if state_root is None:
         return BackupReceiptSummary()
-    receipt = latest_workstation_backup_receipt(state_root)
+    receipt = latest_ditto_backup_receipt(state_root)
     if receipt is None:
         return BackupReceiptSummary()
     raw_status = str(receipt.get("status", "never_run"))

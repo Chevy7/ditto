@@ -11,16 +11,15 @@ from pathlib import Path
 import polars as pl
 import pytest
 from ditto_analysis.research.plans import NextDayPlan, PlanCandidateNote
-from ditto_application.factor_engine.pipeline import FactorEvaluationRequest
-from ditto_application.next_day_plan_contracts import NextDayPlanView
-from ditto_application.queries.portfolio_risk_v2 import (
+from ditto_application.contracts.next_day_plan import NextDayPlanView
+from ditto_application.contracts.review_cockpit import ReviewCockpitMathPort
+from ditto_application.queries.portfolio_risk import (
     PortfolioRiskOverviewQueryService,
 )
 from ditto_application.queries.review_cockpit import (
     ReviewCockpitQueryService,
     ReviewCockpitReaders,
 )
-from ditto_application.review_cockpit_contracts import ReviewCockpitMathPort
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
@@ -30,6 +29,7 @@ from ditto_data.reference.store import ReferenceStore
 from ditto_execution.signal_vetoes import SignalVetoInput
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.signal_vetoes import SQLiteSignalVetoStore
+from ditto_features.panel.pipeline import FactorEvaluationRequest
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLitePool
@@ -41,21 +41,21 @@ from ditto_portfolio.account_ledger import (
     AccountKind,
     create_account_event,
 )
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.models import (
     AllocationRebalanceBlock,
     AlphaFactorTerm,
     AlphaRankingBlock,
     ExecutionAssumptionsBlock,
     RebalanceFreqV3,
     RegimeExitBlock,
-    StrategySpecV3,
+    StrategySpec,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalItemV3,
-    EodSignalPackageV3,
-    SQLiteEodSignalV3Store,
-    SQLiteStrategySpecV3Store,
+from ditto_strategy.specs.store import (
+    EodSignalItem,
+    EodSignalPackage,
+    SQLiteEodSignalStore,
+    SQLiteStrategySpecStore,
 )
 
 _NOW = datetime(2026, 3, 20, 16, 0, tzinfo=UTC)
@@ -192,8 +192,8 @@ def _make_strategy(
     universe_id: str | None = "csi300",
     rebalance_freq: RebalanceFreqV3 = "weekly",
     rebalance_interval_days: int | None = None,
-) -> StrategySpecV3:
-    return StrategySpecV3(
+) -> StrategySpec:
+    return StrategySpec(
         strategy_id=strategy_id,
         version=1,
         name=f"Strategy {strategy_id}",
@@ -226,8 +226,8 @@ def _make_signal_pkg(
     signal_date: date,
     intended_trade_date: date,
     weights: list[tuple[int, str, float, float]],
-) -> EodSignalPackageV3:
-    return EodSignalPackageV3(
+) -> EodSignalPackage:
+    return EodSignalPackage(
         package_id=f"pkg-{strategy_id}-{signal_date.isoformat()}",
         strategy_id=strategy_id,
         strategy_version=1,
@@ -237,7 +237,7 @@ def _make_signal_pkg(
         spec_hash="strategy-spec-v3:sha256:" + "b" * 64,
         created_at=_NOW,
         items=tuple(
-            EodSignalItemV3(
+            EodSignalItem(
                 signal_id=f"sig-{strategy_id}-{signal_date.isoformat()}-{iid}",
                 instrument_id=iid,
                 ts_code=ts_code,
@@ -266,8 +266,8 @@ def _setup_stores(
     LakePartitionWriter,
     SqliteAccountEventJournal,
     SQLitePool,
-    SQLiteStrategySpecV3Store,
-    SQLiteEodSignalV3Store,
+    SQLiteStrategySpecStore,
+    SQLiteEodSignalStore,
 ]:
     state_root = tmp_path / "state"
     lake_root = tmp_path / "lake"
@@ -312,9 +312,9 @@ def _setup_stores(
     lake_query = LakeQueryService(cache=cache, reference_store=control)
     journal = SqliteAccountEventJournal(str(tmp_path / "trading.sqlite"))
     pool = SQLitePool(str(tmp_path / "strat.sqlite"))
-    strat_store = SQLiteStrategySpecV3Store(pool)
+    strat_store = SQLiteStrategySpecStore(pool)
     strat_store.init_schema()
-    sig_store = SQLiteEodSignalV3Store(pool)
+    sig_store = SQLiteEodSignalStore(pool)
     sig_store.init_schema()
     return control, lake_query, writer, journal, pool, strat_store, sig_store
 
@@ -735,8 +735,8 @@ def _seed_cross_year_brinson_data(
     LakePartitionWriter,
     SqliteAccountEventJournal,
     SQLitePool,
-    SQLiteStrategySpecV3Store,
-    SQLiteEodSignalV3Store,
+    SQLiteStrategySpecStore,
+    SQLiteEodSignalStore,
 ]:
     days = [
         date(2025, 12, 30),

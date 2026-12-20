@@ -12,12 +12,12 @@ from ditto_backtest.data_feed import DataFeed, ProviderBackedDataFeed
 from ditto_backtest.steps import StepContext
 from ditto_backtest.steps.input_bundle import build_input_bundle
 from ditto_features.expression.contracts import CompiledDerivedExpression
+from ditto_features.factor_signal_spec import factor_value_column
 from ditto_kernel.identity import InstrumentId
 from ditto_strategy.alpha.pipeline import StrategyInputBundle
 
-from ditto_application.contracts import REGIME_DEFAULT_LOOKBACK
+from ditto_application.contracts.core import REGIME_DEFAULT_LOOKBACK
 from ditto_application.exceptions import AppProcessError
-from ditto_application.factor_signal_spec import factor_value_column
 
 __all__ = [
     "build_exposure_aware_bundle_builder",

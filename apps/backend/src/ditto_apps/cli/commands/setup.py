@@ -12,7 +12,7 @@ from typing import Annotated, Final, Literal
 import httpx
 import orjson
 import typer
-from ditto_application.processes.ingestion.system_v2_actions import (
+from ditto_application.processes.ingestion.system_actions import (
     REGISTERED_LAKE_DATASETS,
 )
 

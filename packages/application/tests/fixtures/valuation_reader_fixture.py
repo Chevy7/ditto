@@ -13,9 +13,9 @@ from typing import Literal, Protocol
 from unittest.mock import MagicMock
 
 import polars as pl
-from ditto_application.lake_market import LakeMarketReader
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_data.services.market_types import AdjType
 from ditto_kernel.query_clock import POST_CLOSE, QueryClock
 from ditto_kernel.reference import InstrumentMasterRow

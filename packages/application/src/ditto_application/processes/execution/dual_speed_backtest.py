@@ -56,27 +56,26 @@ from ditto_features.expression.aliases import normalize_dsl_column_name
 from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_features.expression.contracts import CompiledDerivedExpression
 from ditto_features.expression.diagnostics import ExpressionCompileError
-from ditto_kernel.query_clock import QueryClock
-from ditto_strategy.spec_v3.models import ScreenerFilterRule
-from ditto_strategy.trial_counter import StrategyTrialCounterStorePort
-
-from ditto_application.exceptions import AppCommandError
-from ditto_application.factor_engine.panel_builder import (
+from ditto_features.panel.panel_builder import (
     AssetClass,
     FactorPanelBuilder,
     PanelBuildRequest,
 )
-from ditto_application.factor_engine.pipeline import (
+from ditto_features.panel.pipeline import (
     PreprocessConfig,
     apply_factor_preprocessing,
     wrap_compile_error,
 )
-from ditto_application.factor_engine.tradable_mask import (
+from ditto_features.panel.tradable_mask import (
     TRADABLE_MASK_COL,
     TradableMaskConfig,
     apply_tradable_mask,
 )
-from ditto_application.validation_contracts import (
+from ditto_kernel.query_clock import QueryClock
+from ditto_strategy.specs.models import ScreenerFilterRule
+from ditto_strategy.trial_counter import StrategyTrialCounterStorePort
+
+from ditto_application.contracts.validation import (
     CscvPboView,
     DeflatedSharpeView,
     ValidationToolsPort,
@@ -84,6 +83,7 @@ from ditto_application.validation_contracts import (
     WalkForwardSummaryView,
     WalkForwardVerificationStatus,
 )
+from ditto_application.exceptions import AppCommandError, AppValidationError
 
 __all__ = [
     "CapacityCurveOutput",
@@ -1252,7 +1252,12 @@ class DualSpeedBacktestService:
                 membership_column=TRADABLE_MASK_COL,
             )
         except ExpressionCompileError as exc:
-            raise wrap_compile_error(exc) from exc
+            err = wrap_compile_error(exc)
+            raise AppValidationError(
+                str(err),
+                error_code=err.error_code,
+                details=err.details,
+            ) from exc
 
     def _load_evaluated_panel(
         self,

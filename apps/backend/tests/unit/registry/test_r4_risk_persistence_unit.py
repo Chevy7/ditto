@@ -14,7 +14,7 @@ from ditto_application.processes.risk.persistence import (
     RiskPersistenceConflict,
 )
 from ditto_application.processes.risk.projection_types import (
-    DailyDecisionV3Projection,
+    DailyDecisionProjection,
     FactorRiskSection,
     PortfolioConstructionSection,
     ProvenanceSection,
@@ -63,8 +63,8 @@ def _snapshot(sequence: int = 0) -> RiskStateSnapshot:
     )
 
 
-def _projection() -> DailyDecisionV3Projection:
-    return DailyDecisionV3Projection(
+def _projection() -> DailyDecisionProjection:
+    return DailyDecisionProjection(
         portfolio_construction=PortfolioConstructionSection(
             status="optimal",
             mode="mvo",

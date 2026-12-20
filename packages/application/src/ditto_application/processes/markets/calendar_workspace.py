@@ -18,6 +18,7 @@ from ditto_data.lake.dividends import resolve_implemented_dividends
 from ditto_data.lake.holder_trade import classify_holder_trade_stage
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.reference.macro_calendar import list_macro_calendar_events
+from ditto_data.services.lake_market import clock_from_cutoff
 from ditto_execution.contracts import (
     CalendarCustomEventRecord,
     MarketWorkspaceStorePort,
@@ -44,7 +45,6 @@ from ditto_application.exceptions import (
     AppNotFoundError,
     AppQueryError,
 )
-from ditto_application.lake_market import clock_from_cutoff
 
 __all__ = [
     "CalendarEventItemView",

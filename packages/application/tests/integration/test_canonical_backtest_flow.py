@@ -10,7 +10,6 @@ from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
-from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders.runtime_builder import (
     PublishedStrategyRuntime,
     StrategyRuntimeBuilder,
@@ -32,7 +31,8 @@ from ditto_strategy.alpha.parameters import canonical_parameter_hash
 from ditto_strategy.alpha.pipeline import StrategyPipeline
 from ditto_strategy.alpha.specs import StrategySpec
 from ditto_strategy.models import ArtifactKind, StrategySpecRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.runs.artifact_evidence import ArtifactFileLayout
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 from ditto_strategy.storage.sqlite.strategy_artifact_store import (

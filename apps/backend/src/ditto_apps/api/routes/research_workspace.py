@@ -8,6 +8,7 @@ from typing import Annotated, Never, cast
 import orjson
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
+from ditto_application.contracts.research_workspace import AppMonthlyReturnPoint
 from ditto_application.exceptions import (
     AppCommandError,
     AppError,
@@ -25,7 +26,6 @@ from ditto_application.processes.research.workspace import (
     UpdatePrivateNoteCommand,
     UpdateStudyDraftCommand,
 )
-from ditto_application.research_workspace_contracts import AppMonthlyReturnPoint
 from fastapi import APIRouter, Path, Query, status
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError

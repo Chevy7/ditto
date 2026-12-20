@@ -14,7 +14,7 @@ from ditto_application.exceptions import (
     AppNotFoundError,
     AppValidationError,
 )
-from ditto_application.processes.strategy_v3.portfolio_service import (
+from ditto_application.processes.strategy.portfolio_service import (
     CreateStrategyPortfolioInput,
     JointCashSimulationInput,
     PortfolioMemberInput,

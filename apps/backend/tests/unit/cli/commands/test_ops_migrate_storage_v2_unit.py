@@ -466,7 +466,7 @@ def test_migrate_storage_v2_preserves_edited_portfolio_and_prevents_resurrection
     """F1: Migration keeps trading portfolio members and stamps backfill marker."""
     from ditto_apps.registry.container import make_app_container
     from ditto_features.storage.sqlite.custom_factors import SQLiteCustomFactorStore
-    from ditto_strategy.spec_v3.portfolio_store import SQLiteStrategyPortfolioStore
+    from ditto_strategy.specs.portfolio_store import SQLiteStrategyPortfolioStore
 
     _seed_legacy_workstation(tmp_path)
 

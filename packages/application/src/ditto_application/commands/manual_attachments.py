@@ -7,10 +7,11 @@ import binascii
 from dataclasses import dataclass
 from datetime import datetime
 
+from ditto_kernel.exceptions import DittoError
 from ditto_portfolio.account_ledger import AccountEventJournalPort, AccountKind
 from ditto_portfolio.account_projection import is_consolidated_manual_account_id
 
-from ditto_application.attachment_contracts import (
+from ditto_application.contracts.attachment import (
     AttachmentRecordView,
     AttachmentStorePort,
 )
@@ -89,7 +90,7 @@ class ManualAttachmentCommandHandler:
                 content=raw_bytes,
                 existing_refs=command.existing_refs,
             )
-        except ValueError as exc:
+        except (ValueError, DittoError) as exc:
             raise AppCommandError(str(exc)) from exc
         return ManualAttachmentReceipt(
             account_id=command.account_id,

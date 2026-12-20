@@ -27,9 +27,34 @@ from ditto_platform.foundation.db.sqlite_migrator import (
     run_sqlite_migrations,
 )
 from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupLayout,
     WorkstationBackupPolicy,
     WorkstationBackupService,
+    WorkstationBackupSpec,
 )
+
+_LOCAL_BACKUP_SPEC = WorkstationBackupSpec(
+    all_dbs=("workstation", "reference", "lake_catalog"),
+    default_core_dbs=("workstation", "reference"),
+    db_relative_paths={
+        "workstation": Path("workstation/workstation.sqlite"),
+        "reference": Path("reference/reference.sqlite"),
+        "lake_catalog": Path("catalog/lake_catalog.sqlite"),
+    },
+    attachments_relpath=Path("workstation/attachments"),
+    artifacts_relpath=Path("strategy-artifacts"),
+    artifacts_member_prefix="strategy-artifacts",
+    backup_dir_relpath=Path("backups/workstation"),
+    server_lock_relpath=Path("runtime/.server.lock"),
+    archive_prefix="ditto",
+    env_enabled_dbs="DITTO_BACKUP_ENABLED_DBS",
+    env_max_dir_bytes="DITTO_BACKUP_MAX_DIR_BYTES",
+    env_min_free_bytes="DITTO_BACKUP_MIN_FREE_BYTES",
+)
+
+
+def _backup_layout(root: Path) -> WorkstationBackupLayout:
+    return WorkstationBackupLayout(state_root=root, spec=_LOCAL_BACKUP_SPEC)
 
 
 @pytest.mark.integration
@@ -197,7 +222,7 @@ def test_sqlite_online_backup_verify_restore_and_retention(tmp_path: Path) -> No
     reference.upsert_trading_calendar("SSE", [(date(2026, 6, 5), True)])
 
     service = WorkstationBackupService(
-        tmp_path,
+        _backup_layout(tmp_path),
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
     receipt = service.backup(profile="core", dbs=("reference",))
@@ -210,7 +235,7 @@ def test_sqlite_online_backup_verify_restore_and_retention(tmp_path: Path) -> No
 
     restored_root = tmp_path / "restored"
     restored_svc = WorkstationBackupService(
-        restored_root,
+        _backup_layout(restored_root),
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
     restored_svc.restore(receipt.archive_path)
@@ -316,7 +341,7 @@ def test_sqlite_restore_cleans_stale_wal_sidecars_on_live_db(tmp_path: Path) -> 
     reference.upsert_trading_calendar("SSE", [(date(2026, 6, 5), True)])
 
     service = WorkstationBackupService(
-        tmp_path,
+        _backup_layout(tmp_path),
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
     receipt = service.backup(profile="core", dbs=("reference",))
@@ -728,7 +753,7 @@ def test_catalog_alert_dispatch_dedup_cooldown_and_backup_roundtrip(
     assert recent[0].rule_key == "ops_wave_failure"
 
     backup_svc = WorkstationBackupService(
-        tmp_path,
+        _backup_layout(tmp_path),
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
     receipt = backup_svc.backup(profile="core", dbs=("lake_catalog",))
@@ -737,7 +762,7 @@ def test_catalog_alert_dispatch_dedup_cooldown_and_backup_roundtrip(
 
     restored_root = tmp_path / "restored_v2"
     restored_svc = WorkstationBackupService(
-        restored_root,
+        _backup_layout(restored_root),
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
     restored_svc.restore(receipt.archive_path)

@@ -10,16 +10,16 @@ from unittest.mock import MagicMock
 import orjson
 import pytest
 import typer
-from ditto_application.contracts import StrategySpecInfo
+from ditto_application.contracts.core import StrategySpecInfo
+from ditto_application.contracts.published_history import (
+    BacktestPublicationCoverage,
+    BacktestPublicationRequest,
+)
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
 )
 from ditto_application.processes.quality.types import L3CheckResult
-from ditto_application.published_history import (
-    BacktestPublicationCoverage,
-    BacktestPublicationRequest,
-)
 from ditto_application.queries.backtest import BacktestHistoricalCoverageQuery
 from ditto_application.queries.strategy import StrategyQueryFacade
 from ditto_apps.cli.commands.ops import app as ops_app

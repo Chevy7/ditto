@@ -36,7 +36,7 @@ from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
     resolve_effective_events,
 )
-from ditto_strategy.spec_v3.store import EodSignalV3StorePort
+from ditto_strategy.specs.store import EodSignalStorePort
 
 from ditto_application.exceptions import IntradayQuotesUnavailableError
 from ditto_application.queries.intraday.market_queries import (
@@ -257,7 +257,7 @@ def _to_book_input(quote: LiveFullQuote | None) -> OrderBookSnapshotInput | None
 
 def evaluate_live_preopen_anomalies(
     *,
-    signal_store: EodSignalV3StorePort,
+    signal_store: EodSignalStorePort,
     reference_store: ReferenceReaderPort,
     lake_query: LakeQueryService,
     live_store: EphemeralLiveStore,

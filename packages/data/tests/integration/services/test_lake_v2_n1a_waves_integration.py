@@ -11,6 +11,7 @@ import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
+from ditto_data.ingestion.fetchers.equities import fetch_equity_daily_dates
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.query_service import LakeQueryService
@@ -18,8 +19,7 @@ from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.quality.lake_dq_gate import LakeDQGateService
 from ditto_data.reference.store import ReferenceStore
-from ditto_data.services._lake_v2_fetchers import fetch_equity_daily_dates
-from ditto_data.services.lake_v2_runtime import build_lake_v2_wave_handlers
+from ditto_data.services.lake_runtime import build_lake_wave_handlers
 from ditto_data.sources.bond.cn_bond_yield import (
     CnBondYieldFetchResult,
     CnBondYieldProvider,
@@ -253,11 +253,11 @@ def test_macro_cn_macro_wave_fetches_bond_plus_6_cn_series_with_empirical_lags(
         return cn_responses.get(api_name, pl.DataFrame())
 
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.TushareClient",
+        "ditto_data.services.lake_runtime.TushareClient",
         lambda **_kw: _DispatchTushareClient(_handler),
     )
 
-    handlers = build_lake_v2_wave_handlers(
+    handlers = build_lake_wave_handlers(
         reference_store=ref_store,
         catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
@@ -517,11 +517,11 @@ def test_all_26_lake_datasets_registered_and_financial_event_handlers_valid(
     )
 
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.TushareClient",
+        "ditto_data.services.lake_runtime.TushareClient",
         lambda **_kw: _DispatchTushareClient(_seven_new_tables_stub_handler),
     )
 
-    handlers = build_lake_v2_wave_handlers(
+    handlers = build_lake_wave_handlers(
         reference_store=ref_store,
         catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
@@ -609,11 +609,11 @@ def test_index_weights_and_macro_fx_commodity_handlers_enforce_units_and_pit(
     dq_gate = LakeDQGateService(catalog_store=cat_store)
 
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.TushareClient",
+        "ditto_data.services.lake_runtime.TushareClient",
         lambda **_kw: _DispatchTushareClient(_seven_new_tables_stub_handler),
     )
 
-    handlers = build_lake_v2_wave_handlers(
+    handlers = build_lake_wave_handlers(
         reference_store=ref_store,
         catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
@@ -783,17 +783,17 @@ def test_fuyao_fallback_toggle_switches_equity_and_index_daily_live(
             )
 
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.TushareClient",
+        "ditto_data.services.lake_runtime.TushareClient",
         lambda **_kw: _DispatchTushareClient(_ts_handler),
     )
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.FuyaoClient", _StubFuyaoClient
+        "ditto_data.services.lake_runtime.FuyaoClient", _StubFuyaoClient
     )
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.FuyaoSource", _StubFuyaoSource
+        "ditto_data.services.lake_runtime.FuyaoSource", _StubFuyaoSource
     )
 
-    handlers = build_lake_v2_wave_handlers(
+    handlers = build_lake_wave_handlers(
         reference_store=ref_store,
         catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
@@ -839,10 +839,8 @@ def test_bisection_guard_splits_range_fetcher_hitting_page_cap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Range fetchers hitting DEFAULT_PROVIDER_PAGE_CAPS bisect without truncation."""
+    from ditto_data.ingestion.fetchers.indices_futures import fetch_index_weights_range
     from ditto_data.ingestion.guards import DEFAULT_PROVIDER_PAGE_CAPS
-    from ditto_data.services._lake_v2_extended_fetchers import (
-        fetch_index_weights_range,
-    )
 
     ref_store, _cat_store = _seed_stores(tmp_path)
     monkeypatch.setitem(DEFAULT_PROVIDER_PAGE_CAPS, "index_weight", 2)
@@ -918,11 +916,11 @@ def test_auxiliary_table_permission_denied_degrades_to_optional_skip(
         return pl.DataFrame()
 
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.TushareClient",
+        "ditto_data.services.lake_runtime.TushareClient",
         lambda **_kw: _DispatchTushareClient(_perm_handler),
     )
 
-    handlers = build_lake_v2_wave_handlers(
+    handlers = build_lake_wave_handlers(
         reference_store=ref_store,
         catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
@@ -952,7 +950,7 @@ def test_incremental_ttm_preserves_historical_rows_and_handles_no_reader(
     tmp_path: Path,
 ) -> None:
     """Incremental TTM does not overwrite pre-window rows and works without reader."""
-    from ditto_data.services._lake_v2_extended_fetchers import (
+    from ditto_data.ingestion.fetchers.financials_incremental import (
         fetch_equity_financial_ttm_incremental,
     )
 
@@ -1050,18 +1048,24 @@ def test_extended_fetchers_empty_malformed_and_permission_classifier_edges(
 ) -> None:
     """Empty stores, empty/malformed responses, and permission classifier edges."""
     from ditto_data.errors.network import DataSourceError
-    from ditto_data.services._lake_v2_extended_fetchers import (
-        fetch_cn_macro_series_range,
+    from ditto_data.ingestion.fetchers.cn_macro import fetch_cn_macro_series_range
+    from ditto_data.ingestion.fetchers.equities import (
         fetch_equity_cyq_perf_dates,
         fetch_equity_daily_fuyao,
-        fetch_equity_financial_raw_window,
-        fetch_equity_financial_ttm_incremental,
-        fetch_etf_dividend_range,
-        fetch_index_daily_fuyao,
-        fetch_index_weights_range,
-        fetch_macro_fx_commodity_range,
+    )
+    from ditto_data.ingestion.fetchers.equities_smart import (
         fetch_smart_top_list_inst_dates,
     )
+    from ditto_data.ingestion.fetchers.etfs import fetch_etf_dividend_range
+    from ditto_data.ingestion.fetchers.financials_incremental import (
+        fetch_equity_financial_raw_window,
+        fetch_equity_financial_ttm_incremental,
+    )
+    from ditto_data.ingestion.fetchers.indices_futures import (
+        fetch_index_daily_fuyao,
+        fetch_index_weights_range,
+    )
+    from ditto_data.ingestion.fetchers.macro_fx import fetch_macro_fx_commodity_range
     from ditto_data.sources.fuyao.source import FuyaoSource
     from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
 
@@ -1234,7 +1238,7 @@ def test_financial_raw_cross_wave_null_erasure_coalesces_and_logs_anomaly(
     tmp_path: Path,
 ) -> None:
     """Correctness #4: partial-NULL revision preserves prior non-null fields."""
-    from ditto_data.services._lake_v2_extended_fetchers import (
+    from ditto_data.ingestion.fetchers.financials_incremental import (
         fetch_equity_financial_raw_window,
     )
 
@@ -1316,7 +1320,7 @@ def test_incremental_ttm_queries_fina_indicator_by_period_and_fails_closed(
     tmp_path: Path,
 ) -> None:
     """Correctness #5 & Spec (c).1: trailing periods compute TTM and fail closed."""
-    from ditto_data.services._lake_v2_extended_fetchers import (
+    from ditto_data.ingestion.fetchers.financials_incremental import (
         fetch_equity_financial_ttm_incremental,
     )
 
@@ -1512,10 +1516,10 @@ def test_etf_dividend_catches_weekend_and_imp_anndate_without_pit_leak(
         return pl.DataFrame()
 
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.TushareClient",
+        "ditto_data.services.lake_runtime.TushareClient",
         lambda **_kw: _DispatchTushareClient(_fund_div_handler),
     )
-    handlers = build_lake_v2_wave_handlers(
+    handlers = build_lake_wave_handlers(
         reference_store=ref_store,
         catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
@@ -1608,13 +1612,13 @@ def test_fuyao_only_handlers_fail_closed_while_guard_is_standby(
             )
 
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.FuyaoClient", _StubFuyaoClient
+        "ditto_data.services.lake_runtime.FuyaoClient", _StubFuyaoClient
     )
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.FuyaoSource", _StubFuyaoSource
+        "ditto_data.services.lake_runtime.FuyaoSource", _StubFuyaoSource
     )
 
-    handlers = build_lake_v2_wave_handlers(
+    handlers = build_lake_wave_handlers(
         reference_store=ref_store,
         catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
@@ -1657,10 +1661,10 @@ def test_wave4_rereads_a_previous_session_whose_margin_was_published_late(
         )
 
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.TushareClient",
+        "ditto_data.services.lake_runtime.TushareClient",
         lambda **_kw: _DispatchTushareClient(_handler),
     )
-    handler = build_lake_v2_wave_handlers(
+    handler = build_lake_wave_handlers(
         reference_store=ref_store,
         catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),

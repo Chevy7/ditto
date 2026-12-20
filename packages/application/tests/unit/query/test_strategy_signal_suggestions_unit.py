@@ -6,11 +6,11 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
 import pytest
+from ditto_application.contracts.signal_package import compute_signal_package_checksum
 from ditto_application.exceptions import AppConflictError, AppQueryError
 from ditto_application.queries.strategy_signal_suggestions import (
     StrategySignalSuggestionQuery,
 )
-from ditto_application.signal_package_contract import compute_signal_package_checksum
 from ditto_execution.paper.session import (
     InMemoryPaperSessionStore,
     PaperSession,
@@ -21,7 +21,7 @@ from ditto_strategy.models import (
     StrategyArtifactRecord,
     StrategySpecRecord,
 )
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 

@@ -15,6 +15,8 @@ from urllib.parse import urlsplit
 
 from ditto_platform.foundation import Environment
 
+from ditto_apps.errors import AppsError
+
 __all__ = [
     "DEFAULT_WORKSTATION_PORT",
     "MAX_WORKSTATION_PORT",
@@ -57,7 +59,7 @@ _DEFAULT_CORS_ORIGINS = (
 )
 
 
-class RuntimeConfigurationError(RuntimeError):
+class RuntimeConfigurationError(AppsError):
     """Raised when the deployment runtime path contract is incomplete."""
 
 

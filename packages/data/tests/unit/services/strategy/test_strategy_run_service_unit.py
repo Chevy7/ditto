@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 from ditto_kernel.strategy import RunStatus
 from ditto_strategy.runs.models import StrategyRunRecord
-from ditto_strategy.storage.sqlite.services.strategy_run_service import (
+from ditto_strategy.services.strategy_run_service import (
     StrategyRunLifecycleStore,
     StrategyRunReaderProtocol,
     StrategyRunWriterProtocol,

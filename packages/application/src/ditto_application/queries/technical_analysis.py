@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Literal, Protocol, runtime_checkable
 
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_features.technical_analysis.contracts import (
     TechnicalAnalysisInput,
     TechnicalAnalysisSnapshot,
@@ -18,7 +19,6 @@ from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 
 __all__ = [
     "TechnicalAnalysisEvaluator",

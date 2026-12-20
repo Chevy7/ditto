@@ -6,12 +6,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import pytest
+from ditto_application.contracts.research_judgment import ResearchJudgmentView
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.research_judgments import (
     ResearchJudgmentQueryService,
     ResearchJudgmentSummary,
 )
-from ditto_application.research_judgment_contracts import ResearchJudgmentView
 
 _CREATED = datetime(2026, 11, 10, 15, 5, tzinfo=UTC)
 

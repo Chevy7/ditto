@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Final
 
-from ditto_strategy.spec_v3._schema import (
+from ditto_strategy.specs._schema import (
     EOD_SIGNAL_PACKAGES_DDL,
     SCREENER_SAVED_RUNS_DDL,
     SCREENER_WATCHED_FILTERS_DDL,

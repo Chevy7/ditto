@@ -5,13 +5,13 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from dishka import Provider, Scope, provide
-from ditto_application.attachment_contracts import AttachmentStorePort
 from ditto_application.commands.account_ledger import ManualAccountCommandHandler
 from ditto_application.commands.manual_attachments import ManualAttachmentCommandHandler
-from ditto_application.commands.statement_parsers import (
+from ditto_application.contracts.attachment import AttachmentStorePort
+from ditto_data.config.data_store import DataStoreSettings
+from ditto_execution.statements import (
     build_reference_symbol_resolver,
 )
-from ditto_data.config.data_store import DataStoreSettings
 from ditto_execution.storage.attachments import SafeAttachmentStore
 from ditto_kernel.reference import ReferenceReaderPort
 from ditto_portfolio.account_ledger import AccountEventJournalPort

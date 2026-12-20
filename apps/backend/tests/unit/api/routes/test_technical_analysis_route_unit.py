@@ -8,7 +8,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.technical_analysis import (
     TechnicalAnalysisFacade,
     TechnicalAnalysisQueryService,
@@ -20,6 +19,7 @@ from ditto_apps.models.technical_analysis import (
     TechnicalAnalysisSnapshotResponse,
     TechnicalAnalysisSpecRequest,
 )
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_features.technical_analysis.contracts import TechnicalBar
 from ditto_features.technical_analysis.service import TechnicalAnalysisService
 from ditto_kernel.identity import InstrumentId

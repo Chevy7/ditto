@@ -12,15 +12,15 @@ import pytest
 from apps.backend.tests.fixtures.published_valuation_fixture import (
     publish_fixture_prices,
 )
+from ditto_application.contracts.signal_package import compute_signal_package_checksum
 from ditto_application.queries.model_history import (
     GetModelHistoryQuery,
     ModelHistoryRequest,
 )
-from ditto_application.signal_package_contract import compute_signal_package_checksum
 from ditto_apps.registry.container import make_app_container
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 from ditto_strategy.storage.sqlite.strategy_artifact_store import (

@@ -13,8 +13,8 @@ import polars as pl
 from ditto_platform.foundation import Metrics, logger, traced
 
 from ditto_data.catalog.dataset_spec import TOP_INST_DISCLOSURE_COLUMNS
-from ditto_data.sources.tushare.adapters._guards import assert_single_trade_date
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
+from ditto_data.sources.tushare.adapters.guards import assert_single_trade_date
 from ditto_data.sources.tushare.processors.column_mapping import ColumnMapping
 from ditto_data.sources.tushare.processors.error_handler import (
     tushare_fetch_error_handler,

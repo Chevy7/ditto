@@ -9,8 +9,8 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
+from ditto_data.ingestion.fetchers.etfs import fetch_etf_daily_dates
 from ditto_data.reference.store import ReferenceStore
-from ditto_data.services._lake_v2_fetchers import fetch_etf_daily_dates
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_kernel.reference import InstrumentMasterRow
 

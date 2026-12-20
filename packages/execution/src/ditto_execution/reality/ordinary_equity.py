@@ -32,6 +32,7 @@ from ditto_kernel.trading import (
     TradingRuleSet as _TradingRuleSet,
 )
 
+from ditto_execution.errors import ExecutionError as _ExecutionError
 from ditto_execution.reality.price import round_to_tick
 
 __all__ = [
@@ -705,7 +706,7 @@ def _conversion_factor_matches(
     return abs(current - previous * conversion_ratio) <= tolerance
 
 
-class ExecutionInputConflict(ValueError):
+class ExecutionInputConflict(_ExecutionError):
     """A security session where retained execution facts contradict each other."""
 
     def __init__(self, reason: str, message: str) -> None:

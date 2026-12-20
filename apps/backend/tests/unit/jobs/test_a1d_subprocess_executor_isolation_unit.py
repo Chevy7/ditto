@@ -7,11 +7,6 @@ from datetime import date, datetime
 from pathlib import Path
 
 import pytest
-from ditto_application.data_lake_waves import WaveName
-from ditto_application.processes.ingestion.wave_catchup import (
-    SHANGHAI_TZ,
-    WaveCatchupProbe,
-)
 from ditto_apps.jobs.scheduler import (
     EmbeddedWaveScheduler,
     SchedulerOptions,
@@ -25,6 +20,11 @@ from ditto_apps.jobs.subprocess_executor import (
     shutdown_subprocess_executor,
 )
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.ingestion.wave_catchup import (
+    SHANGHAI_TZ,
+    WaveCatchupProbe,
+)
+from ditto_data.ingestion.waves import WaveName
 from ditto_data.reference.store import ReferenceStore
 
 

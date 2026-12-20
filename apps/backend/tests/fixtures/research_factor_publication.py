@@ -9,13 +9,13 @@ from pathlib import Path
 import orjson
 import polars as pl
 from dishka import Container
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.materialization.manifest_builder import (
     build_manifest_record,
 )
 from ditto_application.processes.materialization.types import DerivedInput
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_features.derived_types import (
     DerivedRole,
     DerivedSpec,

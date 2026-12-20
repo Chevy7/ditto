@@ -9,9 +9,9 @@ from unittest.mock import MagicMock
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.market import MarketQueryFacade, _parse_optional_date
 from ditto_application.queries.metadata import MetadataQueryFacade, _standard_to_ts_code
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 from packages.application.tests.lake_v2_test_support import (

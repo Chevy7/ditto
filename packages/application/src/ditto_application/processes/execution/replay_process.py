@@ -16,12 +16,12 @@ from ditto_platform.foundation import atomic_bytes_write
 from ditto_portfolio.accounting.fills import FillEvent
 from ditto_strategy.alpha.parameters import CandidateParameter
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
+from ditto_strategy.runs.artifact_evidence import ArtifactFileLayout, resolve_artifact
 from ditto_strategy.runs.models import StrategyRunRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 
-from ditto_application.artifact_evidence import ArtifactFileLayout, resolve_artifact
 from ditto_application.config import DEFAULT_INITIAL_CASH
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.execution._replay_artifact_reservation import (

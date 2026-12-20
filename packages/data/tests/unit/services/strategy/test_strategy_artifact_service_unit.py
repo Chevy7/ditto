@@ -7,7 +7,7 @@ from typing import Any, TypedDict, Unpack, cast
 
 import pytest
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 from pytest_mock import MockerFixture

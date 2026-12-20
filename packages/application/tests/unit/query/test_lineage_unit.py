@@ -6,7 +6,6 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.lineage import LineageQueryFacade
 from ditto_data.catalog import (
     DataAssetRef,
@@ -28,6 +27,7 @@ from ditto_data.lineage import (
     LineageOutputRef,
 )
 from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_kernel.strategy import RunStatus
 from ditto_strategy.runs.models import StrategyRunRecord
 

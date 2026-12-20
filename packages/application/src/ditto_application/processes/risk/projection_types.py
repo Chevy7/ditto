@@ -9,10 +9,10 @@ from typing import Protocol
 from ditto_application.exceptions import AppQueryError
 
 __all__ = [
-    "DailyDecisionV3Projection",
-    "DailyDecisionV3ProjectionReader",
+    "DailyDecisionProjection",
+    "DailyDecisionProjectionReader",
     "FactorRiskSection",
-    "NullDailyDecisionV3ProjectionReader",
+    "NullDailyDecisionProjectionReader",
     "PortfolioConstructionSection",
     "ProvenanceSection",
     "ReconciliationSection",
@@ -96,7 +96,7 @@ class ProvenanceSection:
 
 
 @dataclass(frozen=True)
-class DailyDecisionV3Projection:
+class DailyDecisionProjection:
     """Persisted R4 risk evidence projection."""
 
     portfolio_construction: PortfolioConstructionSection
@@ -108,7 +108,7 @@ class DailyDecisionV3Projection:
     blocking_reasons: tuple[str, ...] = ()
 
 
-class DailyDecisionV3ProjectionReader(Protocol):
+class DailyDecisionProjectionReader(Protocol):
     """Consumer-owned read port for persisted R4 daily evidence."""
 
     def get_latest(
@@ -118,12 +118,12 @@ class DailyDecisionV3ProjectionReader(Protocol):
         trade_date: str | None,
         account_id: str | None,
         sleeve_id: str | None,
-    ) -> DailyDecisionV3Projection | None:
+    ) -> DailyDecisionProjection | None:
         """Read one exact strategy/date/account projection."""
         ...
 
 
-class NullDailyDecisionV3ProjectionReader:
+class NullDailyDecisionProjectionReader:
     """Fail-closed default used until apps binds a durable projection reader."""
 
     def get_latest(
@@ -133,7 +133,7 @@ class NullDailyDecisionV3ProjectionReader:
         trade_date: str | None,
         account_id: str | None,
         sleeve_id: str | None,
-    ) -> DailyDecisionV3Projection | None:
+    ) -> DailyDecisionProjection | None:
         """Return no evidence when no durable reader is bound."""
         del strategy_id, trade_date, account_id, sleeve_id
         return None

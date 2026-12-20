@@ -9,7 +9,6 @@ from unittest.mock import MagicMock
 
 import pytest
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.evidence_contracts import aggregate_source_snapshot_ids
 from ditto_application.queries.market_context import (
     MarketContextFacade,
@@ -20,6 +19,7 @@ from ditto_application.queries.market_context import (
     UnavailableMarketContextSource,
 )
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_features.market_context.contracts import MarketRegimeInput
 from ditto_features.market_context.service import MarketRegimeService
 

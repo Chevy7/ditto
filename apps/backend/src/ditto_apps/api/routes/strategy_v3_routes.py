@@ -1,4 +1,4 @@
-"""5-block StrategySpecV3 Studio & lifecycle routes (/api/v1/strategies/v3/specs/*)."""
+"""5-block StrategySpec Studio & lifecycle routes (/api/v1/strategies/v3/specs/*)."""
 
 from __future__ import annotations
 
@@ -18,16 +18,16 @@ from ditto_application.processes.execution.dual_speed_backtest import (
     TearsheetAnalyticsView,
     WalkForwardOutput,
 )
-from ditto_application.processes.strategy_v3.inputs import (
+from ditto_application.processes.strategy.inputs import (
     AllocationRebalanceInput,
     ExecutionAssumptionsInput,
-    FullBacktestV3Request,
+    FullBacktestRequest,
     RegimeExitInput,
+    StrategyCreateInput,
     StrategyPaperBindingReceipt,
-    StrategyV3CreateInput,
-    StrategyV3UpdateInput,
+    StrategyUpdateInput,
 )
-from ditto_application.processes.strategy_v3.service import StrategyV3Service
+from ditto_application.processes.strategy.service import StrategyService
 from fastapi import APIRouter, Path, Query, status
 
 from ditto_apps.api.errors import (
@@ -248,7 +248,7 @@ def _to_walk_forward_response(out: WalkForwardOutput) -> WalkForwardResponse:
 )
 @inject
 async def list_strategies_v3(
-    service: Annotated[StrategyV3Service, FromComponent()],
+    service: Annotated[StrategyService, FromComponent()],
     state: Annotated[Literal["draft", "active", "archived"] | None, Query()] = None,
 ) -> APIResponse[StrategyV3ListResponse]:
     """List latest StrategySpecV3 records optionally filtered by lifecycle state."""
@@ -272,13 +272,13 @@ async def list_strategies_v3(
 @inject
 async def create_strategy_v3(
     body: CreateStrategyV3Body,
-    service: Annotated[StrategyV3Service, FromComponent()],
+    service: Annotated[StrategyService, FromComponent()],
 ) -> APIResponse[StrategyV3Response]:
     """Create a fresh version-1 Draft 5-block StrategySpecV3."""
     try:
         created = await asyncio.to_thread(
             service.create_from_input,
-            StrategyV3CreateInput(
+            StrategyCreateInput(
                 strategy_id=body.strategy_id,
                 name=body.name,
                 description=body.description,
@@ -313,7 +313,7 @@ async def create_strategy_v3(
 @inject
 async def get_strategy_v3(
     strategy_id: Annotated[str, Path(min_length=1)],
-    service: Annotated[StrategyV3Service, FromComponent()],
+    service: Annotated[StrategyService, FromComponent()],
     version: Annotated[int | None, Query(ge=1)] = None,
 ) -> APIResponse[StrategyV3Response]:
     """Read one exact 5-block StrategySpecV3 (latest or specific version)."""
@@ -336,14 +336,14 @@ async def get_strategy_v3(
 async def update_strategy_v3(
     strategy_id: Annotated[str, Path(min_length=1)],
     body: UpdateStrategyV3Body,
-    service: Annotated[StrategyV3Service, FromComponent()],
+    service: Annotated[StrategyService, FromComponent()],
 ) -> APIResponse[StrategyV3Response]:
     """Update a Draft 5-block StrategySpecV3 in place (rejects Active/Archived)."""
     try:
         updated = await asyncio.to_thread(
             service.update_from_input,
             strategy_id,
-            StrategyV3UpdateInput(
+            StrategyUpdateInput(
                 name=body.name,
                 description=body.description,
                 universe=(
@@ -380,7 +380,7 @@ async def update_strategy_v3(
 @inject
 async def diff_strategy_v3(
     strategy_id: Annotated[str, Path(min_length=1)],
-    service: Annotated[StrategyV3Service, FromComponent()],
+    service: Annotated[StrategyService, FromComponent()],
     version: Annotated[int | None, Query(ge=1)] = None,
 ) -> APIResponse[StrategyV3DiffResponse]:
     """Compute field-level diff of a StrategySpecV3 relative to its parent version."""
@@ -411,7 +411,7 @@ async def diff_strategy_v3(
 async def activate_strategy_v3(
     strategy_id: Annotated[str, Path(min_length=1)],
     body: ActivateStrategyV3Body,
-    service: Annotated[StrategyV3Service, FromComponent()],
+    service: Annotated[StrategyService, FromComponent()],
 ) -> APIResponse[StrategyV3Response]:
     """Transition Draft -> Active (idempotent on Active; rejects Archived)."""
     try:
@@ -440,7 +440,7 @@ async def activate_strategy_v3(
 @inject
 async def archive_strategy_v3(
     strategy_id: Annotated[str, Path(min_length=1)],
-    service: Annotated[StrategyV3Service, FromComponent()],
+    service: Annotated[StrategyService, FromComponent()],
 ) -> APIResponse[StrategyV3Response]:
     """Transition Draft or Active -> Archived."""
     try:
@@ -458,7 +458,7 @@ async def archive_strategy_v3(
 @inject
 async def delete_draft_strategy_v3(
     strategy_id: Annotated[str, Path(min_length=1)],
-    service: Annotated[StrategyV3Service, FromComponent()],
+    service: Annotated[StrategyService, FromComponent()],
 ) -> APIResponse[bool]:
     """Delete a draft-only StrategySpecV3 (refuses active or archived strategies)."""
     try:
@@ -478,7 +478,7 @@ async def delete_draft_strategy_v3(
 async def clone_strategy_v3(
     strategy_id: Annotated[str, Path(min_length=1)],
     body: CloneStrategyV3Body,
-    service: Annotated[StrategyV3Service, FromComponent()],
+    service: Annotated[StrategyService, FromComponent()],
 ) -> APIResponse[StrategyV3Response]:
     """Clone any StrategySpecV3 state into a fresh Draft version."""
     try:
@@ -502,7 +502,7 @@ async def clone_strategy_v3(
 async def fast_screen_strategy_v3(
     strategy_id: Annotated[str, Path(min_length=1)],
     body: RunStrategyV3FastScreenBody,
-    service: Annotated[StrategyV3Service, FromComponent()],
+    service: Annotated[StrategyService, FromComponent()],
 ) -> APIResponse[FastScreenResponse]:
     """Run Track 1 vectorized fast-screen directly from a saved StrategySpecV3."""
     if body.end_date < body.start_date:
@@ -534,7 +534,7 @@ async def fast_screen_strategy_v3(
 async def full_backtest_strategy_v3(
     strategy_id: Annotated[str, Path(min_length=1)],
     body: RunStrategyV3FullBacktestBody,
-    service: Annotated[StrategyV3Service, FromComponent()],
+    service: Annotated[StrategyService, FromComponent()],
 ) -> APIResponse[StrategyV3FullBacktestResponse]:
     """Run Track-2 full backtest validation (impact + ADV + Buffer + WF + Capacity)."""
     if body.end_date < body.start_date:
@@ -546,7 +546,7 @@ async def full_backtest_strategy_v3(
         out = await asyncio.to_thread(
             service.run_full_backtest,
             strategy_id,
-            FullBacktestV3Request(
+            FullBacktestRequest(
                 start_date=body.start_date,
                 end_date=body.end_date,
                 as_of_date=body.as_of_date,

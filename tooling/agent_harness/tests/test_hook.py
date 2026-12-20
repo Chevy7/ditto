@@ -209,7 +209,7 @@ def test_diff_classification_handles_scopes_and_executable_prose(
         "web": ["apps/web/src/features/markets/index.ts"],
         "contract": ["contracts/openapi/v1.json"],
         "high-risk": ["packages/risk/src/ditto_risk/test_helper.py"],
-        "contract-high-risk": [f"{api_r}/signals_v2_routes.py"],
+        "contract-high-risk": [f"{api_r}/signals_routes.py"],
         "cross-stack": [
             f"{api_r}/system.py",
             "apps/web/src/features/system/api/status.ts",

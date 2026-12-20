@@ -5,11 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from ditto_application.exceptions import AppQueryError
-from ditto_application.next_day_plan_contracts import (
+from ditto_application.contracts.next_day_plan import (
     NextDayPlanReader,
     NextDayPlanView,
 )
+from ditto_application.exceptions import AppQueryError
 
 __all__ = ["NextDayPlanQueryService", "NextDayPlanSummary"]
 

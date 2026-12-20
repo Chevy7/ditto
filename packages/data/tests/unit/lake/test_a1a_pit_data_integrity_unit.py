@@ -12,6 +12,16 @@ import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
+from ditto_data.ingestion.fetchers.corporate_events import (
+    fetch_corp_equity_pledge_weekly_dates,
+)
+from ditto_data.ingestion.fetchers.equities_pit import (
+    _attach_pit_names,
+    _price_limit_rule_expr,
+)
+from ditto_data.ingestion.fetchers.equities_smart import fetch_eq_margin_daily_dates
+from ditto_data.ingestion.fetchers.etfs import fetch_etf_daily_dates
+from ditto_data.ingestion.fetchers.indices_futures import fetch_ref_industry_member
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.financial_ttm import (
     build_financial_ttm,
@@ -22,15 +32,7 @@ from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
-from ditto_data.services._lake_v2_fetchers import (
-    _attach_pit_names,
-    _price_limit_rule_expr,
-    fetch_corp_equity_pledge_weekly_dates,
-    fetch_eq_margin_daily_dates,
-    fetch_etf_daily_dates,
-    fetch_ref_industry_member,
-)
-from ditto_data.services.lake_v2_runtime import (
+from ditto_data.services.lake_runtime import (
     _build_bootstrap_dispatch,
     _concat_or_empty,
     _fetch_bootstrap_instruments,
@@ -530,7 +532,7 @@ def test_bootstrap_instrument_ids_do_not_collide_and_all_26_tables_registered(
                 )
             return pl.DataFrame()
 
-    monkeypatch.setattr("ditto_data.services.lake_v2_runtime.TushareClient", _Client)
+    monkeypatch.setattr("ditto_data.services.lake_runtime.TushareClient", _Client)
     settings = DataSourceSettings(tushare_token="test-token")
     rows = _fetch_bootstrap_instruments(store, settings)
     by_code = {r.ts_code: r.instrument_id for r in rows}

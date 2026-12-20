@@ -51,10 +51,10 @@ from ditto_portfolio.account_ledger import (
     AccountKind,
     create_account_event,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalItemV3,
-    EodSignalPackageV3,
-    EodSignalV3StorePort,
+from ditto_strategy.specs.store import (
+    EodSignalItem,
+    EodSignalPackage,
+    EodSignalStorePort,
 )
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -486,9 +486,9 @@ def test_microstructure_serves_fallback_prices_and_marks_missing_depth() -> None
 
 class _SignalStore:
     @staticmethod
-    def list_by_date(day: date) -> tuple[EodSignalPackageV3, ...]:
+    def list_by_date(day: date) -> tuple[EodSignalPackage, ...]:
         return (
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id="pkg-1",
                 strategy_id="strat-1",
                 strategy_version=1,
@@ -498,7 +498,7 @@ class _SignalStore:
                 spec_hash="hash-1",
                 created_at=datetime(2026, 12, 17, 20, 20, tzinfo=SHANGHAI),
                 items=(
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-1",
                         instrument_id=1,
                         ts_code="600519.SH",
@@ -518,7 +518,7 @@ def _preopen_findings(
     fallback: _Fallback | None, dead: _DeadPrimary | None = None
 ) -> tuple[LivePreopenAnomalyFinding, ...]:
     return evaluate_live_preopen_anomalies(
-        signal_store=cast(EodSignalV3StorePort, _SignalStore()),
+        signal_store=cast(EodSignalStorePort, _SignalStore()),
         reference_store=cast(ReferenceStore, _Store()),
         lake_query=cast(LakeQueryService, _NoLake()),
         live_store=cast(EphemeralLiveStore, dead or _DeadPrimary()),

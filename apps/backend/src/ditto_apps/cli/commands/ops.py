@@ -15,12 +15,11 @@ from ditto_application.commands.quality_reconciliation import (
     ReconcileSourcesHandler,
 )
 from ditto_application.config import get_all_datasets
-from ditto_application.processes.ingestion.lake_schema_migration import (
-    LakeSchemaMigrationError,
-    LakeSchemaMigrationLockError,
-    LakeSchemaMigrationSpaceError,
-    dry_run_lake_schema_migration,
-    execute_lake_schema_migration,
+from ditto_application.config.backup_spec import ditto_backup_layout
+from ditto_application.processes.ingestion.wave_facade import (
+    LakeSchemaMigrationAppError,
+    dry_run_lake_schema_migration_app,
+    execute_lake_schema_migration_app,
 )
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
@@ -227,7 +226,7 @@ def backup_workstation(  # noqa: PLR0913 — CLI 命令回调，参数由 Typer 
     typed_profile: BackupProfile = "full" if profile == "full" else "core"
     resolved_root = _resolve_workstation_state_root(state_root)
     service = WorkstationBackupService(
-        resolved_root,
+        ditto_backup_layout(resolved_root),
         policy=WorkstationBackupPolicy(
             max_dir_bytes=max_dir_bytes,
             min_free_bytes=min_free_bytes,
@@ -298,7 +297,7 @@ def restore_workstation(
     """校验完整性并检测活跃写锁后安全恢复工作站备份 (存在活锁时 fail-closed 拒写)."""
     resolved_root = _resolve_workstation_state_root(state_root)
     service = WorkstationBackupService(
-        resolved_root,
+        ditto_backup_layout(resolved_root),
         db_paths=_resolve_workstation_db_overrides(state_root),
     )
     try:
@@ -446,24 +445,17 @@ def migrate_lake_schema_cmd(
     resolved_root = _resolve_workstation_state_root(state_root)
     try:
         if dry_run:
-            report = dry_run_lake_schema_migration(resolved_root)
-            output_json_dict(report.to_dict())
+            output_json_dict(dry_run_lake_schema_migration_app(resolved_root))
             return
         if not yes:
-            inventory = dry_run_lake_schema_migration(resolved_root).to_dict()
+            inventory = dry_run_lake_schema_migration_app(resolved_root)
             output_json_dict({**inventory, "status": "confirmation_required"})
             raise typer.Exit(2)
-        report = execute_lake_schema_migration(resolved_root)
-    except LakeSchemaMigrationLockError as exc:
-        _output_sqlite_failure("LAKE_SCHEMA_MIGRATION_ACTIVE_LOCK", exc)
+        report_dict = execute_lake_schema_migration_app(resolved_root)
+    except LakeSchemaMigrationAppError as exc:
+        _output_sqlite_failure(exc.reason_code, exc)
         return
-    except LakeSchemaMigrationSpaceError as exc:
-        _output_sqlite_failure("LAKE_SCHEMA_MIGRATION_INSUFFICIENT_SPACE", exc)
-        return
-    except (LakeSchemaMigrationError, OSError) as exc:
-        _output_sqlite_failure("LAKE_SCHEMA_MIGRATION_FAILED", exc)
-        return
-    output_json_dict(report.to_dict())
+    output_json_dict(report_dict)
 
 
 @app.command("verify-publications")

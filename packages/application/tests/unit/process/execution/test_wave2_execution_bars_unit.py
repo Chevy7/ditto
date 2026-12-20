@@ -11,19 +11,19 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
-from ditto_application.etf_price_limits import etf_limit_expr, etf_price_limits
-from ditto_application.processes.execution._lake_backtest_provider import (
-    _asset_bar_expressions,
-)
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperSession,
 )
 from ditto_application.processes.execution.wave2_signal_automation import (
     Wave2EodSignalAutomation,
 )
+from ditto_backtest.lake_provider import (
+    _asset_bar_expressions,
+)
 from ditto_execution.paper.session import PaperAutoFollowBinding
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_features.panel.etf_price_limits import etf_limit_expr, etf_price_limits
 
 from ._paper_process_fixtures import seed_paper_account_and_session
 

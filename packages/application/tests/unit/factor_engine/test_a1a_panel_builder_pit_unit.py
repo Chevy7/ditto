@@ -7,17 +7,17 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from ditto_application.factor_engine.panel_builder import (
-    FactorPanelBuilder,
-    PanelBuildRequest,
-)
-from ditto_application.lake_market_lookup import load_cne6_lite_market_panel
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market_lookup import load_cne6_lite_market_panel
+from ditto_features.panel.panel_builder import (
+    FactorPanelBuilder,
+    PanelBuildRequest,
+)
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 

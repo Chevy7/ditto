@@ -8,6 +8,11 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import polars as pl
+from ditto_data.services.lake_market import (
+    LakeMarketReader,
+    open_trading_schedule,
+    parse_lake_version_id,
+)
 from ditto_data.services.market_adjustment import apply_lake_adjustment
 from ditto_data.services.market_types import AdjType
 from ditto_features.materialization.dependency_registry import dependency_contracts
@@ -24,7 +29,6 @@ from ditto_features.services.derived_catalog_service import DerivedCatalogServic
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppProcessError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.materialization.dependencies import (
     classify_dependencies,
     join_frames,
@@ -33,8 +37,6 @@ from ditto_application.processes.materialization.dependencies import (
     resolve_adj_type,
 )
 from ditto_application.processes.materialization.types import DerivedInput, InputContext
-from ditto_application.published_history import open_trading_schedule
-from ditto_application.research_dataset_inputs import parse_lake_version_id
 
 __all__ = [
     "LAST_SECTION_DECISION",

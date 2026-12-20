@@ -9,18 +9,10 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 import orjson
+from ditto_data.services.lake_market import LakeMarketReader, parse_lake_version_id
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
-from ditto_strategy.runs.models import StrategyRunRecord
-from ditto_strategy.storage.sqlite.services.backtest_artifact_reader import (
-    BacktestArtifactReaderProtocol,
-)
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
-    StrategyArtifactService,
-)
-from polars.exceptions import PolarsError
-
-from ditto_application.artifact_evidence import (
+from ditto_strategy.runs.artifact_evidence import (
     ArtifactFileLayout,
     ParticipationEvidenceError,
     backtest_report_file,
@@ -30,12 +22,20 @@ from ditto_application.artifact_evidence import (
     resolve_artifact,
     workbench_rerun_pin,
 )
-from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
-from ditto_application.published_history import (
+from ditto_strategy.runs.models import StrategyRunRecord
+from ditto_strategy.services.backtest_artifact_reader import (
+    BacktestArtifactReaderProtocol,
+)
+from ditto_strategy.services.strategy_artifact_service import (
+    StrategyArtifactService,
+)
+from polars.exceptions import PolarsError
+
+from ditto_application.contracts.published_history import (
     BacktestPublicationCoverage,
     BacktestPublicationRequest,
 )
+from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.artifact_utils import find_artifact
 from ditto_application.queries.backtest_trade import (
     BacktestTradeQueryFacade,
@@ -44,7 +44,6 @@ from ditto_application.queries.backtest_trade import (
 from ditto_application.queries.backtest_yearly import derive_yearly_performance
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.run import RunReadModel
-from ditto_application.research_dataset_inputs import parse_lake_version_id
 
 __all__ = [
     "BacktestHistoricalCoverageQuery",

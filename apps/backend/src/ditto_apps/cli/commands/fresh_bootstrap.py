@@ -8,6 +8,8 @@ from pathlib import Path
 
 import orjson
 
+from ditto_apps.errors import AppsError
+
 _AMBIGUOUS_PATH_TOKENS = frozenset(("*", "?", "[", "]", "$", "%"))
 _BROAD_ROOTS = frozenset(
     (
@@ -58,7 +60,7 @@ _TARGET_SPECS = (
 )
 
 
-class FreshBootstrapTargetError(ValueError):
+class FreshBootstrapTargetError(AppsError):
     """Raised when a reset target cannot be proven narrow and unambiguous."""
 
 

@@ -27,8 +27,8 @@ from ditto_application.commands.backtest import (
     parse_candidate_parameters,
 )
 from ditto_application.exceptions import AppCommandError, AppProcessError
-from ditto_application.mutation_idempotency import build_mutation_idempotency
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
+from ditto_application.runtime.mutation_idempotency import build_mutation_idempotency
 from ditto_kernel.strategy import ImpactModel
 from ditto_strategy.alpha.parameters import CandidateParameter, legacy_parameter_path
 from ditto_strategy.alpha.specs import (
@@ -39,7 +39,7 @@ from ditto_strategy.alpha.specs import (
 )
 from ditto_strategy.models import StrategySpecRecord
 from ditto_strategy.runs.models import StrategyRunCheckpointRecord, StrategyRunRecord
-from ditto_strategy.storage.sqlite.services.strategy_run_service import (
+from ditto_strategy.services.strategy_run_service import (
     StrategyRunCheckpointStore,
     StrategyRunLifecycleStore,
 )

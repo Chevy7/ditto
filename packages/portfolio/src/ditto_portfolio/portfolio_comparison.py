@@ -7,6 +7,8 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Literal, cast
 
+from ditto_portfolio.errors import PortfolioError
+
 __all__ = [
     "NormalizedPortfolio",
     "NormalizedPortfolioPosition",
@@ -35,7 +37,7 @@ _WEIGHT = Decimal("0.00000001")
 _BPS = Decimal("10000")
 
 
-class PortfolioComparisonError(ValueError):
+class PortfolioComparisonError(PortfolioError):
     """Raised when exact comparison identities or valuation facts are invalid."""
 
 

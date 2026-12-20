@@ -6,13 +6,13 @@ from datetime import date, datetime
 from pathlib import Path
 
 import polars as pl
-from ditto_application.lake_market import LakeMarketReader, lake_version_id
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market import LakeMarketReader, lake_version_id
 from ditto_kernel.reference import InstrumentMasterRow
 
 _FRIDAY = 5

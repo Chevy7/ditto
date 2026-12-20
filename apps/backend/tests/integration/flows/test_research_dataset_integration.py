@@ -22,11 +22,9 @@ from ditto_analysis.research.domain import (
     ResearchSpineSpecRecord,
 )
 from ditto_application.exceptions import AppProcessError, AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.research_dataset import ResearchDatasetBuildProcess
 from ditto_application.queries.historical_universe import HistoricalUniverseSources
 from ditto_application.queries.research import ResearchDatasetQuery
-from ditto_application.research_dataset_inputs import parse_lake_version_id
 from ditto_apps.registry.contexts.bundle import MaterializationBundle
 from ditto_apps.registry.infra.config import ConfigProvider
 from ditto_data.catalog.lake_catalog_store import (
@@ -35,6 +33,7 @@ from ditto_data.catalog.lake_catalog_store import (
 )
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market import LakeMarketReader, parse_lake_version_id
 from ditto_data.services.metadata_service import MetadataService
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
 from ditto_data.sources.source import DataSources

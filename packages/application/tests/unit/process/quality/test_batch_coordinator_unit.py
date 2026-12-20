@@ -7,7 +7,6 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.quality.batch import QualityBatchCoordinator
 from ditto_application.processes.quality.batch_policy import quality_asset_class
 from ditto_application.processes.quality.types import (
@@ -25,6 +24,7 @@ from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market import LakeMarketReader
 
 
 def _lake_market(tmp_path: Path) -> tuple[LakeCatalogStore, LakeMarketReader]:

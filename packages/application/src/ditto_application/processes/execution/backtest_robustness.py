@@ -22,26 +22,26 @@ from ditto_backtest.robustness import (
     run_cost_sensitivity,
     run_rebalance_timing_sensitivity,
 )
+from ditto_features.panel.panel_builder import AssetClass
+from ditto_features.panel.pipeline import PreprocessConfig
+from ditto_features.panel.tradable_mask import TradableMaskConfig
 from ditto_kernel.query_clock import QueryClock
-from ditto_strategy.spec_v3.models import ScreenerFilterRule, StrategySpecV3
-from ditto_strategy.spec_v3.store import StrategySpecV3StorePort
+from ditto_strategy.specs.models import ScreenerFilterRule, StrategySpec
+from ditto_strategy.specs.store import StrategySpecStorePort
 
 from ditto_application.exceptions import (
     AppCommandError,
     AppNotFoundError,
     AppValidationError,
 )
-from ditto_application.factor_engine.panel_builder import AssetClass
-from ditto_application.factor_engine.pipeline import PreprocessConfig
-from ditto_application.factor_engine.tradable_mask import TradableMaskConfig
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
     DualSpeedScreenConfig,
     FastScreenRequest,
 )
 from ditto_application.processes.execution.wave2_signal_automation import (
-    spec_v3_to_mask_config,
-    spec_v3_to_preprocess_config,
+    spec_to_mask_config,
+    spec_to_preprocess_config,
 )
 
 __all__ = [
@@ -134,7 +134,7 @@ class BlockBootstrapOutput:
 
 
 def _spec_to_screen_config(
-    spec: StrategySpecV3,
+    spec: StrategySpec,
     *,
     initial_cash: float,
 ) -> DualSpeedScreenConfig:
@@ -198,7 +198,7 @@ class BacktestRobustnessService:
         self,
         *,
         dual_speed: DualSpeedBacktestService,
-        strategy_store: StrategySpecV3StorePort | None = None,
+        strategy_store: StrategySpecStorePort | None = None,
         nav_series_loader: NavSeriesLoader | None = None,
     ) -> None:
         self._dual_speed = dual_speed
@@ -236,8 +236,8 @@ class BacktestRobustnessService:
                     if request.instrument_ids is not None
                     else spec.universe.instrument_ids
                 ),
-                mask=spec_v3_to_mask_config(spec),
-                preprocess=spec_v3_to_preprocess_config(spec),
+                mask=spec_to_mask_config(spec),
+                preprocess=spec_to_preprocess_config(spec),
                 config=resolved_cfg,
                 min_market_cap=spec.universe.min_market_cap,
                 max_market_cap=spec.universe.max_market_cap,

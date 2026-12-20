@@ -8,7 +8,8 @@ from typing import Protocol
 
 from ditto_risk.continuous_gate import RiskStateSnapshot
 
-from ditto_application.processes.risk.projection_types import DailyDecisionV3Projection
+from ditto_application.exceptions import AppConflictError
+from ditto_application.processes.risk.projection_types import DailyDecisionProjection
 
 __all__ = [
     "DailyRiskProjectionRecord",
@@ -18,7 +19,7 @@ __all__ = [
 ]
 
 
-class RiskPersistenceConflict(RuntimeError):
+class RiskPersistenceConflict(AppConflictError):
     """Raised for event identity conflict or stale risk-state CAS."""
 
 
@@ -44,7 +45,7 @@ class DailyRiskProjectionRecord:
     account_id: str
     sleeve_id: str
     trade_date: str
-    projection: DailyDecisionV3Projection
+    projection: DailyDecisionProjection
     created_at: str
 
 

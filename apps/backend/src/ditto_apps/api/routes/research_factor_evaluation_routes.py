@@ -15,7 +15,6 @@ from typing import Annotated, Literal, Never, cast
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.exceptions import AppCommandError, AppQueryError
-from ditto_application.mutation_idempotency import canonical_request_hash
 from ditto_application.processes.research.create_factor_evaluation_run import (
     CreateFactorEvaluationRun,
     CreateFactorEvaluationRunRequest,
@@ -26,6 +25,7 @@ from ditto_application.queries.factor_evaluation_runs import (
     FactorEvaluationRunSummaryView,
     to_factor_evaluation_run_summary,
 )
+from ditto_application.runtime.mutation_idempotency import canonical_request_hash
 from fastapi import APIRouter, Path, Query, Response, status
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError

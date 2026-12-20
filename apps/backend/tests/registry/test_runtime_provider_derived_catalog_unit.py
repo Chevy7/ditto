@@ -20,13 +20,13 @@ from ditto_strategy.models import (
     StrategyArtifactRecord,
     StrategySpecRecord,
 )
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
-from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
+from ditto_strategy.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
-from ditto_strategy.storage.sqlite.services.strategy_run_service import (
+from ditto_strategy.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
 

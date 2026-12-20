@@ -7,13 +7,6 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from ditto_application.factor_engine.macro_regime import build_macro_regime_series
-from ditto_application.factor_engine.panel_builder import (
-    FactorPanelBuilder,
-    PanelBuildRequest,
-)
-from ditto_application.factor_engine.tradable_mask import TradableMaskConfig
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries._financial_history import read_financial_history
 from ditto_application.queries.instrument_risk_profile import (
     InstrumentRiskProfileQueryService,
@@ -26,6 +19,13 @@ from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market import LakeMarketReader
+from ditto_features.panel.macro_regime import build_macro_regime_series
+from ditto_features.panel.panel_builder import (
+    FactorPanelBuilder,
+    PanelBuildRequest,
+)
+from ditto_features.panel.tradable_mask import TradableMaskConfig
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 

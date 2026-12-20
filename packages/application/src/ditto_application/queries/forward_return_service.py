@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 import orjson
 import polars as pl
+from ditto_data.services.lake_market import LakeMarketReader, open_trading_schedule
 from ditto_data.services.market_types import AdjType
 from ditto_features.evaluation.research_labels import priced_forward_return
 from ditto_features.evaluation.sample import (
@@ -23,8 +24,6 @@ from ditto_kernel.query_clock import POST_CLOSE, QueryClock
 from ditto_platform.foundation import get_environment
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
-from ditto_application.published_history import open_trading_schedule
 
 __all__ = ["ForwardReturnOptions", "ForwardReturnService"]
 

@@ -12,8 +12,8 @@ from ditto_data.catalog import (
     default_dataset_metadata,
 )
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
+from ditto_data.services.lake_market import LakeMarketReader
 
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.catalog_source_health import (
     CatalogFreshnessStatus,
     assess_catalog_freshness,

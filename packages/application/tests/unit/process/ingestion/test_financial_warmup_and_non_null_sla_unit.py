@@ -6,17 +6,17 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import polars as pl
-from ditto_application.processes.ingestion.bootstrap_v2 import (
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.ingestion.bootstrap import (
     BootstrapSources,
-    DataLakeBootstrapV2,
+    DataLakeBootstrap,
 )
-from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
-from ditto_application.processes.ingestion.wave_scheduler import (
+from ditto_data.ingestion.doctor import DataLakeDoctor
+from ditto_data.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
     WaveSchedulerHooks,
     WaveTaskPayload,
 )
-from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.quality.lake_dq_gate import (
@@ -69,7 +69,7 @@ def test_bootstrap_single_year_2026_prefetches_2024_2025_financial_warmup(
     lake_root = tmp_path / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
-    doctor = DataLakeDoctorV2(
+    doctor = DataLakeDoctor(
         lake_reader=reader, reference_store=ref_store, catalog_store=cat_store
     )
 
@@ -105,7 +105,7 @@ def test_bootstrap_single_year_2026_prefetches_2024_2025_financial_warmup(
             return _make_fin_raw(year)
         return pl.DataFrame()
 
-    bootstrap = DataLakeBootstrapV2(
+    bootstrap = DataLakeBootstrap(
         reference_store=ref_store,
         catalog_store=cat_store,
         lake_writer=writer,
@@ -157,7 +157,7 @@ def test_non_null_sla_gate_and_doctor_flag_all_null_ttm(tmp_path: Path) -> None:
     assert any(a.rule_code == "NON_NULL_SLA_BREACH" for a in anomalies)
 
     writer.write_partition("fin_metrics_ttm", all_null_ttm, partition_key="all")
-    doctor = DataLakeDoctorV2(
+    doctor = DataLakeDoctor(
         lake_reader=reader, reference_store=ref_store, catalog_store=cat_store
     )
     report = doctor.run()
@@ -282,7 +282,7 @@ def test_bootstrap_single_file_checkpoint_is_scoped_by_year_range(
     cat_store = LakeCatalogStore(tmp_path / "state")
     writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
-    doctor = DataLakeDoctorV2(
+    doctor = DataLakeDoctor(
         lake_reader=reader, reference_store=ref_store, catalog_store=cat_store
     )
     calls: list[tuple[str, int]] = []
@@ -302,7 +302,7 @@ def test_bootstrap_single_file_checkpoint_is_scoped_by_year_range(
             }
         )
 
-    bootstrap = DataLakeBootstrapV2(
+    bootstrap = DataLakeBootstrap(
         reference_store=ref_store,
         catalog_store=cat_store,
         lake_writer=writer,

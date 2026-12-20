@@ -9,6 +9,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from ditto_application.contracts.signal_package import compute_signal_package_checksum
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.history_comparison import (
     GetHistoryComparisonQuery,
@@ -24,7 +25,6 @@ from ditto_application.queries.portfolio_history import (
     GetPaperHistoryQuery,
 )
 from ditto_application.queries.published_valuation import PublishedValuation
-from ditto_application.signal_package_contract import compute_signal_package_checksum
 from ditto_execution.paper.session import InMemoryPaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId

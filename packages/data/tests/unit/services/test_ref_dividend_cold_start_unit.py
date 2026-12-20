@@ -13,15 +13,15 @@ import pytest
 from ditto_data.catalog.lake_catalog_store import IngestionRunInput, LakeCatalogStore
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors import SourceFetchError
-from ditto_data.lake.schemas import empty_lake_frame
-from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.reference.store import ReferenceStore
-from ditto_data.services import lake_v2_runtime
-from ditto_data.services._lake_v2_fetchers import (
+from ditto_data.ingestion.fetchers.corporate_events import (
     fetch_ref_dividend_history,
     fetch_ref_dividend_range,
     ref_dividend_window_start,
 )
+from ditto_data.lake.schemas import empty_lake_frame
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.reference.store import ReferenceStore
+from ditto_data.services import lake_runtime
 from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_kernel.reference import InstrumentMasterRow
@@ -371,16 +371,16 @@ def test_cold_start_dispatch_fetches_full_history(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[dict[str, Any]] = []
-    monkeypatch.setattr(lake_v2_runtime, "_today", lambda: date(2026, 12, 18))
-    monkeypatch.setattr(lake_v2_runtime, "TushareClient", _NullClient)
+    monkeypatch.setattr(lake_runtime, "_today", lambda: date(2026, 12, 18))
+    monkeypatch.setattr(lake_runtime, "TushareClient", _NullClient)
     monkeypatch.setattr(
-        lake_v2_runtime,
+        lake_runtime,
         "fetch_ref_dividend_history",
         lambda **kwargs: (
             seen.append(kwargs) or empty_lake_frame("corp_dividend_events")
         ),
     )
-    fetchers = lake_v2_runtime.build_lake_v2_bootstrap_fetchers(
+    fetchers = lake_runtime.build_lake_bootstrap_fetchers(
         reference_store=_ref_store(tmp_path),
         catalog_store=_catalog_store(tmp_path),
         cn_bond_provider=cast(CnBondYieldProvider, object()),
@@ -406,15 +406,15 @@ def test_daily_wave_passes_window_start_and_sets_replace_window(
     catalog_store = _catalog_store(tmp_path)
     _seed_success_run(catalog_store, run_id="run-prev", target_date=date(2026, 12, 11))
     seen: list[dict[str, Any]] = []
-    monkeypatch.setattr(lake_v2_runtime, "TushareClient", _NullClient)
+    monkeypatch.setattr(lake_runtime, "TushareClient", _NullClient)
     monkeypatch.setattr(
-        lake_v2_runtime,
+        lake_runtime,
         "fetch_ref_dividend_range",
         lambda **kwargs: (
             seen.append(kwargs) or empty_lake_frame("corp_dividend_events")
         ),
     )
-    handlers = lake_v2_runtime.build_lake_v2_wave_handlers(
+    handlers = lake_runtime.build_lake_wave_handlers(
         reference_store=ref_store,
         catalog_store=catalog_store,
         cn_bond_provider=cast(CnBondYieldProvider, object()),

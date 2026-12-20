@@ -9,11 +9,11 @@ from zoneinfo import ZoneInfo
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
+from ditto_application.contracts.next_day_plan import NextDayPlanScreenerSourceInput
 from ditto_application.exceptions import (
     AppCommandError,
     AppQueryError,
 )
-from ditto_application.next_day_plan_contracts import NextDayPlanScreenerSourceInput
 from ditto_application.processes.markets.record_next_day_plan import (
     RecordNextDayPlan,
     RecordNextDayPlanRequest,

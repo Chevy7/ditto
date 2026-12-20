@@ -26,7 +26,7 @@ from ditto_strategy.models import (
     StrategyArtifactRecord,
     StrategySpecRecord,
 )
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 from packages.application.tests.lake_v2_test_support import (

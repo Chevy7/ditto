@@ -5,7 +5,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 from ditto_data.sources.base import SourceFetchError
-from ditto_data.sources.tushare.adapters._guards import assert_single_trade_date
+from ditto_data.sources.tushare.adapters.guards import assert_single_trade_date
 
 
 def test_empty_response_passes_without_column_inspection() -> None:

@@ -12,36 +12,36 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from ditto_application.factor_engine.panel_builder import (
-    FactorPanelBuilder,
-    PanelBuildRequest,
-)
-from ditto_application.factor_engine.tradable_mask import (
-    TradableMaskConfig,
-    apply_tradable_mask,
-)
-from ditto_application.processes.ingestion.signal_gate import (
-    _infer_datasets_from_text,
-)
-from ditto_application.processes.ingestion.wave_scheduler import (
-    DataLakeWaveScheduler,
-    WaveSchedulerHooks,
-    WaveTaskPayload,
-)
-from ditto_application.providers_lake_v2 import (
+from ditto_application.providers.lake import (
     WaveSchedulerSignalContext,
     _resolve_priority_audit_ts_codes,
 )
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
 from ditto_data.catalog.lake_catalog_store import LakeCommitRecord
 from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
+from ditto_data.ingestion.signal_gate import (
+    _infer_datasets_from_text,
+)
+from ditto_data.ingestion.wave_scheduler import (
+    DataLakeWaveScheduler,
+    WaveSchedulerHooks,
+    WaveTaskPayload,
+)
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.services.lake_v2_runtime import build_lake_v2_runtime
+from ditto_data.services.lake_runtime import build_lake_runtime
+from ditto_features.panel.panel_builder import (
+    FactorPanelBuilder,
+    PanelBuildRequest,
+)
+from ditto_features.panel.tradable_mask import (
+    TradableMaskConfig,
+    apply_tradable_mask,
+)
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_portfolio.account_ledger import AccountEventType
-from ditto_strategy.spec_v3.models import UniverseMaskBlock
+from ditto_strategy.specs.models import UniverseMaskBlock
 
 
 @pytest.mark.unit
@@ -50,7 +50,7 @@ def test_panel_audit_delay_raw_close_face_value_and_sw_l1_pit(
     tmp_path: Path,
 ) -> None:
     """Verify audit mask, delayed_disclosure_flag PIT, raw_close & SW_L1."""
-    bundle = build_lake_v2_runtime(
+    bundle = build_lake_runtime(
         data_root=tmp_path / "data",
         state_root=tmp_path / "state",
     )
@@ -293,7 +293,7 @@ def test_system_data_health_fred_staleness_and_silent_drift_radar(
     tmp_path: Path,
 ) -> None:
     """FRED frequency-aware staleness heartbeat + >3d silent historical drift radar."""
-    bundle = build_lake_v2_runtime(
+    bundle = build_lake_runtime(
         data_root=tmp_path / "data",
         state_root=tmp_path / "state",
     )
@@ -383,7 +383,7 @@ def test_wave_scheduler_bounded_3_worker_dag_shared_context_and_hooks(
     tmp_path: Path,
 ) -> None:
     """Verify <=3 workers, topological order, ContextVar propagation & hooks."""
-    bundle = build_lake_v2_runtime(
+    bundle = build_lake_runtime(
         data_root=tmp_path / "data",
         state_root=tmp_path / "state",
     )
@@ -487,7 +487,7 @@ def test_delayed_disclosure_causality_signed_direction_and_signal_gate(
     tmp_path: Path,
 ) -> None:
     """Verify advancing disclosure does not flag, future modify_date does not leak."""
-    bundle = build_lake_v2_runtime(
+    bundle = build_lake_runtime(
         data_root=tmp_path / "data",
         state_root=tmp_path / "state",
     )
@@ -665,7 +665,7 @@ def test_system_health_ignores_recent_t1_merge_and_surfaces_fred_read_error(
     tmp_path: Path,
 ) -> None:
     """Routine T+1 merge must NOT degrade health; corrupt FRED parquet MUST surface."""
-    bundle = build_lake_v2_runtime(
+    bundle = build_lake_runtime(
         data_root=tmp_path / "data",
         state_root=tmp_path / "state",
     )
@@ -771,7 +771,7 @@ def test_resolve_priority_audit_ts_codes_merges_holdings_and_watchlist(
     """Cover _resolve_priority_audit_ts_codes with holdings (buy/sell) + watchlist."""
     from typing import Any, cast
 
-    bundle = build_lake_v2_runtime(
+    bundle = build_lake_runtime(
         data_root=tmp_path / "data",
         state_root=tmp_path / "state",
     )

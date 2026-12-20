@@ -10,7 +10,6 @@ from ditto_application.builders import (
     BacktestRuntimeBuilder,
     StrategyServiceFactory,
 )
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
     BacktestService,
@@ -31,6 +30,7 @@ from ditto_apps.registry.infra.config import ConfigProvider
 from ditto_backtest.data_feed import DataFeed, ProviderBackedDataFeed
 from ditto_data.di import RuntimeProvider
 from ditto_data.lineage import DataLineageRecorder
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_data.services.metadata_service import MetadataService
 from ditto_data.sources.source import DataSources
 from ditto_execution.audit import ExecutionAuditService
@@ -41,13 +41,13 @@ from ditto_risk.pre_trade import CompositePreTradeCheck
 from ditto_strategy.alpha.pipeline import StrategyPipeline
 from ditto_strategy.alpha.specs import StrategySpec
 from ditto_strategy.models import StrategySpecRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
-from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
+from ditto_strategy.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
-from ditto_strategy.storage.sqlite.services.strategy_run_service import (
+from ditto_strategy.services.strategy_run_service import (
     StrategyRunLifecycleStore as DataStrategyRunLifecycleStore,
 )
 
@@ -87,7 +87,7 @@ def _strategy_runtime_deps_provider() -> Provider:
 
 
 def _make_test_container() -> Container:
-    from ditto_application.providers import AppBuilderFactory
+    from ditto_application.providers.bundle import AppBuilderFactory
     from ditto_apps.registry.infra.workstation_storage import (
         WorkstationStorageProvider,
     )

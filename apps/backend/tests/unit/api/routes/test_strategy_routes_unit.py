@@ -11,7 +11,7 @@ from ditto_application.commands.strategy import (
     CreateStrategyHandler,
     UpdateStrategyHandler,
 )
-from ditto_application.contracts import (
+from ditto_application.contracts.core import (
     SpecChange,
     StrategyActiveInfo,
     StrategySpecInfo,

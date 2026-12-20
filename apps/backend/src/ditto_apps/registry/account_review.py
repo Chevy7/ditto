@@ -7,15 +7,18 @@ from typing import cast
 
 from dishka import Provider, Scope, provide
 from ditto_analysis.errors import AccountPeriodReviewIntegrityError
-from ditto_analysis.research.reviews import AccountPeriodReview
-from ditto_analysis.storage.sqlite.research import SQLiteAccountPeriodReviewStore
-from ditto_application.account_review_contracts import (
+from ditto_analysis.research.reviews import (
+    AccountPeriodReview,
+    AccountPeriodReviewStorePort,
+)
+from ditto_application.contracts.account_review import (
     AccountPeriodReviewFactory,
     AccountPeriodReviewMaterial,
     AccountPeriodReviewReader,
     AccountPeriodReviewRecorder,
     AccountPeriodReviewView,
 )
+from ditto_application.contracts.research_judgment import ResearchJudgmentReader
 from ditto_application.exceptions import AppCommandError, AppQueryError
 from ditto_application.processes.portfolio.record_account_review import (
     RecordAccountPeriodReview,
@@ -23,7 +26,6 @@ from ditto_application.processes.portfolio.record_account_review import (
 from ditto_application.queries.account_reviews import (
     AccountPeriodReviewQueryService,
 )
-from ditto_application.research_judgment_contracts import ResearchJudgmentReader
 
 __all__ = [
     "AccountPeriodReviewCompositionProvider",
@@ -53,7 +55,7 @@ class AnalysisAccountPeriodReviewFactory:
 class AnalysisAccountPeriodReviewStoreAdapter:
     """Bind the Analysis store to the application-owned persistence ports."""
 
-    def __init__(self, store: SQLiteAccountPeriodReviewStore) -> None:
+    def __init__(self, store: AccountPeriodReviewStorePort) -> None:
         self._store = store
 
     def save(self, review: AccountPeriodReviewView) -> AccountPeriodReviewView:
@@ -104,14 +106,14 @@ class AccountPeriodReviewCompositionProvider(Provider):
 
     @provide
     def account_period_review_recorder(
-        self, store: SQLiteAccountPeriodReviewStore
+        self, store: AccountPeriodReviewStorePort
     ) -> AccountPeriodReviewRecorder:
         """Bind append-only persistence to the application write port."""
         return AnalysisAccountPeriodReviewStoreAdapter(store)
 
     @provide
     def account_period_review_reader(
-        self, store: SQLiteAccountPeriodReviewStore
+        self, store: AccountPeriodReviewStorePort
     ) -> AccountPeriodReviewReader:
         """Bind exact review reads to the application read port."""
         return AnalysisAccountPeriodReviewStoreAdapter(store)

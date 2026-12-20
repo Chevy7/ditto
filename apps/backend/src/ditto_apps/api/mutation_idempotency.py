@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Never
 
 from ditto_application.exceptions import AppCommandError
-from ditto_application.mutation_idempotency import (
+from ditto_application.runtime.mutation_idempotency import (
     MutationIdempotency,
     build_mutation_idempotency,
 )

@@ -10,6 +10,7 @@ from typing import Literal
 
 import polars as pl
 from ditto_data.errors.integrity import AdjustmentFactorMissingError
+from ditto_data.services.lake_market import LakeMarketReader, parse_lake_version_id
 from ditto_features.errors import DerivedError, DerivedNotFoundError
 from ditto_features.evaluation.evaluator import (
     EvaluationConfig,
@@ -26,12 +27,10 @@ from ditto_features.materialization.time_evidence import requires_membership_evi
 from ditto_features.services import DerivedArtifactReader
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.forward_return_service import (
     ForwardReturnOptions,
     ForwardReturnService,
 )
-from ditto_application.research_dataset_inputs import parse_lake_version_id
 
 __all__ = [
     "EvaluationOptions",

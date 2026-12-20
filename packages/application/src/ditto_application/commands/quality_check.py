@@ -22,7 +22,7 @@ from ditto_data.quality.quality_types import (
 )
 from ditto_platform.foundation import logger
 
-from ditto_application.contracts import CheckDataQualityCommand
+from ditto_application.contracts.core import CheckDataQualityCommand
 from ditto_application.exceptions import AppCommandError
 
 __all__ = [

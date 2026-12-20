@@ -31,8 +31,34 @@ from ditto_platform.foundation import (
     run_sqlite_migrations,
 )
 from ditto_platform.foundation.storage.workstation_backup import (
+    WorkstationBackupLayout,
     WorkstationBackupService,
+    WorkstationBackupSpec,
 )
+
+_LOCAL_BACKUP_SPEC = WorkstationBackupSpec(
+    all_dbs=("workstation", "reference", "lake_catalog"),
+    default_core_dbs=("workstation", "reference"),
+    db_relative_paths={
+        "workstation": Path("workstation/workstation.sqlite"),
+        "reference": Path("reference/reference.sqlite"),
+        "lake_catalog": Path("catalog/lake_catalog.sqlite"),
+    },
+    attachments_relpath=Path("workstation/attachments"),
+    artifacts_relpath=Path("strategy-artifacts"),
+    artifacts_member_prefix="strategy-artifacts",
+    backup_dir_relpath=Path("backups/workstation"),
+    server_lock_relpath=Path("runtime/.server.lock"),
+    archive_prefix="ditto",
+    env_enabled_dbs="DITTO_BACKUP_ENABLED_DBS",
+    env_max_dir_bytes="DITTO_BACKUP_MAX_DIR_BYTES",
+    env_min_free_bytes="DITTO_BACKUP_MIN_FREE_BYTES",
+)
+
+
+def _backup_layout(root: Path) -> WorkstationBackupLayout:
+    return WorkstationBackupLayout(state_root=root, spec=_LOCAL_BACKUP_SPEC)
+
 
 _T0 = datetime(2026, 12, 15, 9, 30, tzinfo=UTC)
 
@@ -292,7 +318,7 @@ def test_sqlite_signal_plan_store_round_trip_and_tier1_core_backup_restore(
 
         # Perform Tier-1 core backup (workstation.sqlite).
         backup_svc = WorkstationBackupService(
-            state_root,
+            _backup_layout(state_root),
             disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
         )
         receipt = backup_svc.backup(profile="core", dbs=("workstation",))
@@ -306,7 +332,7 @@ def test_sqlite_signal_plan_store_round_trip_and_tier1_core_backup_restore(
     sandbox_root = tmp_path / "restored_sandbox"
     sandbox_root.mkdir(parents=True, exist_ok=True)
     restore_svc = WorkstationBackupService(
-        sandbox_root,
+        _backup_layout(sandbox_root),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     restore_receipt = restore_svc.restore(receipt.archive_path)

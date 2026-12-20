@@ -10,7 +10,7 @@ from dishka import (
     make_container,
 )
 from ditto_analysis.di import get_analysis_providers
-from ditto_application.providers import get_app_providers
+from ditto_application.providers.bundle import get_app_providers
 from ditto_data.di import get_data_providers
 from ditto_execution.di import get_execution_providers
 from ditto_features.di import get_features_providers

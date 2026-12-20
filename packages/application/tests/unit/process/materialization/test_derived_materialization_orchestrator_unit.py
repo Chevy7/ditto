@@ -12,6 +12,8 @@ import ditto_application.processes.materialization.orchestrator as orchestrator_
 import orjson
 import polars as pl
 import pytest
+from ditto_application.config.settings import ResearchExecutionSettings
+from ditto_application.contracts.dataset_inputs import verify_lake_input_version
 from ditto_application.exceptions import AppProcessError, AppQueryError
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
@@ -22,8 +24,6 @@ from ditto_application.processes.materialization.types import (
     InMemoryDerivedInputProvider,
     InputContext,
 )
-from ditto_application.research_dataset_inputs import verify_lake_input_version
-from ditto_application.settings import ResearchExecutionSettings
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.catalog.lake_catalog_store import IngestionRunInput
 from ditto_data.lineage.sqlite_store import SQLiteDataLineage

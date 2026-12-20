@@ -8,31 +8,30 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from ditto_application.data_lake_waves import WAVE_DEFINITIONS
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.alerts.evaluators import (
     evaluate_upcoming_corporate_events_3d,
-)
-from ditto_application.processes.execution._lake_backtest_provider import (
-    load_lake_cash_dividends,
-)
-from ditto_application.processes.ingestion.signal_gate import (
-    evaluate_cross_wave_signal_gate,
-    extract_strategy_dsl_datasets,
-)
-from ditto_application.processes.ingestion.wave_scheduler import (
-    DataLakeWaveScheduler,
-    WaveSchedulerHooks,
-    WaveTaskPayload,
 )
 from ditto_application.processes.markets.calendar_workspace import (
     MarketsCalendarService,
 )
 from ditto_application.queries.fundamental import FundamentalQueryFacade
+from ditto_backtest.lake_provider import (
+    load_lake_cash_dividends,
+)
 from ditto_data.catalog.lake_catalog_store import (
     IngestionRunInput,
     LakeCatalogStore,
 )
+from ditto_data.ingestion.signal_gate import (
+    evaluate_cross_wave_signal_gate,
+    extract_strategy_dsl_datasets,
+)
+from ditto_data.ingestion.wave_scheduler import (
+    DataLakeWaveScheduler,
+    WaveSchedulerHooks,
+    WaveTaskPayload,
+)
+from ditto_data.ingestion.waves import WAVE_DEFINITIONS
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.query_service import LakeQueryService
@@ -40,6 +39,7 @@ from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.fundamental_store import FundamentalStore
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
 from ditto_execution.storage.sqlite.schema import EXECUTION_V6_DDL
@@ -58,16 +58,16 @@ from ditto_portfolio.account_ledger import (
     FlowPosition,
     create_account_event,
 )
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.models import (
     AlphaFactorTerm,
     AlphaRankingBlock,
-    StrategySpecV3,
+    StrategySpec,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalItemV3,
-    EodSignalPackageV3,
-    SQLiteEodSignalV3Store,
+from ditto_strategy.specs.store import (
+    EodSignalItem,
+    EodSignalPackage,
+    SQLiteEodSignalStore,
 )
 
 
@@ -353,7 +353,7 @@ def test_active_strategy_dsl_dependency_promotes_dataset_to_tier1_and_persists_d
 ) -> None:
     """Active strategy DSL expressions dynamically promote datasets to Tier 1."""
     now = datetime(2026, 6, 1, 9, 0, tzinfo=UTC)
-    spec = StrategySpecV3(
+    spec = StrategySpec(
         strategy_id="strat-flow",
         version=1,
         name="Moneyflow + Margin",
@@ -379,11 +379,11 @@ def test_active_strategy_dsl_dependency_promotes_dataset_to_tier1_and_persists_d
     deps = extract_strategy_dsl_datasets([spec])
     assert {"eq_moneyflow_daily", "corp_equity_pledge_weekly"}.issubset(deps)
 
-    # Verify EodSignalPackageV3 persists and round-trips degraded_datasets in SQLite.
+    # Verify EodSignalPackage persists and round-trips degraded_datasets in SQLite.
     pool = SQLitePool(str(tmp_path / "workstation.sqlite"))
-    sig_store = SQLiteEodSignalV3Store(pool)
+    sig_store = SQLiteEodSignalStore(pool)
     sig_store.init_schema()
-    pkg = EodSignalPackageV3(
+    pkg = EodSignalPackage(
         package_id="pkg-1",
         strategy_id="strat-flow",
         strategy_version=1,
@@ -393,7 +393,7 @@ def test_active_strategy_dsl_dependency_promotes_dataset_to_tier1_and_persists_d
         spec_hash="hash-1",
         created_at=now,
         items=(
-            EodSignalItemV3(
+            EodSignalItem(
                 signal_id="sig-1",
                 instrument_id=1,
                 ts_code="000001.SZ",
@@ -765,16 +765,16 @@ def test_correctness_weekly_strategy_dependency_and_partial_signal_recovery(
     assert "corp_holder_count_events" in decision_blocked.blocked_tier1_datasets
 
     # Correctness #8: Partial emission across 2 active strategies S1 & S2.
-    from ditto_strategy.spec_v3.store import SQLiteStrategySpecV3Store
+    from ditto_strategy.specs.store import SQLiteStrategySpecStore
 
     now = datetime(2026, 6, 1, 9, 0, tzinfo=UTC)
     pool = SQLitePool(str(tmp_path / "ws_partial.sqlite"))
-    strat_store = SQLiteStrategySpecV3Store(pool)
+    strat_store = SQLiteStrategySpecStore(pool)
     strat_store.init_schema()
-    sig_store = SQLiteEodSignalV3Store(pool)
+    sig_store = SQLiteEodSignalStore(pool)
     sig_store.init_schema()
     for sid in ("strat-s1", "strat-s2"):
-        spec = StrategySpecV3(
+        spec = StrategySpec(
             strategy_id=sid,
             version=1,
             name=sid,
@@ -790,7 +790,7 @@ def test_correctness_weekly_strategy_dependency_and_partial_signal_recovery(
         strat_store.save(spec)
     # Only S1 emitted before Wave 2 crashed mid-loop.
     sig_store.save_package(
-        EodSignalPackageV3(
+        EodSignalPackage(
             package_id="pkg-s1",
             strategy_id="strat-s1",
             strategy_version=1,
@@ -835,15 +835,15 @@ def test_signal_gate_dsl_extraction_wave4_fallbacks_and_reconcile_command(
     from ditto_application.commands.quality_reconciliation import (
         reconcile_lake_dividends,
     )
-    from ditto_application.processes.ingestion.wave_scheduler import (
+    from ditto_application.providers.lake import AppLakeProvider
+    from ditto_data.ingestion.wave_scheduler import (
         WaveSchedulerHooks,
     )
-    from ditto_application.providers_lake_v2 import AppLakeV2Provider
     from ditto_data.sources.eltdx.adapter import EldtxCapitalChangeRecord
-    from ditto_strategy.spec_v3.models import RegimeExitBlock, ScreenerFilterRule
+    from ditto_strategy.specs.models import RegimeExitBlock, ScreenerFilterRule
 
     now = datetime(2026, 6, 1, 9, 0, tzinfo=UTC)
-    etf_spec = StrategySpecV3(
+    etf_spec = StrategySpec(
         strategy_id="strat-etf-full",
         version=1,
         name="ETF Full Deps",
@@ -1009,4 +1009,4 @@ def test_signal_gate_dsl_extraction_wave4_fallbacks_and_reconcile_command(
         eltdx_records=(EldtxCapitalChangeRecord("600519.SH", date(2026, 5, 20), 20.0),),
     )
     assert rep.passed is True
-    assert AppLakeV2Provider().optional_capital_change_fetcher() is None
+    assert AppLakeProvider().optional_capital_change_fetcher() is None

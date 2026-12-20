@@ -8,12 +8,12 @@ from typing import Literal
 from unittest.mock import MagicMock
 
 import polars as pl
-from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders.service_factory import BacktestRuntimeBuilder
 from ditto_data.provider import BarQuery, DataProvider, InstrumentQuery
 from ditto_data.services.metadata_service import MetadataService
 from ditto_kernel.reference import InstrumentMasterRow
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.runs.artifact_evidence import ArtifactFileLayout
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 from packages.application.tests.lake_v2_test_support import (

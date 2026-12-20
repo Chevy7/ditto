@@ -23,6 +23,25 @@ from ditto_backtest.delisting_valuation import (
     RetainedDelistedPosition,
 )
 from ditto_backtest.engine_steps import is_rebalance_day
+from ditto_backtest.errors import BacktestError
+from ditto_backtest.lake_provider import (
+    FULL_MARKET_UNIVERSES,
+    LakeBacktestDataProvider,
+    ShareConversionsSourceMeta,
+    assert_lake_version_usable,
+    attach_ordinary_rule_descriptions,
+    build_lake_etf_instrument_rules,
+    build_lake_instrument_rules,
+    build_lake_market_transform,
+    financial_knowledge_clock,
+    load_lake_announced_halts,
+    load_lake_cash_dividends,
+    load_lake_etf_reference,
+    load_lake_etf_share_conversions,
+    load_lake_stock_status,
+    resolve_lake_benchmark,
+    resolve_lake_roster,
+)
 from ditto_backtest.participation import apply_market_participation, daily_participation
 from ditto_backtest.result import (
     BacktestAccountStateSnapshot,
@@ -36,6 +55,7 @@ from ditto_backtest.simulation.settlement import AShareSettlementModel
 from ditto_backtest.simulation.slippage import SlippageModel
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.provider import BarQuery, DataProvider
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_data.services.market_types import AdjType
 from ditto_data.services.metadata_service import MetadataService
 from ditto_execution.brokerage import Brokerage
@@ -67,51 +87,42 @@ from ditto_risk.pre_trade import (
 )
 from ditto_strategy.alpha.parameters import EffectiveParameter
 from ditto_strategy.alpha.pipeline import StrategyPipeline
+from ditto_strategy.alpha.spec_deserialization import (
+    ordinary_rebalance_frequency,
+)
 from ditto_strategy.alpha.specs import StrategySpec
 from ditto_strategy.models import (
     ArtifactKind,
     StrategyArtifactRecord,
     StrategySpecRecord,
 )
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
-    StrategyArtifactService,
-)
-
-from ditto_application.artifact_evidence import (
+from ditto_strategy.runs.artifact_evidence import (
     ArtifactFileLayout,
     save_historical_inputs_files,
     verify_historical_inputs_files,
 )
+from ditto_strategy.services.strategy_artifact_service import (
+    StrategyArtifactService,
+)
+
 from ditto_application.builders._resolution import ResolutionResult
 from ditto_application.builders.exit_valuation import exit_held_valuation_notes
 from ditto_application.builders.runtime_builder import StrategyRuntimeBuilder
-from ditto_application.catalog_maturity import assert_strategy_runtime_data_allowed
-from ditto_application.contracts import (
+from ditto_application.contracts.catalog_maturity import (
+    assert_strategy_runtime_data_allowed,
+)
+from ditto_application.contracts.core import (
     BACKTEST_DATA_BASELINE,
     REGIME_DEFAULT_LOOKBACK,
     CostConfig,
 )
-from ditto_application.exceptions import AppBuilderError, AppError, AppQueryError
-from ditto_application.lake_market import LakeMarketReader
-from ditto_application.processes.execution._factor_bundle import factor_history_days
-from ditto_application.processes.execution._lake_backtest_provider import (
-    FULL_MARKET_UNIVERSES,
-    LakeBacktestDataProvider,
-    ShareConversionsSourceMeta,
-    assert_lake_version_usable,
-    attach_ordinary_rule_descriptions,
-    build_lake_etf_instrument_rules,
-    build_lake_instrument_rules,
-    build_lake_market_transform,
-    financial_knowledge_clock,
-    load_lake_announced_halts,
-    load_lake_cash_dividends,
-    load_lake_etf_reference,
-    load_lake_etf_share_conversions,
-    load_lake_stock_status,
-    resolve_lake_benchmark,
-    resolve_lake_roster,
+from ditto_application.contracts.published_history import (
+    BacktestPublicationCoverage,
+    BacktestPublicationRequest,
+    BacktestWindowSuggestion,
 )
+from ditto_application.exceptions import AppBuilderError, AppError, AppQueryError
+from ditto_application.processes.execution._factor_bundle import factor_history_days
 from ditto_application.processes.execution.backtest_audit import resolve_run_id
 from ditto_application.processes.execution.backtest_process import (
     DEFAULT_KNOWLEDGE_LAG_DAYS,
@@ -132,14 +143,6 @@ from ditto_application.processes.execution.strategy_runtime import (
     financial_dependencies,
     requires_classification,
     uses_only_stock_momentum,
-)
-from ditto_application.published_history import (
-    BacktestPublicationCoverage,
-    BacktestPublicationRequest,
-    BacktestWindowSuggestion,
-)
-from ditto_application.strategy_spec_deserialization import (
-    ordinary_rebalance_frequency,
 )
 
 __all__ = [
@@ -1366,7 +1369,7 @@ class BacktestRuntimeBuilder:
         if request.data_version_id is not None:
             try:
                 assert_lake_version_usable(lake_market, request.data_version_id)
-            except AppError as exc:
+            except (AppError, BacktestError) as exc:
                 raise AppBuilderError(str(exc)) from exc
 
         if request.confirmed_window is not None:
@@ -1645,7 +1648,7 @@ class BacktestRuntimeBuilder:
         version_id = requested_version or lake_market.version_id(primary_dataset)
         try:
             assert_lake_version_usable(lake_market, version_id)
-        except AppError as exc:
+        except (AppError, BacktestError) as exc:
             raise AppBuilderError(str(exc)) from exc
 
         config = replace(
@@ -1876,13 +1879,16 @@ class BacktestRuntimeBuilder:
             runtime, start_date=history_start, end_date=end_date
         )
         scoped_ids = sorted(membership_by_id) if membership_by_id is not None else None
-        raw_roster_rows = resolve_lake_roster(
-            lake_market,
-            asset_class=asset_class,
-            start=date.fromisoformat(history_start),
-            end=date.fromisoformat(end_date),
-            instrument_ids=scoped_ids,
-        )
+        try:
+            raw_roster_rows = resolve_lake_roster(
+                lake_market,
+                asset_class=asset_class,
+                start=date.fromisoformat(history_start),
+                end=date.fromisoformat(end_date),
+                instrument_ids=scoped_ids,
+            )
+        except BacktestError as exc:
+            raise AppBuilderError(str(exc)) from exc
         roster_rows, participation_roster, membership_intervals = (
             _intersect_universe_roster(
                 raw_roster_rows,

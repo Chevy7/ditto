@@ -8,7 +8,6 @@ from unittest.mock import MagicMock
 
 import pytest
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.technical_analysis import (
     TechnicalAnalysisFacade,
     TechnicalAnalysisQueryService,
@@ -17,6 +16,7 @@ from ditto_application.queries.technical_analysis import (
     TechnicalAnalysisSpecDraft,
 )
 from ditto_data.query.contracts import PITQueryContext
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_features.technical_analysis.contracts import TechnicalBar
 from ditto_features.technical_analysis.service import TechnicalAnalysisService
 from ditto_kernel.identity import InstrumentId

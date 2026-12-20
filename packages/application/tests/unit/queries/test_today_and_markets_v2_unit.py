@@ -13,9 +13,9 @@ from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.instrument_risk_profile import (
     InstrumentRiskProfileQueryService,
 )
-from ditto_application.queries.markets_v2 import (
+from ditto_application.queries.markets import (
     CANONICAL_ETF_ASSET_CLASSES,
-    MarketsV2QueryService,
+    MarketsQueryFacade,
 )
 from ditto_application.queries.today_summary import TodaySummaryQueryService
 from ditto_data.catalog.lake_catalog_store import (
@@ -291,7 +291,7 @@ def test_empty_lake_returns_data_available_false_without_date_today(
     assert summary.market_breadth.valid_count == 0
     assert summary.account_pnl is None
 
-    markets_svc = MarketsV2QueryService(
+    markets_svc = MarketsQueryFacade(
         lake_query=lake_query, reference_store=store, catalog_store=cat_store
     )
     macro = markets_svc.get_macro_quadrants()
@@ -755,7 +755,7 @@ def test_markets_macro_quadrants_unit_normalization_and_alfred_vintages(
         ),
     )
 
-    svc = MarketsV2QueryService(
+    svc = MarketsQueryFacade(
         lake_query=lake_query, reference_store=store, catalog_store=cat_store
     )
     quad = svc.get_macro_quadrants(clock=QueryClock.post_close(d3), lookback_years=10)
@@ -901,7 +901,7 @@ def test_industry_heatmap_explicit_statuses_and_half_open_membership(
         partition_key="2026",
     )
 
-    svc = MarketsV2QueryService(
+    svc = MarketsQueryFacade(
         lake_query=lake_query, reference_store=store, catalog_store=cat_store
     )
     hm = svc.get_industry_heatmap(clock=QueryClock.post_close(d2))
@@ -1102,7 +1102,7 @@ def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
 
     writer.write_yearly_frame("etf_bars_nav_daily", pl.DataFrame(rows))
 
-    svc = MarketsV2QueryService(
+    svc = MarketsQueryFacade(
         lake_query=lake_query, reference_store=store, catalog_store=cat_store
     )
     rot = svc.get_etf_rotation(clock=QueryClock.post_close(last_day))
@@ -1386,7 +1386,7 @@ def test_lake_v2_instrument_helpers_delegate_to_control_store() -> None:
     """get_instrument_master / load_instrument_master never open raw sqlite3."""
     from unittest.mock import MagicMock
 
-    from ditto_application.queries._lake_v2_helpers import (
+    from ditto_application.queries._lake_helpers import (
         get_instrument_master,
         load_instrument_master,
     )
@@ -1650,7 +1650,7 @@ def test_today_summary_active_strategy_signals_respect_query_clock(
         StrategySpecRecord,
     )
     from ditto_strategy.runs.models import StrategyRunRecord
-    from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+    from ditto_strategy.services.strategy_artifact_service import (
         StrategyArtifactService,
     )
 
@@ -1757,7 +1757,7 @@ def test_markets_etf_rotation_no_adj_scale_mixing_and_alfred_cn_holiday_vintages
     tmp_path: Path,
 ) -> None:
     """Verify ETF renamed symbols, no mixed adj scale, and ALFRED holidays."""
-    from ditto_application.queries.markets_v2 import (
+    from ditto_application.queries.markets import (
         ETFAssetClassGroup,
         ETFRotationGroupView,
         ETFRotationItemView,
@@ -1855,7 +1855,7 @@ def test_markets_etf_rotation_no_adj_scale_mixing_and_alfred_cn_holiday_vintages
         ),
     )
 
-    svc = MarketsV2QueryService(
+    svc = MarketsQueryFacade(
         lake_query=lake_query, reference_store=store, catalog_store=cat_store
     )
     rot = svc.get_etf_rotation(clock=QueryClock.post_close(last_etf_day))

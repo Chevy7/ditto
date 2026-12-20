@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
-from ditto_application.queries._lake_v2_helpers import (
+from ditto_application.queries._lake_helpers import (
     _coerce_dq_disposition,
     _coerce_dq_severity,
     _coerce_optional_date,

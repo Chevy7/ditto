@@ -386,7 +386,7 @@ filterwarnings = [
     "ignore:In Polars 2\\.0, the default behavior for `empty_as_null` will change to `False`\\.:DeprecationWarning",
     "ignore:Solution may be inaccurate\\. Try another solver:UserWarning",
     # Intentional legacy-migration warning emitted when older strategy specs omit required_datasets
-    "ignore:Strategy .* missing required_datasets; using template migration default:UserWarning:ditto_application\\.strategy_spec_deserialization",
+    "ignore:Strategy .* missing required_datasets; using template migration default:UserWarning:ditto_strategy\\.alpha\\.spec_deserialization",
 ]
 
 markers = [

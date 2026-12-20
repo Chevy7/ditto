@@ -32,6 +32,7 @@ from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_features.custom_factors import (
     CustomFactorInput,
     CustomFactorRow,
@@ -39,46 +40,47 @@ from ditto_features.custom_factors import (
     ExternalAlphaSignalRow,
     ExternalAlphaSignalStorePort,
 )
-from ditto_features.storage.sqlite.custom_factors import (
-    SQLiteCustomFactorStore,
-    SQLiteExternalAlphaSignalStore,
+from ditto_features.di.storage import (
+    open_custom_factor_store,
+    open_external_alpha_signal_store,
 )
-from ditto_kernel.query_clock import QueryClock
-from ditto_strategy.spec_v3.models import StrategySpecV3
-from ditto_strategy.storage.sqlite.trial_counter import (
-    SQLiteStrategyTrialCounterStore,
-)
-
-from ditto_application.factor_engine.external_signals import (
+from ditto_features.errors import FactorValidationError
+from ditto_features.panel.external_signals import (
     ExternalSignalRegistryService,
 )
-from ditto_application.factor_engine.panel_builder import (
+from ditto_features.panel.panel_builder import (
     AssetClass,
     FactorPanelBuilder,
     PanelBuildRequest,
 )
-from ditto_application.factor_engine.pipeline import (
+from ditto_features.panel.pipeline import (
     FactorEvaluationOutput,
     FactorEvaluationRequest,
     FactorLabService,
     NeutralizationMode,
     PreprocessConfig,
 )
-from ditto_application.factor_engine.tradable_mask import TradableMaskConfig
-from ditto_application.lake_market import LakeMarketReader
-from ditto_application.processes.execution.dual_speed_backtest import (
-    DualSpeedBacktestService,
+from ditto_features.panel.tradable_mask import TradableMaskConfig
+from ditto_kernel.query_clock import QueryClock
+from ditto_strategy.di.storage import (
+    open_strategy_trial_counter_store,
 )
-from ditto_application.processes.strategy_v3.track2_runner import (
-    Track2V3RunRequest,
-    run_strategy_v3_track2_isolated,
-)
-from ditto_application.validation_contracts import (
+from ditto_strategy.specs.models import StrategySpec
+
+from ditto_application.contracts.validation import (
     CscvPboView,
     DeflatedSharpeView,
     WalkForwardFoldSpec,
     WalkForwardSplitView,
     WalkForwardSummaryView,
+)
+from ditto_application.exceptions import AppValidationError
+from ditto_application.processes.execution.dual_speed_backtest import (
+    DualSpeedBacktestService,
+)
+from ditto_application.processes.strategy.track2_runner import (
+    Track2RunRequest,
+    run_strategy_track2_isolated,
 )
 
 __all__ = [
@@ -191,13 +193,13 @@ class ResearchWorkspace:
         self._reference_store = ReferenceStore(self._state_root)
         self._catalog_store = LakeCatalogStore(self._state_root)
         ws_db = self._state_root / "workstation" / "workstation.sqlite"
-        self._custom_factor_store: CustomFactorStorePort = SQLiteCustomFactorStore(
+        self._custom_factor_store: CustomFactorStorePort = open_custom_factor_store(
             ws_db
         )
         self._external_signal_store: ExternalAlphaSignalStorePort = (
-            SQLiteExternalAlphaSignalStore(ws_db)
+            open_external_alpha_signal_store(ws_db)
         )
-        self._trial_counter_store = SQLiteStrategyTrialCounterStore(ws_db)
+        self._trial_counter_store = open_strategy_trial_counter_store(ws_db)
         self._reader = LakePartitionReader(self._lake_root)
         self._cache = LakeHotCache(
             reader=self._reader,
@@ -323,7 +325,7 @@ class ResearchWorkspace:
 
     def backtest_track2(
         self,
-        spec: StrategySpecV3,
+        spec: StrategySpec,
         *,
         start_date: date | str,
         end_date: date | str,
@@ -340,8 +342,8 @@ class ResearchWorkspace:
             state_root=self._state_root,
             validation=_IsolatedValidationStub(),
         )
-        return run_strategy_v3_track2_isolated(
-            Track2V3RunRequest(
+        return run_strategy_track2_isolated(
+            Track2RunRequest(
                 spec=spec,
                 start_date=start,
                 end_date=end,
@@ -362,25 +364,32 @@ class ResearchWorkspace:
         output_path: str | Path | None = None,
     ) -> ExternalAlphaSignalRow:
         """Validate and register an external ML/custom alpha signal table."""
-        if isinstance(source, pl.DataFrame):
-            target = (
-                Path(output_path)
-                if output_path is not None
-                else self._external_signals_dir / f"{signal_name.strip()}.parquet"
-            )
-            return self._external_signals.register_frame(
+        try:
+            if isinstance(source, pl.DataFrame):
+                target = (
+                    Path(output_path)
+                    if output_path is not None
+                    else self._external_signals_dir / f"{signal_name.strip()}.parquet"
+                )
+                return self._external_signals.register_frame(
+                    signal_name=signal_name,
+                    frame=source,
+                    output_path=target,
+                    asset_class=asset_class,
+                    description=description,
+                )
+            return self._external_signals.register_file(
                 signal_name=signal_name,
-                frame=source,
-                output_path=target,
+                file_path=source,
                 asset_class=asset_class,
                 description=description,
             )
-        return self._external_signals.register_file(
-            signal_name=signal_name,
-            file_path=source,
-            asset_class=asset_class,
-            description=description,
-        )
+        except FactorValidationError as exc:
+            raise AppValidationError(
+                str(exc),
+                error_code=exc.error_code,
+                details=dict(exc.details) if exc.details else None,
+            ) from exc
 
     def list_external_signals(self) -> tuple[ExternalAlphaSignalRow, ...]:
         """List registered external alpha signals."""
@@ -388,7 +397,14 @@ class ResearchWorkspace:
 
     def save_custom_factor(self, entry: CustomFactorInput) -> CustomFactorRow:
         """Persist a validated custom factor expression into workstation.sqlite."""
-        return self._factor_lab.upsert_custom_factor(entry)
+        try:
+            return self._factor_lab.upsert_custom_factor(entry)
+        except FactorValidationError as exc:
+            raise AppValidationError(
+                str(exc),
+                error_code=exc.error_code,
+                details=dict(exc.details) if exc.details else None,
+            ) from exc
 
     def list_custom_factors(
         self,
@@ -490,7 +506,7 @@ def evaluate_factor(
 
 def backtest_track2(
     data_root: str | Path,
-    spec: StrategySpecV3,
+    spec: StrategySpec,
     *,
     start_date: date | str,
     end_date: date | str,

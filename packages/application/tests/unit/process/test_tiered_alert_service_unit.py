@@ -25,8 +25,8 @@ from ditto_application.processes.alerts import (
     Wave2SignalSummary,
     evaluate_upcoming_corporate_events_3d,
 )
-from ditto_application.providers_lake_v2 import AppLakeV2Provider
-from ditto_application.providers_process import AppProcessProvider
+from ditto_application.providers.lake import AppLakeProvider
+from ditto_application.providers.process import AppProcessProvider
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataStoreSettings
 from ditto_data.lake.cache import LakeHotCache
@@ -645,7 +645,7 @@ def test_upcoming_corporate_events_3d_evaluator_respects_trading_days_and_pit(
 def test_workstation_backup_di_wiring_triggers_p0_space_breaker_alert(
     tmp_path: Path,
 ) -> None:
-    """AppLakeV2Provider wires on_failure_alert so low-disk backup triggers P0 alert."""
+    """AppLakeProvider wires on_failure_alert so low-disk backup triggers P0 alert."""
 
     class _LowDisk(NamedTuple):
         total: int
@@ -682,7 +682,7 @@ def test_workstation_backup_di_wiring_triggers_p0_space_breaker_alert(
         ],
     )
     process_provider = AppProcessProvider()
-    lake_provider = AppLakeV2Provider()
+    lake_provider = AppLakeProvider()
     transport = process_provider.alert_channel_transport(manager)
     prefs_store = lake_provider.alert_preferences_store(ws_db)
     alert_service = lake_provider.tiered_alert_service(
@@ -726,14 +726,14 @@ def test_alert_evaluators_wave2_preopen_and_corporate_event_edge_cases(
         summarize_wave2_signals,
     )
     from ditto_platform.foundation.db import SQLitePool
-    from ditto_strategy.spec_v3.store import (
-        EodSignalItemV3,
-        EodSignalPackageV3,
-        SQLiteEodSignalV3Store,
+    from ditto_strategy.specs.store import (
+        EodSignalItem,
+        EodSignalPackage,
+        SQLiteEodSignalStore,
     )
 
     pool = SQLitePool(str(tmp_path / "alerts.sqlite"))
-    sig_store = SQLiteEodSignalV3Store(pool)
+    sig_store = SQLiteEodSignalStore(pool)
     sig_store.init_schema()
     journal = SqliteAccountEventJournal(SQLiteClient(pool))
     ref_store = ReferenceStore(tmp_path / "state")
@@ -752,7 +752,7 @@ def test_alert_evaluators_wave2_preopen_and_corporate_event_edge_cases(
             is None
         )
         sig_store.save_package(
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id="pkg-w2",
                 strategy_id="strat-1",
                 strategy_version=1,
@@ -762,7 +762,7 @@ def test_alert_evaluators_wave2_preopen_and_corporate_event_edge_cases(
                 spec_hash="h1",
                 created_at=datetime(2026, 6, 11, 16, 0, tzinfo=UTC),
                 items=(
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="s1",
                         instrument_id=1001,
                         ts_code="600519.SH",
@@ -774,7 +774,7 @@ def test_alert_evaluators_wave2_preopen_and_corporate_event_edge_cases(
                         reference_price=1500.0,
                         is_one_word_limit=True,
                     ),
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="s2",
                         instrument_id=1002,
                         ts_code="000001.SZ",
@@ -791,7 +791,7 @@ def test_alert_evaluators_wave2_preopen_and_corporate_event_edge_cases(
         )
         # Second package targets another trade_date (skipped by preopen check)
         sig_store.save_package(
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id="pkg-other",
                 strategy_id="strat-2",
                 strategy_version=1,

@@ -22,6 +22,7 @@ from decimal import Decimal
 from hashlib import sha256
 
 import orjson
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_portfolio.account_ledger import (
     AccountEvent,
     AccountEventJournalPort,
@@ -39,7 +40,6 @@ from ditto_portfolio.history_window_comparison import (
 )
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.account_ledger import LedgerRevision
 from ditto_application.queries.history_valuation import (
     VALUATION_POLICY_VERSION,

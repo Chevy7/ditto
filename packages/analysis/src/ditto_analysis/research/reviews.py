@@ -6,7 +6,7 @@ import hashlib
 import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import cast
+from typing import Protocol, cast
 
 import orjson
 
@@ -201,3 +201,13 @@ class AccountPeriodReview:
     def review_id(self) -> str:
         """Return the stable content-addressed Account Period Review identity."""
         return f"account-review:sha256:{self.content_hash}"
+
+
+class AccountPeriodReviewStorePort(Protocol):
+    """Port for reading and persisting content-addressed account period reviews."""
+
+    def save(self, value: AccountPeriodReview, /) -> AccountPeriodReview: ...
+
+    def get(self, review_id: str) -> AccountPeriodReview | None: ...
+
+    def list_recent(self, *, limit: int = 20) -> tuple[AccountPeriodReview, ...]: ...

@@ -1,4 +1,4 @@
-"""SQLite integration tests for StrategySpecV3 atomic governance & Screener v2."""
+"""SQLite integration tests for StrategySpec atomic governance & Screener v2."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 from ditto_platform.foundation import SQLitePool
-from ditto_strategy.spec_v3.lifecycle import StrategyLifecycleError
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.lifecycle import StrategyLifecycleError
+from ditto_strategy.specs.models import (
     AllocationRebalanceBlock,
     AlphaFactorTerm,
     AlphaRankingBlock,
@@ -16,25 +16,25 @@ from ditto_strategy.spec_v3.models import (
     RegimeExitBlock,
     ScreenerFilterRule,
     StrategyDraftPatch,
-    StrategySpecV3,
+    StrategySpec,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.screener import (
+from ditto_strategy.specs.screener import (
     ScreenerCandidate,
     ScreenerRunSnapshot,
     ScreenerSpec,
     _build_run_id,
 )
-from ditto_strategy.spec_v3.store import (
-    SQLiteScreenerV2Store,
-    SQLiteStrategySpecV3Store,
+from ditto_strategy.specs.store import (
+    SQLiteScreenerStore,
+    SQLiteStrategySpecStore,
 )
 
 _NOW = datetime(2026, 12, 13, 16, 0, tzinfo=UTC)
 
 
-def _draft_spec(strategy_id: str = "strat-gov-1") -> StrategySpecV3:
-    return StrategySpecV3(
+def _draft_spec(strategy_id: str = "strat-gov-1") -> StrategySpec:
+    return StrategySpec(
         strategy_id=strategy_id,
         version=1,
         name="Governance Test",
@@ -68,7 +68,7 @@ def test_strategy_v3_store_prevents_zombie_actives_and_stale_draft_overwrite(
     """Activating v2 archives v1; archiving kills all actives; stale update fails."""
     pool = SQLitePool(str(tmp_path / "strategy_v3.sqlite"))
     try:
-        store = SQLiteStrategySpecV3Store(pool)
+        store = SQLiteStrategySpecStore(pool)
         store.init_schema()
         v1_draft = _draft_spec("s1")
         store.create_draft(v1_draft)
@@ -125,7 +125,7 @@ def test_screener_v2_store_saves_pre_open_and_post_close_same_day(
     """Saving PRE_OPEN then POST_CLOSE on the same date never collides on run_id."""
     pool = SQLitePool(str(tmp_path / "screener_v2.sqlite"))
     try:
-        store = SQLiteScreenerV2Store(pool)
+        store = SQLiteScreenerStore(pool)
         store.init_schema()
         spec = ScreenerSpec(
             screener_id="scr-phases",

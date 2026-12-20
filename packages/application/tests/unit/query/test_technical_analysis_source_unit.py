@@ -9,11 +9,11 @@ from unittest.mock import MagicMock
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.technical_analysis_source import (
     PublishedTechnicalAnalysisSource,
 )
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_kernel.identity import InstrumentId
 from packages.application.tests.lake_v2_test_support import (
     build_lake_fixture,

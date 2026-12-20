@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass
 import numpy as np
 import orjson
 from ditto_application.processes.risk.projection_types import (
-    DailyDecisionV3Projection,
+    DailyDecisionProjection,
     FactorRiskSection,
     PortfolioConstructionSection,
     ProvenanceSection,
@@ -199,7 +199,7 @@ def run_v3_query_benchmark(*, iterations: int = 100) -> SloMeasurement:
     samples: list[float] = []
     for _ in range(iterations):
         started = time.perf_counter()
-        projection = DailyDecisionV3Projection(
+        projection = DailyDecisionProjection(
             portfolio_construction=PortfolioConstructionSection(
                 status="optimal",
                 policy_digest="benchmark-policy",

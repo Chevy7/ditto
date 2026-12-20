@@ -6,10 +6,10 @@ from datetime import date
 
 import polars as pl
 from ditto_data.services.capital_store import CapitalStore
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries._maturity_gate import assert_query_datasets_allowed
 from ditto_application.queries.pledge_history import read_pledge_history
 

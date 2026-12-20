@@ -11,17 +11,17 @@ from unittest.mock import MagicMock
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppCommandError, AppQueryError
-from ditto_application.lake_market import LakeMarketReader
-from ditto_application.mutation_idempotency import build_mutation_idempotency
 from ditto_application.processes.research.create_factor_evaluation_run import (
     CreateFactorEvaluationRun,
     CreateFactorEvaluationRunRequest,
 )
 from ditto_application.queries.evaluation import FactorEvaluationFacade
+from ditto_application.runtime.mutation_idempotency import build_mutation_idempotency
 from ditto_data.catalog.lake_catalog_store import (
     DatasetWatermarkRow,
     LakeCatalogStore,
 )
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_features.evaluation.input_identity import FactorEvaluationInput
 from ditto_features.evaluation.sample import (
     FactorEvaluationSample,

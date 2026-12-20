@@ -19,6 +19,7 @@ from ditto_kernel.reference import ReferenceReaderPort
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.holder_trade import classify_holder_trade_stage
 from ditto_data.lake.layout import LakeDatasetSpec, get_lake_dataset_spec
 from ditto_data.lake.schemas import empty_lake_frame, get_lake_schema
 
@@ -720,6 +721,10 @@ class LakeQueryService:
             .otherwise(pl.col("effective_to"))
             .alias("effective_to")
         )
+
+    def classify_holder_trade_stage(self, frame: pl.DataFrame) -> pl.DataFrame:
+        """Classify ``corp_insider_trade_events`` rows into plan/plan_summary/actual."""
+        return classify_holder_trade_stage(frame)
 
     def _apply_us_fred_alfred_visibility(
         self,

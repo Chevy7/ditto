@@ -76,6 +76,7 @@ def test_fresh_runtime_can_enter_and_exit_the_real_app_lifespan(
     monkeypatch.setenv("DITTO_STATE_ROOT", str(data_root))
     monkeypatch.setenv("TUSHARE_TOKEN", "fresh-bootstrap-test-token")
 
+    from ditto_application.config.backup_spec import ditto_backup_layout
     from ditto_apps.main import lifespan
     from ditto_apps.registry.container import make_async_app_container
     from ditto_platform.foundation import reset_for_testing
@@ -87,7 +88,7 @@ def test_fresh_runtime_can_enter_and_exit_the_real_app_lifespan(
     from fastapi import FastAPI
 
     backup_svc = WorkstationBackupService(
-        data_root,
+        ditto_backup_layout(data_root),
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
     ref_backup = backup_svc.backup(profile="core", dbs=("reference",))

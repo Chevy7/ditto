@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ditto_strategy.runs.models import StrategyRunRecord
-from ditto_strategy.storage.sqlite.services.strategy_run_service import (
+from ditto_strategy.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
 

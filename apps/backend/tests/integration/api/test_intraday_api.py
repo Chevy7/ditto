@@ -15,6 +15,9 @@ from ditto_application.commands.account_ledger import (
     CreateAccountHandler,
     ManualAccountCommandHandler,
 )
+from ditto_application.config.backup_spec import (
+    ditto_backup_layout,
+)
 from ditto_application.processes.intraday_cache_maintenance import (
     PruneIntradayCacheHandler,
 )
@@ -549,7 +552,7 @@ def _build_test_harness(
 
         @provide
         def provide_backup(self) -> WorkstationBackupService:
-            return WorkstationBackupService(state_root)
+            return WorkstationBackupService(ditto_backup_layout(state_root))
 
         @provide
         def provide_create_acct(self) -> CreateAccountHandler:

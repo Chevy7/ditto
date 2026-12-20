@@ -30,12 +30,36 @@ from ditto_data.reference.store import ReferenceStore
 from ditto_platform.foundation.db.sqlite_pool import SQLitePool
 from ditto_platform.foundation.storage.sqlite_backup import backup_database
 from ditto_platform.foundation.storage.workstation_backup import (
-    DEFAULT_CORE_DBS,
     WorkstationBackupError,
+    WorkstationBackupLayout,
     WorkstationBackupService,
+    WorkstationBackupSpec,
 )
 
 _CST = ZoneInfo("Asia/Shanghai")
+
+_LOCAL_BACKUP_SPEC = WorkstationBackupSpec(
+    all_dbs=("workstation", "reference", "lake_catalog"),
+    default_core_dbs=("workstation", "reference"),
+    db_relative_paths={
+        "workstation": Path("workstation/workstation.sqlite"),
+        "reference": Path("reference/reference.sqlite"),
+        "lake_catalog": Path("catalog/lake_catalog.sqlite"),
+    },
+    attachments_relpath=Path("workstation/attachments"),
+    artifacts_relpath=Path("strategy-artifacts"),
+    artifacts_member_prefix="strategy-artifacts",
+    backup_dir_relpath=Path("backups/workstation"),
+    server_lock_relpath=Path("runtime/.server.lock"),
+    archive_prefix="ditto",
+    env_enabled_dbs="DITTO_BACKUP_ENABLED_DBS",
+    env_max_dir_bytes="DITTO_BACKUP_MAX_DIR_BYTES",
+    env_min_free_bytes="DITTO_BACKUP_MIN_FREE_BYTES",
+)
+
+
+def _backup_layout(root: Path) -> WorkstationBackupLayout:
+    return WorkstationBackupLayout(state_root=root, spec=_LOCAL_BACKUP_SPEC)
 
 
 class _FakeUsage(NamedTuple):
@@ -326,7 +350,7 @@ def test_workstation_backup_core_defaults_to_the_ledger_and_requires_trading(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert DEFAULT_CORE_DBS == ("workstation", "reference")
+    assert _LOCAL_BACKUP_SPEC.default_core_dbs == ("workstation", "reference")
     monkeypatch.delenv("DITTO_BACKUP_ENABLED_DBS", raising=False)
 
     # core backs up RPO=0 workstation + reference; lake_catalog is rebuildable.
@@ -338,7 +362,7 @@ def test_workstation_backup_core_defaults_to_the_ledger_and_requires_trading(
             conn.commit()
 
     svc = WorkstationBackupService(
-        tmp_path,
+        _backup_layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     receipt = svc.backup(profile="core")

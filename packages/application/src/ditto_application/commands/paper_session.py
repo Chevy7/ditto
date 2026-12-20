@@ -17,16 +17,16 @@ from ditto_execution.paper.session import (
 )
 from ditto_portfolio.account_ledger import AccountEventJournalPort, AccountKind
 
-from ditto_application.exceptions import (
-    AppCommandError,
-    AppConflictError,
-    AppNotFoundError,
-)
-from ditto_application.paper_contracts import (
+from ditto_application.contracts.paper import (
     PaperReconciliationInfo,
     PaperSessionInfo,
     to_paper_reconciliation_info,
     to_paper_session_info,
+)
+from ditto_application.exceptions import (
+    AppCommandError,
+    AppConflictError,
+    AppNotFoundError,
 )
 from ditto_application.processes.execution.reconcile_paper_account import (
     ReconcilePaperAccount,

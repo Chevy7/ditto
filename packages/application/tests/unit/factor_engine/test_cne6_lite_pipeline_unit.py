@@ -8,20 +8,20 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 import pytest
-from ditto_application.factor_engine.panel_builder import FactorPanelBuilder
-from ditto_application.factor_engine.pipeline import (
-    FactorEvaluationRequest,
-    FactorLabService,
-    PreprocessConfig,
-    apply_factor_preprocessing,
-)
-from ditto_application.factor_engine.tradable_mask import TradableMaskConfig
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
+from ditto_features.panel.panel_builder import FactorPanelBuilder
+from ditto_features.panel.pipeline import (
+    FactorEvaluationRequest,
+    FactorLabService,
+    PreprocessConfig,
+    apply_factor_preprocessing,
+)
+from ditto_features.panel.tradable_mask import TradableMaskConfig
 from ditto_features.risk_estimation.cne6_lite import (
     CNE6_STYLE_COLUMNS,
     CNE6LiteConfig,

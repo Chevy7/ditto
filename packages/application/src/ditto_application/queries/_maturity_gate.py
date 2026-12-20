@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from ditto_application.catalog_maturity import blocked_catalog_datasets
+from ditto_application.contracts.catalog_maturity import blocked_catalog_datasets
 from ditto_application.exceptions import AppQueryError
 
 __all__ = ["assert_query_datasets_allowed"]

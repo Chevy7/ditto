@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from ditto_platform.foundation import SQLitePool
-from ditto_strategy.spec_v3 import (
+from ditto_strategy.specs import (
     SQLiteStrategyPortfolioStore,
     StrategyPortfolio,
     StrategyPortfolioError,

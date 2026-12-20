@@ -18,6 +18,7 @@ from ditto_platform.foundation import (
     InitScope,
 )
 
+from ditto_apps.errors import AppsError
 from ditto_apps.registry.infra.config import (
     data_root_init_directories_from_data_store,
 )
@@ -27,7 +28,7 @@ from ditto_apps.registry.infra.init_providers import (
 )
 
 
-class FreshRuntimeNotEmptyError(ValueError):
+class FreshRuntimeNotEmptyError(AppsError):
     """Raised when greenfield creation would touch pre-existing content."""
 
 

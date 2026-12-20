@@ -16,12 +16,11 @@ from ditto_data.catalog.lake_catalog_store import (
     LakeCatalogStore,
 )
 from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
+from ditto_data.ingestion.waves import WAVE_DEFINITIONS
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.reference.store import ReferenceStore
 from ditto_kernel.query_clock import QueryClock
-
-from ditto_application.data_lake_waves import WAVE_DEFINITIONS
 
 __all__ = [
     "BUSINESS_USE_REQUIREMENTS",

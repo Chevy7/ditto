@@ -10,6 +10,10 @@ from typing import cast
 
 import polars as pl
 import pytest
+from ditto_application.contracts.review_cockpit import (
+    AppTagExpectancyRow,
+    IntradayTcaLoaderPort,
+)
 from ditto_application.exceptions import AppCommandError, AppNotFoundError
 from ditto_application.processes.markets.calendar_workspace import (
     CreateCalendarCustomEventCommand,
@@ -44,10 +48,6 @@ from ditto_application.queries.review_markdown_export import (
     _fmt_cny,
     render_periodic_review_markdown,
 )
-from ditto_application.review_cockpit_contracts import (
-    AppTagExpectancyRow,
-    IntradayTcaLoaderPort,
-)
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
@@ -74,9 +74,9 @@ from ditto_portfolio.account_ledger import (
     AccountKind,
     create_account_event,
 )
-from ditto_strategy.spec_v3.store import (
-    SQLiteEodSignalV3Store,
-    SQLiteScreenerV2Store,
+from ditto_strategy.specs.store import (
+    SQLiteEodSignalStore,
+    SQLiteScreenerStore,
 )
 
 NOW = datetime(2026, 12, 16, 8, 0, tzinfo=UTC)
@@ -459,9 +459,9 @@ def test_market_and_calendar_workspace_service_edge_and_lake_event_branches(
     market_store = SqliteMarketWorkspaceStore(t_client, ensure_schema=False)
 
     meta_pool = SQLitePool(str(tmp_path / "meta.sqlite"))
-    screener_store = SQLiteScreenerV2Store(meta_pool)
+    screener_store = SQLiteScreenerStore(meta_pool)
     screener_store.init_schema()
-    signal_store = SQLiteEodSignalV3Store(meta_pool)
+    signal_store = SQLiteEodSignalStore(meta_pool)
     signal_store.init_schema()
 
     control = ReferenceStore(tmp_path / "state")

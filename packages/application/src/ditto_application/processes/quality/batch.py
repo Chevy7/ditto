@@ -6,11 +6,11 @@ from datetime import date
 
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput
 from ditto_data.quality.quality_types import DQIssue
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_platform.foundation import logger
 from ditto_platform.services import AlertManager, NotificationLevel
 
 from ditto_application.exceptions import AppProcessError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.quality.batch_policy import (
     DEFAULT_QUALITY_DATASETS,
     quality_asset_class,

@@ -2,7 +2,7 @@
 -> Unified 3-Account Ledger (Model/Paper/Manual) -> Review Cockpit -> Portfolio Risk v2.
 
 Runs the real production FastAPI app over isolated Data Layer v2 Parquet partitions,
-Tier 2 SQLite control store, SQLite StrategySpecV3/ScreenerV2/EodSignalV3/NextDayPlan
+Tier 2 SQLite control store, SQLite StrategySpec/ScreenerV2/EodSignalV3/NextDayPlan
 stores, and SQLite Paper/Manual event journals (zero mocks).
 """
 
@@ -53,27 +53,27 @@ from ditto_portfolio.account_ledger import (
     AccountKind,
     create_account_event,
 )
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.models import (
     AllocationRebalanceBlock,
     AlphaFactorTerm,
     AlphaRankingBlock,
     ExecutionAssumptionsBlock,
     RegimeExitBlock,
     ScreenerFilterRule,
-    StrategySpecV3,
+    StrategySpec,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.screener import (
+from ditto_strategy.specs.screener import (
     ScreenerCandidate,
     ScreenerRunSnapshot,
     ScreenerSpec,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalItemV3,
-    EodSignalPackageV3,
-    SQLiteEodSignalV3Store,
-    SQLiteScreenerV2Store,
-    SQLiteStrategySpecV3Store,
+from ditto_strategy.specs.store import (
+    EodSignalItem,
+    EodSignalPackage,
+    SQLiteEodSignalStore,
+    SQLiteScreenerStore,
+    SQLiteStrategySpecStore,
 )
 
 from tests.system.fixtures.intraday_stub_provider import (
@@ -445,17 +445,17 @@ def _seed_strategies_screeners_and_signals(
     pool = SQLitePool(str(workstation_db))
     client = SQLiteClient(pool)
     try:
-        strategy_store = SQLiteStrategySpecV3Store(pool)
+        strategy_store = SQLiteStrategySpecStore(pool)
         strategy_store.init_schema()
-        screener_store = SQLiteScreenerV2Store(pool)
+        screener_store = SQLiteScreenerStore(pool)
         screener_store.init_schema()
-        signal_store = SQLiteEodSignalV3Store(pool)
+        signal_store = SQLiteEodSignalStore(pool)
         signal_store.init_schema()
         plan_store = SQLiteNextDayPlanStore(client)
         plan_store.init_schema()
 
         created_ts = datetime(2026, 5, 25, 8, 0, tzinfo=UTC)
-        live_spec = StrategySpecV3(
+        live_spec = StrategySpec(
             strategy_id="strat-v3-live",
             version=1,
             name="A股动量精选 Live",
@@ -496,7 +496,7 @@ def _seed_strategies_screeners_and_signals(
         )
         strategy_store.save(live_spec)
 
-        draft_spec = StrategySpecV3(
+        draft_spec = StrategySpec(
             strategy_id="strat-v3-draft",
             version=1,
             name="趋势反转观察 Draft",
@@ -736,7 +736,7 @@ def _seed_strategies_screeners_and_signals(
 
         # Wave 2 EOD signals for D_START (waterfall) and D_END (Signals Workbench)
         signal_store.save_package(
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id="pkg-strat-v3-live-2026-06-01",
                 strategy_id="strat-v3-live",
                 strategy_version=1,
@@ -746,7 +746,7 @@ def _seed_strategies_screeners_and_signals(
                 spec_hash=live_spec.spec_hash,
                 created_at=datetime(2026, 6, 1, 15, 30, tzinfo=UTC),
                 items=(
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-2026-06-01-100001",
                         instrument_id=PINGAN_ID,
                         ts_code="000001.SZ",
@@ -758,7 +758,7 @@ def _seed_strategies_screeners_and_signals(
                         reference_price=10.00,
                         industry="银行",
                     ),
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-2026-06-01-100004",
                         instrument_id=VETO_ID,
                         ts_code="600036.SH",
@@ -774,7 +774,7 @@ def _seed_strategies_screeners_and_signals(
             )
         )
         signal_store.save_package(
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id="pkg-strat-v3-live-2026-06-05",
                 strategy_id="strat-v3-live",
                 strategy_version=1,
@@ -784,7 +784,7 @@ def _seed_strategies_screeners_and_signals(
                 spec_hash=live_spec.spec_hash,
                 created_at=datetime(2026, 6, 5, 15, 30, tzinfo=UTC),
                 items=(
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-2026-06-05-100001",
                         instrument_id=PINGAN_ID,
                         ts_code="000001.SZ",
@@ -796,7 +796,7 @@ def _seed_strategies_screeners_and_signals(
                         reference_price=12.00,
                         industry="银行",
                     ),
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-2026-06-05-100003",
                         instrument_id=STAR_ID,
                         ts_code="688001.SH",

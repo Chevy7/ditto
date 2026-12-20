@@ -25,10 +25,10 @@ from ditto_platform.foundation import (
     SQLitePool,
     SystemSettings,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalItemV3,
-    EodSignalPackageV3,
-    SQLiteEodSignalV3Store,
+from ditto_strategy.specs.store import (
+    EodSignalItem,
+    EodSignalPackage,
+    SQLiteEodSignalStore,
 )
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -316,10 +316,10 @@ def _seed_n1b_accounts_strategy_and_signals(
 
     pool = SQLitePool(str(state_root / "workstation" / "workstation.sqlite"))
     try:
-        sig_store = SQLiteEodSignalV3Store(pool)
+        sig_store = SQLiteEodSignalStore(pool)
         sig_store.init_schema()
         sig_store.save_package(
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id="pkg-n1b-1",
                 strategy_id="strat-n1b",
                 strategy_version=1,
@@ -329,7 +329,7 @@ def _seed_n1b_accounts_strategy_and_signals(
                 spec_hash="strategy-spec-v3:sha256:" + "c" * 64,
                 created_at=_NOW,
                 items=(
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-1",
                         instrument_id=1,
                         ts_code="600001.SH",
@@ -344,7 +344,7 @@ def _seed_n1b_accounts_strategy_and_signals(
             )
         )
         sig_store.save_package(
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id="pkg-n1b-2",
                 strategy_id="strat-n1b",
                 strategy_version=1,
@@ -354,7 +354,7 @@ def _seed_n1b_accounts_strategy_and_signals(
                 spec_hash="strategy-spec-v3:sha256:" + "c" * 64,
                 created_at=_NOW,
                 items=(
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-2",
                         instrument_id=2,
                         ts_code="600002.SH",

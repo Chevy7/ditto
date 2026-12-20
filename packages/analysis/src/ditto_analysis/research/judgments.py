@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import cast
+from typing import Protocol, cast
 
 import orjson
 
@@ -179,3 +179,13 @@ class ResearchJudgment:
     def judgment_id(self) -> str:
         """Return the stable content-addressed Research Judgment identity."""
         return f"research-judgment:sha256:{self.content_hash}"
+
+
+class ResearchJudgmentStorePort(Protocol):
+    """Port for reading and persisting content-addressed research judgments."""
+
+    def save(self, value: ResearchJudgment, /) -> ResearchJudgment: ...
+
+    def get(self, judgment_id: str) -> ResearchJudgment | None: ...
+
+    def list_recent(self, *, limit: int = 20) -> tuple[ResearchJudgment, ...]: ...

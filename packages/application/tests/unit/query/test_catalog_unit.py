@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.catalog import CatalogQueryFacade
 from ditto_data.catalog import (
     DataAssetRef,
@@ -23,6 +22,7 @@ from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market import LakeMarketReader
 
 
 def _entry(

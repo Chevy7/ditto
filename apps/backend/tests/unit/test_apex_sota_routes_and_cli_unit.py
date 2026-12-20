@@ -33,13 +33,16 @@ from ditto_apps.api.routes.factor_lab_routes import (
     register_external_signal,
     upsert_custom_factor,
 )
-from ditto_apps.api.routes.screener_v2_routes import delete_watched_screener
+from ditto_apps.api.routes.screener_routes import delete_watched_screener
 from ditto_apps.api.routes.signal_plans import delete_signal_plan
 from ditto_apps.api.routes.strategy_portfolios import (
     simulate_strategy_portfolio_joint_cash,
 )
 from ditto_apps.api.routes.strategy_v3_routes import delete_draft_strategy_v3
-from ditto_apps.api.routes.system_v2 import action_start_bootstrap, get_bootstrap_status
+from ditto_apps.api.routes.system_ops import (
+    action_start_bootstrap,
+    get_bootstrap_status,
+)
 from ditto_apps.cli.commands.setup import (
     TUSHARE_TIER_MATRIX,
     probe_tushare_points,
@@ -59,7 +62,7 @@ from ditto_apps.models.factor_lab import (
     ExternalAlphaSignalRegisterRequestBody,
 )
 from ditto_apps.models.strategy_portfolios import SimulateJointCashBody
-from ditto_apps.models.system_v2 import BootstrapActionRequest
+from ditto_apps.models.system_ops import BootstrapActionRequest
 from ditto_apps.registry.infra.config import (
     ConfigProvider,
     read_local_tushare_env_token,
@@ -576,7 +579,7 @@ async def test_setup_tier_matrix_tushare_env_load_and_shanghai_bootstrap_default
         error_message=None,
         datasets=(),
     )
-    with patch("ditto_apps.api.routes.system_v2.datetime", _FrozenDatetime):
+    with patch("ditto_apps.api.routes.system_ops.datetime", _FrozenDatetime):
         await _unwrap(action_start_bootstrap)(
             body=BootstrapActionRequest(start_date=date(2023, 1, 1), end_date=None),
             actions=sys_actions,

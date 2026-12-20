@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import polars as pl
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 
 __all__ = ["read_financial_history"]
 

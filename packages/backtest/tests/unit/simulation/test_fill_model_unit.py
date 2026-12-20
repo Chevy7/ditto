@@ -11,6 +11,7 @@ from ditto_backtest.simulation.fill import (
 from ditto_execution.fills import Filled, FillOutcome, NoFill
 from ditto_execution.orders.ids import ClientOrderId
 from ditto_execution.orders.model import Order
+from ditto_execution.reality.ordinary_equity import ExecutionInputConflict
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.order import OrderSide, OrderType
 from ditto_kernel.trading import InstrumentDefinition, MarketSnapshot, TradingRuleSet
@@ -660,7 +661,7 @@ def test_ordinary_stock_ipo_phase_drives_fill_then_limit_rejection(
     )
     assert isinstance(rejected, NoFill)
     assert rejected.reason == "limit_up_no_buy"
-    with pytest.raises(ValueError, match="disagrees with dated rule"):
+    with pytest.raises(ExecutionInputConflict, match="disagrees with dated rule"):
         ordinary_execution_fields(
             {
                 "trade_date": days[5],

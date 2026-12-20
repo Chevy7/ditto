@@ -7,11 +7,6 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from ditto_application.factor_engine.panel_builder import (
-    FactorPanelBuilder,
-    PanelBuildRequest,
-)
-from ditto_application.factor_engine.schema_dictionary import build_schema_dictionary
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.contracts import (
@@ -30,6 +25,11 @@ from ditto_features.derived_types import (
     MaterializationProfile,
 )
 from ditto_features.expression.compiler import ExpressionCompiler
+from ditto_features.panel.panel_builder import (
+    FactorPanelBuilder,
+    PanelBuildRequest,
+)
+from ditto_features.panel.schema_dictionary import build_schema_dictionary
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 
@@ -315,13 +315,13 @@ def test_screener_filter_rules_and_runner_accept_legacy_dsl_aliases() -> None:
     from datetime import UTC, datetime
 
     from ditto_features.expression.aliases import normalize_dsl_column_name
-    from ditto_strategy.spec_v3.models import (
+    from ditto_strategy.specs.models import (
         AlphaFactorTerm,
         AlphaRankingBlock,
         ScreenerFilterRule,
         UniverseMaskBlock,
     )
-    from ditto_strategy.spec_v3.screener import (
+    from ditto_strategy.specs.screener import (
         ScreenerBlockRunner,
         ScreenerSpec,
         apply_filter_rules,
@@ -372,10 +372,10 @@ def test_fundamental_earnings_and_etf_nav_retain_and_filter_canonical_ticker(
     tmp_path: Path,
 ) -> None:
     """FundamentalQueryFacade & read_etf_nav filter/project canonical ``ticker``."""
-    from ditto_application.lake_market import LakeMarketReader
     from ditto_application.queries.etf_nav import read_etf_nav
     from ditto_application.queries.fundamental import FundamentalQueryFacade
     from ditto_data.services.fundamental_store import FundamentalStore
+    from ditto_data.services.lake_market import LakeMarketReader
 
     ref_store, cat_store, writer, query = _setup_pit_env(tmp_path)
     ref_store.upsert_instruments(

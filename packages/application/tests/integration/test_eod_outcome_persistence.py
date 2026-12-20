@@ -14,7 +14,7 @@ from ditto_application.processes.execution.eod_coordinator import (
 from ditto_application.processes.execution.signal_package_models import SignalPackage
 from ditto_platform.foundation import SQLitePool
 from ditto_strategy.runs.models import StrategyRunRecord
-from ditto_strategy.storage.sqlite.services.strategy_run_service import (
+from ditto_strategy.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
 from ditto_strategy.storage.sqlite.strategy_run_store import (

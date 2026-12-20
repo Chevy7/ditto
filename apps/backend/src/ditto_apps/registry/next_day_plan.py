@@ -8,23 +8,23 @@ from typing import cast
 from dishka import Provider, Scope, provide
 from ditto_analysis.research.plans import (
     NextDayPlan,
+    NextDayPlanStorePort,
     PlanCandidateNote,
     PlanScreenerSource,
 )
-from ditto_analysis.storage.sqlite.research import SQLiteNextDayPlanStore
-from ditto_application.account_review_contracts import AccountPeriodReviewReader
-from ditto_application.next_day_plan_contracts import (
+from ditto_application.contracts.account_review import AccountPeriodReviewReader
+from ditto_application.contracts.next_day_plan import (
     NextDayPlanFactory,
     NextDayPlanMaterial,
     NextDayPlanReader,
     NextDayPlanRecorder,
     NextDayPlanView,
 )
+from ditto_application.contracts.research_judgment import ResearchJudgmentReader
 from ditto_application.processes.markets.record_next_day_plan import (
     RecordNextDayPlan,
 )
 from ditto_application.queries.next_day_plans import NextDayPlanQueryService
-from ditto_application.research_judgment_contracts import ResearchJudgmentReader
 from ditto_kernel.identity import InstrumentId
 
 __all__ = [
@@ -80,7 +80,7 @@ class AnalysisNextDayPlanFactory:
 class AnalysisNextDayPlanStoreAdapter:
     """Bind the Analysis store to the application-owned persistence ports."""
 
-    def __init__(self, store: SQLiteNextDayPlanStore) -> None:
+    def __init__(self, store: NextDayPlanStorePort) -> None:
         self._store = store
 
     def save(self, plan: NextDayPlanView) -> NextDayPlanView:
@@ -114,13 +114,13 @@ class NextDayPlanCompositionProvider(Provider):
 
     @provide
     def next_day_plan_recorder(
-        self, store: SQLiteNextDayPlanStore
+        self, store: NextDayPlanStorePort
     ) -> NextDayPlanRecorder:
         """Bind append-only persistence to the application write port."""
         return AnalysisNextDayPlanStoreAdapter(store)
 
     @provide
-    def next_day_plan_reader(self, store: SQLiteNextDayPlanStore) -> NextDayPlanReader:
+    def next_day_plan_reader(self, store: NextDayPlanStorePort) -> NextDayPlanReader:
         """Bind exact plan reads to the application read port."""
         return AnalysisNextDayPlanStoreAdapter(store)
 

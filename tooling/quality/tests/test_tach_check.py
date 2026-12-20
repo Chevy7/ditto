@@ -263,6 +263,18 @@ def test_probe_rejects_intraday_isolation_violations_including_type_checking(
         for m in real_cfg["modules"]
         if "path" in m
     }
+    vis_by_path: dict[str, list[str]] = {
+        str(m["path"]): [str(v) for v in m.get("visibility", ())]
+        for m in real_cfg["modules"]
+        if "path" in m
+    }
+    for mod_path, vis in vis_by_path.items():
+        if ".storage.sqlite" in mod_path:
+            pkg_root = mod_path.split(".", 1)[0]
+            assert vis, f"{mod_path} must declare intra-package visibility in tach.toml"
+            assert all(v == pkg_root or v.startswith(f"{pkg_root}.") for v in vis), (
+                f"{mod_path} visibility leaks outside {pkg_root}: {vis}"
+            )
     intraday_modules = {
         "ditto_data.intraday_cache",
         "ditto_data.intraday_cache.protocols",
@@ -284,7 +296,7 @@ def test_probe_rejects_intraday_isolation_violations_including_type_checking(
             "ditto_backtest",
         }
     )
-    # Data intraday modules themselves must never depend on Tier-1 lake or Tier-2 state.
+    # Data intraday modules must never depend on Tier-1 lake or Tier-2 stores.
     for mod in (
         "ditto_data.intraday_cache",
         "ditto_data.intraday_cache.protocols",
@@ -296,10 +308,11 @@ def test_probe_rejects_intraday_isolation_violations_including_type_checking(
             & {
                 "ditto_data.lake",
                 "ditto_data.lake.query_service",
-                "ditto_data.state",
-                "ditto_data.state.control_store",
+                "ditto_data.reference",
+                "ditto_data.catalog",
+                "ditto_data.catalog.lake_catalog_store",
             }
-        ), f"{mod} must not depend on lake/state"
+        ), f"{mod} must not depend on lake/reference/catalog"
 
     forbidden_importers = (
         "ditto_backtest",
@@ -307,8 +320,9 @@ def test_probe_rejects_intraday_isolation_violations_including_type_checking(
         "ditto_strategy",
         "ditto_data.lake",
         "ditto_data.lake.query_service",
-        "ditto_data.state",
-        "ditto_data.state.control_store",
+        "ditto_data.reference",
+        "ditto_data.catalog",
+        "ditto_data.catalog.lake_catalog_store",
         "ditto_application.processes",
         "ditto_application.queries",
         "ditto_application",
@@ -421,3 +435,196 @@ def test_probe_rejects_intraday_isolation_violations_including_type_checking(
         )
         assert res.exit_code == 1, case
         assert any(d.code == "UndeclaredDependency" for d in res.diagnostics), case
+
+
+def test_probe_rejects_sqlite_storage_and_apps_bypass_violations(
+    tmp_path: Path,
+) -> None:
+    """Prove tach.toml locks private *.storage.sqlite.* and ditto_apps seams."""
+    import tomllib
+
+    real_cfg = tomllib.loads((REPO_ROOT / "tach.toml").read_text(encoding="utf-8"))
+    interfaces = real_cfg.get("interfaces", ())
+    assert interfaces, "tach.toml must declare explicit per-package [[interfaces]]"
+    for iface in interfaces:
+        from_list = [str(item) for item in iface.get("from", ())]
+        assert ".*" not in from_list, "global from = ['.*'] interface is forbidden"
+        if "visibility" not in iface:
+            leaked_sqlite = [mod for mod in from_list if ".storage.sqlite" in mod]
+            assert leaked_sqlite == [], (
+                f"private SQLite storage exposed publicly: {leaked_sqlite}"
+            )
+
+    deps_by_path: dict[str, set[str]] = {
+        str(m["path"]): {str(d) for d in m.get("depends_on", ())}
+        for m in real_cfg["modules"]
+        if "path" in m
+    }
+    vis_by_path: dict[str, list[str]] = {
+        str(m["path"]): [str(v) for v in m.get("visibility", ())]
+        for m in real_cfg["modules"]
+        if "path" in m
+    }
+    for mod_path, vis in vis_by_path.items():
+        if ".storage.sqlite" in mod_path:
+            pkg_root = mod_path.split(".", 1)[0]
+            assert vis, f"{mod_path} must declare intra-package visibility in tach.toml"
+            assert all(v == pkg_root or v.startswith(f"{pkg_root}.") for v in vis), (
+                f"{mod_path} visibility leaks outside {pkg_root}: {vis}"
+            )
+    lower_capability_prefixes = (
+        "ditto_data",
+        "ditto_features",
+        "ditto_strategy",
+        "ditto_backtest",
+        "ditto_portfolio",
+        "ditto_risk",
+        "ditto_execution",
+        "ditto_analysis",
+    )
+    for app_layer in (
+        "ditto_apps.api",
+        "ditto_apps.api.routes",
+        "ditto_apps.cli",
+        "ditto_apps.jobs",
+        "ditto_apps.models",
+    ):
+        assert app_layer in deps_by_path, f"missing module {app_layer} in tach.toml"
+        direct_lower = sorted(
+            dep
+            for dep in deps_by_path[app_layer]
+            if any(
+                dep == prefix or dep.startswith(f"{prefix}.")
+                for prefix in lower_capability_prefixes
+            )
+        )
+        assert direct_lower == [], (
+            f"{app_layer} must not bypass ditto_application to depend on {direct_lower}"
+        )
+
+    probe_toml = (
+        "exact = true\nignore_type_checking_imports = false\n"
+        'forbid_circular_dependencies = true\nroot_module = "ignore"\n'
+        'source_roots = ["packages/features/src","packages/data/src",'
+        '"packages/application/src","apps/backend/src"]\n'
+        '[rules]\nunused_ignore_directives = "error"\n'
+        'require_ignore_directive_reasons = "error"\n'
+        '[[modules]]\npath = "ditto_features"\ndepends_on = []\n'
+        '[[modules]]\npath = "ditto_features.storage.sqlite"\ndepends_on = []\n'
+        'visibility = ["ditto_features","ditto_features.di"]\n'
+        '[[modules]]\npath = "ditto_features.di"\n'
+        'depends_on = ["ditto_features","ditto_features.storage.sqlite"]\n'
+        '[[modules]]\npath = "ditto_data"\ndepends_on = []\n'
+        '[[modules]]\npath = "ditto_application"\n'
+        'depends_on = ["ditto_features","ditto_data"]\n'
+        '[[modules]]\npath = "ditto_apps.api.routes"\n'
+        'depends_on = ["ditto_application"]\n'
+        '[[modules]]\npath = "ditto_apps.cli"\n'
+        'depends_on = ["ditto_application"]\n'
+        '[[modules]]\npath = "ditto_apps.jobs"\n'
+        'depends_on = ["ditto_application"]\n'
+        '[[interfaces]]\nfrom = ["ditto_features","ditto_features.di"]\n'
+        'expose = ["^[A-Za-z][A-Za-z0-9_]*(\\\\.[A-Za-z][A-Za-z0-9_]*)*$"]\n'
+        '[[interfaces]]\nfrom = ["ditto_features","ditto_features.di",'
+        '"ditto_features.storage.sqlite"]\nexpose = [".*"]\n'
+        'visibility = ["ditto_features","ditto_features.di",'
+        '"ditto_features.storage.sqlite"]\n'
+        '[[interfaces]]\nfrom = ["ditto_data"]\n'
+        'expose = ["^[A-Za-z][A-Za-z0-9_]*(\\\\.[A-Za-z][A-Za-z0-9_]*)*$"]\n'
+        '[[interfaces]]\nfrom = ["ditto_application"]\n'
+        'expose = ["^[A-Za-z][A-Za-z0-9_]*(\\\\.[A-Za-z][A-Za-z0-9_]*)*$"]\n'
+    )
+    clean_files: dict[str, str] = {
+        "packages/features/src/ditto_features/__init__.py": "PORT = 1\n",
+        "packages/features/src/ditto_features/storage/sqlite/__init__.py": (
+            "SQLITE_STORE = 1\n"
+        ),
+        "packages/features/src/ditto_features/di/__init__.py": (
+            "from ditto_features import PORT\n"
+            "from ditto_features.storage.sqlite import SQLITE_STORE\n"
+            "WIRED = PORT + SQLITE_STORE\n"
+        ),
+        "packages/data/src/ditto_data/__init__.py": "LAKE = 1\n",
+        "packages/application/src/ditto_application/__init__.py": (
+            "from ditto_data import LAKE\nfrom ditto_features import PORT\n"
+            "APP = LAKE + PORT\n"
+        ),
+        "apps/backend/src/ditto_apps/api/routes/__init__.py": (
+            "from ditto_application import APP\nROUTE = APP\n"
+        ),
+        "apps/backend/src/ditto_apps/cli/__init__.py": (
+            "from ditto_application import APP\nCLI = APP\n"
+        ),
+        "apps/backend/src/ditto_apps/jobs/__init__.py": (
+            "from ditto_application import APP\nJOB = APP\n"
+        ),
+    }
+    assert (
+        run_tach_check(_seed(tmp_path / "g2c_clean", clean_files, probe_toml)).exit_code
+        == 0
+    )
+
+    tc_prefix = "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import "
+    # Probe 1: cross-package import of private *.storage.sqlite.* fails closed.
+    for mode, src in (
+        ("direct", "from ditto_features.storage.sqlite import SQLITE_STORE\n"),
+        ("type_checking", f"{tc_prefix}ditto_features.storage.sqlite\n"),
+    ):
+        res = run_tach_check(
+            _seed(
+                tmp_path / f"sqlite_leak_{mode}",
+                {
+                    **clean_files,
+                    "packages/application/src/ditto_application/leak.py": src,
+                },
+                probe_toml,
+            )
+        )
+        assert res.exit_code == 1, f"sqlite_leak_{mode}"
+        assert any(
+            d.code
+            in {"UndeclaredDependency", "InterfaceViolation", "VisibilityViolation"}
+            for d in res.diagnostics
+        ), f"sqlite_leak_{mode}: {res.diagnostics}"
+
+    # Probe 1b: adding sqlite to depends_on is still blocked by visibility.
+    declared_toml = probe_toml.replace(
+        'depends_on = ["ditto_features","ditto_data"]',
+        'depends_on = ["ditto_features","ditto_data","ditto_features.storage.sqlite"]',
+    )
+    res_vis = run_tach_check(
+        _seed(
+            tmp_path / "sqlite_visibility_violation",
+            {
+                **clean_files,
+                "packages/application/src/ditto_application/leak.py": (
+                    "from ditto_features.storage.sqlite import SQLITE_STORE\n"
+                ),
+            },
+            declared_toml,
+        )
+    )
+    assert res_vis.exit_code == 1
+    assert any(d.code == "VisibilityError" for d in res_vis.diagnostics), (
+        f"expected VisibilityError, got: {res_vis.diagnostics}"
+    )
+
+    # Probe 2: ditto_apps.{api.routes,cli,jobs} bypassing ditto_application fails.
+    for layer_tag, rel_path in (
+        ("routes", "apps/backend/src/ditto_apps/api/routes/bypass.py"),
+        ("cli", "apps/backend/src/ditto_apps/cli/bypass.py"),
+        ("jobs", "apps/backend/src/ditto_apps/jobs/bypass.py"),
+    ):
+        for target in ("ditto_features", "ditto_data"):
+            for mode, src in (
+                ("direct", f"import {target}\n"),
+                ("type_checking", f"{tc_prefix}{target}\n"),
+            ):
+                case = f"apps_bypass_{layer_tag}_{target}_{mode}"
+                res = run_tach_check(
+                    _seed(tmp_path / case, {**clean_files, rel_path: src}, probe_toml)
+                )
+                assert res.exit_code == 1, case
+                assert any(d.code == "UndeclaredDependency" for d in res.diagnostics), (
+                    case
+                )

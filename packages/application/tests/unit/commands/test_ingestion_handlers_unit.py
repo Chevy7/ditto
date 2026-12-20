@@ -4,7 +4,7 @@ from datetime import date
 from unittest.mock import create_autospec
 
 from ditto_application.commands.ingestion import IngestionCoordinatorLike
-from ditto_application.contracts import IngestDateCommand
+from ditto_application.contracts.core import IngestDateCommand
 from ditto_data.models.ingestion import IngestionResult
 
 

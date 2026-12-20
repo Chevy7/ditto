@@ -11,11 +11,11 @@ import polars as pl
 from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
 from ditto_analysis.storage.sqlite.research import SQLiteResearchJudgmentStore
-from ditto_application.factor_engine.combiner import FactorCombinerService
-from ditto_application.factor_engine.panel_builder import FactorPanelBuilder
-from ditto_application.factor_engine.pipeline import FactorLabService
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
+)
+from ditto_application.processes.research.factor_lab import (
+    FactorLabApplicationService,
 )
 from ditto_application.processes.research.record_research_judgment import (
     RecordResearchJudgment,
@@ -48,10 +48,13 @@ from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
+from ditto_features.panel.combiner import FactorCombinerService
+from ditto_features.panel.panel_builder import FactorPanelBuilder
+from ditto_features.panel.pipeline import FactorLabService
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 from ditto_strategy.storage.sqlite.strategy_artifact_store import (
@@ -293,6 +296,13 @@ def _build_test_app(
 
     class _Provider(Provider):
         scope = Scope.APP
+
+        @provide
+        def provide_factor_lab_app(self) -> FactorLabApplicationService:
+            return FactorLabApplicationService(
+                factor_lab=factor_lab,
+                factor_combiner=factor_combiner,
+            )
 
         @provide
         def provide_factor_lab(self) -> FactorLabService:

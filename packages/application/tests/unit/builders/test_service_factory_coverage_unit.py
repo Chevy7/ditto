@@ -10,18 +10,17 @@ from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
-from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders import service_factory as mod
 from ditto_application.builders.runtime_builder import StrategyRuntimeBuilder
 from ditto_application.builders.service_factory import (
     BacktestRuntimeBuilder,
     StrategyServiceFactory,
 )
-from ditto_application.exceptions import AppBuilderError, AppQueryError
-from ditto_application.processes.execution._lake_backtest_provider import (
-    LakeBacktestDataProvider,
-    ShareConversionsSourceMeta,
+from ditto_application.contracts.published_history import (
+    BacktestPublicationCoverage,
+    BacktestPublicationRequest,
 )
+from ditto_application.exceptions import AppBuilderError, AppQueryError
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
     BacktestServiceOptions,
@@ -34,9 +33,9 @@ from ditto_application.processes.execution.strategy_runtime import (
     PublishedStrategyRuntime,
 )
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
-from ditto_application.published_history import (
-    BacktestPublicationCoverage,
-    BacktestPublicationRequest,
+from ditto_backtest.lake_provider import (
+    LakeBacktestDataProvider,
+    ShareConversionsSourceMeta,
 )
 from ditto_backtest.result import (
     BacktestAccountStateSnapshot,
@@ -63,7 +62,8 @@ from ditto_strategy.models import (
     StrategyArtifactRecord,
     StrategySpecRecord,
 )
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.runs.artifact_evidence import ArtifactFileLayout
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 from packages.application.tests.lake_v2_test_support import (

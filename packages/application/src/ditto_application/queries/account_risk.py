@@ -9,7 +9,7 @@ machine reason, never a fabricated zero.
 
 Formula authority: annualized volatility (sample standard deviation of daily
 returns times ``sqrt(252)``) is delegated to
-:func:`ditto_backtest.statistics_returns.annualized_volatility`, the
+:func:`ditto_backtest.statistics.returns.annualized_volatility`, the
 existing authority for that rule — no second implementation is written here.
 Max drawdown with dates has no prior implementation anywhere (the backtest
 one returns magnitude and duration only), so this module owns it.  The
@@ -31,7 +31,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
-from ditto_backtest.statistics_returns import annualized_volatility
+from ditto_backtest.statistics.returns import annualized_volatility
 
 from ditto_application.queries.history_valuation import (
     HistoryPointView,

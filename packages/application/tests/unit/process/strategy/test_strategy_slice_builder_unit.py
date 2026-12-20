@@ -139,10 +139,10 @@ def test_daily_signal_records_lake_version_and_persists(tmp_path):
     )
     from ditto_platform.foundation import SQLitePool
     from ditto_strategy.alpha.pipeline import StrategyPipeline
-    from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+    from ditto_strategy.services.strategy_artifact_service import (
         StrategyArtifactService,
     )
-    from ditto_strategy.storage.sqlite.services.strategy_run_service import (
+    from ditto_strategy.services.strategy_run_service import (
         StrategyRunLifecycleStore,
     )
     from ditto_strategy.storage.sqlite.strategy_artifact_store import (
@@ -209,8 +209,8 @@ def test_suspended_marks_remain_visible_but_do_not_become_new_signals(tmp_path):
 
 @pytest.mark.pit
 def test_daily_strategy_prepares_the_compiled_factor_columns(tmp_path):
-    from ditto_application.factor_signal_spec import factor_value_column
     from ditto_application.processes.execution.factor_bridge import FactorBridge
+    from ditto_features.factor_signal_spec import factor_value_column
 
     builder, fx, runtime = _published(tmp_path)
     runtime.build_published_runtime.return_value = replace(

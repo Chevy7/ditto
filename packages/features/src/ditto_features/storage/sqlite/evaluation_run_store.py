@@ -6,7 +6,6 @@ import hashlib
 from collections.abc import Callable, Generator
 from contextlib import closing, contextmanager
 from datetime import datetime
-from typing import NamedTuple
 
 import orjson
 from ditto_platform.foundation import SQLiteClient
@@ -16,6 +15,7 @@ from ditto_features.evaluation.run_records import (
     FactorEvaluationRunRecord,
     record_payload_hash,
 )
+from ditto_features.evaluation.run_store_port import EvaluationRunFence
 
 __all__ = [
     "EvaluationRunFence",
@@ -95,13 +95,6 @@ SELECT request_hash, run_id
 FROM factor_evaluation_idempotency
 WHERE operation_id = ? AND key_hash = ?
 """
-
-
-class EvaluationRunFence(NamedTuple):
-    """Durable binding of one idempotency key to its first completed run."""
-
-    request_hash: str
-    run_id: str
 
 
 def _timestamp(value: datetime) -> str:

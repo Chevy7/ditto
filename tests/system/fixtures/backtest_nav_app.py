@@ -38,9 +38,6 @@ from ditto_application.processes.execution.backtest_audit import (
 from ditto_application.processes.execution.strategy_input import (
     write_backtest_artifacts,
 )
-from ditto_application.strategy_spec_deserialization import (
-    canonical_spec_hash_for_record,
-)
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.strategy import create_strategy_bundle
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
@@ -81,25 +78,28 @@ from ditto_strategy.alpha.builtins.scoring import ScoringMethod, ScoringStage
 from ditto_strategy.alpha.builtins.selection import SelectionStage
 from ditto_strategy.alpha.builtins.signal import SignalStage
 from ditto_strategy.alpha.pipeline import StrategyPipeline
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.alpha.spec_deserialization import (
+    canonical_spec_hash_for_record,
+)
+from ditto_strategy.services.strategy_artifact_service import (
+    StrategyArtifactService,
+)
+from ditto_strategy.services.strategy_catalog_service import (
+    StrategyCatalogService,
+)
+from ditto_strategy.services.strategy_run_service import (
+    StrategyRunLifecycleStore,
+)
+from ditto_strategy.specs.models import (
     AllocationRebalanceBlock,
     AlphaFactorTerm,
     AlphaRankingBlock,
     ExecutionAssumptionsBlock,
     RegimeExitBlock,
-    StrategySpecV3,
+    StrategySpec,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.store import SQLiteStrategySpecV3Store
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
-    StrategyArtifactService,
-)
-from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
-    StrategyCatalogService,
-)
-from ditto_strategy.storage.sqlite.services.strategy_run_service import (
-    StrategyRunLifecycleStore,
-)
+from ditto_strategy.specs.store import SQLiteStrategySpecStore
 
 if os.environ.get("DITTO_ENVIRONMENT") != "testing":
     raise RuntimeError("backtest nav fixture requires testing mode")
@@ -523,10 +523,10 @@ def _seed() -> None:
             version=1,
             updated_at="2026-11-09T00:00:00Z",
         )
-        v3_store = container.get(SQLiteStrategySpecV3Store)
+        v3_store = container.get(SQLiteStrategySpecStore)
         v3_now = datetime(2026, 11, 9, 0, 0, tzinfo=UTC)
         v3_store.save(
-            StrategySpecV3(
+            StrategySpec(
                 strategy_id="sys-fx-etf-rotation",
                 version=1,
                 name="ETF 轮动-判断验证入口",

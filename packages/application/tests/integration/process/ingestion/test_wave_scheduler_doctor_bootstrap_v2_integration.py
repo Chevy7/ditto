@@ -7,19 +7,12 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from ditto_application.data_lake_waves import WAVE_DEFINITIONS
+from ditto_application.config.backup_spec import (
+    ditto_backup_layout,
+)
 from ditto_application.exceptions import AppProcessError
-from ditto_application.processes.ingestion.bootstrap_v2 import (
-    BootstrapSources,
-    DataLakeBootstrapV2,
-)
-from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
-from ditto_application.processes.ingestion.system_v2_actions import (
-    SystemV2OperatorActions,
-)
-from ditto_application.processes.ingestion.wave_scheduler import (
-    DataLakeWaveScheduler,
-    WaveTaskPayload,
+from ditto_application.processes.ingestion.system_actions import (
+    SystemOperatorActions,
 )
 from ditto_application.queries.system_data_health import (
     DATASET_AFFECTED_USES,
@@ -30,17 +23,28 @@ from ditto_data.catalog.lake_catalog_store import (
     LakeCatalogStore,
     LakeCommitRecord,
 )
-from ditto_data.di.lake_v2 import LakeV2DataProvider
+from ditto_data.di.lake import LakeDataProvider
+from ditto_data.ingestion.bootstrap import (
+    BootstrapSources,
+    DataLakeBootstrap,
+)
+from ditto_data.ingestion.doctor import DataLakeDoctor
 from ditto_data.ingestion.guards import (
     EmptySuspectError,
     EmptySuspectRetryConfig,
     FuyaoEmergencyFallbackGuard,
     run_with_empty_suspect_retries,
 )
+from ditto_data.ingestion.wave_scheduler import (
+    DataLakeWaveScheduler,
+    WaveTaskPayload,
+)
+from ditto_data.ingestion.waves import WAVE_DEFINITIONS
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
+from ditto_kernel.exceptions import DataError
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupPolicy,
@@ -102,7 +106,7 @@ def test_wave_scheduler_isolates_failure_recovers_health_and_verifies_checksums(
     lake_root = tmp_path / "data" / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     backup = WorkstationBackupService(
-        tmp_path,
+        ditto_backup_layout(tmp_path),
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
 
@@ -282,7 +286,7 @@ def test_operator_actions_date_range_refetch_and_doctor_checksum_detection(
     writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
     backup = WorkstationBackupService(
-        tmp_path,
+        ditto_backup_layout(tmp_path),
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
     fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path)
@@ -300,13 +304,13 @@ def test_operator_actions_date_range_refetch_and_doctor_checksum_detection(
             ),
         },
     )
-    doctor = DataLakeDoctorV2(
+    doctor = DataLakeDoctor(
         lake_reader=reader,
         reference_store=ref_store,
         catalog_store=cat_store,
         backup_service=backup,
     )
-    actions = SystemV2OperatorActions(
+    actions = SystemOperatorActions(
         wave_scheduler=scheduler,
         doctor=doctor,
         backup_service=backup,
@@ -363,10 +367,10 @@ def test_bootstrap_v2_resumes_and_never_checkpoints_empty_partitions(
     writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     reader = LakePartitionReader(lake_root=lake_root)
     backup = WorkstationBackupService(
-        tmp_path,
+        ditto_backup_layout(tmp_path),
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
-    doctor = DataLakeDoctorV2(
+    doctor = DataLakeDoctor(
         lake_reader=reader,
         reference_store=ref_store,
         catalog_store=cat_store,
@@ -382,7 +386,7 @@ def test_bootstrap_v2_resumes_and_never_checkpoints_empty_partitions(
             return pl.DataFrame()
         return _sample_equity_daily(date(year, 6, 5))
 
-    bootstrap = DataLakeBootstrapV2(
+    bootstrap = DataLakeBootstrap(
         reference_store=ref_store,
         catalog_store=cat_store,
         lake_writer=writer,
@@ -428,12 +432,12 @@ def test_bootstrap_v2_resumes_and_never_checkpoints_empty_partitions(
 
 @pytest.mark.integration
 def test_di_provider_state_paths_match_cli_layout(tmp_path: Path) -> None:
-    """Dishka DI LakeV2DataProvider and AppLakeV2Provider align workstation layout."""
-    from ditto_application.providers_lake_v2 import AppLakeV2Provider
+    """Dishka DI LakeDataProvider and AppLakeProvider align workstation layout."""
+    from ditto_application.providers.lake import AppLakeProvider
     from ditto_data.config import DataStoreSettings
 
-    provider = LakeV2DataProvider()
-    app_provider = AppLakeV2Provider()
+    provider = LakeDataProvider()
+    app_provider = AppLakeProvider()
     data_root = tmp_path / "data_root"
     settings = DataStoreSettings(data_root=data_root)
     ref_store = provider.reference_store(settings)
@@ -467,13 +471,13 @@ def test_doctor_v2_fails_closed_when_latest_workstation_backup_receipt_failed(
     cat_store = LakeCatalogStore(tmp_path)
     reader = LakePartitionReader(lake_root=tmp_path / "data" / "lake")
     backup = WorkstationBackupService(
-        tmp_path,
+        ditto_backup_layout(tmp_path),
         disk_usage_fn=lambda _: _LowDisk(100 * 1024**3, 99 * 1024**3, 512 * 1024**2),
     )
     with pytest.raises(WorkstationBackupSpaceError):
         backup.backup(profile="core", dbs=("reference",))
 
-    doctor = DataLakeDoctorV2(
+    doctor = DataLakeDoctor(
         lake_reader=reader,
         reference_store=ref_store,
         catalog_store=cat_store,
@@ -500,9 +504,9 @@ def test_doctor_v2_reports_invalid_backup_for_corrupt_sqlite_and_missing_manifes
     ref_store = ReferenceStore(tmp_path / "state")
     cat_store = LakeCatalogStore(tmp_path / "state")
     reader = LakePartitionReader(lake_root=tmp_path / "data" / "lake")
-    backup = WorkstationBackupService(tmp_path)
+    backup = WorkstationBackupService(ditto_backup_layout(tmp_path))
     backup.backup_dir.mkdir(parents=True, exist_ok=True)
-    doctor = DataLakeDoctorV2(
+    doctor = DataLakeDoctor(
         lake_reader=reader,
         reference_store=ref_store,
         catalog_store=cat_store,
@@ -582,22 +586,22 @@ def test_doctor_v2_reports_invalid_backup_for_corrupt_sqlite_and_missing_manifes
 def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     tmp_path: Path,
 ) -> None:
-    """Cover unknown dataset, optional_skip, callback failure, and AppLakeV2Provider."""
+    """Cover unknown dataset, optional_skip, callback failure, and AppLakeProvider."""
     from typing import Any, cast
 
-    from ditto_application.lake_market import LakeMarketReader
     from ditto_application.processes.execution.wave2_signal_automation import (
         Wave2EodSignalAutomation,
     )
-    from ditto_application.providers_lake_v2 import (
-        AppLakeV2Provider,
+    from ditto_application.providers.lake import (
+        AppLakeProvider,
         WaveSchedulerSignalContext,
     )
     from ditto_application.queries.metadata import MetadataQueryFacade
     from ditto_data.config import DataSourceSettings, DataStoreSettings
+    from ditto_data.services.lake_market import LakeMarketReader
     from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 
-    provider = LakeV2DataProvider()
+    provider = LakeDataProvider()
     settings = DataStoreSettings(data_root=tmp_path / "data_root")
     ref_store, cat_store = (
         provider.reference_store(settings),
@@ -611,7 +615,7 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     bond = provider.cn_bond_yield_provider()
     assert isinstance(bond, CnBondYieldProvider)
 
-    app_provider = AppLakeV2Provider()
+    app_provider = AppLakeProvider()
     backup = app_provider.workstation_backup_service(ref_store, cat_store, settings)
     lake_market = app_provider.lake_market_reader(lake_query, ref_store, cat_store)
     assert isinstance(lake_market, LakeMarketReader)
@@ -689,7 +693,7 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     assert w2.triggered_downstream_signal is False
 
     # Bootstrap non-yearly ("all") dataset + reset_checkpoint + inverted years
-    bootstrap = DataLakeBootstrapV2(
+    bootstrap = DataLakeBootstrap(
         reference_store=ref_store,
         catalog_store=cat_store,
         lake_writer=writer,
@@ -701,7 +705,7 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
             dataset_keys=("macro_cn_indicators_pit",),
         ),
     )
-    with pytest.raises(AppProcessError, match="end_year"):
+    with pytest.raises(DataError, match="end_year"):
         bootstrap.run(start_year=2026, end_year=2025)
     r1 = bootstrap.run(start_year=2026, end_year=2026, reset_checkpoint=True)
     assert r1.completed_partitions == 1
@@ -728,10 +732,10 @@ def test_bootstrap_v2_partitions_financial_raw_by_f_ann_date_year(
     cache = LakeHotCache(reader=reader, catalog_store=cat_store)
     lake_query = LakeQueryService(cache=cache, reference_store=ref_store)
     backup = WorkstationBackupService(
-        tmp_path,
+        ditto_backup_layout(tmp_path),
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
-    doctor = DataLakeDoctorV2(
+    doctor = DataLakeDoctor(
         lake_reader=reader,
         reference_store=ref_store,
         catalog_store=cat_store,
@@ -763,7 +767,7 @@ def test_bootstrap_v2_partitions_financial_raw_by_f_ann_date_year(
             }
         )
 
-    bootstrap = DataLakeBootstrapV2(
+    bootstrap = DataLakeBootstrap(
         reference_store=ref_store,
         catalog_store=cat_store,
         lake_writer=writer,
@@ -1430,14 +1434,14 @@ def test_suspended_null_ohlc_row_preserves_valuation_panel_return_and_prior_scan
     """Correctness #3: suspended row preserves valuation, returns, and prior bar."""
     from decimal import Decimal
 
-    from ditto_application.factor_engine.panel_builder import (
-        FactorPanelBuilder,
-        PanelBuildRequest,
-    )
-    from ditto_application.lake_market_lookup import load_close_prices_on
     from ditto_data.lake.cache import LakeHotCache
     from ditto_data.lake.query_service import LakeQueryService
     from ditto_data.quality.adj_quarantine import ADJ_STATUS_MISSING, ADJ_STATUS_OK
+    from ditto_data.services.lake_market_lookup import load_close_prices_on
+    from ditto_features.panel.panel_builder import (
+        FactorPanelBuilder,
+        PanelBuildRequest,
+    )
     from ditto_kernel.identity import InstrumentId
     from ditto_kernel.query_clock import QueryClock
 
@@ -1567,7 +1571,7 @@ def test_wave2_auth_and_rate_limit_errors_block_eod_signal(
         SourceAuthenticationError,
         SourceRateLimitError,
     )
-    from ditto_data.services.lake_v2_runtime import build_lake_v2_wave_handlers
+    from ditto_data.services.lake_runtime import build_lake_wave_handlers
     from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 
     ref_store = ReferenceStore(tmp_path / "state")
@@ -1623,9 +1627,9 @@ def test_wave2_auth_and_rate_limit_errors_block_eod_signal(
             return pl.DataFrame()
 
     monkeypatch.setattr(
-        "ditto_data.services.lake_v2_runtime.TushareClient", _ErrorTushareClient
+        "ditto_data.services.lake_runtime.TushareClient", _ErrorTushareClient
     )
-    raw_handlers = build_lake_v2_wave_handlers(
+    raw_handlers = build_lake_wave_handlers(
         reference_store=ref_store,
         catalog_store=cat_store,
         cn_bond_provider=cast(CnBondYieldProvider, _NoopBond()),

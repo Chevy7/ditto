@@ -7,21 +7,21 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from ditto_application.factor_engine.panel_builder import (
-    FactorPanelBuilder,
-    PanelBuildRequest,
-)
-from ditto_application.factor_engine.tradable_mask import TradableMaskConfig
 from ditto_data.catalog.lake_catalog_store import (
     IngestionRunInput,
     LakeCatalogStore,
 )
-from ditto_data.errors.integrity import DatasetNotReadyError
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
+from ditto_features.errors import PanelDatasetNotReadyError
+from ditto_features.panel.panel_builder import (
+    FactorPanelBuilder,
+    PanelBuildRequest,
+)
+from ditto_features.panel.tradable_mask import TradableMaskConfig
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 
@@ -106,7 +106,7 @@ def test_minefield_guard_raises_strict_and_degrades_in_signal_mode(
     mask_cfg = TradableMaskConfig(exclude_recent_holder_reduce_30d=True)
 
     # Strict mode: smart_holder_trade has 0 rows / no watermark -> DatasetNotReadyError
-    with pytest.raises(DatasetNotReadyError, match="corp_insider_trade_events"):
+    with pytest.raises(PanelDatasetNotReadyError, match="corp_insider_trade_events"):
         builder.build_panel(
             PanelBuildRequest(
                 clock=clock,
@@ -175,7 +175,7 @@ def test_minefield_guard_fails_closed_when_watermark_failed_despite_stale_parque
     clock = QueryClock.post_close(date(2026, 5, 11))
     mask_cfg = TradableMaskConfig(exclude_recent_holder_reduce_30d=True)
 
-    with pytest.raises(DatasetNotReadyError, match="corp_insider_trade_events"):
+    with pytest.raises(PanelDatasetNotReadyError, match="corp_insider_trade_events"):
         builder.build_panel(
             PanelBuildRequest(
                 clock=clock,

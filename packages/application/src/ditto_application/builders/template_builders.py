@@ -17,24 +17,24 @@ from ditto_strategy.alpha.builtins.selection import SelectionStage
 from ditto_strategy.alpha.builtins.signal import SignalStage
 from ditto_strategy.alpha.protocols import DecisionStage
 from ditto_strategy.alpha.selection_evidence import SelectionEvidenceSink
-from ditto_strategy.alpha.specs import StrategySpec
-
-from ditto_application.builders._portfolio_stage_builder import build_portfolio_stages
-from ditto_application.builders._spec_deserializer import (
+from ditto_strategy.alpha.spec_deserialization import (
+    DEFAULT_TOP_K,
+)
+from ditto_strategy.alpha.spec_fields import (
     read_bool,
     read_float,
     read_int,
     read_optional_str,
     read_str_value,
 )
-from ditto_application.builders.deserialization import _DEFAULT_TOP_K
+from ditto_strategy.alpha.specs import StrategySpec
+
+from ditto_application.builders._portfolio_stage_builder import build_portfolio_stages
 from ditto_application.exceptions import AppBuilderError
-from ditto_application.strategy_spec_deserialization import resolve_rebalance_frequency
 
 __all__ = [
     "build_alpha_stages",
     "build_portfolio_stages",
-    "resolve_rebalance_frequency",
     "resolve_scoring_method",
     "resolve_top_k",
 ]
@@ -155,7 +155,7 @@ def build_alpha_stages(
                 params.get("scoring_ascending", True),
                 field_name="params.scoring_ascending",
             ),
-            top_k=resolve_top_k(runtime_spec, default=_DEFAULT_TOP_K),
+            top_k=resolve_top_k(runtime_spec, default=DEFAULT_TOP_K),
             factor_bindings=factor_bindings,
             evidence_sink=evidence_sink,
         )
@@ -171,7 +171,7 @@ def build_alpha_stages(
             top_k=read_int(
                 params.get(
                     "max_positions",
-                    resolve_top_k(runtime_spec, default=_DEFAULT_TOP_K),
+                    resolve_top_k(runtime_spec, default=DEFAULT_TOP_K),
                 ),
                 field_name="params.max_positions",
             ),
@@ -188,7 +188,7 @@ def build_alpha_stages(
             signal_column="signal_value",
             scoring_method=resolve_scoring_method(runtime_spec, default="rank"),
             scoring_ascending=False,
-            top_k=resolve_top_k(runtime_spec, default=_DEFAULT_TOP_K),
+            top_k=resolve_top_k(runtime_spec, default=DEFAULT_TOP_K),
             factor_bindings=factor_bindings,
             evidence_sink=evidence_sink,
             trend_threshold=read_float(
@@ -202,7 +202,7 @@ def build_alpha_stages(
             signal_column=signal_column,
             scoring_method=resolve_scoring_method(runtime_spec, default="rank"),
             scoring_ascending=False,
-            top_k=resolve_top_k(runtime_spec, default=_DEFAULT_TOP_K),
+            top_k=resolve_top_k(runtime_spec, default=DEFAULT_TOP_K),
             factor_bindings=factor_bindings,
             evidence_sink=evidence_sink,
         )

@@ -10,6 +10,11 @@ from typing import cast
 
 import polars as pl
 import pytest
+from ditto_application.contracts.review_cockpit import (
+    AppLiveBacktestDriftInput,
+    AppLiveBacktestDriftReport,
+    IsolatedTrack2Snapshot,
+)
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.backtest import BacktestQueryFacade
 from ditto_application.queries.live_backtest_drift import (
@@ -17,11 +22,6 @@ from ditto_application.queries.live_backtest_drift import (
     LiveBacktestDriftQueryService,
     _is_halt_limit_reason,
     _overlaps_window,
-)
-from ditto_application.review_cockpit_contracts import (
-    AppLiveBacktestDriftInput,
-    AppLiveBacktestDriftReport,
-    IsolatedTrack2Snapshot,
 )
 from ditto_data.catalog.lake_catalog_store import (
     HistoricalDriftRow,
@@ -50,17 +50,17 @@ from ditto_portfolio.account_ledger import (
     AccountKind,
     create_account_event,
 )
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.models import (
     AlphaFactorTerm,
     AlphaRankingBlock,
-    StrategySpecV3,
+    StrategySpec,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalItemV3,
-    EodSignalPackageV3,
-    SQLiteEodSignalV3Store,
-    SQLiteStrategySpecV3Store,
+from ditto_strategy.specs.store import (
+    EodSignalItem,
+    EodSignalPackage,
+    SQLiteEodSignalStore,
+    SQLiteStrategySpecStore,
 )
 
 NOW = datetime(2026, 5, 1, 9, 0, tzinfo=UTC)
@@ -125,8 +125,8 @@ class _StubBacktestQuery:
         return self._trades
 
 
-def _make_spec(strategy_id: str, *, version: int = 1) -> StrategySpecV3:
-    return StrategySpecV3(
+def _make_spec(strategy_id: str, *, version: int = 1) -> StrategySpec:
+    return StrategySpec(
         strategy_id=strategy_id,
         version=version,
         name=f"Strat {strategy_id} v{version}",
@@ -148,8 +148,8 @@ def _setup_stores(
     LakeCatalogStore,
     SqliteAccountEventJournal,
     InMemoryPaperSessionStore,
-    SQLiteStrategySpecV3Store,
-    SQLiteEodSignalV3Store,
+    SQLiteStrategySpecStore,
+    SQLiteEodSignalStore,
     SQLitePool,
 ]:
     control = ReferenceStore(tmp_path / "state")
@@ -173,9 +173,9 @@ def _setup_stores(
     pool = SQLitePool(str(tmp_path / "meta.sqlite"))
     journal = SqliteAccountEventJournal(SQLiteClient(pool))
     paper_store = InMemoryPaperSessionStore()
-    spec_store = SQLiteStrategySpecV3Store(pool)
+    spec_store = SQLiteStrategySpecStore(pool)
     spec_store.init_schema()
-    sig_store = SQLiteEodSignalV3Store(pool)
+    sig_store = SQLiteEodSignalStore(pool)
     sig_store.init_schema()
     return control, cat_store, journal, paper_store, spec_store, sig_store, pool
 
@@ -379,7 +379,7 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
         spec_store.create_draft(spec_v1)
         spec_store.activate_version("s-live", now=NOW)
         sig_store.save_package(
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id="pkg-1",
                 strategy_id="s-live",
                 strategy_version=1,
@@ -389,7 +389,7 @@ def test_drift_persisted_backtest_blocked_orders_signal_version_and_halts(
                 spec_hash="stale-hash-not-in-store",
                 created_at=NOW,
                 items=(
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-1",
                         instrument_id=101,
                         ts_code="600519.SH",

@@ -10,8 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from dishka import Provider, Scope, provide
-from ditto_application.artifact_evidence import ArtifactFileLayout
-from ditto_application.settings import ResearchExecutionSettings, TradingSettings
+from ditto_application.config.settings import ResearchExecutionSettings, TradingSettings
 from ditto_data.config import (
     DataSourceSettings,
     FileStorageSettings,
@@ -34,6 +33,7 @@ from ditto_platform.foundation import (
     logger,
 )
 from ditto_platform.services import NotificationSettings
+from ditto_strategy.runs.artifact_evidence import ArtifactFileLayout
 
 from ditto_apps.config import RuntimePaths, load_env_file, load_runtime_paths
 from ditto_apps.config.runtime import RuntimeConfigurationError

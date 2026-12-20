@@ -8,12 +8,12 @@ from typing import Literal
 import polars as pl
 from ditto_data.models import FRED_INDICATOR_CODES
 from ditto_data.query.contracts import PITQueryContext
+from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_data.services.market_types import AdjType
 from ditto_features.market_context.contracts import MarketRegimeInput
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
-from ditto_application.queries._lake_v2_helpers import shift_date_clamped
+from ditto_application.queries._lake_helpers import shift_date_clamped
 from ditto_application.queries.market_context import (
     MarketContextFacts,
     MarketContextMetric,

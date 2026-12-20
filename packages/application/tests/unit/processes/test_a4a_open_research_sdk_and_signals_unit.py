@@ -8,9 +8,6 @@ from pathlib import Path
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppValidationError
-from ditto_application.factor_engine.external_signals import (
-    ExternalSignalRegistryService,
-)
 from ditto_application.processes.research.sdk import (
     SdkFactorEvalOptions,
     export_parquet,
@@ -20,6 +17,9 @@ from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
 from ditto_features.custom_factors import CustomFactorInput
+from ditto_features.panel.external_signals import (
+    ExternalSignalRegistryService,
+)
 from ditto_features.storage.sqlite.custom_factors import SQLiteExternalAlphaSignalStore
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow

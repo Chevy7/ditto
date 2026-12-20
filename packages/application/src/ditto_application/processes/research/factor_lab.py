@@ -1,0 +1,344 @@
+"""Thin application-layer facade for Factor Lab HTTP endpoints."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
+from typing import Literal, Protocol
+
+from ditto_features.custom_factors import CustomFactorRow, ExternalAlphaSignalRow
+from ditto_features.errors import FactorValidationError
+from ditto_features.evaluation.practical_diagnostics import (
+    CombineMethod,
+    FactorCorrelationMatrix,
+)
+from ditto_features.panel.combiner import (
+    FactorCombineItem,
+    FactorCombineOutput,
+    FactorCombineRequest,
+    FactorCombinerService,
+)
+from ditto_features.panel.macro_regime import MacroRegimeDimension
+from ditto_features.panel.panel_builder import AssetClass
+from ditto_features.panel.pipeline import (
+    CustomFactorUpsertCommand,
+    FactorCorrelationOptions,
+    FactorEvaluationOutput,
+    FactorEvaluationRequest,
+    FactorLabService,
+    PreprocessConfig,
+)
+from ditto_features.panel.schema_dictionary import (
+    FactorLabPreset,
+    OperatorDoc,
+    SchemaFieldDoc,
+)
+from ditto_features.panel.tradable_mask import TradableMaskConfig
+from ditto_kernel.query_clock import QueryClock
+
+from ditto_application.exceptions import AppValidationError
+
+__all__ = [
+    "FactorCombineItemInput",
+    "FactorCombineUseCaseInput",
+    "FactorCorrelationUseCaseInput",
+    "FactorCustomUpsertInput",
+    "FactorEvaluateUseCaseInput",
+    "FactorLabApplicationService",
+    "FactorMaskInputLike",
+    "FactorPreprocessInputLike",
+    "build_preprocess_config",
+    "build_tradable_mask_config",
+]
+
+
+class FactorMaskInputLike(Protocol):
+    """Structural contract for mask config request DTOs."""
+
+    exclude_st: bool
+    exclude_suspended: bool
+    min_listing_days: int
+    exclude_one_word_limit: bool
+    allowed_boards: tuple[str, ...]
+    min_adv_20d: float
+    exclude_recent_unlock_30d: bool
+    exclude_recent_holder_reduce_30d: bool
+    exclude_recent_earnings_loss_30d: bool
+
+
+class FactorPreprocessInputLike(Protocol):
+    """Structural contract for preprocessing config request DTOs."""
+
+    winsorize_mad: bool
+    mad_multiplier: float
+    fill_industry_median: bool
+    neutralize_industry_size: bool
+    neutralization_mode: Literal["none", "industry_size", "cne6_lite"]
+    standardize: bool
+
+
+def build_tradable_mask_config(req: FactorMaskInputLike) -> TradableMaskConfig:
+    """Build a ``TradableMaskConfig`` from an HTTP/CLI mask DTO."""
+    return TradableMaskConfig(
+        exclude_st=req.exclude_st,
+        exclude_suspended=req.exclude_suspended,
+        min_listing_days=req.min_listing_days,
+        exclude_one_word_limit=req.exclude_one_word_limit,
+        allowed_boards=req.allowed_boards,
+        min_adv_20d=req.min_adv_20d,
+        exclude_recent_unlock_30d=req.exclude_recent_unlock_30d,
+        exclude_recent_holder_reduce_30d=req.exclude_recent_holder_reduce_30d,
+        exclude_recent_earnings_loss_30d=req.exclude_recent_earnings_loss_30d,
+    )
+
+
+def build_preprocess_config(req: FactorPreprocessInputLike) -> PreprocessConfig:
+    """Build a ``PreprocessConfig`` from an HTTP/CLI preprocessing DTO."""
+    return PreprocessConfig(
+        winsorize_mad=req.winsorize_mad,
+        mad_multiplier=req.mad_multiplier,
+        fill_industry_median=req.fill_industry_median,
+        neutralize_industry_size=req.neutralize_industry_size,
+        neutralization_mode=req.neutralization_mode,
+        standardize=req.standardize,
+    )
+
+
+def _to_app_validation_error(exc: FactorValidationError) -> AppValidationError:
+    return AppValidationError(
+        str(exc),
+        error_code=exc.error_code,
+        details=dict(exc.details) if exc.details else None,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class FactorEvaluateUseCaseInput:
+    """Application-boundary request for in-memory factor evaluation."""
+
+    expression: str
+    clock: QueryClock
+    start_date: date
+    end_date: date
+    asset_class: AssetClass = "stock"
+    instrument_ids: tuple[int, ...] | None = None
+    benchmark_code: str | None = None
+    mask: TradableMaskConfig | None = None
+    preprocess: PreprocessConfig | None = None
+    holding_period: int = 5
+    n_quantiles: int = 5
+    rolling_ir_window: int = 60
+    cost_bps_one_way: float = 15.0
+    top_k: int = 10
+    regime_dimension: MacroRegimeDimension = "erp"
+
+
+@dataclass(frozen=True, slots=True)
+class FactorCorrelationUseCaseInput:
+    """Application-boundary request for cross-sectional correlation matrix."""
+
+    named_expressions: Sequence[tuple[str, str]]
+    clock: QueryClock
+    start_date: date
+    end_date: date
+    asset_class: AssetClass = "stock"
+    instrument_ids: tuple[int, ...] | None = None
+    mask: TradableMaskConfig | None = None
+    preprocess: PreprocessConfig | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FactorCombineItemInput:
+    """Single named expression item for multi-factor combination."""
+
+    name: str
+    expression: str
+
+
+@dataclass(frozen=True, slots=True)
+class FactorCombineUseCaseInput:
+    """Application-boundary request for multi-factor combination."""
+
+    factors: tuple[FactorCombineItemInput, ...]
+    clock: QueryClock
+    start_date: date
+    end_date: date
+    method: CombineMethod = "equal_weight"
+    asset_class: AssetClass = "stock"
+    instrument_ids: tuple[int, ...] | None = None
+    mask: TradableMaskConfig | None = None
+    preprocess: PreprocessConfig | None = None
+    holding_period: int = 5
+    n_quantiles: int = 5
+    ridge_train_window: int = 60
+    ridge_rebalance_step: int = 20
+    ridge_alphas: tuple[float, ...] = (0.1, 1.0, 10.0, 100.0)
+
+
+@dataclass(frozen=True, slots=True)
+class FactorCustomUpsertInput:
+    """Application-boundary request for custom factor library upsert."""
+
+    name: str
+    expression: str
+    asset_class: AssetClass = "stock"
+    category: str = "custom"
+    description: str = ""
+    tags: tuple[str, ...] = ()
+    last_ic: float | None = None
+    last_icir: float | None = None
+    factor_id: str | None = None
+
+
+class FactorLabApplicationService:
+    """Thin application-layer facade over ``ditto_features.panel`` services."""
+
+    def __init__(
+        self,
+        *,
+        factor_lab: FactorLabService,
+        factor_combiner: FactorCombinerService,
+    ) -> None:
+        self._lab = factor_lab
+        self._combiner = factor_combiner
+
+    def get_schema_dictionary(
+        self,
+    ) -> tuple[tuple[SchemaFieldDoc, ...], tuple[OperatorDoc, ...]]:
+        """Return Lake field dictionary and DSL operator metadata."""
+        return self._lab.get_schema_dictionary()
+
+    def get_presets(self) -> tuple[FactorLabPreset, ...]:
+        """Return built-in cold-start Factor Lab expression presets."""
+        return self._lab.get_presets()
+
+    def evaluate(self, request: FactorEvaluateUseCaseInput) -> FactorEvaluationOutput:
+        """Evaluate a factor expression and translate validation errors."""
+        try:
+            return self._lab.evaluate(
+                FactorEvaluationRequest(
+                    expression=request.expression,
+                    clock=request.clock,
+                    start_date=request.start_date,
+                    end_date=request.end_date,
+                    asset_class=request.asset_class,
+                    instrument_ids=request.instrument_ids,
+                    benchmark_code=request.benchmark_code,
+                    mask=request.mask or TradableMaskConfig(),
+                    preprocess=request.preprocess or PreprocessConfig(),
+                    holding_period=request.holding_period,
+                    n_quantiles=request.n_quantiles,
+                    rolling_ir_window=request.rolling_ir_window,
+                    cost_bps_one_way=request.cost_bps_one_way,
+                    top_k=request.top_k,
+                    regime_dimension=request.regime_dimension,
+                )
+            )
+        except FactorValidationError as exc:
+            raise _to_app_validation_error(exc) from exc
+
+    def compute_correlation_matrix(
+        self,
+        request: FactorCorrelationUseCaseInput,
+    ) -> FactorCorrelationMatrix:
+        """Compute cross-sectional factor correlation matrix."""
+        opts = FactorCorrelationOptions(
+            instrument_ids=request.instrument_ids,
+            mask=request.mask or TradableMaskConfig(),
+            preprocess=request.preprocess or PreprocessConfig(),
+        )
+        try:
+            return self._lab.compute_correlation_matrix(
+                named_expressions=request.named_expressions,
+                clock=request.clock,
+                start_date=request.start_date,
+                end_date=request.end_date,
+                asset_class=request.asset_class,
+                options=opts,
+            )
+        except FactorValidationError as exc:
+            raise _to_app_validation_error(exc) from exc
+
+    def combine(self, request: FactorCombineUseCaseInput) -> FactorCombineOutput:
+        """Combine multiple factors with Drop-One attribution and Block 2 handoff."""
+        try:
+            return self._combiner.combine(
+                FactorCombineRequest(
+                    factors=tuple(
+                        FactorCombineItem(name=item.name, expression=item.expression)
+                        for item in request.factors
+                    ),
+                    clock=request.clock,
+                    start_date=request.start_date,
+                    end_date=request.end_date,
+                    method=request.method,
+                    asset_class=request.asset_class,
+                    instrument_ids=request.instrument_ids,
+                    mask=request.mask or TradableMaskConfig(),
+                    preprocess=request.preprocess or PreprocessConfig(),
+                    holding_period=request.holding_period,
+                    n_quantiles=request.n_quantiles,
+                    ridge_train_window=request.ridge_train_window,
+                    ridge_rebalance_step=request.ridge_rebalance_step,
+                    ridge_alphas=request.ridge_alphas,
+                )
+            )
+        except FactorValidationError as exc:
+            raise _to_app_validation_error(exc) from exc
+
+    def list_custom_factors(
+        self, *, asset_class: AssetClass | None = None
+    ) -> tuple[CustomFactorRow, ...]:
+        """List persistent custom factors from workstation.sqlite."""
+        return self._lab.list_custom_factors(asset_class=asset_class)
+
+    def upsert_custom_factor(self, command: FactorCustomUpsertInput) -> CustomFactorRow:
+        """Validate and persist a custom factor expression."""
+        try:
+            return self._lab.upsert_custom_factor(
+                CustomFactorUpsertCommand(
+                    name=command.name,
+                    expression=command.expression,
+                    asset_class=command.asset_class,
+                    category=command.category,
+                    description=command.description,
+                    tags=command.tags,
+                    last_ic=command.last_ic,
+                    last_icir=command.last_icir,
+                    factor_id=command.factor_id,
+                )
+            )
+        except FactorValidationError as exc:
+            raise _to_app_validation_error(exc) from exc
+
+    def delete_custom_factor(self, factor_id: str) -> bool:
+        """Delete one custom factor by id."""
+        return self._lab.delete_custom_factor(factor_id)
+
+    def list_external_signals(self) -> tuple[ExternalAlphaSignalRow, ...]:
+        """List registered external alpha signals."""
+        return self._lab.list_external_signals()
+
+    def register_external_signal_file(
+        self,
+        *,
+        signal_name: str,
+        file_path: str,
+        asset_class: AssetClass = "stock",
+        description: str = "",
+    ) -> ExternalAlphaSignalRow:
+        """Validate and register an external Parquet/CSV alpha signal file."""
+        try:
+            return self._lab.register_external_signal_file(
+                signal_name=signal_name,
+                file_path=file_path,
+                asset_class=asset_class,
+                description=description,
+            )
+        except FactorValidationError as exc:
+            raise _to_app_validation_error(exc) from exc
+
+    def delete_external_signal(self, signal_name: str) -> bool:
+        """Unregister an external alpha signal by name."""
+        return self._lab.delete_external_signal(signal_name)

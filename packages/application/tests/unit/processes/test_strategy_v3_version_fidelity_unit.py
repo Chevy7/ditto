@@ -9,22 +9,22 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from ditto_application.processes.strategy_v3.portfolio_service import (
+from ditto_application.contracts.review_cockpit import (
+    AppLiveBacktestDriftReport,
+    IsolatedTrack2Snapshot,
+)
+from ditto_application.processes.strategy.portfolio_service import (
     StrategyPortfolioDeps,
     StrategyPortfolioService,
 )
-from ditto_application.processes.strategy_v3.track2_runner import (
+from ditto_application.processes.strategy.track2_runner import (
     Track2IsolatedSnapshotRequest,
-    Track2V3RunRequest,
+    Track2RunRequest,
     run_strategy_v3_track2_isolated_snapshot,
 )
 from ditto_application.queries.live_backtest_drift import (
     DriftBacktestBackends,
     LiveBacktestDriftQueryService,
-)
-from ditto_application.review_cockpit_contracts import (
-    AppLiveBacktestDriftReport,
-    IsolatedTrack2Snapshot,
 )
 from ditto_backtest.audit.records import OrderExecutionGap
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
@@ -44,22 +44,22 @@ from ditto_portfolio.account_ledger import (
     AccountKind,
     create_account_event,
 )
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.models import (
     AlphaFactorTerm,
     AlphaRankingBlock,
-    StrategySpecV3,
+    StrategySpec,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.portfolio_store import (
+from ditto_strategy.specs.portfolio_store import (
     SQLiteStrategyPortfolioStore,
     StrategyPortfolio,
     StrategyPortfolioMember,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalItemV3,
-    EodSignalPackageV3,
-    SQLiteEodSignalV3Store,
-    SQLiteStrategySpecV3Store,
+from ditto_strategy.specs.store import (
+    EodSignalItem,
+    EodSignalPackage,
+    SQLiteEodSignalStore,
+    SQLiteStrategySpecStore,
 )
 
 NOW = datetime(2026, 5, 1, 9, 0, tzinfo=UTC)
@@ -71,8 +71,8 @@ def _make_spec(
     version: int = 1,
     expr: str = "ts_pct_change(eq.close, 5)",
     asset_class: str = "stock",
-) -> StrategySpecV3:
-    return StrategySpecV3(
+) -> StrategySpec:
+    return StrategySpec(
         strategy_id=strategy_id,
         version=version,
         name=f"Strat {strategy_id} v{version}",
@@ -94,7 +94,7 @@ def test_strategy_spec_v3_store_get_active_version_and_spec_hash(
 ) -> None:
     """Regression (#16): store exposes get_active, get_version, get_by_spec_hash."""
     pool = SQLitePool(str(tmp_path / "meta.sqlite"))
-    store = SQLiteStrategySpecV3Store(pool)
+    store = SQLiteStrategySpecStore(pool)
     store.init_schema()
     try:
         v1_draft = _make_spec("s-ver", version=1, asset_class="etf")
@@ -105,7 +105,7 @@ def test_strategy_spec_v3_store_get_active_version_and_spec_hash(
         v2_draft = store.clone_latest("s-ver", now=NOW)
         assert v2_draft is not None
         assert v2_draft.version == 2
-        v2_edited = StrategySpecV3(
+        v2_edited = StrategySpec(
             strategy_id="s-ver",
             version=2,
             name="Experimental Draft v2",
@@ -147,11 +147,11 @@ def test_strategy_portfolio_analytics_uses_active_version_never_draft_v2(
 ) -> None:
     """Regression (#16): StrategyPortfolio weighting ignores unactivated Draft v2."""
     pool = SQLitePool(str(tmp_path / "meta.sqlite"))
-    strat_store = SQLiteStrategySpecV3Store(pool)
+    strat_store = SQLiteStrategySpecStore(pool)
     strat_store.init_schema()
     port_store = SQLiteStrategyPortfolioStore(pool)
     port_store.init_schema()
-    sig_store = SQLiteEodSignalV3Store(pool)
+    sig_store = SQLiteEodSignalStore(pool)
     sig_store.init_schema()
     control = ReferenceStore(tmp_path / "state")
     try:
@@ -219,16 +219,16 @@ def test_strategy_portfolio_analytics_uses_active_version_never_draft_v2(
 
 
 def _seed_versioned_history(
-    strat_store: SQLiteStrategySpecV3Store,
-    sig_store: SQLiteEodSignalV3Store,
-) -> StrategySpecV3:
+    strat_store: SQLiteStrategySpecStore,
+    sig_store: SQLiteEodSignalStore,
+) -> StrategySpec:
     strat_store.create_draft(_make_spec("s-hist", version=1, asset_class="etf"))
     v1 = strat_store.activate_version(
         "s-hist", now=datetime(2026, 3, 30, 9, 0, tzinfo=UTC)
     )
     assert v1 is not None
     sig_store.save_package(
-        EodSignalPackageV3(
+        EodSignalPackage(
             package_id="pkg-v1-apr2",
             strategy_id="s-hist",
             strategy_version=1,
@@ -238,7 +238,7 @@ def _seed_versioned_history(
             spec_hash=v1.spec_hash,
             created_at=datetime(2026, 4, 2, 16, 0, tzinfo=UTC),
             items=(
-                EodSignalItemV3(
+                EodSignalItem(
                     signal_id="sig-v1-1",
                     instrument_id=1,
                     ts_code="510300.SH",
@@ -258,7 +258,7 @@ def _seed_versioned_history(
     )
     assert v2_draft is not None
     strat_store.update_draft(
-        StrategySpecV3(
+        StrategySpec(
             strategy_id="s-hist",
             version=2,
             name="Active v2 later",
@@ -287,9 +287,9 @@ def test_live_backtest_drift_resolves_historical_version_and_preserves_sell_gap(
 ) -> None:
     """Regression (#16 & Spec C1): drift uses historical version & real gap side/qty."""
     pool = SQLitePool(str(tmp_path / "meta.sqlite"))
-    strat_store = SQLiteStrategySpecV3Store(pool)
+    strat_store = SQLiteStrategySpecStore(pool)
     strat_store.init_schema()
-    sig_store = SQLiteEodSignalV3Store(pool)
+    sig_store = SQLiteEodSignalStore(pool)
     sig_store.init_schema()
     journal = SqliteAccountEventJournal(str(tmp_path / "trading.sqlite"))
     paper_store = InMemoryPaperSessionStore()
@@ -431,14 +431,14 @@ def test_live_backtest_drift_resolves_historical_version_and_preserves_sell_gap(
                 ),
             ),
         )
-        seen_specs: list[StrategySpecV3] = []
+        seen_specs: list[StrategySpec] = []
 
-        def _fake_isolated(req: Track2V3RunRequest, **_kwargs: object) -> object:
+        def _fake_isolated(req: Track2RunRequest, **_kwargs: object) -> object:
             seen_specs.append(req.spec)
             return fake_report
 
         monkeypatch.setattr(
-            "ditto_application.processes.strategy_v3.track2_runner.run_strategy_v3_track2_isolated",
+            "ditto_application.processes.strategy.track2_runner.run_strategy_track2_isolated",
             _fake_isolated,
         )
         fake_market = MagicMock()

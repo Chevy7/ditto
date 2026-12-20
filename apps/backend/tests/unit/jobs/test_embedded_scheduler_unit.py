@@ -12,11 +12,6 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from ditto_application.data_lake_waves import WaveName
-from ditto_application.processes.ingestion.wave_catchup import (
-    SHANGHAI_TZ,
-    WaveCatchupProbe,
-)
 from ditto_apps.jobs.scheduler import (
     EmbeddedWaveScheduler,
     SchedulerOptions,
@@ -32,6 +27,11 @@ from ditto_data.catalog.lake_catalog_store import (
     LakeCatalogStore,
     LakeCommitRecord,
 )
+from ditto_data.ingestion.wave_catchup import (
+    SHANGHAI_TZ,
+    WaveCatchupProbe,
+)
+from ditto_data.ingestion.waves import WaveName
 from ditto_data.reference.store import ReferenceStore
 from ditto_platform.services import (
     AlertManager,
@@ -906,7 +906,7 @@ def test_wave_catchup_probe_backup_receipt_and_failure_edges(
     assert probe._backup_receipt_ok_for_date(date(2026, 6, 12)) is True
 
     # Watermark-ready fast path for wave4 (non-backup wave).
-    from ditto_application.data_lake_waves import WAVE_DEFINITIONS
+    from ditto_data.ingestion.waves import WAVE_DEFINITIONS
 
     for ds in WAVE_DEFINITIONS["wave4"].datasets:
         cat_store.commit_lake_write(
@@ -1057,8 +1057,8 @@ async def test_system_v2_action_trigger_wave_live_and_fallback(tmp_path: Path) -
     """Cover POST /system/actions/trigger-wave both with live scheduler and fallback."""
     from types import SimpleNamespace
 
-    from ditto_apps.api.routes.system_v2 import action_trigger_wave
-    from ditto_apps.models.system_v2 import TriggerWaveActionRequest
+    from ditto_apps.api.routes.system_ops import action_trigger_wave
+    from ditto_apps.models.system_ops import TriggerWaveActionRequest
 
     class _FakeDishkaContainer:
         def __init__(self, actions_obj: object) -> None:
@@ -1308,7 +1308,7 @@ async def test_prior_day_wave1_catchup_not_masked_by_today_watermark(
     tmp_path: Path,
 ) -> None:
     """Today's wave1 watermark (> prev_day) must NOT mask a missed prior day."""
-    from ditto_application.data_lake_waves import WAVE_DEFINITIONS
+    from ditto_data.ingestion.waves import WAVE_DEFINITIONS
 
     ref_store = ReferenceStore(tmp_path / "state")
     cat_store = LakeCatalogStore(tmp_path / "state")
@@ -1489,11 +1489,11 @@ def test_execute_wave_in_subprocess_uses_real_container_with_override_state_root
     """Real make_app_container() in execute_wave_in_subprocess uses override root."""
     from types import SimpleNamespace
 
-    from ditto_application.processes.ingestion.wave_scheduler import (
-        DataLakeWaveScheduler,
-    )
     from ditto_apps.jobs import scheduler as sched_mod
     from ditto_data.config.data_store import DataStoreSettings
+    from ditto_data.ingestion.wave_scheduler import (
+        DataLakeWaveScheduler,
+    )
 
     override_root = tmp_path / "wave-state"
     conflicting_root = tmp_path / "conflicting-state"

@@ -11,6 +11,10 @@ from typing import Final, Literal, Protocol
 
 from ditto_data.catalog.lake_catalog_store import HistoricalDriftRow, LakeCatalogStore
 from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.services.lake_market_lookup import (
+    latest_series_value_on_or_before,
+    load_raw_close_series,
+)
 from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
@@ -26,19 +30,12 @@ from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
     resolve_effective_events,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalV3StorePort,
-    StrategySpecV3StorePort,
+from ditto_strategy.specs.store import (
+    EodSignalStorePort,
+    StrategySpecStorePort,
 )
 
-from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market_lookup import (
-    latest_series_value_on_or_before,
-    load_raw_close_series,
-)
-from ditto_application.queries._lake_v2_helpers import shift_date_clamped
-from ditto_application.queries.backtest import BacktestQueryFacade
-from ditto_application.review_cockpit_contracts import (
+from ditto_application.contracts.review_cockpit import (
     AppDataRevisionLogInput,
     AppDriftBlockedOrder,
     AppDriftDailyNavInput,
@@ -48,6 +45,9 @@ from ditto_application.review_cockpit_contracts import (
     IsolatedTrack2Snapshot,
     LiveBacktestDriftMathPort,
 )
+from ditto_application.exceptions import AppQueryError
+from ditto_application.queries._lake_helpers import shift_date_clamped
+from ditto_application.queries.backtest import BacktestQueryFacade
 
 __all__ = [
     "DriftBacktestBackends",
@@ -146,7 +146,7 @@ class DriftBacktestBackends:
 
     isolated_track2_runner: IsolatedTrack2RunnerFn | None = None
     backtest_query: BacktestQueryFacade | None = None
-    signal_store: EodSignalV3StorePort | None = None
+    signal_store: EodSignalStorePort | None = None
 
 
 class LiveBacktestDriftQueryService:
@@ -159,7 +159,7 @@ class LiveBacktestDriftQueryService:
         paper_store: PaperSessionStorePort,
         lake_query: LakeQueryService,
         catalog_store: LakeCatalogStore,
-        strategy_store: StrategySpecV3StorePort,
+        strategy_store: StrategySpecStorePort,
         drift_math: LiveBacktestDriftMathPort,
         backends: DriftBacktestBackends | None = None,
     ) -> None:

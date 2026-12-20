@@ -17,12 +17,12 @@ from ditto_application.commands.strategy import (
 )
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.strategy import StrategyQueryFacade
-from ditto_application.strategy_spec_deserialization import deserialize_strategy_spec
 from ditto_platform.foundation import SQLitePool
 from ditto_strategy.alpha.seeds import SEED_STRATEGY_SPECS
 from ditto_strategy.alpha.spec_codec import legacy_v2_spec_hash
+from ditto_strategy.alpha.spec_deserialization import deserialize_strategy_spec
 from ditto_strategy.models import StrategySpecRecord
-from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
+from ditto_strategy.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
 from ditto_strategy.storage.sqlite.strategy_spec_store import (

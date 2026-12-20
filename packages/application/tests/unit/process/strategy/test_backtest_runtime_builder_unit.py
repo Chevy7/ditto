@@ -6,9 +6,6 @@ from dataclasses import asdict, fields, replace
 from unittest.mock import MagicMock
 
 import pytest
-from ditto_application.artifact_evidence import (
-    ArtifactFileLayout,
-)
 from ditto_application.builders import (
     BacktestRuntimeBuilder,
 )
@@ -42,7 +39,10 @@ from ditto_strategy.alpha.parameters import (
 from ditto_strategy.alpha.pipeline import StrategyPipeline
 from ditto_strategy.alpha.specs import StrategySpec
 from ditto_strategy.models import StrategyArtifactRecord, StrategySpecRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.runs.artifact_evidence import (
+    ArtifactFileLayout,
+)
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 
@@ -1040,10 +1040,10 @@ def test_qualify_publication_fails_closed_when_lake_missing_or_window_uncovered(
     from datetime import date, timedelta
 
     import polars as pl
-    from ditto_application.exceptions import AppQueryError
-    from ditto_application.published_history import (
+    from ditto_application.contracts.published_history import (
         BacktestPublicationRequest,
     )
+    from ditto_application.exceptions import AppQueryError
     from packages.application.tests.lake_v2_test_support import (
         build_lake_fixture,
         seed_instruments,
@@ -1139,10 +1139,10 @@ def test_qualify_publication_verifies_pit_financial_coverage_and_holiday_cutoffs
     from datetime import date, timedelta
 
     import polars as pl
-    from ditto_application.processes.execution.factor_bridge import FactorBridge
-    from ditto_application.published_history import (
+    from ditto_application.contracts.published_history import (
         BacktestPublicationRequest,
     )
+    from ditto_application.processes.execution.factor_bridge import FactorBridge
     from packages.application.tests.lake_v2_test_support import (
         build_lake_fixture,
         seed_instruments,

@@ -30,9 +30,9 @@ from typing import Annotated
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.commands.backtest import parse_candidate_parameters
+from ditto_application.contracts.published_history import BacktestPublicationRequest
 from ditto_application.exceptions import AppError
 from ditto_application.processes.execution.replay_process import ReplayProcess
-from ditto_application.published_history import BacktestPublicationRequest
 from ditto_application.queries.backtest import (
     BacktestHistoricalCoverageQuery,
     BacktestQueryFacade,

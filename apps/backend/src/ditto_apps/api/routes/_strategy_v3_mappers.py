@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ditto_application.processes.strategy_v3.inputs import (
+from ditto_application.processes.strategy.inputs import (
     AlphaFactorInput,
     AlphaRankingInput,
     ScreenerFilterRuleInput,

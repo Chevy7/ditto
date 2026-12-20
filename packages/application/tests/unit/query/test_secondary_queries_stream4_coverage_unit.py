@@ -12,12 +12,11 @@ from unittest.mock import MagicMock
 import orjson
 import polars as pl
 import pytest
-from ditto_application.artifact_evidence import ArtifactFileLayout
-from ditto_application.exceptions import AppQueryError
-from ditto_application.published_history import (
+from ditto_application.contracts.published_history import (
     BacktestPublicationCoverage,
     BacktestPublicationRequest,
 )
+from ditto_application.exceptions import AppQueryError
 from ditto_application.queries import (
     forward_return_service as fwd_mod,
 )
@@ -61,6 +60,7 @@ from ditto_data.catalog.lake_catalog_store import (
 from ditto_features.materialization.time_evidence import REFUSED_MEMBERSHIP_INPUT
 from ditto_kernel.query_clock import QueryClock
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
+from ditto_strategy.runs.artifact_evidence import ArtifactFileLayout
 from ditto_strategy.runs.models import StrategyRunRecord
 from packages.application.tests.lake_v2_test_support import (
     build_lake_fixture,

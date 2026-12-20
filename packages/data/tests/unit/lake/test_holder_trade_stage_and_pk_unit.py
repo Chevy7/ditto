@@ -9,6 +9,7 @@ from typing import Any, cast
 import polars as pl
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
+from ditto_data.ingestion.fetchers.holder_trades import fetch_smart_holder_window
 from ditto_data.lake.holder_trade import (
     classify_holder_trade_stage,
     filter_active_reduction_risk,
@@ -17,10 +18,9 @@ from ditto_data.lake.layout import get_lake_dataset_spec
 from ditto_data.lake.schemas import NULLABLE_PK_COLUMNS
 from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
 from ditto_data.reference.store import ReferenceStore
-from ditto_data.services._lake_v2_fetchers import fetch_smart_holder_window
-from ditto_data.services.lake_v2_runtime import _DEFAULT_BOOTSTRAP_DATASETS
-from ditto_data.sources.tushare.adapters.smart_money_v2 import (
-    SmartMoneyV2TushareAdapter,
+from ditto_data.services.lake_runtime import _DEFAULT_BOOTSTRAP_DATASETS
+from ditto_data.sources.tushare.adapters.smart_money import (
+    SmartMoneyTushareAdapter,
 )
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_kernel.reference import InstrumentMasterRow
@@ -122,7 +122,7 @@ def test_fetch_holder_trade_requests_dates_and_handles_omitted_cur_stage() -> No
         }
     )
     client = _StubTushareClient(raw)
-    adapter = SmartMoneyV2TushareAdapter(
+    adapter = SmartMoneyTushareAdapter(
         settings=DataSourceSettings(tushare_token="test"),
         _client=cast("TushareClient", client),
     )

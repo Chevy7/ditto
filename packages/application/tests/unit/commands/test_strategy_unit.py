@@ -17,14 +17,14 @@ from ditto_application.commands.strategy import (
     UpdateStrategyHandler,
 )
 from ditto_application.exceptions import AppCommandError
-from ditto_application.mutation_idempotency import (
+from ditto_application.runtime.mutation_idempotency import (
     build_mutation_idempotency,
     canonical_resource_id,
     mutation_event_id,
 )
 from ditto_platform.foundation import SQLitePool
 from ditto_strategy.alpha.seeds import SEED_STRATEGY_SPECS
-from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
+from ditto_strategy.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
 from ditto_strategy.storage.sqlite.strategy_spec_store import (

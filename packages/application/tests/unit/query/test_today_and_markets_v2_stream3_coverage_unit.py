@@ -1,4 +1,4 @@
-"""Stream 3 coverage tests for TodaySummaryQueryService and MarketsV2QueryService."""
+"""Stream 3 coverage tests for TodaySummaryQueryService and MarketsQueryFacade."""
 
 from __future__ import annotations
 
@@ -15,9 +15,9 @@ import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries import today_summary as today_summary_mod
-from ditto_application.queries.markets_v2 import (
+from ditto_application.queries.markets import (
     IndustryHeatmapConstituentView,
-    MarketsV2QueryService,
+    MarketsQueryFacade,
     _align_series_backward,
     _cn_yield_points,
     _compute_annualized_vol_20d,
@@ -50,7 +50,7 @@ from ditto_strategy.models import (
     StrategySpecRecord,
 )
 from ditto_strategy.runs.models import StrategyRunRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 from packages.application.tests.lake_v2_test_support import (
@@ -782,7 +782,7 @@ def test_today_active_strategy_signals_config_fallbacks_and_dedup(
 
 
 # ---------------------------------------------------------------------------
-# MarketsV2QueryService — Pure Helpers
+# MarketsQueryFacade — Pure Helpers
 # ---------------------------------------------------------------------------
 
 
@@ -928,7 +928,7 @@ def test_markets_v2_pure_stat_alignment_and_classification_helpers() -> None:
 
 
 # ---------------------------------------------------------------------------
-# MarketsV2QueryService — Macro Q1-Q4, Heatmap, ETF Rotation
+# MarketsQueryFacade — Macro Q1-Q4, Heatmap, ETF Rotation
 # ---------------------------------------------------------------------------
 
 
@@ -939,7 +939,7 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
     fx = build_lake_fixture(tmp_path, name="mkt_macro_fb")
     d1, d2 = date(2026, 6, 1), date(2026, 6, 2)
     seed_weekday_calendar(fx.reference_store, date(2026, 5, 25), date(2026, 6, 10))
-    svc = MarketsV2QueryService(
+    svc = MarketsQueryFacade(
         lake_query=fx.lake_query,
         reference_store=fx.reference_store,
         catalog_store=fx.catalog_store,
@@ -1098,7 +1098,7 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
         fx.reference_store, date(2026, 3, 1), date(2026, 6, 15)
     )
     d1, d2, d3 = date(2026, 6, 1), date(2026, 6, 2), date(2026, 6, 3)
-    svc = MarketsV2QueryService(
+    svc = MarketsQueryFacade(
         lake_query=fx.lake_query,
         reference_store=fx.reference_store,
         catalog_store=fx.catalog_store,
@@ -1208,7 +1208,7 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
         ),
     )
     # Also exercise lake_reader=None path (reads via self._lake._cache)
-    svc_cache = MarketsV2QueryService(
+    svc_cache = MarketsQueryFacade(
         lake_query=fx.lake_query,
         reference_store=fx.reference_store,
         catalog_store=fx.catalog_store,
@@ -1274,7 +1274,7 @@ def test_markets_v2_heatmap_and_etf_rotation_edge_cases(tmp_path: Path) -> None:
     fx = build_lake_fixture(tmp_path, name="mkt_hm_etf")
     d1, d2 = date(2026, 6, 1), date(2026, 6, 2)
     seed_weekday_calendar(fx.reference_store, date(2026, 5, 25), date(2026, 6, 10))
-    svc = MarketsV2QueryService(
+    svc = MarketsQueryFacade(
         lake_query=fx.lake_query,
         reference_store=fx.reference_store,
         catalog_store=fx.catalog_store,

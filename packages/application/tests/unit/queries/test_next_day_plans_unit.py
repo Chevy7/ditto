@@ -7,12 +7,12 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
-from ditto_application.exceptions import AppQueryError
-from ditto_application.next_day_plan_contracts import (
+from ditto_application.contracts.next_day_plan import (
     NextDayPlanMaterial,
     PlanCandidateNoteView,
     PlanScreenerSourceView,
 )
+from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.next_day_plans import (
     NextDayPlanQueryService,
     NextDayPlanSummary,

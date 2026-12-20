@@ -16,13 +16,13 @@ from ditto_application.exceptions import AppCommandError
 from ditto_application.processes.execution.factor_bridge import (
     CompiledExpressions,
     FactorBridge,
-    build_signal_spec,
 )
 from ditto_application.processes.execution.strategy_types import RunLifecycleService
 from ditto_features.expression.compiler import ExpressionCompiler
+from ditto_features.factor_signal_spec import build_signal_spec
 from ditto_strategy.alpha.specs import ScorerSpec, SelectorSpec, StrategySpec
 from ditto_strategy.models import StrategySpecRecord
-from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
+from ditto_strategy.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
 

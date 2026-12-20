@@ -14,15 +14,15 @@ from ditto_data.config import DataSourceSettings
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
-from ditto_data.services.lake_v2_runtime import (
+from ditto_data.services.lake_runtime import (
     _fetch_bootstrap_instruments,
     _fetch_fred_bootstrap_range,
     _fetch_ttm_bootstrap,
     _FinBootstrapState,
     _load_bootstrap_index_spot,
     _resolve_bootstrap_lake_reader,
-    build_lake_v2_bootstrap_fetchers,
-    build_lake_v2_wave_handlers,
+    build_lake_bootstrap_fetchers,
+    build_lake_wave_handlers,
 )
 from ditto_data.sources.bond.cn_bond_yield import (
     CnBondYieldFetchResult,
@@ -133,10 +133,10 @@ class TestLakeV2RuntimeCoverage:
                 return pl.DataFrame()
 
         monkeypatch.setattr(
-            "ditto_data.services.lake_v2_runtime.TushareClient", _BasisClient
+            "ditto_data.services.lake_runtime.TushareClient", _BasisClient
         )
         # Without source_settings, only macro_cn_indicators_pit handler is registered
-        minimal_handlers = build_lake_v2_wave_handlers(
+        minimal_handlers = build_lake_wave_handlers(
             reference_store=ref_store,
             catalog_store=catalog_store,
             cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
@@ -144,7 +144,7 @@ class TestLakeV2RuntimeCoverage:
         )
         assert set(minimal_handlers.keys()) == {"macro_cn_indicators_pit"}
 
-        handlers = build_lake_v2_wave_handlers(
+        handlers = build_lake_wave_handlers(
             reference_store=ref_store,
             catalog_store=catalog_store,
             cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
@@ -195,7 +195,7 @@ class TestLakeV2RuntimeCoverage:
                 return pl.DataFrame()
 
         monkeypatch.setattr(
-            "ditto_data.services.lake_v2_runtime.TushareClient", _PartialFailClient
+            "ditto_data.services.lake_runtime.TushareClient", _PartialFailClient
         )
         # B22: any stock_basic/etf_basic segment failure fails closed (no swallow).
         with pytest.raises(RuntimeError, match="transient upstream failure"):
@@ -326,7 +326,7 @@ class TestLakeV2RuntimeCoverage:
                 return pl.DataFrame()
 
         monkeypatch.setattr(
-            "ditto_data.services.lake_v2_runtime.TushareClient", _EmptyFinaClient
+            "ditto_data.services.lake_runtime.TushareClient", _EmptyFinaClient
         )
 
         # No lake_reader & empty accumulators -> returns empty TTM frame
@@ -479,9 +479,9 @@ class TestLakeV2RuntimeCoverage:
                 return pl.DataFrame()
 
         monkeypatch.setattr(
-            "ditto_data.services.lake_v2_runtime.TushareClient", _DispatchClient
+            "ditto_data.services.lake_runtime.TushareClient", _DispatchClient
         )
-        fetchers = build_lake_v2_bootstrap_fetchers(
+        fetchers = build_lake_bootstrap_fetchers(
             reference_store=ref_store,
             catalog_store=catalog_store,
             cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),

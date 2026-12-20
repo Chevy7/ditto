@@ -8,21 +8,6 @@ from typing import Any
 
 import polars as pl
 import pytest
-from ditto_application.factor_engine.combiner import (
-    FactorCombineItem,
-    FactorCombineRequest,
-    FactorCombinerService,
-)
-from ditto_application.factor_engine.panel_builder import (
-    FactorPanelBuilder,
-    PanelBuildRequest,
-)
-from ditto_application.factor_engine.pipeline import (
-    FactorEvaluationRequest,
-    FactorLabService,
-    PreprocessConfig,
-)
-from ditto_application.factor_engine.tradable_mask import TradableMaskConfig
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
@@ -32,6 +17,21 @@ from ditto_data.reference.store import ReferenceStore
 from ditto_features.evaluation.practical_diagnostics import (
     PracticalFactorDiagnostics,
 )
+from ditto_features.panel.combiner import (
+    FactorCombineItem,
+    FactorCombineRequest,
+    FactorCombinerService,
+)
+from ditto_features.panel.panel_builder import (
+    FactorPanelBuilder,
+    PanelBuildRequest,
+)
+from ditto_features.panel.pipeline import (
+    FactorEvaluationRequest,
+    FactorLabService,
+    PreprocessConfig,
+)
+from ditto_features.panel.tradable_mask import TradableMaskConfig
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 
@@ -579,12 +579,12 @@ def test_combiner_let_binding_presets_compile_and_reject_invalid_names(
     tmp_path: Path,
 ) -> None:
     """Regressions #11 & #17: let-binding presets compile; bad names fail."""
-    from ditto_application.exceptions import AppValidationError
     from ditto_features.derived_types import (
         DerivedRole,
         DerivedSpec,
         MaterializationProfile,
     )
+    from ditto_features.errors import FactorValidationError
     from ditto_features.expression.compiler import ExpressionCompiler
 
     lake, ref_store, cat_store = _seed_mini_lake(tmp_path / "comb_let")
@@ -627,7 +627,7 @@ def test_combiner_let_binding_presets_compile_and_reject_invalid_names(
     assert compiled.analysis.lookback >= 5
 
     # Duplicate and reserved names must raise AppValidationError (HTTP 422)
-    with pytest.raises(AppValidationError, match="duplicate factor name"):
+    with pytest.raises(FactorValidationError, match="duplicate factor name"):
         combiner.combine(
             FactorCombineRequest(
                 factors=(
@@ -640,7 +640,7 @@ def test_combiner_let_binding_presets_compile_and_reject_invalid_names(
                 asset_class="etf",
             )
         )
-    with pytest.raises(AppValidationError, match="reserved"):
+    with pytest.raises(FactorValidationError, match="reserved"):
         combiner.combine(
             FactorCombineRequest(
                 factors=(
@@ -659,7 +659,7 @@ def test_empty_optional_datasets_and_empty_allowed_boards_and_mask_before_eval(
     tmp_path: Path,
 ) -> None:
     """Regressions #12, #15, #16, #23: empty tables/boards, mask, ERP."""
-    from ditto_application.factor_engine.tradable_mask import (
+    from ditto_features.panel.tradable_mask import (
         TradableMaskConfig,
         apply_tradable_mask,
     )
@@ -737,14 +737,14 @@ def test_track2_serialization_tearsheet_fee_slippage_and_monotonic_progress(
     from types import MappingProxyType
 
     import orjson
-    from ditto_application.processes.execution._lake_backtest_provider import (
-        _enrich_bar_frame,
-    )
-    from ditto_application.processes.execution.backtest_serialization import (
-        serialize_report,
-    )
     from ditto_application.processes.execution.fee_statement import build_fee_statement
     from ditto_backtest.audit import ExecutionAuditCollector
+    from ditto_backtest.lake_provider import (
+        _enrich_bar_frame,
+    )
+    from ditto_backtest.serialization import (
+        serialize_report,
+    )
     from ditto_backtest.statistics import BacktestReport, build_report
     from ditto_execution.reality import AShareFeeModel
     from ditto_execution.rules import InMemoryRuleProvider

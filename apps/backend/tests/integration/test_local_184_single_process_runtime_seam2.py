@@ -25,14 +25,8 @@ from typing import Any, NamedTuple
 import httpx
 import polars as pl
 import pytest
-from ditto_application.data_lake_waves import WaveName
-from ditto_application.processes.ingestion.wave_catchup import (
-    SHANGHAI_TZ,
-    WaveCatchupProbe,
-)
-from ditto_application.processes.ingestion.wave_scheduler import (
-    DataLakeWaveScheduler,
-    WaveTaskPayload,
+from ditto_application.config.backup_spec import (
+    ditto_backup_layout,
 )
 from ditto_apps.cli.main import app as cli_app
 from ditto_apps.config.runtime import RuntimePaths
@@ -50,6 +44,15 @@ from ditto_apps.registry.infra.workstation_storage import (
 )
 from ditto_apps.registry.runtime_handles import RuntimeDatabaseHandles
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.ingestion.wave_catchup import (
+    SHANGHAI_TZ,
+    WaveCatchupProbe,
+)
+from ditto_data.ingestion.wave_scheduler import (
+    DataLakeWaveScheduler,
+    WaveTaskPayload,
+)
+from ditto_data.ingestion.waves import WaveName
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
@@ -190,7 +193,7 @@ def _verify_gfs_cap_and_low_space_breaker(state_root: Path, tmp_path: Path) -> N
     )
     try:
         low_space_svc = WorkstationBackupService(
-            state_root,
+            ditto_backup_layout(state_root),
             disk_usage_fn=lambda _: _FakeDiskUsage(
                 100 * 1024**3, 99 * 1024**3, 1 * 1024**3
             ),
@@ -214,7 +217,7 @@ def _verify_gfs_cap_and_low_space_breaker(state_root: Path, tmp_path: Path) -> N
         gfs_dir = tmp_path / "gfs_backups"
         fake_now = [datetime(2026, 5, 1, 22, 15, tzinfo=UTC)]
         gfs_svc = WorkstationBackupService(
-            state_root,
+            ditto_backup_layout(state_root),
             backup_dir=gfs_dir,
             clock=lambda: fake_now[0],
             disk_usage_fn=lambda _: _FakeDiskUsage(10**12, 10**11, 50 * 1024**3),
@@ -764,7 +767,7 @@ def test_seam2_wave_identity_backup_failure_and_legacy_trading_v1_upgrade(
         )
 
     backup_svc = WorkstationBackupService(
-        ws_root,
+        ditto_backup_layout(ws_root),
         disk_usage_fn=lambda _: _FakeDiskUsage(10**12, 10**11, 50 * 1024**3),
     )
     failing_scheduler = DataLakeWaveScheduler(

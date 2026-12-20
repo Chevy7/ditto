@@ -12,24 +12,24 @@ import pytest
 from ditto_data.catalog.lake_catalog_store import IngestionRunInput, LakeCatalogStore
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors import SourceFetchError
+from ditto_data.ingestion.fetchers.corporate_events import (
+    ShareFloatFetchOptions,
+    fetch_corp_equity_pledge_weekly_dates,
+    fetch_ref_dividend_range,
+    fetch_smart_share_float_range,
+)
+from ditto_data.ingestion.fetchers.equities import fetch_equity_daily_dates
+from ditto_data.ingestion.fetchers.equities_smart import fetch_smart_industry_flow_dates
+from ditto_data.ingestion.fetchers.financials import fetch_equity_financial_raw_year
+from ditto_data.ingestion.fetchers.financials_incremental import (
+    fetch_equity_financial_raw_window,
+)
 from ditto_data.lake.financial_ttm import deduplicate_financial_disclosures
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
-from ditto_data.services import lake_v2_runtime
-from ditto_data.services._lake_v2_extended_fetchers import (
-    fetch_equity_financial_raw_window,
-)
-from ditto_data.services._lake_v2_fetchers import (
-    ShareFloatFetchOptions,
-    fetch_corp_equity_pledge_weekly_dates,
-    fetch_equity_daily_dates,
-    fetch_equity_financial_raw_year,
-    fetch_ref_dividend_range,
-    fetch_smart_industry_flow_dates,
-    fetch_smart_share_float_range,
-)
+from ditto_data.services import lake_runtime
 from ditto_data.sources.bond.cn_bond_yield import (
     CnBondYieldProvider,
     EmptyLakeBondCurveUnavailableError,
@@ -117,7 +117,7 @@ def test_local209_etf_basic_upsert_preserves_reits_and_b22_fails_closed(
         return pl.DataFrame()
 
     client = _StubClient(_handler)
-    rows = lake_v2_runtime._fetch_bootstrap_instruments(
+    rows = lake_runtime._fetch_bootstrap_instruments(
         store,
         DataSourceSettings(tushare_token="tok"),
         client=cast(TushareClient, client),
@@ -142,7 +142,7 @@ def test_local209_etf_basic_upsert_preserves_reits_and_b22_fails_closed(
         return pl.DataFrame()
 
     with pytest.raises(SourceFetchError, match="etf_basic down"):
-        lake_v2_runtime._fetch_bootstrap_instruments(
+        lake_runtime._fetch_bootstrap_instruments(
             store,
             DataSourceSettings(tushare_token="tok"),
             client=cast(TushareClient, _StubClient(_failing)),
@@ -218,7 +218,7 @@ def test_local209_bse_alias_sync_normalizes_old_codes_and_flags_unmapped(
         return pl.DataFrame()
 
     client = _StubClient(_bse_handler)
-    synced = lake_v2_runtime.sync_bse_code_aliases(
+    synced = lake_runtime.sync_bse_code_aliases(
         reference_store=ref_store, client=cast(TushareClient, client)
     )
     assert synced == 1
@@ -384,12 +384,12 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
     )
     assert LAKE_DATASET_SPECS["eq_chip_dist_daily"].available_from == date(2018, 1, 2)
     assert (
-        lake_v2_runtime._clamped_bootstrap_range(
+        lake_runtime._clamped_bootstrap_range(
             "idx_ths_sector_moneyflow_daily", date(2015, 1, 1), date(2024, 9, 10)
         )
         is None
     )
-    assert lake_v2_runtime._clamped_bootstrap_range(
+    assert lake_runtime._clamped_bootstrap_range(
         "idx_ths_sector_moneyflow_daily", date(2024, 1, 1), date(2025, 12, 31)
     ) == (date(2024, 9, 11), date(2025, 12, 31))
 
@@ -410,13 +410,13 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
         def __exit__(self, *_exc: Any) -> None:
             pass
 
-    monkeypatch.setattr(lake_v2_runtime, "TushareClient", _NullClient)
+    monkeypatch.setattr(lake_runtime, "TushareClient", _NullClient)
     monkeypatch.setattr(
-        lake_v2_runtime,
+        lake_runtime,
         "fetch_etf_daily_dates",
         lambda **kw: seen_dates.append(tuple(kw["trade_dates"])) or pl.DataFrame(),
     )
-    w4 = lake_v2_runtime.build_lake_v2_wave4_handlers(
+    w4 = lake_runtime.build_lake_wave4_handlers(
         reference_store=ref_store,
         catalog_store=catalog_store,
         source_settings=DataSourceSettings(tushare_token="tok"),
@@ -455,7 +455,7 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
     writer = LakePartitionWriter(lake_root=lake_root, catalog_store=catalog_store)
     reader = LakePartitionReader(lake_root=lake_root)
     bond = _EmptyLakeBondProvider()
-    handlers = lake_v2_runtime.build_lake_v2_wave_handlers(
+    handlers = lake_runtime.build_lake_wave_handlers(
         reference_store=ref_store,
         catalog_store=catalog_store,
         cn_bond_provider=cast(CnBondYieldProvider, bond),
@@ -469,7 +469,7 @@ def test_probe_fixes_available_from_wave4_etf_reread_and_b24_cn_macro(
     )
 
     # Spec (c)3: Wave 3 override does NOT skip on empty lake (fails closed).
-    w3 = lake_v2_runtime.build_lake_v2_wave3_handlers(
+    w3 = lake_runtime.build_lake_wave3_handlers(
         cn_bond_provider=cast(CnBondYieldProvider, bond),
         lake_reader=reader,
     )
@@ -568,7 +568,7 @@ def test_correctness_ref_dividend_window_ignores_older_historical_refetch(
     tmp_path: Path,
 ) -> None:
     """Correctness #7: historical refetch must not regress ref_dividend cursor."""
-    from ditto_data.services._lake_v2_fetchers import ref_dividend_window_start
+    from ditto_data.ingestion.fetchers.corporate_events import ref_dividend_window_start
 
     store = LakeCatalogStore(tmp_path / "cursor_state")
     store.record_ingestion_run(

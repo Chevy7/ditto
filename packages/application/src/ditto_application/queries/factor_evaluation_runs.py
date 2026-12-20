@@ -8,15 +8,13 @@ from datetime import date, datetime
 from math import isfinite
 from statistics import fmean, stdev
 
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_features.evaluation.input_identity import FactorEvaluationInput
 from ditto_features.evaluation.run_records import FactorEvaluationRunRecord
+from ditto_features.evaluation.run_store_port import FactorEvaluationRunStorePort
 from ditto_features.evaluation.sample import FactorEvaluationSample, GrossForwardReturns
-from ditto_features.storage.sqlite.evaluation_run_store import (
-    SQLiteFactorEvaluationRunStore,
-)
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.evaluation import validate_evaluation_input
 from ditto_application.queries.evidence_contracts import (
     EvidenceTemporalContext,
@@ -242,7 +240,7 @@ class FactorEvaluationRunQueryService:
 
     def __init__(
         self,
-        store: SQLiteFactorEvaluationRunStore,
+        store: FactorEvaluationRunStorePort,
         lake_market: LakeMarketReader,
     ) -> None:
         self._store = store

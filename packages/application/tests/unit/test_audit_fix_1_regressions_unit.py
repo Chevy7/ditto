@@ -20,6 +20,7 @@ from ditto_analysis.review_cockpit.alpha_waterfall import (
     LiveBacktestDriftInput,
     compute_live_backtest_drift,
 )
+from ditto_analysis.storage.sqlite.research import SqliteResearchWorkspaceStore
 from ditto_application.commands.account_ledger import (
     CreateAccountCommand,
     CreateAccountHandler,
@@ -28,7 +29,13 @@ from ditto_application.commands.account_ledger import (
     RecordManualEventCommand,
 )
 from ditto_application.commands.signal_plans import ManualAccountCommandLedgerAdapter
-from ditto_application.commands.statement_parsers import parse_statement
+from ditto_application.contracts.research_workspace import (
+    AppBacktestDivergenceAnalysis,
+    AppBlindReplayBar,
+    AppDailyHoldingImpactInput,
+    AppNavPointInput,
+    AppTradeCostInput,
+)
 from ditto_application.exceptions import AppCommandError
 from ditto_application.processes.execution.wave2_signal_automation import (
     Wave2AutomationStores,
@@ -54,10 +61,10 @@ from ditto_application.processes.research.workspace import (
     ResearchWorkspaceService,
     StepBlindReplayCommand,
 )
-from ditto_application.processes.strategy_v3.service import (
+from ditto_application.processes.strategy.service import (
     BacktestServiceOptions,
-    StrategyV3RuntimeDeps,
-    StrategyV3Service,
+    StrategyRuntimeDeps,
+    StrategyService,
 )
 from ditto_application.queries.backtest_divergence import (
     BacktestDivergenceQueryService,
@@ -68,13 +75,6 @@ from ditto_application.queries.intraday.alert_evaluators import (
 from ditto_application.queries.intraday.tca_query import IntradayTcaQueryService
 from ditto_application.queries.live_backtest_drift import _overlaps_window
 from ditto_application.queries.research import AnalysisResearchMathAdapter
-from ditto_application.research_workspace_contracts import (
-    AppBacktestDivergenceAnalysis,
-    AppBlindReplayBar,
-    AppDailyHoldingImpactInput,
-    AppNavPointInput,
-    AppTradeCostInput,
-)
 from ditto_data.catalog.lake_catalog_store import (
     HistoricalDriftRow,
     LakeCatalogStore,
@@ -84,11 +84,9 @@ from ditto_execution.contracts import SignalExecutionPlanRecord
 from ditto_execution.paper.session import PaperAutoFollowBinding
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.signal_vetoes import SignalVetoInput
+from ditto_execution.statements import parse_statement
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
-from ditto_execution.storage.sqlite.research_workspace import (
-    SqliteResearchWorkspaceStore,
-)
 from ditto_execution.storage.sqlite.schema import EXECUTION_V6_DDL
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
 from ditto_execution.storage.sqlite.signal_vetoes import SQLiteSignalVetoStore
@@ -109,17 +107,17 @@ from ditto_portfolio.account_ledger import (
     create_account_event,
 )
 from ditto_portfolio.strategy_portfolio_netting import net_strategy_targets
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.models import (
     AllocationRebalanceBlock,
     AlphaRankingBlock,
     RegimeExitBlock,
-    StrategySpecV3,
+    StrategySpec,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalItemV3,
-    EodSignalPackageV3,
-    SQLiteStrategySpecV3Store,
+from ditto_strategy.specs.store import (
+    EodSignalItem,
+    EodSignalPackage,
+    SQLiteStrategySpecStore,
 )
 
 
@@ -128,7 +126,7 @@ def _make_trading_pool(tmp_path: Path) -> SQLitePool:
     client = SQLiteClient(pool)
     client.executescript(EXECUTION_V6_DDL)
     client.commit()
-    SQLiteStrategySpecV3Store(pool).init_schema()
+    SQLiteStrategySpecStore(pool).init_schema()
     return pool
 
 
@@ -138,12 +136,12 @@ def test_n1_strategy_activation_rolls_back_on_paper_failure_and_archive_unbinds(
     """N1-1 & N1-2: Activation rollback on Paper error; archive disables auto-follow."""
     pool = _make_trading_pool(tmp_path)
     try:
-        strategy_store = SQLiteStrategySpecV3Store(pool)
+        strategy_store = SQLiteStrategySpecStore(pool)
         paper_store = SqlitePaperSessionStore(SQLiteClient(pool), ensure_schema=False)
         journal = SqliteAccountEventJournal(SQLiteClient(pool), ensure_schema=False)
         now = datetime(2026, 12, 16, 8, 0, tzinfo=UTC)
 
-        v1 = StrategySpecV3(
+        v1 = StrategySpec(
             strategy_id="strat-rollback",
             version=1,
             name="Rollback Strat v1",
@@ -153,7 +151,7 @@ def test_n1_strategy_activation_rolls_back_on_paper_failure_and_archive_unbinds(
             created_at=now,
             updated_at=now,
         )
-        v2 = StrategySpecV3(
+        v2 = StrategySpec(
             strategy_id="strat-rollback",
             version=2,
             name="Rollback Strat v2",
@@ -169,10 +167,10 @@ def test_n1_strategy_activation_rolls_back_on_paper_failure_and_archive_unbinds(
         bad_journal = MagicMock()
         bad_journal.get_account.return_value = None
         bad_journal.create_account.side_effect = RuntimeError("disk full")
-        svc_fail = StrategyV3Service(
+        svc_fail = StrategyService(
             store=strategy_store,
             dual_speed=MagicMock(),
-            runtime=StrategyV3RuntimeDeps(
+            runtime=StrategyRuntimeDeps(
                 lake_market=MagicMock(),
                 backtest_services=BacktestServiceOptions(),
                 paper_store=paper_store,
@@ -197,10 +195,10 @@ def test_n1_strategy_activation_rolls_back_on_paper_failure_and_archive_unbinds(
         assert v2_after.state == "draft"
 
         # N1-2: Real activation binds Paper account; archive disables auto-follow.
-        svc_ok = StrategyV3Service(
+        svc_ok = StrategyService(
             store=strategy_store,
             dual_speed=MagicMock(),
-            runtime=StrategyV3RuntimeDeps(
+            runtime=StrategyRuntimeDeps(
                 lake_market=MagicMock(),
                 backtest_services=BacktestServiceOptions(),
                 paper_store=paper_store,
@@ -548,7 +546,7 @@ def test_n3_calendar_aliases_skip_vetoed_plans_and_blind_replay_draft_step(
         client = SQLiteClient(pool)
         market_store = SqliteMarketWorkspaceStore(client, ensure_schema=False)
         plan_store = SqliteSignalExecutionPlanStore(client, ensure_schema=False)
-        research_store = SqliteResearchWorkspaceStore(client, ensure_schema=False)
+        research_store = SqliteResearchWorkspaceStore(client, ensure_schema=True)
         now = datetime(2026, 12, 16, 8, 0, tzinfo=UTC)
 
         for pid, status in (("p-active", "pending"), ("p-vetoed", "vetoed")):
@@ -773,7 +771,7 @@ def test_n4_d3_d4_netting_cost_rebalance_sync_drift_honesty_and_all_manual_guard
         is True
     )
     now = datetime(2026, 6, 3, 8, 0, tzinfo=UTC)
-    prior_pkg = EodSignalPackageV3(
+    prior_pkg = EodSignalPackage(
         package_id="pkg-1",
         strategy_id="s1",
         strategy_version=1,
@@ -783,7 +781,7 @@ def test_n4_d3_d4_netting_cost_rebalance_sync_drift_honesty_and_all_manual_guard
         spec_hash="h1",
         created_at=now,
         items=(
-            EodSignalItemV3(
+            EodSignalItem(
                 signal_id="sig-1",
                 instrument_id=600519,
                 ts_code="600519.SH",
@@ -974,7 +972,7 @@ def test_d2_wave2_trailing_stops_and_industry_precheck_gate(tmp_path: Path) -> N
     """D2/N4-3: Wave 2 trailing stops from Paper holdings & industry precheck."""
     pool = _make_trading_pool(tmp_path)
     try:
-        strategy_store = SQLiteStrategySpecV3Store(pool)
+        strategy_store = SQLiteStrategySpecStore(pool)
         paper_store = SqlitePaperSessionStore(SQLiteClient(pool), ensure_schema=False)
         journal = SqliteAccountEventJournal(SQLiteClient(pool), ensure_schema=False)
         now = datetime(2026, 6, 10, 8, 0, tzinfo=UTC)
@@ -1065,7 +1063,7 @@ def test_d2_wave2_trailing_stops_and_industry_precheck_gate(tmp_path: Path) -> N
             operate_paper=MagicMock(),
             clock_fn=lambda: now,
         )
-        spec_stop = StrategySpecV3(
+        spec_stop = StrategySpec(
             strategy_id="strat-d2",
             version=1,
             name="D2 Stop",
@@ -1087,7 +1085,7 @@ def test_d2_wave2_trailing_stops_and_industry_precheck_gate(tmp_path: Path) -> N
         )
         assert stopped == {600519}
 
-        pkg_concentrated = EodSignalPackageV3(
+        pkg_concentrated = EodSignalPackage(
             package_id="pkg-ind",
             strategy_id="strat-d2",
             strategy_version=1,
@@ -1097,7 +1095,7 @@ def test_d2_wave2_trailing_stops_and_industry_precheck_gate(tmp_path: Path) -> N
             spec_hash="h",
             created_at=now,
             items=(
-                EodSignalItemV3(
+                EodSignalItem(
                     signal_id="s-1",
                     instrument_id=600519,
                     ts_code="600519.SH",
@@ -1131,7 +1129,6 @@ def test_wave2_defensive_helpers_overlays_and_industry_cap() -> None:
     """Cover Wave2 trailing-stop, ATR, overlays, and industry weight cap."""
     from datetime import timedelta
 
-    from ditto_application.factor_engine.tradable_mask import TRADABLE_MASK_COL
     from ditto_application.processes.execution.wave2_signal_automation import (
         _accumulate_external_flows,
         _apply_defensive_and_vol_target,
@@ -1144,6 +1141,7 @@ def test_wave2_defensive_helpers_overlays_and_industry_cap() -> None:
         _is_trailing_stop_breached,
         _resolve_signal_lookback_and_deps,
     )
+    from ditto_features.panel.tradable_mask import TRADABLE_MASK_COL
 
     now = datetime(2026, 6, 15, 8, 0, tzinfo=UTC)
     acct = AccountDefinition(
@@ -1313,7 +1311,7 @@ def test_wave2_defensive_helpers_overlays_and_industry_cap() -> None:
     )
     assert atr_map[600519] > 0.0
 
-    spec_atr = StrategySpecV3(
+    spec_atr = StrategySpec(
         strategy_id="strat-atr",
         version=1,
         name="ATR",
@@ -1389,7 +1387,7 @@ def test_wave2_defensive_helpers_overlays_and_industry_cap() -> None:
         _evaluate_regime_overlay(panel_atr, spec=spec_atr, signal_date=dates_10[-1])
         is not None
     )
-    spec_bench = StrategySpecV3(
+    spec_bench = StrategySpec(
         strategy_id="strat-bench",
         version=1,
         name="Bench",
@@ -1403,7 +1401,7 @@ def test_wave2_defensive_helpers_overlays_and_industry_cap() -> None:
         _evaluate_regime_overlay(panel_atr, spec=spec_bench, signal_date=dates_10[-1])
         == "benchmark_below_ma5"
     )
-    spec_macro = StrategySpecV3(
+    spec_macro = StrategySpec(
         strategy_id="strat-macro",
         version=1,
         name="Macro",
@@ -1426,7 +1424,7 @@ def test_wave2_rebalance_sync_capital_and_peak_close_helpers(
     from ditto_application.processes.execution.wave2_signal_automation import (
         _load_peak_and_latest_closes,
     )
-    from ditto_strategy.spec_v3.portfolio_store import (
+    from ditto_strategy.specs.portfolio_store import (
         StrategyPortfolio,
         StrategyPortfolioMember,
     )
@@ -1453,7 +1451,7 @@ def test_wave2_rebalance_sync_capital_and_peak_close_helpers(
             net_cash=Decimal("250000"),
         ),
     )
-    spec_atr = StrategySpecV3(
+    spec_atr = StrategySpec(
         strategy_id="strat-atr",
         version=1,
         name="ATR",
@@ -1537,7 +1535,7 @@ def test_wave2_rebalance_sync_capital_and_peak_close_helpers(
     # Bound paper capital + independent rebalance sync + member_returns_loader
     pool = _make_trading_pool(tmp_path)
     try:
-        strategy_store = SQLiteStrategySpecV3Store(pool)
+        strategy_store = SQLiteStrategySpecStore(pool)
         paper_store = SqlitePaperSessionStore(SQLiteClient(pool), ensure_schema=False)
         journal = SqliteAccountEventJournal(SQLiteClient(pool), ensure_schema=False)
         strategy_store.save(spec_atr)
@@ -1553,7 +1551,7 @@ def test_wave2_rebalance_sync_capital_and_peak_close_helpers(
                 updated_at=now,
             )
         )
-        prior_pkg = EodSignalPackageV3(
+        prior_pkg = EodSignalPackage(
             package_id="pkg-prior",
             strategy_id="strat-atr",
             strategy_version=1,
@@ -1632,16 +1630,16 @@ def test_wave2_rebalance_sync_capital_and_peak_close_helpers(
 
 
 def test_providers_lake_v2_track1_member_returns_loader(tmp_path: Path) -> None:
-    """Cover AppLakeV2Provider track-1 member returns loader paths."""
+    """Cover AppLakeProvider track-1 member returns loader paths."""
     from types import SimpleNamespace
 
     from ditto_application.processes.alerts.preferences_store import (
         SQLiteAlertPreferencesStore,
     )
-    from ditto_application.providers_lake_v2 import AppLakeV2Provider
+    from ditto_application.providers.lake import AppLakeProvider
     from ditto_platform.foundation import WorkstationDatabase
 
-    provider = AppLakeV2Provider()
+    provider = AppLakeProvider()
     ws_pool = SQLitePool(str(tmp_path / "workstation.sqlite"))
     try:
         assert isinstance(

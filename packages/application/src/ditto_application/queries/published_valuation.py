@@ -9,13 +9,13 @@ from math import isfinite
 from zoneinfo import ZoneInfo
 
 import polars as pl
+from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_data.services.market_types import AdjType
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
-from ditto_application.queries._lake_v2_helpers import shift_date_clamped
+from ditto_application.queries._lake_helpers import shift_date_clamped
 
 __all__ = [
     "PublishedValuation",

@@ -416,7 +416,7 @@ def test_n4c_robustness_3pack_and_pit_future_sentinel(
     tr = d1["terminal_return_pct"]
     assert tr["p01"] <= tr["p05"] <= tr["p50"] <= tr["p95"] <= tr["p99"]
 
-    # 4. Create StrategySpecV3 -> Track 2 full-backtest -> Block Bootstrap via run_id
+    # 4. Create StrategySpec -> Track 2 full-backtest -> Block Bootstrap via run_id
     strat_res = client.post(
         "/api/v1/strategies/v3/specs",
         json={
@@ -774,7 +774,7 @@ def test_n4c_live_backtest_drift_and_markdown_export_end_to_end(
     win_end = days[40]
     opened_at = f"{win_start.isoformat()}T09:00:00+08:00"
 
-    # 1. Create StrategySpecV3 & Activate with dedicated Paper account
+    # 1. Create StrategySpec & Activate with dedicated Paper account
     create_s = client.post(
         "/api/v1/strategies/v3/specs",
         json={

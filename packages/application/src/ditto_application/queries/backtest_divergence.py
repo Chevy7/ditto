@@ -12,15 +12,15 @@ from ditto_data.lake.query_service import LakeQueryService
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
 
-from ditto_application.exceptions import AppNotFoundError, AppQueryError
-from ditto_application.queries.backtest import BacktestQueryFacade
-from ditto_application.research_workspace_contracts import (
+from ditto_application.contracts.research_workspace import (
     AppBacktestDivergenceAnalysis,
     AppDailyHoldingImpactInput,
     AppNavPointInput,
     AppTradeCostInput,
     ResearchMathPort,
 )
+from ditto_application.exceptions import AppNotFoundError, AppQueryError
+from ditto_application.queries.backtest import BacktestQueryFacade
 
 __all__ = [
     "BacktestDivergenceComparisonView",

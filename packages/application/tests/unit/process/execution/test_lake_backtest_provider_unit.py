@@ -7,8 +7,8 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from ditto_application.exceptions import AppProcessError
-from ditto_application.processes.execution._lake_backtest_provider import (
+from ditto_backtest.errors import BacktestError
+from ditto_backtest.lake_provider import (
     assert_lake_version_usable,
     load_lake_cash_dividends,
 )
@@ -108,7 +108,7 @@ def test_assert_lake_version_usable_rejects_both_directions_of_generation_drift(
     assert assert_lake_version_usable(fx.lake_market, gen1) == ("eq_bars_daily", 1)
 
     # Future pinned generation (> current) -> fail closed
-    with pytest.raises(AppProcessError, match="drifted"):
+    with pytest.raises(BacktestError, match="drifted"):
         assert_lake_version_usable(fx.lake_market, "lake-v2:eq_bars_daily:gen-99")
 
     # Overwrite in place -> advances current_gen to 2; gen-1 pin MUST now fail closed!
@@ -121,7 +121,7 @@ def test_assert_lake_version_usable_rejects_both_directions_of_generation_drift(
     gen2 = fx.lake_market.version_id("eq_bars_daily")
     assert gen2 == "lake-v2:eq_bars_daily:gen-2"
     assert assert_lake_version_usable(fx.lake_market, gen2) == ("eq_bars_daily", 2)
-    with pytest.raises(AppProcessError, match="drifted"):
+    with pytest.raises(BacktestError, match="drifted"):
         assert_lake_version_usable(fx.lake_market, gen1)
 
 
@@ -133,7 +133,7 @@ def test_fundamental_snapshot_handles_holiday_announcements_without_lookahead(
     """Holiday announcement is visible on next open; later holiday day never leaks."""
     from datetime import timedelta
 
-    from ditto_application.processes.execution._lake_backtest_provider import (
+    from ditto_backtest.lake_provider import (
         LakeBacktestDataProvider,
     )
     from ditto_kernel.identity import InstrumentId
@@ -282,7 +282,7 @@ def test_load_lake_etf_share_conversions_respects_fixture_precedence_and_pit(
     tmp_path: Path,
 ) -> None:
     """Fixture conversions override config JSON and exclude future announcements."""
-    from ditto_application.processes.execution._lake_backtest_provider import (
+    from ditto_backtest.lake_provider import (
         load_lake_etf_share_conversions,
     )
     from ditto_kernel.identity import InstrumentId
@@ -347,7 +347,7 @@ def test_provider_suspension_carry_marks_and_rule_descriptions_and_limits(
     tmp_path: Path,
 ) -> None:
     """Verify backward carry valuation, STAR/ETF dated rules, and limit conflicts."""
-    from ditto_application.processes.execution._lake_backtest_provider import (
+    from ditto_backtest.lake_provider import (
         LakeBacktestDataProvider,
         attach_ordinary_rule_descriptions,
         build_lake_etf_instrument_rules,

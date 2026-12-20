@@ -17,6 +17,7 @@ __all__ = [
     "FeatureStorageError",
     "FeaturesError",
     "MaterializationError",
+    "PanelDatasetNotReadyError",
 ]
 
 
@@ -48,7 +49,22 @@ class EvaluationRunIntegrityError(EvaluationError):
 
 
 class FactorValidationError(FeaturesError):
-    """因子验证失败."""
+    """因子验证与 DSL 表达式校验失败."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        error_code: str = "VALIDATION_ERROR",
+        details: dict[str, object] | None = None,
+        **kwargs: object,
+    ) -> None:
+        super().__init__(message, details=details, **kwargs)
+        self.error_code = error_code
+
+
+class PanelDatasetNotReadyError(FeaturesError):
+    """因子面板所需的排雷/事件数据集尚未就绪（fail closed）."""
 
 
 class FeatureStorageError(FeaturesError):

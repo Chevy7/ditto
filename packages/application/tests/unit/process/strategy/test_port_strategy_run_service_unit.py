@@ -23,7 +23,7 @@ from ditto_strategy.alpha.pipeline import StrategyPipeline
 from ditto_strategy.alpha.specs import ParamConstraint, StrategySpec
 from ditto_strategy.errors import StrategySpecError
 from ditto_strategy.models import StrategyArtifactRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 

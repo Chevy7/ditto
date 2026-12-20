@@ -12,18 +12,18 @@ from pathlib import Path
 import orjson
 import polars as pl
 import pytest
-from ditto_application.processes.ingestion.lake_schema_migration import (
-    LEGACY_TO_CANONICAL_DATASET,
-    LakeSchemaMigrationError,
-    LakeSchemaMigrationLockError,
-    dry_run_lake_schema_migration,
-    execute_lake_schema_migration,
-)
 from ditto_data.catalog.lake_catalog_store import (
     DQAnomalyInput,
     IngestionRunInput,
     LakeCatalogStore,
     LakeCommitRecord,
+)
+from ditto_data.ingestion.schema_migration import (
+    LEGACY_TO_CANONICAL_DATASET,
+    LakeSchemaMigrationError,
+    LakeSchemaMigrationLockError,
+    dry_run_lake_schema_migration,
+    execute_lake_schema_migration,
 )
 from ditto_data.lake.contracts import (
     LAKE_FIELD_CONTRACTS,
@@ -1041,7 +1041,7 @@ def test_empty_initialized_catalog_is_idempotent_noop(tmp_path: Path) -> None:
     assert serialized["status"] == "NOOP_ALREADY_MIGRATED"
 
     # Low free disk space preflight fails closed with LakeSchemaMigrationSpaceError
-    from ditto_application.processes.ingestion.lake_schema_migration import (
+    from ditto_data.ingestion.schema_migration import (
         LakeSchemaMigrationSpaceError,
     )
 

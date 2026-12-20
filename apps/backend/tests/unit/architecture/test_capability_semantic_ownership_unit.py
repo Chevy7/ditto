@@ -47,10 +47,10 @@ def test_tach_toml_restricts_application_analysis_imports_to_exact_six_modules()
         )
     }
     assert app_analysis_mods == {
-        "ditto_application.providers_market",
-        "ditto_application.providers_process",
+        "ditto_application.processes",
         "ditto_application.processes.research_dataset",
         "ditto_application.processes.research_dataset_helpers",
+        "ditto_application.providers",
         "ditto_application.queries.intraday",
         "ditto_application.queries.research",
     }

@@ -20,7 +20,7 @@ from ditto_execution.reality.fee import AShareFeeModel
 from ditto_kernel.order import OrderSide
 from ditto_kernel.trading import FeeModel, FeeSchedule
 
-from ditto_application.contracts import CostConfig
+from ditto_application.contracts.core import CostConfig
 from ditto_application.exceptions import AppProcessError
 
 __all__ = ["OverrideFeeModel", "build_fee_model", "build_slippage_model"]

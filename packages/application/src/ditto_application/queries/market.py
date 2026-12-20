@@ -8,6 +8,7 @@ from pathlib import Path
 
 import polars as pl
 from ditto_data.models import InstrumentIdRange
+from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.market_types import AdjType
 from ditto_features.technical_analysis.series import (
@@ -16,9 +17,8 @@ from ditto_features.technical_analysis.series import (
 )
 from ditto_kernel.query_clock import QueryClock
 
-from ditto_application.catalog_maturity import blocked_catalog_datasets
+from ditto_application.contracts.catalog_maturity import blocked_catalog_datasets
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_application.queries._maturity_gate import assert_query_datasets_allowed
 from ditto_application.queries.etf_nav import EtfNavDisplay, read_etf_nav_display
 from ditto_application.queries.index_weights import (

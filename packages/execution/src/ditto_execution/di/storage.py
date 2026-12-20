@@ -17,7 +17,6 @@ from ditto_execution.audit import ExecutionAuditService
 from ditto_execution.contracts import (
     BrokerEventDataPort,
     MarketWorkspaceStorePort,
-    ResearchWorkspaceStorePort,
     SignalExecutionPlanStorePort,
 )
 from ditto_execution.di._legacy_v1_v3_ddl import (
@@ -35,9 +34,6 @@ from ditto_execution.storage.sqlite.broker_events import (
 )
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
 from ditto_execution.storage.sqlite.reconciliation import SQLiteRepairWorkflowStore
-from ditto_execution.storage.sqlite.research_workspace import (
-    SqliteResearchWorkspaceStore,
-)
 from ditto_execution.storage.sqlite.schema import (
     REPAIR_WORKFLOW_DDL,
     SIGNAL_VETOES_DDL,
@@ -192,19 +188,6 @@ class ExecutionStorageProvider(Provider):
     ) -> MarketWorkspaceStorePort:
         """Bind watchlist, observations & custom calendar to ``workstation.sqlite``."""
         return SqliteMarketWorkspaceStore(
-            sqlite_client,
-            ensure_schema=not database.schema_initialized,
-        )
-
-    @provide
-    def research_workspace_store(
-        self,
-        database: WorkstationDatabase,
-        sqlite_client: ExecutionSQLiteClient,
-        _schema_initialized: None,
-    ) -> ResearchWorkspaceStorePort:
-        """Bind research drafts, notes & blind replay to ``workstation.sqlite``."""
-        return SqliteResearchWorkspaceStore(
             sqlite_client,
             ensure_schema=not database.schema_initialized,
         )

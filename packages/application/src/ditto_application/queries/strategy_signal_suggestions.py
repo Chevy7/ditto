@@ -9,15 +9,15 @@ from typing import Literal, cast
 from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_strategy.contracts import StrategyCatalogReader
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 
-from ditto_application.exceptions import AppConflictError, AppQueryError
-from ditto_application.signal_package_contract import (
+from ditto_application.contracts.signal_package import (
     canonical_signal_package_metadata,
     verify_signal_package_metadata,
 )
+from ditto_application.exceptions import AppConflictError, AppQueryError
 
 _STRATEGY_PAPER_PREFIX = "strategy:"
 

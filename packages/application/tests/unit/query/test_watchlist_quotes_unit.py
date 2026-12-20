@@ -8,7 +8,6 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryService
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
@@ -17,6 +16,7 @@ from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 

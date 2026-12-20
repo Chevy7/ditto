@@ -17,12 +17,12 @@ from ditto_data.lineage import (
     LineageInputRef,
     LineageOutputRef,
 )
-from ditto_strategy.storage.sqlite.services.strategy_run_service import (
+from ditto_data.services.lake_market import LakeMarketReader
+from ditto_strategy.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.backtest import RunSummary, to_run_summary
 from ditto_application.queries.catalog_source_health import (
     CatalogFreshnessStatus,

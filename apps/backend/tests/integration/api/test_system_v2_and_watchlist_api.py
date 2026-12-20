@@ -11,14 +11,11 @@ import polars as pl
 import pytest
 from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
-from ditto_application.lake_market import LakeMarketReader
-from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
-from ditto_application.processes.ingestion.system_v2_actions import (
-    SystemV2OperatorActions,
+from ditto_application.config.backup_spec import (
+    ditto_backup_layout,
 )
-from ditto_application.processes.ingestion.wave_scheduler import (
-    DataLakeWaveScheduler,
-    WaveTaskPayload,
+from ditto_application.processes.ingestion.system_actions import (
+    SystemOperatorActions,
 )
 from ditto_application.queries.dataset_coverage import DatasetCoverageView
 from ditto_application.queries.etf_nav import EtfNavDisplay
@@ -41,12 +38,18 @@ from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryServi
 from ditto_apps.cli.commands.data import app as data_cli_app
 from ditto_apps.openapi_contract import create_openapi_app
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.ingestion.doctor import DataLakeDoctor
 from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
+from ditto_data.ingestion.wave_scheduler import (
+    DataLakeWaveScheduler,
+    WaveTaskPayload,
+)
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_kernel.query_clock import QueryClock
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupPolicy,
@@ -199,7 +202,7 @@ class _RecordingChartFacade:
         self.requests: list[MarketChartRequest] = []
 
     def get_chart(self, request: MarketChartRequest) -> MarketChartView:
-        from ditto_application.lake_market import clock_from_cutoff
+        from ditto_data.services.lake_market import clock_from_cutoff
 
         self.requests.append(request)
         cutoff = request.now.astimezone(UTC)
@@ -284,11 +287,11 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
         conn.execute("CREATE TABLE account_events (id INTEGER PRIMARY KEY)")
         conn.commit()
     backup = WorkstationBackupService(
-        tmp_path,
+        ditto_backup_layout(tmp_path),
         policy=WorkstationBackupPolicy(min_free_bytes=0),
     )
     fallback_guard = FuyaoEmergencyFallbackGuard(state_root=tmp_path)
-    doctor = DataLakeDoctorV2(
+    doctor = DataLakeDoctor(
         lake_reader=reader,
         catalog_store=cat_store,
         reference_store=ref_store,
@@ -319,7 +322,7 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
         backup_service=backup,
         task_handlers={"macro_cn_indicators_pit": _cn_bond_handler},
     )
-    operator_actions = SystemV2OperatorActions(
+    operator_actions = SystemOperatorActions(
         wave_scheduler=scheduler,
         doctor=doctor,
         backup_service=backup,
@@ -448,7 +451,7 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
             return None
 
         @provide
-        def actions(self) -> SystemV2OperatorActions:
+        def actions(self) -> SystemOperatorActions:
             return operator_actions
 
         @provide

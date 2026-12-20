@@ -5,7 +5,22 @@ from collections.abc import Mapping
 from ditto_kernel.exceptions import DittoError
 
 
-class APIError(DittoError):
+class AppsError(DittoError):
+    """Base error for backend apps, CLI, operations, and registry layers."""
+
+
+class RouteValidationError(AppsError):
+    """路由数据验证异常."""
+
+    def __init__(self, field: str, value: str, constraint: str) -> None:
+        self.field = field
+        self.value = value
+        self.constraint = constraint
+        self.error_code: str = "VALIDATION_ERROR"
+        super().__init__(f"Validation failed for {field}='{value}': {constraint}")
+
+
+class APIError(AppsError):
     """
     API 错误基类.
 
@@ -180,6 +195,7 @@ class FutureDateError(APIError):
 
 __all__ = [
     "APIError",
+    "AppsError",
     "BadRequestError",
     "ConflictError",
     "DateRangeError",
@@ -187,5 +203,6 @@ __all__ = [
     "FutureDateError",
     "NotFoundError",
     "RateLimitError",
+    "RouteValidationError",
     "UnprocessableEntityError",
 ]

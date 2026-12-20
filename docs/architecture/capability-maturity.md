@@ -78,7 +78,7 @@ OpenAPI prefix registry.
 | `/api/v1/status` | infrastructure | `main.py` |
 | `/backtests` | initial-focus | `api/routes/backtest.py` |
 | `/market` | initial-focus | `api/routes/market.py` |
-| `/markets` | initial-focus | `api/routes/markets_v2.py` |
+| `/markets` | initial-focus | `api/routes/markets.py` |
 | `/metadata` | initial-focus | `api/routes/metadata.py` |
 | `/strategies` | initial-focus | `api/routes/strategy.py` |
 | `/today` | initial-focus | `api/routes/today.py` |
@@ -96,7 +96,7 @@ OpenAPI prefix registry.
 | `/portfolio` | initial-focus | `api/routes/portfolio_comparison.py` |
 | `/ingestion` | infrastructure | `api/routes/ingestion.py` |
 | `/source` | infrastructure | `api/routes/source.py` |
-| `/system` | infrastructure | `api/routes/system_v2.py` |
+| `/system` | infrastructure | `api/routes/system_ops.py` |
 | `/api/v1/logs` | debug | `api/routes/debug.py` |
 
 `/market` is `initial-focus` for ETF/index daily reads, while explicit

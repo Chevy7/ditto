@@ -36,11 +36,12 @@ from ditto_application.commands.paper_session import (
     PaperSessionCommandHandler,
     StartPaperSessionCommand,
 )
-from ditto_application.paper_contracts import (
+from ditto_application.contracts.paper import (
     PaperFillAssumptionInput,
     PaperInstrumentRulesInput,
     PaperMarketSnapshotInput,
 )
+from ditto_application.contracts.signal_package import compute_signal_package_checksum
 from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperOrderCommand,
     OperatePaperSession,
@@ -57,13 +58,12 @@ from ditto_application.queries.portfolio_scenario import (
     PortfolioScenarioRequest,
     PreviewPortfolioScenarioQuery,
 )
-from ditto_application.signal_package_contract import compute_signal_package_checksum
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 from ditto_strategy.storage.sqlite.strategy_artifact_store import (

@@ -22,8 +22,8 @@ from ditto_features.services.spec_registration import factor_spec_hash
 from ditto_platform.foundation.json_types import JsonDict
 
 from ditto_application.config import now_iso
+from ditto_application.config.settings import ResearchExecutionSettings
 from ditto_application.processes.materialization.types import DerivedInput
-from ditto_application.settings import ResearchExecutionSettings
 
 __all__ = ["build_manifest_record"]
 

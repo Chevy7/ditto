@@ -7,18 +7,22 @@ Zero I/O, zero third-party dependencies — shared across ``portfolio``, ``risk`
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Final, Literal
 
 from ditto_kernel.order import OrderSide
 from ditto_kernel.trading import InstrumentDefinition, TradingRuleSet
 
 __all__ = [
+    "DEFAULT_ETF_LIMIT_PCT",
     "AssetClassKind",
     "BoardKind",
     "InstrumentMicrostructure",
     "classify_a_share_board",
+    "etf_limit_pct",
+    "etf_price_limits",
     "is_valid_order_quantity",
     "microstructure_from_rules",
     "normalize_board",
@@ -361,3 +365,31 @@ def is_valid_order_quantity(
         elif quantity % micro.buy_step_qty != 0:
             reason = "sell_quantity_not_board_lot"
     return reason is None, reason
+
+
+DEFAULT_ETF_LIMIT_PCT: Final[float] = 0.10
+_ETF_TICK: Final[Decimal] = Decimal("0.001")
+
+
+def etf_limit_pct(row_value: object, master_value: float | None) -> float:
+    """The bar's valid ``limit_pct``, else the master's, else the default."""
+    for candidate in (row_value, master_value):
+        if isinstance(candidate, (int, float)) and not isinstance(candidate, bool):
+            value = float(candidate)
+            if math.isfinite(value) and 0 < value < 1:
+                return value
+    return DEFAULT_ETF_LIMIT_PCT
+
+
+def etf_price_limits(
+    pre_close: float, row_limit_pct: object, master_limit_pct: float | None = None
+) -> tuple[float, float]:
+    """ETF up/down limit prices: previous close +/- effective ratio, tick-rounded."""
+    ratio = etf_limit_pct(row_limit_pct, master_limit_pct)
+    if not math.isfinite(pre_close):
+        return pre_close, pre_close
+    previous = Decimal(str(pre_close))
+    move = previous * Decimal(str(ratio))
+    up = float((previous + move).quantize(_ETF_TICK, rounding=ROUND_HALF_UP))
+    down = float((previous - move).quantize(_ETF_TICK, rounding=ROUND_HALF_UP))
+    return up, down

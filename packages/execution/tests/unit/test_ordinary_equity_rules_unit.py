@@ -6,6 +6,7 @@ import pytest
 from ditto_execution.reality.ordinary_equity import (
     CashEquityListing,
     ExecutionDistribution,
+    ExecutionInputConflict,
     is_mainboard_stock,
     ordinary_equity_rules,
     ordinary_execution_fields,
@@ -53,7 +54,7 @@ def test_delisting_no_limit_rule_expires_before_next_session():
         "limit_up": None,
         "limit_down": None,
     }
-    with pytest.raises(ValueError, match="price band disagrees"):
+    with pytest.raises(ExecutionInputConflict, match="price band disagrees"):
         ordinary_execution_fields(
             {**row, "trade_date": days[-1]}, following, start_date=days[-2]
         )
@@ -86,11 +87,11 @@ def test_reviewed_halt_factor_revision_keeps_mark_and_checks_distributions():
         "limit_up": None,
         "limit_down": None,
     }
-    with pytest.raises(ValueError, match="corporate action"):
+    with pytest.raises(ExecutionInputConflict, match="corporate action"):
         ordinary_execution_fields(
             row, rules, start_date="2026-11-20", distribution=ExecutionDistribution(0.1)
         )
-    with pytest.raises(ValueError, match="corporate action"):
+    with pytest.raises(ExecutionInputConflict, match="corporate action"):
         ordinary_execution_fields(
             {**row, "valuation_prior_factor_for_revision": None},
             rules,
@@ -129,14 +130,14 @@ def test_cash_event_reconciles_rounded_ex_reference_and_rejects_other_actions():
         == {}
     )
     for factor in (113.936, 233.426):
-        with pytest.raises(ValueError, match="corporate action"):
+        with pytest.raises(ExecutionInputConflict, match="corporate action"):
             ordinary_execution_fields(
                 {**row, "adj_factor": factor},
                 rules,
                 start_date="2023-06-12",
                 distribution=ExecutionDistribution(0.285),
             )
-    with pytest.raises(ValueError, match="corporate action"):
+    with pytest.raises(ExecutionInputConflict, match="corporate action"):
         ordinary_execution_fields(row, rules, start_date="2023-06-12")
 
 
@@ -430,7 +431,7 @@ def test_stock_band_has_at_least_one_tick_difference() -> None:
         "limit_down": 0.03,
     }
     assert ordinary_execution_fields(row, rules, start_date="2026-10-08") == {}
-    with pytest.raises(ValueError, match="disagrees"):
+    with pytest.raises(ExecutionInputConflict, match="disagrees"):
         ordinary_execution_fields(
             {**row, "limit_up": 0.04}, rules, start_date="2026-10-08"
         )
@@ -513,7 +514,7 @@ def test_st_rules_follow_actual_status_and_dated_market_changes(exchange, ticker
         "limit_down": 9.5,
     }
     assert ordinary_execution_fields(row, rules, start_date="2014-01-02") == {}
-    with pytest.raises(ValueError, match="disagrees"):
+    with pytest.raises(ExecutionInputConflict, match="disagrees"):
         ordinary_execution_fields(
             {**row, "limit_up": 11.0}, rules, start_date="2014-01-02"
         )
@@ -616,7 +617,7 @@ def test_beijing_transfer_ipo_delisting_price_protection_and_dated_costs():
         "is_st": False,
     }
     assert ordinary_execution_fields(row, traded[0], start_date=dates[1]) == {}
-    with pytest.raises(ValueError, match="stock price band disagrees"):
+    with pytest.raises(ExecutionInputConflict, match="stock price band disagrees"):
         ordinary_execution_fields(
             {**row, "limit_up": 8.04}, traded[0], start_date=dates[1]
         )
@@ -697,5 +698,5 @@ def test_issuer_only_mark_has_no_price_band_and_still_checks_corporate_actions()
     ):
         with pytest.raises(ValueError, match="unverified risk-warning"):
             inspect(**invalid)
-    with pytest.raises(ValueError, match="corporate action"):
+    with pytest.raises(ExecutionInputConflict, match="corporate action"):
         inspect(adj_factor=2.0)

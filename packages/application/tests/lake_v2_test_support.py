@@ -9,13 +9,13 @@ from pathlib import Path
 from typing import Literal
 
 import polars as pl
-from ditto_application.lake_market import LakeMarketReader
 from ditto_data.catalog.lake_catalog_store import IngestionRunInput, LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_kernel.reference import InstrumentMasterRow
 
 _FRIDAY = 5
@@ -346,7 +346,7 @@ def materialize_lake_factor(
             updated_at=None,
         )
     )
-    from ditto_application.research_dataset_inputs import verify_lake_input_version
+    from ditto_application.contracts.dataset_inputs import verify_lake_input_version
 
     version_id = lake_market.version_id(dataset_key)
     reader = DerivedArtifactReader(

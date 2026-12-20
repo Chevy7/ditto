@@ -6,10 +6,10 @@ from collections.abc import Sequence
 from datetime import date
 
 import polars as pl
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 
 __all__ = ["financial_indicators_as_of"]
 

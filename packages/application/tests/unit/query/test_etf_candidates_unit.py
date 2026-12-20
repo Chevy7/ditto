@@ -323,8 +323,8 @@ def test_etf_candidates_validate_cutoff_handles_sub_1000_years_and_overflow() ->
     from datetime import UTC, datetime
 
     from ditto_application.exceptions import AppQueryError
-    from ditto_application.lake_market import clock_from_cutoff
     from ditto_application.queries.etf_candidates import _validate_cutoff
+    from ditto_data.services.lake_market import clock_from_cutoff
 
     parsed = _validate_cutoff("0907-02-25T16:35:07Z")
     assert parsed == datetime(907, 2, 25, 16, 35, 7, tzinfo=UTC)

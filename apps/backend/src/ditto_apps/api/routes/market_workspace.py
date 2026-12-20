@@ -43,7 +43,7 @@ from ditto_apps.models.market_workspace import (
     WatchlistItemListResponse,
     WatchlistItemResponse,
 )
-from ditto_apps.models.system_v2 import QueryClockBoundaryResponse
+from ditto_apps.models.system_ops import QueryClockBoundaryResponse
 
 __all__ = ["router"]
 

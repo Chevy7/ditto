@@ -20,7 +20,7 @@ from ditto_application.processes.risk.persistence import (
     RiskPersistencePort,
 )
 from ditto_application.processes.risk.projection_types import (
-    DailyDecisionV3Projection,
+    DailyDecisionProjection,
     FactorRiskSection,
     PortfolioConstructionSection,
     ProvenanceSection,
@@ -95,7 +95,7 @@ class DailyRiskProjectionProcess:
     def build_and_persist(
         self,
         input_: DailyRiskProjectionInput,
-    ) -> DailyDecisionV3Projection:
+    ) -> DailyDecisionProjection:
         """Build and append a projection without mutating authoritative books."""
         _validate_input(input_)
         projection = _build_projection(input_)
@@ -120,7 +120,7 @@ class DailyRiskProjectionProcess:
         return projection
 
 
-def _build_projection(input_: DailyRiskProjectionInput) -> DailyDecisionV3Projection:
+def _build_projection(input_: DailyRiskProjectionInput) -> DailyDecisionProjection:
     construction = input_.portfolio_construction
     evidence = construction.evidence
     mode = _optional_string(evidence, "mode")
@@ -155,7 +155,7 @@ def _build_projection(input_: DailyRiskProjectionInput) -> DailyDecisionV3Projec
     reconciliation = input_.reconciliation
     if reconciliation.status != "reconciled":
         blocking.append("RECONCILIATION_MISMATCH")
-    return DailyDecisionV3Projection(
+    return DailyDecisionProjection(
         portfolio_construction=PortfolioConstructionSection(
             status=construction_status,
             mode=mode,

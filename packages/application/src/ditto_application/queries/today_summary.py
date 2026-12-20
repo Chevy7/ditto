@@ -25,12 +25,12 @@ from ditto_portfolio.daily_pnl import compute_daily_pnl_reconciliation
 from ditto_strategy.contracts import StrategyCatalogReader
 from ditto_strategy.models import ArtifactKind
 from ditto_strategy.runs.models import StrategyRunRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.queries._lake_v2_helpers import (
+from ditto_application.queries._lake_helpers import (
     count_limit_list_on_date,
     extract_fred_series,
     latest_visible_date,

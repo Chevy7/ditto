@@ -9,6 +9,8 @@ from typing import Any, cast
 import polars as pl
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
+from ditto_data.ingestion.fetchers.equities import fetch_equity_daily_dates
+from ditto_data.ingestion.fetchers.etfs import fetch_etf_daily_dates
 from ditto_data.lake.price_limits import (
     _is_unrestricted_sentinel,
     _opt_finite_float,
@@ -19,10 +21,6 @@ from ditto_data.lake.price_limits import (
     resolve_stock_limit_rule,
 )
 from ditto_data.reference.store import ReferenceStore
-from ditto_data.services._lake_v2_fetchers import (
-    fetch_equity_daily_dates,
-    fetch_etf_daily_dates,
-)
 from ditto_data.sources.tushare.adapters.etf import ETFTushareAdapter
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.utils.pagination import resolve_page_size

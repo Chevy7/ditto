@@ -7,27 +7,27 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from ditto_application.processes.strategy_v3.inputs import (
+from ditto_application.processes.strategy.inputs import (
     AlphaFactorInput,
     AlphaRankingInput,
-    StrategyV3CreateInput,
+    StrategyCreateInput,
     UniverseMaskInput,
 )
-from ditto_application.processes.strategy_v3.service import (
-    StrategyV3RuntimeDeps,
-    StrategyV3Service,
+from ditto_application.processes.strategy.service import (
+    StrategyRuntimeDeps,
+    StrategyService,
 )
 from ditto_execution.paper.session import InMemoryPaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_platform.foundation.db import SQLitePool
-from ditto_strategy.spec_v3.models import PaperPriceModeV3
-from ditto_strategy.spec_v3.store import SQLiteStrategySpecV3Store
+from ditto_strategy.specs.models import PaperPriceModeV3
+from ditto_strategy.specs.store import SQLiteStrategySpecStore
 
 NOW = datetime(2026, 6, 1, 9, 0, tzinfo=UTC)
 
 
-def _draft_input(strategy_id: str, name: str) -> StrategyV3CreateInput:
-    return StrategyV3CreateInput(
+def _draft_input(strategy_id: str, name: str) -> StrategyCreateInput:
+    return StrategyCreateInput(
         strategy_id=strategy_id,
         name=name,
         universe=UniverseMaskInput(asset_class="stock"),
@@ -49,15 +49,15 @@ def test_activation_compensates_new_binding_when_metadata_commit_fails(
 ) -> None:
     """If metadata activate_version raises, new trading binding is disabled."""
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
-    store = SQLiteStrategySpecV3Store(pool)
+    store = SQLiteStrategySpecStore(pool)
     store.init_schema()
     journal = SqliteAccountEventJournal(str(tmp_path / "trading.sqlite"))
     paper_store = InMemoryPaperSessionStore()
 
-    service = StrategyV3Service(
+    service = StrategyService(
         store=store,
         dual_speed=MagicMock(),
-        runtime=StrategyV3RuntimeDeps(
+        runtime=StrategyRuntimeDeps(
             paper_store=paper_store,
             account_journal=journal,
         ),
@@ -94,15 +94,15 @@ def test_rebind_restores_prior_binding_when_metadata_commit_fails(
 ) -> None:
     """If confirm_rebind fails on metadata DB, trading DB restores prior owner."""
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
-    store = SQLiteStrategySpecV3Store(pool)
+    store = SQLiteStrategySpecStore(pool)
     store.init_schema()
     journal = SqliteAccountEventJournal(str(tmp_path / "trading.sqlite"))
     paper_store = InMemoryPaperSessionStore()
 
-    service = StrategyV3Service(
+    service = StrategyService(
         store=store,
         dual_speed=MagicMock(),
-        runtime=StrategyV3RuntimeDeps(
+        runtime=StrategyRuntimeDeps(
             paper_store=paper_store,
             account_journal=journal,
         ),
@@ -144,15 +144,15 @@ def test_trading_db_failure_leaves_metadata_strategy_in_draft(
 ) -> None:
     """If trading DB fails before metadata write, strategy stays untouched draft."""
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
-    store = SQLiteStrategySpecV3Store(pool)
+    store = SQLiteStrategySpecStore(pool)
     store.init_schema()
     journal = SqliteAccountEventJournal(str(tmp_path / "trading.sqlite"))
     paper_store = InMemoryPaperSessionStore()
 
-    service = StrategyV3Service(
+    service = StrategyService(
         store=store,
         dual_speed=MagicMock(),
-        runtime=StrategyV3RuntimeDeps(
+        runtime=StrategyRuntimeDeps(
             paper_store=paper_store,
             account_journal=journal,
         ),
@@ -183,15 +183,15 @@ def test_rebind_strategy_to_different_paper_disables_old_paper_auto_follow(
     from ditto_portfolio.account_ledger import AccountDefinition, AccountKind
 
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
-    store = SQLiteStrategySpecV3Store(pool)
+    store = SQLiteStrategySpecStore(pool)
     store.init_schema()
     journal = SqliteAccountEventJournal(str(tmp_path / "trading.sqlite"))
     paper_store = InMemoryPaperSessionStore()
 
-    service = StrategyV3Service(
+    service = StrategyService(
         store=store,
         dual_speed=MagicMock(),
-        runtime=StrategyV3RuntimeDeps(
+        runtime=StrategyRuntimeDeps(
             paper_store=paper_store,
             account_journal=journal,
         ),
@@ -242,7 +242,7 @@ def test_activate_with_auto_follow_false_persists_false_in_both_dbs(
     from ditto_portfolio.account_ledger import AccountDefinition, AccountKind
 
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
-    store = SQLiteStrategySpecV3Store(pool)
+    store = SQLiteStrategySpecStore(pool)
     store.init_schema()
     journal = SqliteAccountEventJournal(str(tmp_path / "trading.sqlite"))
     paper_store = InMemoryPaperSessionStore()
@@ -256,10 +256,10 @@ def test_activate_with_auto_follow_false_persists_false_in_both_dbs(
         )
     )
 
-    service = StrategyV3Service(
+    service = StrategyService(
         store=store,
         dual_speed=MagicMock(),
-        runtime=StrategyV3RuntimeDeps(
+        runtime=StrategyRuntimeDeps(
             paper_store=paper_store,
             account_journal=journal,
         ),
@@ -292,7 +292,7 @@ def test_concurrent_bind_existing_loser_does_not_clobber_winner_auto_follow(
     from ditto_portfolio.account_ledger import AccountDefinition, AccountKind
 
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
-    store = SQLiteStrategySpecV3Store(pool)
+    store = SQLiteStrategySpecStore(pool)
     store.init_schema()
     journal = SqliteAccountEventJournal(str(tmp_path / "trading.sqlite"))
     paper_store = InMemoryPaperSessionStore()
@@ -306,10 +306,10 @@ def test_concurrent_bind_existing_loser_does_not_clobber_winner_auto_follow(
         )
     )
 
-    service = StrategyV3Service(
+    service = StrategyService(
         store=store,
         dual_speed=MagicMock(),
-        runtime=StrategyV3RuntimeDeps(
+        runtime=StrategyRuntimeDeps(
             paper_store=paper_store,
             account_journal=journal,
         ),

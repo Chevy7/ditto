@@ -16,13 +16,54 @@ import pytest
 from ditto_platform.foundation.storage import workstation_backup as wb_mod
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupError,
+    WorkstationBackupLayout,
     WorkstationBackupPolicy,
     WorkstationBackupService,
     WorkstationBackupSpaceError,
+    WorkstationBackupSpec,
     WorkstationRestoreLockError,
-    latest_workstation_backup_receipt,
-    resolve_enabled_dbs,
 )
+from ditto_platform.foundation.storage.workstation_backup import (
+    latest_workstation_backup_receipt as _raw_latest_receipt,
+)
+from ditto_platform.foundation.storage.workstation_backup import (
+    resolve_enabled_dbs as _raw_resolve_enabled_dbs,
+)
+
+_TEST_SPEC = WorkstationBackupSpec(
+    all_dbs=("workstation", "reference", "lake_catalog"),
+    default_core_dbs=("workstation", "reference"),
+    db_relative_paths={
+        "workstation": Path("workstation/workstation.sqlite"),
+        "reference": Path("reference/reference.sqlite"),
+        "lake_catalog": Path("catalog/lake_catalog.sqlite"),
+    },
+    attachments_relpath=Path("workstation/attachments"),
+    artifacts_relpath=Path("strategy-artifacts"),
+    artifacts_member_prefix="strategy-artifacts",
+    backup_dir_relpath=Path("backups/workstation"),
+    server_lock_relpath=Path("runtime/.server.lock"),
+    archive_prefix="ditto",
+    env_enabled_dbs="DITTO_BACKUP_ENABLED_DBS",
+    env_max_dir_bytes="DITTO_BACKUP_MAX_DIR_BYTES",
+    env_min_free_bytes="DITTO_BACKUP_MIN_FREE_BYTES",
+)
+
+
+def resolve_enabled_dbs(profile, *, dbs=None, env_enabled_dbs=None):
+    return _raw_resolve_enabled_dbs(
+        profile, spec=_TEST_SPEC, dbs=dbs, env_enabled_dbs=env_enabled_dbs
+    )
+
+
+def latest_workstation_backup_receipt(
+    state_root: Path, *, backup_dir: Path | None = None
+):
+    return _raw_latest_receipt(state_root, backup_dir=backup_dir, spec=_TEST_SPEC)
+
+
+def _layout(state_root: Path) -> WorkstationBackupLayout:
+    return WorkstationBackupLayout(state_root=state_root, spec=_TEST_SPEC)
 
 
 class _FakeUsage(NamedTuple):
@@ -87,7 +128,7 @@ def test_core_backup_outlook_follows_enabled_dbs_and_the_space_breaker(
     # Free space is injected (reading the real volume twice races other writers)
     # and the floor is zero, so the 2x estimate is what the breaker compares.
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         policy=WorkstationBackupPolicy(min_free_bytes=0),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
@@ -128,7 +169,7 @@ def test_core_profile_defaults_to_the_ledger_under_an_active_reader_and_env_opts
     try:
         assert reader.execute("SELECT COUNT(*) FROM ledger").fetchone() == (1,)
         svc = WorkstationBackupService(
-            tmp_path,
+            _layout(tmp_path),
             disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
         )
         receipt = svc.backup(profile="core")
@@ -182,7 +223,7 @@ def test_full_profile_exports_all_three_dbs_attachments_artifacts_and_restores_s
     _seed_workstation(state_root)
 
     svc = WorkstationBackupService(
-        state_root,
+        _layout(state_root),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     receipt = svc.backup(profile="full", dest=ext_dest, include_artifacts=True)
@@ -250,7 +291,7 @@ def test_gfs_7d_4w_rotation_and_max_dir_bytes_cap_keeping_at_least_two(
     now = [datetime(2026, 6, 1, 22, 15, tzinfo=UTC)]
 
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         policy=WorkstationBackupPolicy(max_dir_bytes=500 * 1024 * 1024),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
         clock=lambda: now[0],
@@ -290,7 +331,7 @@ def test_a_narrower_nightly_never_prunes_a_wider_archive_of_the_same_day(
     dbs = _seed_workstation(tmp_path)
     now = [datetime(2026, 6, 13, 22, 15, tzinfo=UTC)]
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
         clock=lambda: now[0],
     )
@@ -333,7 +374,7 @@ def test_free_space_circuit_breaker_fails_closed_and_triggers_alert(
 
     low_free = 1 * 1024 * 1024 * 1024  # 1 GiB (< 2 GiB default threshold)
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(100 * 1024**3, 99 * 1024**3, low_free),
         on_failure_alert=lambda summary, detail: alerts.append((summary, detail)),
     )
@@ -355,7 +396,7 @@ def test_free_space_circuit_breaker_fails_closed_and_triggers_alert(
     # Also verify < 2x estimated threshold trips when min_free_bytes is small.
     alerts.clear()
     svc_2x = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         policy=WorkstationBackupPolicy(min_free_bytes=1),
         disk_usage_fn=lambda _: _FakeUsage(1000, 990, 10),
         on_failure_alert=lambda summary, detail: alerts.append((summary, detail)),
@@ -373,7 +414,7 @@ def test_restore_blocks_idle_wal_connection_and_rolls_back_multi_db_failure(
 ) -> None:
     dbs = _seed_workstation(tmp_path)
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     full_receipt = svc.backup(profile="full")
@@ -440,7 +481,7 @@ def test_backup_full_stages_extra_files_preflight_enospc_alert_and_skip_integrit
     _seed_workstation(state_root)
     att_file = state_root / "workstation" / "attachments" / "acc-1" / "note.txt"
     svc = WorkstationBackupService(
-        state_root,
+        _layout(state_root),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
 
@@ -493,7 +534,7 @@ def test_backup_full_stages_extra_files_preflight_enospc_alert_and_skip_integrit
 
     alerts: list[tuple[str, str]] = []
     svc_enospc = WorkstationBackupService(
-        state_root,
+        _layout(state_root),
         disk_usage_fn=lambda _: _FakeUsage(10**9, 10**9, 0),
         on_failure_alert=lambda summary, detail: alerts.append((summary, detail)),
     )
@@ -514,7 +555,7 @@ def test_concurrent_backups_do_not_collide_on_receipt_or_retention(
 ) -> None:
     _seed_workstation(tmp_path)
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     barrier = threading.Barrier(2)
@@ -571,7 +612,7 @@ def test_workstation_backup_validation_env_overrides_and_failure_paths(
         assert latest_workstation_backup_receipt(tmp_path) is None
 
     empty_svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     assert empty_svc.state_root == tmp_path.resolve()
@@ -592,7 +633,7 @@ def test_workstation_backup_validation_env_overrides_and_failure_paths(
     shutil.copy2(tmp_path / "workstation" / "workstation.sqlite", custom_trading)
     alerts: list[tuple[str, str]] = []
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         db_paths={"workstation": custom_trading},
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
         on_failure_alert=lambda summary, detail: alerts.append((summary, detail)),
@@ -632,7 +673,7 @@ def test_workstation_backup_archive_helpers_and_manifest_fallbacks(
     """Cover retention cap, stamp parsing, symlink sizing & manifest fallbacks."""
     _seed_workstation(tmp_path)
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     assert svc._list_all_archives(tmp_path / "no-such-dir") == []
@@ -655,8 +696,13 @@ def test_workstation_backup_archive_helpers_and_manifest_fallbacks(
     assert wb_mod._parse_stamp("not-a-stamp") is None
     non_matching = tmp_path / "plain.tar.gz"
     non_matching.write_bytes(b"abc")
-    assert wb_mod._extract_archive_dt(non_matching).tzinfo == UTC
-    assert wb_mod._extract_archive_iso(non_matching) is None
+    assert (
+        wb_mod._extract_archive_dt(non_matching, _TEST_SPEC.archive_pattern()).tzinfo
+        == UTC
+    )
+    assert (
+        wb_mod._extract_archive_iso(non_matching, _TEST_SPEC.archive_pattern()) is None
+    )
     assert wb_mod._archive_pair_bytes(tmp_path / "missing.tar.gz") == 0
 
     sym_dir = tmp_path / "sym-tree"
@@ -739,7 +785,7 @@ def test_workstation_restore_locks_and_tar_security_guards(tmp_path: Path) -> No
 
     _seed_workstation(tmp_path)
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     receipt = svc.backup(profile="full", include_artifacts=True)
@@ -823,7 +869,7 @@ def test_workstation_restore_checksum_and_rollback_guards(tmp_path: Path) -> Non
 
     _seed_workstation(tmp_path)
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     trading_path = tmp_path / "workstation" / "workstation.sqlite"
@@ -949,7 +995,7 @@ def test_restore_rolls_back_target_db_on_post_replace_verification_failure(
     """Fault injection: post-replace integrity/SHA failure MUST roll back 100 -> 777."""
     dbs = _seed_workstation(tmp_path)
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     core_receipt = svc.backup(profile="core")
@@ -1023,7 +1069,7 @@ def test_restore_rolls_back_all_dbs_and_extra_trees_on_extra_tree_failure(
     new_att_in_backup.write_text("archived extra\n", encoding="utf-8")
 
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     full_receipt = svc.backup(profile="full", include_artifacts=True)
@@ -1076,7 +1122,7 @@ def test_backup_and_restore_stage_on_target_volume_never_system_tmp(
     ext_dest = tmp_path / "external_volume"
     _seed_workstation(state_root)
     svc = WorkstationBackupService(
-        state_root,
+        _layout(state_root),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
 
@@ -1112,7 +1158,7 @@ def test_restore_enforces_lake_writer_lock_creation_server_lock_and_handle_close
 
     dbs = _seed_workstation(tmp_path)
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     receipt = svc.backup(profile="core", dbs=["reference"])
@@ -1203,7 +1249,7 @@ def test_verify_archive_and_restore_wrap_corrupt_sqlite_and_missing_manifest_key
 
     _seed_workstation(tmp_path)
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
 
@@ -1299,7 +1345,7 @@ def test_backup_post_staging_free_space_recheck_does_not_double_count_staging(
         return _FakeUsage(volume_total, volume_total - free, free)
 
     svc = WorkstationBackupService(
-        state_root,
+        _layout(state_root),
         disk_usage_fn=_stateful_disk_usage,
     )
 
@@ -1337,7 +1383,7 @@ def test_restore_rolls_back_all_dbs_and_attachments_on_keyboard_interrupt(
     """KeyboardInterrupt (BaseException) during extra-tree restore must roll back."""
     dbs = _seed_workstation(tmp_path)
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     full_receipt = svc.backup(profile="full", include_artifacts=True)
@@ -1389,7 +1435,7 @@ def test_backup_and_restore_are_mutually_exclusive_during_restore(
     """Concurrent backup() during restore() after first DB replace must fail closed."""
     _seed_workstation(tmp_path)
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     full_receipt = svc.backup(profile="full", include_artifacts=True)
@@ -1443,7 +1489,7 @@ def test_restore_preflight_free_space_check_fails_closed_before_mutation(
     """Abort restore before extracting or mutating live DBs when free space is low."""
     dbs = _seed_workstation(tmp_path)
     backup_svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     receipt = backup_svc.backup(profile="core")
@@ -1454,7 +1500,7 @@ def test_restore_preflight_free_space_check_fails_closed_before_mutation(
         conn.commit()
 
     tight_svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         policy=WorkstationBackupPolicy(min_free_bytes=10 * 1024**3),
         disk_usage_fn=lambda _: _FakeUsage(100 * 1024**3, 99 * 1024**3, 1024),
     )
@@ -1474,7 +1520,7 @@ def test_restore_rollback_preserves_rescue_dir_when_rollback_fails(
 
     dbs = _seed_workstation(tmp_path)
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     receipt = svc.backup(profile="core")
@@ -1521,7 +1567,7 @@ def test_restore_recovers_corrupt_header_and_corrupt_snapshot_target_dbs(
 
     dbs = _seed_workstation(tmp_path)
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     receipt = svc.backup(profile="core")
@@ -1571,7 +1617,7 @@ def test_restore_lock_acquisition_error_wrapping_and_sidecar_stat_race(
     """Wrap unexpected OS/SQLite lock errors and tolerate vanishing sidecars."""
     _seed_workstation(tmp_path)
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     receipt = svc.backup(profile="core")
@@ -1728,7 +1774,7 @@ def test_b16_core_backup_outlook_fails_closed_when_selected_db_missing(
     dbs["reference"].unlink()
 
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     with pytest.raises(WorkstationBackupError, match="Missing required core backup"):
@@ -1744,7 +1790,7 @@ def test_b16_invalid_enabled_dbs_records_failure_receipt_and_fires_alert(
     monkeypatch.setenv("DITTO_BACKUP_ENABLED_DBS", "workstaton")
     alerts: list[tuple[str, str]] = []
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
         on_failure_alert=lambda summary, detail: alerts.append((summary, detail)),
     )
@@ -1767,7 +1813,7 @@ def test_b16_restore_receipt_reports_untouched_dbs_for_partial_restore(
     _seed_workstation(tmp_path)
     monkeypatch.delenv("DITTO_BACKUP_ENABLED_DBS", raising=False)
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     core_receipt = svc.backup(profile="core")
@@ -1788,7 +1834,7 @@ def test_b16_full_profile_ignores_core_env_enabled_dbs_strictness(
     monkeypatch.setenv("DITTO_BACKUP_ENABLED_DBS", "workstation,reference,lake_catalog")
 
     svc = WorkstationBackupService(
-        tmp_path,
+        _layout(tmp_path),
         disk_usage_fn=lambda _: _FakeUsage(10**12, 10**11, 50 * 1024**3),
     )
     receipt = svc.backup(profile="full")

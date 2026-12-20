@@ -9,7 +9,6 @@ from unittest.mock import patch
 
 import ditto_platform.services.notification.channels.email as email_module
 import pytest
-from ditto_application.data_lake_waves import WaveName
 from ditto_application.exceptions import IntradayQuotesUnavailableError
 from ditto_application.processes.alerts import (
     AlertManagerTransport,
@@ -21,16 +20,17 @@ from ditto_application.processes.alerts import (
     WatchlistBreakoutCandidate,
     Wave2SignalSummary,
 )
-from ditto_application.processes.ingestion.wave_catchup import (
-    SHANGHAI_TZ,
-    WaveCatchupProbe,
-)
 from ditto_apps.jobs.scheduler import (
     EmbeddedWaveScheduler,
     SchedulerOptions,
     WaveExecutionOutcome,
 )
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.ingestion.wave_catchup import (
+    SHANGHAI_TZ,
+    WaveCatchupProbe,
+)
+from ditto_data.ingestion.waves import WaveName
 from ditto_data.reference.store import ReferenceStore
 from ditto_platform.services.notification import (
     AlertManager,

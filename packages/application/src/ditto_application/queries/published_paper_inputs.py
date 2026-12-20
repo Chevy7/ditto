@@ -8,18 +8,18 @@ from math import isfinite
 from zoneinfo import ZoneInfo
 
 import polars as pl
+from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_data.services.market_types import AdjType
+from ditto_features.panel.etf_price_limits import etf_limit_pct, etf_price_limits
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 
-from ditto_application.etf_price_limits import etf_limit_pct, etf_price_limits
-from ditto_application.exceptions import AppProcessError
-from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
-from ditto_application.paper_contracts import (
+from ditto_application.contracts.paper import (
     PaperInstrumentRulesInput,
     PaperMarketSnapshotInput,
 )
+from ditto_application.exceptions import AppProcessError
 
 __all__ = ["PublishedPaperInputs"]
 

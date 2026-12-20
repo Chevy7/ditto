@@ -71,6 +71,7 @@ from ditto_features.services.spec_registration import (
 from ditto_platform.foundation import logger
 
 from ditto_application.config import now_iso
+from ditto_application.config.settings import ResearchExecutionSettings
 from ditto_application.exceptions import AppError, AppProcessError, AppQueryError
 from ditto_application.processes.materialization.dependency_refs import dependency_refs
 from ditto_application.processes.materialization.factor_orthogonalization import (
@@ -93,7 +94,6 @@ from ditto_application.processes.materialization.types import (
     hydrate_spec,
     prepare_input_frame,
 )
-from ditto_application.settings import ResearchExecutionSettings
 
 __all__ = [
     "DerivedMaterializationOrchestrator",

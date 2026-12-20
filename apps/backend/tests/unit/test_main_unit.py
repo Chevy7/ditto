@@ -5,7 +5,6 @@ import json
 
 import ditto_apps.main as main_module
 import pytest
-from ditto_application.processes.ingestion.wave_catchup import WaveCatchupProbe
 from ditto_apps.api.app_metadata import BuildMetadata
 from ditto_apps.api.routes import system as system_routes
 from ditto_apps.api.routes.debug import generate_test_logs
@@ -21,6 +20,7 @@ from ditto_apps.registry.infra.observability import ObservabilityLifecycle
 from ditto_apps.registry.runtime_handles import RuntimeDatabaseHandles
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config.data_store import DataStoreSettings
+from ditto_data.ingestion.wave_catchup import WaveCatchupProbe
 from ditto_data.reference.store import ReferenceStore
 from ditto_platform.foundation import (
     ConfigInitCoordinator,

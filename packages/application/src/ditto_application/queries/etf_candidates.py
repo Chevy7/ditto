@@ -11,14 +11,14 @@ from statistics import median
 from typing import NamedTuple
 
 import polars as pl
-from ditto_backtest.statistics_alpha import compute_total_return_tracking
+from ditto_backtest.statistics.alpha import compute_total_return_tracking
+from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_data.services.market_types import AdjType
 from ditto_data.services.metadata_service import MetadataService
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
-from ditto_application.queries._lake_v2_helpers import shift_date_clamped
+from ditto_application.queries._lake_helpers import shift_date_clamped
 
 __all__ = [
     "ETFCandidate",

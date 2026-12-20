@@ -18,8 +18,8 @@ from fastapi import APIRouter, Query
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.models.common import APIResponse
-from ditto_apps.models.system_v2 import QueryClockBoundaryResponse
-from ditto_apps.models.today_v2 import (
+from ditto_apps.models.system_ops import QueryClockBoundaryResponse
+from ditto_apps.models.today import (
     CoreIndexQuoteResponse,
     MacroSentimentPulseResponse,
     MarketBreadthResponse,

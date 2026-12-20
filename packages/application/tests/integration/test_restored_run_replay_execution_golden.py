@@ -59,10 +59,10 @@ from ditto_strategy.models import (
     StrategySpecRecord,
 )
 from ditto_strategy.runs.models import StrategyRunCheckpointRecord, StrategyRunRecord
-from ditto_strategy.storage.sqlite.services.backtest_artifact_reader import (
+from ditto_strategy.services.backtest_artifact_reader import (
     BacktestArtifactReader,
 )
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 

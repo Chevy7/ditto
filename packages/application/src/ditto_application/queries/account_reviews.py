@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from ditto_application.account_review_contracts import (
+from ditto_application.contracts.account_review import (
     AccountPeriodReviewReader,
     AccountPeriodReviewView,
 )

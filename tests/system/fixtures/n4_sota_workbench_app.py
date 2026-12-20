@@ -5,7 +5,7 @@ Seeds isolated Data Lake v2 Parquet partitions (85 trading days spanning 2024–
 (1, 2), low-ADV stock 1, index_daily/index_weights/index_valuation/macro_cn_macro,
 and an upstream historical_drift_log commit), 2 Manual accounts for ALL_MANUAL &
 Tonghuashun GBK import, 1 Paper account bound to an Active strategy for Live vs
-Backtest drift, 3 Active + 1 Draft StrategySpecV3 with offsetting EOD packages for
+Backtest drift, 3 Active + 1 Draft StrategySpec with offsetting EOD packages for
 StrategyPortfolio netting, and a completed Backtest run for Robustness 3-Pack.
 """
 
@@ -51,20 +51,20 @@ from ditto_portfolio.account_ledger import (
 )
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.runs.models import StrategyRunRecord
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.models import (
     AllocationRebalanceBlock,
     AlphaFactorTerm,
     AlphaRankingBlock,
     ExecutionAssumptionsBlock,
     RegimeExitBlock,
-    StrategySpecV3,
+    StrategySpec,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalItemV3,
-    EodSignalPackageV3,
-    SQLiteEodSignalV3Store,
-    SQLiteStrategySpecV3Store,
+from ditto_strategy.specs.store import (
+    EodSignalItem,
+    EodSignalPackage,
+    SQLiteEodSignalStore,
+    SQLiteStrategySpecStore,
 )
 from ditto_strategy.storage.sqlite.strategy_artifact_store import (
     SQLiteStrategyArtifactWriter,
@@ -442,7 +442,7 @@ def _seed_strategies_and_backtest(
     meta_pool = SQLitePool(str(state_root / "workstation/workstation.sqlite"))
     try:
         now = datetime(2025, 2, 11, 8, 0, tzinfo=UTC)
-        strat_store = SQLiteStrategySpecV3Store(meta_pool)
+        strat_store = SQLiteStrategySpecStore(meta_pool)
         strat_store.init_schema()
 
         def _spec(
@@ -451,8 +451,8 @@ def _seed_strategies_and_backtest(
             expr: str,
             *,
             state: Literal["draft", "active", "archived"] = "active",
-        ) -> StrategySpecV3:
-            return StrategySpecV3(
+        ) -> StrategySpec:
+            return StrategySpec(
                 strategy_id=sid,
                 version=1,
                 name=name,
@@ -513,15 +513,15 @@ def _seed_strategies_and_backtest(
         )
 
         # Offsetting EOD signal packages for StrategyPortfolio Wave 2 netting.
-        sig_store = SQLiteEodSignalV3Store(meta_pool)
+        sig_store = SQLiteEodSignalStore(meta_pool)
         sig_store.init_schema()
         prior_d, sig_d = days[-2], days[-1]
         next_d = sig_d + timedelta(days=1)
         if next_d.weekday() >= 5:
             next_d += timedelta(days=(7 - next_d.weekday()))
 
-        def _sig(sid: str, iid: int, w: float, d_str: str) -> EodSignalItemV3:
-            return EodSignalItemV3(
+        def _sig(sid: str, iid: int, w: float, d_str: str) -> EodSignalItem:
+            return EodSignalItem(
                 signal_id=f"sig:{sid}:{d_str}:{iid}",
                 instrument_id=iid,
                 ts_code=f"6001{iid:02d}.SH",
@@ -535,7 +535,7 @@ def _seed_strategies_and_backtest(
             )
 
         for pkg in (
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id=f"pkg:mom:{prior_d.isoformat()}",
                 strategy_id="strat-n4-mom",
                 strategy_version=1,
@@ -546,7 +546,7 @@ def _seed_strategies_and_backtest(
                 created_at=now,
                 items=(_sig("strat-n4-mom", 1, 1.0, prior_d.isoformat()),),
             ),
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id=f"pkg:rev:{prior_d.isoformat()}",
                 strategy_id="strat-n4-rev",
                 strategy_version=1,
@@ -557,7 +557,7 @@ def _seed_strategies_and_backtest(
                 created_at=now,
                 items=(_sig("strat-n4-rev", 2, 1.0, prior_d.isoformat()),),
             ),
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id=f"pkg:mom:{sig_d.isoformat()}",
                 strategy_id="strat-n4-mom",
                 strategy_version=1,
@@ -571,7 +571,7 @@ def _seed_strategies_and_backtest(
                     _sig("strat-n4-mom", 1, 0.0, sig_d.isoformat()),
                 ),
             ),
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id=f"pkg:rev:{sig_d.isoformat()}",
                 strategy_id="strat-n4-rev",
                 strategy_version=1,

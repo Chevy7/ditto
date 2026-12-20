@@ -11,9 +11,7 @@ from typing import Protocol, cast
 from uuid import uuid4
 
 import orjson
-from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
-from ditto_data.lake.query_service import LakeQueryService
-from ditto_execution.contracts import (
+from ditto_analysis.workspace import (
     BlindReplayCaliber,
     BlindReplaySessionRecord,
     FalsifiedHypothesisRecord,
@@ -24,20 +22,17 @@ from ditto_execution.contracts import (
     StudyQuestionType,
     StudyValidationScope,
 )
+from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.lake.query_service import LakeQueryService
 from ditto_features.evaluation.practical_diagnostics import PracticalFactorDiagnostics
-from ditto_kernel.query_clock import QueryClock
-from ditto_portfolio.account_projection import is_consolidated_manual_account_id
-
-from ditto_application.exceptions import (
-    AppCommandError,
-    AppConflictError,
-    AppNotFoundError,
-)
-from ditto_application.factor_engine.pipeline import (
+from ditto_features.panel.pipeline import (
     FactorEvaluationRequest,
     FactorLabService,
 )
-from ditto_application.research_workspace_contracts import (
+from ditto_kernel.query_clock import QueryClock
+from ditto_portfolio.account_projection import is_consolidated_manual_account_id
+
+from ditto_application.contracts.research_workspace import (
     AppBlindReplayBar,
     AppBlindReplayDecisionAction,
     AppBlindReplayLockedDecision,
@@ -49,6 +44,11 @@ from ditto_application.research_workspace_contracts import (
     AppStudyMonthObservationInput,
     AppStudyValidationScopeEvaluation,
     ResearchMathPort,
+)
+from ditto_application.exceptions import (
+    AppCommandError,
+    AppConflictError,
+    AppNotFoundError,
 )
 
 __all__ = [

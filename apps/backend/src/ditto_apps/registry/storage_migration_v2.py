@@ -39,6 +39,7 @@ from ditto_data.reference.store import (
 )
 from ditto_platform.foundation import SQLiteMigration, SQLitePool, run_sqlite_migrations
 
+from ditto_apps.errors import AppsError
 from ditto_apps.registry.infra.workstation_storage import (
     WORKSTATION_SQLITE_MIGRATIONS,
     record_workstation_maintenance_marker,
@@ -76,7 +77,7 @@ _INTERNAL_WORKSTATION_TABLES: Final[frozenset[str]] = frozenset(
 )
 
 
-class StorageMigrationError(RuntimeError):
+class StorageMigrationError(AppsError):
     """Base error for ADR 0024 stop-window storage migration."""
 
 

@@ -8,6 +8,10 @@ from pathlib import Path
 import polars as pl
 import pytest
 from dishka import make_container
+from ditto_application.config.backup_spec import (
+    ditto_backup_layout,
+    latest_ditto_backup_receipt,
+)
 from ditto_apps.config.runtime import (
     RuntimePaths,
     override_data_root,
@@ -106,16 +110,15 @@ def test_app_container_workstation_backup_honors_custom_workstation_path(
     tmp_path: Path,
 ) -> None:
     """DI container binds one WorkstationBackupService with custom workstation path."""
-    from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
-    from ditto_application.processes.ingestion.system_v2_actions import (
-        SystemV2OperatorActions,
+    from ditto_application.processes.ingestion.system_actions import (
+        SystemOperatorActions,
     )
-    from ditto_application.processes.ingestion.wave_scheduler import (
+    from ditto_data.ingestion.doctor import DataLakeDoctor
+    from ditto_data.ingestion.wave_scheduler import (
         DataLakeWaveScheduler,
     )
     from ditto_platform.foundation.storage.workstation_backup import (
         WorkstationBackupService,
-        latest_workstation_backup_receipt,
     )
 
     state_root = tmp_path / "workstation_root"
@@ -132,8 +135,8 @@ def test_app_container_workstation_backup_honors_custom_workstation_path(
         assert custom_workstation.is_file()
 
         backup_svc = container.get(WorkstationBackupService)
-        doctor = container.get(DataLakeDoctorV2)
-        actions = container.get(SystemV2OperatorActions)
+        doctor = container.get(DataLakeDoctor)
+        actions = container.get(SystemOperatorActions)
         scheduler = container.get(DataLakeWaveScheduler)
 
         assert backup_svc.db_path("workstation") == custom_workstation.resolve()
@@ -144,9 +147,9 @@ def test_app_container_workstation_backup_honors_custom_workstation_path(
         assert receipt.included_dbs == ("workstation", "reference")
         assert receipt.archive_path is not None
         assert receipt.archive_path.is_file()
-        assert latest_workstation_backup_receipt(state_root) is not None
+        assert latest_ditto_backup_receipt(state_root) is not None
 
-        # 2. DataLakeDoctorV2 inspects the SAME archive & receipt
+        # 2. DataLakeDoctor inspects the SAME archive & receipt
         doc_report = doctor.run()
         assert doc_report.ok is True
         assert doc_report.latest_backup_valid is True
@@ -213,8 +216,8 @@ def test_v2_cli_backup_keeps_the_ledger_when_the_env_adds_databases(
     import sqlite3
     from collections import namedtuple
 
-    from ditto_application.processes.ingestion.v2_cli_facade import (
-        run_v2_cli_core_backup,
+    from ditto_application.processes.ingestion.cli_facade import (
+        run_cli_core_backup,
     )
     from ditto_platform.foundation.storage.workstation_backup import (
         WorkstationBackupService,
@@ -236,11 +239,11 @@ def test_v2_cli_backup_keeps_the_ledger_when_the_env_adds_databases(
     monkeypatch.delenv("DITTO_TRADING_SQLITE_PATH", raising=False)
     usage = namedtuple("usage", "total used free")
     svc = WorkstationBackupService(
-        state_root,
+        ditto_backup_layout(state_root),
         disk_usage_fn=lambda _: usage(total=1 << 40, used=0, free=50 * 1024**3),
     )
 
-    receipt = run_v2_cli_core_backup(svc, enabled_dbs=("lake_catalog",))
+    receipt = run_cli_core_backup(svc, enabled_dbs=("lake_catalog",))
 
     assert receipt.status == "completed"
     assert receipt.included_dbs == ("workstation", "reference", "lake_catalog")
@@ -251,8 +254,8 @@ def test_v2_cli_backup_fails_closed_when_explicit_workstation_sqlite_path_missin
     tmp_path: Path,
 ) -> None:
     """Missing explicit DITTO_WORKSTATION_SQLITE_PATH must raise backup error."""
-    from ditto_application.processes.ingestion.v2_cli_facade import (
-        run_v2_cli_core_backup,
+    from ditto_application.processes.ingestion.cli_facade import (
+        run_cli_core_backup,
     )
     from ditto_apps.cli.commands.data import app as data_cli_app
     from ditto_platform.foundation.storage.workstation_backup import (
@@ -287,7 +290,7 @@ def test_v2_cli_backup_fails_closed_when_explicit_workstation_sqlite_path_missin
 
     # 2. Direct facade with explicit_workstation_path=True fails closed.
     svc = WorkstationBackupService(
-        tmp_path,
+        ditto_backup_layout(tmp_path),
         db_paths={
             "workstation": missing_workstation,
             "reference": tmp_path / "reference" / "reference.sqlite",
@@ -295,7 +298,7 @@ def test_v2_cli_backup_fails_closed_when_explicit_workstation_sqlite_path_missin
         },
     )
     with pytest.raises(WorkstationBackupError, match="missing"):
-        run_v2_cli_core_backup(svc, explicit_workstation_path=True)
+        run_cli_core_backup(svc, explicit_workstation_path=True)
 
 
 def _assert_d1_physical_sqlite_placement(state_root: Path) -> None:
@@ -327,10 +330,10 @@ def _assert_d1_restored_workstation_db(restored_db: Path) -> None:
     from ditto_application.processes.alerts.preferences_store import (
         SQLiteAlertPreferencesStore,
     )
-    from ditto_strategy.spec_v3.portfolio_store import SQLiteStrategyPortfolioStore
-    from ditto_strategy.spec_v3.store import (
-        SQLiteScreenerV2Store,
-        SQLiteStrategySpecV3Store,
+    from ditto_strategy.specs.portfolio_store import SQLiteStrategyPortfolioStore
+    from ditto_strategy.specs.store import (
+        SQLiteScreenerStore,
+        SQLiteStrategySpecStore,
     )
 
     restored_pool = SQLitePool(str(restored_db))
@@ -344,7 +347,7 @@ def _assert_d1_restored_workstation_db(restored_db: Path) -> None:
         assert r_prefs.macos_enabled is False
         assert r_prefs.email_enabled is True
 
-        r_spec = SQLiteStrategySpecV3Store(restored_pool).get("strat-d1-rpo0")
+        r_spec = SQLiteStrategySpecStore(restored_pool).get("strat-d1-rpo0")
         assert r_spec is not None
         assert r_spec.name == "D1 RPO0 Strategy"
 
@@ -353,7 +356,7 @@ def _assert_d1_restored_workstation_db(restored_db: Path) -> None:
         assert r_port.rebalance_sync_mode == "independent"
         assert len(r_port.members) == 2
 
-        r_scr = SQLiteScreenerV2Store(
+        r_scr = SQLiteScreenerStore(
             restored_pool, filters_pool=restored_pool
         ).get_watched_filter("scr-d1-rpo0")
         assert r_scr is not None
@@ -376,20 +379,20 @@ def test_d1_user_authored_tables_survive_core_backup_restore(
     from ditto_platform.foundation.storage.workstation_backup import (
         WorkstationBackupService,
     )
-    from ditto_strategy.spec_v3.models import (
+    from ditto_strategy.specs.models import (
         AlphaRankingBlock,
-        StrategySpecV3,
+        StrategySpec,
         UniverseMaskBlock,
     )
-    from ditto_strategy.spec_v3.portfolio_store import (
+    from ditto_strategy.specs.portfolio_store import (
         SQLiteStrategyPortfolioStore,
         StrategyPortfolio,
         StrategyPortfolioMember,
     )
-    from ditto_strategy.spec_v3.screener import ScreenerRunSnapshot, ScreenerSpec
-    from ditto_strategy.spec_v3.store import (
-        SQLiteScreenerV2Store,
-        SQLiteStrategySpecV3Store,
+    from ditto_strategy.specs.screener import ScreenerRunSnapshot, ScreenerSpec
+    from ditto_strategy.specs.store import (
+        SQLiteScreenerStore,
+        SQLiteStrategySpecStore,
     )
 
     state_root = tmp_path / "workstation_root"
@@ -399,7 +402,7 @@ def test_d1_user_authored_tables_survive_core_backup_restore(
     monkeypatch.delenv("DITTO_BACKUP_ENABLED_DBS", raising=False)
 
     now = datetime(2026, 12, 16, 8, 0, tzinfo=UTC)
-    spec = StrategySpecV3(
+    spec = StrategySpec(
         strategy_id="strat-d1-rpo0",
         version=1,
         name="D1 RPO0 Strategy",
@@ -457,9 +460,9 @@ def test_d1_user_authored_tables_survive_core_backup_restore(
                 )
             ]
         )
-        container.get(SQLiteStrategySpecV3Store).save(spec)
+        container.get(SQLiteStrategySpecStore).save(spec)
         container.get(SQLiteStrategyPortfolioStore).create(portfolio)
-        scr_store = container.get(SQLiteScreenerV2Store)
+        scr_store = container.get(SQLiteScreenerStore)
         scr_store.upsert_watched_filter(watched_filter, updated_at=now)
         scr_store.save_run(run_snap)
 
@@ -473,9 +476,9 @@ def test_d1_user_authored_tables_survive_core_backup_restore(
 
     sandbox_root = tmp_path / "dr_sandbox"
     sandbox_root.mkdir(parents=True, exist_ok=True)
-    restore_receipt = WorkstationBackupService(sandbox_root).restore(
-        receipt.archive_path
-    )
+    restore_receipt = WorkstationBackupService(
+        ditto_backup_layout(sandbox_root)
+    ).restore(receipt.archive_path)
     assert restore_receipt.restored_dbs == ("workstation", "reference")
     _assert_d1_restored_workstation_db(
         sandbox_root / "workstation" / "workstation.sqlite"

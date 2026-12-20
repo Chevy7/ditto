@@ -1,4 +1,4 @@
-"""Unit tests for SmartMoneyV2TushareAdapter and FuturesBasisTushareAdapter (M4)."""
+"""Unit tests for SmartMoneyTushareAdapter and FuturesBasisTushareAdapter (M4)."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from ditto_data.sources.tushare.adapters.futures_basis import (
     CFFEX_BASIS_PRODUCTS,
     FuturesBasisTushareAdapter,
 )
-from ditto_data.sources.tushare.adapters.smart_money_v2 import (
-    SmartMoneyV2TushareAdapter,
+from ditto_data.sources.tushare.adapters.smart_money import (
+    SmartMoneyTushareAdapter,
 )
 from ditto_data.sources.tushare.client import TushareClient
 
@@ -87,7 +87,7 @@ def test_smart_money_v2_normalizes_units_and_respects_optional_skip() -> None:
         }
     )
 
-    adapter = SmartMoneyV2TushareAdapter(
+    adapter = SmartMoneyTushareAdapter(
         _client=cast(TushareClient, client),
         optional_skip={"moneyflow_dc": True},
     )
@@ -111,7 +111,7 @@ def test_smart_money_v2_normalizes_units_and_respects_optional_skip() -> None:
     assert all(api != "moneyflow_dc" for api, _ in client.calls)
 
     # Non-skipped adapter converts 万元 -> 元 and % -> decimal
-    active_adapter = SmartMoneyV2TushareAdapter(_client=cast(TushareClient, client))
+    active_adapter = SmartMoneyTushareAdapter(_client=cast(TushareClient, client))
     dc_active = active_adapter.fetch_moneyflow_dc(trade_date="2026-06-05")
     assert dc_active["net_amount"][0] == pytest.approx(1_000_000.0)
     assert dc_active["net_amount_rate"][0] == pytest.approx(0.0328)
@@ -199,7 +199,7 @@ def test_smart_money_v2_optional_skip_empty_and_missing_columns() -> None:
             "moneyflow_dc": pl.DataFrame(),
         }
     )
-    skipped = SmartMoneyV2TushareAdapter(
+    skipped = SmartMoneyTushareAdapter(
         _client=cast(TushareClient, empty_client),
         optional_skip={
             "stk_holdernumber": True,
@@ -214,7 +214,7 @@ def test_smart_money_v2_optional_skip_empty_and_missing_columns() -> None:
     assert skipped.fetch_moneyflow_dc(trade_date="2026-06-05").is_empty()
     assert empty_client.calls == []
 
-    active = SmartMoneyV2TushareAdapter(_client=cast(TushareClient, empty_client))
+    active = SmartMoneyTushareAdapter(_client=cast(TushareClient, empty_client))
     assert active.fetch_holder_number(ts_code="000001.SZ").is_empty()
     assert active.fetch_holder_trade(
         ts_code="000001.SZ", ann_date="2026-06-05"
@@ -241,7 +241,7 @@ def test_smart_money_v2_optional_skip_empty_and_missing_columns() -> None:
             ),
         }
     )
-    sparse = SmartMoneyV2TushareAdapter(_client=cast(TushareClient, sparse_client))
+    sparse = SmartMoneyTushareAdapter(_client=cast(TushareClient, sparse_client))
     hn_sparse = sparse.fetch_holder_number(ts_code="000001.SZ")
     assert hn_sparse["holder_num"][0] is None
     ind_sparse = sparse.fetch_industry_flow_ths(trade_date="2026-06-05")

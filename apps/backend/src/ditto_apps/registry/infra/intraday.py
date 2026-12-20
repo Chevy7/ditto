@@ -8,7 +8,12 @@ from dataclasses import dataclass
 from datetime import date
 
 from dishka import Provider, Scope, provide
-from ditto_application.next_day_plan_contracts import NextDayPlanReader
+from ditto_application.contracts.next_day_plan import NextDayPlanReader
+from ditto_application.contracts.research_workspace import AppBlindReplayBar
+from ditto_application.contracts.review_cockpit import (
+    IntradayTcaLoaderPort,
+    IntradayTcaReportLike,
+)
 from ditto_application.processes.alerts import (
     IntradayStopBreachCandidate,
     PreopenAuctionAnomaly,
@@ -16,9 +21,6 @@ from ditto_application.processes.alerts import (
     WatchlistBreakoutCandidate,
     evaluate_upcoming_corporate_events_3d,
     summarize_wave2_signals,
-)
-from ditto_application.processes.ingestion.wave_scheduler import (
-    CapitalChangeFetcherPort,
 )
 from ditto_application.processes.intraday_cache_maintenance import (
     PruneIntradayCacheHandler,
@@ -43,13 +45,11 @@ from ditto_application.queries.intraday import (
     evaluate_live_preopen_anomalies,
     evaluate_live_watchlist_breakouts,
 )
-from ditto_application.research_workspace_contracts import AppBlindReplayBar
-from ditto_application.review_cockpit_contracts import (
-    IntradayTcaLoaderPort,
-    IntradayTcaReportLike,
-)
 from ditto_data.config.data_source import DataSourceSettings
 from ditto_data.config.intraday_cache import IntradayCacheSettings
+from ditto_data.ingestion.wave_scheduler import (
+    CapitalChangeFetcherPort,
+)
 from ditto_data.intraday_cache import (
     EphemeralLiveStore,
     IntradayBarCacheStore,
@@ -71,7 +71,7 @@ from ditto_portfolio.account_ledger import (
     AccountEventJournalPort,
     AccountLedgerError,
 )
-from ditto_strategy.spec_v3.store import EodSignalV3StorePort
+from ditto_strategy.specs.store import EodSignalStorePort
 
 __all__ = ["IntradayCompositionProvider", "IntradayProvider"]
 
@@ -692,7 +692,7 @@ class IntradayCompositionProvider(Provider):
     @provide
     def scheduler_alert_evaluators(
         self,
-        signal_store: EodSignalV3StorePort,
+        signal_store: EodSignalStorePort,
         reference_store: ReferenceReaderPort,
         lake_query: LakeQueryService,
         account_journal: AccountEventJournalPort,

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from ditto_analysis.storage.sqlite.research import SqliteResearchWorkspaceStore
 from ditto_application.commands.account_ledger import (
     CreateAccountCommand,
     CreateAccountHandler,
@@ -15,8 +16,10 @@ from ditto_application.commands.account_ledger import (
     ManualEventInput,
     RecordManualEventCommand,
 )
-from ditto_application.factor_engine.panel_builder import FactorPanelBuilder
-from ditto_application.factor_engine.pipeline import FactorLabService
+from ditto_application.contracts.research_workspace import (
+    AppBlindReplayBar,
+    AppMonthlyReturnPoint,
+)
 from ditto_application.processes.markets.calendar_workspace import (
     CreateCalendarCustomEventCommand,
     MarketsCalendarService,
@@ -40,10 +43,6 @@ from ditto_application.processes.research.workspace import (
     UpdateStudyDraftCommand,
 )
 from ditto_application.queries.research import AnalysisResearchMathAdapter
-from ditto_application.research_workspace_contracts import (
-    AppBlindReplayBar,
-    AppMonthlyReturnPoint,
-)
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
@@ -57,30 +56,29 @@ from ditto_execution.contracts import (
 )
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
-from ditto_execution.storage.sqlite.research_workspace import (
-    SqliteResearchWorkspaceStore,
-)
 from ditto_execution.storage.sqlite.schema import EXECUTION_V6_DDL
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
+from ditto_features.panel.panel_builder import FactorPanelBuilder
+from ditto_features.panel.pipeline import FactorLabService
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_portfolio.account_ledger import AccountEventType
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.models import (
     AlphaFactorTerm,
     AlphaRankingBlock,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.screener import (
+from ditto_strategy.specs.screener import (
     ScreenerCandidate,
     ScreenerRunSnapshot,
     ScreenerSpec,
     ScreenerTemporalContext,
 )
-from ditto_strategy.spec_v3.store import (
-    SQLiteEodSignalV3Store,
-    SQLiteScreenerV2Store,
+from ditto_strategy.specs.store import (
+    SQLiteEodSignalStore,
+    SQLiteScreenerStore,
 )
 
 _NOW = datetime(2026, 12, 16, 7, 0, tzinfo=UTC)  # 15:00 CST
@@ -94,12 +92,12 @@ def _seed_workspace(tmp_path: Path):
     journal = SqliteAccountEventJournal(trading_client, ensure_schema=False)
     plan_store = SqliteSignalExecutionPlanStore(trading_client, ensure_schema=False)
     market_store = SqliteMarketWorkspaceStore(trading_client, ensure_schema=False)
-    research_store = SqliteResearchWorkspaceStore(trading_client, ensure_schema=False)
+    research_store = SqliteResearchWorkspaceStore(trading_client, ensure_schema=True)
 
     meta_pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
-    screener_store = SQLiteScreenerV2Store(meta_pool)
+    screener_store = SQLiteScreenerStore(meta_pool)
     screener_store.init_schema()
-    signal_store = SQLiteEodSignalV3Store(meta_pool)
+    signal_store = SQLiteEodSignalStore(meta_pool)
     signal_store.init_schema()
 
     reference_store = ReferenceStore(tmp_path / "state")
@@ -850,9 +848,9 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
     tmp_path: Path,
 ) -> None:
     """Regression (#4): PRE_OPEN(D) must not leak POST_CLOSE(D) screener or signals."""
-    from ditto_strategy.spec_v3.store import (
-        EodSignalItemV3,
-        EodSignalPackageV3,
+    from ditto_strategy.specs.store import (
+        EodSignalItem,
+        EodSignalPackage,
     )
 
     ctx = _seed_workspace(tmp_path)
@@ -913,7 +911,7 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
             )
         )
         ctx["signal_store"].save_package(
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id="pkg-prev",
                 strategy_id="strat-1",
                 strategy_version=1,
@@ -923,7 +921,7 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
                 spec_hash="hash-1",
                 created_at=_NOW,
                 items=(
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-prev-603501",
                         instrument_id=603501,
                         ts_code="603501.SH",
@@ -993,7 +991,7 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
             )
         )
         ctx["signal_store"].save_package(
-            EodSignalPackageV3(
+            EodSignalPackage(
                 package_id="pkg-sentinel-d",
                 strategy_id="strat-1",
                 strategy_version=1,
@@ -1003,7 +1001,7 @@ def test_dual_context_pre_open_pit_future_sentinel_and_monotonicity(
                 spec_hash="hash-1",
                 created_at=_NOW,
                 items=(
-                    EodSignalItemV3(
+                    EodSignalItem(
                         signal_id="sig-d-688981",
                         instrument_id=688981,
                         ts_code="688981.SH",

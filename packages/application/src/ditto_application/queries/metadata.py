@@ -6,11 +6,11 @@ from datetime import date, datetime
 from typing import Any, Literal
 
 import polars as pl
+from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_data.services.metadata_service import MetadataService
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_application.queries.etf_candidates import ETFCandidate, ETFCandidateQuery
 
 __all__ = ["MetadataQueryFacade"]

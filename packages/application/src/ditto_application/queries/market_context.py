@@ -7,6 +7,7 @@ from datetime import date, datetime
 from typing import Literal, Protocol, runtime_checkable
 
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
+from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_features.market_context.contracts import (
     MarketRegimeFeatureSet,
     MarketRegimeInput,
@@ -14,8 +15,7 @@ from ditto_features.market_context.contracts import (
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
-from ditto_application.queries._lake_v2_helpers import shift_date_clamped
+from ditto_application.queries._lake_helpers import shift_date_clamped
 from ditto_application.queries.evidence_contracts import aggregate_source_snapshot_ids
 
 __all__ = [

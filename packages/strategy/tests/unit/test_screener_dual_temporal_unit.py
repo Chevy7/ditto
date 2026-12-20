@@ -6,12 +6,12 @@ from datetime import UTC, date, datetime
 
 import polars as pl
 import pytest
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.specs.models import (
     AlphaFactorTerm,
     AlphaRankingBlock,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.screener import (
+from ditto_strategy.specs.screener import (
     ScreenerBlockRunner,
     ScreenerSpec,
     ScreenerTemporalContext,

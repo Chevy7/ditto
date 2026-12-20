@@ -13,7 +13,7 @@ from ditto_analysis.validation.walk_forward import (
     build_walk_forward_splits,
     summarize_walk_forward,
 )
-from ditto_application.validation_contracts import (
+from ditto_application.contracts.validation import (
     CscvPboView,
     DeflatedSharpeView,
     ValidationToolsPort,

@@ -11,6 +11,10 @@ from typing import Literal, Protocol
 from uuid import uuid4
 
 from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.services.lake_market_lookup import (
+    load_close_prices_on,
+    load_industry_map,
+)
 from ditto_execution.contracts import (
     ConfirmedPendingLegRecord,
     OrderDraftBatchRecord,
@@ -63,10 +67,6 @@ from ditto_application.exceptions import (
     AppConflictError,
     AppNotFoundError,
     AppQueryError,
-)
-from ditto_application.lake_market_lookup import (
-    load_close_prices_on,
-    load_industry_map,
 )
 
 __all__ = [

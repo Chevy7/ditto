@@ -9,7 +9,7 @@ from ditto_data.catalog.metadata import dataset_asset_class
 from ditto_data.models import Dataset
 from ditto_data.services.metadata_service import MetadataService
 
-from ditto_application.catalog_maturity import blocked_catalog_datasets
+from ditto_application.contracts.catalog_maturity import blocked_catalog_datasets
 from ditto_application.exceptions import AppQueryError
 
 __all__ = ["SourceDataPort", "SourceQueryFacade"]

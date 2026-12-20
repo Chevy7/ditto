@@ -14,9 +14,9 @@ from ditto_data.catalog import (
 )
 from ditto_data.catalog.lake_catalog_store import DatasetWatermarkRow
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
+from ditto_data.services.lake_market import LakeMarketReader
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.catalog_source_health import (
     CatalogCoverageReason,
     CatalogFreshnessStatus,

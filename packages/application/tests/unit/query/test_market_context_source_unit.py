@@ -9,9 +9,9 @@ from unittest.mock import MagicMock
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.market_context_source import PublishedMarketContextSource
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
+from ditto_data.services.lake_market import LakeMarketReader
 from packages.application.tests.lake_v2_test_support import (
     build_lake_fixture,
     seed_weekday_calendar,

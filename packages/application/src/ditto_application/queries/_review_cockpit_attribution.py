@@ -12,6 +12,15 @@ from typing import Final, Literal, Protocol
 
 import polars as pl
 from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.services.lake_market_lookup import (
+    latest_series_value_on_or_before,
+    load_adjusted_close_series,
+    load_cne6_lite_market_panel,
+    load_index_weights_history,
+    load_industry_history_intervals,
+    load_raw_close_series,
+    resolve_industry_on,
+)
 from ditto_execution.signal_vetoes import SignalVetoRow
 from ditto_features.risk_estimation.cne6_lite import (
     CNE6_STYLE_NAMES,
@@ -29,24 +38,15 @@ from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
     PortfolioSnapshot,
 )
-from ditto_strategy.spec_v3.store import EodSignalPackageV3, EodSignalV3StorePort
+from ditto_strategy.specs.store import EodSignalPackage, EodSignalStorePort
 
-from ditto_application.lake_market_lookup import (
-    latest_series_value_on_or_before,
-    load_adjusted_close_series,
-    load_cne6_lite_market_panel,
-    load_index_weights_history,
-    load_industry_history_intervals,
-    load_raw_close_series,
-    resolve_industry_on,
-)
-from ditto_application.queries._lake_v2_helpers import shift_date_clamped
-from ditto_application.review_cockpit_contracts import (
+from ditto_application.contracts.review_cockpit import (
     AppBrinsonBucketInput,
     AppBrinsonPeriodInput,
     AppStyleAttributionPeriodInput,
     AppVetoSignalInput,
 )
+from ditto_application.queries._lake_helpers import shift_date_clamped
 
 __all__ = [
     "BrinsonAssemblyContext",
@@ -89,7 +89,7 @@ class _ExecutionLike(Protocol):
 
 
 class ReviewStrategySpecLike(Protocol):
-    """Narrow structural view of a StrategySpecV3 for review attribution."""
+    """Narrow structural view of a StrategySpec for review attribution."""
 
     @property
     def universe(self) -> _UniverseLike: ...
@@ -239,12 +239,12 @@ def resolve_veto_policy(
 
 def _build_model_segments(
     *,
-    prior_pkg: EodSignalPackageV3 | None,
-    in_period_pkgs: tuple[EodSignalPackageV3, ...],
+    prior_pkg: EodSignalPackage | None,
+    in_period_pkgs: tuple[EodSignalPackage, ...],
     prior_day: date,
     end_date: date,
-) -> list[tuple[date, date, EodSignalPackageV3]]:
-    milestones: list[tuple[date, EodSignalPackageV3]] = []
+) -> list[tuple[date, date, EodSignalPackage]]:
+    milestones: list[tuple[date, EodSignalPackage]] = []
     if prior_pkg is not None:
         milestones.append((prior_day, prior_pkg))
     for pkg in in_period_pkgs:
@@ -257,7 +257,7 @@ def _build_model_segments(
     if not milestones:
         return []
 
-    segments: list[tuple[date, date, EodSignalPackageV3]] = []
+    segments: list[tuple[date, date, EodSignalPackage]] = []
     for idx, (seg_start, pkg) in enumerate(milestones):
         seg_end = milestones[idx + 1][0] if idx + 1 < len(milestones) else end_date
         if seg_start < seg_end:
@@ -269,7 +269,7 @@ def _evaluate_model_segment(
     *,
     seg_start: date,
     seg_end: date,
-    pkg: EodSignalPackageV3,
+    pkg: EodSignalPackage,
     adj_closes: Mapping[int, Sequence[tuple[date, float]]],
 ) -> float | None:
     positive_items = [item for item in pkg.items if item.target_weight > _EPS]
@@ -294,7 +294,7 @@ def _evaluate_model_segment(
 
 def compute_rebalancing_model_return(
     *,
-    signal_store: EodSignalV3StorePort,
+    signal_store: EodSignalStorePort,
     lake_query: LakeQueryService,
     strategy_id: str,
     start_date: date,

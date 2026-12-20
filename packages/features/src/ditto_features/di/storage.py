@@ -1,9 +1,12 @@
 """Features storage DI Provider — 衍生数据 SQLite 存储装配."""
 
+from pathlib import Path
+
 from dishka import Provider, Scope, alias, provide
 from ditto_platform.foundation import (
     LegacyCompatDatabase,
     SQLiteClient,
+    SQLitePool,
     WorkstationDatabase,
 )
 
@@ -11,6 +14,7 @@ from ditto_features.custom_factors import (
     CustomFactorStorePort,
     ExternalAlphaSignalStorePort,
 )
+from ditto_features.evaluation.run_store_port import FactorEvaluationRunStorePort
 from ditto_features.services.derived_catalog_service import DerivedCatalogService
 from ditto_features.storage.sqlite.custom_factors import (
     SQLiteCustomFactorStore,
@@ -24,7 +28,11 @@ from ditto_features.storage.sqlite.evaluation_run_store import (
     SQLiteFactorEvaluationRunStore,
 )
 
-__all__ = ["FeaturesStorageProvider"]
+__all__ = [
+    "FeaturesStorageProvider",
+    "open_custom_factor_store",
+    "open_external_alpha_signal_store",
+]
 
 
 class FeaturesStorageProvider(Provider):
@@ -100,3 +108,19 @@ class FeaturesStorageProvider(Provider):
         source=SQLiteExternalAlphaSignalStore,
         provides=ExternalAlphaSignalStorePort,
     )
+    factor_evaluation_run_store_port = alias(
+        source=SQLiteFactorEvaluationRunStore,
+        provides=FactorEvaluationRunStorePort,
+    )
+
+
+def open_custom_factor_store(pool: SQLitePool | Path) -> CustomFactorStorePort:
+    """Construct a workstation-backed ``CustomFactorStorePort`` for SDK usage."""
+    return SQLiteCustomFactorStore(pool)
+
+
+def open_external_alpha_signal_store(
+    pool: SQLitePool | Path,
+) -> ExternalAlphaSignalStorePort:
+    """Construct a workstation-backed ``ExternalAlphaSignalStorePort`` for SDK usage."""
+    return SQLiteExternalAlphaSignalStore(pool)

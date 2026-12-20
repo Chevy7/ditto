@@ -33,19 +33,20 @@ import sys
 from collections import defaultdict
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
 import orjson
 import polars as pl
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.quality.coverage_audit import (
     PriceCoverageAuditRequest,
     PriceCoverageAuditService,
 )
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import ReferenceReaderPort
 
 from ditto_apps.registry.container import make_app_container
+from ditto_apps.registry.contexts.universe import resolve_lake_market_reader
 
 __all__ = ["classify_gap_rows", "collect_attribution", "main"]
 
@@ -133,10 +134,24 @@ def classify_gap_rows(
     return annotated
 
 
+class _LakeAttributionPort(Protocol):
+    @property
+    def reference_store(self) -> ReferenceReaderPort: ...
+
+    def query_dataset(
+        self,
+        dataset_key: str,
+        *,
+        clock: QueryClock,
+        start: date | None = None,
+        end: date | None = None,
+    ) -> pl.DataFrame: ...
+
+
 def _attribute_asset_class(
     *,
     audit_service: PriceCoverageAuditService,
-    lake_market: LakeMarketReader,
+    lake_market: _LakeAttributionPort,
     asset_class: str,
     start: str,
     end: str,
@@ -322,7 +337,7 @@ def collect_attribution(*, data_root: Path, start: str, end: str) -> dict[str, A
         container = make_app_container()
         try:
             audit_service = container.get(PriceCoverageAuditService)
-            lake_market = container.get(LakeMarketReader)
+            lake_market = resolve_lake_market_reader(container)
             payload = {
                 asset_class: _attribute_asset_class(
                     audit_service=audit_service,

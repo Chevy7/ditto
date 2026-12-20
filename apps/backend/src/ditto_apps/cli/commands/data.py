@@ -10,12 +10,12 @@ from pathlib import Path
 
 import typer
 from ditto_application.exceptions import AppProcessError
-from ditto_application.processes.ingestion.v2_cli_facade import (
-    V2CliCredentials,
-    build_v2_cli_services,
+from ditto_application.processes.ingestion.cli_facade import (
+    LakeCliCredentials,
+    build_cli_services,
+    run_cli_bootstrap,
+    run_cli_core_backup,
     run_readonly_proxy_probe,
-    run_v2_cli_bootstrap,
-    run_v2_cli_core_backup,
 )
 
 from ditto_apps.cli.utils.validation import shanghai_today
@@ -36,8 +36,8 @@ app = typer.Typer(
 )
 
 
-def _resolve_cli_credentials(*, data_root: Path | None = None) -> V2CliCredentials:
-    return V2CliCredentials(
+def _resolve_cli_credentials(*, data_root: Path | None = None) -> LakeCliCredentials:
+    return LakeCliCredentials(
         tushare_token=resolve_runtime_secret(
             "TUSHARE_TOKEN", "tushare", "token", data_root=data_root
         ),
@@ -129,7 +129,7 @@ def doctor_cmd(
     """Run fast (<30s) Tier 1 Parquet + Tier 2 SQLite + backup integrity checks."""
     d_root, s_root = _resolve_roots(data_root, state_root)
     storage_env = _resolve_cli_storage_env()
-    _, _, doctor, _ = build_v2_cli_services(
+    _, _, doctor, _ = build_cli_services(
         data_root=d_root,
         state_root=s_root,
         workstation_sqlite_path=storage_env.workstation_sqlite_path,
@@ -173,13 +173,13 @@ def backup_cmd(
     """Run verified workstation core hot backup via ``WorkstationBackupService``."""
     d_root, s_root = _resolve_roots(data_root, state_root)
     storage_env = _resolve_cli_storage_env()
-    _, backup, _, _ = build_v2_cli_services(
+    _, backup, _, _ = build_cli_services(
         data_root=d_root,
         state_root=s_root,
         workstation_sqlite_path=storage_env.workstation_sqlite_path,
         enabled_dbs=storage_env.enabled_dbs,
     )
-    receipt = run_v2_cli_core_backup(
+    receipt = run_cli_core_backup(
         backup,
         enabled_dbs=storage_env.enabled_dbs,
         explicit_workstation_path=storage_env.workstation_sqlite_path is not None,
@@ -213,7 +213,7 @@ def wave_cmd(
         raise typer.Exit(code=2)
     d_root, s_root = _resolve_roots(data_root, state_root)
     storage_env = _resolve_cli_storage_env()
-    _, _, _, scheduler = build_v2_cli_services(
+    _, _, _, scheduler = build_cli_services(
         data_root=d_root,
         state_root=s_root,
         credentials=_resolve_cli_credentials(data_root=d_root),
@@ -277,13 +277,13 @@ def bootstrap_cmd(
     d_root, s_root = _resolve_roots(data_root, state_root)
     storage_env = _resolve_cli_storage_env()
     if dry_run:
-        sqlite_path, backup, doctor, _ = build_v2_cli_services(
+        sqlite_path, backup, doctor, _ = build_cli_services(
             data_root=d_root,
             state_root=s_root,
             workstation_sqlite_path=storage_env.workstation_sqlite_path,
             enabled_dbs=storage_env.enabled_dbs,
         )
-        backup_receipt = run_v2_cli_core_backup(
+        backup_receipt = run_cli_core_backup(
             backup,
             enabled_dbs=storage_env.enabled_dbs,
             explicit_workstation_path=storage_env.workstation_sqlite_path is not None,
@@ -308,7 +308,7 @@ def bootstrap_cmd(
             raise typer.Exit(code=1)
         return
     try:
-        sqlite_path, report = run_v2_cli_bootstrap(
+        sqlite_path, report = run_cli_bootstrap(
             data_root=d_root,
             state_root=s_root,
             start_year=start_year,

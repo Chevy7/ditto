@@ -9,6 +9,13 @@ from decimal import Decimal
 from typing import Final, Literal
 
 from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.services.lake_market_lookup import (
+    latest_series_value_on_or_before,
+    load_close_prices_on,
+    load_industry_map,
+    load_market_cap_cny_map,
+    load_raw_close_series,
+)
 from ditto_execution.signal_vetoes import SignalVetoStorePort
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
@@ -37,35 +44,11 @@ from ditto_portfolio.account_returns import (
     compute_return_series,
 )
 from ditto_risk.portfolio_risk import classify_market_cap_cny
-from ditto_strategy.spec_v3.store import EodSignalV3StorePort, StrategySpecV3StorePort
+from ditto_strategy.specs.store import EodSignalStorePort, StrategySpecStorePort
 
-from ditto_application.account_review_contracts import AccountPeriodReviewReader
-from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market_lookup import (
-    latest_series_value_on_or_before,
-    load_close_prices_on,
-    load_industry_map,
-    load_market_cap_cny_map,
-    load_raw_close_series,
-)
-from ditto_application.next_day_plan_contracts import NextDayPlanReader
-from ditto_application.queries._lake_v2_helpers import shift_date_clamped
-from ditto_application.queries._review_cockpit_attribution import (
-    BrinsonAssemblyContext,
-    ReviewStrategySpecLike,
-    build_multi_period_brinson_inputs,
-    build_multi_period_style_attribution_inputs,
-    build_veto_counterfactual_inputs,
-    compute_rebalancing_model_return,
-    resolve_benchmark_index_code,
-    resolve_veto_policy,
-)
-from ditto_application.queries.portfolio_risk_v2 import (
-    ExposureBarItem,
-    PortfolioRiskOverviewQueryService,
-    PortfolioRiskOverviewView,
-)
-from ditto_application.review_cockpit_contracts import (
+from ditto_application.contracts.account_review import AccountPeriodReviewReader
+from ditto_application.contracts.next_day_plan import NextDayPlanReader
+from ditto_application.contracts.review_cockpit import (
     AppBrinsonReport,
     AppCalendarDayCell,
     AppCalendarFillInput,
@@ -87,6 +70,23 @@ from ditto_application.review_cockpit_contracts import (
     AppTradeReplayInput,
     AppTradeReplayMetrics,
     ReviewCockpitMathPort,
+)
+from ditto_application.exceptions import AppQueryError
+from ditto_application.queries._lake_helpers import shift_date_clamped
+from ditto_application.queries._review_cockpit_attribution import (
+    BrinsonAssemblyContext,
+    ReviewStrategySpecLike,
+    build_multi_period_brinson_inputs,
+    build_multi_period_style_attribution_inputs,
+    build_veto_counterfactual_inputs,
+    compute_rebalancing_model_return,
+    resolve_benchmark_index_code,
+    resolve_veto_policy,
+)
+from ditto_application.queries.portfolio_risk import (
+    ExposureBarItem,
+    PortfolioRiskOverviewQueryService,
+    PortfolioRiskOverviewView,
 )
 
 __all__ = [
@@ -297,10 +297,10 @@ class ReviewCockpitQueryService:
         journal: AccountEventJournalPort,
         lake_query: LakeQueryService,
         reference_store: ReferenceReaderPort,
-        signal_store: EodSignalV3StorePort,
+        signal_store: EodSignalStorePort,
         math_port: ReviewCockpitMathPort,
         readers: ReviewCockpitReaders,
-        strategy_store: StrategySpecV3StorePort | None = None,
+        strategy_store: StrategySpecStorePort | None = None,
     ) -> None:
         self._journal = journal
         self._lake_query = lake_query

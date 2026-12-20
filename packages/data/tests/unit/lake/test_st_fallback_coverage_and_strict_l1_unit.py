@@ -10,9 +10,9 @@ import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.errors.integrity import CompanionCoverageError
+from ditto_data.ingestion.fetchers.equities import fetch_equity_daily_dates
 from ditto_data.lake.schemas import validate_and_align_frame
 from ditto_data.reference.store import ReferenceStore
-from ditto_data.services._lake_v2_fetchers import fetch_equity_daily_dates
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_kernel.reference import InstrumentMasterRow
 

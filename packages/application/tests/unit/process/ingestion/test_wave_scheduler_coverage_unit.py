@@ -7,12 +7,12 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import polars as pl
-from ditto_application.processes.ingestion.wave_scheduler import (
+from ditto_data.catalog.lake_catalog_store import IngestionRunInput
+from ditto_data.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
     WaveSchedulerHooks,
     WaveTaskPayload,
 )
-from ditto_data.catalog.lake_catalog_store import IngestionRunInput
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.quality.lake_dq_gate import LakeDQGateError, LakeDQGateService
 from ditto_platform.foundation.storage.workstation_backup import (

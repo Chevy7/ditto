@@ -62,10 +62,10 @@ from ditto_portfolio.account_ledger import (
     AccountKind,
     create_account_event,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalItemV3,
-    EodSignalPackageV3,
-    SQLiteEodSignalV3Store,
+from ditto_strategy.specs.store import (
+    EodSignalItem,
+    EodSignalPackage,
+    SQLiteEodSignalStore,
 )
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -764,10 +764,10 @@ def test_live_scheduler_evaluators_and_ops_health(tmp_path: Path) -> None:
 
     live_store = EphemeralLiveStore(settings=settings, source=live_spy)
     sig_pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
-    sig_store = SQLiteEodSignalV3Store(sig_pool)
+    sig_store = SQLiteEodSignalStore(sig_pool)
     sig_store.init_schema()
     sig_store.save_package(
-        EodSignalPackageV3(
+        EodSignalPackage(
             package_id="pkg-1",
             strategy_id="strat-1",
             strategy_version=1,
@@ -777,7 +777,7 @@ def test_live_scheduler_evaluators_and_ops_health(tmp_path: Path) -> None:
             spec_hash="hash-1",
             created_at=datetime(2026, 12, 10, 20, 20, tzinfo=SHANGHAI),
             items=(
-                EodSignalItemV3(
+                EodSignalItem(
                     signal_id="sig-1",
                     instrument_id=101,
                     ts_code="000001.SZ",

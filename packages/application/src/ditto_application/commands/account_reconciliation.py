@@ -11,15 +11,16 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from hashlib import sha256
 from typing import Final, Literal
 
+from ditto_execution.statements import (
+    StatementParseValidationError,
+    SymbolResolver,
+    decode_statement_bytes,
+)
 from ditto_portfolio.account_projection import (
     PortfolioPositionSnapshot,
     PortfolioSnapshot,
 )
 
-from ditto_application.commands.statement_parsers import (
-    SymbolResolver,
-    decode_statement_bytes,
-)
 from ditto_application.exceptions import AppCommandError
 
 __all__ = [
@@ -193,7 +194,10 @@ def parse_broker_snapshot_text(
     raw: str | bytes,
 ) -> tuple[tuple[BrokerPositionSnapshotInput, ...], tuple[str, ...]]:
     """Parse pasted TSV/CSV/XLSX/XLS broker holdings tables into position rows."""
-    text, _encoding = decode_statement_bytes(raw)
+    try:
+        text, _encoding = decode_statement_bytes(raw)
+    except StatementParseValidationError as exc:
+        raise AppCommandError(str(exc)) from exc
     lines = [line for line in text.splitlines() if line.strip()]
     if not lines:
         return (), ()

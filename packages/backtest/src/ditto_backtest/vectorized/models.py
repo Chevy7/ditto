@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Final, Literal
 
 import numpy as np
 import numpy.typing as npt
-
-from ditto_backtest._constants import TRADING_DAYS_PER_YEAR
 
 __all__ = [
     "TRADING_DAYS_PER_YEAR",
@@ -25,7 +23,8 @@ __all__ = [
     "VectorizedMarketPanel",
 ]
 
-# TRADING_DAYS_PER_YEAR imported from ditto_backtest._constants (244)
+# A-share annual trading days convention (local-176 / ADR 0021).
+TRADING_DAYS_PER_YEAR: Final[int] = 244
 
 type PriceMode = Literal["next_open", "next_vwap", "close"]
 type RebalanceFreq = Literal["daily", "weekly", "monthly"]

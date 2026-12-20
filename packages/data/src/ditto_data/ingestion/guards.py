@@ -28,6 +28,7 @@ from typing import Final
 
 import orjson
 import polars as pl
+from ditto_kernel.exceptions import DataError
 from ditto_platform.foundation import logger
 
 from ditto_data.catalog.lake_catalog_store import (
@@ -82,7 +83,7 @@ DEFAULT_PROVIDER_PAGE_CAPS: Final[dict[str, int]] = {
 _FALLBACK_STATE_FILENAME: Final[str] = "fallback_source_state.json"
 
 
-class EmptySuspectError(RuntimeError):
+class EmptySuspectError(DataError):
     """Raised when an open-day ingestion stays empty or truncated after retries."""
 
     def __init__(

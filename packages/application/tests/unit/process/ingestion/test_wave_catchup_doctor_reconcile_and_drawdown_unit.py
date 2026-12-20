@@ -9,29 +9,26 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
-from ditto_application.data_lake_waves import WAVE_DEFINITIONS, WaveName
-from ditto_application.processes.execution._lake_backtest_provider import (
-    LakeMarketReader,
-    load_lake_cash_dividends,
-)
 from ditto_application.processes.execution.wave2_signal_automation import (
     _load_daily_closes_by_date,
-)
-from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
-from ditto_application.processes.ingestion.wave_catchup import (
-    SHANGHAI_TZ,
-    WaveCatchupProbe,
-)
-from ditto_application.processes.ingestion.wave_scheduler import (
-    DataLakeWaveScheduler,
-    WaveTaskPayload,
 )
 from ditto_apps.jobs.scheduler import (
     EmbeddedWaveScheduler,
     SchedulerOptions,
     WaveExecutionOutcome,
 )
+from ditto_backtest.lake_provider import load_lake_cash_dividends
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.ingestion.doctor import DataLakeDoctor
+from ditto_data.ingestion.wave_catchup import (
+    SHANGHAI_TZ,
+    WaveCatchupProbe,
+)
+from ditto_data.ingestion.wave_scheduler import (
+    DataLakeWaveScheduler,
+    WaveTaskPayload,
+)
+from ditto_data.ingestion.waves import WAVE_DEFINITIONS, WaveName
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.contracts import build_parquet_lineage_metadata
 from ditto_data.lake.query_service import LakeQueryService
@@ -39,6 +36,7 @@ from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import LAKE_SCHEMAS
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 
@@ -240,7 +238,7 @@ def test_t22_doctor_reconcile_catalog_repairs_drifted_checksum_and_watermark(
         metadata=build_parquet_lineage_metadata("idx_bars_daily"),
     )
 
-    doctor = DataLakeDoctorV2(
+    doctor = DataLakeDoctor(
         lake_reader=reader, reference_store=ref_store, catalog_store=cat_store
     )
     before = doctor.run()
@@ -339,7 +337,7 @@ def test_review_regressions_pledge_filter_etf_preopen_doctor_forward_and_alerts(
 ) -> None:
     """Correctness #1, #2, #8, #10 & Spec (a)#3: pledge filter, ETF PRE_OPEN, doctor."""
     from ditto_application.processes.alerts.evaluators import _extract_share_float_rows
-    from ditto_application.queries._lake_v2_helpers import resolve_lagged_etf_premium
+    from ditto_application.queries._lake_helpers import resolve_lagged_etf_premium
     from ditto_application.queries.pledge_history import read_pledge_history
 
     ref_store = ReferenceStore(tmp_path / "state")
@@ -454,7 +452,7 @@ def test_review_regressions_pledge_filter_etf_preopen_doctor_forward_and_alerts(
         part_path,
         metadata=build_parquet_lineage_metadata("etf_bars_nav_daily"),
     )
-    doctor = DataLakeDoctorV2(
+    doctor = DataLakeDoctor(
         lake_reader=reader, reference_store=ref_store, catalog_store=cat_store
     )
     reconcile_res = doctor.reconcile_catalog()
@@ -487,10 +485,10 @@ def test_edge_branches_wave_scheduler_doctor_corrupt_and_helpers(
     tmp_path: Path,
 ) -> None:
     """Cover remaining Batch B branches in waves, scheduler, doctor, and helpers."""
-    from ditto_application.data_lake_waves import wave1_failure_blocks_wave2
-    from ditto_application.processes.ingestion.wave_scheduler import WaveSchedulerHooks
-    from ditto_application.queries._lake_v2_helpers import latest_visible_etf_nav
+    from ditto_application.queries._lake_helpers import latest_visible_etf_nav
     from ditto_apps.jobs.scheduler import _collect_blocked_wave2_dates
+    from ditto_data.ingestion.wave_scheduler import WaveSchedulerHooks
+    from ditto_data.ingestion.waves import wave1_failure_blocks_wave2
 
     # data_lake_waves & scheduler edge inputs
     assert wave1_failure_blocks_wave2(None) is True
@@ -527,7 +525,7 @@ def test_edge_branches_wave_scheduler_doctor_corrupt_and_helpers(
     corrupt_path.parent.mkdir(parents=True, exist_ok=True)
     corrupt_path.write_bytes(b"not-a-valid-parquet-file")
     reader = LakePartitionReader(lake_root)
-    doctor = DataLakeDoctorV2(
+    doctor = DataLakeDoctor(
         lake_reader=reader, reference_store=ref_store, catalog_store=cat_store
     )
     res = doctor.reconcile_catalog()

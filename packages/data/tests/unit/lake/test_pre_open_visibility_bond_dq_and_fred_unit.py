@@ -9,14 +9,14 @@ from typing import Any, cast
 import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.ingestion.fetchers.etfs import fetch_etf_daily_dates
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
 from ditto_data.quality.lake_dq_gate import LakeDQGateService
 from ditto_data.reference.store import ReferenceStore
-from ditto_data.services._lake_v2_fetchers import fetch_etf_daily_dates
-from ditto_data.services.lake_v2_runtime import _build_cn_macro_wave_handler
+from ditto_data.services.lake_runtime import _build_cn_macro_wave_handler
 from ditto_data.sources.bond.cn_bond_yield import (
     CnBondYieldFetchResult,
     CnBondYieldProvider,

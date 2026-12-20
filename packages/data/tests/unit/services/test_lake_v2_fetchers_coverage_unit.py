@@ -10,33 +10,43 @@ from typing import Any, cast
 import polars as pl
 import pytest
 from ditto_data.config import DataSourceSettings
-from ditto_data.reference.store import ReferenceStore
-from ditto_data.services._lake_v2_fetchers import (
-    _attach_pit_names,
-    _normalize_fina_indicator_parts,
+from ditto_data.ingestion.fetchers._common import (
     _opt_float,
     _opt_str,
     _safe_query,
+)
+from ditto_data.ingestion.fetchers.corporate_events import (
     fetch_corp_equity_pledge_weekly_dates,
-    fetch_eq_margin_daily_dates,
+    fetch_ref_dividend_range,
+    fetch_smart_repurchase_range,
+    fetch_smart_share_float_range,
+)
+from ditto_data.ingestion.fetchers.equities import (
     fetch_equity_daily_basic_dates,
     fetch_equity_daily_dates,
+    fetch_equity_moneyflow_dates,
+)
+from ditto_data.ingestion.fetchers.equities_pit import _attach_pit_names
+from ditto_data.ingestion.fetchers.equities_smart import (
+    fetch_eq_margin_daily_dates,
+    fetch_smart_limit_list_dates,
+)
+from ditto_data.ingestion.fetchers.etfs import fetch_etf_daily_dates
+from ditto_data.ingestion.fetchers.financials import (
+    _normalize_fina_indicator_parts,
     fetch_equity_earnings_events_range,
     fetch_equity_fina_indicator_year,
     fetch_equity_financial_raw_year,
     fetch_equity_financial_ttm_from_raw,
-    fetch_equity_moneyflow_dates,
-    fetch_etf_daily_dates,
+)
+from ditto_data.ingestion.fetchers.holder_trades import fetch_smart_holder_window
+from ditto_data.ingestion.fetchers.indices_futures import (
     fetch_index_daily_range,
     fetch_index_futures_basis_range,
     fetch_index_valuation_range,
-    fetch_ref_dividend_range,
     fetch_ref_industry_member,
-    fetch_smart_holder_window,
-    fetch_smart_limit_list_dates,
-    fetch_smart_repurchase_range,
-    fetch_smart_share_float_range,
 )
+from ditto_data.reference.store import ReferenceStore
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_kernel.reference import InstrumentMasterRow
 

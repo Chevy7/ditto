@@ -12,11 +12,11 @@ import polars as pl
 from ditto_data.services.historical_universe import (
     project_historical_universe_from_lake,
 )
+from ditto_data.services.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_kernel.query_clock import QueryClock
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
 
 __all__ = [
     "CANONICAL_MEMBERSHIP_PREFIX",

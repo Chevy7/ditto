@@ -21,6 +21,7 @@ from ditto_application.commands.paper_session import (
     CreatePaperSessionCommand,
     PaperSessionCommandHandler,
 )
+from ditto_application.contracts.signal_package import compute_signal_package_checksum
 from ditto_application.exceptions import AppQueryError
 from ditto_application.processes.execution.reconcile_paper_account import (
     ReconcilePaperAccount,
@@ -29,7 +30,6 @@ from ditto_application.queries.history_comparison import (
     GetHistoryComparisonQuery,
     HistoryComparisonRequest,
 )
-from ditto_application.signal_package_contract import compute_signal_package_checksum
 from ditto_apps.registry.container import make_app_container
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
@@ -46,7 +46,7 @@ from ditto_portfolio.account_ledger import (
     ledger_hash,
 )
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+from ditto_strategy.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 from ditto_strategy.storage.sqlite.strategy_artifact_store import (

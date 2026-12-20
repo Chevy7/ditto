@@ -2421,8 +2421,8 @@ class TestBacktestStepMetricsCallback:
 def test_report_publication_survives_interruption_and_retry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from ditto_application.artifact_evidence import ArtifactFileLayout
     from ditto_application.processes.execution import strategy_input
+    from ditto_strategy.runs.artifact_evidence import ArtifactFileLayout
 
     mock_engine = MagicMock(return_value=_make_engine_result(run_id="durable-run"))
     monkeypatch.setattr(EngineLoop, "run", mock_engine)

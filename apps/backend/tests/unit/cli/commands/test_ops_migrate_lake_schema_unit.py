@@ -6,7 +6,8 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
-from ditto_application.processes.ingestion.lake_schema_migration import (
+from ditto_apps.cli.commands.ops import app as ops_app
+from ditto_data.ingestion.schema_migration import (
     LakeSchemaMigrationError,
     LakeSchemaMigrationLockError,
     LakeSchemaMigrationReport,
@@ -14,7 +15,6 @@ from ditto_application.processes.ingestion.lake_schema_migration import (
     MigrationDatasetSummary,
     MigrationStatus,
 )
-from ditto_apps.cli.commands.ops import app as ops_app
 from typer.testing import CliRunner
 
 _RUNNER = CliRunner()
@@ -52,7 +52,7 @@ def _sample_report(
 def test_migrate_lake_schema_cli_dry_run_and_confirmation_gate(tmp_path: Path) -> None:
     dry_report = _sample_report("DRY_RUN", tmp_path)
     with patch(
-        "ditto_apps.cli.commands.ops.dry_run_lake_schema_migration",
+        "ditto_application.processes.ingestion.wave_facade.dry_run_lake_schema_migration",
         return_value=dry_report,
     ):
         dry_res = _RUNNER.invoke(
@@ -76,7 +76,7 @@ def test_migrate_lake_schema_cli_dry_run_and_confirmation_gate(tmp_path: Path) -
 def test_migrate_lake_schema_cli_yes_executes_and_maps_errors(tmp_path: Path) -> None:
     migrated = _sample_report("MIGRATED", tmp_path)
     with patch(
-        "ditto_apps.cli.commands.ops.execute_lake_schema_migration",
+        "ditto_application.processes.ingestion.wave_facade.execute_lake_schema_migration",
         return_value=migrated,
     ):
         ok_res = _RUNNER.invoke(
@@ -103,7 +103,7 @@ def test_migrate_lake_schema_cli_yes_executes_and_maps_errors(tmp_path: Path) ->
         ),
     ):
         with patch(
-            "ditto_apps.cli.commands.ops.execute_lake_schema_migration",
+            "ditto_application.processes.ingestion.wave_facade.execute_lake_schema_migration",
             side_effect=exc,
         ):
             err_res = _RUNNER.invoke(

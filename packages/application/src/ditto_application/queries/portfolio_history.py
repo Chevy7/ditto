@@ -24,6 +24,7 @@ from hashlib import sha256
 from zoneinfo import ZoneInfo
 
 import orjson
+from ditto_data.services.lake_market import LakeMarketReader
 from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_ledger import (
@@ -55,7 +56,6 @@ from ditto_portfolio.account_returns import (
 from ditto_portfolio.errors import PortfolioError
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.account_ledger import LedgerRevision
 from ditto_application.queries.account_risk import (
     RISK_POLICY_VERSION,

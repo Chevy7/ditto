@@ -25,9 +25,8 @@ from ditto_strategy.alpha.builtins.filtering import TrailingStopStage
 from ditto_strategy.alpha.builtins.regime_allocation import RegimeAwareAllocationStage
 from ditto_strategy.alpha.builtins.regime_scoring import RegimeScoringStep
 from ditto_strategy.alpha.protocols import DecisionStage
-from ditto_strategy.alpha.specs import ConstraintSpec, StrategySpec
-
-from ditto_application.builders._spec_deserializer import (
+from ditto_strategy.alpha.spec_deserialization import DEFAULT_TRAILING_STOP_PCT
+from ditto_strategy.alpha.spec_fields import (
     deserialize_regime_config,
     read_bool,
     read_float,
@@ -36,7 +35,8 @@ from ditto_application.builders._spec_deserializer import (
     read_optional_int,
     read_optional_str,
 )
-from ditto_application.builders.deserialization import _DEFAULT_TRAILING_STOP_PCT
+from ditto_strategy.alpha.specs import ConstraintSpec, StrategySpec
+
 from ditto_application.exceptions import AppBuilderError
 
 __all__ = ["build_portfolio_stages"]
@@ -76,7 +76,7 @@ def build_portfolio_stages(spec: StrategySpec) -> list[DecisionStage]:
 
     if spec.template == "etf_trend_swing":
         trailing_stop_pct = read_float(
-            params.get("trailing_stop_pct", _DEFAULT_TRAILING_STOP_PCT),
+            params.get("trailing_stop_pct", DEFAULT_TRAILING_STOP_PCT),
             field_name="params.trailing_stop_pct",
         )
         if trailing_stop_pct > 0:

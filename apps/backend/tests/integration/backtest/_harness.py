@@ -53,7 +53,7 @@ from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.universe_store import UniverseReader, UniverseWriter
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
-from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
+from ditto_strategy.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
 from fastapi import FastAPI

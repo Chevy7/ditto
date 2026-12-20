@@ -8,16 +8,15 @@ from typing import Annotated
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.exceptions import AppError, AppValidationError
-from ditto_application.factor_engine.combiner import (
-    FactorCombineItem,
-    FactorCombineRequest,
-    FactorCombinerService,
-)
-from ditto_application.factor_engine.pipeline import (
-    CustomFactorUpsertCommand,
-    FactorCorrelationOptions,
-    FactorEvaluationRequest,
-    FactorLabService,
+from ditto_application.processes.research.factor_lab import (
+    FactorCombineItemInput,
+    FactorCombineUseCaseInput,
+    FactorCorrelationUseCaseInput,
+    FactorCustomUpsertInput,
+    FactorEvaluateUseCaseInput,
+    FactorLabApplicationService,
+    build_preprocess_config,
+    build_tradable_mask_config,
 )
 from fastapi import APIRouter, HTTPException, Query
 
@@ -25,8 +24,6 @@ from ditto_apps.api.errors import raise_business_error
 from ditto_apps.api.routes._factor_common import (
     raise_factor_validation_error,
     resolve_window_clock,
-    to_mask_config,
-    to_preprocess_config,
 )
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.factor_lab import (
@@ -74,7 +71,7 @@ library_router = APIRouter(prefix="/research", tags=["research"])
 )
 @inject
 async def get_factor_schema_dictionary(
-    service: Annotated[FactorLabService, FromComponent()],
+    service: Annotated[FactorLabApplicationService, FromComponent()],
 ) -> APIResponse[FactorSchemaDictionaryResponse]:
     """Return Lake v2 field dictionary and registered DSL operator reference."""
     fields, operators = await asyncio.to_thread(service.get_schema_dictionary)
@@ -93,7 +90,7 @@ async def get_factor_schema_dictionary(
 )
 @inject
 async def list_factor_presets(
-    service: Annotated[FactorLabService, FromComponent()],
+    service: Annotated[FactorLabApplicationService, FromComponent()],
 ) -> APIResponse[tuple[FactorLabPresetResponse, ...]]:
     """Return built-in cold-start Factor Lab expression presets."""
     presets = await asyncio.to_thread(service.get_presets)
@@ -110,11 +107,11 @@ async def list_factor_presets(
 @inject
 async def evaluate_factor_expression(
     body: FactorEvaluateRequestBody,
-    service: Annotated[FactorLabService, FromComponent()],
+    service: Annotated[FactorLabApplicationService, FromComponent()],
 ) -> APIResponse[FactorEvaluateResponse]:
     """Compile and evaluate a factor DSL expression in memory."""
     clock = resolve_window_clock(body.start_date, body.end_date, body.as_of_date)
-    req = FactorEvaluationRequest(
+    req = FactorEvaluateUseCaseInput(
         expression=body.expression,
         clock=clock,
         start_date=body.start_date,
@@ -124,8 +121,8 @@ async def evaluate_factor_expression(
             tuple(body.instrument_ids) if body.instrument_ids is not None else None
         ),
         benchmark_code=body.benchmark_code,
-        mask=to_mask_config(body.mask),
-        preprocess=to_preprocess_config(body.preprocess),
+        mask=build_tradable_mask_config(body.mask),
+        preprocess=build_preprocess_config(body.preprocess),
         holding_period=body.holding_period,
         n_quantiles=body.n_quantiles,
         rolling_ir_window=body.rolling_ir_window,
@@ -224,27 +221,24 @@ async def evaluate_factor_expression(
 @inject
 async def compute_factor_correlation_matrix(
     body: FactorCorrelationRequestBody,
-    service: Annotated[FactorLabService, FromComponent()],
+    service: Annotated[FactorLabApplicationService, FromComponent()],
 ) -> APIResponse[FactorCorrelationMatrixResponse]:
     """Compute cross-sectional Spearman rank correlation matrix across factors."""
     clock = resolve_window_clock(body.start_date, body.end_date, body.as_of_date)
-    opts = FactorCorrelationOptions(
+    req = FactorCorrelationUseCaseInput(
+        named_expressions=[(item.name, item.expression) for item in body.factors],
+        clock=clock,
+        start_date=body.start_date,
+        end_date=body.end_date,
+        asset_class=body.asset_class,
         instrument_ids=(
             tuple(body.instrument_ids) if body.instrument_ids is not None else None
         ),
-        mask=to_mask_config(body.mask),
-        preprocess=to_preprocess_config(body.preprocess),
+        mask=build_tradable_mask_config(body.mask),
+        preprocess=build_preprocess_config(body.preprocess),
     )
     try:
-        mat = await asyncio.to_thread(
-            service.compute_correlation_matrix,
-            named_expressions=[(item.name, item.expression) for item in body.factors],
-            clock=clock,
-            start_date=body.start_date,
-            end_date=body.end_date,
-            asset_class=body.asset_class,
-            options=opts,
-        )
+        mat = await asyncio.to_thread(service.compute_correlation_matrix, req)
     except AppValidationError as exc:
         raise_factor_validation_error(exc)
     except (AppError, ValueError) as exc:
@@ -267,13 +261,13 @@ async def compute_factor_correlation_matrix(
 @inject
 async def combine_factors(
     body: FactorCombineRequestBody,
-    service: Annotated[FactorCombinerService, FromComponent()],
+    service: Annotated[FactorLabApplicationService, FromComponent()],
 ) -> APIResponse[FactorCombineResponse]:
     """Combine 2-6 factors with Drop-One marginal attribution and Block 2 draft."""
     clock = resolve_window_clock(body.start_date, body.end_date, body.as_of_date)
-    req = FactorCombineRequest(
+    req = FactorCombineUseCaseInput(
         factors=tuple(
-            FactorCombineItem(name=item.name, expression=item.expression)
+            FactorCombineItemInput(name=item.name, expression=item.expression)
             for item in body.factors
         ),
         clock=clock,
@@ -284,8 +278,8 @@ async def combine_factors(
         instrument_ids=(
             tuple(body.instrument_ids) if body.instrument_ids is not None else None
         ),
-        mask=to_mask_config(body.mask),
-        preprocess=to_preprocess_config(body.preprocess),
+        mask=build_tradable_mask_config(body.mask),
+        preprocess=build_preprocess_config(body.preprocess),
         holding_period=body.holding_period,
         n_quantiles=body.n_quantiles,
         ridge_train_window=body.ridge_train_window,
@@ -336,7 +330,7 @@ async def combine_factors(
 )
 @inject
 async def list_custom_factors(
-    service: Annotated[FactorLabService, FromComponent()],
+    service: Annotated[FactorLabApplicationService, FromComponent()],
     asset_class: Annotated[AssetClassParam | None, Query()] = None,
 ) -> APIResponse[tuple[CustomFactorLibraryItemResponse, ...]]:
     """List persistent custom factors stored in workstation.sqlite."""
@@ -354,13 +348,13 @@ async def list_custom_factors(
 @inject
 async def upsert_custom_factor(
     body: CustomFactorUpsertRequestBody,
-    service: Annotated[FactorLabService, FromComponent()],
+    service: Annotated[FactorLabApplicationService, FromComponent()],
 ) -> APIResponse[CustomFactorLibraryItemResponse]:
     """Validate and persist a custom factor expression into workstation.sqlite."""
     try:
         row = await asyncio.to_thread(
             service.upsert_custom_factor,
-            CustomFactorUpsertCommand(
+            FactorCustomUpsertInput(
                 name=body.name,
                 expression=body.expression,
                 asset_class=body.asset_class,
@@ -387,7 +381,7 @@ async def upsert_custom_factor(
 @inject
 async def delete_custom_factor(
     factor_id: str,
-    service: Annotated[FactorLabService, FromComponent()],
+    service: Annotated[FactorLabApplicationService, FromComponent()],
 ) -> APIResponse[DeleteResearchItemResponse]:
     """Delete one persisted custom factor by id."""
     deleted = await asyncio.to_thread(service.delete_custom_factor, factor_id)
@@ -405,7 +399,7 @@ async def delete_custom_factor(
 )
 @inject
 async def list_external_signals(
-    service: Annotated[FactorLabService, FromComponent()],
+    service: Annotated[FactorLabApplicationService, FromComponent()],
 ) -> APIResponse[tuple[ExternalAlphaSignalResponse, ...]]:
     """List PIT-validated external alpha signals registered in workstation.sqlite."""
     rows = await asyncio.to_thread(service.list_external_signals)
@@ -422,7 +416,7 @@ async def list_external_signals(
 @inject
 async def register_external_signal(
     body: ExternalAlphaSignalRegisterRequestBody,
-    service: Annotated[FactorLabService, FromComponent()],
+    service: Annotated[FactorLabApplicationService, FromComponent()],
 ) -> APIResponse[ExternalAlphaSignalResponse]:
     """Validate and register an external Parquet/CSV alpha signal file."""
     try:
@@ -448,7 +442,7 @@ async def register_external_signal(
 @inject
 async def delete_external_signal(
     signal_name: str,
-    service: Annotated[FactorLabService, FromComponent()],
+    service: Annotated[FactorLabApplicationService, FromComponent()],
 ) -> APIResponse[DeleteResearchItemResponse]:
     """Unregister an external alpha signal without deleting user disk files."""
     deleted = await asyncio.to_thread(service.delete_external_signal, signal_name)

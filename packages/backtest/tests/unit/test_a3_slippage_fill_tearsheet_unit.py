@@ -23,7 +23,7 @@ from ditto_backtest.statistics import (
     compute_aggregated_trade_statistics,
     compute_alpha_statistics,
 )
-from ditto_backtest.statistics_returns import arithmetic_sharpe_ratio
+from ditto_backtest.statistics.returns import arithmetic_sharpe_ratio
 from ditto_backtest.tearsheet_analytics import (
     DEFAULT_CAPACITY_LEVELS,
     build_tearsheet_analytics,

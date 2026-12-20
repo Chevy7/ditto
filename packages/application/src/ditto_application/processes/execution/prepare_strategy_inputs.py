@@ -14,30 +14,34 @@ from ditto_backtest.data_feed import (
     Slice,
     SnapshotProviders,
 )
-from ditto_backtest.participation import apply_market_participation, daily_participation
-from ditto_backtest.steps.types import StepContext
-from ditto_data.provider import BarQuery
-from ditto_data.services.metadata_service import MetadataService
-from ditto_kernel.identity import InstrumentId
-from ditto_kernel.query_clock import QueryClock
-from ditto_kernel.time_context import TimeContext
-from ditto_strategy.alpha.pipeline import StrategyInputBundle
-from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
-    StrategyArtifactService,
-)
-
-from ditto_application.catalog_maturity import assert_strategy_runtime_data_allowed
-from ditto_application.contracts import BACKTEST_DATA_BASELINE
-from ditto_application.exceptions import AppBuilderError, AppError
-from ditto_application.lake_market import LakeMarketReader
-from ditto_application.processes.execution._lake_backtest_provider import (
+from ditto_backtest.errors import BacktestError
+from ditto_backtest.lake_provider import (
     FULL_MARKET_UNIVERSES,
     LakeBacktestDataProvider,
     assert_lake_version_usable,
     resolve_lake_benchmark,
     resolve_lake_roster,
 )
+from ditto_backtest.participation import apply_market_participation, daily_participation
+from ditto_backtest.steps.types import StepContext
+from ditto_data.provider import BarQuery
+from ditto_data.services.lake_market import LakeMarketReader
+from ditto_data.services.metadata_service import MetadataService
+from ditto_kernel.exceptions import DataError
+from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.time_context import TimeContext
+from ditto_strategy.alpha.pipeline import StrategyInputBundle
+from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
+from ditto_strategy.services.strategy_artifact_service import (
+    StrategyArtifactService,
+)
+
+from ditto_application.contracts.catalog_maturity import (
+    assert_strategy_runtime_data_allowed,
+)
+from ditto_application.contracts.core import BACKTEST_DATA_BASELINE
+from ditto_application.exceptions import AppBuilderError, AppError
 from ditto_application.processes.execution.factor_bridge import (
     build_backtest_input_bundle_builder,
     compiled_expressions_actual_max_lookback,
@@ -214,7 +218,12 @@ class PrepareStrategyInputs:
             benchmark_ticker=benchmark_ticker,
             benchmark_id=benchmark_id,
         )
-        trading_days = provider.get_schedule(start, trade_date)["trade_date"].to_list()
+        try:
+            trading_days = provider.get_schedule(start, trade_date)[
+                "trade_date"
+            ].to_list()
+        except DataError as exc:
+            raise AppBuilderError(str(exc)) from exc
         roster_dicts: list[dict[str, object]] = [
             {
                 "instrument_id": row.instrument_id,
@@ -312,7 +321,7 @@ class PrepareStrategyInputs:
             factor_inputs = replace(factor_inputs, parameters=dict(runtime.spec.params))
         try:
             assert_lake_version_usable(self._lake_market, resolved_version)
-        except AppError as exc:
+        except (AppError, BacktestError) as exc:
             raise AppBuilderError(str(exc)) from exc
         if run_id and existing is None:
             self._save_binding(strategy_id, request_identity, run_id, resolved_version)
@@ -445,6 +454,6 @@ class PrepareStrategyInputs:
         resolved = data_version_id or self._lake_market.version_id(primary_dataset)
         try:
             assert_lake_version_usable(self._lake_market, resolved)
-        except AppError as exc:
+        except (AppError, BacktestError) as exc:
             raise AppBuilderError(str(exc)) from exc
         return resolved, existing

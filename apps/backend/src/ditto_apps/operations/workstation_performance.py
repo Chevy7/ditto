@@ -12,11 +12,13 @@ from pathlib import Path
 
 import orjson
 
+from ditto_apps.errors import AppsError
+
 _SCHEMA_VERSION = 2
 _MIN_ITERATIONS = 2
 
 
-class PerformanceBudgetError(RuntimeError):
+class PerformanceBudgetError(AppsError):
     """Raised when any measured p95 exceeds its explicit local budget."""
 
     def __init__(self, report: WorkstationPerformanceReport) -> None:

@@ -24,25 +24,25 @@ from ditto_application.processes.execution.dual_speed_backtest import (
 from ditto_application.processes.execution.wave2_signal_automation import (
     _load_peak_and_latest_closes,
 )
-from ditto_application.processes.ingestion.wave_scheduler import (
-    DataLakeWaveScheduler,
-    WaveTaskPayload,
-)
-from ditto_application.processes.strategy_v3.portfolio_service import (
+from ditto_application.processes.strategy.portfolio_service import (
     JointCashSimulationInput,
     StrategyPortfolioDeps,
     StrategyPortfolioService,
 )
-from ditto_application.processes.strategy_v3.service import (
-    ScreenerV2Service,
-    StrategyV3Service,
+from ditto_application.processes.strategy.service import (
+    ScreenerService,
+    StrategyService,
 )
 from ditto_backtest.vectorized.models import VectorizedMarketPanel
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.ingestion.wave_scheduler import (
+    DataLakeWaveScheduler,
+    WaveTaskPayload,
+)
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
-from ditto_strategy.spec_v3.lifecycle import StrategyLifecycleError
-from ditto_strategy.spec_v3.portfolio_store import (
+from ditto_strategy.specs.lifecycle import StrategyLifecycleError
+from ditto_strategy.specs.portfolio_store import (
     StrategyPortfolio,
     StrategyPortfolioMember,
 )
@@ -190,7 +190,7 @@ def test_portfolio_service_simulate_joint_cash_with_gc001_and_futures_hedge() ->
 def test_strategy_v3_delete_draft_and_screener_delete_watched_guards() -> None:
     """Cover delete_draft and delete_watched_filter error and success branches."""
     store_without_delete = SimpleNamespace()
-    svc_no_del = StrategyV3Service(
+    svc_no_del = StrategyService(
         store=cast(Any, store_without_delete),
         dual_speed=MagicMock(),
     )
@@ -198,7 +198,7 @@ def test_strategy_v3_delete_draft_and_screener_delete_watched_guards() -> None:
         svc_no_del.delete_draft("s1")
 
     store = MagicMock()
-    svc = StrategyV3Service(store=store, dual_speed=MagicMock())
+    svc = StrategyService(store=store, dual_speed=MagicMock())
     store.delete_draft_strategy.side_effect = StrategyLifecycleError("not draft")
     with pytest.raises(AppCommandError, match="not draft"):
         svc.delete_draft("s1")
@@ -211,7 +211,7 @@ def test_strategy_v3_delete_draft_and_screener_delete_watched_guards() -> None:
     store.delete_draft_strategy.return_value = True
     assert svc.delete_draft("draft-1") is True
 
-    screener_no_del = ScreenerV2Service(
+    screener_no_del = ScreenerService(
         screener_store=cast(Any, SimpleNamespace()),
         strategy_store=store,
         panel_builder=MagicMock(),
@@ -221,7 +221,7 @@ def test_strategy_v3_delete_draft_and_screener_delete_watched_guards() -> None:
         screener_no_del.delete_watched_filter("sc-1")
 
     sc_store = MagicMock()
-    screener_svc = ScreenerV2Service(
+    screener_svc = ScreenerService(
         screener_store=sc_store,
         strategy_store=store,
         panel_builder=MagicMock(),

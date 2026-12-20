@@ -6,6 +6,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 
+from ditto_data.services.lake_market import LakeMarketReader
+from ditto_features.errors import EvaluationRunIntegrityError
 from ditto_features.evaluation.metrics import ic_summary
 from ditto_features.evaluation.r3_diagnostics_identity import (
     R3FactorDiagnosticsProvenance,
@@ -13,20 +15,16 @@ from ditto_features.evaluation.r3_diagnostics_identity import (
 from ditto_features.evaluation.run_records import (
     FactorEvaluationRunRecord,
 )
+from ditto_features.evaluation.run_store_port import FactorEvaluationRunStorePort
 from ditto_features.evaluation.series import FactorEvaluationSeries
-from ditto_features.storage.sqlite.evaluation_run_store import (
-    EvaluationRunIntegrityError,
-    SQLiteFactorEvaluationRunStore,
-)
 
 from ditto_application.exceptions import AppCommandError
-from ditto_application.lake_market import LakeMarketReader
-from ditto_application.mutation_idempotency import MutationIdempotency
 from ditto_application.queries.evaluation import (
     EvaluationOptions,
     FactorEvaluationFacade,
     validate_evaluation_input,
 )
+from ditto_application.runtime.mutation_idempotency import MutationIdempotency
 
 __all__ = [
     "DEFAULT_DIAGNOSTIC_ADJUSTMENT",
@@ -80,7 +78,7 @@ class CreateFactorEvaluationRun:
         self,
         *,
         facade: FactorEvaluationFacade,
-        store: SQLiteFactorEvaluationRunStore,
+        store: FactorEvaluationRunStorePort,
         clock: Callable[[], datetime],
         lake_market: LakeMarketReader,
     ) -> None:

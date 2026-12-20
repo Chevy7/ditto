@@ -26,9 +26,9 @@ from ditto_portfolio.signal_execution_plan import (
     SignalPlanProgress,
     compute_plan_progress,
 )
-from ditto_strategy.spec_v3.store import (
-    EodSignalV3StorePort,
-    ScreenerV2StorePort,
+from ditto_strategy.specs.store import (
+    EodSignalStorePort,
+    ScreenerStorePort,
 )
 
 from ditto_application.exceptions import AppCommandError, AppNotFoundError
@@ -280,8 +280,8 @@ class MarketWorkspaceService:
         *,
         market_store: MarketWorkspaceStorePort,
         plan_store: SignalExecutionPlanStorePort,
-        screener_store: ScreenerV2StorePort,
-        signal_store: EodSignalV3StorePort,
+        screener_store: ScreenerStorePort,
+        signal_store: EodSignalStorePort,
         catalog_store: LakeCatalogStore,
         lake_query: LakeQueryService,
         clock_fn: Callable[[], datetime] | None = None,

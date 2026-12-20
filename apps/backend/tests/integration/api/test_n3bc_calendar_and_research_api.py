@@ -12,7 +12,7 @@ import polars as pl
 import pytest
 from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
-from ditto_application.artifact_evidence import ArtifactFileLayout
+from ditto_analysis.storage.sqlite.research import SqliteResearchWorkspaceStore
 from ditto_application.commands.account_ledger import (
     CreateAccountCommand,
     CreateAccountHandler,
@@ -20,8 +20,6 @@ from ditto_application.commands.account_ledger import (
     ManualEventInput,
     RecordManualEventCommand,
 )
-from ditto_application.factor_engine.panel_builder import FactorPanelBuilder
-from ditto_application.factor_engine.pipeline import FactorLabService
 from ditto_application.processes.markets.calendar_workspace import (
     MarketsCalendarService,
 )
@@ -55,39 +53,39 @@ from ditto_execution.contracts import (
 )
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
-from ditto_execution.storage.sqlite.research_workspace import (
-    SqliteResearchWorkspaceStore,
-)
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
+from ditto_features.panel.panel_builder import FactorPanelBuilder
+from ditto_features.panel.pipeline import FactorLabService
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_portfolio.account_ledger import AccountEventType
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
+from ditto_strategy.runs.artifact_evidence import ArtifactFileLayout
 from ditto_strategy.runs.models import StrategyRunRecord
-from ditto_strategy.spec_v3.models import (
+from ditto_strategy.services.backtest_artifact_reader import (
+    BacktestArtifactReader,
+)
+from ditto_strategy.services.strategy_artifact_service import (
+    StrategyArtifactService,
+)
+from ditto_strategy.services.strategy_run_service import (
+    StrategyRunLifecycleStore,
+)
+from ditto_strategy.specs.models import (
     AlphaFactorTerm,
     AlphaRankingBlock,
     UniverseMaskBlock,
 )
-from ditto_strategy.spec_v3.screener import (
+from ditto_strategy.specs.screener import (
     ScreenerCandidate,
     ScreenerRunSnapshot,
     ScreenerSpec,
     ScreenerTemporalContext,
 )
-from ditto_strategy.spec_v3.store import (
-    SQLiteEodSignalV3Store,
-    SQLiteScreenerV2Store,
-)
-from ditto_strategy.storage.sqlite.services.backtest_artifact_reader import (
-    BacktestArtifactReader,
-)
-from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
-    StrategyArtifactService,
-)
-from ditto_strategy.storage.sqlite.services.strategy_run_service import (
-    StrategyRunLifecycleStore,
+from ditto_strategy.specs.store import (
+    SQLiteEodSignalStore,
+    SQLiteScreenerStore,
 )
 from ditto_strategy.storage.sqlite.strategy_artifact_store import (
     SQLiteStrategyArtifactReader,
@@ -195,9 +193,9 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
     research_store = SqliteResearchWorkspaceStore(t_client, ensure_schema=False)
 
     meta_pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
-    screener_store = SQLiteScreenerV2Store(meta_pool)
+    screener_store = SQLiteScreenerStore(meta_pool)
     screener_store.init_schema()
-    signal_store = SQLiteEodSignalV3Store(meta_pool)
+    signal_store = SQLiteEodSignalStore(meta_pool)
     signal_store.init_schema()
 
     run_writer = SQLiteStrategyRunWriter(meta_pool)

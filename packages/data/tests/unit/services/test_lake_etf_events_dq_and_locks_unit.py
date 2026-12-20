@@ -14,6 +14,24 @@ import yaml
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors.network import SourceFetchError
+from ditto_data.ingestion.fetchers._common import assert_exchange_coverage
+from ditto_data.ingestion.fetchers.corporate_events import (
+    ShareFloatFetchOptions,
+    fetch_corp_equity_pledge_weekly_dates,
+    fetch_smart_repurchase_range,
+    fetch_smart_share_float_range,
+)
+from ditto_data.ingestion.fetchers.equities import fetch_equity_daily_dates
+from ditto_data.ingestion.fetchers.equities_smart import fetch_eq_margin_daily_dates
+from ditto_data.ingestion.fetchers.etfs import (
+    fetch_etf_daily_dates,
+    fetch_etf_dividend_range,
+)
+from ditto_data.ingestion.fetchers.etfs_normalize import ETF_DAILY_COALESCE_COLUMNS
+from ditto_data.ingestion.fetchers.indices_futures import (
+    fetch_index_futures_basis_range,
+    fetch_ref_industry_member,
+)
 from ditto_data.ingestion.guards import EmptySuspectError
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.corporate_events import (
@@ -35,21 +53,7 @@ from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
 from ditto_data.quality.checkers.business import BusinessChecker, _SafeRuleExprParser
 from ditto_data.quality.lake_dq_gate import LAKE_DQ_RULE_FILES, LakeDQGateService
 from ditto_data.reference.store import ReferenceStore
-from ditto_data.services import lake_v2_runtime
-from ditto_data.services._lake_v2_extended_fetchers import fetch_etf_dividend_range
-from ditto_data.services._lake_v2_fetchers import (
-    ETF_DAILY_COALESCE_COLUMNS,
-    ShareFloatFetchOptions,
-    assert_exchange_coverage,
-    fetch_corp_equity_pledge_weekly_dates,
-    fetch_eq_margin_daily_dates,
-    fetch_equity_daily_dates,
-    fetch_etf_daily_dates,
-    fetch_index_futures_basis_range,
-    fetch_ref_industry_member,
-    fetch_smart_repurchase_range,
-    fetch_smart_share_float_range,
-)
+from ditto_data.services import lake_runtime
 from ditto_data.services.capital_store import CapitalStore
 from ditto_data.sources.bond.cn_bond_yield import (
     MAX_CARRY_FORWARD_TRADING_DAYS,
@@ -421,7 +425,7 @@ def test_t21_etf_three_table_master_backfills_delist_date_and_metadata(
                 )
             return pl.DataFrame()
 
-    rows = lake_v2_runtime._fetch_bootstrap_instruments(
+    rows = lake_runtime._fetch_bootstrap_instruments(
         store,
         DataSourceSettings(tushare_token="tok"),
         client=cast(TushareClient, _MasterClient()),
@@ -669,7 +673,7 @@ def test_t22_cn_bond_sixth_consecutive_carry_forward_fails_closed(
     provider = CnBondYieldProvider()
     monkeypatch.setattr(CnBondYieldProvider, "_fetch_eastmoney", _always_fail)
     monkeypatch.setattr(CnBondYieldProvider, "_fetch_chinabond", _always_fail)
-    handler = lake_v2_runtime._build_cn_macro_wave_handler(
+    handler = lake_runtime._build_cn_macro_wave_handler(
         cn_bond_provider=provider,
         source_settings=None,
         lake_reader=reader,
@@ -1494,9 +1498,9 @@ def test_review_regressions_basis_single_day_roll_fail_closed_and_weekly_index(
                 pl.DataFrame(),
             )
 
-    monkeypatch.setattr(lake_v2_runtime, "TushareClient", _RollClient)
+    monkeypatch.setattr(lake_runtime, "TushareClient", _RollClient)
     ts_settings = DataSourceSettings(tushare_token="tok")
-    handlers = lake_v2_runtime.build_lake_v2_wave_handlers(
+    handlers = lake_runtime.build_lake_wave_handlers(
         cn_bond_provider=CnBondYieldProvider(),
         reference_store=ref_store,
         catalog_store=catalog_store,
@@ -1621,14 +1625,14 @@ def test_edge_branches_corporate_events_schemas_writer_and_fetchers(
     tmp_path: Path,
 ) -> None:
     """Exercise empty/boundary/permission-degradation branches across Batch B."""
-    from ditto_data.lake.schemas import attach_dividend_terms_hash
-    from ditto_data.services._lake_v2_fetchers import (
+    from ditto_data.ingestion.fetchers._common import (
         _collect_daily_parts,
         _DailyCollectOptions,
-        _load_dividend_ex_dates,
         _normalize_exchange_code,
         resolve_equity_instrument_ids,
     )
+    from ditto_data.ingestion.fetchers.equities_pit import _load_dividend_ex_dates
+    from ditto_data.lake.schemas import attach_dividend_terms_hash
 
     # corporate_events empty & plan-only / proposal-only paths
     assert aggregate_share_float_by_unlock_date(pl.DataFrame()).is_empty()
@@ -1784,7 +1788,9 @@ def test_smart_limit_list_drops_suspended_zero_close_placeholder_rows(
     tmp_path: Path,
 ) -> None:
     """Live sign-off regression: limit_list_d zero-close ghost rows are dropped."""
-    from ditto_data.services._lake_v2_fetchers import fetch_smart_limit_list_dates
+    from ditto_data.ingestion.fetchers.equities_smart import (
+        fetch_smart_limit_list_dates,
+    )
 
     state_root = tmp_path / "state"
     ref_store = ReferenceStore(state_root)

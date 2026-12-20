@@ -7,6 +7,7 @@ import pytest
 from ditto_execution.reality.ordinary_equity import (
     CashEquityListing,
     ExecutionDistribution,
+    ExecutionInputConflict,
     ordinary_execution_fields,
 )
 from ditto_execution.reality.ordinary_etf import etf_rule_history
@@ -258,7 +259,7 @@ def test_etf_limits_conflict_with_the_dated_rule_or_actual_range(
         close=close,
     )
     if conflicting:
-        with pytest.raises(ValueError, match="ETF price limits conflict"):
+        with pytest.raises(ExecutionInputConflict, match="ETF price limits conflict"):
             ordinary_execution_fields(
                 row, rules, start_date="2022-07-05", conversion_ratio=4.0
             )
