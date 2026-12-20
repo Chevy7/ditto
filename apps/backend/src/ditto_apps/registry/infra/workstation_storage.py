@@ -229,6 +229,31 @@ CREATE TABLE IF NOT EXISTS derived_spec_operator (
     created_at TEXT NOT NULL,
     PRIMARY KEY (derived_id, version, operator_name)
 );
+
+CREATE TABLE IF NOT EXISTS broker_events (
+    event_id        TEXT PRIMARY KEY,
+    run_id          TEXT    NOT NULL,
+    broker          TEXT    NOT NULL,
+    event_type      TEXT    NOT NULL,
+    event_time      TEXT    NOT NULL,
+    order_id        TEXT    NULL,
+    broker_order_id TEXT    NULL,
+    fill_id         TEXT    NULL,
+    instrument_id   INTEGER NULL,
+    status          TEXT    NULL,
+    correlation_id  TEXT    NULL,
+    payload         TEXT    NOT NULL DEFAULT '{}',
+    created_at      TEXT    NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_broker_events_run_time
+    ON broker_events(run_id, event_time);
+CREATE INDEX IF NOT EXISTS idx_broker_events_run_order
+    ON broker_events(run_id, order_id);
+CREATE INDEX IF NOT EXISTS idx_broker_events_run_broker_order
+    ON broker_events(run_id, broker_order_id);
+CREATE INDEX IF NOT EXISTS idx_broker_events_run_fill
+    ON broker_events(run_id, fill_id);
 """
 
 _LEGACY_STRATEGY_RUN_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -288,6 +313,7 @@ def _discover_reference_db_path(conn: sqlite3.Connection) -> Path | None:
             candidates = (
                 db_path.parent.parent / "reference" / "reference.sqlite",
                 db_path.parent / "reference" / "reference.sqlite",
+                db_path.parent / "reference.sqlite",
             )
             for candidate in candidates:
                 if candidate.is_file():
@@ -408,10 +434,17 @@ def _merge_preexisting_v6_renamed_tables(conn: sqlite3.Connection) -> None:
         if v6_name not in existing_tables:
             continue
         if v5_name in existing_tables:
+            v5_info = conn.execute(f"PRAGMA table_xinfo({v5_name})").fetchall()
+            pk_rows = [r for r in v5_info if int(r[5]) > 0]
+            surrogate_pk = (
+                str(pk_rows[0][1])
+                if len(pk_rows) == 1 and str(pk_rows[0][2]).upper() == "INTEGER"
+                else None
+            )
             v5_cols = {
                 str(r[1])
-                for r in conn.execute(f"PRAGMA table_xinfo({v5_name})").fetchall()
-                if int(r[6]) == 0
+                for r in v5_info
+                if int(r[6]) == 0 and str(r[1]) != surrogate_pk
             }
             v6_cols = [
                 str(r[1])
@@ -660,7 +693,7 @@ class WorkstationStorageProvider(Provider):
             pool = SQLitePool(":memory:")
             try:
                 pool.get_connection().executescript(_LEGACY_PRE219_COMPAT_DDL)
-                yield LegacyCompatDatabase(pool)
+                yield LegacyCompatDatabase(pool, schema_initialized=True)
             finally:
                 pool.close_all()
             return
@@ -671,6 +704,6 @@ class WorkstationStorageProvider(Provider):
                 conn = pool.get_connection()
                 conn.executescript(_LEGACY_PRE219_COMPAT_DDL)
                 conn.commit()
-            yield LegacyCompatDatabase(pool)
+            yield LegacyCompatDatabase(pool, schema_initialized=True)
         finally:
             pool.close_all()

@@ -162,8 +162,9 @@ class ExecutionStorageProvider(Provider):
     ) -> BrokerEventDataPort:
         """Legacy broker event store isolated from ``workstation.sqlite``."""
         client = SQLiteClient(legacy_db.pool)
-        client.executescript(BROKER_EVENTS_DDL)
-        client.commit()
+        if not legacy_db.schema_initialized:
+            client.executescript(BROKER_EVENTS_DDL)
+            client.commit()
         return SqliteBrokerEventStore(client)
 
     @provide

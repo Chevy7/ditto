@@ -593,7 +593,9 @@ class WorkstationBackupService:
             target_dir=target_dir,
             now_iso=now_iso,
         )
-        ws_backup_lock = self._state_root / "backups" / "workstation_backup.lock"
+        ws_backup_lock = (
+            self._state_root / self._spec.backup_dir_relpath / "workstation_backup.lock"
+        )
         with ExitStack() as lock_stack:
             # Shared non-blocking flock allows concurrent backups to serialize on
             # ``target_dir`` while failing closed immediately if ``restore()`` holds
@@ -775,7 +777,7 @@ class WorkstationBackupService:
             else None
         )
 
-        staging_parent = self._state_root / "backups"
+        staging_parent = self._state_root / self._spec.backup_dir_relpath
         staging_parent.mkdir(parents=True, exist_ok=True)
         self._check_restore_free_space(
             target_dir=staging_parent,

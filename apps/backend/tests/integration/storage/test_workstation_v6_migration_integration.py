@@ -821,3 +821,360 @@ def test_workstation_v5_to_v6_migration_strict_backup_backfill_and_indexes(
         assert events[0].event_id == "ev-post-v6"
     finally:
         pool.close_all()
+
+
+@pytest.mark.integration
+def test_execute_storage_migration_v2_backfills_real_tickers_from_staged_reference(
+    tmp_path: Path,
+) -> None:
+    """migrate-storage-v2 stages reference.sqlite first so v6 resolves real tickers."""
+    from ditto_apps.registry.storage_migration_v2 import execute_storage_migration_v2
+
+    legacy_ditto = tmp_path / "state" / "ditto.sqlite"
+    legacy_trading = tmp_path / "trading" / "trading.sqlite"
+    legacy_ditto.parent.mkdir(parents=True, exist_ok=True)
+    legacy_trading.parent.mkdir(parents=True, exist_ok=True)
+
+    # Seed legacy state/ditto.sqlite with authoritative instrument_master mapping.
+    d_conn = sqlite3.connect(str(legacy_ditto))
+    try:
+        d_conn.executescript(
+            """
+            CREATE TABLE instrument_master (
+                instrument_id INTEGER PRIMARY KEY,
+                ts_code TEXT NOT NULL UNIQUE,
+                ticker TEXT NOT NULL,
+                name TEXT NOT NULL DEFAULT '',
+                asset_class TEXT NOT NULL DEFAULT 'stock',
+                exchange TEXT NOT NULL DEFAULT 'SSE',
+                board TEXT,
+                list_date TEXT,
+                delist_date TEXT,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                etf_category TEXT,
+                settlement_cycle INTEGER,
+                limit_pct REAL,
+                nav_lag_days INTEGER,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE instrument_alias (
+                alias_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                instrument_id INTEGER NOT NULL,
+                source TEXT NOT NULL,
+                alias_code TEXT NOT NULL,
+                effective_from TEXT NOT NULL,
+                effective_to TEXT,
+                UNIQUE (source, alias_code, effective_from)
+            );
+            CREATE TABLE trading_calendar (
+                exchange TEXT NOT NULL,
+                trade_date TEXT NOT NULL,
+                is_open INTEGER NOT NULL,
+                PRIMARY KEY (exchange, trade_date)
+            );
+            """
+        )
+        d_conn.execute(
+            """
+            INSERT INTO instrument_master (
+                instrument_id, ts_code, ticker, name, asset_class, exchange,
+                board, list_date, is_active, updated_at
+            ) VALUES (600519, '600519.SH', '600519', '贵州茅台', 'stock', 'SSE',
+                      'main', '2001-08-27', 1, '2026-05-01T00:00:00Z')
+            """
+        )
+        d_conn.commit()
+    finally:
+        d_conn.close()
+
+    # Seed legacy trading/trading.sqlite with watchlist item lacking ts_code.
+    v1_to_v5 = tuple(m for m in WORKSTATION_SQLITE_MIGRATIONS if m.version <= 5)
+    t_pool = SQLitePool(str(legacy_trading))
+    try:
+        t_conn = t_pool.get_connection()
+        run_sqlite_migrations(t_conn, v1_to_v5)
+        t_conn.execute(
+            """
+            INSERT INTO watchlist_items (
+                instrument_id, sort_order, thesis, invalidation_condition,
+                created_at, updated_at
+            ) VALUES (
+                600519, 1, 'anchor', '', '2026-05-01T00:00:00Z',
+                '2026-05-01T00:00:00Z'
+            )
+            """
+        )
+        t_conn.commit()
+    finally:
+        t_pool.close_all()
+
+    execute_storage_migration_v2(tmp_path)
+
+    ws_conn = sqlite3.connect(str(tmp_path / "workstation" / "workstation.sqlite"))
+    try:
+        row = ws_conn.execute(
+            "SELECT instrument_id, ticker FROM watchlist_items "
+            "WHERE instrument_id = 600519"
+        ).fetchone()
+        assert tuple(row) == (600519, "600519.SH")
+    finally:
+        ws_conn.close()
+
+
+@pytest.mark.integration
+def test_v6_merge_preexisting_renamed_table_preserves_colliding_autoincrement_rows(
+    tmp_path: Path,
+) -> None:
+    """Pre-seeded v6 ledger_events rows with colliding event_seq=1 must not be lost."""
+    ws_path = tmp_path / "workstation" / "workstation.sqlite"
+    ws_path.parent.mkdir(parents=True, exist_ok=True)
+    v1_to_v5 = tuple(m for m in WORKSTATION_SQLITE_MIGRATIONS if m.version <= 5)
+    pool = SQLitePool(str(ws_path))
+    try:
+        conn = pool.get_connection()
+        run_sqlite_migrations(conn, v1_to_v5)
+        conn.execute(
+            """
+            INSERT INTO account_journal_accounts (
+                account_id, account_kind, account_name, opened_at, currency
+            ) VALUES (
+                'manual-1', 'manual', 'M1', '2026-05-01T00:00:00Z', 'CNY'
+            )
+            """
+        )
+        ev_v5_payload = json.dumps(
+            {
+                "event_id": "evt-v5",
+                "account_id": "manual-1",
+                "event_type": AccountEventType.DEPOSIT.value,
+                "trade_date": "2026-05-01",
+                "settlement_date": "2026-05-01",
+                "recorded_at": "2026-05-01T09:00:00Z",
+                "idempotency_key": "k-v5",
+                "actor": "tester",
+                "source": AccountEventSource.MANUAL_ENTRY.value,
+                "gross_amount": "100.00",
+            }
+        )
+        ev_v6_payload = json.dumps(
+            {
+                "event_id": "evt-v6",
+                "account_id": "manual-1",
+                "event_type": AccountEventType.DEPOSIT.value,
+                "trade_date": "2026-05-02",
+                "settlement_date": "2026-05-02",
+                "recorded_at": "2026-05-02T09:00:00Z",
+                "idempotency_key": "k-v6",
+                "actor": "tester",
+                "source": AccountEventSource.MANUAL_ENTRY.value,
+                "gross_amount": "200.00",
+            }
+        )
+        conn.execute(
+            """
+            INSERT INTO account_journal_events (
+                event_seq, event_id, account_id, idempotency_key,
+                payload_json, event_hash
+            ) VALUES (1, 'evt-v5', 'manual-1', 'k-v5', ?, 'hash-v5')
+            """,
+            (ev_v5_payload,),
+        )
+        # Pre-seeded v6 table with distinct event_id but colliding event_seq=1.
+        conn.execute(
+            """
+            CREATE TABLE ledger_events (
+                event_seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id TEXT NOT NULL UNIQUE,
+                account_id TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                event_hash TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO ledger_events (
+                event_seq, event_id, account_id, idempotency_key,
+                payload_json, event_hash
+            ) VALUES (1, 'evt-v6', 'manual-1', 'k-v6', ?, 'hash-v6')
+            """,
+            (ev_v6_payload,),
+        )
+        conn.commit()
+        run_sqlite_migrations(conn, WORKSTATION_SQLITE_MIGRATIONS)
+        event_ids = {
+            str(r[0])
+            for r in conn.execute("SELECT event_id FROM ledger_events").fetchall()
+        }
+        assert event_ids == {"evt-v5", "evt-v6"}
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.integration
+def test_readonly_legacy_compat_container_resolves_broker_event_port_without_write_ddl(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Read-only DI container must resolve BrokerEventDataPort without write DDL."""
+    from ditto_apps.registry.container import make_app_container
+    from ditto_execution.contracts import BrokerEventDataPort
+
+    monkeypatch.setenv("DITTO_STATE_ROOT", str(tmp_path))
+    monkeypatch.setenv("DITTO_DATA_ROOT", str(tmp_path))
+
+    # First create workstation + compat DB in writable mode.
+    w_container = make_app_container(read_only_workstation=False)
+    try:
+        _ = w_container.get(BrokerEventDataPort)
+    finally:
+        w_container.close()
+
+    # Now resolve in read-only mode on the existing DB file.
+    r_container = make_app_container(read_only_workstation=True)
+    try:
+        port = r_container.get(BrokerEventDataPort)
+        assert port is not None
+    finally:
+        r_container.close()
+
+
+@pytest.mark.integration
+def test_ops_restore_workstation_enforces_decoupled_data_root_lake_writer_lock(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """restore-workstation probes <data_root>/lake/.writer.lock under split roots."""
+    import fcntl
+    import json
+
+    from ditto_apps.cli.commands.ops import app as ops_app
+    from typer.testing import CliRunner
+
+    state_root = tmp_path / "ssd_state"
+    data_root = tmp_path / "hdd_data"
+    (state_root / "workstation").mkdir(parents=True, exist_ok=True)
+    (state_root / "reference").mkdir(parents=True, exist_ok=True)
+    (data_root / "lake").mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setenv("DITTO_STATE_ROOT", str(state_root))
+    monkeypatch.setenv("DITTO_DATA_ROOT", str(data_root))
+    for env_key in (
+        "DITTO_SQLITE_PATH",
+        "DITTO_WORKSTATION_SQLITE_PATH",
+        "DITTO_METADATA_SQLITE_PATH",
+        "DATA_STORE__SQLITE_PATH",
+        "DATA_STORE__METADATA_SQLITE_PATH",
+    ):
+        monkeypatch.delenv(env_key, raising=False)
+
+    # Seed minimal workstation + reference DBs and create a valid backup archive.
+    ws_pool = SQLitePool(str(state_root / "workstation" / "workstation.sqlite"))
+    try:
+        run_sqlite_migrations(ws_pool.get_connection(), WORKSTATION_SQLITE_MIGRATIONS)
+    finally:
+        ws_pool.close_all()
+    _ = ReferenceStore(state_root)
+
+    runner = CliRunner()
+    bak = runner.invoke(
+        ops_app,
+        [
+            "backup-workstation",
+            "--state-root",
+            str(state_root),
+            "--profile",
+            "core",
+            "--force",
+        ],
+    )
+    assert bak.exit_code == 0, bak.stdout
+    archive_path = Path(json.loads(bak.stdout)["archive_path"])
+    assert archive_path.is_file()
+
+    # Hold exclusive flock on <data_root>/lake/.writer.lock (NOT state_root/lake).
+    lock_file = data_root / "lake" / ".writer.lock"
+    with lock_file.open("a+", encoding="utf-8") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            res = runner.invoke(
+                ops_app,
+                [
+                    "restore-workstation",
+                    "--state-root",
+                    str(state_root),
+                    "--archive",
+                    str(archive_path),
+                ],
+            )
+            assert res.exit_code == 1
+            payload = json.loads(res.stdout)
+            assert payload["reason"] == "WORKSTATION_RESTORE_ACTIVE_LOCK"
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+@pytest.mark.integration
+def test_split_root_tushare_env_consistent_across_setup_config_and_cli(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """setup, preload_runtime_secrets, ConfigProvider, and CLI agree on split roots."""
+    from ditto_apps.cli.commands.data import _resolve_cli_credentials
+    from ditto_apps.cli.main import app as cli_app
+    from ditto_apps.registry.infra import config as cfg_mod
+    from ditto_apps.registry.infra.config import preload_runtime_secrets
+    from typer.testing import CliRunner
+
+    state_root = tmp_path / "ssd_state"
+    data_root = tmp_path / "hdd_data"
+    state_root.mkdir(parents=True, exist_ok=True)
+    data_root.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setenv("DITTO_STATE_ROOT", str(state_root))
+    monkeypatch.setenv("DITTO_DATA_ROOT", str(data_root))
+    for env_key in (
+        "DITTO_SQLITE_PATH",
+        "DITTO_WORKSTATION_SQLITE_PATH",
+        "DITTO_METADATA_SQLITE_PATH",
+        "DATA_STORE__SQLITE_PATH",
+        "DATA_STORE__METADATA_SQLITE_PATH",
+    ):
+        monkeypatch.delenv(env_key, raising=False)
+    monkeypatch.delenv("TUSHARE_TOKEN", raising=False)
+    monkeypatch.delenv(cfg_mod._KEYRING_PRELOADED_ENV_VAR, raising=False)
+    monkeypatch.setattr(cfg_mod, "_read_keyring_secret", lambda _s, _k: None)
+    monkeypatch.setattr(cfg_mod, "_load_keyring_secret", lambda _s, _k: None)
+    from ditto_apps.cli.commands import setup as setup_mod
+
+    orig_diag = setup_mod.run_setup_diagnosis
+    monkeypatch.setattr(
+        setup_mod,
+        "run_setup_diagnosis",
+        lambda **kw: orig_diag(**kw, probe_fn=lambda _tok: (5000, None)),
+    )
+
+    runner = CliRunner()
+    res = runner.invoke(cli_app, ["setup", "--token", "tok-split-root-123", "--json"])
+    assert res.exit_code == 0, res.stdout
+    assert (state_root / "config" / "tushare.env").is_file()
+
+    # 1. CLI credentials resolver reads it under split roots.
+    creds = _resolve_cli_credentials(data_root=data_root, state_root=state_root)
+    assert creds.tushare_token == "tok-split-root-123"
+
+    # 2. ConfigProvider reads it without env TUSHARE_TOKEN.
+    from ditto_apps.registry.container import make_app_container
+    from ditto_data.config.data_source import DataSourceSettings
+
+    container = make_app_container(read_only_workstation=True)
+    try:
+        ds_settings = container.get(DataSourceSettings)
+        assert ds_settings.tushare_token == "tok-split-root-123"
+    finally:
+        container.close()
+
+    # 3. preload_runtime_secrets populates TUSHARE_TOKEN into env.
+    preload_runtime_secrets()
+    assert cfg_mod.os.getenv("TUSHARE_TOKEN") == "tok-split-root-123"

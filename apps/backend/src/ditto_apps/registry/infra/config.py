@@ -241,13 +241,18 @@ def resolve_runtime_secret(
     key: str,
     *,
     data_root: Path | None = None,
+    state_root: Path | None = None,
 ) -> str | None:
     """Resolve one runtime secret via env var, keyring, or setup tushare.env."""
     resolved = os.getenv(env_var) or _load_keyring_secret(service, key)
     if resolved:
         return resolved
-    if env_var == "TUSHARE_TOKEN" and data_root is not None:
-        return read_local_tushare_env_token(data_root)
+    if env_var == "TUSHARE_TOKEN":
+        for root in (state_root, data_root):
+            if root is not None:
+                token = read_local_tushare_env_token(root)
+                if token:
+                    return token
     return None
 
 
@@ -270,9 +275,11 @@ def preload_runtime_secrets() -> None:
             # headless Keychain. Never log secret values or persist to disk.
             os.environ[env_var] = secret
         elif env_var == "TUSHARE_TOKEN":
-            if local_tok := read_local_tushare_env_token(
-                load_data_store_settings().resolved_state_root
-            ):
+            ds_settings = load_data_store_settings()
+            local_tok = read_local_tushare_env_token(
+                ds_settings.resolved_state_root
+            ) or read_local_tushare_env_token(ds_settings.resolved_data_root)
+            if local_tok:
                 os.environ[env_var] = local_tok
     if probed and raw_existing != "1":
         os.environ[_KEYRING_PRELOADED_ENV_VAR] = ",".join(sorted(probed))
@@ -435,12 +442,12 @@ class ConfigProvider(Provider):
 
         # Token 加载优先级：环境变量 > keyring > setup 本地 config/tushare.env
         # Tushare Token
+        ds_settings = load_data_store_settings()
         token: str | None = (
             os.getenv("TUSHARE_TOKEN")
             or _load_keyring_secret("tushare", "token")
-            or read_local_tushare_env_token(
-                load_data_store_settings().resolved_state_root
-            )
+            or read_local_tushare_env_token(ds_settings.resolved_state_root)
+            or read_local_tushare_env_token(ds_settings.resolved_data_root)
         )
         if token:
             data_source_values["tushare_token"] = token

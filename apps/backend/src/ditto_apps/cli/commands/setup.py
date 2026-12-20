@@ -281,7 +281,9 @@ def setup(
     raw_root = data_root or (
         str(ctx_root) if isinstance(ctx_root, str) and ctx_root else None
     )
-    resolved_root = Path(raw_root) if raw_root else load_data_store_settings().data_root
+    resolved_root = (
+        Path(raw_root) if raw_root else load_data_store_settings().resolved_state_root
+    )
     diag = run_setup_diagnosis(
         data_root=resolved_root,
         token=token,

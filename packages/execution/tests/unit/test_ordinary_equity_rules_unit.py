@@ -700,3 +700,80 @@ def test_issuer_only_mark_has_no_price_band_and_still_checks_corporate_actions()
             inspect(**invalid)
     with pytest.raises(ExecutionInputConflict, match="corporate action"):
         inspect(adj_factor=2.0)
+
+
+def test_bse_board_segment_rounding_st_band_and_no_limit_exemption() -> None:
+    """BSE equities use floor/ceil rounding, 30% ST band, and no-limit exemption."""
+    from ditto_execution.reality.ordinary_equity import stock_execution_bounds
+    from ditto_kernel.trading import (
+        FeeSchedule,
+        InstrumentDefinition,
+        TradingRuleSet,
+    )
+
+    listing = CashEquityListing(
+        InstrumentId(430047), "430047", "stock", "BSE", "2021-11-15", None
+    )
+    defn = InstrumentDefinition(
+        instrument_id=listing.instrument_id,
+        asset_class="stock",
+        exchange="BSE",
+        currency="CNY",
+        tick_size=0.01,
+        lot_size=100,
+        multiplier=1.0,
+        board_segment="bse",
+        lifecycle_state="active",
+        ipo_date="2021-11-15",
+    )
+    fees = FeeSchedule(
+        instrument_id=listing.instrument_id,
+        as_of_date="2024-05-06",
+        commission_rate=0.0003,
+        min_commission=5.0,
+        stamp_duty_rate=0.0005,
+        transfer_fee_rate=0.00001,
+    )
+    # 1. BSE floor/ceil rounding:
+    #    10.02 * 1.30 = 13.026 -> 13.02; 10.02 * 0.70 = 7.014 -> 7.02
+    rule_30 = TradingRuleSet(
+        instrument_id=listing.instrument_id,
+        as_of_date="2024-05-06",
+        settlement_cycle=1,
+        fund_settlement_cycle=1,
+        price_limit_pct=0.30,
+        order_types_supported=("limit", "market"),
+        call_auction_sessions=("open", "close"),
+    )
+    rules_30 = (defn, rule_30, fees)
+    ok_row = {
+        "trade_date": "2024-05-06",
+        "pre_close": 10.02,
+        "limit_up": 13.02,
+        "limit_down": 7.02,
+        "is_suspended": False,
+        "is_st": False,
+    }
+    assert stock_execution_bounds(ok_row, rules_30) == {}
+    with pytest.raises(ExecutionInputConflict, match="disagrees with dated rule"):
+        stock_execution_bounds({**ok_row, "limit_up": 13.03}, rules_30)
+    with pytest.raises(ExecutionInputConflict, match="disagrees with dated rule"):
+        stock_execution_bounds({**ok_row, "limit_down": 7.01}, rules_30)
+
+    # 2. BSE ST stock retains 30% band (must not expect 20% growth-board band)
+    assert stock_execution_bounds({**ok_row, "is_st": True}, rules_30) == {}
+
+    # 3. BSE no-limit exemption returns explicit None bounds
+    rule_exempt = TradingRuleSet(
+        instrument_id=listing.instrument_id,
+        as_of_date="2021-11-15",
+        settlement_cycle=1,
+        fund_settlement_cycle=1,
+        price_limit_pct=None,
+        order_types_supported=("limit", "market"),
+        call_auction_sessions=("open", "close"),
+    )
+    rules_exempt = (defn, rule_exempt, fees)
+    assert stock_execution_bounds(
+        {**ok_row, "trade_date": "2021-11-15"}, rules_exempt
+    ) == {"limit_up": None, "limit_down": None}

@@ -59,10 +59,14 @@ class LakeSchemaMigrationAppError(AppProcessError):
         self.reason_code = reason_code
 
 
-def dry_run_lake_schema_migration_app(state_root: Path) -> dict[str, Any]:
-    """Run offline Lake schema migration dry-run via application boundary."""
+def _run_lake_schema_migration(
+    state_root: Path,
+    *,
+    execute: bool,
+) -> dict[str, Any]:
+    runner = execute_lake_schema_migration if execute else dry_run_lake_schema_migration
     try:
-        return dry_run_lake_schema_migration(state_root).to_dict()
+        return runner(state_root).to_dict()
     except LakeSchemaMigrationLockError as exc:
         raise LakeSchemaMigrationAppError(
             str(exc), reason_code="LAKE_SCHEMA_MIGRATION_ACTIVE_LOCK"
@@ -75,24 +79,16 @@ def dry_run_lake_schema_migration_app(state_root: Path) -> dict[str, Any]:
         raise LakeSchemaMigrationAppError(
             str(exc), reason_code="LAKE_SCHEMA_MIGRATION_FAILED"
         ) from exc
+
+
+def dry_run_lake_schema_migration_app(state_root: Path) -> dict[str, Any]:
+    """Run offline Lake schema migration dry-run via application boundary."""
+    return _run_lake_schema_migration(state_root, execute=False)
 
 
 def execute_lake_schema_migration_app(state_root: Path) -> dict[str, Any]:
     """Execute offline atomic Lake schema migration via application boundary."""
-    try:
-        return execute_lake_schema_migration(state_root).to_dict()
-    except LakeSchemaMigrationLockError as exc:
-        raise LakeSchemaMigrationAppError(
-            str(exc), reason_code="LAKE_SCHEMA_MIGRATION_ACTIVE_LOCK"
-        ) from exc
-    except LakeSchemaMigrationSpaceError as exc:
-        raise LakeSchemaMigrationAppError(
-            str(exc), reason_code="LAKE_SCHEMA_MIGRATION_INSUFFICIENT_SPACE"
-        ) from exc
-    except (LakeSchemaMigrationError, OSError) as exc:
-        raise LakeSchemaMigrationAppError(
-            str(exc), reason_code="LAKE_SCHEMA_MIGRATION_FAILED"
-        ) from exc
+    return _run_lake_schema_migration(state_root, execute=True)
 
 
 class WaveCatchupProbePort(Protocol):

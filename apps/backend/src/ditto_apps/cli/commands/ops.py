@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import os
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
@@ -127,11 +128,21 @@ def _resolve_workstation_db_overrides(
         return {"workstation": ws_override}
     settings = load_data_store_settings()
     default_ws = (
-        settings.data_root / "workstation" / "workstation.sqlite"
+        settings.resolved_state_root / "workstation" / "workstation.sqlite"
     ).expanduser()
     if settings.resolved_workstation_sqlite_path != default_ws:
         return {"workstation": settings.resolved_workstation_sqlite_path}
     return None
+
+
+def _resolve_workstation_lake_root(
+    state_root: Path | None,
+    resolved_root: Path,
+) -> Path:
+    """Resolve the active Data Lake root, honoring decoupled ``DITTO_DATA_ROOT``."""
+    if state_root is None or os.environ.get("DITTO_DATA_ROOT"):
+        return load_data_store_settings().resolved_lake_root
+    return resolved_root / "lake"
 
 
 def _dispatch_cli_backup_alert(summary: str, detail: str) -> None:
@@ -225,8 +236,9 @@ def backup_workstation(  # noqa: PLR0913 — CLI 命令回调，参数由 Typer 
 
     typed_profile: BackupProfile = "full" if profile == "full" else "core"
     resolved_root = _resolve_workstation_state_root(state_root)
+    resolved_lake_root = _resolve_workstation_lake_root(state_root, resolved_root)
     service = WorkstationBackupService(
-        ditto_backup_layout(resolved_root),
+        ditto_backup_layout(resolved_root, lake_root=resolved_lake_root),
         policy=WorkstationBackupPolicy(
             max_dir_bytes=max_dir_bytes,
             min_free_bytes=min_free_bytes,
@@ -296,8 +308,9 @@ def restore_workstation(
 ) -> None:
     """校验完整性并检测活跃写锁后安全恢复工作站备份 (存在活锁时 fail-closed 拒写)."""
     resolved_root = _resolve_workstation_state_root(state_root)
+    resolved_lake_root = _resolve_workstation_lake_root(state_root, resolved_root)
     service = WorkstationBackupService(
-        ditto_backup_layout(resolved_root),
+        ditto_backup_layout(resolved_root, lake_root=resolved_lake_root),
         db_paths=_resolve_workstation_db_overrides(state_root),
     )
     try:

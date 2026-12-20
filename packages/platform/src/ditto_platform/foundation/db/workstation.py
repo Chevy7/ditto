@@ -28,6 +28,7 @@ class LegacyCompatDatabase:
     """Ephemeral disposable runtime SQLite pool for retiring pre-local-219 routes."""
 
     pool: SQLitePool
+    schema_initialized: bool = False
 
 
 def format_utc_iso(value: datetime | str) -> str:

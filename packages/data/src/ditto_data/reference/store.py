@@ -23,7 +23,9 @@ from ditto_platform.foundation.db.sqlite_handle import (
 from ditto_platform.foundation.db.sqlite_migrator import (
     SQLiteMigration,
     run_sqlite_migrations,
+    split_sql_statements,
 )
+from ditto_platform.foundation.db.workstation import format_utc_iso, utc_iso_now
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
 __all__ = [
@@ -55,6 +57,24 @@ def _load_reference_sql(filename: str) -> str:
     return files("ditto_data.reference").joinpath(filename).read_text(encoding="utf-8")
 
 
+def _apply_reference_v2_migration(conn: sqlite3.Connection) -> None:
+    """Apply reference.sqlite v2 STRICT migration with proper UTC normalization."""
+
+    def _to_utc_z(raw: object) -> str:
+        if raw is None:
+            return utc_iso_now()
+        return format_utc_iso(str(raw))
+
+    conn.create_function("_ref_v2_to_utc_z", 1, _to_utc_z)
+    try:
+        for statement in split_sql_statements(
+            _load_reference_sql("reference_v2_schema.sql")
+        ):
+            conn.execute(statement)
+    finally:
+        conn.create_function("_ref_v2_to_utc_z", 1, None)
+
+
 def reference_store_migrations() -> tuple[SQLiteMigration, ...]:
     """Return ordered PRAGMA user_version migrations for ``reference.sqlite``."""
     return (
@@ -66,7 +86,7 @@ def reference_store_migrations() -> tuple[SQLiteMigration, ...]:
         SQLiteMigration(
             version=2,
             name="strict_reference_and_price_limit_rate_v2",
-            sql=_load_reference_sql("reference_v2_schema.sql"),
+            apply=_apply_reference_v2_migration,
             disable_foreign_keys=True,
         ),
     )

@@ -843,17 +843,17 @@ def execute_storage_migration_v2(state_root: Path) -> StorageMigrationReport:
             stage_ref = stage_dir / "reference.sqlite"
             stage_cat = stage_dir / "lake_catalog.sqlite"
 
-            ws_rows, skipped_meta = _stage_workstation_db(
-                stage_ws=stage_ws,
-                legacy_trading=legacy_trading,
-                legacy_ditto=legacy_ditto,
-                legacy_meta=legacy_meta,
-            )
             ref_rows = _stage_split_ditto_db(
                 stage_db=stage_ref,
                 legacy_ditto=legacy_ditto,
                 expected_tables=REFERENCE_TABLE_NAMES,
                 migrations=reference_store_migrations(),
+            )
+            ws_rows, skipped_meta = _stage_workstation_db(
+                stage_ws=stage_ws,
+                legacy_trading=legacy_trading,
+                legacy_ditto=legacy_ditto,
+                legacy_meta=legacy_meta,
             )
             cat_rows = _stage_split_ditto_db(
                 stage_db=stage_cat,

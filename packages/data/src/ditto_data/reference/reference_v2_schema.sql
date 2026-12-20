@@ -56,13 +56,7 @@ SELECT
     CASE WHEN settlement_cycle IS NULL THEN NULL ELSE CAST(settlement_cycle AS INTEGER) END,
     CASE WHEN limit_pct IS NULL THEN NULL ELSE CAST(limit_pct AS REAL) END,
     CASE WHEN nav_lag_days IS NULL THEN NULL ELSE CAST(nav_lag_days AS INTEGER) END,
-    CASE
-        WHEN updated_at LIKE '%+00:00'
-            THEN substr(updated_at, 1, length(updated_at) - 6) || 'Z'
-        WHEN updated_at LIKE '%Z'
-            THEN updated_at
-        ELSE replace(updated_at, ' ', 'T') || 'Z'
-    END
+    _ref_v2_to_utc_z(updated_at)
 FROM instrument_master;
 
 CREATE TABLE instrument_alias__v2 (

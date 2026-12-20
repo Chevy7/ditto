@@ -954,10 +954,8 @@ def stock_execution_bounds(
         if definition.board_segment == "main"
         else _GROWTH_BOARD_BAND
     )
-    expected_st_band = {"beijing": 0.30}.get(definition.board_segment, expected_st_band)
-    beijing_exempt = (
-        definition.board_segment == "beijing" and rule.price_limit_pct is None
-    )
+    expected_st_band = {"bse": 0.30}.get(definition.board_segment, expected_st_band)
+    beijing_exempt = definition.board_segment == "bse" and rule.price_limit_pct is None
     delisting_exempt = rule.delisting_first_session and rule.as_of_date == day
     if (
         row.get("is_st")
@@ -1016,7 +1014,7 @@ def _band_tick(
     previous: float, band: Decimal, direction: int, definition: _InstrumentDefinition
 ) -> float:
     raw = Decimal(str(previous)) * (1 + direction * band)
-    if definition.board_segment == "beijing":
+    if definition.board_segment == "bse":
         return float(
             raw.quantize(
                 Decimal(str(definition.tick_size)),
