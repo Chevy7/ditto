@@ -1,6 +1,6 @@
 # Ditto 数据平台权威手册：Tushare 15000 积分接口规范、Data Lake v2 表契约与 PIT 铁律
 
-- **版本**：v3.1（对齐 [ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../../docs/adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../../docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · [全栈命名与 Schema 规范](../../../docs/architecture/naming-schema-and-api-standards.md) 及 `local-212..215` / [local-217](../../../docs/tasks/tickets/local-217.md)）
+- **版本**：v3.1（对齐 [ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../../docs/adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../../docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · [全栈命名与 Schema 规范](../../../docs/architecture/naming-schema-and-api-standards.md) 及已核销批次 `local-212..215` / `local-217`）
 - **最后更新**：2026-12-19
 - **适用对象**：`packages/data`、`packages/application`、因子/策略/回测开发者及全体 Coding Agents
 
@@ -129,7 +129,7 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
 
 ### 4.1 表命名规范（`<domain>_<entity>_<grain>` 三段式标准）
 
-为彻底消除早期 `smart_*` 营销词滥用（如把涨跌停统计叫 `smart_limit_list`、限售解禁叫 `smart_share_float`）、`macro_cn_macro` 同义重复、拼音缩写 `cyq` 泄漏以及 `smart_pledge_margin` 单表混装日频两融与周频质押的反模式，数据湖已在 [local-217](../../../docs/tasks/tickets/local-217.md) 正式切换为三段式命名标准（并提供离线原子迁移工具 `ditto ops migrate-lake-schema`，后续新增表一律直接采用新规范名）：
+为彻底消除早期 `smart_*` 营销词滥用（如把涨跌停统计叫 `smart_limit_list`、限售解禁叫 `smart_share_float`）、`macro_cn_macro` 同义重复、拼音缩写 `cyq` 泄漏以及 `smart_pledge_margin` 单表混装日频两融与周频质押的反模式，数据湖已于 `local-217`（PR #83）正式切换为三段式命名标准（并提供离线原子迁移工具 `ditto ops migrate-lake-schema`，后续新增表一律直接采用新规范名）：
 
 - **`<domain>`（客观资产/业务域）**：`eq`（A 股个股行情与微观统计）、`fin`（财务报表与业绩）、`corp`（公司行为、股东与股本变动）、`etf`（场内基金）、`idx`（宽基/行业/全球指数）、`fut`（股指期货）、`cb`（可转债）、`rate`（利率与交易所逆回购）、`mkt`（跨市场汇率与大宗现货）、`macro`（主权宏观经济指标）、`ref`（分类与映射参考）。
 - **`<entity>`（客观业务实体，严禁使用 `smart`/`alpha`/`hot` 等主观词、中文拼音、上游产品名 `alfred` 或在多品种表名中写死单一证券代码）**。
@@ -137,7 +137,7 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
 
 ### 4.2 全数据集清单（26 现行表 → 27 拆分规范表 + S4 2 张扩展表）
 
-> **字段规范化约束**：[local-217](../../../docs/tasks/tickets/local-217.md) 在重命名表与目录的同时，一次性将全湖全部拼音缩写（`rzye`、`fd_amount`）、上游错译（`exalter`、`imp_anndate`、`c_pay_acq_const_fiolta`）与误导量纲列（`cost_5pct`、`limit_pct`）切换为标准金融英文列名（完整列级映射见 `local-217` D3）。
+> **字段规范化约束**：`local-217`（PR #83）在重命名表与目录的同时，一次性将全湖全部拼音缩写（`rzye`、`fd_amount`）、上游错译（`exalter`、`imp_anndate`、`c_pay_acq_const_fiolta`）与误导量纲列（`cost_5pct`、`limit_pct`）切换为标准金融英文列名，并沉淀于 `LakeFieldContract` 声明式注册表。
 
 | 规范目标名（`local-217` / 新增表） | 当前 `dataset_key` | 分区方式 | 自然主键（严禁含 `Float64` 列；括号注明可空主键列） | 归属波次 | 核心规范列非空率 SLA 下限 |
 | --- | --- | --- | --- | --- | --- |

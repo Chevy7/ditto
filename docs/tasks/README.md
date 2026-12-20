@@ -2,34 +2,24 @@
 
 仓内轻量任务规格与执行队列唯一入口（规则见 [任务记录约定](../agents/issue-tracker.md)，状态标签见 [triage-labels.md](../agents/triage-labels.md)，横向设计标准见 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)）。
 
-- **当前队列收敛状态**：全仓共 **7 张活跃 `ready-for-agent` 票据**（`local-212` 总纲与 Batch A `local-213` / Batch B `local-214` / Batch C `local-215` 均已完成实现、实盘边界修复及 `2014–2015` + `2026` 全 26 表实机签收并核销退出工作树；当前最高优先级 Frontier 票为 [local-217](tickets/local-217.md)；`0` 张 `backlog`、`0` 张 `needs-triage`）。
+- **当前队列收敛状态**：全仓共 **6 张活跃 `ready-for-agent` 票据**（`local-212..215` 数据湖三批加固与 `local-217` Phase G1 全 27 表/50+ 列规范化及本机 T4 切表均已完成实现、实机签收并核销退出工作树；当前最高优先级 Frontier 票为 [local-218](tickets/local-218.md)，且 `--start-year 2010` 16 年全史回补已正式解锁；`0` 张 `backlog`、`0` 张 `needs-triage`）。
 - **编号水位**：历史与现行编号已使用至 `local-219`；新建票面从 **`local-220`** 起递增，禁止复用已退役编号。
 - **历史票据回溯基线**：2026-12-19 全仓大清洗与架构/契约治理定稿（完成并关闭 `local-210`）已将全部已合入主干、已被 ADR 0021–0024 取代、已并入主线规格或按 `wontfix` 关闭的 208 份历史票据（原 `docs/evidence/734-local-handoff/`）退出当前工作树，历史原文可通过 `git show 782f3a22c:docs/evidence/734-local-handoff/local-tickets/local-<NNN>.md` 精确查阅。
 
 ---
 
-## 一、主线一（Phase G1）：Data Lake v2 表/列英文规范化与血缘元数据封板（1 票 · 当前最高优先级）
+## 一、主线一（Phase G2–G3）：后端深模块/SQLite `v6` 净化与 Pre-`v0.1.0` `/api/v1` 契约一次性封板（2 票 · 当前最高优先级）
 
-权威规范见 [数据平台权威手册 v3.1](../../packages/data/docs/data-manual.md) 与 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)，实盘审计基线见 [2026-12-19 26 表核验与 SLA 矩阵](../evidence/2026-12-19-lake-v2-26-table-audit/README.md)。数据保证加固总纲 `local-212`（Batch A `local-213`、Batch B `local-214`、Batch C `local-215` 与 T3.5 `2014–2015` + `2026` 全 26 表终验）已全部完成核销退出工作树，正式解锁 Phase G1 封板票 [local-217](tickets/local-217.md)（完成后即可在独立运行窗口一键启动 `--start-year 2010` 16 年全史回补）：
-
-| 票号 | 标题 | 标签 / 当前状态 | 依赖与排期说明 |
-| --- | --- | --- | --- |
-| [local-217](tickets/local-217.md) | **Phase G1 封板**：全 27 表 `<domain>_<entity>_<grain>` 表名与全湖 50+ 字段金融英文规范化、`smart_pledge_margin` 拆表及 OpenBB 式 `LakeFieldContract` Arrow 血缘元数据 | `ready-for-agent` · **当前 Frontier**（离线 `<5s` 零重拉切换） | 无阻塞（前置 `local-212`/`local-215` 已完成终验核销）；解锁 `2010–2026` 16 年全史回补与 [local-218](tickets/local-218.md) |
-
----
-
-## 二、主线二（Phase G2–G3）：后端深模块/SQLite `v6` 净化与 Pre-`v0.1.0` `/api/v1` 契约一次性封板（2 票）
-
-卡在 `Stage S2/S3` 前端重写 17 条路由与 `v0.1.0` 首次打 Tag 之前，彻底消除跨库巨石、微观手数缺陷、僵尸表/僵尸端点、`*_pct` 100× 量纲炸弹与全栈 `v2`/`v3` 命名债：
+Phase G1 黄金湖封板票 `local-217` 已于 PR #83（`3be5894c5`）合入并完成本机 15,090,746 行实盘湖 4.22s 无损 26→27 表切换与 `ditto data doctor` 62/62 终验（详见 [实机签收证据 Section 6](../evidence/2026-12-19-lake-v2-26-table-audit/README.md#6-phase-g1-local-217-2627-表规范化与-t4-实机切表签收结果)），现同时解锁两条独立推进线：**（A）运行期数据线**：可在独立窗口一键启动 `--start-year 2010`（含 `2008–2009` 财报预热）16 年全史回补；**（B）代码主线**：启动 Phase G2 Frontier 票 [local-218](tickets/local-218.md)，卡在 `Stage S2/S3` 前端重写 17 条路由与 `v0.1.0` 首次打 Tag 之前，彻底消除跨库巨石、微观手数缺陷、僵尸表/僵尸端点、`*_pct` 100× 量纲炸弹与全栈 `v2`/`v3` 命名债：
 
 | 票号 | 标题 | 标签 / 当前状态 | 依赖与排期说明 |
 | --- | --- | --- | --- |
-| [local-218](tickets/local-218.md) | **Phase G2**：后端深模块归位、五域存储接缝正交拆分（拆 `StateControlStore`）、Nautilus 式 `InstrumentMicrostructure`（修科创 `200+1`/北交 `100+1`）与 `workstation.sqlite` `v6` `STRICT` 净化去版本化（`G2A → G2B → G2C`） | `ready-for-agent` · 待排期启动 | Blocked by [local-217](tickets/local-217.md) |
+| [local-218](tickets/local-218.md) | **Phase G2**：后端深模块归位、五域存储接缝正交拆分（拆 `StateControlStore`）、Nautilus 式 `InstrumentMicrostructure`（修科创 `200+1`/北交 `100+1`）与 `workstation.sqlite` `v6` `STRICT` 净化去版本化（`G2A → G2B → G2C`） | `ready-for-agent` · **当前 Frontier** | 无阻塞（前置 `local-217` 已完成合入与 T4 实机切表核销） |
 | [local-219](tickets/local-219.md) | **Phase G3**：Pre-`v0.1.0` `/api/v1` 接口契约一次性净化 — 清退 44 个零消费端点与前端 2,590 行僵尸 `src/types`、Google AIP-140 量纲统一、正交 URL 资源树去版本化、统一 `QueryClock`/`Idempotency-Key` 与 RFC 9457 `422` 明细（`G3A → G3B → G3C`） | `ready-for-agent` · 待排期启动 | Blocked by [local-218](tickets/local-218.md)；完成后前端重构零契约返工 |
 
 ---
 
-## 三、主线三（Phase G4 · Stage S2–S5）：V15 空间建筑重构、29 表多资产 SOTA 与个人实盘信任闭环（4 票）
+## 二、主线二（Phase G4 · Stage S2–S5）：V15 空间建筑重构、29 表多资产 SOTA 与个人实盘信任闭环（4 票）
 
 总纲见 [V15 视觉工艺重构与量化 SOTA 终局收口蓝图](../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)（Stage S1 `local-201` 已于 PR #69 合入收官）。在 `local-219` 契约封板后，`Stage S2 → S3`（前端主线）与 `Stage S4`（后端多资产主线）可并行或依序推进，最终汇合于 `Stage S5` 收官并打 `v0.1.0` Tag：
 
@@ -42,11 +32,13 @@
 
 ---
 
-## 四、2026-12-19 已完结核销与候选池并入裁决留档
+## 三、已完结核销与候选池并入裁决留档
 
 2026-12-19 大清洗复核出的剩余候选票据及已完结批次/独立微修复均已按维护者裁决核销或吸收进主线规格，不再保留碎片跟进票：
 
-- **`local-212`（Data Lake v2 全 26 表数据保证加固、Tushare 规范对齐与 `smart_holder_trade` 治理总纲父票，已完成全部三批实施与终验核销）** & **`local-215`（Batch C P1/P2：财报修订 PIT / TTM 数学深化、15000 积分跨资产补齐、LEAN 双价模态 `raw_close`、ArcticDB/Polars `scan_parquet` 双层读取、`eltdx` 双源核验与 T3.5 `2014–2015` 试回补，已实现合入并核销）**：T3.1–T3.4 代码、DQ 规则与回归测试已随 PR #81（`fbd3bedca`）合入 `main`；本机切换 `org.ditto.workstation` 至 `fbd3bedca`、完成 `index_valuation` 分区迁移与 2026 Batch C 宽表全量复刷后，顺利完成 T3.5 `2014–2015` 两年历史高压试回补（含 `2012–2013` 财报自动预热，总计 26 表 57 分区 `15,072,226` 行，[26 表签收证据 Section 5](../evidence/2026-12-19-lake-v2-26-table-audit/README.md#5-batch-c-local-215-t35-20142015-历史试回补与-2026-全-26-表终验签收结果) 26/26 水位全部 `ready`、全湖 0 主键重复、`<2016` `namechange` ST 100% 命中 `st_5pct`、2015-07-09 51.82% 千股停牌潮 `adj_factor` 100% 覆盖、`<2019-06-26` ETF 100% `rule_fallback`、`equity_financial_ttm` 2014–2015/2026 全指标 `>= 85%`、`index_weights` 100% 落入 `[0.95, 1.05]`、实盘 `eltdx` 复权残差 0 未解释与 52 标 260 根日线 OHLCV 0 偏差、`ditto data doctor` `ok: true` 57/57 Parquet 0 错、`can_trigger=True`、`core` 热备验签通过），并随收尾 PR 补齐 T3.5 暴露的 8 项实盘历史边界修复，正式核销退出工作树并解锁 [local-217](tickets/local-217.md)。
+- **`local-217`（Phase G1：Data Lake v2 全 27 表 `<domain>_<entity>_<grain>` 表名与全湖 50+ 字段金融英文规范化、`smart_pledge_margin` 拆表、`LakeFieldContract` Parquet 血缘元数据与离线 `< 5s` 原子迁移器 `ditto ops migrate-lake-schema`，已实现合入并完成 T4 实机切表核销）**：T1–T3 代码、27 表声明式 `LakeFieldContract` 注册表、Parquet footer 血缘元数据烙印与校验、`eq_margin_daily` / `corp_equity_pledge_weekly` 正交拆表、只读旧 DSL 别名归一化、离线原子可回滚迁移器与三轴审查修复已随 PR #83（`3be5894c5`）合入 `main`（远端 29/29 门禁全绿）；T4 本机停服执行 `ditto ops migrate-lake-schema --state-root .../data --yes` 在 **4.22 秒**内完成 57 → 62 分区（15,090,746 行）无损切换与 SQLite catalog 单事务迁移，独立 `ditto data doctor` 62/62 Parquet 0 错、`watermarks=27/27`、`non_null_sla` 全过、二次运行返回 `NOOP_ALREADY_MIGRATED`，并已发布切换 `org.ditto.workstation` 至 `3be5894c5` 验证 `/readyz` 与 `/api/v1/system/data-health` 27/27 `ready`（详见 [实机签收证据 Section 6](../evidence/2026-12-19-lake-v2-26-table-audit/README.md#6-phase-g1-local-217-2627-表规范化与-t4-实机切表签收结果)），正式核销退出工作树并解锁 `--start-year 2010` 全史回补与 [local-218](tickets/local-218.md)。
+
+- **`local-212`（Data Lake v2 全 26 表数据保证加固、Tushare 规范对齐与 `smart_holder_trade` 治理总纲父票，已完成全部三批实施与终验核销）** & **`local-215`（Batch C P1/P2：财报修订 PIT / TTM 数学深化、15000 积分跨资产补齐、LEAN 双价模态 `raw_close`、ArcticDB/Polars `scan_parquet` 双层读取、`eltdx` 双源核验与 T3.5 `2014–2015` 试回补，已实现合入并核销）**：T3.1–T3.4 代码、DQ 规则与回归测试已随 PR #81（`fbd3bedca`）合入 `main`；本机切换 `org.ditto.workstation` 至 `fbd3bedca`、完成 `index_valuation` 分区迁移与 2026 Batch C 宽表全量复刷后，顺利完成 T3.5 `2014–2015` 两年历史高压试回补（含 `2012–2013` 财报自动预热，总计 26 表 57 分区 `15,072,226` 行，[26 表签收证据 Section 5](../evidence/2026-12-19-lake-v2-26-table-audit/README.md#5-batch-c-local-215-t35-20142015-历史试回补与-2026-全-26-表终验签收结果) 26/26 水位全部 `ready`、全湖 0 主键重复、`<2016` `namechange` ST 100% 命中 `st_5pct`、2015-07-09 51.82% 千股停牌潮 `adj_factor` 100% 覆盖、`<2019-06-26` ETF 100% `rule_fallback`、`equity_financial_ttm` 2014–2015/2026 全指标 `>= 85%`、`index_weights` 100% 落入 `[0.95, 1.05]`、实盘 `eltdx` 复权残差 0 未解释与 52 标 260 根日线 OHLCV 0 偏差、`ditto data doctor` `ok: true` 57/57 Parquet 0 错、`can_trigger=True`、`core` 热备验签通过），并随收尾 PR #82（`97cd79ba1`）补齐 T3.5 暴露的 8 项实盘历史边界修复，正式核销退出工作树并解锁 `local-217`。
 
 - **`local-214`（Batch B P1：ETF / 事件表 / 期指基差官方字段对齐、7 份 DQ YAML 全量重写、公共底座四道防线、`weekly`/`monthly` 唤醒补跑、跨进程分区写锁与 `local-206` B3 回撤 fail-closed，已实现合入并核销）**：T2.1–T2.4 代码、DQ 规则与回归测试已随 PR #79（`090a167c3`）合入 `main`；本机同步生产 DQ 规则并切换 `org.ditto.workstation` 发布后，已完成主档三表校准（439 只退市 ETF 补齐 `delist_date`）、2026 年 9 张 Batch B 核心表全量复刷与 `wave4`/`wave1`/`wave2`/`wave3`/`weekly` 实机验证（[26 表签收证据 Section 4](../evidence/2026-12-19-lake-v2-26-table-audit/README.md#4-batch-b-local-214-2026-事件表--etf--期指基差实机复刷与-26-表-sla-复验签收结果) 26/26 水位全部 `ready`、`ditto data doctor` `ok: true`、跨波次信号门 `can_trigger=True`、`/api/v1/system/data-health` `healthy`、`core` 热备完成），并随收尾 PR #80（`5f46becbd`）补齐实盘复验暴露的 4 项边界修复（FRED `vintagedates` 空窗 HTTP 500 规避、`smart_limit_list` 停牌零收盘幽灵行过滤、`etf_rules` 误归类 10% 指数前缀移除与 `LakeDQGateService` 增量小批次统计 Non-Null SLA 护栏），正式退出工作树并解锁 `local-215`。
 

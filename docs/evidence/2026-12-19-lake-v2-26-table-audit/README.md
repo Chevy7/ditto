@@ -5,7 +5,7 @@
 - 关联规格与任务票：
   - 总纲：`local-212`（全部三批与 T3.5 终验已完成核销）
   - 执行批次：`local-213`（Batch A · 已完成 T1.1–T1.11 验收核销） · `local-214`（Batch B · 已完成 T2.1–T2.4 与本机 2026 复验核销） · `local-215`（Batch C · 已完成 T3.1–T3.5 `2014–2015` 试回补终验核销）
-  - 后续收口：[local-217](../../tasks/tickets/local-217.md)（表名 `<domain>_<entity>_<grain>` 规范化与异构合表拆分） · [local-216](../../tasks/tickets/local-216.md)（Stage S5 · 个人实盘决策信任闭环）
+  - 后续收口：`local-217`（Phase G1 27 表规范化与实机切表，已于 PR #83 `3be5894c5` 核销） · [local-218](../../tasks/tickets/local-218.md)（Phase G2 · 后端深模块与 SQLite `v6` 净化） · [local-216](../../tasks/tickets/local-216.md)（Stage S5 · 个人实盘决策信任闭环）
 
 ## 1. 本机 2026 正式数据湖与代理只读实测核心证据
 
@@ -131,3 +131,16 @@ Batch A/B/C 收官及任何年度回补签收时，除 `doctor_ok=true` 与主�
     - 跨波次信号门（`2026-12-18`）：`can_trigger=True`，`blocked_tier1_datasets=()`，`degraded_tier2_datasets=()`；
     - `ditto ops backup-workstation --profile core --force`：`completed`（`ditto-core-20261220T065909554083Z.tar.gz`，1,492,496 bytes，`doctor` 验签 `valid=True`）；
     - `/api/v1/system/data-health`：5/5 业务工作面（看盘/选股/因子研究/次日信号/复盘）全部 `ready`、26/26 数据集全部 `ready`。
+
+---
+
+## 6. Phase G1 (`local-217`) 26→27 表规范化与 T4 实机切表签收结果
+
+- **交付基线**：PR #83（`3be5894c5`），远端 `CI gate` + `Deep CI gate` 29/29 全绿合入 `main`。
+- **离线切表实测**（2026-12-20，停止 `org.ditto.workstation` 后对 `/Users/chevy/Desktop/code/ditto/data` 执行）：
+  - `--dry-run`：盘点 26 张旧表共 57 个 Parquet 分区、**15,090,746 行**，可用空间 37.5 GiB，耗时 45.94 ms。
+  - `--yes`：**`MIGRATED`**，耗时 **4.22 秒**（4,223.75 ms，`< 5s` 目标，0 网络请求）；57 分区 → **62 规范分区**（27/27 表完整就位，`smart_pledge_margin` 拆分为 `eq_margin_daily` 1,429,690 行 + `corp_equity_pledge_weekly` 340,758 行，`macro_fx_commodity` 按年拆分为 `mkt_fx_commodity_bars_daily/{2014,2015,2026}.parquet`）；`lake_catalog.sqlite` 单事务迁移（`dataset_watermarks=27`、`lake_generations=388`、`ingestion_runs=220`、`dq_anomalies=1998`、`historical_drift_log=323`）；内联 Doctor `doctor_ok=true`。
+  - 二次执行 `--yes`：返回 **`NOOP_ALREADY_MIGRATED`**（11.32 ms），9 域纯净目录（`corp/`、`eq/`、`etf/`、`fin/`、`fut/`、`idx/`、`macro/`、`mkt/`、`ref/`）零残留。
+- **独立 Doctor & 实机发布核验**：
+  - `ditto data doctor`：**`ok: true`**（804.37 ms），`sqlite_integrity=ok`（3.08 MB / 50 MB）、`parquet_golden_lake` 62/62 文件字段/dtype/Parquet footer `LakeFieldContract` 血缘元数据/SHA-256 0 错、`watermarks=27/27`、`non_null_sla=pass`。
+  - 发布 `/Users/chevy/.local/share/ditto/releases/3be5894c5` 并同步 `~/.config/ditto/config/default/dq_rules/*.yml` 后重启 `org.ditto.workstation`：`/readyz` `ready`、`/api/v1/status` `git_sha=3be5894c5...`、`/api/v1/system/data-health` **27/27 `ready`**、`/api/v1/today/summary` 与静态前端 `/` 均返回 200 OK。

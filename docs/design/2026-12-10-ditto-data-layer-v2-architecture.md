@@ -1,7 +1,7 @@
 # Ditto 数据层 v2 完整架构与运行规格
 
 > **日期**：2026-12-10（**2026-12-19 实盘审计与 ADR 0024 对齐修订**）
-> **状态**：Accepted（存储五域与三纯净 SQLite 裁决见 [ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)，业务时间 PIT 见 [ADR 0020](../adr/0020-point-in-time-by-business-time-only.md)，精益数据湖见 [ADR 0021](../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)；**Tushare 15000 积分接口选型、`<domain>_<entity>_<grain>` 表契约、双时相 PIT 矩阵与 `2010` 全史范围权威规范见 [数据平台权威手册 v3.0](../../packages/data/docs/data-manual.md)**，26 表加固批次 `local-212..215` 已完成核销，表/列封板见 [local-217](../tasks/tickets/local-217.md)）
+> **状态**：Accepted（存储五域与三纯净 SQLite 裁决见 [ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)，业务时间 PIT 见 [ADR 0020](../adr/0020-point-in-time-by-business-time-only.md)，精益数据湖见 [ADR 0021](../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)；**Tushare 15000 积分接口选型、`<domain>_<entity>_<grain>` 表契约、双时相 PIT 矩阵与 `2010` 全史范围权威规范见 [数据平台权威手册 v3.0](../../packages/data/docs/data-manual.md)**，26 表加固批次 `local-212..215` 与全 27 表/50+ 列封板 `local-217`（PR #83 `3be5894c5`）均已完成核销）
 > **参考实测史**：[2026-12-19 全 26 表实盘核验证据](../evidence/2026-12-19-lake-v2-26-table-audit/README.md) · [Tushare 接口坑全清单](../../packages/data/docs/data-manual.md) · 财报与 ETF 份额增量实跑（历史归档 `2026-12-04-ditto-tushare-incremental-coverage.md`）
 
 ---
@@ -64,7 +64,7 @@
 
 ### 3.2 五域存储与 Tier 1 Parquet 黄金湖布局（ADR 0024，合计 ~2.5–3.5GB）
 
-> **表名规范化说明**：物理路径正在由下表早期目录经 [local-217](../tasks/tickets/local-217.md) 统一标准化为 `<domain>_<entity>_<grain>` 三段式命名（并把异构合表 `pledge_margin` 拆分为 `eq_margin_daily` 与 `corp_equity_pledge_weekly`）；完整新旧对照表与 Non-Null SLA 见 [数据平台权威手册 v3.0 第 4 章](../../packages/data/docs/data-manual.md#4-全数据集目录domain_entity_grain-命名标准与主键非空率契约)。
+> **表名规范化说明**：物理路径已于 `local-217`（PR #83）统一标准化为 `<domain>_<entity>_<grain>` 三段式命名（并将异构合表 `pledge_margin` 拆分为 `eq_margin_daily` 与 `corp_equity_pledge_weekly`）；完整 27 表目录与 Non-Null SLA 见 [数据平台权威手册 v3.1 第 4 章](../../packages/data/docs/data-manual.md#4-全数据集目录domain_entity_grain-命名标准与主键非空率契约)。
 
 ```text
 ${DITTO_STATE_ROOT}/

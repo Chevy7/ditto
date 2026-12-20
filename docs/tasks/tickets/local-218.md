@@ -4,16 +4,16 @@
 - 状态：`ready-for-agent`
 - 标签：`ready-for-agent`
 - 负责人：未认领
-- 父票：无（全栈命名、Schema、API 与架构治理 Phase G2，衔接 [local-217](local-217.md) 与 [local-219](local-219.md)）
+- 父票：无（全栈命名、Schema、API 与架构治理 Phase G2，衔接 `local-217` 与 [local-219](local-219.md)）
 - 权威规范：[全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [分层与抽象标准](../../architecture/boundaries-and-abstraction-standards.md)
-- 关联：[ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · [local-217](local-217.md)（上游） · [local-219](local-219.md)（下游） · [local-204](local-204.md)
-- Blocked by：[local-217](local-217.md)
-- 创建：2026-12-19 · 更新：2026-12-19
+- 关联：[ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · `local-217`（上游，已核销） · [local-219](local-219.md)（下游） · [local-204](local-204.md)
+- Blocked by：无（前置 `local-217` 已于 PR #83 `3be5894c5` 合入并完成本机 T4 27/27 切表终验核销，现为当前最高优先级 Frontier 票）
+- 创建：2026-12-19 · 更新：2026-12-20（前置 `local-217` 核销，正式解锁）
 - GitHub 同步：无
 
 ## Problem Statement
 
-完成 [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) 五域物理文件迁移与 [local-217](local-217.md) Parquet 黄金湖表/列规范化后，后端 Python 12 个能力包与三套 SQLite 数据库内部仍遗留五类结构性失配，严重掣肘后续多资产扩展（`Stage S4`）、前端重构（`Stage S2/S3`）与长期维护：
+完成 [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) 五域物理文件迁移与 `local-217` Parquet 黄金湖表/列规范化后，后端 Python 12 个能力包与三套 SQLite 数据库内部仍遗留五类结构性失配，严重掣肘后续多资产扩展（`Stage S4`）、前端重构（`Stage S2/S3`）与长期维护：
 
 1. **磁盘三纯净库，代码仍绑单巨石且存在 DI 影子碰撞与路径覆盖**：单一巨石类 `StateControlStore`（逾 3,200 行，横跨百个文件引用）仍将 RPO=0 的 `reference.sqlite`、可重建的 `lake_catalog.sqlite` 与用户 `workstation.sqlite` 耦合在一个 60+ 方法宽接口中；容器装配同时注册已退役的 `RuntimeProvider.sqlite_pool`（预期版本 `v3`）与 `TradingStorageProvider`（预期版本 `v5`）发生静默影子覆盖，单独使用数据层 Provider 即触发迁移版本冲突；配置装配将 `data_root` 硬覆盖为 `state_root`，使 ADR 0024“外置大容量盘存放 Parquet 数据湖、本地高速 SSD 存放 SQLite WAL”的物理分离失效；每次服务启动仍在执行过时的旧库在线回填。
 2. **A 股标的微观交易规则碎片化且存在非法买单漏洞**：各包散写 `688`/`300` 代码前缀判断，且股票执行现实规则把科创板与北交所的 `lot_size` 设为 `1` 并沿用 `min_order_quantity = 1`（同时把北交所误写为 `"beijing"` 而非规范枚举 `"bse"`），导致手数取整器允许生成 `< 200` 股的非法科创板买单与 `< 100` 股的非法北交所买单。

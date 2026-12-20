@@ -6,7 +6,7 @@
 - 负责人：未认领
 - 父票：无（全量清零总纲 Stage S4，见 [总纲蓝图](../../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）
 - 权威规范：[全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [数据平台权威手册 v3.1](../../../packages/data/docs/data-manual.md)
-- 关联：`local-150`（并入 S4A） · `local-155`（并入 S4A） · `local-197` · `local-199` · `local-200` · `local-201` · `local-215` · [local-217](local-217.md) · [local-218](local-218.md) · [local-219](local-219.md) · [ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
+- 关联：`local-150`（并入 S4A） · `local-155`（并入 S4A） · `local-197` · `local-199` · `local-200` · `local-201` · `local-215` · `local-217` · [local-218](local-218.md) · [local-219](local-219.md) · [ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
 - Blocked by：[local-218](local-218.md)、[local-219](local-219.md)（排在数据湖 27 表英文规范化 `local-217`、后端五域深模块与 `InstrumentMicrostructure` 重构 `local-218` 及 `/api/v1` 契约净化 `local-219` 收官之后实施）
 - 创建：2026-12-17 · 更新：2026-12-19
 - GitHub 同步：无
@@ -26,7 +26,7 @@ PR #68（Apex SOTA）奠定了 CNE6-Lite、CVXPY 优化、外部 Alpha 信号协
 
 1. **策略同源核心、配股与真宏观滤网（`S4A`）**：抽离并落地单一权威 `StrategyDecisionCore`，统一 Track 1 / Track 2 / Wave 2 的目标配权、裁剪、费率与板块口径；将配股（rights issue）接入 Track 2 撮合；让 `macro_regime_filter` 真正消费数据湖中国宏观 ERP/10Y 利差/市场宽度状态。
 2. **真多策略联合资金池 Track 2 轧差回测与批量冷启动引擎（`S4B`）**：升级联合资金池回测支持按成员 `StrategySpecV3` 实时生成历史 PIT 目标权重、真实滚动 `inverse_vol`/`risk_parity`、未复权 100 股手数与完整 A 股写实撮合、期货 `margin_ratio` 保证金资金占用与真实展期基差；将 Web `/system` 冷启动切向批量 `LakeV2Runtime.bootstrap` 并对齐 CLI 全表口径。
-3. **29 表多资产数据湖（`cb_bars_daily` + `rate_exchange_repo_daily`）、Beancount/PP 式批次成本与交割单行指纹去重及 SDK/安全收口（`S4C`）**：在 [local-217](local-217.md) 27 张单域标准英文表基础上正式扩展 `cb_bars_daily`（含转股期、不强赎公告与未复权 `cb.raw_close`）与 `rate_exchange_repo_daily`（共 29 表，同时覆盖上交所 `GC001` 与深交所 `R-001`），注册转债进 `instrument_master`，贯通波次摄取、联合回测真实逆回购利率、基于 `PositionLot` 批次账的同花顺转债买卖/零价转股成本结转与交割单行指纹幂等去重；暴露 `ditto.research` 顶层导入入口与外部信号路径白名单校验。
+3. **29 表多资产数据湖（`cb_bars_daily` + `rate_exchange_repo_daily`）、Beancount/PP 式批次成本与交割单行指纹去重及 SDK/安全收口（`S4C`）**：在 `local-217` 27 张单域标准英文表基础上正式扩展 `cb_bars_daily`（含转股期、不强赎公告与未复权 `cb.raw_close`）与 `rate_exchange_repo_daily`（共 29 表，同时覆盖上交所 `GC001` 与深交所 `R-001`），注册转债进 `instrument_master`，贯通波次摄取、联合回测真实逆回购利率、基于 `PositionLot` 批次账的同花顺转债买卖/零价转股成本结转与交割单行指纹幂等去重；暴露 `ditto.research` 顶层导入入口与外部信号路径白名单校验。
 
 ## User Stories
 
@@ -68,7 +68,7 @@ PR #68（Apex SOTA）奠定了 CNE6-Lite、CVXPY 优化、外部 Alpha 信号协
   - **真实动态成员配权**：计算各成员滚动因果历史收益序列，传给 `inverse_vol` 与 `risk_parity` 权重求解器（不再传 `None` 退化等权），并遵循 `rebalance_sync_mode`（`unified` / `independent` 错峰结转）。
   - **A 股写实未复权撮合**：组合撮合层改用未复权开/收盘价执行 100 股手数取整，独立记录分红现金、送转股本、T+1 卖出冻结、涨跌停拦截、停牌顺延及 ETF 免印花税，消除高复权价标的误跳过问题。
   - **期货保证金与展期真实性**：`FuturesHedgeConfig.margin_ratio` 真实锁定组合现金池中的保证金份额（扣除后剩余自由现金才参与股票建仓与 GC001 生息），在亏损触发维持保证金线时记录追保事件；合约展期日读取真实主力/次主力期货合约收益差而非用现货收益代替。
-- **批量冷启动引擎统一（对齐 `2010` 物理起点 + `2008–2009` 财报基期）**：将 Web `/system` 后台冷启动动作切向 `LakeV2Runtime.bootstrap`（自动前置执行交易日历与全市场主表引导，默认物理起点 **`start_year=2010`** 并自动预拉 `2008–2009` 8 个财报基期季度，各表按 `LakeDatasetSpec.available_from` 自动截断，通过共享进度状态表实时向前端回报每张表进度与错误）；将 CLI 默认冷启动表集扩展对齐至全量规范表（经 [local-217](local-217.md) 拆表规范化后共 27 张基础表 + `S4C` 新增 2 张 = 29 张物理表）。
+- **批量冷启动引擎统一（对齐 `2010` 物理起点 + `2008–2009` 财报基期）**：将 Web `/system` 后台冷启动动作切向 `LakeV2Runtime.bootstrap`（自动前置执行交易日历与全市场主表引导，默认物理起点 **`start_year=2010`** 并自动预拉 `2008–2009` 8 个财报基期季度，各表按 `LakeDatasetSpec.available_from` 自动截断，通过共享进度状态表实时向前端回报每张表进度与错误）；将 CLI 默认冷启动表集扩展对齐至全量规范表（经 `local-217` 拆表规范化后共 27 张基础表 + `S4C` 新增 2 张 = 29 张物理表）。
 
 ### 3. 批次 `S4C` — 29 表数据湖扩展、转债 `PositionLot` 对账/指纹去重闭环与 SDK/安全加固
 - **数据湖 29 表 `LakeFieldContract` 注册（严格遵循 [全栈命名规范](../../architecture/naming-schema-and-api-standards.md) 与 [数据手册 v3.1](../../../packages/data/docs/data-manual.md)）**：
