@@ -126,7 +126,7 @@ class DataLakeBootstrapV2:
     ) -> int:
         spec = LAKE_DATASET_SPECS[dataset_key]
         if not spec.partitioned_by_year:
-            token = f"{dataset_key}:all"
+            token = f"{dataset_key}:all:{start_year}-{end_year}"
             if token in completed:
                 return 1
             frame = self._yearly_fetcher(dataset_key, end_year)

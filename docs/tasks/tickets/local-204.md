@@ -6,7 +6,7 @@
 - 负责人：未认领
 - 父票：无（全量清零总纲 Stage S4，见 [总纲蓝图](../../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）
 - 权威规范：[全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [数据平台权威手册 v3.1](../../../packages/data/docs/data-manual.md)
-- 关联：`local-150`（并入 S4A） · `local-155`（并入 S4A） · `local-197` · `local-199` · `local-200` · `local-201` · [local-215](local-215.md) · [local-217](local-217.md) · [local-218](local-218.md) · [local-219](local-219.md) · [ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
+- 关联：`local-150`（并入 S4A） · `local-155`（并入 S4A） · `local-197` · `local-199` · `local-200` · `local-201` · `local-215` · [local-217](local-217.md) · [local-218](local-218.md) · [local-219](local-219.md) · [ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
 - Blocked by：[local-218](local-218.md)、[local-219](local-219.md)（排在数据湖 27 表英文规范化 `local-217`、后端五域深模块与 `InstrumentMicrostructure` 重构 `local-218` 及 `/api/v1` 契约净化 `local-219` 收官之后实施）
 - 创建：2026-12-17 · 更新：2026-12-19
 - GitHub 同步：无
@@ -59,7 +59,7 @@ PR #68（Apex SOTA）奠定了 CNE6-Lite、CVXPY 优化、外部 Alpha 信号协
 - **执行计划器与盘前风控边界收敛（并入 `local-155` & `local-150`）**：
   - **T+0 隔夜买单余量与 `NoShortSellCheck` 一致化（`local-155`）**：`ExecutionPlanner` 对所有结算周期品种（含 `settlement_days == 0` 的 T+0 ETF 与可转债）统一按早盘已交收可用数量 `available_quantity` 限制当日计划卖出上限，将隔夜受参与率限制尚未成交的买单余量推迟至成交次日再规划卖出并写入显式执行诊断，彻底消除 `NoShortSellCheck` 盘前整笔误拒清仓单。
   - **最小调仓门槛、同日整手+零股合并申报与零股负现金保护（`local-150`）**：在 `AllocationRebalanceBlock` / 执行计划器支持可选最小调仓金额或权重差门槛（抑制仅因手续费扣减净值或极小价格漂移触发的 1–13 股碎单调仓）；将同一标的同日的整手与零股减仓/清仓合并为单笔卖单（消除拆两笔付双倍 ¥5 最低佣金）；在低可用现金卖出碎单时增加税费高于成交额的保护（禁止产出负可用现金）。
-- **统一 `PositionLot` 持仓批次模型与配股事件接入 Track 2**：在 `ditto_portfolio` 建立对标 Beancount / Portfolio Performance 的不可变内存批次投影 `PositionLot(lot_id, instrument_id, ticker, acquired_date, shares, total_cost_cny, cum_taxable_div_per_share)`（同时服务本批配股、S4C 债转股成本结转与 [local-216](local-216.md) `财税〔2015〕101号` FIFO 红利税）；衔接 [local-215](local-215.md) D3.1 `eltdx` `xdxr` 配股识别接入 Track 2 撮合器，在除权登记日按实持仓计算现金扣款（不足现金时按可配整手参与并记录放弃部分）与新增批次入账。
+- **统一 `PositionLot` 持仓批次模型与配股事件接入 Track 2**：在 `ditto_portfolio` 建立对标 Beancount / Portfolio Performance 的不可变内存批次投影 `PositionLot(lot_id, instrument_id, ticker, acquired_date, shares, total_cost_cny, cum_taxable_div_per_share)`（同时服务本批配股、S4C 债转股成本结转与 [local-216](local-216.md) `财税〔2015〕101号` FIFO 红利税）；衔接 `local-215` D3.1 `eltdx` `xdxr` 配股识别接入 Track 2 撮合器，在除权登记日按实持仓计算现金扣款（不足现金时按可配整手参与并记录放弃部分）与新增批次入账。
 - **真宏观 Regime 滤网**：将中国宏观数据湖指标（沪深 300 ERP 历史分位、中美 10Y 利差与全市场 MA20 宽度）封装为纯因果 `MacroRegimeEvaluator`，供 `risk_on_only` 与 `defensive_cash` 在 Track 1 / Track 2 / Wave 2 三端同源调用；历史缺数日按显式 `fallback` 标注退化并禁止前视。
 
 ### 2. 批次 `S4B` — 真联合资金池 Track 2 轧差回测与批量冷启动

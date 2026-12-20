@@ -36,8 +36,8 @@ business:
 
   - rule: expression
     name: amount_volume_consistency
-    expr: "volume == 0 OR (amount >= low * volume * 0.99 AND amount <= high * volume * 1.01)"
-    message: "ETF 成交额超出当日 VWAP 合法区间 [low * volume * 0.99, high * volume * 1.01]"
+    expr: "volume <= 100 OR (amount >= low * volume * 0.99 AND amount <= high * volume * 1.01)"
+    message: "ETF 成交额超出当日 VWAP 合法区间 [low * volume * 0.99, high * volume * 1.01]（<=100 份微小成交豁免千元精度舍入）"
 
   - rule: range_check
     column: close

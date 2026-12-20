@@ -4,11 +4,11 @@
 - 状态：`ready-for-agent`
 - 标签：`ready-for-agent`
 - 负责人：未认领
-- 父票：无（[local-212](local-212.md) 三批数据逻辑收官后、`2010–2026` 全史回补与 [local-218](local-218.md) / [local-204](local-204.md) 启动前的黄金湖 Schema 一次性封板票）
+- 父票：无（`local-212` 三批数据逻辑收官后、`2010–2026` 全史回补与 [local-218](local-218.md) / [local-204](local-204.md) 启动前的黄金湖 Schema 一次性封板票）
 - 权威规范：[全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [数据平台权威手册 v3.1](../../../packages/data/docs/data-manual.md)
-- 关联：[local-212](local-212.md) · [local-215](local-215.md) · [local-218](local-218.md) · [local-204](local-204.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
-- Blocked by：[local-215](local-215.md)
-- 创建：2026-12-19 · 更新：2026-12-19（升级纳入全湖 50+ 字段金融英文规范化、Google AIP-140 量纲后缀统一与 OpenBB 式 `LakeFieldContract` Arrow 血缘元数据）
+- 关联：`local-212` · `local-215` · [local-218](local-218.md) · [local-204](local-204.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
+- Blocked by：无（前置 `local-212` / `local-215` 已完成 `2014–2015` 试回补与全 26 表终验核销，现为当前最高优先级 Frontier 票）
+- 创建：2026-12-19 · 更新：2026-12-20（前置 `local-212` / `local-215` 核销，正式解锁）
 - GitHub 同步：无
 
 ## Problem Statement
@@ -22,7 +22,7 @@
 
 ## Solution
 
-抓住 16 年全史回补尚未启动的唯一窗口，在 [local-215](local-215.md) 数据逻辑与 `2014–2015` 试回补验收通过后，以**单一高内聚标准化批次（零取数算法与 PIT 数学语义变更）**一次性完成黄金湖 Schema 封板：
+抓住 16 年全史回补尚未启动的唯一窗口，在 `local-215` 数据逻辑与 `2014–2015` 试回补验收通过后，以**单一高内聚标准化批次（零取数算法与 PIT 数学语义变更）**一次性完成黄金湖 Schema 封板：
 
 1. **全量 26 → 27 表 `<domain>_<entity>_<grain>` 终局表名规范化与 `smart_pledge_margin` 正交拆表**：将异构合表无损拆分为日频 `eq_margin_daily` 与周频 `corp_equity_pledge_weekly`（移除 `pledge_margin_composite` 特例），并将全部 27 张表切换至无主观词、无供应商名、粒度清晰的规范表名与物理目录。
 2. **全湖 50+ 字段 100% 标准金融英文重命名与 AIP-140 量纲后缀统一**：彻底清零中文拼音、上游错译与 `_pct` 小数混用；所有 `0..1` 比例统一使用 `*_rate` / `*_ratio` / `*_yield` / `*_margin` / `*_weight`，股数统一复数 `*_shares`，计数统一 `*_count: Int64`，日期按业务语义精确区分为 `trade_date`、`obs_date`、`period_end_date`、`record_date`、`cutoff_date`、`unlock_date`、`first_ann_date`、`ann_date`、`imp_ann_date`、`ex_date`、`available_date`。
@@ -143,7 +143,7 @@ class LakeFieldContract:
 
 ## Out of Scope
 
-- 不更改任何上游取数窗口、复权/TTM 数学公式或 `QueryClock` 业务时间语义（均已在 `local-213`～[local-215](local-215.md) 闭合）。
+- 不更改任何上游取数窗口、复权/TTM 数学公式或 `QueryClock` 业务时间语义（均已在 `local-213`～`local-215` 闭合）。
 - 不在本票内拆分 `StateControlStore` 或执行 `workstation.sqlite` `v6` 表重构（归属紧随其后的 [local-218](local-218.md)）。
 - 不在本票内新增可转债与交易所逆回购表（归属 [local-204](local-204.md)，届时直接按 `cb_bars_daily` 与 `rate_exchange_repo_daily` 规范列创建）。
 

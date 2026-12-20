@@ -1,7 +1,7 @@
 # Ditto 数据层 v2 完整架构与运行规格
 
 > **日期**：2026-12-10（**2026-12-19 实盘审计与 ADR 0024 对齐修订**）
-> **状态**：Accepted（存储五域与三纯净 SQLite 裁决见 [ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)，业务时间 PIT 见 [ADR 0020](../adr/0020-point-in-time-by-business-time-only.md)，精益数据湖见 [ADR 0021](../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)；**Tushare 15000 积分接口选型、`<domain>_<entity>_<grain>` 表契约、双时相 PIT 矩阵与 `2010` 全史范围权威规范见 [数据平台权威手册 v3.0](../../packages/data/docs/data-manual.md)**，26 表加固批次见 [local-212..217](../tasks/tickets/local-212.md)）
+> **状态**：Accepted（存储五域与三纯净 SQLite 裁决见 [ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)，业务时间 PIT 见 [ADR 0020](../adr/0020-point-in-time-by-business-time-only.md)，精益数据湖见 [ADR 0021](../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)；**Tushare 15000 积分接口选型、`<domain>_<entity>_<grain>` 表契约、双时相 PIT 矩阵与 `2010` 全史范围权威规范见 [数据平台权威手册 v3.0](../../packages/data/docs/data-manual.md)**，26 表加固批次 `local-212..215` 已完成核销，表/列封板见 [local-217](../tasks/tickets/local-217.md)）
 > **参考实测史**：[2026-12-19 全 26 表实盘核验证据](../evidence/2026-12-19-lake-v2-26-table-audit/README.md) · [Tushare 接口坑全清单](../../packages/data/docs/data-manual.md) · 财报与 ETF 份额增量实跑（历史归档 `2026-12-04-ditto-tushare-incremental-coverage.md`）
 
 ---

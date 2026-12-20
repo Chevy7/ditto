@@ -641,7 +641,10 @@ def _build_tushare_wave_handlers(
         "equity_daily_basic": lambda d: _run_batch(
             "equity_daily_basic",
             lambda c: fetch_equity_daily_basic_dates(
-                client=c, control_store=control_store, trade_dates=(d,)
+                client=c,
+                control_store=control_store,
+                trade_dates=(d,),
+                lake_reader=lake_reader,
             ),
             partition_key=str(d.year),
         ),
@@ -2280,7 +2283,7 @@ def _build_bootstrap_dispatch(
     ) -> pl.DataFrame:
         with (
             _field_omission_context(control_store, dataset_key=dataset_key),
-            _make_tushare_client(source_settings) as client,
+            _borrow_tushare_client(source_settings) as client,
         ):
             return fn(client)
 
@@ -2306,7 +2309,7 @@ def _build_bootstrap_dispatch(
     def _fetch_fin_raw(year: int) -> pl.DataFrame:
         with (
             _field_omission_context(control_store, dataset_key="equity_financial_raw"),
-            _make_tushare_client(source_settings) as client,
+            _borrow_tushare_client(source_settings) as client,
         ):
             raw_y, fina_y = fetch_equity_financial_raw_year(
                 client=client, control_store=control_store, year=year
@@ -2390,7 +2393,10 @@ def _build_bootstrap_dispatch(
         ),
         "equity_daily_basic": lambda y: _ts(
             lambda c: fetch_equity_daily_basic_dates(
-                client=c, control_store=control_store, trade_dates=_open_days(y)
+                client=c,
+                control_store=control_store,
+                trade_dates=_open_days(y),
+                lake_reader=_reader(),
             )
         ),
         "equity_moneyflow": lambda y: _ts(
