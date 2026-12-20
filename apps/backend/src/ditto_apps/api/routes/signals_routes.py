@@ -26,6 +26,7 @@ from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Query, status
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
+from ditto_apps.api.query_clock import clock_daily_end_bound
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.signals import (
     PreTrade1RRequest,
@@ -65,11 +66,11 @@ async def get_today_signals(
     strategy_id: Annotated[str | None, Query(min_length=1)] = None,
 ) -> APIResponse[TodaySignalsResponse]:
     """Return Active strategy target signals vs Paper/Manual holdings & minefields."""
-    del phase
+    effective_signal_date = clock_daily_end_bound(signal_date, phase)
     try:
         view = await asyncio.to_thread(
             query.get_today_signals,
-            signal_date=signal_date,
+            signal_date=effective_signal_date,
             manual_account_id=manual_account_id,
             paper_account_id=paper_account_id,
             strategy_id=strategy_id,

@@ -511,7 +511,7 @@ class PledgeProfileRow(BaseModel):
     """一项可见的合格质押观察."""
 
     report_date: date
-    pledge_ratio: float = Field(ge=0, le=100, description="质押比例按百分数返回")
+    pledge_ratio: float = Field(ge=0.0, le=1.0, description="质押比例 (0..1 小数)")
     observed_at: datetime
     available_at: datetime
     source_snapshot_id: str

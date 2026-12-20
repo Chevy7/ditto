@@ -88,7 +88,7 @@ const BASE_SPEC: strategyV3Api.StrategySpecResponse = {
 	},
 	regime: {
 		macro_regime_filter: "defensive_cash",
-		breadth_min_ratio: 35,
+		breadth_min_ratio: 0.35,
 		trailing_stop_mode: "none",
 		trailing_stop_value: null,
 		trailing_stop_rate: null,

@@ -60,7 +60,11 @@ from ditto_apps.api.errors import (
     NotFoundError,
     UnprocessableEntityError,
 )
-from ditto_apps.api.query_clock import clock_to_shanghai_cutoff
+from ditto_apps.api.query_clock import (
+    clock_daily_end_bound,
+    clock_to_close_cutoff,
+    clock_to_shanghai_cutoff,
+)
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.paper import (
     CreatePaperAccountRequest,
@@ -156,12 +160,12 @@ async def get_paper_account_ledger(
     recorded_through: Annotated[datetime | None, Query()] = None,
 ) -> APIResponse[PaperAccountLedgerResponse]:
     """Rebuild one exact PAPER account ledger at the requested date."""
-    del phase
+    effective_as_of = clock_daily_end_bound(as_of_date, phase).isoformat()
     try:
         result = await asyncio.to_thread(
             query.get_paper,
             account_id=account_id,
-            as_of=as_of_date.isoformat(),
+            as_of=effective_as_of,
             recorded_through=recorded_through,
         )
     except AppQueryError as exc:
@@ -185,8 +189,8 @@ async def get_paper_account_history(
 ) -> APIResponse[PaperHistoryResponse]:
     """Replay one session-bound PAPER revision into a return series."""
     cutoff = (
-        clock_to_shanghai_cutoff(params.as_of_date, params.phase)
-        if params.as_of_date is not None
+        clock_to_shanghai_cutoff(params.as_of_date or params.end_date, params.phase)
+        if params.as_of_date is not None or params.phase == "PRE_OPEN"
         else None
     )
     try:
@@ -656,7 +660,7 @@ def _operate_command(
             source=body.market.source,
             source_snapshot_id=body.market.source_snapshot_id,
             observed_at=body.market.observed_at,
-            publication_cutoff=clock_to_shanghai_cutoff(
+            publication_cutoff=clock_to_close_cutoff(
                 body.market.as_of_date, body.market.phase
             ),
             open=body.market.open,

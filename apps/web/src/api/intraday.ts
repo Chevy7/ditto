@@ -1,27 +1,22 @@
-import type { components } from "./generated/schema";
+import type { components, operations } from "./generated/schema";
 import { apiClient } from "./transport";
 
 export type ClockModeLiteral = components["schemas"]["ClockModeLiteral"];
 export type MarketSessionLiteral = components["schemas"]["MarketSessionLiteral"];
 export type IntradayPeriodLiteral = components["schemas"]["IntradayPeriodLiteral"];
 export type IntradayAdjustmentLiteral = components["schemas"]["IntradayAdjustmentLiteral"];
-export type IntradayOverlayLiteral = "reference_lines" | "vwap" | "structure_events";
+type IntradayBarsQuery = NonNullable<operations["instruments_get_intraday_bars"]["parameters"]["query"]>;
+type IntradayVolumeProfileQuery = operations["instruments_get_intraday_volume_profile"]["parameters"]["query"];
+export type IntradayOverlayLiteral = NonNullable<NonNullable<IntradayBarsQuery["overlays"]>>[number];
 export type IntradayFreshnessSemanticsLiteral = components["schemas"]["IntradayFreshnessSemanticsLiteral"];
 
 export type LiveQuotesRequest = components["schemas"]["LiveQuotesRequest"];
 export type LiveQuotesResponse = components["schemas"]["LiveQuotesResponse"];
 export type LiveQuoteItemResponse = components["schemas"]["LiveQuoteItemResponse"];
 
-export type IntradayBarsRequest = {
+export type IntradayBarsRequest = Omit<IntradayBarsQuery, "overlays"> & {
 	readonly instrument_id: number;
-	readonly period?: IntradayPeriodLiteral | undefined;
-	readonly adjustment?: IntradayAdjustmentLiteral | undefined;
-	readonly as_of_date?: string | null | undefined;
-	readonly phase?: "PRE_OPEN" | "POST_CLOSE" | undefined;
-	readonly clock_mode?: ClockModeLiteral | undefined;
-	readonly lookback_days?: number | undefined;
 	readonly overlays?: readonly IntradayOverlayLiteral[] | undefined;
-	readonly refresh?: boolean | undefined;
 };
 export type IntradayBarsResponseModel = components["schemas"]["IntradayBarsResponseModel"];
 export type IntradayBarItemResponse = components["schemas"]["IntradayBarItemResponse"];
@@ -32,12 +27,8 @@ export type FairValueGapResponse = components["schemas"]["FairValueGapResponse"]
 export type LiquiditySweepResponse = components["schemas"]["LiquiditySweepResponse"];
 export type WyckoffVolumeEventResponse = components["schemas"]["WyckoffVolumeEventResponse"];
 
-export type IntradayVolumeProfileRequest = {
+export type IntradayVolumeProfileRequest = IntradayVolumeProfileQuery & {
 	readonly instrument_id: number;
-	readonly trade_date: string;
-	readonly num_bins?: number | undefined;
-	readonly as_of_date?: string | null | undefined;
-	readonly phase?: "PRE_OPEN" | "POST_CLOSE" | undefined;
 };
 export type IntradayVolumeProfileResponse = components["schemas"]["IntradayVolumeProfileResponse"];
 export type SessionVolumeProfileResponse = components["schemas"]["SessionVolumeProfileResponse"];

@@ -26,7 +26,7 @@ from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Path, Query
 from pydantic import BaseModel, Field
 
-from ditto_apps.api.errors import DateRangeError
+from ditto_apps.api.errors import DateRangeError, UnprocessableEntityError
 from ditto_apps.api.query_clock import clock_daily_end_bound
 from ditto_apps.api.utils.identifier import resolve_identifier_or_404
 from ditto_apps.config.runtime import margin_first_fetch_effective_on
@@ -66,6 +66,9 @@ def _block_sources(rows: pl.DataFrame) -> list[str]:
     return sorted(str(item) for item in rows["source"].unique().to_list())
 
 
+_MAX_CAPITAL_PROFILE_WINDOW_DAYS = 366
+
+
 class _CapitalProfileQueryParams(BaseModel):
     start_date: date = Field(description="窗口起点 (YYYY-MM-DD)")
     end_date: date = Field(description="窗口终点 (YYYY-MM-DD)")
@@ -102,11 +105,21 @@ async def get_capital_profile(
             start_date=start_date.isoformat(),
             end_date=end_date.isoformat(),
         )
+    if (end_date - start_date).days > _MAX_CAPITAL_PROFILE_WINDOW_DAYS:
+        raise UnprocessableEntityError(
+            f"date window must not exceed {_MAX_CAPITAL_PROFILE_WINDOW_DAYS} days",
+            error_code="CAPITAL_PROFILE_WINDOW_TOO_WIDE",
+        )
     effective_end = (
         clock_daily_end_bound(as_of_date, phase, end_date)
         if as_of_date is not None
         else end_date
     )
+    if effective_end < start_date:
+        raise DateRangeError(
+            start_date=start_date.isoformat(),
+            end_date=effective_end.isoformat(),
+        )
     resolved_id = resolve_identifier_or_404(
         metadata_facade,
         instrument_id=instrument_id,

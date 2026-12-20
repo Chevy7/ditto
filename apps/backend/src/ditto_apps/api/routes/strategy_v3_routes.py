@@ -40,11 +40,6 @@ from ditto_apps.api.routes._strategy_v3_mappers import (
     to_alpha_input,
     to_universe_input,
 )
-from ditto_apps.models._rate_helpers import (
-    pct_to_rate,
-    pct_to_rate_required,
-    rate_to_pct,
-)
 from ditto_apps.models.backtest_dual_speed import (
     CapacityCurvePointResponse,
     CapacityCurveResponse,
@@ -76,6 +71,11 @@ from ditto_apps.models.strategy_v3 import (
     StrategySpecListResponse,
     StrategySpecResponse,
     UpdateStrategyRequest,
+)
+from ditto_apps.models.unit_normalization import (
+    pct_to_rate,
+    pct_to_rate_required,
+    rate_to_pct,
 )
 
 router = APIRouter(prefix="/strategies", tags=["strategies"])

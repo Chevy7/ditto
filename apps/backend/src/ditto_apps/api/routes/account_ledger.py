@@ -39,14 +39,19 @@ from ditto_application.queries.portfolio_history import (
     GetManualHistoryQuery,
 )
 from ditto_kernel.query_clock import QueryPhase
-from fastapi import APIRouter, Header, Path, Query, status
+from fastapi import APIRouter, Path, Query, status
 
 from ditto_apps.api.errors import (
     ConflictError,
     NotFoundError,
     UnprocessableEntityError,
 )
-from ditto_apps.api.query_clock import clock_to_shanghai_cutoff
+from ditto_apps.api.query_clock import (
+    IdempotencyKeyHeader,
+    OptionalIdempotencyKeyHeader,
+    clock_daily_end_bound,
+    clock_to_shanghai_cutoff,
+)
 from ditto_apps.models.account_ledger import (
     AccountCommandReceiptResponse,
     AccountLedgerResponse,
@@ -233,9 +238,7 @@ async def record_manual_event(
     body: ManualEventRequest,
     handler: Annotated[ManualAccountCommandHandler, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
-    idempotency_key: Annotated[
-        str, Header(alias="Idempotency-Key", min_length=1, max_length=256)
-    ],
+    idempotency_key: IdempotencyKeyHeader,
 ) -> APIResponse[AccountCommandReceiptResponse]:
     """Append one immutable MANUAL account business event."""
     try:
@@ -262,9 +265,7 @@ async def correct_manual_event(
     body: CorrectManualEventRequest,
     handler: Annotated[ManualAccountCommandHandler, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
-    idempotency_key: Annotated[
-        str, Header(alias="Idempotency-Key", min_length=1, max_length=256)
-    ],
+    idempotency_key: IdempotencyKeyHeader,
 ) -> APIResponse[AccountCommandReceiptResponse]:
     """Append a correction while retaining the original event."""
     try:
@@ -294,9 +295,7 @@ async def reverse_manual_event(
     body: ReverseManualEventRequest,
     handler: Annotated[ManualAccountCommandHandler, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
-    idempotency_key: Annotated[
-        str, Header(alias="Idempotency-Key", min_length=1, max_length=256)
-    ],
+    idempotency_key: IdempotencyKeyHeader,
 ) -> APIResponse[AccountCommandReceiptResponse]:
     """Append a reversal while retaining the referenced event."""
     try:
@@ -329,13 +328,14 @@ async def preview_manual_reversal(
     account_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[ReversalPreviewResponse]:
     """Dry-run reversing one manual event and show before/after cash & holdings diff."""
+    effective_date = clock_daily_end_bound(body.as_of_date, body.phase).isoformat()
     try:
         preview = await asyncio.to_thread(
             query.preview_reversal,
             account_id=account_id,
             reverses_event_id=body.reverses_event_id,
-            trade_date=body.as_of_date.isoformat(),
-            settlement_date=body.as_of_date.isoformat(),
+            trade_date=effective_date,
+            settlement_date=effective_date,
         )
     except AppCommandError as exc:
         _raise_command_error(exc)
@@ -358,6 +358,7 @@ async def import_manual_csv(
     body: ImportManualCsvRequest,
     handler: Annotated[ManualAccountCommandHandler, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
+    idempotency_key: OptionalIdempotencyKeyHeader = None,
 ) -> APIResponse[CsvImportResponse]:
     """Import broker statement CSV/TSV/Tonghuashun rows into MANUAL journal."""
     csv_text, raw_bytes = _decode_statement_payload(
@@ -370,7 +371,7 @@ async def import_manual_csv(
             account_id=account_id,
             csv_text=csv_text,
             actor=body.actor,
-            batch_idempotency_key=body.batch_id,
+            batch_idempotency_key=idempotency_key or body.batch_id,
             parser_format=body.parser_format,
             merge_same_order=body.merge_same_order,
             raw_bytes=raw_bytes,
@@ -433,11 +434,12 @@ async def reconcile_account_snapshot_route(
         )
         for item in body.broker_positions
     )
+    effective_as_of = clock_daily_end_bound(body.as_of_date, body.phase).isoformat()
     try:
         result = await asyncio.to_thread(
             handler.reconcile_snapshot,
             account_id=account_id,
-            as_of=body.as_of_date.isoformat(),
+            as_of=effective_as_of,
             broker_cash=body.broker_cash,
             broker_positions=positions,
             snapshot_text=body.snapshot_text,
@@ -493,13 +495,13 @@ async def get_manual_account_ledger(
     consolidated_manual: Annotated[bool, Query()] = False,
 ) -> APIResponse[AccountLedgerResponse]:
     """Rebuild one MANUAL account view (or virtual ALL_MANUAL aggregate)."""
-    del phase
+    effective_as_of = clock_daily_end_bound(as_of_date, phase).isoformat()
     target_account_id = "ALL_MANUAL" if consolidated_manual else account_id
     try:
         result = await asyncio.to_thread(
             query.get_manual,
             account_id=target_account_id,
-            as_of=as_of_date.isoformat(),
+            as_of=effective_as_of,
             recorded_through=recorded_through,
         )
     except AppQueryError as exc:

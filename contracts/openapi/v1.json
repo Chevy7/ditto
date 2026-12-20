@@ -10602,7 +10602,7 @@
                 "type": "null"
               }
             ],
-            "description": "基准收益率(%)",
+            "description": "基准收益率 (0..1 小数)",
             "title": "Benchmark Return"
           },
           "dates": {
@@ -33810,8 +33810,8 @@
             "type": "string"
           },
           "pledge_ratio": {
-            "description": "质押比例按百分数返回",
-            "maximum": 100.0,
+            "description": "质押比例 (0..1 小数)",
+            "maximum": 1.0,
             "minimum": 0.0,
             "title": "Pledge Ratio",
             "type": "number"
@@ -38535,7 +38535,7 @@
                 "type": "null"
               }
             ],
-            "description": "基准收益率 (%)",
+            "description": "基准收益率 (0..1 小数)",
             "title": "Benchmark Return"
           },
           "completed_at": {
@@ -64687,6 +64687,24 @@
               "minLength": 1,
               "title": "Account Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
             }
           },
           {

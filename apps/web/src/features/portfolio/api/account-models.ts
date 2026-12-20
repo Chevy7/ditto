@@ -238,6 +238,7 @@ export interface ManualAccountHistory {
 export interface ManualHistoryQueryIdentity {
 	readonly start_date: string;
 	readonly end_date: string;
+	readonly as_of_date?: string;
 	readonly phase?: "PRE_OPEN" | "POST_CLOSE";
 	readonly knowledge_cutoff?: string;
 	readonly publication_cutoff?: string;

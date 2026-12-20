@@ -162,7 +162,10 @@ export function mapBacktestRun(dto: RunResponse): BacktestRun {
 		completedAt: dto.completed_at,
 		errorMessage: dto.error_message,
 		parentRunId: dto.parent_run_id,
-		benchmarkReturn: dto.benchmark_return ?? null,
+		benchmarkReturn:
+			dto.benchmark_return !== null && dto.benchmark_return !== undefined
+				? Number((dto.benchmark_return * 100).toFixed(4))
+				: null,
 		progressPct: dto.progress_pct,
 		currentStep: dto.current_step,
 		completedDays: dto.completed_days,
@@ -720,7 +723,10 @@ export async function fetchBacktestBenchmark(runId: string): Promise<BacktestBen
 		runId: dto.run_id,
 		dates: dto.dates ?? [],
 		navs: dto.navs ?? [],
-		benchmarkReturn: dto.benchmark_return ?? null,
+		benchmarkReturn:
+			dto.benchmark_return !== null && dto.benchmark_return !== undefined
+				? Number((dto.benchmark_return * 100).toFixed(4))
+				: null,
 	};
 }
 

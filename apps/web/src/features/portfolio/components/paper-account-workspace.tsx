@@ -493,7 +493,7 @@ function OrderComposer({
 		const instrument = Number(instrumentId);
 		const price = Number(close);
 		const previous = Number(prevClose);
-		const decisionAt = `${tradeDate}T20:30:00+08:00`;
+		const decisionAt = `${tradeDate}T15:00:00+08:00`;
 		try {
 			await onSubmit({
 				assumption: { assumption_id: "paper-default-v1", reference_price_field: "close", slippage_bps: 1, version: 1 },

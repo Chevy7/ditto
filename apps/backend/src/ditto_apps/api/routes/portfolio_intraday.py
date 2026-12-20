@@ -19,6 +19,7 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
+from ditto_apps.api.query_clock import clock_daily_end_bound
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.intraday import (
     BootstrapCi95Response,
@@ -94,7 +95,11 @@ async def get_portfolio_review_intraday_tca(
     account_id = params.account_id
     start_date = params.start_date
     end_date = params.end_date
-    as_of_date = params.as_of_date
+    as_of_date = (
+        clock_daily_end_bound(params.as_of_date, params.phase)
+        if params.as_of_date is not None
+        else None
+    )
     bootstrap_iters = params.bootstrap_iters
     seed = params.seed
     try:

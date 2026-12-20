@@ -32,7 +32,6 @@ from ditto_apps.api.routes._factor_common import (
     raise_factor_validation_error,
     resolve_window_clock,
 )
-from ditto_apps.models._rate_helpers import pct_to_rate_required
 from ditto_apps.models.backtest_robustness import (
     BlockBootstrapRequest,
     BlockBootstrapResponse,
@@ -45,6 +44,7 @@ from ditto_apps.models.backtest_robustness import (
     RebalanceTimingSlotResponse,
 )
 from ditto_apps.models.common import APIResponse
+from ditto_apps.models.unit_normalization import pct_to_rate_required
 
 __all__ = ["router"]
 

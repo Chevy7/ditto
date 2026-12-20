@@ -34,7 +34,7 @@ from ditto_apps.cli.commands.setup import (
     run_setup_diagnosis,
     save_local_tushare_token,
 )
-from ditto_apps.models.paper import PaperAutoFollowBody
+from ditto_apps.models.paper import PaperAutoFollowRequest
 from ditto_data.config.data_source import DataSourceSettings
 from ditto_data.config.intraday_cache import IntradayCacheSettings
 from ditto_data.errors import SourceFetchError
@@ -263,14 +263,14 @@ def test_setup_cli_tier_matrix_probe_and_26_table_bootstrap(tmp_path: Path) -> N
 
 def test_paper_portfolio_binding_and_a3b_crud_operations(tmp_path: Path) -> None:
     """Validate StrategyPortfolio Paper binding and safe CRUD deletes/renames."""
-    # 1) PaperAutoFollowBody accepts either strategy_id or strategy_portfolio_id
-    body_port = PaperAutoFollowBody(
+    # 1) PaperAutoFollowRequest accepts either strategy_id or strategy_portfolio_id
+    body_port = PaperAutoFollowRequest(
         strategy_portfolio_id="sp-core",
         auto_follow=True,
     )
     assert body_port.strategy_portfolio_id == "sp-core"
     with pytest.raises(ValidationError, match="strategy_portfolio_id"):
-        PaperAutoFollowBody(auto_follow=True)
+        PaperAutoFollowRequest(auto_follow=True)
 
     # 2) Draft strategy delete (refuses active) + watched screener delete
     pool = SQLitePool(str(tmp_path / "ditto.sqlite"))

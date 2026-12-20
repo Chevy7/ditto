@@ -18,6 +18,7 @@ from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Query
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
+from ditto_apps.api.query_clock import clock_daily_end_bound
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.review_cockpit import (
     PortfolioRiskOverviewResponse,
@@ -56,12 +57,12 @@ async def get_portfolio_risk_overview(
     ] = False,
 ) -> APIResponse[PortfolioRiskOverviewResponse]:
     """Return concentration, SW L1/cap exposure, tail risk & active IC health."""
-    del phase
+    effective_as_of = clock_daily_end_bound(as_of_date, phase)
     try:
         view = await asyncio.to_thread(
             query.get_overview,
             account_id=account_id,
-            as_of_date=as_of_date,
+            as_of_date=effective_as_of,
             consolidated_manual=consolidated_manual,
         )
     except (AppError, ValueError) as exc:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from ditto_apps.models._rate_helpers import map_domain_payload
+from ditto_apps.models.unit_normalization import map_domain_payload
 
 __all__ = [
     "BacktestCostBreakdownResponse",

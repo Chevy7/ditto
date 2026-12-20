@@ -29,6 +29,7 @@ from ditto_apps.api.errors import (
     NotFoundError,
     UnprocessableEntityError,
 )
+from ditto_apps.api.query_clock import clock_daily_end_bound
 from ditto_apps.models.common import APIResponse, DeleteReceipt
 from ditto_apps.models.strategy_portfolios import (
     CreateStrategyPortfolioRequest,
@@ -218,12 +219,14 @@ async def get_strategy_portfolio_analytics(
     rolling_window: Annotated[int, Query(ge=2, le=120)] = 20,
 ) -> APIResponse[StrategyPortfolioAnalyticsResponse]:
     """Compute PIT-safe member weights, pairwise correlation matrix & combined NAV."""
-    del phase
+    effective_as_of = (
+        clock_daily_end_bound(as_of_date, phase) if as_of_date is not None else None
+    )
     try:
         view = await asyncio.to_thread(
             service.get_analytics,
             portfolio_id,
-            as_of_date=as_of_date,
+            as_of_date=effective_as_of,
             lookback_days=lookback_days,
             rolling_window=rolling_window,
         )
@@ -231,7 +234,7 @@ async def get_strategy_portfolio_analytics(
         _raise_portfolio_error(exc)
     return APIResponse(
         data=StrategyPortfolioAnalyticsResponse.model_validate(view),
-        read_semantics="pit_asof",
+        read_semantics="pit_asof" if as_of_date is not None else "latest_available",
     )
 
 

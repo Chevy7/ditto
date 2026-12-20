@@ -19,8 +19,8 @@ from pydantic import (
 )
 
 from ditto_apps.models._date_helpers import DateField
-from ditto_apps.models._rate_helpers import map_domain_payload
 from ditto_apps.models.backtest_dual_speed import TearsheetAnalyticsResponse
+from ditto_apps.models.unit_normalization import map_domain_payload
 
 # Local defaults avoid repeated literal magic numbers.
 # Commission defaults mirror ditto_kernel.trading constants.
@@ -110,7 +110,9 @@ class RunResponse(BaseModel):
     completed_at: str = Field(default="", description="完成时间 (ISO 8601)")
     error_message: str = Field(default="", description="错误信息")
     parent_run_id: str = Field(default="", description="父运行 ID (重试场景)")
-    benchmark_return: float | None = Field(default=None, description="基准收益率 (%)")
+    benchmark_return: float | None = Field(
+        default=None, description="基准收益率 (0..1 小数)"
+    )
     progress_pct: float = Field(default=0.0, description="运行进度百分比")
     current_step: str = Field(default="", description="当前步骤描述")
     completed_days: int = Field(default=0, description="已完成交易日数")
@@ -209,7 +211,9 @@ class BenchmarkNavResponse(BaseModel):
     run_id: str = Field(description="运行 ID")
     dates: list[str] = Field(default_factory=list, description="日期序列 (YYYY-MM-DD)")
     navs: list[float] = Field(default_factory=list, description="净值序列")
-    benchmark_return: float | None = Field(default=None, description="基准收益率(%)")
+    benchmark_return: float | None = Field(
+        default=None, description="基准收益率 (0..1 小数)"
+    )
 
     model_config = ConfigDict(strict=True, extra="ignore")
 

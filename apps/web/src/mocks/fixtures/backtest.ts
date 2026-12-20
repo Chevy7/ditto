@@ -18,7 +18,7 @@ export const mockBacktestRuns: RunResponse[] = [
 		completed_at: "2026-08-28T09:14:00Z",
 		error_message: "",
 		parent_run_id: "",
-		benchmark_return: 7.4,
+		benchmark_return: 0.074,
 		progress_pct: 100,
 		current_step: "completed",
 		completed_days: 244,
@@ -119,7 +119,7 @@ export const mockBacktestBenchmark = {
 	run_id: "bt-001",
 	dates: mockBacktestNav.map((point) => point.trade_date),
 	navs: [1, 1.007, 1.022, 1.018, 1.046, 1.061, 1.074],
-	benchmark_return: 7.4,
+	benchmark_return: 0.074,
 } satisfies BenchmarkNavResponse;
 
 export const mockBacktestTrades = [

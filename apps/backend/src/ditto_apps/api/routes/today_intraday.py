@@ -12,6 +12,7 @@ from ditto_application.queries.intraday import LivePulseQueryService
 from ditto_kernel.query_clock import QueryPhase
 from fastapi import APIRouter, Query
 
+from ditto_apps.api.query_clock import clock_daily_end_bound
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.intraday import LivePulseResponse
 
@@ -33,11 +34,13 @@ async def get_today_live_pulse(
     phase: Annotated[QueryPhase, Query()] = "POST_CLOSE",
 ) -> APIResponse[LivePulseResponse]:
     """Return live market breadth during session; zero-network short-circuit else."""
-    del phase
+    effective_as_of = (
+        clock_daily_end_bound(as_of_date, phase) if as_of_date is not None else None
+    )
     view = await asyncio.to_thread(
         service.get_live_pulse,
         clock_mode=clock_mode,
-        as_of_date=as_of_date,
+        as_of_date=effective_as_of,
     )
     return APIResponse(
         read_semantics="pit_asof" if clock_mode == "historical" else "latest_available",

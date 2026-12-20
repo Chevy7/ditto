@@ -19,7 +19,7 @@ from ditto_kernel.instrument import AssetClass
 from ditto_kernel.query_clock import QueryPhase
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ditto_apps.models._rate_helpers import map_domain_payload
+from ditto_apps.models.unit_normalization import map_domain_payload
 
 
 class InstrumentQuery(BaseModel):

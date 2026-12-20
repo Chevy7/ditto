@@ -40,7 +40,7 @@ describe("Stage N4 Backtest Robustness 3-Pack (Rebalance Luck, Cost Sensitivity 
 						completed_at: "2026-10-01T09:05:00Z",
 						error_message: "",
 						parent_run_id: "",
-						benchmark_return: 8.2,
+						benchmark_return: 0.082,
 						progress_pct: 100,
 						current_step: "completed",
 						completed_days: 244,

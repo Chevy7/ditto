@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: de668d9c48992c4a36f30221a83be1a9f34f16a67dc670cfe6ee6899d0e94b55
+ * Schema SHA-256: 2af215a33299f3d1be21e06062ba6058849b2df816d5fe1929abc974a9e02c0f
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -7654,7 +7654,7 @@ export interface components {
         BenchmarkNavResponse: {
             /**
              * Benchmark Return
-             * @description 基准收益率(%)
+             * @description 基准收益率 (0..1 小数)
              */
             benchmark_return?: number | null;
             /**
@@ -16538,7 +16538,7 @@ export interface components {
             observed_at: string;
             /**
              * Pledge Ratio
-             * @description 质押比例按百分数返回
+             * @description 质押比例 (0..1 小数)
              */
             pledge_ratio: number;
             /**
@@ -18337,7 +18337,7 @@ export interface components {
         RunResponse: {
             /**
              * Benchmark Return
-             * @description 基准收益率 (%)
+             * @description 基准收益率 (0..1 小数)
              */
             benchmark_return?: number | null;
             /**
@@ -30730,6 +30730,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                "Idempotency-Key"?: string | null;
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
                 "X-Ditto-API-Contract-Version"?: "v1";
             };

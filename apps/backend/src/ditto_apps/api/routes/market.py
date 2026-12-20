@@ -331,9 +331,18 @@ async def get_instrument_indicator_series(
     indicators = params.indicators
     as_of_date = params.as_of_date
     phase = params.phase
-    resolved_windows = (
-        list(ma_windows) if ma_windows is not None else list(_DEFAULT_MA_WINDOWS)
-    )
+    if start_date is not None and end_date is not None and start_date > end_date:
+        raise UnprocessableEntityError(
+            "start_date must not exceed end_date",
+            error_code="INDICATOR_SERIES_INVALID",
+        )
+    resolved_indicators = list(indicators) if indicators is not None else []
+    if ma_windows is not None:
+        resolved_windows = list(ma_windows)
+    elif indicators is None or "ma" in resolved_indicators:
+        resolved_windows = list(_DEFAULT_MA_WINDOWS)
+    else:
+        resolved_windows = []
     if len(resolved_windows) > _MAX_MA_WINDOW_COUNT or any(
         w < 1 or w > _MAX_MA_WINDOW_LENGTH for w in resolved_windows
     ):
@@ -341,7 +350,6 @@ async def get_instrument_indicator_series(
             "ma_windows must contain at most 16 integers in [1, 500]",
             error_code="INDICATOR_SERIES_INVALID",
         )
-    resolved_indicators = list(indicators) if indicators is not None else []
     effective_end = (
         clock_daily_end_bound(as_of_date, phase, end_date)
         if as_of_date is not None
@@ -399,6 +407,11 @@ async def get_instrument_etf_nav(
     phase: Annotated[QueryPhase, Query(description="日内时相")] = "POST_CLOSE",
 ) -> APIResponse[EtfNavResponse]:
     """查询同一标准发布的最新可见 ETF 单位净值和实际覆盖范围。"""
+    if start_date is not None and end_date is not None and start_date > end_date:
+        raise UnprocessableEntityError(
+            "start_date must not exceed end_date",
+            error_code="ETF_NAV_INVALID",
+        )
     effective_end = end_date
     clock_cutoff: datetime | None = None
     has_clock = as_of_date is not None

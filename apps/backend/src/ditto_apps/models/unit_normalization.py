@@ -1,8 +1,8 @@
-"""Pure AIP-140 rate/ratio unit conversion and domain-boundary mapping helpers."""
+"""Pure AIP-140 rate/ratio unit conversion and domain-boundary payload normalization."""
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import fields as dc_fields
 from dataclasses import is_dataclass
 from decimal import Decimal
@@ -57,24 +57,14 @@ def _extract_mapping(data: object) -> dict[str, object] | None:
     return None
 
 
-def _apply_renames(payload: dict[str, object], renames: Mapping[str, str]) -> None:
-    for old_key, new_key in renames.items():
-        if new_key not in payload and old_key in payload:
-            payload[new_key] = payload.pop(old_key)
-        elif old_key in payload and old_key != new_key:
-            payload.pop(old_key, None)
+def _identity(raw: object) -> object:
+    return raw
 
 
-def _apply_pct_to_rate(payload: dict[str, object], fields: Mapping[str, str]) -> None:
-    for old_key, new_key in fields.items():
-        if new_key not in payload and old_key in payload:
-            raw = payload.pop(old_key)
-            if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-                payload[new_key] = round(float(raw) / 100.0, 8)
-            else:
-                payload[new_key] = raw
-        elif old_key in payload and old_key != new_key:
-            payload.pop(old_key, None)
+def _convert_float_pct(raw: object) -> object:
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return round(float(raw) / 100.0, 8)
+    return raw
 
 
 def _convert_decimal_pct(raw: object) -> object:
@@ -87,12 +77,14 @@ def _convert_decimal_pct(raw: object) -> object:
     return raw
 
 
-def _apply_decimal_pct_to_rate(
-    payload: dict[str, object], fields: Mapping[str, str]
+def _apply_field_map(
+    payload: dict[str, object],
+    mapping: Mapping[str, str],
+    transform: Callable[[object], object],
 ) -> None:
-    for old_key, new_key in fields.items():
+    for old_key, new_key in mapping.items():
         if new_key not in payload and old_key in payload:
-            payload[new_key] = _convert_decimal_pct(payload.pop(old_key))
+            payload[new_key] = transform(payload.pop(old_key))
         elif old_key in payload and old_key != new_key:
             payload.pop(old_key, None)
 
@@ -120,21 +112,20 @@ def map_domain_payload(
     drop_keys: Collection[str] = (),
 ) -> object:
     """
-    Map legacy domain object/dict attributes to canonical AIP-140 wire fields.
+    Normalize a domain dataclass/object/dict into HTTP DTO field names and units.
 
-    Only applies conversion when the target canonical field is absent and the
-    legacy source key is present, so direct construction with canonical fields
-    never double-scales.
+    Applies key renames, 0..100 -> 0..1 float/Decimal rate conversions, Decimal
+    coercion, and legacy key removal without mutating the source object.
     """
     payload = _extract_mapping(data)
     if payload is None:
         return data
     if renames:
-        _apply_renames(payload, renames)
+        _apply_field_map(payload, renames, _identity)
     if pct_to_rate_fields:
-        _apply_pct_to_rate(payload, pct_to_rate_fields)
+        _apply_field_map(payload, pct_to_rate_fields, _convert_float_pct)
     if decimal_pct_to_rate_fields:
-        _apply_decimal_pct_to_rate(payload, decimal_pct_to_rate_fields)
+        _apply_field_map(payload, decimal_pct_to_rate_fields, _convert_decimal_pct)
     if decimal_fields:
         _apply_decimals(payload, decimal_fields)
     for key in drop_keys:

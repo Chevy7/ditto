@@ -28,7 +28,6 @@ from ditto_apps.api.errors import (
     NotFoundError,
     UnprocessableEntityError,
 )
-from ditto_apps.models._rate_helpers import pct_to_rate_required
 from ditto_apps.models.blind_replay import (
     BlindReplayBarResponse,
     BlindReplayLockedDecisionResponse,
@@ -42,6 +41,7 @@ from ditto_apps.models.blind_replay import (
     StepBlindReplayRequest,
 )
 from ditto_apps.models.common import APIResponse
+from ditto_apps.models.unit_normalization import pct_to_rate_required
 
 __all__ = ["router"]
 

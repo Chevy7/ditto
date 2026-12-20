@@ -95,7 +95,12 @@ export async function fetchPaperAccountHistory(
 				end_date: identity.end_date,
 				ledger_event_count: identity.ledger_event_count,
 				ledger_hash: identity.ledger_hash,
-				...(identity.phase ? { phase: identity.phase } : {}),
+				...(identity.as_of_date || identity.phase
+					? {
+							as_of_date: identity.as_of_date ?? identity.end_date,
+							...(identity.phase ? { phase: identity.phase } : {}),
+						}
+					: {}),
 				...(hasExplicitVersions
 					? {
 							data_version_ids: [...identity.data_version_ids],

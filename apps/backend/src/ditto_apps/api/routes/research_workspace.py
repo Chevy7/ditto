@@ -32,7 +32,6 @@ from fastapi import APIRouter, Path, Query, status
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.api.routes._factor_common import raise_factor_validation_error
-from ditto_apps.models._rate_helpers import pct_to_rate, pct_to_rate_required
 from ditto_apps.models.common import APIResponse, DeleteReceipt
 from ditto_apps.models.research_workspace import (
     ConcentrationAblationCurvePointResponse,
@@ -57,6 +56,7 @@ from ditto_apps.models.research_workspace import (
     UpdatePrivateNoteRequest,
     UpdateStudyDraftRequest,
 )
+from ditto_apps.models.unit_normalization import pct_to_rate, pct_to_rate_required
 
 __all__ = ["router"]
 

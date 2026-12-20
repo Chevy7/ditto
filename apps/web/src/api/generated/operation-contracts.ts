@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: de668d9c48992c4a36f30221a83be1a9f34f16a67dc670cfe6ee6899d0e94b55
+ * Schema SHA-256: 2af215a33299f3d1be21e06062ba6058849b2df816d5fe1929abc974a9e02c0f
  * Generator: ditto-operation-response-contracts 5
  */
 
@@ -2907,7 +2907,7 @@ export const operationRequestContracts = {
   },
   "post /api/v1/portfolio/accounts/{account_id}/import-csv": {
     parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
+      "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
       "path": ["account_id"],
     },
   },

@@ -18,7 +18,7 @@ from fastapi import APIRouter, Path, Query
 from pydantic import BaseModel, Field
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
-from ditto_apps.models._rate_helpers import pct_to_rate
+from ditto_apps.api.query_clock import clock_daily_end_bound
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.intraday import (
     DepthLevelResponse,
@@ -42,6 +42,7 @@ from ditto_apps.models.intraday import (
     VwapBandPointResponse,
     WyckoffVolumeEventResponse,
 )
+from ditto_apps.models.unit_normalization import pct_to_rate
 
 __all__ = ["instruments_router", "router"]
 
@@ -137,7 +138,11 @@ async def get_instrument_intraday_bars(
     """Read resampled 5m/15m/30m/60m/120m bars with historical truncation & overlays."""
     period = params.period
     adjustment = params.adjustment
-    as_of_date = params.as_of_date
+    as_of_date = (
+        clock_daily_end_bound(params.as_of_date, params.phase)
+        if params.as_of_date is not None
+        else None
+    )
     clock_mode = params.clock_mode
     lookback_days = params.lookback_days
     overlays = params.overlays
@@ -296,14 +301,16 @@ async def get_instrument_intraday_volume_profile(
     phase: Annotated[QueryPhase, Query()] = "POST_CLOSE",
 ) -> APIResponse[IntradayVolumeProfileResponse]:
     """Compute single-day real-tick 32-bin 70% VPOC/VAH/VAL and exact tick VWAP."""
-    del phase
+    effective_as_of = (
+        clock_daily_end_bound(as_of_date, phase) if as_of_date is not None else None
+    )
     try:
         view = await asyncio.to_thread(
             service.get_volume_profile,
             instrument_id=instrument_id,
             trade_date=trade_date,
             num_bins=num_bins,
-            as_of_date=as_of_date,
+            as_of_date=effective_as_of,
         )
     except AppQueryError as exc:
         _raise_intraday_error(exc)
@@ -429,7 +436,9 @@ async def post_market_live_microstructure(
                             open_price=item.auction_summary.open_price,
                             open_volume_shares=item.auction_summary.open_volume_shares,
                             open_amount_cny=item.auction_summary.open_amount_cny,
-                            open_change_rate=item.auction_summary.open_change_pct,
+                            open_change_rate=pct_to_rate(
+                                item.auction_summary.open_change_pct
+                            ),
                             scale_normalized=item.auction_summary.scale_normalized,
                             frozen=item.auction_summary.frozen,
                         )

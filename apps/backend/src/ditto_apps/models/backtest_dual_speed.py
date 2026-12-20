@@ -7,12 +7,12 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ditto_apps.models._rate_helpers import map_domain_payload, pct_to_rate
 from ditto_apps.models.factor_lab import (
     AssetClassParam,
     FactorMaskConfigRequest,
     FactorPreprocessConfigRequest,
 )
+from ditto_apps.models.unit_normalization import map_domain_payload, pct_to_rate
 
 __all__ = [
     "CapacityCurvePointResponse",
