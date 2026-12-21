@@ -60,9 +60,9 @@ function useMarketObservationDates() {
 	});
 }
 
-/** Cross-feature composition for the Markets v2 three-view overview. */
+/** Cross-feature composition for the Markets V15 overview and detail perspectives. */
 export function MarketsPage({
-	view = "macro",
+	view = "overview",
 	onViewChange,
 }: {
 	readonly view?: MarketsViewMode;

@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { InstrumentAutocomplete, type InstrumentAutocompleteOption } from "@/components/data";
 import { Button } from "@/components/ui/button";
+import { DittoDateInput } from "@/components/ui/ditto-date-input";
+import { DittoIcon } from "@/components/ui/ditto-icon";
+import { describeApiError } from "@/lib/api-error-text";
 import { instrumentFallbackLabels } from "@/lib/instrument-label";
 import {
 	type AccountPositionSnapshot,
@@ -284,6 +287,15 @@ function Field({
 	readonly hint?: string | undefined;
 	readonly onChange: (value: string) => void;
 }) {
+	if (type === "date") {
+		return (
+			<div className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+				<span>{label}</span>
+				<DittoDateInput ariaLabel={label} value={value} onChange={onChange} className="w-full" />
+				{hint && <span className="text-xs text-(--color-foreground-secondary)">{hint}</span>}
+			</div>
+		);
+	}
 	return (
 		<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
 			{label}
@@ -291,7 +303,7 @@ function Field({
 				aria-label={label}
 				className={INPUT_CLASS}
 				inputMode={type === "number" ? "decimal" : undefined}
-				type={type === "number" ? "text" : type}
+				type="text"
 				value={value}
 				onChange={(event) => onChange(event.currentTarget.value)}
 			/>
@@ -493,7 +505,7 @@ export function ManualAccountEventComposer({
 			}));
 			setDraftKey(idempotencyKey(keyPrefix));
 		} catch (err) {
-			setUploadError(err instanceof Error ? err.message : String(err));
+			setUploadError(describeApiError(err));
 		} finally {
 			setUploading(false);
 		}
@@ -616,8 +628,8 @@ export function ManualAccountEventComposer({
 					</div>
 				)}
 			</header>
-			{/* Quick 6-Field Primary Entry Grid */}
-			<div data-testid="manual-composer-quick-fields" className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-6">
+			{/* Quick 6-Field Primary Entry Grid (sized cleanly for 348px right rail) */}
+			<div data-testid="manual-composer-quick-fields" className="grid grid-cols-2 gap-2.5 p-3">
 				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
 					事件类型
 					<select
@@ -633,16 +645,18 @@ export function ManualAccountEventComposer({
 						))}
 					</select>
 				</label>
-				<InstrumentAutocomplete
-					label="标的（代码 / 中文名 / 拼音）"
-					options={instrumentOptions}
-					value={form.instrument}
-					isLoading={isSearchingInstruments}
-					onQueryChange={onInstrumentSearchChange}
-					onSelect={(opt) => change("instrument", opt)}
-					testId="manual-composer-instrument-autocomplete"
-				/>
 				<Field label="交易日期" type="date" value={form.tradeDate} onChange={(value) => change("tradeDate", value)} />
+				<div className="col-span-2">
+					<InstrumentAutocomplete
+						label="标的（代码 / 中文名 / 拼音）"
+						options={instrumentOptions}
+						value={form.instrument}
+						isLoading={isSearchingInstruments}
+						onQueryChange={onInstrumentSearchChange}
+						onSelect={(opt) => change("instrument", opt)}
+						testId="manual-composer-instrument-autocomplete"
+					/>
+				</div>
 				{form.eventType === "opening_cash" ||
 				form.eventType === "deposit" ||
 				form.eventType === "withdrawal" ||
@@ -703,8 +717,9 @@ export function ManualAccountEventComposer({
 					onClick={() => setAdvancedOpen((prev) => !prev)}
 					className="inline-flex items-center gap-2 text-xs font-medium text-(--text-secondary) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 				>
-					<span>
-						{advancedOpen ? "▾ 收起高级字段" : "▸ 展开高级字段（1R 风险 · 结算 · 税费 · 凭证 · 标签 · 轻快照）"}
+					<span className="inline-flex items-center gap-1.5">
+						<DittoIcon name={advancedOpen ? "caret-down" : "caret-right"} size={12} />
+						{advancedOpen ? "收起高级字段" : "展开高级字段（1R 风险 · 结算 · 税费 · 凭证 · 标签 · 轻快照）"}
 					</span>
 					{(form.tags.length > 0 || form.attachmentRefs.length > 0 || form.plannedStop || form.executedAt) && (
 						<span className="rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-xs text-(--brand-accent-stamp-fg)">
@@ -714,10 +729,7 @@ export function ManualAccountEventComposer({
 				</button>
 
 				{advancedOpen && (
-					<div
-						data-testid="manual-composer-advanced-drawer"
-						className="mt-3 grid gap-3 pb-2 sm:grid-cols-2 xl:grid-cols-4"
-					>
+					<div data-testid="manual-composer-advanced-drawer" className="mt-3 grid grid-cols-2 gap-2.5 pb-2">
 						<Field
 							label="结算日期"
 							type="date"
@@ -795,7 +807,7 @@ export function ManualAccountEventComposer({
 						)}
 
 						{/* PA / ICT / Wyckoff / Discipline tags */}
-						<div className="space-y-1.5 sm:col-span-2 xl:col-span-4">
+						<div className="col-span-2 space-y-1.5">
 							<span className="block text-xs text-(--color-foreground-secondary)">PA / ICT / 威科夫结构与纪律标签</span>
 							<div className="flex flex-wrap items-center gap-1.5">
 								{PRESET_TAGS.map((tag) => {
@@ -855,7 +867,7 @@ export function ManualAccountEventComposer({
 						</div>
 
 						{/* 1-3 Local light snapshots / Markdown notes (zero SQLite Blob) */}
-						<div className="space-y-1.5 sm:col-span-2 xl:col-span-4">
+						<div className="col-span-2 space-y-1.5">
 							<div className="flex flex-wrap items-center justify-between gap-2 text-xs">
 								<span className="text-(--color-foreground-secondary)">
 									本地盘面轻快照 / Markdown 笔记（{form.attachmentRefs.length}/{MAX_ATTACHMENTS} · ≤5MB ·

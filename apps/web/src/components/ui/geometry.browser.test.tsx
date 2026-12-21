@@ -1,6 +1,9 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { DittoTable, type DittoTableColumn, FatTailHistogram } from "@/components/data";
+import { DittoTable, type DittoTableColumn, FatTailHistogram, PriceRuler } from "@/components/data";
+import { CapacityDecayChart } from "@/components/data/vis-primitives/capacity-decay-chart";
+import { DittoCheckbox } from "./ditto-checkbox";
+import { DittoDateInput } from "./ditto-date-input";
 import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 import "@/styles/globals.css";
 
@@ -73,5 +76,86 @@ describe("V15 real browser geometry (Chromium)", () => {
 		expect(rect.height).toBeGreaterThan(2);
 		fireEvent.click(bar);
 		expect(screen.getByTestId("fat-tail-histogram-readout")).toBeTruthy();
+	});
+
+	it("renders PriceRuler and CapacityDecayChart with real non-zero Chromium geometry", () => {
+		render(
+			<div style={{ width: "420px" }} className="space-y-4">
+				<PriceRuler stopPrice={1480} entryPrice={1560} spotPrice={1610} targetPrice={1740} />
+				<CapacityDecayChart
+					points={[
+						{
+							capitalCny: 500_000,
+							annualReturnPct: 24,
+							sharpe: 1.9,
+							maxDrawdownPct: -8,
+							costDragPct: 0.4,
+							advCappedOrders: 0,
+						},
+						{
+							capitalCny: 2_000_000,
+							annualReturnPct: 21,
+							sharpe: 1.65,
+							maxDrawdownPct: -9,
+							costDragPct: 0.9,
+							advCappedOrders: 1,
+						},
+						{
+							capitalCny: 10_000_000,
+							annualReturnPct: 14,
+							sharpe: 1.15,
+							maxDrawdownPct: -12,
+							costDragPct: 2.4,
+							advCappedOrders: 4,
+						},
+					]}
+				/>
+			</div>,
+		);
+		const ruler = screen.getByRole("img", { name: /价位标尺/ });
+		expect(ruler.getBoundingClientRect().width).toBeGreaterThanOrEqual(180);
+		expect(ruler.getBoundingClientRect().height).toBeGreaterThanOrEqual(16);
+
+		const capChart = screen.getByTestId("capacity-decay-chart");
+		expect(capChart.getBoundingClientRect().width).toBeGreaterThan(200);
+		expect(capChart.getBoundingClientRect().height).toBeGreaterThan(100);
+	});
+
+	it("renders DittoDateInput and DittoCheckbox with deterministic non-native controls", () => {
+		let checked = false;
+		let dateVal = "2026-10-15";
+		render(
+			<div className="flex items-center gap-3 p-2">
+				<DittoCheckbox
+					ariaLabel="测试复选框"
+					testId="browser-geom-checkbox"
+					checked={checked}
+					onCheckedChange={(next) => {
+						checked = next;
+					}}
+					label="勾选"
+				/>
+				<DittoDateInput
+					ariaLabel="测试日期"
+					testId="browser-geom-date"
+					value={dateVal}
+					onChange={(next) => {
+						dateVal = next;
+					}}
+				/>
+			</div>,
+		);
+		const cb = screen.getByTestId("browser-geom-checkbox");
+		expect(cb.tagName).not.toBe("INPUT");
+		expect(cb.getBoundingClientRect().width).toBeGreaterThanOrEqual(12);
+		fireEvent.click(cb);
+		expect(checked).toBe(true);
+
+		const dateInput = screen.getByTestId("browser-geom-date") as HTMLInputElement;
+		expect(dateInput.type).toBe("text");
+		expect(dateInput.value).toBe("2026-10-15");
+		expect(dateInput.getBoundingClientRect().height).toBeGreaterThanOrEqual(14);
+		const dateWrapper = dateInput.closest('[data-slot="ditto-date-input"]') ?? dateInput.parentElement!;
+		expect(dateWrapper.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
 	});
 });

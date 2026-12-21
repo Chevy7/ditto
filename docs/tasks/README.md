@@ -2,28 +2,32 @@
 
 仓内轻量任务规格与执行队列唯一入口（规则见 [任务记录约定](../agents/issue-tracker.md)，状态标签见 [triage-labels.md](../agents/triage-labels.md)，横向设计标准见 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)）。
 
-- **当前队列收敛状态**：全仓共 **4 张活跃 `ready-for-agent` 票据**（`local-212..215` 数据湖三批加固、Phase G1–G3 `local-217` / `local-218` / `local-219` 前置底座与前端 Stage S2 `local-202` 均已完成实现并核销退出工作树；当前并行无阻塞的最高优先级票为 16 年全史回补单页优先加固票 [local-220](tickets/local-220.md)、前端主线 Frontier [local-203](tickets/local-203.md) 与后端多资产主线 Frontier [local-204](tickets/local-204.md)；`0` 张 `backlog`、`0` 张 `needs-triage`）。
+- **当前队列收敛状态**：全仓共 **3 张活跃 `ready-for-agent` 票据**（`local-212..215` 数据湖三批加固、Phase G1–G3 `local-217` / `local-218` / `local-219` 前置底座与前端 Stage S2 `local-202` / Stage S3 `local-203` 均已完成实现并核销退出工作树；当前并行无阻塞的最高优先级票为 16 年全史回补单页优先加固票 [local-220](tickets/local-220.md) 与后端多资产主线 Frontier [local-204](tickets/local-204.md)；`0` 张 `backlog`、`0` 张 `needs-triage`）。
 - **编号水位**：历史与现行编号已使用至 `local-220`；新建票面从 **`local-221`** 起递增，禁止复用已退役编号。
 - **历史票据回溯基线**：2026-12-19 全仓大清洗与架构/契约治理定稿（完成并关闭 `local-210`）已将全部已合入主干、已被 ADR 0021–0024 取代、已并入主线规格或按 `wontfix` 关闭的 208 份历史票据（原 `docs/evidence/734-local-handoff/`）退出当前工作树，历史原文可通过 `git show 782f3a22c:docs/evidence/734-local-handoff/local-tickets/local-<NNN>.md` 精确查阅。
 
 ---
 
-## 一、当前活跃主线（Phase G4 · Stage S3–S5 + 16 年全史回补加固）：V15 空间建筑重构、29 表多资产 SOTA 与个人实盘信任闭环（4 票）
+## 一、当前活跃主线（Phase G4 · Stage S4–S5 + 16 年全史回补加固）：29 表多资产 SOTA 与个人实盘信任闭环（3 票）
 
-总纲见 [V15 视觉工艺重构与量化 SOTA 终局收口蓝图](../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)（Stage S1 `local-201` 已于 PR #69 收官；Phase G1–G3 前置底座 `local-217` / `local-218` / `local-219` 已全部合入并完成本机 `61014ba2c` 实盘升级签收核销；Stage S2 `local-202` 已完成前端四大底座、FSD `src/entities/` 与 6 大高频工作台 V15 重构核销）。现 **16 年全史回补单页优先加固（[local-220](tickets/local-220.md)）**、**`Stage S3`（前端主线）** 与 **`Stage S4`（后端多资产主线）** 均已解锁，可并行或依序推进，最终汇合于 `Stage S5` 收官并打 `v0.1.0` Tag：
+总纲见 [V15 视觉工艺重构与量化 SOTA 终局收口蓝图](../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)（Stage S1 `local-201` 已于 PR #69 收官；Phase G1–G3 前置底座 `local-217` / `local-218` / `local-219` 已全部合入并完成本机 `61014ba2c` 实盘升级签收核销；前端 Stage S2 `local-202` 与 Stage S3 `local-203` 均已完成全 17 路由 V15 工艺重构、单源清单与真实像素门禁核销）。现 **16 年全史回补单页优先加固（[local-220](tickets/local-220.md)）** 与 **`Stage S4`（后端多资产主线）** 均已解锁，完成后汇合于 `Stage S5` 收官并打 `v0.1.0` Tag：
 
 | 票号 | 标题 | 标签 / 当前状态 | 依赖与排期说明 |
 | --- | --- | --- | --- |
 | [local-220](tickets/local-220.md) | **数据湖 16 年全史回补加固**：长区间「单页优先」切片（`forecast_vip`/`express_vip`/`fina_audit_vip`/`stk_holdernumber` 15 股批量/`stk_holdertrade`/`repurchase`/`share_float` 单页二分）、`offset`/超时自动二分、`namechange` 缓存与 CLI `rate_limit_profile` 透传 | `ready-for-agent` · **实机回补阻塞修复（无阻塞）** | 直接解锁 `2010–2026` 剩余 18 张表标准 CLI `paid` 档断点续跑 |
-| [local-203](tickets/local-203.md) | **Stage S3**：V15 其余 11 页全覆盖收口、`ChartCockpit` 5.3+ 升级、冲刺测试正名与全 17 路由视觉像素门禁（`S3A → S3B → S3C`，含 `local-206` B7/B9 与 `local-202` 移交收口项） | `ready-for-agent` · **前端 Frontier（已解锁）** | 前置 `local-202` Stage S2 已合入核销 |
 | [local-204](tickets/local-204.md) | **Stage S4**：真多资产（`cb_bars_daily` + `rate_exchange_repo_daily` 29 表）、LEAN 五段式 `StrategyDecisionCore`、Beancount/PP 式 `PositionLot` 批次账与交割单行指纹去重及批量冷启动（`S4A → S4B → S4C`，含 `local-150`/`155`） | `ready-for-agent` · **后端 Frontier（已解锁）** | 前置 `local-218`、`local-219` 均已合入签收核销 |
-| [local-216](tickets/local-216.md) | **Stage S5**：个人实盘决策信任闭环 — 分层数据可信度胶囊、`Manual`/`Paper` 派息与 `财税〔2015〕101号` FIFO 红利税、TWR+XIRR 双收益与 7 项资金守恒（含 `local-206` B2 原始价回撤重放）、`09:20` 竞价复核、整手诊断与代际重算 Diff | `ready-for-agent` · 终局收官票 | Blocked by [local-203](tickets/local-203.md)、[local-204](tickets/local-204.md) |
+| [local-216](tickets/local-216.md) | **Stage S5**：个人实盘决策信任闭环 — 分层数据可信度胶囊、`Manual`/`Paper` 派息与 `财税〔2015〕101号` FIFO 红利税、TWR+XIRR 双收益与 7 项资金守恒（含 `local-206` B2 原始价回撤重放）、`09:20` 竞价复核、整手诊断与代际重算 Diff | `ready-for-agent` · 终局收官票 | 前置 `local-203` 已完成核销；当前仅 Blocked by [local-204](tickets/local-204.md) |
 
 ---
 
 ## 二、已完结核销与候选池并入裁决留档
 
 2026-12-19 大清洗、Phase G1–G3 及 Stage S2 复核出的已完结批次与独立微修复均已按维护者裁决核销或吸收进主线规格，不再保留碎片跟进票：
+
+- **`local-203`（Stage S3：V15 其余 11 页全覆盖收口、`ChartCockpit` 5.3+ 升级、冲刺测试正名与全 17 路由视觉像素门禁 `S3A → S3B → S3C`，含 `local-206` `B7/B9` 与 `local-202` 移交收口项，已实现合入并核销）**：
+  - `S3A` 完成 `/markets` 三段极细线概览、`/markets/watchlist` 340px `PriceRuler` 右侧检查器与抽屉式添加、`/markets/calendar` 62/38 分屏与抽屉式新建事件、`/instruments/$id` 双行 `<=80px` 紧凑工具栏与 `ChartCockpit` 5.3+ 升级（`comparisonSeries` 对比叠加、画线持久化、`◇` 1R 图上拖拽、休市时段隔线、2.5% 涨跌停线、锚点 `Δ` 与 `1+2` 多图联排）。
+  - `S3B` 完成 OpenAPI/后端契约扩展（`SimulatedHoldingsRiskResponse.daily_return_rates` 与 `RunResponse` 8 项可选摘要字段并修正 `AlphaStatistics` 百分数点 → AIP-140 `0..1` 比率折算）、`/research/backtests` 全中文 62/38 工作台与 `d3-scale` `CapacityDecayChart`、`/portfolio/accounts` 全出血 V15 分屏 + `34px` 主数字 + 自动落位非空账户 + 抽屉式对账/导入、`/research/strategies` 与 Studio 深拆以及 V15 五域子导航对齐。
+  - `S3C` 完成 `/system` 单屏 58/42（4 波次日频时间轴、3-SQLite 容量、调度/热备/冷启动、二级标签页）与 `/system/settings` 50/50 实时预览重构；收口 Stage S2 移交项（`FatTailHistogram` 接入后端真实 `daily_return_rates`、`queryOptions` 工厂化、`ExecutionAlphaWaterfall` `d3-scale` 化）、`local-206` `B7`（全站 `describeApiError` 中文兜底）与 `B9`（唯一权威 17 路由清单 `apps/web/src/config/route-manifest.json`）；全部 27 份冲刺代号测试/mock 文件语义正名并在 `frontend_gates.mjs` 永久封禁回归；清除可见原生日期/复选框控件并校准 Mist `--amber-500` 达成全站 WCAG 2.2 AA；扩展 Chromium `geometry.browser.test.tsx` 与 `v15-visual-craft.spec.ts` 覆盖全 17 路由 × Mist/Carbon 真像素巡检（0 嵌套圆角卡、0 横向溢出、0 原生日期/复选框、0 `>=400` HTTP、0 Axe 严重/高危违规、`/system <= 1.25×` 单屏高度）并刷新 `DESIGN.md` / `PRODUCT.md`。原票核销退出工作树（原文留存于 Git 历史）。
 
 - **`local-202`（Stage S2：V15 空间建筑与排印大重构 — 前端四大底座换装、FSD `src/entities/`、去 `v2`/`v3` 化与 6 大高频核心工作台 `S2A/S2B/S2C`，含 `local-206` `B8/B10/B11`，已实现合入并核销）**：
   - `S2A` 完成 `@base-ui/react`（12 原语含 `DittoCheckbox`/`DittoDateInput`/`QuantNumberField`/`SegmentedControl`/`Combobox`/`Popover`/`Menu`/`Tooltip`）、`@phosphor-icons/react` 受控 `<DittoIcon />` + 12 枚量化专有 SVG、`d3-scale/shape/array/hierarchy` 几何微内核、`@tanstack/react-table` v9 + `@tanstack/react-virtual` v3 动态测高与 4 大微原语、FSD `src/entities/{instrument,account,query-clock}` 迁出 `src/api/` 业务模块并去 `-v2`/`-v3` 化、V15 `.ditto-figure`（`34px`）/`.ditto-verdict` 光学排印与 Carbon 3 档中性层次校准、`WorkspaceSplitLayout`/`HairlineBand`/`AlertRibbon`、全局历史时点 `2px` 琥珀框线、`quant-decimal.ts` 定点算术、Vitest `browser-ui` Chromium 真实几何单测及 `local-206` `B8`/`B10`/`B11` 收口。
@@ -46,7 +50,7 @@
 - **`local-206`（`local-201` 评审残余 10 个 B 项，已拆分并入 + 关闭）**：
   - `B3`（`wave2_signal_automation.py` 回撤行情查询异常静默吞错）→ 并入 `local-214` `D2` / `T2.2`（已实现并核销）；
   - `B8`（三份末端标签防碰撞求解器合一）、`B10`（`useInstrumentSearchOptions` 种子 ID 主表名称解析）、`B11`（顶栏健康胶囊 `dataUpdatedAt` 与标的页身份陈旧提示）→ 并入 `local-202` `S2A`（已实现并核销）；
-  - `B7`（全站剩余 ~30 处 `error.message` 统一接入 `describeApiError` 中文兜底）、`B9`（三份 17 路由清单单源化）→ 并入 [local-203](tickets/local-203.md) `S3C`；
+  - `B7`（全站剩余 ~30 处 `error.message` 统一接入 `describeApiError` 中文兜底）、`B9`（三份 17 路由清单单源化）→ 并入 `local-203` `S3C`（已实现并核销）；
   - `B2`（`Paper` 自动入账公司行为并将策略回撤扫描切回未复权收盘价 + 完整账本重放）→ 并入 [local-216](tickets/local-216.md) `D2` / `T2`；
   - `B5`（内部降级字段 dataclass 轻微重复）、`B12`（`n3` 测试夹具双时钟无跨断言）、`B13`（中间件关联响应头已在 `local-219` `G3C` 统一声明）→ 旧票关闭删除。
 - **`local-155`（T+0 隔夜未成交买单余量致清仓卖单被 `NoShortSellCheck` 误拒）** & **`local-150`（`target_diff.py` 最小调仓门槛、同日整手+零股合并单笔计佣与低现金碎单负现金守卫）** → 一并吸收进 [local-204](tickets/local-204.md) `S4A` 执行计划器边界收敛。

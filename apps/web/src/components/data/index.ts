@@ -155,6 +155,9 @@ export {
 export {
 	buildAreaPath,
 	buildLinePath,
+	CapacityDecayChart,
+	type CapacityDecayChartProps,
+	type CapacityDecayPoint,
 	computeHistogramBins,
 	computeZeroAlignedExtent,
 	createBandScale,

@@ -1,0 +1,345 @@
+import { StatusBadge } from "@/components/status";
+import { Button } from "@/components/ui/button";
+import type { SystemDataHealth, WaveHealthSummary } from "../api/system";
+import { type ParsedRecoveryAction, parseRecoveryAction } from "../lib/recovery-action";
+import {
+	buildBusinessStatusHero,
+	CLOCK_AXIS_SPAN_MIN,
+	CLOCK_AXIS_START_MIN,
+	formatDurationMs,
+	formatIsoShort,
+	parseScheduleMinutes,
+	statusBadgeVariant,
+	statusLabelZh,
+} from "../lib/system-format";
+
+const DAILY_WAVE_KEYS = new Set(["wave4", "wave1", "wave2", "wave3"]);
+
+function ProportionalWaveClockAxis({
+	waves,
+	selectedWaveKey,
+}: {
+	readonly waves: readonly WaveHealthSummary[];
+	readonly selectedWaveKey: string | null;
+}) {
+	const toX = (mins: number) =>
+		Math.max(24, Math.min(876, ((mins - CLOCK_AXIS_START_MIN) / CLOCK_AXIS_SPAN_MIN) * 900));
+	const morningStart = toX(9 * 60 + 30);
+	const morningEnd = toX(11 * 60 + 30);
+	const afternoonStart = toX(13 * 60);
+	const afternoonEnd = toX(15 * 60);
+	const dailyWaves = waves.filter((w) => DAILY_WAVE_KEYS.has(w.wave));
+	const axisTicks = [
+		{ label: "08:00", mins: 8 * 60, anchor: "start" as const },
+		{ label: "09:30", mins: 9 * 60 + 30, anchor: "middle" as const },
+		{ label: "11:30", mins: 11 * 60 + 30, anchor: "middle" as const },
+		{ label: "13:00", mins: 13 * 60, anchor: "middle" as const },
+		{ label: "15:00", mins: 15 * 60, anchor: "middle" as const },
+		{ label: "17:30", mins: 17 * 60 + 30, anchor: "middle" as const },
+		{ label: "20:15", mins: 20 * 60 + 15, anchor: "middle" as const },
+		{ label: "22:15", mins: 22 * 60 + 15, anchor: "end" as const },
+		{ label: "23:00", mins: 23 * 60, anchor: "end" as const },
+	];
+
+	return (
+		<div data-testid="system-proportional-clock-axis" className="border-b border-(--border-subtle) px-4 py-3">
+			<div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+				<span className="font-medium text-(--text-primary)">08:00–23:00 每日四波次时钟轴（Asia/Shanghai）</span>
+				<span className="font-data text-(--text-tertiary)">
+					08:45 盘前 · 09:30–15:00 交易 · 17:30 / 20:15 / 22:15 盘后
+				</span>
+			</div>
+			<svg
+				viewBox="0 0 900 66"
+				role="img"
+				aria-label="08:00 至 23:00 每日四波次与交易时段比例时钟轴"
+				className="h-16 w-full"
+			>
+				<rect x={0} y={28} width={900} height={3} rx={1.5} fill="var(--border-subtle)" />
+				<rect
+					x={morningStart}
+					y={22}
+					width={morningEnd - morningStart}
+					height={15}
+					rx={2}
+					fill="var(--brand-accent-subtle)"
+				/>
+				<rect
+					x={afternoonStart}
+					y={22}
+					width={afternoonEnd - afternoonStart}
+					height={15}
+					rx={2}
+					fill="var(--brand-accent-subtle)"
+				/>
+				{dailyWaves.map((wave) => {
+					const mins = parseScheduleMinutes(wave.schedule_time_shanghai, wave.wave);
+					const cx = toX(mins);
+					const variant = statusBadgeVariant(wave.latest_status);
+					const isSelected = selectedWaveKey === wave.wave;
+					const fill =
+						variant === "healthy"
+							? "var(--status-ok-fg)"
+							: variant === "critical"
+								? "var(--status-danger-fg)"
+								: variant === "warning"
+									? "var(--status-warn-fg)"
+									: "var(--text-tertiary)";
+					return (
+						<g key={wave.wave}>
+							<line x1={cx} y1={14} x2={cx} y2={38} stroke={fill} strokeWidth={isSelected ? 2 : 1.5} />
+							<circle
+								cx={cx}
+								cy={30}
+								r={isSelected ? 6 : 4.5}
+								fill={fill}
+								stroke={isSelected ? "var(--surface-panel-base)" : "none"}
+								strokeWidth={isSelected ? 2 : 0}
+							/>
+							<text
+								x={cx}
+								y={11}
+								textAnchor="middle"
+								fill={isSelected ? "var(--text-primary)" : "var(--text-secondary)"}
+								fontSize={12}
+								fontWeight={isSelected ? 700 : 600}
+							>
+								{wave.wave.toUpperCase()}
+							</text>
+						</g>
+					);
+				})}
+				{axisTicks.map((tick) => {
+					const x = tick.label === "08:00" ? 2 : tick.label === "23:00" ? 898 : toX(tick.mins);
+					const labelX = tick.label === "22:15" ? x - 6 : x;
+					return (
+						<g key={tick.label}>
+							<line x1={x} y1={34} x2={x} y2={42} stroke="var(--border-strong)" strokeWidth={1} />
+							<text x={labelX} y={58} textAnchor={tick.anchor} fill="var(--text-tertiary)" fontSize={12}>
+								{tick.label}
+							</text>
+						</g>
+					);
+				})}
+			</svg>
+		</div>
+	);
+}
+
+export interface SystemOverviewLeftProps {
+	readonly health: SystemDataHealth;
+	readonly selectedWaveKey: string | null;
+	readonly triggeringWave: string | null;
+	readonly waveMutationPending: boolean;
+	readonly onSelectWave: (waveKey: string) => void;
+	readonly onTriggerWave: (waveKey: string) => void;
+	readonly onRecoveryAction: (parsed: ParsedRecoveryAction) => void;
+	readonly isRecoveryPending: (parsed: ParsedRecoveryAction) => boolean;
+}
+
+export function SystemOverviewLeft({
+	health,
+	selectedWaveKey,
+	triggeringWave,
+	waveMutationPending,
+	onSelectWave,
+	onTriggerWave,
+	onRecoveryAction,
+	isRecoveryPending,
+}: SystemOverviewLeftProps) {
+	const hero = buildBusinessStatusHero(health);
+	const recommendedRecovery = parseRecoveryAction(health.recommended_action);
+
+	return (
+		<div className="flex flex-col">
+			{/* Band 1: 22px human-language business readiness verdict */}
+			<section
+				aria-label="业务就绪总览"
+				data-info-level="l1"
+				data-info-unit="system-overview"
+				data-testid="system-affected-banner"
+				className={`border-b border-(--border-subtle) px-4 py-3 ${
+					hero.tone === "critical"
+						? "bg-(--feedback-banner-critical-bg)"
+						: hero.tone === "warning"
+							? "bg-(--feedback-banner-warning-bg)"
+							: "bg-(--surface-panel-base)"
+				}`}
+			>
+				<div data-testid="system-business-status-hero">
+					<div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+						<span className="font-medium text-(--text-secondary)">现在能做什么</span>
+						<span className="font-data tabular-nums text-(--text-tertiary)">
+							最近可用日 {health.latest_available_date ?? "—"} · {health.datasets.length} 表 · {health.anomalies.length}{" "}
+							隔离 · {health.drift_logs.length} 漂移
+						</span>
+					</div>
+					<p className="ditto-verdict mt-1 text-(--text-primary)">{hero.headline}</p>
+					<p className="mt-1 text-xs text-(--text-secondary)">{hero.detail}</p>
+				</div>
+
+				{recommendedRecovery && (
+					<div
+						data-testid="system-recommended-action"
+						className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-(--border-subtle) pt-2 text-xs"
+					>
+						<span className="text-(--text-primary)">建议动作：{recommendedRecovery.description}</span>
+						{recommendedRecovery.buttonLabel && (
+							<Button
+								type="button"
+								size="xs"
+								variant="default"
+								data-testid="system-recommended-action-btn"
+								disabled={isRecoveryPending(recommendedRecovery)}
+								onClick={() => onRecoveryAction(recommendedRecovery)}
+							>
+								{recommendedRecovery.buttonLabel}
+							</Button>
+						)}
+					</div>
+				)}
+			</section>
+
+			{/* Band 2: 5-use single-line readiness strip */}
+			{health.use_readiness && health.use_readiness.length > 0 && (
+				<section
+					aria-label="五大核心用途就绪条"
+					data-testid="system-use-readiness"
+					className="grid grid-cols-2 divide-x divide-(--border-subtle) border-b border-(--border-subtle) bg-(--surface-canvas) text-xs sm:grid-cols-3 lg:grid-cols-5"
+				>
+					{health.use_readiness.map((useItem) => {
+						const useRecovery = parseRecoveryAction(useItem.recovery_action);
+						const variant = statusBadgeVariant(useItem.status);
+						const dotClass =
+							variant === "healthy"
+								? "bg-(--status-ok-fg)"
+								: variant === "critical"
+									? "bg-(--status-danger-fg)"
+									: variant === "warning"
+										? "bg-(--status-warn-fg)"
+										: "bg-(--text-tertiary)";
+						return (
+							<div
+								key={useItem.use_key}
+								data-testid={`system-use-${useItem.use_key}`}
+								className="flex min-w-0 flex-col items-start gap-1 px-3 py-2"
+							>
+								<div className="flex w-full items-center gap-1.5 whitespace-nowrap">
+									<span className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} aria-hidden="true" />
+									<span className="font-medium text-(--text-primary)">{useItem.label}</span>
+									<span className="text-(--text-secondary)">{statusLabelZh(useItem.status)}</span>
+								</div>
+								<div className="font-data tabular-nums text-(--text-tertiary)">
+									{useItem.latest_available_date ?? "待同步"}
+								</div>
+								{useRecovery && !useRecovery.buttonLabel && (
+									<div className="w-full truncate font-data text-(--text-tertiary)">
+										修复：{useRecovery.description}
+									</div>
+								)}
+								{useRecovery?.buttonLabel && (
+									<Button
+										type="button"
+										size="xs"
+										variant="outline"
+										data-testid={`system-use-recover-${useItem.use_key}`}
+										disabled={isRecoveryPending(useRecovery)}
+										onClick={() => onRecoveryAction(useRecovery)}
+									>
+										{useRecovery.buttonLabel}
+									</Button>
+								)}
+							</div>
+						);
+					})}
+				</section>
+			)}
+
+			{/* Band 3: Proportional 08:00-23:00 4-wave clock axis */}
+			<ProportionalWaveClockAxis waves={health.waves} selectedWaveKey={selectedWaveKey} />
+
+			{/* Band 4: Compact 4-row clickable wave status table */}
+			<section aria-label="四波次调度状态表" data-testid="system-waves-timeline" className="px-4 py-3">
+				<div className="mb-2 flex items-center justify-between text-xs">
+					<h2 className="font-semibold text-(--text-primary)">每日 4 波次调度状态</h2>
+					<span className="text-(--text-tertiary)">点击任意波次在右侧查看详情与失败表</span>
+				</div>
+				{health.waves.length === 0 ? (
+					<p className="py-4 text-xs text-(--text-tertiary)">当前暂无已注册波次记录。</p>
+				) : (
+					<div className="overflow-x-auto border-t border-(--border-subtle)">
+						<table className="w-full border-collapse text-xs">
+							<thead>
+								<tr className="border-b border-(--border-subtle) text-(--text-tertiary)">
+									<th className="py-2 pr-2 text-left font-medium">波次</th>
+									<th className="px-2 py-2 text-left font-medium">计划时刻</th>
+									<th className="px-2 py-2 text-left font-medium">状态</th>
+									<th className="px-2 py-2 text-right font-medium">表就绪</th>
+									<th className="px-2 py-2 text-right font-medium">最近耗时</th>
+									<th className="py-2 pl-2 text-right font-medium">操作</th>
+								</tr>
+							</thead>
+							<tbody className="divide-y divide-(--border-subtle)">
+								{health.waves.map((wave) => {
+									const isSelected = selectedWaveKey === wave.wave;
+									return (
+										<tr
+											key={wave.wave}
+											data-testid={`system-wave-${wave.wave}`}
+											data-row-selected={isSelected ? "true" : undefined}
+											onClick={() => onSelectWave(wave.wave)}
+											className={`cursor-pointer ${
+												isSelected ? "bg-(--interaction-selected-bg)" : "hover:bg-(--interaction-hover-subtle-bg)"
+											}`}
+										>
+											<td className="py-2 pr-2 font-medium text-(--text-primary)">
+												<div>{wave.label}</div>
+												{wave.failed_datasets && wave.failed_datasets.length > 0 && (
+													<div className="truncate font-data text-(--status-warn-fg)">
+														异常：{wave.failed_datasets.join(", ")}
+													</div>
+												)}
+											</td>
+											<td className="px-2 py-2 font-data tabular-nums text-(--text-secondary)">
+												{wave.schedule_time_shanghai}
+											</td>
+											<td className="px-2 py-2">
+												<StatusBadge
+													label={statusLabelZh(wave.latest_status)}
+													variant={statusBadgeVariant(wave.latest_status)}
+													size="sm"
+												/>
+											</td>
+											<td className="px-2 py-2 text-right font-data tabular-nums text-(--text-primary)">
+												{wave.ready_datasets}/{wave.total_datasets}
+											</td>
+											<td className="px-2 py-2 text-right font-data tabular-nums text-(--text-secondary)">
+												<div>{formatDurationMs(wave.last_duration_ms)}</div>
+												<div className="text-(--text-tertiary)">{formatIsoShort(wave.last_run_at)}</div>
+											</td>
+											<td className="py-2 pl-2 text-right">
+												<Button
+													type="button"
+													size="xs"
+													variant="outline"
+													data-testid={`system-trigger-wave-${wave.wave}`}
+													disabled={waveMutationPending}
+													onClick={(event) => {
+														event.stopPropagation();
+														onTriggerWave(wave.wave);
+													}}
+												>
+													{triggeringWave === wave.wave ? "执行中…" : "立即执行"}
+												</Button>
+											</td>
+										</tr>
+									);
+								})}
+							</tbody>
+						</table>
+					</div>
+				)}
+			</section>
+		</div>
+	);
+}

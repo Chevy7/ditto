@@ -12,6 +12,7 @@ import { useLiveQuotes, useTodayLivePulse } from "@/entities/instrument";
 import { listStudyDrafts, researchWorkspaceKeys, useQueryClockStore } from "@/entities/query-clock";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { useUIPreferences } from "@/features/shell";
+import { describeApiError } from "@/lib/api-error-text";
 import { ErrorState } from "@/lib/error-boundary";
 import { formatSignedPct, pctDirectionClass } from "@/lib/format-market";
 import { instrumentFallbackLabels } from "@/lib/instrument-label";
@@ -249,7 +250,7 @@ export function HomePage({
 				<div className="space-y-3 p-(--density-panel-padding)">
 					<ErrorState
 						title="今日驾驶舱数据加载失败"
-						description={summaryQuery.error instanceof Error ? summaryQuery.error.message : "未知错误"}
+						description={describeApiError(summaryQuery.error)}
 						onRetry={() => void summaryQuery.refetch()}
 					/>
 				</div>

@@ -30,22 +30,28 @@ beforeEach(() => {
 });
 
 describe("SystemPage v2", () => {
-	it("renders all 5 operational layers: affected-uses banner, 4-wave timeline, watermark matrix, dq_anomalies, and drift log", async () => {
+	it("renders V15 single-screen overview and switches to watermarks, dq_anomalies, and drift log tabs", async () => {
 		render(<SystemPage />, { wrapper: createWrapper() });
 
-		expect(await screen.findByTestId("system-affected-banner")).toHaveTextContent("ETF 盘后净值与情绪待 Wave 2/3 同步");
-		expect(screen.getByTestId("system-affected-banner")).toHaveTextContent("service:alive");
+		expect(await screen.findByTestId("system-affected-banner")).toHaveTextContent("现在能做什么");
+		expect(screen.getByTestId("system-affected-banner")).not.toHaveTextContent("service:alive");
 		expect(screen.getByTestId("system-use-readiness")).toHaveTextContent("看盘");
 		expect(screen.getByTestId("system-use-readiness")).toHaveTextContent("因子研究");
-		expect(screen.getByTestId("system-use-next_day_signals")).toHaveTextContent("degraded");
+		expect(screen.getByTestId("system-use-next_day_signals")).toHaveTextContent("降级");
 		expect(screen.getByTestId("system-waves-timeline")).toHaveTextContent("Wave 1 · 盘后行情");
 		expect(screen.getByTestId("system-wave-wave4")).toHaveTextContent("08:45");
 		expect(screen.getByTestId("system-scheduler-card")).toHaveTextContent("Asia/Shanghai");
 		expect(screen.getByTestId("system-backup-card")).toHaveTextContent("workstation, reference");
 		expect(screen.getByTestId("system-databases-card")).toHaveTextContent("workstation.sqlite (v5)");
-		expect(screen.getByTestId("system-watermarks-table")).toHaveTextContent("eq_bars_daily");
-		expect(screen.getByTestId("system-anomalies-table")).toHaveTextContent("ADJ_SUSPECT_JUMP");
-		expect(screen.getByTestId("system-drift-panel")).toHaveTextContent("macro_fred_alfred");
+
+		fireEvent.click(screen.getByTestId("system-tab-watermarks"));
+		expect(await screen.findByTestId("system-watermarks-table")).toHaveTextContent("eq_bars_daily");
+
+		fireEvent.click(screen.getByTestId("system-tab-dq"));
+		expect(await screen.findByTestId("system-anomalies-table")).toHaveTextContent("ADJ_SUSPECT_JUMP");
+
+		fireEvent.click(screen.getByTestId("system-tab-drift"));
+		expect(await screen.findByTestId("system-drift-panel")).toHaveTextContent("macro_fred_alfred");
 	});
 
 	it("triggers a manual wave run from the 4-wave timeline and displays its receipt", async () => {
@@ -61,6 +67,8 @@ describe("SystemPage v2", () => {
 
 	it("executes real backend refetch, doctor, backup-sqlite, and fallback-source actions and displays receipts", async () => {
 		render(<SystemPage />, { wrapper: createWrapper() });
+		await screen.findByTestId("system-tab-watermarks");
+		fireEvent.click(screen.getByTestId("system-tab-watermarks"));
 		await screen.findByTestId("system-watermarks-table");
 
 		fireEvent.change(screen.getByTestId("system-refetch-date"), { target: { value: "2026-10-15" } });
@@ -108,6 +116,8 @@ describe("SystemPage v2", () => {
 			),
 		);
 		render(<SystemPage />, { wrapper: createWrapper() });
+		await screen.findByTestId("system-tab-watermarks");
+		fireEvent.click(screen.getByTestId("system-tab-watermarks"));
 		await screen.findByTestId("system-watermarks-table");
 
 		fireEvent.click(screen.getByTestId("system-refetch-eq_bars_daily"));
@@ -249,14 +259,13 @@ describe("SystemPage v2", () => {
 			}),
 		);
 		render(<SystemPage />, { wrapper: createWrapper() });
-		expect(await screen.findByTestId("system-affected-banner")).toHaveTextContent("数据湖尚未完成初始化");
-		expect(screen.getByTestId("system-affected-banner")).toHaveTextContent("service:alive");
+		expect(await screen.findByTestId("system-affected-banner")).toHaveTextContent("数据湖尚未初始化");
 		expect(screen.getByTestId("system-recommended-action")).toHaveTextContent("ditto data bootstrap");
-		expect(screen.getByTestId("system-use-market_watch")).toHaveTextContent("not_initialized");
-		expect(screen.getByText("主数据与编目 SQLite 1.0 MiB / 50.0 MiB")).toBeInTheDocument();
+		expect(screen.getByTestId("system-use-market_watch")).toHaveTextContent("未初始化");
+		expect(screen.getByText("SQLite 1.0 MiB / 50.0 MiB")).toBeInTheDocument();
 		const backupOutlook = screen.getByTestId("system-core-backup-outlook");
 		expect(backupOutlook).toHaveTextContent("核心热备预估 1000.0 MiB · 需空闲 2000.0 MiB · 磁盘可用 1500.0 MiB");
-		expect(backupOutlook).toHaveClass("text-(--color-risk-critical-fg)");
+		expect(backupOutlook).toHaveClass("text-(--status-danger-fg)");
 
 		fireEvent.click(screen.getByTestId("system-recommended-action-btn"));
 		await waitFor(() => {
@@ -472,6 +481,19 @@ describe("SystemPage v2", () => {
 		expect(screen.getByTestId("system-intraday-health-panel")).toHaveTextContent("熔断打开");
 		expect(screen.getByTestId("system-intraday-health-panel")).toHaveTextContent("TCP timeout");
 	});
+
+	it("surfaces Chinese error receipt when bootstrap mutation fails", async () => {
+		server.use(
+			http.post("/api/v1/system/actions/bootstrap", () =>
+				HttpResponse.json({ detail: "bootstrap already running" }, { status: 409 }),
+			),
+		);
+		render(<SystemPage />, { wrapper: createWrapper() });
+		const startBtn = await screen.findByTestId("system-bootstrap-start-btn");
+		fireEvent.click(startBtn);
+		const receipt = await screen.findByTestId("system-action-receipt");
+		expect(receipt).toHaveTextContent("bootstrap already running");
+	});
 });
 
 describe("SystemSettingsPage v15", () => {
@@ -580,18 +602,19 @@ describe("SystemSettingsPage v15", () => {
 
 		render(<SystemSettingsPage />, { wrapper: createWrapper() });
 
-		// Developer visual diagnostics preview is collapsed by default, then reacts to theme & density once opened
-		expect(screen.queryByTestId("settings-live-corner-preview")).toBeNull();
-		fireEvent.click(screen.getByTestId("settings-dev-diagnostics-toggle"));
+		// Right-pane V15 live preview is ALWAYS visible in 50/50 split and reacts to theme & density immediately
 		const preview = await screen.findByTestId("settings-live-corner-preview");
+		expect(preview).toHaveTextContent("¥8,530.00");
 		expect(preview).toHaveTextContent("国泰中证全指证券公司交易型开放式指数证券投资基金");
 		expect(preview).toHaveTextContent("停牌");
 		expect(preview).toHaveTextContent("200 股");
 		fireEvent.click(screen.getByTestId("settings-density-relaxed"));
 		expect(preview).toHaveTextContent("宽松 (50px)");
 
-		// Per-rule alerts table & toggle persistence
+		// Per-rule alerts table is collapsed by default, click disclosure to expand & persist toggles
 		const alertsPanel = await screen.findByTestId("settings-alerts-panel");
+		expect(screen.queryByTestId("alert-rule-enabled-wave_failure")).toBeNull();
+		fireEvent.click(screen.getByTestId("settings-alerts-toggle"));
 		expect(alertsPanel).toHaveTextContent("P0");
 		const ruleToggle = await screen.findByTestId("alert-rule-enabled-wave_failure");
 		fireEvent.click(ruleToggle);
@@ -599,8 +622,8 @@ describe("SystemSettingsPage v15", () => {
 
 		const macosToggle = screen.getByTestId("alert-rule-macos-wave_failure");
 		const emailToggle = screen.getByTestId("alert-rule-email-wave_failure");
-		expect(macosToggle).toBeDisabled();
-		expect(emailToggle).toBeDisabled();
+		expect(macosToggle).toHaveAttribute("aria-disabled", "true");
+		expect(emailToggle).toHaveAttribute("aria-disabled", "true");
 
 		// Send test notification and inspect per-channel delivery receipt
 		fireEvent.change(screen.getByLabelText("测试通知通道"), { target: { value: "macos" } });

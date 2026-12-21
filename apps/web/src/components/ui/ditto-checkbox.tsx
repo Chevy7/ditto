@@ -10,6 +10,7 @@ export interface DittoCheckboxProps {
 	readonly disabled?: boolean;
 	readonly id?: string;
 	readonly ariaLabel?: string;
+	readonly title?: string | undefined;
 	readonly label?: ReactNode;
 	readonly testId?: string;
 	readonly className?: string;
@@ -27,6 +28,7 @@ export function DittoCheckbox({
 	disabled = false,
 	id,
 	ariaLabel,
+	title,
 	label,
 	testId,
 	className,
@@ -42,6 +44,7 @@ export function DittoCheckbox({
 				indeterminate={indeterminate}
 				disabled={disabled}
 				aria-label={resolvedAriaLabel}
+				title={title}
 				data-slot="ditto-checkbox"
 				data-testid={testId}
 				onClick={onClick}
@@ -77,6 +80,7 @@ export function DittoCheckbox({
 			indeterminate={indeterminate}
 			disabled={disabled}
 			aria-label={resolvedAriaLabel}
+			title={title}
 			data-slot="ditto-checkbox"
 			data-testid={testId}
 			onClick={onClick}

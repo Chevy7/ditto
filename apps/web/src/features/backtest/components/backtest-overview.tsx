@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { ApiError } from "@/api/errors";
 import { ChartCockpit } from "@/components/chart";
-import { DittoTable, type DittoTableColumn, MonthlyReturnMatrix } from "@/components/data";
+import { CapacityDecayChart, DittoTable, type DittoTableColumn, MonthlyReturnMatrix } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { describeApiError } from "@/lib/api-error-text";
@@ -286,7 +286,9 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 								策略净值与中性灰基准归一到首点 1.0 叠加；回撤区间以主图底色 + 水下曲线呈现，读数与 KPI 同口径。
 							</p>
 						</div>
-						<span className="font-data text-xs text-(--color-foreground-secondary)">{nav.length} NAV POINTS</span>
+						<span className="font-data text-xs text-(--color-foreground-secondary) tabular-nums">
+							共 {nav.length} 个净值点
+						</span>
 					</div>
 					{nav.length > 0 ? (
 						<div className="mt-3" data-state={benchmarkGaps > 0 ? "benchmark-partial" : undefined}>
@@ -533,10 +535,11 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 						)}
 
 						{tearsheet.capacityCurve.length > 0 && (
-							<section className="space-y-2">
+							<section className="space-y-3">
 								<h4 className="text-xs font-semibold text-(--color-foreground)">
 									资金容量曲线（50万 / 500万 / 2,000万）
 								</h4>
+								<CapacityDecayChart points={tearsheet.capacityCurve} testId={`backtest-capacity-chart-${jobId}`} />
 								<DittoTable
 									tableId={`backtest-capacity-${jobId}`}
 									tableTestId="backtest-capacity-curve"

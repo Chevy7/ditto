@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { type ManualFillDraft, PRESET_TRADE_TAGS } from "../model/signals-view-model";
 
 const INPUT_CLASS =
@@ -147,16 +148,14 @@ export function SignalsManualFillPanel({
 						className={INPUT_CLASS}
 					/>
 				</label>
-				<label className="grid gap-1 text-(--text-secondary)">
-					实际成交日期
-					<input
-						aria-label="实际成交日期"
-						type="date"
+				<div className="grid gap-1 text-(--text-secondary)">
+					<span>实际成交日期</span>
+					<DittoDateInput
+						ariaLabel="实际成交日期"
 						value={fillDraft.tradeDate}
-						onChange={(e) => onUpdateDraft({ tradeDate: e.currentTarget.value })}
-						className={INPUT_CLASS}
+						onChange={(next) => onUpdateDraft({ tradeDate: next })}
 					/>
-				</label>
+				</div>
 				<label className="grid gap-1 text-(--text-secondary)">
 					成交时刻（HH:MM:SS）
 					<input

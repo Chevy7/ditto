@@ -1,0 +1,320 @@
+import { StatusBadge } from "@/components/status";
+import { Button } from "@/components/ui/button";
+import { DittoDateInput } from "@/components/ui/ditto-date-input";
+import type { BootstrapStatus, SystemDataHealth, WaveHealthSummary } from "../api/system";
+import { formatDurationMs, formatIsoShort, formatMiB, statusBadgeVariant, statusLabelZh } from "../lib/system-format";
+
+export interface SystemOverviewRightProps {
+	readonly health: SystemDataHealth;
+	readonly selectedWave: WaveHealthSummary | null;
+	readonly triggeringWave: string | null;
+	readonly waveMutationPending: boolean;
+	readonly pruningCache: boolean;
+	readonly bootstrapStatus: BootstrapStatus | undefined;
+	readonly bootstrapStartDate: string;
+	readonly bootstrapEndDate: string;
+	readonly bootstrapPending: boolean;
+	readonly onBootstrapStartDateChange: (next: string) => void;
+	readonly onBootstrapEndDateChange: (next: string) => void;
+	readonly onStartBootstrap: () => void;
+	readonly onTriggerWave: (waveKey: string) => void;
+	readonly onPruneIntradayCache: () => void;
+}
+
+export function SystemOverviewRight({
+	health,
+	selectedWave,
+	triggeringWave,
+	waveMutationPending,
+	pruningCache,
+	bootstrapStatus,
+	bootstrapStartDate,
+	bootstrapEndDate,
+	bootstrapPending,
+	onBootstrapStartDateChange,
+	onBootstrapEndDateChange,
+	onStartBootstrap,
+	onTriggerWave,
+	onPruneIntradayCache,
+}: SystemOverviewRightProps) {
+	const backupOutlook =
+		health.core_backup_estimated_bytes != null &&
+		health.core_backup_required_free_bytes != null &&
+		health.disk_free_bytes != null
+			? {
+					estimated: health.core_backup_estimated_bytes,
+					required: health.core_backup_required_free_bytes,
+					free: health.disk_free_bytes,
+				}
+			: null;
+
+	const intraday = health.intraday;
+	const usagePct = intraday ? Math.max(0, Math.min(100, intraday.cache.usage_ratio * 100)) : 0;
+	const usageBarWidth = Math.round((usagePct / 100) * 200);
+	const hitRateLabel =
+		intraday?.cache.hit_rate != null && Number.isFinite(intraday.cache.hit_rate)
+			? `${(intraday.cache.hit_rate * 100).toFixed(1)}%`
+			: "—";
+
+	return (
+		<div className="flex flex-col divide-y divide-(--border-subtle) text-xs">
+			{/* 1. Selected Wave Inspector */}
+			{selectedWave && (
+				<section aria-label="选中波次详情" data-testid="system-wave-inspector" className="px-4 py-3">
+					<div className="flex items-center justify-between gap-2">
+						<div className="flex items-center gap-2">
+							<h2 className="font-semibold text-(--text-primary)">{selectedWave.label}</h2>
+							<StatusBadge
+								label={statusLabelZh(selectedWave.latest_status)}
+								variant={statusBadgeVariant(selectedWave.latest_status)}
+								size="sm"
+							/>
+						</div>
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							disabled={waveMutationPending}
+							onClick={() => onTriggerWave(selectedWave.wave)}
+						>
+							{triggeringWave === selectedWave.wave ? "执行中…" : "立即执行"}
+						</Button>
+					</div>
+					<div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 font-data tabular-nums text-(--text-secondary)">
+						<div>
+							计划 <span className="text-(--text-primary)">{selectedWave.schedule_time_shanghai}</span>
+						</div>
+						<div>
+							就绪{" "}
+							<span className="text-(--text-primary)">
+								{selectedWave.ready_datasets}/{selectedWave.total_datasets} 表
+							</span>
+						</div>
+						<div>
+							最近 <span className="text-(--text-primary)">{formatIsoShort(selectedWave.last_run_at)}</span>
+						</div>
+						<div>
+							下次 <span className="text-(--text-primary)">{formatIsoShort(selectedWave.next_run_at)}</span>
+						</div>
+						<div>
+							耗时 <span className="text-(--text-primary)">{formatDurationMs(selectedWave.last_duration_ms)}</span>
+						</div>
+					</div>
+				</section>
+			)}
+
+			{/* 2. ADR 0024 3-SQLite Storage + Embedded Scheduler + Daily Backup */}
+			<section aria-label="三库存储与调度热备" data-testid="system-runtime-strip" className="space-y-2.5 px-4 py-3">
+				{health.databases && health.databases.length > 0 && (
+					<div data-testid="system-databases-card">
+						<div className="flex items-center justify-between gap-2">
+							<h2 className="font-semibold text-(--text-primary)">ADR 0024 三纯净 SQLite 存储</h2>
+							<StatusBadge
+								label={health.databases.every((db) => db.ok) ? "正常" : "异常"}
+								variant={health.databases.every((db) => db.ok) ? "healthy" : "critical"}
+								size="sm"
+							/>
+						</div>
+						<ul className="mt-1.5 space-y-1 font-data tabular-nums text-(--text-secondary)">
+							{health.databases.map((db) => (
+								<li key={db.name} className="flex items-center justify-between gap-2">
+									<span className="text-(--text-primary)">
+										{db.name}.sqlite (v{db.user_version})
+									</span>
+									<span>
+										{formatMiB(db.size_bytes)} · {db.ok ? "ok" : "err"}
+									</span>
+								</li>
+							))}
+						</ul>
+						{backupOutlook && (
+							<p
+								data-testid="system-core-backup-outlook"
+								className={
+									backupOutlook.free < backupOutlook.required
+										? "mt-1.5 font-data text-(--status-danger-fg)"
+										: "mt-1.5 font-data text-(--text-tertiary)"
+								}
+							>
+								核心热备预估 {formatMiB(backupOutlook.estimated)} · 需空闲 {formatMiB(backupOutlook.required)} ·
+								磁盘可用 {formatMiB(backupOutlook.free)}
+							</p>
+						)}
+					</div>
+				)}
+
+				{health.scheduler && (
+					<div data-testid="system-scheduler-card" className="border-t border-(--border-subtle) pt-2">
+						<div className="flex items-center justify-between gap-2">
+							<span className="font-semibold text-(--text-primary)">嵌入式调度器 (APScheduler)</span>
+							<StatusBadge
+								label={health.scheduler.alive ? "运行中" : "已停止"}
+								variant={health.scheduler.alive ? "healthy" : "critical"}
+								size="sm"
+							/>
+						</div>
+						<p className="mt-1 font-data tabular-nums text-(--text-secondary)">
+							心跳 {formatIsoShort(health.scheduler.heartbeat_at)} · {health.scheduler.timezone} · 当前{" "}
+							{health.scheduler.active_wave ?? "空闲"}
+							{health.scheduler.last_catchup_at ? ` · 补跑 ${formatIsoShort(health.scheduler.last_catchup_at)}` : ""}
+						</p>
+						{health.scheduler.last_alert_summary && (
+							<p className="mt-0.5 truncate text-(--status-warn-fg)">最近告警：{health.scheduler.last_alert_summary}</p>
+						)}
+					</div>
+				)}
+
+				{health.latest_backup && (
+					<div data-testid="system-backup-card" className="border-t border-(--border-subtle) pt-2">
+						<div className="flex items-center justify-between gap-2">
+							<span className="font-semibold text-(--text-primary)">每日分级热备回执</span>
+							<StatusBadge
+								label={statusLabelZh(health.latest_backup.status)}
+								variant={statusBadgeVariant(health.latest_backup.status)}
+								size="sm"
+							/>
+						</div>
+						<p className="mt-1 font-data tabular-nums text-(--text-secondary)">
+							档位 {health.latest_backup.profile ?? "—"} · 库{" "}
+							{health.latest_backup.included_dbs && health.latest_backup.included_dbs.length > 0
+								? health.latest_backup.included_dbs.join(", ")
+								: "—"}{" "}
+							· {health.latest_backup.compressed_bytes != null ? formatMiB(health.latest_backup.compressed_bytes) : "—"}{" "}
+							· 保留 {health.latest_backup.retained_archives ?? 0} 份
+						</p>
+						{health.latest_backup.error && (
+							<p className="mt-0.5 truncate text-(--status-danger-fg)">错误：{health.latest_backup.error}</p>
+						)}
+					</div>
+				)}
+			</section>
+
+			{/* 3. Intraday High-Speed Source & Tier-2 Cache */}
+			{intraday && (
+				<section aria-label="日内源与缓存配额" data-testid="system-intraday-health-panel" className="px-4 py-3">
+					<div className="flex items-center justify-between gap-2">
+						<h2 className="font-semibold text-(--text-primary)">日内通道与 Tier-2 缓存</h2>
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							data-testid="system-prune-intraday-cache"
+							disabled={pruningCache}
+							onClick={onPruneIntradayCache}
+						>
+							{pruningCache ? "清理中…" : "清理日内缓存"}
+						</Button>
+					</div>
+					<div className="mt-2 space-y-1.5">
+						{[
+							{ role: "主源", source: intraday.primary_source },
+							{ role: "备源", source: intraday.fallback_source },
+						].map(({ role, source }) => (
+							<div key={source.provider} className="flex items-center justify-between gap-2 font-data tabular-nums">
+								<span className="min-w-0 truncate text-(--text-primary)">
+									{source.provider} ({role}) ·{" "}
+									{source.last_latency_ms != null ? `${Math.round(source.last_latency_ms)}ms` : "—"}
+								</span>
+								<StatusBadge
+									label={source.circuit_open ? "熔断打开" : statusLabelZh(source.status)}
+									variant={source.circuit_open ? "critical" : statusBadgeVariant(source.status)}
+									size="sm"
+								/>
+							</div>
+						))}
+						{intraday.primary_source.last_error && (
+							<p className="truncate font-data text-(--status-warn-fg)">
+								最近错误：{intraday.primary_source.last_error}
+							</p>
+						)}
+					</div>
+					<div className="mt-2">
+						<div className="flex items-center justify-between font-data tabular-nums text-(--text-secondary)">
+							<span>
+								缓存 {formatMiB(intraday.cache.total_bytes)} / {formatMiB(intraday.cache.max_total_bytes)} · 命中率{" "}
+								{hitRateLabel}
+							</span>
+							<span>{usagePct.toFixed(1)}%</span>
+						</div>
+						<svg
+							viewBox="0 0 200 6"
+							role="img"
+							aria-label={`日内缓存配额占用 ${usagePct.toFixed(1)}%`}
+							className="mt-1 h-1.5 w-full"
+						>
+							<rect x={0} y={0} width={200} height={6} rx={3} fill="var(--border-subtle)" />
+							<rect
+								x={0}
+								y={0}
+								width={usageBarWidth}
+								height={6}
+								rx={3}
+								fill={usagePct >= 85 ? "var(--status-warn-fg)" : "var(--brand-accent)"}
+							/>
+						</svg>
+					</div>
+				</section>
+			)}
+
+			{/* 4. Cold-Start 26-Table Bootstrap */}
+			<section aria-label="冷启动历史回补" data-testid="system-bootstrap-panel" className="px-4 py-3">
+				<div className="flex items-center justify-between gap-2">
+					<h2 className="font-semibold text-(--text-primary)">冷启动 26 表全量历史回补</h2>
+					<Button
+						type="button"
+						size="xs"
+						variant="outline"
+						data-testid="system-bootstrap-start-btn"
+						disabled={bootstrapPending || bootstrapStatus?.status === "running" || !bootstrapStartDate}
+						onClick={onStartBootstrap}
+					>
+						{bootstrapStatus?.status === "running" ? "回补中…" : bootstrapPending ? "启动中…" : "启动历史回补"}
+					</Button>
+				</div>
+				<div className="mt-2 grid grid-cols-2 gap-2">
+					<div className="space-y-1">
+						<span className="text-(--text-tertiary)">回补起始日</span>
+						<DittoDateInput
+							ariaLabel="回补起始日"
+							testId="system-bootstrap-start-date"
+							value={bootstrapStartDate}
+							onChange={onBootstrapStartDateChange}
+						/>
+					</div>
+					<div className="space-y-1">
+						<span className="text-(--text-tertiary)">回补截至日（留空至今日）</span>
+						<DittoDateInput
+							ariaLabel="回补截至日"
+							testId="system-bootstrap-end-date"
+							value={bootstrapEndDate}
+							onChange={onBootstrapEndDateChange}
+						/>
+					</div>
+				</div>
+				{bootstrapStatus && (
+					<div className="mt-2 space-y-1">
+						<p data-testid="system-bootstrap-summary" className="font-data tabular-nums text-(--text-secondary)">
+							状态：{statusLabelZh(bootstrapStatus.status)} · {bootstrapStatus.completed_datasets}/
+							{bootstrapStatus.total_datasets} 表完成（{bootstrapStatus.progress_pct.toFixed(1)}%）
+							{bootstrapStatus.current_dataset ? ` · ${bootstrapStatus.current_dataset}` : ""}
+						</p>
+						{bootstrapStatus.status !== "idle" && (
+							<progress
+								aria-label="26 表历史回补进度"
+								data-testid="system-bootstrap-progress"
+								max={100}
+								value={Math.max(0, Math.min(100, bootstrapStatus.progress_pct))}
+								className="h-1.5 w-full accent-(--brand-accent)"
+							/>
+						)}
+						{bootstrapStatus.error && (
+							<p role="alert" className="text-(--status-warn-fg)">
+								{bootstrapStatus.error}
+							</p>
+						)}
+					</div>
+				)}
+			</section>
+		</div>
+	);
+}

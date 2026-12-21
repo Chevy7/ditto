@@ -130,6 +130,20 @@ class RunResponse(BaseModel):
     engine_track: Literal["track1", "track2"] | None = Field(
         default=None, description="回测引擎轨道 (track1 向量初筛 / track2 事件终验)"
     )
+    strategy_name: str | None = Field(default=None, description="策略中文名称")
+    start_date: str | None = Field(
+        default=None, description="回测可比起始日期 (YYYY-MM-DD)"
+    )
+    end_date: str | None = Field(
+        default=None, description="回测可比结束日期 (YYYY-MM-DD)"
+    )
+    annualized_return: float | None = Field(
+        default=None, description="年化收益率 (0..1 小数)"
+    )
+    sharpe_ratio: float | None = Field(default=None, description="夏普比率")
+    max_drawdown: float | None = Field(default=None, description="最大回撤 (0..1 小数)")
+    turnover: float | None = Field(default=None, description="换手率 (0..1 小数)")
+    total_cost: float | None = Field(default=None, description="累计交易成本 (CNY)")
 
     model_config = ConfigDict(strict=True, extra="ignore")
 

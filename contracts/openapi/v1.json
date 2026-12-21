@@ -38526,6 +38526,18 @@
       "RunResponse": {
         "description": "运行记录响应.",
         "properties": {
+          "annualized_return": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "年化收益率 (0..1 小数)",
+            "title": "Annualized Return"
+          },
           "benchmark_return": {
             "anyOf": [
               {
@@ -38555,6 +38567,18 @@
             "description": "当前步骤描述",
             "title": "Current Step",
             "type": "string"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "回测可比结束日期 (YYYY-MM-DD)",
+            "title": "End Date"
           },
           "engine_track": {
             "anyOf": [
@@ -38589,6 +38613,18 @@
             ],
             "description": "已由订单审计证实错配的原声明频率",
             "title": "Frequency Issue"
+          },
+          "max_drawdown": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最大回撤 (0..1 小数)",
+            "title": "Max Drawdown"
           },
           "mode": {
             "default": "backtest",
@@ -38630,6 +38666,18 @@
             "title": "Run Id",
             "type": "string"
           },
+          "sharpe_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "夏普比率",
+            "title": "Sharpe Ratio"
+          },
           "spec_hash": {
             "anyOf": [
               {
@@ -38641,6 +38689,18 @@
             ],
             "description": "策略配置规范指纹 (StrategySpecV3 或 canonical SHA-256)",
             "title": "Spec Hash"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "回测可比起始日期 (YYYY-MM-DD)",
+            "title": "Start Date"
           },
           "started_at": {
             "default": "",
@@ -38658,17 +38718,53 @@
             "title": "Strategy Id",
             "type": "string"
           },
+          "strategy_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "策略中文名称",
+            "title": "Strategy Name"
+          },
           "strategy_version": {
             "default": "",
             "description": "策略版本号",
             "title": "Strategy Version",
             "type": "string"
           },
+          "total_cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "累计交易成本 (CNY)",
+            "title": "Total Cost"
+          },
           "total_days": {
             "default": 0,
             "description": "总交易日数",
             "title": "Total Days",
             "type": "integer"
+          },
+          "turnover": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "换手率 (0..1 小数)",
+            "title": "Turnover"
           }
         },
         "required": [
@@ -41029,6 +41125,14 @@
               }
             ],
             "title": "Cvar 99 Daily Rate"
+          },
+          "daily_return_rates": {
+            "default": [],
+            "items": {
+              "type": "number"
+            },
+            "title": "Daily Return Rates",
+            "type": "array"
           },
           "label": {
             "title": "Label",

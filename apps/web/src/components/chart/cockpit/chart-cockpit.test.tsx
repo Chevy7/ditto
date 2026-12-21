@@ -90,6 +90,8 @@ const chartStub = {
 			}),
 			attachPrimitive: seriesAttachPrimitive,
 			detachPrimitive: seriesDetachPrimitive,
+			priceToCoordinate: vi.fn((price: number) => 200 - price),
+			coordinateToPrice: vi.fn((y: number) => 200 - y),
 			remove: vi.fn(),
 		};
 	}),
@@ -1544,5 +1546,81 @@ describe("ChartCockpit 导出", () => {
 			/>,
 		);
 		expect(screen.queryByTestId("chart-draw-clear-inst-000001")).not.toBeInTheDocument();
+	});
+
+	it("preserves both instruments' persisted drawings in localStorage when switching chartId and drawingPersistenceKey together", () => {
+		const keyA = "ditto.test.drawings.instA";
+		const keyB = "ditto.test.drawings.instB";
+		const drawA = [{ id: "h-a", kind: "horizontal", price: 1500, label: "水平线" }];
+		const drawB = [{ id: "h-b", kind: "horizontal", price: 120, label: "水平线" }];
+		window.localStorage.setItem(keyA, JSON.stringify(drawA));
+		window.localStorage.setItem(keyB, JSON.stringify(drawB));
+		const t1 = Date.UTC(2026, 9, 13) / 1000;
+		const bars = [{ time: t1, open: 100, high: 102, low: 99, close: 101, volume: 1000 }];
+
+		const { rerender } = render(
+			<ChartCockpit
+				chartId="inst-a"
+				rangeId="inst-a"
+				drawingPersistenceKey={keyA}
+				ariaLabel="标的A持久化画线"
+				series={[{ id: "ohlc", kind: "candle", color: "var(--chart-series-up)", bars }]}
+				identity={{ dataSourceName: "daily", period: "daily" }}
+			/>,
+		);
+		expect(screen.getByTestId("chart-draw-clear-inst-a")).toHaveTextContent("清除(1)");
+
+		rerender(
+			<ChartCockpit
+				chartId="inst-b"
+				rangeId="inst-b"
+				drawingPersistenceKey={keyB}
+				ariaLabel="标的B持久化画线"
+				series={[{ id: "ohlc", kind: "candle", color: "var(--chart-series-up)", bars }]}
+				identity={{ dataSourceName: "daily", period: "daily" }}
+			/>,
+		);
+		expect(screen.getByTestId("chart-draw-clear-inst-b")).toHaveTextContent("清除(1)");
+		expect(JSON.parse(window.localStorage.getItem(keyA) ?? "[]")).toEqual(drawA);
+		expect(JSON.parse(window.localStorage.getItem(keyB) ?? "[]")).toEqual(drawB);
+		window.localStorage.removeItem(keyA);
+		window.localStorage.removeItem(keyB);
+	});
+
+	it("drags entry/stop trial handles across host and window listeners and terminates cleanly on mouseup/mouseleave", () => {
+		const onTrialLevelChange = vi.fn();
+		const t1 = Date.UTC(2026, 9, 13) / 1000;
+		const bars = [{ time: t1, open: 100, high: 105, low: 95, close: 102, volume: 1000 }];
+		render(
+			<ChartCockpit
+				chartId="trial-drag-window"
+				rangeId="trial-drag-window"
+				ariaLabel="拖拽试算止损测试"
+				series={[{ id: "ohlc", kind: "candle", color: "var(--chart-series-up)", bars }]}
+				trialLevels={{ entry: 100, stop: 95, tickSize: 0.01, onTrialLevelChange }}
+				identity={{ dataSourceName: "daily", period: "daily" }}
+			/>,
+		);
+		const entryBtn = screen.getByTestId("chart-trial-drag-entry-trial-drag-window");
+		const stopBtn = screen.getByTestId("chart-trial-drag-stop-trial-drag-window");
+		const host = screen.getByRole("img", { name: "拖拽试算止损测试" });
+
+		// Drag entry via window mousemove + host mousemove, then release on window mouseup
+		fireEvent.mouseDown(entryBtn);
+		fireEvent.mouseMove(window, { clientY: 90 });
+		fireEvent.mouseMove(host, { clientY: 92 });
+		expect(onTrialLevelChange).toHaveBeenCalledWith("entry", expect.any(Number));
+		onTrialLevelChange.mockClear();
+		fireEvent.mouseUp(window);
+		fireEvent.mouseMove(host, { clientY: 50 });
+		expect(onTrialLevelChange).not.toHaveBeenCalled();
+
+		// Drag stop and release via host mouseUp + mouseLeave
+		fireEvent.mouseDown(stopBtn);
+		fireEvent.mouseUp(host);
+		fireEvent.mouseDown(stopBtn);
+		fireEvent.mouseLeave(host);
+		fireEvent.mouseMove(host, { clientY: 60 });
+		expect(onTrialLevelChange).not.toHaveBeenCalled();
 	});
 });

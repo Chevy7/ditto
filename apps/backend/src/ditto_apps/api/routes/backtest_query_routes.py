@@ -91,6 +91,14 @@ def to_run_response(summary: RunSummary) -> RunResponse:
         frequency_issue=summary.frequency_issue,
         spec_hash=summary.spec_hash,
         engine_track=summary.engine_track,
+        strategy_name=summary.strategy_name,
+        start_date=summary.start_date,
+        end_date=summary.end_date,
+        annualized_return=summary.annualized_return,
+        sharpe_ratio=summary.sharpe_ratio,
+        max_drawdown=summary.max_drawdown,
+        turnover=summary.turnover,
+        total_cost=summary.total_cost,
     )
 
 

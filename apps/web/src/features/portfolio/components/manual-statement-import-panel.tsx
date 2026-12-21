@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { Button } from "@/components/ui/button";
+import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
 import {
 	type CsvImportResponse,
 	importManualStatement,
@@ -232,17 +233,14 @@ export function ManualStatementImportPanel({
 								<option value="ditto_csv">Ditto 标准 CSV</option>
 							</select>
 						</label>
-						<label className="inline-flex items-center gap-1.5 text-(--color-foreground)">
-							<input
-								type="checkbox"
-								aria-label="合并同委托分拆成交"
-								data-testid="statement-merge-same-order"
-								checked={mergeSameOrder}
-								disabled={busy}
-								onChange={(event) => setMergeSameOrder(event.currentTarget.checked)}
-							/>
-							合并同委托分拆成交
-						</label>
+						<DittoCheckbox
+							ariaLabel="合并同委托分拆成交"
+							testId="statement-merge-same-order"
+							checked={mergeSameOrder}
+							disabled={busy}
+							onCheckedChange={setMergeSameOrder}
+							label="合并同委托分拆成交"
+						/>
 					</div>
 
 					<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">

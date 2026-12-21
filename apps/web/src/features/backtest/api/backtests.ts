@@ -155,17 +155,27 @@ export function mapBacktestRun(dto: RunResponse): BacktestRun {
 	return {
 		runId: dto.run_id,
 		strategyId: dto.strategy_id,
+		strategyName: dto.strategy_name ?? null,
 		strategyVersion: dto.strategy_version,
 		mode: dto.mode,
+		engineTrack: dto.engine_track ?? null,
+		specHash: dto.spec_hash ?? null,
 		status: dto.status,
 		startedAt: dto.started_at,
 		completedAt: dto.completed_at,
+		startDate: dto.start_date ?? null,
+		endDate: dto.end_date ?? null,
 		errorMessage: dto.error_message,
 		parentRunId: dto.parent_run_id,
 		benchmarkReturn:
 			dto.benchmark_return !== null && dto.benchmark_return !== undefined
 				? Number((dto.benchmark_return * 100).toFixed(4))
 				: null,
+		annualizedReturn: dto.annualized_return ?? null,
+		sharpeRatio: dto.sharpe_ratio ?? null,
+		maxDrawdown: dto.max_drawdown ?? null,
+		turnover: dto.turnover ?? null,
+		totalCost: dto.total_cost ?? null,
 		progressPct: dto.progress_pct,
 		currentStep: dto.current_step,
 		completedDays: dto.completed_days,

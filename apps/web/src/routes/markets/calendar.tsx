@@ -11,8 +11,11 @@ function parseCalendarSearch(search: Record<string, unknown>): {
 } {
 	const month = search["month"];
 	const accountId = search["account_id"];
+	const monthMatch = typeof month === "string" ? /^(\d{4})-(\d{2})$/.exec(month) : null;
+	const validMonth =
+		monthMatch !== null && Number(monthMatch[2]) >= 1 && Number(monthMatch[2]) <= 12 ? monthMatch[0] : undefined;
 	return {
-		...(typeof month === "string" && /^\d{4}-\d{2}$/.test(month) ? { month } : {}),
+		...(validMonth ? { month: validMonth } : {}),
 		...(typeof accountId === "string" && accountId.trim().length > 0 ? { account_id: accountId.trim() } : {}),
 	};
 }

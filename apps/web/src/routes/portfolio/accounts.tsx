@@ -3,9 +3,9 @@ import { useMemo } from "react";
 import type { IncomingManualPlanDraft, UnifiedAccountTab } from "@/features/portfolio";
 import { PortfolioAccountsWorkflow } from "@/workflows/portfolio-accounts";
 
-function parseTab(raw: unknown): UnifiedAccountTab {
+function parseTab(raw: unknown): UnifiedAccountTab | undefined {
 	if (raw === "model" || raw === "paper" || raw === "manual") return raw;
-	return "manual";
+	return undefined;
 }
 
 function parseOptionalNumber(raw: unknown): number | undefined {
@@ -18,7 +18,7 @@ function parseOptionalNumber(raw: unknown): number | undefined {
 }
 
 export interface AccountsRouteSearch {
-	readonly tab: UnifiedAccountTab;
+	readonly tab?: UnifiedAccountTab | undefined;
 	readonly account_id?: string | undefined;
 	readonly session_id?: string | undefined;
 	readonly return_to?: "review" | undefined;

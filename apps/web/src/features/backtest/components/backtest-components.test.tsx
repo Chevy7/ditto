@@ -49,7 +49,7 @@ describe("Backtest route page contract handoffs", () => {
 		render(<BacktestListPage />, { wrapper: createWrapper() });
 
 		expect(await screen.findByRole("region", { name: "受控回测目录" })).toBeInTheDocument();
-		expect(screen.getByText("Backtest Runs")).toBeInTheDocument();
+		expect(screen.getByText("回测记录与绩效对比")).toBeInTheDocument();
 		expect(screen.getByRole("complementary", { name: "回测运行详情" })).toBeInTheDocument();
 	});
 });

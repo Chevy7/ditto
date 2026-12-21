@@ -3,6 +3,7 @@ import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/rea
 import { render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it } from "vitest";
+import routeManifest from "@/config/route-manifest.json";
 import { server } from "@/mocks/server";
 import { routeTree } from "@/routeTree.gen";
 
@@ -36,26 +37,8 @@ server.events.on("request:start", () => {
 	requests += 1;
 });
 
-// The 17 authoritative routes of scripts/audit-route-coverage.mjs, one page each.
-const PAGES = [
-	["/", "/"],
-	["/instruments/$id", "/instruments/600519"],
-	["/markets", "/markets"],
-	["/markets/calendar", "/markets/calendar"],
-	["/markets/screener", "/markets/screener"],
-	["/markets/watchlist", "/markets/watchlist"],
-	["/portfolio/accounts", "/portfolio/accounts"],
-	["/portfolio/review", "/portfolio/review"],
-	["/portfolio/risk", "/portfolio/risk"],
-	["/portfolio/signals", "/portfolio/signals"],
-	["/research/backtests", "/research/backtests"],
-	["/research/backtests/$id", "/research/backtests/bt-001"],
-	["/research/factors", "/research/factors"],
-	["/research/strategies", "/research/strategies"],
-	["/research/strategies/$id", "/research/strategies/sys-fx-etf-rotation"],
-	["/system", "/system"],
-	["/system/settings", "/system/settings"],
-] as const;
+// Single-source 17 authoritative routes shared with audit-route-coverage and Playwright E2E.
+const PAGES = routeManifest.productRoutes.map((entry) => [entry.id, entry.samplePath] as const);
 
 async function renderPageHeadings(path: string) {
 	const history = createMemoryHistory({ initialEntries: [path] });

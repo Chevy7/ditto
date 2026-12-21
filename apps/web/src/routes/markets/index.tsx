@@ -8,7 +8,7 @@ interface MarketsSearch {
 
 function parseMarketsSearch(search: Record<string, unknown>): MarketsSearch {
 	const raw = search["view"];
-	if (raw === "macro" || raw === "industry" || raw === "etf") return { view: raw };
+	if (raw === "overview" || raw === "macro" || raw === "industry" || raw === "etf") return { view: raw };
 	return {};
 }
 
@@ -17,7 +17,7 @@ function MarketsIndexRoute() {
 	const navigate = Route.useNavigate();
 	return (
 		<MarketsPage
-			view={view ?? "macro"}
+			view={view ?? "overview"}
 			onViewChange={(next) => {
 				void navigate({ search: { view: next } });
 			}}

@@ -1,0 +1,206 @@
+import { useMemo } from "react";
+import { DittoTable, type DittoTableColumn } from "@/components/data";
+import { StatusBadge } from "@/components/status/status-badge/status-badge";
+import { Button } from "@/components/ui/button";
+import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
+import {
+	backtestDisplayTitle,
+	backtestStatusLabel,
+	backtestStatusVariant,
+	backtestTrackLabel,
+	formatDrawdownRatePct,
+	formatRunWindow,
+	formatSharpe,
+	formatSignedRatePct,
+	formatTurnoverCost,
+} from "../lib/run-display";
+import { type BacktestRun, backtestReportNotice } from "../types";
+
+export interface BacktestRunsTableProps {
+	readonly rows: readonly BacktestRun[];
+	readonly selectedRunId: string | null;
+	readonly compareIds: readonly string[];
+	readonly compareAtCapacity: boolean;
+	readonly status: string;
+	readonly search: string;
+	readonly onSelectRun: (runId: string) => void;
+	readonly onToggleCompare: (runId: string, checked: boolean) => void;
+	readonly onDeleteRun: (runId: string) => void;
+}
+
+export function BacktestRunsTable({
+	rows,
+	selectedRunId,
+	compareIds,
+	compareAtCapacity,
+	status,
+	search,
+	onSelectRun,
+	onToggleCompare,
+	onDeleteRun,
+}: BacktestRunsTableProps) {
+	const columns = useMemo<readonly DittoTableColumn<BacktestRun>[]>(
+		() => [
+			{
+				id: "compare",
+				header: "对比",
+				alwaysVisible: true,
+				widthClass: "w-10",
+				render: (run) => {
+					const inCompare = compareIds.includes(run.runId);
+					return (
+						<DittoCheckbox
+							ariaLabel={`加入对比 ${run.runId}`}
+							checked={inCompare}
+							title={
+								compareAtCapacity && !inCompare ? "对比已达 8 个 run 上限（8 色 run 色板）；取消一个后再选" : undefined
+							}
+							disabled={!inCompare && compareAtCapacity}
+							onClick={(e) => e.stopPropagation()}
+							onCheckedChange={(checked) => onToggleCompare(run.runId, checked)}
+						/>
+					);
+				},
+			},
+			{
+				id: "strategy",
+				header: "策略与版本",
+				alwaysVisible: true,
+				sortable: true,
+				accessor: (r) => `${backtestDisplayTitle(r)}@${r.strategyVersion}`,
+				render: (run) => {
+					const isSelected = selectedRunId === run.runId;
+					const notice = backtestReportNotice(run);
+					return (
+						<div className="min-w-0">
+							<button
+								type="button"
+								aria-label={`选择回测 ${run.runId}`}
+								aria-pressed={isSelected}
+								onClick={() => onSelectRun(run.runId)}
+								className="block max-w-52 truncate text-left text-xs font-medium text-(--text-primary) hover:text-(--brand-accent)"
+							>
+								{backtestDisplayTitle(run)}
+							</button>
+							<span className="block truncate font-data text-xs text-(--text-tertiary)">
+								v{run.strategyVersion || "—"}
+								{notice ? ` · ${notice}` : ""}
+							</span>
+						</div>
+					);
+				},
+			},
+			{
+				id: "track",
+				header: "引擎轨",
+				render: (run) => <span className="font-data text-xs text-(--text-secondary)">{backtestTrackLabel(run)}</span>,
+			},
+			{
+				id: "window",
+				header: "可比区间",
+				render: (run) => (
+					<span className="font-data text-xs tabular-nums text-(--text-secondary)">{formatRunWindow(run)}</span>
+				),
+			},
+			{
+				id: "annualized",
+				header: "年化收益",
+				numeric: true,
+				sortable: true,
+				accessor: (r) => r.annualizedReturn ?? Number.NEGATIVE_INFINITY,
+				render: (run) => (
+					<span
+						className={`font-data text-xs tabular-nums ${
+							(run.annualizedReturn ?? 0) > 0
+								? "text-(--market-up-fg)"
+								: (run.annualizedReturn ?? 0) < 0
+									? "text-(--market-down-fg)"
+									: "text-(--text-secondary)"
+						}`}
+					>
+						{formatSignedRatePct(run.annualizedReturn)}
+					</span>
+				),
+			},
+			{
+				id: "sharpe",
+				header: "夏普",
+				numeric: true,
+				sortable: true,
+				accessor: (r) => r.sharpeRatio ?? Number.NEGATIVE_INFINITY,
+				render: (run) => (
+					<span className="font-data text-xs tabular-nums text-(--text-primary)">{formatSharpe(run.sharpeRatio)}</span>
+				),
+			},
+			{
+				id: "maxDrawdown",
+				header: "最大回撤",
+				numeric: true,
+				sortable: true,
+				accessor: (r) => r.maxDrawdown ?? Number.NEGATIVE_INFINITY,
+				render: (run) => (
+					<span className="font-data text-xs tabular-nums text-(--market-down-fg)">
+						{formatDrawdownRatePct(run.maxDrawdown)}
+					</span>
+				),
+			},
+			{
+				id: "cost",
+				header: "换手 / 成本",
+				numeric: true,
+				render: (run) => (
+					<span className="font-data text-xs tabular-nums text-(--text-secondary)">{formatTurnoverCost(run)}</span>
+				),
+			},
+			{
+				id: "status",
+				header: "状态",
+				sortable: true,
+				sortKey: "status",
+				render: (run) => (
+					<StatusBadge label={backtestStatusLabel(run.status)} variant={backtestStatusVariant(run.status)} size="sm" />
+				),
+			},
+			{
+				id: "actions",
+				header: "操作",
+				render: (run) => {
+					const st = run.status.toLowerCase();
+					if (st !== "failed" && st !== "cancelled") return null;
+					return (
+						<Button
+							type="button"
+							size="xs"
+							variant="destructive"
+							data-testid={`backtest-delete-run-${run.runId}`}
+							onClick={(e) => {
+								e.stopPropagation();
+								onDeleteRun(run.runId);
+							}}
+						>
+							删除
+						</Button>
+					);
+				},
+			},
+		],
+		[compareAtCapacity, compareIds, onDeleteRun, onSelectRun, onToggleCompare, selectedRunId],
+	);
+
+	return (
+		<DittoTable
+			tableId="backtest-runs-catalog"
+			tableTestId="backtest-runs-table"
+			caption="回测绩效对比记录"
+			rows={rows}
+			columns={columns}
+			getRowKey={(r) => r.runId}
+			activeRowKey={selectedRunId}
+			onActiveRowChange={(r) => onSelectRun(r.runId)}
+			getRowAttributes={(r) => ({
+				"data-compare-selected": String(compareIds.includes(r.runId)),
+			})}
+			emptyMessage={status === "active" && !search.trim() ? "没有排队或运行中的回测。" : "当前筛选下没有回测运行。"}
+		/>
+	);
+}

@@ -1086,3 +1086,84 @@ def test_legacy_frequency_issue_is_independent_of_report_availability() -> None:
     assert facade.get_run(old.run_id) == legacy
     assert no_trades.report_state == "no_trades"
     assert no_trades.frequency_issue is None
+
+
+def test_list_runs_converts_alpha_stats_percentage_points_to_rates() -> None:
+    """AlphaStatistics 百分数点字段折算为 AIP-140 0..1 比率."""
+    run = _make_run_record("run-pct-points", "seed_momentum")
+    run_model = MagicMock()
+    run_model.list_runs.return_value = [run]
+    artifacts = MagicMock()
+    artifacts.list_for_runs.return_value = [_make_artifact_record(run.run_id, "/run")]
+    reader = MagicMock()
+    reader.exists.return_value = True
+    reader.read_json.return_value = {
+        "run_id": run.run_id,
+        "alpha_stats": {
+            "annualized_return": 22.4,
+            "sharpe_ratio": 1.98,
+            "max_drawdown": -4.9,
+            "total_turnover": 2.1,
+            "total_fees": 120.5,
+            "total_slippage": 45.25,
+        },
+        "period": {"start": "2025-01-02", "end": "2026-06-05"},
+    }
+    facade = _make_facade(
+        run_model=run_model, artifact_service=artifacts, artifact_reader=reader
+    )
+
+    [summary] = facade.list_runs()
+
+    assert summary.annualized_return == pytest.approx(0.224)
+    assert summary.max_drawdown == pytest.approx(-0.049)
+    assert summary.sharpe_ratio == pytest.approx(1.98)
+    assert summary.turnover == pytest.approx(2.1)
+    assert summary.total_cost == pytest.approx(165.75)
+    assert summary.start_date == "2025-01-02"
+    assert summary.end_date == "2026-06-05"
+
+
+def test_list_runs_reads_report_when_metadata_only_has_partial_metrics() -> None:
+    """真实 persist_artifact 仅写 sharpe/max_drawdown 时仍回读 report 补齐其余指标."""
+    run = _make_run_record("run-partial-meta", "seed_momentum")
+    run_model = MagicMock()
+    run_model.list_runs.return_value = [run]
+    artifacts = MagicMock()
+    artifacts.list_for_runs.return_value = [
+        replace(
+            _make_artifact_record(run.run_id, "/run"),
+            metadata={
+                "sharpe_ratio": 1.98,
+                "max_drawdown": -4.9,
+                "period_start": "2025-01-02",
+                "period_end": "2026-06-05",
+            },
+        )
+    ]
+    reader = MagicMock()
+    reader.exists.return_value = True
+    reader.read_json.return_value = {
+        "run_id": run.run_id,
+        "alpha_stats": {
+            "annualized_return": 22.4,
+            "sharpe_ratio": 1.98,
+            "max_drawdown": -4.9,
+            "total_turnover": 2.1,
+            "total_slippage": 45.25,
+        },
+        "period": {"start": "2025-01-02", "end": "2026-06-05"},
+    }
+    facade = _make_facade(
+        run_model=run_model, artifact_service=artifacts, artifact_reader=reader
+    )
+
+    [summary] = facade.list_runs()
+
+    assert summary.annualized_return == pytest.approx(0.224)
+    assert summary.sharpe_ratio == pytest.approx(1.98)
+    assert summary.max_drawdown == pytest.approx(-0.049)
+    assert summary.turnover == pytest.approx(2.1)
+    assert summary.total_cost == pytest.approx(45.25)
+    assert summary.start_date == "2025-01-02"
+    assert summary.end_date == "2026-06-05"

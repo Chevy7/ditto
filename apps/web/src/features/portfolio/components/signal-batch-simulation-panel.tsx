@@ -9,6 +9,7 @@ import {
 	saveOrderDraftBatch,
 	signalPlanKeys,
 } from "@/entities/account";
+import { describeApiError } from "@/lib/api-error-text";
 
 export interface SignalBatchSimulationPanelProps {
 	readonly accountId: string;
@@ -80,7 +81,7 @@ export function SignalBatchSimulationPanel({
 			void queryClient.invalidateQueries({ queryKey: signalPlanKeys.all });
 		},
 		onError: (err) => {
-			onFeedback({ kind: "error", text: `保存批量草稿失败：${err instanceof Error ? err.message : String(err)}` });
+			onFeedback({ kind: "error", text: `保存批量草稿失败：${describeApiError(err)}` });
 		},
 	});
 

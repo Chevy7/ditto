@@ -169,6 +169,7 @@ class SimulatedHoldingsRiskView:
     cornish_fisher_var_95_pct: float | None = None
     return_skewness: float | None = None
     return_excess_kurtosis: float | None = None
+    daily_return_rates: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -529,6 +530,7 @@ class PortfolioRiskOverviewQueryService:
             cornish_fisher_var_95_pct=tail.cornish_fisher_var_95_pct,
             return_skewness=tail.return_skewness,
             return_excess_kurtosis=tail.return_excess_kurtosis,
+            daily_return_rates=tail.daily_return_rates,
         )
         crowding_alerts = evaluate_factor_crowding_alerts(
             tail=tail,

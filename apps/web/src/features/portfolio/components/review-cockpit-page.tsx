@@ -4,6 +4,7 @@ import type { DittoTableColumn } from "@/components/data";
 import { HistoricalIndependentBanner } from "@/components/domain";
 import { Button } from "@/components/ui/button";
 import { DittoIcon } from "@/components/ui/ditto-icon";
+import { describeApiError } from "@/lib/api-error-text";
 import type { TagExpectancyRowResponse, TradeReplayMetricsResponse } from "../api/review-cockpit";
 import { type ReviewInstrumentLabel, type ReviewStrategyOption, useReviewCockpit } from "../hooks/use-review-cockpit";
 import { fmtReviewSignedMoney, fmtReviewSignedPct, type ReviewTabId } from "../model/review-view-model";
@@ -304,7 +305,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 					</div>
 				) : rc.cockpitQuery.isError || !cockpit || !cash ? (
 					<div role="alert" className="p-6 text-xs text-(--risk-critical-fg)">
-						复盘数据加载失败：{String(rc.cockpitQuery.error)}
+						复盘数据加载失败：{describeApiError(rc.cockpitQuery.error)}
 					</div>
 				) : rc.activeTab === "attribution" ? (
 					<ReviewAttributionTab

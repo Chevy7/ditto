@@ -7,18 +7,18 @@ import { DittoTable, type DittoTableColumn, RankCrossingLegend, RankCrossingPlot
 import { MiniSparkline } from "@/components/data-viz";
 import { FilterDrawerTrigger, WorkspaceSplitLayout } from "@/components/layout";
 import { Button } from "@/components/ui/button";
+import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
 import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { formatPlanProgressShort, useSignalPlansProgress } from "@/entities/account";
 import { PrivateResearchNotesPanel, useQueryClockStore } from "@/entities/query-clock";
 import { useNavigationTrailStore } from "@/features/navigation";
+import { describeApiError } from "@/lib/api-error-text";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { shortIdentity } from "@/lib/short-identity";
 import {
 	convertScreenerToStrategyDraft,
 	deleteWatchedScreener,
-	fetchScreenerDailyChanges,
-	listWatchedScreeners,
 	runScreener,
 	type ScreenerCandidateResponse,
 	type ScreenerChangeItemResponse,
@@ -27,6 +27,7 @@ import {
 	screenerKeys,
 	upsertWatchedScreener,
 } from "../api/screener";
+import { screenerQueries } from "../queries/screener-queries";
 import { ScreenerInspectorPane } from "./screener-inspector-pane";
 import { ScreenerRulesDrawer } from "./screener-rules-drawer";
 
@@ -296,16 +297,15 @@ export function ScreenerPage({
 		],
 	);
 
-	const watchedQuery = useQuery({
-		queryKey: screenerKeys.watched(true),
-		queryFn: () => listWatchedScreeners(true),
-	});
+	const watchedQuery = useQuery(screenerQueries.watched(true));
 
-	const changesQuery = useQuery({
-		queryKey: [...screenerKeys.changes(observationDate), clockMode, clockAsOfDate ?? ""] as const,
-		queryFn: () => fetchScreenerDailyChanges(observationDate),
-		enabled: Boolean(observationDate),
-	});
+	const changesQuery = useQuery(
+		screenerQueries.dailyChanges({
+			observationDate,
+			clockMode,
+			clockAsOfDate,
+		}),
+	);
 
 	const runMutation = useMutation({
 		mutationFn: () =>
@@ -325,7 +325,7 @@ export function ScreenerPage({
 			void queryClient.invalidateQueries({ queryKey: screenerKeys.changes(observationDate) });
 		},
 		onError: (err) => {
-			setFeedback({ kind: "error", text: `运行筛选失败：${err instanceof Error ? err.message : String(err)}` });
+			setFeedback({ kind: "error", text: `运行筛选失败：${describeApiError(err)}` });
 		},
 	});
 
@@ -336,7 +336,7 @@ export function ScreenerPage({
 			void queryClient.invalidateQueries({ queryKey: screenerKeys.all });
 		},
 		onError: (err) => {
-			setFeedback({ kind: "error", text: `保存跟踪筛选失败：${err instanceof Error ? err.message : String(err)}` });
+			setFeedback({ kind: "error", text: `保存跟踪筛选失败：${describeApiError(err)}` });
 		},
 	});
 
@@ -354,7 +354,7 @@ export function ScreenerPage({
 			onNavigateToStrategyDraft?.(draft.strategy_id);
 		},
 		onError: (err) => {
-			setFeedback({ kind: "error", text: `转为策略草稿失败：${err instanceof Error ? err.message : String(err)}` });
+			setFeedback({ kind: "error", text: `转为策略草稿失败：${describeApiError(err)}` });
 		},
 	});
 
@@ -407,7 +407,7 @@ export function ScreenerPage({
 			});
 		},
 		onError: (err) => {
-			setFeedback({ kind: "error", text: `保存次日计划失败：${err instanceof Error ? err.message : String(err)}` });
+			setFeedback({ kind: "error", text: `保存次日计划失败：${describeApiError(err)}` });
 		},
 	});
 
@@ -860,7 +860,7 @@ export function ScreenerPage({
 						<div className="p-6 text-center text-xs text-(--text-secondary)">正在比对每日固定筛选变化…</div>
 					) : changesQuery.isError ? (
 						<div role="alert" className="p-(--density-panel-padding) text-xs text-(--risk-critical-fg)">
-							读取变化清单失败：{String(changesQuery.error)}
+							读取变化清单失败：{describeApiError(changesQuery.error)}
 						</div>
 					) : (
 						<DittoTable
@@ -1098,7 +1098,7 @@ export function ScreenerPage({
 											.catch((err: unknown) => {
 												setFeedback({
 													kind: "error",
-													text: `删除跟踪筛选失败：${err instanceof Error ? err.message : String(err)}`,
+													text: `删除跟踪筛选失败：${describeApiError(err)}`,
 												});
 											});
 									}}
@@ -1204,7 +1204,7 @@ export function ScreenerPage({
 						.catch((err: unknown) => {
 							setFeedback({
 								kind: "error",
-								text: `删除跟踪筛选失败：${err instanceof Error ? err.message : String(err)}`,
+								text: `删除跟踪筛选失败：${describeApiError(err)}`,
 							});
 						});
 				}}
@@ -1253,16 +1253,16 @@ export function ScreenerPage({
 									{planModal.allSources.map((src) => {
 										const checked = planModal.checkedScreenerIds.includes(src.screener_id);
 										return (
-											<label
+											<div
 												key={src.screener_id}
 												className="flex items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2.5 py-1.5"
 											>
 												<span className="flex items-center gap-2 text-(--color-foreground)">
-													<input
-														type="checkbox"
+													<DittoCheckbox
+														ariaLabel={`${src.screener_name} · ${src.change_kind === "added" ? "新增" : "退出"}`}
 														checked={checked}
-														onChange={(e) => {
-															const next = e.currentTarget.checked
+														onCheckedChange={(isChecked) => {
+															const next = isChecked
 																? [...planModal.checkedScreenerIds, src.screener_id]
 																: planModal.checkedScreenerIds.filter((id) => id !== src.screener_id);
 															setPlanModal({ ...planModal, checkedScreenerIds: next });
@@ -1271,7 +1271,7 @@ export function ScreenerPage({
 													{src.screener_name} · {src.change_kind === "added" ? "新增" : "退出"}
 												</span>
 												<span className="font-data text-(--color-foreground-secondary)">较 {src.comparison_date}</span>
-											</label>
+											</div>
 										);
 									})}
 								</fieldset>

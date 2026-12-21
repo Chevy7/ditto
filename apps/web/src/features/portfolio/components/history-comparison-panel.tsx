@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { IdentityText } from "@/components/ui/identity-text";
+import { describeApiError } from "@/lib/api-error-text";
 import {
 	type ComparisonLegKind,
 	type HistoryComparison,
@@ -864,7 +865,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 					role="alert"
 					className="mx-4 mb-4 flex items-center justify-between rounded-(--radius-sm) border border-(--color-risk-critical-fg) px-3 py-2 text-xs"
 				>
-					<span>共同区间比较失败：{String(comparisonQuery.error)}</span>
+					<span>共同区间比较失败：{describeApiError(comparisonQuery.error)}</span>
 					<button type="button" className="underline" onClick={() => void comparisonQuery.refetch()}>
 						重试
 					</button>
@@ -1003,7 +1004,7 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 											benchmarkRun: selectedBenchmarkRun,
 											kinds: presentKinds,
 										}).catch((error: unknown) => {
-											setExportError(String(error));
+											setExportError(describeApiError(error));
 										});
 									}}
 								>

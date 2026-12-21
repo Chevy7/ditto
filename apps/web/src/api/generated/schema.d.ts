@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 2af215a33299f3d1be21e06062ba6058849b2df816d5fe1929abc974a9e02c0f
+ * Schema SHA-256: 5385ef4a857410ff28a3c26f95f0be7c31279a917056afee3262936f3b1c72db
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -18336,6 +18336,11 @@ export interface components {
          */
         RunResponse: {
             /**
+             * Annualized Return
+             * @description 年化收益率 (0..1 小数)
+             */
+            annualized_return?: number | null;
+            /**
              * Benchmark Return
              * @description 基准收益率 (0..1 小数)
              */
@@ -18359,6 +18364,11 @@ export interface components {
              */
             current_step: string;
             /**
+             * End Date
+             * @description 回测可比结束日期 (YYYY-MM-DD)
+             */
+            end_date?: string | null;
+            /**
              * Engine Track
              * @description 回测引擎轨道 (track1 向量初筛 / track2 事件终验)
              */
@@ -18374,6 +18384,11 @@ export interface components {
              * @description 已由订单审计证实错配的原声明频率
              */
             frequency_issue?: string | null;
+            /**
+             * Max Drawdown
+             * @description 最大回撤 (0..1 小数)
+             */
+            max_drawdown?: number | null;
             /**
              * Mode
              * @description 运行模式
@@ -18403,10 +18418,20 @@ export interface components {
              */
             run_id: string;
             /**
+             * Sharpe Ratio
+             * @description 夏普比率
+             */
+            sharpe_ratio?: number | null;
+            /**
              * Spec Hash
              * @description 策略配置规范指纹 (StrategySpecV3 或 canonical SHA-256)
              */
             spec_hash?: string | null;
+            /**
+             * Start Date
+             * @description 回测可比起始日期 (YYYY-MM-DD)
+             */
+            start_date?: string | null;
             /**
              * Started At
              * @description 开始时间 (ISO 8601)
@@ -18424,17 +18449,32 @@ export interface components {
              */
             strategy_id: string;
             /**
+             * Strategy Name
+             * @description 策略中文名称
+             */
+            strategy_name?: string | null;
+            /**
              * Strategy Version
              * @description 策略版本号
              * @default
              */
             strategy_version: string;
             /**
+             * Total Cost
+             * @description 累计交易成本 (CNY)
+             */
+            total_cost?: number | null;
+            /**
              * Total Days
              * @description 总交易日数
              * @default 0
              */
             total_days: number;
+            /**
+             * Turnover
+             * @description 换手率 (0..1 小数)
+             */
+            turnover?: number | null;
         };
         /**
          * RunScreenerRequest
@@ -19347,6 +19387,11 @@ export interface components {
             cvar_95_daily_rate?: number | null;
             /** Cvar 99 Daily Rate */
             cvar_99_daily_rate?: number | null;
+            /**
+             * Daily Return Rates
+             * @default []
+             */
+            daily_return_rates: number[];
             /** Label */
             label: string;
             /** Max Drawdown Rate */

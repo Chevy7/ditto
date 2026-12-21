@@ -1,0 +1,189 @@
+import { useMemo } from "react";
+import { DittoTable, type DittoTableColumn } from "@/components/data";
+import { Button } from "@/components/ui/button";
+import type { PinnedDaySecurityDiffRow } from "../lib/multi-run-mapping";
+
+export interface BacktestComparePinnedTradesProps {
+	readonly pinnedDate: string;
+	readonly effectiveBaselineId: string | null;
+	readonly effectiveVariantId: string | null;
+	readonly rows: readonly PinnedDaySecurityDiffRow[];
+	readonly baselineLoading: boolean;
+	readonly variantLoading: boolean;
+	readonly baselineError: boolean;
+	readonly variantError: boolean;
+	readonly onRetry: () => void;
+	readonly onClose: () => void;
+}
+
+export function BacktestComparePinnedTrades({
+	pinnedDate,
+	effectiveBaselineId,
+	effectiveVariantId,
+	rows,
+	baselineLoading,
+	variantLoading,
+	baselineError,
+	variantError,
+	onRetry,
+	onClose,
+}: BacktestComparePinnedTradesProps) {
+	const totalBaseFee = rows.reduce((acc, r) => acc + r.baseline.billedFee, 0);
+	const totalVarFee = rows.reduce((acc, r) => acc + r.variant.billedFee, 0);
+	const totalFeeDiff = totalVarFee - totalBaseFee;
+	const totalBaseCount = rows.reduce((acc, r) => acc + r.baseline.count, 0);
+	const totalVarCount = rows.reduce((acc, r) => acc + r.variant.count, 0);
+	const totalCountDiff = totalVarCount - totalBaseCount;
+
+	const columns = useMemo<readonly DittoTableColumn<PinnedDaySecurityDiffRow>[]>(
+		() => [
+			{
+				id: "symbol",
+				header: "证券",
+				alwaysVisible: true,
+				sortable: true,
+				sortKey: "symbol",
+				render: (r) => (
+					<span className="font-data font-medium text-(--text-primary)">
+						{r.symbol}
+						{r.hasDifference && (
+							<span className="ml-1.5 rounded-(--radius-xs) border border-(--brand-accent) px-1 py-0.5 text-xs text-(--brand-accent)">
+								差异
+							</span>
+						)}
+					</span>
+				),
+			},
+			{
+				id: "diffSummary",
+				header: "分歧摘要（差异优先）",
+				alwaysVisible: true,
+				render: (r) => <span className="text-(--text-secondary)">{r.diffSummary}</span>,
+			},
+			{
+				id: "baseline",
+				header: `基线 (${effectiveBaselineId ?? "—"})`,
+				numeric: true,
+				render: (r) => (
+					<span className="font-data tabular-nums">
+						{r.baseline.count} 笔 · {r.baseline.directions} · {r.baseline.billedFee.toFixed(2)} 元
+					</span>
+				),
+			},
+			{
+				id: "variant",
+				header: `变体 (${effectiveVariantId ?? "—"})`,
+				numeric: true,
+				render: (r) => (
+					<span className="font-data tabular-nums">
+						{r.variant.count} 笔 · {r.variant.directions} · {r.variant.billedFee.toFixed(2)} 元
+					</span>
+				),
+			},
+			{
+				id: "feeDiff",
+				header: "费用差（变体−基线）",
+				numeric: true,
+				alwaysVisible: true,
+				sortable: true,
+				sortKey: "feeDiff",
+				render: (r) => (
+					<span className="font-data font-medium tabular-nums">
+						{r.feeDiff > 0 ? "+" : r.feeDiff < 0 ? "−" : ""}
+						{Math.abs(r.feeDiff).toFixed(2)} 元
+					</span>
+				),
+			},
+		],
+		[effectiveBaselineId, effectiveVariantId],
+	);
+
+	return (
+		<section
+			aria-label="固定日逐笔成交与费用对比"
+			data-testid="pinned-day-trades-panel"
+			className="space-y-2 border-t-2 border-(--brand-accent) bg-(--surface-canvas) p-3 text-xs"
+		>
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<div className="flex flex-wrap items-center gap-3">
+					<h4 className="font-semibold text-(--text-primary)">
+						固定日 {pinnedDate} 逐笔成交与实际入账费用对比（差异优先）
+					</h4>
+					{!baselineError && !variantError && !baselineLoading && !variantLoading && (
+						<span data-testid="pinned-day-fee-summary" className="font-data tabular-nums">
+							基线 {totalBaseFee.toFixed(2)} 元（{totalBaseCount} 笔） vs 变体 {totalVarFee.toFixed(2)} 元（
+							{totalVarCount} 笔） · 费用差{" "}
+							<strong>
+								{totalFeeDiff > 0 ? "+" : totalFeeDiff < 0 ? "−" : ""}
+								{Math.abs(totalFeeDiff).toFixed(2)} 元
+							</strong>{" "}
+							· 笔数差{" "}
+							<strong>
+								{totalCountDiff > 0 ? "+" : totalCountDiff < 0 ? "−" : ""}
+								{Math.abs(totalCountDiff)} 笔
+							</strong>
+						</span>
+					)}
+				</div>
+				<Button type="button" size="xs" variant="outline" data-testid="collapse-pinned-day-trades" onClick={onClose}>
+					收起（还焦原按钮）
+				</Button>
+			</div>
+			<p className="text-(--text-secondary)">
+				费用口径：实际入账费用含佣金、卖出印花税与过户费，滑点另计；单侧无成交显示 0
+				笔，取数失败显示「未取得」并支持原地重试。
+			</p>
+
+			{baselineError || variantError ? (
+				<div
+					role="alert"
+					data-testid="pinned-day-trades-error"
+					className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-(--status-danger-fg) pl-3 py-1"
+				>
+					<span className="text-(--status-danger-fg)">
+						未取得当日逐笔成交：
+						{baselineError ? "基线读取失败；" : ""}
+						{variantError ? "变体读取失败；" : ""}
+						不以 0 笔冒充。
+					</span>
+					<Button type="button" size="xs" variant="outline" onClick={onRetry}>
+						原地重试
+					</Button>
+				</div>
+			) : baselineLoading || variantLoading ? (
+				<p className="py-4 text-center text-(--text-secondary)">正在读取 {pinnedDate} 逐笔成交…</p>
+			) : rows.length === 0 ? (
+				<p data-testid="pinned-day-trades-zero" className="py-3 text-(--text-secondary)">
+					当日基线 0 笔、变体 0 笔（真实零成交）。
+				</p>
+			) : (
+				<DittoTable
+					tableId="pinned-day-security-diff"
+					tableTestId="pinned-day-security-diff-table"
+					caption={`${pinnedDate} 按证券并排成交与费用差异`}
+					rows={rows}
+					columns={columns}
+					getRowKey={(r) => r.key}
+					renderExpandedRow={(row) => (
+						<div className="grid grid-cols-1 gap-2 text-xs md:grid-cols-2">
+							<div className="border-l-2 border-(--chart-run-1) pl-2.5 font-data tabular-nums">
+								<div className="font-semibold">基线明细 ({row.baseline.count} 笔)</div>
+								<div>
+									佣金 {row.baseline.commission.toFixed(2)} · 印花税 {row.baseline.stampDuty.toFixed(2)} · 过户费{" "}
+									{row.baseline.transferFee.toFixed(2)} · 滑点(另计) {row.baseline.slippage.toFixed(2)}
+								</div>
+							</div>
+							<div className="border-l-2 border-(--chart-run-2) pl-2.5 font-data tabular-nums">
+								<div className="font-semibold">变体明细 ({row.variant.count} 笔)</div>
+								<div>
+									佣金 {row.variant.commission.toFixed(2)} · 印花税 {row.variant.stampDuty.toFixed(2)} · 过户费{" "}
+									{row.variant.transferFee.toFixed(2)} · 滑点(另计) {row.variant.slippage.toFixed(2)}
+								</div>
+							</div>
+						</div>
+					)}
+				/>
+			)}
+		</section>
+	);
+}

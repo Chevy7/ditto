@@ -533,6 +533,7 @@ class SimulatedHoldingsRiskResponse(BaseModel):
     cornish_fisher_var_95_rate: float | None = None
     return_skewness: float | None = None
     return_excess_kurtosis: float | None = None
+    daily_return_rates: tuple[float, ...] = ()
 
     @model_validator(mode="before")
     @classmethod

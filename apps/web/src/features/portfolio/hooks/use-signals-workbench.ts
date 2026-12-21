@@ -26,13 +26,11 @@ import {
 	useLiveQuotes,
 } from "@/entities/instrument";
 import { useQueryClockStore } from "@/entities/query-clock";
+import { describeApiError } from "@/lib/api-error-text";
 import { shanghaiTodayIso } from "@/lib/format-market";
-import { fetchManualAccountLedger, fetchManualAccounts, recordManualAccountEvent } from "../api/manual-accounts";
-import { fetchPaperAccounts } from "../api/paper-accounts";
+import { recordManualAccountEvent } from "../api/manual-accounts";
 import { tradingKeys } from "../api/query-keys";
 import {
-	fetchSignalVetoes,
-	fetchTodaySignals,
 	type PreOpenCheckItemResponse,
 	type PreOpenCheckResponse,
 	recordSignalVeto,
@@ -65,6 +63,7 @@ import {
 	VETO_REASONS,
 	type VetoDraft,
 } from "../model/signals-view-model";
+import { signalsQueries } from "../queries/signals-queries";
 
 export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewModeChange?: (m: SignalsViewMode) => void) {
 	const queryClient = useQueryClient();
@@ -146,14 +145,8 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		}
 	}, [clockMode, clockAsOfDate, clockLiveDate]);
 
-	const manualAccountsQuery = useQuery({
-		queryKey: tradingKeys.manualAccounts(),
-		queryFn: fetchManualAccounts,
-	});
-	const paperAccountsQuery = useQuery({
-		queryKey: tradingKeys.paperAccounts(),
-		queryFn: fetchPaperAccounts,
-	});
+	const manualAccountsQuery = useQuery(signalsQueries.manualAccounts());
+	const paperAccountsQuery = useQuery(signalsQueries.paperAccounts());
 
 	const effectiveManualId = manualAccountId || manualAccountsQuery.data?.[0]?.account_id || "";
 	const activeManualAccountName = useMemo(() => {
@@ -162,12 +155,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 	}, [effectiveManualId, manualAccountsQuery.data]);
 	const effectivePaperId = paperAccountId || paperAccountsQuery.data?.[0]?.account_id || "";
 
-	const manualLedgerQuery = useQuery({
-		queryKey: ["signals-manual-equity", effectiveManualId, signalDate],
-		queryFn: () => fetchManualAccountLedger(effectiveManualId, signalDate),
-		enabled: Boolean(effectiveManualId && signalDate),
-		retry: false,
-	});
+	const manualLedgerQuery = useQuery(signalsQueries.manualLedger(effectiveManualId, signalDate));
 
 	const effectiveCapitalStr = useMemo(() => {
 		if (capitalOverride && capitalOverride.accountId === effectiveManualId) {
@@ -191,34 +179,23 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 		}
 	}, [effectiveManualId, fillDraft, signalDate, vetoDraft]);
 
-	const signalsQuery = useQuery({
-		queryKey: [
-			...signalsKeys.today({
-				signalDate,
-				manualAccountId: effectiveManualId || undefined,
-				paperAccountId: effectivePaperId || undefined,
-			}),
+	const signalsQuery = useQuery(
+		signalsQueries.today({
+			signalDate,
+			manualAccountId: effectiveManualId || undefined,
+			paperAccountId: effectivePaperId || undefined,
 			clockMode,
-			clockAsOfDate ?? "",
-		] as const,
-		queryFn: () =>
-			fetchTodaySignals({
-				signalDate,
-				manualAccountId: effectiveManualId || undefined,
-				paperAccountId: effectivePaperId || undefined,
-			}),
-		enabled: Boolean(signalDate),
-	});
+			clockAsOfDate,
+		}),
+	);
 
-	const vetoesQuery = useQuery({
-		queryKey: [
-			...signalsKeys.vetoes({ startDate: signalDate, endDate: signalDate }),
+	const vetoesQuery = useQuery(
+		signalsQueries.vetoes({
+			signalDate,
 			clockMode,
-			clockAsOfDate ?? "",
-		] as const,
-		queryFn: () => fetchSignalVetoes({ startDate: signalDate, endDate: signalDate }),
-		enabled: Boolean(signalDate),
-	});
+			clockAsOfDate,
+		}),
+	);
 
 	const strategyFilterOptions = useMemo(() => {
 		const raw = signalsQuery.data?.signals ?? [];
@@ -560,7 +537,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 			});
 		},
 		onError: (err) => {
-			setFeedback({ kind: "error", text: `盘前预检失败：${err instanceof Error ? err.message : String(err)}` });
+			setFeedback({ kind: "error", text: `盘前预检失败：${describeApiError(err)}` });
 		},
 	});
 
@@ -610,7 +587,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 			});
 		},
 		onError: (err) => {
-			setFeedback({ kind: "error", text: `1R 试算失败：${err instanceof Error ? err.message : String(err)}` });
+			setFeedback({ kind: "error", text: `1R 试算失败：${describeApiError(err)}` });
 		},
 	});
 
@@ -673,7 +650,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 			void queryClient.invalidateQueries({ queryKey: tradingKeys.all });
 		},
 		onError: (err) => {
-			setFeedback({ kind: "error", text: `记入实盘成交失败：${err instanceof Error ? err.message : String(err)}` });
+			setFeedback({ kind: "error", text: `记入实盘成交失败：${describeApiError(err)}` });
 		},
 	});
 
@@ -690,7 +667,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 			}),
 		onSuccess: (res) => setBatchSimResult(res),
 		onError: (err) => {
-			setFeedback({ kind: "error", text: `批量试算失败：${err instanceof Error ? err.message : String(err)}` });
+			setFeedback({ kind: "error", text: `批量试算失败：${describeApiError(err)}` });
 		},
 	});
 
@@ -779,7 +756,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 			void queryClient.invalidateQueries({ queryKey: signalPlanKeys.all });
 		},
 		onError: (err) => {
-			setFeedback({ kind: "error", text: `记录否决失败：${err instanceof Error ? err.message : String(err)}` });
+			setFeedback({ kind: "error", text: `记录否决失败：${describeApiError(err)}` });
 		},
 	});
 
@@ -807,7 +784,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 			void queryClient.invalidateQueries({ queryKey: signalPlanKeys.all });
 		},
 		onError: (err) => {
-			setFeedback({ kind: "error", text: `撤销否决失败：${err instanceof Error ? err.message : String(err)}` });
+			setFeedback({ kind: "error", text: `撤销否决失败：${describeApiError(err)}` });
 		},
 	});
 
@@ -946,7 +923,7 @@ export function useSignalsWorkbench(initialViewMode: SignalsViewMode, onViewMode
 				text: `已复制 ${meta?.label ?? basketFormat} 指令篮子（${exportableBasketRows.length} 条）至剪贴板，请至券商终端核对后手动导入。`,
 			});
 		} catch (err) {
-			setFeedback({ kind: "error", text: `复制指令篮子失败：${err instanceof Error ? err.message : String(err)}` });
+			setFeedback({ kind: "error", text: `复制指令篮子失败：${describeApiError(err)}` });
 		}
 	}, [basketFormat, exportableBasketRows]);
 

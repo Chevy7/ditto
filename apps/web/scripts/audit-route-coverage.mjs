@@ -6,61 +6,16 @@ import { auditRouteCoverage, normalizeRoute } from "./audit-route-coverage-core.
 
 const ROOT = resolve(import.meta.dirname, "..");
 const ROUTES_DIR = resolve(ROOT, "src/routes");
+const ROUTE_MANIFEST_PATH = resolve(ROOT, "src/config/route-manifest.json");
 
 /**
- * Authoritative Workstation route inventory (V15 Stage N3B — 17 authoritative production routes,
- * adding /markets/calendar to the core 16-route workstation topology).
- * Retired routes from Phase 1A, Phase 2B, and Phase 3B are explicitly forbidden.
+ * Single-source authoritative Workstation route inventory (17 production routes).
+ * Shared across audit-route-coverage, Vitest heading-structure tests, and Playwright E2E suites.
  */
-const EXPECTED_PRODUCT_ROUTES = [
-	"/",
-	"/instruments/$id",
-	"/markets",
-	"/markets/calendar",
-	"/markets/screener",
-	"/markets/watchlist",
-	"/portfolio/accounts",
-	"/portfolio/review",
-	"/portfolio/risk",
-	"/portfolio/signals",
-	"/research/backtests",
-	"/research/backtests/$id",
-	"/research/factors",
-	"/research/strategies",
-	"/research/strategies/$id",
-	"/system",
-	"/system/settings",
-];
-
-// Redirect-only aliases: never a page of their own.
-const ALLOWED_NON_PRODUCT_ROUTES = ["/instruments", "/portfolio", "/research", "/settings"];
-
-const RETIRED_ROUTES = [
-	"/showcase",
-	"/markets/a-shares",
-	"/markets/industries",
-	"/system/jobs",
-	"/system/audit",
-	"/system/agent",
-	"/system/approvals",
-	"/research/agent",
-	"/research/cases",
-	"/research/cases/$id",
-	"/research/experiments",
-	"/research/experiments/$id",
-	"/research/experiments/new",
-	"/research/factors/$id",
-	"/research/node-descriptors",
-	"/research/reviews",
-	"/research/reviews/$id",
-	"/research/strategies/$id/studio",
-	"/research/universes",
-	"/portfolio/manual",
-	"/portfolio/model",
-	"/portfolio/paper",
-	"/portfolio/reviews",
-	"/portfolio/transactions",
-];
+const manifest = JSON.parse(await readFile(ROUTE_MANIFEST_PATH, "utf-8"));
+const EXPECTED_PRODUCT_ROUTES = manifest.productRoutes.map((entry) => entry.id);
+const ALLOWED_NON_PRODUCT_ROUTES = manifest.allowedNonProductRoutes;
+const RETIRED_ROUTES = manifest.retiredRoutes;
 
 const ROUTE_CALL_PATTERN = /createFileRoute\(\s*["'`]([^"'`]+)["'`]\s*\)/g;
 

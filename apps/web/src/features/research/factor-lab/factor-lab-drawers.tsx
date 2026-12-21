@@ -8,6 +8,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useInstrumentSearchOptions } from "@/entities/instrument";
+import { describeApiError } from "@/lib/api-error-text";
 import type { FactorCatalogItem } from "../api/factor-catalog";
 import type { UniverseDefinition } from "../api/universes";
 import { useFactorCatalog } from "../hooks/use-factor-catalog";
@@ -256,7 +257,7 @@ export function FactorUniverseDrawer({
 							data-testid="factor-universe-error"
 							className="flex items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-risk-critical-fg) bg-(--color-surface-1) p-3 text-xs text-(--color-risk-critical-fg)"
 						>
-							<span>资产池目录读取失败：{universesQuery.error.message}</span>
+							<span>资产池目录读取失败：{describeApiError(universesQuery.error)}</span>
 							<Button type="button" size="xs" variant="outline" onClick={() => void universesQuery.refetch()}>
 								重试
 							</Button>
@@ -307,7 +308,7 @@ export function FactorUniverseDrawer({
 						</div>
 						{commands.create.isError && (
 							<p role="alert" className="text-xs text-(--color-risk-critical-fg)">
-								创建资产池失败：{commands.create.error.message}
+								创建资产池失败：{describeApiError(commands.create.error)}
 							</p>
 						)}
 						<Button type="submit" size="xs" disabled={commands.create.isPending}>
@@ -412,7 +413,7 @@ export function FactorCatalogDrawer({ open, onOpenChange, onDeriveFactor }: Fact
 							data-testid="factor-catalog-error"
 							className="flex items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-risk-critical-fg) bg-(--color-surface-1) p-3 text-xs text-(--color-risk-critical-fg)"
 						>
-							<span>内置因子目录读取失败：{catalogQuery.error.message}</span>
+							<span>内置因子目录读取失败：{describeApiError(catalogQuery.error)}</span>
 							<Button type="button" size="xs" variant="outline" onClick={() => void catalogQuery.refetch()}>
 								重试
 							</Button>

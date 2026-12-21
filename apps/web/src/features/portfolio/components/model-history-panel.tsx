@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { DittoDateInput } from "@/components/ui/ditto-date-input";
+import { describeApiError } from "@/lib/api-error-text";
 import { fetchModelHistory, type ModelHistoryIdentity } from "../api/portfolio-comparison";
 import { tradingKeys } from "../api/query-keys";
 import { AccountComparisonEntry } from "./account-comparison-entry";
@@ -86,26 +88,14 @@ export function ModelHistoryPanel({ strategyId, asOf }: { readonly strategyId: s
 						onChange={(event) => setVersionsText(event.currentTarget.value)}
 					/>
 				</label>
-				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-					开始日期
-					<input
-						aria-label="Model 重放开始日期"
-						type="date"
-						className={INPUT_CLASS}
-						value={startDate}
-						onChange={(event) => setStartDate(event.currentTarget.value)}
-					/>
-				</label>
-				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-					结束日期
-					<input
-						aria-label="Model 重放结束日期"
-						type="date"
-						className={INPUT_CLASS}
-						value={endDate}
-						onChange={(event) => setEndDate(event.currentTarget.value)}
-					/>
-				</label>
+				<div className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+					<span>开始日期</span>
+					<DittoDateInput ariaLabel="Model 重放开始日期" value={startDate} onChange={setStartDate} />
+				</div>
+				<div className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+					<span>结束日期</span>
+					<DittoDateInput ariaLabel="Model 重放结束日期" value={endDate} onChange={setEndDate} />
+				</div>
 				<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
 					初始资本（CNY）
 					<input
@@ -168,7 +158,7 @@ export function ModelHistoryPanel({ strategyId, asOf }: { readonly strategyId: s
 					role="alert"
 					className="mx-4 mb-4 flex items-center justify-between rounded-(--radius-sm) border border-(--color-risk-critical-fg) px-3 py-2 text-xs"
 				>
-					<span>Model 历史重放失败：{String(historyQuery.error)}</span>
+					<span>Model 历史重放失败：{describeApiError(historyQuery.error)}</span>
 					<button type="button" className="underline" onClick={() => void historyQuery.refetch()}>
 						重试
 					</button>

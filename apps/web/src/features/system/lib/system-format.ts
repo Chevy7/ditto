@@ -1,0 +1,143 @@
+import { readDataHealthOutlook, type SystemDataHealth } from "../api/system";
+
+export type SystemTab = "overview" | "watermarks" | "dq" | "drift";
+
+export function formatMiB(bytes: number): string {
+	return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+export function formatDurationMs(ms: number | null | undefined): string {
+	if (ms == null) return "—";
+	return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`;
+}
+
+export function formatIsoShort(value: string | null | undefined): string {
+	if (!value) return "—";
+	const date = new Date(value);
+	if (Number.isNaN(date.getTime())) return value;
+	return new Intl.DateTimeFormat("zh-CN", {
+		month: "2-digit",
+		day: "2-digit",
+		hour: "2-digit",
+		minute: "2-digit",
+		hour12: false,
+	}).format(date);
+}
+
+export function statusBadgeVariant(status: string): "healthy" | "warning" | "critical" | "idle" {
+	if (
+		status === "healthy" ||
+		status === "ready" ||
+		status === "success" ||
+		status === "pass" ||
+		status === "completed" ||
+		status === "skipped_unchanged"
+	) {
+		return "healthy";
+	}
+	if (
+		status === "critical" ||
+		status === "failed" ||
+		status === "fail" ||
+		status === "blocked" ||
+		status === "L1_REJECT_WRITE"
+	) {
+		return "critical";
+	}
+	if (
+		status === "degraded" ||
+		status === "not_initialized" ||
+		status === "warn" ||
+		status === "L2_QUARANTINE_ROW" ||
+		status === "L3_DEGRADE_WITH_BADGE"
+	) {
+		return "warning";
+	}
+	return "idle";
+}
+
+const STATUS_ZH_MAP: Readonly<Record<string, string>> = {
+	healthy: "就绪",
+	ready: "就绪",
+	success: "成功",
+	completed: "已完成",
+	skipped_unchanged: "无变更",
+	degraded: "降级",
+	not_initialized: "未初始化",
+	blocked: "阻断",
+	critical: "异常",
+	failed: "失败",
+	pending: "待执行",
+	running: "运行中",
+	idle: "空闲",
+	warn: "警告",
+	pass: "通过",
+	fail: "失败",
+};
+
+export function statusLabelZh(status: string): string {
+	return STATUS_ZH_MAP[status] ?? status;
+}
+
+export const CLOCK_AXIS_START_MIN = 8 * 60;
+export const CLOCK_AXIS_END_MIN = 23 * 60;
+export const CLOCK_AXIS_SPAN_MIN = CLOCK_AXIS_END_MIN - CLOCK_AXIS_START_MIN;
+
+const WAVE_DEFAULT_MINUTES: Readonly<Record<string, number>> = {
+	wave4: 8 * 60 + 45,
+	wave1: 17 * 60 + 30,
+	wave2: 20 * 60 + 15,
+	wave3: 22 * 60 + 15,
+};
+
+export function parseScheduleMinutes(schedule: string, waveKey: string): number {
+	const match = /(\d{1,2}):(\d{2})/.exec(schedule);
+	if (match) {
+		const mins = Number(match[1]) * 60 + Number(match[2]);
+		if (mins >= CLOCK_AXIS_START_MIN && mins <= CLOCK_AXIS_END_MIN) return mins;
+	}
+	return WAVE_DEFAULT_MINUTES[waveKey] ?? 12 * 60;
+}
+
+export interface BusinessStatusHero {
+	readonly headline: string;
+	readonly detail: string;
+	readonly tone: "healthy" | "warning" | "critical";
+}
+
+export function buildBusinessStatusHero(health: SystemDataHealth): BusinessStatusHero {
+	if (health.service_alive === false) {
+		return {
+			headline: "后端服务离线，当前仅可浏览本地缓存界面",
+			detail: "请检查本地 FastAPI 进程与 SQLite 锁状态后刷新。",
+			tone: "critical",
+		};
+	}
+	if (health.lake_initialized === false) {
+		return {
+			headline: "数据湖尚未初始化，完成冷启动回补即可看盘与回测",
+			detail: "偏好配置与手工账户管理已可用；在右侧启动首批日线数据回补即可进入研究。",
+			tone: "warning",
+		};
+	}
+	const readyLabels = (health.use_readiness ?? []).filter((u) => u.status === "ready").map((u) => u.label);
+	const blockedLabels = (health.use_readiness ?? []).filter((u) => u.status !== "ready").map((u) => u.label);
+	const intradayOpen = health.intraday?.primary_source.circuit_open === true;
+	const planDate = health.latest_available_date ?? health.current_clock.as_of_date;
+
+	if (readDataHealthOutlook(health).tone === "healthy") {
+		return {
+			headline: "可看盘，也可核对信号与深度复盘",
+			detail: `基准交易日 ${planDate} · 盘中源 ${health.intraday?.primary_source.provider ?? "待命"} 正常 · 收盘后 4 波次自动同步`,
+			tone: "healthy",
+		};
+	}
+	const readyPart = readyLabels.length > 0 ? `当前可用：${readyLabels.join("、")}` : "基础历史查询可用";
+	const blockedPart = blockedLabels.length > 0 ? `；待补齐：${blockedLabels.join("、")}` : "";
+	const intradayPart = intradayOpen ? " · 日内主源熔断，自动降级至备源或日线" : "";
+	return {
+		headline: `${readyPart}${blockedPart}`,
+		detail: `基准交易日 ${planDate}${intradayPart}`,
+		tone: health.overall_status === "critical" ? "critical" : "warning",
+	};
+}

@@ -37,24 +37,24 @@ Ditto 是本地优先的 A 股个股与境内 ETF 量化决策、Paper Trading �
 | 域 | 路由 | 已交付闭环与核心能力 |
 |---|---|---|
 | **今日** | `/` | 盘中/盘后/盘前多时相工作面：交易时段自动展示紧凑 `LiveMarketPulseBar`（休市与历史 `QueryClock` 自动隐藏、零网络请求）、持仓 5s 静默盘中参考价与「盘中实时参考」徽标、指定账户 24px 双主读数与定向盈亏贡献条、自选越线与激活策略新信号、右栏一键续研、`J/K + Space` 联动分屏。 |
-| **市场** | `/markets` | 同页三视角：① 宏观四象限实战仪表（CSI300 ERP、中美利差与汇率、美联储净流动性 + TIPS 10Y、`IM/IC` 贴水与涨跌停温度计）；② 申万一级行业→成分股热力图与资金流；③ ETF 全景轮动矩阵（动量/斜率 $R^2$/波动率/份额净申赎/折溢价/QDII 滞后）。 |
-| | `/markets/screener` | 选股器 v2：复用 5 积木 Block 1+2（宇宙/排雷 + 因子打分）；每日收盘固定筛选**新增/退出变化清单**（按标的一行聚合多筛选来源、行内 10 日缩略图与命中值/阈值）、**一键无损转策略草稿**、以及**记入次日计划**（默认纯观察不混账户、手写文本不机析、保存后严格回到原观测日/行/排序/滚动与展开态）。 |
-| | `/markets/watchlist` | SQLite 持久化混合股票/ETF 自选（含一次性无损迁移原浏览器自选、各看最新/最近共同交易日切换与 QDII `T+1` 滞后标注、入场/止损/目标 `PriceRuler` 标尺、关注依据与失效条件维护，以及关联今日计划进度）。 |
-| | `/markets/calendar` | 三源合一事件日历（第 17 条权威路由）：左侧近期倒计时清单（FOMC/LPR/CPI/PMI 宏观日程、持仓分红含按当前股数估算派息额、限售股解禁、业绩预告窗与 SQLite 个人备忘增删改），右侧月历格实时联动持仓警示与分批退出进度（全部退出后保留事件并自动解除持仓警示）。 |
-| | `/instruments/$id` | 标的驾驶舱：裸 K 优先、**`周 \| 日 \| 60m \| 15m \| 5m`** 五档周期切换（`Asia/Shanghai` `MM-DD HH:mm` 数据窗）、4 个 Lightweight Charts 5.x `ISeriesPrimitive` 图层插件（`PDH/PDL/PDC/ORB/VWAP±1σ/2σ` 参考线、右侧 14% 宽度 PNG 可导出 `VPOC/VAH/VAL` 筹码分布、防重叠右侧价标优先级引擎、偏移决策括弧与盘中空心在途 K 线）、严格 `[`/`]` 分钟推演防剧透、分钟源故障自动降级日线并保留所选周期支持一键「恢复分钟源」重试、以及盘中紧凑 5 档深度梯与近 30 日排雷胶囊。 |
+| **市场** | `/markets` | 默认一屏 V15 三段市场全景（22px 宽度结论与 3 KPI 带 → 58/42 跨资产归一走势与核心 ETF 轮动 → 申万一级 10 日动量热力图），同页轻量分段切换深入宏观四象限、申万树图与完整 ETF 筛选矩阵（URL `validateSearch` 同步）。 |
+| | `/markets/screener` | 选股器：复用 5 积木 Block 1+2（宇宙/排雷 + 因子打分）；每日收盘固定筛选**新增/退出变化清单**（按标的一行聚合多筛选来源、行内 10 日缩略图与命中值/阈值）、**一键无损转策略草稿**、以及**记入次日计划**（默认纯观察不混账户、手写文本不机析、保存后严格回到原观测日/行/排序/滚动与展开态）。 |
+| | `/markets/watchlist` | SQLite 持久化混合股票/ETF 自选（`WorkspaceSplitLayout` + 右侧 `340px` 交互式 `PriceRuler` 相对位置尺、关注依据、失效条件与 `核对计划 / 看图` 入口；计划编辑抽屉化零截断；支持各看最新/最近共同交易日切换与 QDII `T+1` 滞后标注）。 |
+| | `/markets/calendar` | 三源合一事件日历（第 17 条权威路由）：100vh 62/38 极细线双栏分屏（左完整月历高亮今天与紧凑事件胶囊，右选中日期/即将到来事件明细与持仓分批退出进度），新增个人事件收进触发抽屉零截断。 |
+| | `/instruments/$id` | 标的看图驾驶舱：2 行精炼控制栏（`≤ 80px`）、裸 K 优先、`周 \| 日 \| 60m \| 15m \| 5m` 五档周期、`ChartCockpit`（LWC 5.3+）基准归一对比叠加、按标的持久化画线、右侧决策留白槽、A 股休市接缝/停牌空槽/2.5% 涨跌停临近线、图上拖拽 `◇` 1R 试算、悬停 vs 锚点日 `Δ` 区间测算、`1+2` 非对称主从多图与 4 个 `ISeriesPrimitive` 图层插件。 |
 | **研究** | `/research/factors` | 2 秒级因子 IDE + 开放研究生态：懒加载 CodeMirror 6 DSL 编辑器（语法高亮/字段与算子补全/行号诊断）、可交易掩码与 MAD/行业/CNE6-Lite 6 风格中性化、Bartlett Newey-West HAC 统计与严格因果 Expanding-Window ICIR 合成、SQLite 持久化自定义因子库、零重 ML 依赖外部 Alpha 信号表协议（`ext.<name>` Parquet/CSV + 严格 PIT 截断）、零 DI Python/Jupyter SDK（`ditto_application.processes.research.sdk`）与 IC CSV/Parquet 导出。 |
 | | `/research/strategies` | 策略库与多策略组合（`StrategyPortfolio`）：按 `Draft / Active / Archived` 3 态筛选、草稿安全删除、3 套经典模板与克隆；内置多策略配权、滚动相关性、Wave 2 净额轧差信号包，以及**联合资金池 Track 2 真实轧差仿真**（单现金池内部对冲真实省费/印花税 + GC001 闲置资金逆回购生息 + IF/IC/IM/IH 股指期货因果 Beta 中性对冲）。 |
 | | `/research/strategies/$id` | 统一 5 积木 Strategy Studio：`1. 宇宙与排雷` → `2. 打分排序（CodeMirror 6 DSL + ext.* 外部信号）` → `3. 宏观与择时滤网（含标的联想防御资产）` → `4. 权重（含 Ledoit-Wolf MVO / CVXPY CVaR / Risk Parity）与 Buffer 缓冲换仓` → `5. 执行假设`；支持 `3 秒极速初筛`、`20 秒写实终验` 与 `3 态激活 + 开启 Paper 自动跟跑`。 |
-| | `/research/backtests` + `/$id` | 双速回测与多运行对比台：Track 1 向量化快测（`<3s`）+ Track 2 写实事件终验（`<20s`，含历史 A 股印花税分段、ETF `T+1` 掩码、A 股涨跌停/分红会计）；单运行 Tearsheet、资金容量曲线、无缺口 Walk-Forward / CSCV Purge+Spearman / DSR $N_{\text{eff}}$ 防过拟合灯、5×5 2D 参数高原热图，以及多运行对比、研究判断保存与终态运行清理。 |
-| **组合** | `/portfolio/signals` | 今日执行与信号流：按单策略或 `StrategyPortfolio` 组合筛选（支持「仅看组合净头寸」）、离线 QMT / PTrade / 同花顺 / 东方财富指令篮子 CSV 导出与一键复制、盘前竞价与 5 档流动性预检、内嵌事前 `1R` 仓位计算器联动 5 档深度梯；逐条支持记入实盘成交或否决并记录 `signal_vetoes`。 |
-| | `/portfolio/accounts` | 统一三账户与单手工账本：页首切换 `Model / Paper / Manual`（Paper 自动跟跑支持直接绑定活跃 `StrategyPortfolio`）；Manual 快速 6 栏默认录单 + 折叠高级抽屉、账户内联重命名、多券商 CSV / `.xlsx` / `.xls` 交割单导入、券商持仓与资金快照差异对账与一键幂等调账草稿。 |
-| | `/portfolio/review` | 量化 × PA/ICT/威科夫 × **T+1 日内微观复盘**驾驶舱：左栏 Weekly Review B 带符号资金恒等式；右栏 **Model → Paper → Manual 四腿执行 Alpha 瀑布**；`IntradayTcaCard`（剔除跨期 Bar + 按日期块聚类 Bootstrap 95% CI）；精确换仓日 Brinson–Fachler 与风格归因、6 列（周一–周五 + 周小计）月度日历热力图、交易回放抽屉与 PNG / Markdown / CSV 导出。 |
-| | `/portfolio/risk` | 实盘风险中心：持仓集中度（Top-N / 单票 / HHI）、申万一级行业与市值暴露、多笔篮子情景 VaR 重算、**现仓 120 日肥尾风险面板（95%/99% CVaR / Expected Shortfall、Cornish-Fisher 肥尾 VaR、偏度与超额峰度）**、以及**持仓相关性/肥尾/活跃因子 IC 衰减拥挤度预警**。 |
-| **系统** | `/system` | Data Lake v2 与日内通道运维台：`ditto setup` 冷启动向导与 **26 表历史回补一键启动及实时逐表进度条**、4 波次 `08:45 / 17:30 / 20:15 / 22:15` 时钟轴、日内主/备源（`eltdx` / 腾讯 `qt.gtimg.cn` 实时报价与 `ifzq` 分钟线降级）熔断器徽标、Tier-2 缓存配额清理、黄金湖表水位矩阵、`dq_anomalies`、以及 3-DB 核心热备与 `doctor` 体检。 |
-| | `/system/settings` | Mist/Carbon 主题（`T` 瞬切）、CN/Intl 涨跌色、**极密(28px)/紧凑(35px)/标准(42px)/宽松(50px) 四档密度**、4K 舒适阅读容器宽度、首页默认账户、默认收起的开发者令牌诊断区、P0/P1 分级 macOS 原生通知与 SMTP 邮件规则开关 + 测试回执，以及 TradingView Apache 2.0 署名及 `NOTICE`。 |
+| | `/research/backtests` + `/$id` | 全中文双速回测与绩效对比工作台（62/38 双栏）：直接展示策略名/引擎/区间/年化/夏普/最大回撤/换手成本（零哈希截断），勾选 ≥2 条原地双缩放净值对比与首分歧归因；单运行详情配备 `d3-scale` AUM 资金容量衰减曲线、Walk-Forward / CSCV / DSR 防过拟合灯与 5×5 参数高原热图。 |
+| **组合** | `/portfolio/signals` | 次日信号与执行流：按单策略或 `StrategyPortfolio` 组合筛选（支持「仅看组合净头寸」）、离线 QMT / PTrade / 同花顺 / 东方财富指令篮子 CSV 导出与一键复制、盘前竞价与 5 档流动性预检、内嵌事前 `1R` 仓位计算器联动 5 档深度梯；逐条支持记入实盘成交或否决并记录 `signal_vetoes`。 |
+| | `/portfolio/accounts` | 全幅极细线双栏三账户账本：顶部 `34px` 当前账户权益 + 紧凑 `Model / Paper / Manual` 分段切户（默认落位首个有数据账户），左侧三轨 TWR 对比与持仓/流水表，右侧 `348px` 灰底常驻 6 字段实盘登记单及券商快照对账/交割单导入抽屉入口。 |
+| | `/portfolio/review` | 量化 × PA/ICT/威科夫 × **T+1 日内微观复盘**驾驶舱：左栏 Weekly Review B 带符号资金恒等式；右栏 `d3-scale` **Model → Paper → Manual 闭合执行 Alpha 瀑布**；`IntradayTcaCard`（剔除跨期 Bar + 按日期块聚类 Bootstrap 95% CI）；精确换仓日 Brinson–Fachler 与风格归因、6 列月度日历热力图、交易回放抽屉与 PNG / Markdown / CSV 导出。 |
+| | `/portfolio/risk` | 实盘风险中心：62/38 双栏呈现持仓集中度、申万一级行业暴露标尺、多笔篮子情景 VaR 重算、**现仓 120 日真实日收益序列驱动的 `FatTailHistogram` 肥尾分布直方图（95%/99% CVaR、Cornish-Fisher VaR、偏度与超额峰度）**、以及持仓相关性/拥挤度预警与激活因子滚动 IC 健康灯。 |
+| **系统** | `/system` | 单屏 58/42 双栏 Data Lake v2 与日内通道运维台：左栏 `22px` 人话业务就绪结论 + 5 用途单行条 + 4 波次 `08:45 / 17:30 / 20:15 / 22:15` 比例时钟轴 + 4 行可点选波次表；右栏选中波次详情、ADR 0024 三纯净 SQLite 存储（`workstation`/`reference`/`lake_catalog`）与每日热备回执、日内主备源熔断器/缓存清理及 26 表冷启动回补；表水位矩阵、DQ 隔离与历史漂移收入二级 Tab。 |
+| | `/system/settings` | 50/50 极细线分屏偏好设置：左侧外观主题（银雾/纯炭，`T` 瞬切）、涨跌配色（CN/Intl）、四档固定密度（28/35/42/50px）、首页默认账户、默认折叠的 P0/P1 分级告警规则矩阵、只读上游源状态与 TradingView Apache 2.0 署名；右侧常驻 `+¥8,530.00` 主数字与 5 行实时密度表活体预览。 |
 
-**Apex SOTA 闭环已全部交付（`local-197`..`local-200`）**：
-- Stage N4（`local-196`）与 Apex SOTA 4 阶段 13 批（`local-197` PIT/数学/灾备硬化、`local-198` V15 像素级工艺与图表/编辑器/表格重构、`local-199` 实盘最后一公里/冷启动/2×2 四宫格、`local-200` 开放研究 SDK/外部信号/多资产纵深/肥尾风控与 OTel 零开销瘦身）均已实现并经跨栈验收。
+**V15 终局视觉与架构全覆盖闭环已交付（`local-201`..`local-203`）**：
+- Stage S1–S3（`local-201` 视觉与核心底座、`local-202` 四大底座与 6 大高频工作台、`local-203` 其余 11 页 V15 全覆盖 + `ChartCockpit` 5.3+ 量化画布 + 单源 17 路由清单 + 全站中文 API 报错兜底 + 17 路由 Chromium 视觉工艺门禁）均已实现。
 
 ## 历史数据口径与诚实披露
 

@@ -1,4 +1,9 @@
 export {
+	CapacityDecayChart,
+	type CapacityDecayChartProps,
+	type CapacityDecayPoint,
+} from "./capacity-decay-chart";
+export {
 	resolveVerticalLabelPositions,
 	type VerticalLabelItem,
 	type VerticalLabelLayoutOptions,

@@ -6,12 +6,11 @@ import { FilterDrawerTrigger } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import {
 	type ConcentrationAblationResponse,
-	getStudyDraft,
 	PrivateResearchNotesPanel,
-	researchWorkspaceKeys,
 	type StudyValidationScopeLiteral,
 	useQueryClockStore,
 } from "@/entities/query-clock";
+import { describeApiError } from "@/lib/api-error-text";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import {
 	type FactorLabSubTab,
@@ -42,6 +41,7 @@ import {
 	useFactorSchemaDictionary,
 } from "../hooks/use-factor-lab";
 import { useUniverseMembers, useUniverses } from "../hooks/use-universes";
+import { factorLabQueries } from "../queries/factor-lab-queries";
 import { type DslErrorLocation, parseDslErrorLocation } from "./dsl-syntax";
 import { FactorDslEditor } from "./factor-dsl-editor";
 import { FactorFalsifiedArchiveDrawer } from "./factor-falsified-archive";
@@ -131,11 +131,7 @@ export function FactorLabPage({
 	const [ablationActive, setAblationActive] = useState(false);
 	const [ablationResult, setAblationResult] = useState<ConcentrationAblationResponse | null>(null);
 
-	const studyDraftQuery = useQuery({
-		queryKey: researchWorkspaceKeys.studyDraft(initialStudyId ?? ""),
-		queryFn: ({ signal }) => getStudyDraft(initialStudyId!, signal),
-		enabled: Boolean(initialStudyId),
-	});
+	const studyDraftQuery = useQuery(factorLabQueries.studyDraft(initialStudyId ?? ""));
 	const studyHydratedRef = useRef<string | null>(null);
 	useEffect(() => {
 		if (!initialStudyId || !studyDraftQuery.data || studyHydratedRef.current === initialStudyId) return;
@@ -424,7 +420,7 @@ export function FactorLabPage({
 					onError: (err) => {
 						if (corrAbortRef.current !== controller) return;
 						if (err instanceof DOMException && err.name === "AbortError") return;
-						setCorrelationError(err instanceof Error ? err.message : String(err));
+						setCorrelationError(describeApiError(err, "相关性计算失败"));
 					},
 				},
 			);
@@ -469,7 +465,7 @@ export function FactorLabPage({
 					onError: (err) => {
 						if (combineAbortRef.current !== controller) return;
 						if (err instanceof DOMException && err.name === "AbortError") return;
-						setCombineError(err instanceof Error ? err.message : String(err));
+						setCombineError(describeApiError(err, "合成失败"));
 					},
 				},
 			);

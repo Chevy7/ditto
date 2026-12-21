@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { describeApiError } from "@/lib/api-error-text";
 import { fetchNextDayPlan, listNextDayPlans, type NextDayPlanSummary, recordNextDayPlan } from "../api/next-day-plans";
 import type { WatchlistEntryFn } from "./market-view-contracts";
 
@@ -159,7 +160,7 @@ export function NextDayPlanPanel({
 			>
 				{save.isPending ? "保存中…" : "保存理由与次日计划"}
 			</button>
-			{save.isError && <p role="alert">保存失败：{String(save.error)}；草稿已保留，可重试。</p>}
+			{save.isError && <p role="alert">保存失败：{describeApiError(save.error)}；草稿已保留，可重试。</p>}
 			{save.isSuccess && (
 				<p>
 					已保存 <span className="break-all font-mono">{save.data.planId}</span>
@@ -289,7 +290,7 @@ function PlanEntry({
 			</button>
 			{open && detail.isError && (
 				<p role="alert">
-					原文读取失败：{String(detail.error)}
+					原文读取失败：{describeApiError(detail.error)}
 					<button type="button" onClick={() => void detail.refetch()}>
 						重试
 					</button>

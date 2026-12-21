@@ -1,0 +1,33 @@
+import { queryOptions } from "@tanstack/react-query";
+import { fetchAlertPreferences, fetchSystemBootstrapStatus, fetchSystemDataHealth } from "../api/system";
+
+export const systemDataHealthKeys = {
+	all: ["system", "data-health"] as const,
+	alertPreferences: ["system", "alerts", "preferences"] as const,
+	bootstrapStatus: ["system", "bootstrap-status"] as const,
+};
+
+export const systemQueries = {
+	dataHealth: () =>
+		queryOptions({
+			queryKey: systemDataHealthKeys.all,
+			queryFn: fetchSystemDataHealth,
+			staleTime: 30_000,
+			// The shell's alert capsule and live clock boundary sit on this query with no
+			// navigation to refresh them: poll so a wave failing or a day rolling over is seen.
+			refetchInterval: 60_000,
+		}),
+	alertPreferences: () =>
+		queryOptions({
+			queryKey: systemDataHealthKeys.alertPreferences,
+			queryFn: fetchAlertPreferences,
+			staleTime: 30_000,
+		}),
+	bootstrapStatus: () =>
+		queryOptions({
+			queryKey: systemDataHealthKeys.bootstrapStatus,
+			queryFn: fetchSystemBootstrapStatus,
+			refetchInterval: (query) => (query.state.data?.status === "running" ? 2_000 : false),
+			staleTime: 10_000,
+		}),
+};

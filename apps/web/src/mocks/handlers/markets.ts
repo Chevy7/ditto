@@ -1,5 +1,5 @@
 import { HttpResponse, http, type RequestHandler } from "msw";
-import { n3abMarketsHandlers } from "./n3ab";
+import { n3abMarketsHandlers } from "./workbench-fixtures";
 
 export const marketsHandlers: RequestHandler[] = [
 	http.get("/api/v1/markets/context", ({ request }) => {

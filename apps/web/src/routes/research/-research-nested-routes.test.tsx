@@ -42,7 +42,7 @@ describe("research nested routes", () => {
 		expect(subNav).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: /因子实验室/ })).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: /策略库/ })).toBeInTheDocument();
-		expect(screen.getByRole("link", { name: /回测对比/ })).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: /回测记录/ })).toBeInTheDocument();
 		expect(screen.queryByRole("link", { name: "实验" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("link", { name: "评审" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("link", { name: "资产池" })).not.toBeInTheDocument();

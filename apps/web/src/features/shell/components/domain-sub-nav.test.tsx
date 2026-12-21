@@ -32,24 +32,24 @@ describe("DomainSubNav", () => {
 		mockUseLocation.mockReturnValue({ pathname: "/markets/watchlist" });
 		render(<DomainSubNav activeDomain="markets" />);
 		expect(screen.getByRole("navigation", { name: "市场子导航" })).toBeInTheDocument();
-		expect(screen.getByRole("link", { name: "自选清单" })).toHaveAttribute("aria-current", "page");
+		expect(screen.getByRole("link", { name: "混合自选" })).toHaveAttribute("aria-current", "page");
 		expect(screen.getByRole("link", { name: "事件日历" })).toHaveAttribute("href", "/markets/calendar");
-		expect(screen.getByRole("link", { name: "市场总览" })).not.toHaveAttribute("aria-current");
+		expect(screen.getByRole("link", { name: "市场全景" })).not.toHaveAttribute("aria-current");
 	});
 
 	it("renders all persistent Portfolio sub-navigation tabs for v2 4-route IA", () => {
 		mockUseLocation.mockReturnValue({ pathname: "/portfolio/accounts" });
 		render(<DomainSubNav activeDomain="portfolio" />);
 		expect(screen.getByRole("link", { name: "三账户账本" })).toHaveAttribute("aria-current", "page");
-		expect(screen.getByRole("link", { name: "今日信号" })).toHaveAttribute("href", "/portfolio/signals");
-		expect(screen.getByRole("link", { name: "深度复盘" })).toHaveAttribute("href", "/portfolio/review");
+		expect(screen.getByRole("link", { name: "次日信号" })).toHaveAttribute("href", "/portfolio/signals");
 		expect(screen.getByRole("link", { name: "组合风险" })).toHaveAttribute("href", "/portfolio/risk");
+		expect(screen.getByRole("link", { name: "深度复盘" })).toHaveAttribute("href", "/portfolio/review");
 	});
 
 	it("renders all persistent System sub-navigation tabs", () => {
 		mockUseLocation.mockReturnValue({ pathname: "/system/settings" });
 		render(<DomainSubNav activeDomain="system" />);
-		expect(screen.getByRole("link", { name: "工作台设置" })).toHaveAttribute("aria-current", "page");
-		expect(screen.getByRole("link", { name: "数据湖运维" })).toHaveAttribute("href", "/system");
+		expect(screen.getByRole("link", { name: "偏好设置" })).toHaveAttribute("aria-current", "page");
+		expect(screen.getByRole("link", { name: "数据与调度" })).toHaveAttribute("href", "/system");
 	});
 });

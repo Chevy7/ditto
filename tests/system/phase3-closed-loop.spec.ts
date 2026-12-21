@@ -212,7 +212,7 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await page.goto(`${webOrigin}/portfolio/accounts?tab=manual&account_id=manual-exec`, {
 			waitUntil: "networkidle",
 		});
-		await expect(page.getByText("实盘演练手工账户")).toBeVisible();
+		await expect(page.getByText("实盘演练手工账户", { exact: true }).first()).toBeVisible();
 
 		// Manual order entry via InstrumentAutocomplete + collapsible Advanced Drawer (settlement, 1R, PA/ICT tag, local light PNG snapshot)
 		await page.getByLabel("事件类型").selectOption("buy");
@@ -242,7 +242,8 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await page.getByRole("button", { name: "记入不可变流水" }).click();
 		await expect(page.getByText("手动联想录单+标签+快照").first()).toBeVisible();
 
-		// CSV statement import parses & imports a real buy row cleanly
+		// CSV statement import parses & imports a real buy row cleanly via V15 drawer
+		await page.getByTestId("open-manual-statement-import-drawer").click();
 		const csvSection = page.getByRole("region", { name: "对账单流水导入" });
 		await expect(csvSection).toBeVisible();
 		await csvSection
@@ -253,6 +254,8 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await csvSection.getByRole("button", { name: "解析预览" }).click();
 		await expect(csvSection).toContainText("可入账");
 		await csvSection.getByRole("button", { name: /确认入账/ }).click();
+		await expect(csvSection).toContainText(/导入完成/);
+		await page.keyboard.press("Escape");
 		await expect(page.getByText("CSV导入验收").first()).toBeVisible();
 
 		// Reversal preview (reversals:preview) + durable reversal on the manual autocomplete event
@@ -470,7 +473,7 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 
 		// 2. Signals Workbench: clamps signalDate <= 2026-06-03 & shows readonly badge
 		await page.getByRole("link", { name: "组合" }).click();
-		await page.getByRole("link", { name: "今日信号" }).click();
+		await page.getByRole("link", { name: "次日信号" }).click();
 		await expect(page.getByTestId("portfolio-signals-page")).toBeVisible();
 		await expect(page.getByTestId("signals-historical-readonly-badge")).toBeVisible();
 		expect((await page.getByLabel("信号日期").inputValue()) <= "2026-06-03").toBe(true);

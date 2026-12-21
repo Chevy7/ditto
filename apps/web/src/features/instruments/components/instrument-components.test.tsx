@@ -65,10 +65,12 @@ describe("InstrumentMetaStrip", () => {
 });
 
 describe("InstrumentChartView", () => {
-	it("默认日期使用上海交易日而非 UTC 日", () => {
+	it("默认日期使用上海交易日而非 UTC 日", async () => {
+		const user = userEvent.setup();
 		const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-25T16:30:00Z"));
 		try {
 			render(<InstrumentChartView id="1000001" />, { wrapper: createWrapper() });
+			await user.click(screen.getByTestId("chart-range-adj-popover-trigger"));
 			expect(screen.getByLabelText("截至日期")).toHaveValue("2026-09-26");
 			expect(screen.getByLabelText("开始日期")).toHaveValue("2025-09-26");
 		} finally {
@@ -76,10 +78,15 @@ describe("InstrumentChartView", () => {
 		}
 	});
 
-	it("渲染行情图表区域与工具栏", async () => {
+	it("渲染 V15 双行工具栏、对比基准、1+2 布局与浮层控件", async () => {
+		const user = userEvent.setup();
 		render(<InstrumentChartView id="1000001" />, { wrapper: createWrapper() });
 		await expect(screen.findByText("行情图表")).resolves.toBeInTheDocument();
+		expect(screen.getByTestId("instrument-chart-two-row-toolbar")).toBeInTheDocument();
 		expect(screen.getByTestId("chart-周期-control")).toBeInTheDocument();
+		expect(screen.getByTestId("chart-benchmark-select")).toBeInTheDocument();
+		expect(screen.getByTestId("chart-layout-mode")).toBeInTheDocument();
+		await user.click(screen.getByTestId("chart-range-adj-popover-trigger"));
 		expect(screen.getByTestId("chart-复权-control")).toBeInTheDocument();
 		expect(screen.getByTestId("chart-experimental-toggle")).toBeInTheDocument();
 	});
@@ -219,8 +226,9 @@ describe("InstrumentChartView", () => {
 		const user = userEvent.setup();
 		render(<InstrumentChartView id="1000001" />, { wrapper: createWrapper() });
 		await screen.findByTestId("cockpit-stub");
+		await user.click(screen.getByTestId("chart-range-adj-popover-trigger"));
 		await user.click(screen.getByRole("button", { name: "前复权" }));
-		await screen.findByText(/复权：qfq · experimental：关/);
+		await screen.findByText(/复权：qfq · 实验性研究数据：关/);
 	});
 
 	it("休市后旧价格日不被浏览器自然日误判为 stale", async () => {
@@ -295,7 +303,6 @@ describe("InstrumentChartView", () => {
 		render(<InstrumentChartView id="1000001" observeDate="2026-03-10" />, { wrapper: createWrapper() });
 		await screen.findByTestId("cockpit-stub");
 		// 观察锚点：进入工作面携带的观察日成为图表截至日期与请求边界。
-		expect(screen.getByLabelText("截至日期")).toHaveValue("2026-03-10");
 		expect(requested.at(-1)).toMatchObject({ end_date: "2026-03-10" });
 		const chip = screen.getByTestId("observe-anchor-1000001");
 		expect(chip).toHaveAttribute("data-state", "observe-anchor");
@@ -303,26 +310,29 @@ describe("InstrumentChartView", () => {
 		// Primary Answer 与自选行情列同日同收盘（表图数字对齐）。
 		expect(screen.getByText("1750.20")).toBeInTheDocument();
 		expect(screen.getByText(/2026-03-10 收盘/)).toBeInTheDocument();
-		const snapshots = screen.getByText(/快照 bars-exact-1, bars-exact-2/);
-		expect(snapshots).not.toBeVisible();
-		await user.click(screen.getByText("行情快照 2 · 日历快照 1"));
-		expect(snapshots).toBeVisible();
+		await user.click(screen.getByTestId("chart-range-adj-popover-trigger"));
+		expect(screen.getByLabelText("截至日期")).toHaveValue("2026-03-10");
+		expect(screen.getAllByText(/快照 bars-exact-1, bars-exact-2/).length).toBeGreaterThan(0);
 	});
 
 	it("非法观察日不锚定，回落到默认窗口不封死页面", async () => {
+		const user = userEvent.setup();
 		render(<InstrumentChartView id="1000001" observeDate="not-a-date" />, { wrapper: createWrapper() });
 		await screen.findByTestId("cockpit-stub");
 		expect(screen.queryByTestId("observe-anchor-1000001")).not.toBeInTheDocument();
 		// 默认窗口仍是合法日期（上海今天），非法参数不进入请求边界。
+		await user.click(screen.getByTestId("chart-range-adj-popover-trigger"));
 		const endInput = screen.getByLabelText("截至日期") as HTMLInputElement;
 		expect(endInput.value).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 		expect(endInput.value).not.toBe("not-a-date");
 	});
 
 	it("形似合法的假观察日（2026-13-45）不进入日期算术，不炸渲染", async () => {
+		const user = userEvent.setup();
 		render(<InstrumentChartView id="1000001" observeDate="2026-13-45" />, { wrapper: createWrapper() });
 		await screen.findByTestId("cockpit-stub");
 		expect(screen.queryByTestId("observe-anchor-1000001")).not.toBeInTheDocument();
+		await user.click(screen.getByTestId("chart-range-adj-popover-trigger"));
 		const endInput = screen.getByLabelText("截至日期") as HTMLInputElement;
 		expect(endInput.value).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 		expect(endInput.value).not.toBe("2026-13-45");
@@ -335,6 +345,7 @@ describe("InstrumentChartView", () => {
 		const chip = screen.getByTestId("observe-anchor-1000001");
 		expect(chip.textContent).toContain("K 线截至该日");
 		expect(chip.textContent).not.toContain("已手动覆盖");
+		await user.click(screen.getByTestId("chart-range-adj-popover-trigger"));
 		await user.clear(screen.getByLabelText("截至日期"));
 		await user.type(screen.getByLabelText("截至日期"), "2026-03-06");
 		expect(chip.textContent).not.toContain("K 线截至该日");
@@ -348,6 +359,7 @@ describe("InstrumentChartView", () => {
 		const propsBefore = cockpitProps.at(-1) as { overlays?: unknown[]; subPanes?: unknown[] };
 		expect(propsBefore.overlays ?? []).toHaveLength(0);
 
+		await user.click(screen.getByTestId("chart-indicators-popover-trigger"));
 		await user.click(screen.getByTestId("indicator-toggle-ma"));
 		await user.click(screen.getByTestId("indicator-toggle-macd"));
 		await user.click(screen.getByTestId("indicator-toggle-rsi"));
@@ -375,6 +387,7 @@ describe("InstrumentChartView", () => {
 		const user = userEvent.setup();
 		render(<InstrumentChartView id="1000004" />, { wrapper: createWrapper() });
 		await screen.findByTestId("cockpit-stub");
+		await user.click(screen.getByTestId("chart-indicators-popover-trigger"));
 		await user.click(screen.getByTestId("indicator-toggle-nav"));
 		const badge = await screen.findByText("净值数据不可得", { exact: false });
 		expect(badge).toBeInTheDocument();
@@ -387,6 +400,7 @@ describe("InstrumentChartView", () => {
 		render(<InstrumentChartView id="1000001" />, { wrapper: createWrapper() });
 		await screen.findByTestId("cockpit-stub");
 
+		await user.click(screen.getByTestId("chart-indicators-popover-trigger"));
 		expect(screen.getByTestId("indicator-toggle-swing")).not.toBeChecked();
 		expect(screen.getByTestId("indicator-toggle-fvg")).not.toBeChecked();
 		expect(screen.getByTestId("indicator-toggle-rvol")).not.toBeChecked();
@@ -405,6 +419,31 @@ describe("InstrumentChartView", () => {
 		expect(screen.getByTestId("instrument-bar-replay-toggle")).toHaveTextContent("退出");
 		await user.click(screen.getByTestId("instrument-bar-replay-toggle"));
 		expect(screen.getByTestId("instrument-bar-replay-toggle")).toHaveTextContent("逐根推演");
+	});
+
+	it("支持基准对比叠加（沪深300）与 1+2 非对称主从多图布局切换", async () => {
+		const user = userEvent.setup();
+		render(<InstrumentChartView id="1000001" />, { wrapper: createWrapper() });
+		await screen.findByTestId("cockpit-stub");
+
+		await user.selectOptions(screen.getByTestId("chart-benchmark-select"), "hs300");
+		await waitForCockpit(
+			(next) =>
+				Array.isArray((next as { comparisonSeries?: unknown[] }).comparisonSeries) &&
+				((next as { comparisonSeries?: unknown[] }).comparisonSeries?.length ?? 0) > 0,
+		);
+
+		await user.click(screen.getByRole("button", { name: "1+2 主从" }));
+		expect(screen.getByTestId("chart-multi-layout-1-plus-2")).toBeInTheDocument();
+		expect(screen.getByTestId("multi-sync-time")).toHaveAttribute("aria-pressed", "true");
+		await user.click(screen.getByTestId("multi-sync-range"));
+		expect(screen.getByTestId("multi-sync-range")).toHaveAttribute("aria-pressed", "true");
+		await user.click(screen.getByTestId("multi-sync-symbol"));
+		expect(screen.getByTestId("multi-sync-symbol")).toHaveAttribute("aria-pressed", "true");
+		await user.selectOptions(screen.getByTestId("chart-benchmark-select"), "zz1000");
+		expect(await screen.findByTestId("chart-benchmark-status")).toHaveTextContent("未在主表就绪");
+		await user.selectOptions(screen.getByTestId("chart-benchmark-select"), "none");
+		expect(screen.getByTestId("instrument-multi-bench-empty")).toBeInTheDocument();
 	});
 });
 

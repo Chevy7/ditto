@@ -256,7 +256,7 @@ export function BacktestTrades({ jobId, onOpenQuickChart }: BacktestTradesProps)
 				</div>
 				{exportTrades.error && (
 					<p role="alert" className="w-full text-xs text-(--color-led-danger)">
-						{exportTrades.error.message}
+						{describeApiError(exportTrades.error)}
 					</p>
 				)}
 			</div>

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { InstrumentAutocomplete, type InstrumentAutocompleteOption } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { useInstrumentSearchOptions } from "@/entities/instrument";
+import { describeApiError } from "@/lib/api-error-text";
 import { instrumentFallbackLabels } from "@/lib/instrument-label";
 import {
 	type PortfolioRiskScenarioRecomputeRequest,
@@ -94,7 +95,7 @@ export function RiskScenarioRecomputePanel({
 			onResultChange(data);
 		},
 		onError: (err) => {
-			setErrorMsg(err instanceof Error ? err.message : String(err));
+			setErrorMsg(describeApiError(err));
 			onResultChange(null);
 		},
 	});

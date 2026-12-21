@@ -13,19 +13,13 @@ import {
 	useSignalPlansProgress,
 } from "@/entities/account";
 import { useQueryClockStore } from "@/entities/query-clock";
+import { describeApiError } from "@/lib/api-error-text";
 import { shanghaiTodayIso } from "@/lib/format-market";
-import {
-	CONSOLIDATED_MANUAL_ACCOUNT_ID,
-	fetchManualAccounts,
-	isConsolidatedManualAccountId,
-} from "../api/manual-accounts";
-import { tradingKeys } from "../api/query-keys";
-import {
-	type FactorHealthLightResponse,
-	fetchPortfolioRiskOverview,
-	type PortfolioRiskScenarioRecomputeResponse,
-	riskKeys,
-	type ScenarioTradeDraftRequest,
+import { CONSOLIDATED_MANUAL_ACCOUNT_ID, isConsolidatedManualAccountId } from "../api/manual-accounts";
+import type {
+	FactorHealthLightResponse,
+	PortfolioRiskScenarioRecomputeResponse,
+	ScenarioTradeDraftRequest,
 } from "../api/risk";
 import {
 	ACCOUNT_STATE_COPY,
@@ -37,7 +31,9 @@ import {
 	RISK_SCENARIO_OPTIONS,
 	type RiskScenarioMode,
 } from "../model/risk-view-model";
+import { riskQueries } from "../queries/risk-queries";
 import { RiskExposureRuler } from "./risk-exposure-ruler";
+import { RiskTailSection } from "./risk-tail-section";
 
 const LazyRiskCorrelationLiquidityPanel = lazy(() =>
 	import("./risk-correlation-liquidity-panel").then((module) => ({
@@ -164,29 +160,21 @@ export function RiskPage({
 		}
 	}, [clockAsOfDate, clockLiveDate, clockMode]);
 
-	const accountsQuery = useQuery({
-		queryKey: tradingKeys.manualAccounts(),
-		queryFn: () => fetchManualAccounts(),
-	});
+	const accountsQuery = useQuery(riskQueries.manualAccounts());
 	const isConsolidatedManual = isConsolidatedManualAccountId(accountId);
 	const effectiveAccountId = isConsolidatedManual
 		? CONSOLIDATED_MANUAL_ACCOUNT_ID
 		: accountId || accountsQuery.data?.[0]?.account_id || undefined;
 
-	const riskQuery = useQuery({
-		queryKey: [
-			...riskKeys.overview(asOfDate, effectiveAccountId, isConsolidatedManual),
+	const riskQuery = useQuery(
+		riskQueries.overview({
+			asOfDate,
+			accountId: effectiveAccountId,
+			consolidatedManual: isConsolidatedManual,
 			clockMode,
-			clockAsOfDate ?? "",
-		] as const,
-		queryFn: () =>
-			fetchPortfolioRiskOverview({
-				asOfDate,
-				accountId: effectiveAccountId,
-				consolidatedManual: isConsolidatedManual,
-			}),
-		enabled: Boolean(asOfDate),
-	});
+			clockAsOfDate,
+		}),
+	);
 
 	const rawOverview = riskQuery.data;
 	const overview =
@@ -339,8 +327,8 @@ export function RiskPage({
 			{riskQuery.isLoading ? (
 				<div className="p-6 text-center text-xs text-(--text-secondary)">正在计算实盘风险暴露与活跃因子滚动 IC…</div>
 			) : riskQuery.isError || !overview ? (
-				<div role="alert" className="p-(--density-panel-padding) text-xs text-(--risk-critical-fg)">
-					风险总览加载失败：{String(riskQuery.error)}
+				<div role="alert" className="p-(--density-panel-padding) text-xs text-(--status-danger-fg)">
+					风险总览加载失败：{describeApiError(riskQuery.error, "请稍后重试")}
 				</div>
 			) : (
 				<>
@@ -451,90 +439,8 @@ export function RiskPage({
 						</table>
 					</section>
 
-					{/* Honest 120d Simulated Tail Risk Summary (single clean line when 0 samples; hairline strip when ready) */}
-					{(() => {
-						const sim = overview.current_holdings_simulated_120d_risk;
-						return (
-							<section
-								aria-label="现仓回推 120 日模拟尾险"
-								data-testid="risk-simulated-120d"
-								className="border-b border-(--border-subtle) px-4 py-3 text-xs"
-							>
-								<div className="flex flex-wrap items-baseline justify-between gap-2">
-									<h2 className="ditto-sec-title text-(--text-primary)">
-										现仓回推 {sim.window_days} 日模拟尾险（静态持仓历史估算）
-									</h2>
-									<span className="font-tabular text-(--text-tertiary)">
-										样本 {sim.sample_days} / {sim.window_days} 日
-									</span>
-								</div>
-								{sim.sample_days === 0 ? (
-									<p className="mt-1.5 text-(--text-tertiary)">
-										样本不足（0/{sim.window_days} 日），暂不展示 120 日模拟尾险与肥尾分位。
-									</p>
-								) : (
-									<div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-(--border-subtle)/60 pt-2 font-tabular sm:grid-cols-3 lg:grid-cols-6">
-										<div>
-											<div className="font-sans text-(--text-tertiary)">模拟最大回撤</div>
-											<div className="font-semibold text-(--text-primary)">
-												{fmtRatePctOrDash(sim.max_drawdown_rate, 2)}
-											</div>
-										</div>
-										<div>
-											<div className="font-sans text-(--text-tertiary)">年化波动率</div>
-											<div className="font-semibold text-(--text-primary)">
-												{fmtRatePctOrDash(sim.annualized_volatility_rate, 2)}
-											</div>
-										</div>
-										<div>
-											<div className="font-sans text-(--text-tertiary)">95% VaR / CVaR</div>
-											<div data-testid="risk-fat-tail-cvar95" className="font-semibold text-(--text-primary)">
-												{fmtRatePctOrDash(sim.var_95_daily_rate, 2)} / {fmtRatePctOrDash(sim.cvar_95_daily_rate, 2)}
-											</div>
-										</div>
-										<div>
-											<div className="font-sans text-(--text-tertiary)">99% VaR / CVaR</div>
-											<div data-testid="risk-fat-tail-cvar99" className="font-semibold text-(--text-primary)">
-												{fmtRatePctOrDash(sim.var_99_daily_rate, 2)} / {fmtRatePctOrDash(sim.cvar_99_daily_rate, 2)}
-											</div>
-										</div>
-										<div>
-											<div className="font-sans text-(--text-tertiary)">Cornish-Fisher VaR</div>
-											<div data-testid="risk-fat-tail-cf-var" className="font-semibold text-(--text-primary)">
-												{fmtRatePctOrDash(sim.cornish_fisher_var_95_rate, 2)}
-											</div>
-										</div>
-										<div>
-											<div className="font-sans text-(--text-tertiary)">偏度 / 超额峰度</div>
-											<div data-testid="risk-fat-tail-moments" className="font-semibold text-(--text-primary)">
-												{sim.return_skewness != null ? sim.return_skewness.toFixed(2) : "—"} /{" "}
-												{sim.return_excess_kurtosis != null ? sim.return_excess_kurtosis.toFixed(2) : "—"}
-											</div>
-										</div>
-									</div>
-								)}
-
-								{(overview.crowding_alerts?.length ?? 0) > 0 && (
-									<div
-										data-testid="risk-crowding-alerts"
-										className="mt-2.5 space-y-1 border-t border-(--border-subtle)/60 pt-2"
-									>
-										{(overview.crowding_alerts ?? []).map((alert) => (
-											<div
-												key={`${alert.code}-${alert.title}`}
-												className={
-													alert.severity === "critical" ? "text-(--risk-critical-fg)" : "text-(--status-warn-fg)"
-												}
-											>
-												<span className="font-semibold">{alert.title}：</span>
-												<span>{alert.detail}</span>
-											</div>
-										))}
-									</div>
-								)}
-							</section>
-						);
-					})()}
+					{/* Honest 120d Simulated Tail Risk Summary + Real FatTailHistogram */}
+					<RiskTailSection overview={overview} />
 
 					{/* Same-Starting-Point Mutually Exclusive Execution Plan Comparison */}
 					{focusedPlan && scenarioMode !== "current" && (

@@ -4,35 +4,38 @@ import { lazy, Suspense, useMemo, useState } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { HistoricalIndependentBanner } from "@/components/domain";
 import { Button } from "@/components/ui/button";
-import { listStudyDrafts, type ResearchStudyDraftResponse, researchWorkspaceKeys } from "@/entities/query-clock";
+import { DittoIcon } from "@/components/ui/ditto-icon";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import type { ResearchStudyDraftResponse } from "@/entities/query-clock";
 import { useQueryClockStore } from "@/features/shell";
+import { describeApiError } from "@/lib/api-error-text";
 import {
 	CLASSIC_STRATEGY_RECIPES,
 	cloneStrategy,
 	createStrategy,
-	listStrategies,
 	type StrategyLifecycleState,
 	type StrategySpecResponse,
 	strategyKeys,
 	updateStrategy,
 } from "../api/strategy";
+import { strategiesListQueryOptions, studyDraftsQueryOptions } from "../queries/strategy-queries";
 import { STUDY_SCOPE_LABELS } from "./strategy-study-draft-panel";
 
 const LazyStrategyPortfolioWorkspace = lazy(() =>
 	import("./strategy-portfolio-workspace").then((module) => ({ default: module.StrategyPortfolioWorkspace })),
 );
 
-const STATE_TABS: readonly { readonly value: StrategyLifecycleState | "all"; readonly label: string }[] = [
+const STATE_TABS = [
 	{ value: "all", label: "全部" },
-	{ value: "draft", label: "草稿 Draft" },
-	{ value: "active", label: "已激活 Active" },
-	{ value: "archived", label: "已归档 Archived" },
-];
+	{ value: "draft", label: "草稿" },
+	{ value: "active", label: "已激活" },
+	{ value: "archived", label: "已归档" },
+] as const;
 
 const STATE_BADGE: Readonly<Record<StrategyLifecycleState, { readonly label: string; readonly cls: string }>> = {
 	draft: {
 		label: "Draft",
-		cls: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground-secondary)",
+		cls: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-secondary)",
 	},
 	active: {
 		label: "Active",
@@ -40,7 +43,7 @@ const STATE_BADGE: Readonly<Record<StrategyLifecycleState, { readonly label: str
 	},
 	archived: {
 		label: "Archived",
-		cls: "border-(--color-border-subtle) bg-(--color-surface-1) text-(--color-foreground-secondary)",
+		cls: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-tertiary)",
 	},
 };
 
@@ -53,15 +56,8 @@ export function StrategyListPage() {
 	const [stateFilter, setStateFilter] = useState<StrategyLifecycleState | "all">("all");
 	const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-	const strategiesQuery = useQuery({
-		queryKey: strategyKeys.list(stateFilter === "all" ? undefined : stateFilter),
-		queryFn: () => listStrategies(stateFilter === "all" ? undefined : stateFilter),
-	});
-
-	const studyDraftsQuery = useQuery({
-		queryKey: researchWorkspaceKeys.studyDrafts(),
-		queryFn: ({ signal }) => listStudyDrafts(undefined, signal),
-	});
+	const strategiesQuery = useQuery(strategiesListQueryOptions(stateFilter === "all" ? undefined : stateFilter));
+	const studyDraftsQuery = useQuery(studyDraftsQueryOptions());
 
 	const groupedStudyTopics = useMemo(() => {
 		const byTopic = new Map<string, ResearchStudyDraftResponse[]>();
@@ -85,9 +81,7 @@ export function StrategyListPage() {
 			void queryClient.invalidateQueries({ queryKey: strategyKeys.all });
 			void navigate({ to: "/research/strategies/$id", params: { id: created.strategy_id } });
 		},
-		onError: (err) => {
-			setErrorMsg(err instanceof Error ? err.message : String(err));
-		},
+		onError: (err) => setErrorMsg(describeApiError(err)),
 	});
 
 	const cloneMutation = useMutation({
@@ -97,9 +91,7 @@ export function StrategyListPage() {
 			void queryClient.invalidateQueries({ queryKey: strategyKeys.all });
 			void navigate({ to: "/research/strategies/$id", params: { id: cloned.strategy_id } });
 		},
-		onError: (err) => {
-			setErrorMsg(err instanceof Error ? err.message : String(err));
-		},
+		onError: (err) => setErrorMsg(describeApiError(err)),
 	});
 
 	const togglePaperFollowMutation = useMutation({
@@ -109,9 +101,7 @@ export function StrategyListPage() {
 			setErrorMsg(null);
 			void queryClient.invalidateQueries({ queryKey: strategyKeys.all });
 		},
-		onError: (err) => {
-			setErrorMsg(err instanceof Error ? err.message : String(err));
-		},
+		onError: (err) => setErrorMsg(describeApiError(err)),
 	});
 
 	const rows = strategiesQuery.data ?? [];
@@ -130,11 +120,11 @@ export function StrategyListPage() {
 						<Link
 							to="/research/strategies/$id"
 							params={{ id: row.strategy_id }}
-							className="font-medium text-(--color-accent) underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+							className="font-medium text-(--brand-accent) underline-offset-2 hover:underline"
 						>
 							{row.name}
 						</Link>
-						<span className="font-data text-xs text-(--color-foreground-secondary)">
+						<span className="font-data text-xs text-(--text-tertiary)">
 							{row.strategy_id} · v{row.version}
 						</span>
 					</div>
@@ -149,7 +139,9 @@ export function StrategyListPage() {
 				render: (row) => {
 					const badge = STATE_BADGE[row.state];
 					return (
-						<span className={`inline-block rounded-(--radius-sm) border px-2 py-0.5 text-xs font-medium ${badge.cls}`}>
+						<span
+							className={`inline-block rounded-(--radius-xs) border px-1.5 py-0.5 text-xs font-medium ${badge.cls}`}
+						>
 							{badge.label}
 						</span>
 					);
@@ -159,7 +151,7 @@ export function StrategyListPage() {
 				id: "universe",
 				header: "资产池 & 排雷",
 				render: (row) => (
-					<span className="text-xs text-(--color-foreground-secondary)">
+					<span className="text-xs text-(--text-secondary)">
 						{row.universe.asset_class === "etf" ? "ETF" : "A股"} · Top {row.alpha.top_k}
 						{row.universe.exclude_recent_unlock_30d ? " · 解禁排雷" : ""}
 					</span>
@@ -169,7 +161,7 @@ export function StrategyListPage() {
 				id: "buffer",
 				header: "权重 & Buffer",
 				render: (row) => (
-					<span className="font-data text-xs text-(--color-foreground-secondary)">
+					<span className="font-data text-xs text-(--text-secondary)">
 						{row.allocation.allocation_method} · K1={row.allocation.enter_rank} / K2={row.allocation.exit_rank}
 					</span>
 				),
@@ -186,10 +178,10 @@ export function StrategyListPage() {
 							aria-label={`切换 ${row.name} Paper 自动跟跑`}
 							disabled={togglePaperFollowMutation.isPending}
 							onClick={() => togglePaperFollowMutation.mutate(row)}
-							className={`rounded-(--radius-sm) border px-2 py-0.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
+							className={`rounded-(--radius-xs) border px-2 py-0.5 text-xs transition-colors ${
 								row.auto_follow_paper
-									? "border-(--chart-combo-paper)/50 bg-(--color-surface-strip) text-(--chart-combo-paper)"
-									: "border-(--color-border-subtle) text-(--color-foreground-secondary) hover:text-(--color-foreground)"
+									? "border-(--chart-combo-paper)/50 bg-(--surface-canvas) text-(--chart-combo-paper)"
+									: "border-(--border-subtle) text-(--text-secondary) hover:text-(--text-primary)"
 							}`}
 						>
 							{row.auto_follow_paper ? `已开启 (${row.paper_price_mode})` : "未开启 · 点击开启"}
@@ -208,10 +200,10 @@ export function StrategyListPage() {
 								review_account_kind: undefined,
 								review_plan_id: undefined,
 							}}
-							className={`inline-block rounded-(--radius-sm) border px-1.5 py-0.5 text-xs underline-offset-2 hover:underline ${
+							className={`inline-block rounded-(--radius-xs) border px-1.5 py-0.5 text-xs underline-offset-2 hover:underline ${
 								row.auto_follow_paper
-									? "border-(--chart-combo-paper)/50 bg-(--color-surface-strip) text-(--chart-combo-paper)"
-									: "border-(--color-border-subtle) text-(--color-foreground-secondary)"
+									? "border-(--chart-combo-paper)/50 bg-(--surface-canvas) text-(--chart-combo-paper)"
+									: "border-(--border-subtle) text-(--text-secondary)"
 							}`}
 						>
 							{row.auto_follow_paper ? `已开启 (${row.paper_price_mode})` : "未开启"}
@@ -227,7 +219,7 @@ export function StrategyListPage() {
 						<Link
 							to="/research/strategies/$id"
 							params={{ id: row.strategy_id }}
-							className="text-xs font-medium text-(--color-accent) underline-offset-2 hover:underline"
+							className="text-xs font-medium text-(--brand-accent) underline-offset-2 hover:underline"
 						>
 							进入 5 积木 Studio
 						</Link>
@@ -235,7 +227,7 @@ export function StrategyListPage() {
 							type="button"
 							disabled={cloneMutation.isPending}
 							onClick={() => cloneMutation.mutate(row.strategy_id)}
-							className="text-xs text-(--color-foreground-secondary) underline-offset-2 hover:text-(--color-foreground) hover:underline"
+							className="text-xs text-(--text-secondary) underline-offset-2 hover:text-(--text-primary) hover:underline"
 						>
 							克隆
 						</button>
@@ -247,244 +239,215 @@ export function StrategyListPage() {
 	);
 
 	return (
-		<div data-testid="strategy-list-v3-page" className="grid gap-(--density-gutter) p-(--density-panel-padding)">
-			<header className="flex flex-wrap items-center justify-between gap-3 border-b border-(--color-border-subtle) pb-3">
+		<div data-testid="strategy-list-v3-page" className="flex h-full min-h-0 flex-col bg-(--surface-panel-base)">
+			<header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-(--border-subtle) px-4 py-2.5">
 				<div>
-					<h1 className="text-lg font-semibold text-(--color-foreground)">策略库 · 统一 5 积木 Strategy Studio</h1>
-					<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
-						极简 Draft / Active / Archived 3 态治理；点击任意策略直入 5 积木编辑、极速初筛、写实终验与 Paper 自动跟跑。
+					<h1 className="text-base font-semibold text-(--text-primary)">策略库 · 5 积木 Strategy Studio</h1>
+					<p className="mt-0.5 text-xs text-(--text-secondary)">
+						Draft / Active / Archived 3 态治理；点击任意策略直入 5 积木编辑、双速回测与 Paper 自动跟跑。
 					</p>
 				</div>
 				<div className="flex flex-wrap items-center gap-2">
-					<div
-						role="tablist"
-						aria-label="策略工作台视角"
-						className="inline-flex overflow-hidden rounded-(--radius-sm) border border-(--color-border-subtle)"
-					>
-						<button
-							type="button"
-							role="tab"
-							aria-selected={workspaceTab === "catalog"}
-							data-testid="strategy-workspace-tab-catalog"
-							onClick={() => setWorkspaceTab("catalog")}
-							className={`px-3 py-1.5 text-xs font-medium ${
-								workspaceTab === "catalog"
-									? "bg-(--brand-accent) text-(--brand-accent-fg)"
-									: "bg-(--color-surface-1) text-(--color-foreground-secondary)"
-							}`}
-						>
-							单策略目录
-						</button>
-						<button
-							type="button"
-							role="tab"
-							aria-selected={workspaceTab === "portfolios"}
-							data-testid="strategy-workspace-tab-portfolios"
-							onClick={() => setWorkspaceTab("portfolios")}
-							className={`px-3 py-1.5 text-xs font-medium ${
-								workspaceTab === "portfolios"
-									? "bg-(--brand-accent) text-(--brand-accent-fg)"
-									: "bg-(--color-surface-1) text-(--color-foreground-secondary)"
-							}`}
-						>
-							多策略组合 &amp; 净额轧差
-						</button>
-					</div>
+					<SegmentedControl
+						ariaLabel="策略工作台视角"
+						value={workspaceTab}
+						onValueChange={(next) => setWorkspaceTab(next as "catalog" | "portfolios")}
+						options={[
+							{ value: "catalog", label: "单策略目录", testId: "strategy-workspace-tab-catalog" },
+							{ value: "portfolios", label: "多策略组合 & 净额轧差", testId: "strategy-workspace-tab-portfolios" },
+						]}
+					/>
 					{workspaceTab === "catalog" && (
-						<div className="inline-flex overflow-hidden rounded-(--radius-sm) border border-(--color-border-subtle)">
-							{STATE_TABS.map((tab) => (
-								<button
-									key={tab.value}
-									type="button"
-									aria-pressed={stateFilter === tab.value}
-									onClick={() => setStateFilter(tab.value)}
-									className={`px-3 py-1.5 text-xs font-medium ${
-										stateFilter === tab.value
-											? "bg-(--color-interaction-active-bg) text-(--color-foreground)"
-											: "bg-(--color-surface-1) text-(--color-foreground-secondary)"
-									}`}
-								>
-									{tab.label}
-								</button>
-							))}
-						</div>
+						<SegmentedControl
+							ariaLabel="按策略状态筛选"
+							value={stateFilter}
+							onValueChange={(next) => setStateFilter(next as StrategyLifecycleState | "all")}
+							options={STATE_TABS}
+						/>
 					)}
 				</div>
 			</header>
 
-			<HistoricalIndependentBanner isHistorical={clockMode === "historical"} asOfDate={clockAsOfDate} />
+			<div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-(--density-panel-padding)">
+				<HistoricalIndependentBanner isHistorical={clockMode === "historical"} asOfDate={clockAsOfDate} />
 
-			{workspaceTab === "portfolios" ? (
-				<Suspense
-					fallback={
-						<div className="rounded-(--radius-md) border border-(--color-border-subtle) p-6 text-center text-xs text-(--color-foreground-secondary)">
-							正在加载多策略组合与净额轧差工作台…
-						</div>
-					}
-				>
-					<LazyStrategyPortfolioWorkspace />
-				</Suspense>
-			) : (
-				<>
-					{errorMsg && (
-						<div
-							role="alert"
-							className="rounded-(--radius-sm) border border-(--risk-critical-fg) bg-(--risk-critical-bg) px-3 py-2 text-xs text-(--risk-critical-fg)"
-						>
-							操作失败：{errorMsg}
-						</div>
-					)}
-
-					<section aria-label="内置经典策略配方" className="grid gap-3 md:grid-cols-3">
-						{CLASSIC_STRATEGY_RECIPES.map((recipe) => (
-							<div
-								key={recipe.id}
-								data-testid={`strategy-recipe-${recipe.id}`}
-								className="flex flex-col justify-between rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3"
-							>
-								<div>
-									<h2 className="text-sm font-semibold text-(--color-foreground)">{recipe.title}</h2>
-									<p className="mt-1 text-xs text-(--color-foreground-secondary)">{recipe.summary}</p>
-								</div>
-								<div className="mt-3">
-									<Button
-										size="sm"
-										variant="secondary"
-										disabled={createRecipeMutation.isPending}
-										onClick={() => createRecipeMutation.mutate(recipe.id)}
-									>
-										一键新建草稿
-									</Button>
-								</div>
+				{workspaceTab === "portfolios" ? (
+					<Suspense
+						fallback={
+							<div className="py-8 text-center text-xs text-(--text-secondary)">
+								正在加载多策略组合与净额轧差工作台…
 							</div>
-						))}
-					</section>
-
-					{/* Stage N3C: Persisted Factor Study Drafts grouped by original factor topic (US 22) */}
-					{groupedStudyTopics.length > 0 && (
-						<section
-							aria-label="因子课题研究草稿（按原因子课题聚合）"
-							data-testid="strategy-library-study-topics"
-							className="space-y-3 rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) p-3 text-xs"
-						>
-							<header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-(--border-subtle) pb-2">
-								<div>
-									<h2 className="text-sm font-semibold text-(--text-primary)">因子课题研究草稿（按原因子课题聚合）</h2>
-									<p className="mt-0.5 text-(--text-secondary)">
-										同课题存在多份研究草稿时显式标注验证纳入范围、剔除条件与全部观察月书签；亦可在 ⌘K 直接输入月份直达。
-									</p>
-								</div>
-								<span className="font-data text-(--text-tertiary)">
-									共 {groupedStudyTopics.length} 课题 · {studyDraftsQuery.data?.drafts.length ?? 0} 份草稿
-								</span>
-							</header>
-
-							<div className="space-y-2.5">
-								{groupedStudyTopics.map(([topicKey, topicDrafts]) => (
-									<article
-										key={topicKey}
-										data-testid={`strategy-library-topic-${topicKey}`}
-										className="space-y-2 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-2.5"
-									>
-										<div className="flex flex-wrap items-center justify-between gap-2">
-											<h3 className="font-data text-sm font-semibold text-(--text-primary)">{topicKey}</h3>
-											<span className="text-(--text-tertiary)">{topicDrafts.length} 份研究草稿</span>
-										</div>
-										<ul className="space-y-2">
-											{topicDrafts.map((draft) => {
-												const exclusionNote =
-													draft.validation_scope === "failed_only_2of3"
-														? "剔除正例月（原读数为正不计入均值）"
-														: "全量纳入无剔除";
-												const primaryStrategyId = rows[0]?.strategy_id;
-												return (
-													<li
-														key={draft.study_id}
-														data-testid={`strategy-library-draft-${draft.study_id}`}
-														className="space-y-1.5 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) p-2"
-													>
-														<div className="flex flex-wrap items-center justify-between gap-2">
-															<div className="flex flex-wrap items-center gap-2">
-																<span className="font-data font-semibold text-(--text-primary)">{draft.study_id}</span>
-																<span className="rounded-(--radius-2) border border-(--brand-accent) bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-xs font-medium text-(--brand-accent)">
-																	{draft.scope_evaluation?.scope_ratio_label ??
-																		STUDY_SCOPE_LABELS[draft.validation_scope]}
-																</span>
-																<span className="text-(--text-secondary)">剔除条件：{exclusionNote}</span>
-																{draft.ablated_months.length > 0 && (
-																	<span className="font-data text-(--status-warn-fg)">
-																		Top-2 消融：{draft.ablated_months.join("、")}
-																	</span>
-																)}
-															</div>
-															{primaryStrategyId && (
-																<Link
-																	to="/research/strategies/$id"
-																	params={{ id: primaryStrategyId }}
-																	search={{ studyId: draft.study_id, month: draft.active_month ?? undefined }}
-																	className="font-medium text-(--brand-accent) hover:underline"
-																>
-																	在 Studio 续研 →
-																</Link>
-															)}
-														</div>
-
-														<div className="flex flex-wrap items-center gap-1.5">
-															<span className="text-(--text-tertiary)">观察月书签：</span>
-															{draft.observation_months.map((month) => (
-																<Link
-																	key={month}
-																	to="/research/factors"
-																	search={{ month, studyId: draft.study_id }}
-																	data-testid={`study-bookmark-${draft.study_id}-${month}`}
-																	className={`rounded-(--radius-2) border px-1.5 py-0.5 font-data text-xs tabular-nums hover:underline ${
-																		draft.active_month === month
-																			? "border-(--brand-accent) bg-(--brand-accent-subtle) font-semibold text-(--brand-accent)"
-																			: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-secondary)"
-																	}`}
-																>
-																	{month}
-																</Link>
-															))}
-														</div>
-													</li>
-												);
-											})}
-										</ul>
-									</article>
-								))}
-							</div>
-						</section>
-					)}
-
-					<section aria-label="策略目录">
-						{strategiesQuery.isLoading ? (
-							<div className="rounded-(--radius-md) border border-(--color-border-subtle) p-6 text-center text-xs text-(--color-foreground-secondary)">
-								正在加载 5 积木策略库…
-							</div>
-						) : strategiesQuery.isError ? (
+						}
+					>
+						<LazyStrategyPortfolioWorkspace />
+					</Suspense>
+				) : (
+					<>
+						{errorMsg && (
 							<div
 								role="alert"
-								className="rounded-(--radius-md) border border-(--risk-critical-fg) p-4 text-xs text-(--risk-critical-fg)"
+								className="border-l-2 border-(--status-danger-fg) pl-3 py-1.5 text-xs text-(--status-danger-fg)"
 							>
-								加载策略列表失败：{String(strategiesQuery.error)}
+								操作失败：{errorMsg}
 							</div>
-						) : (
-							<DittoTable
-								tableId="strategy-v3-catalog"
-								caption="策略目录"
-								tableAriaLabel="策略目录"
-								rows={rows}
-								columns={columns}
-								getRowKey={(row) => row.strategy_id}
-								showPresetBar={false}
-								enableGlobalKeys
-								emptyMessage="当前状态下暂无 5 积木策略；可点击上方经典配方或从选股器 v2 一键转为策略草稿。"
-							/>
 						)}
-					</section>
-				</>
-			)}
+
+						<section
+							aria-label="内置经典策略配方"
+							className="grid divide-y divide-(--border-subtle) border-y border-(--border-subtle) md:grid-cols-3 md:divide-x md:divide-y-0"
+						>
+							{CLASSIC_STRATEGY_RECIPES.map((recipe) => (
+								<div
+									key={recipe.id}
+									data-testid={`strategy-recipe-${recipe.id}`}
+									className="flex flex-col justify-between gap-2.5 px-3 py-3 first:md:pl-0 last:md:pr-0"
+								>
+									<div>
+										<h2 className="text-sm font-semibold text-(--text-primary)">{recipe.title}</h2>
+										<p className="mt-1 text-xs text-(--text-secondary)">{recipe.summary}</p>
+									</div>
+									<div>
+										<Button
+											size="xs"
+											variant="outline"
+											disabled={createRecipeMutation.isPending}
+											onClick={() => createRecipeMutation.mutate(recipe.id)}
+										>
+											一键新建草稿
+										</Button>
+									</div>
+								</div>
+							))}
+						</section>
+
+						{groupedStudyTopics.length > 0 && (
+							<section
+								aria-label="因子课题研究草稿（按原因子课题聚合）"
+								data-testid="strategy-library-study-topics"
+								className="space-y-2.5 border-b border-(--border-subtle) pb-3 text-xs"
+							>
+								<header className="flex flex-wrap items-baseline justify-between gap-2">
+									<div>
+										<h2 className="text-sm font-semibold text-(--text-primary)">
+											因子课题研究草稿（按原因子课题聚合）
+										</h2>
+										<p className="mt-0.5 text-(--text-secondary)">
+											显式标注验证纳入范围、剔除条件与观察月书签；亦可在 ⌘K 直接输入月份直达。
+										</p>
+									</div>
+									<span className="font-data text-(--text-tertiary)">
+										共 {groupedStudyTopics.length} 课题 · {studyDraftsQuery.data?.drafts.length ?? 0} 份草稿
+									</span>
+								</header>
+
+								<div className="divide-y divide-(--border-subtle) border-t border-(--border-subtle)">
+									{groupedStudyTopics.map(([topicKey, topicDrafts]) => (
+										<article
+											key={topicKey}
+											data-testid={`strategy-library-topic-${topicKey}`}
+											className="space-y-2 py-2.5"
+										>
+											<div className="flex flex-wrap items-center justify-between gap-2">
+												<h3 className="font-data text-sm font-semibold text-(--text-primary)">{topicKey}</h3>
+												<span className="text-(--text-tertiary)">{topicDrafts.length} 份研究草稿</span>
+											</div>
+											<ul className="space-y-1.5 border-l border-(--border-subtle) pl-3">
+												{topicDrafts.map((draft) => {
+													const exclusionNote =
+														draft.validation_scope === "failed_only_2of3"
+															? "剔除正例月（原读数为正不计入均值）"
+															: "全量纳入无剔除";
+													const primaryStrategyId = rows[0]?.strategy_id;
+													return (
+														<li
+															key={draft.study_id}
+															data-testid={`strategy-library-draft-${draft.study_id}`}
+															className="space-y-1 py-1"
+														>
+															<div className="flex flex-wrap items-center justify-between gap-2">
+																<div className="flex flex-wrap items-center gap-2">
+																	<span className="font-data font-semibold text-(--text-primary)">
+																		{draft.study_id}
+																	</span>
+																	<span className="rounded-(--radius-xs) bg-(--brand-accent-subtle) px-1.5 py-0.5 font-data text-xs font-medium text-(--brand-accent)">
+																		{draft.scope_evaluation?.scope_ratio_label ??
+																			STUDY_SCOPE_LABELS[draft.validation_scope]}
+																	</span>
+																	<span className="text-(--text-secondary)">剔除条件：{exclusionNote}</span>
+																	{draft.ablated_months.length > 0 && (
+																		<span className="font-data text-(--status-warn-fg)">
+																			Top-2 消融：{draft.ablated_months.join("、")}
+																		</span>
+																	)}
+																</div>
+																{primaryStrategyId && (
+																	<Link
+																		to="/research/strategies/$id"
+																		params={{ id: primaryStrategyId }}
+																		search={{ studyId: draft.study_id, month: draft.active_month ?? undefined }}
+																		className="inline-flex items-center gap-1 font-medium text-(--brand-accent) hover:underline"
+																	>
+																		在 Studio 续研
+																		<DittoIcon name="arrow-right" size={12} />
+																	</Link>
+																)}
+															</div>
+
+															<div className="flex flex-wrap items-center gap-1.5">
+																<span className="text-(--text-tertiary)">观察月书签：</span>
+																{draft.observation_months.map((month) => (
+																	<Link
+																		key={month}
+																		to="/research/factors"
+																		search={{ month, studyId: draft.study_id }}
+																		data-testid={`study-bookmark-${draft.study_id}-${month}`}
+																		className={`rounded-(--radius-xs) border px-1.5 py-0.5 font-data text-xs tabular-nums hover:underline ${
+																			draft.active_month === month
+																				? "border-(--brand-accent) bg-(--brand-accent-subtle) font-semibold text-(--brand-accent)"
+																				: "border-(--border-subtle) text-(--text-secondary)"
+																		}`}
+																	>
+																		{month}
+																	</Link>
+																))}
+															</div>
+														</li>
+													);
+												})}
+											</ul>
+										</article>
+									))}
+								</div>
+							</section>
+						)}
+
+						<section aria-label="策略目录">
+							{strategiesQuery.isLoading ? (
+								<div className="py-6 text-center text-xs text-(--text-secondary)">正在加载 5 积木策略库…</div>
+							) : strategiesQuery.isError ? (
+								<div
+									role="alert"
+									className="border-l-2 border-(--status-danger-fg) pl-3 py-2 text-xs text-(--status-danger-fg)"
+								>
+									加载策略列表失败：{describeApiError(strategiesQuery.error)}
+								</div>
+							) : (
+								<DittoTable
+									tableId="strategy-v3-catalog"
+									caption="策略目录"
+									tableAriaLabel="策略目录"
+									rows={rows}
+									columns={columns}
+									getRowKey={(row) => row.strategy_id}
+									showPresetBar={false}
+									enableGlobalKeys
+									emptyMessage="当前状态下暂无 5 积木策略；可点击上方经典配方或从选股器一键转为策略草稿。"
+								/>
+							)}
+						</section>
+					</>
+				)}
+			</div>
 		</div>
 	);
 }

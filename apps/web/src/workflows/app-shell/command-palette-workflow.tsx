@@ -7,6 +7,7 @@ import { fetchInstrumentCatalog } from "@/features/instruments";
 import { DOMAINS, useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore, useUIPreferences } from "@/features/shell";
 import { runSystemDoctor, systemDataHealthKeys, triggerSystemRefetch } from "@/features/system";
+import { describeApiError } from "@/lib/api-error-text";
 import { toPinyinInitials } from "@/lib/pinyin";
 
 const RECENT_VISITS_STORAGE = "ditto.recent-visits.v1";
@@ -19,20 +20,20 @@ interface RecentVisit {
 
 const ROUTE_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
 	"/": ["today", "home", "jr", "jinri", "g t"],
-	"/markets": ["markets", "sc", "shichang", "g m"],
-	"/markets/screener": ["screener", "xg", "xuangu"],
-	"/markets/watchlist": ["watchlist", "zx", "zixuan"],
+	"/markets": ["markets", "sc", "shichang", "市场全景", "市场总览", "g m"],
+	"/markets/screener": ["screener", "xg", "xuangu", "选股器"],
+	"/markets/watchlist": ["watchlist", "zx", "zixuan", "混合自选", "自选清单"],
 	"/research": ["research", "yj", "yanjiu"],
 	"/research/factors": ["factors", "yz", "yinzi", "g f"],
 	"/research/strategies": ["strategies", "cl", "celue", "g s"],
-	"/research/backtests": ["backtests", "hc", "huice", "g b"],
+	"/research/backtests": ["backtests", "hc", "huice", "回测记录", "回测对比", "g b"],
 	"/portfolio": ["portfolio", "zh", "zuhe", "g p"],
-	"/portfolio/signals": ["signals", "xh", "xinhao", "今日信号"],
+	"/portfolio/signals": ["signals", "xh", "xinhao", "次日信号", "今日信号"],
 	"/portfolio/accounts": ["accounts", "model", "paper", "manual", "zb", "zhangben", "三账户"],
 	"/portfolio/review": ["review", "fp", "fupan", "深度复盘"],
 	"/portfolio/risk": ["risk", "fk", "fengkong", "组合风险"],
-	"/system": ["system", "xt", "xitong", "health", "g r"],
-	"/system/settings": ["settings", "sz", "shezhi"],
+	"/system": ["system", "xt", "xitong", "health", "数据与调度", "数据湖运维", "g r"],
+	"/system/settings": ["settings", "sz", "shezhi", "偏好设置", "工作台设置"],
 };
 
 function readRecentVisits(): RecentVisit[] {
@@ -259,7 +260,7 @@ export function CommandPaletteWorkflow({
 							onActionFeedback(`Wave 1 补数完成：${receipt.dataset_key} 写入 ${receipt.rows_written} 行`);
 						})
 						.catch((err: unknown) => {
-							onActionFeedback(`Wave 1 补数失败：${err instanceof Error ? err.message : "未知错误"}`);
+							onActionFeedback(`Wave 1 补数失败：${describeApiError(err)}`);
 						});
 				},
 			},
@@ -318,7 +319,7 @@ export function CommandPaletteWorkflow({
 							);
 						})
 						.catch((err: unknown) => {
-							onActionFeedback(`系统体检失败：${err instanceof Error ? err.message : "未知错误"}`);
+							onActionFeedback(`系统体检失败：${describeApiError(err)}`);
 						});
 				},
 			},

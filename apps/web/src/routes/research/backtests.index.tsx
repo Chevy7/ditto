@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { useMemo } from "react";
 import { AccountReviewReturnStrip } from "@/features/portfolio";
 import { parseBacktestRouteSearch } from "@/lib/recent-research";
 import { BacktestCatalogPage } from "@/workflows/backtest-catalog";
@@ -9,11 +10,39 @@ export const Route = createFileRoute("/research/backtests/")({
 });
 
 function BacktestsRouteComponent() {
-	const { fromReview, status } = Route.useSearch();
+	const search = Route.useSearch();
+	const navigate = Route.useNavigate();
+	const initialCompareRuns = useMemo(
+		() =>
+			search.runs
+				? search.runs
+						.split(",")
+						.map((s: string) => s.trim())
+						.filter(Boolean)
+				: undefined,
+		[search.runs],
+	);
+
 	return (
 		<>
-			{fromReview !== undefined && <AccountReviewReturnStrip reviewId={fromReview} />}
-			<BacktestCatalogPage key={status} initialStatus={status ?? "all"} />
+			{search.fromReview !== undefined && <AccountReviewReturnStrip reviewId={search.fromReview} />}
+			<BacktestCatalogPage
+				key={search.status}
+				initialStatus={search.status ?? "all"}
+				initialCompareRuns={initialCompareRuns}
+				initialPinnedDate={search.pinnedDate ?? null}
+				onCompareSearchChange={({ runs, pinnedDate }) => {
+					const { runs: _prevRuns, pinnedDate: _prevPin, ...rest } = search;
+					void navigate({
+						replace: true,
+						search: {
+							...rest,
+							...(runs.length > 0 ? { runs: runs.join(",") } : {}),
+							...(pinnedDate ? { pinnedDate } : {}),
+						},
+					});
+				}}
+			/>
 		</>
 	);
 }

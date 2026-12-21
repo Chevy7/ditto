@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { IdentityText } from "@/components/ui/identity-text";
+import { describeApiError } from "@/lib/api-error-text";
 import { fetchAccountReview } from "../api/account-reviews";
 
 /**
@@ -32,7 +33,9 @@ export function AccountReviewReturnStrip({ reviewId }: { readonly reviewId: stri
 				data-testid="review-return-strip"
 				className="flex items-center justify-between gap-3 border-b border-(--color-border-subtle) bg-(--color-interaction-hover-subtle-bg) px-3 py-2 text-xs leading-5"
 			>
-				<span className="break-all text-(--color-foreground-tertiary)">复盘读取失败：{String(review.error)}</span>
+				<span className="break-all text-(--color-foreground-tertiary)">
+					复盘读取失败：{describeApiError(review.error)}
+				</span>
 				<button type="button" className="underline" onClick={() => void review.refetch()}>
 					重试
 				</button>

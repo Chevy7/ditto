@@ -4,6 +4,7 @@ import { ApiError } from "@/api/errors";
 import { Button } from "@/components/ui/button";
 import { createBacktestRun, fetchBacktestHistoricalPreview } from "@/features/backtest";
 import { listStrategies, strategyKeys } from "@/features/strategies";
+import { describeApiError } from "@/lib/api-error-text";
 import { DATA_VERSION_ID_HTML_PATTERN, isValidDataVersionId } from "@/lib/data-version";
 
 interface BacktestCreateFormProps {
@@ -221,7 +222,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 			</p>
 			{strategies.error ? (
 				<div role="alert">
-					{strategies.error.message}{" "}
+					{describeApiError(strategies.error)}{" "}
 					<Button type="button" variant="outline" onClick={() => void strategies.refetch()}>
 						重试策略目录
 					</Button>
@@ -435,7 +436,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 							<>
 								<p>暂无法核对规范数据覆盖范围。</p>
 								<p role="alert" className="text-(--color-led-danger)">
-									{coverageQuery.error.message}
+									{describeApiError(coverageQuery.error)}
 								</p>
 								{dataVersionId ? (
 									<button type="button" className="underline" onClick={() => setDataVersionId("")}>
@@ -444,7 +445,9 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 								) : null}
 							</>
 						) : null}
-						{fullCheckCurrent && fullCheck.isError ? <p role="alert">完整预检失败。{fullCheck.error.message}</p> : null}
+						{fullCheckCurrent && fullCheck.isError ? (
+							<p role="alert">完整预检失败。{describeApiError(fullCheck.error)}</p>
+						) : null}
 						{fullInput ? (
 							<button
 								type="button"
@@ -525,7 +528,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 			{storageError ? <p role="alert">{storageError}</p> : null}
 			{submit.error ? (
 				<p role="alert" className="text-(--color-led-danger)">
-					{submit.error.message}
+					{describeApiError(submit.error)}
 				</p>
 			) : null}
 			{runId ? (
