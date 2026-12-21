@@ -48,7 +48,7 @@ function SessionResumeList({
 	return (
 		<section aria-label="找回已有 Paper 会话" className="space-y-3 p-4">
 			<div>
-				<p className="font-data text-[11px] font-semibold tracking-wider text-(--text-tertiary)">会话续跑</p>
+				<p className="font-data text-xs font-semibold tracking-wider text-(--text-tertiary)">会话续跑</p>
 				<h2 className="mt-0.5 text-sm font-semibold text-(--text-primary)">重启后找回已有会话</h2>
 				<p className="mt-0.5 text-xs text-(--text-secondary)">
 					从本地模拟账本目录找回既有会话并回到工作台；所有事实均由服务端账本重建。
@@ -200,9 +200,7 @@ export function PaperOnboarding({ asOf, strategyOptions = [], onWorkspaceSelecte
 				right={
 					<section aria-label="创建模拟账户" className="space-y-4 bg-(--surface-canvas) p-4">
 						<div>
-							<p className="font-data text-[11px] font-semibold tracking-wider text-(--chart-combo-paper)">
-								模拟账户会话
-							</p>
+							<p className="font-data text-xs font-semibold tracking-wider text-(--chart-combo-paper)">模拟账户会话</p>
 							<h2 className="mt-1 text-base font-semibold text-(--text-primary)">创建隔离的模拟账户</h2>
 							<p className="mt-1 text-xs leading-5 text-(--text-secondary)">
 								账户与会话编号自动生成，按策略名称选择绑定关系，与实盘账本完全隔离。

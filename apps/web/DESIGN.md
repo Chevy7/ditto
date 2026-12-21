@@ -161,7 +161,7 @@ Color is business language and must never mix across semantic domains (`tokens-d
   - `⌘K`: command palette with lossless focus restore when closed via `Esc`.
   - `Esc`: layered unwind — closes topmost overlay/popover/quick-chart first, then pops `trail` (`shell-trail-back`) cleanly back to origin context.
   - `?`: shortcut cheatsheet (`G T/M/F/S/B/P/R`, `J/K`, `Space`, `W`, `P`, `[`/`]`, `⌘Enter`).
-- **17 Authoritative Product Routes** (enforced by `apps/web/scripts/audit-route-coverage.mjs`, zero orphan routes):
+- **17 Authoritative Product Routes** (single-source manifest `apps/web/src/config/route-manifest.json` shared by `audit-route-coverage.mjs`, Vitest `-heading-structure.test.tsx`, and Playwright `v15-visual-craft.spec.ts` / `n3-v15-decision-workbench.spec.ts`; zero orphan routes):
   - **Today (1)**: `/`
   - **Markets (5)**: `/markets`, `/markets/screener`, `/markets/watchlist`, `/markets/calendar`, `/instruments/$id`
   - **Research (5)**: `/research/factors`, `/research/strategies`, `/research/strategies/$id`, `/research/backtests`, `/research/backtests/$id`
@@ -175,8 +175,8 @@ Color is business language and must never mix across semantic domains (`tokens-d
 
 ## Visualization, Intraday Microstructure Primitives & Engineering Boundaries
 
-- **Single Time-Series Engine (`ChartCockpit` on Lightweight Charts 5.x)**:
-  - 5-tier timeframes (`周 | 日 | 60m | 15m | 5m`) with `Asia/Shanghai` `MM-DD HH:mm` Data Window, strict `[`/`]` minute replay truncation (never revealing future structures or volume profiles), and graceful daily fallback with one-click `恢复分钟源` retry.
+- **Single Time-Series Engine (`ChartCockpit` on Lightweight Charts 5.3+)**:
+  - 5-tier timeframes (`周 | 日 | 60m | 15m | 5m`) compressed into a 2-row `≤ 80px` control bar with `Asia/Shanghai` `MM-DD HH:mm` Data Window, `comparisonSeries` benchmark overlay, `localStorage`-persisted per-instrument drawings, right decision margin, A-share `09:30/13:00` session seams & `2.5%` limit proximity lines, draggable `◇` 1R risk sizing (`quant-decimal.ts`), hover vs pinned anchor `Δ` comparison, `1+2` asymmetric multi-chart layout, strict `[`/`]` minute replay truncation, and graceful daily fallback with one-click `恢复分钟源` retry.
   - **4 LWC 5.x `ISeriesPrimitive` Plugins** (cleanly detached & re-attached across `chart.removeSeries()`):
     1. `ReferenceLinesOverlay`: `PDH/PDL/PDC`, `ORB-15/30`, daily-reset `VWAP ±1σ/2σ`.
     2. `VolumeProfileOverlay`: right 14% width 32-bin `VPOC/VAH/VAL`, preserved cleanly in PNG exports.
@@ -187,9 +187,10 @@ Color is business language and must never mix across semantic domains (`tokens-d
   - `AuctionPrecheckBadge` (4-level dual-encoded pre-open verdict pill with `Gap_ATR`, auction vol ratio, `09:20→09:25` trend, halt/limit flags)
   - `IntradayTcaCard` (T+1 dual-caliber VWAP Alpha, T+0 lock-in 5m MAE/MFE, 5 session buckets, 3-part per-trade breakdown, Bootstrap 95% CI, `N<20` warning, coverage ratio & orthogonality note)
   - `LiveMarketPulseBar` (compact trading-session pulse bar; zero network calls & auto-hidden when closed or historical `QueryClock`)
-  - Plus `ExecutionAlphaWaterfall`, `BrinsonAttributionChart`, `MonthlyPnlCalendarHeatmap`, `MonthlyReturnMatrix`, `StatHeatmapGrid`, `PreTrade1RCalculator`, `InstrumentAutocomplete`, and `DittoTable`.
+  - Plus `d3-scale` statistical primitives (`FatTailHistogram`, `CapacityDecayChart`, `ExecutionAlphaWaterfall`), `PriceRuler`, `BrinsonAttributionChart`, `MonthlyPnlCalendarHeatmap`, `MonthlyReturnMatrix`, `StatHeatmapGrid`, `PreTrade1RCalculator`, `InstrumentAutocomplete`, `@base-ui/react` (`DittoCheckbox`, `DittoDateInput`, `QuantNumberField`, `SegmentedControl`, `Sheet`, `Popover`), `@phosphor-icons/react` `<DittoIcon />`, `WorkspaceSplitLayout`, and `@tanstack/react-table`+`virtual` `DittoTable`.
 - **Machine-Enforced Architecture Boundaries**:
-  - Zero `style={{` anywhere in `src/features/**` or new `src/components/data/**` primitives.
+  - Zero `style={{` anywhere in `src/features/**` or new `src/components/data/**` primitives; zero nested rounded cards or native `<input type="checkbox"|"date">` across all 17 routes (`v15-visual-craft.spec.ts`).
+  - Zero sprint-codename source/test filenames (`tooling/quality/frontend_gates.mjs`), all user-facing API errors normalized through `describeApiError` (`src/lib/api-error-text.ts`), and domain queries organized under `features/<domain>/queries/*.ts` `queryOptions()` factories.
   - Zero horizontal imports between sibling `src/features/*` slices (`dependency-cruiser.config.mjs`); cross-feature workflows live in `src/workflows/`.
   - Live polling (`useLiveQuotes`, `useTodayLivePulse`, `useLiveMicrostructure`) passes `AbortSignal` and short-circuits with zero network requests whenever `QueryClock` is `historical` or outside A-share trading hours.
 

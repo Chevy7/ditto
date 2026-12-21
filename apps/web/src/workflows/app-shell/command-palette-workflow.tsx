@@ -7,6 +7,7 @@ import { fetchInstrumentCatalog } from "@/features/instruments";
 import { DOMAINS, useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore, useUIPreferences } from "@/features/shell";
 import { runSystemDoctor, systemDataHealthKeys, triggerSystemRefetch } from "@/features/system";
+import { describeApiError } from "@/lib/api-error-text";
 import { toPinyinInitials } from "@/lib/pinyin";
 
 const RECENT_VISITS_STORAGE = "ditto.recent-visits.v1";
@@ -259,7 +260,7 @@ export function CommandPaletteWorkflow({
 							onActionFeedback(`Wave 1 补数完成：${receipt.dataset_key} 写入 ${receipt.rows_written} 行`);
 						})
 						.catch((err: unknown) => {
-							onActionFeedback(`Wave 1 补数失败：${err instanceof Error ? err.message : "未知错误"}`);
+							onActionFeedback(`Wave 1 补数失败：${describeApiError(err)}`);
 						});
 				},
 			},
@@ -318,7 +319,7 @@ export function CommandPaletteWorkflow({
 							);
 						})
 						.catch((err: unknown) => {
-							onActionFeedback(`系统体检失败：${err instanceof Error ? err.message : "未知错误"}`);
+							onActionFeedback(`系统体检失败：${describeApiError(err)}`);
 						});
 				},
 			},

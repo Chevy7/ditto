@@ -1,7 +1,7 @@
 import { HttpResponse, http, type RequestHandler } from "msw";
 import type { components } from "@/api/generated/schema";
 import type { ManualAccountLedger } from "@/features/portfolio/api/manual-accounts";
-import { n3abPortfolioHandlers } from "./n3ab";
+import { n3abPortfolioHandlers } from "./workbench-fixtures";
 
 type PaperAutoFollowResponse = components["schemas"]["PaperAutoFollowResponse"];
 type PaperAutoFollowRunResponse = components["schemas"]["PaperAutoFollowRunResponse"];

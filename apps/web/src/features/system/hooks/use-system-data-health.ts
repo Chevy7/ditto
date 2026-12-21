@@ -6,9 +6,6 @@ import {
 	type BootstrapActionRequest,
 	backupSystemSqlite,
 	type FallbackSourceActionRequest,
-	fetchAlertPreferences,
-	fetchSystemBootstrapStatus,
-	fetchSystemDataHealth,
 	type IntradayCachePruneRequest,
 	pruneIntradayCache,
 	type RefetchActionRequest,
@@ -22,22 +19,12 @@ import {
 	triggerSystemWave,
 	updateAlertPreferences,
 } from "../api/system";
+import { systemDataHealthKeys, systemQueries } from "../queries/system-queries";
 
-export const systemDataHealthKeys = {
-	all: ["system", "data-health"] as const,
-	alertPreferences: ["system", "alerts", "preferences"] as const,
-	bootstrapStatus: ["system", "bootstrap-status"] as const,
-};
+export { systemDataHealthKeys };
 
 export function useSystemDataHealth() {
-	const query = useQuery({
-		queryKey: systemDataHealthKeys.all,
-		queryFn: fetchSystemDataHealth,
-		staleTime: 30_000,
-		// The shell's alert capsule and live clock boundary sit on this query with no
-		// navigation to refresh them: poll so a wave failing or a day rolling over is seen.
-		refetchInterval: 60_000,
-	});
+	const query = useQuery(systemQueries.dataHealth());
 
 	const asOfDate = query.data?.current_clock.as_of_date;
 	const phase = query.data?.current_clock.phase;
@@ -111,11 +98,7 @@ export function usePruneIntradayCacheMutation() {
 }
 
 export function useAlertPreferences() {
-	return useQuery({
-		queryKey: systemDataHealthKeys.alertPreferences,
-		queryFn: fetchAlertPreferences,
-		staleTime: 30_000,
-	});
+	return useQuery(systemQueries.alertPreferences());
 }
 
 export function useUpdateAlertPreferencesMutation() {
@@ -135,12 +118,7 @@ export function useSendTestAlertMutation() {
 }
 
 export function useSystemBootstrapStatus() {
-	return useQuery({
-		queryKey: systemDataHealthKeys.bootstrapStatus,
-		queryFn: fetchSystemBootstrapStatus,
-		refetchInterval: (query) => (query.state.data?.status === "running" ? 2_000 : false),
-		staleTime: 10_000,
-	});
+	return useQuery(systemQueries.bootstrapStatus());
 }
 
 export function useSystemBootstrapMutation() {

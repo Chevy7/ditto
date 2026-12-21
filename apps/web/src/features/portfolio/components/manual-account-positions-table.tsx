@@ -57,7 +57,7 @@ export function SnapshotSummary({
 		>
 			{metrics.map(([label, value]) => (
 				<div key={label} className="min-w-0">
-					<p className="text-[11px] text-(--text-tertiary)">{label}</p>
+					<p className="text-xs text-(--text-tertiary)">{label}</p>
 					<p className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--text-primary)">{value}</p>
 				</div>
 			))}

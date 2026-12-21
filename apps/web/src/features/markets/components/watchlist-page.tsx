@@ -106,6 +106,7 @@ export function WatchlistPage({
 	const [nextDayPlanDrawerOpen, setNextDayPlanDrawerOpen] = useState<boolean>(() =>
 		Boolean(sourceJudgmentId || returnReviewId),
 	);
+	const [drawerAddOpen, setDrawerAddOpen] = useState(false);
 	const [quickChartOpen, setQuickChartOpen] = useState(false);
 	const [activeOverlay, setActiveOverlay] = useState<WatchlistOverlayId | null>(null);
 	const [resolvedMeta, setResolvedMeta] = useState<Readonly<Record<number, MarketCatalogInstrument>>>({});
@@ -557,9 +558,28 @@ export function WatchlistPage({
 			<Sheet open={nextDayPlanDrawerOpen} onOpenChange={setNextDayPlanDrawerOpen}>
 				<SheetContent side="right" className="w-full max-w-[520px] overflow-y-auto">
 					<SheetHeader>
-						<SheetTitle>候选理由与次日计划</SheetTitle>
-						<SheetDescription>盘后判断留档与次日执行计划核对</SheetDescription>
+						<div className="flex items-center justify-between gap-2 pr-6">
+							<div>
+								<SheetTitle>候选理由与次日计划</SheetTitle>
+								<SheetDescription>盘后判断留档与次日执行计划核对</SheetDescription>
+							</div>
+							<Button type="button" size="xs" variant="outline" onClick={() => setDrawerAddOpen((open) => !open)}>
+								{drawerAddOpen ? "收起添加" : "添加标的"}
+							</Button>
+						</div>
 					</SheetHeader>
+					{drawerAddOpen && (
+						<div className="mt-3 border-b border-(--border-subtle) pb-3">
+							<WatchlistSearchForm
+								savedIds={ids}
+								searchCatalog={searchCatalog}
+								onAdd={(instrumentId) => {
+									addInstrument(instrumentId);
+									setDrawerAddOpen(false);
+								}}
+							/>
+						</div>
+					)}
 					<div className="mt-4" data-info-unit="watchlist-next-day-plan">
 						<NextDayPlanPanel
 							ids={ids}

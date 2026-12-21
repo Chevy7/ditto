@@ -2,7 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { ChartCockpit, type CockpitBar } from "@/components/chart";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
+import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { IdentityText } from "@/components/ui/identity-text";
+import { describeApiError } from "@/lib/api-error-text";
 import type { ManualAccountHistory, ManualHistoryQueryIdentity, ManualLedgerRevision } from "../api/manual-accounts";
 import { AccountComparisonEntry, type ComparisonFocusKind } from "./account-comparison-entry";
 import { AccountHistoryRiskPanel } from "./account-history-risk-panel";
@@ -184,26 +186,14 @@ export function AccountHistoryPanel({
 			</header>
 			<div className="space-y-2.5 px-4 py-3">
 				<div className="grid gap-2 sm:grid-cols-3">
-					<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-						开始日期
-						<input
-							aria-label="历史开始日期"
-							type="date"
-							className={INPUT_CLASS}
-							value={startDate}
-							onChange={(event) => setStartDate(event.currentTarget.value)}
-						/>
-					</label>
-					<label className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
-						结束日期
-						<input
-							aria-label="历史结束日期"
-							type="date"
-							className={INPUT_CLASS}
-							value={endDate}
-							onChange={(event) => setEndDate(event.currentTarget.value)}
-						/>
-					</label>
+					<div className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+						<span>开始日期</span>
+						<DittoDateInput ariaLabel="历史开始日期" value={startDate} onChange={setStartDate} />
+					</div>
+					<div className="flex flex-col gap-1 text-xs text-(--color-foreground-secondary)">
+						<span>结束日期</span>
+						<DittoDateInput ariaLabel="历史结束日期" value={endDate} onChange={setEndDate} />
+					</div>
 					<div className="flex items-end">
 						<button
 							type="button"
@@ -270,7 +260,7 @@ export function AccountHistoryPanel({
 					role="alert"
 					className="mx-4 mb-4 flex items-center justify-between rounded-(--radius-sm) border border-(--color-risk-critical-fg) px-3 py-2 text-xs"
 				>
-					<span>历史收益查询失败：{String(historyQuery.error)}</span>
+					<span>历史收益查询失败：{describeApiError(historyQuery.error)}</span>
 					<button type="button" className="underline" onClick={() => void historyQuery.refetch()}>
 						重试
 					</button>

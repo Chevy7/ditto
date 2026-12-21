@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { useQueryClockStore } from "@/features/shell";
+import { describeApiError } from "@/lib/api-error-text";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import {
 	type BlockBootstrapResult,
@@ -342,7 +343,7 @@ export function BacktestRobustnessPanel({
 		},
 		onError: (err) => {
 			if (err instanceof DOMException && err.name === "AbortError") return;
-			setTimingError(err instanceof Error ? err.message : String(err));
+			setTimingError(describeApiError(err));
 		},
 	});
 
@@ -367,7 +368,7 @@ export function BacktestRobustnessPanel({
 		},
 		onError: (err) => {
 			if (err instanceof DOMException && err.name === "AbortError") return;
-			setCostError(err instanceof Error ? err.message : String(err));
+			setCostError(describeApiError(err));
 		},
 	});
 
@@ -394,7 +395,7 @@ export function BacktestRobustnessPanel({
 		},
 		onError: (err) => {
 			if (err instanceof DOMException && err.name === "AbortError") return;
-			setBootstrapError(err instanceof Error ? err.message : String(err));
+			setBootstrapError(describeApiError(err));
 		},
 	});
 

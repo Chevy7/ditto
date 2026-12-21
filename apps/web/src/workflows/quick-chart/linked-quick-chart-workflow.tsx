@@ -29,6 +29,7 @@ import {
 import { toCockpitBars, tradeDateToUnix, useInstrumentChart } from "@/features/instruments";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
+import { describeApiError } from "@/lib/api-error-text";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { LinkedQuickChartPaneCard } from "./linked-quick-chart-pane-card";
 
@@ -416,7 +417,7 @@ export function LinkedQuickChartWorkflow({
 							data-testid="quick-chart-error"
 							className="flex flex-col items-center gap-2 py-8 text-center text-xs text-(--color-risk-critical-fg)"
 						>
-							<p>行情加载失败：{chartQuery.error instanceof Error ? chartQuery.error.message : "未知错误"}</p>
+							<p>行情加载失败：{describeApiError(chartQuery.error)}</p>
 							<Button
 								type="button"
 								size="xs"

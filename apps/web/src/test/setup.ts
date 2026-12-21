@@ -2,7 +2,7 @@ import * as jestDomMatchers from "@testing-library/jest-dom/matchers";
 import { cleanup } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from "vitest";
 import { installRuntimeConfig } from "@/api/runtime-config";
-import { resetN3abMockState } from "@/mocks/handlers/n3ab";
+import { resetN3abMockState } from "@/mocks/handlers/workbench-fixtures";
 import { server } from "@/mocks/server";
 
 // The matcher-only entry point is workspace-isolation safe: unlike the

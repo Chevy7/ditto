@@ -632,8 +632,9 @@ test.describe
 				expect.arrayContaining([expect.objectContaining({ instrument_id: 600519 })]),
 			);
 
-			// 2. 17th route /markets/calendar: create personal event via real UI + dual-theme Axe
+			// 2. 17th route /markets/calendar: create personal event via V15 drawer + dual-theme Axe
 			await page.goto("/markets/calendar", { waitUntil: "networkidle" });
+			await page.getByTestId("calendar-open-personal-drawer").click();
 			await page.getByLabel("事件标题").fill("重启持久化复查日");
 			await page.getByLabel("事件备注").fill("重启后端后仍须从 SQLite 完整读回");
 			await page.getByTestId("calendar-personal-submit").click();

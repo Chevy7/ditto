@@ -152,9 +152,7 @@ export function PaperOrderComposer({
 			<header className="border-b border-(--border-subtle) pb-2">
 				<div className="flex items-center gap-2">
 					<h2 className="text-sm font-semibold text-(--text-primary)">模拟订单</h2>
-					<span
-						className={`font-data text-[11px] ${governedEtf ? "text-(--text-secondary)" : "text-(--status-warn-fg)"}`}
-					>
+					<span className={`font-data text-xs ${governedEtf ? "text-(--text-secondary)" : "text-(--status-warn-fg)"}`}>
 						{governedEtf ? "ETF 受管交接" : "人工条件模拟"}
 					</span>
 				</div>
@@ -318,7 +316,7 @@ export function PaperOrderComposer({
 				</label>
 			</div>
 			<footer className="flex flex-wrap items-center justify-between gap-2 border-t border-(--border-subtle) pt-2.5">
-				<span className="text-[11px] text-(--text-tertiary)">
+				<span className="text-xs text-(--text-tertiary)">
 					{assetClass === "stock" ? "A 股 · 卖出印花税" : "ETF · 免印花税"} · 100 股/手 · T+1
 				</span>
 				<Button
@@ -359,7 +357,7 @@ export function PaperSignalSuggestionPanel({
 			<header>
 				<div className="flex items-center gap-2">
 					<h2 className="text-sm font-semibold text-(--text-primary)">信号建议</h2>
-					<span className="text-[11px] text-(--text-secondary)">策略交接回放</span>
+					<span className="text-xs text-(--text-secondary)">策略交接回放</span>
 				</div>
 				<p className="mt-0.5 text-xs text-(--text-tertiary)">
 					按信号日回放绑定策略版本信号包，逐笔确认填入草稿后由人工提交。
@@ -399,7 +397,7 @@ export function PaperSignalSuggestionPanel({
 							)}
 						</p>
 						{data.package_artifact_id ? (
-							<p className="break-all font-data text-[11px] leading-4 text-(--text-tertiary)">
+							<p className="break-all font-data text-xs leading-4 text-(--text-tertiary)">
 								<IdentityText value={data.package_artifact_id} />
 							</p>
 						) : null}
@@ -423,7 +421,7 @@ export function PaperSignalSuggestionPanel({
 													{row.reference_price !== null ? ` · 参考价 ${row.reference_price}` : ""}
 												</span>
 											</div>
-											<div className="flex flex-wrap gap-x-3 text-[11px] text-(--text-tertiary)">
+											<div className="flex flex-wrap gap-x-3 text-xs text-(--text-tertiary)">
 												<span>目标 {(row.target_weight * 100).toFixed(2)}%</span>
 												<span>当前 {(row.current_weight * 100).toFixed(2)}%</span>
 												<span>Δ {(row.delta_weight * 100).toFixed(2)}%</span>
@@ -433,7 +431,7 @@ export function PaperSignalSuggestionPanel({
 											<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
 												<span
 													title={row.intent_id}
-													className="max-w-44 truncate font-data text-[11px] text-(--text-tertiary)"
+													className="max-w-44 truncate font-data text-xs text-(--text-tertiary)"
 												>
 													<IdentityText value={row.intent_id} />
 												</span>

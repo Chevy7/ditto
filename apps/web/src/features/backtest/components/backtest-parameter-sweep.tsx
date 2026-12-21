@@ -9,6 +9,7 @@ import {
 } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { useQueryClockStore } from "@/features/shell";
+import { describeApiError } from "@/lib/api-error-text";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import {
 	type CapacityCurveResult,
@@ -136,7 +137,7 @@ export function BacktestParameterSweep({ defaultStrategyFamily = "custom-sweep" 
 		},
 		onError: (err) => {
 			if (err instanceof DOMException && err.name === "AbortError") return;
-			setErrorText(err instanceof Error ? err.message : String(err));
+			setErrorText(describeApiError(err));
 		},
 	});
 
@@ -171,7 +172,7 @@ export function BacktestParameterSweep({ defaultStrategyFamily = "custom-sweep" 
 		},
 		onError: (err) => {
 			if (err instanceof DOMException && err.name === "AbortError") return;
-			setWalkForwardError(err instanceof Error ? err.message : String(err));
+			setWalkForwardError(describeApiError(err));
 		},
 	});
 
@@ -209,7 +210,7 @@ export function BacktestParameterSweep({ defaultStrategyFamily = "custom-sweep" 
 		},
 		onError: (err) => {
 			if (err instanceof DOMException && err.name === "AbortError") return;
-			setCapacityError(err instanceof Error ? err.message : String(err));
+			setCapacityError(describeApiError(err));
 		},
 	});
 

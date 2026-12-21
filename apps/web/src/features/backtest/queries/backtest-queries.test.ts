@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+import {
+	backtestDisplayTitle,
+	backtestShortId,
+	backtestStatusLabel,
+	backtestStatusVariant,
+	backtestTrackLabel,
+	formatDrawdownRatePct,
+	formatRunWindow,
+	formatSharpe,
+	formatSignedRatePct,
+	formatTurnoverCost,
+} from "../lib/run-display";
+import type { BacktestRun } from "../types";
+import {
+	backtestBenchmarkQueryOptions,
+	backtestClassicRecipesQueryOptions,
+	backtestNavQueryOptions,
+	backtestReportQueryOptions,
+	backtestRunDetailQueryOptions,
+	backtestRunsQueryOptions,
+} from "./backtest-queries";
+
+const BASE_RUN: BacktestRun = {
+	runId: "bt-0123456789abcdef",
+	strategyId: "seed_etf_trend_following",
+	strategyVersion: "v1.0",
+	strategyName: null,
+	status: "completed",
+	mode: "realistic",
+	engineTrack: "track2",
+	completedDays: 240,
+	totalDays: 240,
+	parentRunId: "",
+	benchmarkReturn: null,
+	progressPct: 100,
+	currentStep: "done",
+	startedAt: "2026-06-05T08:00:00Z",
+	completedAt: "2026-06-05T08:00:12Z",
+	errorMessage: "",
+	startDate: "2025-01-02",
+	endDate: "2026-06-05",
+	annualizedReturn: 0.184,
+	sharpeRatio: 1.62,
+	maxDrawdown: -0.095,
+	turnover: 1.45,
+	totalCost: 1280,
+};
+
+describe("backtestQueries & run-display helpers", () => {
+	it("constructs queryOptions factories with deterministic keys and enabled guards", () => {
+		expect(backtestRunsQueryOptions().queryKey).toEqual(["backtests"]);
+		expect(backtestClassicRecipesQueryOptions().queryKey).toEqual(["backtest", "classic-recipes"]);
+		expect(backtestRunDetailQueryOptions("bt-1").enabled).toBe(true);
+		expect(backtestRunDetailQueryOptions("").enabled).toBe(false);
+		expect(backtestNavQueryOptions("bt-1").enabled).toBe(true);
+		expect(backtestReportQueryOptions("bt-1").enabled).toBe(true);
+		expect(backtestBenchmarkQueryOptions("bt-1", false).enabled).toBe(false);
+		expect(backtestBenchmarkQueryOptions("bt-1", true).enabled).toBe(true);
+	});
+
+	it("formats Chinese labels, statuses, tracks, windows, and performance figures", () => {
+		expect(backtestStatusLabel("completed")).toBe("已完成");
+		expect(backtestStatusLabel("running")).toBe("运行中");
+		expect(backtestStatusLabel("pending")).toBe("排队中");
+		expect(backtestStatusLabel("failed")).toBe("失败");
+		expect(backtestStatusLabel("cancelled")).toBe("已取消");
+		expect(backtestStatusLabel("custom")).toBe("custom");
+
+		expect(backtestStatusVariant("completed")).toBe("healthy");
+		expect(backtestStatusVariant("running")).toBe("warning");
+		expect(backtestStatusVariant("failed")).toBe("critical");
+		expect(backtestStatusVariant("other")).toBe("idle");
+
+		expect(backtestTrackLabel(BASE_RUN)).toBe("Track 2 写实");
+		expect(backtestTrackLabel({ ...BASE_RUN, engineTrack: "track1" })).toBe("Track 1 极速");
+
+		expect(backtestDisplayTitle(BASE_RUN)).toBe("ETF 趋势追踪");
+		expect(backtestDisplayTitle({ ...BASE_RUN, strategyName: "自定义沪深轮动" })).toBe("自定义沪深轮动");
+		expect(backtestDisplayTitle({ ...BASE_RUN, strategyId: "seed_custom_alpha" })).toBe("custom alpha");
+		expect(backtestDisplayTitle({ ...BASE_RUN, strategyId: "" })).toBe("未命名策略");
+
+		expect(backtestShortId("bt-1")).toBe("bt-1");
+		expect(backtestShortId(BASE_RUN.runId)).toBe("bt-01234…");
+
+		expect(formatRunWindow(BASE_RUN)).toBe("25-01-02 ~ 26-06-05");
+		expect(formatRunWindow({ ...BASE_RUN, startDate: null, endDate: null })).toBe("240/240 交易日");
+		expect(formatRunWindow({ ...BASE_RUN, startDate: null, endDate: null, totalDays: 0 })).toBe("2026-06-05");
+
+		expect(formatSignedRatePct(0.184)).toBe("+18.40%");
+		expect(formatSignedRatePct(-0.05)).toBe("−5.00%");
+		expect(formatSignedRatePct(0)).toBe("0.00%");
+		expect(formatSignedRatePct(null)).toBe("—");
+
+		expect(formatDrawdownRatePct(-0.095)).toBe("−9.50%");
+		expect(formatDrawdownRatePct(null)).toBe("—");
+
+		expect(formatSharpe(1.62)).toBe("1.62");
+		expect(formatSharpe(undefined)).toBe("—");
+
+		expect(formatTurnoverCost(BASE_RUN)).toBe("145% / ¥1,280");
+		expect(formatTurnoverCost({ ...BASE_RUN, turnover: null, totalCost: null })).toBe("—");
+	});
+});

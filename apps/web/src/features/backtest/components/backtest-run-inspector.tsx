@@ -82,7 +82,7 @@ export function BacktestRunInspector({
 
 						<div className="grid grid-cols-3 gap-2 border-y border-(--border-subtle) py-2.5 font-data tabular-nums">
 							<div>
-								<p className="text-[11px] text-(--text-tertiary)">年化收益</p>
+								<p className="text-xs text-(--text-tertiary)">年化收益</p>
 								<p
 									className={`mt-0.5 text-sm font-semibold ${
 										(selected.annualizedReturn ?? 0) > 0
@@ -96,13 +96,13 @@ export function BacktestRunInspector({
 								</p>
 							</div>
 							<div>
-								<p className="text-[11px] text-(--text-tertiary)">夏普比率</p>
+								<p className="text-xs text-(--text-tertiary)">夏普比率</p>
 								<p className="mt-0.5 text-sm font-semibold text-(--text-primary)">
 									{formatSharpe(selected.sharpeRatio)}
 								</p>
 							</div>
 							<div>
-								<p className="text-[11px] text-(--text-tertiary)">最大回撤</p>
+								<p className="text-xs text-(--text-tertiary)">最大回撤</p>
 								<p className="mt-0.5 text-sm font-semibold text-(--market-down-fg)">
 									{formatDrawdownRatePct(selected.maxDrawdown)}
 								</p>
@@ -170,7 +170,7 @@ export function BacktestRunInspector({
 					>
 						<div className="flex items-center justify-between gap-2">
 							<h3 className="font-semibold text-(--text-primary)">首分歧归因（基线 vs 变体）</h3>
-							{pinnedDate && <span className="font-data text-[11px] text-(--brand-accent)">锚点 {pinnedDate}</span>}
+							{pinnedDate && <span className="font-data text-xs text-(--brand-accent)">锚点 {pinnedDate}</span>}
 						</div>
 						<p className="text-(--text-secondary)">
 							基线：{backtestDisplayTitle(baseline)} · 变体：{backtestDisplayTitle(variant)}

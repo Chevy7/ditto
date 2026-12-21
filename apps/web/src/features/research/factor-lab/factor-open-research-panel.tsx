@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { describeApiError } from "@/lib/api-error-text";
 import type { AssetClassParam, FactorEvaluateResult } from "../api/factor-lab";
 import {
 	useCustomFactors,
@@ -73,7 +74,7 @@ export function FactorOpenResearchPanel({
 			setFactorName("");
 			setFeedback(`已持久化因子「${saved.name}」至 workstation.sqlite`);
 		} catch (err) {
-			setFeedback(err instanceof Error ? err.message : "保存自定义因子失败");
+			setFeedback(describeApiError(err, "保存自定义因子失败"));
 		}
 	};
 
@@ -107,7 +108,7 @@ export function FactorOpenResearchPanel({
 			await deleteFactorMutation.mutateAsync(factorId);
 			setFeedback(`已删除自定义因子「${name}」`);
 		} catch (err) {
-			setFeedback(err instanceof Error ? err.message : "删除自定义因子失败");
+			setFeedback(describeApiError(err, "删除自定义因子失败"));
 		}
 	};
 
@@ -117,7 +118,7 @@ export function FactorOpenResearchPanel({
 			await deleteSignalMutation.mutateAsync(name);
 			setFeedback(`已移除外部 Alpha 信号 ext.${name}`);
 		} catch (err) {
-			setFeedback(err instanceof Error ? err.message : "移除外部 Alpha 信号失败");
+			setFeedback(describeApiError(err, "移除外部 Alpha 信号失败"));
 		}
 	};
 
@@ -138,7 +139,7 @@ export function FactorOpenResearchPanel({
 			setSignalDesc("");
 			setFeedback(`已注册外部 Alpha 信号 ext.${reg.signal_name}（${reg.row_count} 行 · ${reg.instrument_count} 标的）`);
 		} catch (err) {
-			setFeedback(err instanceof Error ? err.message : "注册外部信号失败");
+			setFeedback(describeApiError(err, "注册外部信号失败"));
 		}
 	};
 

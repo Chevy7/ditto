@@ -74,16 +74,16 @@ export function StrategyStudioResultsPanel({
 					["总换手", `${activeScreen.total_turnover.toFixed(2)}x`],
 				].map(([label, val]) => (
 					<div key={label}>
-						<div className="text-[11px] text-(--text-tertiary)">{label}</div>
+						<div className="text-xs text-(--text-tertiary)">{label}</div>
 						<div className="mt-0.5 font-data text-base font-semibold tabular-nums text-(--text-primary)">{val}</div>
 					</div>
 				))}
 				<div data-testid="strategy-v3-dsr-card">
-					<div className="flex items-center justify-between gap-1 text-[11px] text-(--text-tertiary)">
+					<div className="flex items-center justify-between gap-1 text-xs text-(--text-tertiary)">
 						<span>DSR 防过拟合门</span>
 						<span
 							data-testid="strategy-v3-dsr-badge"
-							className={`rounded-xs px-1 py-0.5 text-[11px] font-medium ${
+							className={`rounded-xs px-1 py-0.5 text-xs font-medium ${
 								activeScreen.dsr.is_statistically_significant
 									? "bg-(--model-stable-bg) text-(--model-stable-fg)"
 									: "bg-(--status-warn-bg) text-(--status-warn-fg)"
@@ -98,7 +98,7 @@ export function StrategyStudioResultsPanel({
 							({activeScreen.dsr.n_trials} trials)
 						</span>
 					</div>
-					<div className="mt-0.5 text-[11px] text-(--text-secondary)">
+					<div className="mt-0.5 text-xs text-(--text-secondary)">
 						{activeScreen.dsr.trial_note ??
 							(activeScreen.dsr.trial_incremented ? "新参数假设 · 试验计数 +1" : "同参数复跑 · 计数不变")}
 					</div>

@@ -417,7 +417,7 @@ export function InstrumentChartView({
 			});
 		},
 		onError: (err) => {
-			setObservationFeedback(`保存观察失败：${err instanceof Error ? err.message : String(err)}`);
+			setObservationFeedback(`保存观察失败：${describeApiError(err)}`);
 		},
 	});
 

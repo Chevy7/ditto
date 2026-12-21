@@ -82,7 +82,7 @@ export function BacktestRunsTable({
 							>
 								{backtestDisplayTitle(run)}
 							</button>
-							<span className="block truncate font-data text-[11px] text-(--text-tertiary)">
+							<span className="block truncate font-data text-xs text-(--text-tertiary)">
 								v{run.strategyVersion || "—"}
 								{notice ? ` · ${notice}` : ""}
 							</span>

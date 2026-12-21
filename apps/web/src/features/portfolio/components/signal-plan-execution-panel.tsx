@@ -16,6 +16,7 @@ import {
 	upsertSignalPlan,
 	withdrawSignalPlanConfirm,
 } from "@/entities/account";
+import { describeApiError } from "@/lib/api-error-text";
 import { tradingKeys } from "../api/query-keys";
 import { signalsKeys, type TodaySignalRowResponse } from "../api/signals";
 import { buildPlanComparisonMatrix } from "../model/signals-view-model";
@@ -251,7 +252,7 @@ export function SignalPlanExecutionPanel({
 			void invalidateAll();
 		},
 		onError: (err) => {
-			onFeedback({ kind: "error", text: `确认本笔成交失败：${err instanceof Error ? err.message : String(err)}` });
+			onFeedback({ kind: "error", text: `确认本笔成交失败：${describeApiError(err)}` });
 		},
 	});
 
@@ -277,7 +278,7 @@ export function SignalPlanExecutionPanel({
 			void invalidateAll();
 		},
 		onError: (err) => {
-			onFeedback({ kind: "error", text: `撤回确认失败：${err instanceof Error ? err.message : String(err)}` });
+			onFeedback({ kind: "error", text: `撤回确认失败：${describeApiError(err)}` });
 		},
 	});
 
@@ -309,7 +310,7 @@ export function SignalPlanExecutionPanel({
 			void invalidateAll();
 		},
 		onError: (err) => {
-			onFeedback({ kind: "error", text: `登记分笔失败：${err instanceof Error ? err.message : String(err)}` });
+			onFeedback({ kind: "error", text: `登记分笔失败：${describeApiError(err)}` });
 		},
 	});
 
@@ -339,7 +340,7 @@ export function SignalPlanExecutionPanel({
 			void invalidateAll();
 		},
 		onError: (err) => {
-			onFeedback({ kind: "error", text: `撤销末笔登记失败：${err instanceof Error ? err.message : String(err)}` });
+			onFeedback({ kind: "error", text: `撤销末笔登记失败：${describeApiError(err)}` });
 		},
 	});
 
@@ -354,7 +355,7 @@ export function SignalPlanExecutionPanel({
 			void invalidateAll();
 		},
 		onError: (err) => {
-			onFeedback({ kind: "error", text: `删除计划失败：${err instanceof Error ? err.message : String(err)}` });
+			onFeedback({ kind: "error", text: `删除计划失败：${describeApiError(err)}` });
 		},
 	});
 

@@ -17,6 +17,7 @@ import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { formatPlanProgressShort } from "@/entities/account";
 import { useNavigationTrailStore } from "@/features/navigation";
+import { describeApiError } from "@/lib/api-error-text";
 import type { TodaySignalRowResponse } from "../api/signals";
 import { useSignalsWorkbench } from "../hooks/use-signals-workbench";
 import { fmtSignalPct, type SignalsViewMode } from "../model/signals-view-model";
@@ -451,9 +452,7 @@ export function SignalsPage({
 				>
 					<div>
 						<strong>信号接口读取失败（以下计数均标为未知，已保留当前日期与账户筛选）：</strong>
-						<span className="ml-1">
-							{signalsQuery.error instanceof Error ? signalsQuery.error.message : String(signalsQuery.error)}
-						</span>
+						<span className="ml-1">{describeApiError(signalsQuery.error)}</span>
 					</div>
 					<Button
 						size="xs"

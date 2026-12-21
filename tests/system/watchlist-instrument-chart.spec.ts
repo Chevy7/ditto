@@ -178,16 +178,20 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 		expect(sentinel.missing_sessions).not.toContain("2026-03-03");
 		expect(sentinel.bars.map((bar) => bar.high)).toContain(123.5);
 
-		// Daily indicators + NAV overlay persistence across reload
+		// Daily indicators + NAV overlay persistence across reload (V15 2-row toolbar indicator popover)
 		await expect(host).toHaveAttribute("data-chart-panes", "2");
-		await page.getByTestId("indicator-toggle-macd").check();
-		await page.getByTestId("indicator-toggle-rsi").check();
+		await page.getByTestId("chart-indicators-popover-trigger").click();
+		await page.getByTestId("indicator-toggle-macd").click();
+		await page.getByTestId("indicator-toggle-rsi").click();
 		await expect(host).toHaveAttribute("data-chart-panes", "4");
-		await page.getByTestId("indicator-toggle-nav").check();
+		await page.getByTestId("indicator-toggle-nav").click();
+		await page.keyboard.press("Escape");
 		await expect(page.locator('[data-state="nav-unavailable"]')).toHaveCount(0);
 		await page.reload();
 		await expect(host).toHaveAttribute("data-chart-panes", "4");
+		await page.getByTestId("chart-indicators-popover-trigger").click();
 		await expect(page.getByTestId("indicator-toggle-nav")).toBeChecked();
+		await page.keyboard.press("Escape");
 
 		// Weekly period, cutoff, CSV & PNG export
 		await page.getByRole("button", { name: "周" }).click();
@@ -210,7 +214,9 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 
 		// ETF without NAV degrades explicitly
 		await page.goto(`${webOrigin}/instruments/${ETF_NO_NAV_ID}?tab=chart`);
+		await page.getByTestId("chart-indicators-popover-trigger").click();
 		await page.getByTestId("indicator-toggle-nav").check();
+		await page.keyboard.press("Escape");
 		await expect(page.locator('[data-state="nav-unavailable"]')).toBeVisible();
 		expect(browserErrors.filter((line) => !line.includes("status of 400"))).toEqual([]);
 	});
@@ -226,10 +232,12 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 		const answer = page.locator("[data-primary-answer]");
 		const rawScope = (await answer.locator("[data-answer-scope]").innerText()).trim();
 
+		await page.getByTestId("chart-range-adj-popover-trigger").click();
 		await page.getByLabel("截至日期").fill("2026-05-15");
 		const anchoredClose = (await answer.locator("[data-answer-metric]").first().innerText()).trim();
 		await page.getByRole("button", { name: "前复权" }).click();
-		await expect(page.getByText(/复权：qfq/)).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(page.getByTestId("chart-range-adj-popover-trigger")).toContainText("前复权");
 		await expect(answer.locator("[data-answer-metric]").first()).toHaveText(anchoredClose);
 		await expect
 			.poll(async () => (await answer.locator("[data-answer-scope]").innerText()).trim())
@@ -286,7 +294,7 @@ test.describe.serial("watchlist search, exact-identity reopen, and instrument ch
 				res.url().includes(`/api/v1/instruments/${STOCK_ID}/intraday/volume-profile`) &&
 				res.request().method() === "GET",
 		);
-		await page.getByTestId("intraday-toggle-vpoc").check();
+		await page.getByTestId("intraday-toggle-vpoc").click();
 		expect((await vpRespPromise).status()).toBe(200);
 
 		// [/] minute replay strictly truncates future bars (non-leakage!)

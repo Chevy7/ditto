@@ -1,5 +1,5 @@
 import { HttpResponse, http, type RequestHandler } from "msw";
-import { n3abInstrumentsHandlers } from "./n3ab";
+import { n3abInstrumentsHandlers } from "./workbench-fixtures";
 
 const INSTRUMENTS = [
 	{

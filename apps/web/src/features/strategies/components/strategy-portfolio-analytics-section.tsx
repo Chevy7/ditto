@@ -89,7 +89,7 @@ function RollingCorrelationChart({ points }: { readonly points: readonly Rolling
 								strokeDasharray={tick === 0 ? undefined : "2 3"}
 								strokeWidth={1}
 							/>
-							<text x={PAD_L - 6} y={y + 3} textAnchor="end" className="fill-(--text-tertiary) font-data text-[10px]">
+							<text x={PAD_L - 6} y={y + 3} textAnchor="end" className="fill-(--text-tertiary) font-data text-xs">
 								{tick.toFixed(1)}
 							</text>
 						</g>
@@ -191,7 +191,7 @@ export function StrategyPortfolioAnalyticsSection({
 							["分散化比率 DR", data.diversification_ratio.toFixed(2)],
 						].map(([label, val]) => (
 							<div key={label}>
-								<dt className="font-sans text-[11px] text-(--text-tertiary)">{label}</dt>
+								<dt className="font-sans text-xs text-(--text-tertiary)">{label}</dt>
 								<dd className="mt-0.5 text-sm font-semibold text-(--text-primary)">{val}</dd>
 							</div>
 						))}

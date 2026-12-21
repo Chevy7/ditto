@@ -1,0 +1,133 @@
+{
+	"productRoutes": [
+		{
+			"id": "/",
+			"label": "今日驾驶舱",
+			"samplePath": "/",
+			"e2ePath": "/"
+		},
+		{
+			"id": "/instruments/$id",
+			"label": "标的看图",
+			"samplePath": "/instruments/600519",
+			"e2ePath": "/instruments/100001?tab=chart&observeDate=2026-06-05"
+		},
+		{
+			"id": "/markets",
+			"label": "市场全景",
+			"samplePath": "/markets",
+			"e2ePath": "/markets"
+		},
+		{
+			"id": "/markets/calendar",
+			"label": "事件日历",
+			"samplePath": "/markets/calendar",
+			"e2ePath": "/markets/calendar?month=2026-06&account_id=manual-n3-primary"
+		},
+		{
+			"id": "/markets/screener",
+			"label": "选股器",
+			"samplePath": "/markets/screener",
+			"e2ePath": "/markets/screener"
+		},
+		{
+			"id": "/markets/watchlist",
+			"label": "混合自选",
+			"samplePath": "/markets/watchlist",
+			"e2ePath": "/markets/watchlist"
+		},
+		{
+			"id": "/portfolio/accounts",
+			"label": "三账户账本",
+			"samplePath": "/portfolio/accounts",
+			"e2ePath": "/portfolio/accounts?tab=manual&account_id=manual-n3-primary"
+		},
+		{
+			"id": "/portfolio/review",
+			"label": "深度复盘",
+			"samplePath": "/portfolio/review",
+			"e2ePath": "/portfolio/review?account_id=manual-n3-primary&account_kind=manual&start_date=2026-06-01&end_date=2026-06-05"
+		},
+		{
+			"id": "/portfolio/risk",
+			"label": "组合风险",
+			"samplePath": "/portfolio/risk",
+			"e2ePath": "/portfolio/risk?account_id=manual-n3-primary"
+		},
+		{
+			"id": "/portfolio/signals",
+			"label": "次日信号",
+			"samplePath": "/portfolio/signals",
+			"e2ePath": "/portfolio/signals"
+		},
+		{
+			"id": "/research/backtests",
+			"label": "回测记录",
+			"samplePath": "/research/backtests",
+			"e2ePath": "/research/backtests"
+		},
+		{
+			"id": "/research/backtests/$id",
+			"label": "回测详情",
+			"samplePath": "/research/backtests/bt-001",
+			"e2ePath": "/research/backtests/n3-bt-base"
+		},
+		{
+			"id": "/research/factors",
+			"label": "因子实验室",
+			"samplePath": "/research/factors",
+			"e2ePath": "/research/factors"
+		},
+		{
+			"id": "/research/strategies",
+			"label": "策略库",
+			"samplePath": "/research/strategies",
+			"e2ePath": "/research/strategies"
+		},
+		{
+			"id": "/research/strategies/$id",
+			"label": "策略工作室",
+			"samplePath": "/research/strategies/sys-fx-etf-rotation",
+			"e2ePath": "/research/strategies/strat-n3-alpha"
+		},
+		{
+			"id": "/system",
+			"label": "数据与调度",
+			"samplePath": "/system",
+			"e2ePath": "/system"
+		},
+		{
+			"id": "/system/settings",
+			"label": "偏好设置",
+			"samplePath": "/system/settings",
+			"e2ePath": "/system/settings"
+		}
+	],
+	"allowedNonProductRoutes": ["/instruments", "/portfolio", "/research", "/settings"],
+	"retiredRoutes": [
+		"/showcase",
+		"/markets/a-shares",
+		"/markets/industries",
+		"/system/jobs",
+		"/system/audit",
+		"/system/agent",
+		"/system/approvals",
+		"/research/agent",
+		"/research/cases",
+		"/research/cases/$id",
+		"/research/experiments",
+		"/research/experiments/$id",
+		"/research/experiments/new",
+		"/research/factors/$id",
+		"/research/node-descriptors",
+		"/research/reviews",
+		"/research/reviews/$id",
+		"/research/strategies/$id/studio",
+		"/research/universes",
+		"/portfolio/manual",
+		"/portfolio/model",
+		"/portfolio/paper",
+		"/portfolio/reviews",
+		"/portfolio/transactions"
+	]
+}

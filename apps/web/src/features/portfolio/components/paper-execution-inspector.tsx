@@ -15,9 +15,9 @@ export function PaperMetric({
 }) {
 	return (
 		<div className="min-w-0">
-			<p className="text-[11px] text-(--text-tertiary)">{label}</p>
+			<p className="text-xs text-(--text-tertiary)">{label}</p>
 			<p className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--text-primary)">{value}</p>
-			{detail && <p className="mt-0.5 truncate text-[11px] text-(--text-tertiary)">{detail}</p>}
+			{detail && <p className="mt-0.5 truncate text-xs text-(--text-tertiary)">{detail}</p>}
 		</div>
 	);
 }
@@ -91,7 +91,7 @@ export function PaperExecutionList({
 				<div className="flex items-center justify-between">
 					<div className="flex items-center gap-2">
 						<h2 className="text-sm font-semibold text-(--text-primary)">订单与成交</h2>
-						<span className={`text-[11px] ${governedEtf ? "text-(--text-secondary)" : "text-(--status-warn-fg)"}`}>
+						<span className={`text-xs ${governedEtf ? "text-(--text-secondary)" : "text-(--status-warn-fg)"}`}>
 							{governedEtf ? "ETF 受管交接" : "人工条件模拟"}
 						</span>
 					</div>
@@ -117,7 +117,7 @@ export function PaperExecutionList({
 									: (execution.reason ?? "无成交")}
 							</p>
 							<span
-								className={`mt-0.5 inline-block font-data text-[11px] break-all ${
+								className={`mt-0.5 inline-block font-data text-xs break-all ${
 									isOperatorGivenSource(execution.market_source) ? "text-(--status-warn-fg)" : "text-(--text-secondary)"
 								}`}
 							>
@@ -151,7 +151,7 @@ export function PaperFillInspector({ execution }: { readonly execution?: PaperEx
 		<section className="space-y-3 border-t border-(--border-subtle) pt-3 text-xs">
 			<header>
 				<h2 className="text-sm font-semibold text-(--text-primary)">成交假设与快照血缘</h2>
-				<p className="mt-0.5 break-all font-data text-[11px] text-(--text-tertiary)">
+				<p className="mt-0.5 break-all font-data text-xs text-(--text-tertiary)">
 					<IdentityText value={execution.request_hash} />
 				</p>
 				<p className="mt-1 leading-5 text-(--text-secondary)">
@@ -174,7 +174,7 @@ export function PaperFillInspector({ execution }: { readonly execution?: PaperEx
 							value={`${formatPaperMoney(fill.tax)} / ${formatPaperMoney(fill.total_cost)}`}
 						/>
 					</div>
-					<dl className="grid gap-1.5 font-data text-[11px] sm:grid-cols-2">
+					<dl className="grid gap-1.5 font-data text-xs sm:grid-cols-2">
 						{[
 							["行情来源", execution.market_source],
 							["撮合假设", fill.assumption_hash],
@@ -311,7 +311,7 @@ export function PaperHoldingsSection({
 				<PaperMetric label="可用现金" value={formatPaperMoney(ledger.snapshot.cash.available)} />
 				<PaperMetric label="累计成本" value={formatPaperMoney(ledger.snapshot.total_fees)} />
 			</div>
-			<p className="break-all font-data text-[11px] text-(--text-tertiary)">
+			<p className="break-all font-data text-xs text-(--text-tertiary)">
 				<IdentityText value={ledger.snapshot.ledger_hash} />
 			</p>
 		</section>

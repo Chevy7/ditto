@@ -145,7 +145,7 @@ export function BacktestInlineCompare({
 						height={176}
 						series={aligned.series}
 					/>
-					<div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+					<div className="flex flex-wrap items-center gap-1.5 text-xs">
 						<span className="text-(--text-tertiary)">钉住分歧锚点日：</span>
 						{sampleDates.map((date) => {
 							const active = pinnedDate === date;

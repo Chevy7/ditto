@@ -167,8 +167,9 @@ test.describe.serial("Stage N4 SOTA Quant Workbench: CNE6-Lite/Ridge, Risk 120d 
 		await page.goto(`${webOrigin}/portfolio/accounts?tab=manual&account_id=manual-n4-sub`, {
 			waitUntil: "networkidle",
 		});
-		await expect(page.getByText("N4 同花顺副账户")).toBeVisible();
+		await expect(page.getByText("N4 同花顺副账户", { exact: true }).first()).toBeVisible();
 
+		await page.getByTestId("open-manual-statement-import-drawer").click();
 		const importRegion = page.getByRole("region", { name: "对账单流水导入" });
 		await importRegion.getByTestId("statement-parser-format").selectOption("tonghuashun");
 		await expect(importRegion.getByTestId("statement-merge-same-order")).toBeChecked();

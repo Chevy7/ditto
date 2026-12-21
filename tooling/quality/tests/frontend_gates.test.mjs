@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { findRawColorPrimitives, isCanonicalTokenFile, runFrontendGates } from "../frontend_gates.mjs";
+import { findRawColorPrimitives, hasSprintCodenameFilename, isCanonicalTokenFile, runFrontendGates } from "../frontend_gates.mjs";
 
 async function withFixtureWeb(files, fn) {
 	const root = await mkdtemp(path.join(tmpdir(), "frontend-gates-"));
@@ -80,5 +80,9 @@ describe("frontend regex gates", () => {
 		assert.equal(isCanonicalTokenFile("src/styles/design-tokens/tokens-semantic.css"), true);
 		assert.equal(isCanonicalTokenFile("src/styles/themes/light.css"), false);
 		assert.equal(isCanonicalTokenFile("src/styles/globals.css"), false);
+		assert.equal(hasSprintCodenameFilename("src/features/system/a3b-workflow.test.tsx"), true);
+		assert.equal(hasSprintCodenameFilename("src/mocks/handlers/n3ab.ts"), true);
+		assert.equal(hasSprintCodenameFilename("src/features/portfolio/risk-n4-sota.test.tsx"), true);
+		assert.equal(hasSprintCodenameFilename("src/features/portfolio/risk-scenario-covariance.test.tsx"), false);
 	});
 });

@@ -546,7 +546,7 @@ export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickCha
 										{reportQuery.isLoading ? <p role="status">正在读取费用账单…</p> : null}
 										{reportQuery.error ? (
 											<div role="alert" className="mb-3 text-xs text-(--color-led-danger)">
-												<p>{reportQuery.error.message}</p>
+												<p>{describeApiError(reportQuery.error)}</p>
 												<Button size="sm" variant="outline" onClick={() => void reportQuery.refetch()}>
 													重试费用账单
 												</Button>

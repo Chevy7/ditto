@@ -46,6 +46,12 @@ const NET_ZONE = /^src\/(?:api|mocks|test|tests)\//u;
 const COLOR_ZONE = /^src\/lib\/oklch\.ts$/u;
 const QUAL_NET = /\b(?:window|globalThis|self)\??\.(?:fetch|EventSource|XMLHttpRequest|WebSocket)\b/u;
 const COMP_NET = /\b(?:window|globalThis|self|navigator)\??\.?\[\s*([^\]]*)\]/gu;
+const SPRINT_CODENAME_FILENAME = /(?:^|[-_.])(?:n1[a-c]|n3[a-c]|n3ab|n4|a2[a-c]|a3[a-c])(?:[-_.]|$)/iu;
+
+export function hasSprintCodenameFilename(relativeWebPath) {
+	const base = path.basename(relativeWebPath);
+	return SPRINT_CODENAME_FILENAME.test(base);
+}
 
 function hasTsImportType(source, ext) {
 	if (!TS_EXTS.has(ext) || !source.includes("import")) return false;
@@ -88,6 +94,9 @@ export async function runFrontendGates(webRoot = WEB_ROOT) {
 		const text = await readFile(file, "utf8");
 		const loc = path.relative(webRoot, file);
 		const rel = loc.split(path.sep).join("/");
+		if (hasSprintCodenameFilename(rel)) {
+			errors.push(`${loc}: filename must describe durable capability rather than sprint codename`);
+		}
 		if (VITE_BASE.test(text)) errors.push(`${loc}: production API routing must come from runtime config`);
 		const inNet = NET_ZONE.test(rel) || TEST_MOD.test(file);
 		const codeOnly = text.replace(CODE_TOK, (t) => (t.startsWith("/") ? "" : t));

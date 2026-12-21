@@ -291,7 +291,7 @@ export function BacktestListPage({
 				className="min-h-0 flex-1"
 				splitColumns="62fr 38fr"
 				left={
-					<div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-4">
+					<div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-(--density-panel-padding)">
 						{(recipesQuery.data ?? []).length > 0 && (
 							<section
 								aria-label="内置经典配方"

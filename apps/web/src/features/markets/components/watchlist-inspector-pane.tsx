@@ -195,7 +195,7 @@ export function WatchlistInspectorPane({
 			</section>
 
 			{/* Thesis & Invalidation Condition */}
-			<section aria-label="关注依据与失效条件" className="space-y-2 p-3.5">
+			<section aria-label="关注依据与退出笔记" className="space-y-2 p-3.5">
 				<div>
 					<span className="font-medium text-(--text-secondary)">关注依据</span>
 					<p className="mt-0.5 text-(--text-primary)">

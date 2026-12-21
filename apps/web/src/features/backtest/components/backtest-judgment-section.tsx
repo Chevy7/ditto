@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
+import { describeApiError } from "@/lib/api-error-text";
 import { buildBacktestCompareHref } from "@/lib/recent-research";
 import { listResearchJudgments, type ResearchJudgmentSummary, recordResearchJudgment } from "../api/research-judgments";
 import type { BacktestRun } from "../types";
@@ -114,15 +116,11 @@ export function BacktestJudgmentSection({
 				)}
 			</div>
 			{runIds.length > 2 && baselineRunId && variantRunId && (
-				<label className="inline-flex items-center gap-1.5 text-xs text-(--color-foreground-secondary)">
-					<input
-						type="checkbox"
-						checked={includeAllRuns}
-						onChange={(e) => setIncludeAllRuns(e.currentTarget.checked)}
-						className="h-3.5 w-3.5 accent-(--brand-accent)"
-					/>
-					<span>包含全部 {runIds.length} 个已选运行（取消则仅绑定当前基线与变体）</span>
-				</label>
+				<DittoCheckbox
+					checked={includeAllRuns}
+					onCheckedChange={setIncludeAllRuns}
+					label={`包含全部 ${runIds.length} 个已选运行（取消则仅绑定当前基线与变体）`}
+				/>
 			)}
 			<label className="block text-xs">
 				判断结论{" "}
@@ -158,7 +156,7 @@ export function BacktestJudgmentSection({
 			</Button>
 			{save.isError && (
 				<p role="alert" className="text-xs text-(--color-risk-critical-fg)">
-					保存失败：{String(save.error)}；草稿已保留，可重试。
+					保存失败：{describeApiError(save.error)}；草稿已保留，可重试。
 				</p>
 			)}
 			{save.isSuccess && (

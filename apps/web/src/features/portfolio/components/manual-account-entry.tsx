@@ -128,7 +128,7 @@ export function ManualAccountEntry({
 									<div className="min-w-0">
 										<div className="flex flex-wrap items-center gap-2">
 											<p className="truncate text-xs font-semibold text-(--text-primary)">全部实盘合并 (ALL_MANUAL)</p>
-											<span className="font-data text-[11px] text-(--chart-combo-manual)">
+											<span className="font-data text-xs text-(--chart-combo-manual)">
 												只读聚合 · {realAccounts.length} 个实盘账户
 											</span>
 										</div>
@@ -173,7 +173,7 @@ export function ManualAccountEntry({
 				right={
 					<section aria-label="新建实盘账户" className="space-y-4 bg-(--surface-canvas) p-4">
 						<div>
-							<p className="font-data text-[11px] font-semibold tracking-wider text-(--status-ok-fg)">实盘账本</p>
+							<p className="font-data text-xs font-semibold tracking-wider text-(--status-ok-fg)">实盘账本</p>
 							<h2 className="mt-1 text-base font-semibold text-(--text-primary)">创建我的实际账户记录</h2>
 							<p className="mt-1 text-xs leading-5 text-(--text-secondary)">
 								仅保存你确认的实盘成交与资金事件，与模拟盘完全隔离。

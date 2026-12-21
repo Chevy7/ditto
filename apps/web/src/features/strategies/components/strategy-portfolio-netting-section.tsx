@@ -234,19 +234,19 @@ export function StrategyPortfolioNettingSection({
 					<div data-testid="portfolio-netted-signals-result" className="space-y-3">
 						<dl className="grid grid-cols-2 gap-3 border-y border-(--border-subtle) py-2.5 font-data tabular-nums sm:grid-cols-5">
 							<div>
-								<dt className="font-sans text-[11px] text-(--text-tertiary)">毛换手 (Gross)</dt>
+								<dt className="font-sans text-xs text-(--text-tertiary)">毛换手 (Gross)</dt>
 								<dd className="mt-0.5 text-sm font-semibold text-(--text-primary)">
 									{formatPct(nettedResult.gross_turnover)}
 								</dd>
 							</div>
 							<div>
-								<dt className="font-sans text-[11px] text-(--text-tertiary)">轧差后净换手 (Net)</dt>
+								<dt className="font-sans text-xs text-(--text-tertiary)">轧差后净换手 (Net)</dt>
 								<dd className="mt-0.5 text-sm font-semibold text-(--text-primary)">
 									{formatPct(nettedResult.net_turnover)}
 								</dd>
 							</div>
 							<div>
-								<dt className="font-sans text-[11px] text-(--status-ok-fg)">省下成交额 / 估算费税</dt>
+								<dt className="font-sans text-xs text-(--status-ok-fg)">省下成交额 / 估算费税</dt>
 								<dd
 									data-testid="portfolio-netting-saved-cost"
 									className="mt-0.5 text-sm font-semibold text-(--status-ok-fg)"
@@ -263,13 +263,13 @@ export function StrategyPortfolioNettingSection({
 								</dd>
 							</div>
 							<div>
-								<dt className="font-sans text-[11px] text-(--text-tertiary)">轧差效率</dt>
+								<dt className="font-sans text-xs text-(--text-tertiary)">轧差效率</dt>
 								<dd className="mt-0.5 text-sm font-semibold text-(--brand-accent)">
 									{(nettedResult.netting_efficiency_ratio * 100).toFixed(1)}%
 								</dd>
 							</div>
 							<div>
-								<dt className="font-sans text-[11px] text-(--text-tertiary)">信号日 → 执行日</dt>
+								<dt className="font-sans text-xs text-(--text-tertiary)">信号日 → 执行日</dt>
 								<dd className="mt-0.5 text-xs font-semibold text-(--text-primary)">
 									{nettedResult.signal_date} → {nettedResult.intended_trade_date}
 								</dd>
@@ -363,7 +363,7 @@ export function StrategyPortfolioNettingSection({
 						className="grid grid-cols-2 gap-3 border-y border-(--border-subtle) py-2.5 font-data tabular-nums sm:grid-cols-5"
 					>
 						<div>
-							<dt className="font-sans text-[11px] text-(--text-tertiary)">真实省费 / 净值增益</dt>
+							<dt className="font-sans text-xs text-(--text-tertiary)">真实省费 / 净值增益</dt>
 							<dd className="mt-0.5 text-sm font-semibold text-(--status-ok-fg)">
 								¥{jointResult.realized_netting_savings_cny.toLocaleString("en-US", { maximumFractionDigits: 2 })} (
 								{jointResult.netting_alpha_bps >= 0 ? "+" : ""}
@@ -371,25 +371,25 @@ export function StrategyPortfolioNettingSection({
 							</dd>
 						</div>
 						<div>
-							<dt className="font-sans text-[11px] text-(--text-tertiary)">毛换手 → 净换手</dt>
+							<dt className="font-sans text-xs text-(--text-tertiary)">毛换手 → 净换手</dt>
 							<dd className="mt-0.5 text-sm font-semibold text-(--text-primary)">
 								{formatPct(jointResult.gross_turnover)} → {formatPct(jointResult.net_turnover)}
 							</dd>
 						</div>
 						<div>
-							<dt className="font-sans text-[11px] text-(--text-tertiary)">轧差后累计收益 / 夏普</dt>
+							<dt className="font-sans text-xs text-(--text-tertiary)">轧差后累计收益 / 夏普</dt>
 							<dd className="mt-0.5 text-sm font-semibold text-(--text-primary)">
 								{formatSignedPct(jointResult.netted_total_return)} · {jointResult.netted_sharpe.toFixed(2)}
 							</dd>
 						</div>
 						<div>
-							<dt className="font-sans text-[11px] text-(--text-tertiary)">GC001 闲置逆回购收益</dt>
+							<dt className="font-sans text-xs text-(--text-tertiary)">GC001 闲置逆回购收益</dt>
 							<dd className="mt-0.5 text-sm font-semibold text-(--text-primary)">
 								¥{jointResult.gc001_repo_income_cny.toLocaleString("en-US", { maximumFractionDigits: 2 })}
 							</dd>
 						</div>
 						<div>
-							<dt className="font-sans text-[11px] text-(--text-tertiary)">期指对冲 Beta / 损益</dt>
+							<dt className="font-sans text-xs text-(--text-tertiary)">期指对冲 Beta / 损益</dt>
 							<dd className="mt-0.5 text-sm font-semibold text-(--text-primary)">
 								{jointResult.realized_hedged_beta != null
 									? `β ${jointResult.realized_unhedged_beta?.toFixed(2) ?? "—"}→${jointResult.realized_hedged_beta.toFixed(2)}`

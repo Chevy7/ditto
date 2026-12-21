@@ -4,6 +4,7 @@ import { MacroMiniChart } from "@/components/data/macro-mini-chart";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { FormattedFigure, HairlineBand, HairlineBandCell } from "@/components/layout";
 import { Button } from "@/components/ui/button";
+import { DittoIcon } from "@/components/ui/ditto-icon";
 import { formatSignedPct, pctDirectionClass } from "@/lib/format-market";
 import type { MarketContext } from "../api/market-evidence";
 import { ETF_BUCKET_LABELS, type ETFRotationItemResponse } from "../api/markets";
@@ -237,7 +238,10 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 							<p className="text-xs text-(--text-tertiary)">{crossAssetSeries?.subtitle ?? "等待宏观序列加载"}</p>
 						</div>
 						<Button type="button" size="xs" variant="ghost" onClick={() => onSelectView("macro")}>
-							展开宏观四象限 →
+							<span className="inline-flex items-center gap-1">
+								展开宏观四象限
+								<DittoIcon name="arrow-right" size={12} />
+							</span>
 						</Button>
 					</div>
 					{macroQuery.isLoading ? (
@@ -264,7 +268,10 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 							<p className="text-xs text-(--text-tertiary)">按 20D 动量排序 · 点击标的名看图</p>
 						</div>
 						<Button type="button" size="xs" variant="ghost" onClick={() => onSelectView("etf")}>
-							完整 ETF 矩阵 →
+							<span className="inline-flex items-center gap-1">
+								完整 ETF 矩阵
+								<DittoIcon name="arrow-right" size={12} />
+							</span>
 						</Button>
 					</div>
 					{etfQuery.isLoading ? (
@@ -349,7 +356,10 @@ export function MarketsOverviewView({ context, onSelectView, onToggleQuickChart 
 						</span>
 					</div>
 					<Button type="button" size="xs" variant="ghost" onClick={() => onSelectView("industry")}>
-						展开行业树图 →
+						<span className="inline-flex items-center gap-1">
+							展开行业树图
+							<DittoIcon name="arrow-right" size={12} />
+						</span>
 					</Button>
 				</div>
 				{industryQuery.isLoading ? (

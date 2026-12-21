@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import routeManifest from "../../apps/web/src/config/route-manifest.json" with { type: "json" };
 import { expectNoSeriousA11yBothThemes, expectReadablePlaceholdersBothThemes } from "./axe-helper";
 import { captureBrowserErrors, requiredEnvironment } from "./test-helpers";
 
@@ -11,29 +12,9 @@ const HALT_ID = 100004;
 const QDII_ETF_ID = 200001;
 const WATCHLIST_STORAGE_KEY = "ditto.market-watchlist.v1";
 
-/** All 17 authoritative V15 production routes (Stage N3B adds /markets/calendar; Stage N4 zero expansion). */
-const AUTHORITATIVE_17_ROUTES: readonly { readonly id: string; readonly path: string }[] = [
-	{ id: "/", path: "/" },
-	{ id: "/instruments/$id", path: `/instruments/${MAOTAI_ID}?tab=chart&observeDate=2026-06-05` },
-	{ id: "/markets", path: "/markets?view=macro" },
-	{ id: "/markets/calendar", path: "/markets/calendar?month=2026-06&account_id=manual-n3-primary" },
-	{ id: "/markets/screener", path: "/markets/screener" },
-	{ id: "/markets/watchlist", path: "/markets/watchlist" },
-	{ id: "/portfolio/accounts", path: "/portfolio/accounts?tab=manual&account_id=manual-n3-primary" },
-	{
-		id: "/portfolio/review",
-		path: "/portfolio/review?account_id=manual-n3-primary&account_kind=manual&start_date=2026-06-01&end_date=2026-06-05",
-	},
-	{ id: "/portfolio/risk", path: "/portfolio/risk?account_id=manual-n3-primary" },
-	{ id: "/portfolio/signals", path: "/portfolio/signals" },
-	{ id: "/research/backtests", path: "/research/backtests" },
-	{ id: "/research/backtests/$id", path: "/research/backtests/n3-bt-base" },
-	{ id: "/research/factors", path: "/research/factors" },
-	{ id: "/research/strategies", path: "/research/strategies" },
-	{ id: "/research/strategies/$id", path: "/research/strategies/strat-n3-alpha" },
-	{ id: "/system", path: "/system" },
-	{ id: "/system/settings", path: "/system/settings" },
-];
+/** Single-source 17 authoritative V15 production routes (shared with audit-route-coverage & Vitest). */
+const AUTHORITATIVE_17_ROUTES: readonly { readonly id: string; readonly path: string }[] =
+	routeManifest.productRoutes.map((entry) => ({ id: entry.id, path: entry.e2ePath }));
 
 test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, Multi-Fill, Calendar, Screener, Chart, Research & Anti-Peeking Blind Replay", () => {
 	test("1. All 17 authoritative routes pass Mist+Carbon Axe with 0 serious/critical violations, retired routes stay 404, and grayscale preserves non-color semantics", async ({
@@ -341,7 +322,8 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(eventList).toContainText(/LPR|CPI|PMI|FOMC|休市|宏观/);
 		await categoryGroup.getByRole("button", { name: "全部", exact: true }).click();
 
-		// Personal event Create -> Reload -> Edit -> Reload -> Delete -> Reload
+		// Personal event Create -> Reload -> Edit -> Reload -> Delete -> Reload (via V15 drawer)
+		await page.getByTestId("calendar-open-personal-drawer").click();
 		await page.getByLabel("个人事件日期").fill("2026-06-25");
 		await page.getByLabel("事件标题").fill("N3B 调仓复查日");
 		await page.getByLabel("事件备注").fill("核对半导体止损位");
@@ -716,7 +698,7 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await page.getByRole("link", { name: "事件日历" }).click();
 		await expect(page).toHaveURL(/\/markets\/calendar/);
 		await expect(page.getByTestId("calendar-historical-notice")).toContainText("独立时段 · 账本与计划只读");
-		await expect(page.getByTestId("calendar-personal-submit")).toBeDisabled();
+		await expect(page.getByTestId("calendar-open-personal-drawer")).toBeDisabled();
 
 		await page.getByTestId("query-clock-banner-return-live").click();
 		expect(browserErrors.filter((line) => !line.includes("status of 422"))).toEqual([]);

@@ -1957,55 +1957,68 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					)}
 				</span>
 			</div>
-			<div
-				ref={hostRef}
-				role="img"
-				// biome-ignore lint/a11y/noNoninteractiveTabindex: 图表宿主必须可聚焦以承载键盘平移/缩放/首尾跳转（图表交互合同）。
-				tabIndex={0}
-				aria-label={ariaLabel}
-				className="relative w-full touch-none rounded-[var(--radius-md)] focus-visible:outline-2 focus-visible:outline-(--border-focus) focus-visible:outline-offset-2"
-				style={{ height }}
-				data-chart-interaction-contract={chartId}
-				data-chart-affordances={AFFORDANCES}
-				data-chart-linked-time-range={rangeId}
-				data-chart-panes={1 + (showVolumePane ? 1 : 0) + subPanes.length}
-				data-chart-pane-heights={paneHeightsLabel}
-				data-chart-visible-range={visibleRangeLabel}
-				data-chart-as-of={asOf ? String(asOf.time) : undefined}
-				data-chart-pinned-time={pinnedTime !== null ? String(pinnedTime) : undefined}
-				data-chart-selected-range={selectedRange ? `${selectedRange.from},${selectedRange.to}` : undefined}
-				data-chart-right-end-labels={showRightEndLabels ? "true" : undefined}
-				data-chart-marker-times={markers.length > 0 ? markers.map((marker) => marker.time).join(",") : undefined}
-				onKeyDown={handleKeyDown}
-				onDoubleClick={handleDoubleClick}
-				onMouseDownCapture={beginSelection}
-				onMouseMove={(event) => {
-					if (draggingTrial && trialLevels?.onTrialLevelChange && primarySeriesRef.current) {
-						const bounds = event.currentTarget.getBoundingClientRect();
-						const y = event.clientY - bounds.top;
-						const rawPrice =
-							typeof primarySeriesRef.current.coordinateToPrice === "function"
-								? primarySeriesRef.current.coordinateToPrice(y)
-								: null;
-						if (rawPrice !== null && Number.isFinite(rawPrice) && rawPrice > 0) {
-							trialLevels.onTrialLevelChange(draggingTrial, snapTrialPrice(rawPrice, trialLevels.tickSize ?? 0.01));
+			<div className="relative w-full">
+				<div
+					ref={hostRef}
+					role="img"
+					// biome-ignore lint/a11y/noNoninteractiveTabindex: 图表宿主必须可聚焦以承载键盘平移/缩放/首尾跳转（图表交互合同）。
+					tabIndex={0}
+					aria-label={ariaLabel}
+					className="relative w-full touch-none rounded-[var(--radius-md)] focus-visible:outline-2 focus-visible:outline-(--border-focus) focus-visible:outline-offset-2"
+					style={{ height }}
+					data-chart-interaction-contract={chartId}
+					data-chart-affordances={AFFORDANCES}
+					data-chart-linked-time-range={rangeId}
+					data-chart-panes={1 + (showVolumePane ? 1 : 0) + subPanes.length}
+					data-chart-pane-heights={paneHeightsLabel}
+					data-chart-visible-range={visibleRangeLabel}
+					data-chart-as-of={asOf ? String(asOf.time) : undefined}
+					data-chart-pinned-time={pinnedTime !== null ? String(pinnedTime) : undefined}
+					data-chart-selected-range={selectedRange ? `${selectedRange.from},${selectedRange.to}` : undefined}
+					data-chart-right-end-labels={showRightEndLabels ? "true" : undefined}
+					data-chart-marker-times={markers.length > 0 ? markers.map((marker) => marker.time).join(",") : undefined}
+					onKeyDown={handleKeyDown}
+					onDoubleClick={handleDoubleClick}
+					onMouseDownCapture={beginSelection}
+					onMouseMove={(event) => {
+						if (draggingTrial && trialLevels?.onTrialLevelChange && primarySeriesRef.current) {
+							const bounds = event.currentTarget.getBoundingClientRect();
+							const y = event.clientY - bounds.top;
+							const rawPrice =
+								typeof primarySeriesRef.current.coordinateToPrice === "function"
+									? primarySeriesRef.current.coordinateToPrice(y)
+									: null;
+							if (rawPrice !== null && Number.isFinite(rawPrice) && rawPrice > 0) {
+								trialLevels.onTrialLevelChange(draggingTrial, snapTrialPrice(rawPrice, trialLevels.tickSize ?? 0.01));
+							}
+							return;
 						}
-						return;
-					}
-					moveSelection(event);
-				}}
-				onMouseUp={() => {
-					if (draggingTrial) {
-						setDraggingTrial(null);
-						return;
-					}
-					finishSelection();
-				}}
-				onMouseLeave={() => {
-					if (draggingTrial) setDraggingTrial(null);
-					cancelSelection();
-				}}
-			>
+						moveSelection(event);
+					}}
+					onMouseUp={() => {
+						if (draggingTrial) {
+							setDraggingTrial(null);
+							return;
+						}
+						finishSelection();
+					}}
+					onMouseLeave={() => {
+						if (draggingTrial) setDraggingTrial(null);
+						cancelSelection();
+					}}
+				>
+					{selection && (
+						<div
+							data-testid={`chart-selection-${chartId}`}
+							aria-hidden="true"
+							className="pointer-events-none absolute inset-y-0 border border-[var(--chart-crosshair)] bg-[var(--chart-crosshair)]"
+							style={{
+								left: Math.min(selection.from, selection.to),
+								width: Math.abs(selection.to - selection.from),
+							}}
+						/>
+					)}
+				</div>
 				{trialLevels?.onTrialLevelChange && trialCoords.entryY !== null && (
 					<button
 						type="button"
@@ -2035,17 +2048,6 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					>
 						◇ 止损 {trialLevels.stop?.toFixed((trialLevels.tickSize ?? 0.01) < 0.01 ? 3 : 2)}
 					</button>
-				)}
-				{selection && (
-					<div
-						data-testid={`chart-selection-${chartId}`}
-						aria-hidden="true"
-						className="pointer-events-none absolute inset-y-0 border border-[var(--chart-crosshair)] bg-[var(--chart-crosshair)]"
-						style={{
-							left: Math.min(selection.from, selection.to),
-							width: Math.abs(selection.to - selection.from),
-						}}
-					/>
 				)}
 			</div>
 			{/* 读数时间/缺口/键盘提示用条内已审计的 secondary 色：quaternary 在 surface-1 上 4.38:1 跌穿 AA */}

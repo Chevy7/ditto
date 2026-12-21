@@ -119,12 +119,7 @@ export function CapacityDecayChart({ points, height = 188, testId = "capacity-de
 									strokeDasharray={tick === 0 ? undefined : "2 3"}
 									strokeWidth={1}
 								/>
-								<text
-									x={padLeft - 6}
-									y={ty + 3}
-									textAnchor="end"
-									className="fill-(--text-tertiary) font-data text-[10px]"
-								>
+								<text x={padLeft - 6} y={ty + 3} textAnchor="end" className="fill-(--text-tertiary) font-data text-xs">
 									{tick.toFixed(0)}%
 								</text>
 							</g>
@@ -164,7 +159,7 @@ export function CapacityDecayChart({ points, height = 188, testId = "capacity-de
 									x={cx}
 									y={cy - 9}
 									textAnchor="middle"
-									className="fill-(--text-primary) font-data text-[10px] font-medium"
+									className="fill-(--text-primary) font-data text-xs font-medium"
 								>
 									SR {pt.sharpe.toFixed(2)}
 								</text>
@@ -172,7 +167,7 @@ export function CapacityDecayChart({ points, height = 188, testId = "capacity-de
 									x={cx}
 									y={height - 10}
 									textAnchor="middle"
-									className={`font-data text-[10px] ${isFocused ? "fill-(--text-primary) font-semibold" : "fill-(--text-secondary)"}`}
+									className={`font-data text-xs ${isFocused ? "fill-(--text-primary) font-semibold" : "fill-(--text-secondary)"}`}
 								>
 									{label}
 								</text>

@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { ContextSection } from "@/components/domain";
+import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
+import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { IdentityText } from "@/components/ui/identity-text";
 import { useQueryClockStore } from "@/features/shell";
+import { describeApiError } from "@/lib/api-error-text";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import type { CapitalProfile as CapitalProfileResponse } from "../api/capital-profile";
 import { useCapitalProfile, useInstrumentDetail } from "../hooks/use-instrument-workspace";
@@ -208,35 +211,25 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 					>
 						刷新资金画像
 					</button>
-					<label className="flex items-center gap-1.5">
-						<input
-							type="checkbox"
-							checked={includeExperimental}
-							onChange={(event) => setIncludeExperimental(event.currentTarget.checked)}
-							data-testid="capital-experimental-toggle"
-						/>
-						含 experimental 数据
-					</label>
-					<label className="grid gap-1">
-						开始日期
-						<input
-							type="date"
+					<DittoCheckbox
+						checked={includeExperimental}
+						onCheckedChange={setIncludeExperimental}
+						testId="capital-experimental-toggle"
+						label="含实验性资金数据"
+					/>
+					<div className="grid gap-1">
+						<span>开始日期</span>
+						<DittoDateInput
+							ariaLabel="开始日期"
 							max={clockAsOfDate}
 							value={effectiveStartDate}
-							onChange={(event) => setStartDate(event.currentTarget.value)}
-							className="rounded-md border border-(--color-border-primary) bg-(--color-surface-1) px-2 py-1.5 text-sm text-(--color-foreground)"
+							onChange={setStartDate}
 						/>
-					</label>
-					<label className="grid gap-1">
-						截至日期
-						<input
-							type="date"
-							max={clockAsOfDate}
-							value={effectiveEndDate}
-							onChange={(event) => setEndDate(event.currentTarget.value)}
-							className="rounded-md border border-(--color-border-primary) bg-(--color-surface-1) px-2 py-1.5 text-sm text-(--color-foreground)"
-						/>
-					</label>
+					</div>
+					<div className="grid gap-1">
+						<span>截至日期</span>
+						<DittoDateInput ariaLabel="截至日期" max={clockAsOfDate} value={effectiveEndDate} onChange={setEndDate} />
+					</div>
 				</div>
 
 				{notApplicable && (
@@ -295,7 +288,7 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 				)}
 				{query.isError && (
 					<p className="p-3 text-xs text-(--color-foreground-tertiary)" data-testid="capital-profile-error">
-						资金画像不可用：{String(query.error)}
+						资金画像不可用：{describeApiError(query.error)}
 					</p>
 				)}
 				{!notApplicable && includeExperimental && profile && (

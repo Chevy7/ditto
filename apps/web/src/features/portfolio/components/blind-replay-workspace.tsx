@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useBlindReplayCanvasStore } from "@/features/shell";
+import { describeApiError } from "@/lib/api-error-text";
 import {
 	BLIND_REPLAY_ACTION_LABELS,
 	BLIND_REPLAY_CALIBER_LABELS,
@@ -110,7 +111,7 @@ export function BlindReplayWorkspace({
 			void queryClient.invalidateQueries({ queryKey: blindReplayKeys.all });
 		},
 		onError: (err) => {
-			setErrorMsg(err instanceof Error ? err.message : String(err));
+			setErrorMsg(describeApiError(err));
 		},
 	});
 
@@ -143,7 +144,7 @@ export function BlindReplayWorkspace({
 			setErrorMsg(null);
 		},
 		onError: (err) => {
-			setErrorMsg(err instanceof Error ? err.message : String(err));
+			setErrorMsg(describeApiError(err));
 		},
 	});
 
@@ -168,7 +169,7 @@ export function BlindReplayWorkspace({
 			void queryClient.invalidateQueries({ queryKey: blindReplayKeys.all });
 		},
 		onError: (err) => {
-			setErrorMsg(err instanceof Error ? err.message : String(err));
+			setErrorMsg(describeApiError(err));
 		},
 	});
 
@@ -180,7 +181,7 @@ export function BlindReplayWorkspace({
 			setErrorMsg(null);
 		},
 		onError: (err) => {
-			setErrorMsg(err instanceof Error ? err.message : String(err));
+			setErrorMsg(describeApiError(err));
 		},
 	});
 

@@ -452,7 +452,7 @@ export function UnifiedAccountsPage({
 				data-info-unit="portfolio-accounts-header"
 				className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-(--border-subtle) px-4 py-2.5"
 			>
-				<div className="flex flex-wrap items-baseline gap-4">
+				<div className="flex flex-wrap items-baseline gap-(--density-gutter)">
 					<div>
 						<h1 className="text-xs font-medium text-(--text-secondary)">三账户账本 · 权益与流水</h1>
 						<p className="ditto-figure mt-0.5 text-(--text-primary)" data-testid="accounts-hero-equity">

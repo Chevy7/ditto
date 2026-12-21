@@ -2,6 +2,7 @@ import { useQueries } from "@tanstack/react-query";
 import { useState } from "react";
 import { OverlayFactList, PageActionOverlay } from "@/components/domain/page-action-overlay";
 import { Button } from "@/components/ui/button";
+import { describeApiError } from "@/lib/api-error-text";
 import { fetchBacktestRun } from "../api/backtests";
 import { backtestKeys } from "../hooks/use-backtest-resources";
 import { comparisonLifetime, useBacktestComparison } from "../stores/backtest-comparison-store";
@@ -142,7 +143,7 @@ export function BacktestCompareOverlay({ onClose, open }: { readonly onClose: ()
 								</a>
 								{query?.isError ? (
 									<>
-										<span role="alert">读取失败：{query.error.message}；保留在集合中。</span>
+										<span role="alert">读取失败：{describeApiError(query.error)}；保留在集合中。</span>
 										<Button
 											size="xs"
 											variant="outline"

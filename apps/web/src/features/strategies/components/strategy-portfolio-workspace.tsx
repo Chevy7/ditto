@@ -319,7 +319,7 @@ export function StrategyPortfolioWorkspace() {
 								>
 									<div className="flex flex-wrap items-center gap-2">
 										<h3 className="truncate text-sm font-semibold text-(--text-primary)">{portfolio.name}</h3>
-										<span className="font-data text-[11px] uppercase text-(--text-tertiary)">{portfolio.status}</span>
+										<span className="font-data text-xs uppercase text-(--text-tertiary)">{portfolio.status}</span>
 										<span className="font-data text-(--text-secondary)">
 											{portfolio.portfolio_id} · {WEIGHTING_LABELS[portfolio.weighting_mode]} ·{" "}
 											{SYNC_LABELS[portfolio.rebalance_sync_mode]}

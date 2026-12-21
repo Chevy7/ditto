@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { describeApiError } from "@/lib/api-error-text";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { exportReviewMarkdownReport, reviewCockpitKeys } from "../api/review-cockpit";
 import { triggerBlobDownload } from "../lib/download";
@@ -145,7 +146,7 @@ export function ReviewMarkdownReportModal({
 							role="alert"
 							className="rounded-(--radius-sm) border border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) p-3 text-(--risk-critical-fg)"
 						>
-							Markdown 复盘报告生成失败：{String(reportQuery.error)}
+							Markdown 复盘报告生成失败：{describeApiError(reportQuery.error)}
 						</p>
 					) : (
 						<>

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
+import { describeApiError } from "@/lib/api-error-text";
 import { fetchBacktestParticipation, fetchBacktestRequest, retryBacktestRun } from "../api/backtests";
 import { backtestKeys } from "../hooks/use-backtest-resources";
 import type { BacktestRequest, BacktestRun } from "../types";
@@ -99,7 +100,7 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 				{query.isLoading ? <p role="status">正在重开请求…</p> : null}
 				{query.error ? (
 					<div role="alert">
-						{query.error.message}{" "}
+						{describeApiError(query.error)}{" "}
 						<Button size="sm" variant="outline" onClick={() => void query.refetch()}>
 							重试请求读取
 						</Button>
@@ -175,7 +176,7 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 										{details.isFetching ? <p role="status">正在读取逐日明细…</p> : null}
 										{details.error ? (
 											<p role="alert">
-												{details.error.message}{" "}
+												{describeApiError(details.error)}{" "}
 												<Button size="sm" variant="outline" onClick={() => void details.refetch()}>
 													重试明细读取
 												</Button>
@@ -398,7 +399,7 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 										{retry.isPending ? "正在提交…" : canRerun ? "用原版本重跑" : "补证后沿原配置新建运行"}
 									</Button>
 								)}
-								{retry.error ? <p role="alert">{retry.error.message}；再次点击将核对同一次恢复。</p> : null}
+								{retry.error ? <p role="alert">{describeApiError(retry.error)}；再次点击将核对同一次恢复。</p> : null}
 								{storageError ? <p role="alert">{storageError}</p> : null}
 							</div>
 						) : null}

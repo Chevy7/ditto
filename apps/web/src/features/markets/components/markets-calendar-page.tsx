@@ -375,7 +375,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 			aria-label="月历事件视图"
 			data-info-level="l1"
 			data-info-unit="calendar-month-grid"
-			className="flex min-h-0 flex-1 flex-col p-3"
+			className="flex min-h-0 flex-1 flex-col p-(--density-panel-padding)"
 		>
 			<div className="grid grid-cols-7 border-b border-(--border-subtle) pb-1.5 text-center text-xs font-medium text-(--text-tertiary)">
 				{WEEKDAY_HEADERS.map((wd) => (
@@ -451,7 +451,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 			<section
 				aria-label="选中日期持仓与退出进度详情"
 				data-testid="calendar-selected-day-detail"
-				className="p-3 space-y-2.5"
+				className="p-(--density-panel-padding) space-y-2.5"
 			>
 				<div className="flex items-center justify-between">
 					<h2 className="text-xs font-semibold text-(--text-primary)">{activeSelectedDate} 联动明细</h2>
@@ -486,7 +486,7 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 												}
 												className="text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
 											>
-												查看 K 线 →
+												查看标的 K 线
 											</Link>
 										)}
 									</div>
@@ -528,16 +528,19 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 				</header>
 
 				{calendarQuery.isLoading ? (
-					<p className="p-4 text-(--text-secondary)">正在聚合事件日历…</p>
+					<p className="p-(--density-panel-padding) text-(--text-secondary)">正在聚合事件日历…</p>
 				) : calendarQuery.isError ? (
-					<div role="alert" className="flex flex-wrap items-center justify-between gap-2 p-4 text-(--status-danger-fg)">
+					<div
+						role="alert"
+						className="flex flex-wrap items-center justify-between gap-2 p-(--density-panel-padding) text-(--status-danger-fg)"
+					>
 						<span>日历加载失败：{describeApiError(calendarQuery.error)}</span>
 						<Button type="button" size="xs" variant="outline" onClick={() => void calendarQuery.refetch()}>
 							重试
 						</Button>
 					</div>
 				) : events.length === 0 ? (
-					<p className="p-4 text-(--text-tertiary)">当前月份及筛选条件下暂无事件。</p>
+					<p className="p-(--density-panel-padding) text-(--text-tertiary)">当前月份及筛选条件下暂无事件。</p>
 				) : (
 					<ul className="divide-y divide-(--border-subtle)">
 						{events.map((ev) => {

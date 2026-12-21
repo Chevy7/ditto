@@ -1,4 +1,5 @@
 import { useId, useMemo, useState } from "react";
+import { createLinearScale } from "./vis-primitives/scales";
 
 export type ExecutionAlphaLegId = "friction" | "timing" | "veto" | "override_exit" | "unexplained_residual";
 
@@ -253,7 +254,11 @@ export function ExecutionAlphaWaterfall({
 		return { minVal: lo, maxVal: hi };
 	}, [bridgeBars, manualReturn, modelReturn, paperReturn]);
 
-	const toY = (val: number) => PAD_TOP + ((maxVal - val) / (maxVal - minVal)) * PLOT_HEIGHT;
+	const yScale = useMemo(
+		() => createLinearScale({ domain: [minVal, maxVal], range: [PAD_TOP + PLOT_HEIGHT, PAD_TOP] }),
+		[minVal, maxVal],
+	);
+	const toY = (val: number) => yScale(val);
 	const zeroY = toY(0);
 	const slotWidth = (CHART_WIDTH - PAD_X * 2) / Math.max(bridgeBars.length, 1);
 	const barWidth = Math.min(68, slotWidth * 0.62);

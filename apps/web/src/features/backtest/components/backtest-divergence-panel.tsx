@@ -8,6 +8,7 @@ import {
 	researchWorkspaceKeys,
 	type SavedComparisonEvidenceResponse,
 } from "@/entities/query-clock";
+import { describeApiError } from "@/lib/api-error-text";
 import { backtestDivergenceKeys, fetchBacktestCompareDivergence } from "../api/backtest-divergence";
 
 export interface RealCalendarPlotPoint {
@@ -475,7 +476,7 @@ export function BacktestDivergencePanel({
 					data-testid="divergence-query-error"
 					className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--status-danger-fg)/50 bg-(--status-danger-bg) px-2.5 py-2 text-xs text-(--status-danger-fg)"
 				>
-					<span>首分歧日分析读取失败：{String(divergenceQuery.error)}</span>
+					<span>首分歧日分析读取失败：{describeApiError(divergenceQuery.error)}</span>
 					<Button type="button" size="xs" variant="outline" onClick={() => void divergenceQuery.refetch()}>
 						重试
 					</Button>
@@ -658,8 +659,8 @@ export function BacktestDivergencePanel({
 						className="rounded-(--radius-3) border border-(--status-danger-fg)/50 bg-(--status-danger-bg) px-2.5 py-1.5 text-xs text-(--status-danger-fg)"
 					>
 						{saveEvidenceMutation.isError
-							? `保存比较证据失败：${String(saveEvidenceMutation.error)}`
-							: `删除比较证据失败：${String(deleteEvidenceMutation.error)}`}
+							? `保存比较证据失败：${describeApiError(saveEvidenceMutation.error)}`
+							: `删除比较证据失败：${describeApiError(deleteEvidenceMutation.error)}`}
 					</p>
 				)}
 
@@ -680,7 +681,7 @@ export function BacktestDivergencePanel({
 						data-testid="evidence-query-error"
 						className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--status-danger-fg)/50 bg-(--status-danger-bg) px-2.5 py-2 text-xs text-(--status-danger-fg)"
 					>
-						<span>读取已保存比较证据失败：{String(evidencesQuery.error)}</span>
+						<span>读取已保存比较证据失败：{describeApiError(evidencesQuery.error)}</span>
 						<Button
 							type="button"
 							size="xs"

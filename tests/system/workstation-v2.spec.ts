@@ -98,8 +98,10 @@ test.describe.serial("Workstation V15 shell (52px/44px/28px), Mist/Carbon, Query
 		await page.setViewportSize({ width: 1366, height: 768 });
 		await page.goto(`${webOrigin}/system/settings`, { waitUntil: "networkidle" });
 
-		// Verify real settings controls, alerts panel & TradingView attribution link; dev visual diagnostics collapsed by default.
-		await expect(page.getByTestId("settings-live-corner-preview")).toHaveCount(0);
+		// Verify real settings controls, persistent right-pane live preview, alerts panel & TradingView attribution link.
+		const preview = page.getByTestId("settings-live-corner-preview");
+		await expect(preview).toBeVisible();
+		await expect(preview).toContainText("¥8,530.00");
 		await expect(page.getByTestId("settings-alerts-panel")).toBeVisible();
 		await expect(page.getByTestId("settings-upstream-sources")).toBeVisible();
 		const tvLink = page.getByTestId("settings-tradingview-link");
@@ -116,28 +118,28 @@ test.describe.serial("Workstation V15 shell (52px/44px/28px), Mist/Carbon, Query
 		await expect(page.locator("html")).toHaveAttribute("data-theme", "carbon");
 		await expect(page.locator("html")).toHaveAttribute("data-market-region", "intl");
 
-		// Expand developer diagnostics toggle to verify live corner preview reacts to density
-		await page.getByTestId("settings-dev-diagnostics-toggle").click();
-		const preview = page.getByTestId("settings-live-corner-preview");
+		// Right-pane live preview immediately reflects density changes without opening any dev drawer
 		await expect(preview).toContainText("国泰中证全指证券公司交易型开放式指数证券投资基金");
 		await page.getByTestId("settings-density-relaxed").click();
 		await expect(preview).toContainText("宽松 (50px)");
 		await page.getByTestId("settings-density-standard").click();
 
+		// Expand collapsible alerts rules matrix and verify toggle persistence
+		await page.getByTestId("settings-alerts-toggle").click();
 		const ruleToggle = page.getByTestId("alert-rule-enabled-ops_wave_failure");
 		await expect(ruleToggle).toBeVisible();
-		const beforePressed = await ruleToggle.getAttribute("aria-pressed");
+		const beforeChecked = await ruleToggle.getAttribute("aria-checked");
 		await ruleToggle.click();
-		await expect(ruleToggle).toHaveAttribute("aria-pressed", beforePressed === "true" ? "false" : "true");
+		await expect(ruleToggle).toHaveAttribute("aria-checked", beforeChecked === "true" ? "false" : "true");
 		// Restore original toggle state
 		await ruleToggle.click();
-		await expect(ruleToggle).toHaveAttribute("aria-pressed", beforePressed ?? "true");
+		await expect(ruleToggle).toHaveAttribute("aria-checked", beforeChecked ?? "true");
 
 		await page.getByTestId("settings-send-test-alert").click();
 		await expect(page.getByTestId("settings-test-alert-receipt")).toBeVisible();
 
 		// Press T key (outside input) to instant-toggle Carbon -> Mist (avoid clicking inside 52px rail!)
-		await page.getByText("系统设置与工作台偏好").click();
+		await page.getByRole("heading", { name: "偏好设置", level: 1 }).click();
 		await page.keyboard.press("t");
 		await expect(page.locator("html")).toHaveAttribute("data-theme", "mist");
 		await page.getByTestId("settings-region-cn").click();
@@ -202,20 +204,11 @@ test.describe.serial("Workstation V15 shell (52px/44px/28px), Mist/Carbon, Query
 		await page.setViewportSize({ width: 1366, height: 768 });
 		await page.goto(`${webOrigin}/system`, { waitUntil: "networkidle" });
 
-		// Verify /system main container is scrollable (never clipped by OpsConsoleLayout).
-		const systemMainOverflow = await page
-			.getByRole("region", { name: "数据湖与 4 波次运维总览" })
-			.evaluate((el) => window.getComputedStyle(el).overflowY);
-		expect(["auto", "scroll"]).toContain(systemMainOverflow);
-
+		// Verify V15 /system single-screen overview + secondary tabs (watermarks, dq, drift)
 		await expect(page.getByTestId("system-business-status-hero")).toBeVisible();
 		await expect(page.getByTestId("system-affected-banner")).toBeVisible();
 		await expect(page.getByTestId("system-waves-timeline")).toBeVisible();
 		await expect(page.getByTestId("system-proportional-clock-axis")).toBeVisible();
-		await expect(page.getByTestId("system-watermarks-table")).toBeVisible();
-		await expect(page.getByTestId("system-anomalies-table")).toBeVisible();
-		await page.getByTestId("system-drift-panel").scrollIntoViewIfNeeded();
-		await expect(page.getByTestId("system-drift-panel")).toBeVisible();
 
 		await page.getByTestId("system-action-doctor").click();
 		await expect(page.getByTestId("system-action-receipt")).toContainText("ditto data doctor 体检回执");
@@ -228,6 +221,15 @@ test.describe.serial("Workstation V15 shell (52px/44px/28px), Mist/Carbon, Query
 		await expect(intradayPanel).toBeVisible();
 		await page.getByTestId("system-prune-intraday-cache").click();
 		await expect(page.getByTestId("system-action-receipt")).toContainText("日内缓存清理完成");
+
+		// Switch secondary tabs to inspect watermarks, dq_anomalies, and drift log
+		await page.getByTestId("system-tab-watermarks").click();
+		await expect(page.getByTestId("system-watermarks-table")).toBeVisible();
+		await page.getByTestId("system-tab-dq").click();
+		await expect(page.getByTestId("system-anomalies-table")).toBeVisible();
+		await page.getByTestId("system-tab-drift").click();
+		await expect(page.getByTestId("system-drift-panel")).toBeVisible();
+		await page.getByTestId("system-tab-overview").click();
 
 		await expectNoSeriousA11yBothThemes(page);
 		expect(browserErrors).toEqual([]);

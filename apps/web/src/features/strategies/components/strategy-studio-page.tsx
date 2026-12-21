@@ -451,13 +451,17 @@ export function StrategyStudioPage({
 
 	if (specQuery.isError) {
 		return (
-			<div role="alert" className="p-4 text-xs text-(--status-danger-fg)">
+			<div role="alert" className="p-(--density-panel-padding) text-xs text-(--status-danger-fg)">
 				读取策略失败：{describeApiError(specQuery.error)}
 			</div>
 		);
 	}
 	if (specQuery.isLoading || !draft) {
-		return <div className="p-4 text-xs text-(--text-secondary)">正在加载 5 积木 Strategy Studio…</div>;
+		return (
+			<div className="p-(--density-panel-padding) text-xs text-(--text-secondary)">
+				正在加载 5 积木 Strategy Studio…
+			</div>
+		);
 	}
 
 	return (
@@ -647,7 +651,7 @@ export function StrategyStudioPage({
 				</div>
 			</header>
 
-			<div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+			<div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-(--density-panel-padding)">
 				{pendingStoredDraft && isDraft && (
 					<div
 						role="status"
@@ -781,7 +785,7 @@ export function StrategyStudioPage({
 					</section>
 				)}
 
-				<div className="grid gap-4 lg:grid-cols-2">
+				<div className="grid gap-(--density-gutter) lg:grid-cols-2">
 					<StrategyStudioAlphaBlocks draft={draft} isDraft={isDraft} diffBlocks={diffBlocks} patchDraft={patchDraft} />
 					<StrategyStudioExecutionBlocks
 						draft={draft}
@@ -810,7 +814,7 @@ export function StrategyStudioPage({
 						<BaseDialog.Backdrop className="fixed inset-0 z-50 bg-(--surface-overlay)/80" />
 						<BaseDialog.Popup
 							data-testid="strategy-v3-rebind-conflict-dialog"
-							className="fixed top-[50%] left-[50%] z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-(--radius-md) border border-(--status-danger-fg) bg-(--surface-panel-base) p-4 shadow-lg focus:outline-none"
+							className="fixed top-[50%] left-[50%] z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-(--radius-md) border border-(--status-danger-fg) bg-(--surface-panel-base) p-(--density-panel-padding) shadow-lg focus:outline-none"
 						>
 							<BaseDialog.Title className="text-sm font-semibold text-(--status-danger-fg)">
 								确认更换 Paper 模拟账户绑定

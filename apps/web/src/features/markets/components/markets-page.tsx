@@ -201,7 +201,7 @@ export function MarketsPage({
 				>
 					<div className="flex flex-wrap items-center gap-2">
 						<strong className="font-semibold">市场上下文加载失败</strong>
-						<span>无法解析 exact source snapshots，未回退到 latest 数据。</span>
+						<span>无法解析 exact source snapshots，没有回退到 latest 数据。</span>
 					</div>
 					<Button variant="outline" size="xs" onClick={() => void contextQuery.refetch()}>
 						重试市场上下文
@@ -217,7 +217,7 @@ export function MarketsPage({
 					onToggleQuickChart={handleToggleQuickChart}
 				/>
 			) : (
-				<div className="flex flex-col gap-4 p-4">
+				<div className="flex flex-col gap-(--density-gutter) p-(--density-panel-padding)">
 					{activeView === "macro" && <MarketsMacroView />}
 					{activeView === "industry" && (
 						<MarketsIndustryView

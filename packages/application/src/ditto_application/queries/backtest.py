@@ -114,6 +114,14 @@ def _opt_float(value: object) -> float | None:
     return None
 
 
+def _pct_points_to_rate(value: object) -> float | None:
+    """Convert AlphaStatistics percentage points (e.g. 22.4 -> 0.224) to 0..1 rates."""
+    raw = _opt_float(value)
+    if raw is None:
+        return None
+    return round(raw / 100.0, 6)
+
+
 def _opt_str(value: object) -> str | None:
     if isinstance(value, str) and value.strip():
         return value.strip()
@@ -152,9 +160,9 @@ def _merge_report_payload_summary(
     stats = payload.get("alpha_stats") or payload.get("performance")
     if isinstance(stats, dict):
         stats_map = cast("dict[str, object]", stats)
-        ann_ret = _opt_float(stats_map.get("annualized_return"))
+        ann_ret = _pct_points_to_rate(stats_map.get("annualized_return"))
         sharpe = _opt_float(stats_map.get("sharpe_ratio"))
-        max_dd = _opt_float(stats_map.get("max_drawdown"))
+        max_dd = _pct_points_to_rate(stats_map.get("max_drawdown"))
         if turnover is None:
             turnover = _opt_float(stats_map.get("total_turnover"))
         if total_cost is None:
@@ -487,9 +495,9 @@ class BacktestQueryFacade:
         if report is None or state == "missing":
             return replace(summary, report_state=state, frequency_issue=frequency_issue)
         meta = report.metadata
-        ann_ret = _opt_float(meta.get("annualized_return"))
+        ann_ret = _pct_points_to_rate(meta.get("annualized_return"))
         sharpe = _opt_float(meta.get("sharpe_ratio"))
-        max_dd = _opt_float(meta.get("max_drawdown"))
+        max_dd = _pct_points_to_rate(meta.get("max_drawdown"))
         turnover = _opt_float(meta.get("total_turnover"))
         if turnover is None:
             turnover = _opt_float(meta.get("turnover"))

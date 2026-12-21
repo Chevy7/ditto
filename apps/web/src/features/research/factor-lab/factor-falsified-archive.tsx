@@ -8,6 +8,7 @@ import {
 	listFalsifiedHypotheses,
 	researchWorkspaceKeys,
 } from "@/entities/query-clock";
+import { describeApiError } from "@/lib/api-error-text";
 
 export interface FactorFalsifiedArchiveDrawerProps {
 	readonly open: boolean;
@@ -101,7 +102,7 @@ export function FactorFalsifiedArchiveDrawer({
 						</Button>
 						{createMutation.isError && (
 							<p role="alert" className="text-xs text-(--status-danger-fg)">
-								归档失败：{String(createMutation.error)}
+								归档失败：{describeApiError(createMutation.error)}
 							</p>
 						)}
 					</div>
@@ -110,7 +111,7 @@ export function FactorFalsifiedArchiveDrawer({
 						<h3 className="font-semibold text-(--text-primary)">历史已证伪记录（{hypotheses.length}）</h3>
 						{deleteMutation.isError && (
 							<p role="alert" className="text-xs text-(--status-danger-fg)">
-								删除记录失败：{String(deleteMutation.error)}
+								删除记录失败：{describeApiError(deleteMutation.error)}
 							</p>
 						)}
 						{listQuery.isLoading ? (
@@ -120,7 +121,7 @@ export function FactorFalsifiedArchiveDrawer({
 								role="alert"
 								className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--status-danger-fg)/50 bg-(--status-danger-bg) px-2.5 py-2 text-xs text-(--status-danger-fg)"
 							>
-								<span>读取证伪库失败：{String(listQuery.error)}</span>
+								<span>读取证伪库失败：{describeApiError(listQuery.error)}</span>
 								<Button type="button" size="xs" variant="outline" onClick={() => void listQuery.refetch()}>
 									重试
 								</Button>
