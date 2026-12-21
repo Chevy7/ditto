@@ -1,5 +1,5 @@
 import { Checkbox as BaseCheckbox } from "@base-ui/react/checkbox";
-import type { ReactNode } from "react";
+import type { MouseEventHandler, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { DittoIcon } from "./ditto-icon";
 
@@ -13,6 +13,7 @@ export interface DittoCheckboxProps {
 	readonly label?: ReactNode;
 	readonly testId?: string;
 	readonly className?: string;
+	readonly onClick?: MouseEventHandler<HTMLElement>;
 }
 
 /**
@@ -29,6 +30,7 @@ export function DittoCheckbox({
 	label,
 	testId,
 	className,
+	onClick,
 }: DittoCheckboxProps) {
 	const resolvedAriaLabel = ariaLabel ?? (typeof label === "string" ? label : undefined);
 
@@ -42,6 +44,7 @@ export function DittoCheckbox({
 				aria-label={resolvedAriaLabel}
 				data-slot="ditto-checkbox"
 				data-testid={testId}
+				onClick={onClick}
 				onCheckedChange={(next) => onCheckedChange(Boolean(next))}
 				className={cn(
 					"group inline-flex items-center gap-2 text-xs text-(--text-primary) select-none focus-visible:outline-2 focus-visible:outline-(--border-focus) focus-visible:outline-offset-2",
@@ -76,6 +79,7 @@ export function DittoCheckbox({
 			aria-label={resolvedAriaLabel}
 			data-slot="ditto-checkbox"
 			data-testid={testId}
+			onClick={onClick}
 			onCheckedChange={(next) => onCheckedChange(Boolean(next))}
 			className={cn(
 				"inline-flex size-3.5 shrink-0 items-center justify-center rounded-(--radius-2) border border-(--border-strong) bg-(--surface-panel-base) text-(--action-primary-fg) transition-colors",

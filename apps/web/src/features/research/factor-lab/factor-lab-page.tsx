@@ -10,8 +10,8 @@ import {
 	PrivateResearchNotesPanel,
 	researchWorkspaceKeys,
 	type StudyValidationScopeLiteral,
+	useQueryClockStore,
 } from "@/entities/query-clock";
-import { useQueryClockStore } from "@/features/shell";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import {
 	type FactorLabSubTab,
@@ -528,7 +528,7 @@ export function FactorLabPage({
 						data-testid="factor-open-research-toggle"
 						onClick={() => setOpenResearchOpen((v) => !v)}
 					>
-						因子库 / 外部信号
+						自定义因子 / 外部信号
 					</Button>
 					<Button
 						type="button"

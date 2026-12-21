@@ -25,7 +25,7 @@ import {
 	useLiveMicrostructure,
 	useLiveQuotes,
 } from "@/entities/instrument";
-import { useQueryClockStore } from "@/features/shell";
+import { useQueryClockStore } from "@/entities/query-clock";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { fetchManualAccountLedger, fetchManualAccounts, recordManualAccountEvent } from "../api/manual-accounts";
 import { fetchPaperAccounts } from "../api/paper-accounts";

@@ -13,6 +13,7 @@ import {
 import { WorkspaceSplitLayout } from "@/components/layout";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
+import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { formatPlanProgressShort } from "@/entities/account";
 import { useNavigationTrailStore } from "@/features/navigation";
@@ -113,14 +114,13 @@ export function SignalsPage({
 					const isRowVetoed =
 						row.is_vetoed || plan?.status === "vetoed" || locallyVetoedSignalIds.includes(row.signal_id);
 					return (
-						<input
-							type="checkbox"
-							aria-label={`加入批量试算 ${row.ticker}`}
-							data-testid={`signal-batch-check-${row.signal_id}`}
+						<DittoCheckbox
+							ariaLabel={`加入批量试算 ${row.ticker}`}
+							testId={`signal-batch-check-${row.signal_id}`}
 							checked={batchSelectedIds.includes(row.signal_id)}
 							disabled={isRowVetoed}
 							onClick={(e) => e.stopPropagation()}
-							onChange={() => toggleBatchSelection(row.signal_id)}
+							onCheckedChange={() => toggleBatchSelection(row.signal_id)}
 						/>
 					);
 				},

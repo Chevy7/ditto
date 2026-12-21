@@ -56,7 +56,7 @@ export function TodayHeroBand({
 							data-testid="today-live-quotes-badge"
 							className="shrink-0 whitespace-nowrap rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 text-xs font-medium text-(--brand-accent-stamp-fg)"
 						>
-							盘中实时参考{liveQuotesFetching ? " · 刷新中" : ""}
+							盘中实时参考 · 非PIT{liveQuotesFetching ? " · 刷新中" : ""}
 						</span>
 					) : undefined
 				}

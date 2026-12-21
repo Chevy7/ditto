@@ -134,7 +134,7 @@ export function isAuctionAnomaly(row: TodaySignalRowResponse, precheck?: PreOpen
 	);
 }
 
-export interface V15PlanComparisonRow {
+export interface PlanComparisonRow {
 	readonly label: string;
 	readonly original: string;
 	readonly sameQty: string;
@@ -144,10 +144,10 @@ export interface V15PlanComparisonRow {
 }
 
 /**
- * Exact BigInt fixed-point 5-column comparison matrix for the V15 Verification Sheet:
+ * Exact BigInt fixed-point 5-column comparison matrix for the verification sheet:
  * 原计划 | 同价原量 | 当前试算 | 较原计划 | 本次调整
  */
-export function buildV15ComparisonMatrix(params: {
+export function buildPlanComparisonMatrix(params: {
 	readonly plannedShares: number;
 	readonly draftShares: number;
 	readonly planPrice: number;
@@ -156,7 +156,7 @@ export function buildV15ComparisonMatrix(params: {
 	readonly totalEquity: number;
 	readonly lotStep?: number;
 }): {
-	readonly rows: readonly V15PlanComparisonRow[];
+	readonly rows: readonly PlanComparisonRow[];
 	readonly suggestedShrinkShares: number | null;
 } {
 	const { plannedShares, draftShares, planPrice, draftPrice, stopPrice, totalEquity, lotStep = 100 } = params;
@@ -194,7 +194,7 @@ export function buildV15ComparisonMatrix(params: {
 		}
 	}
 
-	const rows: V15PlanComparisonRow[] = [
+	const rows: PlanComparisonRow[] = [
 		{
 			label: "股数",
 			original: `${plannedShares}`,

@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
+import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { ORDER_BASKET_FORMAT_OPTIONS, type OrderBasketFormat } from "../lib/order-basket-export";
@@ -217,17 +218,15 @@ export function SignalsHeader({
 			{/* Compact hairline filter & offline order-basket strip */}
 			<div className="flex flex-wrap items-center justify-between gap-2 border-t border-(--border-subtle) bg-(--surface-canvas) px-4 py-1.5 text-xs">
 				<div className="flex flex-wrap items-center gap-2">
-					<label className="inline-flex items-center gap-1 text-(--text-tertiary)">
+					<div className="inline-flex items-center gap-1 text-(--text-tertiary)">
 						<span>信号日</span>
-						<input
-							aria-label="信号日期"
-							type="date"
+						<DittoDateInput
+							ariaLabel="信号日期"
 							max={isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : undefined}
 							value={signalDate}
-							onChange={(e) => onSignalDateChange(e.currentTarget.value)}
-							className={SELECT_CLASS}
+							onChange={onSignalDateChange}
 						/>
-					</label>
+					</div>
 					<select
 						aria-label="对照 Manual 账户"
 						value={effectiveManualId}

@@ -7,11 +7,11 @@ import { DittoTable, type DittoTableColumn, RankCrossingLegend, RankCrossingPlot
 import { MiniSparkline } from "@/components/data-viz";
 import { FilterDrawerTrigger, WorkspaceSplitLayout } from "@/components/layout";
 import { Button } from "@/components/ui/button";
+import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { formatPlanProgressShort, useSignalPlansProgress } from "@/entities/account";
-import { PrivateResearchNotesPanel } from "@/entities/query-clock";
+import { PrivateResearchNotesPanel, useQueryClockStore } from "@/entities/query-clock";
 import { useNavigationTrailStore } from "@/features/navigation";
-import { useQueryClockStore } from "@/features/shell";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { shortIdentity } from "@/lib/short-identity";
 import {
@@ -1119,22 +1119,19 @@ export function ScreenerPage({
 				</div>
 
 				<div className="flex flex-wrap items-center gap-1.5 text-xs">
-					<label className="inline-flex items-center gap-1 text-(--text-tertiary)">
+					<div className="inline-flex items-center gap-1 text-(--text-tertiary)">
 						<span>观察日</span>
-						<input
-							aria-label="选股观察日"
-							type="date"
+						<DittoDateInput
+							ariaLabel="选股观察日"
 							max={isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : undefined}
 							value={observationDate}
-							onChange={(e) => {
-								const raw = e.currentTarget.value;
+							onChange={(raw) => {
 								const clamped = isHistoricalReadOnly && clockAsOfDate && raw > clockAsOfDate ? clockAsOfDate : raw;
 								setObservationDate(clamped);
 								setLatestRun(null);
 							}}
-							className="h-7 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 font-data text-xs text-(--text-primary)"
 						/>
-					</label>
+					</div>
 					<Button
 						variant="outline"
 						size="xs"

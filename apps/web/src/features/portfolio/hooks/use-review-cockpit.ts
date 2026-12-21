@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ExecutionAlphaLegId, ExecutionAlphaStepId } from "@/components/data";
-import { useQueryClockStore } from "@/features/shell";
+import { useQueryClockStore } from "@/entities/query-clock";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { fetchManualAccounts } from "../api/manual-accounts";

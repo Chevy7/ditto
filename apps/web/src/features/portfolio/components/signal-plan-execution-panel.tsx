@@ -3,6 +3,7 @@ import { Link, useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ShareConservationScale, TriStateDecisionGlyph } from "@/components/data";
 import { Button } from "@/components/ui/button";
+import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import {
 	bookSignalPlanLeg,
@@ -17,7 +18,7 @@ import {
 } from "@/entities/account";
 import { tradingKeys } from "../api/query-keys";
 import { signalsKeys, type TodaySignalRowResponse } from "../api/signals";
-import { buildV15ComparisonMatrix } from "../model/signals-view-model";
+import { buildPlanComparisonMatrix } from "../model/signals-view-model";
 
 export interface SignalPlanExecutionPanelProps {
 	readonly signal: TodaySignalRowResponse;
@@ -375,7 +376,7 @@ export function SignalPlanExecutionPanel({
 
 	const comparisonMatrix = useMemo(
 		() =>
-			buildV15ComparisonMatrix({
+			buildPlanComparisonMatrix({
 				plannedShares,
 				draftShares: hasConfirmedPending ? confirmedPendingShares : draftSharesNum,
 				planPrice: Number.isFinite(planPriceNum) && planPriceNum > 0 ? planPriceNum : signal.reference_price,
@@ -572,23 +573,22 @@ export function SignalPlanExecutionPanel({
 			    Zero stray focusable elements inserted between these three controls! */}
 			<div className="rounded-(--radius-3) border border-(--border-default) bg-(--surface-strip) p-2.5 space-y-2">
 				<div className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[auto_1fr_auto]">
-					<label className="inline-flex h-8 cursor-pointer items-center gap-1.5 font-medium text-(--text-primary)">
-						<input
-							type="checkbox"
-							data-testid="plan-confirm-checkbox"
-							aria-label="已成交"
+					<div className="inline-flex h-8 items-center font-medium text-(--text-primary)">
+						<DittoCheckbox
+							testId="plan-confirm-checkbox"
+							ariaLabel="已成交"
+							label="已成交"
 							checked={hasConfirmedPending}
 							disabled={isHistoricalReadOnly || busy || (!hasConfirmedPending && remainingBeforeConfirm <= 0)}
-							onChange={(e) => {
-								if (e.currentTarget.checked) {
+							onCheckedChange={(checked) => {
+								if (checked) {
 									confirmMutation.mutate();
 								} else {
 									withdrawMutation.mutate();
 								}
 							}}
 						/>
-						已成交
-					</label>
+					</div>
 
 					<label className="grid gap-0.5 text-(--text-secondary)">
 						<span>成交时刻（HH:MM:SS）</span>

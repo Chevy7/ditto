@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type DittoDslCompletionOption, DittoDslEditor, type DittoDslEditorHandle } from "@/components/code";
 import { Button } from "@/components/ui/button";
+import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import type { AssetClassParam, FactorLabPreset, FactorSchemaDictionary } from "../api/factor-lab";
 import type { DslErrorLocation } from "./dsl-syntax";
 
@@ -194,26 +195,14 @@ export function FactorDslEditor({
 						))}
 					</fieldset>
 
-					<label className="inline-flex items-center gap-1 text-xs text-(--color-foreground-secondary)">
+					<div className="inline-flex items-center gap-1 text-xs text-(--color-foreground-secondary)">
 						<span>起</span>
-						<input
-							type="date"
-							aria-label="评估起始日"
-							value={startDate}
-							onChange={(e) => onStartDateChange(e.target.value)}
-							className="h-7 rounded-(--radius-xs) border border-(--color-border) bg-(--color-surface-0) px-1.5 font-data text-xs text-(--color-foreground)"
-						/>
-					</label>
-					<label className="inline-flex items-center gap-1 text-xs text-(--color-foreground-secondary)">
+						<DittoDateInput ariaLabel="评估起始日" value={startDate} onChange={onStartDateChange} />
+					</div>
+					<div className="inline-flex items-center gap-1 text-xs text-(--color-foreground-secondary)">
 						<span>止</span>
-						<input
-							type="date"
-							aria-label="评估截止日"
-							value={endDate}
-							onChange={(e) => onEndDateChange(e.target.value)}
-							className="h-7 rounded-(--radius-xs) border border-(--color-border) bg-(--color-surface-0) px-1.5 font-data text-xs text-(--color-foreground)"
-						/>
-					</label>
+						<DittoDateInput ariaLabel="评估截止日" value={endDate} onChange={onEndDateChange} />
+					</div>
 					{clockAsOfDate && (
 						<span
 							data-testid="factor-clock-cutoff"

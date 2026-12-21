@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
+import { DittoDateInput } from "@/components/ui/ditto-date-input";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -12,12 +13,12 @@ import type {
 } from "../api/review-cockpit";
 import type { ReviewStrategyOption } from "../hooks/use-review-cockpit";
 import { triggerBlobDownload } from "../lib/download";
+import { exportReviewSummaryPng } from "../lib/review-export-png";
 import {
 	BENCHMARK_INDEX_OPTIONS,
 	buildReviewConclusionHeadline,
 	buildReviewMarkdown,
 	buildTradesCsv,
-	exportReviewSummaryPng,
 	fmtReviewMoney,
 	fmtReviewSignedMoney,
 	REVIEW_TAB_OPTIONS,
@@ -267,21 +268,17 @@ export function ReviewHeader({
 						))}
 					</div>
 
-					<input
-						aria-label="复盘开始日期"
-						type="date"
+					<DittoDateInput
+						ariaLabel="复盘开始日期"
 						max={isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : undefined}
 						value={startDate}
-						onChange={(e) => onStartDateChange(e.currentTarget.value)}
-						className={SELECT_CLASS}
+						onChange={onStartDateChange}
 					/>
-					<input
-						aria-label="复盘结束日期"
-						type="date"
+					<DittoDateInput
+						ariaLabel="复盘结束日期"
 						max={isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : undefined}
 						value={endDate}
-						onChange={(e) => onEndDateChange(e.currentTarget.value)}
-						className={SELECT_CLASS}
+						onChange={onEndDateChange}
 					/>
 				</div>
 
