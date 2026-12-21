@@ -1160,6 +1160,10 @@ export const portfolioHandlers: RequestHandler[] = [
 					cornish_fisher_var_95_rate: consolidated ? -0.0228 : -0.0258,
 					return_skewness: -0.92,
 					return_excess_kurtosis: 3.45,
+					daily_return_rates: [
+						-0.031, -0.024, -0.018, -0.014, -0.011, -0.008, -0.005, -0.003, -0.002, 0.0, 0.001, 0.002, 0.003, 0.004,
+						0.006, 0.007, 0.009, 0.011, 0.014, 0.017, 0.021, -0.006, 0.005, 0.003,
+					],
 				},
 				correlation_matrix_120d: {
 					window_days: 120,

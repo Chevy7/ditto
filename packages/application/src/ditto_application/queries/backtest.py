@@ -79,6 +79,14 @@ class RunSummary:
     frequency_issue: str | None = None
     spec_hash: str | None = None
     engine_track: Literal["track1", "track2"] | None = None
+    strategy_name: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
+    annualized_return: float | None = None
+    sharpe_ratio: float | None = None
+    max_drawdown: float | None = None
+    turnover: float | None = None
+    total_cost: float | None = None
 
 
 @dataclass(frozen=True)
@@ -98,17 +106,96 @@ class ReplayEvidenceSummary:
     missing_sections: tuple[str, ...] = ()
 
 
+def _opt_float(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if math.isfinite(value) else None
+    return None
+
+
+def _opt_str(value: object) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _extract_stats_cost(stats_map: dict[str, object]) -> float | None:
+    fees = _opt_float(stats_map.get("total_fees"))
+    if fees is None:
+        return None
+    slip = _opt_float(stats_map.get("total_slippage"))
+    return round(fees + (slip or 0.0), 4)
+
+
+def _merge_report_payload_summary(
+    payload: dict[str, object],
+    *,
+    turnover: float | None,
+    total_cost: float | None,
+    strategy_name: str | None,
+    start_date: str | None,
+    end_date: str | None,
+) -> tuple[
+    float | None,
+    float | None,
+    float | None,
+    float | None,
+    float | None,
+    str | None,
+    str | None,
+    str | None,
+]:
+    ann_ret: float | None = None
+    sharpe: float | None = None
+    max_dd: float | None = None
+    stats = payload.get("alpha_stats") or payload.get("performance")
+    if isinstance(stats, dict):
+        stats_map = cast("dict[str, object]", stats)
+        ann_ret = _opt_float(stats_map.get("annualized_return"))
+        sharpe = _opt_float(stats_map.get("sharpe_ratio"))
+        max_dd = _opt_float(stats_map.get("max_drawdown"))
+        if turnover is None:
+            turnover = _opt_float(stats_map.get("total_turnover"))
+        if total_cost is None:
+            total_cost = _extract_stats_cost(stats_map)
+    cost_obj = payload.get("cost_attribution")
+    if total_cost is None and isinstance(cost_obj, dict):
+        total_cost = _opt_float(cast("dict[str, object]", cost_obj).get("total_cost"))
+    period_obj = payload.get("period")
+    if isinstance(period_obj, dict):
+        period_map = cast("dict[str, object]", period_obj)
+        start_date = start_date or _opt_str(period_map.get("start"))
+        end_date = end_date or _opt_str(period_map.get("end"))
+    return (
+        ann_ret,
+        sharpe,
+        max_dd,
+        turnover,
+        total_cost,
+        strategy_name or _opt_str(payload.get("strategy_name")),
+        start_date or _opt_str(payload.get("start_date")),
+        end_date or _opt_str(payload.get("end_date")),
+    )
+
+
 def _extract_run_identity(
     config_json: str,
-) -> tuple[str | None, Literal["track1", "track2"] | None]:
+) -> tuple[
+    str | None,
+    Literal["track1", "track2"] | None,
+    str | None,
+    str | None,
+    str | None,
+]:
     if not config_json:
-        return None, None
+        return None, None, None, None, None
     try:
         decoded: object = orjson.loads(config_json)
     except orjson.JSONDecodeError:
-        return None, None
+        return None, None, None, None, None
     if not isinstance(decoded, dict):
-        return None, None
+        return None, None, None, None, None
     fields = cast("dict[str, object]", decoded)
     raw_hash = fields.get("v3_spec_hash") or fields.get("spec_hash")
     spec_hash = raw_hash if isinstance(raw_hash, str) and raw_hash else None
@@ -118,12 +205,23 @@ def _extract_run_identity(
         engine_track = "track1"
     elif raw_track == "track2":
         engine_track = "track2"
-    return spec_hash, engine_track
+    strategy_name = _opt_str(fields.get("strategy_name")) or _opt_str(
+        fields.get("name")
+    )
+    start_date = _opt_str(fields.get("effective_start_date")) or _opt_str(
+        fields.get("start_date")
+    )
+    end_date = _opt_str(fields.get("effective_end_date")) or _opt_str(
+        fields.get("end_date")
+    )
+    return spec_hash, engine_track, strategy_name, start_date, end_date
 
 
 def to_run_summary(record: StrategyRunRecord) -> RunSummary:
     """将 Data Record 转换为 App DTO."""
-    spec_hash, engine_track = _extract_run_identity(record.config_json)
+    spec_hash, engine_track, strategy_name, start_date, end_date = (
+        _extract_run_identity(record.config_json)
+    )
     return RunSummary(
         run_id=record.run_id,
         strategy_id=record.strategy_id,
@@ -141,6 +239,9 @@ def to_run_summary(record: StrategyRunRecord) -> RunSummary:
         config_json=record.config_json,
         spec_hash=spec_hash,
         engine_track=engine_track,
+        strategy_name=strategy_name,
+        start_date=start_date,
+        end_date=end_date,
     )
 
 
@@ -375,6 +476,61 @@ class BacktestQueryFacade:
         )
         return self._summarize(record, report, check_nav=True)
 
+    def _apply_report_summary_fields(
+        self,
+        summary: RunSummary,
+        report: StrategyArtifactRecord | None,
+        *,
+        state: Literal["available", "missing", "no_trades"],
+        frequency_issue: str | None,
+    ) -> RunSummary:
+        if report is None or state == "missing":
+            return replace(summary, report_state=state, frequency_issue=frequency_issue)
+        meta = report.metadata
+        ann_ret = _opt_float(meta.get("annualized_return"))
+        sharpe = _opt_float(meta.get("sharpe_ratio"))
+        max_dd = _opt_float(meta.get("max_drawdown"))
+        turnover = _opt_float(meta.get("total_turnover"))
+        if turnover is None:
+            turnover = _opt_float(meta.get("turnover"))
+        total_cost = _opt_float(meta.get("total_cost"))
+        start_date = summary.start_date or _opt_str(meta.get("effective_start_date"))
+        end_date = summary.end_date or _opt_str(meta.get("effective_end_date"))
+        strategy_name = summary.strategy_name
+        if ann_ret is None and sharpe is None and max_dd is None:
+            payload = self._read_report(report)
+            if isinstance(payload, dict):
+                (
+                    ann_ret,
+                    sharpe,
+                    max_dd,
+                    turnover,
+                    total_cost,
+                    strategy_name,
+                    start_date,
+                    end_date,
+                ) = _merge_report_payload_summary(
+                    payload,
+                    turnover=turnover,
+                    total_cost=total_cost,
+                    strategy_name=strategy_name,
+                    start_date=start_date,
+                    end_date=end_date,
+                )
+        return replace(
+            summary,
+            report_state=state,
+            frequency_issue=frequency_issue,
+            strategy_name=strategy_name,
+            start_date=start_date,
+            end_date=end_date,
+            annualized_return=ann_ret,
+            sharpe_ratio=sharpe,
+            max_drawdown=max_dd,
+            turnover=turnover,
+            total_cost=total_cost,
+        )
+
     def _summarize(
         self,
         record: StrategyRunRecord,
@@ -415,8 +571,11 @@ class BacktestQueryFacade:
                 self._read_nav(report)
             except AppQueryError:
                 state = "missing"
-        return replace(
-            summary, report_state=state, frequency_issue=_legacy_frequency_issue(record)
+        return self._apply_report_summary_fields(
+            summary,
+            report,
+            state=state,
+            frequency_issue=_legacy_frequency_issue(record),
         )
 
     def get_request(self, run_id: str) -> dict[str, object] | None:

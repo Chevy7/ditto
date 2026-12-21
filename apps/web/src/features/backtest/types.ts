@@ -1,14 +1,24 @@
 export interface BacktestRun {
 	readonly runId: string;
 	readonly strategyId: string;
+	readonly strategyName?: string | null;
 	readonly strategyVersion: string;
 	readonly mode: string;
+	readonly engineTrack?: "track1" | "track2" | null;
+	readonly specHash?: string | null;
 	readonly status: string;
 	readonly startedAt: string;
 	readonly completedAt: string;
+	readonly startDate?: string | null;
+	readonly endDate?: string | null;
 	readonly errorMessage: string;
 	readonly parentRunId: string;
 	readonly benchmarkReturn: number | null;
+	readonly annualizedReturn?: number | null;
+	readonly sharpeRatio?: number | null;
+	readonly maxDrawdown?: number | null;
+	readonly turnover?: number | null;
+	readonly totalCost?: number | null;
 	readonly progressPct: number;
 	readonly currentStep: string;
 	readonly completedDays: number;

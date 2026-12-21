@@ -1,19 +1,26 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { InstrumentAutocompleteOption } from "@/components/data";
 import { Button } from "@/components/ui/button";
+import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
+import { DittoIcon } from "@/components/ui/ditto-icon";
 import { useQueryClockStore } from "@/features/shell";
+import { describeApiError } from "@/lib/api-error-text";
 import { shanghaiTodayIso } from "@/lib/format-market";
-import {
-	configurePaperAutoFollow,
-	fetchActiveStrategyPortfoliosForPaper,
-	fetchPaperAccounts,
-	fetchPaperAutoFollow,
-	runPaperAutoFollow,
-} from "../api/paper-accounts";
+import { isConsolidatedManualAccountId } from "../api/manual-accounts";
+import { configurePaperAutoFollow, runPaperAutoFollow } from "../api/paper-accounts";
 import type { PortfolioComparisonIdentity } from "../api/portfolio-comparison";
 import { tradingKeys } from "../api/query-keys";
+import {
+	activeStrategyPortfoliosForPaperQueryOptions,
+	manualAccountsQueryOptions,
+	manualLedgerQueryOptions,
+	paperAccountsQueryOptions,
+	paperAutoFollowQueryOptions,
+	paperLedgerQueryOptions,
+	paperSessionsQueryOptions,
+} from "../queries/accounts-queries";
 import type { IncomingManualPlanDraft } from "../stores/manual-drafts-store";
 
 const LazyHistoryComparisonPanel = lazy(() =>
@@ -59,37 +66,24 @@ export interface UnifiedAccountsPageProps {
 const TAB_CONFIG: readonly {
 	readonly id: UnifiedAccountTab;
 	readonly label: string;
-	readonly subtitle: string;
 	readonly dotClass: string;
-	readonly activeBorderClass: string;
 }[] = [
-	{
-		id: "model",
-		label: "Model 目标组合",
-		subtitle: "策略目标权重与三账本对比",
-		dotClass: "bg-(--chart-combo-model)",
-		activeBorderClass: "border-(--chart-combo-model) bg-(--color-interaction-active-bg)",
-	},
-	{
-		id: "paper",
-		label: "Paper 模拟账户",
-		subtitle: "Wave 2 盘后机械自动跟跑与对账",
-		dotClass: "bg-(--chart-combo-paper)",
-		activeBorderClass: "border-(--chart-combo-paper) bg-(--color-interaction-active-bg)",
-	},
-	{
-		id: "manual",
-		label: "Manual 实盘账本",
-		subtitle: "不可变单事件溯源 · 1R · 标签 · 轻快照",
-		dotClass: "bg-(--chart-combo-manual)",
-		activeBorderClass: "border-(--chart-combo-manual) bg-(--color-interaction-active-bg)",
-	},
+	{ id: "model", label: "Model 目标", dotClass: "bg-(--chart-combo-model)" },
+	{ id: "paper", label: "Paper 模拟", dotClass: "bg-(--chart-combo-paper)" },
+	{ id: "manual", label: "Manual 实盘", dotClass: "bg-(--chart-combo-manual)" },
 ];
 
 const INPUT_CLASS =
-	"rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1 font-data text-xs text-(--color-foreground) focus-visible:outline-2 focus-visible:outline-(--border-focus)";
+	"h-7 rounded-(--radius-xs) border border-(--border-subtle) bg-(--surface-panel-base) px-2 font-data text-xs text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)";
 
-function PaperAutoFollowCard({
+function formatCnyFigure(raw: string | undefined): string {
+	if (!raw) return "—";
+	const parsed = Number(raw);
+	if (!Number.isFinite(parsed)) return "—";
+	return `¥${new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(parsed)}`;
+}
+
+function PaperAutoFollowStrip({
 	accountId,
 	strategyOptions,
 	asOfDate,
@@ -99,16 +93,8 @@ function PaperAutoFollowCard({
 	readonly asOfDate: string;
 }) {
 	const queryClient = useQueryClient();
-	const autoFollowQuery = useQuery({
-		queryKey: ["paper-auto-follow", accountId],
-		queryFn: () => fetchPaperAutoFollow(accountId),
-		enabled: Boolean(accountId),
-	});
-	const portfoliosQuery = useQuery({
-		queryKey: ["paper-strategy-portfolios-active"],
-		queryFn: fetchActiveStrategyPortfoliosForPaper,
-		staleTime: 60_000,
-	});
+	const autoFollowQuery = useQuery(paperAutoFollowQueryOptions(accountId));
+	const portfoliosQuery = useQuery(activeStrategyPortfoliosForPaperQueryOptions());
 	const portfolioOptions = portfoliosQuery.data ?? [];
 
 	const [strategyId, setStrategyId] = useState("");
@@ -151,7 +137,7 @@ function PaperAutoFollowCard({
 			);
 			void queryClient.invalidateQueries({ queryKey: ["paper-auto-follow", accountId] });
 		},
-		onError: (err) => setStatusNote(`配置失败：${err instanceof Error ? err.message : String(err)}`),
+		onError: (err) => setStatusNote(`配置失败：${describeApiError(err)}`),
 	});
 
 	const runMutation = useMutation({
@@ -164,7 +150,7 @@ function PaperAutoFollowCard({
 			);
 			void queryClient.invalidateQueries({ queryKey: tradingKeys.all });
 		},
-		onError: (err) => setStatusNote(`触发跟跑失败：${err instanceof Error ? err.message : String(err)}`),
+		onError: (err) => setStatusNote(`触发跟跑失败：${describeApiError(err)}`),
 	});
 
 	if (!accountId) return null;
@@ -175,12 +161,12 @@ function PaperAutoFollowCard({
 		<section
 			aria-label="Paper Wave 2 自动跟跑设置"
 			data-testid="paper-auto-follow-panel"
-			className="mx-4 mt-3 rounded-(--radius-md) border border-(--chart-combo-paper)/40 bg-(--color-surface-1) p-3 text-xs"
+			className="border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-2 text-xs"
 		>
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<div className="flex items-center gap-2">
-					<span className="inline-block h-2.5 w-2.5 rounded-full bg-(--chart-combo-paper)" aria-hidden="true" />
-					<h2 className="font-semibold text-(--color-foreground)">Wave 2 盘后机械自动跟跑（Paper）</h2>
+					<span className="inline-block size-2 rounded-full bg-(--chart-combo-paper)" aria-hidden="true" />
+					<h2 className="font-semibold text-(--text-primary)">Wave 2 盘后机械自动跟跑（Paper）</h2>
 				</div>
 				<div className="flex flex-wrap items-center gap-2">
 					<select
@@ -222,10 +208,10 @@ function PaperAutoFollowCard({
 						}}
 						className={INPUT_CLASS}
 					>
-						<option value="next_open">次日开盘价 (next_open)</option>
-						<option value="next_vwap">次日均价 (next_vwap)</option>
+						<option value="next_open">次日开盘价</option>
+						<option value="next_vwap">次日成交均价</option>
 					</select>
-					<label className="inline-flex items-center gap-1 text-(--color-foreground-secondary)">
+					<label className="inline-flex items-center gap-1 text-(--text-secondary)">
 						滑点(bps)
 						<input
 							aria-label="自动跟跑滑点"
@@ -236,23 +222,20 @@ function PaperAutoFollowCard({
 								setSlippageBps(e.currentTarget.value);
 								setDirty(true);
 							}}
-							className={`${INPUT_CLASS} w-16`}
+							className={`${INPUT_CLASS} w-14`}
 						/>
 					</label>
-					<label className="inline-flex items-center gap-1.5 text-(--color-foreground)">
-						<input
-							type="checkbox"
-							checked={enabled}
-							onChange={(e) => {
-								setEnabled(e.currentTarget.checked);
-								setDirty(true);
-							}}
-							data-testid="paper-auto-follow-toggle"
-						/>
-						开启自动跟跑
-					</label>
+					<DittoCheckbox
+						checked={enabled}
+						onCheckedChange={(next) => {
+							setEnabled(next);
+							setDirty(true);
+						}}
+						label="开启自动跟跑"
+						testId="paper-auto-follow-toggle"
+					/>
 					<Button
-						size="sm"
+						size="xs"
 						variant="secondary"
 						disabled={!strategyId || saveMutation.isPending || autoFollowQuery.isLoading}
 						onClick={() => saveMutation.mutate()}
@@ -260,7 +243,7 @@ function PaperAutoFollowCard({
 						保存绑定
 					</Button>
 					<Button
-						size="sm"
+						size="xs"
 						variant="default"
 						disabled={!savedAutoFollowEnabled || dirty || runMutation.isPending}
 						onClick={() => runMutation.mutate()}
@@ -270,7 +253,7 @@ function PaperAutoFollowCard({
 				</div>
 			</div>
 			{statusNote && (
-				<p role="status" className="mt-2 text-xs text-(--color-foreground-secondary)">
+				<p role="status" className="mt-1.5 text-xs text-(--text-secondary)">
 					{statusNote}
 				</p>
 			)}
@@ -278,10 +261,6 @@ function PaperAutoFollowCard({
 	);
 }
 
-/**
- * Unified three-account workspace (/portfolio/accounts):
- * Zero-refresh Model (mineral blue) / Paper (slate purple) / Manual (warm amber) switcher.
- */
 function readUrlComparisonIdentity(): PortfolioComparisonIdentity | undefined {
 	if (typeof window === "undefined") return undefined;
 	const params = new URLSearchParams(window.location.search);
@@ -335,6 +314,7 @@ export function UnifiedAccountsPage({
 	onConsumeIncomingDraft,
 }: UnifiedAccountsPageProps = {}) {
 	const [internalTab, setInternalTab] = useState<UnifiedAccountTab>(activeTab ?? "manual");
+	const [userSelectedTab, setUserSelectedTab] = useState(Boolean(activeTab));
 	const [selectedManualAccountId, setSelectedManualAccountId] = useState<string | undefined>(
 		(activeTab ?? "manual") === "manual" ? initialAccountId : undefined,
 	);
@@ -342,6 +322,7 @@ export function UnifiedAccountsPage({
 		activeTab === "paper" ? initialAccountId : undefined,
 	);
 	const [selectedPaperSessionId, setSelectedPaperSessionId] = useState<string | undefined>(initialSessionId);
+	const autoLandedRef = useRef(false);
 
 	useEffect(() => {
 		if ((activeTab ?? internalTab) === "manual" && initialAccountId !== undefined) {
@@ -358,28 +339,95 @@ export function UnifiedAccountsPage({
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const effectiveAsOf = clockMode === "historical" && clockAsOfDate ? clockAsOfDate : shanghaiTodayIso();
 
-	const paperAccountsQuery = useQuery({
-		queryKey: tradingKeys.paperAccounts(),
-		queryFn: fetchPaperAccounts,
-	});
+	const manualAccountsQuery = useQuery(manualAccountsQueryOptions());
+	const paperAccountsQuery = useQuery(paperAccountsQueryOptions());
+
+	const realManualAccounts = useMemo(
+		() => (manualAccountsQuery.data ?? []).filter((a) => !isConsolidatedManualAccountId(a.account_id)),
+		[manualAccountsQuery.data],
+	);
+	const paperAccounts = paperAccountsQuery.data ?? [];
+
+	// Auto-land on first non-empty account when URL didn't explicitly pin ?tab=
+	useEffect(() => {
+		if (autoLandedRef.current || activeTab !== undefined || userSelectedTab) return;
+		if (manualAccountsQuery.isLoading || paperAccountsQuery.isLoading) return;
+		autoLandedRef.current = true;
+		if (realManualAccounts.length > 0) {
+			setInternalTab("manual");
+			if (!selectedManualAccountId) setSelectedManualAccountId(realManualAccounts[0]!.account_id);
+		} else if (paperAccounts.length > 0) {
+			setInternalTab("paper");
+			if (!selectedPaperAccountId) setSelectedPaperAccountId(paperAccounts[0]!.account_id);
+		}
+	}, [
+		activeTab,
+		manualAccountsQuery.isLoading,
+		paperAccounts,
+		paperAccountsQuery.isLoading,
+		realManualAccounts,
+		selectedManualAccountId,
+		selectedPaperAccountId,
+		userSelectedTab,
+	]);
 
 	const currentTab = activeTab ?? internalTab;
+	const activePaperId = selectedPaperAccountId || paperAccounts[0]?.account_id || "";
+	const paperSessionsQuery = useQuery(paperSessionsQueryOptions(currentTab === "paper" ? activePaperId : ""));
+
+	// Auto-select latest session when landing on a paper account without explicit session_id
+	useEffect(() => {
+		if (currentTab !== "paper" || !activePaperId || selectedPaperSessionId) return;
+		const firstSession = paperSessionsQuery.data?.[0];
+		if (firstSession) setSelectedPaperSessionId(firstSession.session_id);
+	}, [activePaperId, currentTab, paperSessionsQuery.data, selectedPaperSessionId]);
+
+	const activeManualId = selectedManualAccountId ?? realManualAccounts[0]?.account_id ?? "";
+	const manualSummaryLedger = useQuery(
+		manualLedgerQueryOptions(
+			currentTab === "manual" ? activeManualId : "",
+			effectiveAsOf,
+			isConsolidatedManualAccountId(activeManualId),
+		),
+	);
+	const paperSummaryLedger = useQuery(
+		paperLedgerQueryOptions(currentTab === "paper" ? activePaperId : "", effectiveAsOf),
+	);
+
+	const headerEquity =
+		currentTab === "manual"
+			? formatCnyFigure(manualSummaryLedger.data?.snapshot.total_value)
+			: currentTab === "paper"
+				? formatCnyFigure(paperSummaryLedger.data?.snapshot.total_value)
+				: `${realManualAccounts.length + paperAccounts.length} 账户`;
+
+	const headerSubtext =
+		currentTab === "manual"
+			? manualSummaryLedger.data
+				? `${manualSummaryLedger.data.account.name} · 可用现金 ${formatCnyFigure(manualSummaryLedger.data.snapshot.cash.available)}`
+				: `已建 ${realManualAccounts.length} 个实盘账本`
+			: currentTab === "paper"
+				? paperSummaryLedger.data
+					? `${paperSummaryLedger.data.account.name} · 可用现金 ${formatCnyFigure(paperSummaryLedger.data.snapshot.cash.available)}`
+					: `已建 ${paperAccounts.length} 个模拟账户`
+				: "三账户 TWR 归一与目标权重漂移对比";
+
 	const handleTabSelect = (next: UnifiedAccountTab) => {
+		setUserSelectedTab(true);
 		setInternalTab(next);
 		onTabChange?.(next);
 	};
 
-	const activePaperId = selectedPaperAccountId || paperAccountsQuery.data?.[0]?.account_id || "";
 	const exactComparisonIdentity = readUrlComparisonIdentity();
 
 	return (
-		<div data-testid="unified-accounts-page" className="grid gap-(--density-gutter) p-(--density-panel-padding)">
+		<div data-testid="unified-accounts-page" className="flex h-full min-h-0 flex-col bg-(--surface-panel-base)">
 			{returnToReview && (
 				<div
 					data-testid="accounts-return-to-review-banner"
-					className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-sm) border border-(--brand-accent)/50 bg-(--color-surface-strip) px-3 py-2 text-xs"
+					className="flex flex-wrap items-center justify-between gap-2 border-b border-(--brand-accent)/40 bg-(--surface-canvas) px-4 py-1.5 text-xs"
 				>
-					<span className="text-(--color-foreground-secondary)">
+					<span className="text-(--text-secondary)">
 						核账跳转来源：深度复盘（{returnToReview.startDate ?? "默认区间"} ~ {returnToReview.endDate ?? "最新"}）
 					</span>
 					<Link
@@ -391,24 +439,34 @@ export function UnifiedAccountsPage({
 							end_date: returnToReview.endDate,
 							plan_id: returnToReview.planId,
 						}}
-						className="font-medium text-(--color-accent) underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+						className="inline-flex items-center gap-1 font-medium text-(--brand-accent) underline underline-offset-2"
 					>
-						← 返回复盘驾驶舱（恢复原账户与周期）
+						<DittoIcon name="arrow-left" size={12} />
+						返回复盘驾驶舱
 					</Link>
 				</div>
 			)}
+
 			<header
 				data-info-level="l1"
 				data-info-unit="portfolio-accounts-header"
-				className="hairline-band flex flex-wrap items-center justify-between gap-3 pb-3"
+				className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-(--border-subtle) px-4 py-2.5"
 			>
-				<div>
-					<h1 className="text-lg font-semibold text-(--color-foreground)">三账户统一工作台 · Model / Paper / Manual</h1>
-					<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
-						零刷新切换策略目标（Model）、模拟跟跑（Paper）与手工实盘（Manual）三类账本。
-					</p>
+				<div className="flex flex-wrap items-baseline gap-4">
+					<div>
+						<h1 className="text-xs font-medium text-(--text-secondary)">三账户账本 · 权益与流水</h1>
+						<p className="ditto-figure mt-0.5 text-(--text-primary)" data-testid="accounts-hero-equity">
+							{headerEquity}
+						</p>
+					</div>
+					<span className="text-xs text-(--text-secondary)">{headerSubtext}</span>
 				</div>
-				<div role="tablist" aria-label="三账户切换" className="flex flex-wrap items-center gap-2">
+
+				<div
+					role="tablist"
+					aria-label="三账户切换"
+					className="inline-flex items-center rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-0.5"
+				>
 					{TAB_CONFIG.map((tab) => {
 						const selected = currentTab === tab.id;
 						return (
@@ -419,31 +477,22 @@ export function UnifiedAccountsPage({
 								aria-selected={selected}
 								data-testid={`accounts-tab-${tab.id}`}
 								onClick={() => handleTabSelect(tab.id)}
-								className={`flex items-center gap-2 rounded-(--radius-sm) border px-3 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
+								className={`inline-flex h-7 items-center gap-1.5 rounded-(--radius-2) px-3 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
 									selected
-										? `${tab.activeBorderClass} text-(--color-foreground)`
-										: "border-(--color-border-subtle) bg-(--color-surface-1) text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg)"
+										? "bg-(--surface-panel-base) text-(--text-primary) shadow-2xs"
+										: "text-(--text-secondary) hover:text-(--text-primary)"
 								}`}
 							>
-								<span className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${tab.dotClass}`} aria-hidden="true" />
-								<span>
-									<span className="block text-xs font-semibold">{tab.label}</span>
-									<span className="block text-xs text-(--color-foreground-secondary)">{tab.subtitle}</span>
-								</span>
+								<span className={`inline-block size-2 shrink-0 rounded-full ${tab.dotClass}`} aria-hidden="true" />
+								<span>{tab.label}</span>
 							</button>
 						);
 					})}
 				</div>
 			</header>
 
-			<div role="tabpanel" aria-label={`${currentTab} 账户面板`}>
-				<Suspense
-					fallback={
-						<div className="rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) p-4 text-center text-xs text-(--text-secondary)">
-							正在加载账户工作区…
-						</div>
-					}
-				>
+			<div role="tabpanel" aria-label={`${currentTab} 账户面板`} className="min-h-0 flex-1 overflow-y-auto">
+				<Suspense fallback={<div className="p-6 text-center text-xs text-(--text-secondary)">正在加载账户工作区…</div>}>
 					{currentTab === "model" &&
 						(exactComparisonIdentity ? (
 							<LazyPortfolioComparisonWorkspace identity={exactComparisonIdentity} />
@@ -451,8 +500,8 @@ export function UnifiedAccountsPage({
 							<LazyHistoryComparisonPanel />
 						))}
 					{currentTab === "paper" && (
-						<div className="space-y-3">
-							<PaperAutoFollowCard
+						<div className="flex h-full min-h-0 flex-col">
+							<PaperAutoFollowStrip
 								key={activePaperId || "paper-none"}
 								accountId={activePaperId}
 								strategyOptions={strategyOptions}

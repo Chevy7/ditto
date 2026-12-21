@@ -1,0 +1,173 @@
+import { useQueries } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { MacroMiniChart } from "@/components/data";
+import { Button } from "@/components/ui/button";
+import { DittoIcon } from "@/components/ui/ditto-icon";
+import { fetchBacktestNav } from "../api/backtests";
+import { backtestKeys } from "../hooks";
+import { runColor, runLineStyle } from "../lib/multi-run-mapping";
+import { backtestDisplayTitle, backtestShortId } from "../lib/run-display";
+import type { BacktestRun } from "../types";
+
+export interface BacktestInlineCompareProps {
+	readonly runs: readonly BacktestRun[];
+	readonly pinnedDate: string | null;
+	readonly onPinnedDateChange: (date: string | null) => void;
+	readonly directCompareHref: string | null;
+}
+
+export function BacktestInlineCompare({
+	runs,
+	pinnedDate,
+	onPinnedDateChange,
+	directCompareHref,
+}: BacktestInlineCompareProps) {
+	const navQueries = useQueries({
+		queries: runs.map((run) => ({
+			queryKey: backtestKeys.nav(run.runId),
+			queryFn: () => fetchBacktestNav(run.runId),
+			retry: false,
+			staleTime: 60_000,
+		})),
+	});
+
+	const aligned = useMemo(() => {
+		const seriesMaps = runs.map((run, idx) => {
+			const pts = navQueries[idx]?.data ?? [];
+			const baseNav = pts.find((p) => Number.isFinite(p.nav) && p.nav > 0)?.nav ?? null;
+			const map = new Map<string, number>();
+			if (baseNav) {
+				for (const pt of pts) {
+					map.set(pt.tradeDate, pt.nav / baseNav);
+				}
+			}
+			return { run, map, idx };
+		});
+
+		const dateSet = new Set<string>();
+		for (const item of seriesMaps) {
+			for (const d of item.map.keys()) dateSet.add(d);
+		}
+		const dates = [...dateSet].sort();
+
+		const series = seriesMaps.map(({ run, map, idx }) => ({
+			id: run.runId,
+			label: `${backtestDisplayTitle(run)} (${backtestShortId(run.runId)})`,
+			values: dates.map((d) => map.get(d) ?? null),
+			color: runColor(idx),
+			lineStyle: runLineStyle(idx),
+		}));
+
+		return { dates, series };
+	}, [navQueries, runs]);
+
+	const activeDate = pinnedDate && aligned.dates.includes(pinnedDate) ? pinnedDate : (aligned.dates.at(-1) ?? null);
+	const anchorDelta = useMemo(() => {
+		if (!activeDate || aligned.series.length < 2) return null;
+		const idx = aligned.dates.indexOf(activeDate);
+		if (idx < 0) return null;
+		const baseVal = aligned.series[0]?.values[idx] ?? null;
+		const varVal = aligned.series[1]?.values[idx] ?? null;
+		if (baseVal === null || varVal === null) return null;
+		return {
+			basePct: (baseVal - 1) * 100,
+			varPct: (varVal - 1) * 100,
+			excessPp: (varVal - baseVal) * 100,
+		};
+	}, [activeDate, aligned.dates, aligned.series]);
+
+	const isLoading = navQueries.some((q) => q.isLoading);
+
+	if (runs.length < 2) return null;
+
+	const sampleDates =
+		aligned.dates.length <= 5
+			? aligned.dates
+			: [
+					aligned.dates[Math.floor(aligned.dates.length * 0.25)]!,
+					aligned.dates[Math.floor(aligned.dates.length * 0.5)]!,
+					aligned.dates[Math.floor(aligned.dates.length * 0.75)]!,
+					aligned.dates.at(-1)!,
+				];
+
+	return (
+		<section
+			aria-label="原地净值对比"
+			data-testid="backtest-inline-compare"
+			className="space-y-2.5 border-t border-(--border-subtle) pt-3"
+		>
+			<div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+				<div className="flex flex-wrap items-center gap-2">
+					<h2 className="font-semibold text-(--text-primary)">
+						原地归一净值对比（{runs.length} 条运行 · 首点 = 1.00）
+					</h2>
+					{anchorDelta && activeDate && (
+						<span data-testid="backtest-inline-anchor-delta" className="font-data tabular-nums text-(--text-secondary)">
+							<DittoIcon name="pin" size={12} className="mr-1 inline-block text-(--brand-accent)" />
+							{activeDate}：基线 {anchorDelta.basePct >= 0 ? "+" : "−"}
+							{Math.abs(anchorDelta.basePct).toFixed(2)}% · 变体 {anchorDelta.varPct >= 0 ? "+" : "−"}
+							{Math.abs(anchorDelta.varPct).toFixed(2)}% · Δ{" "}
+							<strong className={anchorDelta.excessPp >= 0 ? "text-(--market-up-fg)" : "text-(--market-down-fg)"}>
+								{anchorDelta.excessPp >= 0 ? "+" : "−"}
+								{Math.abs(anchorDelta.excessPp).toFixed(2)} pp
+							</strong>
+						</span>
+					)}
+				</div>
+				<div className="flex items-center gap-1.5">
+					{pinnedDate && (
+						<Button size="xs" variant="ghost" onClick={() => onPinnedDateChange(null)}>
+							清除锚点
+						</Button>
+					)}
+					{directCompareHref && (
+						<a
+							href={directCompareHref}
+							className="inline-flex items-center gap-1 text-xs font-medium text-(--brand-accent) hover:underline"
+						>
+							进入全屏对比台
+							<DittoIcon name="arrow-right" size={12} />
+						</a>
+					)}
+				</div>
+			</div>
+
+			{isLoading ? (
+				<p className="text-xs text-(--text-tertiary)">正在加载所选运行的净值序列…</p>
+			) : aligned.dates.length === 0 ? (
+				<p className="text-xs text-(--text-secondary)">所选运行尚无已落盘净值序列，完成后自动呈现对比曲线。</p>
+			) : (
+				<>
+					<MacroMiniChart
+						title="多运行归一净值叠加（首点 = 1.00）"
+						ariaLabel="已选回测运行的原地归一净值对比曲线"
+						dates={aligned.dates}
+						height={176}
+						series={aligned.series}
+					/>
+					<div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+						<span className="text-(--text-tertiary)">钉住分歧锚点日：</span>
+						{sampleDates.map((date) => {
+							const active = pinnedDate === date;
+							return (
+								<button
+									key={date}
+									type="button"
+									aria-pressed={active}
+									onClick={() => onPinnedDateChange(active ? null : date)}
+									className={`rounded-(--radius-xs) border px-1.5 py-0.5 font-data tabular-nums transition-colors ${
+										active
+											? "border-(--brand-accent) bg-(--brand-accent-subtle) text-(--brand-accent)"
+											: "border-(--border-subtle) text-(--text-secondary) hover:border-(--border-strong)"
+									}`}
+								>
+									{date}
+								</button>
+							);
+						})}
+					</div>
+				</>
+			)}
+		</section>
+	);
+}

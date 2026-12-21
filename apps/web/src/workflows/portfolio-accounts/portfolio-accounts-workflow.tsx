@@ -37,7 +37,7 @@ async function fetchFullPinyinCatalog(): Promise<readonly InstrumentCatalog["ite
 }
 
 export function PortfolioAccountsWorkflow({
-	tab = "manual",
+	tab,
 	onTabChange,
 	accountId,
 	sessionId,

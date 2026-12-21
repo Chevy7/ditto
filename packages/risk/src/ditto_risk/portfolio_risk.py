@@ -128,6 +128,7 @@ class PortfolioTailRiskSummary:
     cornish_fisher_var_95_pct: float | None = None
     return_skewness: float | None = None
     return_excess_kurtosis: float | None = None
+    daily_return_rates: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -403,6 +404,7 @@ def compute_portfolio_tail_risk(
         cornish_fisher_var_95_pct=cf_var_95,
         return_skewness=skew,
         return_excess_kurtosis=excess_kurt,
+        daily_return_rates=tuple(round(r, 6) for r in series),
     )
 
 

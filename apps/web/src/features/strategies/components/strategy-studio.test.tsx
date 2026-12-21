@@ -239,7 +239,7 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 
 		const { unmount } = renderWithQuery(<StrategyListPage />);
 		await waitFor(() => expect(screen.getByText("活跃实盘策略")).toBeInTheDocument());
-		fireEvent.click(screen.getByRole("button", { name: "已激活 Active" }));
+		fireEvent.click(screen.getByRole("button", { name: "已激活" }));
 		fireEvent.click(screen.getByRole("button", { name: "全部" }));
 		fireEvent.click(screen.getAllByRole("button", { name: "克隆" })[0]!);
 		await waitFor(() => expect(cloneListSpy).toHaveBeenCalledTimes(1));

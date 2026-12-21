@@ -53,12 +53,12 @@ describe("useBacktestRuns catalog polling", () => {
 			),
 		);
 		render(<BacktestListPage />, { wrapper });
-		expect((await screen.findAllByText("64%")).length).toBeGreaterThan(0);
+		expect((await screen.findAllByText(/64%/)).length).toBeGreaterThan(0);
 
 		served = runDto("completed", 100);
 		// 不触发任何手动刷新：轮询把真实完成状态带进目录
-		await waitFor(() => expect(screen.getAllByText("100%").length).toBeGreaterThan(0), { timeout: 4500 });
-		expect(screen.getByRole("complementary", { name: "回测运行详情" })).toHaveTextContent("completed");
+		await waitFor(() => expect(screen.getAllByText(/100%/).length).toBeGreaterThan(0), { timeout: 4500 });
+		expect(screen.getByRole("complementary", { name: "回测运行详情" })).toHaveTextContent("已完成");
 	});
 
 	it("stops polling once every run has settled", async () => {
@@ -73,7 +73,7 @@ describe("useBacktestRuns catalog polling", () => {
 			),
 		);
 		render(<BacktestListPage />, { wrapper });
-		await screen.findAllByText("100%");
+		await screen.findAllByText(/100%/);
 		expect(fetches).toBe(1);
 	});
 });

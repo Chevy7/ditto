@@ -71,7 +71,7 @@ describe("BacktestListPage", () => {
 
 		expect(await screen.findByRole("button", { name: "选择回测 bt-live-002" })).toBeInTheDocument();
 		expect(screen.getByRole("complementary", { name: "回测运行详情" })).toHaveTextContent("64%");
-		expect(screen.getByRole("complementary", { name: "回测运行详情" })).toHaveTextContent("running");
+		expect(screen.getByRole("complementary", { name: "回测运行详情" })).toHaveTextContent("运行中");
 		expect(screen.queryByText("LIVE")).not.toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "打开回测结果" })).toHaveAttribute(
 			"href",
@@ -165,7 +165,7 @@ describe("BacktestListPage", () => {
 
 		// 第 9 个在容量处禁用，title 给出原因（可见计数芯片之外的无障碍补充）
 		const ninth = screen.getByRole("checkbox", { name: "加入对比 bt-live-009" });
-		expect(ninth).toBeDisabled();
+		expect(ninth).toHaveAttribute("aria-disabled", "true");
 		expect(ninth).toHaveAttribute("title", expect.stringContaining("8 个 run 上限"));
 
 		// 目录刷新/截断不能删除来自详情或其他页的选择。
@@ -177,12 +177,12 @@ describe("BacktestListPage", () => {
 			expect(screen.queryByRole("checkbox", { name: "加入对比 bt-live-003" })).not.toBeInTheDocument(),
 		);
 		expect(screen.getByTestId("compare-selection-count")).toHaveTextContent("8/8");
-		expect(ninth).toBeDisabled();
+		expect(ninth).toHaveAttribute("aria-disabled", "true");
 		await user.click(screen.getByRole("button", { name: "回测对比" }));
 		await user.click(screen.getByRole("button", { name: "移出对比 bt-live-003" }));
 		await user.keyboard("{Escape}");
 		expect(screen.getByTestId("compare-selection-count")).toHaveTextContent("7/8");
-		expect(ninth).toBeEnabled();
+		expect(ninth).not.toHaveAttribute("aria-disabled", "true");
 		await user.click(ninth);
 		expect(screen.getByTestId("compare-selection-count")).toHaveTextContent("8/8");
 	});
