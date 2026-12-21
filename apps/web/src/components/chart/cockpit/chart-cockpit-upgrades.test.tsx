@@ -9,6 +9,7 @@ import type {
 import { describe, expect, it, vi } from "vitest";
 import { toCandleSeriesData } from "./chart-data";
 import { DrawingToolsOverlay, formatRulerSummary } from "./drawing-tools-overlay";
+import { computeLimitProximityLines, computePinnedAnchorDelta, readPersistedDrawings } from "./quant-canvas-utils";
 import { computeVolumeProfileBars, VolumeProfileOverlay } from "./volume-profile-overlay";
 
 function createCanvasTarget(width = 900, height = 360) {
@@ -150,5 +151,35 @@ describe("Batch A2B ChartCockpit & LWC Primitives Upgrades", () => {
 		expect(texts.some((t) => t.includes("阻力位 108.00"))).toBe(true);
 		expect(texts.some((t) => t.includes("+5.00 (+5.00%) · 10根"))).toBe(true);
 		expect(ctx.arc).toHaveBeenCalledTimes(2);
+	});
+
+	it("handles malformed persisted drawings, missing limit prices, and intraday time-visible anchor delta formatting", () => {
+		window.localStorage.setItem("bad-json-key", "{not-json");
+		expect(readPersistedDrawings("bad-json-key")).toEqual([]);
+		window.localStorage.setItem("unknown-kind-key", JSON.stringify([{ id: "u1", kind: "unknown" }]));
+		expect(readPersistedDrawings("unknown-kind-key")).toEqual([]);
+		window.localStorage.removeItem("bad-json-key");
+		window.localStorage.removeItem("unknown-kind-key");
+
+		expect(computeLimitProximityLines({ lastClose: null, prevClose: 10 })).toEqual([]);
+
+		const t1 = Date.UTC(2026, 5, 5, 1, 30) / 1000;
+		const t2 = Date.UTC(2026, 5, 5, 5, 15) / 1000;
+		const delta = computePinnedAnchorDelta({
+			pinnedTime: t1,
+			targetTime: t2,
+			primarySeries: {
+				id: "ohlc",
+				bars: [
+					{ time: t1, open: 10, high: 11, low: 9.5, close: 10, volume: 100 },
+					{ time: t2, open: 10, high: 11.5, low: 10, close: 11, volume: 120 },
+				],
+			},
+			comparisonSeries: undefined,
+			timeVisible: true,
+		});
+		expect(delta?.fromLabel).toBe("06-05 09:30");
+		expect(delta?.toLabel).toBe("06-05 13:15");
+		expect(delta?.primaryReturnPct).toBeCloseTo(10, 2);
 	});
 });

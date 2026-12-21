@@ -440,6 +440,8 @@ describe("InstrumentChartView", () => {
 		expect(screen.getByTestId("multi-sync-range")).toHaveAttribute("aria-pressed", "true");
 		await user.click(screen.getByTestId("multi-sync-symbol"));
 		expect(screen.getByTestId("multi-sync-symbol")).toHaveAttribute("aria-pressed", "true");
+		await user.selectOptions(screen.getByTestId("chart-benchmark-select"), "zz1000");
+		expect(await screen.findByTestId("chart-benchmark-status")).toHaveTextContent("未在主表就绪");
 		await user.selectOptions(screen.getByTestId("chart-benchmark-select"), "none");
 		expect(screen.getByTestId("instrument-multi-bench-empty")).toBeInTheDocument();
 	});

@@ -1118,7 +1118,7 @@ export function InstrumentChartView({
 								ref={drillBannerRef}
 								data-state="drill-focus"
 								data-testid={`drill-focus-${id}`}
-								className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-(--color-border-subtle) bg-(--color-interaction-hover-subtle-bg) px-3 py-1.5 text-xs leading-5"
+								className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-(--color-border-subtle) bg-(--color-interaction-hover-subtle-bg) px-3 py-2.5 text-xs leading-5"
 							>
 								<span className="font-medium text-(--color-foreground)">回测买卖点下钻</span>
 								<span className="font-data text-(--color-foreground-secondary)">

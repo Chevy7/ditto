@@ -90,6 +90,8 @@ const chartStub = {
 			}),
 			attachPrimitive: seriesAttachPrimitive,
 			detachPrimitive: seriesDetachPrimitive,
+			priceToCoordinate: vi.fn((price: number) => 200 - price),
+			coordinateToPrice: vi.fn((y: number) => 200 - y),
 			remove: vi.fn(),
 		};
 	}),
@@ -1585,7 +1587,7 @@ describe("ChartCockpit 导出", () => {
 		window.localStorage.removeItem(keyB);
 	});
 
-	it("terminates trial-level drag on window mouseup even when released outside hostRef", () => {
+	it("drags entry/stop trial handles across host and window listeners and terminates cleanly on mouseup/mouseleave", () => {
 		const onTrialLevelChange = vi.fn();
 		const t1 = Date.UTC(2026, 9, 13) / 1000;
 		const bars = [{ time: t1, open: 100, high: 105, low: 95, close: 102, volume: 1000 }];
@@ -1599,13 +1601,26 @@ describe("ChartCockpit 导出", () => {
 				identity={{ dataSourceName: "daily", period: "daily" }}
 			/>,
 		);
-		const entryBtn = screen.queryByTestId("chart-trial-drag-entry-trial-drag-window");
-		if (entryBtn) {
-			fireEvent.mouseDown(entryBtn);
-			fireEvent.mouseUp(window);
-			const host = screen.getByRole("img", { name: "拖拽试算止损测试" });
-			fireEvent.mouseMove(host, { clientY: 50 });
-			expect(onTrialLevelChange).not.toHaveBeenCalled();
-		}
+		const entryBtn = screen.getByTestId("chart-trial-drag-entry-trial-drag-window");
+		const stopBtn = screen.getByTestId("chart-trial-drag-stop-trial-drag-window");
+		const host = screen.getByRole("img", { name: "拖拽试算止损测试" });
+
+		// Drag entry via window mousemove + host mousemove, then release on window mouseup
+		fireEvent.mouseDown(entryBtn);
+		fireEvent.mouseMove(window, { clientY: 90 });
+		fireEvent.mouseMove(host, { clientY: 92 });
+		expect(onTrialLevelChange).toHaveBeenCalledWith("entry", expect.any(Number));
+		onTrialLevelChange.mockClear();
+		fireEvent.mouseUp(window);
+		fireEvent.mouseMove(host, { clientY: 50 });
+		expect(onTrialLevelChange).not.toHaveBeenCalled();
+
+		// Drag stop and release via host mouseUp + mouseLeave
+		fireEvent.mouseDown(stopBtn);
+		fireEvent.mouseUp(host);
+		fireEvent.mouseDown(stopBtn);
+		fireEvent.mouseLeave(host);
+		fireEvent.mouseMove(host, { clientY: 60 });
+		expect(onTrialLevelChange).not.toHaveBeenCalled();
 	});
 });
