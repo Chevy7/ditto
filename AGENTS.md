@@ -8,6 +8,7 @@ Ditto 是面向个人全栈量化投资者的本地优先 A 股与 ETF 量化决
 
 - 涉及跨包、公共 API、DI 或目录归属：读 [架构快速参考](docs/architecture/agent-context-pack.md)；新增概念、设计表/字段/接口或调整抽象时读 [边界标准](docs/architecture/boundaries-and-abstraction-standards.md) 与 [全栈命名、Schema、API 与深模块规范](docs/architecture/naming-schema-and-api-standards.md)。
 - 涉及 HTTP DTO、OpenAPI 或 Web transport：读 [契约指南](contracts/AGENTS.md) 与 [兼容性](contracts/openapi/README.md)，按需加载 `ditto-contract-pipeline` 技能。
+- 涉及日志、关联 ID、运行指标、健康探针或异常脱敏：读 [可观测性规范](docs/architecture/observability-standards.md)。
 - 涉及 Bug、行为变化或验证安排：读 [测试指南](docs/engineering/testing.md)。
 - 涉及宿主 hooks、scope 或共享写入：读 [Harness 说明](docs/engineering/agent-harness.md)。
 - 涉及实现交付、PR/CR 审查与修复、通用 skill 适配或跨会话接手：读 [交付约定](docs/engineering/development-workflow.md)。

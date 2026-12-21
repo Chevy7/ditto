@@ -17,6 +17,7 @@
 | [agent-context-pack.md](agent-context-pack.md) | Active | Agent 快速参考：依赖拓扑、目录放置规则、测试归属与核心边界 |
 | [boundaries-and-abstraction-standards.md](boundaries-and-abstraction-standards.md) | Active | 能力平面职责、模块化、命名后缀、Port 归属与抽象层级一致性标准 |
 | [naming-schema-and-api-standards.md](naming-schema-and-api-standards.md) | Active | 全栈表与字段命名、物理量纲后缀（AIP-140）、SQLite `STRICT`、OpenAPI `/api/v1` 契约与前后端深模块规范 |
+| [observability-standards.md](observability-standards.md) | Active | 本地优先三层内聚可观测规范：宽事件 JSONL 日志、SQLite/内存领域健康指标、跨边界关联 ID 与凭证脱敏红线 |
 | [capability-maturity.md](capability-maturity.md) | Active | 能力成熟度分级与 API 路由成熟度清单（由 `test_api_maturity_manifest_unit.py` 机器校验） |
 | [public-api.md](public-api.md) | Active | 12 个逻辑根包公共 API 暴露面清单（由 `test_root_public_api_unit.py` 机器校验） |
 

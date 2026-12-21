@@ -19,4 +19,4 @@
 
 - `uv run --no-sync pytest packages/platform/tests`
 - `task arch-check`
-- [架构快速参考](../../docs/architecture/agent-context-pack.md) · [边界标准](../../docs/architecture/boundaries-and-abstraction-standards.md)
+- [架构快速参考](../../docs/architecture/agent-context-pack.md) · [边界标准](../../docs/architecture/boundaries-and-abstraction-standards.md) · [可观测性规范](../../docs/architecture/observability-standards.md)

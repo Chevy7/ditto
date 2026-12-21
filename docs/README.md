@@ -29,7 +29,7 @@
 - **跨栈 OpenAPI 契约**：[`contracts/AGENTS.md`](../contracts/AGENTS.md) · [`contracts/openapi/README.md`](../contracts/openapi/README.md)
 
 ### 架构与决策
-- [架构规范索引](architecture/README.md) · [Agent 快速参考](architecture/agent-context-pack.md) · [分层与抽象标准](architecture/boundaries-and-abstraction-standards.md) · [全栈命名、Schema、API 与深模块规范](architecture/naming-schema-and-api-standards.md)
+- [架构规范索引](architecture/README.md) · [Agent 快速参考](architecture/agent-context-pack.md) · [分层与抽象标准](architecture/boundaries-and-abstraction-standards.md) · [全栈命名、Schema、API 与深模块规范](architecture/naming-schema-and-api-standards.md) · [可观测性规范](architecture/observability-standards.md)
 - [能力成熟度分级](architecture/capability-maturity.md) · [根包公共 API 清单](architecture/public-api.md)
 - [架构决策记录索引 (ADR 0000–0024)](adr/README.md)
 

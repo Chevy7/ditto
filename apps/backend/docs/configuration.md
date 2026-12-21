@@ -82,8 +82,8 @@ config/
   - `HTTP_TIMEOUT` / `RETRY_MAX_ATTEMPTS`：默认 `30.0s` / `3` 次；
   - `RATE_LIMIT_PROFILE`：`free`、`paid`（兼容别名 `premium`）或 `conservative`，非法值初始化即 fail-closed。
 - **`observability.env`**：
-  - `LOG_LEVEL`（生产默认 `WARNING` / 开发 `DEBUG`）、`LOG_FORMAT`（生产 `json` 输出 JSONL / 开发 `console`）；
-  - `TRACING_EXPORTER=none`、`METRICS_EXPORTER=none`（独立 OTLP/Grafana 栈已按 ADR 0022 下线，统一收敛至进程内观测与 `/system` API）。
+  - `LOG_LEVEL`（生产与开发配置默认 `INFO`、测试默认 `WARNING`）、`LOG_FORMAT`（生产 `json` 输出 JSONL / 开发 `console`）；
+  - `TRACING_EXPORTER=none`、`METRICS_EXPORTER=none`（独立 OTLP/Grafana 栈已按 ADR 0022 下线，统一收敛至进程内结构化宽事件日志、跨边界关联 ID 与 `/system` 领域健康快照；详见 [可观测性规范](../../../docs/architecture/observability-standards.md)）。
 
 ---
 

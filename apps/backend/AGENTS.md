@@ -15,4 +15,4 @@ HTTP API、CLI、嵌入式调度 Jobs 与 DI composition root。常规入口依�
 
 - `uv run --no-sync pytest apps/backend/tests`
 - `task arch-check`
-- [配置指南](docs/configuration.md) · [架构快速参考](../../docs/architecture/agent-context-pack.md)
+- [配置指南](docs/configuration.md) · [架构快速参考](../../docs/architecture/agent-context-pack.md) · [可观测性规范](../../docs/architecture/observability-standards.md)
