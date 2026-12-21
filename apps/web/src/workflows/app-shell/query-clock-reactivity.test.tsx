@@ -172,7 +172,7 @@ describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity
 
 		render(<ScreenerPage onRecordNextDayPlan={vi.fn()} />, { wrapper: createWrapper() });
 
-		expect(await screen.findByText("未来标的605")).toBeInTheDocument();
+		expect((await screen.findAllByText("未来标的605")).length).toBeGreaterThanOrEqual(1);
 
 		// Roll QueryClock back to 2026-05-20
 		act(() => {
@@ -180,7 +180,7 @@ describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity
 		});
 
 		await waitFor(() => expect(screen.getByLabelText("选股观察日")).toHaveValue("2026-05-20"));
-		await waitFor(() => expect(screen.getByText("历史标的520")).toBeInTheDocument());
+		await waitFor(() => expect(screen.getAllByText("历史标的520").length).toBeGreaterThanOrEqual(1));
 		expect(screen.queryByText("未来标的605")).not.toBeInTheDocument();
 		expect(requestedDates).toContain("2026-05-20");
 

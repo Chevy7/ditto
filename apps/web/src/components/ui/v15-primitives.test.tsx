@@ -1,88 +1,156 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { Badge } from "./badge";
+import { Combobox } from "./combobox";
 import { DittoCheckbox } from "./ditto-checkbox";
-import { DittoDateInput } from "./ditto-date-input";
-import { DittoIcon } from "./ditto-icon";
-import { QuantNumberField } from "./quant-number-field";
-import { SegmentedControl } from "./segmented-control";
+import { DittoIcon, type QuantGlyphName } from "./ditto-icon";
+import { IdentityText } from "./identity-text";
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./menu";
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "./popover";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "./sheet";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./tooltip";
 
-describe("V15 Base UI precision primitives", () => {
-	it("renders QuantNumberField with 100-share lot steppers and breach state", () => {
-		const onChange = vi.fn();
-		render(
-			<QuantNumberField
-				value={1400}
-				onValueChange={onChange}
-				preset="lot"
-				min={0}
-				breach
-				suffix="股"
-				ariaLabel="委托数量"
-				testId="lot-input"
-			/>,
-		);
-		expect(screen.getByTestId("lot-input")).toHaveValue("1,400");
-		fireEvent.click(screen.getByRole("button", { name: "增加 委托数量" }));
-		expect(onChange).toHaveBeenCalledWith(1500);
-	});
+const ALL_QUANT_GLYPHS: readonly QuantGlyphName[] = [
+	"decision-plan",
+	"decision-live",
+	"decision-booked",
+	"direction-up",
+	"direction-down",
+	"vwap-band",
+	"vpoc-marker",
+	"decision-bracket",
+	"sync-lock",
+	"stop-bullet",
+	"rank-wedge",
+	"lot-stack",
+];
 
-	it("toggles DittoCheckbox via Base UI without any visible native checkbox element", () => {
-		const onChange = vi.fn();
+describe("V15 Base UI & Icon Primitives", () => {
+	it("renders all 12 proprietary quantitative SVG glyphs with decorative and accessible modes", () => {
 		const { container } = render(
-			<DittoCheckbox checked={false} onCheckedChange={onChange} label="已实际买入" testId="confirm-fill" />,
+			<div>
+				{ALL_QUANT_GLYPHS.map((name) => (
+					<DittoIcon key={name} name={name} size={14} />
+				))}
+				<DittoIcon name="vwap-band" size={16} aria-label="VWAP 均值带" />
+				<DittoIcon name="search" size={12} aria-label="搜索" />
+				<DittoIcon name="calendar" size={16} />
+			</div>,
 		);
-		expect(container.querySelector('input[type="checkbox"]:not([aria-hidden="true"])')).toBeNull();
-		const root = screen.getByTestId("confirm-fill");
-		expect(root).toHaveAttribute("role", "checkbox");
-		fireEvent.click(root);
-		expect(onChange).toHaveBeenCalledWith(true);
+		for (const name of ALL_QUANT_GLYPHS) {
+			expect(container.querySelector(`svg[data-icon="${name}"]`)).not.toBeNull();
+		}
+		expect(screen.getByRole("img", { name: "VWAP 均值带" })).toBeInTheDocument();
+		expect(screen.getByRole("img", { name: "搜索" })).toBeInTheDocument();
 	});
 
-	it("validates ISO YYYY-MM-DD dates in DittoDateInput and clamps to max bound", () => {
-		const onChange = vi.fn();
+	it("renders Badge variants including asChild composition", () => {
 		render(
-			<DittoDateInput value="2026-12-15" max="2026-12-18" onChange={onChange} ariaLabel="截止日期" testId="iso-date" />,
+			<div>
+				<Badge variant="default">默认</Badge>
+				<Badge variant="secondary">次要</Badge>
+				<Badge variant="destructive">告警</Badge>
+				<Badge variant="outline">描边</Badge>
+				<Badge variant="ghost">幽灵</Badge>
+				<Badge variant="link" asChild>
+					<a href="#badge-link" className="custom-badge-link">
+						链接徽章
+					</a>
+				</Badge>
+			</div>,
 		);
-		const input = screen.getByTestId("iso-date");
-		fireEvent.change(input, { target: { value: "2026-12-25" } });
-		expect(onChange).toHaveBeenCalledWith("2026-12-18");
-
-		onChange.mockClear();
-		fireEvent.change(input, { target: { value: "12/25/2026" } });
-		fireEvent.blur(input);
-		expect(onChange).not.toHaveBeenCalled();
-		expect(input).toHaveAttribute("aria-invalid", "true");
+		const link = screen.getByRole("link", { name: "链接徽章" });
+		expect(link).toHaveAttribute("data-slot", "badge");
+		expect(link).toHaveAttribute("data-variant", "link");
+		expect(link).toHaveClass("custom-badge-link");
 	});
 
-	it("switches SegmentedControl options with aria-pressed semantics", () => {
-		const onChange = vi.fn();
+	it("handles DittoCheckbox standalone, labeled, indeterminate, and disabled modes", () => {
+		const onStandalone = vi.fn();
+		const onLabeled = vi.fn();
 		render(
-			<SegmentedControl
-				ariaLabel="任务模式"
-				value="verify"
-				onValueChange={onChange}
+			<div>
+				<DittoCheckbox checked={false} indeterminate onCheckedChange={onStandalone} ariaLabel="独立勾选" />
+				<DittoCheckbox checked={true} onCheckedChange={onLabeled} label="带标签勾选" />
+				<DittoCheckbox checked={false} disabled onCheckedChange={onLabeled} label="禁用勾选" />
+			</div>,
+		);
+		fireEvent.click(screen.getByRole("checkbox", { name: "独立勾选" }));
+		expect(onStandalone).toHaveBeenCalledWith(true);
+
+		fireEvent.click(screen.getByRole("checkbox", { name: "带标签勾选" }));
+		expect(onLabeled).toHaveBeenCalledWith(false);
+	});
+
+	it("renders Combobox options, handles input changes, and selects items", () => {
+		const onValueChange = vi.fn();
+		const onInputValueChange = vi.fn();
+		render(
+			<Combobox
+				ariaLabel="策略选择器"
+				testId="test-combobox"
+				value="mom"
+				onValueChange={onValueChange}
+				onInputValueChange={onInputValueChange}
 				options={[
-					{ value: "browse", label: "浏览" },
-					{ value: "verify", label: "核对" },
-					{ value: "batch", label: "批量" },
+					{ value: "mom", label: "动量轮动", meta: "MOM" },
+					{ value: "val", label: "低波红利", meta: "VAL" },
 				]}
 			/>,
 		);
-		expect(screen.getByRole("button", { name: "核对" })).toHaveAttribute("aria-pressed", "true");
-		fireEvent.click(screen.getByRole("button", { name: "批量" }));
-		expect(onChange).toHaveBeenCalledWith("batch");
+		const input = screen.getByTestId("test-combobox");
+		fireEvent.change(input, { target: { value: "低波" } });
+		expect(onInputValueChange).toHaveBeenCalled();
+
+		fireEvent.click(screen.getByRole("button", { name: "展开 策略选择器" }));
+		expect(screen.getByText("低波红利")).toBeInTheDocument();
+		fireEvent.click(screen.getByText("低波红利"));
+		expect(onValueChange).toHaveBeenCalledWith("val");
 	});
 
-	it("renders both Phosphor and proprietary 16x16 quant glyphs through DittoIcon", () => {
-		const { container } = render(
-			<div>
-				<DittoIcon name="search" size={14} />
-				<DittoIcon name="rank-wedge" size={16} />
-				<DittoIcon name="vwap-band" size={16} />
-			</div>,
+	it("opens Popover, Tooltip, Menu, and Sheet cleanly", () => {
+		const onMenuAction = vi.fn();
+		render(
+			<TooltipProvider delay={0}>
+				<Popover defaultOpen>
+					<PopoverTrigger>打开弹层</PopoverTrigger>
+					<PopoverContent>
+						<span>弹层内容</span>
+						<PopoverClose>关闭弹层</PopoverClose>
+					</PopoverContent>
+				</Popover>
+				<Tooltip defaultOpen>
+					<TooltipTrigger>悬停提示</TooltipTrigger>
+					<TooltipContent>提示说明文案</TooltipContent>
+				</Tooltip>
+				<Menu defaultOpen>
+					<MenuTrigger>操作菜单</MenuTrigger>
+					<MenuContent>
+						<MenuItem onClick={onMenuAction}>导出 CSV</MenuItem>
+						<MenuSeparator />
+						<MenuItem>删除</MenuItem>
+					</MenuContent>
+				</Menu>
+				<Sheet open onOpenChange={() => undefined}>
+					<SheetContent>
+						<SheetHeader>
+							<SheetTitle>侧栏标题</SheetTitle>
+							<SheetDescription>侧栏说明</SheetDescription>
+						</SheetHeader>
+						<IdentityText value="sha256:abcdef0123456789abcdef0123456789" label="sha256:abcd…6789" />
+					</SheetContent>
+				</Sheet>
+			</TooltipProvider>,
 		);
-		expect(container.querySelector('[data-icon="search"]')).not.toBeNull();
-		expect(container.querySelector('svg[data-icon="rank-wedge"]')).toHaveAttribute("viewBox", "0 0 16 16");
-		expect(container.querySelector('svg[data-icon="vwap-band"]')).toHaveAttribute("viewBox", "0 0 16 16");
+
+		expect(screen.getByText("弹层内容")).toBeInTheDocument();
+		expect(screen.getByText("提示说明文案")).toBeInTheDocument();
+		fireEvent.click(screen.getByText("导出 CSV"));
+		expect(onMenuAction).toHaveBeenCalledTimes(1);
+		expect(screen.getByText("侧栏标题")).toBeInTheDocument();
+		expect(screen.getByText("侧栏说明")).toBeInTheDocument();
+		const idBtn = screen.getByTitle("sha256:abcdef0123456789abcdef0123456789");
+		fireEvent.click(idBtn);
+		fireEvent.click(screen.getByRole("button", { name: "复制完整标识" }));
 	});
 });

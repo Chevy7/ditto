@@ -317,8 +317,9 @@ describe("Markets v2 three views", () => {
 		// Open column customizer and ensure all remaining columns are checked
 		fireEvent.click(screen.getByTestId("ditto-table-customize-columns"));
 		for (const label of ["资产大类", "最新价", "YTD", "20D 波动率", "交收", "成交额"]) {
-			const box = screen.getByLabelText(label) as HTMLInputElement;
-			if (!box.checked) fireEvent.click(box);
+			const box = screen.getByLabelText(label);
+			const isChecked = box.getAttribute("aria-checked") === "true" || (box as HTMLInputElement).checked === true;
+			if (!isChecked) fireEvent.click(box);
 		}
 		fireEvent.click(screen.getByRole("button", { name: "资产大类" }));
 		fireEvent.click(screen.getByRole("button", { name: "最新价" }));

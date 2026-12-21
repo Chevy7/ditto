@@ -267,6 +267,7 @@ describe("Intraday Portfolio Flows (Signals pre-open/depth/executed_at & Review 
 			{ wrapper: createWrapper() },
 		);
 
+		fireEvent.click(screen.getByTestId("review-tab-tca"));
 		const tcaCard = await screen.findByTestId("intraday-tca-card");
 		expect(tcaCard).toHaveTextContent("11/14");
 		expect(tcaCard).toHaveTextContent("样本不足");

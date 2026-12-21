@@ -1,5 +1,5 @@
 import { Checkbox as BaseCheckbox } from "@base-ui/react/checkbox";
-import type * as React from "react";
+import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { DittoIcon } from "./ditto-icon";
 
@@ -10,7 +10,7 @@ export interface DittoCheckboxProps {
 	readonly disabled?: boolean;
 	readonly id?: string;
 	readonly ariaLabel?: string;
-	readonly label?: React.ReactNode;
+	readonly label?: ReactNode;
 	readonly testId?: string;
 	readonly className?: string;
 }
@@ -30,13 +30,50 @@ export function DittoCheckbox({
 	testId,
 	className,
 }: DittoCheckboxProps) {
-	const box = (
+	const resolvedAriaLabel = ariaLabel ?? (typeof label === "string" ? label : undefined);
+
+	if (label !== undefined) {
+		return (
+			<BaseCheckbox.Root
+				id={id}
+				checked={checked}
+				indeterminate={indeterminate}
+				disabled={disabled}
+				aria-label={resolvedAriaLabel}
+				data-slot="ditto-checkbox"
+				data-testid={testId}
+				onCheckedChange={(next) => onCheckedChange(Boolean(next))}
+				className={cn(
+					"group inline-flex items-center gap-2 text-xs text-(--text-primary) select-none focus-visible:outline-2 focus-visible:outline-(--border-focus) focus-visible:outline-offset-2",
+					disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+					className,
+				)}
+			>
+				<span
+					aria-hidden="true"
+					className={cn(
+						"inline-flex size-3.5 shrink-0 items-center justify-center rounded-(--radius-2) border border-(--border-strong) bg-(--surface-panel-base) text-(--action-primary-fg) transition-colors",
+						"group-data-[checked]:border-(--action-primary-bg) group-data-[checked]:bg-(--action-primary-bg)",
+						"group-data-[indeterminate]:border-(--brand-accent) group-data-[indeterminate]:bg-(--brand-accent)",
+						"group-hover:border-(--text-secondary)",
+					)}
+				>
+					<BaseCheckbox.Indicator className="inline-flex items-center justify-center">
+						<DittoIcon name={indeterminate ? "minus" : "check"} size={11} weight="bold" />
+					</BaseCheckbox.Indicator>
+				</span>
+				<span>{label}</span>
+			</BaseCheckbox.Root>
+		);
+	}
+
+	return (
 		<BaseCheckbox.Root
 			id={id}
 			checked={checked}
 			indeterminate={indeterminate}
 			disabled={disabled}
-			aria-label={ariaLabel}
+			aria-label={resolvedAriaLabel}
 			data-slot="ditto-checkbox"
 			data-testid={testId}
 			onCheckedChange={(next) => onCheckedChange(Boolean(next))}
@@ -54,30 +91,4 @@ export function DittoCheckbox({
 			</BaseCheckbox.Indicator>
 		</BaseCheckbox.Root>
 	);
-
-	if (label !== undefined) {
-		return (
-			<span
-				className={cn(
-					"inline-flex items-center gap-2 text-xs text-(--text-primary) select-none",
-					disabled && "opacity-50",
-				)}
-			>
-				{box}
-				<button
-					type="button"
-					tabIndex={-1}
-					disabled={disabled}
-					onClick={() => {
-						if (!disabled) onCheckedChange(!checked);
-					}}
-					className="m-0 border-0 bg-transparent p-0 text-left text-xs text-inherit disabled:cursor-not-allowed"
-				>
-					{label}
-				</button>
-			</span>
-		);
-	}
-
-	return box;
 }

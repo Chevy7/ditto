@@ -224,7 +224,7 @@ export function HomePage({
 		<div data-testid="today-canvas" className="day-sheet flex min-h-full flex-col bg-(--surface-panel-base)">
 			<header className="flex items-center justify-between gap-3 border-b border-(--border-subtle) px-4 py-2">
 				<div className="flex items-baseline gap-2.5">
-					<h1 className="text-sm font-semibold tracking-tight text-(--text-primary)">今日驾驶舱</h1>
+					<h1 className="text-sm font-semibold text-(--text-primary)">今日驾驶舱</h1>
 					{vm?.asOfDate && (
 						<span className="font-tabular text-xs text-(--text-tertiary)">
 							{vm.asOfDate} · {vm.accountPnl?.accountName ?? "默认账户"}

@@ -1,4 +1,6 @@
+import { QueryClientContext } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
+import { useContext } from "react";
 import { useSignalPlansProgress } from "@/entities/account";
 import { type DomainId, getDomainConfig, useNavigationTrailStore } from "@/features/navigation";
 
@@ -13,6 +15,24 @@ function isSubNavActive(pathname: string, itemPath: string, exact?: boolean): bo
 	return pathname === itemPath || pathname.startsWith(`${itemPath}/`);
 }
 
+function PortfolioSignalsPendingBadge() {
+	const signalPlansProgress = useSignalPlansProgress({ enabled: true });
+	const pendingSignalCount = signalPlansProgress.plans.filter(
+		(plan) => plan.status !== "vetoed" && plan.progress.remaining_shares > 0,
+	).length;
+	if (pendingSignalCount <= 0) {
+		return null;
+	}
+	return (
+		<span
+			data-testid="sub-nav-signals-pending-badge"
+			className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-(--brand-accent) px-1 font-tabular text-xs leading-none font-semibold text-(--brand-accent-fg)"
+		>
+			{pendingSignalCount}
+		</span>
+	);
+}
+
 /**
  * Single-row domain sub-navigation tabs rendered inside the 44px V15 topbar.
  * Clicking any sub-tab clears the navigation drill-down trail. Omitted on Today (`/`).
@@ -21,11 +41,8 @@ function isSubNavActive(pathname: string, itemPath: string, exact?: boolean): bo
 export function DomainSubNav({ activeDomain }: DomainSubNavProps) {
 	const { pathname } = useLocation();
 	const clearTrail = useNavigationTrailStore((state) => state.clearTrail);
+	const queryClient = useContext(QueryClientContext);
 	const domain = getDomainConfig(activeDomain);
-	const signalPlansProgress = useSignalPlansProgress({ enabled: activeDomain === "portfolio" });
-	const pendingSignalCount = signalPlansProgress.plans.filter(
-		(plan) => plan.status !== "vetoed" && plan.progress.remaining_shares > 0,
-	).length;
 
 	if (domain.subNav.length === 0) {
 		return null;
@@ -39,7 +56,6 @@ export function DomainSubNav({ activeDomain }: DomainSubNavProps) {
 		>
 			{domain.subNav.map((item) => {
 				const active = isSubNavActive(pathname, item.path, item.exact);
-				const showPendingBadge = item.path === "/portfolio/signals" && pendingSignalCount > 0;
 				return (
 					<Link
 						key={item.path}
@@ -54,14 +70,7 @@ export function DomainSubNav({ activeDomain }: DomainSubNavProps) {
 						].join(" ")}
 					>
 						<span>{item.label}</span>
-						{showPendingBadge && (
-							<span
-								data-testid="sub-nav-signals-pending-badge"
-								className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-(--brand-accent) px-1 font-tabular text-xs leading-none font-semibold text-(--brand-accent-fg)"
-							>
-								{pendingSignalCount}
-							</span>
-						)}
+						{queryClient !== undefined && item.path === "/portfolio/signals" && <PortfolioSignalsPendingBadge />}
 					</Link>
 				);
 			})}

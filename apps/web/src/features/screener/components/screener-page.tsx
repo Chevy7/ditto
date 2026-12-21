@@ -859,7 +859,7 @@ export function ScreenerPage({
 					{changesQuery.isLoading ? (
 						<div className="p-6 text-center text-xs text-(--text-secondary)">正在比对每日固定筛选变化…</div>
 					) : changesQuery.isError ? (
-						<div role="alert" className="p-4 text-xs text-(--risk-critical-fg)">
+						<div role="alert" className="p-(--density-panel-padding) text-xs text-(--risk-critical-fg)">
 							读取变化清单失败：{String(changesQuery.error)}
 						</div>
 					) : (
@@ -883,7 +883,7 @@ export function ScreenerPage({
 							renderExpandedRow={(row) => (
 								<div
 									data-testid={`screener-expanded-${row.instrument_id}`}
-									className="space-y-2 bg-(--surface-canvas) p-3 text-xs"
+									className="space-y-2 bg-(--surface-canvas) p-(--density-panel-padding) text-xs"
 								>
 									<div className="flex flex-wrap items-center justify-between gap-2">
 										<span className="font-semibold text-(--text-primary)">
@@ -961,7 +961,7 @@ export function ScreenerPage({
 			)}
 
 			{isHistoricalReadOnly && (
-				<div className="border-t border-(--border-subtle) p-3">
+				<div className="border-t border-(--border-subtle) p-(--density-panel-padding)">
 					<PrivateResearchNotesPanel
 						snapshotAsOfDate={clockAsOfDate ?? observationDate}
 						subjectType="screener"
@@ -999,7 +999,7 @@ export function ScreenerPage({
 			{/* V15 Single 48px Hairline Top Control Bar */}
 			<header className="flex min-h-[48px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) px-4 py-1.5">
 				<div className="flex flex-wrap items-center gap-2.5">
-					<h1 className="text-xl font-semibold tracking-tight text-(--text-primary)">选股器</h1>
+					<h1 className="text-xl font-semibold text-(--text-primary)">选股器</h1>
 					<SegmentedControl<ScreenerChangeFilter>
 						ariaLabel="穿越方向筛选"
 						size="xs"
@@ -1239,7 +1239,7 @@ export function ScreenerPage({
 							aria-label="记入次日计划"
 							data-testid="screener-next-day-plan-modal"
 							finalFocus={planTriggerRef}
-							className="fixed top-[50%] left-[50%] z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-(--radius-md) border border-(--color-border-primary) bg-(--color-surface-2) p-4 shadow-lg focus:outline-none"
+							className="fixed top-[50%] left-[50%] z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-(--radius-md) border border-(--color-border-primary) bg-(--color-surface-2) p-(--density-panel-padding) shadow-lg focus:outline-none"
 						>
 							<div className="flex items-center justify-between border-b border-(--color-border-subtle) pb-2">
 								<BaseDialog.Title className="text-sm font-semibold text-(--color-foreground)">

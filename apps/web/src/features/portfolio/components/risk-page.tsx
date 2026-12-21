@@ -338,7 +338,7 @@ export function RiskPage({
 			{riskQuery.isLoading ? (
 				<div className="p-6 text-center text-xs text-(--text-secondary)">正在计算实盘风险暴露与活跃因子滚动 IC…</div>
 			) : riskQuery.isError || !overview ? (
-				<div role="alert" className="p-4 text-xs text-(--risk-critical-fg)">
+				<div role="alert" className="p-(--density-panel-padding) text-xs text-(--risk-critical-fg)">
 					风险总览加载失败：{String(riskQuery.error)}
 				</div>
 			) : (
@@ -668,10 +668,10 @@ export function RiskPage({
 
 					{/* On-Demand Scenario Covariance VaR & 3-Tier Macro Stress Recompute */}
 					{overview.account_state !== "missing_account" && (advancedOpen || focusedPlan) && (
-						<div className="border-b border-(--border-subtle) p-4">
+						<div className="border-b border-(--border-subtle) p-(--density-panel-padding)">
 							<Suspense
 								fallback={
-									<div className="p-4 text-center text-xs text-(--text-secondary)">
+									<div className="p-(--density-panel-padding) text-center text-xs text-(--text-secondary)">
 										正在加载情景协方差 VaR 重算模块…
 									</div>
 								}
@@ -730,7 +730,7 @@ export function RiskPage({
 			{(overview.correlation_matrix_120d || overview.liquidity_days_to_liquidate) && (
 				<Suspense
 					fallback={
-						<div className="p-4 text-center text-xs text-(--text-secondary)">
+						<div className="p-(--density-panel-padding) text-center text-xs text-(--text-secondary)">
 							正在加载 120 日持仓相关性矩阵与流动性退清天数…
 						</div>
 					}
@@ -766,7 +766,7 @@ export function RiskPage({
 				className="flex min-h-[48px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) px-4 py-2"
 			>
 				<div className="flex flex-wrap items-baseline gap-2.5">
-					<h1 className="text-xl font-semibold tracking-tight text-(--text-primary)">组合风险与增量约束</h1>
+					<h1 className="text-xl font-semibold text-(--text-primary)">组合风险与增量约束</h1>
 					{isConsolidatedManual && (
 						<span
 							data-testid="risk-consolidated-readonly-badge"

@@ -118,7 +118,7 @@ export function SignalsHeader({
 				className="flex min-h-[48px] flex-wrap items-center justify-between gap-2 px-4 py-2"
 			>
 				<div className="flex flex-wrap items-baseline gap-2.5">
-					<h1 className="text-xl font-semibold tracking-tight text-(--text-primary)">次日信号</h1>
+					<h1 className="text-xl font-semibold text-(--text-primary)">次日信号</h1>
 					<div className="flex flex-wrap items-center gap-2 font-tabular text-xs text-(--text-secondary)">
 						<span>
 							待复核 <strong className="text-(--text-primary)">{isSignalsError ? "—" : pendingReviewCount}</strong>

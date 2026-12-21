@@ -92,7 +92,7 @@ describe("AppShell workflow", () => {
 		// Step back 1 trading day into historical mode
 		fireEvent.click(screen.getByTestId("query-clock-step-prev"));
 		expect(screen.getByTestId("query-clock-time-travel-banner")).toHaveTextContent(
-			"历史时点视图 · 2026-10-15 盘后 POST_CLOSE · 严禁剧透未来",
+			"历史视界：2026-10-15 盘后 POST_CLOSE · 账本只读 · 严禁剧透未来",
 		);
 
 		// Switch phase to PRE_OPEN

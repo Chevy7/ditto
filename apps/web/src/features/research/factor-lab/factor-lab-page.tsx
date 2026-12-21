@@ -507,7 +507,7 @@ export function FactorLabPage({
 		>
 			<header className="flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) px-4 py-2">
 				<div className="flex min-w-0 items-baseline gap-2.5">
-					<h1 className="text-xl font-semibold tracking-tight text-(--text-primary)">因子实验室</h1>
+					<h1 className="text-xl font-semibold text-(--text-primary)">因子实验室</h1>
 					<span className="hidden truncate text-xs text-(--text-tertiary) xl:inline">
 						{evalResult
 							? `依赖 ${evalResult.dependencies.join(", ") || "—"} · 回看 ${evalResult.lookback}d · 最新截面 ${evalResult.latestDate ?? "—"}`

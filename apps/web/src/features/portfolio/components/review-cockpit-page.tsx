@@ -390,7 +390,7 @@ export function ReviewCockpitPage(props: ReviewCockpitPageProps = {}) {
 			{rc.activeTrade && (
 				<Suspense
 					fallback={
-						<div className="border-t border-(--border-subtle) p-4 text-center text-xs text-(--text-secondary)">
+						<div className="border-t border-(--border-subtle) p-(--density-panel-padding) text-center text-xs text-(--text-secondary)">
 							正在加载 K 线交易回放抽屉…
 						</div>
 					}

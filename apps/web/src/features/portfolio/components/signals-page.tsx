@@ -483,7 +483,7 @@ export function SignalsPage({
 			)}
 
 			{showBatchBar && (
-				<div className="border-b border-(--border-subtle) p-3">
+				<div className="border-b border-(--border-subtle) p-(--density-panel-padding)">
 					<SignalBatchSimulationPanel
 						accountId={effectiveManualId}
 						signalDate={signalDate}
@@ -506,7 +506,9 @@ export function SignalsPage({
 				{signalsQuery.isLoading ? (
 					<div className="p-6 text-center text-xs text-(--text-secondary)">正在读取 Active 策略今日信号包…</div>
 				) : isSignalsError ? (
-					<div className="p-4 text-xs text-(--text-secondary)">信号列表暂不可用，请点击上方「重试读取信号」。</div>
+					<div className="p-(--density-panel-padding) text-xs text-(--text-secondary)">
+						信号列表暂不可用，请点击上方「重试读取信号」。
+					</div>
 				) : !hasSignals ? (
 					<SignalsEmptyState
 						standaloneCalcOpen={wb.standaloneCalcOpen}

@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { useNavigationTrailStore } from "@/features/navigation";
 import { formatCnyCompact, formatPct } from "@/lib/format-market";
 import type { MacroSentimentPulseResponse } from "../api/today-summary";
 
@@ -30,9 +31,27 @@ export function TodayMacroStrip({ tradeDate, phase, pulse }: TodayMacroStripProp
 			data-info-unit="today-dateline-macro-pulse"
 			className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1.5 border-b border-(--border-subtle) px-4 py-1.5"
 		>
-			<span data-testid="today-dateline" className="font-data text-xs text-(--text-secondary)">
-				{tradeDate ?? "等待业务日"} · {phaseText}
-			</span>
+			<div className="flex flex-wrap items-center gap-3">
+				<span data-testid="today-dateline" className="font-data text-xs text-(--text-secondary)">
+					{tradeDate ?? "等待业务日"} · {phaseText}
+				</span>
+				<Link
+					to="/markets"
+					search={{ view: "industry" }}
+					data-testid="today-industry-heatmap-link"
+					onClick={() =>
+						useNavigationTrailStore.getState().pushFrame({
+							route: "/",
+							label: "今日驾驶舱",
+							selectionKey: "markets-industry",
+							focusSelector: '[data-testid="today-industry-heatmap-link"]',
+						})
+					}
+					className="text-xs font-medium text-(--text-link) hover:underline"
+				>
+					申万行业热力图
+				</Link>
+			</div>
 
 			<Link
 				to="/markets"
