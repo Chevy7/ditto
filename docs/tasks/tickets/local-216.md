@@ -4,9 +4,9 @@
 - 状态：`ready-for-agent`
 - 标签：`ready-for-agent`
 - 负责人：未认领
-- 父票：无（全量收口总纲 **Stage S5**：数据湖治理 `local-212`/`local-217`、架构契约净化 [local-218](local-218.md)/[local-219](local-219.md) 与 V15/多资产终局 [local-202](local-202.md)..[local-204](local-204.md) 收官后的个人实盘决策信任闭环终局票，见 [总纲蓝图](../../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）
+- 父票：无（全量收口总纲 **Stage S5**：数据湖治理 `local-212`/`local-217`、架构契约净化 `local-218`/`local-219` 与 V15/多资产终局 [local-202](local-202.md)..[local-204](local-204.md) 收官后的个人实盘决策信任闭环终局票，见 [总纲蓝图](../../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）
 - 权威规范：[全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [数据平台权威手册 v3.1](../../../packages/data/docs/data-manual.md)
-- 关联：`local-212` · `local-217` · [local-218](local-218.md) · [local-219](local-219.md) · [local-202](local-202.md) · [local-203](local-203.md) · [local-204](local-204.md) · `local-206`（并入 B2） · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
+- 关联：`local-212` · `local-217` · `local-218` · `local-219` · [local-202](local-202.md) · [local-203](local-203.md) · [local-204](local-204.md) · `local-206`（并入 B2） · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
 - Blocked by：[local-203](local-203.md)、[local-204](local-204.md)
 - 创建：2026-12-19 · 更新：2026-12-19
 - GitHub 同步：无
@@ -51,7 +51,7 @@ Ditto 严守不连接券商自动下单的本地优先工作站定位。在 `loc
 
 ### D4 · 个人账户真实资金规模下的整手离散化可买性诊断
 
-- 在策略 `Draft -> Active` 晋升预检与次日计划权重转股数器中，传入目标 `Manual` / `Paper` 账户真实净值 $E$，直接调用 [local-218](local-218.md) `ditto_kernel.InstrumentMicrostructure` + `round_order_quantity`（主板/创业板/ETF `100+100`、科创板 `200+1`、北交所 `100+1`、可转债 `10+10`）模拟目标权重离散化；
+- 在策略 `Draft -> Active` 晋升预检与次日计划权重转股数器中，传入目标 `Manual` / `Paper` 账户真实净值 $E$，直接调用 `local-218` `ditto_kernel.InstrumentMicrostructure` + `round_order_quantity`（主板/创业板/ETF `100+100`、科创板 `200+1`、北交所 `100+1`、可转债 `10+10`）模拟目标权重离散化；
   - 输出三项定量指标：**单手超上限排除标的数**（$1\text{ lot} \times P > w_{\max} \cdot E$）、**L1 权重截断跟踪误差**（$\frac{1}{2}\sum |w_i^{\text{target}} - w_i^{\text{realized}}|$）与**闲置现金拖累率**；当截断误差 `> 15%` 时给出显式缩减持仓只数 $K$ 或切换 ETF 替代提示。
 
 ### D5 · 数据治理/重述后的“Active 策略影响一键对比（原样复现 vs 修正重算）”

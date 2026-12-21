@@ -6,7 +6,7 @@
 - 负责人：未认领
 - 父票：无（全量清零总纲 Stage S3，见 [总纲蓝图](../../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）
 - 权威规范：[全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [DESIGN.md](../../../apps/web/DESIGN.md)
-- 关联：`local-198` · `local-206`（并入 B7/B9） · [local-219](local-219.md) · [local-202](local-202.md) · [V15 原型说明](../../design/2026-12-16-ditto-workstation-v15/README.md)
+- 关联：`local-198` · `local-206`（并入 B7/B9） · `local-219`（已核销） · [local-202](local-202.md) · [V15 原型说明](../../design/2026-12-16-ditto-workstation-v15/README.md)
 - Blocked by：[local-202](local-202.md)；2026-12-18 排期裁决：随 local-202 暂不开工
 - 创建：2026-12-17 · 更新：2026-12-19（增补 `ChartCockpit` LWC 5.3+ 直接操纵画布/双游标/`1+2` 多图布局、非时间轴容量图、URL `validateSearch` 深链与 `DESIGN.md` 终审刷新）
 - GitHub 同步：无

@@ -6,8 +6,8 @@
 - 负责人：未认领
 - 父票：无（全量清零总纲 Stage S2，见 [总纲蓝图](../../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）
 - 权威规范：[全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [DESIGN.md](../../../apps/web/DESIGN.md)
-- 关联：`local-198` · `local-201` · `local-206`（并入 B8/B10/B11） · [local-219](local-219.md)（上游 API 契约封板） · [local-203](local-203.md) · [V15 原型说明](../../design/2026-12-16-ditto-workstation-v15/README.md)
-- Blocked by：[local-219](local-219.md)（在数据湖 `local-213..217`、后端架构 `local-218` 与 `/api/v1` 契约净化 `local-219` 全部封板后实施，确保前端重构直接对接终局 API 路径与比例量纲，零二次返工）
+- 关联：`local-198` · `local-201` · `local-206`（并入 B8/B10/B11） · `local-219`（上游 API 契约封板，已于 PR #86 核销） · [local-203](local-203.md) · [V15 原型说明](../../design/2026-12-16-ditto-workstation-v15/README.md)
+- Blocked by：无（前置数据湖 `local-213..217`、后端架构 `local-218` 与 `/api/v1` 契约净化 `local-219` 已全部合入并完成本机实盘签收，现为前端主线 Frontier 票）
 - 创建：2026-12-17 · 更新：2026-12-19（增补零切换成本前端四大底座换装、全栈前端优化与 7 项 V15 SOTA 量化 UI/UX 细则）
 - GitHub 同步：无
 
