@@ -27,6 +27,7 @@ from ditto_data.ingestion.fetchers._common import (
 )
 from ditto_data.lake.corporate_events import filter_implemented_etf_dividends
 from ditto_data.lake.price_limits import (
+    BSE_LAUNCH_DATE,
     MAIN_ST_10PCT_START,
     STK_LIMIT_AVAILABLE_FROM,
     PriceLimitDivergence,
@@ -438,6 +439,24 @@ def _attach_stock_st_flags(
     return pl.concat(parts, how="vertical")
 
 
+def _count_covered_price_limits(restricted: pl.DataFrame, trade_date: date) -> int:
+    """Count restricted rows with valid price limits for ``trade_date``."""
+    is_exchange = pl.col("limit_source").fill_null("") == "exchange"
+    if trade_date < BSE_LAUNCH_DATE and "board" in restricted.columns:
+        # Prior to BSE's formal launch (2021-11-15), migrated NEEQ Select Tier
+        # (.BJ) stocks had no Tushare ``stk_limit`` exchange rows; their ±30%
+        # limits come from ``rule_fallback`` while SSE/SZSE require ``exchange``.
+        is_bse = (
+            pl.col("board").cast(pl.String).str.to_lowercase().fill_null("") == "bse"
+        )
+        valid_source = is_exchange | (
+            is_bse & (pl.col("limit_source").fill_null("") == "rule_fallback")
+        )
+    else:
+        valid_source = is_exchange
+    return restricted.filter(pl.col("up_limit").is_not_null() & valid_source).height
+
+
 def _assert_equity_companion_coverage(normalized: pl.DataFrame) -> None:
     """Fail-closed per-day companion coverage gate (>= 99% on active trading rows)."""
     if normalized.is_empty():
@@ -452,7 +471,9 @@ def _assert_equity_companion_coverage(normalized: pl.DataFrame) -> None:
     )
     if active.is_empty():
         return
-    for (t_date,), day_df in active.group_by(["trade_date"]):
+    for (t_date,), day_df in active.sort("trade_date").group_by(
+        ["trade_date"], maintain_order=True
+    ):
         if not isinstance(t_date, date):
             continue
         total = day_df.height
@@ -481,10 +502,7 @@ def _assert_equity_companion_coverage(normalized: pl.DataFrame) -> None:
             r_total = restricted.height
             if r_total == 0:
                 continue
-            covered = restricted.filter(
-                pl.col("up_limit").is_not_null()
-                & (pl.col("limit_source").fill_null("") == "exchange")
-            ).height
+            covered = _count_covered_price_limits(restricted, t_date)
             lim_cov = covered / r_total
             if lim_cov < _COMPANION_MIN_COVERAGE:
                 msg = (
