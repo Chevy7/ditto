@@ -1,5 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
+import { HoldingDecayZeroBars } from "@/components/data";
+import { Button } from "@/components/ui/button";
 import {
 	type ConcentrationAblationResponse,
 	computeFactorConcentrationAblation,
@@ -7,9 +9,7 @@ import {
 	type ResearchStudyDraftResponse,
 	researchWorkspaceKeys,
 	type StudyValidationScopeLiteral,
-} from "@/api/research-workspace";
-import { HoldingDecayZeroBars } from "@/components/data";
-import { Button } from "@/components/ui/button";
+} from "@/entities/query-clock";
 import type { FactorEvaluateResult } from "../api/factor-lab";
 import { buildMonthlyIcObservations } from "./factor-monthly-ic-slider";
 

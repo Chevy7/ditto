@@ -10,8 +10,8 @@ import {
 	type HeatmapStatusKey,
 	type IndustryHeatmapConstituentResponse,
 	type IndustryHeatmapGroupResponse,
-} from "../api/markets-v2";
-import { useIndustryHeatmap } from "../hooks/use-markets-v2";
+} from "../api/markets";
+import { useIndustryHeatmap } from "../hooks/use-markets";
 
 const LazyIndustryTreemap = lazy(() =>
 	import("@/components/data/treemap").then((mod) => ({ default: mod.IndustryTreemap })),

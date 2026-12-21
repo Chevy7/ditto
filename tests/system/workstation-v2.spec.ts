@@ -185,7 +185,7 @@ test.describe.serial("Workstation V15 shell (52px/44px/28px), Mist/Carbon, Query
 		await page.getByTestId("query-clock-step-prev").click();
 		const banner = page.getByTestId("query-clock-time-travel-banner");
 		await expect(banner).toBeVisible();
-		await expect(banner).toContainText("历史时点视图");
+		await expect(banner).toContainText("历史视界");
 		await expect(banner).toContainText("严禁剧透未来");
 		await page.keyboard.press("Escape");
 		await page.getByTestId("query-clock-banner-return-live").click();

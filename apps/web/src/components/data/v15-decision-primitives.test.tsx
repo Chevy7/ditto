@@ -11,22 +11,25 @@ import {
 
 describe("V15 Shared Visual Primitives", () => {
 	describe("TriStateDecisionGlyph", () => {
-		it("renders distinct semantic glyphs and labels for planned, simulated, and booked states", () => {
+		it("renders distinct pixel-aligned SVG glyphs and labels for planned, simulated, and booked states", () => {
 			const { rerender } = render(<TriStateDecisionGlyph state="planned" label="计划" />);
 			const planned = screen.getByTestId("tri-state-glyph-planned");
-			expect(planned).toHaveTextContent("○");
+			expect(planned.querySelector('svg[data-icon="decision-plan"]')).not.toBeNull();
 			expect(planned).toHaveTextContent("计划");
+			expect(planned).not.toHaveTextContent("○");
 			expect(planned).toHaveAttribute("data-decision-state", "planned");
 
 			rerender(<TriStateDecisionGlyph state="simulated" label="试算" />);
 			const simulated = screen.getByTestId("tri-state-glyph-simulated");
-			expect(simulated).toHaveTextContent("◇");
+			expect(simulated.querySelector('svg[data-icon="decision-live"]')).not.toBeNull();
 			expect(simulated).toHaveTextContent("试算");
+			expect(simulated).not.toHaveTextContent("◇");
 
 			rerender(<TriStateDecisionGlyph state="booked" label="已成事实" />);
 			const booked = screen.getByTestId("tri-state-glyph-booked");
-			expect(booked).toHaveTextContent("●");
+			expect(booked.querySelector('svg[data-icon="decision-booked"]')).not.toBeNull();
 			expect(booked).toHaveTextContent("已成事实");
+			expect(booked).not.toHaveTextContent("●");
 		});
 	});
 

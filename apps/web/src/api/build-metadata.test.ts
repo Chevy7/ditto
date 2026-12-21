@@ -115,4 +115,47 @@ describe("cohort compatibility build metadata", () => {
 
 		expect(() => validateWebBuildMetadata(metadata)).toThrow(/invalid fields/iu);
 	});
+
+	it.each([
+		["invalid policy schema", { schema: "wrong" }],
+		["invalid policy schemaVersion", { schemaVersion: 2 }],
+		["invalid policySha256", { policySha256: "short" }],
+		[
+			"more than one previous cohort",
+			{
+				previous: [
+					{
+						productVersion: "1.1.0",
+						gitSha: "d".repeat(40),
+						apiContractVersion: "v1",
+						apiContractSha256: "e".repeat(64),
+					},
+					{
+						productVersion: "1.0.0",
+						gitSha: "f".repeat(40),
+						apiContractVersion: "v1",
+						apiContractSha256: "0".repeat(64),
+					},
+				],
+			},
+		],
+	] as const)("rejects embedded policy with %s", (_label, patch) => {
+		const policy = materializeCohortCompatibilityPolicy(source, "c".repeat(64), current);
+		const metadata = {
+			...current,
+			compatibilityPolicy: { ...policy, ...patch },
+		};
+		expect(() => validateWebBuildMetadata(metadata)).toThrow();
+	});
+
+	it("rejects web build metadata when build identity is absent from its embedded policy", () => {
+		const otherCurrent = {
+			productVersion: "1.3.0",
+			gitSha: "d".repeat(40),
+			apiContractVersion: "v1",
+			apiContractSha256: "e".repeat(64),
+		} as const;
+		const policy = materializeCohortCompatibilityPolicy(source, "c".repeat(64), otherCurrent);
+		expect(() => validateWebBuildMetadata({ ...current, compatibilityPolicy: policy })).toThrow(/not present/iu);
+	});
 });

@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ConcentrationAblationResponse, StudyValidationScopeLiteral } from "@/api/research-workspace";
 import { ChartCockpit, type CockpitSeriesSpec } from "@/components/chart";
 import {
 	CorrelationMatrixGrid,
@@ -10,6 +9,7 @@ import {
 	StatHeatmapGrid,
 } from "@/components/data";
 import { Button } from "@/components/ui/button";
+import type { ConcentrationAblationResponse, StudyValidationScopeLiteral } from "@/entities/query-clock";
 import type {
 	AnnualIcRow,
 	CombineMethodParam,

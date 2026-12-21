@@ -22,7 +22,9 @@
             root.setAttribute("data-theme", "mist");
           }
           const d = state.density;
-          if (d === "compact" || d === "dense") {
+          if (d === "ultra-compact") {
+            root.setAttribute("data-density", "ultra-compact");
+          } else if (d === "compact" || d === "dense") {
             root.setAttribute("data-density", "compact");
           } else if (d === "relaxed" || d === "comfortable") {
             root.setAttribute("data-density", "relaxed");

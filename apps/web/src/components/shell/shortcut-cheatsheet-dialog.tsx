@@ -1,4 +1,4 @@
-import { Dialog as DialogPrimitive } from "radix-ui";
+import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { useEffect, useRef } from "react";
 import { SHORTCUT_GROUPS, type ShortcutGroup } from "@/lib/keyboard-registry";
 
@@ -34,39 +34,27 @@ export function ShortcutCheatsheetDialog({
 	if (!open) return null;
 
 	return (
-		<DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-			<DialogPrimitive.Portal>
-				<DialogPrimitive.Overlay
+		<BaseDialog.Root open={open} onOpenChange={(nextOpen) => onOpenChange(nextOpen)}>
+			<BaseDialog.Portal>
+				<BaseDialog.Backdrop
 					data-slot="shortcut-cheatsheet-backdrop"
 					className="fixed inset-0 z-(--z-modal) bg-(--surface-modal-backdrop)"
 				/>
-				<DialogPrimitive.Content
+				<BaseDialog.Popup
 					aria-label="快捷键速查"
 					data-testid="shortcut-cheatsheet-dialog"
-					onOpenAutoFocus={(event) => {
-						event.preventDefault();
-						closeButtonRef.current?.focus();
-					}}
-					onCloseAutoFocus={(event) => {
-						event.preventDefault();
-						const previous = returnFocusRef.current;
-						if (previous?.isConnected) {
-							previous.focus();
-						}
-					}}
-					onEscapeKeyDown={(event) => {
-						event.stopPropagation();
-					}}
+					initialFocus={closeButtonRef}
+					finalFocus={returnFocusRef}
 					className="fixed top-1/2 left-1/2 z-(--z-modal) flex max-h-[85vh] w-[calc(100%-2rem)] max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-(--radius-card) border border-(--color-border-strong) bg-(--color-surface-modal) shadow-(--interaction-popover-shadow) focus:outline-none"
 				>
 					<div className="flex items-center justify-between border-b border-(--color-border) px-4 py-3">
 						<div>
-							<DialogPrimitive.Title className="text-base font-semibold text-(--color-foreground)">
+							<BaseDialog.Title className="text-base font-semibold text-(--color-foreground)">
 								全站快捷键速查
-							</DialogPrimitive.Title>
-							<DialogPrimitive.Description className="text-xs text-(--color-foreground-tertiary)">
+							</BaseDialog.Title>
+							<BaseDialog.Description className="text-xs text-(--color-foreground-tertiary)">
 								输入框聚焦时自动抑制单键快捷键，保留 ⌘K / ⌘Enter / Esc
-							</DialogPrimitive.Description>
+							</BaseDialog.Description>
 						</div>
 						<button
 							ref={closeButtonRef}
@@ -111,8 +99,8 @@ export function ShortcutCheatsheetDialog({
 							</section>
 						))}
 					</div>
-				</DialogPrimitive.Content>
-			</DialogPrimitive.Portal>
-		</DialogPrimitive.Root>
+				</BaseDialog.Popup>
+			</BaseDialog.Portal>
+		</BaseDialog.Root>
 	);
 }

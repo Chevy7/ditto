@@ -140,12 +140,12 @@
 	--indicator-warn-sym: "\26A0";
 }
 
-/* ── Carbon Mode Primitives (Zero-Blue-Tint Pure Obsidian Carbon) ── */
+/* ── Carbon Mode Primitives (Zero-Blue-Tint Pure Obsidian Carbon, C <= 0.003) ── */
 [data-theme="carbon"] {
-	--neutral-0: oklch(0.15999 0.00418 285.918);
-	--neutral-25: oklch(0.18808 0.00603 285.806);
-	--neutral-50: oklch(0.18309 0.00404 285.994);
-	--neutral-75: oklch(0.20593 0.00589 285.871);
+	--neutral-0: oklch(0.155 0.0025 285.9);
+	--neutral-25: oklch(0.184 0.0028 285.9);
+	--neutral-50: oklch(0.18 0.0025 285.9);
+	--neutral-75: oklch(0.205 0.003 285.9);
 	--neutral-100: oklch(0.23717 0.0095 285.653);
 	--neutral-150: oklch(0.25868 0.01116 285.594);
 	--neutral-200: oklch(0.34853 0.01728 285.469);

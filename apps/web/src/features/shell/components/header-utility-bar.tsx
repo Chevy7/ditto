@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useUIPreferences } from "../hooks/use-ui-preferences";
+import { useUIPreferences } from "../stores/ui-preferences-store";
 import { GlobalCommandButton } from "./global-command-button";
 
 interface HeaderUtilityBarProps {

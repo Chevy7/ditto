@@ -6,14 +6,14 @@ import { splitContiguousLineRuns } from "@/components/chart/cockpit/chart-data";
 import { MacroMiniChart } from "@/components/data/macro-mini-chart";
 import { CommandPalette } from "@/components/shell/command-palette";
 import { ShortcutCheatsheetDialog } from "@/components/shell/shortcut-cheatsheet-dialog";
-import { resolveHomeAccountSelection } from "@/features/home/api/today-summary";
-import { TodayAccountSection } from "@/features/home/components/today-account-section";
 import { MarketsMacroView } from "@/features/markets/components/markets-macro-view";
 import { AccountIdentityStrip } from "@/features/portfolio/components/account-identity-strip";
 import { FactorLabPage } from "@/features/research/factor-lab/factor-lab-page";
 import { useActiveDomain } from "@/features/shell/hooks/use-active-domain";
-import { useUIPreferences } from "@/features/shell/hooks/use-ui-preferences";
+import { useUIPreferences } from "@/features/shell/stores/ui-preferences-store";
 import { SystemSettingsPage } from "@/features/system/components/settings-page";
+import { resolveHomeAccountSelection } from "@/features/today/api/today-summary";
+import { TodayAccountSection } from "@/features/today/components/today-account-section";
 import {
 	parseFactorLabRouteSearch,
 	readRecentResearchSnapshot,

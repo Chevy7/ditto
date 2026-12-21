@@ -5,7 +5,7 @@ import { HttpResponse, http } from "msw";
 import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { server } from "@/mocks/server";
-import { useBacktestComparison } from "../hooks/use-backtest-comparison";
+import { useBacktestComparison } from "../stores/backtest-comparison-store";
 import { BacktestPage } from "./backtest-page";
 
 // jsdom 无法承载 fancy-canvas：stub 掉图表 shell，页面测试聚焦资源身份与信息单元。

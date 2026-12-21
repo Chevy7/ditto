@@ -7,7 +7,7 @@ import {
 } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { useInstrumentSearchOptions } from "@/hooks/use-instrument-search";
+import { useInstrumentSearchOptions } from "@/entities/instrument";
 import type { FactorCatalogItem } from "../api/factor-catalog";
 import type { UniverseDefinition } from "../api/universes";
 import { useFactorCatalog } from "../hooks/use-factor-catalog";

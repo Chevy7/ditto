@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan } from "@/api/signal-plans";
+import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan } from "@/entities/account";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { server } from "@/mocks/server";
 import { InstrumentChartView } from "./instrument-chart-view";

@@ -1,15 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { HistoricalIndependentBanner } from "@/components/domain";
+import { FilterDrawerTrigger } from "@/components/layout";
+import { Button } from "@/components/ui/button";
 import {
 	type ConcentrationAblationResponse,
 	getStudyDraft,
+	PrivateResearchNotesPanel,
 	researchWorkspaceKeys,
 	type StudyValidationScopeLiteral,
-} from "@/api/research-workspace";
-import { HistoricalIndependentBanner, PrivateResearchNotesPanel } from "@/components/domain";
-import { Button } from "@/components/ui/button";
-import { useQueryClockStore } from "@/features/shell";
+	useQueryClockStore,
+} from "@/entities/query-clock";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import {
 	type FactorLabSubTab,
@@ -118,6 +120,7 @@ export function FactorLabPage({
 	const [catalogDrawerOpen, setCatalogDrawerOpen] = useState(false);
 	const [falsifiedArchiveOpen, setFalsifiedArchiveOpen] = useState(false);
 	const [openResearchOpen, setOpenResearchOpen] = useState(false);
+	const [maskBarOpen, setMaskBarOpen] = useState(false);
 	const [notesOpen, setNotesOpen] = useState(false);
 	const [bottomTab, setBottomTab] = useState<FactorLabSubTab>(() => initialResume?.bottomTab ?? initialTab);
 
@@ -482,47 +485,42 @@ export function FactorLabPage({
 		[navigate],
 	);
 
+	const activeMaskCount = useMemo(() => {
+		let count = 0;
+		if (mask.excludeSt) count += 1;
+		if (mask.excludeSuspended) count += 1;
+		if (mask.excludeOneWordLimit) count += 1;
+		if (mask.excludeRecentUnlock30d) count += 1;
+		if (mask.excludeRecentHolderReduce30d) count += 1;
+		if (mask.excludeRecentEarningsLoss30d) count += 1;
+		if (mask.minListingDays > 0) count += 1;
+		if (mask.minAdv20d > 0) count += 1;
+		return count;
+	}, [mask]);
+
 	return (
 		<div
 			data-testid="factor-lab-page"
 			data-info-level="l1"
 			data-info-unit="factor-lab-v2"
-			className="flex flex-col gap-(--density-gutter) p-(--density-panel-padding)"
+			className="flex min-h-full flex-col bg-(--surface-panel-base)"
 		>
-			<header className="flex flex-wrap items-center justify-between gap-2">
-				<div className="min-w-0">
-					<h1 className="font-heading text-lg font-semibold text-(--color-foreground)">因子实验室 · Factor Lab</h1>
-					<p className="truncate text-xs text-(--color-foreground-secondary)">
-						零物化内存 Polars 因子评估（&lt;2s）· 跨表 DSL · 可交易池掩码与中性化 · A 股纯多头实战诊断
-					</p>
+			<header className="flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) px-4 py-2">
+				<div className="flex min-w-0 items-baseline gap-2.5">
+					<h1 className="text-xl font-semibold text-(--text-primary)">因子实验室</h1>
+					<span className="hidden truncate text-xs text-(--text-tertiary) xl:inline">
+						{evalResult
+							? `依赖 ${evalResult.dependencies.join(", ") || "—"} · 回看 ${evalResult.lookback}d · 最新截面 ${evalResult.latestDate ?? "—"}`
+							: "Polars 内存跨表评估 · PIT 可交易池掩码 · 多维 Regime 诊断"}
+					</span>
 				</div>
-				<div className="flex shrink-0 items-center gap-2">
-					{evalResult && (
-						<>
-							<span className="max-w-md truncate font-data text-xs text-(--color-foreground-secondary) tabular-nums">
-								依赖列：{evalResult.dependencies.join(", ") || "—"} · 回看 {evalResult.lookback}d · 最新截面{" "}
-								{evalResult.latestDate ?? "—"}
-							</span>
-							<Button
-								type="button"
-								size="xs"
-								variant="outline"
-								data-testid="factor-export-csv-btn"
-								onClick={() => {
-									const csv = buildFactorEvaluationCsv(evalResult);
-									const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-									const url = URL.createObjectURL(blob);
-									const a = document.createElement("a");
-									a.href = url;
-									a.download = `ditto-factor-ic-${effectiveWindow.end}.csv`;
-									a.click();
-									URL.revokeObjectURL(url);
-								}}
-							>
-								导出 IC CSV
-							</Button>
-						</>
-					)}
+				<div className="flex shrink-0 flex-wrap items-center gap-1.5">
+					<FilterDrawerTrigger
+						label={`掩码(${activeMaskCount}) · 预处理`}
+						active={maskBarOpen}
+						onClick={() => setMaskBarOpen((v) => !v)}
+						testId="factor-mask-preprocess-trigger"
+					/>
 					<Button
 						type="button"
 						size="xs"
@@ -530,7 +528,7 @@ export function FactorLabPage({
 						data-testid="factor-open-research-toggle"
 						onClick={() => setOpenResearchOpen((v) => !v)}
 					>
-						因子库 / 外部信号
+						自定义因子 / 外部信号
 					</Button>
 					<Button
 						type="button"
@@ -541,23 +539,62 @@ export function FactorLabPage({
 					>
 						证伪档案库
 					</Button>
+					{evalResult && (
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							data-testid="factor-export-csv-btn"
+							onClick={() => {
+								const csv = buildFactorEvaluationCsv(evalResult);
+								const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+								const url = URL.createObjectURL(blob);
+								const a = document.createElement("a");
+								a.href = url;
+								a.download = `ditto-factor-ic-${effectiveWindow.end}.csv`;
+								a.click();
+								URL.revokeObjectURL(url);
+							}}
+						>
+							导出 IC CSV
+						</Button>
+					)}
+					<Button
+						type="button"
+						size="xs"
+						variant="default"
+						data-testid="factor-promote-strategy-btn"
+						onClick={() =>
+							handleSendBlock2Draft({
+								combineMethod: "equal_weight",
+								assetClass,
+								factors: [{ name: initialPreset ?? "custom_factor", expression, weight: 1 }],
+								holdingPeriod,
+								compositeExpression: expression,
+							})
+						}
+					>
+						转为新策略草稿
+					</Button>
 				</div>
 			</header>
 
 			<HistoricalIndependentBanner isHistorical={isHistoricalMode} asOfDate={effectiveClockCutoff} />
 
 			{openResearchOpen && (
-				<FactorOpenResearchPanel
-					currentExpression={expression}
-					assetClass={assetClass}
-					evalResult={evalResult}
-					legacyScratchpad={scratchpad}
-					onLoadExpression={(expr, nextAsset) => {
-						setExpression(expr);
-						setAssetClass(nextAsset);
-					}}
-					onInsertSnippet={(snippet) => setExpression(snippet)}
-				/>
+				<div className="border-b border-(--border-subtle) px-4 py-3">
+					<FactorOpenResearchPanel
+						currentExpression={expression}
+						assetClass={assetClass}
+						evalResult={evalResult}
+						legacyScratchpad={scratchpad}
+						onLoadExpression={(expr, nextAsset) => {
+							setExpression(expr);
+							setAssetClass(nextAsset);
+						}}
+						onInsertSnippet={(snippet) => setExpression(snippet)}
+					/>
+				</div>
 			)}
 
 			<FactorDslEditor
@@ -591,13 +628,17 @@ export function FactorLabPage({
 				onOpenCatalogDrawer={() => setCatalogDrawerOpen(true)}
 			/>
 
-			<FactorMaskPreprocessBar
-				mask={mask}
-				onMaskChange={setMask}
-				preprocess={preprocess}
-				onPreprocessChange={setPreprocess}
-				maskSummary={evalResult?.maskSummary ?? null}
-			/>
+			{maskBarOpen && (
+				<div className="border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-2.5">
+					<FactorMaskPreprocessBar
+						mask={mask}
+						onMaskChange={setMask}
+						preprocess={preprocess}
+						onPreprocessChange={setPreprocess}
+						maskSummary={evalResult?.maskSummary ?? null}
+					/>
+				</div>
+			)}
 
 			{resumedContext && !evalResult && (
 				<section
@@ -713,15 +754,18 @@ export function FactorLabPage({
 			) : (
 				<section
 					data-testid="factor-lab-empty-state"
-					className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-6 text-center"
+					className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center"
 				>
-					<p className="text-sm font-medium text-(--color-foreground)">
+					<p className="text-sm font-medium text-(--text-primary)">
 						选择上方任一内置经典配方，或在编辑器中按 ⌘Enter 即时运行内存因子评估
 					</p>
-					<p className="mt-1 text-xs text-(--color-foreground-secondary)">
-						无需提前物化快照或填写 Snapshot ID；将同步产出 IC/滚动 IR、多期秩衰减、A 股纯多头净超额、宏观 Regime
+					<p className="max-w-xl text-xs text-(--text-secondary)">
+						无需提前物化快照或填写 Snapshot ID；将同步产出 IC / 滚动 IR、多期秩衰减、A 股纯多头净超额、宏观 Regime
 						热图及截面 Top 20 实票。
 					</p>
+					<Button type="button" size="sm" variant="default" onClick={() => runEvaluation()}>
+						立即评估当前配方
+					</Button>
 				</section>
 			)}
 

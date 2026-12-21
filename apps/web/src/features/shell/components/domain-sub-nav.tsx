@@ -1,4 +1,7 @@
+import { QueryClientContext } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
+import { useContext } from "react";
+import { useSignalPlansProgress } from "@/entities/account";
 import { type DomainId, getDomainConfig, useNavigationTrailStore } from "@/features/navigation";
 
 interface DomainSubNavProps {
@@ -12,13 +15,33 @@ function isSubNavActive(pathname: string, itemPath: string, exact?: boolean): bo
 	return pathname === itemPath || pathname.startsWith(`${itemPath}/`);
 }
 
+function PortfolioSignalsPendingBadge() {
+	const signalPlansProgress = useSignalPlansProgress({ enabled: true });
+	const pendingSignalCount = signalPlansProgress.plans.filter(
+		(plan) => plan.status !== "vetoed" && plan.progress.remaining_shares > 0,
+	).length;
+	if (pendingSignalCount <= 0) {
+		return null;
+	}
+	return (
+		<span
+			data-testid="sub-nav-signals-pending-badge"
+			className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-(--brand-accent) px-1 font-tabular text-xs leading-none font-semibold text-(--brand-accent-fg)"
+		>
+			{pendingSignalCount}
+		</span>
+	);
+}
+
 /**
  * Single-row domain sub-navigation tabs rendered inside the 44px V15 topbar.
  * Clicking any sub-tab clears the navigation drill-down trail. Omitted on Today (`/`).
+ * Shows a live pending-review badge count on `/portfolio/signals` when `> 0`.
  */
 export function DomainSubNav({ activeDomain }: DomainSubNavProps) {
 	const { pathname } = useLocation();
 	const clearTrail = useNavigationTrailStore((state) => state.clearTrail);
+	const queryClient = useContext(QueryClientContext);
 	const domain = getDomainConfig(activeDomain);
 
 	if (domain.subNav.length === 0) {
@@ -40,13 +63,14 @@ export function DomainSubNav({ activeDomain }: DomainSubNavProps) {
 						aria-current={active ? "page" : undefined}
 						onClick={clearTrail}
 						className={[
-							"relative flex h-full shrink-0 items-center px-2.5 text-sm whitespace-nowrap transition-colors duration-(--duration-fast) ease-(--ease-detent)",
+							"relative flex h-full shrink-0 items-center gap-1.5 px-2.5 text-sm whitespace-nowrap transition-colors duration-(--duration-fast) ease-(--ease-detent)",
 							active
 								? "border-b-2 border-(--text-primary) font-semibold text-(--text-primary)"
 								: "border-b-2 border-transparent font-medium text-(--text-tertiary) hover:text-(--text-primary)",
 						].join(" ")}
 					>
-						{item.label}
+						<span>{item.label}</span>
+						{queryClient !== undefined && item.path === "/portfolio/signals" && <PortfolioSignalsPendingBadge />}
 					</Link>
 				);
 			})}

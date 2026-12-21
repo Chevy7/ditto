@@ -4,9 +4,9 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/api/errors";
-import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan } from "@/api/signal-plans";
-import * as watchlistItemsApi from "@/api/watchlist-items";
-import { listWatchlistItems, upsertWatchlistItem } from "@/api/watchlist-items";
+import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan } from "@/entities/account";
+import * as watchlistItemsApi from "@/entities/instrument";
+import { listWatchlistItems, upsertWatchlistItem } from "@/entities/instrument";
 import { LOCAL_WATCHLIST_STORAGE_KEY } from "@/lib/local-watchlist";
 import { WatchlistPage } from "./watchlist-page";
 

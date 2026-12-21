@@ -14,7 +14,7 @@ export type {
 	SystemDataHealth,
 	UpstreamSourceStatus,
 	WaveHealthSummary,
-} from "./api/system-v2";
+} from "./api/system";
 export {
 	backupSystemSqlite,
 	fetchSystemDataHealth,
@@ -22,7 +22,7 @@ export {
 	runSystemDoctor,
 	toggleFallbackSource,
 	triggerSystemRefetch,
-} from "./api/system-v2";
+} from "./api/system";
 export {
 	type SettingsAccountOption,
 	SystemSettingsPage,

@@ -1,11 +1,10 @@
+import { Button as BaseButton } from "@base-ui/react/button";
 import { cva, type VariantProps } from "class-variance-authority";
-import { Slot } from "radix-ui";
-import type * as React from "react";
-
+import * as React from "react";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-	"group/button inline-flex shrink-0 items-center justify-center rounded-(--radius-btn) border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-all select-none focus-visible:outline-2 focus-visible:outline-(--border-focus) focus-visible:outline-offset-2 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-(--color-risk-critical-fg) aria-invalid:ring-3 aria-invalid:ring-(--color-risk-critical-bg) [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+	"group/button inline-flex shrink-0 items-center justify-center rounded-(--radius-btn) border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-[transform,opacity,border-color] select-none focus-visible:outline-2 focus-visible:outline-(--border-focus) focus-visible:outline-offset-2 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-(--color-risk-critical-fg) aria-invalid:ring-3 aria-invalid:ring-(--color-risk-critical-bg) [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
 	{
 		variants: {
 			variant: {
@@ -40,26 +39,35 @@ const buttonVariants = cva(
 	},
 );
 
+type ButtonProps = React.ComponentProps<"button"> &
+	VariantProps<typeof buttonVariants> & {
+		readonly asChild?: boolean;
+	};
+
 function Button({
 	className,
 	variant = "default",
 	size = "default",
 	asChild = false,
+	children,
 	...props
-}: React.ComponentProps<"button"> &
-	VariantProps<typeof buttonVariants> & {
-		asChild?: boolean;
-	}) {
-	const Comp = asChild ? Slot.Root : "button";
+}: ButtonProps) {
+	const mergedClassName = cn(buttonVariants({ variant, size, className }));
+
+	if (asChild && React.isValidElement<{ className?: string }>(children)) {
+		return React.cloneElement(children, {
+			...props,
+			"data-slot": "button",
+			"data-variant": variant,
+			"data-size": size,
+			className: cn(mergedClassName, children.props.className),
+		} as React.Attributes & Record<string, unknown>);
+	}
 
 	return (
-		<Comp
-			data-slot="button"
-			data-variant={variant}
-			data-size={size}
-			className={cn(buttonVariants({ variant, size, className }))}
-			{...props}
-		/>
+		<BaseButton data-slot="button" data-variant={variant} data-size={size} className={mergedClassName} {...props}>
+			{children}
+		</BaseButton>
 	);
 }
 

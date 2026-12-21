@@ -1,5 +1,5 @@
-/* Latin core fonts are deliberately limited to modern WOFF2 assets. CJK text
- * falls through to local Noto/Source Han/PingFang/system fonts in tokens-base. */
+/* Latin core fonts are deliberately limited to modern variable WOFF2 assets.
+ * CJK text falls through to local Noto/Source Han/PingFang/system fonts in tokens-base. */
 @font-face {
 	font-family: "Inter";
 	font-style: normal;
@@ -26,22 +26,9 @@
 	font-family: "Geist Mono";
 	font-style: normal;
 	font-display: swap;
-	font-weight: 400;
-	src: url("@fontsource/geist-mono/files/geist-mono-latin-400-normal.woff2") format("woff2");
-}
-
-@font-face {
-	font-family: "Geist Mono";
-	font-style: normal;
-	font-display: swap;
-	font-weight: 500;
-	src: url("@fontsource/geist-mono/files/geist-mono-latin-500-normal.woff2") format("woff2");
-}
-
-@font-face {
-	font-family: "Geist Mono";
-	font-style: normal;
-	font-display: swap;
-	font-weight: 600;
-	src: url("@fontsource/geist-mono/files/geist-mono-latin-600-normal.woff2") format("woff2");
+	font-weight: 100 900;
+	src: url("@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2") format("woff2-variations");
+	unicode-range:
+		U+0000-00ff, U+0131, U+0152-0153, U+02bb-02bc, U+02c6, U+02da, U+02dc, U+0304, U+0308, U+0329, U+0370-03ff,
+		U+2000-206f, U+20ac, U+2122, U+2190-21ff, U+2212, U+2215, U+2300-23ff, U+25a0-25ff, U+feff, U+fffd;
 }

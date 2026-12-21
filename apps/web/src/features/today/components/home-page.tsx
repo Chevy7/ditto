@@ -1,0 +1,446 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import type { ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LiveMarketPulseBar } from "@/components/data";
+import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
+import { AlertRibbon, WorkspaceSplitLayout } from "@/components/layout";
+import { Button } from "@/components/ui/button";
+import { DittoIcon } from "@/components/ui/ditto-icon";
+import { formatPlanProgressShort, useSignalPlansProgress } from "@/entities/account";
+import { useLiveQuotes, useTodayLivePulse } from "@/entities/instrument";
+import { listStudyDrafts, researchWorkspaceKeys, useQueryClockStore } from "@/entities/query-clock";
+import { useNavigationTrailStore } from "@/features/navigation";
+import { useUIPreferences } from "@/features/shell";
+import { ErrorState } from "@/lib/error-boundary";
+import { formatSignedPct, pctDirectionClass } from "@/lib/format-market";
+import { instrumentFallbackLabels } from "@/lib/instrument-label";
+import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
+import type { RecentResearchSnapshot } from "@/lib/recent-research";
+import { type HomeAccountOption, resolveHomeAccountSelection } from "../api/today-summary";
+import { useTodaySummary } from "../hooks";
+import { mapTodaySummaryToViewModel, type TodayHoldingSortMode } from "../model/today-view-model";
+import { TodayAccountSection } from "./today-account-section";
+import { TodayContinueRail } from "./today-continue-rail";
+import { TodayHeroBand } from "./today-hero-band";
+import { TodayMacroStrip } from "./today-macro-strip";
+
+export interface TodayQuickChartTarget {
+	readonly instrumentId: number;
+	readonly ticker: string;
+	readonly name: string;
+	readonly observeDate?: string | null;
+}
+
+export interface TodayQuickChartSlotProps {
+	readonly children: ReactNode;
+	readonly open: boolean;
+	readonly target: TodayQuickChartTarget | null;
+	readonly onClose: () => void;
+	readonly returnFocusEl?: HTMLElement | null;
+}
+
+export interface HomePageProps {
+	readonly availableAccounts?: readonly HomeAccountOption[];
+	readonly accountsDegraded?: boolean;
+	readonly recentResearch?: RecentResearchSnapshot | null;
+	readonly initialSortMode?: TodayHoldingSortMode;
+	readonly onSortModeChange?: (mode: TodayHoldingSortMode) => void;
+	readonly renderQuickChartSplit?: (props: TodayQuickChartSlotProps) => ReactNode;
+}
+
+export function HomePage({
+	availableAccounts = [],
+	accountsDegraded = false,
+	recentResearch,
+	initialSortMode = "risk",
+	onSortModeChange,
+	renderQuickChartSplit,
+}: HomePageProps) {
+	const defaultHomeAccount = useUIPreferences((state) => state.defaultHomeAccount);
+	const accountSelection = useMemo(
+		() => resolveHomeAccountSelection(defaultHomeAccount, availableAccounts),
+		[availableAccounts, defaultHomeAccount],
+	);
+	const summaryQuery = useTodaySummary(defaultHomeAccount, availableAccounts);
+	const clockMode = useQueryClockStore((state) => state.mode);
+	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
+	const livePulse = useTodayLivePulse({ clockMode, asOfDate: clockAsOfDate });
+	const navigate = useNavigate();
+
+	const [sortMode, setSortMode] = useState<TodayHoldingSortMode>(initialSortMode);
+	const [reconcileOpen, setReconcileOpen] = useState(false);
+	const [activeInstrumentId, setActiveInstrumentId] = useState<number | null>(null);
+	const [quickChartOpen, setQuickChartOpen] = useState(false);
+	const [quickChartTarget, setQuickChartTarget] = useState<TodayQuickChartTarget | null>(null);
+	const returnFocusRef = useRef<HTMLElement | null>(null);
+
+	useEffect(() => {
+		setSortMode(initialSortMode);
+	}, [initialSortMode]);
+
+	const handleSortChange = useCallback(
+		(next: TodayHoldingSortMode) => {
+			setSortMode(next);
+			onSortModeChange?.(next);
+		},
+		[onSortModeChange],
+	);
+
+	const openInstrumentFullScreen = useCallback(
+		(instrumentId: number, observeDate?: string | null) => {
+			useNavigationTrailStore.getState().pushFrame({
+				route: "/",
+				label: "今日驾驶舱",
+				selectionKey: String(instrumentId),
+				focusSelector: `[data-trail-selection-key="today-instrument-${instrumentId}"]`,
+			});
+			void navigate({
+				to: "/instruments/$id",
+				params: { id: String(instrumentId) },
+				search: {
+					tab: "chart",
+					...(observeDate ? { observeDate } : {}),
+				},
+			});
+		},
+		[navigate],
+	);
+
+	const summary = summaryQuery.data;
+	const vm = useMemo(() => (summary ? mapTodaySummaryToViewModel(summary) : null), [summary]);
+
+	const holdingInstrumentIds = useMemo(
+		() => (vm?.accountPnl?.contributions ?? []).map((item) => item.instrumentId),
+		[vm?.accountPnl?.contributions],
+	);
+	const liveQuotes = useLiveQuotes({
+		instrumentIds: holdingInstrumentIds,
+		clockMode,
+		asOfDate: clockAsOfDate,
+	});
+	const signalPlansProgress = useSignalPlansProgress();
+	const studyDraftsQuery = useQuery({
+		queryKey: researchWorkspaceKeys.studyDrafts(),
+		queryFn: ({ signal }) => listStudyDrafts(undefined, signal),
+		retry: false,
+	});
+
+	const alertInstrumentIds = useMemo(
+		() => new Set((vm?.watchlistAlerts ?? []).map((a) => a.instrument_id)),
+		[vm?.watchlistAlerts],
+	);
+
+	const navigableTargets = useMemo<readonly TodayQuickChartTarget[]>(() => {
+		if (!vm) return [];
+		const seen = new Set<number>();
+		const list: TodayQuickChartTarget[] = [];
+		for (const item of vm.accountPnl?.contributions ?? []) {
+			if (seen.has(item.instrumentId)) continue;
+			seen.add(item.instrumentId);
+			const labels = instrumentFallbackLabels(item.instrumentId, item.tsCode);
+			list.push({
+				instrumentId: item.instrumentId,
+				ticker: labels.tsCode,
+				name: item.name,
+				observeDate: vm.accountPnl?.asOf ?? vm.asOfDate ?? null,
+			});
+		}
+		for (const alert of vm.watchlistAlerts) {
+			if (seen.has(alert.instrument_id)) continue;
+			seen.add(alert.instrument_id);
+			list.push({
+				instrumentId: alert.instrument_id,
+				ticker: alert.ticker,
+				name: alert.name,
+				observeDate: alert.trade_date ?? vm.asOfDate ?? null,
+			});
+		}
+		return list;
+	}, [vm]);
+
+	const openQuickChartFor = useCallback(
+		(target: TodayQuickChartTarget, el: HTMLElement | null) => {
+			returnFocusRef.current = el;
+			setActiveInstrumentId(target.instrumentId);
+			if (quickChartOpen && quickChartTarget?.instrumentId === target.instrumentId) {
+				setQuickChartOpen(false);
+				return;
+			}
+			setQuickChartTarget(target);
+			setQuickChartOpen(true);
+		},
+		[quickChartOpen, quickChartTarget],
+	);
+
+	useEffect(() => {
+		if (navigableTargets.length === 0) return;
+		return attachGlobalShortcuts({
+			onListKey: (key) => {
+				if (key !== "j" && key !== "k" && key !== "space" && key !== "enter") return;
+				const currentIdx = navigableTargets.findIndex((item) => item.instrumentId === activeInstrumentId);
+				if (key === "j") {
+					const nextIdx = currentIdx < 0 ? 0 : Math.min(navigableTargets.length - 1, currentIdx + 1);
+					const next = navigableTargets[nextIdx];
+					if (next) {
+						setActiveInstrumentId(next.instrumentId);
+						if (quickChartOpen) setQuickChartTarget(next);
+					}
+					return;
+				}
+				if (key === "k") {
+					const prevIdx = currentIdx <= 0 ? 0 : currentIdx - 1;
+					const prev = navigableTargets[prevIdx];
+					if (prev) {
+						setActiveInstrumentId(prev.instrumentId);
+						if (quickChartOpen) setQuickChartTarget(prev);
+					}
+					return;
+				}
+				if (key === "space") {
+					const current = navigableTargets[currentIdx >= 0 ? currentIdx : 0];
+					if (current) {
+						openQuickChartFor(current, document.activeElement as HTMLElement | null);
+					}
+					return;
+				}
+				if (key === "enter") {
+					const current = navigableTargets[currentIdx >= 0 ? currentIdx : 0];
+					if (current) {
+						openInstrumentFullScreen(current.instrumentId, current.observeDate ?? null);
+					}
+				}
+			},
+		});
+	}, [navigableTargets, activeInstrumentId, quickChartOpen, openQuickChartFor, openInstrumentFullScreen]);
+
+	const csi300 = vm?.coreIndices.find((idx) => idx.name.includes("300") || idx.code.includes("000300"));
+	const pendingSignalCount =
+		signalPlansProgress.plans.length > 0
+			? signalPlansProgress.plans.length
+			: (vm?.activeStrategySignals.reduce((acc, s) => acc + s.target_count, 0) ?? 0);
+
+	const leftPane = (
+		<div data-testid="today-canvas" className="day-sheet flex min-h-full flex-col bg-(--surface-panel-base)">
+			<header className="flex items-center justify-between gap-3 border-b border-(--border-subtle) px-4 py-2">
+				<div className="flex items-baseline gap-2.5">
+					<h1 className="text-sm font-semibold text-(--text-primary)">今日驾驶舱</h1>
+					{vm?.asOfDate && (
+						<span className="font-tabular text-xs text-(--text-tertiary)">
+							{vm.asOfDate} · {vm.accountPnl?.accountName ?? "默认账户"}
+						</span>
+					)}
+				</div>
+				<div className="flex items-center gap-3 text-xs text-(--text-tertiary)">
+					<Link to="/portfolio/review" className="hover:text-(--text-primary) hover:underline">
+						复盘与归因
+					</Link>
+					<Link to="/portfolio/risk" className="hover:text-(--text-primary) hover:underline">
+						风险约束
+					</Link>
+				</div>
+			</header>
+			{summaryQuery.isLoading ? (
+				<div className="space-y-4 p-(--density-panel-padding)">
+					<LoadingSkeleton variant="panel" rows={4} />
+					<LoadingSkeleton variant="table" rows={5} />
+				</div>
+			) : summaryQuery.isError ? (
+				<div className="space-y-3 p-(--density-panel-padding)">
+					<ErrorState
+						title="今日驾驶舱数据加载失败"
+						description={summaryQuery.error instanceof Error ? summaryQuery.error.message : "未知错误"}
+						onRetry={() => void summaryQuery.refetch()}
+					/>
+				</div>
+			) : summary && vm ? (
+				<>
+					{/* 1. V15 102px 4-Cell Primary Figure Hairline Band */}
+					<TodayHeroBand
+						accountPnl={vm.accountPnl}
+						csi300ChangeRate={csi300?.changeRate ?? null}
+						pendingSignalCount={pendingSignalCount}
+						triggerCount={vm.triggerCount}
+						liveQuotesActive={liveQuotes.isActive}
+						liveQuotesFetching={liveQuotes.isLiveFetching}
+						reconcileOpen={reconcileOpen}
+						onToggleReconcile={() => setReconcileOpen((prev) => !prev)}
+					/>
+
+					{/* 2. Conditional V15 Priority Decision AlertRibbon (only when urgent conflict exists) */}
+					{vm.priorityDecision && (
+						<AlertRibbon
+							testId="today-priority-ribbon"
+							tone={vm.priorityDecision.tone}
+							verdict={vm.priorityDecision.verdict}
+							subtitle={vm.priorityDecision.subtitle}
+							action={
+								vm.priorityDecision.ctaTo === "/instruments/$id" && vm.priorityDecision.instrumentId ? (
+									<Button asChild size="sm">
+										<Link
+											to="/instruments/$id"
+											params={{ id: String(vm.priorityDecision.instrumentId) }}
+											search={{ tab: "chart" }}
+										>
+											<span>{vm.priorityDecision.ctaLabel}</span>
+											<DittoIcon name="arrow-right" size={13} />
+										</Link>
+									</Button>
+								) : vm.priorityDecision.ctaTo === "/system" ? (
+									<Button asChild size="sm">
+										<Link to="/system">
+											<span>{vm.priorityDecision.ctaLabel}</span>
+											<DittoIcon name="arrow-right" size={13} />
+										</Link>
+									</Button>
+								) : (
+									<Button asChild size="sm">
+										<Link to="/portfolio/signals">
+											<span>{vm.priorityDecision.ctaLabel}</span>
+											<DittoIcon name="arrow-right" size={13} />
+										</Link>
+									</Button>
+								)
+							}
+						/>
+					)}
+
+					{/* Compact single-line market breadth + macro pulse strip */}
+					<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-1.5 text-xs">
+						<div className="flex flex-wrap items-center gap-3">
+							<span className="text-(--text-tertiary)">市场宽度</span>
+							<span data-testid="today-breadth-primary" className="font-tabular font-semibold text-(--text-primary)">
+								{vm.upRatioPct !== null ? `${vm.upRatioPct.toFixed(1)}%` : "—"}
+							</span>
+							<span className="font-tabular text-(--market-up-fg)">涨 {vm.upCount}</span>
+							<span className="font-tabular text-(--market-down-fg)">跌 {vm.downCount}</span>
+							{vm.coreIndices.slice(0, 3).map((idx) => (
+								<span key={idx.code} className="hidden items-baseline gap-1 sm:inline-flex">
+									<span className="text-(--text-tertiary)">{idx.name}</span>
+									<span className={`font-tabular ${pctDirectionClass(idx.changeRate)}`}>
+										{formatSignedPct(idx.changeRate)}
+									</span>
+								</span>
+							))}
+						</div>
+						<Link to="/markets" search={{ view: "industry" }} className="text-(--text-link) hover:underline">
+							市场全景
+						</Link>
+					</div>
+
+					<TodayMacroStrip tradeDate={vm.asOfDate} phase={vm.phase} pulse={summary.macro_pulse} />
+
+					<LiveMarketPulseBar
+						pulse={livePulse.query.data ?? null}
+						isActive={livePulse.isActive}
+						isFetching={livePulse.query.isFetching}
+					/>
+
+					{!vm.dataAvailable && (
+						<div
+							role="status"
+							data-testid="today-data-unavailable"
+							className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--feedback-banner-warning-bg) px-4 py-1.5 text-xs text-(--text-primary)"
+						>
+							<span>当前业务时点黄金湖暂无完整日线快照，以下指标按实际可得范围如实展示。</span>
+							<Button asChild size="xs" variant="outline">
+								<Link to="/system">前往数据湖运维</Link>
+							</Button>
+						</div>
+					)}
+
+					{/* 3. High-Density 5-Column Holdings Table */}
+					<TodayAccountSection
+						accountPnl={vm.accountPnl}
+						accountsDegraded={accountsDegraded}
+						fallbackReason={accountSelection.fallbackReason}
+						sortMode={sortMode}
+						onSortModeChange={handleSortChange}
+						reconcileOpen={reconcileOpen}
+						activeInstrumentId={activeInstrumentId}
+						alertInstrumentIds={alertInstrumentIds}
+						onFocusInstrument={setActiveInstrumentId}
+						onOpenInstrument={openInstrumentFullScreen}
+						onToggleQuickChart={openQuickChartFor}
+						liveQuotes={liveQuotes.quoteByInstrumentId}
+						liveQuotesActive={liveQuotes.isActive}
+						planByInstrumentId={signalPlansProgress.byInstrumentId}
+					/>
+
+					{/* Synced Multi-Fill Execution Plan Progress Strip */}
+					{signalPlansProgress.plans.length > 0 && (
+						<div
+							data-testid="today-execution-plans-strip"
+							className="flex flex-wrap items-center gap-2 border-t border-(--border-subtle) bg-(--surface-canvas) px-4 py-2 text-xs"
+						>
+							<span className="font-medium text-(--text-secondary)">
+								分批执行进度（{signalPlansProgress.plans.length}）：
+							</span>
+							{signalPlansProgress.plans.map((plan) => (
+								<Link
+									key={plan.plan_id}
+									to="/portfolio/signals"
+									data-testid={`today-plan-progress-${plan.plan_id}`}
+									data-trail-selection-key={`today-plan-${plan.plan_id}`}
+									onClick={() =>
+										useNavigationTrailStore.getState().pushFrame({
+											route: "/",
+											label: "今日驾驶舱",
+											selectionKey: plan.plan_id,
+											focusSelector: `[data-testid="today-plan-progress-${plan.plan_id}"]`,
+										})
+									}
+									className="inline-flex items-center gap-1.5 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 py-0.5 font-data text-xs text-(--text-primary) hover:border-(--brand-accent)"
+								>
+									<span>#{plan.instrument_id}</span>
+									<span className="text-(--brand-accent)">{formatPlanProgressShort(plan.progress)}</span>
+								</Link>
+							))}
+						</div>
+					)}
+				</>
+			) : null}
+		</div>
+	);
+
+	const rightPane = !quickChartOpen ? (
+		<TodayContinueRail
+			snapshot={recentResearch ?? null}
+			studyDrafts={studyDraftsQuery.data?.drafts}
+			watchlistAlerts={vm?.watchlistAlerts}
+			activeStrategySignals={vm?.activeStrategySignals}
+			dataAvailable={vm?.dataAvailable}
+			asOfDate={vm?.asOfDate}
+			onFocusInstrument={setActiveInstrumentId}
+			onToggleQuickChart={openQuickChartFor}
+		/>
+	) : undefined;
+
+	const splitCanvas = (
+		<WorkspaceSplitLayout
+			testId="today-split-layout"
+			rightWidth="300px"
+			stackRightFirstOnNarrow
+			left={leftPane}
+			right={rightPane}
+			leftHint="J/K 切换持仓 · Space 快览 · Enter 看图 · T 主题"
+			rightHint="点击风险提醒或研究条目直达 · Esc 退回"
+		/>
+	);
+
+	if (renderQuickChartSplit) {
+		return (
+			<>
+				{renderQuickChartSplit({
+					children: splitCanvas,
+					open: quickChartOpen,
+					target: quickChartTarget,
+					onClose: () => setQuickChartOpen(false),
+					returnFocusEl: returnFocusRef.current,
+				})}
+			</>
+		);
+	}
+
+	return splitCanvas;
+}

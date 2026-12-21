@@ -65,10 +65,10 @@ export {
 	type PortfolioRiskScenarioRecomputeRequest,
 	type PortfolioRiskScenarioRecomputeResponse,
 	recomputeRiskScenario,
-	riskV2Keys,
+	riskKeys,
 	type ScenarioCovarianceRiskResponse,
 	type ScenarioTradeDraftRequest,
-} from "./api/risk-v2";
+} from "./api/risk";
 export {
 	fetchSignalVetoes,
 	fetchTodaySignals,
@@ -77,11 +77,11 @@ export {
 	type RecordSignalVetoRequest,
 	recordSignalVeto,
 	type SignalVetoResponse,
-	signalsV2Keys,
+	signalsKeys,
 	sizePreTrade1R,
 	type TodaySignalRowResponse,
 	type TodaySignalsResponse,
-} from "./api/signals-v2";
+} from "./api/signals";
 export { AccountIdentityStrip } from "./components/account-identity-strip";
 export { AccountReviewReturnStrip } from "./components/account-review-return-strip";
 export { ManualAccountWorkspace } from "./components/manual-account-workspace";
@@ -94,10 +94,13 @@ export {
 	type ReviewStrategyOption,
 } from "./components/review-cockpit-page";
 export { RiskPage, type RiskPageProps } from "./components/risk-page";
-export { SignalsPage } from "./components/signals-page";
+export { SignalsPage, type SignalsPageProps } from "./components/signals-page";
 export {
 	type ReturnToReviewContext,
 	UnifiedAccountsPage,
 	type UnifiedAccountTab,
 } from "./components/unified-accounts-page";
-export type { IncomingManualPlanDraft } from "./lib/manual-drafts.store";
+export type { ReviewTabId } from "./model/review-view-model";
+export type { RiskScenarioMode } from "./model/risk-view-model";
+export type { SignalsViewMode } from "./model/signals-view-model";
+export type { IncomingManualPlanDraft } from "./stores/manual-drafts-store";

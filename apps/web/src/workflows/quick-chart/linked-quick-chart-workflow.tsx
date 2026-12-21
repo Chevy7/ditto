@@ -2,12 +2,6 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { lazy, Suspense, useMemo, useState } from "react";
-import {
-	fetchIntradayBars,
-	fetchIntradayVolumeProfile,
-	type IntradayOverlayLiteral,
-	intradayQueryKeys,
-} from "@/api/intraday";
 import type {
 	BarPeriod,
 	CockpitMarker,
@@ -19,18 +13,22 @@ import type {
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { LinkedQuickChartSplit, type QuickChartLayoutMode, type QuickChartSyncGroup } from "@/components/shell";
 import { Button } from "@/components/ui/button";
-import { toCockpitBars, tradeDateToUnix, useInstrumentChart } from "@/features/instruments";
-import { useNavigationTrailStore } from "@/features/navigation";
-import { useQueryClockStore } from "@/features/shell";
-import { useInstrumentSearchOptions } from "@/hooks/use-instrument-search";
-import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
+import { useSignalPlansProgress } from "@/entities/account";
 import {
+	fetchIntradayBars,
+	fetchIntradayVolumeProfile,
 	INTRADAY_LABEL_PRIORITY,
 	INTRADAY_PERIOD_OPTIONS,
+	type IntradayOverlayLiteral,
+	intradayQueryKeys,
 	isIntradayBarPeriod,
 	mapIntradayBarsToCockpit,
 	mapVolumeProfileToSpec,
-} from "@/lib/intraday-chart-mapping";
+	useInstrumentSearchOptions,
+} from "@/entities/instrument";
+import { toCockpitBars, tradeDateToUnix, useInstrumentChart } from "@/features/instruments";
+import { useNavigationTrailStore } from "@/features/navigation";
+import { useQueryClockStore } from "@/features/shell";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { LinkedQuickChartPaneCard } from "./linked-quick-chart-pane-card";
 

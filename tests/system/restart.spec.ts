@@ -65,7 +65,7 @@ test("a clean API restart recovers the isolated manual and paper state", async (
 	await page.goto("/");
 	expect((await todayResponse).status()).toBe(200);
 	await expect(page.getByTestId("today-canvas")).toBeVisible();
-	await expect(page.getByText("今日工作台")).toBeVisible();
+	await expect(page.getByRole("heading", { name: "今日驾驶舱" })).toBeVisible();
 	await expectNoSeriousA11yBothThemes(page);
 
 	// Stage N3 SQLite restart persistence verification: Watchlist, Calendar event, Observation, Study Draft, Private Note & Blind Replay

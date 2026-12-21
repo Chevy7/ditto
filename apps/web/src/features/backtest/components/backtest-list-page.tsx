@@ -19,8 +19,8 @@ import { buildBacktestCompareHref } from "@/lib/recent-research";
 import { deleteBacktestRun } from "../api/backtests";
 import { type FastScreenResult, fetchClassicBacktestRecipes, runFastScreen } from "../api/dual-speed";
 import { useBacktestRuns } from "../hooks";
-import { comparisonLifetime, useBacktestComparison } from "../hooks/use-backtest-comparison";
 import { MAX_COMPARE_RUNS } from "../lib/multi-run-mapping";
+import { comparisonLifetime, useBacktestComparison } from "../stores/backtest-comparison-store";
 import { type BacktestRun, backtestReportNotice, isBacktestInProgress } from "../types";
 import { BacktestCompareOverlay } from "./backtest-overlays";
 

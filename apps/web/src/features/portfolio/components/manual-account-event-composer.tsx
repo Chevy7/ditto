@@ -19,7 +19,7 @@ import {
 	type ManualEventDraftSnapshot,
 	toManualDraftDirection,
 	useManualDraftsStore,
-} from "../lib/manual-drafts.store";
+} from "../stores/manual-drafts-store";
 
 const INPUT_CLASS =
 	"rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1.5 font-data text-sm text-(--color-foreground) disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-(--border-focus)";

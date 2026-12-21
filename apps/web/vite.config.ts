@@ -73,12 +73,33 @@ export default defineConfig(({ mode }) => {
 			{
 				name: "ditto-web-build-metadata-artifact",
 				apply: "build",
-				generateBundle() {
+				generateBundle(_options, bundle) {
 					this.emitFile({
 						type: "asset",
 						fileName: "ditto-build-metadata.json",
 						source: `${JSON.stringify(buildMetadataArtifact, null, 2)}\n`,
 					});
+					const coreFontFiles = Object.keys(bundle).filter(
+						(fileName) =>
+							fileName.endsWith(".woff2") &&
+							(fileName.includes("inter-latin-wght-normal") ||
+								fileName.includes("geist-latin-wght-normal") ||
+								fileName.includes("geist-mono-latin-wght-normal")),
+					);
+					const indexChunk = bundle["index.html"];
+					if (
+						indexChunk &&
+						indexChunk.type === "asset" &&
+						typeof indexChunk.source === "string" &&
+						coreFontFiles.length > 0
+					) {
+						const preloadLinks = coreFontFiles
+							.map(
+								(fileName) => `    <link rel="preload" as="font" type="font/woff2" crossorigin href="/${fileName}" />`,
+							)
+							.join("\n");
+						indexChunk.source = indexChunk.source.replace("</head>", `${preloadLinks}\n  </head>`);
+					}
 				},
 			},
 			TanStackRouterVite({ autoCodeSplitting: true, quoteStyle: "double", semicolons: true }),
@@ -125,8 +146,13 @@ export default defineConfig(({ mode }) => {
 								priority: 18,
 							},
 							{
-								name: "vendor-radix",
-								test: /[\\/]node_modules[\\/](?:radix-ui|@radix-ui)[\\/]/u,
+								name: "vendor-ui",
+								test: /[\\/]node_modules[\\/](?:@base-ui|@phosphor-icons)[\\/]/u,
+								priority: 16,
+							},
+							{
+								name: "vendor-viz",
+								test: /[\\/]node_modules[\\/]d3-(?:scale|shape|array|hierarchy|interpolate|color|path|format|time|time-format)[\\/]/u,
 								priority: 15,
 							},
 						],

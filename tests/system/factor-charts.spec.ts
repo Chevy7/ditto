@@ -48,7 +48,8 @@ test.describe.serial("Factor Lab v2 live evaluation stack & retired /research/fa
 		await page.getByLabel("评估起始日").fill(START_DATE);
 		await page.getByLabel("评估截止日").fill(END_DATE);
 
-		// Dictionary click inserts field at cursor
+		// Dictionary drawer click inserts field at cursor (collapsed by default in V15)
+		await page.getByRole("button", { name: "展开字段字典" }).click();
 		const closeBtn = page.getByTestId("factor-insert-field-etf.close");
 		await expect(closeBtn).toBeVisible();
 		const textarea = page.getByLabel(/Polars 跨表 DSL 表达式/u);
@@ -63,7 +64,9 @@ test.describe.serial("Factor Lab v2 live evaluation stack & retired /research/fa
 		await expect(monthlyHeatmap).toBeVisible();
 		await expect(monthlyHeatmap).toHaveAttribute("data-palette", "statistics-diverging");
 		await expect(monthlyHeatmap).not.toContainText("暂无可用矩阵数据");
+		await page.getByTestId("factor-mask-preprocess-trigger").click();
 		await expect(page.getByTestId("factor-mask-summary")).toContainText("1,600");
+		await page.getByTestId("factor-mask-preprocess-trigger").click();
 		await expect(page.locator("body")).not.toContainText("红正绿负");
 
 		// Horizon decay click updates holding period

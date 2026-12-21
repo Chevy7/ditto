@@ -1,10 +1,10 @@
 import { Link, useParams } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
 import { ApiError } from "@/api/errors";
-import { deleteWatchlistItem, upsertWatchlistItem } from "@/api/watchlist-items";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { deleteWatchlistItem, upsertWatchlistItem } from "@/entities/instrument";
 import { ObjectHubLayout } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
@@ -170,8 +170,28 @@ export function InstrumentHubPage({
 		);
 	}
 
+	const isIdentityStale = detailQuery.isError && detailQuery.data !== undefined;
+
 	return (
 		<>
+			{isIdentityStale && (
+				<div
+					role="status"
+					data-testid="instrument-identity-stale-banner"
+					className="flex items-center justify-between gap-2 border-b border-(--feedback-banner-warning-border) bg-(--feedback-banner-warning-bg) px-3 py-1 text-xs text-(--text-primary)"
+				>
+					<span>身份信息可能已过期（后台刷新失败，当前展示最近一次缓存身份）。</span>
+					<Button
+						type="button"
+						size="xs"
+						variant="outline"
+						disabled={detailQuery.isFetching}
+						onClick={() => void detailQuery.refetch()}
+					>
+						{detailQuery.isFetching ? "重试中…" : "重新核对"}
+					</Button>
+				</div>
+			)}
 			<Tabs value={activeTab} onValueChange={handleTabChange} className="h-full">
 				<ObjectHubLayout
 					meta={

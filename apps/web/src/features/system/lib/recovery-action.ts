@@ -1,4 +1,4 @@
-import type { TriggerWaveActionRequest } from "../api/system-v2";
+import type { TriggerWaveActionRequest } from "../api/system";
 
 export type WaveId = TriggerWaveActionRequest["wave"];
 

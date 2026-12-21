@@ -6,9 +6,9 @@
 - 负责人：未认领
 - 父票：无（全量清零总纲 Stage S3，见 [总纲蓝图](../../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）
 - 权威规范：[全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [DESIGN.md](../../../apps/web/DESIGN.md)
-- 关联：`local-198` · `local-206`（并入 B7/B9） · `local-219`（已核销） · [local-202](local-202.md) · [V15 原型说明](../../design/2026-12-16-ditto-workstation-v15/README.md)
-- Blocked by：[local-202](local-202.md)；2026-12-18 排期裁决：随 local-202 暂不开工
-- 创建：2026-12-17 · 更新：2026-12-19（增补 `ChartCockpit` LWC 5.3+ 直接操纵画布/双游标/`1+2` 多图布局、非时间轴容量图、URL `validateSearch` 深链与 `DESIGN.md` 终审刷新）
+- 关联：`local-198` · `local-206`（并入 B7/B9） · `local-219`（已核销） · `local-202`（Stage S2，已合入核销） · [V15 原型说明](../../design/2026-12-16-ditto-workstation-v15/README.md)
+- Blocked by：无（前置 `local-202` Stage S2 已完成实现并合入核销，现为前端主线 Frontier 票）
+- 创建：2026-12-17 · 更新：2026-12-21（`local-202` 合入解锁并承接 Stage S2 遗留深度收口项）
 - GitHub 同步：无
 
 ## Problem Statement
@@ -103,3 +103,6 @@
 | **`S3C`** | 1. **数据与调度 `/system`**（对照 `1366-mist-view-system.png`）：顶部二级 Tab（`运行总览 / 27(29) 表水位 / DQ 隔离 / 漂移日志`）；默认总览改为 58/42 单屏 2 栏（左：22px 业务就绪结论 + 5 用途单行条 + 4 波次水平时钟轴 + 4 行波次表；右：波次详情 + ADR 0024 三库真实体积与热备回执 + 日内缓存），彻底清零 15 行英文枚举、统一按钮文案<br>2. **偏好设置 `/system/settings`**（对照 `1366-mist-view-settings.png`）：50/50 左右分屏，左侧外观/密度/配色 + 可折叠告警规则矩阵，右侧常驻 `+¥8,530.00` 与 5 行实时密度表活体预览<br>3. **全站 API 中文错误兜底（`B7`）、17 路由清单单源化（`B9`）、`queryOptions+select` ViewModel 全站收口、31 个冲刺代号测试正名、像素与结构自动化回归门 + 权威文档刷新**：将剩余 ~30 处直渲英文 `error.message` 页面统一接入 `describeApiError` 中文兜底；将三份 17 路由清单合一；重命名全部 `*-n3a/n4` 测试与 mock 文件并在 `frontend_gates.mjs` 锁死组件尺寸与 ViewModel 边界；升级 `v15-visual-craft.spec.ts` + 接入 `impeccable detect --json <url>` 验证脚本覆盖全部 17 路由硬断言；同步刷新 `apps/web/DESIGN.md` 与 `apps/web/PRODUCT.md` | - `/system` 有效高度从 `6017px (7.83×)` 降至 `<= 1.15×`，**0 双滚动条 · 0 嵌套卡**<br>- `/system/settings` 切主题/密度右侧活体预览同屏即时响应，0 截断<br>- 全站 0 裸 `error.message` 英文报错直出，17 路由清单单一真源，前端测试与 mock 0 冲刺代号命名，全部重构页面采用 `queryOptions + select` ViewModel<br>- 全 17 路由 Playwright + Vitest `browser-ui` + 4 向 Axe + Impeccable URL 回归门 **0 真缺陷、0 4xx**<br>- 终审复评达到 **UI/UX ≥ 96 / 100 · Nielsen ≥ 36 / 40** |
 
 - **与 `local-204` 并行协同**：`S3B` 修改 `RunResponse` 契约时由单写者统一生成 OpenAPI 快照，与 `S4` 无代码耦合冲突。
+- **Stage S2（`local-202`）交接至 S3 收口清单**：
+  1. 在 `S3C` `queryOptions + select` 全站收口中，将 Stage S2 6 个核心页（`screener-page.tsx`、`risk-page.tsx`、`factor-lab-page.tsx`、`signals-page.tsx` 等）的内联查询迁入 `features/<domain>/queries/*.ts` `queryOptions()` 工厂并进一步拆至 `<= 400` 行纯视图子组件，彻底清零 JSX 内后端 `snake_case` DTO 直读。
+  2. 为已落地的 `QuantNumberField`、`FatTailHistogram`（待后端 `SimulatedHoldingsRiskResponse` 补齐 120 日原始收益序列后真实接线，严禁前端合成）及 `ExecutionAlphaWaterfall` `d3-scale` 化与 Factor Lab 全双栏 `WorkspaceSplitLayout` 完成终局收口。

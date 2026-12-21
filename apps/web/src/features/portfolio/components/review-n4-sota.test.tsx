@@ -309,6 +309,8 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 			{ wrapper: createWrapper() },
 		);
 
+		const exportTrigger = await screen.findByTestId("review-export-menu-trigger");
+		fireEvent.click(exportTrigger);
 		const reportBtn = await screen.findByTestId("review-export-report-markdown");
 		fireEvent.click(reportBtn);
 
@@ -343,7 +345,8 @@ describe("ReviewCockpitPage Stage N4 SOTA — CNE6-Lite 6-Style Attribution, Liv
 		const behindModal = vi.fn(() => true);
 		const detachBehind = attachGlobalShortcuts({ onEscape: behindModal });
 		try {
-			fireEvent.click(screen.getByTestId("review-export-report-markdown"));
+			fireEvent.click(screen.getByTestId("review-export-menu-trigger"));
+			fireEvent.click(await screen.findByTestId("review-export-report-markdown"));
 			const errModal = await screen.findByTestId("review-markdown-report-modal");
 			expect(await within(errModal).findByRole("alert")).toHaveTextContent("Markdown 复盘报告生成失败");
 			fireEvent.keyDown(window, { key: "Escape" });

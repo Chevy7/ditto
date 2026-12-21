@@ -5,6 +5,7 @@ import type {
 	PaneAttachedParameter,
 	Time,
 } from "lightweight-charts";
+import { resolveVerticalLabelPositions } from "@/components/data/vis-primitives";
 
 /**
  * 曲线右端直接标注（Phase 2 / 12-03 对比规约）：
@@ -55,34 +56,19 @@ export function resolveLabelPositions(
 	if (entries.length === 0 || paneHeight <= 0) return [];
 	const minY = Math.min(EDGE_PADDING, paneHeight / 2);
 	const maxY = Math.max(minY, paneHeight - EDGE_PADDING);
-	const sorted = entries
-		.map((entry, index) => ({ ...entry, index }))
-		.sort((a, b) => (a.rawY === b.rawY ? a.index - b.index : a.rawY - b.rawY));
-
-	const ys = sorted.map((entry) => Math.max(minY, Math.min(maxY, entry.rawY)));
-	for (let i = 1; i < ys.length; i += 1) {
-		const prev = ys[i - 1]!;
-		if (ys[i]! - prev < minGapPx) {
-			ys[i] = prev + minGapPx;
-		}
-	}
-	const lastIdx = ys.length - 1;
-	const overflow = ys[lastIdx]! - maxY;
-	if (overflow > 0) {
-		ys[lastIdx] = maxY;
-		for (let i = lastIdx - 1; i >= 0; i -= 1) {
-			const next = ys[i + 1]!;
-			if (next - ys[i]! < minGapPx) {
-				ys[i] = Math.max(minY, next - minGapPx);
-			}
-		}
-	}
-
-	return sorted.map((entry, idx) => ({
-		item: entry.item,
-		rawY: entry.rawY,
-		y: ys[idx]!,
-	}));
+	const ys = resolveVerticalLabelPositions(
+		entries.map((entry) => ({ desiredY: entry.rawY })),
+		{ minY, maxY, minGap: minGapPx, overflowMode: "clamp" },
+	);
+	return entries
+		.map((entry, index) => ({
+			item: entry.item,
+			rawY: entry.rawY,
+			y: ys[index] ?? minY,
+			index,
+		}))
+		.sort((a, b) => (a.rawY === b.rawY ? a.index - b.index : a.rawY - b.rawY))
+		.map(({ item, rawY, y }) => ({ item, rawY, y }));
 }
 
 function truncateLabel(label: string, maxChars = 14): string {

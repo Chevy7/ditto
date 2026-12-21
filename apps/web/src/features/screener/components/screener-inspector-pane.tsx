@@ -1,0 +1,237 @@
+import { RankTrajectoryCell } from "@/components/data";
+import { Button } from "@/components/ui/button";
+import { DittoIcon } from "@/components/ui/ditto-icon";
+import { formatPlanProgressShort, type SignalPlanDetailResponse } from "@/entities/account";
+import type {
+	ScreenerCandidateResponse,
+	ScreenerChangeItemResponse,
+	ScreenerChangeSourceResponse,
+} from "../api/screener";
+
+export interface ScreenerInspectorPaneProps {
+	readonly mode: "changes" | "run";
+	readonly focusedChange: ScreenerChangeItemResponse | null;
+	readonly focusedCandidate: ScreenerCandidateResponse | null;
+	readonly syncedPlan: SignalPlanDetailResponse | null;
+	readonly k1: number;
+	readonly k2: number;
+	readonly maxRank: number;
+	readonly observationDate: string;
+	readonly isHistoricalReadOnly: boolean;
+	readonly onOpenPlanModal: (row: ScreenerChangeItemResponse, src: ScreenerChangeSourceResponse) => void;
+	readonly onOpenQuickChart: () => void;
+}
+
+/**
+ * V15 `340px` Focused Instrument Inspector (`--surface-canvas`) for `/markets/screener`:
+ * - Displays focused symbol/name, verdict & rank delta, `RankTrajectoryCell`, decisive rules,
+ *   `保存观察` primary CTA & `打开图表 (Enter)` link.
+ */
+export function ScreenerInspectorPane({
+	mode,
+	focusedChange,
+	focusedCandidate,
+	syncedPlan,
+	k1,
+	k2,
+	maxRank,
+	observationDate,
+	isHistoricalReadOnly,
+	onOpenPlanModal,
+	onOpenQuickChart,
+}: ScreenerInspectorPaneProps) {
+	if (mode === "changes" && focusedChange) {
+		const primarySrc = focusedChange.sources[0] ?? null;
+		const rankDelta =
+			primarySrc?.prev_rank != null && primarySrc?.rank != null ? primarySrc.prev_rank - primarySrc.rank : null;
+		const isAdded = focusedChange.sources.some((s) => s.change_kind === "added");
+		const chartHref = `/instruments/${focusedChange.instrument_id}?tab=chart&source=screener&observeDate=${encodeURIComponent(observationDate)}`;
+
+		return (
+			<aside
+				aria-label="聚焦标的检视"
+				data-testid="screener-inspector-pane"
+				className="flex h-full min-h-0 flex-col divide-y divide-(--border-subtle) bg-(--surface-canvas) text-xs"
+			>
+				<div className="space-y-2 px-4 py-3.5">
+					<div className="flex items-start justify-between gap-2">
+						<div>
+							<h2 className="text-base font-semibold text-(--text-primary)">{focusedChange.name}</h2>
+							<p className="font-data text-xs text-(--text-tertiary)">
+								{focusedChange.ticker} · 观察日 {observationDate}
+							</p>
+						</div>
+						<div className="text-right">
+							<div className="font-tabular text-base font-semibold text-(--text-primary)">
+								{focusedChange.close != null ? `¥${focusedChange.close.toFixed(2)}` : "—"}
+							</div>
+							<span
+								className={`inline-block rounded-(--radius-2) px-1.5 py-0.5 text-xs font-medium ${
+									isAdded
+										? "bg-(--status-ok-bg) text-(--status-ok-fg)"
+										: "bg-(--status-warn-bg) text-(--status-warn-fg)"
+								}`}
+							>
+								{isAdded ? "新增进入" : "退出跌出"}
+								{rankDelta !== null ? ` (${rankDelta > 0 ? "+" : ""}${rankDelta} 位)` : ""}
+							</span>
+						</div>
+					</div>
+
+					{primarySrc && (
+						<div className="space-y-1.5 pt-1">
+							<div className="flex items-center justify-between text-(--text-tertiary)">
+								<span>
+									排名轨迹（买入线 K1={k1} · 退出线 K2={k2}）
+								</span>
+							</div>
+							<RankTrajectoryCell
+								previousRank={primarySrc.prev_rank ?? null}
+								currentRank={primarySrc.rank ?? maxRank}
+								buyLineK1={k1}
+								exitLineK2={k2}
+								maxRank={maxRank}
+							/>
+							<div className="grid grid-cols-3 gap-2 border-t border-(--border-subtle)/60 pt-2 font-tabular">
+								<div>
+									<div className="font-sans text-(--text-tertiary)">上次排名</div>
+									<div className="font-semibold text-(--text-primary)">
+										{primarySrc.prev_rank != null ? `#${primarySrc.prev_rank}` : "—"}
+									</div>
+								</div>
+								<div>
+									<div className="font-sans text-(--text-tertiary)">买入线 K1</div>
+									<div className="font-semibold text-(--text-primary)">Top {k1}</div>
+								</div>
+								<div>
+									<div className="font-sans text-(--text-tertiary)">本次排名</div>
+									<div className="font-semibold text-(--text-primary)">
+										{primarySrc.rank != null ? `#${primarySrc.rank}` : "跌出"}
+									</div>
+								</div>
+							</div>
+						</div>
+					)}
+				</div>
+
+				{/* Decisive conditions */}
+				<div className="space-y-2 px-4 py-3.5">
+					<h3 className="ditto-sec-title text-(--text-primary)">决定性条件与命中明细</h3>
+					<ul className="divide-y divide-(--border-subtle) border-y border-(--border-subtle)">
+						{focusedChange.sources.map((src) => (
+							<li
+								key={`${src.screener_id}:${src.change_kind}`}
+								className="flex items-center justify-between gap-2 py-2"
+							>
+								<div className="min-w-0">
+									<div className="truncate font-medium text-(--text-primary)">{src.screener_name}</div>
+									<div className="font-tabular text-(--text-tertiary)">
+										{src.metric_label || "score"}:{" "}
+										{src.hit_value !== null ? src.hit_value.toFixed(3) : (src.score?.toFixed(3) ?? "—")}
+										{src.threshold !== null ? ` / 阈值 ${src.threshold.toFixed(2)}` : ""}
+									</div>
+								</div>
+								<span className="shrink-0 font-tabular text-(--text-secondary)">
+									{src.change_kind === "added" ? "新增" : "退出"}
+								</span>
+							</li>
+						))}
+					</ul>
+					{syncedPlan && (
+						<p className="font-tabular text-(--brand-accent-stamp-fg)">
+							今日活跃计划进度：{formatPlanProgressShort(syncedPlan.progress)}
+						</p>
+					)}
+				</div>
+
+				{/* Primary Actions */}
+				<div className="mt-auto flex flex-col gap-2 px-4 py-3.5">
+					{primarySrc && (
+						<Button
+							type="button"
+							size="sm"
+							variant="default"
+							disabled={isHistoricalReadOnly}
+							data-testid="screener-inspector-save-plan"
+							onClick={() => onOpenPlanModal(focusedChange, primarySrc)}
+						>
+							保存观察 / 记入次日计划
+						</Button>
+					)}
+					<div className="flex items-center justify-between gap-2">
+						<Button type="button" size="xs" variant="outline" onClick={onOpenQuickChart} className="flex-1">
+							右侧快览 (Space)
+						</Button>
+						<a
+							href={chartHref}
+							className="inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 text-xs font-medium text-(--text-link) hover:bg-(--interaction-hover-subtle-bg)"
+						>
+							<span>打开图表</span>
+							<DittoIcon name="arrow-right" size={11} />
+						</a>
+					</div>
+				</div>
+			</aside>
+		);
+	}
+
+	if (mode === "run" && focusedCandidate) {
+		const chartHref = `/instruments/${focusedCandidate.instrument_id}?tab=chart&source=screener&observeDate=${encodeURIComponent(observationDate)}`;
+		return (
+			<aside
+				aria-label="聚焦标的检视"
+				data-testid="screener-inspector-pane"
+				className="flex h-full min-h-0 flex-col divide-y divide-(--border-subtle) bg-(--surface-canvas) text-xs"
+			>
+				<div className="space-y-2 px-4 py-3.5">
+					<div className="flex items-start justify-between gap-2">
+						<div>
+							<h2 className="text-base font-semibold text-(--text-primary)">{focusedCandidate.name}</h2>
+							<p className="font-data text-xs text-(--text-tertiary)">
+								{focusedCandidate.ticker} · 观察日 {observationDate}
+							</p>
+						</div>
+						<div className="text-right font-tabular">
+							<div className="text-base font-semibold text-(--text-primary)">
+								{focusedCandidate.close != null ? `¥${focusedCandidate.close.toFixed(2)}` : "—"}
+							</div>
+							<div className="text-(--text-secondary)">排名 #{focusedCandidate.rank}</div>
+						</div>
+					</div>
+					<div className="grid grid-cols-2 gap-2 border-t border-(--border-subtle)/60 pt-2 font-tabular">
+						<div>
+							<div className="font-sans text-(--text-tertiary)">综合得分</div>
+							<div className="font-semibold text-(--text-primary)">{focusedCandidate.score.toFixed(3)}</div>
+						</div>
+						<div>
+							<div className="font-sans text-(--text-tertiary)">连续在榜</div>
+							<div className="font-semibold text-(--text-primary)">{focusedCandidate.stay_days ?? 1} 日</div>
+						</div>
+					</div>
+				</div>
+				<div className="mt-auto flex items-center justify-between gap-2 px-4 py-3.5">
+					<Button type="button" size="xs" variant="outline" onClick={onOpenQuickChart} className="flex-1">
+						右侧快览 (Space)
+					</Button>
+					<a
+						href={chartHref}
+						className="inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 text-xs font-medium text-(--text-link) hover:bg-(--interaction-hover-subtle-bg)"
+					>
+						<span>打开图表</span>
+						<DittoIcon name="arrow-right" size={11} />
+					</a>
+				</div>
+			</aside>
+		);
+	}
+
+	return (
+		<aside
+			aria-label="聚焦标的检视"
+			data-testid="screener-inspector-pane"
+			className="flex h-full min-h-0 flex-col items-center justify-center bg-(--surface-canvas) p-6 text-center text-xs text-(--text-tertiary)"
+		>
+			<p>使用 J / K 或点击左侧候选行检视排名穿越轨迹与决定性条件。</p>
+		</aside>
+	);
+}

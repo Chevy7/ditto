@@ -90,6 +90,8 @@ describe("Stage N3C Review Single-Stop Keyboard Waterfall, Tags<->TCA Link & Ful
 			<ReviewCockpitPage initialAccountId="manual-a" initialStartDate="2026-09-01" initialEndDate="2026-09-18" />,
 		);
 
+		// Switch to V15 纪律标签 Tab, then jump to 日内成本 TCA Tab and back
+		await user.click(await screen.findByTestId("review-tab-tags"));
 		const tagJumpButtons = await screen.findAllByTestId(/^review-tag-jump-tca-/);
 		expect(tagJumpButtons.length).toBeGreaterThan(0);
 		const firstTagBtn = tagJumpButtons[0]!;

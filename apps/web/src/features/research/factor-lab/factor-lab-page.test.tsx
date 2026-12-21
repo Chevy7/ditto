@@ -235,7 +235,8 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 
 		renderWithQuery(<FactorLabPage onOpenQuickChart={onOpenQuickChart} />);
 
-		// Dictionary click inserts field at cursor
+		// Expand collapsed dictionary drawer, then click field to insert at cursor
+		fireEvent.click(screen.getByTestId("factor-dict-toggle"));
 		const fieldBtn = await screen.findByTestId("factor-insert-field-eq.close");
 		fireEvent.mouseEnter(fieldBtn);
 		expect(screen.getByTestId("factor-dict-doc-hint")).toHaveTextContent("POST_CLOSE");
@@ -359,10 +360,9 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		const evalSpy = vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue(MOCK_EVAL_RESULT);
 		renderWithQuery(<FactorLabPage />);
 
-		// Switch asset class & holding period & preprocessing toggles
+		// Switch asset class & holding period & expand dictionary drawer
 		fireEvent.click(screen.getByTestId("factor-asset-etf"));
 		fireEvent.click(screen.getByTestId("factor-horizon-btn-10"));
-		fireEvent.click(screen.getByTestId("factor-dict-toggle"));
 		fireEvent.click(screen.getByTestId("factor-dict-toggle"));
 
 		// Open Factor Catalog Drawer, filter, and derive real DSL expression into CodeMirror editor
@@ -392,7 +392,8 @@ describe("FactorLabPage v2 (Batch 2B)", () => {
 		fireEvent.click(screen.getByRole("button", { name: "清除过滤" }));
 		fireEvent.keyDown(document, { key: "Escape" });
 
-		// Toggle mask, board, numeric thresholds, and preprocessing pipeline steps
+		// Open V15 collapsed mask & preprocess drawer, then toggle controls
+		fireEvent.click(screen.getByTestId("factor-mask-preprocess-trigger"));
 		fireEvent.click(screen.getByTestId("factor-mask-excludeSt"));
 		fireEvent.click(screen.getByTestId("factor-board-STAR"));
 		fireEvent.change(screen.getByLabelText("次新上市天数阈值"), { target: { value: "90" } });

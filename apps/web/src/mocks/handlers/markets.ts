@@ -654,5 +654,134 @@ export const marketsHandlers: RequestHandler[] = [
 			},
 		});
 	}),
+	http.get("/api/v1/markets/screener/watched", () =>
+		HttpResponse.json({
+			data: {
+				screeners: [
+					{
+						screener_id: "mom-20",
+						name: "20日斜率动量精选",
+						enabled: true,
+						universe: {
+							asset_class: "stock",
+							exclude_st: true,
+							exclude_suspended: true,
+							exclude_one_word_limit: true,
+							exclude_recent_unlock_30d: true,
+							exclude_recent_holder_reduce_30d: true,
+							min_listing_days: 120,
+							min_adv_20d: 50_000_000,
+						},
+						alpha: {
+							top_k: 20,
+							factors: [
+								{
+									name: "mom_20d",
+									expression: "cs_rank(eq.close / ts_delay(eq.close, 20) - 1)",
+									direction: "desc",
+									weight: 1,
+								},
+							],
+							filter_rules: [],
+						},
+						updated_at: "2026-10-16T07:30:00Z",
+					},
+				],
+			},
+		}),
+	),
+	http.get("/api/v1/markets/screener/changes", ({ request }) => {
+		const observationDate = new URL(request.url).searchParams.get("observation_date") ?? "2026-10-16";
+		return HttpResponse.json({
+			data: {
+				observation_date: observationDate,
+				status: "changes_found",
+				comparable_screener_count: 2,
+				watched_screener_count: 2,
+				temporal_context: {
+					observation_date: observationDate,
+					basis_close_date: "2026-10-15",
+					earliest_executable_date: "2026-10-19",
+				},
+				items: [
+					{
+						instrument_id: 600519,
+						ticker: "600519.SH",
+						name: "贵州茅台",
+						close: 1528.5,
+						sparkline_10d: [1470, 1485, 1492, 1505, 1512, 1520, 1528.5],
+						sources: [
+							{
+								screener_id: "mom-20",
+								screener_name: "20日斜率动量精选",
+								change_kind: "added",
+								current_date: observationDate,
+								comparison_date: "2026-10-15",
+								rank: 2,
+								prev_rank: 14,
+								top_k1: 10,
+								buffer_k2: 15,
+								score: 1.842,
+								prev_score: 1.12,
+								hit_value: 1.842,
+								threshold: 1.2,
+								metric_label: "mom_20d",
+							},
+						],
+					},
+					{
+						instrument_id: 300750,
+						ticker: "300750.SZ",
+						name: "宁德时代",
+						close: 218.4,
+						sparkline_10d: [204, 207, 211, 213, 215, 216, 218.4],
+						sources: [
+							{
+								screener_id: "mom-20",
+								screener_name: "20日斜率动量精选",
+								change_kind: "added",
+								current_date: observationDate,
+								comparison_date: "2026-10-15",
+								rank: 4,
+								prev_rank: 12,
+								top_k1: 10,
+								buffer_k2: 15,
+								score: 1.52,
+								prev_score: 0.98,
+								hit_value: 1.52,
+								threshold: 1.2,
+								metric_label: "mom_20d",
+							},
+						],
+					},
+					{
+						instrument_id: 2594,
+						ticker: "002594.SZ",
+						name: "比亚迪",
+						close: 266.0,
+						sparkline_10d: [275, 273, 271, 269, 268, 267, 266.0],
+						sources: [
+							{
+								screener_id: "low-vol",
+								screener_name: "低波红利反转",
+								change_kind: "exited",
+								current_date: observationDate,
+								comparison_date: "2026-10-15",
+								rank: 18,
+								prev_rank: 7,
+								top_k1: 10,
+								buffer_k2: 15,
+								score: 0.41,
+								prev_score: 0.89,
+								hit_value: 0.41,
+								threshold: 0.5,
+								metric_label: "vol_20d",
+							},
+						],
+					},
+				],
+			},
+		});
+	}),
 	...n3abMarketsHandlers,
 ];

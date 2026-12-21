@@ -1,15 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { DittoTable, type DittoTableColumn, ShareConservationScale } from "@/components/data";
+import { HistoricalIndependentBanner } from "@/components/domain";
+import { FilterDrawerTrigger, HairlineBand, HairlineBandCell, WorkspaceSplitLayout } from "@/components/layout";
+import { DittoDateInput } from "@/components/ui/ditto-date-input";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
 	batchSimulateSignals,
 	formatPlanProgressShort,
 	type SignalPlanDetailResponse,
 	signalPlanKeys,
-} from "@/api/signal-plans";
-import { DittoTable, type DittoTableColumn, ShareConservationScale } from "@/components/data";
-import { HistoricalIndependentBanner } from "@/components/domain";
-import { useQueryClockStore } from "@/features/shell";
-import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
+	useSignalPlansProgress,
+} from "@/entities/account";
+import { useQueryClockStore } from "@/entities/query-clock";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import {
 	CONSOLIDATED_MANUAL_ACCOUNT_ID,
@@ -18,13 +21,23 @@ import {
 } from "../api/manual-accounts";
 import { tradingKeys } from "../api/query-keys";
 import {
-	type ExposureBarItemResponse,
 	type FactorHealthLightResponse,
 	fetchPortfolioRiskOverview,
 	type PortfolioRiskScenarioRecomputeResponse,
-	riskV2Keys,
+	riskKeys,
 	type ScenarioTradeDraftRequest,
-} from "../api/risk-v2";
+} from "../api/risk";
+import {
+	ACCOUNT_STATE_COPY,
+	buildRiskConstraintRows,
+	EVALUATION_BADGE,
+	fmtOpt,
+	fmtRatePctOrDash,
+	fmtRiskMoney,
+	RISK_SCENARIO_OPTIONS,
+	type RiskScenarioMode,
+} from "../model/risk-view-model";
+import { RiskExposureRuler } from "./risk-exposure-ruler";
 
 const LazyRiskCorrelationLiquidityPanel = lazy(() =>
 	import("./risk-correlation-liquidity-panel").then((module) => ({
@@ -39,144 +52,31 @@ const LazyRiskScenarioRecomputePanel = lazy(() =>
 );
 
 const INPUT_CLASS =
-	"rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1 font-data text-xs text-(--color-foreground) focus-visible:outline-2 focus-visible:outline-(--border-focus)";
-
-const EVALUATION_BADGE: Readonly<
-	Record<
-		FactorHealthLightResponse["evaluation_status"],
-		{ readonly label: string; readonly symbol: string; readonly cls: string }
-	>
-> = {
-	healthy: {
-		label: "健康 Healthy",
-		symbol: "●",
-		cls: "border-(--model-stable-fg)/40 bg-(--model-stable-bg) text-(--model-stable-fg)",
-	},
-	warning: {
-		label: "衰减预警 Degrading",
-		symbol: "▲",
-		cls: "border-(--model-degrading-fg)/40 bg-(--model-degrading-bg) text-(--model-degrading-fg)",
-	},
-	decay: {
-		label: "失效 Broken",
-		symbol: "■",
-		cls: "border-(--model-invalid-fg)/40 bg-(--model-invalid-bg) text-(--model-invalid-fg)",
-	},
-	insufficient_sample: {
-		label: "样本不足 · 暂不评价长期状态",
-		symbol: "○",
-		cls: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground-secondary)",
-	},
-};
-
-const ACCOUNT_STATE_COPY: Readonly<
-	Record<
-		"missing_account" | "empty_positions" | "insufficient_history" | "ready",
-		{ readonly title: string; readonly detail: string; readonly tone: string }
-	>
-> = {
-	missing_account: {
-		title: "账户不存在 · 风险指标不可计算",
-		detail: "未检测到可用实盘账户，现金占比、集中度与全部尾险指标均不可计算，请先前往「三账户账本」创建实盘账户。",
-		tone: "border-(--risk-medium-fg)/50 bg-(--risk-medium-bg) text-(--risk-medium-fg)",
-	},
-	empty_positions: {
-		title: "真实空仓（0 只持仓）· 尾险不可计算",
-		detail: "当前评估日账户持有 0 只标的，组合波动率、最大回撤与 95% 日 VaR 均不可计算，已诚实标为 —。",
-		tone: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground-secondary)",
-	},
-	insufficient_history: {
-		title: "账户历史实绩样本不足 · 区分实绩与现仓回推估算",
-		detail:
-			"账户历史净值观测天数不足以稳定计算实绩最大回撤（已标为 —）；下方单列「现仓回推 120 日模拟尾险」仅供静态敞口参考。",
-		tone: "border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) text-(--risk-medium-fg)",
-	},
-	ready: {
-		title: "实盘持仓与历史实绩就绪",
-		detail: "账户历史实绩最大回撤与现仓回推 120 日模拟尾险已分列展示。",
-		tone: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground-secondary)",
-	},
-};
-
-function fmtRatePctOrDash(val: number | null | undefined, digits = 2): string {
-	return val !== null && val !== undefined && Number.isFinite(val) ? `${(val * 100).toFixed(digits)}%` : "—";
-}
-
-function fmtOpt(val: number | null, digits = 3): string {
-	return val !== null ? val.toFixed(digits) : "—";
-}
-
-function ExposureList({
-	title,
-	items,
-}: {
-	readonly title: string;
-	readonly items: readonly ExposureBarItemResponse[];
-}) {
-	return (
-		<section
-			aria-label={title}
-			className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3 space-y-2"
-		>
-			<h2 className="text-sm font-semibold text-(--color-foreground)">{title}</h2>
-			{items.length === 0 ? (
-				<p className="py-4 text-xs text-(--color-foreground-secondary)">当前评估日暂无持仓暴露。</p>
-			) : (
-				<div className="space-y-2">
-					{items.map((item) => {
-						const pct = Math.max(0, Math.min(100, item.weight * 100));
-						return (
-							<div key={item.label} className="space-y-1 text-xs">
-								<div className="flex items-center justify-between gap-2">
-									<span className="truncate font-medium text-(--color-foreground)">
-										{item.label}（{item.position_count} 只）
-									</span>
-									<span className="font-data tabular-nums text-(--color-foreground-secondary)">
-										{(item.weight * 100).toFixed(1)}% · ¥
-										{new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(item.market_value)}
-									</span>
-								</div>
-								<svg
-									viewBox="0 0 100 6"
-									preserveAspectRatio="none"
-									className="h-1.5 w-full rounded-xs"
-									aria-hidden="true"
-								>
-									<rect x={0} y={0} width={100} height={6} fill="var(--risk-gauge-track)" />
-									<rect x={0} y={0} width={pct} height={6} fill="var(--brand-accent)" />
-								</svg>
-							</div>
-						);
-					})}
-				</div>
-			)}
-		</section>
-	);
-}
+	"h-7 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 font-data text-xs text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)";
 
 const FACTOR_HEALTH_COLUMNS: readonly DittoTableColumn<FactorHealthLightResponse>[] = [
 	{
 		id: "factor",
-		header: "活跃策略 / Block 2 因子",
+		header: "活跃因子",
 		sticky: true,
 		alwaysVisible: true,
 		render: (row) => (
 			<div className="flex flex-col">
-				<span className="font-data font-medium text-(--color-foreground)">{row.factor_name}</span>
-				<span className="text-xs text-(--color-foreground-secondary)">{row.strategy_id}</span>
+				<span className="font-data font-medium text-(--text-primary)">{row.factor_name}</span>
+				<span className="text-xs text-(--text-tertiary)">{row.strategy_id}</span>
 			</div>
 		),
 	},
 	{
 		id: "status",
-		header: "IC 衰减健康灯",
+		header: "健康状态",
 		alwaysVisible: true,
 		render: (row) => {
 			const badge = EVALUATION_BADGE[row.evaluation_status] ?? EVALUATION_BADGE.insufficient_sample;
 			return (
 				<span
 					data-testid={`factor-health-${row.strategy_id}-${row.factor_name}`}
-					className={`inline-flex items-center gap-1 rounded-(--radius-sm) border px-2 py-0.5 text-xs font-medium ${badge.cls}`}
+					className={`inline-flex items-center gap-1 rounded-(--radius-2) border px-1.5 py-0.5 text-xs font-medium ${badge.cls}`}
 				>
 					<span aria-hidden="true">{badge.symbol}</span>
 					{badge.label}
@@ -185,44 +85,18 @@ const FACTOR_HEALTH_COLUMNS: readonly DittoTableColumn<FactorHealthLightResponse
 		},
 	},
 	{
-		id: "ic20",
-		header: "20d Rank IC",
-		numeric: true,
-		render: (row) => fmtOpt(row.rolling_ic_20d),
-	},
-	{
 		id: "ic60",
-		header: "60d Rank IC",
+		header: "60d IC",
 		numeric: true,
 		render: (row) => fmtOpt(row.rolling_ic_60d),
 	},
 	{
-		id: "ic252",
-		header: "252d Rank IC",
-		numeric: true,
-		render: (row) => fmtOpt(row.rolling_ic_252d),
-	},
-	{
-		id: "icir60",
-		header: "60d ICIR",
-		numeric: true,
-		render: (row) => fmtOpt(row.icir_60d, 2),
-	},
-	{
-		id: "decay",
-		header: "60d / 252d 衰减比",
-		numeric: true,
-		render: (row) =>
-			row.decay_ratio_60d_vs_252d !== null ? `${(row.decay_ratio_60d_vs_252d * 100).toFixed(0)}%` : "—",
-	},
-	{
 		id: "samples",
-		header: "有效样本 / 目标窗口",
+		header: "有效样本",
 		numeric: true,
 		render: (row) => (
-			<span className="font-data tabular-nums">
+			<span className="font-tabular">
 				{row.valid_days} / {row.target_window_days} 日
-				{row.evaluation_status === "insufficient_sample" ? " · 暂不评价" : ""}
 			</span>
 		),
 	},
@@ -233,33 +107,49 @@ export interface RiskPageProps {
 	readonly initialAccountId?: string | undefined;
 	readonly initialDraftShares?: number | undefined;
 	readonly initialDraftPrice?: number | undefined;
-}
-
-function fmtMoney(val: number): string {
-	return new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(val);
+	readonly initialScenarioMode?: RiskScenarioMode | undefined;
+	readonly onScenarioModeChange?: ((mode: RiskScenarioMode) => void) | undefined;
 }
 
 /**
- * Live Portfolio Risk Center v2 (/portfolio/risk):
- * Real concentration, SW L1 & market-cap exposure, tail risk, active factor IC decay health lights,
- * and V15 same-starting-point mutually exclusive "本笔 vs 整笔（含本笔）" execution plan comparison.
+ * V15 Portfolio Risk & Incremental Constraints Workbench (`/portfolio/risk`):
+ * - Flat 62/38 `WorkspaceSplitLayout` with zero nested rounded cards
+ * - Left 62%: 48px header, HairlineBand figures, 4-row constraint check table,
+ *   same-origin comparison, 0–50% horizontal industry exposure ruler with 30% limit tick,
+ *   bottom 3-cell stress strip, and on-demand scenario covariance VaR panel
+ * - Right 38%: Top-3 correlated pairs, 120d pairwise correlation matrix, 10% ADV DTL,
+ *   and active factor health lights with honest sample denominators.
  */
 export function RiskPage({
 	initialPlanId,
 	initialAccountId,
 	initialDraftShares,
 	initialDraftPrice,
+	initialScenarioMode = "single",
+	onScenarioModeChange,
 }: RiskPageProps = {}) {
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const clockLiveDate = useQueryClockStore((s) => s.liveDate);
 	const isHistoricalReadOnly = clockMode === "historical";
+
 	const [asOfDate, setAsOfDate] = useState(() =>
 		clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? shanghaiTodayIso()),
 	);
 	const [accountId, setAccountId] = useState(initialAccountId ?? "");
 	const [selectedPlanId, setSelectedPlanId] = useState<string | null>(initialPlanId ?? null);
+	const [scenarioMode, setScenarioModeState] = useState<RiskScenarioMode>(initialScenarioMode);
+	const [advancedOpen, setAdvancedOpen] = useState<boolean>(Boolean(initialPlanId));
 	const [recomputedScenario, setRecomputedScenario] = useState<PortfolioRiskScenarioRecomputeResponse | null>(null);
+
+	useEffect(() => {
+		setScenarioModeState(initialScenarioMode);
+	}, [initialScenarioMode]);
+
+	const handleScenarioModeChange = (next: RiskScenarioMode) => {
+		setScenarioModeState(next);
+		onScenarioModeChange?.(next);
+	};
 
 	const prevClockSigRef = useRef(`${clockMode}|${clockAsOfDate ?? ""}`);
 	useEffect(() => {
@@ -285,7 +175,7 @@ export function RiskPage({
 
 	const riskQuery = useQuery({
 		queryKey: [
-			...riskV2Keys.overview(asOfDate, effectiveAccountId, isConsolidatedManual),
+			...riskKeys.overview(asOfDate, effectiveAccountId, isConsolidatedManual),
 			clockMode,
 			clockAsOfDate ?? "",
 		] as const,
@@ -421,54 +311,501 @@ export function RiskPage({
 		retry: false,
 	});
 
+	const noPositions = overview?.account_state === "missing_account" || overview?.account_state === "empty_positions";
+	const constraintRows = useMemo(() => {
+		if (!overview) return [];
+		const scenCash =
+			recomputedScenario?.scenario?.cash_weight ??
+			(sameOriginQuery.data?.same_origin_comparison && totalEquityForCompare > 0
+				? sameOriginQuery.data.same_origin_comparison.this_leg_scenario.ending_cash / totalEquityForCompare
+				: null);
+		const scenSector = sameOriginQuery.data?.same_origin_comparison?.this_leg_scenario.industry_weight_after ?? null;
+		return buildRiskConstraintRows({
+			overview,
+			scenarioCashWeight: scenCash,
+			scenarioIndustryWeight: scenSector,
+		});
+	}, [overview, recomputedScenario?.scenario?.cash_weight, sameOriginQuery.data, totalEquityForCompare]);
+
+	const stressShocks = recomputedScenario?.scenario?.stress_shocks ?? recomputedScenario?.baseline?.stress_shocks ?? [];
+	const mildShock = stressShocks.find((s) => s.tier_id === "mild");
+	const moderateShock = stressShocks.find((s) => s.tier_id === "moderate");
+	const extremeShock = stressShocks.find((s) => s.tier_id === "extreme");
+
+	const leftPane = (
+		<div className="flex min-h-full flex-col bg-(--surface-panel-base)">
+			<HistoricalIndependentBanner isHistorical={isHistoricalReadOnly} asOfDate={clockAsOfDate} />
+
+			{riskQuery.isLoading ? (
+				<div className="p-6 text-center text-xs text-(--text-secondary)">正在计算实盘风险暴露与活跃因子滚动 IC…</div>
+			) : riskQuery.isError || !overview ? (
+				<div role="alert" className="p-(--density-panel-padding) text-xs text-(--risk-critical-fg)">
+					风险总览加载失败：{String(riskQuery.error)}
+				</div>
+			) : (
+				<>
+					{/* Honest Account State Ribbon */}
+					{(() => {
+						const stateMeta = ACCOUNT_STATE_COPY[overview.account_state];
+						return (
+							<div
+								data-testid="risk-account-state-banner"
+								data-account-state={overview.account_state}
+								className={`border-b px-4 py-2 text-xs ${stateMeta.tone}`}
+							>
+								<span className="font-semibold">{stateMeta.title}</span>
+								<span className="ml-2">{stateMeta.detail}</span>
+							</div>
+						);
+					})()}
+
+					{/* Single Flat HairlineBand for Primary Account Figures */}
+					<HairlineBand className="grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
+						<HairlineBandCell label="总权益">
+							<span className="font-tabular text-base font-semibold text-(--text-primary)">
+								{overview.account_state === "missing_account"
+									? "—"
+									: `¥${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(overview.total_equity)}`}
+							</span>
+						</HairlineBandCell>
+						<HairlineBandCell label="现金占比">
+							<span className="font-tabular text-base font-semibold text-(--text-primary)">
+								{overview.account_state === "missing_account" ? "—" : fmtRatePctOrDash(overview.cash_weight, 1)}
+							</span>
+						</HairlineBandCell>
+						<HairlineBandCell label="持仓标的">
+							<span className="font-tabular text-base font-semibold text-(--text-primary)">
+								{overview.account_state === "missing_account" ? "—" : `${overview.position_count} 只`}
+							</span>
+						</HairlineBandCell>
+						<HairlineBandCell label="Top-1 / Top-5">
+							<span className="font-tabular text-sm font-semibold text-(--text-primary)">
+								{noPositions
+									? "—"
+									: `${(overview.top1_weight * 100).toFixed(1)}% / ${(overview.top5_weight * 100).toFixed(1)}%`}
+							</span>
+						</HairlineBandCell>
+						<HairlineBandCell label="HHI 集中度">
+							<span className="font-tabular text-base font-semibold text-(--text-primary)">
+								{noPositions ? "—" : overview.hhi.toFixed(3)}
+							</span>
+						</HairlineBandCell>
+						<HairlineBandCell
+							label={
+								<span>
+									历史最大回撤<span className="sr-only">（账户历史实绩最大回撤）</span>
+								</span>
+							}
+							testId="risk-realized-drawdown"
+						>
+							<span className="font-tabular text-base font-semibold text-(--text-primary)">
+								{fmtRatePctOrDash(overview.realized_account_max_drawdown_rate, 2)}
+							</span>
+							<span className="font-tabular text-xs text-(--text-tertiary)">
+								观测 {overview.realized_account_observation_days} 日
+							</span>
+						</HairlineBandCell>
+					</HairlineBand>
+
+					{/* 4-Row Constraint Check Table (`● 当前 | ◇ 情景 | 约束 | 结论`) */}
+					<section aria-label="组合硬约束核查表" className="border-b border-(--border-subtle) px-4 py-3 text-xs">
+						<div className="mb-2 flex items-center justify-between gap-2">
+							<h2 className="ditto-sec-title text-(--text-primary)">核心风险约束核查</h2>
+							<span className="font-tabular text-(--text-tertiary)">● 当前 · ◇ 情景</span>
+						</div>
+						<table className="w-full border-collapse font-tabular">
+							<thead>
+								<tr className="border-b border-(--border-subtle) text-right text-(--text-tertiary)">
+									<th className="py-1.5 pr-2 text-left font-normal">约束维度</th>
+									<th className="px-2 py-1.5 font-normal">● 当前</th>
+									<th className="px-2 py-1.5 font-normal">◇ 情景</th>
+									<th className="px-2 py-1.5 font-normal">约束阈值</th>
+									<th className="py-1.5 pl-2 font-normal">结论</th>
+								</tr>
+							</thead>
+							<tbody className="divide-y divide-(--border-subtle)/60">
+								{constraintRows.map((row) => (
+									<tr key={row.id} className="text-right">
+										<td className="py-1.5 pr-2 text-left font-sans font-medium text-(--text-primary)">{row.label}</td>
+										<td className="px-2 py-1.5 text-(--text-primary)">{row.currentText}</td>
+										<td className="px-2 py-1.5 text-(--text-secondary)">{row.scenarioText}</td>
+										<td className="px-2 py-1.5 text-(--text-tertiary)">{row.limitText}</td>
+										<td className="py-1.5 pl-2 font-sans">
+											<span
+												className={
+													row.status === "breach"
+														? "font-semibold text-(--status-danger-fg)"
+														: row.status === "warn"
+															? "font-medium text-(--status-warn-fg)"
+															: row.status === "ok"
+																? "text-(--status-ok-fg)"
+																: "text-(--text-tertiary)"
+												}
+											>
+												{row.verdictText}
+											</span>
+										</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</section>
+
+					{/* Honest 120d Simulated Tail Risk Summary (single clean line when 0 samples; hairline strip when ready) */}
+					{(() => {
+						const sim = overview.current_holdings_simulated_120d_risk;
+						return (
+							<section
+								aria-label="现仓回推 120 日模拟尾险"
+								data-testid="risk-simulated-120d"
+								className="border-b border-(--border-subtle) px-4 py-3 text-xs"
+							>
+								<div className="flex flex-wrap items-baseline justify-between gap-2">
+									<h2 className="ditto-sec-title text-(--text-primary)">
+										现仓回推 {sim.window_days} 日模拟尾险（静态持仓历史估算）
+									</h2>
+									<span className="font-tabular text-(--text-tertiary)">
+										样本 {sim.sample_days} / {sim.window_days} 日
+									</span>
+								</div>
+								{sim.sample_days === 0 ? (
+									<p className="mt-1.5 text-(--text-tertiary)">
+										样本不足（0/{sim.window_days} 日），暂不展示 120 日模拟尾险与肥尾分位。
+									</p>
+								) : (
+									<div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-(--border-subtle)/60 pt-2 font-tabular sm:grid-cols-3 lg:grid-cols-6">
+										<div>
+											<div className="font-sans text-(--text-tertiary)">模拟最大回撤</div>
+											<div className="font-semibold text-(--text-primary)">
+												{fmtRatePctOrDash(sim.max_drawdown_rate, 2)}
+											</div>
+										</div>
+										<div>
+											<div className="font-sans text-(--text-tertiary)">年化波动率</div>
+											<div className="font-semibold text-(--text-primary)">
+												{fmtRatePctOrDash(sim.annualized_volatility_rate, 2)}
+											</div>
+										</div>
+										<div>
+											<div className="font-sans text-(--text-tertiary)">95% VaR / CVaR</div>
+											<div data-testid="risk-fat-tail-cvar95" className="font-semibold text-(--text-primary)">
+												{fmtRatePctOrDash(sim.var_95_daily_rate, 2)} / {fmtRatePctOrDash(sim.cvar_95_daily_rate, 2)}
+											</div>
+										</div>
+										<div>
+											<div className="font-sans text-(--text-tertiary)">99% VaR / CVaR</div>
+											<div data-testid="risk-fat-tail-cvar99" className="font-semibold text-(--text-primary)">
+												{fmtRatePctOrDash(sim.var_99_daily_rate, 2)} / {fmtRatePctOrDash(sim.cvar_99_daily_rate, 2)}
+											</div>
+										</div>
+										<div>
+											<div className="font-sans text-(--text-tertiary)">Cornish-Fisher VaR</div>
+											<div data-testid="risk-fat-tail-cf-var" className="font-semibold text-(--text-primary)">
+												{fmtRatePctOrDash(sim.cornish_fisher_var_95_rate, 2)}
+											</div>
+										</div>
+										<div>
+											<div className="font-sans text-(--text-tertiary)">偏度 / 超额峰度</div>
+											<div data-testid="risk-fat-tail-moments" className="font-semibold text-(--text-primary)">
+												{sim.return_skewness != null ? sim.return_skewness.toFixed(2) : "—"} /{" "}
+												{sim.return_excess_kurtosis != null ? sim.return_excess_kurtosis.toFixed(2) : "—"}
+											</div>
+										</div>
+									</div>
+								)}
+
+								{(overview.crowding_alerts?.length ?? 0) > 0 && (
+									<div
+										data-testid="risk-crowding-alerts"
+										className="mt-2.5 space-y-1 border-t border-(--border-subtle)/60 pt-2"
+									>
+										{(overview.crowding_alerts ?? []).map((alert) => (
+											<div
+												key={`${alert.code}-${alert.title}`}
+												className={
+													alert.severity === "critical" ? "text-(--risk-critical-fg)" : "text-(--status-warn-fg)"
+												}
+											>
+												<span className="font-semibold">{alert.title}：</span>
+												<span>{alert.detail}</span>
+											</div>
+										))}
+									</div>
+								)}
+							</section>
+						);
+					})()}
+
+					{/* Same-Starting-Point Mutually Exclusive Execution Plan Comparison */}
+					{focusedPlan && scenarioMode !== "current" && (
+						<section
+							aria-label="同一起点组合风险互斥对比"
+							data-testid="risk-same-origin-section"
+							className="space-y-2.5 border-b border-(--border-subtle) px-4 py-3 text-xs"
+						>
+							<div className="flex flex-wrap items-center justify-between gap-2">
+								<div>
+									<h2 className="ditto-sec-title text-(--text-primary)">
+										同一起点执行计划对比 · 本笔 vs 整笔（含本笔）
+									</h2>
+									<p className="font-tabular text-(--text-tertiary)">
+										同步执行进度：{formatPlanProgressShort(focusedPlan.progress)}
+									</p>
+								</div>
+								<div className="flex flex-wrap items-center gap-1.5">
+									{activePlans.map((plan) => (
+										<button
+											key={plan.plan_id}
+											type="button"
+											aria-pressed={plan.plan_id === focusedPlan.plan_id}
+											onClick={() => setSelectedPlanId(plan.plan_id)}
+											className={`rounded-(--radius-2) border px-2 py-0.5 font-tabular text-xs ${
+												plan.plan_id === focusedPlan.plan_id
+													? "border-(--brand-accent) bg-(--interaction-selected-bg) font-medium text-(--text-primary)"
+													: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-secondary)"
+											}`}
+										>
+											#{plan.instrument_id} · {formatPlanProgressShort(plan.progress)}
+										</button>
+									))}
+								</div>
+							</div>
+
+							<ShareConservationScale
+								plannedShares={focusedPlan.progress.planned_shares}
+								bookedShares={focusedPlan.progress.booked_shares}
+								confirmedPendingShares={focusedPlan.progress.confirmed_pending_shares}
+							/>
+
+							{sameOriginQuery.data?.same_origin_comparison && (
+								<>
+									<div className="flex flex-wrap items-center justify-between gap-2 border-y border-(--border-subtle)/60 py-1.5">
+										<div data-testid="risk-starting-cash-basis" className="font-tabular text-(--text-primary)">
+											共同现金起点：¥{fmtRiskMoney(sameOriginQuery.data.same_origin_comparison.starting_cash)}{" "}
+											<span className="ml-1 rounded-(--radius-2) bg-(--surface-canvas) px-1.5 py-0.5 font-sans text-(--text-secondary)">
+												{sameOriginQuery.data.same_origin_comparison.cash_basis === "includes_booked"
+													? "含已登记"
+													: "登记前起点"}
+											</span>
+										</div>
+										<div
+											data-testid="risk-uncomputed-honesty-badges"
+											className="flex flex-wrap items-center gap-2 text-(--text-secondary)"
+										>
+											<span>
+												VaR：
+												{recomputedScenario?.status === "computed" || sameOriginQuery.data.var_status !== "uncomputed"
+													? "已重算"
+													: "未重算"}
+											</span>
+											<span>
+												压力测试：
+												{recomputedScenario?.status === "computed" ||
+												sameOriginQuery.data.stress_status !== "uncomputed"
+													? "已重算"
+													: "未重算"}
+											</span>
+										</div>
+									</div>
+
+									<div data-testid="risk-mutually-exclusive-compare" className="space-y-1.5">
+										<p className="text-(--text-tertiary)">
+											以下两情景共用同一起点，互斥不可相加（对比「仅做本笔」与「整笔做完」）：
+										</p>
+										<div className="grid divide-y divide-(--border-subtle) border-t border-(--border-subtle)/60 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+											<div data-testid="risk-scenario-this-leg" className="space-y-1 py-2 pr-3 font-tabular">
+												<div className="font-sans font-semibold text-(--text-primary)">
+													{sameOriginQuery.data.same_origin_comparison.this_leg_scenario.label}
+												</div>
+												<div className="text-(--text-secondary)">
+													现金变动：
+													{sameOriginQuery.data.same_origin_comparison.this_leg_scenario.cash_delta >= 0 ? "+" : ""}¥
+													{fmtRiskMoney(sameOriginQuery.data.same_origin_comparison.this_leg_scenario.cash_delta)} ·
+													后余额 ¥
+													{fmtRiskMoney(sameOriginQuery.data.same_origin_comparison.this_leg_scenario.ending_cash)}
+												</div>
+												<div className="text-(--text-tertiary)">
+													行业拟占：
+													{(
+														sameOriginQuery.data.same_origin_comparison.this_leg_scenario.industry_weight_after * 100
+													).toFixed(1)}
+													%
+												</div>
+											</div>
+											<div data-testid="risk-scenario-whole-plan" className="space-y-1 py-2 sm:pl-3 font-tabular">
+												<div className="font-sans font-semibold text-(--text-primary)">
+													{sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.label}
+												</div>
+												<div className="text-(--text-secondary)">
+													现金变动：
+													{sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.cash_delta >= 0 ? "+" : ""}¥
+													{fmtRiskMoney(sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.cash_delta)} ·
+													后余额 ¥
+													{fmtRiskMoney(sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.ending_cash)}
+												</div>
+												<div className="text-(--text-tertiary)">
+													行业拟占：
+													{(
+														sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.industry_weight_after * 100
+													).toFixed(1)}
+													%
+												</div>
+											</div>
+										</div>
+									</div>
+								</>
+							)}
+						</section>
+					)}
+
+					{/* V15 Horizontal Exposure Rulers (0%–50% with 30% limit tick & ADV liquidation days) */}
+					<RiskExposureRuler
+						title="申万一级行业暴露标尺"
+						items={overview.industry_exposures}
+						liquidityByIndustry={overview.liquidity_days_to_liquidate?.by_industry}
+						holdingsLiquidity={overview.liquidity_days_to_liquidate?.holdings}
+					/>
+					{overview.market_cap_exposures.length > 0 && (
+						<RiskExposureRuler
+							title="市值分层暴露（亿元 RMB 口径）"
+							items={overview.market_cap_exposures}
+							limitPct={60}
+							scaleMaxPct={100}
+						/>
+					)}
+
+					{/* On-Demand Scenario Covariance VaR & 3-Tier Macro Stress Recompute */}
+					{overview.account_state !== "missing_account" && advancedOpen && (
+						<div className="border-b border-(--border-subtle) p-(--density-panel-padding)">
+							<Suspense
+								fallback={
+									<div className="p-(--density-panel-padding) text-center text-xs text-(--text-secondary)">
+										正在加载情景协方差 VaR 重算模块…
+									</div>
+								}
+							>
+								<LazyRiskScenarioRecomputePanel
+									accountId={effectiveAccountId}
+									asOfDate={asOfDate}
+									defaultDraftTrade={defaultDraftTrade}
+									result={recomputedScenario}
+									onResultChange={setRecomputedScenario}
+								/>
+							</Suspense>
+						</div>
+					)}
+
+					{/* Bottom 3-Cell Macro Stress HairlineBand */}
+					<HairlineBand className="mt-auto grid-cols-1 sm:grid-cols-3">
+						<HairlineBandCell label="压力 · 沪深300 −5%">
+							<span className="font-tabular text-sm font-semibold text-(--text-primary)">
+								{mildShock ? fmtRatePctOrDash(mildShock.estimated_return_rate, 2) : "未重算"}
+							</span>
+							<span className="font-tabular text-xs text-(--text-tertiary)">
+								{mildShock
+									? `约 ¥${Math.round(mildShock.estimated_pnl_cny).toLocaleString("en-US")}`
+									: "点击高级试算重算"}
+							</span>
+						</HairlineBandCell>
+						<HairlineBandCell label="压力 · 主仓行业 −10%">
+							<span className="font-tabular text-sm font-semibold text-(--text-primary)">
+								{moderateShock ? fmtRatePctOrDash(moderateShock.estimated_return_rate, 2) : "未重算"}
+							</span>
+							<span className="font-tabular text-xs text-(--text-tertiary)">
+								{moderateShock
+									? `约 ¥${Math.round(moderateShock.estimated_pnl_cny).toLocaleString("en-US")}`
+									: "温和/中度冲击"}
+							</span>
+						</HairlineBandCell>
+						<HairlineBandCell label="极端股灾 −20% / 尾部压力">
+							<span className="font-tabular text-sm font-semibold text-(--text-primary)">
+								{extremeShock ? fmtRatePctOrDash(extremeShock.estimated_return_rate, 2) : "未重算"}
+							</span>
+							<span className="font-tabular text-xs text-(--text-tertiary)">
+								{extremeShock
+									? `约 ¥${Math.round(extremeShock.estimated_pnl_cny).toLocaleString("en-US")}`
+									: "协方差模型估算"}
+							</span>
+						</HairlineBandCell>
+					</HairlineBand>
+				</>
+			)}
+		</div>
+	);
+
+	const rightPane = overview ? (
+		<div className="flex min-h-full flex-col divide-y divide-(--border-subtle) bg-(--surface-canvas)">
+			{(overview.correlation_matrix_120d || overview.liquidity_days_to_liquidate) && (
+				<Suspense
+					fallback={
+						<div className="p-(--density-panel-padding) text-center text-xs text-(--text-secondary)">
+							正在加载 120 日持仓相关性矩阵与流动性退清天数…
+						</div>
+					}
+				>
+					<LazyRiskCorrelationLiquidityPanel
+						correlationMatrix={overview.correlation_matrix_120d}
+						liquidity={overview.liquidity_days_to_liquidate}
+					/>
+				</Suspense>
+			)}
+
+			<section aria-label="实盘激活因子滚动 IC 衰减健康灯" className="space-y-2 px-4 py-3.5">
+				<h2 className="ditto-sec-title text-(--text-primary)">激活因子健康（滚动 Rank IC）</h2>
+				<DittoTable
+					tableId="risk-factor-health"
+					caption="激活因子滚动 IC 健康灯"
+					tableAriaLabel="激活因子滚动 IC 健康灯"
+					rows={overview.factor_health}
+					columns={FACTOR_HEALTH_COLUMNS}
+					getRowKey={(r) => `${r.strategy_id}:${r.factor_name}`}
+					showPresetBar={false}
+					emptyMessage="当前暂无 Active 策略因子样本；激活策略后自动追踪滚动 Rank IC 衰减。"
+				/>
+			</section>
+		</div>
+	) : undefined;
+
 	return (
-		<div data-testid="portfolio-risk-v2-page" className="grid gap-(--density-gutter) p-(--density-panel-padding)">
+		<div data-testid="portfolio-risk-v2-page" className="flex h-full min-h-0 flex-col bg-(--surface-panel-base)">
 			<header
 				data-info-level="l1"
 				data-info-unit="portfolio-risk-header"
-				className="flex flex-wrap items-center justify-between gap-3 border-b border-(--color-border-subtle) pb-3"
+				className="flex min-h-[48px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) px-4 py-2"
 			>
-				<div>
-					<div className="flex flex-wrap items-center gap-2">
-						<h1 className="text-lg font-semibold text-(--color-foreground)">实盘风险中心 · 集中度与因子衰减监测</h1>
-						{isConsolidatedManual && (
-							<span
-								data-testid="risk-consolidated-readonly-badge"
-								className="rounded-(--radius-sm) border border-(--chart-combo-manual)/50 bg-(--color-surface-strip) px-2 py-0.5 text-xs font-medium text-(--chart-combo-manual)"
-							>
-								全部实盘合并 · 只读聚合 (ALL_MANUAL)
-							</span>
-						)}
-						{isHistoricalReadOnly && (
-							<span
-								data-testid="risk-historical-readonly-badge"
-								className="rounded-(--radius-sm) border border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) px-2 py-0.5 text-xs font-medium text-(--risk-medium-fg)"
-							>
-								历史快照只读（≤ {clockAsOfDate}）
-							</span>
-						)}
-					</div>
-					<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
-						真实持仓 Top-N / HHI 集中度、申万一级行业与市值暴露、滚动回撤与尾险，以及 Active 策略因子滚动 IC
-						衰减健康灯。
-					</p>
+				<div className="flex flex-wrap items-baseline gap-2.5">
+					<h1 className="text-xl font-semibold text-(--text-primary)">组合风险与增量约束</h1>
+					{isConsolidatedManual && (
+						<span
+							data-testid="risk-consolidated-readonly-badge"
+							className="rounded-(--radius-2) border border-(--chart-combo-manual)/50 bg-(--surface-canvas) px-1.5 py-0.5 text-xs font-medium text-(--chart-combo-manual)"
+						>
+							全部实盘合并 · 只读聚合 (ALL_MANUAL)
+						</span>
+					)}
+					{isHistoricalReadOnly && (
+						<span
+							data-testid="risk-historical-readonly-badge"
+							className="rounded-(--radius-2) border border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) px-1.5 py-0.5 text-xs font-medium text-(--risk-medium-fg)"
+						>
+							历史快照只读（≤ {clockAsOfDate}）
+						</span>
+					)}
 				</div>
+
 				<div className="flex flex-wrap items-center gap-2 text-xs">
-					<label className="flex items-center gap-1.5 text-(--color-foreground-secondary)">
-						评估日
-						<input
-							aria-label="风险评估日"
-							type="date"
+					<div className="inline-flex items-center gap-1 text-(--text-tertiary)">
+						<span>评估日</span>
+						<DittoDateInput
+							ariaLabel="风险评估日"
 							max={isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : undefined}
 							value={asOfDate}
-							onChange={(e) => {
-								const raw = e.currentTarget.value;
+							onChange={(raw) => {
 								const clamped = isHistoricalReadOnly && clockAsOfDate && raw > clockAsOfDate ? clockAsOfDate : raw;
 								setAsOfDate(clamped);
 							}}
-							className={INPUT_CLASS}
 						/>
-					</label>
+					</div>
 					<select
 						aria-label="评估账户"
 						value={effectiveAccountId ?? ""}
@@ -494,395 +831,39 @@ export function RiskPage({
 									: CONSOLIDATED_MANUAL_ACCOUNT_ID,
 							)
 						}
-						className={`rounded-(--radius-sm) border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
+						className={`h-7 rounded-(--radius-3) border px-2 text-xs font-medium transition-colors ${
 							isConsolidatedManual
-								? "border-(--chart-combo-manual) bg-(--color-interaction-active-bg) text-(--color-foreground)"
-								: "border-(--color-border-subtle) bg-(--color-surface-1) text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg)"
+								? "border-(--chart-combo-manual) bg-(--interaction-selected-bg) text-(--text-primary)"
+								: "border-(--border-subtle) bg-(--surface-panel-base) text-(--text-secondary) hover:text-(--text-primary)"
 						}`}
 					>
 						全部实盘合并 (ALL_MANUAL)
 					</button>
+					<SegmentedControl<RiskScenarioMode>
+						ariaLabel="情景视角"
+						size="xs"
+						value={scenarioMode}
+						onValueChange={handleScenarioModeChange}
+						options={RISK_SCENARIO_OPTIONS}
+					/>
+					<FilterDrawerTrigger
+						label="高级尾险与情景试算"
+						active={advancedOpen}
+						onClick={() => setAdvancedOpen((v) => !v)}
+						testId="risk-advanced-recompute-toggle"
+					/>
 				</div>
 			</header>
 
-			<HistoricalIndependentBanner isHistorical={isHistoricalReadOnly} asOfDate={clockAsOfDate} />
-
-			{riskQuery.isLoading ? (
-				<div className="rounded-(--radius-md) border border-(--color-border-subtle) p-6 text-center text-xs text-(--color-foreground-secondary)">
-					正在计算实盘风险暴露与活跃因子滚动 IC…
-				</div>
-			) : riskQuery.isError || !overview ? (
-				<div
-					role="alert"
-					className="rounded-(--radius-md) border border-(--risk-critical-fg) p-4 text-xs text-(--risk-critical-fg)"
-				>
-					风险总览加载失败：{String(riskQuery.error)}
-				</div>
-			) : (
-				<>
-					{/* Explicit Account State Honesty Banner */}
-					{(() => {
-						const stateMeta = ACCOUNT_STATE_COPY[overview.account_state];
-						const noPositions =
-							overview.account_state === "missing_account" || overview.account_state === "empty_positions";
-						const sim = overview.current_holdings_simulated_120d_risk;
-						return (
-							<>
-								<div
-									data-testid="risk-account-state-banner"
-									data-account-state={overview.account_state}
-									className={`rounded-(--radius-md) border px-3 py-2 text-xs ${stateMeta.tone}`}
-								>
-									<span className="font-semibold">{stateMeta.title}</span>
-									<span className="ml-2">{stateMeta.detail}</span>
-								</div>
-
-								{/* Concentration & Realized Account Risk Strip */}
-								<section
-									aria-label="集中度与账户实绩指标"
-									className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 text-xs"
-								>
-									<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
-										<div className="text-(--color-foreground-secondary)">总权益</div>
-										<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
-											{overview.account_state === "missing_account"
-												? "—"
-												: `¥${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(overview.total_equity)}`}
-										</div>
-									</div>
-									<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
-										<div className="text-(--color-foreground-secondary)">现金占比</div>
-										<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
-											{overview.account_state === "missing_account" ? "—" : fmtRatePctOrDash(overview.cash_weight, 1)}
-										</div>
-									</div>
-									<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
-										<div className="text-(--color-foreground-secondary)">持仓标的</div>
-										<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
-											{overview.account_state === "missing_account" ? "—" : `${overview.position_count} 只`}
-										</div>
-									</div>
-									<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
-										<div className="text-(--color-foreground-secondary)">Top-1 / Top-5</div>
-										<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
-											{noPositions
-												? "—"
-												: `${(overview.top1_weight * 100).toFixed(1)}% / ${(overview.top5_weight * 100).toFixed(1)}%`}
-										</div>
-									</div>
-									<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2.5">
-										<div className="text-(--color-foreground-secondary)">HHI 集中度</div>
-										<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
-											{noPositions ? "—" : overview.hhi.toFixed(3)}
-										</div>
-									</div>
-									<div
-										data-testid="risk-realized-drawdown"
-										className="rounded-(--radius-sm) border border-(--chart-combo-manual)/40 bg-(--color-surface-1) p-2.5"
-									>
-										<div className="text-(--color-foreground-secondary)">账户历史实绩最大回撤</div>
-										<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
-											{fmtRatePctOrDash(overview.realized_account_max_drawdown_rate, 2)}
-										</div>
-										<div className="mt-0.5 font-data text-xs text-(--color-foreground-tertiary)">
-											实绩净值观测 {overview.realized_account_observation_days} 日
-										</div>
-									</div>
-								</section>
-
-								{/* Current Holdings Simulated 120d Tail Risk (strictly separated from realized drawdown) */}
-								<section
-									aria-label="现仓回推 120 日模拟尾险"
-									data-testid="risk-simulated-120d"
-									className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3 text-xs"
-								>
-									<div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-(--color-border-subtle) pb-2">
-										<h2 className="text-sm font-semibold text-(--color-foreground)">
-											现仓回推 {sim.window_days} 日模拟尾险（静态持仓历史估算 · 非账户实绩）
-										</h2>
-										<span className="font-data text-(--color-foreground-secondary)">
-											模拟样本 {sim.sample_days} / {sim.window_days} 日
-										</span>
-									</div>
-									<div className="mt-2.5 grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
-										<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
-											<div className="text-(--color-foreground-secondary)">现仓模拟最大回撤</div>
-											<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
-												{fmtRatePctOrDash(sim.max_drawdown_rate, 2)}
-											</div>
-										</div>
-										<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
-											<div className="text-(--color-foreground-secondary)">现仓模拟年化波动率</div>
-											<div className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)">
-												{fmtRatePctOrDash(sim.annualized_volatility_rate, 2)}
-											</div>
-										</div>
-										<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
-											<div className="text-(--color-foreground-secondary)">95% 日 VaR / CVaR (ES)</div>
-											<div
-												data-testid="risk-fat-tail-cvar95"
-												className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)"
-											>
-												{fmtRatePctOrDash(sim.var_95_daily_rate, 2)} / {fmtRatePctOrDash(sim.cvar_95_daily_rate, 2)}
-											</div>
-										</div>
-										<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
-											<div className="text-(--color-foreground-secondary)">99% 极端 VaR / CVaR</div>
-											<div
-												data-testid="risk-fat-tail-cvar99"
-												className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)"
-											>
-												{fmtRatePctOrDash(sim.var_99_daily_rate, 2)} / {fmtRatePctOrDash(sim.cvar_99_daily_rate, 2)}
-											</div>
-										</div>
-										<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
-											<div className="text-(--color-foreground-secondary)">Cornish-Fisher 肥尾 VaR</div>
-											<div
-												data-testid="risk-fat-tail-cf-var"
-												className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)"
-											>
-												{fmtRatePctOrDash(sim.cornish_fisher_var_95_rate, 2)}
-											</div>
-										</div>
-										<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2.5">
-											<div className="text-(--color-foreground-secondary)">收益偏度 / 超额峰度</div>
-											<div
-												data-testid="risk-fat-tail-moments"
-												className="mt-0.5 font-data text-sm font-semibold tabular-nums text-(--color-foreground)"
-											>
-												{sim.return_skewness != null ? sim.return_skewness.toFixed(2) : "—"} /{" "}
-												{sim.return_excess_kurtosis != null ? sim.return_excess_kurtosis.toFixed(2) : "—"}
-											</div>
-										</div>
-									</div>
-
-									{(overview.crowding_alerts?.length ?? 0) > 0 && (
-										<div
-											data-testid="risk-crowding-alerts"
-											className="mt-3 space-y-1.5 border-t border-(--color-border-subtle) pt-2.5"
-										>
-											<div className="text-xs font-semibold text-(--color-foreground)">
-												肥尾与因子拥挤度预警 ({overview.crowding_alerts?.length ?? 0})
-											</div>
-											<ul className="space-y-1">
-												{(overview.crowding_alerts ?? []).map((alert) => (
-													<li
-														key={`${alert.code}-${alert.title}`}
-														className={`rounded-(--radius-sm) border px-2.5 py-1.5 text-xs ${
-															alert.severity === "critical"
-																? "border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) text-(--risk-critical-fg)"
-																: "border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) text-(--risk-medium-fg)"
-														}`}
-													>
-														<span className="font-semibold">{alert.title}：</span>
-														<span>{alert.detail}</span>
-													</li>
-												))}
-											</ul>
-										</div>
-									)}
-								</section>
-							</>
-						);
-					})()}
-
-					{/* V15 Same-Starting-Point Mutually Exclusive Plan Comparison (US 10 & 7-View Sync) */}
-					{focusedPlan && (
-						<section
-							aria-label="同一起点组合风险互斥对比"
-							data-testid="risk-same-origin-section"
-							className="rounded-(--radius-md) border border-(--border-default) bg-(--surface-panel-base) p-3 text-xs space-y-3"
-						>
-							<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) pb-2">
-								<div className="space-y-0.5">
-									<h2 className="text-sm font-semibold text-(--text-primary)">
-										同一起点执行计划对比 · 本笔 vs 整笔（含本笔）
-									</h2>
-									<p className="font-data text-xs text-(--text-secondary)">
-										同步执行进度：{formatPlanProgressShort(focusedPlan.progress)}
-									</p>
-								</div>
-								<div className="flex flex-wrap items-center gap-1.5">
-									{activePlans.map((plan) => (
-										<button
-											key={plan.plan_id}
-											type="button"
-											aria-pressed={plan.plan_id === focusedPlan.plan_id}
-											onClick={() => setSelectedPlanId(plan.plan_id)}
-											className={`rounded-(--radius-3) border px-2 py-0.5 font-data text-xs transition-colors ${
-												plan.plan_id === focusedPlan.plan_id
-													? "border-(--brand-accent) bg-(--interaction-selected-bg) font-medium text-(--text-primary)"
-													: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-secondary) hover:bg-(--surface-hover)"
-											}`}
-										>
-											#{plan.instrument_id} · {formatPlanProgressShort(plan.progress)}
-										</button>
-									))}
-								</div>
-							</div>
-
-							<ShareConservationScale
-								plannedShares={focusedPlan.progress.planned_shares}
-								bookedShares={focusedPlan.progress.booked_shares}
-								confirmedPendingShares={focusedPlan.progress.confirmed_pending_shares}
-							/>
-
-							{sameOriginQuery.data?.same_origin_comparison && (
-								<>
-									<div className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-strip) px-2.5 py-1.5">
-										<div
-											data-testid="risk-starting-cash-basis"
-											className="font-data tabular-nums text-(--text-primary)"
-										>
-											共同现金起点：¥{fmtMoney(sameOriginQuery.data.same_origin_comparison.starting_cash)}{" "}
-											<span
-												className={`ml-1 rounded-(--radius-2) border px-1.5 py-0.5 font-sans text-xs font-medium ${
-													sameOriginQuery.data.same_origin_comparison.cash_basis === "includes_booked"
-														? "border-(--brand-accent)/50 bg-(--brand-accent-subtle) text-(--brand-accent-stamp-fg)"
-														: "border-(--border-subtle) bg-(--surface-panel-base) text-(--text-secondary)"
-												}`}
-											>
-												{sameOriginQuery.data.same_origin_comparison.cash_basis === "includes_booked"
-													? "含已登记"
-													: "登记前起点"}
-											</span>
-										</div>
-										<div data-testid="risk-uncomputed-honesty-badges" className="flex flex-wrap items-center gap-1.5">
-											<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-canvas) px-1.5 py-0.5 text-(--text-secondary)">
-												VaR：
-												{recomputedScenario?.status === "computed" || sameOriginQuery.data.var_status !== "uncomputed"
-													? "已重算"
-													: "未重算"}
-											</span>
-											<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-canvas) px-1.5 py-0.5 text-(--text-secondary)">
-												压力测试：
-												{recomputedScenario?.status === "computed" ||
-												sameOriginQuery.data.stress_status !== "uncomputed"
-													? "已重算"
-													: "未重算"}
-											</span>
-										</div>
-									</div>
-
-									<div data-testid="risk-mutually-exclusive-compare" className="space-y-2">
-										<p className="text-xs text-(--text-secondary)">
-											以下两情景共用同一起点，互斥不可相加（用于对比「仅做本笔」与「整笔做完」的现金及行业集中度影响）：
-										</p>
-										<div className="grid gap-2.5 sm:grid-cols-2">
-											<div
-												data-testid="risk-scenario-this-leg"
-												className="rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-2.5 space-y-1 font-data tabular-nums"
-											>
-												<div className="font-sans font-semibold text-(--text-primary)">
-													{sameOriginQuery.data.same_origin_comparison.this_leg_scenario.label}
-												</div>
-												<div className="text-(--text-secondary)">
-													现金变动：
-													{sameOriginQuery.data.same_origin_comparison.this_leg_scenario.cash_delta >= 0 ? "+" : ""}¥
-													{fmtMoney(sameOriginQuery.data.same_origin_comparison.this_leg_scenario.cash_delta)}
-												</div>
-												<div className="text-(--text-primary)">
-													情景后现金：¥
-													{fmtMoney(sameOriginQuery.data.same_origin_comparison.this_leg_scenario.ending_cash)}
-												</div>
-												<div className="text-(--text-tertiary)">
-													行业拟占：
-													{(
-														sameOriginQuery.data.same_origin_comparison.this_leg_scenario.industry_weight_after * 100
-													).toFixed(1)}
-													%
-												</div>
-											</div>
-											<div
-												data-testid="risk-scenario-whole-plan"
-												className="rounded-(--radius-3) border border-(--brand-accent)/40 bg-(--surface-canvas) p-2.5 space-y-1 font-data tabular-nums"
-											>
-												<div className="font-sans font-semibold text-(--text-primary)">
-													{sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.label}
-												</div>
-												<div className="text-(--text-secondary)">
-													现金变动：
-													{sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.cash_delta >= 0 ? "+" : ""}¥
-													{fmtMoney(sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.cash_delta)}
-												</div>
-												<div className="text-(--text-primary)">
-													情景后现金：¥
-													{fmtMoney(sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.ending_cash)}
-												</div>
-												<div className="text-(--text-tertiary)">
-													行业拟占：
-													{(
-														sameOriginQuery.data.same_origin_comparison.whole_plan_scenario.industry_weight_after * 100
-													).toFixed(1)}
-													%
-												</div>
-											</div>
-										</div>
-									</div>
-								</>
-							)}
-						</section>
-					)}
-
-					{/* Stage N4 On-Demand Scenario Covariance VaR & 3-Tier Macro Stress Recompute (lazy-loaded) */}
-					{overview.account_state !== "missing_account" && (
-						<Suspense
-							fallback={
-								<div className="rounded-(--radius-md) border border-(--color-border-subtle) p-4 text-center text-xs text-(--color-foreground-secondary)">
-									正在加载情景协方差 VaR 重算模块…
-								</div>
-							}
-						>
-							<LazyRiskScenarioRecomputePanel
-								accountId={effectiveAccountId}
-								asOfDate={asOfDate}
-								defaultDraftTrade={defaultDraftTrade}
-								result={recomputedScenario}
-								onResultChange={setRecomputedScenario}
-							/>
-						</Suspense>
-					)}
-
-					{/* SW L1 Industry & Market-Cap Exposures */}
-					<div className="grid gap-3 lg:grid-cols-2">
-						<ExposureList title="申万一级行业暴露" items={overview.industry_exposures} />
-						<ExposureList title="市值分层暴露（亿元 RMB 口径）" items={overview.market_cap_exposures} />
-					</div>
-
-					{/* Stage N4 120d Holdings Correlation Matrix & 10% ADV_20 Days-to-Liquidate (lazy-loaded) */}
-					{(overview.correlation_matrix_120d || overview.liquidity_days_to_liquidate) && (
-						<Suspense
-							fallback={
-								<div className="rounded-(--radius-md) border border-(--color-border-subtle) p-4 text-center text-xs text-(--color-foreground-secondary)">
-									正在加载 120 日持仓相关性矩阵与流动性退清天数…
-								</div>
-							}
-						>
-							<LazyRiskCorrelationLiquidityPanel
-								correlationMatrix={overview.correlation_matrix_120d}
-								liquidity={overview.liquidity_days_to_liquidate}
-							/>
-						</Suspense>
-					)}
-
-					{/* Active Factor Rolling IC Decay Health Lights */}
-					<section aria-label="实盘激活因子滚动 IC 衰减健康灯" className="space-y-2">
-						<h2 className="text-sm font-semibold text-(--color-foreground)">
-							实盘激活策略因子滚动 IC 衰减健康灯（20d / 60d / 252d）
-						</h2>
-						<DittoTable
-							tableId="risk-v2-factor-health"
-							caption="激活因子滚动 IC 健康灯"
-							tableAriaLabel="激活因子滚动 IC 健康灯"
-							rows={overview.factor_health}
-							columns={FACTOR_HEALTH_COLUMNS}
-							getRowKey={(r) => `${r.strategy_id}:${r.factor_name}`}
-							showPresetBar={false}
-							emptyMessage="当前暂无 Active 策略因子样本；激活 5 积木策略后自动追踪滚动 Rank IC 衰减。"
-						/>
-					</section>
-				</>
-			)}
+			<div className="min-h-0 flex-1">
+				<WorkspaceSplitLayout
+					splitColumns="minmax(0, 62fr) minmax(0, 38fr)"
+					left={leftPane}
+					right={rightPane}
+					leftHint="点击行业标尺展开持仓 · 切换情景查看增量约束"
+					rightHint="120 日相关性热力图与 10% ADV 退清瓶颈"
+				/>
+			</div>
 		</div>
 	);
 }

@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { server } from "@/mocks/server";
 import { BacktestListPage } from "../components/backtest-list-page";
-import { useBacktestComparison } from "../hooks/use-backtest-comparison";
+import { useBacktestComparison } from "../stores/backtest-comparison-store";
 
 function wrapper({ children }: { readonly children: ReactNode }) {
 	return (

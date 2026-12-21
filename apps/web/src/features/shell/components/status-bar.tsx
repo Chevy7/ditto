@@ -1,10 +1,11 @@
 import { QueryClientContext, useQuery } from "@tanstack/react-query";
-import { useContext } from "react";
+import { useContext, useSyncExternalStore } from "react";
 import { verifyBackendCompatibility } from "@/api/bootstrap";
 import { CompatibilityError } from "@/api/compatibility";
 import { isMockRuntime } from "@/api/runtime-config";
-import { useUIPreferences } from "../hooks/use-ui-preferences";
-import { useQueryClockStore } from "../stores/query-clock-store";
+import { useQueryClockStore } from "@/entities/query-clock";
+import { getStatusHint, subscribeStatusHint } from "@/lib/status-hint-bus";
+import { useUIPreferences } from "../stores/ui-preferences-store";
 
 function formatTime(date: Date): string {
 	return date.toLocaleString("zh-CN", { hour12: false });
@@ -21,6 +22,7 @@ interface StatusBarViewProps {
 function StatusBarView({ label, dotClass, canRetry, isFetching, onRetry }: StatusBarViewProps) {
 	const theme = useUIPreferences((state) => state.theme);
 	const marketRegion = useUIPreferences((state) => state.marketRegion);
+	const contextualHint = useSyncExternalStore(subscribeStatusHint, getStatusHint, () => null);
 	const themeBadge = `Ditto · ${theme === "mist" ? "银雾" : "纯炭"}${marketRegion === "intl" ? " · 国际色" : ""}`;
 
 	return (
@@ -32,7 +34,9 @@ function StatusBarView({ label, dotClass, canRetry, isFetching, onRetry }: Statu
 		>
 			<span aria-hidden="true" className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} />
 			<span className="truncate">{label}</span>
-			<span className="hidden text-(--text-tertiary) md:inline">T 主题 · ? 快捷键 · Esc 逐层退回</span>
+			<span data-testid="status-bar-shortcut-hint" className="hidden text-(--text-tertiary) md:inline">
+				{contextualHint ?? "T 主题 · ? 快捷键 · Esc 逐层退回"}
+			</span>
 			<span className="flex-1" />
 			{canRetry && onRetry && (
 				<button

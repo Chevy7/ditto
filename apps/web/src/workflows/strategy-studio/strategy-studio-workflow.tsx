@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { fetchPaperAccounts, tradingKeys } from "@/features/portfolio";
-import { type StrategyStudioPaperAccountOption, StrategyStudioV3Page } from "@/features/strategy";
+import { StrategyStudioPage, type StrategyStudioPaperAccountOption } from "@/features/strategies";
 import { parseFactorLabRouteSearch } from "@/lib/recent-research";
 
 export interface StrategyStudioWorkflowProps {
@@ -47,7 +47,7 @@ export function StrategyStudioWorkflow({ strategyId, initialStudyId, initialMont
 	);
 
 	return (
-		<StrategyStudioV3Page
+		<StrategyStudioPage
 			key={strategyId}
 			strategyId={strategyId}
 			paperAccounts={paperAccounts}

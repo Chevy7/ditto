@@ -19,3 +19,4 @@ coverage/
 # 本地打包归档与调试日志
 npm-debug.log*
 *.tgz
+.vitest-attachments/

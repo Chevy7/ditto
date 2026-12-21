@@ -1,5 +1,5 @@
 import type { BarPeriod, CockpitBar } from "@/components/chart";
-import { INTRADAY_PERIOD_OPTIONS } from "@/lib/intraday-chart-mapping";
+import { INTRADAY_PERIOD_OPTIONS } from "@/entities/instrument";
 import type { InstrumentBar } from "../api/instrument-workspace";
 
 /**

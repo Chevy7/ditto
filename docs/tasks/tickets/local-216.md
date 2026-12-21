@@ -4,9 +4,9 @@
 - 状态：`ready-for-agent`
 - 标签：`ready-for-agent`
 - 负责人：未认领
-- 父票：无（全量收口总纲 **Stage S5**：数据湖治理 `local-212`/`local-217`、架构契约净化 `local-218`/`local-219` 与 V15/多资产终局 [local-202](local-202.md)..[local-204](local-204.md) 收官后的个人实盘决策信任闭环终局票，见 [总纲蓝图](../../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）
+- 父票：无（全量收口总纲 **Stage S5**：数据湖治理 `local-212`/`local-217`、架构契约净化 `local-218`/`local-219`、Stage S2 `local-202` 与 [local-203](local-203.md)/[local-204](local-204.md) 收官后的个人实盘决策信任闭环终局票，见 [总纲蓝图](../../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）
 - 权威规范：[全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [数据平台权威手册 v3.1](../../../packages/data/docs/data-manual.md)
-- 关联：`local-212` · `local-217` · `local-218` · `local-219` · [local-202](local-202.md) · [local-203](local-203.md) · [local-204](local-204.md) · `local-206`（并入 B2） · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
+- 关联：`local-212` · `local-217` · `local-218` · `local-219` · `local-202`（已核销） · [local-203](local-203.md) · [local-204](local-204.md) · `local-206`（并入 B2） · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
 - Blocked by：[local-203](local-203.md)、[local-204](local-204.md)
 - 创建：2026-12-19 · 更新：2026-12-19
 - GitHub 同步：无

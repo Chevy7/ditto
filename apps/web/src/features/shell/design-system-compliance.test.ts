@@ -30,6 +30,8 @@ const COMPONENT_INLINE_STYLE_ALLOWLIST = new Set([
 	"components/data/treemap/industry-treemap.tsx",
 	// 联动 K 线分屏宽度由拖拽状态驱动
 	"components/shell/linked-quick-chart-split.tsx",
+	// WorkspaceSplitLayout 左右列宽与三栏主从比例由布局参数驱动
+	"components/layout/workspace-split-layout.tsx",
 ]);
 
 function relativeSourcePath(filePath: string): string {
@@ -203,11 +205,24 @@ describe("Typography compliance", () => {
 		expect(violations.join("\n"), `${violations.length} arbitrary font-size usages found:\n`).toBe("");
 	});
 
-	it("keeps core shell and component typography free of negative letter spacing", () => {
+	it("keeps core shell and component typography free of negative letter spacing (except >=22px display classes in globals.css)", () => {
 		const violations: string[] = [];
+		const ALLOWED_DISPLAY_SELECTORS = new Set([".ditto-figure", ".ditto-figure-md", ".ditto-verdict"]);
 
 		for (const [filePath, content] of coreFiles) {
 			const relPath = relativeSourcePath(filePath);
+			if (relPath === "styles/globals.css") {
+				// Strip allowed >=22px optical display class blocks before scanning for negative letter-spacing
+				const stripped = content.replace(/(\.ditto-(?:figure-md|figure|verdict))\s*\{[^{}]*\}/g, (match, selector) =>
+					ALLOWED_DISPLAY_SELECTORS.has(selector) ? "" : match,
+				);
+				for (const pattern of NEGATIVE_LETTER_SPACING_PATTERNS) {
+					if (pattern.test(stripped)) {
+						violations.push(`${relPath}: ${pattern.source}`);
+					}
+				}
+				continue;
+			}
 			for (const pattern of NEGATIVE_LETTER_SPACING_PATTERNS) {
 				if (pattern.test(content)) {
 					violations.push(`${relPath}: ${pattern.source}`);

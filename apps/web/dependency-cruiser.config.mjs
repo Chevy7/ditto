@@ -1,6 +1,7 @@
 import { readdirSync } from "node:fs";
 
 const testModule = "\\.(?:test|spec)\\.(?:js|jsx|ts|tsx)$";
+const entityBarrel = "^src/entities/[^/]+/index\\.(?:ts|tsx)$";
 const featureBarrel = "^src/features/[^/]+/index\\.(?:ts|tsx)$";
 const workflowBarrels = ["^src/workflows/index\\.(?:ts|tsx)$", "^src/workflows/[^/]+/index\\.(?:ts|tsx)$"];
 const foundationalFeatures = ["navigation", "shell"];
@@ -10,14 +11,14 @@ const foundationalFeatures = ["navigation", "shell"];
 // is either moved into a workflow or deliberately reviewed here.
 const approvedPeerFeatureDependencies = {
 	backtest: [],
-	home: [],
 	instruments: [],
 	markets: [],
 	portfolio: [],
 	research: [],
-	selection: [],
-	strategy: [],
+	screener: [],
+	strategies: [],
 	system: [],
+	today: [],
 };
 
 const businessFeatures = readdirSync(new URL("./src/features/", import.meta.url), { withFileTypes: true })
@@ -54,6 +55,55 @@ export default {
 			severity: "error",
 			from: { path: "^src/", pathNot: testModule },
 			to: { circular: true },
+		},
+		// ── FSD 5-layer unidirectional topology: shared -> entities -> features -> workflows -> routes ──
+		{
+			name: "shared-code-does-not-depend-on-entities",
+			comment: "Shared foundations must stay below FSD entities.",
+			severity: "error",
+			from: {
+				path: "^src/(?:api|components|hooks|lib|providers|styles|types)/",
+				pathNot: testModule,
+			},
+			to: { path: "^src/entities/" },
+		},
+		{
+			name: "shared-code-does-not-depend-on-features",
+			comment: "Shared foundations must not acquire an inward dependency on product features.",
+			severity: "error",
+			from: {
+				path: "^src/(?:api|components|hooks|lib|providers|styles|types)/",
+				pathNot: testModule,
+			},
+			to: { path: "^src/features/" },
+		},
+		{
+			name: "components-do-not-use-react-query",
+			comment: "Generic shared UI/data components must stay pure presentational and never call useQuery/useMutation.",
+			severity: "error",
+			from: { path: "^src/components/", pathNot: testModule },
+			to: { path: "^node_modules/@tanstack/react-query" },
+		},
+		{
+			name: "entities-do-not-depend-on-upper-layers",
+			comment: "FSD entities may consume shared foundations only, never features, workflows, or routes.",
+			severity: "error",
+			from: { path: "^src/entities/", pathNot: testModule },
+			to: { path: "^src/(?:features|workflows|routes)/" },
+		},
+		{
+			name: "consumers-use-entity-public-api",
+			comment: "Cross-entity and upper-layer imports of an entity must go through its index barrel.",
+			severity: "error",
+			from: { path: "^src/(?:features|workflows|routes)/", pathNot: testModule },
+			to: { path: "^src/entities/[^/]+/", pathNot: entityBarrel },
+		},
+		{
+			name: "cross-entity-imports-use-public-api",
+			comment: "An entity may consume another entity only through its index barrel.",
+			severity: "error",
+			from: { path: "^src/entities/([^/]+)/", pathNot: testModule },
+			to: { path: "^src/entities/(?!$1/)[^/]+/", pathNot: entityBarrel },
 		},
 		{
 			name: "foundational-features-do-not-depend-on-business-features",
@@ -95,16 +145,6 @@ export default {
 			to: { path: "^src/features/[^/]+/", pathNot: featureBarrel },
 		},
 		{
-			name: "shared-code-does-not-depend-on-features",
-			comment: "Shared foundations must not acquire an inward dependency on product features.",
-			severity: "error",
-			from: {
-				path: "^src/(?:api|components|hooks|lib|providers|styles|types)/",
-				pathNot: testModule,
-			},
-			to: { path: "^src/features/" },
-		},
-		{
 			name: "transport-implementation-is-confined-to-core-api",
 			comment: "openapi-fetch may only be imported by the src/api transport implementation.",
 			severity: "error",
@@ -114,21 +154,33 @@ export default {
 		{
 			name: "core-api-client-surface-stays-in-transport-zones",
 			comment:
-				"Only src/api, per-feature api adapters and test scaffolding may import transport or a rebuilt client barrel.",
+				"Only src/api, entity/feature api adapters and test scaffolding may import transport or a rebuilt client barrel.",
 			severity: "error",
 			from: {
 				path: "^src/",
-				pathNot: ["^src/api/", "^src/features/[^/]+/api(?:/|\\.ts$)", "^src/(?:mocks|test|tests)/", testModule],
+				pathNot: [
+					"^src/api/",
+					"^src/entities/[^/]+/api(?:/|\\.ts$)",
+					"^src/features/[^/]+/api(?:/|\\.ts$)",
+					"^src/(?:mocks|test|tests)/",
+					testModule,
+				],
 			},
 			to: { path: "^src/api/(?:transport|index)\\.[cm]?[jt]sx?$" },
 		},
 		{
 			name: "generated-schema-imports-stay-in-transport-zones",
-			comment: "The generated schema may only be consumed inside src/api and feature api adapters.",
+			comment: "The generated schema may only be consumed inside src/api and entity/feature api adapters.",
 			severity: "error",
 			from: {
 				path: "^src/",
-				pathNot: ["^src/api/", "^src/features/[^/]+/api(?:/|\\.ts$)", "^src/(?:mocks|test|tests)/", testModule],
+				pathNot: [
+					"^src/api/",
+					"^src/entities/[^/]+/api(?:/|\\.ts$)",
+					"^src/features/[^/]+/api(?:/|\\.ts$)",
+					"^src/(?:mocks|test|tests)/",
+					testModule,
+				],
 			},
 			to: { path: "^src/api/generated/schema" },
 		},

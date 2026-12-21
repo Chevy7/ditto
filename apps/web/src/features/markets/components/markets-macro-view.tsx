@@ -4,7 +4,7 @@ import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Panel, PanelBody, PanelHeader, useQueryClockStore } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import { formatPct, formatSignedPct } from "@/lib/format-market";
-import { useMacroQuadrants } from "../hooks/use-markets-v2";
+import { useMacroQuadrants } from "../hooks/use-markets";
 
 const LOOKBACK_OPTIONS = [3, 5, 10] as const;
 

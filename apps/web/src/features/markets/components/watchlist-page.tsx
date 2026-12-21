@@ -3,21 +3,22 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
-import type { LiveQuoteItemResponse } from "@/api/intraday";
-import { formatPlanProgressShort, type SignalPlanDetailResponse } from "@/api/signal-plans";
+import { PriceRuler } from "@/components/data";
+import { HistoricalIndependentBanner } from "@/components/domain";
+import { PageActionBar } from "@/components/domain/page-action-overlay";
+import { Button } from "@/components/ui/button";
+import { formatPlanProgressShort, type SignalPlanDetailResponse, useSignalPlansProgress } from "@/entities/account";
+import type { LiveQuoteItemResponse } from "@/entities/instrument";
 import {
 	deleteWatchlistItem,
 	importLegacyWatchlist,
 	listWatchlistItems,
 	type UpsertWatchlistItemInput,
 	upsertWatchlistItem,
+	useLiveQuotes,
 	type WatchlistItemResponse,
 	watchlistItemsKeys,
-} from "@/api/watchlist-items";
-import { PriceRuler } from "@/components/data";
-import { HistoricalIndependentBanner } from "@/components/domain";
-import { PageActionBar } from "@/components/domain/page-action-overlay";
-import { Button } from "@/components/ui/button";
+} from "@/entities/instrument";
 import { useNavigationTrailStore } from "@/features/navigation";
 import {
 	CatalogLayout,
@@ -28,8 +29,6 @@ import {
 	toQueryClockParams,
 	useQueryClockStore,
 } from "@/features/shell";
-import { useLiveQuotes } from "@/hooks/use-live-quotes";
-import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { LOCAL_WATCHLIST_STORAGE_KEY, readLocalWatchlist } from "@/lib/local-watchlist";
 import { fetchWatchlistQuotes, type WatchlistQuoteItem, type WatchlistQuotesMode } from "../api/watchlist-quotes";

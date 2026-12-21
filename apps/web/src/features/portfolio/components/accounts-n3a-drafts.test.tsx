@@ -3,8 +3,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan } from "@/api/signal-plans";
-import { useManualDraftsStore } from "../lib/manual-drafts.store";
+import { bookSignalPlanLeg, confirmSignalPlanLeg, upsertSignalPlan } from "@/entities/account";
+import { useManualDraftsStore } from "../stores/manual-drafts-store";
 import { ManualAccountEventComposer } from "./manual-account-event-composer";
 import { ManualAccountWorkspace } from "./manual-account-workspace";
 

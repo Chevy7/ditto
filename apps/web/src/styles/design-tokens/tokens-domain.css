@@ -11,6 +11,7 @@
 	/* ── V15 Core Status Roles (Mist Light; foregrounds cascade via Tier-1 primitives) ── */
 	--status-warn-fg: var(--amber-500);
 	--status-warn-bg: oklch(0.96933 0.01756 81.332);
+	--temporal-historical-rule: var(--amber-500);
 	--status-danger-fg: var(--red-500);
 	--status-danger-bg: oklch(0.96206 0.01415 22.763);
 	--status-ok-fg: var(--green-500);

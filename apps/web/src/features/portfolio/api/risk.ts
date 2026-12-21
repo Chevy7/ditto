@@ -1,0 +1,58 @@
+import type { components } from "@/api/generated/schema";
+import { apiClient } from "@/api/transport";
+import { CONSOLIDATED_MANUAL_ACCOUNT_ID, isConsolidatedManualAccountId } from "./account-models";
+
+export type PortfolioRiskOverviewResponse = components["schemas"]["PortfolioRiskOverviewResponse"];
+export type ExposureBarItemResponse = components["schemas"]["ExposureBarItemResponse"];
+export type FactorHealthLightResponse = components["schemas"]["FactorHealthLightResponse"];
+export type HoldingsCorrelationMatrixResponse = components["schemas"]["HoldingsCorrelationMatrixResponse"];
+export type CorrelatedPairResponse = components["schemas"]["CorrelatedPairResponse"];
+export type PortfolioLiquiditySummaryResponse = components["schemas"]["PortfolioLiquiditySummaryResponse"];
+export type IndustryLiquidityItemResponse = components["schemas"]["IndustryLiquidityItemResponse"];
+export type HoldingLiquidityItemResponse = components["schemas"]["HoldingLiquidityItemResponse"];
+export type PortfolioRiskScenarioRecomputeRequest = components["schemas"]["PortfolioRiskScenarioRecomputeRequest"];
+export type PortfolioRiskScenarioRecomputeResponse = components["schemas"]["PortfolioRiskScenarioRecomputeResponse"];
+export type ScenarioCovarianceRiskResponse = components["schemas"]["ScenarioCovarianceRiskResponse"];
+export type MacroStressShockTierResponse = components["schemas"]["MacroStressShockTierResponse"];
+export type ScenarioTradeDraftRequest = components["schemas"]["ScenarioTradeDraftRequest"];
+
+export const riskKeys = {
+	all: ["portfolio-risk-v2"] as const,
+	overview: (asOfDate: string, accountId?: string, consolidatedManual?: boolean) =>
+		[
+			...riskKeys.all,
+			"overview",
+			asOfDate,
+			consolidatedManual || isConsolidatedManualAccountId(accountId)
+				? CONSOLIDATED_MANUAL_ACCOUNT_ID
+				: (accountId ?? "default"),
+		] as const,
+};
+
+export async function fetchPortfolioRiskOverview(params: {
+	readonly asOfDate: string;
+	readonly accountId?: string | undefined;
+	readonly consolidatedManual?: boolean | undefined;
+}): Promise<PortfolioRiskOverviewResponse> {
+	const consolidated = Boolean(params.consolidatedManual) || isConsolidatedManualAccountId(params.accountId);
+	return apiClient.get("/api/v1/portfolio/risk/overview", {
+		params: {
+			query: {
+				as_of_date: params.asOfDate,
+				...(consolidated
+					? { account_id: CONSOLIDATED_MANUAL_ACCOUNT_ID, consolidated_manual: true }
+					: params.accountId
+						? { account_id: params.accountId }
+						: {}),
+			},
+		},
+	});
+}
+
+export async function recomputeRiskScenario(
+	body: PortfolioRiskScenarioRecomputeRequest,
+): Promise<PortfolioRiskScenarioRecomputeResponse> {
+	return apiClient.post("/api/v1/portfolio/risk/scenario-recompute", {
+		body,
+	});
+}

@@ -5,8 +5,8 @@ import { ApiError } from "@/api/errors";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
+import { useLiveQuotes } from "@/entities/instrument";
 import { useQueryClockStore } from "@/features/shell";
-import { useLiveQuotes } from "@/hooks/use-live-quotes";
 import {
 	createPaperAccount,
 	createPaperSession,

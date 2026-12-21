@@ -5,7 +5,7 @@ import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { server } from "@/mocks/server";
-import { useBacktestComparison } from "../hooks/use-backtest-comparison";
+import { useBacktestComparison } from "../stores/backtest-comparison-store";
 import { BacktestListPage } from "./backtest-list-page";
 
 function wrapper({ children }: { readonly children: ReactNode }) {

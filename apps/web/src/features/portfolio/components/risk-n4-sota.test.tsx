@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { upsertSignalPlan } from "@/api/signal-plans";
+import { upsertSignalPlan } from "@/entities/account";
 import { server } from "@/mocks/server";
 import { RiskPage } from "./risk-page";
 
