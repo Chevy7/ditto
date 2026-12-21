@@ -6,8 +6,8 @@
 - 负责人：未认领
 - 父票：无（全量清零总纲 Stage S4，见 [总纲蓝图](../../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）
 - 权威规范：[全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [数据平台权威手册 v3.1](../../../packages/data/docs/data-manual.md)
-- 关联：`local-150`（并入 S4A） · `local-155`（并入 S4A） · `local-197` · `local-199` · `local-200` · `local-201` · `local-215` · `local-217` · [local-218](local-218.md) · [local-219](local-219.md) · [ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
-- Blocked by：[local-218](local-218.md)、[local-219](local-219.md)（排在数据湖 27 表英文规范化 `local-217`、后端五域深模块与 `InstrumentMicrostructure` 重构 `local-218` 及 `/api/v1` 契约净化 `local-219` 收官之后实施）
+- 关联：`local-150`（并入 S4A） · `local-155`（并入 S4A） · `local-197` · `local-199` · `local-200` · `local-201` · `local-215` · `local-217` · `local-218`（已核销） · `local-219`（已核销） · [ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
+- Blocked by：无（前置数据湖 `local-217`、后端五域深模块与 `InstrumentMicrostructure` `local-218` 及 `/api/v1` 契约净化 `local-219` 已全部合入并完成本机实盘签收，现为后端多资产主线 Frontier 票）
 - 创建：2026-12-17 · 更新：2026-12-19
 - GitHub 同步：无
 
@@ -52,7 +52,7 @@ PR #68（Apex SOTA）奠定了 CNE6-Lite、CVXPY 优化、外部 Alpha 信号协
 ## Implementation Decisions
 
 ### 1. 批次 `S4A` — LEAN 五段式 `StrategyDecisionCore`、Beancount 式 `PositionLot` 配股与真宏观滤网
-- **对标 QuantConnect LEAN 五段式纯函数 `StrategyDecisionCore`**：在策略/组合核心领域包边界内定义纯函数式无 I/O 的 `StrategyDecisionCore`（`UniverseMask -> AlphaRanker -> PortfolioConstructor -> RiskClamp -> TargetDiffExecutionPlanner`，遵循 `tach` 显式公开接口约束并消费 [local-218](local-218.md) `InstrumentMicrostructure`），统一封装：
+- **对标 QuantConnect LEAN 五段式纯函数 `StrategyDecisionCore`**：在策略/组合核心领域包边界内定义纯函数式无 I/O 的 `StrategyDecisionCore`（`UniverseMask -> AlphaRanker -> PortfolioConstructor -> RiskClamp -> TargetDiffExecutionPlanner`，遵循 `tach` 显式公开接口约束并消费 `local-218` `InstrumentMicrostructure`），统一封装：
   - 目标权重求解后处理管线（单票上限裁剪 + 剩余合格标的可配置再分配 / 现金留存、`min_weight` 裁剪、申万一级行业上限裁剪、60 日滚动风险平价窗对齐）；
   - 统一交易费用模型与规范小写板块映射（`"main" | "chinext" | "star" | "bse"` 及 ETF/可转债豁免印花税与历史分段费率，对齐 `local-213`）；
   - 由 Track 1、Track 2、Wave 2 及 Paper 自动跟跑四处统一消费，并新增跨三端一致性属性测试。
