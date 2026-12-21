@@ -373,3 +373,58 @@ def test_etf_daily_uses_adaptive_range_windows_pre_2020() -> None:
     fund_adj_calls = [c for c in client.calls if c[0] == "fund_adj"]
     assert len(fund_daily_calls) == 1
     assert len(fund_adj_calls) == 1
+
+
+def test_sparse_range_edge_branches_empty_and_fail_closed() -> None:
+    days = [date(2024, 10, d) for d in (8, 9, 10, 11, 14, 15, 16)]
+
+    # Empty trade_dates returns empty frame immediately.
+    empty_client = _RecordingClient(lambda *_a: pl.DataFrame())
+    assert _collect_sparse_daily_range(
+        cast(TushareClient, empty_client),
+        "limit_list_d",
+        "ts_code,trade_date",
+        [],
+        max_window_days=14,
+    ).is_empty()
+    assert empty_client.calls == []
+
+    # Empty upstream frame returns empty frame.
+    assert _collect_sparse_daily_range(
+        cast(TushareClient, empty_client),
+        "limit_list_d",
+        "ts_code,trade_date",
+        days,
+        max_window_days=14,
+    ).is_empty()
+
+    # Non-permission error propagates fail-closed.
+    def _boom_handler(*_a: Any) -> pl.DataFrame:
+        raise ValueError("upstream boom")
+
+    boom_client = _RecordingClient(_boom_handler)
+    with pytest.raises(ValueError, match="upstream boom"):
+        _collect_sparse_daily_range(
+            cast(TushareClient, boom_client),
+            "limit_list_d",
+            "ts_code,trade_date",
+            days,
+            max_window_days=14,
+        )
+
+    # THS industry flow empty range returns empty schema frame, and non-bisectable
+    # errors propagate fail-closed without bisecting.
+    settings = DataSourceSettings(tushare_token="tok")
+    ths_empty = fetch_smart_industry_flow_dates(
+        settings=settings,
+        client=cast(TushareClient, empty_client),
+        trade_dates=days,
+    )
+    assert ths_empty.is_empty()
+
+    with pytest.raises(SourceFetchError, match="upstream boom"):
+        fetch_smart_industry_flow_dates(
+            settings=settings,
+            client=cast(TushareClient, boom_client),
+            trade_dates=days,
+        )
