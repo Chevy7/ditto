@@ -8,7 +8,7 @@
 
 - [Ditto V15 工作站交互稿](2026-12-16-ditto-workstation-v15/index.html) · [实屏对照页](2026-12-16-ditto-workstation-v15/review.html) · [V15 复验说明](2026-12-16-ditto-workstation-v15/README.md) · [V15 UI/UX 最终修改计划](2026-12-16-ditto-workstation-v15-design-plan.md)
 - [2026-12-15 日用能力与界面设计评审](../research/workstation-ux-2026-12-15/README.md)
-- 正式 React 空间建筑与排印实装规格见 [V15 视觉工艺重构与 SOTA 终局收口总纲](../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md) 及 [`local-202`](../tasks/tickets/local-202.md) / [`local-203`](../tasks/tickets/local-203.md)。
+- 正式 React 空间建筑与排印实装规格见 [V15 视觉工艺重构与 SOTA 终局收口总纲](../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md) 及 `local-202`（Stage S2，已核销） / [`local-203`](../tasks/tickets/local-203.md)。
 
 ## 2026-12 全栈瘦身与现代化设计蓝图
 

@@ -10,8 +10,8 @@
 - **前置架构/契约治理与五阶段终局票据（仓内 Tracker [`docs/tasks/`](../tasks/README.md)）**：
   - **前置底座主线（Phase G1–G3 · 全部已完成核销）**：`local-212..215`（数据湖三批止血、`scan_parquet` 下推与 `raw_close` 双价模态，已完成核销）→ `local-217`（27 表 + 全湖 50+ 列英文规范化与 `LakeFieldContract` 血缘元数据，PR #83 核销）→ `local-218`（五域接缝拆分、`InstrumentMicrostructure` 与 `workstation.sqlite` `v6` `STRICT` 净化，PR #85 合并并完成本机 `v6` 升库签收核销）→ `local-219`（Pre-`v0.1.0` `/api/v1` 契约一次性净化，PR #86 `61014ba2c` 合并并完成本机实盘发布签收核销）
   - Stage S1：`local-201`（`S1A → S1B → S1C` · **已于 PR #69 `2f6b55ece` 合入收官**）
-  - Stage S2：[local-202](../tasks/tickets/local-202.md)（`S2A → S2B → S2C`，融入 FSD `src/entities/`、`queryOptions+select` ViewModel 与 `local-206` `B8/B10/B11` · Blocked by `local-219`）
-  - Stage S3：[local-203](../tasks/tickets/local-203.md)（`S3A → S3B → S3C`，融入全站 ViewModel 收口、冲刺测试正名与 `local-206` `B7/B9` · Blocked by `local-202`）
+  - Stage S2：`local-202`（`S2A → S2B → S2C`，前端四大底座、FSD `src/entities/`、去 `v2`/`v3` 化、6 大高频核心工作台 V15 重构与 `local-206` `B8/B10/B11` · **已完成实现并核销**）
+  - Stage S3：[local-203](../tasks/tickets/local-203.md)（`S3A → S3B → S3C`，融入全站 ViewModel 收口、冲刺测试正名与 `local-206` `B7/B9` · **已解锁前端 Frontier**）
   - Stage S4：[local-204](../tasks/tickets/local-204.md)（`S4A → S4B → S4C`，LEAN 五段式 `StrategyDecisionCore`、`PositionLot` 批次账与交割单行指纹去重、`cb_bars_daily` + `rate_exchange_repo_daily` 29 表，已吸收 `local-155` & `local-150` · Blocked by `local-218`, `local-219`）
   - Stage S5：[local-216](../tasks/tickets/local-216.md)（个人实盘决策信任闭环、TWR+XIRR 双收益与 7 项资金守恒收官，已吸收 `local-206` `B2` · Blocked by `local-203`, `local-204`）
 

@@ -101,7 +101,7 @@ PR #68（Apex SOTA）奠定了 CNE6-Lite、CVXPY 优化、外部 Alpha 信号协
 
 - 严守不连接券商实盘自动下单红线（保持离线篮子导出 + 交割单/快照对账模式）。
 - 不引入重型在线 ML 训练框架（PyTorch/LightGBM 等继续由用户外部脚本经 `ditto.research` + `ext.<name>` 协议接入）。
-- 不涉及前端 V15 空间架构大重构（归属 [local-202](local-202.md) 与 [local-203](local-203.md)）。
+- 不涉及前端 V15 空间架构大重构（归属 `local-202` 与 [local-203](local-203.md)）。
 
 ## Further Notes
 
