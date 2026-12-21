@@ -1,6 +1,6 @@
 # Ditto 全栈命名、存储 Schema、HTTP 接口契约与深模块架构规范
 
-> **状态**：Accepted（2026-12-19 立宪定案）
+> **状态**：Accepted（2026-12-19 立宪定案；2026-12-21 随 Phase G5 [`local-221`](../tasks/tickets/local-221.md) 升级全栈 ISO/IEC 11179-5 单数表名、三层正交解耦、4 类时间拓扑与 `AlignedLakeReader` 双协议）
 > **定位**：与 [`boundaries-and-abstraction-standards.md`](boundaries-and-abstraction-standards.md)（包级职责分层）互补的全栈**横向设计宪章**，统一约束 Parquet 数据湖、三套纯净 SQLite、FastAPI/OpenAPI 3.1 契约、Python 12 能力包与 React/TypeScript 前端工作台的表/字段命名、量纲后缀、接口语义与深模块（Deep Modules）结构。
 > **对标基线**：OpenBB ODP v4（TET 数据标准化）、Man Group ArcticDB & Polars Lazy（列式下推）、QuantConnect LEAN（复权双模态与五段式决策链）、NautilusTrader（标的微观结构值对象）、Beancount & Portfolio Performance（批次会计、双收益指标与资金守恒）、Google AIP-121/136/140/141/155 + IETF RFC 9457（REST 资源、量纲后缀、错误明细与写幂等）、Feature-Sliced Design (FSD) + TanStack Query v5 `queryOptions`（前端分层与缓存转换）。
 
@@ -32,10 +32,19 @@
 
 ### 2.1 Parquet 黄金数据湖表与字段设计（OpenBB TET + ArcticDB/Polars Lazy + LEAN 双价模态）
 
-1. **三段式表名契约 `<domain>_<entity>_<grain>`**：
-   - **`<domain>`**：`eq`（A 股个股）、`etf`（场内基金）、`idx`（宽基/行业/全球指数）、`fut`（股指期货）、`cb`（可转债）、`rate`（利率与交易所逆回购）、`fin`（财务报表与业绩）、`corp`（公司行为与股东事件）、`ref`（分类区间参考）、`macro`（主权宏观经济指标）、`mkt`（跨市场汇率与大宗现货）。
-   - **`<entity>`**：客观英文业务名词，严禁主观词（`smart_*`）、上游产品名（`alfred`）或将单一证券代码写死在多品种表名中（使用 `rate_exchange_repo_daily` 而非 `rate_repo_gc001_daily`）。
-   - **`<grain>`**：`_daily`、`_weekly`、`_monthly`、`_pit`、`_ttm`、`_events`、`_intervals`。凡全史规模 `> 50` 万行的增长型表（含 `idx_valuation_daily`）一律按年分区（`{year}.parquet`），开启 Parquet 列统计信息（`statistics=True`、`row_group_size = 131_072`）并按时间主序确定性排序。
+1. **三层正交解耦与三段式单数表名契约 `<domain>_<singular_entity>_<topology>`**：
+   - **三层正交存储公理**（严禁静态主数据或慢变化区间冗余进千万行日频事实表）：
+     - **Layer 1 主数据（`reference.sqlite`）**：全域统一分配 `instrument_id: Int64`（`instrument` 主表 + `etf_profile`、`cb_profile`、`futures_product`、`taxonomy_sector` 正交扩展聚簇表）；
+     - **Layer 2 慢变化维度（SCD Type 2 `_intervals`）**：`ref_industry_intervals`（`'sw_2014' | 'sw_2021' | 'sw_pit'`）、`ref_security_status_intervals`（历史 ST 与曾用名区间）、`ref_margin_eligibility_intervals`（两融标的资格区间），已知生效轴链式封口并以非空哨兵 `9999-12-31` 收尾；
+     - **Layer 3 纯 `instrument_id: Int64` 事实与事件表**：证券/指数/期货/转债/逆回购/跨市场事实表一律以 8 字节 `instrument_id: Int64` 为实体键，**物理剥离变长字符串 `ticker`、常量 `source`、静态属性列、跨表重复度量列与纯派生布尔列**（展示层通过 `ReferenceStore` 内存 `O(1)` 缓存拼装 `ticker`/`name`）。
+   - **`<domain>`**：`eq`（A 股个股）、`etf`（场内基金）、`idx`（境内指数与板块）、`fut`（股指期货）、`cb`（可转债）、`rate`（收益率曲线与交易所逆回购）、`fin`（财务报表与业绩）、`corp`（公司行为与股东事件）、`ref`（SCD2 区间参考）、`macro`（主权宏观经济指标）、`mkt`（跨市场汇率、大宗与海外指数）。
+   - **`<singular_entity>`**：遵循 **ISO/IEC 11179-5 单数英文业务名词**（如 `eq_bar_daily`、`etf_bar_daily`、`etf_nav_daily`、`cb_bar_daily`、`fin_statement_vintages`、`fin_metric_vintages`），严禁主观词（`smart_*`）、供应商前缀（`ths`、`alfred`）或将单一证券代码写死在多品种表名中（使用 `rate_exchange_repo_daily` 而非 `rate_repo_gc001_daily`）。
+   - **`<topology>`（4 类正交物理时间拓扑，全面淘汰表名后缀 `_pit` 与 `_ttm`）**：
+     1. **`_daily` / `_weekly` / `_monthly`**：单一发布时钟固定频率网格表（双发布时钟如 ETF 行情 vs 净值、日频中债收益率 vs 月度宏观统计必须物理拆表）；
+     2. **`_vintages`**：多版本重述时间序列（财报与宏观指标，统一持久化严格 `> eff_ann_date` 的非空 `available_date: pl.Date`）；
+     3. **`_events`**：离散公司与业绩公告事件（统一携带生命周期列 `available_date, event_key, is_cancelled, superseded_date`）；
+     4. **`_intervals`**：同体系零重叠半开状态区间 `[effective_from, effective_to)`（未完结段填 `9999-12-31`）。
+   - **物理写盘与索引契约**：凡全史规模 `> 50` 万行的增长型表一律按年分区（`{year}.parquet`），基于纯原生 Rust Polars 开启 **`statistics="full"`**、`row_group_size = 131_072`、**`data_page_size = 65_536`（64 KiB 细粒度 Page Index）**；按年截面表按 `(trade_date, instrument_id)` 排序，跨年单文件表按 `(instrument_id, available_date / effective_from)` 前导排序；每个 `LakeDatasetSpec` 同时声明正交的 `criticality_tier ("C0".."C3")` 与 `authority_tier ("statutory_exchange" | "official_macro" | "vendor_modeled")`。
 2. **标准金融英文列名与 `LakeFieldContract` 上游血缘溯源（零拼音、零上游错译）**：
    - 数据湖是面向上层因子 DSL、回测与分析的唯一标准 Schema，**严禁将中文拼音缩写（`rzye`、`fd_amount`、`cyq`）、上游拼写错误（`exalter`、`imp_anndate`）或超长晦涩缩写（`c_pay_acq_const_fiolta`）带入 Parquet 列名**。
    - 采集层遵循 **OpenBB TET 分离模式**：`SourceExtractor` 仅负责分页、限流退避与代理静默吞列检测（`UPSTREAM_FIELD_OMITTED`）；字段映射、单位换算与 L1 校验统一由 `ditto_data/lake/schemas.py` 中的声明式 **`LakeFieldContract`** 驱动：
@@ -44,9 +53,9 @@
      - 写入 Parquet 时将 `{vendor_endpoint, vendor_field, vendor_scale, dimension}` 自动注入 **Apache Arrow Field Metadata**，并单源生成因子字段字典与 [`data-manual.md`](../../packages/data/docs/data-manual.md)，实现零磁盘副本膨胀的 100% 上游字段可追溯性。
 3. **标准业务日期列名**：
    - 市场交易日 `trade_date` · 宏观/指数观测日 `obs_date` · 财报会计期末 **`period_end_date`**（禁止与登记日/截止日混称 `end_date`）· 股东/权益登记日 `record_date` · 进展截止/到期日 `cutoff_date` / `expiration_date` · 首次/最新/实施公告日 `first_ann_date` / `ann_date` / `imp_ann_date` · 除权除息日 `ex_date` · 解禁日 `unlock_date` · PIT 首次可见日 `available_date`。
-4. **双层读取引擎（2 年 `LakeHotCache` + 多年 `pl.scan_parquet` 懒下推）**：
-   - `LakeHotCache`（进程内代际锚定 LRU）仅缓存**近 2 个活跃年份分区与小型参考/事件单文件表**，服务日常高频 UI 毫秒级响应；
-   - 跨多年历史回测与因子面板评估一律由因子 AST 提取精确依赖列集合，通过 **`pl.scan_parquet(paths)`** 将列裁剪（Projection Pushdown）与日期/标的谓词下推（Row-Group Statistics Pruning）直达 Parquet 读取器，杜绝 16 年全列解压冲垮内存缓存。
+4. **双层读取引擎与深模块窄协议隔离（`AlignedLakeReader` vs `RawLakeReader`）**：
+   - `LakeHotCache`（进程内代际锚定 LRU）仅缓存**近 2 个活跃年份分区与小型参考/事件单文件表**；跨多年历史回测与因子面板评估一律由因子 AST 提取精确依赖列集合，通过 **`pl.scan_parquet(paths)`** 将列裁剪与 Row-Group / 64 KiB Page Index 谓词下推直达读取器；
+   - **物理封死下游手写脆弱时间关联**：向 `FactorPanelBuilder`、回测引擎与宏观状态机仅注入只读窄协议 **`AlignedLakeReader`**（强制通过保证 `out.height == spine.frame.height` 同构的 `query_aligned` 与右边界钳制的 `query_active_events` 访问数据湖），`RawLakeReader.query` 仅限 `DataLakeDoctor`、运维审计与单标的原始详情服务使用。
 5. **复权与真实价格双模态契约（对齐 QuantConnect LEAN `DataNormalizationMode`）**：
    - 因子与选股面板必须同时提供两套语义明确的价格序列：
      - **`eq.open/high/low/close/vwap`（及 `etf.*`）**：基于截至 `QueryClock` 已知复权因子的连续后复权序列（专供收益率、动量、均线、波动率等相对变化算子）；
@@ -56,15 +65,15 @@
 ### 2.2 三套纯净 SQLite 表设计规范（`reference` · `lake_catalog` · `workstation`）
 
 1. **严格按 RPO 归属分库，禁止跨界寄居**：
-   - `reference/reference.sqlite`（RPO=0）：仅存放 `instrument_master`、`instrument_alias`、`trading_calendar`；
-   - `catalog/lake_catalog.sqlite`（可重建）：仅存放数据湖代际、水位、摄取记录、DQ 异常与漂移审计；
-   - `workstation/workstation.sqlite`（RPO=0）：**仅存放不可再生的用户资产与活跃策略/回测/风控运行记录**，严禁混入可重建编译缓存或已退役旧架构表。
-2. **表与列强约束规范**：
-   - 表名统一使用**复数英文名词 `snake_case`**（如 `strategy_specs`、`eod_signal_packages`、`universes`、`next_day_plans`，零 `_v2`/`_v3` 后缀）；
-   - 所有含证券标的的 RPO=0 用户表必须同时持久化 **`(instrument_id INTEGER NOT NULL, ticker TEXT NOT NULL)`** 双锚点；
+   - `reference/reference.sqlite`（RPO=0，`v3` 共 7 表）：存放全域证券/指数/期货/转债/逆回购/跨市场主数据 `instrument`、正交静态扩展表（`etf_profile`、`cb_profile`、`futures_product`、`taxonomy_sector`）、`instrument_alias` 与 `trading_calendar`；
+   - `catalog/lake_catalog.sqlite`（可重建，`v2` 共 6 表）：仅存放 `lake_generation`、`dataset_watermark`、`ingestion_run`、`dq_anomaly`、`historical_drift_log` 与 `alert_dispatch_log`；
+   - `workstation/workstation.sqlite`（RPO=0，`v7` 共 51 表）：**仅存放不可再生的用户资产与活跃策略/回测/风控运行记录**，严禁混入可重建编译缓存或已退役旧架构表。
+2. **表与列强约束规范（ISO/IEC 11179-5 全栈单数化 + `STRICT` + 紧凑表 `WITHOUT ROWID`）**：
+   - 三套 SQLite 共 **64 张关系表**统一使用 **ISO/IEC 11179-5 单数英文名词 `snake_case`**（如 `instrument`、`strategy_spec`、`eod_signal_package`、`ledger_account`、`ledger_event`、`universe`、`next_day_plan`，与主键 `<entity>_id` 及 Python 领域实体类 1:1 同构，零 `_v2`/`_v3` 后缀；由 Phase G5 [`local-221`](../tasks/tickets/local-221.md) 一次性完成 `v6 → v7` / `v2 → v3` / `v1 → v2` 单数化封板）；
+   - 所有含证券标的的 RPO=0 `workstation` 用户表必须同时持久化 **`(instrument_id INTEGER NOT NULL, ticker TEXT NOT NULL)`** 双锚点；
    - 时间戳统一使用 `TEXT` UTC ISO-8601 固定格式（`YYYY-MM-DDTHH:MM:SS.ffffffZ`），业务日期统一 `TEXT`（`YYYY-MM-DD`）；缺失值一律使用 `NULL`，**严禁使用 `TIMESTAMP`/`DATE` 非标亲和类型或 `DEFAULT ''` 空字符串哨兵**；
-   - JSON 载荷列统一以 **`*_json`** 结尾并附带 **`CHECK (json_valid(<col>))`**；凡用于 `WHERE` / `ORDER BY` / `JOIN` 的高频属性（如账本 `trade_date`、`event_type`、`instrument_id` 或 Paper 会话 `account_id`、`status`）必须提升为关系列或 `GENERATED ALWAYS AS (json_extract(...)) STORED/VIRTUAL` 索引列，禁止业务热路径全表扫 JSON；
-   - 所有新建及迁移重建表强制启用 SQLite **`STRICT`** 模式，显式声明外键（连接池强制 `PRAGMA foreign_keys = ON`）；全部 DDL 唯一收敛于顺序 `PRAGMA user_version` 迁移脚本，**严禁业务 Store 类私自执行 `CREATE TABLE IF NOT EXISTS`**。
+   - JSON 载荷列统一以 **`*_json`** 结尾并附带 **`CHECK (json_valid(<col>))`**；凡用于 `WHERE` / `ORDER BY` / `JOIN` 的高频属性必须提升为关系列或 `GENERATED ALWAYS AS (json_extract(...)) STORED/VIRTUAL` 索引列；
+   - **100% 强制启用 SQLite `STRICT` 模式**，对单行载荷紧凑（`<= ~200B`、无大 JSON 溢出列）的复合键/短键字典与关联表启用 **`STRICT WITHOUT ROWID`** 聚簇存储；所有 `FOREIGN KEY` 约束 100% 必须具备子表前导索引（连接池强制 `PRAGMA foreign_keys = ON`）；全部 DDL 唯一收敛于顺序 `PRAGMA user_version` 迁移脚本，并通过自动化架构测试强制各领域包 `:memory:` `_schema.py` 与权威 schema SQL 100% 同构。
 
 ---
 
