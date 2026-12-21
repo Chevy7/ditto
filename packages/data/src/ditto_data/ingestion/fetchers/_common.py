@@ -39,6 +39,7 @@ from ditto_data.ingestion.guards import (
     DEFAULT_PROVIDER_PAGE_CAPS,
     EmptySuspectError,
 )
+from ditto_data.lake.price_limits import BSE_LAUNCH_DATE
 from ditto_data.sources.tushare.adapters.guards import assert_single_trade_date
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
@@ -252,6 +253,25 @@ def _normalize_exchange_code(raw: str | None) -> str:
     return code
 
 
+def _active_codes_for_exchange(
+    rows: Sequence[InstrumentMasterRow],
+    day: date,
+    *,
+    require_list_date: bool,
+    excluded: set[str],
+) -> set[str]:
+    return {
+        r.ts_code.strip().upper()
+        for r in rows
+        if (
+            (r.list_date is not None and r.list_date <= day)
+            if require_list_date
+            else r.is_active
+        )
+        and (r.delist_date is None or r.delist_date > day)
+    } - excluded
+
+
 def assert_exchange_coverage(
     frame: pl.DataFrame,
     *,
@@ -282,7 +302,6 @@ def assert_exchange_coverage(
     master_rows = reference_store.list_instruments(asset_class=asset_class)
     if not master_rows:
         return
-    # Group master rows once by canonical exchange.
     by_exchange: dict[str, list[InstrumentMasterRow]] = {
         ex: [] for ex in _CANONICAL_EXCHANGES
     }
@@ -311,25 +330,23 @@ def assert_exchange_coverage(
             if excluded_codes_by_date is not None
             else set()
         )
-        total_active = 0
-        active_by_ex: dict[str, set[str]] = {}
-        for ex, rows in by_exchange.items():
-            require_list_date = has_dated_rows[ex]
-            active = {
-                r.ts_code.strip().upper()
-                for r in rows
-                if (
-                    (r.list_date is not None and r.list_date <= day)
-                    if require_list_date
-                    else r.is_active
-                )
-                and (r.delist_date is None or r.delist_date > day)
-            } - excluded
-            active_by_ex[ex] = active
-            total_active += len(active)
+        # Beijing Stock Exchange opened on 2021-11-15; pre-launch NEEQ Select
+        # Tier stocks carry BSE master metadata but lacked BSE exchange feeds.
+        exchanges_for_day = (
+            _CANONICAL_EXCHANGES if day >= BSE_LAUNCH_DATE else ("SSE", "SZSE")
+        )
+        active_by_ex = {
+            ex: _active_codes_for_exchange(
+                by_exchange[ex],
+                day,
+                require_list_date=has_dated_rows[ex],
+                excluded=excluded,
+            )
+            for ex in exchanges_for_day
+        }
+        total_active = sum(len(codes) for codes in active_by_ex.values())
 
-        for ex in _CANONICAL_EXCHANGES:
-            active = active_by_ex[ex]
+        for ex, active in active_by_ex.items():
             if len(active) < min_active:
                 continue
             hit = len(returned_codes & active)

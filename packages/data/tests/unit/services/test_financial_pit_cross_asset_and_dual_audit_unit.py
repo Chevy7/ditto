@@ -2358,3 +2358,153 @@ def test_t35_exchange_coverage_undated_etf_suspension_wave_prelisting_bse_and_ip
         {"low": [1.0], "high": [1.0], "volume": [10_000.0], "amount": [20_000.0]}
     )
     assert len(checker.check(bad_large_fill, etf_rules)) == 1
+
+
+@pytest.mark.unit
+def test_bse_prelaunch_select_tier_companion_and_exchange_coverage_gates(
+    tmp_path: Path,
+) -> None:
+    """
+    Pre-BSE NEEQ Select Tier (< 2021-11-15) uses rule_fallback for stk_limit
+    and skips BSE exchange-level coverage, while >= 2021-11-15 enforces strict
+    exchange limits and BSE exchange coverage fail-closed.
+    """
+    from ditto_data.errors.integrity import CompanionCoverageError
+    from ditto_data.ingestion.fetchers._common import assert_exchange_coverage
+    from ditto_data.ingestion.fetchers.equities_pit import (
+        _assert_equity_companion_coverage,
+    )
+    from ditto_data.ingestion.guards import EmptySuspectError
+    from ditto_data.lake.price_limits import BSE_LAUNCH_DATE
+
+    assert date(2021, 11, 15) == BSE_LAUNCH_DATE
+
+    def _make_companion_frame(
+        trade_day: date,
+        *,
+        main_exchange_count: int = 98,
+        main_fallback_count: int = 0,
+        bse_fallback_count: int = 2,
+        bse_null_limit_count: int = 0,
+    ) -> pl.DataFrame:
+        n_total = (
+            main_exchange_count
+            + main_fallback_count
+            + bse_fallback_count
+            + bse_null_limit_count
+        )
+        boards = ["main"] * (main_exchange_count + main_fallback_count) + ["bse"] * (
+            bse_fallback_count + bse_null_limit_count
+        )
+        sources = (
+            ["exchange"] * main_exchange_count
+            + ["rule_fallback"] * (main_fallback_count + bse_fallback_count)
+            + ["rule_fallback"] * bse_null_limit_count
+        )
+        up_limits: list[float | None] = [11.0] * (
+            main_exchange_count + main_fallback_count + bse_fallback_count
+        ) + [None] * bse_null_limit_count
+        return pl.DataFrame(
+            {
+                "trade_date": [trade_day] * n_total,
+                "board": boards,
+                "volume": [1000.0] * n_total,
+                "is_suspended": [False] * n_total,
+                "adj_factor": [1.0] * n_total,
+                "limit_rule": ["main_10pct"]
+                * (main_exchange_count + main_fallback_count)
+                + ["bse_30pct"] * (bse_fallback_count + bse_null_limit_count),
+                "limit_source": sources,
+                "up_limit": up_limits,
+            }
+        )
+
+    pre_bse_day = date(2021, 10, 18)
+    launch_day = date(2021, 11, 15)
+
+    # 1. Pre-BSE (< 2021-11-15): 2% BSE rows on rule_fallback passes (100% covered).
+    _assert_equity_companion_coverage(_make_companion_frame(pre_bse_day))
+
+    # 2. Pre-BSE: non-BSE board falling back (>1%) STILL fails closed.
+    with pytest.raises(CompanionCoverageError, match="2021-10-18"):
+        _assert_equity_companion_coverage(
+            _make_companion_frame(
+                pre_bse_day,
+                main_exchange_count=96,
+                main_fallback_count=2,
+                bse_fallback_count=2,
+            )
+        )
+
+    # 3. Pre-BSE: BSE rows with NULL up_limit (>1%) STILL fail closed.
+    with pytest.raises(CompanionCoverageError, match="2021-10-18"):
+        _assert_equity_companion_coverage(
+            _make_companion_frame(
+                pre_bse_day,
+                main_exchange_count=98,
+                bse_fallback_count=0,
+                bse_null_limit_count=2,
+            )
+        )
+
+    # 4. On/after BSE launch (2021-11-15): BSE lacking exchange stk_limit fails closed.
+    with pytest.raises(CompanionCoverageError, match="2021-11-15"):
+        _assert_equity_companion_coverage(_make_companion_frame(launch_day))
+
+    # 5. Exchange coverage gate: pre-BSE skips BSE (daily_basic had 1/66 BJ pre-launch),
+    #    while SSE/SZSE outages still fail and BSE on >= 2021-11-15 fails closed.
+    ref_store = ReferenceStore(tmp_path / "bse_ex_cov")
+    sse_rows = [
+        InstrumentMasterRow(
+            instrument_id=1000 + i,
+            ts_code=f"600{i:03d}.SH",
+            ticker=f"600{i:03d}",
+            name=f"SH{i}",
+            asset_class="stock",
+            exchange="SSE",
+            board="main",
+            list_date=date(2020, 1, 1),
+        )
+        for i in range(35)
+    ]
+    bse_rows = [
+        InstrumentMasterRow(
+            instrument_id=2000 + i,
+            ts_code=f"920{i:03d}.BJ",
+            ticker=f"920{i:03d}",
+            name=f"BJ{i}",
+            asset_class="stock",
+            exchange="BSE",
+            board="bse",
+            list_date=date(2020, 7, 27),
+        )
+        for i in range(40)
+    ]
+    ref_store.upsert_instruments([*sse_rows, *bse_rows])
+
+    pre_bse_daily_basic = pl.DataFrame(
+        {
+            "trade_date": [pre_bse_day] * 36,
+            "ticker": [*(r.ts_code for r in sse_rows), bse_rows[0].ts_code],
+        }
+    )
+    assert_exchange_coverage(
+        pre_bse_daily_basic,
+        dataset_key="eq_valuation_daily",
+        reference_store=ref_store,
+        asset_class="stock",
+    )
+
+    launch_day_missing_bse = pl.DataFrame(
+        {
+            "trade_date": [launch_day] * 36,
+            "ticker": [*(r.ts_code for r in sse_rows), bse_rows[0].ts_code],
+        }
+    )
+    with pytest.raises(EmptySuspectError, match="Half-market sync detected on BSE"):
+        assert_exchange_coverage(
+            launch_day_missing_bse,
+            dataset_key="eq_valuation_daily",
+            reference_store=ref_store,
+            asset_class="stock",
+        )

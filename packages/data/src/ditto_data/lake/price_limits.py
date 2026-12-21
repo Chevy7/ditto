@@ -25,6 +25,7 @@ from typing import Final, Literal
 import polars as pl
 
 __all__ = [
+    "BSE_LAUNCH_DATE",
     "CHINEXT_20PCT_START",
     "ETF_LIMIT_AVAILABLE_FROM",
     "MAIN_REG_START",
@@ -60,6 +61,7 @@ STK_LIMIT_AVAILABLE_FROM: Final[date] = date(2007, 1, 4)
 ETF_LIMIT_AVAILABLE_FROM: Final[date] = date(2019, 6, 26)
 STAR_START: Final[date] = date(2019, 7, 22)
 CHINEXT_20PCT_START: Final[date] = date(2020, 8, 24)
+BSE_LAUNCH_DATE: Final[date] = date(2021, 11, 15)
 MAIN_REG_START: Final[date] = date(2023, 4, 10)
 MAIN_ST_10PCT_START: Final[date] = date(2026, 7, 6)
 
