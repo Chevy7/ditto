@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { recordNextDayPlan } from "@/features/markets";
 import { fetchManualAccounts } from "@/features/portfolio";
-import { ScreenerV2Page } from "@/features/selection";
+import { ScreenerPage } from "@/features/screener";
 import { LinkedQuickChartWorkflow } from "@/workflows/quick-chart";
 
 export function ScreenerWorkflow() {
@@ -14,7 +14,7 @@ export function ScreenerWorkflow() {
 	});
 
 	return (
-		<ScreenerV2Page
+		<ScreenerPage
 			manualAccounts={(accountsQuery.data ?? []).map((acc) => ({
 				accountId: acc.account_id,
 				accountName: acc.account_name,

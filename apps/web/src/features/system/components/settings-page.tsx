@@ -12,7 +12,7 @@ import {
 	type Theme,
 	useUIPreferences,
 } from "@/features/shell";
-import type { AlertRulePreference, TestAlertReceipt, TestAlertRequest } from "../api/system-v2";
+import type { AlertRulePreference, TestAlertReceipt, TestAlertRequest } from "../api/system";
 import {
 	useAlertPreferences,
 	useSendTestAlertMutation,

@@ -1,3 +1,5 @@
+import { DittoIcon, type QuantGlyphName } from "@/components/ui/ditto-icon";
+
 export type DecisionGlyphState = "planned" | "simulated" | "booked";
 
 export interface TriStateDecisionGlyphProps {
@@ -9,30 +11,33 @@ export interface TriStateDecisionGlyphProps {
 }
 
 const GLYPH_SPEC: Readonly<
-	Record<DecisionGlyphState, { readonly symbol: string; readonly defaultLabel: string; readonly toneClass: string }>
+	Record<
+		DecisionGlyphState,
+		{ readonly icon: QuantGlyphName; readonly defaultLabel: string; readonly toneClass: string }
+	>
 > = {
 	planned: {
-		symbol: "○",
+		icon: "decision-plan",
 		defaultLabel: "计划",
 		toneClass: "text-(--brand-accent)",
 	},
 	simulated: {
-		symbol: "◇",
+		icon: "decision-live",
 		defaultLabel: "试算",
 		toneClass: "text-(--status-warn-fg)",
 	},
 	booked: {
-		symbol: "●",
+		icon: "decision-booked",
 		defaultLabel: "已成事实",
 		toneClass: "text-(--text-primary)",
 	},
 };
 
 /**
- * V15 Tri-State Decision Grammar:
- * - `○` planned (awaiting execution)
- * - `◇` simulated (what-if / draft)
- * - `●` booked (immutable ledger fact)
+ * V15 Tri-State Decision Grammar (pixel-aligned 16×16 SVG, zero bare Unicode drift):
+ * - planned (hollow circle, awaiting execution)
+ * - simulated (diamond, what-if / draft)
+ * - booked (solid disc, immutable ledger fact)
  * Shape + text dual encoding preserves 100% meaning under grayscale.
  */
 export function TriStateDecisionGlyph({
@@ -44,6 +49,7 @@ export function TriStateDecisionGlyph({
 }: TriStateDecisionGlyphProps) {
 	const spec = GLYPH_SPEC[state];
 	const textSize = size === "md" ? "text-sm" : "text-xs";
+	const iconSize = size === "md" ? 14 : 12;
 	const srDescription = ariaLabel ?? `${spec.defaultLabel}${label && label !== spec.defaultLabel ? `：${label}` : ""}`;
 	return (
 		<span
@@ -53,9 +59,7 @@ export function TriStateDecisionGlyph({
 			title={srDescription}
 			className={`inline-flex items-center gap-1 font-medium whitespace-nowrap ${textSize} ${spec.toneClass} ${className}`.trim()}
 		>
-			<span aria-hidden="true" className="font-data leading-none">
-				{spec.symbol}
-			</span>
+			<DittoIcon name={spec.icon} size={iconSize} className="shrink-0" />
 			{label !== undefined ? <span>{label}</span> : <span className="sr-only">{srDescription}</span>}
 		</span>
 	);

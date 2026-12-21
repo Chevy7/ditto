@@ -2,14 +2,14 @@ import { useMutation } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { InstrumentAutocomplete, type InstrumentAutocompleteOption } from "@/components/data";
 import { Button } from "@/components/ui/button";
-import { useInstrumentSearchOptions } from "@/hooks/use-instrument-search";
+import { useInstrumentSearchOptions } from "@/entities/instrument";
 import { instrumentFallbackLabels } from "@/lib/instrument-label";
 import {
 	type PortfolioRiskScenarioRecomputeRequest,
 	type PortfolioRiskScenarioRecomputeResponse,
 	recomputeRiskScenario,
 	type ScenarioTradeDraftRequest,
-} from "../api/risk-v2";
+} from "../api/risk";
 
 const INPUT_CLASS =
 	"rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1 font-data text-xs text-(--color-foreground) focus-visible:outline-2 focus-visible:outline-(--border-focus)";

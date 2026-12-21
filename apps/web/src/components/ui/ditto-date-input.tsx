@@ -1,0 +1,110 @@
+import { useEffect, useState } from "react";
+import { cn } from "@/lib/utils";
+import { DittoIcon } from "./ditto-icon";
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/u;
+
+function isValidIsoDate(raw: string): boolean {
+	if (!ISO_DATE_RE.test(raw)) return false;
+	const [y, m, d] = raw.split("-").map(Number);
+	if (!y || !m || !d) return false;
+	const dt = new Date(Date.UTC(y, m - 1, d));
+	return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+export interface DittoDateInputProps {
+	readonly value: string;
+	readonly onChange: (value: string) => void;
+	readonly min?: string | undefined;
+	readonly max?: string | undefined;
+	readonly id?: string | undefined;
+	readonly ariaLabel: string;
+	readonly testId?: string | undefined;
+	readonly disabled?: boolean | undefined;
+	readonly placeholder?: string | undefined;
+	readonly className?: string | undefined;
+}
+
+/**
+ * V15 deterministic ISO `YYYY-MM-DD` date input (zero locale-dependent US `mm/dd/yyyy` native widgets).
+ * Uses `Geist Mono` (`font-data`), validates calendar dates on commit/blur, and honors `min`/`max` bounds.
+ */
+export function DittoDateInput({
+	value,
+	onChange,
+	min,
+	max,
+	id,
+	ariaLabel,
+	testId,
+	disabled = false,
+	placeholder = "YYYY-MM-DD",
+	className,
+}: DittoDateInputProps) {
+	const [draft, setDraft] = useState(value);
+	const [invalid, setInvalid] = useState(false);
+
+	useEffect(() => {
+		setDraft(value);
+		setInvalid(false);
+	}, [value]);
+
+	const commit = (raw: string) => {
+		const trimmed = raw.trim();
+		if (!trimmed) {
+			setInvalid(false);
+			onChange("");
+			return;
+		}
+		if (!isValidIsoDate(trimmed)) {
+			setInvalid(true);
+			return;
+		}
+		let bounded = trimmed;
+		if (min && isValidIsoDate(min) && bounded < min) bounded = min;
+		if (max && isValidIsoDate(max) && bounded > max) bounded = max;
+		setInvalid(false);
+		setDraft(bounded);
+		onChange(bounded);
+	};
+
+	return (
+		<div
+			data-slot="ditto-date-input"
+			className={cn(
+				"inline-flex h-7 items-center gap-1.5 rounded-(--radius-3) border bg-(--surface-panel-base) px-2 transition-colors",
+				invalid ? "border-(--status-danger-fg)" : "border-(--border-default) focus-within:border-(--border-focus)",
+				disabled && "opacity-50",
+				className,
+			)}
+		>
+			<DittoIcon name="calendar" size={13} className="shrink-0 text-(--text-tertiary)" />
+			<input
+				id={id}
+				type="text"
+				inputMode="numeric"
+				maxLength={10}
+				value={draft}
+				disabled={disabled}
+				aria-label={ariaLabel}
+				aria-invalid={invalid || undefined}
+				data-testid={testId}
+				placeholder={placeholder}
+				onChange={(event) => {
+					const next = event.currentTarget.value;
+					setDraft(next);
+					if (next === "" || isValidIsoDate(next)) {
+						commit(next);
+					}
+				}}
+				onBlur={() => commit(draft)}
+				onKeyDown={(event) => {
+					if (event.key === "Enter") {
+						commit(draft);
+					}
+				}}
+				className="w-[6.5rem] min-w-0 bg-transparent font-data text-xs text-(--text-primary) placeholder:text-(--text-tertiary) focus:outline-none"
+			/>
+		</div>
+	);
+}

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { type HomeAccountOption, HomePage as HomeView } from "@/features/home";
 import { fetchManualAccounts, fetchPaperAccounts } from "@/features/portfolio";
+import { type HomeAccountOption, HomePage as HomeView } from "@/features/today";
 import { LinkedQuickChartWorkflow } from "@/workflows/quick-chart";
 
 interface HomeAccountsCatalogResult {

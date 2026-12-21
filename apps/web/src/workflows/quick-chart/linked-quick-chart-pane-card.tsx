@@ -1,12 +1,17 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useMemo, useState } from "react";
-import { fetchIntradayBars, intradayQueryKeys } from "@/api/intraday";
 import type { BarPeriod } from "@/components/chart";
 import { InstrumentAutocomplete, type InstrumentAutocompleteOption } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import type { QuickChartSyncGroup } from "@/components/shell";
+import {
+	fetchIntradayBars,
+	INTRADAY_PERIOD_OPTIONS,
+	intradayQueryKeys,
+	isIntradayBarPeriod,
+	mapIntradayBarsToCockpit,
+} from "@/entities/instrument";
 import { toCockpitBars, tradeDateToUnix, useInstrumentChart } from "@/features/instruments";
-import { INTRADAY_PERIOD_OPTIONS, isIntradayBarPeriod, mapIntradayBarsToCockpit } from "@/lib/intraday-chart-mapping";
 
 const LazyChartCockpit = lazy(() => import("@/components/chart").then((module) => ({ default: module.ChartCockpit })));
 

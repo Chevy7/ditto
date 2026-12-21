@@ -14,7 +14,7 @@ import type {
 	StudyValidationScopeLiteral,
 	UpdatePrivateNoteRequest,
 	UpdateStudyDraftRequest,
-} from "@/api/research-workspace";
+} from "@/entities/query-clock/api/research-workspace";
 import { mockFactorCatalog } from "../fixtures/factor-catalog-live";
 
 function buildMockScopeEvaluation(scope: StudyValidationScopeLiteral): StudyValidationScopeEvaluationResponse {

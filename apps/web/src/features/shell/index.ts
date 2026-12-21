@@ -1,3 +1,14 @@
+export {
+	type QueryClockKey,
+	type QueryClockMode,
+	type QueryClockParams,
+	type QueryClockPhase,
+	type QueryClockState,
+	selectQueryClockKey,
+	shiftWeekday,
+	toQueryClockParams,
+	useQueryClockStore,
+} from "@/entities/query-clock";
 export { DomainNavRail } from "./components/domain-nav-rail";
 export { DomainSubNav } from "./components/domain-sub-nav";
 export { GlobalCommandButton } from "./components/global-command-button";
@@ -10,15 +21,6 @@ export { ShellHeaderExtension } from "./components/shell-header-extension";
 export { SidebarToggle } from "./components/sidebar-toggle";
 export { StatusBar } from "./components/status-bar";
 export { WorkspaceShell } from "./components/workspace-shell";
-export {
-	type Density,
-	type MarketRegion,
-	normalizeDensity,
-	normalizeMarketRegion,
-	normalizeTheme,
-	type Theme,
-	useUIPreferences,
-} from "./hooks/use-ui-preferences";
 export { CatalogLayout } from "./layouts/catalog.layout";
 export { ObjectHubLayout } from "./layouts/object-hub.layout";
 export { OpsConsoleLayout } from "./layouts/ops-console.layout";
@@ -27,13 +29,11 @@ export {
 	useBlindReplayCanvasStore,
 } from "./stores/blind-replay-canvas-store";
 export {
-	type QueryClockKey,
-	type QueryClockMode,
-	type QueryClockParams,
-	type QueryClockPhase,
-	type QueryClockState,
-	selectQueryClockKey,
-	shiftWeekday,
-	toQueryClockParams,
-	useQueryClockStore,
-} from "./stores/query-clock-store";
+	type Density,
+	type MarketRegion,
+	normalizeDensity,
+	normalizeMarketRegion,
+	normalizeTheme,
+	type Theme,
+	useUIPreferences,
+} from "./stores/ui-preferences-store";

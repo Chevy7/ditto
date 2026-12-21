@@ -14,7 +14,7 @@ import {
 } from "../api/paper-accounts";
 import type { PortfolioComparisonIdentity } from "../api/portfolio-comparison";
 import { tradingKeys } from "../api/query-keys";
-import type { IncomingManualPlanDraft } from "../lib/manual-drafts.store";
+import type { IncomingManualPlanDraft } from "../stores/manual-drafts-store";
 
 const LazyHistoryComparisonPanel = lazy(() =>
 	import("./history-comparison-panel").then((module) => ({ default: module.HistoryComparisonPanel })),

@@ -179,7 +179,7 @@ describe("css-parser", () => {
 			const tokens = parseAllTokenFiles(TOKENS_DIR);
 			const carbonNeutral0 = tokens.find((t) => t.name === "neutral-0" && t.selector === '[data-theme="carbon"]');
 			expect(carbonNeutral0).toBeDefined();
-			expect(carbonNeutral0!.value).toBe("oklch(0.15999 0.00418 285.918)");
+			expect(carbonNeutral0!.value).toBe("oklch(0.155 0.0025 285.9)");
 		});
 
 		it("finds tokens with transparent values", () => {

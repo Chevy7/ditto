@@ -17,7 +17,7 @@ import {
 	fetchReviewCockpit,
 	reviewCockpitKeys,
 } from "../review-cockpit";
-import { fetchPortfolioRiskOverview, recomputeRiskScenario, riskV2Keys } from "../risk-v2";
+import { fetchPortfolioRiskOverview, recomputeRiskScenario, riskKeys } from "../risk";
 
 afterEach(() => {
 	server.resetHandlers();
@@ -165,13 +165,13 @@ describe("Stage N4 Portfolio APIs & MSW Handlers", () => {
 			consolidatedManual: true,
 		});
 		expect(consolidatedByFlag.account_id).toBe("ALL_MANUAL");
-		expect(riskV2Keys.overview("2026-10-15", undefined, true)).toEqual([
+		expect(riskKeys.overview("2026-10-15", undefined, true)).toEqual([
 			"portfolio-risk-v2",
 			"overview",
 			"2026-10-15",
 			"ALL_MANUAL",
 		]);
-		expect(riskV2Keys.overview("2026-10-15", "manual-a", false)).toEqual([
+		expect(riskKeys.overview("2026-10-15", "manual-a", false)).toEqual([
 			"portfolio-risk-v2",
 			"overview",
 			"2026-10-15",

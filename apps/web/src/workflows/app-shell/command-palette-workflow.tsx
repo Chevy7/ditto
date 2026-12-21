@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { listStudyDrafts, parseMonthQueryToken, researchWorkspaceKeys } from "@/api/research-workspace";
 import { CommandPalette, type CommandPaletteItem } from "@/components/shell";
+import { listStudyDrafts, parseMonthQueryToken, researchWorkspaceKeys } from "@/entities/query-clock";
 import { fetchInstrumentCatalog } from "@/features/instruments";
 import { DOMAINS, useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore, useUIPreferences } from "@/features/shell";

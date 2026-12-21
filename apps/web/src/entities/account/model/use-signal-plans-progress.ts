@@ -1,0 +1,71 @@
+import { useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
+import {
+	formatPlanProgressShort,
+	type ListSignalPlansParams,
+	listSignalPlans,
+	type SignalPlanDetailResponse,
+	signalPlanKeys,
+} from "../api/signal-plans";
+
+export interface UseSignalPlansProgressOptions extends ListSignalPlansParams {
+	readonly enabled?: boolean | undefined;
+}
+
+/**
+ * Shared 7-view multi-fill execution plan progress hook.
+ * Every view (Today, Screener, Calendar, Chart, Signals, Risk, Accounts) reads
+ * from the exact same TanStack Query cache (`signalPlanKeys.list`) so booking,
+ * confirming, withdrawing, or undoing a leg synchronizes immediately across the workspace.
+ */
+export function useSignalPlansProgress(options: UseSignalPlansProgressOptions = {}) {
+	const { enabled = true, accountId, signalDate, instrumentId, status } = options;
+	const params: ListSignalPlansParams = {
+		...(accountId ? { accountId } : {}),
+		...(signalDate ? { signalDate } : {}),
+		...(instrumentId !== undefined ? { instrumentId } : {}),
+		...(status ? { status } : {}),
+	};
+
+	const query = useQuery({
+		queryKey: signalPlanKeys.list(params),
+		queryFn: () => listSignalPlans(params),
+		enabled,
+		staleTime: 15_000,
+	});
+
+	const plans = query.data ?? [];
+
+	const byInstrumentId = useMemo(() => {
+		const map = new Map<number, SignalPlanDetailResponse>();
+		for (const plan of plans) {
+			const existing = map.get(plan.instrument_id);
+			// Prefer active/pending/partially_booked/confirmed plan over vetoed when multiple exist
+			if (!existing || (existing.status === "vetoed" && plan.status !== "vetoed")) {
+				map.set(plan.instrument_id, plan);
+			}
+		}
+		return map;
+	}, [plans]);
+
+	const byPlanId = useMemo(() => {
+		const map = new Map<string, SignalPlanDetailResponse>();
+		for (const plan of plans) {
+			map.set(plan.plan_id, plan);
+		}
+		return map;
+	}, [plans]);
+
+	const labelForInstrument = (id: number): string | null => {
+		const plan = byInstrumentId.get(id);
+		return plan ? formatPlanProgressShort(plan.progress) : null;
+	};
+
+	return {
+		query,
+		plans,
+		byInstrumentId,
+		byPlanId,
+		labelForInstrument,
+	};
+}

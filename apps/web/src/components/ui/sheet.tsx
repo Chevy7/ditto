@@ -1,21 +1,20 @@
 "use client";
 
+import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { cva, type VariantProps } from "class-variance-authority";
-import { Dialog as DialogPrimitive } from "radix-ui";
 import type * as React from "react";
 import { cn } from "@/lib/utils";
+import { DittoIcon } from "./ditto-icon";
 
 const sheetVariants = cva(
 	"fixed z-50 gap-4 border border-(--color-border-subtle) bg-(--color-surface-3) shadow-lg transition ease-in-out",
 	{
 		variants: {
 			side: {
-				top: "inset-x-0 top-0 border-b data-[state=closed]:slide-out-to-top data-[state=open]:slide-in-from-top",
-				bottom:
-					"inset-x-0 bottom-0 border-t data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",
-				left: "inset-y-0 left-0 h-full w-full max-w-full border-r data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left sm:w-(--width-drawer) sm:max-w-(--width-drawer)",
-				right:
-					"inset-y-0 right-0 h-full w-full max-w-full border-l data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right sm:w-(--width-drawer) sm:max-w-(--width-drawer)",
+				top: "inset-x-0 top-0 border-b",
+				bottom: "inset-x-0 bottom-0 border-t",
+				left: "inset-y-0 left-0 h-full w-full max-w-full border-r sm:w-(--width-drawer) sm:max-w-(--width-drawer)",
+				right: "inset-y-0 right-0 h-full w-full max-w-full border-l sm:w-(--width-drawer) sm:max-w-(--width-drawer)",
 			},
 		},
 		defaultVariants: {
@@ -24,20 +23,12 @@ const sheetVariants = cva(
 	},
 );
 
-function Sheet({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
-	return <DialogPrimitive.Root data-slot="sheet" {...props} />;
+function Sheet({ ...props }: React.ComponentProps<typeof BaseDialog.Root>) {
+	return <BaseDialog.Root data-slot="sheet" {...props} />;
 }
 
-function SheetTrigger({ ...props }: React.ComponentProps<typeof DialogPrimitive.Trigger>) {
-	return <DialogPrimitive.Trigger data-slot="sheet-trigger" {...props} />;
-}
-
-function CloseIcon() {
-	return (
-		<svg width={16} height={16} viewBox="0 0 20 20" fill="none" aria-hidden="true">
-			<path d="M5 5l10 10M15 5L5 15" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" />
-		</svg>
-	);
+function SheetTrigger({ ...props }: React.ComponentProps<typeof BaseDialog.Trigger>) {
+	return <BaseDialog.Trigger data-slot="sheet-trigger" {...props} />;
 }
 
 function SheetClose({
@@ -45,9 +36,9 @@ function SheetClose({
 	children,
 	"aria-label": ariaLabel = "Close",
 	...props
-}: React.ComponentProps<typeof DialogPrimitive.Close>) {
+}: React.ComponentProps<typeof BaseDialog.Close>) {
 	return (
-		<DialogPrimitive.Close
+		<BaseDialog.Close
 			data-slot="sheet-close"
 			aria-label={ariaLabel}
 			className={cn(
@@ -59,23 +50,22 @@ function SheetClose({
 			)}
 			{...props}
 		>
-			{children ?? <CloseIcon />}
-		</DialogPrimitive.Close>
+			{children ?? <DittoIcon name="x" size={16} />}
+		</BaseDialog.Close>
 	);
 }
 
-function SheetPortal({ ...props }: React.ComponentProps<typeof DialogPrimitive.Portal>) {
-	return <DialogPrimitive.Portal data-slot="sheet-portal" {...props} />;
+function SheetPortal({ ...props }: React.ComponentProps<typeof BaseDialog.Portal>) {
+	return <BaseDialog.Portal data-slot="sheet-portal" {...props} />;
 }
 
-function SheetOverlay({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Overlay>) {
+function SheetOverlay({ className, ...props }: React.ComponentProps<typeof BaseDialog.Backdrop>) {
 	return (
-		<DialogPrimitive.Overlay
+		<BaseDialog.Backdrop
 			data-slot="sheet-overlay"
 			className={cn(
-				"fixed inset-0 z-50 bg-(--color-surface-overlay) opacity-[var(--opacity-overlay)]",
-				"data-[state=open]:animate-in data-[state=open]:fade-in-0",
-				"data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
+				"fixed inset-0 z-50 bg-(--color-surface-overlay) opacity-[var(--opacity-overlay)] transition-opacity duration-150",
+				"data-[ending-style]:opacity-0 data-[starting-style]:opacity-0",
 				className,
 			)}
 			{...props}
@@ -83,9 +73,7 @@ function SheetOverlay({ className, ...props }: React.ComponentProps<typeof Dialo
 	);
 }
 
-interface SheetContentProps
-	extends React.ComponentProps<typeof DialogPrimitive.Content>,
-		VariantProps<typeof sheetVariants> {
+interface SheetContentProps extends React.ComponentProps<typeof BaseDialog.Popup>, VariantProps<typeof sheetVariants> {
 	readonly showClose?: boolean;
 }
 
@@ -93,20 +81,15 @@ function SheetContent({ side = "right", className, children, showClose = true, .
 	return (
 		<SheetPortal>
 			<SheetOverlay />
-			<DialogPrimitive.Content
+			<BaseDialog.Popup
 				data-slot="sheet-content"
 				data-side={side}
-				className={cn(
-					sheetVariants({ side }),
-					"flex flex-col",
-					"duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out",
-					className,
-				)}
+				className={cn(sheetVariants({ side }), "flex flex-col duration-150", className)}
 				{...props}
 			>
 				{children}
 				{showClose && <SheetClose aria-label="Close" />}
-			</DialogPrimitive.Content>
+			</BaseDialog.Popup>
 		</SheetPortal>
 	);
 }
@@ -131,9 +114,9 @@ function SheetFooter({ className, ...props }: React.HTMLAttributes<HTMLDivElemen
 	);
 }
 
-function SheetTitle({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Title>) {
+function SheetTitle({ className, ...props }: React.ComponentProps<typeof BaseDialog.Title>) {
 	return (
-		<DialogPrimitive.Title
+		<BaseDialog.Title
 			data-slot="sheet-title"
 			className={cn("text-lg font-semibold leading-none text-(--color-foreground)", className)}
 			{...props}
@@ -141,9 +124,9 @@ function SheetTitle({ className, ...props }: React.ComponentProps<typeof DialogP
 	);
 }
 
-function SheetDescription({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Description>) {
+function SheetDescription({ className, ...props }: React.ComponentProps<typeof BaseDialog.Description>) {
 	return (
-		<DialogPrimitive.Description
+		<BaseDialog.Description
 			data-slot="sheet-description"
 			className={cn("text-sm text-(--color-foreground-secondary)", className)}
 			{...props}

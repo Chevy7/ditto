@@ -3,12 +3,12 @@ import { useParams } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { StageProgressBar } from "@/components/data";
-import { PrivateResearchNotesPanel } from "@/components/domain";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PrivateResearchNotesPanel } from "@/entities/query-clock";
 import { ObjectHubLayout, ShellHeaderExtension, useQueryClockStore } from "@/features/shell";
 import { describeApiError } from "@/lib/api-error-text";
 import {
@@ -25,8 +25,8 @@ import {
 	pollBacktestRun,
 } from "../api/backtests";
 import { backtestKeys, useBacktestReport, useBacktestRun } from "../hooks";
-import { useBacktestComparison } from "../hooks/use-backtest-comparison";
 import { archivedBenchmarkLabel } from "../lib/nav-chart-mapping";
+import { useBacktestComparison } from "../stores/backtest-comparison-store";
 import {
 	type BacktestRun,
 	type BacktestTradeRecord,

@@ -3,12 +3,12 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HomePage } from "@/features/home";
 import { MarketsCalendarPage, WatchlistPage } from "@/features/markets";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { ReviewCockpitPage, SignalsPage } from "@/features/portfolio";
-import { ScreenerV2Page } from "@/features/selection";
+import { ScreenerPage } from "@/features/screener";
 import { useQueryClockStore } from "@/features/shell";
+import { HomePage } from "@/features/today";
 import { server } from "@/mocks/server";
 
 const mockNavigate = vi.fn();
@@ -107,7 +107,7 @@ describe("Spec A4: Global navigation trail stack push across all 6 drill-down su
 			),
 		);
 
-		renderWithQuery(<ScreenerV2Page />);
+		renderWithQuery(<ScreenerPage />);
 		const link = await screen.findByTestId("screener-open-chart-100001");
 		fireEvent.click(link);
 

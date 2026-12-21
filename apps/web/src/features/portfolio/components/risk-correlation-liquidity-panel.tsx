@@ -5,7 +5,7 @@ import type {
 	HoldingsCorrelationMatrixResponse,
 	IndustryLiquidityItemResponse,
 	PortfolioLiquiditySummaryResponse,
-} from "../api/risk-v2";
+} from "../api/risk";
 
 const LIQUIDITY_STATUS_BADGE: Readonly<
 	Record<

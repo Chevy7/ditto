@@ -4,7 +4,7 @@ import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReviewCockpitPage, RiskPage, SignalsPage } from "@/features/portfolio";
-import { ScreenerV2Page } from "@/features/selection";
+import { ScreenerPage } from "@/features/screener";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/mocks/server";
 import { QueryClockPillWorkflow } from "./query-clock-pill-workflow";
@@ -107,7 +107,7 @@ describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity
 		);
 	});
 
-	it("ScreenerV2Page reacts immediately to QueryClock rollback, clears future runs/modals, and disables writes", async () => {
+	it("ScreenerPage reacts immediately to QueryClock rollback, clears future runs/modals, and disables writes", async () => {
 		useQueryClockStore.getState().setLiveBoundary("2026-06-05", "POST_CLOSE");
 		const requestedDates: string[] = [];
 
@@ -170,7 +170,7 @@ describe("QueryClock Popover Portal, Health Failure Recovery & 4-Page Reactivity
 			}),
 		);
 
-		render(<ScreenerV2Page onRecordNextDayPlan={vi.fn()} />, { wrapper: createWrapper() });
+		render(<ScreenerPage onRecordNextDayPlan={vi.fn()} />, { wrapper: createWrapper() });
 
 		expect(await screen.findByText("未来标的605")).toBeInTheDocument();
 

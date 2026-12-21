@@ -1,15 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { ApiError } from "@/api/errors";
-import type { LiveQuoteItemResponse } from "@/api/intraday";
-import { formatPlanProgressShort, type SignalPlanDetailResponse } from "@/api/signal-plans";
 import { DittoTable, type DittoTableColumn, type InstrumentAutocompleteOption } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
+import { formatPlanProgressShort, type SignalPlanDetailResponse, useSignalPlansProgress } from "@/entities/account";
+import type { LiveQuoteItemResponse } from "@/entities/instrument";
+import { useLiveQuotes } from "@/entities/instrument";
 import { useQueryClockStore } from "@/features/shell";
-import { useLiveQuotes } from "@/hooks/use-live-quotes";
-import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import {
 	CONSOLIDATED_MANUAL_ACCOUNT_ID,
 	correctManualAccountEvent,
@@ -27,8 +26,8 @@ import {
 	reverseManualAccountEvent,
 } from "../api/manual-accounts";
 import { tradingKeys } from "../api/query-keys";
-import { fetchPortfolioRiskOverview, riskV2Keys } from "../api/risk-v2";
-import type { IncomingManualPlanDraft } from "../lib/manual-drafts.store";
+import { fetchPortfolioRiskOverview, riskKeys } from "../api/risk";
+import type { IncomingManualPlanDraft } from "../stores/manual-drafts-store";
 import { AccountIdentityStrip } from "./account-identity-strip";
 import { ManualAccountEventComposer } from "./manual-account-event-composer";
 import { ManualCashFlowPanel } from "./manual-cash-flow-panel";
@@ -958,7 +957,7 @@ export function ManualAccountWorkspace({
 		enabled: Boolean(accountId),
 	});
 	const consolidatedRiskQuery = useQuery({
-		queryKey: riskV2Keys.overview(effectiveAsOf, CONSOLIDATED_MANUAL_ACCOUNT_ID, true),
+		queryKey: riskKeys.overview(effectiveAsOf, CONSOLIDATED_MANUAL_ACCOUNT_ID, true),
 		queryFn: () =>
 			fetchPortfolioRiskOverview({
 				asOfDate: effectiveAsOf,

@@ -4,8 +4,8 @@ import { DittoTable, type DittoTableColumn } from "@/components/data/ditto-table
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { ErrorState } from "@/lib/error-boundary";
 import { formatCnyCompact, formatSignedCnyFlow, formatSignedPct, pctDirectionClass } from "@/lib/format-market";
-import { ETF_BUCKET_LABELS, type ETFBucketKey, type ETFRotationItemResponse } from "../api/markets-v2";
-import { useEtfRotation } from "../hooks/use-markets-v2";
+import { ETF_BUCKET_LABELS, type ETFBucketKey, type ETFRotationItemResponse } from "../api/markets";
+import { useEtfRotation } from "../hooks/use-markets";
 import type { MarketsQuickChartTarget } from "./markets-industry-view";
 
 export interface MarketsETFViewProps {

@@ -2,20 +2,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { fetchLiveMicrostructure, type LiveMicrostructureItemResponse } from "@/api/intraday";
-import {
-	type BatchSignalItemRequest,
-	type BatchSimulateResponse,
-	batchSimulateSignals,
-	formatPlanProgressShort,
-	previewSignalVeto,
-	type SignalPlanDetailResponse,
-	signalPlanKeys,
-	unvetoSignalPlan,
-	type VetoPreviewModeLiteral,
-	type VetoPreviewResponse,
-	vetoSignalPlan,
-} from "@/api/signal-plans";
 import {
 	AuctionPrecheckBadge,
 	computeLocalPreTrade1R,
@@ -29,10 +15,28 @@ import {
 	TriStateDecisionGlyph,
 } from "@/components/data";
 import { Button } from "@/components/ui/button";
+import {
+	type BatchSignalItemRequest,
+	type BatchSimulateResponse,
+	batchSimulateSignals,
+	formatPlanProgressShort,
+	previewSignalVeto,
+	type SignalPlanDetailResponse,
+	signalPlanKeys,
+	unvetoSignalPlan,
+	useSignalPlansProgress,
+	type VetoPreviewModeLiteral,
+	type VetoPreviewResponse,
+	vetoSignalPlan,
+} from "@/entities/account";
+import {
+	fetchLiveMicrostructure,
+	type LiveMicrostructureItemResponse,
+	useLiveMicrostructure,
+	useLiveQuotes,
+} from "@/entities/instrument";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { useQueryClockStore } from "@/features/shell";
-import { useLiveMicrostructure, useLiveQuotes } from "@/hooks/use-live-quotes";
-import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { fetchManualAccountLedger, fetchManualAccounts, recordManualAccountEvent } from "../api/manual-accounts";
 import { fetchPaperAccounts } from "../api/paper-accounts";
@@ -44,10 +48,10 @@ import {
 	type PreOpenCheckResponse,
 	recordSignalVeto,
 	runSignalsPreOpenCheck,
-	signalsV2Keys,
+	signalsKeys,
 	sizePreTrade1R,
 	type TodaySignalRowResponse,
-} from "../api/signals-v2";
+} from "../api/signals";
 import { downloadTextBlob } from "../lib/download";
 import {
 	formatOrderBasketCsv,
@@ -316,7 +320,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 
 	const signalsQuery = useQuery({
 		queryKey: [
-			...signalsV2Keys.today({
+			...signalsKeys.today({
 				signalDate,
 				manualAccountId: effectiveManualId || undefined,
 				paperAccountId: effectivePaperId || undefined,
@@ -335,7 +339,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 
 	const vetoesQuery = useQuery({
 		queryKey: [
-			...signalsV2Keys.vetoes({ startDate: signalDate, endDate: signalDate }),
+			...signalsKeys.vetoes({ startDate: signalDate, endDate: signalDate }),
 			clockMode,
 			clockAsOfDate ?? "",
 		] as const,
@@ -686,7 +690,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				kind: "ok",
 				text: `已记入 Manual 实盘账本（${draft.accountName}）：${draft.row.ticker} ${draft.quantity} 股（含 1R 参数与 signal_id 追踪）。`,
 			});
-			void queryClient.invalidateQueries({ queryKey: signalsV2Keys.all });
+			void queryClient.invalidateQueries({ queryKey: signalsKeys.all });
 			void queryClient.invalidateQueries({ queryKey: tradingKeys.all });
 		},
 		onError: (err) => {
@@ -884,7 +888,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				kind: "ok",
 				text: `已记录信号否决 ${saved.ticker || saved.instrument_id}（${saved.veto_reason_code}），将自动计入复盘驾驶舱 Veto Alpha 腿。`,
 			});
-			void queryClient.invalidateQueries({ queryKey: signalsV2Keys.all });
+			void queryClient.invalidateQueries({ queryKey: signalsKeys.all });
 			void queryClient.invalidateQueries({ queryKey: signalPlanKeys.all });
 		},
 		onError: (err) => {
@@ -914,7 +918,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 						? `已撤销 ${row.ticker} 否决并自动恢复原批量勾选。`
 						: `已撤销 ${row.ticker} 否决。`,
 			});
-			void queryClient.invalidateQueries({ queryKey: signalsV2Keys.all });
+			void queryClient.invalidateQueries({ queryKey: signalsKeys.all });
 			void queryClient.invalidateQueries({ queryKey: signalPlanKeys.all });
 		},
 		onError: (err) => {

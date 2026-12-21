@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ShortcutCheatsheetDialog } from "@/components/shell/shortcut-cheatsheet-dialog";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
-import { useUIPreferences } from "../hooks/use-ui-preferences";
+import { useUIPreferences } from "../stores/ui-preferences-store";
 import { HeaderUtilityBar } from "./header-utility-bar";
 import { Panel } from "./panel";
 

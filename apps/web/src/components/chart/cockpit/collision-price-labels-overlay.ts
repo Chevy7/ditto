@@ -7,6 +7,7 @@ import type {
 	SeriesType,
 	Time,
 } from "lightweight-charts";
+import { resolveVerticalLabelPositions } from "@/components/data/vis-primitives";
 
 type DrawTarget = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 type MediaScope = Parameters<Parameters<DrawTarget["useMediaCoordinateSpace"]>[0]>[0];
@@ -98,23 +99,18 @@ export function resolveCollisionPriceLabels(
 	// Sort vertically by rawY ascending for clean non-crossing leader lines.
 	const sorted = [...kept].sort((a, b) => (a.rawY === b.rawY ? a.priority - b.priority : a.rawY - b.rawY));
 
-	// Pass 1: forward push
-	const tops: number[] = [];
-	let cursor = minTop;
-	for (const entry of sorted) {
-		const clampedRaw = Math.max(minTop, Math.min(maxBottom - LABEL_HEIGHT_PX, entry.rawY - LABEL_HEIGHT_PX / 2));
-		const top = Math.max(cursor, clampedRaw);
-		tops.push(top);
-		cursor = top + LABEL_HEIGHT_PX + minGapPx;
-	}
-
-	// Pass 2: backward clamp from bottom
-	let bottomCursor = maxBottom;
-	for (let i = tops.length - 1; i >= 0; i -= 1) {
-		const clamped = Math.min(tops[i]!, bottomCursor - LABEL_HEIGHT_PX);
-		tops[i] = Math.max(minTop, clamped);
-		bottomCursor = tops[i]! - minGapPx;
-	}
+	const tops = resolveVerticalLabelPositions(
+		sorted.map((entry) => ({
+			desiredY: entry.rawY - LABEL_HEIGHT_PX / 2,
+			priority: entry.priority,
+		})),
+		{
+			minY: minTop,
+			maxY: Math.max(minTop, maxBottom - LABEL_HEIGHT_PX),
+			minGap: LABEL_HEIGHT_PX + minGapPx,
+			overflowMode: "clamp",
+		},
+	);
 
 	return sorted.map((entry, idx) => {
 		const top = tops[idx]!;

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { ApiError } from "@/api/errors";
 import { Button } from "@/components/ui/button";
 import { createBacktestRun, fetchBacktestHistoricalPreview } from "@/features/backtest";
-import { listStrategiesV3, strategyV3Keys } from "@/features/strategy";
+import { listStrategies, strategyKeys } from "@/features/strategies";
 import { DATA_VERSION_ID_HTML_PATTERN, isValidDataVersionId } from "@/lib/data-version";
 
 interface BacktestCreateFormProps {
@@ -28,8 +28,8 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 		}
 	});
 	const strategies = useQuery({
-		queryKey: strategyV3Keys.list(),
-		queryFn: () => listStrategiesV3(),
+		queryKey: strategyKeys.list(),
+		queryFn: () => listStrategies(),
 		staleTime: 60_000,
 	});
 	const queryClient = useQueryClient();

@@ -1,4 +1,5 @@
 import { useId, useMemo } from "react";
+import { resolveVerticalLabelPositions } from "@/components/data/vis-primitives";
 import { cn } from "@/lib/utils";
 
 export type MiniChartLineStyle = "solid" | "dashed" | "dotted";
@@ -46,27 +47,10 @@ const END_LABEL_MIN_GAP = 13;
  * When the labels cannot fit at all, they share the track evenly (gap below ``minGap``).
  */
 export function spreadEndLabels(desired: readonly number[], minGap: number, top: number, bottom: number): number[] {
-	const order = desired.map((y, index) => ({ y, index })).sort((a, b) => a.y - b.y);
-	const spread = order.map((item) => Math.min(bottom, Math.max(top, item.y)));
-	// Push down the pile-ups, then pull the tail back above the bottom edge.
-	for (let k = 1; k < spread.length; k += 1) {
-		spread[k] = Math.max(spread[k] ?? top, (spread[k - 1] ?? top) + minGap);
-	}
-	for (let k = spread.length - 1; k >= 0; k -= 1) {
-		const ceiling = k === spread.length - 1 ? bottom : (spread[k + 1] ?? bottom) - minGap;
-		spread[k] = Math.min(spread[k] ?? top, ceiling);
-	}
-	if ((spread[0] ?? top) < top) {
-		const step = spread.length > 1 ? (bottom - top) / (spread.length - 1) : 0;
-		for (let k = 0; k < spread.length; k += 1) {
-			spread[k] = top + k * step;
-		}
-	}
-	const positioned = new Array<number>(desired.length);
-	order.forEach((item, k) => {
-		positioned[item.index] = spread[k] ?? top;
-	});
-	return positioned;
+	return resolveVerticalLabelPositions(
+		desired.map((desiredY) => ({ desiredY })),
+		{ minY: top, maxY: bottom, minGap, overflowMode: "even" },
+	);
 }
 
 function strokeDashArray(style: MiniChartLineStyle | undefined): string | undefined {

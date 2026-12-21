@@ -130,6 +130,20 @@ export function AppShell({ children }: AppShellProps) {
 		toggleTheme,
 	]);
 
+	// ⇧⌘0 / Ctrl+Shift+0: instantly return QueryClock to latest live boundary (V15 Temporal Framing).
+	useEffect(() => {
+		const onKeyDown = (event: KeyboardEvent) => {
+			if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key === "0") {
+				if (useQueryClockStore.getState().mode === "historical") {
+					event.preventDefault();
+					useQueryClockStore.getState().returnToLive();
+				}
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, []);
+
 	// Tier 4 (fallback priority): runs strictly AFTER route-local drawers/splits (Tier 3 default priority).
 	useEffect(() => {
 		return attachGlobalShortcuts({

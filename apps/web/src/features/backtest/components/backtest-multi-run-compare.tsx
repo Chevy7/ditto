@@ -1,10 +1,10 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
-import type { SavedComparisonEvidenceResponse } from "@/api/research-workspace";
 import { ChartCockpit, ChartLegend } from "@/components/chart";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { Button } from "@/components/ui/button";
+import type { SavedComparisonEvidenceResponse } from "@/entities/query-clock";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { buildBacktestCompareHref, saveRecentResearchSnapshot } from "@/lib/recent-research";
 

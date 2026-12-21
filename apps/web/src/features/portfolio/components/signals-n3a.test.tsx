@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { confirmSignalPlanLeg, upsertSignalPlan } from "@/api/signal-plans";
+import { confirmSignalPlanLeg, upsertSignalPlan } from "@/entities/account";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/mocks/server";
 import { SignalsPage } from "./signals-page";

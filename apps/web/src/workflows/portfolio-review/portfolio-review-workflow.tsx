@@ -7,7 +7,7 @@ import {
 	type ReviewInstrumentLabel,
 	type ReviewStrategyOption,
 } from "@/features/portfolio";
-import { listStrategiesV3, strategyV3Keys } from "@/features/strategy";
+import { listStrategies, strategyKeys } from "@/features/strategies";
 
 export type PortfolioReviewWorkflowProps = Omit<ReviewCockpitPageProps, "strategyOptions" | "instrumentLabelsById">;
 
@@ -31,8 +31,8 @@ async function fetchReviewInstrumentLabels(): Promise<readonly InstrumentCatalog
 
 export function PortfolioReviewWorkflow(props: PortfolioReviewWorkflowProps) {
 	const strategiesQuery = useQuery({
-		queryKey: strategyV3Keys.list(),
-		queryFn: () => listStrategiesV3(),
+		queryKey: strategyKeys.list(),
+		queryFn: () => listStrategies(),
 		staleTime: 60_000,
 	});
 	const catalogQuery = useQuery({

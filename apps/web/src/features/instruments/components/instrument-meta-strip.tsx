@@ -1,12 +1,11 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { formatPlanProgressShort } from "@/api/signal-plans";
 import { Metric } from "@/components/data/metric";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
+import { formatPlanProgressShort, useSignalPlansProgress } from "@/entities/account";
+import { useLiveQuotes } from "@/entities/instrument";
 import { useQueryClockStore } from "@/features/shell";
-import { useLiveQuotes } from "@/hooks/use-live-quotes";
-import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { ErrorState } from "@/lib/error-boundary";
 import {
 	formatCnyCompact,

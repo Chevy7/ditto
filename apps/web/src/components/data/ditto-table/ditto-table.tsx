@@ -1,5 +1,15 @@
+import {
+	getCoreRowModel,
+	getSortedRowModel,
+	type LegacyColumnDef,
+	type LegacyRow,
+	useLegacyTable,
+} from "@tanstack/react-table/legacy";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
+import { DittoIcon } from "@/components/ui/ditto-icon";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { cn } from "@/lib/utils";
 import { DITTO_TABLE_PRESETS, type DittoTablePresetId } from "./presets";
@@ -9,6 +19,8 @@ export interface DittoTableColumn<T> {
 	readonly id: string;
 	readonly header: string;
 	readonly numeric?: boolean;
+	/** Use `Geist Mono` (`font-data`) instead of Tabular Sans (`font-tabular`) for codes/timestamps/DSL. */
+	readonly mono?: boolean;
 	readonly sortable?: boolean;
 	readonly sticky?: boolean;
 	readonly alwaysVisible?: boolean;
@@ -49,7 +61,6 @@ export interface DittoTableProps<T> {
 const DEFAULT_VIRTUALIZE_THRESHOLD = 80;
 const FALLBACK_ROW_HEIGHT_PX = 42;
 const DEFAULT_EXPANDED_ROW_HEIGHT_PX = 120;
-const VIRTUAL_VIEWPORT_HEIGHT_PX = 540;
 const VIRTUAL_OVERSCAN = 10;
 
 function parseCssLengthToPx(raw: string, rootFontPx: number): number | null {
@@ -79,20 +90,6 @@ function readLiveDensityRowHeightPx(el: HTMLElement | null): number {
 	if (density === "compact") return 35;
 	if (density === "relaxed") return 50;
 	return FALLBACK_ROW_HEIGHT_PX;
-}
-
-function findOffsetIndex(offsets: readonly number[], targetPx: number): number {
-	let lo = 0;
-	let hi = Math.max(0, offsets.length - 2);
-	while (lo < hi) {
-		const mid = (lo + hi + 1) >> 1;
-		if ((offsets[mid] ?? 0) <= targetPx) {
-			lo = mid;
-		} else {
-			hi = mid - 1;
-		}
-	}
-	return lo;
 }
 
 const TABLE_VIEW_STATE_PREFIX = "ditto.table-view.v1.";
@@ -136,6 +133,10 @@ function compareNonNullValues(a: number | string, b: number | string): number {
 	return String(a).localeCompare(String(b), "zh-Hans-CN", { numeric: true });
 }
 
+function isNullishSortValue(val: unknown): val is null | undefined {
+	return val === null || val === undefined || (typeof val === "number" && !Number.isFinite(val));
+}
+
 function isInteractiveElement(target: EventTarget | null): boolean {
 	if (!target || typeof target !== "object") return false;
 	const el = target as HTMLElement;
@@ -145,7 +146,13 @@ function isInteractiveElement(target: EventTarget | null): boolean {
 	return role === "button" || role === "link" || role === "checkbox";
 }
 
-export function DittoTable<T>({
+/**
+ * High-density V15 data table powered by `@tanstack/react-table` (`nullsLast` deterministic multi-sort)
+ * and `@tanstack/react-virtual` (`ResizeObserver` dynamic row height measurement for 100vh split panes).
+ * Preserves full `J/K + Space + Enter` ergonomics, sticky first column shadow, column width persistence,
+ * and `sessionStorage` active-row/scroll restoration.
+ */
+export function DittoTable<T extends object>({
 	tableId,
 	caption,
 	rows,
@@ -183,9 +190,6 @@ export function DittoTable<T>({
 	const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());
 	const [scrollTop, setScrollTop] = useState(() => initialViewState.scrollTop);
 	const [liveRowHeightPx, setLiveRowHeightPx] = useState<number>(() => readLiveDensityRowHeightPx(null));
-	const [viewportHeightPx, setViewportHeightPx] = useState<number>(VIRTUAL_VIEWPORT_HEIGHT_PX);
-	const expandedHeightsRef = useRef(new Map<string, number>());
-	const [expandedHeightsVersion, setExpandedHeightsVersion] = useState(0);
 	const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 	const rowRefs = useRef(new Map<string, HTMLTableRowElement>());
 
@@ -205,40 +209,53 @@ export function DittoTable<T>({
 		[visibleColumnIds, columnMap],
 	);
 
-	const sortedRows = useMemo(() => {
+	// Build `@tanstack/react-table` column definitions with deterministic `nullsLast` sorting.
+	const tanstackColumns = useMemo<LegacyColumnDef<T, unknown>[]>(
+		() =>
+			columns.map((col) => ({
+				id: col.id,
+				header: col.header,
+				enableSorting: col.sortable !== false && (Boolean(col.accessor) || col.sortKey !== undefined),
+				sortUndefined: "last" as const,
+				accessorFn: (row: T) => {
+					const raw = col.accessor ? col.accessor(row) : col.sortKey !== undefined ? row[col.sortKey] : null;
+					return isNullishSortValue(raw) ? undefined : raw;
+				},
+				sortingFn: (rowA: LegacyRow<T>, rowB: LegacyRow<T>, columnId: string) => {
+					const a = rowA.getValue(columnId);
+					const b = rowB.getValue(columnId);
+					const aNull = isNullishSortValue(a);
+					const bNull = isNullishSortValue(b);
+					if (aNull && bNull) return 0;
+					if (aNull) return 1;
+					if (bNull) return -1;
+					return compareNonNullValues(a as number | string, b as number | string);
+				},
+			})),
+		[columns],
+	);
+
+	const tanstackSorting = useMemo(() => {
 		const activeSorts = prefs.sorts.length > 0 ? prefs.sorts : prefs.sort ? [prefs.sort] : [];
-		if (activeSorts.length === 0) return rows;
-		const resolvedSorts = activeSorts
-			.map((entry) => {
-				const col = columnMap.get(entry.columnId);
-				if (!col || (!col.accessor && col.sortKey === undefined)) return null;
-				return { col, dir: entry.direction === "asc" ? 1 : -1 };
-			})
-			.filter((item): item is { col: DittoTableColumn<T>; dir: 1 | -1 } => item !== null);
-		if (resolvedSorts.length === 0) return rows;
+		return activeSorts.map((entry) => ({
+			id: entry.columnId,
+			desc: entry.direction === "desc",
+		}));
+	}, [prefs.sort, prefs.sorts]);
 
-		const readSortValue = (col: DittoTableColumn<T>, row: T): number | string | null | undefined => {
-			if (col.accessor) return col.accessor(row);
-			const raw = col.sortKey !== undefined ? row[col.sortKey] : null;
-			return typeof raw === "number" || typeof raw === "string" ? raw : null;
-		};
+	const table = useLegacyTable<T>({
+		data: rows as T[],
+		columns: tanstackColumns,
+		getRowId: (row) => getRowKey(row),
+		state: {
+			sorting: tanstackSorting,
+		},
+		getCoreRowModel: getCoreRowModel(),
+		getSortedRowModel: getSortedRowModel(),
+		manualSorting: false,
+	});
 
-		return [...rows].sort((left, right) => {
-			for (const { col, dir } of resolvedSorts) {
-				const a = readSortValue(col, left);
-				const b = readSortValue(col, right);
-				const aNull = a === null || a === undefined || (typeof a === "number" && !Number.isFinite(a));
-				const bNull = b === null || b === undefined || (typeof b === "number" && !Number.isFinite(b));
-				if (aNull && bNull) continue;
-				// Null/missing values always sort last in both asc and desc so real values stay visible first.
-				if (aNull) return 1;
-				if (bNull) return -1;
-				const cmp = compareNonNullValues(a, b) * dir;
-				if (cmp !== 0) return cmp;
-			}
-			return 0;
-		});
-	}, [rows, prefs.sort, prefs.sorts, columnMap]);
+	const sortedRows = table.getRowModel().rows.map((r) => r.original);
 
 	const effectiveActiveKey = useMemo(() => {
 		if (activeRowKey !== undefined) return activeRowKey;
@@ -249,8 +266,6 @@ export function DittoTable<T>({
 		return first ? getRowKey(first) : null;
 	}, [activeRowKey, internalActiveKey, sortedRows, getRowKey]);
 
-	// Roving tabindex fallback: even when controlled activeRowKey is null or stale after a page/tab switch,
-	// row 0 must keep tabIndex={0} so keyboard users can always Tab into the table.
 	const rovingFocusKey = useMemo(() => {
 		if (effectiveActiveKey !== null && sortedRows.some((row) => getRowKey(row) === effectiveActiveKey)) {
 			return effectiveActiveKey;
@@ -264,10 +279,9 @@ export function DittoTable<T>({
 		return sortedRows.findIndex((row) => getRowKey(row) === effectiveActiveKey);
 	}, [effectiveActiveKey, sortedRows, getRowKey]);
 
-	// Keep virtualization active even when rows are expanded (variable prefix-sum heights prevent 5000-row DOM freeze).
 	const shouldVirtualize = sortedRows.length > virtualizeThreshold;
 
-	// Track live `--density-row-height` and scroll container viewport height dynamically.
+	// Track live `--density-row-height` from root data-density attribute.
 	useEffect(() => {
 		const syncRowHeight = () => {
 			setLiveRowHeightPx(readLiveDensityRowHeightPx(scrollContainerRef.current));
@@ -278,52 +292,88 @@ export function DittoTable<T>({
 			attributes: true,
 			attributeFilter: ["data-density", "style"],
 		});
-		const container = scrollContainerRef.current;
-		let resizeObserver: ResizeObserver | null = null;
-		if (container && typeof ResizeObserver !== "undefined") {
-			const syncViewport = () => {
-				if (container.clientHeight > 0) setViewportHeightPx(container.clientHeight);
-			};
-			syncViewport();
-			resizeObserver = new ResizeObserver(syncViewport);
-			resizeObserver.observe(container);
-		}
-		return () => {
-			observer.disconnect();
-			resizeObserver?.disconnect();
-		};
+		return () => observer.disconnect();
 	}, []);
 
-	// Prefix-sum vertical offsets (row i occupies [rowOffsets[i], rowOffsets[i+1])).
-	const rowOffsets = useMemo(() => {
-		void expandedHeightsVersion;
-		const offsets = new Array<number>(sortedRows.length + 1);
-		offsets[0] = 0;
-		let acc = 0;
-		for (let i = 0; i < sortedRows.length; i += 1) {
-			const key = getRowKey(sortedRows[i]!);
-			const extra =
-				renderExpandedRow && expandedKeys.has(key)
-					? (expandedHeightsRef.current.get(key) ?? DEFAULT_EXPANDED_ROW_HEIGHT_PX)
-					: 0;
-			acc += liveRowHeightPx + extra;
-			offsets[i + 1] = acc;
+	// `@tanstack/react-virtual` dynamic row virtualizer (adapts to 100vh split containers + expanded rows).
+	const virtualizer = useVirtualizer({
+		count: shouldVirtualize ? sortedRows.length : 0,
+		getScrollElement: () => scrollContainerRef.current,
+		estimateSize: (index) => {
+			const row = sortedRows[index];
+			if (!row) return liveRowHeightPx;
+			const key = getRowKey(row);
+			return renderExpandedRow && expandedKeys.has(key)
+				? liveRowHeightPx + DEFAULT_EXPANDED_ROW_HEIGHT_PX
+				: liveRowHeightPx;
+		},
+		overscan: VIRTUAL_OVERSCAN,
+		initialRect: { width: 800, height: 540 },
+		initialOffset: initialViewState.scrollTop,
+		enabled: true,
+		useFlushSync: false,
+		scrollToFn: (offset, _options, instance) => {
+			const el = instance.scrollElement;
+			if (!el) return;
+			el.scrollTop = offset;
+			el.dispatchEvent(new Event("scroll"));
+		},
+		measureElement: (element, _entry, instance) => {
+			const rect = element.getBoundingClientRect();
+			if (rect.height > 0) return Math.round(rect.height);
+			const idx = Number(element.getAttribute("data-index"));
+			return Number.isFinite(idx) ? instance.options.estimateSize(idx) : liveRowHeightPx;
+		},
+		observeElementRect: (instance, cb) => {
+			const el = instance.scrollElement;
+			if (!el) return undefined;
+			const emit = () => {
+				const rect = el.getBoundingClientRect();
+				const width = rect.width > 0 ? rect.width : el.clientWidth > 0 ? el.clientWidth : 800;
+				const height = rect.height > 0 ? rect.height : el.clientHeight > 0 ? el.clientHeight : 540;
+				cb({ width, height });
+			};
+			emit();
+			if (typeof ResizeObserver === "undefined") return undefined;
+			const observer = new ResizeObserver((entries) => {
+				const entry = Array.isArray(entries) ? entries[0] : undefined;
+				if (entry?.contentRect && entry.contentRect.height > 0) {
+					cb({
+						width: entry.contentRect.width > 0 ? entry.contentRect.width : 800,
+						height: entry.contentRect.height,
+					});
+					return;
+				}
+				emit();
+			});
+			observer.observe(el);
+			return () => observer.disconnect();
+		},
+	});
+
+	// Re-measure virtualizer when density or expanded rows change.
+	const layoutSignature = `${liveRowHeightPx}:${expandedKeys.size}`;
+	useEffect(() => {
+		if (shouldVirtualize && layoutSignature) {
+			virtualizer.measure();
 		}
-		return offsets;
-	}, [sortedRows, getRowKey, expandedKeys, liveRowHeightPx, renderExpandedRow, expandedHeightsVersion]);
+	}, [shouldVirtualize, layoutSignature, virtualizer]);
 
-	const totalVirtualHeight = rowOffsets[sortedRows.length] ?? 0;
-
-	// Restore persisted scroll offset on mount/tableId change, and clamp/reset whenever row set shrinks or virtualization toggles.
+	// Restore/clamp scroll position on mount or when virtualization toggles.
+	const rowCount = sortedRows.length;
 	useEffect(() => {
 		const container = scrollContainerRef.current;
-		if (!shouldVirtualize) {
+		if (!shouldVirtualize || rowCount === 0) {
 			if (scrollTop !== 0) setScrollTop(0);
 			if (container && container.scrollTop !== 0) container.scrollTop = 0;
+			if ((virtualizer.scrollOffset ?? 0) !== 0) {
+				virtualizer.scrollToOffset(0);
+			}
 			return;
 		}
-		const viewportHeight = container?.clientHeight || viewportHeightPx;
-		const maxScrollTop = Math.max(0, totalVirtualHeight - viewportHeight);
+		const totalSize = virtualizer.getTotalSize();
+		const viewportHeight = container?.clientHeight || 540;
+		const maxScrollTop = Math.max(0, totalSize - viewportHeight);
 		const clampedScroll = Math.min(scrollTop, maxScrollTop);
 		if (clampedScroll !== scrollTop) {
 			setScrollTop(clampedScroll);
@@ -331,9 +381,11 @@ export function DittoTable<T>({
 		if (container && Math.abs(container.scrollTop - clampedScroll) > 1) {
 			container.scrollTop = clampedScroll;
 		}
-	}, [shouldVirtualize, totalVirtualHeight, viewportHeightPx, scrollTop]);
+		if (Math.abs((virtualizer.scrollOffset ?? 0) - clampedScroll) > 1) {
+			virtualizer.scrollToOffset(clampedScroll);
+		}
+	}, [shouldVirtualize, scrollTop, virtualizer, rowCount]);
 
-	// Persist active row and scroll position per tableId for Back-navigation restoration.
 	useEffect(() => {
 		writeTableViewState(tableId, { activeKey: internalActiveKey, scrollTop });
 	}, [tableId, internalActiveKey, scrollTop]);
@@ -349,9 +401,10 @@ export function DittoTable<T>({
 			onActiveRowChange?.(row, clamped);
 			if (shouldVirtualize) {
 				const container = scrollContainerRef.current;
-				const viewportHeight = container?.clientHeight || viewportHeightPx;
-				const rowTop = rowOffsets[clamped] ?? clamped * liveRowHeightPx;
-				const rowBottom = rowOffsets[clamped + 1] ?? rowTop + liveRowHeightPx;
+				const viewportHeight = container?.clientHeight || 540;
+				const cached = virtualizer.measurementsCache[clamped];
+				const rowTop = cached ? cached.start : clamped * liveRowHeightPx;
+				const rowBottom = cached ? cached.end : rowTop + liveRowHeightPx;
 				const currentTop = container ? container.scrollTop : scrollTop;
 				let nextTop = currentTop;
 				if (rowTop < currentTop) {
@@ -360,7 +413,11 @@ export function DittoTable<T>({
 					nextTop = Math.max(0, rowBottom - viewportHeight);
 				}
 				if (nextTop !== currentTop) {
-					if (container) container.scrollTop = nextTop;
+					virtualizer.scrollToOffset(nextTop);
+					if (container) {
+						container.scrollTop = nextTop;
+						container.dispatchEvent(new Event("scroll"));
+					}
 					setScrollTop(nextTop);
 				}
 			}
@@ -369,16 +426,7 @@ export function DittoTable<T>({
 				el?.focus({ preventScroll: false });
 			});
 		},
-		[
-			sortedRows,
-			getRowKey,
-			onActiveRowChange,
-			shouldVirtualize,
-			scrollTop,
-			rowOffsets,
-			liveRowHeightPx,
-			viewportHeightPx,
-		],
+		[sortedRows, getRowKey, onActiveRowChange, shouldVirtualize, virtualizer, liveRowHeightPx, scrollTop],
 	);
 
 	const toggleExpand = useCallback((rowKey: string) => {
@@ -460,29 +508,27 @@ export function DittoTable<T>({
 		}
 	};
 
-	const { startIdx, endIdx, topSpacerHeight, bottomSpacerHeight } = useMemo(() => {
-		if (!shouldVirtualize || sortedRows.length === 0) {
-			return {
-				startIdx: 0,
-				endIdx: sortedRows.length,
-				topSpacerHeight: 0,
-				bottomSpacerHeight: 0,
-			};
+	const virtualItems = shouldVirtualize ? virtualizer.getVirtualItems() : [];
+	const totalVirtualHeight = shouldVirtualize ? virtualizer.getTotalSize() : 0;
+	const topSpacerHeight = shouldVirtualize && virtualItems.length > 0 ? (virtualItems[0]?.start ?? 0) : 0;
+	const bottomSpacerHeight =
+		shouldVirtualize && virtualItems.length > 0
+			? Math.max(0, totalVirtualHeight - (virtualItems[virtualItems.length - 1]?.end ?? totalVirtualHeight))
+			: 0;
+
+	const visibleRowEntries = useMemo(() => {
+		if (!shouldVirtualize) {
+			return sortedRows.map((row, rowIdx) => ({ row, rowIdx }));
 		}
-		const viewportHeight = scrollContainerRef.current?.clientHeight || viewportHeightPx;
-		const firstVisible = findOffsetIndex(rowOffsets, scrollTop);
-		const lastVisible = findOffsetIndex(rowOffsets, scrollTop + viewportHeight);
-		const start = Math.max(0, firstVisible - VIRTUAL_OVERSCAN);
-		const end = Math.min(sortedRows.length, lastVisible + 1 + VIRTUAL_OVERSCAN);
-		const topH = rowOffsets[start] ?? 0;
-		const endOffset = rowOffsets[end] ?? totalVirtualHeight;
-		return {
-			startIdx: start,
-			endIdx: end,
-			topSpacerHeight: topH,
-			bottomSpacerHeight: Math.max(0, totalVirtualHeight - endOffset),
-		};
-	}, [shouldVirtualize, sortedRows.length, scrollTop, rowOffsets, totalVirtualHeight, viewportHeightPx]);
+		const entries: Array<{ readonly row: T; readonly rowIdx: number }> = [];
+		for (const vItem of virtualItems) {
+			const row = sortedRows[vItem.index];
+			if (row !== undefined) {
+				entries.push({ row, rowIdx: vItem.index });
+			}
+		}
+		return entries;
+	}, [shouldVirtualize, sortedRows, virtualItems]);
 
 	const beginColumnResize = useCallback(
 		(event: React.MouseEvent<HTMLElement>, columnId: string) => {
@@ -505,7 +551,6 @@ export function DittoTable<T>({
 		[prefs.columnWidths, setColumnWidth],
 	);
 
-	const renderedRows = useMemo(() => sortedRows.slice(startIdx, endIdx), [sortedRows, startIdx, endIdx]);
 	const presetsToShow = useMemo(
 		() =>
 			availablePresets
@@ -572,15 +617,13 @@ export function DittoTable<T>({
 							const orderIdx = nonPinnedVisible.indexOf(column.id);
 							return (
 								<div key={column.id} className="inline-flex items-center gap-1">
-									<label className="inline-flex items-center gap-1.5 text-(--color-foreground-secondary)">
-										<input
-											type="checkbox"
-											checked={checked}
-											disabled={pinned}
-											onChange={() => toggleColumn(column.id, visibleColumnIds)}
-										/>
-										<span>{column.header}</span>
-									</label>
+									<DittoCheckbox
+										checked={checked}
+										disabled={pinned}
+										ariaLabel={column.header}
+										onCheckedChange={() => toggleColumn(column.id, visibleColumnIds)}
+										label={column.header}
+									/>
 									{checked && !pinned && nonPinnedVisible.length > 1 && (
 										<span className="inline-flex items-center gap-0.5">
 											<button
@@ -589,9 +632,9 @@ export function DittoTable<T>({
 												data-testid={`ditto-table-move-left-${column.id}`}
 												disabled={orderIdx <= 0}
 												onClick={() => moveColumn(column.id, -1, nonPinnedVisible)}
-												className="rounded-xs border border-(--color-border-subtle) px-1 text-(--color-foreground-tertiary) hover:text-(--color-foreground) disabled:opacity-40"
+												className="inline-flex size-5 items-center justify-center rounded-xs border border-(--color-border-subtle) text-(--color-foreground-tertiary) hover:text-(--color-foreground) disabled:opacity-40"
 											>
-												←
+												<DittoIcon name="caret-left" size={11} />
 											</button>
 											<button
 												type="button"
@@ -599,9 +642,9 @@ export function DittoTable<T>({
 												data-testid={`ditto-table-move-right-${column.id}`}
 												disabled={orderIdx < 0 || orderIdx >= nonPinnedVisible.length - 1}
 												onClick={() => moveColumn(column.id, 1, nonPinnedVisible)}
-												className="rounded-xs border border-(--color-border-subtle) px-1 text-(--color-foreground-tertiary) hover:text-(--color-foreground) disabled:opacity-40"
+												className="inline-flex size-5 items-center justify-center rounded-xs border border-(--color-border-subtle) text-(--color-foreground-tertiary) hover:text-(--color-foreground) disabled:opacity-40"
 											>
-												→
+												<DittoIcon name="caret-right" size={11} />
 											</button>
 										</span>
 									)}
@@ -648,7 +691,9 @@ export function DittoTable<T>({
 										style={customWidth ? { width: `${customWidth}px`, minWidth: `${customWidth}px` } : undefined}
 										className={cn(
 											"sticky top-0 relative whitespace-nowrap bg-(--color-surface-strip) px-(--density-cell-padding-x) font-medium text-(--color-foreground-secondary)",
-											isStickyFirst ? "left-0 z-20 border-r border-(--color-border-subtle)" : "z-10",
+											isStickyFirst
+												? "left-0 z-20 border-r border-(--color-border-subtle) shadow-[2px_0_4px_-2px_var(--overlay-8)]"
+												: "z-10",
 											column.numeric ? "text-right" : "text-left",
 											column.widthClass,
 										)}
@@ -664,9 +709,21 @@ export function DittoTable<T>({
 												)}
 											>
 												<span>{column.header}</span>
-												<span aria-hidden="true" className="font-data text-(--color-foreground-tertiary)">
-													{prefs.sorts.length > 1 && sortRank >= 0 ? `${sortRank + 1}` : ""}
-													{ariaSort === "ascending" ? "▲" : ariaSort === "descending" ? "▼" : "↕"}
+												<span
+													aria-hidden="true"
+													className="inline-flex items-center gap-0.5 font-tabular text-(--color-foreground-tertiary)"
+												>
+													{prefs.sorts.length > 1 && sortRank >= 0 ? `${sortRank + 1}` : null}
+													<DittoIcon
+														name={
+															ariaSort === "ascending"
+																? "caret-up"
+																: ariaSort === "descending"
+																	? "caret-down"
+																	: "caret-up-down"
+														}
+														size={12}
+													/>
 												</span>
 											</button>
 										) : (
@@ -713,8 +770,7 @@ export function DittoTable<T>({
 										<td colSpan={visibleColumns.length} style={{ height: `${topSpacerHeight}px` }} />
 									</tr>
 								)}
-								{renderedRows.map((row, offset) => {
-									const rowIdx = startIdx + offset;
+								{visibleRowEntries.map(({ row, rowIdx }) => {
 									const key = getRowKey(row);
 									const isSelected = key === effectiveActiveKey;
 									const isRovingFocus = key === rovingFocusKey;
@@ -727,10 +783,14 @@ export function DittoTable<T>({
 												ref={(el) => {
 													if (el) {
 														rowRefs.current.set(key, el);
+														if (shouldVirtualize && el.getBoundingClientRect().height > 0) {
+															virtualizer.measureElement(el);
+														}
 													} else {
 														rowRefs.current.delete(key);
 													}
 												}}
+												data-index={rowIdx}
 												tabIndex={isRovingFocus ? 0 : -1}
 												data-testid="ditto-table-row"
 												data-row-key={key}
@@ -760,10 +820,14 @@ export function DittoTable<T>({
 																isStickyFirst &&
 																	(isSelected
 																		? "sticky left-0 z-[1] border-r border-(--color-border-subtle) bg-(--interaction-selected-bg) shadow-[inset_2px_0_var(--brand-accent)]"
-																		: "sticky left-0 z-[1] border-r border-(--color-border-subtle) bg-(--color-surface-1) group-hover:bg-(--color-interaction-hover-subtle-bg)"),
+																		: "sticky left-0 z-[1] border-r border-(--color-border-subtle) bg-(--color-surface-1) shadow-[2px_0_4px_-2px_var(--overlay-8)] group-hover:bg-(--color-interaction-hover-subtle-bg)"),
 																column.numeric
-																	? "font-data text-right text-(--color-foreground)"
-																	: "text-left text-(--color-foreground)",
+																	? column.mono
+																		? "font-data text-right text-(--color-foreground)"
+																		: "font-tabular text-right text-(--color-foreground)"
+																	: column.mono
+																		? "font-data text-left text-(--color-foreground)"
+																		: "text-left text-(--color-foreground)",
 																column.widthClass,
 															)}
 														>
@@ -774,14 +838,6 @@ export function DittoTable<T>({
 											</tr>
 											{isExpanded && renderExpandedRow && (
 												<tr
-													ref={(el) => {
-														if (!el) return;
-														const measured = Math.round(el.getBoundingClientRect().height);
-														if (measured > 0 && expandedHeightsRef.current.get(key) !== measured) {
-															expandedHeightsRef.current.set(key, measured);
-															setExpandedHeightsVersion((v) => v + 1);
-														}
-													}}
 													data-testid="ditto-table-expanded-row"
 													className="border-b border-(--color-border-subtle) bg-(--color-surface-muted)"
 												>

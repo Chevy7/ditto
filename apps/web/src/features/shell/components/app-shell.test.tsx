@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useNavigationTrailStore } from "@/features/navigation";
-import { useUIPreferences } from "../hooks/use-ui-preferences";
+import { useUIPreferences } from "../stores/ui-preferences-store";
 import { WorkspaceShell } from "./workspace-shell";
 
 const mockUseLocation = vi.fn().mockReturnValue({ pathname: "/" });

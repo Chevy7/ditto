@@ -119,7 +119,7 @@ describe("v3 Interaction Framework Compliance", () => {
 		it(
 			"Home page has at least one L1 unit",
 			async () => {
-				const { HomePage } = await import("@/features/home/components/home-page");
+				const { HomePage } = await import("@/features/today/components/home-page");
 				const wrapper = createWrapper();
 				render(<HomePage />, { wrapper });
 				await waitFor(() => {
@@ -171,7 +171,7 @@ describe("v3 Interaction Framework Compliance", () => {
 		});
 
 		it("all annotated units have data-info-unit attribute", async () => {
-			const { HomePage } = await import("@/features/home/components/home-page");
+			const { HomePage } = await import("@/features/today/components/home-page");
 			const wrapper = createWrapper();
 			render(<HomePage />, { wrapper });
 			await waitFor(() => {

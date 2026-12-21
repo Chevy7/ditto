@@ -21,7 +21,7 @@ import {
 	triggerSystemRefetch,
 	triggerSystemWave,
 	updateAlertPreferences,
-} from "../api/system-v2";
+} from "../api/system";
 
 export const systemDataHealthKeys = {
 	all: ["system", "data-health"] as const,

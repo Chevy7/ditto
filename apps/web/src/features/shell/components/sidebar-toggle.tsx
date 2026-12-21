@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils";
-import { useUIPreferences } from "../hooks/use-ui-preferences";
+import { useUIPreferences } from "../stores/ui-preferences-store";
 
 interface SidebarToggleProps {
 	readonly className?: string;

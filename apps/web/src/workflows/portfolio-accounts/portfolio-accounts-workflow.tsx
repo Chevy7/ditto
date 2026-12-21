@@ -7,7 +7,7 @@ import {
 	UnifiedAccountsPage,
 	type UnifiedAccountTab,
 } from "@/features/portfolio";
-import { listStrategiesV3, strategyV3Keys } from "@/features/strategy";
+import { listStrategies, strategyKeys } from "@/features/strategies";
 import { useSystemDataHealth } from "@/features/system";
 
 export interface PortfolioAccountsWorkflowProps {
@@ -65,8 +65,8 @@ export function PortfolioAccountsWorkflow({
 	});
 
 	const strategiesQuery = useQuery({
-		queryKey: strategyV3Keys.list(),
-		queryFn: () => listStrategiesV3(),
+		queryKey: strategyKeys.list(),
+		queryFn: () => listStrategies(),
 		staleTime: 60_000,
 	});
 	const healthQuery = useSystemDataHealth();

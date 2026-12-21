@@ -1,15 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { DittoTable, type DittoTableColumn, ShareConservationScale } from "@/components/data";
+import { HistoricalIndependentBanner } from "@/components/domain";
 import {
 	batchSimulateSignals,
 	formatPlanProgressShort,
 	type SignalPlanDetailResponse,
 	signalPlanKeys,
-} from "@/api/signal-plans";
-import { DittoTable, type DittoTableColumn, ShareConservationScale } from "@/components/data";
-import { HistoricalIndependentBanner } from "@/components/domain";
+	useSignalPlansProgress,
+} from "@/entities/account";
 import { useQueryClockStore } from "@/features/shell";
-import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import {
 	CONSOLIDATED_MANUAL_ACCOUNT_ID,
@@ -22,9 +22,9 @@ import {
 	type FactorHealthLightResponse,
 	fetchPortfolioRiskOverview,
 	type PortfolioRiskScenarioRecomputeResponse,
-	riskV2Keys,
+	riskKeys,
 	type ScenarioTradeDraftRequest,
-} from "../api/risk-v2";
+} from "../api/risk";
 
 const LazyRiskCorrelationLiquidityPanel = lazy(() =>
 	import("./risk-correlation-liquidity-panel").then((module) => ({
@@ -285,7 +285,7 @@ export function RiskPage({
 
 	const riskQuery = useQuery({
 		queryKey: [
-			...riskV2Keys.overview(asOfDate, effectiveAccountId, isConsolidatedManual),
+			...riskKeys.overview(asOfDate, effectiveAccountId, isConsolidatedManual),
 			clockMode,
 			clockAsOfDate ?? "",
 		] as const,

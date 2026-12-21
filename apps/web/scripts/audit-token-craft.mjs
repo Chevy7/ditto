@@ -207,7 +207,19 @@ export function runTokenCraftAudit(webRoot = WEB_ROOT) {
 		}
 	}
 
-	// 5. Active production adoption of V15 utilities
+	// 5. Bare Unicode UI control arrows in UI/layout primitives & active production adoption of V15 utilities
+	const bareUiArrowRe = />\s*[▾▴▸◂↗↙↖↘]\s*</;
+	for (const file of srcFiles) {
+		if (testRe.test(file)) continue;
+		const rel = relative(webRoot, file).replaceAll("\\", "/");
+		if (rel.startsWith("src/components/ui/") || rel.startsWith("src/components/layout/")) {
+			const content = readFileSync(file, "utf-8");
+			if (bareUiArrowRe.test(content)) {
+				errors.push(`${rel}: bare Unicode UI arrow glyph found; use <DittoIcon /> instead`);
+			}
+		}
+	}
+
 	if (hairlineBandCount < 4) {
 		errors.push(`V15 adoption gate: expected .hairline-band in >= 4 feature files, found ${hairlineBandCount}`);
 	}

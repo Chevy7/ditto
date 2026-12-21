@@ -10,9 +10,5 @@ export {
 } from "./historical-independent-banner";
 export type { MarketCardProps } from "./market-card";
 export { MarketCard } from "./market-card";
-export {
-	PrivateResearchNotesPanel,
-	type PrivateResearchNotesPanelProps,
-} from "./private-research-notes-panel";
 export type { TimelineItem, TimelineProps } from "./timeline";
 export { Timeline } from "./timeline";

@@ -60,7 +60,7 @@ export function WorkspaceShell({
 				data-slot="main-viewport"
 				className={
 					blindReplayCanvasActive
-						? "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-(--surface-canvas)"
+						? "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-t-2 border-t-(--temporal-historical-rule) bg-(--surface-canvas)"
 						: "relative col-start-2 row-start-2 flex min-h-0 min-w-0 flex-col overflow-hidden bg-(--surface-panel-base)"
 				}
 			>

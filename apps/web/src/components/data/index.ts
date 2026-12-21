@@ -128,6 +128,16 @@ export {
 	statHeatBucket,
 } from "./stat-heatmap-grid";
 export {
+	RankTrajectoryCell,
+	type RankTrajectoryCellProps,
+	ShareConservationBar,
+	type ShareConservationBarProps,
+	StopDistanceBullet,
+	type StopDistanceBulletProps,
+	ZeroAxisContributionBar,
+	type ZeroAxisContributionBarProps,
+} from "./table-primitives";
+export {
 	computeSquarifiedLayout,
 	IndustryTreemap,
 	type IndustryTreemapProps,
@@ -142,3 +152,22 @@ export {
 	TriStateDecisionGlyph,
 	type TriStateDecisionGlyphProps,
 } from "./tri-state-decision-glyph";
+export {
+	buildAreaPath,
+	buildLinePath,
+	computeHistogramBins,
+	computeZeroAlignedExtent,
+	createBandScale,
+	createLinearScale,
+	FatTailHistogram,
+	type FatTailHistogramProps,
+	type HistogramBinDatum,
+	type LinearScaleRange,
+	MaeMfeScatterPlot,
+	type MaeMfeScatterPlotProps,
+	type MaeMfeScatterPoint,
+	resolveRovingChartIndex,
+	resolveVerticalLabelPositions,
+	type VerticalLabelItem,
+	type VerticalLabelLayoutOptions,
+} from "./vis-primitives";

@@ -1,4 +1,6 @@
 import path from "node:path";
+import tailwindcss from "@tailwindcss/vite";
+import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
 
 const coverageMode = process.argv.includes("--coverage");
@@ -44,6 +46,23 @@ export default defineConfig({
 					retry: 0,
 					setupFiles: ["./src/test/setup.ts"],
 					include: ["src/**/*.test.{ts,tsx}", "src/**/*.type-test.ts"],
+					exclude: ["src/**/*.browser.test.{ts,tsx}"],
+				},
+			},
+			{
+				extends: true,
+				plugins: [tailwindcss()],
+				test: {
+					name: "browser-ui",
+					globals: true,
+					retry: 0,
+					include: ["src/**/*.browser.test.{ts,tsx}"],
+					browser: {
+						enabled: true,
+						headless: true,
+						provider: playwright(),
+						instances: [{ browser: "chromium" }],
+					},
 				},
 			},
 			{
@@ -77,6 +96,7 @@ export default defineConfig({
 				functions: 88,
 				lines: 92,
 				"src/api/**/*.{ts,tsx}": { branches: 90 },
+				"src/entities/*/api/**/*.{ts,tsx}": { branches: 90 },
 				"src/features/*/api.{ts,tsx}": { branches: 90 },
 				"src/features/*/api/**/*.{ts,tsx}": { branches: 90 },
 				"src/features/portfolio/api/paper-accounts.ts": { branches: 90 },

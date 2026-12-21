@@ -1,4 +1,4 @@
-import { Dialog as DialogPrimitive } from "radix-ui";
+import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 export type CommandPaletteItemKind = "recent" | "study" | "instrument" | "route" | "action";
@@ -149,35 +149,23 @@ export function CommandPalette({
 	if (!open) return null;
 
 	return (
-		<DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-			<DialogPrimitive.Portal>
-				<DialogPrimitive.Overlay
+		<BaseDialog.Root open={open} onOpenChange={(nextOpen) => onOpenChange(nextOpen)}>
+			<BaseDialog.Portal>
+				<BaseDialog.Backdrop
 					data-slot="command-palette-backdrop"
 					className="fixed inset-0 z-50 bg-(--surface-modal-backdrop)"
 				/>
-				<DialogPrimitive.Content
+				<BaseDialog.Popup
 					aria-label="命令面板"
 					data-testid="command-palette-dialog"
-					onOpenAutoFocus={(event) => {
-						event.preventDefault();
-						inputRef.current?.focus({ preventScroll: true });
-					}}
-					onCloseAutoFocus={(event) => {
-						event.preventDefault();
-						const previous = returnFocusRef.current;
-						if (previous?.isConnected) {
-							previous.focus({ preventScroll: true });
-						}
-					}}
-					onEscapeKeyDown={(event) => {
-						event.stopPropagation();
-					}}
+					initialFocus={inputRef}
+					finalFocus={returnFocusRef}
 					className="fixed top-16 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-(--radius-4) border border-(--border-strong) bg-(--surface-overlay) shadow-(--interaction-popover-shadow) focus:outline-none"
 				>
-					<DialogPrimitive.Title className="sr-only">命令面板</DialogPrimitive.Title>
-					<DialogPrimitive.Description className="sr-only">
+					<BaseDialog.Title className="sr-only">命令面板</BaseDialog.Title>
+					<BaseDialog.Description className="sr-only">
 						搜索并跳转标的、页面或输入 &gt; 执行快捷动作
-					</DialogPrimitive.Description>
+					</BaseDialog.Description>
 					<div className="flex items-center gap-2 border-b border-(--color-border) px-3 py-2.5">
 						<span
 							data-testid="command-palette-mode"
@@ -268,8 +256,8 @@ export function CommandPalette({
 						<span>↑/↓ 选择 · Enter 执行 · 输入 &gt; 仅看动作</span>
 						<span className="font-data">{filteredItems.length} 项</span>
 					</div>
-				</DialogPrimitive.Content>
-			</DialogPrimitive.Portal>
-		</DialogPrimitive.Root>
+				</BaseDialog.Popup>
+			</BaseDialog.Portal>
+		</BaseDialog.Root>
 	);
 }

@@ -1,6 +1,5 @@
 import { cva, type VariantProps } from "class-variance-authority";
-import { Slot } from "radix-ui";
-import type * as React from "react";
+import * as React from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -31,12 +30,23 @@ function Badge({
 	className,
 	variant = "default",
 	asChild = false,
+	children,
 	...props
-}: React.ComponentProps<"span"> & VariantProps<typeof badgeVariants> & { asChild?: boolean }) {
-	const Comp = asChild ? Slot.Root : "span";
+}: React.ComponentProps<"span"> & VariantProps<typeof badgeVariants> & { readonly asChild?: boolean }) {
+	const mergedClassName = cn(badgeVariants({ variant }), className);
+	if (asChild && React.isValidElement<{ className?: string }>(children)) {
+		return React.cloneElement(children, {
+			...props,
+			"data-slot": "badge",
+			"data-variant": variant,
+			className: cn(mergedClassName, children.props.className),
+		} as React.Attributes & Record<string, unknown>);
+	}
 
 	return (
-		<Comp data-slot="badge" data-variant={variant} className={cn(badgeVariants({ variant }), className)} {...props} />
+		<span data-slot="badge" data-variant={variant} className={mergedClassName} {...props}>
+			{children}
+		</span>
 	);
 }
 

@@ -1,13 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import {
 	createFalsifiedHypothesis,
 	deleteFalsifiedHypothesis,
 	listFalsifiedHypotheses,
 	researchWorkspaceKeys,
-} from "@/api/research-workspace";
-import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+} from "@/entities/query-clock";
 
 export interface FactorFalsifiedArchiveDrawerProps {
 	readonly open: boolean;

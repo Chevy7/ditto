@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useNavigationTrailStore } from "@/features/navigation";
-import { useUIPreferences } from "../hooks/use-ui-preferences";
+import { useUIPreferences } from "../stores/ui-preferences-store";
 import { DomainNavRail } from "./domain-nav-rail";
 import { ShellHeader } from "./header";
 import { ShellHeaderExtension } from "./shell-header-extension";

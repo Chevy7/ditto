@@ -2,14 +2,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-	fetchIntradayBars,
-	fetchIntradayVolumeProfile,
-	type IntradayOverlayLiteral,
-	intradayQueryKeys,
-} from "@/api/intraday";
-import { formatPlanProgressShort } from "@/api/signal-plans";
-import { listWatchlistItems, watchlistItemsKeys } from "@/api/watchlist-items";
-import {
 	ChartCockpit,
 	type CockpitMarker,
 	type CockpitOverlay,
@@ -21,20 +13,26 @@ import {
 import type { BarPeriod, CockpitBar } from "@/components/chart/cockpit/chart-data";
 import { OrderBookDepthLadder, ShareConservationScale } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
-import { PrivateResearchNotesPanel } from "@/components/domain";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
-import { useQueryClockStore } from "@/features/shell";
-import { useBarReplay } from "@/hooks/use-bar-replay";
-import { useLiveMicrostructure } from "@/hooks/use-live-quotes";
-import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
-import { ErrorState } from "@/lib/error-boundary";
+import { formatPlanProgressShort, useSignalPlansProgress } from "@/entities/account";
 import {
+	fetchIntradayBars,
+	fetchIntradayVolumeProfile,
 	INTRADAY_LABEL_PRIORITY,
+	type IntradayOverlayLiteral,
+	intradayQueryKeys,
 	isIntradayBarPeriod,
+	listWatchlistItems,
 	mapIntradayBarsToCockpit,
 	mapVolumeProfileToSpec,
-} from "@/lib/intraday-chart-mapping";
+	useLiveMicrostructure,
+	watchlistItemsKeys,
+} from "@/entities/instrument";
+import { PrivateResearchNotesPanel } from "@/entities/query-clock";
+import { useQueryClockStore } from "@/features/shell";
+import { useBarReplay } from "@/hooks/use-bar-replay";
+import { ErrorState } from "@/lib/error-boundary";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 import { shortIdentity } from "@/lib/short-identity";

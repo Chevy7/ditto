@@ -9,15 +9,15 @@ import {
 	fetchReviewTrades,
 	reviewCockpitKeys,
 } from "../review-cockpit";
-import { fetchPortfolioRiskOverview, riskV2Keys } from "../risk-v2";
+import { fetchPortfolioRiskOverview, riskKeys } from "../risk";
 import {
 	fetchSignalVetoes,
 	fetchTodaySignals,
 	recordSignalVeto,
 	runSignalsPreOpenCheck,
-	signalsV2Keys,
+	signalsKeys,
 	sizePreTrade1R,
-} from "../signals-v2";
+} from "../signals";
 
 afterEach(() => {
 	server.resetHandlers();
@@ -93,9 +93,9 @@ describe("Phase 3 portfolio API adapters (signals-v2, review-cockpit, risk-v2)",
 		expect(seenUrls[3]).toContain("account_id=manual-a");
 		expect(seenUrls[3]).toContain("limit=50");
 
-		expect(signalsV2Keys.today({ signalDate: "2026-10-15" })).toHaveLength(3);
-		expect(signalsV2Keys.vetoes()).toHaveLength(3);
-		expect(signalsV2Keys.vetoes({ startDate: "2026-10-01" })).toHaveLength(3);
+		expect(signalsKeys.today({ signalDate: "2026-10-15" })).toHaveLength(3);
+		expect(signalsKeys.vetoes()).toHaveLength(3);
+		expect(signalsKeys.vetoes({ startDate: "2026-10-01" })).toHaveLength(3);
 	});
 
 	it("covers all query branches of review-cockpit endpoints and query keys", async () => {
@@ -267,8 +267,8 @@ describe("Phase 3 portfolio API adapters (signals-v2, review-cockpit, risk-v2)",
 		expect(seenUrls[0]).not.toContain("account_id=");
 		expect(seenUrls[1]).toContain("account_id=manual-b");
 
-		expect(riskV2Keys.overview("2026-10-15")).toEqual(["portfolio-risk-v2", "overview", "2026-10-15", "default"]);
-		expect(riskV2Keys.overview("2026-10-15", "manual-b")).toEqual([
+		expect(riskKeys.overview("2026-10-15")).toEqual(["portfolio-risk-v2", "overview", "2026-10-15", "default"]);
+		expect(riskKeys.overview("2026-10-15", "manual-b")).toEqual([
 			"portfolio-risk-v2",
 			"overview",
 			"2026-10-15",

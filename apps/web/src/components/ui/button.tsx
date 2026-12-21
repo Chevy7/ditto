@@ -1,7 +1,6 @@
+import { Button as BaseButton } from "@base-ui/react/button";
 import { cva, type VariantProps } from "class-variance-authority";
-import { Slot } from "radix-ui";
-import type * as React from "react";
-
+import * as React from "react";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
@@ -40,26 +39,35 @@ const buttonVariants = cva(
 	},
 );
 
+type ButtonProps = React.ComponentProps<"button"> &
+	VariantProps<typeof buttonVariants> & {
+		readonly asChild?: boolean;
+	};
+
 function Button({
 	className,
 	variant = "default",
 	size = "default",
 	asChild = false,
+	children,
 	...props
-}: React.ComponentProps<"button"> &
-	VariantProps<typeof buttonVariants> & {
-		asChild?: boolean;
-	}) {
-	const Comp = asChild ? Slot.Root : "button";
+}: ButtonProps) {
+	const mergedClassName = cn(buttonVariants({ variant, size, className }));
+
+	if (asChild && React.isValidElement<{ className?: string }>(children)) {
+		return React.cloneElement(children, {
+			...props,
+			"data-slot": "button",
+			"data-variant": variant,
+			"data-size": size,
+			className: cn(mergedClassName, children.props.className),
+		} as React.Attributes & Record<string, unknown>);
+	}
 
 	return (
-		<Comp
-			data-slot="button"
-			data-variant={variant}
-			data-size={size}
-			className={cn(buttonVariants({ variant, size, className }))}
-			{...props}
-		/>
+		<BaseButton data-slot="button" data-variant={variant} data-size={size} className={mergedClassName} {...props}>
+			{children}
+		</BaseButton>
 	);
 }
 

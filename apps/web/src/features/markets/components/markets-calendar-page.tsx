@@ -1,14 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { formatPlanProgressShort } from "@/api/signal-plans";
 import { InstrumentAutocomplete, type InstrumentAutocompleteOption, ShareConservationScale } from "@/components/data";
 import { HistoricalIndependentBanner } from "@/components/domain";
 import { Button } from "@/components/ui/button";
+import { formatPlanProgressShort, useSignalPlansProgress } from "@/entities/account";
+import { useInstrumentSearchOptions } from "@/entities/instrument";
 import { useNavigationTrailStore } from "@/features/navigation";
 import { toQueryClockParams, useQueryClockStore } from "@/features/shell";
-import { useInstrumentSearchOptions } from "@/hooks/use-instrument-search";
-import { useSignalPlansProgress } from "@/hooks/use-signal-plans-progress";
 import { shanghaiTodayIso } from "@/lib/format-market";
 import { instrumentFallbackLabels } from "@/lib/instrument-label";
 import {

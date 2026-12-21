@@ -1,14 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { HistoricalIndependentBanner } from "@/components/domain";
+import { Button } from "@/components/ui/button";
 import {
 	type ConcentrationAblationResponse,
 	getStudyDraft,
+	PrivateResearchNotesPanel,
 	researchWorkspaceKeys,
 	type StudyValidationScopeLiteral,
-} from "@/api/research-workspace";
-import { HistoricalIndependentBanner, PrivateResearchNotesPanel } from "@/components/domain";
-import { Button } from "@/components/ui/button";
+} from "@/entities/query-clock";
 import { useQueryClockStore } from "@/features/shell";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import {

@@ -16,8 +16,8 @@ import type {
 	TriggerWaveActionReceipt,
 	TriggerWaveActionRequest,
 	WaveHealthSummary,
-} from "../api/system-v2";
-import { readDataHealthOutlook } from "../api/system-v2";
+} from "../api/system";
+import { readDataHealthOutlook } from "../api/system";
 import {
 	usePruneIntradayCacheMutation,
 	useSystemBackupSqliteMutation,

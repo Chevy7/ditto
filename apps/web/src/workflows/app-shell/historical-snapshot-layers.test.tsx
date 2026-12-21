@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InstrumentChartView } from "@/features/instruments/components/instrument-chart-view";
 import { MarketsCalendarPage, WatchlistPage } from "@/features/markets";
 import { RiskPage } from "@/features/portfolio";
-import { ScreenerV2Page } from "@/features/selection";
+import { ScreenerPage } from "@/features/screener";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/mocks/server";
 
@@ -47,7 +47,7 @@ describe("Spec A6: Historical Snapshot 3-Layer Rules (PrivateResearchNotesPanel 
 	});
 
 	it("mounts PrivateResearchNotesPanel on Screener in historical snapshot mode", () => {
-		renderWithQuery(<ScreenerV2Page />);
+		renderWithQuery(<ScreenerPage />);
 		expect(screen.getByTestId("private-notes-panel")).toBeInTheDocument();
 		expect(screen.getByTestId("private-notes-snapshot-badge")).toHaveTextContent("2026-09-18");
 	});

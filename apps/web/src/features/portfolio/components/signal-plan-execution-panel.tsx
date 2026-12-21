@@ -1,6 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ShareConservationScale, TriStateDecisionGlyph } from "@/components/data";
+import { Button } from "@/components/ui/button";
 import {
 	bookSignalPlanLeg,
 	confirmSignalPlanLeg,
@@ -11,11 +13,9 @@ import {
 	undoLastSignalPlanLeg,
 	upsertSignalPlan,
 	withdrawSignalPlanConfirm,
-} from "@/api/signal-plans";
-import { ShareConservationScale, TriStateDecisionGlyph } from "@/components/data";
-import { Button } from "@/components/ui/button";
+} from "@/entities/account";
 import { tradingKeys } from "../api/query-keys";
-import { signalsV2Keys, type TodaySignalRowResponse } from "../api/signals-v2";
+import { signalsKeys, type TodaySignalRowResponse } from "../api/signals";
 
 export interface SignalPlanExecutionPanelProps {
 	readonly signal: TodaySignalRowResponse;
@@ -196,7 +196,7 @@ export function SignalPlanExecutionPanel({
 	const invalidateAll = async () => {
 		await Promise.all([
 			queryClient.invalidateQueries({ queryKey: signalPlanKeys.all }),
-			queryClient.invalidateQueries({ queryKey: signalsV2Keys.all }),
+			queryClient.invalidateQueries({ queryKey: signalsKeys.all }),
 			queryClient.invalidateQueries({ queryKey: tradingKeys.all }),
 		]);
 	};
