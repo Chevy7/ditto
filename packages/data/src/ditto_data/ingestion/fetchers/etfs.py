@@ -19,6 +19,7 @@ from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.ingestion.fetchers._common import (
     _ETF_EXCHANGE_COVERAGE_MIN_RATIO,
     _collect_daily_parts,
+    _collect_sparse_daily_range,
     _DailyCollectOptions,
     _date_expr,
     _instrument_lookup_df,
@@ -368,6 +369,9 @@ def _collect_etf_nav_and_shares(
     return nav_all, share_all
 
 
+_ETF_SPARSE_HISTORY_CUTOFF_YEAR: Final[int] = 2019
+
+
 def fetch_etf_daily_dates(
     *,
     client: TushareClient,
@@ -391,11 +395,14 @@ def fetch_etf_daily_dates(
     if inst_df.is_empty():
         return empty_lake_frame("etf_bars_nav_daily")
 
-    bars_raw = _collect_daily_parts(
+    max_year = max(trade_dates).year
+    fund_daily_window = 14 if max_year <= _ETF_SPARSE_HISTORY_CUTOFF_YEAR else 3
+    bars_raw = _collect_sparse_daily_range(
         client,
         "fund_daily",
         "ts_code,trade_date,open,high,low,close,pre_close,vol,amount",
         trade_dates,
+        max_window_days=fund_daily_window,
     )
     if bars_raw.is_empty():
         return empty_lake_frame("etf_bars_nav_daily")
@@ -408,13 +415,15 @@ def fetch_etf_daily_dates(
         .drop_nulls(subset=["ts_code", "trade_date"])
         .unique(subset=["ts_code", "trade_date"], keep="last")
     )
+    fund_adj_window = 10 if max_year <= _ETF_SPARSE_HISTORY_CUTOFF_YEAR else 1
     bars_all = _left_join_ts_date(
         bars_all,
-        _collect_daily_parts(
+        _collect_sparse_daily_range(
             client,
             "fund_adj",
             "ts_code,trade_date,adj_factor",
             trade_dates,
+            max_window_days=fund_adj_window,
         ),
         select_exprs=(
             pl.col("ts_code").cast(pl.String),

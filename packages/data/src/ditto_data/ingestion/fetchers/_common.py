@@ -627,20 +627,20 @@ def _query_range_with_bisection(
         and start_date < end_date
         and (end_date - start_date).days + 1 > max_window_days
     ):
+        windows = _split_date_windows(start_date, end_date, max_window_days)
         return _concat_non_empty_parts(
-            [
-                _query_range_with_bisection(
-                    client,
+            _query_each(
+                client,
+                windows,
+                lambda worker, win: _query_range_with_bisection(
+                    worker,
                     api_name,
                     fields,
-                    start_date=win_start,
-                    end_date=win_end,
+                    start_date=win[0],
+                    end_date=win[1],
                     extra_params=extra_params,
-                )
-                for win_start, win_end in _split_date_windows(
-                    start_date, end_date, max_window_days
-                )
-            ]
+                ),
+            )
         )
 
     extra = extra_params or {}
@@ -807,6 +807,75 @@ def _collect_daily_parts(
     if not parts:
         return pl.DataFrame()
     return pl.concat(parts, how="diagonal_relaxed")
+
+
+_SPARSE_DAILY_RANGE_MIN_DAYS: Final[int] = 5
+
+
+def _collect_sparse_daily_range(
+    client: TushareClient,
+    api_name: str,
+    fields: str,
+    trade_dates: Sequence[date],
+    *,
+    max_window_days: int,
+    options: _DailyCollectOptions | None = None,
+) -> pl.DataFrame:
+    """
+    Collect a sparse daily endpoint via date-range windows on multi-day backfills.
+
+    For short spans (``<= 5`` trade dates, e.g. daily waves and small catch-up),
+    delegates to ``_collect_daily_parts`` to preserve single-date verification
+    and per-day semantics. For longer spans, slices ``[min, max]`` into
+    ``max_window_days`` chunks fanned out across ``client.query_each`` lanes
+    with automatic bisection, then filters strictly to ``trade_dates``.
+    """
+    if not trade_dates:
+        return pl.DataFrame()
+    if len(trade_dates) <= _SPARSE_DAILY_RANGE_MIN_DAYS or max_window_days <= 1:
+        return _collect_daily_parts(
+            client, api_name, fields, trade_dates, options=options
+        )
+    opts = options or _DailyCollectOptions()
+    ds_label = opts.dataset_key or api_name
+    min_day = min(trade_dates)
+    max_day = max(trade_dates)
+    try:
+        raw = _query_range_with_bisection(
+            client,
+            api_name,
+            fields,
+            start_date=min_day,
+            end_date=max_day,
+            max_window_days=max_window_days,
+        )
+    except Exception as exc:
+        if opts.auxiliary_permission_degradable and is_permission_denied_error(exc):
+            _LOGGER.warning(
+                "Auxiliary endpoint %s permission denied on %s..%s; "
+                "recording L3 degradation: %s",
+                api_name,
+                min_day.isoformat(),
+                max_day.isoformat(),
+                exc,
+            )
+            if opts.catalog_store is not None:
+                opts.catalog_store.record_dq_anomaly(
+                    DQAnomalyInput(
+                        dataset_key=ds_label,
+                        trade_date=max_day,
+                        severity="L3_DEGRADE_WITH_BADGE",
+                        rule_code="AUXILIARY_PERMISSION_DEGRADED",
+                        reason=f"{api_name} permission denied: {exc}",
+                        disposition="open",
+                    )
+                )
+            return pl.DataFrame()
+        raise
+    if raw.is_empty() or opts.date_param not in raw.columns:
+        return raw
+    allowed = list(dict.fromkeys(trade_dates))
+    return raw.filter(_date_expr(opts.date_param).is_in(allowed))
 
 
 def _left_join_ts_date(

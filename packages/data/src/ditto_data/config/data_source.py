@@ -28,6 +28,7 @@ class DataSourceSettings(BaseModel):
 
     # 限流配置
     rate_limit_profile: str = Field(default="free")
+    fetch_lanes: int = Field(default=2, ge=1, le=8)
     rate_limit_global_rate: int | None = Field(default=None)
     rate_limit_daily_rate: int | None = Field(default=None)
     rate_limit_daily_quota: int | None = Field(default=None)

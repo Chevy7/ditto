@@ -16,15 +16,20 @@ from ditto_data.catalog.lake_catalog_store import (
 from ditto_data.config import DataSourceSettings
 from ditto_data.ingestion.fetchers._common import (
     _LOGGER,
+    _SPARSE_DAILY_RANGE_MIN_DAYS,
+    _bisect_date_range,
     _collect_daily_parts,
+    _collect_sparse_daily_range,
     _DailyCollectOptions,
     _date_expr,
     _instrument_lookup_df,
+    _is_bisectable_range_error,
     _null_preserving_sum,
     _opt_float,
     _opt_int,
     _opt_str,
     _query_each,
+    _split_date_windows,
     resolve_equity_instrument_ids,
 )
 from ditto_data.lake.schemas import empty_lake_frame
@@ -67,13 +72,14 @@ def fetch_smart_limit_list_dates(
     )
     if inst_df.is_empty() or not trade_dates:
         return empty_lake_frame("eq_limit_hit_daily")
-    raw = _collect_daily_parts(
+    raw = _collect_sparse_daily_range(
         client,
         "limit_list_d",
         "ts_code,trade_date,limit,close,pct_chg,amount,limit_amount,"
         + "fd_amount,first_time,last_time,open_times,up_stat,limit_times,"
         + "turnover_ratio",
         trade_dates,
+        max_window_days=14,
         options=_DailyCollectOptions(
             catalog_store=catalog_store,
             dataset_key="eq_limit_hit_daily",
@@ -343,15 +349,85 @@ def fetch_smart_industry_flow_day(
     return _shape_ths_sector_moneyflow_frame(raw)
 
 
+_THS_INDUSTRY_FLOW_WINDOW_DAYS: Final[int] = 45
+
+
+def _fetch_ths_industry_flow_window(
+    *,
+    settings: DataSourceSettings,
+    client: TushareClient,
+    start_date: date,
+    end_date: date,
+) -> pl.DataFrame:
+    adapter = SmartMoneyTushareAdapter(settings=settings, _client=client)
+    try:
+        raw = adapter.fetch_industry_flow_ths(
+            start_date=start_date.strftime("%Y%m%d"),
+            end_date=end_date.strftime("%Y%m%d"),
+        )
+    except Exception as exc:
+        if start_date >= end_date or not _is_bisectable_range_error(exc):
+            raise
+        _LOGGER.warning(
+            "moneyflow_ind_ths range %s..%s hit %s (%s); bisecting window",
+            start_date,
+            end_date,
+            type(exc).__name__,
+            exc,
+        )
+        return _bisect_date_range(
+            lambda s, e: _fetch_ths_industry_flow_window(
+                settings=settings,
+                client=client,
+                start_date=s,
+                end_date=e,
+            ),
+            start_date,
+            end_date,
+        )
+    return _shape_ths_sector_moneyflow_frame(raw)
+
+
 def fetch_smart_industry_flow_dates(
     *,
     settings: DataSourceSettings,
     client: TushareClient,
     trade_dates: Sequence[date],
 ) -> pl.DataFrame:
-    """Fetch THS industry capital flow across ``trade_dates`` via 2-way fan-out."""
+    """Fetch THS industry capital flow across ``trade_dates`` (range-batched)."""
     if not trade_dates:
         return empty_lake_frame("idx_ths_sector_moneyflow_daily")
+    if len(trade_dates) > _SPARSE_DAILY_RANGE_MIN_DAYS:
+        windows = _split_date_windows(
+            min(trade_dates), max(trade_dates), _THS_INDUSTRY_FLOW_WINDOW_DAYS
+        )
+        parts = [
+            part
+            for part in _query_each(
+                client,
+                windows,
+                lambda worker, win: _fetch_ths_industry_flow_window(
+                    settings=settings,
+                    client=worker,
+                    start_date=win[0],
+                    end_date=win[1],
+                ),
+            )
+            if not part.is_empty()
+        ]
+        if not parts:
+            return empty_lake_frame("idx_ths_sector_moneyflow_daily")
+        allowed = list(dict.fromkeys(trade_dates))
+        combined = (
+            pl.concat(parts, how="diagonal_relaxed")
+            .filter(pl.col("trade_date").is_in(allowed))
+            .unique(subset=["sector_code", "trade_date"], keep="last")
+        )
+        return (
+            combined
+            if not combined.is_empty()
+            else empty_lake_frame("idx_ths_sector_moneyflow_daily")
+        )
     parts = [
         part
         for part in _query_each(
