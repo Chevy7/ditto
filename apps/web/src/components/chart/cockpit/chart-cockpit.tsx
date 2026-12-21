@@ -493,10 +493,30 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		[comparisonActive, onComparisonActiveChange, showComparison],
 	);
 	const [drawingTool, setDrawingTool] = useState<ChartDrawingTool>("pointer");
-	const [drawings, setDrawings] = useState<readonly ChartDrawingItem[]>(() =>
-		readPersistedDrawings(drawingPersistenceKey),
+	const [drawingsState, setDrawingsState] = useState<{
+		readonly key: string | null | undefined;
+		readonly items: readonly ChartDrawingItem[];
+	}>(() => ({
+		key: drawingPersistenceKey,
+		items: readPersistedDrawings(drawingPersistenceKey),
+	}));
+	const drawings = useMemo<readonly ChartDrawingItem[]>(
+		() =>
+			drawingsState.key === drawingPersistenceKey ? drawingsState.items : readPersistedDrawings(drawingPersistenceKey),
+		[drawingPersistenceKey, drawingsState],
 	);
-	const prevDrawingKeyRef = useRef(drawingPersistenceKey);
+	const updateDrawings = useCallback(
+		(updater: readonly ChartDrawingItem[] | ((prev: readonly ChartDrawingItem[]) => readonly ChartDrawingItem[])) => {
+			setDrawingsState((prev) => {
+				const base = prev.key === drawingPersistenceKey ? prev.items : readPersistedDrawings(drawingPersistenceKey);
+				const nextItems = typeof updater === "function" ? updater(base) : updater;
+				return { key: drawingPersistenceKey, items: nextItems };
+			});
+		},
+		[drawingPersistenceKey],
+	);
+	const updateDrawingsRef = useRef(updateDrawings);
+	updateDrawingsRef.current = updateDrawings;
 	const [draggingTrial, setDraggingTrial] = useState<"entry" | "stop" | null>(null);
 	const [trialCoords, setTrialCoords] = useState<{ readonly entryY: number | null; readonly stopY: number | null }>({
 		entryY: null,
@@ -504,15 +524,17 @@ export function ChartCockpit(props: ChartCockpitProps) {
 	});
 
 	useEffect(() => {
-		if (prevDrawingKeyRef.current === drawingPersistenceKey) return;
-		prevDrawingKeyRef.current = drawingPersistenceKey;
-		setDrawings(readPersistedDrawings(drawingPersistenceKey));
+		setDrawingsState((prev) =>
+			prev.key === drawingPersistenceKey
+				? prev
+				: { key: drawingPersistenceKey, items: readPersistedDrawings(drawingPersistenceKey) },
+		);
 	}, [drawingPersistenceKey]);
 
 	useEffect(() => {
-		if (!drawingPersistenceKey) return;
-		writePersistedDrawings(drawingPersistenceKey, drawings);
-	}, [drawingPersistenceKey, drawings]);
+		if (!drawingPersistenceKey || drawingsState.key !== drawingPersistenceKey) return;
+		writePersistedDrawings(drawingPersistenceKey, drawingsState.items);
+	}, [drawingPersistenceKey, drawingsState]);
 	const pendingAnchorRef = useRef<{ readonly time: number; readonly price: number } | null>(null);
 	const drawingToolRef = useRef<ChartDrawingTool>("pointer");
 	drawingToolRef.current = drawingTool;
@@ -763,7 +785,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				const price = coordToPrice !== null && Number.isFinite(coordToPrice) ? coordToPrice : fallbackPrice;
 				if (price !== null && Number.isFinite(price)) {
 					if (activeTool === "horizontal") {
-						setDrawings((prev) => [
+						updateDrawingsRef.current((prev) => [
 							...prev,
 							{ id: `h-${Date.now()}-${prev.length}`, kind: "horizontal", price, label: "水平线" },
 						]);
@@ -799,7 +821,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 									barsCount,
 								};
 					pendingAnchorRef.current = null;
-					setDrawings((prev) => [...prev, nextItem]);
+					updateDrawingsRef.current((prev) => [...prev, nextItem]);
 					setDrawingTool("pointer");
 					return;
 				}
@@ -940,25 +962,56 @@ export function ChartCockpit(props: ChartCockpitProps) {
 	const syncTrialCoords = useCallback(() => {
 		void visibleRangeLabel;
 		void seriesDatasetKey;
+		void effectiveScaleMode;
+		void height;
 		const primary = primarySeriesRef.current;
 		if (!primary || typeof primary.priceToCoordinate !== "function" || !trialLevels) {
 			setTrialCoords({ entryY: null, stopY: null });
 			return;
 		}
-		const entryY =
+		const rawEntry =
 			trialLevels.entry != null && Number.isFinite(trialLevels.entry)
-				? (primary.priceToCoordinate(trialLevels.entry) as number | null)
+				? (primary.priceToCoordinate(trialLevels.entry) as unknown)
 				: null;
-		const stopY =
+		const entryY = typeof rawEntry === "number" && Number.isFinite(rawEntry) ? rawEntry : null;
+		const rawStop =
 			trialLevels.stop != null && Number.isFinite(trialLevels.stop)
-				? (primary.priceToCoordinate(trialLevels.stop) as number | null)
+				? (primary.priceToCoordinate(trialLevels.stop) as unknown)
 				: null;
+		const stopY = typeof rawStop === "number" && Number.isFinite(rawStop) ? rawStop : null;
 		setTrialCoords({ entryY, stopY });
-	}, [seriesDatasetKey, trialLevels, visibleRangeLabel]);
+	}, [effectiveScaleMode, height, seriesDatasetKey, trialLevels, visibleRangeLabel]);
+	const syncTrialCoordsRef = useRef(syncTrialCoords);
+	syncTrialCoordsRef.current = syncTrialCoords;
 
 	useEffect(() => {
 		syncTrialCoords();
 	}, [syncTrialCoords]);
+
+	useEffect(() => {
+		if (!draggingTrial) return;
+		const onWindowMouseMove = (event: MouseEvent) => {
+			const host = hostRef.current;
+			const primary = primarySeriesRef.current;
+			const cb = propsRef.current.trialLevels?.onTrialLevelChange;
+			if (!host || !primary || !cb || typeof primary.coordinateToPrice !== "function") return;
+			const bounds = host.getBoundingClientRect();
+			const y = event.clientY - bounds.top;
+			const rawPrice = primary.coordinateToPrice(y);
+			if (rawPrice !== null && Number.isFinite(rawPrice) && rawPrice > 0) {
+				cb(draggingTrial, snapTrialPrice(rawPrice, propsRef.current.trialLevels?.tickSize ?? 0.01));
+			}
+		};
+		const onWindowMouseUp = () => {
+			setDraggingTrial(null);
+		};
+		window.addEventListener("mousemove", onWindowMouseMove);
+		window.addEventListener("mouseup", onWindowMouseUp);
+		return () => {
+			window.removeEventListener("mousemove", onWindowMouseMove);
+			window.removeEventListener("mouseup", onWindowMouseUp);
+		};
+	}, [draggingTrial]);
 
 	const attachDecisionPrimitives = useCallback(() => {
 		const primaryForPrimitives = primarySeriesRef.current;
@@ -1178,6 +1231,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 			}
 		}
 		primarySeriesRef.current = primary ?? primaryCandle;
+		syncTrialCoordsRef.current();
 		// 绑定 4 个 LWC 5.x ISeriesPrimitive 原语至主序列（同时允许后续轻量原地刷新，不触发 fitContent 重置缩放窗口）。
 		attachDecisionPrimitivesRef.current();
 		skipNextPrimitiveAttachRef.current = true;
@@ -1455,14 +1509,16 @@ export function ChartCockpit(props: ChartCockpitProps) {
 	useEffect(() => {
 		if (prevChartIdRef.current !== chartId) {
 			prevChartIdRef.current = chartId;
-			setDrawings([]);
+			if (!drawingPersistenceKey) {
+				setDrawingsState({ key: undefined, items: [] });
+			}
 			setDrawingTool("pointer");
 			pendingAnchorRef.current = null;
 			if (!isControlledPinned && pinnedTime !== null) {
 				updatePinnedTime(null);
 			}
 		}
-	}, [chartId, isControlledPinned, pinnedTime, updatePinnedTime]);
+	}, [chartId, drawingPersistenceKey, isControlledPinned, pinnedTime, updatePinnedTime]);
 
 	// 显式对比选区半透明窗带（与滚轮缩放严格解耦，图表重建时随实例依赖同步回填）。
 	useEffect(() => {
@@ -1901,7 +1957,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 								data-testid={`chart-draw-clear-${chartId}`}
 								onClick={() => {
 									pendingAnchorRef.current = null;
-									setDrawings([]);
+									updateDrawings([]);
 									setDrawingTool("pointer");
 								}}
 								className="min-h-6 min-w-6 rounded-(--radius-2) px-2 text-xs text-(--color-risk-critical-fg) hover:bg-(--color-interaction-hover-subtle-bg)"

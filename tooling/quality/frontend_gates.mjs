@@ -46,7 +46,7 @@ const NET_ZONE = /^src\/(?:api|mocks|test|tests)\//u;
 const COLOR_ZONE = /^src\/lib\/oklch\.ts$/u;
 const QUAL_NET = /\b(?:window|globalThis|self)\??\.(?:fetch|EventSource|XMLHttpRequest|WebSocket)\b/u;
 const COMP_NET = /\b(?:window|globalThis|self|navigator)\??\.?\[\s*([^\]]*)\]/gu;
-const SPRINT_CODENAME_FILENAME = /(?:^|[-_.])(?:n1[a-c]|n3[a-c]|n3ab|n4|a2[a-c]|a3[a-c])(?:[-_.]|$)/iu;
+const SPRINT_CODENAME_FILENAME = /(?:^|[-_.])(?:n1[a-c]|n3[a-c]|n3ab|n4|a2[a-c]|a3[a-c]|s\d+[a-z])(?:[-_.]|$)/iu;
 
 export function hasSprintCodenameFilename(relativeWebPath) {
 	const base = path.basename(relativeWebPath);

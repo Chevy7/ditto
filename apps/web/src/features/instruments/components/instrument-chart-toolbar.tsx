@@ -10,19 +10,26 @@ import type { BarAdjustment } from "../api/instrument-workspace";
 import { BAR_PERIOD_OPTIONS } from "../lib/chart-mapping";
 import type { IndicatorToggles } from "../lib/indicator-overlays";
 
-export type ChartBenchmarkKey = "none" | "hs300" | "zz500" | "zz1000";
+export type ChartBenchmarkKey = "none" | "hs300" | "zz500" | "zz1000" | `watchlist:${number}`;
 export type ChartLayoutMode = "single" | "1+2";
 
 export const BENCHMARK_OPTIONS: ReadonlyArray<{
-	readonly value: ChartBenchmarkKey;
+	readonly value: "none" | "hs300" | "zz500" | "zz1000";
 	readonly label: string;
-	readonly instrumentId?: string;
+	readonly canonicalTicker?: string;
+	readonly etfTicker?: string;
+	readonly searchQuery?: string;
 }> = [
 	{ value: "none", label: "无基准对比" },
-	{ value: "hs300", label: "沪深300", instrumentId: "1000004" },
-	{ value: "zz500", label: "中证500", instrumentId: "1000002" },
-	{ value: "zz1000", label: "中证1000", instrumentId: "1000003" },
+	{ value: "hs300", label: "沪深300", canonicalTicker: "000300.SH", etfTicker: "510300", searchQuery: "300" },
+	{ value: "zz500", label: "中证500", canonicalTicker: "000905.SH", etfTicker: "510500", searchQuery: "500" },
+	{ value: "zz1000", label: "中证1000", canonicalTicker: "000852.SH", etfTicker: "512100", searchQuery: "1000" },
 ];
+
+export interface WatchlistCompareOption {
+	readonly instrumentId: number;
+	readonly label: string;
+}
 
 const ADJUSTMENT_OPTIONS: ReadonlyArray<{ readonly value: BarAdjustment; readonly label: string }> = [
 	{ value: "none", label: "原始" },
@@ -54,6 +61,8 @@ export interface InstrumentChartToolbarProps {
 	readonly chartAsOf: string | null;
 	readonly benchmark: ChartBenchmarkKey;
 	readonly onBenchmarkChange: (next: ChartBenchmarkKey) => void;
+	readonly watchlistCompareOptions?: readonly WatchlistCompareOption[];
+	readonly benchmarkStatusNote?: string | null;
 	readonly layoutMode: ChartLayoutMode;
 	readonly onLayoutModeChange: (next: ChartLayoutMode) => void;
 	readonly focusMode: boolean;
@@ -125,6 +134,8 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 		chartAsOf,
 		benchmark,
 		onBenchmarkChange,
+		watchlistCompareOptions = [],
+		benchmarkStatusNote,
 		layoutMode,
 		onLayoutModeChange,
 		focusMode,
@@ -245,12 +256,28 @@ export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
 						onChange={(e) => onBenchmarkChange(e.currentTarget.value as ChartBenchmarkKey)}
 						className="h-7 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2 text-xs text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 					>
-						{BENCHMARK_OPTIONS.map((opt) => (
-							<option key={opt.value} value={opt.value}>
-								{opt.label}
-							</option>
-						))}
+						<optgroup label="宽基指数">
+							{BENCHMARK_OPTIONS.map((opt) => (
+								<option key={opt.value} value={opt.value}>
+									{opt.label}
+								</option>
+							))}
+						</optgroup>
+						{watchlistCompareOptions.length > 0 && (
+							<optgroup label="自选标的">
+								{watchlistCompareOptions.map((opt) => (
+									<option key={opt.instrumentId} value={`watchlist:${opt.instrumentId}`}>
+										自选 · {opt.label}
+									</option>
+								))}
+							</optgroup>
+						)}
 					</select>
+					{benchmarkStatusNote && (
+						<span data-testid="chart-benchmark-status" className="text-(--status-warn-fg)">
+							{benchmarkStatusNote}
+						</span>
+					)}
 
 					<SegmentedControl
 						testId="chart-layout-mode"

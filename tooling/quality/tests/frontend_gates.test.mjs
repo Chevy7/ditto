@@ -83,6 +83,7 @@ describe("frontend regex gates", () => {
 		assert.equal(hasSprintCodenameFilename("src/features/system/a3b-workflow.test.tsx"), true);
 		assert.equal(hasSprintCodenameFilename("src/mocks/handlers/n3ab.ts"), true);
 		assert.equal(hasSprintCodenameFilename("src/features/portfolio/risk-n4-sota.test.tsx"), true);
+		assert.equal(hasSprintCodenameFilename("src/features/today/s2b-workbench.test.tsx"), true);
 		assert.equal(hasSprintCodenameFilename("src/features/portfolio/risk-scenario-covariance.test.tsx"), false);
 	});
 });

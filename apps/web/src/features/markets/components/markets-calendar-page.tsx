@@ -59,11 +59,12 @@ const WEEKDAY_HEADERS = ["一", "二", "三", "四", "五", "六", "日"] as con
 
 function parseMonth(monthIso: string): { readonly year: number; readonly month: number } {
 	const match = /^(\d{4})-(\d{2})$/.exec(monthIso);
-	if (!match) {
+	const parsedMonth = match ? Number(match[2]) : Number.NaN;
+	if (!match || parsedMonth < 1 || parsedMonth > 12) {
 		const today = shanghaiTodayIso();
 		return { year: Number(today.slice(0, 4)), month: Number(today.slice(5, 7)) };
 	}
-	return { year: Number(match[1]), month: Number(match[2]) };
+	return { year: Number(match[1]), month: parsedMonth };
 }
 
 function shiftMonth(monthIso: string, delta: number): string {
@@ -228,7 +229,9 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 		return map;
 	}, [events]);
 
-	const activeSelectedDate = selectedDate ?? events[0]?.event_date ?? bounds.startDate;
+	const validSelectedDate =
+		selectedDate !== null && selectedDate >= bounds.startDate && selectedDate <= bounds.endDate ? selectedDate : null;
+	const activeSelectedDate = validSelectedDate ?? events[0]?.event_date ?? bounds.startDate;
 	const selectedDayEvents = eventsByDate.get(activeSelectedDate) ?? [];
 
 	const resolveLiveProgress = (ev: CalendarEventItemResponse) => {
@@ -315,7 +318,10 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 						<button
 							type="button"
 							aria-label="上一月"
-							onClick={() => setMonthIso((prev) => shiftMonth(prev, -1))}
+							onClick={() => {
+								setSelectedDate(null);
+								setMonthIso((prev) => shiftMonth(prev, -1));
+							}}
 							className="inline-flex h-7 items-center bg-(--surface-panel-base) px-2 text-(--text-primary) hover:bg-(--surface-hover)"
 						>
 							<DittoIcon name="caret-left" size={13} />
@@ -326,7 +332,10 @@ export function MarketsCalendarPage({ initialMonth, accountId }: MarketsCalendar
 						<button
 							type="button"
 							aria-label="下一月"
-							onClick={() => setMonthIso((prev) => shiftMonth(prev, 1))}
+							onClick={() => {
+								setSelectedDate(null);
+								setMonthIso((prev) => shiftMonth(prev, 1));
+							}}
 							className="inline-flex h-7 items-center bg-(--surface-panel-base) px-2 text-(--text-primary) hover:bg-(--surface-hover)"
 						>
 							<DittoIcon name="caret-right" size={13} />

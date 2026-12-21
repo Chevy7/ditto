@@ -289,4 +289,30 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 		fireEvent.click(within(alert).getByRole("button", { name: "重试" }));
 		expect(await screen.findByText("当前月份及筛选条件下暂无事件。")).toBeInTheDocument();
 	});
+
+	it("resets stale selectedDate when navigating to the next month", async () => {
+		server.use(
+			http.get("/api/v1/markets/calendar", ({ request }) => {
+				const params = new URLSearchParams(new URL(request.url).search);
+				const startDate = params.get("start_date") ?? "2026-06-01";
+				const endDate = params.get("end_date") ?? "2026-06-30";
+				return HttpResponse.json({
+					data: {
+						start_date: startDate,
+						end_date: endDate,
+						clock: { as_of_date: "2026-06-15", phase: "POST_CLOSE" },
+						active_holding_alert_count: 0,
+						exited_holding_event_count: 0,
+						events: [],
+					},
+				});
+			}),
+		);
+		render(<MarketsCalendarPage initialMonth="2026-06" />, { wrapper: createWrapper() });
+		const juneDay = await screen.findByTestId("calendar-grid-day-2026-06-15");
+		fireEvent.click(juneDay);
+		fireEvent.click(screen.getByRole("button", { name: "下一月" }));
+		await screen.findByTestId("calendar-grid-day-2026-07-01");
+		expect(screen.queryByText(/2026-06-15/)).toBeNull();
+	});
 });

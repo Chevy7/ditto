@@ -19,6 +19,7 @@ function parsePeriod(raw: unknown): InstrumentHubSearch["period"] {
 
 function parseCompare(raw: unknown): InstrumentHubSearch["compare"] {
 	if (raw === "none" || raw === "hs300" || raw === "zz500" || raw === "zz1000") return raw;
+	if (typeof raw === "string" && /^watchlist:\d+$/.test(raw)) return raw as `watchlist:${number}`;
 	return undefined;
 }
 

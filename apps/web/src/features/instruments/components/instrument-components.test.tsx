@@ -436,6 +436,12 @@ describe("InstrumentChartView", () => {
 		await user.click(screen.getByRole("button", { name: "1+2 主从" }));
 		expect(screen.getByTestId("chart-multi-layout-1-plus-2")).toBeInTheDocument();
 		expect(screen.getByTestId("multi-sync-time")).toHaveAttribute("aria-pressed", "true");
+		await user.click(screen.getByTestId("multi-sync-range"));
+		expect(screen.getByTestId("multi-sync-range")).toHaveAttribute("aria-pressed", "true");
+		await user.click(screen.getByTestId("multi-sync-symbol"));
+		expect(screen.getByTestId("multi-sync-symbol")).toHaveAttribute("aria-pressed", "true");
+		await user.selectOptions(screen.getByTestId("chart-benchmark-select"), "none");
+		expect(screen.getByTestId("instrument-multi-bench-empty")).toBeInTheDocument();
 	});
 });
 

@@ -128,41 +128,55 @@ def _opt_str(value: object) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class _ReportPayloadSummary:
+    annualized_return: float | None
+    sharpe_ratio: float | None
+    max_drawdown: float | None
+    turnover: float | None
+    total_cost: float | None
+    strategy_name: str | None
+    start_date: str | None
+    end_date: str | None
+
+
+@dataclass(frozen=True)
+class _RunIdentity:
+    spec_hash: str | None
+    engine_track: Literal["track1", "track2"] | None
+    strategy_name: str | None
+    start_date: str | None
+    end_date: str | None
+
+
 def _extract_stats_cost(stats_map: dict[str, object]) -> float | None:
     fees = _opt_float(stats_map.get("total_fees"))
-    if fees is None:
-        return None
     slip = _opt_float(stats_map.get("total_slippage"))
-    return round(fees + (slip or 0.0), 4)
+    if fees is None and slip is None:
+        return None
+    return round((fees or 0.0) + (slip or 0.0), 4)
 
 
 def _merge_report_payload_summary(
     payload: dict[str, object],
-    *,
-    turnover: float | None,
-    total_cost: float | None,
-    strategy_name: str | None,
-    start_date: str | None,
-    end_date: str | None,
-) -> tuple[
-    float | None,
-    float | None,
-    float | None,
-    float | None,
-    float | None,
-    str | None,
-    str | None,
-    str | None,
-]:
-    ann_ret: float | None = None
-    sharpe: float | None = None
-    max_dd: float | None = None
+    current: _ReportPayloadSummary,
+) -> _ReportPayloadSummary:
+    annualized_return = current.annualized_return
+    sharpe_ratio = current.sharpe_ratio
+    max_drawdown = current.max_drawdown
+    turnover = current.turnover
+    total_cost = current.total_cost
+    start_date = current.start_date
+    end_date = current.end_date
     stats = payload.get("alpha_stats") or payload.get("performance")
     if isinstance(stats, dict):
         stats_map = cast("dict[str, object]", stats)
-        ann_ret = _pct_points_to_rate(stats_map.get("annualized_return"))
-        sharpe = _opt_float(stats_map.get("sharpe_ratio"))
-        max_dd = _pct_points_to_rate(stats_map.get("max_drawdown"))
+        if annualized_return is None:
+            annualized_return = _pct_points_to_rate(stats_map.get("annualized_return"))
+        if sharpe_ratio is None:
+            sharpe_ratio = _opt_float(stats_map.get("sharpe_ratio"))
+        if max_drawdown is None:
+            max_drawdown = _pct_points_to_rate(stats_map.get("max_drawdown"))
         if turnover is None:
             turnover = _opt_float(stats_map.get("total_turnover"))
         if total_cost is None:
@@ -175,35 +189,27 @@ def _merge_report_payload_summary(
         period_map = cast("dict[str, object]", period_obj)
         start_date = start_date or _opt_str(period_map.get("start"))
         end_date = end_date or _opt_str(period_map.get("end"))
-    return (
-        ann_ret,
-        sharpe,
-        max_dd,
-        turnover,
-        total_cost,
-        strategy_name or _opt_str(payload.get("strategy_name")),
-        start_date or _opt_str(payload.get("start_date")),
-        end_date or _opt_str(payload.get("end_date")),
+    return _ReportPayloadSummary(
+        annualized_return=annualized_return,
+        sharpe_ratio=sharpe_ratio,
+        max_drawdown=max_drawdown,
+        turnover=turnover,
+        total_cost=total_cost,
+        strategy_name=current.strategy_name or _opt_str(payload.get("strategy_name")),
+        start_date=start_date or _opt_str(payload.get("start_date")),
+        end_date=end_date or _opt_str(payload.get("end_date")),
     )
 
 
-def _extract_run_identity(
-    config_json: str,
-) -> tuple[
-    str | None,
-    Literal["track1", "track2"] | None,
-    str | None,
-    str | None,
-    str | None,
-]:
+def _extract_run_identity(config_json: str) -> _RunIdentity:
     if not config_json:
-        return None, None, None, None, None
+        return _RunIdentity(None, None, None, None, None)
     try:
         decoded: object = orjson.loads(config_json)
     except orjson.JSONDecodeError:
-        return None, None, None, None, None
+        return _RunIdentity(None, None, None, None, None)
     if not isinstance(decoded, dict):
-        return None, None, None, None, None
+        return _RunIdentity(None, None, None, None, None)
     fields = cast("dict[str, object]", decoded)
     raw_hash = fields.get("v3_spec_hash") or fields.get("spec_hash")
     spec_hash = raw_hash if isinstance(raw_hash, str) and raw_hash else None
@@ -222,14 +228,12 @@ def _extract_run_identity(
     end_date = _opt_str(fields.get("effective_end_date")) or _opt_str(
         fields.get("end_date")
     )
-    return spec_hash, engine_track, strategy_name, start_date, end_date
+    return _RunIdentity(spec_hash, engine_track, strategy_name, start_date, end_date)
 
 
 def to_run_summary(record: StrategyRunRecord) -> RunSummary:
     """将 Data Record 转换为 App DTO."""
-    spec_hash, engine_track, strategy_name, start_date, end_date = (
-        _extract_run_identity(record.config_json)
-    )
+    identity = _extract_run_identity(record.config_json)
     return RunSummary(
         run_id=record.run_id,
         strategy_id=record.strategy_id,
@@ -245,11 +249,11 @@ def to_run_summary(record: StrategyRunRecord) -> RunSummary:
         completed_days=record.completed_days,
         total_days=record.total_days,
         config_json=record.config_json,
-        spec_hash=spec_hash,
-        engine_track=engine_track,
-        strategy_name=strategy_name,
-        start_date=start_date,
-        end_date=end_date,
+        spec_hash=identity.spec_hash,
+        engine_track=identity.engine_track,
+        strategy_name=identity.strategy_name,
+        start_date=identity.start_date,
+        end_date=identity.end_date,
     )
 
 
@@ -502,29 +506,50 @@ class BacktestQueryFacade:
         if turnover is None:
             turnover = _opt_float(meta.get("turnover"))
         total_cost = _opt_float(meta.get("total_cost"))
-        start_date = summary.start_date or _opt_str(meta.get("effective_start_date"))
-        end_date = summary.end_date or _opt_str(meta.get("effective_end_date"))
+        start_date = (
+            summary.start_date
+            or _opt_str(meta.get("effective_start_date"))
+            or _opt_str(meta.get("period_start"))
+        )
+        end_date = (
+            summary.end_date
+            or _opt_str(meta.get("effective_end_date"))
+            or _opt_str(meta.get("period_end"))
+        )
         strategy_name = summary.strategy_name
-        if ann_ret is None and sharpe is None and max_dd is None:
+        missing_any = (
+            ann_ret is None
+            or sharpe is None
+            or max_dd is None
+            or turnover is None
+            or total_cost is None
+            or start_date is None
+            or end_date is None
+        )
+        if missing_any:
             payload = self._read_report(report)
             if isinstance(payload, dict):
-                (
-                    ann_ret,
-                    sharpe,
-                    max_dd,
-                    turnover,
-                    total_cost,
-                    strategy_name,
-                    start_date,
-                    end_date,
-                ) = _merge_report_payload_summary(
+                merged = _merge_report_payload_summary(
                     payload,
-                    turnover=turnover,
-                    total_cost=total_cost,
-                    strategy_name=strategy_name,
-                    start_date=start_date,
-                    end_date=end_date,
+                    _ReportPayloadSummary(
+                        annualized_return=ann_ret,
+                        sharpe_ratio=sharpe,
+                        max_drawdown=max_dd,
+                        turnover=turnover,
+                        total_cost=total_cost,
+                        strategy_name=strategy_name,
+                        start_date=start_date,
+                        end_date=end_date,
+                    ),
                 )
+                ann_ret = merged.annualized_return
+                sharpe = merged.sharpe_ratio
+                max_dd = merged.max_drawdown
+                turnover = merged.turnover
+                total_cost = merged.total_cost
+                strategy_name = merged.strategy_name
+                start_date = merged.start_date
+                end_date = merged.end_date
         return replace(
             summary,
             report_state=state,

@@ -237,7 +237,15 @@ export function SystemSettingsPage({
 										<div className="flex shrink-0 items-center gap-1">
 											{source.active && <StatusBadge label="活跃" variant="healthy" size="sm" />}
 											<StatusBadge
-												label={source.status}
+												label={
+													source.status === "ready"
+														? "就绪"
+														: source.status === "degraded"
+															? "降级"
+															: source.status === "standby"
+																? "备源待命"
+																: "未配置"
+												}
 												variant={
 													source.status === "ready" ? "healthy" : source.status === "degraded" ? "warning" : "idle"
 												}

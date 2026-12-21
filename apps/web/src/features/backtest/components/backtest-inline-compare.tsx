@@ -138,13 +138,31 @@ export function BacktestInlineCompare({
 				<p className="text-xs text-(--text-secondary)">所选运行尚无已落盘净值序列，完成后自动呈现对比曲线。</p>
 			) : (
 				<>
-					<MacroMiniChart
-						title="多运行归一净值叠加（首点 = 1.00）"
-						ariaLabel="已选回测运行的原地归一净值对比曲线"
-						dates={aligned.dates}
-						height={176}
-						series={aligned.series}
-					/>
+					{/* biome-ignore lint/a11y/noStaticElementInteractions: 点击对比曲线位置直接钉住分歧锚点日，下方同步提供键盘按钮组。 */}
+					{/* biome-ignore lint/a11y/useKeyWithClickEvents: 键盘操作通过下方锚点日期按钮组完整覆盖。 */}
+					<div
+						data-testid="backtest-inline-chart-click-surface"
+						className="cursor-crosshair"
+						onClick={(event) => {
+							if (aligned.dates.length === 0) return;
+							const rect = event.currentTarget.getBoundingClientRect();
+							if (rect.width <= 0) return;
+							const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+							const index = Math.round(ratio * (aligned.dates.length - 1));
+							const targetDate = aligned.dates[index];
+							if (targetDate) {
+								onPinnedDateChange(pinnedDate === targetDate ? null : targetDate);
+							}
+						}}
+					>
+						<MacroMiniChart
+							title="多运行归一净值叠加（首点 = 1.00 · 点击曲线可钉住分歧锚点日）"
+							ariaLabel="已选回测运行的原地归一净值对比曲线"
+							dates={aligned.dates}
+							height={176}
+							series={aligned.series}
+						/>
+					</div>
 					<div className="flex flex-wrap items-center gap-1.5 text-xs">
 						<span className="text-(--text-tertiary)">钉住分歧锚点日：</span>
 						{sampleDates.map((date) => {

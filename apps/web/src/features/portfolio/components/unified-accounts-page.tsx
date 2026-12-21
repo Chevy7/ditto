@@ -324,13 +324,24 @@ export function UnifiedAccountsPage({
 	const [selectedPaperSessionId, setSelectedPaperSessionId] = useState<string | undefined>(initialSessionId);
 	const autoLandedRef = useRef(false);
 
+	const prevInitialRef = useRef<{
+		readonly tab: UnifiedAccountTab | undefined;
+		readonly accountId: string | undefined;
+		readonly sessionId: string | undefined;
+	}>({ tab: activeTab, accountId: initialAccountId, sessionId: initialSessionId });
+
 	useEffect(() => {
-		if ((activeTab ?? internalTab) === "manual" && initialAccountId !== undefined) {
-			setSelectedManualAccountId(initialAccountId);
-		} else if ((activeTab ?? internalTab) === "paper" && initialAccountId !== undefined) {
-			setSelectedPaperAccountId(initialAccountId);
+		const prev = prevInitialRef.current;
+		prevInitialRef.current = { tab: activeTab, accountId: initialAccountId, sessionId: initialSessionId };
+		const targetTab = activeTab ?? internalTab;
+		if (initialAccountId !== undefined && (initialAccountId !== prev.accountId || activeTab !== prev.tab)) {
+			if (targetTab === "manual") {
+				setSelectedManualAccountId(initialAccountId);
+			} else if (targetTab === "paper") {
+				setSelectedPaperAccountId(initialAccountId);
+			}
 		}
-		if (initialSessionId !== undefined) {
+		if (initialSessionId !== undefined && initialSessionId !== prev.sessionId) {
 			setSelectedPaperSessionId(initialSessionId);
 		}
 	}, [activeTab, initialAccountId, initialSessionId, internalTab]);
@@ -375,12 +386,17 @@ export function UnifiedAccountsPage({
 	const activePaperId = selectedPaperAccountId || paperAccounts[0]?.account_id || "";
 	const paperSessionsQuery = useQuery(paperSessionsQueryOptions(currentTab === "paper" ? activePaperId : ""));
 
-	// Auto-select latest session when landing on a paper account without explicit session_id
+	// Auto-select latest session (and account) when landing on a paper account without explicit selection
 	useEffect(() => {
-		if (currentTab !== "paper" || !activePaperId || selectedPaperSessionId) return;
-		const firstSession = paperSessionsQuery.data?.[0];
-		if (firstSession) setSelectedPaperSessionId(firstSession.session_id);
-	}, [activePaperId, currentTab, paperSessionsQuery.data, selectedPaperSessionId]);
+		if (currentTab !== "paper" || !activePaperId) return;
+		if (!selectedPaperAccountId) {
+			setSelectedPaperAccountId(activePaperId);
+		}
+		if (!selectedPaperSessionId) {
+			const firstSession = paperSessionsQuery.data?.[0];
+			if (firstSession) setSelectedPaperSessionId(firstSession.session_id);
+		}
+	}, [activePaperId, currentTab, paperSessionsQuery.data, selectedPaperAccountId, selectedPaperSessionId]);
 
 	const activeManualId = selectedManualAccountId ?? realManualAccounts[0]?.account_id ?? "";
 	const manualSummaryLedger = useQuery(
@@ -508,7 +524,7 @@ export function UnifiedAccountsPage({
 								asOfDate={effectiveAsOf}
 							/>
 							<LazyPaperAccountWorkspace
-								accountId={selectedPaperAccountId}
+								accountId={selectedPaperAccountId || activePaperId || undefined}
 								sessionId={selectedPaperSessionId}
 								asOf={effectiveAsOf}
 								strategyOptions={strategyOptions}

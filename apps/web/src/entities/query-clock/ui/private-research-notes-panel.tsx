@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { describeApiError } from "@/lib/api-error-text";
 import {
 	createPrivateNote,
 	deletePrivateNote,
@@ -125,17 +126,17 @@ export function PrivateResearchNotesPanel({
 
 			{createMutation.isError && (
 				<p role="alert" className="text-xs text-(--status-danger-fg)">
-					保存手记失败：{String(createMutation.error)}
+					保存手记失败：{describeApiError(createMutation.error, "请稍后重试")}
 				</p>
 			)}
 			{updateMutation.isError && (
 				<p role="alert" className="text-xs text-(--status-danger-fg)">
-					更新手记失败：{String(updateMutation.error)}
+					更新手记失败：{describeApiError(updateMutation.error, "请稍后重试")}
 				</p>
 			)}
 			{deleteMutation.isError && (
 				<p role="alert" className="text-xs text-(--status-danger-fg)">
-					删除手记失败：{String(deleteMutation.error)}
+					删除手记失败：{describeApiError(deleteMutation.error, "请稍后重试")}
 				</p>
 			)}
 
@@ -146,7 +147,7 @@ export function PrivateResearchNotesPanel({
 					role="alert"
 					className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--status-danger-fg)/50 bg-(--status-danger-bg) px-2.5 py-2 text-xs text-(--status-danger-fg)"
 				>
-					<span>读取私人手记失败：{String(notesQuery.error)}</span>
+					<span>读取私人手记失败：{describeApiError(notesQuery.error, "请稍后重试")}</span>
 					<Button type="button" size="xs" variant="outline" onClick={() => void notesQuery.refetch()}>
 						重试
 					</Button>

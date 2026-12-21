@@ -26,6 +26,7 @@ import {
 	listWatchlistItems,
 	mapIntradayBarsToCockpit,
 	mapVolumeProfileToSpec,
+	searchInstrumentCatalog,
 	useLiveMicrostructure,
 	watchlistItemsKeys,
 } from "@/entities/instrument";
@@ -131,6 +132,45 @@ export function InstrumentChartView({
 	const [period, setPeriod] = useState<BarPeriod>(initialPeriod ?? "daily");
 	const [benchmark, setBenchmark] = useState<ChartBenchmarkKey>(initialBenchmark ?? "none");
 	const [layoutMode, setLayoutMode] = useState<ChartLayoutMode>(initialLayout ?? "single");
+	const [multiSync, setMultiSync] = useState({ syncTime: true, syncSymbol: false, syncRange: false });
+	const [multiPinnedTime, setMultiPinnedTime] = useState<number | null>(null);
+
+	const syncSearchParam = (
+		patch: Partial<{ period: BarPeriod; compare: ChartBenchmarkKey; layout: ChartLayoutMode }>,
+	) => {
+		if (!router) return;
+		try {
+			const url = new URL(window.location.href);
+			if (patch.period !== undefined) {
+				if (patch.period === "daily") url.searchParams.delete("period");
+				else url.searchParams.set("period", patch.period);
+			}
+			if (patch.compare !== undefined) {
+				if (patch.compare === "none") url.searchParams.delete("compare");
+				else url.searchParams.set("compare", patch.compare);
+			}
+			if (patch.layout !== undefined) {
+				if (patch.layout === "single") url.searchParams.delete("layout");
+				else url.searchParams.set("layout", patch.layout);
+			}
+			window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+		} catch {
+			// Ignore history sync failures in non-browser/jsdom test contexts
+		}
+	};
+
+	const handlePeriodChange = (next: BarPeriod) => {
+		setPeriod(next);
+		syncSearchParam({ period: next });
+	};
+	const handleBenchmarkChange = (next: ChartBenchmarkKey) => {
+		setBenchmark(next);
+		syncSearchParam({ compare: next });
+	};
+	const handleLayoutModeChange = (next: ChartLayoutMode) => {
+		setLayoutMode(next);
+		syncSearchParam({ layout: next });
+	};
 	const [showPlanLines, setShowPlanLines] = useState(true);
 	const [trialOverride, setTrialOverride] = useState<{ readonly entry?: number; readonly stop?: number } | null>(null);
 	const [adjustment, setAdjustment] = useState<BarAdjustment>("none");
@@ -265,8 +305,39 @@ export function InstrumentChartView({
 		retry: false,
 	});
 
+	const watchlistQuery = useQuery({
+		queryKey: watchlistItemsKeys.list(),
+		queryFn: ({ signal }) => listWatchlistItems(undefined, signal),
+		retry: false,
+	});
+	const watchlistItems = watchlistQuery.data ?? [];
+
 	const benchmarkMeta = useMemo(() => BENCHMARK_OPTIONS.find((item) => item.value === benchmark), [benchmark]);
-	const benchmarkInstrumentId = benchmarkMeta?.instrumentId ?? "";
+	const watchlistCompareId = benchmark.startsWith("watchlist:") ? benchmark.slice("watchlist:".length) : null;
+	const benchmarkCatalogQuery = useQuery({
+		queryKey: ["instrument-benchmark-resolve", benchmarkMeta?.searchQuery ?? ""],
+		queryFn: () => searchInstrumentCatalog(benchmarkMeta!.searchQuery!, 20),
+		enabled: Boolean(benchmarkMeta?.searchQuery),
+		staleTime: 5 * 60_000,
+		retry: false,
+	});
+	const resolvedBenchmarkInstrument = useMemo(() => {
+		if (!benchmarkMeta?.canonicalTicker) return null;
+		const rows = benchmarkCatalogQuery.data ?? [];
+		const exactTicker = benchmarkMeta.canonicalTicker.toUpperCase();
+		const shortCode = exactTicker.split(".")[0] ?? exactTicker;
+		const etfCode = benchmarkMeta.etfTicker?.toUpperCase();
+		return (
+			rows.find((row) => row.ticker.toUpperCase() === exactTicker) ??
+			rows.find((row) => row.asset_class === "index" && row.ticker.toUpperCase().startsWith(shortCode)) ??
+			(etfCode
+				? rows.find((row) => row.asset_class === "etf" && row.ticker.toUpperCase().startsWith(etfCode))
+				: undefined) ??
+			null
+		);
+	}, [benchmarkCatalogQuery.data, benchmarkMeta?.canonicalTicker, benchmarkMeta?.etfTicker]);
+	const benchmarkInstrumentId =
+		watchlistCompareId ?? (resolvedBenchmarkInstrument ? String(resolvedBenchmarkInstrument.instrument_id) : "");
 	const benchmarkChartQuery = useInstrumentChart(benchmarkInstrumentId, {
 		adjustment: "none",
 		allowExperimental: false,
@@ -274,23 +345,52 @@ export function InstrumentChartView({
 		startDate: effectiveStartDate,
 		period: "daily",
 	});
+	const benchmarkLabel = useMemo(() => {
+		if (benchmark === "none") return null;
+		if (benchmarkMeta) return benchmarkMeta.label;
+		if (watchlistCompareId) {
+			const wl = watchlistQuery.data?.find((item) => String(item.instrument_id) === watchlistCompareId);
+			return wl ? `${wl.name} (${wl.ticker})` : `自选 #${watchlistCompareId}`;
+		}
+		return benchmark;
+	}, [benchmark, benchmarkMeta, watchlistCompareId, watchlistQuery.data]);
+	const benchmarkStatusNote = useMemo(() => {
+		if (benchmark === "none") return null;
+		if (benchmarkMeta?.canonicalTicker && benchmarkCatalogQuery.isSuccess && !resolvedBenchmarkInstrument) {
+			return `${benchmarkMeta.label} (${benchmarkMeta.canonicalTicker}) 未在主表就绪，已跳过叠加`;
+		}
+		if (benchmarkInstrumentId && benchmarkChartQuery.isError) {
+			return `${benchmarkLabel ?? "对比标的"} 行情暂不可用`;
+		}
+		return null;
+	}, [
+		benchmark,
+		benchmarkCatalogQuery.isSuccess,
+		benchmarkChartQuery.isError,
+		benchmarkInstrumentId,
+		benchmarkLabel,
+		benchmarkMeta,
+		resolvedBenchmarkInstrument,
+	]);
 	const comparisonSeriesList = useMemo<readonly CockpitSeriesSpec[]>(() => {
-		if (benchmark === "none" || !benchmarkChartQuery.data?.bars?.length) return [];
+		if (benchmark === "none" || !benchmarkInstrumentId || !benchmarkChartQuery.data?.bars?.length) return [];
 		return [
 			{
 				id: `benchmark-${benchmark}`,
-				label: benchmarkMeta?.label ?? benchmark,
+				label: benchmarkLabel ?? benchmark,
 				color: "var(--chart-run-2)",
 				lineStyle: "dashed",
 				lineWidth: 2,
 				bars: toCockpitBars(benchmarkChartQuery.data.bars),
 			},
 		];
-	}, [benchmark, benchmarkChartQuery.data?.bars, benchmarkMeta?.label]);
+	}, [benchmark, benchmarkChartQuery.data?.bars, benchmarkInstrumentId, benchmarkLabel]);
 
 	const intradayFallbackActive =
 		intradaySelected && (intradayQuery.isError || Boolean(intradayQuery.data?.fallback_to_daily));
-	const usingIntraday = intradaySelected && !intradayFallbackActive && (intradayQuery.data?.bars?.length ?? 0) > 0;
+	const hasValidIntradayBars =
+		!intradayQuery.isError && !intradayQuery.data?.fallback_to_daily && (intradayQuery.data?.bars?.length ?? 0) > 0;
+	const usingIntraday = intradaySelected && !intradayFallbackActive && hasValidIntradayBars;
 	const vpTradeDate = intradayQuery.data?.bars?.at(-1)?.trade_date ?? intradayAsOfDate ?? effectiveEndDate;
 	const volumeProfileQuery = useQuery({
 		queryKey: intradayQueryKeys.volumeProfile(
@@ -345,13 +445,6 @@ export function InstrumentChartView({
 		enabled: validInstrumentId,
 	});
 	const syncedPlan = validInstrumentId ? syncedPlansProgress.byInstrumentId.get(numericInstrumentId) : undefined;
-
-	const watchlistQuery = useQuery({
-		queryKey: watchlistItemsKeys.list(),
-		queryFn: ({ signal }) => listWatchlistItems(undefined, signal),
-		retry: false,
-	});
-	const watchlistItems = watchlistQuery.data ?? [];
 
 	// J/K rapid watchlist cycling inside /instruments/$id when watchlist items are present
 	useEffect(() => {
@@ -583,7 +676,7 @@ export function InstrumentChartView({
 
 	const mappedIntraday = useMemo(
 		() =>
-			usingIntraday
+			usingIntraday || (layoutMode === "1+2" && hasValidIntradayBars)
 				? mapIntradayBarsToCockpit(intradayQuery.data, {
 						showReferenceLines: intradayToggles.referenceLines,
 						showVwap: intradayToggles.vwap,
@@ -591,10 +684,12 @@ export function InstrumentChartView({
 					})
 				: null,
 		[
+			hasValidIntradayBars,
 			intradayQuery.data,
 			intradayToggles.referenceLines,
 			intradayToggles.structure,
 			intradayToggles.vwap,
+			layoutMode,
 			usingIntraday,
 		],
 	);
@@ -879,8 +974,11 @@ export function InstrumentChartView({
 			comparisonSeries={comparisonSeriesList}
 			comparisonActive={benchmark !== "none" && comparisonSeriesList.length > 0}
 			onComparisonActiveChange={(active) => {
-				if (!active) setBenchmark("none");
+				if (!active) handleBenchmarkChange("none");
 			}}
+			{...(layoutMode === "1+2" && multiSync.syncTime
+				? { pinnedTime: multiPinnedTime, onPinTimeChange: setMultiPinnedTime }
+				: {})}
 			drawingPersistenceKey={`ditto.chart-drawings.v1.${id}`}
 			decisionMargin
 			limitBand={limitBand}
@@ -949,7 +1047,7 @@ export function InstrumentChartView({
 					isHalted={isHalted}
 					isEtf={isEtf}
 					period={period}
-					onPeriodChange={setPeriod}
+					onPeriodChange={handlePeriodChange}
 					adjustment={effectiveAdjustment}
 					onAdjustmentChange={setAdjustment}
 					includeExperimental={includeExperimental}
@@ -962,9 +1060,17 @@ export function InstrumentChartView({
 					onWeeklyCutoffChange={setWeeklyCutoff}
 					chartAsOf={chartAsOf}
 					benchmark={benchmark}
-					onBenchmarkChange={setBenchmark}
+					onBenchmarkChange={handleBenchmarkChange}
+					watchlistCompareOptions={watchlistItems
+						.filter((item) => String(item.instrument_id) !== id)
+						.slice(0, 12)
+						.map((item) => ({
+							instrumentId: item.instrument_id,
+							label: `${item.name} (${item.ticker})`,
+						}))}
+					benchmarkStatusNote={benchmarkStatusNote}
 					layoutMode={layoutMode}
-					onLayoutModeChange={setLayoutMode}
+					onLayoutModeChange={handleLayoutModeChange}
 					focusMode={focusMode}
 					onToggleFocusMode={() => setFocusMode((prev) => !prev)}
 					showPlanLines={showPlanLines}
@@ -1200,48 +1306,84 @@ export function InstrumentChartView({
 								<InstrumentChartMultiLayout
 									primaryLabel={`${detail.data?.name ?? id} · 日线结构与计划位`}
 									intradayLabel={`${detail.data?.name ?? id} · 15m 日内 VWAP`}
-									benchmarkLabel={`基准相对走势 · ${benchmarkMeta?.label ?? "沪深300"}`}
+									benchmarkLabel={
+										benchmarkLabel
+											? `相对走势对照 · ${benchmarkLabel}${multiSync.syncSymbol ? "（同步标的）" : ""}`
+											: "相对走势对照 · 未选择基准或自选"
+									}
+									syncState={multiSync}
+									onToggleSync={(dim) =>
+										setMultiSync((prev) => ({
+											...prev,
+											...(dim === "time" ? { syncTime: !prev.syncTime } : {}),
+											...(dim === "symbol" ? { syncSymbol: !prev.syncSymbol } : {}),
+											...(dim === "range" ? { syncRange: !prev.syncRange } : {}),
+										}))
+									}
 									primaryChart={primaryChartNode}
 									intradayChart={
-										<ChartCockpit
-											chartId={`instrument-multi-intraday-${id}`}
-											rangeId={`instrument-${id}-intraday`}
-											ariaLabel={`${detail.data?.name ?? id} 15m 日内分时`}
-											series={[
-												{
-													id: "intraday",
-													kind: "candle",
-													color: "var(--chart-series-neutral)",
-													bars: mappedIntraday?.bars ?? barReplay.visibleBars,
-												},
-											]}
-											overlays={mappedIntraday?.overlays ?? []}
-											timeVisible={Boolean(mappedIntraday?.bars?.length)}
-											height={220}
-											identity={{ dataSourceName: "日内 15m VWAP", period: "15m" }}
-											exportName={`instrument-${id}-15m`}
-										/>
+										mappedIntraday?.bars?.length ? (
+											<ChartCockpit
+												chartId={`instrument-multi-intraday-${id}`}
+												rangeId={multiSync.syncRange ? `instrument-${id}` : `instrument-${id}-intraday`}
+												ariaLabel={`${detail.data?.name ?? id} 15m 日内分时`}
+												series={[
+													{
+														id: "intraday",
+														kind: "candle",
+														color: "var(--chart-series-neutral)",
+														bars: mappedIntraday.bars,
+													},
+												]}
+												overlays={mappedIntraday.overlays}
+												timeVisible
+												height={220}
+												identity={{ dataSourceName: "日内 15m VWAP", period: "15m" }}
+												exportName={`instrument-${id}-15m`}
+											/>
+										) : (
+											<div
+												data-testid="instrument-multi-intraday-unavailable"
+												className="flex h-[220px] items-center justify-center rounded-(--radius-3) border border-dashed border-(--border-subtle) bg-(--surface-canvas) px-4 text-center text-xs text-(--text-secondary)"
+											>
+												{intradayQuery.isLoading
+													? "正在加载 15m 日内分时与 VWAP…"
+													: "当前标的暂无可用 15m 日内分时（已 fail-closed，未用日线冒充 15m）"}
+											</div>
+										)
 									}
 									benchmarkChart={
-										<ChartCockpit
-											chartId={`instrument-multi-bench-${id}`}
-											rangeId={`instrument-${id}`}
-											ariaLabel={`${detail.data?.name ?? id} 与基准对比`}
-											series={[
-												{
-													id: "ohlc-line",
-													kind: "line",
-													label: detail.data?.name ?? id,
-													color: "var(--chart-run-1)",
-													bars: barReplay.visibleBars,
-												},
-											]}
-											comparisonSeries={comparisonSeriesList}
-											comparisonActive={comparisonSeriesList.length > 0}
-											height={220}
-											identity={{ dataSourceName: "基准相对走势", period: "daily" }}
-											exportName={`instrument-${id}-bench`}
-										/>
+										comparisonSeriesList.length > 0 ? (
+											<ChartCockpit
+												chartId={`instrument-multi-bench-${id}`}
+												rangeId={multiSync.syncRange ? `instrument-${id}` : `instrument-${id}-bench`}
+												ariaLabel={`${detail.data?.name ?? id} 与 ${benchmarkLabel ?? "基准"} 对比`}
+												series={[
+													{
+														id: "ohlc-line",
+														kind: "line",
+														label: detail.data?.name ?? id,
+														color: "var(--chart-run-1)",
+														bars: barReplay.visibleBars,
+													},
+												]}
+												comparisonSeries={comparisonSeriesList}
+												comparisonActive
+												{...(multiSync.syncTime
+													? { pinnedTime: multiPinnedTime, onPinTimeChange: setMultiPinnedTime }
+													: {})}
+												height={220}
+												identity={{ dataSourceName: `相对走势 · ${benchmarkLabel ?? "对比"}`, period: "daily" }}
+												exportName={`instrument-${id}-bench`}
+											/>
+										) : (
+											<div
+												data-testid="instrument-multi-bench-empty"
+												className="flex h-[220px] items-center justify-center rounded-(--radius-3) border border-dashed border-(--border-subtle) bg-(--surface-canvas) px-4 text-center text-xs text-(--text-secondary)"
+											>
+												{benchmarkStatusNote ?? "请在顶部工具栏选择宽基指数或自选标的开启相对走势对照"}
+											</div>
+										)
 									}
 								/>
 							) : (

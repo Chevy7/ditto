@@ -481,6 +481,19 @@ describe("SystemPage v2", () => {
 		expect(screen.getByTestId("system-intraday-health-panel")).toHaveTextContent("熔断打开");
 		expect(screen.getByTestId("system-intraday-health-panel")).toHaveTextContent("TCP timeout");
 	});
+
+	it("surfaces Chinese error receipt when bootstrap mutation fails", async () => {
+		server.use(
+			http.post("/api/v1/system/actions/bootstrap", () =>
+				HttpResponse.json({ detail: "bootstrap already running" }, { status: 409 }),
+			),
+		);
+		render(<SystemPage />, { wrapper: createWrapper() });
+		const startBtn = await screen.findByTestId("system-bootstrap-start-btn");
+		fireEvent.click(startBtn);
+		const receipt = await screen.findByTestId("system-action-receipt");
+		expect(receipt).toHaveTextContent("bootstrap already running");
+	});
 });
 
 describe("SystemSettingsPage v15", () => {

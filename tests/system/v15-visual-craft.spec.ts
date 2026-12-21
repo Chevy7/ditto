@@ -21,11 +21,14 @@ test.describe("Stage S3 V15 17-Route Visual Craft, Geometry & DOM Regression Gat
 
 		await page.setViewportSize({ width: 1366, height: 768 });
 
-		// 1. Instrument chart 1366x768 geometry: compact 2-row toolbar & ChartCockpit >= 500px
+		// 1. Instrument chart 1366x768 geometry: compact 2-row toolbar (<= 96px) & ChartCockpit >= 500px
 		await page.goto(`${webOrigin}/instruments/${MAOTAI_ID}?tab=chart&observeDate=2026-06-05`, {
 			waitUntil: "networkidle",
 		});
 		await expect(page.getByText("内部 ID")).toHaveCount(0);
+		const toolbarBox = await page.getByTestId("instrument-chart-two-row-toolbar").boundingBox();
+		expect(toolbarBox).not.toBeNull();
+		expect(toolbarBox!.height, "instrument chart 2-row toolbar compact height").toBeLessThanOrEqual(96);
 		const chartRegion = page
 			.locator('[data-testid="chart-cockpit"], [data-chart-interaction-contract^="instrument-candles-"]')
 			.first();
@@ -107,6 +110,13 @@ test.describe("Stage S3 V15 17-Route Visual Craft, Geometry & DOM Regression Gat
 				}
 
 				const scrollRatio = document.documentElement.scrollHeight / Math.max(window.innerHeight, 1);
+				const figures = [...main.querySelectorAll(".ditto-figure")].filter(visible);
+				const minFigureFontPx =
+					figures.length > 0
+						? Math.min(...figures.map((el) => Number.parseFloat(window.getComputedStyle(el).fontSize || "0")))
+						: null;
+				const bodyText = main.textContent ?? "";
+				const rawEnumLeak = /\b(?:not_initialized|circuit_open|missing_expected_session)\b/.test(bodyText);
 
 				return {
 					h1Count,
@@ -117,6 +127,8 @@ test.describe("Stage S3 V15 17-Route Visual Craft, Geometry & DOM Regression Gat
 					nativeCheckboxes,
 					nestedRoundedCards,
 					scrollRatio,
+					minFigureFontPx,
+					rawEnumLeak,
 				};
 			});
 
@@ -126,6 +138,10 @@ test.describe("Stage S3 V15 17-Route Visual Craft, Geometry & DOM Regression Gat
 			expect(craftAudit.nativeDateInputs, `${route.id} zero native date inputs`).toBe(0);
 			expect(craftAudit.nativeCheckboxes, `${route.id} zero native checkboxes`).toBe(0);
 			expect(craftAudit.nestedRoundedCards, `${route.id} zero nested rounded cards`).toBe(0);
+			expect(craftAudit.rawEnumLeak, `${route.id} zero raw backend enum leak`).toBe(false);
+			if (craftAudit.minFigureFontPx !== null) {
+				expect(craftAudit.minFigureFontPx, `${route.id} hero .ditto-figure >= 28px`).toBeGreaterThanOrEqual(28);
+			}
 
 			if (route.id === "/system") {
 				expect(craftAudit.scrollRatio, "/system default overview single-screen height ratio").toBeLessThanOrEqual(1.25);

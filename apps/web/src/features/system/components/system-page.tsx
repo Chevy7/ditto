@@ -382,11 +382,18 @@ export function SystemPage({ activeTab: controlledTab, onTabChange }: SystemPage
 						onBootstrapStartDateChange={setBootstrapStartDate}
 						onBootstrapEndDateChange={setBootstrapEndDate}
 						onStartBootstrap={() => {
-							bootstrapMutation.mutate({
-								start_date: bootstrapStartDate,
-								end_date: bootstrapEndDate || null,
-								run_async: true,
-							});
+							bootstrapMutation.mutate(
+								{
+									start_date: bootstrapStartDate,
+									end_date: bootstrapEndDate || null,
+									run_async: true,
+								},
+								{
+									onError: (err) => {
+										setReceipt({ kind: "error", message: describeApiError(err, "启动历史回补失败") });
+									},
+								},
+							);
 						}}
 						onTriggerWave={handleTriggerWave}
 						onPruneIntradayCache={handlePruneIntradayCache}

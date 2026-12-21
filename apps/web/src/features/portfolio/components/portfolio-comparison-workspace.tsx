@@ -4,6 +4,7 @@ import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
 import { Panel, PanelBody, PanelHeader } from "@/features/shell";
+import { describeApiError } from "@/lib/api-error-text";
 import { fetchManualAccounts } from "../api/manual-accounts";
 import { fetchPaperAccounts } from "../api/paper-accounts";
 import {
@@ -59,7 +60,7 @@ function formatBps(value: string): string {
 }
 
 function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : "未知错误";
+	return describeApiError(error, "读取账户对比失败");
 }
 
 function PortfolioColumnCard({ portfolio }: { readonly portfolio: PortfolioColumn }) {

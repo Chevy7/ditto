@@ -1,5 +1,10 @@
 import type { ReactNode } from "react";
-import { useState } from "react";
+
+export interface InstrumentChartMultiSyncState {
+	readonly syncTime: boolean;
+	readonly syncSymbol: boolean;
+	readonly syncRange: boolean;
+}
 
 export interface InstrumentChartMultiLayoutProps {
 	readonly primaryChart: ReactNode;
@@ -8,6 +13,8 @@ export interface InstrumentChartMultiLayoutProps {
 	readonly primaryLabel: string;
 	readonly intradayLabel: string;
 	readonly benchmarkLabel: string;
+	readonly syncState: InstrumentChartMultiSyncState;
+	readonly onToggleSync: (dimension: "time" | "symbol" | "range") => void;
 }
 
 /**
@@ -24,15 +31,13 @@ export function InstrumentChartMultiLayout({
 	primaryLabel,
 	intradayLabel,
 	benchmarkLabel,
+	syncState,
+	onToggleSync,
 }: InstrumentChartMultiLayoutProps) {
-	const [syncTime, setSyncTime] = useState(true);
-	const [syncSymbol, setSyncSymbol] = useState(false);
-	const [syncRange, setSyncRange] = useState(false);
-
 	const syncPills = [
-		{ id: "time", label: "时间", active: syncTime, toggle: () => setSyncTime((v) => !v) },
-		{ id: "symbol", label: "标的", active: syncSymbol, toggle: () => setSyncSymbol((v) => !v) },
-		{ id: "range", label: "区间", active: syncRange, toggle: () => setSyncRange((v) => !v) },
+		{ id: "time", label: "时间", active: syncState.syncTime },
+		{ id: "symbol", label: "标的", active: syncState.syncSymbol },
+		{ id: "range", label: "区间", active: syncState.syncRange },
 	] as const;
 
 	return (
@@ -48,7 +53,7 @@ export function InstrumentChartMultiLayout({
 							type="button"
 							aria-pressed={pill.active}
 							data-testid={`multi-sync-${pill.id}`}
-							onClick={pill.toggle}
+							onClick={() => onToggleSync(pill.id)}
 							className={`inline-flex items-center gap-1 rounded-(--radius-2) border px-2 py-0.5 font-data text-xs transition-colors ${
 								pill.active
 									? "border-(--brand-accent) bg-(--brand-accent-subtle) font-medium text-(--brand-accent-stamp-fg)"
