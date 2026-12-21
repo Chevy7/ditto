@@ -389,7 +389,14 @@ export function RiskPage({
 								{noPositions ? "—" : overview.hhi.toFixed(3)}
 							</span>
 						</HairlineBandCell>
-						<HairlineBandCell label="账户历史实绩最大回撤" testId="risk-realized-drawdown">
+						<HairlineBandCell
+							label={
+								<span>
+									历史最大回撤<span className="sr-only">（账户历史实绩最大回撤）</span>
+								</span>
+							}
+							testId="risk-realized-drawdown"
+						>
 							<span className="font-tabular text-base font-semibold text-(--text-primary)">
 								{fmtRatePctOrDash(overview.realized_account_max_drawdown_rate, 2)}
 							</span>

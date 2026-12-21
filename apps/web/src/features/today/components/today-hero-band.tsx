@@ -40,25 +40,21 @@ export function TodayHeroBand({
 	return (
 		<HairlineBand
 			testId="today-hero-band"
-			className="min-h-[102px] grid-cols-1 sm:grid-cols-2 xl:grid-cols-[1.35fr_1.15fr_1fr_0.75fr]"
+			className="min-h-[102px] grid-cols-1 sm:grid-cols-2 xl:grid-cols-[1.5fr_1.1fr_0.95fr_0.75fr]"
 		>
 			{/* Cell 1: 34px Primary Holding PnL */}
 			<HairlineBandCell
 				label={
 					<span className="inline-flex items-center gap-1.5">
 						<span>今日估算浮动盈亏</span>
-						{vm && (
-							<span className="text-(--text-secondary)">
-								· {vm.accountName} ({vm.asOf})
-							</span>
-						)}
+						{vm && <span className="text-(--text-secondary)">· {vm.accountName}</span>}
 					</span>
 				}
 				meta={
 					liveQuotesActive ? (
 						<span
 							data-testid="today-live-quotes-badge"
-							className="rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 text-xs font-medium text-(--brand-accent-stamp-fg)"
+							className="shrink-0 whitespace-nowrap rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 text-xs font-medium text-(--brand-accent-stamp-fg)"
 						>
 							盘中实时参考{liveQuotesFetching ? " · 刷新中" : ""}
 						</span>
