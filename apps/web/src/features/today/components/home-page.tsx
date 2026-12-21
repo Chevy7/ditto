@@ -420,6 +420,7 @@ export function HomePage({
 		<WorkspaceSplitLayout
 			testId="today-split-layout"
 			rightWidth="300px"
+			stackRightFirstOnNarrow
 			left={leftPane}
 			right={rightPane}
 			leftHint="J/K 切换持仓 · Space 快览 · Enter 看图 · T 主题"

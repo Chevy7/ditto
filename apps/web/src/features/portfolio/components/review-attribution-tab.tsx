@@ -471,7 +471,7 @@ export function ReviewAttributionTab({
 							onClick={() => onSelectLeg(null)}
 							className="rounded-(--radius-2) border border-(--brand-accent) px-2 py-0.5 text-xs text-(--text-primary)"
 						>
-							按瀑布腿「{selectedLegId}」过滤 · 点击清除
+							当前按瀑布腿「{selectedLegId}」过滤 · 点击清除
 						</button>
 					)}
 				</div>

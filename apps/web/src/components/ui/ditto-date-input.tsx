@@ -72,7 +72,7 @@ export function DittoDateInput({
 		<div
 			data-slot="ditto-date-input"
 			className={cn(
-				"inline-flex h-7 items-center gap-1.5 rounded-(--radius-3) border bg-(--surface-panel-base) px-2 transition-colors",
+				"inline-flex h-7 items-center gap-1.5 rounded-(--radius-3) border bg-(--surface-panel-base) px-2 transition-[border-color]",
 				invalid ? "border-(--status-danger-fg)" : "border-(--border-default) focus-within:border-(--border-focus)",
 				disabled && "opacity-50",
 				className,
@@ -103,7 +103,7 @@ export function DittoDateInput({
 						commit(draft);
 					}
 				}}
-				className="w-[6.5rem] min-w-0 bg-transparent font-data text-xs text-(--text-primary) placeholder:text-(--text-tertiary) focus:outline-none"
+				className="w-[6.5rem] min-w-0 bg-transparent font-data text-xs text-(--text-primary) focus:outline-none"
 			/>
 		</div>
 	);

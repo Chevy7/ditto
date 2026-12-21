@@ -498,6 +498,7 @@ export function BlindReplayWorkspace({
 
 						{!stepView.is_locked ? (
 							<Button
+								key="lock"
 								type="button"
 								size="sm"
 								data-testid="blind-replay-lock-btn"
@@ -516,6 +517,7 @@ export function BlindReplayWorkspace({
 							</Button>
 						) : (
 							<Button
+								key="retry"
 								type="button"
 								size="sm"
 								variant="outline"

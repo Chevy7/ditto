@@ -31,7 +31,8 @@ test.describe.serial("Stage N4 SOTA Quant Workbench: CNE6-Lite/Ridge, Risk 120d 
 		await page.getByLabel("评估截止日").fill(EVAL_END);
 		await page.getByLabel(/Polars 跨表 DSL 表达式/u).fill("ts_pct_change(eq.close, 5)");
 
-		// Select CNE6-Lite 6-style + SW L1 industry neutralization
+		// Select CNE6-Lite 6-style + SW L1 industry neutralization (inside V15 collapsed mask/preprocess popover)
+		await page.getByTestId("factor-mask-preprocess-trigger").click();
 		const cne6Btn = page.getByTestId("factor-neutralization-cne6_lite");
 		await expect(cne6Btn).toContainText("CNE6-Lite");
 		await cne6Btn.click();
@@ -102,7 +103,8 @@ test.describe.serial("Stage N4 SOTA Quant Workbench: CNE6-Lite/Ridge, Risk 120d 
 		await expect(page.getByTestId("risk-liquidity-by-industry")).toContainText("银行");
 		await expect(page.getByTestId("risk-liquidity-holdings")).toContainText("600101.SH");
 
-		// Custom Scenario Covariance VaR & Stress: strictly "未重算" before click -> click recompute -> exact 95% VaR & 3-tier macro stress shocks!
+		// Custom Scenario Covariance VaR & Stress: expand V15 advanced panel -> strictly "未重算" before click -> click recompute
+		await page.getByTestId("risk-advanced-recompute-toggle").click();
 		const recomputePanel = page.getByTestId("risk-scenario-recompute-panel");
 		await expect(recomputePanel).toContainText("VaR：未重算");
 		await expect(recomputePanel).toContainText("压力测试：未重算");
@@ -343,7 +345,8 @@ test.describe.serial("Stage N4 SOTA Quant Workbench: CNE6-Lite/Ridge, Risk 120d 
 		await expect(decomp).toContainText("成交价差");
 		await expect(decomp).toContainText("停牌 / 涨跌停漏单");
 
-		// 3. Structured Markdown Periodic Review Report Preview Modal & .md Download
+		// 3. Structured Markdown Periodic Review Report Preview Modal & .md Download (via consolidated V15 Export Menu)
+		await page.getByTestId("review-export-menu-trigger").click();
 		await page.getByTestId("review-export-report-markdown").click();
 		const mdModal = page.getByTestId("review-markdown-report-modal");
 		await expect(mdModal).toBeVisible();

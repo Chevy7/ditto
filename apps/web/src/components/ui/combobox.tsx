@@ -62,7 +62,7 @@ export function Combobox<T extends string = string>({
 					aria-label={ariaLabel}
 					data-testid={testId}
 					placeholder={placeholder}
-					className="min-w-0 flex-1 bg-transparent text-xs text-(--text-primary) placeholder:text-(--text-tertiary) focus:outline-none"
+					className="min-w-0 flex-1 bg-transparent text-xs text-(--text-primary) focus:outline-none"
 				/>
 				<BaseCombobox.Trigger
 					aria-label={`展开 ${ariaLabel}`}

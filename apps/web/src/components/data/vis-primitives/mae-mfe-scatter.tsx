@@ -103,7 +103,6 @@ export function MaeMfeScatterPlot({
 			</div>
 			<svg
 				viewBox={`0 0 ${VIEW_W} ${height}`}
-				role="img"
 				aria-label="T+0 5m MAE 与 MFE 盘中偏移散点图"
 				className="block w-full select-none"
 			>
@@ -130,43 +129,45 @@ export function MaeMfeScatterPlot({
 				/>
 
 				{/* Points */}
-				{points.map((pt, idx) => {
-					const cx = scales.xScale(Math.abs(pt.maePct));
-					const cy = scales.yScale(Math.max(0, pt.mfePct));
-					const isSelected = idx === activeIdx;
-					const fill =
-						pt.rMultiple > 0
-							? "var(--market-up-fg)"
-							: pt.rMultiple < 0
-								? "var(--market-down-fg)"
-								: "var(--text-tertiary)";
-					return (
-						<circle
-							key={pt.id}
-							cx={cx}
-							cy={cy}
-							r={isSelected ? 6 : 4.25}
-							tabIndex={isSelected ? 0 : -1}
-							role="option"
-							aria-selected={isSelected}
-							aria-label={`${pt.label} MAE ${Math.abs(pt.maePct).toFixed(2)}% MFE ${pt.mfePct.toFixed(2)}%`}
-							data-testid={`mae-mfe-point-${pt.id}`}
-							fill={fill}
-							fillOpacity={isSelected ? 1 : 0.78}
-							stroke={isSelected ? "var(--border-focus)" : "var(--surface-panel-base)"}
-							strokeWidth={isSelected ? 2 : 1}
-							onClick={() => selectIdx(idx)}
-							onFocus={() => selectIdx(idx)}
-							onKeyDown={(event) => {
-								const next = resolveRovingChartIndex(idx, event.key, points.length);
-								if (next !== null) {
-									event.preventDefault();
-									selectIdx(next);
-								}
-							}}
-						/>
-					);
-				})}
+				<g role="listbox" aria-label="MAE/MFE 交易散点列表">
+					{points.map((pt, idx) => {
+						const cx = scales.xScale(Math.abs(pt.maePct));
+						const cy = scales.yScale(Math.max(0, pt.mfePct));
+						const isSelected = idx === activeIdx;
+						const fill =
+							pt.rMultiple > 0
+								? "var(--market-up-fg)"
+								: pt.rMultiple < 0
+									? "var(--market-down-fg)"
+									: "var(--text-tertiary)";
+						return (
+							<circle
+								key={pt.id}
+								cx={cx}
+								cy={cy}
+								r={isSelected ? 6 : 4.25}
+								tabIndex={isSelected ? 0 : -1}
+								role="option"
+								aria-selected={isSelected}
+								aria-label={`${pt.label} MAE ${Math.abs(pt.maePct).toFixed(2)}% MFE ${pt.mfePct.toFixed(2)}%`}
+								data-testid={`mae-mfe-point-${pt.id}`}
+								fill={fill}
+								fillOpacity={isSelected ? 1 : 0.78}
+								stroke={isSelected ? "var(--border-focus)" : "var(--surface-panel-base)"}
+								strokeWidth={isSelected ? 2 : 1}
+								onClick={() => selectIdx(idx)}
+								onFocus={() => selectIdx(idx)}
+								onKeyDown={(event) => {
+									const next = resolveRovingChartIndex(idx, event.key, points.length);
+									if (next !== null) {
+										event.preventDefault();
+										selectIdx(next);
+									}
+								}}
+							/>
+						);
+					})}
+				</g>
 
 				{/* Axis labels */}
 				<text x={PAD_L + plotW / 2} y={height - 6} textAnchor="middle" fontSize="12" fill="var(--text-tertiary)">

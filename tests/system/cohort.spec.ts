@@ -94,7 +94,7 @@ test.describe
 			await page.goto("/");
 			await expect(page.locator("#root")).not.toBeEmpty();
 			await expect(page.getByTestId("today-canvas")).toBeVisible();
-			await expect(page.getByText("今日工作台")).toBeVisible();
+			await expect(page.getByRole("heading", { name: "今日驾驶舱" })).toBeVisible();
 			await expectNoSeriousAccessibilityViolations(page);
 			expect(browserErrors).toEqual([]);
 		});

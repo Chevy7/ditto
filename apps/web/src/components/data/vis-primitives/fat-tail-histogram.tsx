@@ -89,7 +89,6 @@ export function FatTailHistogram({
 			</div>
 			<svg
 				viewBox={`0 0 ${VIEW_W} ${height}`}
-				role="img"
 				aria-label="120日肥尾收益分布与VaR/CVaR直方图"
 				className="block w-full select-none"
 			>
@@ -116,44 +115,46 @@ export function FatTailHistogram({
 				)}
 
 				{/* Histogram bars (each rect is its own hit target & roving focus stop) */}
-				{bins.map((bucket, idx) => {
-					const x0 = layout.xScale(bucket.x0);
-					const x1 = layout.xScale(bucket.x1);
-					const barW = Math.max(2, x1 - x0 - 1.5);
-					const barTop = layout.yScale(bucket.count);
-					const barH = Math.max(bucket.count > 0 ? 2 : 0, PAD_T + plotH - barTop);
-					const inLeftTail = var95 !== null && bucket.midpoint <= var95;
-					const isFocused = idx === clampedIdx;
-					return (
-						<rect
-							key={`${bucket.x0.toFixed(6)}-${bucket.x1.toFixed(6)}`}
-							x={x0 + 0.75}
-							y={barTop}
-							width={barW}
-							height={barH}
-							rx="1"
-							tabIndex={isFocused ? 0 : -1}
-							role="option"
-							aria-selected={isFocused}
-							aria-label={`收益区间 ${(bucket.x0 * 100).toFixed(2)}% 至 ${(bucket.x1 * 100).toFixed(2)}%，共 ${bucket.count} 天`}
-							data-testid={`fat-tail-bin-${idx}`}
-							data-tail={inLeftTail ? "left" : "body"}
-							fill={inLeftTail ? "var(--status-warn-fg)" : "var(--brand-accent)"}
-							fillOpacity={isFocused ? 0.95 : inLeftTail ? 0.75 : 0.55}
-							stroke={isFocused ? "var(--border-focus)" : "none"}
-							strokeWidth={isFocused ? 1.5 : 0}
-							onClick={() => setActiveBinIdx(idx)}
-							onFocus={() => setActiveBinIdx(idx)}
-							onKeyDown={(event) => {
-								const next = resolveRovingChartIndex(idx, event.key, bins.length);
-								if (next !== null) {
-									event.preventDefault();
-									setActiveBinIdx(next);
-								}
-							}}
-						/>
-					);
-				})}
+				<g role="listbox" aria-label="肥尾收益分布区间列表">
+					{bins.map((bucket, idx) => {
+						const x0 = layout.xScale(bucket.x0);
+						const x1 = layout.xScale(bucket.x1);
+						const barW = Math.max(2, x1 - x0 - 1.5);
+						const barTop = layout.yScale(bucket.count);
+						const barH = Math.max(bucket.count > 0 ? 2 : 0, PAD_T + plotH - barTop);
+						const inLeftTail = var95 !== null && bucket.midpoint <= var95;
+						const isFocused = idx === clampedIdx;
+						return (
+							<rect
+								key={`${bucket.x0.toFixed(6)}-${bucket.x1.toFixed(6)}`}
+								x={x0 + 0.75}
+								y={barTop}
+								width={barW}
+								height={barH}
+								rx="1"
+								tabIndex={isFocused ? 0 : -1}
+								role="option"
+								aria-selected={isFocused}
+								aria-label={`收益区间 ${(bucket.x0 * 100).toFixed(2)}% 至 ${(bucket.x1 * 100).toFixed(2)}%，共 ${bucket.count} 天`}
+								data-testid={`fat-tail-bin-${idx}`}
+								data-tail={inLeftTail ? "left" : "body"}
+								fill={inLeftTail ? "var(--status-warn-fg)" : "var(--brand-accent)"}
+								fillOpacity={isFocused ? 0.95 : inLeftTail ? 0.75 : 0.55}
+								stroke={isFocused ? "var(--border-focus)" : "none"}
+								strokeWidth={isFocused ? 1.5 : 0}
+								onClick={() => setActiveBinIdx(idx)}
+								onFocus={() => setActiveBinIdx(idx)}
+								onKeyDown={(event) => {
+									const next = resolveRovingChartIndex(idx, event.key, bins.length);
+									if (next !== null) {
+										event.preventDefault();
+										setActiveBinIdx(next);
+									}
+								}}
+							/>
+						);
+					})}
+				</g>
 
 				{/* 95% VaR rule */}
 				{var95X !== null && (

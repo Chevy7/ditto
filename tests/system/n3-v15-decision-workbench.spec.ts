@@ -117,14 +117,15 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 		await expect(execPanel).toBeVisible();
 		await expect(execPanel).toContainText("当前剩余 700 股");
 
-		// 3 layout presets (62/38 -> 48/52 -> 59/41 -> 62/38)
+		// 3 V15 semantic task modes (verify -> browse -> batch -> verify)
 		const layoutSplit = page.getByTestId("signals-layout-split");
-		await expect(layoutSplit).toHaveAttribute("data-signals-layout", "62/38");
-		await page.getByTestId("signals-layout-preset-48/52").click();
-		await expect(layoutSplit).toHaveAttribute("data-signals-layout", "48/52");
-		await page.getByTestId("signals-layout-preset-59/41").click();
-		await expect(layoutSplit).toHaveAttribute("data-signals-layout", "59/41");
-		await page.getByTestId("signals-layout-preset-62/38").click();
+		await expect(layoutSplit).toHaveAttribute("data-signals-layout", "verify");
+		await page.getByTestId("signals-mode-browse").click();
+		await expect(layoutSplit).toHaveAttribute("data-signals-layout", "browse");
+		await page.getByTestId("signals-mode-batch").click();
+		await expect(layoutSplit).toHaveAttribute("data-signals-layout", "batch");
+		await page.getByTestId("signals-mode-verify").click();
+		await expect(layoutSplit).toHaveAttribute("data-signals-layout", "verify");
 
 		// Draft 300 shares first -> confirm -> verify confirmation isolation & Batch leave-one-out on remaining 400 ONLY!
 		await execPanel.getByLabel("本笔成交股数").fill("300");
@@ -614,8 +615,8 @@ test.describe.serial("Stage N3 V15 Decision Workbench: 17-Route Dual-Theme Axe, 
 			`${webOrigin}/portfolio/review?account_id=manual-n3-primary&account_kind=manual&start_date=2026-06-01&end_date=2026-06-05`,
 			{ waitUntil: "networkidle" },
 		);
-		await page.getByLabel("绑定对照 Paper 账户").selectOption("paper-n3-review");
-		await page.getByLabel("绑定对照 Model 策略").selectOption("strat-n3-alpha");
+		await page.getByLabel("对照 Paper 账户", { exact: true }).selectOption("paper-n3-review");
+		await page.getByLabel("对照 Model 策略", { exact: true }).selectOption("strat-n3-alpha");
 		const wfSlider = page.getByTestId("execution-alpha-waterfall-kbd-track");
 		await expect(wfSlider).toBeVisible();
 		await wfSlider.focus();

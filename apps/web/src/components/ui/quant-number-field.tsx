@@ -81,7 +81,7 @@ export function QuantNumberField({
 				data-slot="quant-number-field"
 				data-breach={breach ? "true" : undefined}
 				className={cn(
-					"inline-flex h-7 items-center overflow-hidden rounded-(--radius-3) border bg-(--surface-panel-base) transition-colors",
+					"inline-flex h-7 items-center overflow-hidden rounded-(--radius-3) border bg-(--surface-panel-base) transition-[border-color]",
 					breach
 						? "border-(--status-warn-fg) bg-(--status-warn-bg)"
 						: "border-(--border-default) focus-within:border-(--border-focus)",

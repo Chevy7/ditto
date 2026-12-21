@@ -32,17 +32,17 @@ const HEATMAP_STEP_CLASSES: Readonly<
 	p3: {
 		cell: "bg-(--hm-p3) border-(--hm-p3) text-(--hm-p3-fg)",
 		fg: "text-(--hm-p3-fg)",
-		mutedFg: "text-(--hm-p3-fg)/80",
+		mutedFg: "text-(--hm-p3-fg)",
 	},
 	p2: {
 		cell: "bg-(--hm-p2) border-(--hm-p2) text-(--hm-p2-fg)",
 		fg: "text-(--hm-p2-fg)",
-		mutedFg: "text-(--hm-p2-fg)/80",
+		mutedFg: "text-(--hm-p2-fg)",
 	},
 	p1: {
 		cell: "bg-(--hm-p1) border-(--market-up-fg)/25 text-(--hm-p1-fg)",
 		fg: "text-(--hm-p1-fg)",
-		mutedFg: "text-(--hm-p1-fg)/80",
+		mutedFg: "text-(--hm-p1-fg)",
 	},
 	"0": {
 		cell: "bg-(--hm-0) border-(--border-subtle) text-(--hm-0-fg)",
@@ -52,17 +52,17 @@ const HEATMAP_STEP_CLASSES: Readonly<
 	n1: {
 		cell: "bg-(--hm-n1) border-(--market-down-fg)/25 text-(--hm-n1-fg)",
 		fg: "text-(--hm-n1-fg)",
-		mutedFg: "text-(--hm-n1-fg)/80",
+		mutedFg: "text-(--hm-n1-fg)",
 	},
 	n2: {
 		cell: "bg-(--hm-n2) border-(--hm-n2) text-(--hm-n2-fg)",
 		fg: "text-(--hm-n2-fg)",
-		mutedFg: "text-(--hm-n2-fg)/80",
+		mutedFg: "text-(--hm-n2-fg)",
 	},
 	n3: {
 		cell: "bg-(--hm-n3) border-(--hm-n3) text-(--hm-n3-fg)",
 		fg: "text-(--hm-n3-fg)",
-		mutedFg: "text-(--hm-n3-fg)/80",
+		mutedFg: "text-(--hm-n3-fg)",
 	},
 };
 
@@ -341,7 +341,7 @@ export function MonthlyPnlCalendarHeatmap({
 											{cell && cell.disciplineViolationCount > 0 && (
 												<span
 													title={`违纪标记 ${cell.disciplineViolationCount} 个`}
-													className="rounded-xs bg-(--risk-critical-bg) px-1 font-data text-xs text-(--risk-critical-fg)"
+													className="rounded-xs bg-(--surface-panel-base) px-1 font-data text-xs font-medium text-(--risk-critical-fg)"
 												>
 													!{cell.disciplineViolationCount}
 												</span>

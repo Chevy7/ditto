@@ -298,8 +298,8 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await expect(page.getByTestId("execution-alpha-waterfall")).toHaveCount(0);
 
 		// Bind Paper + Model comparators inline -> 8-step closed Execution Alpha Waterfall renders
-		await page.getByLabel("绑定对照 Paper 账户").selectOption("paper-review");
-		await page.getByLabel("绑定对照 Model 策略").selectOption("strat-v3-live");
+		await page.getByLabel("对照 Paper 账户", { exact: true }).selectOption("paper-review");
+		await page.getByLabel("对照 Model 策略", { exact: true }).selectOption("strat-v3-live");
 		const waterfall = page.getByTestId("execution-alpha-waterfall");
 		await expect(waterfall).toBeVisible();
 		await expect(page.getByTestId("execution-alpha-waterfall-reconcile")).toBeVisible();
@@ -334,7 +334,8 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await expect(brinson).toBeVisible();
 		await expect(page.getByTestId("brinson-attribution-chart-identity")).toBeVisible();
 
-		// PA/ICT/Wyckoff 1R Tag Expectancy Matrix renders exact seeded tags & R metrics
+		// PA/ICT/Wyckoff 1R Tag Expectancy Matrix lives in the V15 Discipline Tags tab
+		await page.getByTestId("review-tab-tags").click();
 		const tagSection = page.getByRole("region", { name: "PA/ICT/威科夫标签 1R 期望矩阵" });
 		await expect(tagSection).toBeVisible();
 		const tagTable = tagSection.getByRole("table", { name: "标签胜率与 1R 期望矩阵" });
@@ -342,13 +343,13 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await expect(tagTable).toContainText("违纪_追高");
 		await expect(tagTable).toContainText("R");
 
-		// Monthly PnL & Discipline Calendar Heatmap day click
+		// Switch back to Attribution tab for Monthly PnL & Discipline Calendar Heatmap, Next-Day Plans & Trade Replay Drawer
+		await page.getByTestId("review-tab-attribution").click();
 		const calendar = page.getByTestId("monthly-pnl-calendar");
 		await expect(calendar).toBeVisible();
 		await page.getByTestId("monthly-pnl-calendar-day-2026-06-03").click();
 		await expect(page.getByTestId("review-calendar-day-detail")).toBeVisible();
 
-		// Deviation-first Next-Day Plans: confirmed_deviation sorted before waiting_as_planned & displays real security name/code (no bare #100002)
 		const planSection = page.getByTestId("review-plan-deviations");
 		await expect(planSection).toBeVisible();
 		const planItems = planSection.locator("[data-testid^='review-plan-']");
@@ -391,7 +392,8 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		await drawer.getByRole("button", { name: "关闭回放" }).click();
 		await expect(drawer).toHaveCount(0);
 
-		// Exports: Markdown, CSV (both carrying PIT metadata header), and PNG
+		// Exports: Markdown, CSV (both carrying PIT metadata header), and PNG via consolidated V15 Export Menu
+		await page.getByTestId("review-export-menu-trigger").click();
 		const [mdDownload] = await Promise.all([
 			page.waitForEvent("download"),
 			page.getByTestId("review-export-md").click(),
@@ -402,6 +404,7 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		expect(mdContent).toContain("240,000");
 		expect(mdContent).toContain("248,000");
 
+		await page.getByTestId("review-export-menu-trigger").click();
 		const [csvDownload] = await Promise.all([
 			page.waitForEvent("download"),
 			page.getByTestId("review-export-csv").click(),
@@ -411,6 +414,7 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		const csvContent = await readFile(csvPath!, "utf8");
 		expect(csvContent).toContain("# PIT_ACCOUNT=manual-review,PERIOD=2026-06-01..2026-06-05");
 
+		await page.getByTestId("review-export-menu-trigger").click();
 		const [pngDownload] = await Promise.all([
 			page.waitForEvent("download"),
 			page.getByTestId("review-export-png").click(),
@@ -541,6 +545,7 @@ test.describe.serial("Phase 3 closed-loop journey: Screener v2 -> Strategy v3 ->
 		expect(populatedBucket).toBeDefined();
 		expect(populatedBucket?.expectancy_r).not.toBeNull();
 
+		await page.getByTestId("review-tab-tca").click();
 		const tcaCard = page.getByTestId("intraday-tca-card");
 		await expect(tcaCard).toBeVisible();
 		await expect(tcaCard).toContainText("5/5");

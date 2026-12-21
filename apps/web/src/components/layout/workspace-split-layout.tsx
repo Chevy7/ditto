@@ -26,6 +26,8 @@ export interface WorkspaceSplitLayoutProps {
 	readonly leftHint?: string;
 	readonly centerHint?: string;
 	readonly rightHint?: string;
+	/** On `< 900px` viewports, stack the right rail above the left canvas instead of squeezing side-by-side. */
+	readonly stackRightFirstOnNarrow?: boolean;
 	readonly className?: string;
 	readonly leftClassName?: string;
 	readonly rightClassName?: string;
@@ -33,23 +35,24 @@ export interface WorkspaceSplitLayoutProps {
 }
 
 const WIDE_THREE_COL_QUERY = "(min-width: 1800px)";
+const NARROW_STACK_QUERY = "(max-width: 899px)";
 
-function useIsWideViewport(): boolean {
-	const [isWide, setIsWide] = useState(() => {
+function useMediaQueryMatch(query: string): boolean {
+	const [matches, setMatches] = useState(() => {
 		if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
-		return window.matchMedia(WIDE_THREE_COL_QUERY).matches;
+		return window.matchMedia(query).matches;
 	});
 
 	useEffect(() => {
 		if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-		const mq = window.matchMedia(WIDE_THREE_COL_QUERY);
-		const update = () => setIsWide(mq.matches);
+		const mq = window.matchMedia(query);
+		const update = () => setMatches(mq.matches);
 		update();
 		mq.addEventListener("change", update);
 		return () => mq.removeEventListener("change", update);
-	}, []);
+	}, [query]);
 
-	return isWide;
+	return matches;
 }
 
 /**
@@ -73,12 +76,15 @@ export function WorkspaceSplitLayout({
 	leftHint,
 	centerHint,
 	rightHint,
+	stackRightFirstOnNarrow = false,
 	className,
 	leftClassName,
 	rightClassName,
 	testId,
 }: WorkspaceSplitLayoutProps) {
-	const isWide = useIsWideViewport();
+	const isWide = useMediaQueryMatch(WIDE_THREE_COL_QUERY);
+	const isNarrow = useMediaQueryMatch(NARROW_STACK_QUERY);
+	const stackNarrow = stackRightFirstOnNarrow && isNarrow && !quickChartOpen;
 	const [focusedPane, setFocusedPane] = useState<WorkspaceSplitPaneId | null>(null);
 
 	useEffect(() => {
@@ -96,7 +102,7 @@ export function WorkspaceSplitLayout({
 	const hasRightColumn = Boolean(right) || showQuickChart;
 
 	const gridStyle: CSSProperties | undefined = (() => {
-		if (!hasRightColumn) return { gridTemplateColumns: "minmax(0, 1fr)" };
+		if (!hasRightColumn || stackNarrow) return { gridTemplateColumns: "minmax(0, 1fr)" };
 		if (useThreeCol) {
 			return { gridTemplateColumns: "minmax(0, 42fr) minmax(0, 36fr) minmax(0, 22fr)" };
 		}
@@ -121,14 +127,15 @@ export function WorkspaceSplitLayout({
 		>
 			{header && <div className="shrink-0 border-b border-(--border-subtle) bg-(--surface-panel-base)">{header}</div>}
 
-			<div style={gridStyle} className="grid min-h-0 flex-1 overflow-hidden">
+			<div style={gridStyle} className={cn("grid min-h-0 flex-1", stackNarrow ? "overflow-y-auto" : "overflow-hidden")}>
 				{/* Left primary working surface */}
 				<div
 					data-slot="split-pane-left"
 					data-pane-focused={focusedPane === "left" ? "true" : undefined}
 					onFocusCapture={() => handleFocusPane("left")}
 					className={cn(
-						"relative flex min-h-0 min-w-0 flex-col overflow-y-auto border-t bg-(--surface-panel-base)",
+						"relative flex min-h-0 min-w-0 flex-col border-t bg-(--surface-panel-base)",
+						stackNarrow ? "order-2" : "overflow-y-auto",
 						focusedPane === "left" ? "border-t-(--brand-accent)" : "border-t-transparent",
 						leftClassName,
 					)}
@@ -158,7 +165,10 @@ export function WorkspaceSplitLayout({
 						data-pane-focused={focusedPane === "right" ? "true" : undefined}
 						onFocusCapture={() => handleFocusPane("right")}
 						className={cn(
-							"relative flex min-h-0 min-w-0 flex-col overflow-y-auto border-t border-l border-l-(--border-subtle) bg-(--surface-canvas)",
+							"relative flex min-h-0 min-w-0 flex-col border-t bg-(--surface-canvas)",
+							stackNarrow
+								? "order-1 border-b border-b-(--border-subtle)"
+								: "overflow-y-auto border-l border-l-(--border-subtle)",
 							focusedPane === "right" ? "border-t-(--brand-accent)" : "border-t-transparent",
 							rightClassName,
 						)}

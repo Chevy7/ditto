@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useMemo } from "react";
+import { type KeyboardEvent, useMemo } from "react";
 import { DittoIcon } from "@/components/ui/ditto-icon";
 import type { ResearchStudyDraftResponse } from "@/entities/query-clock";
 import { useNavigationTrailStore } from "@/features/navigation";
@@ -275,69 +275,63 @@ export function TodayContinueRail({
 					</Link>
 				</div>
 				{watchlistAlerts.length > 0 ? (
-					<div role="listbox" aria-label="近期持仓告警" className="space-y-1.5">
+					<ul aria-label="近期持仓告警" className="space-y-1.5">
 						{watchlistAlerts.slice(0, 5).map((alert) => (
-							<div
-								key={alert.instrument_id}
-								role="option"
-								aria-selected={false}
-								data-testid={`today-alert-row-${alert.instrument_id}`}
-								tabIndex={0}
-								onClick={() => onFocusInstrument?.(alert.instrument_id)}
-								onKeyDown={(event) => {
-									if (event.key === " " || event.code === "Space") {
-										event.preventDefault();
-										onToggleQuickChart?.(
-											{
-												instrumentId: alert.instrument_id,
-												ticker: alert.ticker,
-												name: alert.name,
-												observeDate: alert.trade_date ?? asOfDate ?? null,
-											},
-											event.currentTarget,
+							<li key={alert.instrument_id}>
+								<Link
+									to="/instruments/$id"
+									params={{ id: String(alert.instrument_id) }}
+									search={{
+										tab: "chart",
+										...(alert.trade_date ? { observeDate: alert.trade_date } : {}),
+									}}
+									data-testid={`today-alert-row-${alert.instrument_id}`}
+									data-trail-selection-key={`today-instrument-${alert.instrument_id}`}
+									onClick={() => {
+										onFocusInstrument?.(alert.instrument_id);
+										pushTodayTrail(
+											String(alert.instrument_id),
+											`[data-trail-selection-key="today-instrument-${alert.instrument_id}"]`,
 										);
-									}
-								}}
-								className="flex items-start justify-between gap-2 rounded-(--radius-2) px-1 py-0.5 hover:bg-(--interaction-hover-subtle-bg) focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-(--brand-accent)"
-							>
-								<div className="min-w-0 space-y-0.5">
-									<Link
-										to="/instruments/$id"
-										params={{ id: String(alert.instrument_id) }}
-										search={{
-											tab: "chart",
-											...(alert.trade_date ? { observeDate: alert.trade_date } : {}),
-										}}
-										data-trail-selection-key={`today-instrument-${alert.instrument_id}`}
-										onClick={() =>
-											pushTodayTrail(
-												String(alert.instrument_id),
-												`[data-trail-selection-key="today-instrument-${alert.instrument_id}"]`,
-											)
+									}}
+									onKeyDown={(event: KeyboardEvent<HTMLAnchorElement>) => {
+										if (event.key === " " || event.code === "Space") {
+											event.preventDefault();
+											onToggleQuickChart?.(
+												{
+													instrumentId: alert.instrument_id,
+													ticker: alert.ticker,
+													name: alert.name,
+													observeDate: alert.trade_date ?? asOfDate ?? null,
+												},
+												event.currentTarget,
+											);
 										}
-										className="block truncate font-medium text-(--text-primary) hover:text-(--text-link)"
-									>
-										{alert.name}
-									</Link>
-									{(alert.alert_flags ?? []).length > 0 && (
-										<div className="flex flex-wrap gap-1">
-											{(alert.alert_flags ?? []).map((flag) => (
-												<span
-													key={flag}
-													className="rounded-(--radius-2) bg-(--status-warn-bg) px-1 py-0.25 text-xs text-(--status-warn-fg)"
-												>
-													{formatAlertFlagLabel(flag)}
-												</span>
-											))}
-										</div>
-									)}
-								</div>
-								<span className="shrink-0 font-tabular text-(--text-tertiary)">
-									{alert.trade_date?.slice(5) ?? "今日"}
-								</span>
-							</div>
+									}}
+									className="flex items-start justify-between gap-2 rounded-(--radius-2) px-1 py-0.5 hover:bg-(--interaction-hover-subtle-bg) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+								>
+									<span className="min-w-0 space-y-0.5">
+										<span className="block truncate font-medium text-(--text-primary)">{alert.name}</span>
+										{(alert.alert_flags ?? []).length > 0 && (
+											<span className="flex flex-wrap gap-1">
+												{(alert.alert_flags ?? []).map((flag) => (
+													<span
+														key={flag}
+														className="rounded-(--radius-2) bg-(--status-warn-bg) px-1 py-0.25 text-xs text-(--status-warn-fg)"
+													>
+														{formatAlertFlagLabel(flag)}
+													</span>
+												))}
+											</span>
+										)}
+									</span>
+									<span className="shrink-0 font-tabular text-(--text-tertiary)">
+										{alert.trade_date?.slice(5) ?? "今日"}
+									</span>
+								</Link>
+							</li>
 						))}
-					</div>
+					</ul>
 				) : (
 					<p className="text-(--text-tertiary)">当前自选标的在此时点无越线或排雷告警。</p>
 				)}
