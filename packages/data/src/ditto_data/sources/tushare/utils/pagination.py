@@ -106,6 +106,10 @@ _DOCUMENTED_PAGE_SIZES: dict[str, int] = {
     "disclosure_date": 5000,  # doc_id=162，财报预约披露日
     "cn_schedule": 2000,  # 官方宏观发布日程
     "cn_gdp": 2000,  # 中国季度 GDP
+    # local-220: 官方专页单次上限补齐，避免落回默认 2000 加剧无序翻页重拉
+    "stk_holdernumber": 3000,  # doc_id=166，股东人数单次最大 3000 行
+    "stk_holdertrade": 3000,  # doc_id=175，股东增减持单次最大 3000 行
+    "repurchase": 2000,  # doc_id=124，股票回购单次最大 2000 行
 }
 
 _DEFAULT_PAGE_SIZE = 2000

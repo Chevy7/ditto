@@ -40,7 +40,13 @@ def _resolve_cli_credentials(
     *,
     data_root: Path | None = None,
     state_root: Path | None = None,
+    rate_limit_profile: str | None = None,
 ) -> LakeCliCredentials:
+    effective_profile = (
+        rate_limit_profile
+        if rate_limit_profile is not None and rate_limit_profile.strip()
+        else os.getenv("TUSHARE_RATE_LIMIT_PROFILE", "")
+    ).strip() or None
     return LakeCliCredentials(
         tushare_token=resolve_runtime_secret(
             "TUSHARE_TOKEN",
@@ -52,6 +58,7 @@ def _resolve_cli_credentials(
         fred_api_key=resolve_runtime_secret("FRED_API_KEY", "fred", "api_key"),
         http_base_url=os.getenv("TUSHARE_HTTP_BASE_URL") or None,
         fuyao_api_key=resolve_runtime_secret("FUYAO_API_KEY", "fuyao", "api_key"),
+        rate_limit_profile=effective_profile,
     )
 
 
@@ -213,6 +220,15 @@ def wave_cmd(
     state_root: Path = typer.Option(
         ..., "--state-root", help="Explicit absolute state root"
     ),
+    rate_limit_profile: str | None = typer.Option(
+        None,
+        "--rate-limit-profile",
+        help=(
+            "Tushare rate limit profile "
+            "(free | paid | conservative | official_120 | official_15000; "
+            "overrides TUSHARE_RATE_LIMIT_PROFILE)"
+        ),
+    ),
 ) -> None:
     """Run one decoupled Data Layer v2 ingestion wave."""
     valid_waves = ("wave4", "wave1", "wave2", "wave3", "weekly", "monthly")
@@ -224,7 +240,11 @@ def wave_cmd(
     _, _, _, scheduler = build_cli_services(
         data_root=d_root,
         state_root=s_root,
-        credentials=_resolve_cli_credentials(data_root=d_root, state_root=s_root),
+        credentials=_resolve_cli_credentials(
+            data_root=d_root,
+            state_root=s_root,
+            rate_limit_profile=rate_limit_profile,
+        ),
         workstation_sqlite_path=storage_env.workstation_sqlite_path,
         enabled_dbs=storage_env.enabled_dbs,
     )
@@ -274,6 +294,15 @@ def bootstrap_cmd(
         "--dry-run",
         help="Validate roots, initialize SQLite state, and run doctor (no fetch)",
     ),
+    rate_limit_profile: str | None = typer.Option(
+        None,
+        "--rate-limit-profile",
+        help=(
+            "Tushare rate limit profile "
+            "(free | paid | conservative | official_120 | official_15000; "
+            "overrides TUSHARE_RATE_LIMIT_PROFILE)"
+        ),
+    ),
 ) -> None:
     """Initialize explicit Data Layer v2 roots and run resumable bootstrap + doctor."""
     if end_year < start_year:
@@ -321,7 +350,11 @@ def bootstrap_cmd(
             state_root=s_root,
             start_year=start_year,
             end_year=end_year,
-            credentials=_resolve_cli_credentials(data_root=d_root, state_root=s_root),
+            credentials=_resolve_cli_credentials(
+                data_root=d_root,
+                state_root=s_root,
+                rate_limit_profile=rate_limit_profile,
+            ),
             workstation_sqlite_path=storage_env.workstation_sqlite_path,
         )
     except AppProcessError as exc:

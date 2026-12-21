@@ -134,9 +134,12 @@ def fetch_corp_equity_pledge_weekly_dates(
     ).unique(subset=["instrument_id", "trade_date"], keep="last")
 
 
+_SHARE_FLOAT_SINGLE_PAGE_LIMIT: Final[int] = 6000
 _SHARE_FLOAT_BISECT_THRESHOLD: Final[int] = 5500
 
 _SHARE_FLOAT_SINGLE_DAY_ALERT_ROWS: Final[int] = 8800
+
+_REPURCHASE_MAX_WINDOW_DAYS: Final[int] = 90
 
 _SHARE_FLOAT_FIELDS: Final[str] = (
     "ts_code,ann_date,float_date,float_share,float_ratio,holder_name,share_type"
@@ -150,12 +153,22 @@ def _fetch_share_float_window_bisect(
     win_end: date,
     catalog_store: LakeCatalogStore | None = None,
 ) -> pl.DataFrame:
-    """Fetch ``share_float`` range with recursive bisection on >= 5500-row cap."""
+    """
+    Fetch ``share_float`` range with recursive bisection on >= 5500-row cap.
+
+    Multi-day windows pass explicit single-page ``limit=6000`` to bypass
+    Tushare's broken multi-day offset pagination (``local-220``); single-day
+    windows keep full pagination so mega unlock days (>6000 rows) never truncate.
+    """
+    extra_query: dict[str, int] = (
+        {"limit": _SHARE_FLOAT_SINGLE_PAGE_LIMIT} if win_start < win_end else {}
+    )
     part = worker.query(
         api_name="share_float",
         fields=_SHARE_FLOAT_FIELDS,
         start_date=win_start.strftime("%Y%m%d"),
         end_date=win_end.strftime("%Y%m%d"),
+        **extra_query,
     )
     if win_start < win_end and part.height >= _SHARE_FLOAT_BISECT_THRESHOLD:
         mid = win_start + timedelta(days=(win_end - win_start).days // 2)
@@ -394,7 +407,7 @@ def fetch_smart_repurchase_range(
         "ts_code,ann_date,end_date,exp_date,proc,vol,amount,high_limit,low_limit",
         start_date=start_date,
         end_date=end_date,
-        propagate_permission=True,
+        max_window_days=_REPURCHASE_MAX_WINDOW_DAYS,
     )
     if raw.is_empty():
         return empty_lake_frame("corp_repurchase_events")

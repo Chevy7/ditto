@@ -151,18 +151,21 @@ class SmartMoneyTushareAdapter(BaseTushareAdapter):
         start_date: str | None = None,
         end_date: str | None = None,
         ts_code: str | None = None,
+        limit: int | None = None,
     ) -> pl.DataFrame:
         """Fetch shareholder count disclosures (``stk_holdernumber``)."""
         if self._is_skipped("holder_number", "stk_holdernumber"):
             logger.info("Skipping stk_holdernumber per optional_skip map")
             return pl.DataFrame(schema=_HOLDER_NUMBER_SCHEMA)
-        params: dict[str, str] = {}
+        params: dict[str, str | int] = {}
         if ts_code:
             params["ts_code"] = ts_code
         if start_date:
             params["start_date"] = _compact_date(start_date) or ""
         if end_date:
             params["end_date"] = _compact_date(end_date) or ""
+        if limit is not None:
+            params["limit"] = limit
 
         with tushare_fetch_error_handler("holder_number", "stk_holdernumber"):
             raw = self._client.query(
