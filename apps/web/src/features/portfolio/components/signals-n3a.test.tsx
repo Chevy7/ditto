@@ -251,13 +251,15 @@ describe("SignalsPage Stage N3A Multi-Fill, Batch What-If, 4dp 1R, Veto Preview 
 
 		expect(await screen.findByTestId("signal-plan-execution-panel")).toBeInTheDocument();
 
-		// 3 Signals layout presets (62/38, 48/52, 59/41)
+		// V15 3-Mode SegmentedControl (`浏览 | 核对 | 批量`, replacing opaque 62/38 48/52 59/41 ratios)
 		const layoutRoot = screen.getByTestId("signals-layout-split");
-		expect(layoutRoot).toHaveAttribute("data-signals-layout", "62/38");
-		await user.click(screen.getByTestId("signals-layout-preset-48/52"));
-		expect(layoutRoot).toHaveAttribute("data-signals-layout", "48/52");
-		await user.click(screen.getByTestId("signals-layout-preset-59/41"));
-		expect(layoutRoot).toHaveAttribute("data-signals-layout", "59/41");
+		expect(layoutRoot).toHaveAttribute("data-signals-layout", "verify");
+		await user.click(screen.getByTestId("signals-mode-browse"));
+		expect(layoutRoot).toHaveAttribute("data-signals-layout", "browse");
+		await user.click(screen.getByTestId("signals-mode-batch"));
+		expect(layoutRoot).toHaveAttribute("data-signals-layout", "batch");
+		await user.click(screen.getByTestId("signals-mode-verify"));
+		expect(layoutRoot).toHaveAttribute("data-signals-layout", "verify");
 
 		// Select ONLY EXIT_SIGNAL in batch (leaving BUY_SMIC_SIGNAL outside batch)
 		const exitBatchCb = screen.getByTestId("signal-batch-check-sig-exit-700");

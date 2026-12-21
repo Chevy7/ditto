@@ -236,24 +236,24 @@ export function RiskCorrelationLiquidityPanel({ correlationMatrix, liquidity }: 
 	}, [correlationMatrix]);
 
 	return (
-		<div className="grid gap-3">
+		<div className="divide-y divide-(--border-subtle)">
 			{/* 120d Pairwise Holdings Correlation Matrix */}
 			<section
 				aria-label="120 日持仓两两相关性矩阵"
 				data-testid="risk-correlation-matrix-section"
-				className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3 space-y-3"
+				className="space-y-3 px-4 py-3.5"
 			>
-				<div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-(--color-border-subtle) pb-2">
+				<div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-(--border-subtle) pb-2">
 					<div>
-						<h2 className="text-sm font-semibold text-(--color-foreground)">
-							{correlationMatrix?.window_days ?? 120} 日持仓两两收益相关性矩阵
+						<h2 className="ditto-sec-title text-(--text-primary)">
+							{correlationMatrix?.window_days ?? 120} 日持仓两两相关性矩阵
 						</h2>
-						<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
-							采用统计发散配色（深蓝为负 · 中性灰为 0 · 暖琥珀为正，不随红涨绿跌习惯翻转）识别隐性同向集中。
+						<p className="mt-0.5 text-xs text-(--text-tertiary)">
+							深蓝为负 · 中性灰为 0 · 暖琥珀为正，识别隐性同向集中。
 						</p>
 					</div>
 					{correlationMatrix && (
-						<span className="font-data text-xs text-(--color-foreground-secondary)">
+						<span className="font-tabular text-xs text-(--text-secondary)">
 							有效样本 {correlationMatrix.sample_days} / {correlationMatrix.window_days} 日 ·{" "}
 							{correlationMatrix.instrument_ids.length} 只持仓
 						</span>
@@ -261,11 +261,57 @@ export function RiskCorrelationLiquidityPanel({ correlationMatrix, liquidity }: 
 				</div>
 
 				{!correlationMatrix || correlationMatrix.instrument_ids.length < 2 ? (
-					<p className="py-3 text-xs text-(--color-foreground-secondary)">
+					<p className="py-2 text-xs text-(--text-secondary)">
 						当前持仓少于 2 只或有效收益重叠天数不足，暂无法构建 120 日持仓相关性矩阵。
 					</p>
 				) : (
-					<div className="grid gap-3 xl:grid-cols-[minmax(0,1.45fr)_minmax(260px,0.75fr)]">
+					<div className="space-y-3">
+						<aside
+							aria-label="最高相关性持仓对 Top-3"
+							data-testid="risk-correlation-top-pairs"
+							className="space-y-1.5 text-xs"
+						>
+							<h3 className="font-semibold text-(--text-primary)">相关性最高的三组 (120 日)</h3>
+							{correlationMatrix.top_pairs.length === 0 ? (
+								<p className="text-(--text-secondary)">暂无可配对的高相关持仓。</p>
+							) : (
+								<ul className="divide-y divide-(--border-subtle) border-y border-(--border-subtle)">
+									{correlationMatrix.top_pairs.slice(0, 3).map((pair, index) => {
+										const highRisk = pair.correlation >= 0.7;
+										return (
+											<li
+												key={`${pair.instrument_id_a}-${pair.instrument_id_b}`}
+												className="flex flex-wrap items-center justify-between gap-2 py-1.5"
+											>
+												<div className="min-w-0">
+													<span className="font-data font-medium text-(--text-primary)">
+														#{index + 1} {pair.symbol_a} × {pair.symbol_b}
+													</span>
+													<span className="ml-2 text-(--text-tertiary)">
+														{pair.name_a} / {pair.name_b}
+													</span>
+												</div>
+												<div className="flex items-center gap-2 font-tabular">
+													<span className="text-(--text-tertiary)">
+														重叠 {pair.overlap_days} 日{highRisk ? " · 高同向集中" : ""}
+													</span>
+													<span
+														className={`rounded-(--radius-2) px-1.5 py-0.5 font-semibold ${
+															highRisk
+																? "bg-(--risk-critical-bg) text-(--risk-critical-fg)"
+																: "bg-(--surface-panel-base) text-(--text-primary)"
+														}`}
+													>
+														r = {fmtCorr(pair.correlation)}
+													</span>
+												</div>
+											</li>
+										);
+									})}
+								</ul>
+							)}
+						</aside>
+
 						<StatHeatmapGrid
 							title="持仓日收益 Pearson 相关性热力图"
 							ariaLabel="120日持仓两两收益相关性矩阵"
@@ -275,55 +321,9 @@ export function RiskCorrelationLiquidityPanel({ correlationMatrix, liquidity }: 
 							cells={heatmapCells}
 							maxAbs={1}
 							formatValue={fmtCorr}
-							legendHint="统计发散配色（−1 深蓝 · 0 中性灰 · +1 暖琥珀 · 斜线为缺失）"
+							legendHint="−1 深蓝 · 0 中性灰 · +1 暖琥珀 · 斜线为缺失"
 							testId="risk-correlation-heatmap"
 						/>
-
-						<aside
-							aria-label="最高相关性持仓对 Top-3"
-							data-testid="risk-correlation-top-pairs"
-							className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-3 space-y-2 text-xs"
-						>
-							<h3 className="font-semibold text-(--color-foreground)">Top-3 最高相关性持仓对</h3>
-							{correlationMatrix.top_pairs.length === 0 ? (
-								<p className="text-(--color-foreground-secondary)">暂无可配对的高相关持仓。</p>
-							) : (
-								<ul className="space-y-2">
-									{correlationMatrix.top_pairs.slice(0, 3).map((pair, index) => {
-										const highRisk = pair.correlation >= 0.7;
-										return (
-											<li
-												key={`${pair.instrument_id_a}-${pair.instrument_id_b}`}
-												className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) p-2 space-y-1"
-											>
-												<div className="flex items-center justify-between gap-2">
-													<span className="font-data font-medium text-(--color-foreground)">
-														#{index + 1} {pair.symbol_a} × {pair.symbol_b}
-													</span>
-													<span
-														className={`rounded-(--radius-sm) border px-1.5 py-0.5 font-data font-semibold tabular-nums ${
-															highRisk
-																? "border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) text-(--risk-critical-fg)"
-																: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground)"
-														}`}
-													>
-														r = {fmtCorr(pair.correlation)}
-													</span>
-												</div>
-												<div className="flex items-center justify-between gap-2 text-(--color-foreground-secondary)">
-													<span className="truncate">
-														{pair.name_a} / {pair.name_b}
-													</span>
-													<span className="shrink-0 font-data">
-														重叠 {pair.overlap_days} 日{highRisk ? " · 高同向集中" : ""}
-													</span>
-												</div>
-											</li>
-										);
-									})}
-								</ul>
-							)}
-						</aside>
 					</div>
 				)}
 			</section>
@@ -332,26 +332,19 @@ export function RiskCorrelationLiquidityPanel({ correlationMatrix, liquidity }: 
 			<section
 				aria-label="流动性退清天数（10% ADV_20）"
 				data-testid="risk-liquidity-dtl-section"
-				className="rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3 space-y-3"
+				className="space-y-3 px-4 py-3.5"
 			>
-				<div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-(--color-border-subtle) pb-2">
+				<div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-(--border-subtle) pb-2">
 					<div>
-						<h2 className="text-sm font-semibold text-(--color-foreground)">
+						<h2 className="ditto-sec-title text-(--text-primary)">
 							流动性退清天数（{Math.round((liquidity?.participation_rate ?? 0.1) * 100)}% ADV_
-							{liquidity?.adv_window_days ?? 20} 参与率）
+							{liquidity?.adv_window_days ?? 20}）
 						</h2>
-						<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
-							按 持仓市值 ÷（10% × 20 日日均成交额）测算极端行情下的退出流动性瓶颈，按申万行业与单标的分别汇总。
-						</p>
 					</div>
 					{liquidity && (
-						<div className="flex flex-wrap items-center gap-2 font-data text-xs tabular-nums">
-							<span className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2 py-0.5 text-(--color-foreground)">
-								组合最慢退清：{fmtDays(liquidity.portfolio_max_days)}
-							</span>
-							<span className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2 py-0.5 text-(--color-foreground-secondary)">
-								组合加权平均：{fmtDays(liquidity.portfolio_weighted_avg_days)}
-							</span>
+						<div className="flex flex-wrap items-center gap-3 font-tabular text-xs">
+							<span className="text-(--text-primary)">最慢：{fmtDays(liquidity.portfolio_max_days)}</span>
+							<span className="text-(--text-secondary)">加权：{fmtDays(liquidity.portfolio_weighted_avg_days)}</span>
 						</div>
 					)}
 				</div>

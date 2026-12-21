@@ -25,32 +25,29 @@ export function TodayMacroStrip({ tradeDate, phase, pulse }: TodayMacroStripProp
 	] as const;
 
 	return (
-		<header
+		<div
 			data-info-level="l1"
 			data-info-unit="today-dateline-macro-pulse"
-			className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-(--color-border-subtle) px-(--density-gutter) py-2.5"
+			className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1.5 border-b border-(--border-subtle) px-4 py-1.5"
 		>
-			<div className="flex flex-wrap items-baseline gap-2.5">
-				<h1 className="text-sm font-semibold text-(--color-foreground)">今日工作台</h1>
-				<span data-testid="today-dateline" className="font-data text-xs text-(--color-foreground-secondary)">
-					{tradeDate ?? "等待业务日"} · {phaseText}
-				</span>
-			</div>
+			<span data-testid="today-dateline" className="font-data text-xs text-(--text-secondary)">
+				{tradeDate ?? "等待业务日"} · {phaseText}
+			</span>
 
 			<Link
 				to="/markets"
 				search={{ view: "macro" }}
 				data-testid="today-macro-pulse-strip"
 				aria-label="查看全球宏观与情绪四象限仪表"
-				className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-(--radius-sm) px-1.5 py-0.5 text-xs transition-colors hover:bg-(--color-interaction-hover-subtle-bg)"
+				className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-(--radius-sm) px-1.5 py-0.5 text-xs transition-colors hover:bg-(--interaction-hover-subtle-bg)"
 			>
 				{metrics.map((metric) => (
 					<span key={metric.label} className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
-						<span className="text-(--color-foreground-tertiary)">{metric.label}</span>
-						<span className="font-data font-medium text-(--color-foreground)">{metric.value}</span>
+						<span className="text-(--text-tertiary)">{metric.label}</span>
+						<span className="font-data font-medium text-(--text-primary)">{metric.value}</span>
 					</span>
 				))}
 			</Link>
-		</header>
+		</div>
 	);
 }

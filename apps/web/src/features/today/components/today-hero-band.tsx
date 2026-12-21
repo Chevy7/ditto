@@ -1,0 +1,182 @@
+import { Link } from "@tanstack/react-router";
+import { FormattedFigure, HairlineBand, HairlineBandCell } from "@/components/layout";
+import { DittoIcon } from "@/components/ui/ditto-icon";
+import { formatSignedPct, pctDirectionClass, splitCurrencyParts } from "@/lib/format-market";
+import type { TodayAccountPnlViewModel } from "../api/today-summary";
+
+export interface TodayHeroBandProps {
+	readonly accountPnl: TodayAccountPnlViewModel | null;
+	readonly csi300ChangeRate: number | null;
+	readonly pendingSignalCount: number;
+	readonly triggerCount: number;
+	readonly liveQuotesActive: boolean;
+	readonly liveQuotesFetching: boolean;
+	readonly reconcileOpen: boolean;
+	readonly onToggleReconcile: () => void;
+}
+
+/**
+ * V15 102px 4-Cell Hairline Primary Figure Band (`1.25fr 1.15fr 1fr 0.7fr`):
+ * Cell 1: Today Holding P&L (`34px .ditto-figure` with `.num-currency` & `.num-decimal`)
+ * Cell 2: Account Total Equity (`25px .ditto-figure-md`)
+ * Cell 3: Portfolio Risk & Alert Summary (`25px .ditto-figure-md`)
+ * Cell 4: Direct links to Pending Signals & Cash Reconciliation
+ */
+export function TodayHeroBand({
+	accountPnl,
+	csi300ChangeRate,
+	pendingSignalCount,
+	triggerCount,
+	liveQuotesActive,
+	liveQuotesFetching,
+	reconcileOpen,
+	onToggleReconcile,
+}: TodayHeroBandProps) {
+	const vm = accountPnl;
+	const pnlReturnRate = vm && vm.prevEquity > 0 ? vm.dailyHoldingPnlAfterFees / vm.prevEquity : null;
+	const ledgerTab = vm?.accountKind === "paper" ? ("paper" as const) : ("manual" as const);
+	const heroPnlParts = vm ? splitCurrencyParts(vm.dailyHoldingPnlAfterFees, { signed: true, digits: 2 }) : null;
+
+	return (
+		<HairlineBand
+			testId="today-hero-band"
+			className="min-h-[102px] grid-cols-1 sm:grid-cols-2 xl:grid-cols-[1.35fr_1.15fr_1fr_0.75fr]"
+		>
+			{/* Cell 1: 34px Primary Holding PnL */}
+			<HairlineBandCell
+				label={
+					<span className="inline-flex items-center gap-1.5">
+						<span>今日估算浮动盈亏</span>
+						{vm && (
+							<span className="text-(--text-secondary)">
+								· {vm.accountName} ({vm.asOf})
+							</span>
+						)}
+					</span>
+				}
+				meta={
+					liveQuotesActive ? (
+						<span
+							data-testid="today-live-quotes-badge"
+							className="rounded-(--radius-2) bg-(--brand-accent-subtle) px-1.5 py-0.5 text-xs font-medium text-(--brand-accent-stamp-fg)"
+						>
+							盘中实时参考{liveQuotesFetching ? " · 刷新中" : ""}
+						</span>
+					) : undefined
+				}
+			>
+				{vm ? (
+					<div className="space-y-1">
+						<div className="flex flex-wrap items-baseline gap-2.5">
+							<div
+								data-testid="today-account-pnl-primary"
+								className={`ditto-figure ${pctDirectionClass(vm.dailyHoldingPnlAfterFees)}`}
+							>
+								<span className="sr-only">当日扣费后持仓损益</span>
+								<span className="num-currency">¥</span>
+								{heroPnlParts?.sign}
+								{heroPnlParts?.integer}
+								<span className="num-decimal">{heroPnlParts?.decimal}</span>
+								<span className="ml-1 font-sans text-xs font-normal tracking-normal text-(--text-tertiary)">元</span>
+							</div>
+							{pnlReturnRate !== null && (
+								<span className={`font-tabular text-sm font-semibold ${pctDirectionClass(pnlReturnRate)}`}>
+									{formatSignedPct(pnlReturnRate)}
+								</span>
+							)}
+						</div>
+						<div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-(--text-tertiary)">
+							<span>
+								基准{" "}
+								<span className={`font-tabular ${pctDirectionClass(csi300ChangeRate)}`}>
+									{formatSignedPct(csi300ChangeRate)}
+								</span>
+							</span>
+							<button
+								type="button"
+								data-testid="today-reconciliation-toggle"
+								aria-expanded={reconcileOpen}
+								onClick={onToggleReconcile}
+								className="text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
+							>
+								{reconcileOpen ? "收起权益对账" : "展开损益与权益对账"}
+							</button>
+						</div>
+					</div>
+				) : (
+					<div className="space-y-1">
+						<div className="ditto-figure text-(--text-tertiary)">—</div>
+						<Link
+							to="/portfolio/accounts"
+							search={{ tab: "manual", account_id: undefined, session_id: undefined }}
+							className="text-xs text-(--text-link) underline underline-offset-2"
+						>
+							前往组合建账
+						</Link>
+					</div>
+				)}
+			</HairlineBandCell>
+
+			{/* Cell 2: Account Total Equity */}
+			<HairlineBandCell label="账户总权益">
+				<div className="space-y-1">
+					<FormattedFigure
+						value={vm ? vm.currEquity : null}
+						currency="¥"
+						decimals={2}
+						size="md"
+						className="text-(--text-primary)"
+						testId="today-account-equity"
+					/>
+					<div className="flex flex-wrap items-center justify-between gap-2 text-xs text-(--text-tertiary)">
+						{vm ? (
+							<span className="font-tabular">
+								较上日 {vm.equityChange >= 0 ? "+" : "−"}¥
+								{Math.abs(vm.equityChange).toLocaleString("en-US", { maximumFractionDigits: 0 })}
+							</span>
+						) : (
+							<span>未绑定账户</span>
+						)}
+						<Link to="/system/settings" className="underline underline-offset-2 hover:text-(--text-primary)">
+							偏好设置切换首页默认账户
+						</Link>
+					</div>
+				</div>
+			</HairlineBandCell>
+
+			{/* Cell 3: Portfolio Risk & Alert Count */}
+			<HairlineBandCell label="风险告警与待办">
+				<div className="space-y-1">
+					<div className="flex items-baseline gap-2">
+						<span data-testid="today-alerts-count" className="ditto-figure-md text-(--text-primary)">
+							{triggerCount}
+						</span>
+						<span className="text-xs text-(--text-tertiary)">项待关注</span>
+					</div>
+					<p className="font-tabular text-xs text-(--text-tertiary)">
+						待办信号 {pendingSignalCount} · 估值{vm?.valuationComplete === false ? "待补齐" : "完整"}
+					</p>
+				</div>
+			</HairlineBandCell>
+
+			{/* Cell 4: Direct Navigation Links */}
+			<HairlineBandCell className="justify-center gap-2 text-right">
+				<Link
+					to="/portfolio/signals"
+					className="inline-flex items-center justify-end gap-1 text-xs font-medium text-(--text-link) hover:underline"
+				>
+					<span>查看 {pendingSignalCount} 条待办</span>
+					<DittoIcon name="arrow-right" size={12} />
+				</Link>
+				<Link
+					to="/portfolio/accounts"
+					search={{ tab: ledgerTab, account_id: undefined, session_id: undefined }}
+					className="inline-flex items-center justify-end gap-1 text-xs font-medium text-(--text-secondary) hover:text-(--text-primary) hover:underline"
+				>
+					<span>资金核对</span>
+					<DittoIcon name="arrow-right" size={12} />
+				</Link>
+			</HairlineBandCell>
+		</HairlineBand>
+	);
+}

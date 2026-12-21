@@ -79,7 +79,7 @@ describe("TodayContinueRail query preservation & route hygiene", () => {
 				}}
 			/>,
 		);
-		const link = screen.getByRole("link", { name: "一键续研 →" });
+		const link = screen.getByRole("link", { name: /一键续研/ });
 		expect(link.getAttribute("href")).toContain("tab=compare");
 		expect(link.getAttribute("href")).toContain("pinnedDate=2024-11-09");
 		expect(link.getAttribute("href")).toContain("from=2024-10-08");

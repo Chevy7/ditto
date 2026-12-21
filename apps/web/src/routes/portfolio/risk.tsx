@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { RiskPage } from "@/features/portfolio";
+import { RiskPage, type RiskScenarioMode } from "@/features/portfolio";
 
 function parseOptionalNumber(raw: unknown): number | undefined {
 	if (typeof raw === "number" && Number.isFinite(raw)) return raw;
@@ -10,11 +10,16 @@ function parseOptionalNumber(raw: unknown): number | undefined {
 	return undefined;
 }
 
+function parseScenarioMode(raw: unknown): RiskScenarioMode | undefined {
+	return raw === "current" || raw === "single" || raw === "all_pending" ? raw : undefined;
+}
+
 export interface RiskRouteSearch {
 	readonly plan_id?: string | undefined;
 	readonly account_id?: string | undefined;
 	readonly shares?: number | undefined;
 	readonly price?: number | undefined;
+	readonly scenario?: RiskScenarioMode | undefined;
 }
 
 export const Route = createFileRoute("/portfolio/risk")({
@@ -23,18 +28,27 @@ export const Route = createFileRoute("/portfolio/risk")({
 		account_id: typeof search["account_id"] === "string" ? search["account_id"] : undefined,
 		shares: parseOptionalNumber(search["shares"]),
 		price: parseOptionalNumber(search["price"]),
+		scenario: parseScenarioMode(search["scenario"]),
 	}),
 	component: PortfolioRiskRoute,
 });
 
 function PortfolioRiskRoute() {
 	const search = Route.useSearch();
+	const navigate = Route.useNavigate();
 	return (
 		<RiskPage
 			initialPlanId={search.plan_id}
 			initialAccountId={search.account_id}
 			initialDraftShares={search.shares}
 			initialDraftPrice={search.price}
+			initialScenarioMode={search.scenario ?? "single"}
+			onScenarioModeChange={(scenario) => {
+				void navigate({
+					search: (prev: RiskRouteSearch) => ({ ...prev, scenario }),
+					replace: true,
+				});
+			}}
 		/>
 	);
 }

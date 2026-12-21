@@ -3,6 +3,7 @@ import { Link, useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ShareConservationScale, TriStateDecisionGlyph } from "@/components/data";
 import { Button } from "@/components/ui/button";
+import { DittoIcon } from "@/components/ui/ditto-icon";
 import {
 	bookSignalPlanLeg,
 	confirmSignalPlanLeg,
@@ -16,6 +17,7 @@ import {
 } from "@/entities/account";
 import { tradingKeys } from "../api/query-keys";
 import { signalsKeys, type TodaySignalRowResponse } from "../api/signals";
+import { buildV15ComparisonMatrix } from "../model/signals-view-model";
 
 export interface SignalPlanExecutionPanelProps {
 	readonly signal: TodaySignalRowResponse;
@@ -371,14 +373,37 @@ export function SignalPlanExecutionPanel({
 	const busy =
 		confirmMutation.isPending || withdrawMutation.isPending || bookMutation.isPending || undoLastLegMutation.isPending;
 
+	const comparisonMatrix = useMemo(
+		() =>
+			buildV15ComparisonMatrix({
+				plannedShares,
+				draftShares: hasConfirmedPending ? confirmedPendingShares : draftSharesNum,
+				planPrice: Number.isFinite(planPriceNum) && planPriceNum > 0 ? planPriceNum : signal.reference_price,
+				draftPrice: draftPriceNum > 0 ? draftPriceNum : signal.reference_price,
+				stopPrice: stopPriceNum,
+				totalEquity,
+			}),
+		[
+			confirmedPendingShares,
+			draftPriceNum,
+			draftSharesNum,
+			hasConfirmedPending,
+			planPriceNum,
+			plannedShares,
+			signal.reference_price,
+			stopPriceNum,
+			totalEquity,
+		],
+	);
+
 	return (
 		<section
 			aria-label="分批执行计划与守恒控制"
 			data-testid="signal-plan-execution-panel"
-			className="rounded-(--radius-4) border border-(--border-subtle) bg-(--surface-panel-base) p-3 text-xs space-y-3"
+			className="space-y-3 bg-(--surface-canvas) p-4 text-xs"
 		>
 			{/* Header with Tri-state glyph, current remaining headline & Risk comparison entry */}
-			<div className="flex flex-wrap items-start justify-between gap-2 border-b border-(--border-subtle) pb-2">
+			<div className="flex flex-wrap items-start justify-between gap-2 border-b border-(--border-subtle) pb-2.5">
 				<div className="space-y-1">
 					<div className="flex flex-wrap items-center gap-2">
 						<TriStateDecisionGlyph state={glyphState} label={`${sideLabel}计划`} />
@@ -397,9 +422,10 @@ export function SignalPlanExecutionPanel({
 							shares: hasConfirmedPending ? confirmedPendingShares : draftSharesNum,
 							price: draftPriceNum,
 						}}
-						className="text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
+						className="inline-flex items-center gap-1 text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
 					>
-						组合风险同一起点对比 →
+						<span>组合风险同一起点对比</span>
+						<DittoIcon name="arrow-right" size={12} />
 					</Link>
 				) : (
 					<a
@@ -411,9 +437,10 @@ export function SignalPlanExecutionPanel({
 								price: String(draftPriceNum),
 							}).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].length > 0),
 						).toString()}`}
-						className="text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
+						className="inline-flex items-center gap-1 text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
 					>
-						组合风险同一起点对比 →
+						<span>组合风险同一起点对比</span>
+						<DittoIcon name="arrow-right" size={12} />
 					</a>
 				)}
 			</div>
@@ -474,7 +501,7 @@ export function SignalPlanExecutionPanel({
 			{/* Fixed-height 4dp 1R + SW L1 industry verdict strip BELOW price input (guarantees 0px input jump) */}
 			<div
 				data-testid="plan-1r-ratio-4dp"
-				className="grid h-12 grid-cols-2 items-center gap-2 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) px-2.5 py-1 font-data tabular-nums"
+				className="grid h-12 grid-cols-2 items-center gap-2 border-y border-(--border-subtle) bg-(--surface-panel-base) px-2.5 py-1 font-data tabular-nums"
 			>
 				<div className="min-w-0">
 					<div className="truncate">
@@ -494,6 +521,50 @@ export function SignalPlanExecutionPanel({
 				<div className="truncate text-right text-(--text-secondary)">
 					申万一级 {signal.industry || "未分类"} · 拟占 {riskEval.industryWeightPct.toFixed(1)}%
 				</div>
+			</div>
+
+			{/* V15 Fixed-Point 5-Column Comparison Table (原计划 | 同价原量 | 当前试算 | 较原计划 | 本次调整) */}
+			<div className="space-y-1.5 border-b border-(--border-subtle) pb-2.5">
+				<div className="overflow-x-auto">
+					<table className="w-full border-collapse font-tabular text-xs">
+						<thead>
+							<tr className="border-b border-(--border-subtle) text-right text-(--text-tertiary)">
+								<th className="py-1 pr-2 text-left font-normal">核对项</th>
+								<th className="px-1.5 py-1 font-normal">原计划</th>
+								<th className="px-1.5 py-1 font-normal">同价原量</th>
+								<th className="px-1.5 py-1 font-medium text-(--text-primary)">当前试算</th>
+								<th className="px-1.5 py-1 font-normal">较原计划</th>
+								<th className="py-1 pl-1.5 font-normal">本次调整</th>
+							</tr>
+						</thead>
+						<tbody className="divide-y divide-(--border-subtle)/60">
+							{comparisonMatrix.rows.map((row) => (
+								<tr key={row.label} className="text-right">
+									<td className="py-1 pr-2 text-left text-(--text-secondary)">{row.label}</td>
+									<td className="px-1.5 py-1 text-(--text-tertiary)">{row.original}</td>
+									<td className="px-1.5 py-1 text-(--text-tertiary)">{row.sameQty}</td>
+									<td className="px-1.5 py-1 font-medium text-(--text-primary)">{row.currentTrial}</td>
+									<td className="px-1.5 py-1 text-(--text-secondary)">{row.vsOriginal}</td>
+									<td className="py-1 pl-1.5 text-(--text-secondary)">{row.thisAdjustment}</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				</div>
+				{!hasConfirmedPending && comparisonMatrix.suggestedShrinkShares !== null && (
+					<div className="flex items-center justify-end pt-1">
+						<Button
+							type="button"
+							size="xs"
+							variant="default"
+							data-testid="plan-shrink-1r-btn"
+							disabled={isHistoricalReadOnly || busy}
+							onClick={() => setDraftSharesStr(String(comparisonMatrix.suggestedShrinkShares))}
+						>
+							试算缩至 {comparisonMatrix.suggestedShrinkShares} 股
+						</Button>
+					</div>
+				)}
 			</div>
 
 			{/* Muscle-Memory Keyboard Flow Strip:

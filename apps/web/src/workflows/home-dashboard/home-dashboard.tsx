@@ -30,8 +30,14 @@ async function fetchHomeAccountOptions(): Promise<HomeAccountsCatalogResult> {
 	return { options, degraded };
 }
 
-/** App composition for Today v2: binds available manual/paper accounts & LinkedQuickChartSplit. */
-export function HomePage() {
+/** App composition for Today cockpit: binds available manual/paper accounts & LinkedQuickChartSplit. */
+export function HomePage({
+	initialSortMode = "risk",
+	onSortModeChange,
+}: {
+	readonly initialSortMode?: "risk" | "pnl";
+	readonly onSortModeChange?: (mode: "risk" | "pnl") => void;
+} = {}) {
 	const accountsQuery = useQuery({
 		queryKey: ["home-dashboard", "accounts"] as const,
 		queryFn: fetchHomeAccountOptions,
@@ -44,6 +50,8 @@ export function HomePage() {
 		<HomeView
 			availableAccounts={availableAccounts}
 			accountsDegraded={accountsDegraded}
+			initialSortMode={initialSortMode}
+			{...(onSortModeChange ? { onSortModeChange } : {})}
 			renderQuickChartSplit={({ children, open, target, onClose, returnFocusEl }) => (
 				<LinkedQuickChartWorkflow open={open} target={target} onClose={onClose} returnFocusEl={returnFocusEl ?? null}>
 					{children}

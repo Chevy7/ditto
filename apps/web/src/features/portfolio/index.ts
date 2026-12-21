@@ -94,10 +94,12 @@ export {
 	type ReviewStrategyOption,
 } from "./components/review-cockpit-page";
 export { RiskPage, type RiskPageProps } from "./components/risk-page";
-export { SignalsPage } from "./components/signals-page";
+export { SignalsPage, type SignalsPageProps } from "./components/signals-page";
 export {
 	type ReturnToReviewContext,
 	UnifiedAccountsPage,
 	type UnifiedAccountTab,
 } from "./components/unified-accounts-page";
+export type { RiskScenarioMode } from "./model/risk-view-model";
+export type { SignalsViewMode } from "./model/signals-view-model";
 export type { IncomingManualPlanDraft } from "./stores/manual-drafts-store";
