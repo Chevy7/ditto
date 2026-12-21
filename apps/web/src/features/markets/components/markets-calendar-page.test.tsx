@@ -79,7 +79,8 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 		const list = screen.getByRole("region", { name: "即将到来事件倒计时清单" });
 		expect(await within(list).findByText("美联储 FOMC 利率决议")).toBeInTheDocument();
 
-		// Add a personal event
+		// Add a personal event via on-demand drawer
+		fireEvent.click(screen.getByTestId("calendar-open-personal-drawer"));
 		fireEvent.change(screen.getByLabelText("个人事件日期"), { target: { value: "2026-10-22" } });
 		fireEvent.change(screen.getByLabelText("事件标题"), { target: { value: "调仓复查日" } });
 		fireEvent.change(screen.getByLabelText("事件备注"), { target: { value: "核对半导体持仓止损" } });
@@ -125,7 +126,7 @@ describe("MarketsCalendarPage (/markets/calendar)", () => {
 			render(<MarketsCalendarPage initialMonth="2026-10" />, { wrapper: createWrapper() });
 			const list = screen.getByRole("region", { name: "即将到来事件倒计时清单" });
 			expect(await screen.findByTestId("calendar-historical-notice")).toHaveTextContent("独立时段 · 账本与计划只读");
-			expect(screen.getByTestId("calendar-personal-submit")).toBeDisabled();
+			expect(screen.getByTestId("calendar-open-personal-drawer")).toBeDisabled();
 
 			fireEvent.click(screen.getByRole("button", { name: "宏观" }));
 			await waitFor(() => expect(within(list).queryByText("贵州茅台 现金分红除权除息")).not.toBeInTheDocument());

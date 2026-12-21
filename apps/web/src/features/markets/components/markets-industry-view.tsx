@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data/ditto-table";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import type { TreemapColorMode, TreemapNode } from "@/components/data/treemap";
+import { describeApiError } from "@/lib/api-error-text";
 import { ErrorState } from "@/lib/error-boundary";
 import { formatCnyCompact, formatSignedCnyFlow, formatSignedPct, pctDirectionClass } from "@/lib/format-market";
 import {
@@ -282,7 +283,7 @@ export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChan
 		return (
 			<ErrorState
 				title="申万行业热力图加载失败"
-				description={query.error instanceof Error ? query.error.message : "未知错误"}
+				description={describeApiError(query.error)}
 				onRetry={() => void query.refetch()}
 			/>
 		);

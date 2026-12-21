@@ -6,6 +6,7 @@ import { MarketsPage, WatchlistPage } from "@/workflows/market-pages";
 
 vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => vi.fn(),
+	Link: ({ children, ...rest }: { children?: ReactNode; [k: string]: unknown }) => <a {...rest}>{children}</a>,
 }));
 
 function wrapper() {
@@ -19,7 +20,7 @@ beforeEach(() => localStorage.clear());
 
 describe("market information hierarchy", () => {
 	it("annotates Markets v2 macro quadrants, observation anchor, and boundary", async () => {
-		render(<MarketsPage />, { wrapper: wrapper() });
+		render(<MarketsPage view="macro" />, { wrapper: wrapper() });
 		await screen.findByTestId("macro-quadrant-erp");
 		expect(document.querySelector("[data-info-unit='market-observation-anchor']")).toBeInTheDocument();
 		expect(document.querySelector("[data-info-unit='markets-macro-quadrants']")).toBeInTheDocument();

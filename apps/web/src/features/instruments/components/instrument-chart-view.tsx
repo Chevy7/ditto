@@ -1,21 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useRouter } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
 	ChartCockpit,
 	type CockpitMarker,
 	type CockpitOverlay,
 	type CockpitPriceZone,
+	type CockpitSeriesSpec,
 	type CollisionPriceLabelSpec,
 	type OffsetBracketSpec,
 	type ReferenceLineSpec,
 } from "@/components/chart";
 import type { BarPeriod, CockpitBar } from "@/components/chart/cockpit/chart-data";
-import { OrderBookDepthLadder, ShareConservationScale } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
-import { formatPlanProgressShort, useSignalPlansProgress } from "@/entities/account";
+import { useSignalPlansProgress } from "@/entities/account";
 import {
 	fetchIntradayBars,
 	fetchIntradayVolumeProfile,
@@ -32,6 +32,7 @@ import {
 import { PrivateResearchNotesPanel } from "@/entities/query-clock";
 import { useQueryClockStore } from "@/features/shell";
 import { useBarReplay } from "@/hooks/use-bar-replay";
+import { describeApiError } from "@/lib/api-error-text";
 import { ErrorState } from "@/lib/error-boundary";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
@@ -46,7 +47,7 @@ import {
 import type { OverlayKind } from "../api/indicator-overlays";
 import type { BarAdjustment } from "../api/instrument-workspace";
 import { useCapitalProfile, useEtfNav, useIndicatorSeries, useInstrumentChart, useInstrumentDetail } from "../hooks";
-import { BAR_PERIOD_OPTIONS, primaryAnswerFromBars, toCockpitBars, tradeDateToUnix } from "../lib/chart-mapping";
+import { primaryAnswerFromBars, toCockpitBars, tradeDateToUnix } from "../lib/chart-mapping";
 import {
 	buildSmartMoneySubPane,
 	computePitIctFvgZones,
@@ -59,6 +60,14 @@ import {
 	writeIndicatorToggles,
 } from "../lib/indicator-overlays";
 import type { InstrumentDrillContext } from "../types";
+import { InstrumentChartDecisionRail } from "./instrument-chart-decision-rail";
+import { InstrumentChartMultiLayout } from "./instrument-chart-multi-layout";
+import {
+	BENCHMARK_OPTIONS,
+	type ChartBenchmarkKey,
+	type ChartLayoutMode,
+	InstrumentChartToolbar,
+} from "./instrument-chart-toolbar";
 
 interface InstrumentChartViewProps {
 	readonly id: string;
@@ -71,6 +80,12 @@ interface InstrumentChartViewProps {
 	readonly observeDate?: string | undefined;
 	/** 进入来源：screener 默认展示「明日候选」，signals 默认展示「今日已有计划」。 */
 	readonly source?: "screener" | "signals" | "watchlist" | "calendar" | undefined;
+	/** URL 深链周期 */
+	readonly initialPeriod?: BarPeriod | undefined;
+	/** URL 深链基准叠加 */
+	readonly initialBenchmark?: ChartBenchmarkKey | undefined;
+	/** URL 深链布局（单图 / 1+2 主从） */
+	readonly initialLayout?: ChartLayoutMode | undefined;
 }
 
 function isEditableKeyboardTarget(target: EventTarget | null): boolean {
@@ -80,65 +95,21 @@ function isEditableKeyboardTarget(target: EventTarget | null): boolean {
 	return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 }
 
-const ADJUSTMENT_OPTIONS: ReadonlyArray<{ readonly value: BarAdjustment; readonly label: string }> = [
-	{ value: "none", label: "原始" },
-	{ value: "qfq", label: "前复权" },
-	{ value: "hfq", label: "后复权" },
-];
-
 function dateDaysAgo(days: number): string {
 	const date = new Date(Date.now() + 8 * 60 * 60 * 1000);
 	date.setUTCDate(date.getUTCDate() - days);
 	return date.toISOString().slice(0, 10);
 }
 
-function formatSigned(value: number, digits = 2): string {
-	const sign = value > 0 ? "+" : value < 0 ? "−" : "";
-	return `${sign}${Math.abs(value).toFixed(digits)}`;
-}
-
-function SegmentedControl<T extends string>({
-	label,
-	options,
-	value,
-	onChange,
-	disabled = false,
-	note,
-}: {
-	readonly label: string;
-	readonly options: ReadonlyArray<{ readonly value: T; readonly label: string }>;
-	readonly value: T;
-	readonly onChange: (value: T) => void;
-	readonly disabled?: boolean | undefined;
-	readonly note?: string | undefined;
-}) {
-	return (
-		<div className="flex items-center gap-2" data-testid={`chart-${label}-control`}>
-			<span className="text-xs text-(--color-foreground-tertiary)">{label}</span>
-			<div className="inline-flex overflow-hidden rounded-md border border-(--color-border-primary)">
-				{options.map((option) => (
-					<button
-						key={option.value}
-						type="button"
-						aria-pressed={option.value === value}
-						disabled={disabled}
-						onClick={() => onChange(option.value)}
-						className={`px-2.5 py-1 text-xs whitespace-nowrap transition-colors disabled:pointer-events-none disabled:opacity-50 ${
-							option.value === value
-								? "bg-(--color-interaction-active-bg) text-(--color-foreground)"
-								: "bg-(--color-surface-1) text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg)"
-						}`}
-					>
-						{option.label}
-					</button>
-				))}
-			</div>
-			{note && <span className="text-xs text-(--color-foreground-tertiary)">{note}</span>}
-		</div>
-	);
-}
-
-export function InstrumentChartView({ id, drill, observeDate, source }: InstrumentChartViewProps) {
+export function InstrumentChartView({
+	id,
+	drill,
+	observeDate,
+	source,
+	initialPeriod,
+	initialBenchmark,
+	initialLayout,
+}: InstrumentChartViewProps) {
 	const queryClient = useQueryClient();
 	const router = useRouter({ warn: false });
 	// 观察日锚点：来自观察面（自选等）的合法日期成为初始截至日期；与图表
@@ -157,7 +128,11 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 		const followUp = requestAnimationFrame(() => element.scrollIntoView({ block: "nearest" }));
 		return () => cancelAnimationFrame(followUp);
 	}, [drill]);
-	const [period, setPeriod] = useState<BarPeriod>("daily");
+	const [period, setPeriod] = useState<BarPeriod>(initialPeriod ?? "daily");
+	const [benchmark, setBenchmark] = useState<ChartBenchmarkKey>(initialBenchmark ?? "none");
+	const [layoutMode, setLayoutMode] = useState<ChartLayoutMode>(initialLayout ?? "single");
+	const [showPlanLines, setShowPlanLines] = useState(true);
+	const [trialOverride, setTrialOverride] = useState<{ readonly entry?: number; readonly stop?: number } | null>(null);
 	const [adjustment, setAdjustment] = useState<BarAdjustment>("none");
 	const [includeExperimental, setIncludeExperimental] = useState(false);
 	const [startDate, setStartDate] = useState(() =>
@@ -184,6 +159,7 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 		void id;
 		void source;
 		setObjectModeOverride(null);
+		setTrialOverride(null);
 		setObservationNote("");
 		setObservationFeedback(null);
 	}, [id, source]);
@@ -285,9 +261,32 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 				},
 				signal,
 			),
-		enabled: intradaySelected && validInstrumentId,
+		enabled: (intradaySelected || layoutMode === "1+2") && validInstrumentId,
 		retry: false,
 	});
+
+	const benchmarkMeta = useMemo(() => BENCHMARK_OPTIONS.find((item) => item.value === benchmark), [benchmark]);
+	const benchmarkInstrumentId = benchmarkMeta?.instrumentId ?? "";
+	const benchmarkChartQuery = useInstrumentChart(benchmarkInstrumentId, {
+		adjustment: "none",
+		allowExperimental: false,
+		endDate: effectiveEndDate,
+		startDate: effectiveStartDate,
+		period: "daily",
+	});
+	const comparisonSeriesList = useMemo<readonly CockpitSeriesSpec[]>(() => {
+		if (benchmark === "none" || !benchmarkChartQuery.data?.bars?.length) return [];
+		return [
+			{
+				id: `benchmark-${benchmark}`,
+				label: benchmarkMeta?.label ?? benchmark,
+				color: "var(--chart-run-2)",
+				lineStyle: "dashed",
+				lineWidth: 2,
+				bars: toCockpitBars(benchmarkChartQuery.data.bars),
+			},
+		];
+	}, [benchmark, benchmarkChartQuery.data?.bars, benchmarkMeta?.label]);
 
 	const intradayFallbackActive =
 		intradaySelected && (intradayQuery.isError || Boolean(intradayQuery.data?.fallback_to_daily));
@@ -492,19 +491,9 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 	const stale = query.data?.stale_reason != null;
 	const missingSessions = query.data?.missing_sessions ?? [];
 	const partial = query.data?.bars.some((bar) => bar.partial) ?? false;
-	const snapshotCount = query.data?.source_snapshot_ids.length ?? 0;
-	const calendarCount = query.data?.calendar_snapshot_ids.length ?? 0;
-	const sourceIdentities = query.data && (
-		<>
-			{query.data.data_version_id && (
-				<>
-					版本 <IdentityText value={query.data.data_version_id} /> ·{" "}
-				</>
-			)}
-			快照 <IdentityText value={query.data.source_snapshot_ids.join(", ")} /> · 日历{" "}
-			<IdentityText value={query.data.calendar_snapshot_ids.join(", ")} />
-		</>
-	);
+	const sourceIdentities = query.data
+		? `${query.data.data_version_id ? `版本 ${query.data.data_version_id} · ` : ""}快照 ${query.data.source_snapshot_ids.join(", ")} · 日历 ${query.data.calendar_snapshot_ids.join(", ")}`
+		: "";
 
 	const indicatorOverlaysList = useMemo(
 		() => (indicatorsEnabled && indicatorQuery.data ? indicatorOverlays(indicatorQuery.data, toggles) : []),
@@ -819,17 +808,35 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 	}, [activeMicroItem?.last_price, activeObjectMode, dualContext, effectiveAnswer?.close, syncedPlan]);
 
 	const mergedReferenceLines = useMemo(
-		() => [...barReplay.visibleReferenceLines, ...dualObjectLines.referenceLines],
-		[barReplay.visibleReferenceLines, dualObjectLines.referenceLines],
+		() => [...barReplay.visibleReferenceLines, ...(showPlanLines ? dualObjectLines.referenceLines : [])],
+		[barReplay.visibleReferenceLines, dualObjectLines.referenceLines, showPlanLines],
 	);
 	const mergedPriceLabels = useMemo(
-		() => [...(usingIntraday ? activePriceLabels : []), ...dualObjectLines.priceLabels],
-		[activePriceLabels, dualObjectLines.priceLabels, usingIntraday],
+		() => [...(usingIntraday ? activePriceLabels : []), ...(showPlanLines ? dualObjectLines.priceLabels : [])],
+		[activePriceLabels, dualObjectLines.priceLabels, showPlanLines, usingIntraday],
 	);
 
 	const activeTodayPlanProgress = syncedPlan?.progress ?? dualContext?.today_plan_object?.progress ?? null;
 	const activeTodayPlanMeta = syncedPlan ?? dualContext?.today_plan_object ?? null;
 	const activeTodayPlanAccountId = syncedPlan?.account_id ?? undefined;
+
+	const defaultTrialEntry =
+		activeTodayPlanMeta?.plan_price != null
+			? Number(activeTodayPlanMeta.plan_price)
+			: (dualContext?.candidate_object?.planned_entry ?? null);
+	const defaultTrialStop = activeTodayPlanMeta?.stop_price != null ? Number(activeTodayPlanMeta.stop_price) : null;
+	const activeTrialEntry = trialOverride?.entry ?? defaultTrialEntry;
+	const activeTrialStop = trialOverride?.stop ?? defaultTrialStop;
+
+	const limitBand = useMemo(() => {
+		const rawBars = query.data?.bars;
+		if (!rawBars || rawBars.length < 2) return null;
+		const prevClose = rawBars.at(-2)?.close;
+		if (typeof prevClose !== "number" || !Number.isFinite(prevClose) || prevClose <= 0) return null;
+		const ticker = detail.data?.ticker ?? "";
+		const limitRatio = /^(300|301|688|689)/.test(ticker) ? 0.2 : /^(8|4|92)/.test(ticker) ? 0.3 : 0.1;
+		return { prevClose, limitRatio };
+	}, [detail.data?.ticker, query.data?.bars]);
 	const draftHref = useMemo(() => {
 		const params = new URLSearchParams({
 			tab: "manual",
@@ -862,54 +869,137 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 	const showRightRail =
 		!focusMode && Boolean(dualContext || watchlistItems.length > 0 || (liveMicrostructure.isActive && activeMicroItem));
 
+	const primaryChartNode = (
+		<ChartCockpit
+			chartId={`instrument-candles-${id}`}
+			rangeId={`instrument-${id}`}
+			ariaLabel={`${detail.data?.name ?? id} ${usingIntraday ? period : period === "daily" ? "日" : period === "weekly" ? "周" : "月"}K 线（${effectiveAdjustment === "none" ? "原始价" : effectiveAdjustment === "qfq" ? "前复权" : "后复权"}），含成交量`}
+			series={[{ id: "ohlc", kind: "candle", color: "var(--chart-series-neutral)", bars: barReplay.visibleBars }]}
+			overlays={barReplay.visibleOverlays}
+			comparisonSeries={comparisonSeriesList}
+			comparisonActive={benchmark !== "none" && comparisonSeriesList.length > 0}
+			onComparisonActiveChange={(active) => {
+				if (!active) setBenchmark("none");
+			}}
+			drawingPersistenceKey={`ditto.chart-drawings.v1.${id}`}
+			decisionMargin
+			limitBand={limitBand}
+			trialLevels={
+				activeTrialEntry !== null || activeTrialStop !== null
+					? {
+							entry: activeTrialEntry,
+							stop: activeTrialStop,
+							tickSize: isEtf ? 0.001 : 0.01,
+							onTrialLevelChange: (kind, price) =>
+								setTrialOverride((prev) => ({
+									...prev,
+									[kind]: price,
+								})),
+						}
+					: null
+			}
+			subPanes={barReplay.visibleSubPanes}
+			markers={barReplay.visibleMarkers}
+			priceZones={barReplay.visiblePriceZones}
+			referenceLines={mergedReferenceLines}
+			volumeProfile={barReplay.visibleVolumeProfile}
+			priceLabels={mergedPriceLabels}
+			offsetBracket={dualObjectBracket}
+			timeVisible={usingIntraday}
+			initialFocusTime={usingIntraday ? null : drillTime}
+			asOf={
+				usingIntraday
+					? null
+					: (drillAsOf ??
+						(query.data
+							? {
+									time: Date.parse(query.data.as_of) / 1000,
+									label: `行情决策 ${query.data.as_of}`,
+								}
+							: null))
+			}
+			asOfIsDecisionClock
+			showVolumePane
+			height={layoutMode === "1+2" ? 480 : 560}
+			identity={{
+				dataSourceName: usingIntraday
+					? `分钟线 ${intradayQuery.data?.source ?? "eltdx"} (${intradayQuery.data?.freshness_semantics ?? "intraday_cached_non_pit"})`
+					: `K线 ${query.data?.sources.join(", ") ?? ""}${query.data?.data_version_id ? `；版本 ${query.data.data_version_id}` : ""}${overlayShown ? "；叠加线不入 CSV 导出" : ""}${!chartAsOf && isEtf && toggles.nav ? `；etf_nav ${navCoverage ? `${navCoverage.status}(库内至 ${navCoverage.measured_end ?? "?"}, 测量 ${navCoverage.measured_at})` : "覆盖未知"}` : ""}`,
+				asOfIso: usingIntraday ? (intradayQuery.data?.fetched_at ?? null) : (query.data?.as_of ?? null),
+				snapshotId: usingIntraday ? null : (query.data?.source_snapshot_ids.join(",") ?? null),
+				calendarSnapshotIds: usingIntraday ? null : (query.data?.calendar_snapshot_ids.join(",") ?? null),
+				missingSessions: usingIntraday ? [] : missingSessions,
+				knowledgeCutoff: usingIntraday ? null : (query.data?.knowledge_cutoff ?? null),
+				publicationCutoff: usingIntraday ? null : (query.data?.publication_cutoff ?? null),
+				adjustment: usingIntraday ? intradayAdj : effectiveAdjustment,
+				period: usingIntraday ? period : dailyQueryPeriod,
+			}}
+			exportName={`instrument-${id}-${period}`}
+		/>
+	);
+
 	return (
 		<div className="bg-(--surface-panel-base)">
 			<section aria-label="行情图表" className="min-w-0">
 				<h2 className="sr-only">行情图表</h2>
-				{/* Compact single-row status + toolbar strip (V15 hairline, lifts ChartCockpit >=560px at 1366x768) */}
-				<div className="hairline-band flex flex-wrap items-center justify-between gap-2 bg-(--surface-strip) px-3 py-1 text-xs">
-					<div className="flex flex-wrap items-center gap-2">
-						{isHalted && (
-							<span
-								data-testid="chart-persistent-halt-indicator"
-								className="rounded-(--radius-2) border border-(--status-warn-fg)/50 bg-(--status-warn-bg) px-2 py-0.5 font-semibold text-(--status-warn-fg)"
-							>
-								停牌 · 当前标的暂停交易（跨周期常驻提示）
-							</span>
-						)}
-						{dualContext && (
-							<span className="font-medium text-(--text-secondary)">
-								当前视角：
-								<strong className="text-(--text-primary)">
-									{activeObjectMode === "today_plan" ? "今日已有计划" : "明日候选"}
-								</strong>
-							</span>
-						)}
-						{hasBothObjects && (
-							<Button
-								type="button"
-								size="xs"
-								variant="outline"
-								data-testid="chart-dual-object-switch-btn"
-								onClick={() =>
-									setObjectModeOverride(activeObjectMode === "tomorrow_candidate" ? "today_plan" : "tomorrow_candidate")
-								}
-							>
-								{activeObjectMode === "tomorrow_candidate" ? "查看今日已有计划" : "切回明日候选"}
-							</Button>
-						)}
-					</div>
-					<Button
-						type="button"
-						size="xs"
-						variant={focusMode ? "default" : "outline"}
-						aria-pressed={focusMode}
-						data-testid="chart-focus-mode-btn"
-						onClick={() => setFocusMode((prev) => !prev)}
-					>
-						{focusMode ? "退出专注看图 (F / Esc)" : "专注看图 (F)"}
-					</Button>
-				</div>
+
+				{/* V15 Compact 2-Row Control Bar (<= 80px) */}
+				<InstrumentChartToolbar
+					id={id}
+					isHalted={isHalted}
+					isEtf={isEtf}
+					period={period}
+					onPeriodChange={setPeriod}
+					adjustment={effectiveAdjustment}
+					onAdjustmentChange={setAdjustment}
+					includeExperimental={includeExperimental}
+					onIncludeExperimentalChange={setIncludeExperimental}
+					startDate={startDate}
+					onStartDateChange={setStartDate}
+					endDate={endDate}
+					onEndDateChange={setEndDate}
+					weeklyCutoff={weeklyCutoff}
+					onWeeklyCutoffChange={setWeeklyCutoff}
+					chartAsOf={chartAsOf}
+					benchmark={benchmark}
+					onBenchmarkChange={setBenchmark}
+					layoutMode={layoutMode}
+					onLayoutModeChange={setLayoutMode}
+					focusMode={focusMode}
+					onToggleFocusMode={() => setFocusMode((prev) => !prev)}
+					showPlanLines={showPlanLines}
+					onTogglePlanLines={() => setShowPlanLines((prev) => !prev)}
+					hasDualContext={Boolean(dualContext)}
+					hasBothObjects={hasBothObjects}
+					activeObjectMode={activeObjectMode}
+					onSwitchObjectMode={() =>
+						setObjectModeOverride(activeObjectMode === "tomorrow_candidate" ? "today_plan" : "tomorrow_candidate")
+					}
+					intradaySelected={intradaySelected}
+					intradayToggles={intradayToggles}
+					onIntradayToggleChange={(key, value) => setIntradayToggles((prev) => ({ ...prev, [key]: value }))}
+					toggles={toggles}
+					onIndicatorToggleChange={updateToggle}
+					replaySupported={replaySupported && activeDisplayBars.length > 0}
+					replayActive={barReplay.replayActive}
+					replayCutoffIndex={barReplay.cutoffIndex}
+					replayTotalBars={barReplay.totalBars}
+					replayCanStepBack={barReplay.canStepBack}
+					replayCanStepForward={barReplay.canStepForward}
+					onToggleReplay={barReplay.toggleReplay}
+					onStepReplay={barReplay.step}
+					effectiveAnswer={effectiveAnswer}
+					stale={stale}
+					latestPriceDate={query.data?.latest_price_date ?? null}
+					staleReason={query.data?.stale_reason ?? null}
+					sourcesSummary={
+						query.data ? `决策 ${query.data.as_of} · 来源 ${query.data.sources.join(", ")}` : "读取图表来源中"
+					}
+					sourceIdentities={sourceIdentities}
+					knowledgeCutoff={query.data?.knowledge_cutoff}
+					publicationCutoff={query.data?.publication_cutoff}
+					degradedSource={intradayQuery.data?.degraded_source}
+				/>
 
 				<div
 					data-testid="chart-workspace-layout"
@@ -917,95 +1007,12 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 					className={showRightRail ? "grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px]" : "grid grid-cols-1"}
 				>
 					<div className="min-w-0">
-						<div
-							className="hairline-band flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-3 py-1.5"
-							data-info-unit="instrument-chart-toolbar"
-						>
-							<div className="flex flex-wrap items-center gap-3">
-								<SegmentedControl label="周期" options={BAR_PERIOD_OPTIONS} value={period} onChange={setPeriod} />
-								<SegmentedControl
-									label="复权"
-									options={ADJUSTMENT_OPTIONS}
-									value={effectiveAdjustment}
-									onChange={setAdjustment}
-								/>
-								<label className="flex items-center gap-1.5 text-xs text-(--color-foreground-tertiary)">
-									<input
-										type="checkbox"
-										checked={includeExperimental}
-										onChange={(event) => setIncludeExperimental(event.currentTarget.checked)}
-										data-testid="chart-experimental-toggle"
-									/>
-									含 experimental 数据
-								</label>
-								<label className="flex items-center gap-1.5 text-xs text-(--color-foreground-tertiary)">
-									<span>开始日期</span>
-									<input
-										type="date"
-										aria-label="开始日期"
-										value={startDate}
-										onChange={(event) => setStartDate(event.currentTarget.value)}
-										className="rounded-(--radius-2) border border-(--color-border-primary) bg-(--color-surface-1) px-1.5 py-0.5 font-data text-xs text-(--color-foreground)"
-									/>
-								</label>
-								<label className="flex items-center gap-1.5 text-xs text-(--color-foreground-tertiary)">
-									<span>截至日期</span>
-									<input
-										type="date"
-										aria-label="截至日期"
-										value={endDate}
-										onChange={(event) => setEndDate(event.currentTarget.value)}
-										className="rounded-(--radius-2) border border-(--color-border-primary) bg-(--color-surface-1) px-1.5 py-0.5 font-data text-xs text-(--color-foreground)"
-									/>
-								</label>
-								{period === "weekly" && (
-									<label className="flex items-center gap-1.5 text-xs text-(--color-foreground-tertiary)">
-										<span>信息截止（北京时间，选填）</span>
-										<input
-											type="datetime-local"
-											value={weeklyCutoff}
-											onChange={(event) => setWeeklyCutoff(event.currentTarget.value)}
-											className="rounded-(--radius-2) border border-(--color-border-primary) bg-(--color-surface-1) px-1.5 py-0.5 font-data text-xs text-(--color-foreground)"
-										/>
-									</label>
-								)}
-							</div>
-							<div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5 text-right text-xs text-(--color-foreground-tertiary)">
-								{query.data ? (
-									<>
-										<span className="font-data">
-											决策 {query.data.as_of} · 来源 {query.data.sources.join(", ")}
-										</span>
-										<span className="sr-only">
-											复权：{effectiveAdjustment} · experimental：{includeExperimental ? "开" : "关"} · 可得截止{" "}
-											{query.data.knowledge_cutoff} · 发布截止 {query.data.publication_cutoff}
-										</span>
-										{snapshotCount + calendarCount > 2 ? (
-											<details>
-												<summary className="cursor-pointer underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2">
-													行情快照 {snapshotCount} · 日历快照 {calendarCount}
-												</summary>
-												<div className="mt-1 max-h-48 overflow-auto text-left">{sourceIdentities}</div>
-											</details>
-										) : (
-											<span>· {sourceIdentities}</span>
-										)}
-									</>
-								) : (
-									"读取图表来源中"
-								)}
-							</div>
-						</div>
-
 						{drill && (
 							<div
 								ref={drillBannerRef}
 								data-state="drill-focus"
 								data-testid={`drill-focus-${id}`}
-								// leading-5（20px 行盒）：CJK 字体（如 Noto Sans CJK）的
-								// 实际墨高 ≈1.45em ≈ 17.4px@12px，默认 13.33px 行盒在部分
-								// 渲染栈会把字形下半切在行盒外；行高由内容撑开，容器无固定高度。
-								className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-(--color-border-subtle) bg-(--color-interaction-hover-subtle-bg) px-3 py-2 text-xs leading-5"
+								className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-(--color-border-subtle) bg-(--color-interaction-hover-subtle-bg) px-3 py-1.5 text-xs leading-5"
 							>
 								<span className="font-medium text-(--color-foreground)">回测买卖点下钻</span>
 								<span className="font-data text-(--color-foreground-secondary)">
@@ -1018,12 +1025,10 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 								<span className="text-(--color-foreground-secondary)">
 									决策线为源 run as_of；K 线按当前图表来源截止
 								</span>
-								{/* 定位标的与日期后可返回源运行：跨域跳转合同的回程入口。
-						    runId 缺失（旧链接未携带来源）时不虚构返回目标。 */}
 								{drill.runId.trim() ? (
 									<a
 										href={`/research/backtests/${encodeURIComponent(drill.runId)}`}
-										className="font-medium text-(--color-accent) underline underline-offset-2 hover:text-(--brand-accent-hover) focus-visible:outline-2 focus-visible:outline-offset-2"
+										className="font-medium text-(--color-accent) underline underline-offset-2 hover:text-(--brand-accent-hover)"
 									>
 										返回回测 {shortIdentity(drill.runId)}
 									</a>
@@ -1035,7 +1040,7 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 							<div
 								data-state="observe-anchor"
 								data-testid={`observe-anchor-${id}`}
-								className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-(--color-border-subtle) px-3 py-2 text-xs"
+								className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-(--color-border-subtle) px-3 py-1.5 text-xs"
 							>
 								<span className="font-medium text-(--color-foreground)">观察日锚定</span>
 								<span className="font-data text-(--color-foreground-secondary)">{anchoredEndDate}</span>
@@ -1047,170 +1052,20 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 							</div>
 						)}
 
-						<div
-							className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-(--color-border-subtle) px-3 py-2"
-							data-info-unit="instrument-chart-indicators"
-						>
-							<span className="text-xs text-(--color-foreground-tertiary)">
-								{intradaySelected ? "日内图层" : "指标"}
-							</span>
-							{intradaySelected ? (
-								<>
-									{(
-										[
-											["vwap", "VWAP ±1σ/2σ"],
-											["referenceLines", "PDH/PDL/ORB"],
-											["vpoc", "VPOC 分布"],
-											["structure", "FVG/Sweep/威科夫"],
-										] as const
-									).map(([key, label]) => (
-										<label key={key} className="flex items-center gap-1.5 text-xs text-(--color-foreground-secondary)">
-											<input
-												type="checkbox"
-												checked={intradayToggles[key]}
-												onChange={(event) => {
-													const checked = event.currentTarget.checked;
-													setIntradayToggles((prev) => ({ ...prev, [key]: checked }));
-												}}
-												data-testid={`intraday-toggle-${key}`}
-											/>
-											{label}
-										</label>
-									))}
-									{intradayQuery.data?.degraded_source && (
-										<span
-											data-testid="intraday-degraded-source-badge"
-											className="rounded-(--radius-2) bg-(--status-warn-bg) px-1.5 py-0.5 font-data text-xs text-(--status-warn-fg)"
-										>
-											降级源：{intradayQuery.data.degraded_source}
-										</span>
-									)}
-								</>
-							) : (
-								(
-									[
-										["ma", "MA(5/20/60)"],
-										["donchian", "DON(20)"],
-										["macd", "MACD"],
-										["rsi", "RSI"],
-										["atr", "ATR"],
-										["swing", "Swing H/L"],
-										["fvg", "ICT FVG"],
-										["rvol", "相对量 RVOL"],
-										["smartMoney", isEtf ? "主力/份额流" : "主力净流"],
-									] as const
-								).map(([key, label]) => (
-									<label key={key} className="flex items-center gap-1.5 text-xs text-(--color-foreground-secondary)">
-										<input
-											type="checkbox"
-											checked={toggles[key]}
-											disabled={period !== "daily"}
-											onChange={(event) => updateToggle(key, event.currentTarget.checked)}
-											data-testid={`indicator-toggle-${key}`}
-										/>
-										{label}
-									</label>
-								))
-							)}
-							{replaySupported && activeDisplayBars.length > 0 && (
-								<div className="ml-auto flex items-center gap-1.5">
-									<button
-										type="button"
-										aria-pressed={barReplay.replayActive}
-										data-testid="instrument-bar-replay-toggle"
-										onClick={barReplay.toggleReplay}
-										className={`rounded-(--radius-sm) border px-2 py-0.5 text-xs ${
-											barReplay.replayActive
-												? "border-(--brand-accent) bg-(--brand-accent) text-(--brand-accent-fg)"
-												: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground)"
-										}`}
-									>
-										{barReplay.replayActive
-											? `逐根推演 (${barReplay.cutoffIndex + 1}/${barReplay.totalBars}) · 退出`
-											: "逐根推演 [ / ]"}
-									</button>
-									{barReplay.replayActive && (
-										<>
-											<button
-												type="button"
-												disabled={!barReplay.canStepBack}
-												onClick={() => barReplay.step(-1)}
-												className="rounded-(--radius-sm) border border-(--color-border-subtle) px-1.5 py-0.5 text-xs text-(--color-foreground) disabled:opacity-40"
-											>
-												[
-											</button>
-											<button
-												type="button"
-												disabled={!barReplay.canStepForward}
-												onClick={() => barReplay.step(1)}
-												className="rounded-(--radius-sm) border border-(--color-border-subtle) px-1.5 py-0.5 text-xs text-(--color-foreground) disabled:opacity-40"
-											>
-												]
-											</button>
-										</>
-									)}
-								</div>
-							)}
-							{isEtf && !chartAsOf && !intradaySelected && (
-								<label className="flex items-center gap-1.5 text-xs text-(--color-foreground-secondary)">
-									<input
-										type="checkbox"
-										checked={toggles.nav}
-										onChange={(event) => updateToggle("nav", event.currentTarget.checked)}
-										data-testid="indicator-toggle-nav"
-									/>
-									净值
-								</label>
-							)}
-							{!intradaySelected && period !== "daily" && (
-								<span className="text-xs text-(--color-foreground-tertiary)">指标叠加仅日线周期</span>
-							)}
-							{navUnavailable && (
-								<span
-									data-state="nav-unavailable"
-									className="text-xs text-(--color-foreground-tertiary)"
-									title={navUnavailableTitle}
-								>
-									净值数据不可得
-									{navCoverage?.measured_end ? `（库内至 ${navCoverage.measured_end}）` : ""}
-								</span>
-							)}
-							{overlayShown && (
-								// 导出范围说明（P4 裁决）：叠加线/净值线只在图上，不入 CSV——
-								// 不是"线没画出来"或来源缺失；线本身的身份见图例与覆盖说明。
-								<span className="text-xs text-(--color-foreground-tertiary)">
-									CSV 导出仅含 K 线；叠加线（MA/轨道/净值）不入导出，身份见图例
-								</span>
-							)}
-						</div>
-
-						{effectiveAnswer && (
-							<div
-								data-primary-answer
-								className="hairline-band flex flex-wrap items-baseline gap-x-5 gap-y-1 px-3 py-1.5 text-sm"
-							>
-								<span data-answer-metric className="font-data text-base font-semibold tabular-nums">
-									{effectiveAnswer.close.toFixed(2)}
-								</span>
-								<span
-									data-answer-metric
-									className={`font-data tabular-nums font-medium ${
-										effectiveAnswer.direction === "up"
-											? "text-(--color-market-up)"
-											: effectiveAnswer.direction === "down"
-												? "text-(--color-market-down)"
-												: "text-(--color-foreground-secondary)"
-									}`}
-								>
-									{effectiveAnswer.change !== null ? formatSigned(effectiveAnswer.change) : "—"}{" "}
-									{effectiveAnswer.changePercent !== null ? `(${formatSigned(effectiveAnswer.changePercent)}%)` : ""}
-								</span>
-								<span data-answer-scope className="font-data tabular-nums text-xs text-(--color-foreground-tertiary)">
-									{effectiveAnswer.tradeDate} 收盘 · 区间 {effectiveAnswer.windowLow.toFixed(2)}–
-									{effectiveAnswer.windowHigh.toFixed(2)}
-								</span>
-								{query.data && (stale || query.data.latest_price_date || missingSessions.length > 0) && (
-									<span className="inline-flex items-center gap-1.5 whitespace-nowrap font-data text-xs text-(--color-foreground-tertiary)">
+						{/* Compact PIT/gap/availability diagnostic strip (only renders when metadata present) */}
+						{(missingSessions.length > 0 ||
+							effectiveLatestBar ||
+							latestWeek ||
+							partial ||
+							(!effectiveAnswer && query.data && (stale || query.data.latest_price_date)) ||
+							emptyWeek ||
+							query.data?.provisional_adjustment ||
+							query.data?.missing_adjustment_sessions?.length ||
+							navUnavailable ||
+							overlayShown) && (
+							<div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-(--border-subtle) px-3 py-1 text-xs text-(--text-tertiary)">
+								{!effectiveAnswer && query.data && (stale || query.data.latest_price_date) && (
+									<span className="inline-flex items-center gap-1.5 whitespace-nowrap">
 										{stale && <StaleIndicator isStale />}
 										数据截至 {query.data.latest_price_date ?? "—"}
 										{stale &&
@@ -1218,25 +1073,21 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 									</span>
 								)}
 								{missingSessions.length > 0 && (
-									<details
-										className="text-xs text-(--color-foreground-tertiary)"
-										data-testid={`chart-gaps-${id}`}
-										data-state="bars-partial"
-									>
-										<summary className="cursor-pointer list-none underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2">
+									<details data-testid={`chart-gaps-${id}`} data-state="bars-partial">
+										<summary className="cursor-pointer list-none underline underline-offset-2">
 											缺失交易日 {missingSessions.length} 天（展开查看）
 										</summary>
 										<span className="tabular-nums break-words">{missingSessions.join("、")}</span>
 									</details>
 								)}
 								{effectiveLatestBar && (
-									<span className="font-data tabular-nums text-xs text-(--color-foreground-tertiary)">
+									<span className="font-data tabular-nums">
 										价格可得 {effectiveLatestBar.available_at} · 发布 {effectiveLatestBar.published_at}
 									</span>
 								)}
 								{latestWeek && (
-									<details className="text-xs">
-										<summary className="cursor-pointer underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2">
+									<details>
+										<summary className="cursor-pointer underline underline-offset-2">
 											{latestWeek.status === "closed"
 												? "已收周"
 												: latestWeek.status === "forming"
@@ -1260,42 +1111,10 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 									</details>
 								)}
 								{partial && (!latestWeek || query.data?.bars.slice(0, -1).some((bar) => bar.partial)) && (
-									<span data-state="bars-partial" className="text-xs">
-										部分周期不完整
-									</span>
+									<span data-state="bars-partial">部分周期不完整</span>
 								)}
-							</div>
-						)}
-
-						{!effectiveAnswer &&
-							query.data &&
-							(stale || query.data.latest_price_date || missingSessions.length > 0) && (
-								<div className="hairline-band flex flex-wrap items-baseline gap-x-5 gap-y-1 px-3 py-1.5 text-xs text-(--color-foreground-tertiary)">
-									<span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-										{stale && <StaleIndicator isStale />}
-										数据截至 {query.data.latest_price_date ?? "—"}
-										{stale &&
-											` · ${query.data.stale_reason === "missing_expected_session" ? "交易日价格缺失" : "当前没有可见价格"}`}
-									</span>
-									{missingSessions.length > 0 && (
-										<details
-											className="text-xs text-(--color-foreground-tertiary)"
-											data-testid={`chart-gaps-${id}`}
-											data-state="bars-partial"
-										>
-											<summary className="cursor-pointer list-none underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2">
-												缺失交易日 {missingSessions.length} 天（展开查看）
-											</summary>
-											<span className="tabular-nums break-words">{missingSessions.join("、")}</span>
-										</details>
-									)}
-								</div>
-							)}
-
-						{emptyWeek || query.data?.provisional_adjustment || query.data?.missing_adjustment_sessions?.length ? (
-							<div className="space-y-1 px-3 py-1.5 text-xs text-(--color-foreground-secondary)">
 								{emptyWeek && (
-									<p>
+									<span>
 										请求末周
 										{emptyWeek.status === "forming"
 											? "形成中"
@@ -1306,14 +1125,14 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 										{emptyWeek.last_open_session ?? "待证或休市"}
 										{" · 已含日线 0 日"}
 										{emptyWeek.uncovered_sessions.length > 0 && ` · 未纳入 ${emptyWeek.uncovered_sessions.join("、")}`}
-									</p>
+									</span>
 								)}
 								{query.data?.provisional_adjustment && (
-									<p>
+									<span>
 										{query.data.adjustment_anchor_date
 											? `前复权暂按 ${query.data.adjustment_anchor_date} 已知因子对齐，最新锚尚待证。`
 											: "前复权锚待证。当前没有具备复权依据的日线。"}
-									</p>
+									</span>
 								)}
 								{query.data?.missing_adjustment_sessions?.length ? (
 									<details>
@@ -1323,8 +1142,15 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 										<p className="break-words">{query.data.missing_adjustment_sessions.join("、")}</p>
 									</details>
 								) : null}
+								{navUnavailable && (
+									<span data-state="nav-unavailable" title={navUnavailableTitle}>
+										净值数据不可得
+										{navCoverage?.measured_end ? `（库内至 ${navCoverage.measured_end}）` : ""}
+									</span>
+								)}
+								{overlayShown && <span>CSV 导出仅含 K 线；叠加线（MA/轨道/净值）不入导出，身份见图例</span>}
 							</div>
-						) : null}
+						)}
 
 						{intradayFallbackActive && (
 							<div
@@ -1333,9 +1159,8 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 								className="mx-3 mt-2 flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--feedback-banner-warning-border) bg-(--status-warn-bg) px-3 py-2 text-xs text-(--status-warn-fg)"
 							>
 								<span>
-									⚠ 日内分钟源暂不可用（
-									{intradayQuery.data?.degraded_reason ??
-										(intradayQuery.error instanceof Error ? intradayQuery.error.message : "源故障")}
+									日内分钟源暂不可用（
+									{intradayQuery.data?.degraded_reason ?? describeApiError(intradayQuery.error)}
 									），已优雅回退日线视图并保留所选周期 {period}。
 								</span>
 								<Button
@@ -1352,320 +1177,105 @@ export function InstrumentChartView({ id, drill, observeDate, source }: Instrume
 						{((intradaySelected && intradayQuery.isLoading && !query.data) ||
 							(!intradaySelected && query.isLoading)) && <LoadingSkeleton variant="chart" />}
 						{!intradaySelected && query.isError && !experimentalBlocked && (
-							<ErrorState description={query.error.message} onRetry={() => void query.refetch()} />
+							<ErrorState description={describeApiError(query.error)} onRetry={() => void query.refetch()} />
 						)}
 						{experimentalBlocked && (
 							<div
 								data-state="experimental-disabled"
-								className="m-3 rounded-md border border-(--color-border-primary) bg-(--color-surface-1) p-4 text-sm text-(--color-foreground-secondary)"
+								className="m-3 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) p-4 text-sm text-(--text-secondary)"
 							>
-								该资产类别行情数据集尚未晋级（experimental 成熟度门控，fail closed）。
+								该资产类别行情数据集尚未晋级（实验性数据成熟度门控，fail closed）。
 								<br />
-								勾选「含 experimental 数据」仅用于显式研究浏览；晋级治理见数据成熟度看板。
+								可在「区间与复权」中勾选「包含实验性研究数据」用于研究浏览。
 								<ButtonLikeRetry onClick={() => void query.refetch()} />
 							</div>
 						)}
 						{!usingIntraday && query.data?.bars.length === 0 && (
-							<div className="p-10 text-center text-sm text-(--color-foreground-tertiary)">
+							<div className="p-10 text-center text-sm text-(--text-tertiary)">
 								所选日期范围没有可见行情；可放宽日期范围或在数据看台确认该标的的摄取覆盖。
 							</div>
 						)}
-						{(usingIntraday || query.data) && (
-							<div className="px-2 py-2">
-								<ChartCockpit
-									chartId={`instrument-candles-${id}`}
-									rangeId={`instrument-${id}`}
-									ariaLabel={`${detail.data?.name ?? id} ${usingIntraday ? period : period === "daily" ? "日" : period === "weekly" ? "周" : "月"}K 线（${effectiveAdjustment === "none" ? "原始价" : effectiveAdjustment === "qfq" ? "前复权" : "后复权"}），含成交量`}
-									series={[
-										{ id: "ohlc", kind: "candle", color: "var(--chart-series-neutral)", bars: barReplay.visibleBars },
-									]}
-									overlays={barReplay.visibleOverlays}
-									subPanes={barReplay.visibleSubPanes}
-									markers={barReplay.visibleMarkers}
-									priceZones={barReplay.visiblePriceZones}
-									referenceLines={mergedReferenceLines}
-									volumeProfile={barReplay.visibleVolumeProfile}
-									priceLabels={mergedPriceLabels}
-									offsetBracket={dualObjectBracket}
-									timeVisible={usingIntraday}
-									initialFocusTime={usingIntraday ? null : drillTime}
-									asOf={
-										usingIntraday
-											? null
-											: (drillAsOf ??
-												(query.data
-													? {
-															time: Date.parse(query.data.as_of) / 1000,
-															label: `行情决策 ${query.data.as_of}`,
-														}
-													: null))
+						{(usingIntraday || query.data) &&
+							(layoutMode === "1+2" ? (
+								<InstrumentChartMultiLayout
+									primaryLabel={`${detail.data?.name ?? id} · 日线结构与计划位`}
+									intradayLabel={`${detail.data?.name ?? id} · 15m 日内 VWAP`}
+									benchmarkLabel={`基准相对走势 · ${benchmarkMeta?.label ?? "沪深300"}`}
+									primaryChart={primaryChartNode}
+									intradayChart={
+										<ChartCockpit
+											chartId={`instrument-multi-intraday-${id}`}
+											rangeId={`instrument-${id}-intraday`}
+											ariaLabel={`${detail.data?.name ?? id} 15m 日内分时`}
+											series={[
+												{
+													id: "intraday",
+													kind: "candle",
+													color: "var(--chart-series-neutral)",
+													bars: mappedIntraday?.bars ?? barReplay.visibleBars,
+												},
+											]}
+											overlays={mappedIntraday?.overlays ?? []}
+											timeVisible={Boolean(mappedIntraday?.bars?.length)}
+											height={220}
+											identity={{ dataSourceName: "日内 15m VWAP", period: "15m" }}
+											exportName={`instrument-${id}-15m`}
+										/>
 									}
-									// as_of 是服务端决策时钟，不是数据观测新鲜度；
-									// 陈旧状态由外层面板按 stale_reason 表达。
-									asOfIsDecisionClock
-									showVolumePane
-									height={560}
-									identity={{
-										// P4（issue 628）：叠加限制随身份进导出——NAV 不入 CSV，
-										// 其覆盖限制（状态/库尾/测量时点）随 dataSourceName 携带。
-										dataSourceName: usingIntraday
-											? `分钟线 ${intradayQuery.data?.source ?? "eltdx"} (${intradayQuery.data?.freshness_semantics ?? "intraday_cached_non_pit"})`
-											: `K线 ${query.data?.sources.join(", ") ?? ""}${query.data?.data_version_id ? `；版本 ${query.data.data_version_id}` : ""}${overlayShown ? "；叠加线不入 CSV 导出" : ""}${!chartAsOf && isEtf && toggles.nav ? `；etf_nav ${navCoverage ? `${navCoverage.status}(库内至 ${navCoverage.measured_end ?? "?"}, 测量 ${navCoverage.measured_at})` : "覆盖未知"}` : ""}`,
-										// A drill marker can show a separate source-run clock.
-										asOfIso: usingIntraday ? (intradayQuery.data?.fetched_at ?? null) : (query.data?.as_of ?? null),
-										snapshotId: usingIntraday ? null : (query.data?.source_snapshot_ids.join(",") ?? null),
-										calendarSnapshotIds: usingIntraday ? null : (query.data?.calendar_snapshot_ids.join(",") ?? null),
-										missingSessions: usingIntraday ? [] : missingSessions,
-										knowledgeCutoff: usingIntraday ? null : (query.data?.knowledge_cutoff ?? null),
-										publicationCutoff: usingIntraday ? null : (query.data?.publication_cutoff ?? null),
-										adjustment: usingIntraday ? intradayAdj : effectiveAdjustment,
-										period: usingIntraday ? period : dailyQueryPeriod,
-									}}
-									exportName={`instrument-${id}-${period}`}
+									benchmarkChart={
+										<ChartCockpit
+											chartId={`instrument-multi-bench-${id}`}
+											rangeId={`instrument-${id}`}
+											ariaLabel={`${detail.data?.name ?? id} 与基准对比`}
+											series={[
+												{
+													id: "ohlc-line",
+													kind: "line",
+													label: detail.data?.name ?? id,
+													color: "var(--chart-run-1)",
+													bars: barReplay.visibleBars,
+												},
+											]}
+											comparisonSeries={comparisonSeriesList}
+											comparisonActive={comparisonSeriesList.length > 0}
+											height={220}
+											identity={{ dataSourceName: "基准相对走势", period: "daily" }}
+											exportName={`instrument-${id}-bench`}
+										/>
+									}
 								/>
-							</div>
-						)}
+							) : (
+								<div className="px-2 py-2">{primaryChartNode}</div>
+							))}
 					</div>
 
-					{/* Collapsible Right Rail: 5-level DOM + Dual-Object Decision + Watchlist Quick-Switcher (J/K) */}
 					{showRightRail && (
-						<aside
-							aria-label="双对象决策侧栏"
-							data-testid="chart-decision-rail"
-							data-object-mode={activeObjectMode}
-							className="hairline-divider space-y-3 border-t bg-(--surface-panel-base) p-3 text-xs lg:border-t-0 lg:border-l"
-						>
-							{liveMicrostructure.isActive && activeMicroItem && (
-								<div data-testid="chart-rail-dom-orderbook">
-									<OrderBookDepthLadder
-										buyLevels={activeMicroItem.buy_levels ?? []}
-										sellLevels={activeMicroItem.sell_levels ?? []}
-										spreadBps={activeMicroItem.spread_bps}
-										obi5={activeMicroItem.obi_5}
-										sameSideDepth5Cny={activeMicroItem.same_side_depth_5_cny}
-										orderToDepthRatio={activeMicroItem.order_to_depth_ratio}
-										warningReasons={activeMicroItem.warning_reasons}
-										compact
-									/>
-								</div>
-							)}
-
-							{dualContext &&
-								(activeObjectMode === "tomorrow_candidate" ? (
-									<>
-										<div className="space-y-1 border-b border-(--border-subtle) pb-2">
-											<div className="flex flex-wrap items-center justify-between gap-1.5">
-												<span className="text-sm font-semibold text-(--text-primary)">明日候选观察</span>
-												<span className="rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-1.5 py-0.5 font-medium text-(--brand-accent-stamp-fg)">
-													观察中 · 待今日收盘确认 · 最早明日开盘
-												</span>
-											</div>
-											{dualContext.candidate_object && (
-												<p className="font-data text-xs text-(--text-secondary)">
-													{dualContext.candidate_object.screener_name ?? "观察候选"} · 排名{" "}
-													{dualContext.candidate_object.prev_rank != null
-														? `#${dualContext.candidate_object.prev_rank} → `
-														: ""}
-													{dualContext.candidate_object.rank != null ? `#${dualContext.candidate_object.rank}` : "—"} ·
-													最早可执行 {dualContext.candidate_object.temporal_context.earliest_executable_date}
-												</p>
-											)}
-										</div>
-
-										<label className="grid gap-1 text-(--text-secondary)">
-											盘面观察记录（落盘 SQLite，不干扰今日计划）
-											<textarea
-												data-testid="chart-observation-note-input"
-												rows={3}
-												placeholder="记录结构位、突破量能或明日开盘验证条件…"
-												value={observationNote}
-												onChange={(e) => setObservationNote(e.currentTarget.value)}
-												className="rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-2 text-xs text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
-											/>
-										</label>
-
-										<Button
-											type="button"
-											size="sm"
-											variant="default"
-											data-testid="chart-save-observation-btn"
-											disabled={saveObservationMutation.isPending || clockMode === "historical"}
-											onClick={() => saveObservationMutation.mutate()}
-											className="w-full"
-										>
-											{saveObservationMutation.isPending ? "保存中…" : "保存观察"}
-										</Button>
-
-										{observationFeedback && (
-											<p role="status" className="text-xs text-(--text-secondary)">
-												{observationFeedback}
-											</p>
-										)}
-
-										{(observationsQuery.data?.length ?? 0) > 0 && (
-											<div className="space-y-1.5 border-t border-(--border-subtle) pt-2">
-												<p className="font-medium text-(--text-secondary)">
-													已保存观察（{observationsQuery.data?.length ?? 0}）
-												</p>
-												<ul className="space-y-1.5">
-													{(observationsQuery.data ?? []).map((obs) => (
-														<li
-															key={obs.observation_id}
-															className="rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-2 space-y-0.5"
-														>
-															<div className="font-data text-xs text-(--text-tertiary)">
-																基准收盘 {obs.basis_close_date} · 最早 {obs.earliest_executable_date}
-															</div>
-															<p className="text-(--text-primary)">{obs.thesis}</p>
-														</li>
-													))}
-												</ul>
-											</div>
-										)}
-									</>
-								) : (
-									<>
-										<div className="space-y-1 border-b border-(--border-subtle) pb-2">
-											<div className="flex flex-wrap items-center justify-between gap-1.5">
-												<span className="text-sm font-semibold text-(--text-primary)">今日已有计划</span>
-												<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-strip) px-1.5 py-0.5 font-medium text-(--text-primary)">
-													今日计划 · 依据昨日收盘
-												</span>
-											</div>
-											{activeTodayPlanProgress && (
-												<p className="font-data text-xs text-(--brand-accent)">
-													{formatPlanProgressShort(activeTodayPlanProgress)}
-												</p>
-											)}
-										</div>
-
-										{activeTodayPlanProgress && (
-											<ShareConservationScale
-												plannedShares={activeTodayPlanProgress.planned_shares}
-												bookedShares={activeTodayPlanProgress.booked_shares}
-												confirmedPendingShares={activeTodayPlanProgress.confirmed_pending_shares}
-											/>
-										)}
-
-										{activeTodayPlanMeta && (
-											<dl className="grid grid-cols-2 gap-2 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-canvas) p-2 font-data tabular-nums">
-												<div>
-													<dt className="text-(--text-tertiary)">计划入场价</dt>
-													<dd className="text-(--text-primary)">¥{activeTodayPlanMeta.plan_price}</dd>
-												</div>
-												<div>
-													<dt className="text-(--text-tertiary)">结构止损</dt>
-													<dd className="text-(--text-primary)">
-														{activeTodayPlanMeta.stop_price ? `¥${activeTodayPlanMeta.stop_price}` : "—"}
-													</dd>
-												</div>
-												<div>
-													<dt className="text-(--text-tertiary)">计划目标</dt>
-													<dd className="text-(--text-primary)">
-														{activeTodayPlanMeta.target_price ? `¥${activeTodayPlanMeta.target_price}` : "—"}
-													</dd>
-												</div>
-												<div>
-													<dt className="text-(--text-tertiary)">方向</dt>
-													<dd className="text-(--text-primary)">
-														{activeTodayPlanMeta.side === "sell" ? "卖出" : "买入"}
-													</dd>
-												</div>
-											</dl>
-										)}
-
-										{router ? (
-											<Link
-												to="/portfolio/accounts"
-												search={{
-													tab: "manual",
-													...(activeTodayPlanAccountId ? { account_id: activeTodayPlanAccountId } : {}),
-													draft_instrument_id: numericInstrumentId,
-													draft_ts_code: detail.data?.ticker ?? dualContext.ticker,
-													draft_name: detail.data?.name ?? dualContext.name,
-													draft_side: activeTodayPlanMeta?.side ?? "buy",
-													draft_price: activeTodayPlanMeta ? Number(activeTodayPlanMeta.plan_price) : undefined,
-													draft_stop: activeTodayPlanMeta?.stop_price
-														? Number(activeTodayPlanMeta.stop_price)
-														: undefined,
-													draft_target: activeTodayPlanMeta?.target_price
-														? Number(activeTodayPlanMeta.target_price)
-														: undefined,
-													draft_quantity: activeTodayPlanProgress
-														? activeTodayPlanProgress.remaining_shares || activeTodayPlanProgress.planned_shares
-														: undefined,
-												}}
-												data-testid="chart-create-plan-draft-link"
-												className="inline-flex w-full items-center justify-center rounded-(--radius-3) border border-(--brand-accent) bg-(--brand-accent-subtle) px-3 py-1.5 font-medium text-(--brand-accent-stamp-fg) hover:bg-(--interaction-selected-bg)"
-											>
-												建计划草稿（保护现有草稿）→
-											</Link>
-										) : (
-											<a
-												href={draftHref}
-												data-testid="chart-create-plan-draft-link"
-												className="inline-flex w-full items-center justify-center rounded-(--radius-3) border border-(--brand-accent) bg-(--brand-accent-subtle) px-3 py-1.5 font-medium text-(--brand-accent-stamp-fg) hover:bg-(--interaction-selected-bg)"
-											>
-												建计划草稿（保护现有草稿）→
-											</a>
-										)}
-									</>
-								))}
-
-							{/* Right-docked Watchlist Quick-Switcher (标的速切 J/K) */}
-							{watchlistItems.length > 0 && (
-								<div
-									data-testid="instrument-watchlist-quick-switcher"
-									className="hairline-divider space-y-1.5 border-t pt-2.5"
-								>
-									<div className="flex items-center justify-between gap-2">
-										<span className="font-semibold text-(--text-primary)">标的速切（J / K）</span>
-										<span className="font-data text-(--text-tertiary)">{watchlistItems.length} 只自选</span>
-									</div>
-									<ul className="max-h-56 divide-y divide-(--border-subtle) overflow-y-auto rounded-(--radius-3) border border-(--border-subtle)">
-										{watchlistItems.map((item) => {
-											const active = item.instrument_id === numericInstrumentId;
-											return (
-												<li key={item.instrument_id}>
-													{router ? (
-														<Link
-															to="/instruments/$id"
-															params={{ id: String(item.instrument_id) }}
-															search={{
-																tab: "chart",
-																...(anchoredEndDate ? { observeDate: anchoredEndDate } : {}),
-															}}
-															aria-current={active ? "page" : undefined}
-															data-row-selected={active ? "true" : undefined}
-															className={`flex items-center justify-between gap-2 px-2 py-1.5 text-xs transition-colors ${
-																active
-																	? "font-semibold text-(--text-primary)"
-																	: "text-(--text-secondary) hover:bg-(--interaction-hover-subtle-bg)"
-															}`}
-														>
-															<span className="truncate">{item.name}</span>
-															<span className="shrink-0 font-data text-(--text-tertiary)">{item.ticker}</span>
-														</Link>
-													) : (
-														<a
-															href={`/instruments/${item.instrument_id}?tab=chart`}
-															aria-current={active ? "page" : undefined}
-															data-row-selected={active ? "true" : undefined}
-															className={`flex items-center justify-between gap-2 px-2 py-1.5 text-xs ${
-																active ? "font-semibold text-(--text-primary)" : "text-(--text-secondary)"
-															}`}
-														>
-															<span className="truncate">{item.name}</span>
-															<span className="shrink-0 font-data text-(--text-tertiary)">{item.ticker}</span>
-														</a>
-													)}
-												</li>
-											);
-										})}
-									</ul>
-								</div>
-							)}
-						</aside>
+						<InstrumentChartDecisionRail
+							numericInstrumentId={numericInstrumentId}
+							ticker={detail.data?.ticker ?? dualContext?.ticker ?? String(numericInstrumentId)}
+							name={detail.data?.name ?? dualContext?.name ?? String(numericInstrumentId)}
+							anchoredEndDate={anchoredEndDate}
+							hasRouter={Boolean(router)}
+							clockMode={clockMode}
+							activeObjectMode={activeObjectMode}
+							dualContext={dualContext ?? undefined}
+							activeTodayPlanProgress={activeTodayPlanProgress}
+							activeTodayPlanMeta={activeTodayPlanMeta}
+							activeTodayPlanAccountId={activeTodayPlanAccountId}
+							draftHref={draftHref}
+							observationNote={observationNote}
+							onObservationNoteChange={setObservationNote}
+							onSaveObservation={() => saveObservationMutation.mutate()}
+							savingObservation={saveObservationMutation.isPending}
+							observationFeedback={observationFeedback}
+							observations={observationsQuery.data ?? []}
+							watchlistItems={watchlistItems}
+							activeMicroItem={activeMicroItem ?? undefined}
+							liveMicroActive={liveMicrostructure.isActive}
+							trialEntry={activeTrialEntry}
+							trialStop={activeTrialStop}
+							onResetTrialLevels={trialOverride ? () => setTrialOverride(null) : undefined}
+						/>
 					)}
 				</div>
 				{clockMode === "historical" && validInstrumentId && (

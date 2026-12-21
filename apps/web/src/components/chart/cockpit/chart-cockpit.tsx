@@ -54,6 +54,14 @@ import {
 import { type ChartDrawingItem, DrawingToolsOverlay } from "./drawing-tools-overlay";
 import { PaneBands } from "./pane-bands";
 import { PriceZones } from "./price-zones";
+import {
+	computeIntradaySessionSeamTimes,
+	computeLimitProximityLines,
+	computePinnedAnchorDelta,
+	readPersistedDrawings,
+	snapTrialPrice,
+	writePersistedDrawings,
+} from "./quant-canvas-utils";
 import { type ReferenceLineSpec, ReferenceLinesOverlay } from "./reference-lines-overlay";
 import { type RightEndLabelItem, RightEndLabels } from "./right-end-labels";
 import { VolumeProfileOverlay, type VolumeProfileSpec } from "./volume-profile-overlay";
@@ -186,6 +194,22 @@ export type ChartCockpitProps = {
 	readonly overlays?: readonly CockpitOverlay[];
 	/** 可选基准/标的对比叠加序列（如沪深300），开启时自动切百分比刻度同起点对比。 */
 	readonly comparisonSeries?: readonly CockpitSeriesSpec[];
+	/** 受控基准对比开关（传入时由外层工具栏同步）。 */
+	readonly comparisonActive?: boolean;
+	readonly onComparisonActiveChange?: (active: boolean) => void;
+	/** 按标的持久化画线标注的 localStorage 键（切股或刷新不丢失）。 */
+	readonly drawingPersistenceKey?: string | null;
+	/** 启用右侧 17%–25% 决策留白槽（Decision Margin）。 */
+	readonly decisionMargin?: boolean;
+	/** 涨跌停临近提示配置（距涨跌停 2.5% 内自动浮现天花板/地板线）。 */
+	readonly limitBand?: { readonly prevClose: number; readonly limitRatio?: number } | null;
+	/** 图上可直接拖拽的 ◇ 试算入场/止损线（吸附 0.01/0.001 价位）。 */
+	readonly trialLevels?: {
+		readonly entry?: number | null;
+		readonly stop?: number | null;
+		readonly tickSize?: number;
+		readonly onTrialLevelChange?: (kind: "entry" | "stop", price: number) => void;
+	} | null;
 	readonly subPanes?: readonly CockpitSubPane[];
 	readonly bands?: readonly CockpitBand[];
 	/** 主图价格区间矩形（支撑/阻力/箱体）。 */
@@ -413,6 +437,12 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		showVolumePane = false,
 		overlays = EMPTY_OVERLAYS,
 		comparisonSeries = EMPTY_COMPARISON_SERIES,
+		comparisonActive,
+		onComparisonActiveChange,
+		drawingPersistenceKey = null,
+		decisionMargin = false,
+		limitBand = null,
+		trialLevels = null,
 		subPanes = EMPTY_SUBPANES,
 		bands = EMPTY_BANDS,
 		priceZones = EMPTY_PRICE_ZONES,
@@ -452,9 +482,37 @@ export function ChartCockpit(props: ChartCockpitProps) {
 	const lastVisibleRangeRef = useRef<LogicalRange | null>(null);
 	const prevDatasetKeyRef = useRef<string | null>(null);
 	const [scaleMode, setScaleMode] = useState<ChartScaleMode>("normal");
-	const [showComparison, setShowComparison] = useState(false);
+	const [uncontrolledShowComparison, setUncontrolledShowComparison] = useState(false);
+	const showComparison = comparisonActive !== undefined ? comparisonActive : uncontrolledShowComparison;
+	const setShowComparison = useCallback(
+		(next: boolean | ((prev: boolean) => boolean)) => {
+			const resolved = typeof next === "function" ? next(showComparison) : next;
+			if (comparisonActive === undefined) setUncontrolledShowComparison(resolved);
+			onComparisonActiveChange?.(resolved);
+		},
+		[comparisonActive, onComparisonActiveChange, showComparison],
+	);
 	const [drawingTool, setDrawingTool] = useState<ChartDrawingTool>("pointer");
-	const [drawings, setDrawings] = useState<readonly ChartDrawingItem[]>([]);
+	const [drawings, setDrawings] = useState<readonly ChartDrawingItem[]>(() =>
+		readPersistedDrawings(drawingPersistenceKey),
+	);
+	const prevDrawingKeyRef = useRef(drawingPersistenceKey);
+	const [draggingTrial, setDraggingTrial] = useState<"entry" | "stop" | null>(null);
+	const [trialCoords, setTrialCoords] = useState<{ readonly entryY: number | null; readonly stopY: number | null }>({
+		entryY: null,
+		stopY: null,
+	});
+
+	useEffect(() => {
+		if (prevDrawingKeyRef.current === drawingPersistenceKey) return;
+		prevDrawingKeyRef.current = drawingPersistenceKey;
+		setDrawings(readPersistedDrawings(drawingPersistenceKey));
+	}, [drawingPersistenceKey]);
+
+	useEffect(() => {
+		if (!drawingPersistenceKey) return;
+		writePersistedDrawings(drawingPersistenceKey, drawings);
+	}, [drawingPersistenceKey, drawings]);
 	const pendingAnchorRef = useRef<{ readonly time: number; readonly price: number } | null>(null);
 	const drawingToolRef = useRef<ChartDrawingTool>("pointer");
 	drawingToolRef.current = drawingTool;
@@ -631,7 +689,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				borderColor: initialTheme.axisLine,
 				timeVisible,
 				secondsVisible: false,
-				rightOffset: showRightEndLabels ? 18 : 4,
+				rightOffset: decisionMargin ? 20 : showRightEndLabels ? 18 : 4,
 			},
 		});
 		chartRef.current = chart;
@@ -795,6 +853,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		showRightEndLabels,
 		hasLeftPriceScale,
 		detachSeriesPrimitives,
+		decisionMargin,
 	]);
 
 	// 零销毁原地主题与刻度切换：保留当前缩放区间、十字星与拖拽状态。
@@ -823,6 +882,84 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		}
 	}, [theme, effectiveScaleMode, hasLeftPriceScale]);
 
+	const effectiveReferenceLines = useMemo(() => {
+		const primaryTail = lastNonNullClose(series[0]?.bars ?? [])?.close ?? null;
+		const limitLines = limitBand
+			? computeLimitProximityLines({
+					lastClose: primaryTail,
+					prevClose: limitBand.prevClose,
+					limitRatio: limitBand.limitRatio,
+				})
+			: [];
+		const trialLines: ReferenceLineSpec[] = [];
+		if (trialLevels?.entry != null && Number.isFinite(trialLevels.entry)) {
+			trialLines.push({
+				id: "trial-entry-drag",
+				price: trialLevels.entry,
+				label: `◇ 试算入场 ${trialLevels.entry.toFixed((trialLevels.tickSize ?? 0.01) < 0.01 ? 3 : 2)}`,
+				color: "var(--status-warn-fg)",
+				lineStyle: "dashed",
+			});
+		}
+		if (trialLevels?.stop != null && Number.isFinite(trialLevels.stop)) {
+			trialLines.push({
+				id: "trial-stop-drag",
+				price: trialLevels.stop,
+				label: `◇ 试算止损 ${trialLevels.stop.toFixed((trialLevels.tickSize ?? 0.01) < 0.01 ? 3 : 2)}`,
+				color: "var(--status-danger-fg)",
+				lineStyle: "dashed",
+			});
+		}
+		if (limitLines.length === 0 && trialLines.length === 0) return referenceLines;
+		return [...referenceLines, ...limitLines, ...trialLines];
+	}, [limitBand, referenceLines, series, trialLevels?.entry, trialLevels?.stop, trialLevels?.tickSize]);
+
+	const sessionSeamBands = useMemo(() => {
+		if (!timeVisible) return EMPTY_BANDS;
+		const seams = computeIntradaySessionSeamTimes(series[0]?.bars ?? []);
+		return seams.map((t, idx) => ({
+			id: `session-seam-${idx}`,
+			from: t,
+			to: t,
+			color: "var(--border-strong)",
+		}));
+	}, [series, timeVisible]);
+
+	const pinnedAnchorDelta = useMemo(() => {
+		const latestTime = lastNonNullClose(series[0]?.bars ?? [])?.time ?? null;
+		const targetTime = hoverTime ?? latestTime;
+		return computePinnedAnchorDelta({
+			pinnedTime,
+			targetTime,
+			primarySeries: series[0],
+			comparisonSeries: showComparison ? comparisonSeries[0] : undefined,
+			timeVisible,
+		});
+	}, [comparisonSeries, hoverTime, pinnedTime, series, showComparison, timeVisible]);
+
+	const syncTrialCoords = useCallback(() => {
+		void visibleRangeLabel;
+		void seriesDatasetKey;
+		const primary = primarySeriesRef.current;
+		if (!primary || typeof primary.priceToCoordinate !== "function" || !trialLevels) {
+			setTrialCoords({ entryY: null, stopY: null });
+			return;
+		}
+		const entryY =
+			trialLevels.entry != null && Number.isFinite(trialLevels.entry)
+				? (primary.priceToCoordinate(trialLevels.entry) as number | null)
+				: null;
+		const stopY =
+			trialLevels.stop != null && Number.isFinite(trialLevels.stop)
+				? (primary.priceToCoordinate(trialLevels.stop) as number | null)
+				: null;
+		setTrialCoords({ entryY, stopY });
+	}, [seriesDatasetKey, trialLevels, visibleRangeLabel]);
+
+	useEffect(() => {
+		syncTrialCoords();
+	}, [syncTrialCoords]);
+
 	const attachDecisionPrimitives = useCallback(() => {
 		const primaryForPrimitives = primarySeriesRef.current;
 		detachSeriesPrimitives();
@@ -830,14 +967,16 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		if (chart) {
 			const timeScale = chart.timeScale() as { applyOptions?: (opts: { rightOffset: number }) => void };
 			if (typeof timeScale.applyOptions === "function") {
-				timeScale.applyOptions({ rightOffset: showRightEndLabels || priceLabels.length > 0 ? 18 : 4 });
+				timeScale.applyOptions({
+					rightOffset: decisionMargin ? 20 : showRightEndLabels || priceLabels.length > 0 ? 18 : 4,
+				});
 			}
 		}
 		if (!primaryForPrimitives || typeof primaryForPrimitives.attachPrimitive !== "function") return;
 		const nextPrimitives: ISeriesPrimitive<Time>[] = [];
-		if (referenceLines.length > 0) {
+		if (effectiveReferenceLines.length > 0) {
 			const refOverlay = new ReferenceLinesOverlay({
-				levels: referenceLines.map((level) => ({
+				levels: effectiveReferenceLines.map((level) => ({
 					...level,
 					color: theme.resolve(level.color),
 					...(level.bandFill ? { bandFill: theme.resolve(level.bandFill) } : {}),
@@ -920,11 +1059,12 @@ export function ChartCockpit(props: ChartCockpitProps) {
 			attachedSeriesPrimitivesRef.current = { series: primaryForPrimitives, primitives: nextPrimitives };
 		}
 	}, [
+		decisionMargin,
 		detachSeriesPrimitives,
 		drawings,
+		effectiveReferenceLines,
 		offsetBracket,
 		priceLabels,
-		referenceLines,
 		series,
 		showRightEndLabels,
 		theme,
@@ -1113,12 +1253,13 @@ export function ChartCockpit(props: ChartCockpitProps) {
 			nextPaneIndex += 1;
 		}
 
-		// 主图区间底色（如回撤 peak→trough）：低透明度填充，逐带解析 token。
+		// 主图区间底色（如回撤 peak→trough 与 A 股分时 09:30/13:00 休市接缝）：低透明度填充，逐带解析 token。
+		const mergedBands = sessionSeamBands.length > 0 ? [...bands, ...sessionSeamBands] : bands;
 		bandsRef.current?.updateOptions({
-			ranges: bands.map((band) => ({
+			ranges: mergedBands.map((band) => ({
 				from: band.from,
 				to: band.to,
-				fill: withAlpha(theme.resolve(band.color), 0.12),
+				fill: withAlpha(theme.resolve(band.color), band.id.startsWith("session-seam-") ? 0.22 : 0.12),
 			})),
 		});
 
@@ -1287,6 +1428,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		showRightEndLabels,
 		publishPaneHeights,
 		detachSeriesPrimitives,
+		sessionSeamBands,
 	]);
 
 	// 轻量原地刷新参考线 / 价格标签 / 筹码分布 / 偏移框（双对象原地切换不销毁序列、不调用 fitContent，100% 保留缩放窗口与十字星）。
@@ -1570,6 +1712,18 @@ export function ChartCockpit(props: ChartCockpitProps) {
 							<span className="rounded border border-[var(--brand-accent)] px-1.5 py-0.5 text-[var(--brand-accent)]">
 								已钉住 {timeVisible ? formatBarTimestamp(pinnedTime, true) : formatDayLabel(pinnedTime)}
 							</span>
+							{pinnedAnchorDelta && (
+								<span
+									data-testid={`chart-anchor-delta-${chartId}`}
+									className="rounded border border-(--border-subtle) bg-(--surface-canvas) px-1.5 py-0.5 font-tabular text-(--text-primary)"
+								>
+									{pinnedAnchorDelta.fromLabel} → {pinnedAnchorDelta.toLabel} Δ{" "}
+									{pinnedAnchorDelta.primaryReturnPct >= 0 ? "+" : "−"}
+									{Math.abs(pinnedAnchorDelta.primaryReturnPct).toFixed(2)}%
+									{pinnedAnchorDelta.excessReturnPct !== null &&
+										` · 超额 ${pinnedAnchorDelta.excessReturnPct >= 0 ? "+" : "−"}${Math.abs(pinnedAnchorDelta.excessReturnPct).toFixed(2)}%`}
+								</span>
+							)}
 							<button
 								type="button"
 								data-testid={`chart-unpin-${chartId}`}
@@ -1825,10 +1979,63 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				onKeyDown={handleKeyDown}
 				onDoubleClick={handleDoubleClick}
 				onMouseDownCapture={beginSelection}
-				onMouseMove={moveSelection}
-				onMouseUp={finishSelection}
-				onMouseLeave={cancelSelection}
+				onMouseMove={(event) => {
+					if (draggingTrial && trialLevels?.onTrialLevelChange && primarySeriesRef.current) {
+						const bounds = event.currentTarget.getBoundingClientRect();
+						const y = event.clientY - bounds.top;
+						const rawPrice =
+							typeof primarySeriesRef.current.coordinateToPrice === "function"
+								? primarySeriesRef.current.coordinateToPrice(y)
+								: null;
+						if (rawPrice !== null && Number.isFinite(rawPrice) && rawPrice > 0) {
+							trialLevels.onTrialLevelChange(draggingTrial, snapTrialPrice(rawPrice, trialLevels.tickSize ?? 0.01));
+						}
+						return;
+					}
+					moveSelection(event);
+				}}
+				onMouseUp={() => {
+					if (draggingTrial) {
+						setDraggingTrial(null);
+						return;
+					}
+					finishSelection();
+				}}
+				onMouseLeave={() => {
+					if (draggingTrial) setDraggingTrial(null);
+					cancelSelection();
+				}}
 			>
+				{trialLevels?.onTrialLevelChange && trialCoords.entryY !== null && (
+					<button
+						type="button"
+						aria-label="拖拽调整试算入场价"
+						data-testid={`chart-trial-drag-entry-${chartId}`}
+						onMouseDown={(e) => {
+							e.stopPropagation();
+							setDraggingTrial("entry");
+						}}
+						style={{ top: Math.max(4, Math.min(height - 24, trialCoords.entryY - 10)) }}
+						className="absolute right-2 z-20 cursor-ns-resize rounded-(--radius-2) border border-(--status-warn-fg) bg-(--status-warn-bg) px-1.5 py-0.5 font-data text-xs font-medium text-(--status-warn-fg)"
+					>
+						◇ 入场 {trialLevels.entry?.toFixed((trialLevels.tickSize ?? 0.01) < 0.01 ? 3 : 2)}
+					</button>
+				)}
+				{trialLevels?.onTrialLevelChange && trialCoords.stopY !== null && (
+					<button
+						type="button"
+						aria-label="拖拽调整试算止损价"
+						data-testid={`chart-trial-drag-stop-${chartId}`}
+						onMouseDown={(e) => {
+							e.stopPropagation();
+							setDraggingTrial("stop");
+						}}
+						style={{ top: Math.max(4, Math.min(height - 24, trialCoords.stopY - 10)) }}
+						className="absolute right-2 z-20 cursor-ns-resize rounded-(--radius-2) border border-(--status-danger-fg) bg-(--status-danger-bg) px-1.5 py-0.5 font-data text-xs font-medium text-(--status-danger-fg)"
+					>
+						◇ 止损 {trialLevels.stop?.toFixed((trialLevels.tickSize ?? 0.01) < 0.01 ? 3 : 2)}
+					</button>
+				)}
 				{selection && (
 					<div
 						data-testid={`chart-selection-${chartId}`}

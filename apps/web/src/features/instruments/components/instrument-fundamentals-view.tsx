@@ -1,6 +1,7 @@
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { ContextSection } from "@/components/domain/context-section";
+import { describeApiError } from "@/lib/api-error-text";
 import { ErrorState } from "@/lib/error-boundary";
 import { formatCnyCompact, formatDecimalPctNumber, formatPct, formatSignedPct } from "@/lib/format-market";
 import { useInstrumentDetail, useInstrumentFundamentals, useInstrumentRiskProfile } from "../hooks";
@@ -41,7 +42,7 @@ export function InstrumentFundamentalsView({ id, observeDate }: InstrumentFundam
 				) : fundamentalsQuery.isError ? (
 					<ErrorState
 						title="PIT 财务指标读取失败"
-						description={fundamentalsQuery.error instanceof Error ? fundamentalsQuery.error.message : "未知错误"}
+						description={describeApiError(fundamentalsQuery.error)}
 						onRetry={() => void fundamentalsQuery.refetch()}
 					/>
 				) : rows.length === 0 ? (
@@ -139,7 +140,7 @@ export function InstrumentFundamentalsView({ id, observeDate }: InstrumentFundam
 				) : riskQuery.isError ? (
 					<ErrorState
 						title="结构化事件档案读取失败"
-						description={riskQuery.error instanceof Error ? riskQuery.error.message : "未知错误"}
+						description={describeApiError(riskQuery.error)}
 						onRetry={() => void riskQuery.refetch()}
 					/>
 				) : !risk ? (

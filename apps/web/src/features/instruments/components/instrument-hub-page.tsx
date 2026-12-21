@@ -1,6 +1,7 @@
 import { Link, useParams } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
 import { ApiError } from "@/api/errors";
+import type { BarPeriod } from "@/components/chart/cockpit/chart-data";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -12,6 +13,7 @@ import { addToLocalWatchlist, toggleLocalWatchlist } from "@/lib/local-watchlist
 import { hasValidId, useInstrumentDetail } from "../hooks/use-instrument-workspace";
 import type { InstrumentDrillContext } from "../types";
 import { InstrumentCapitalView } from "./instrument-capital-view";
+import type { ChartBenchmarkKey, ChartLayoutMode } from "./instrument-chart-toolbar";
 import { InstrumentChartView } from "./instrument-chart-view";
 import { InstrumentFundamentalsView } from "./instrument-fundamentals-view";
 import { InstrumentMetaStrip } from "./instrument-meta-strip";
@@ -28,6 +30,12 @@ export interface InstrumentHubSearch {
 	readonly observeDate?: string | undefined;
 	/** 进入来源（Screener 默认「明日候选」，Signals 默认「今日已有计划」）。 */
 	readonly source?: InstrumentChartEntrySource | undefined;
+	/** 图表周期深链。 */
+	readonly period?: BarPeriod | undefined;
+	/** 基准叠加对比深链。 */
+	readonly compare?: ChartBenchmarkKey | undefined;
+	/** 图表布局深链（单图 / 1+2 主从）。 */
+	readonly layout?: ChartLayoutMode | undefined;
 }
 
 export interface InstrumentTechnicalSlotProps {
@@ -222,6 +230,9 @@ export function InstrumentHubPage({
 										drill={search.drill}
 										observeDate={search.observeDate}
 										source={search.source}
+										initialPeriod={search.period}
+										initialBenchmark={search.compare}
+										initialLayout={search.layout}
 									/>
 								</div>
 							</TabsContent>

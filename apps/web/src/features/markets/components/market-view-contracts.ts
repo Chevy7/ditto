@@ -1,5 +1,7 @@
 import type { MarketContext } from "../api/market-evidence";
 
+export type MarketsViewMode = "overview" | "macro" | "industry" | "etf";
+
 /** Query state supplied by an app workflow to a Markets-owned view. */
 export interface MarketQueryResult<T> {
 	readonly data: T | undefined;

@@ -12,6 +12,21 @@ function parseSource(raw: unknown): InstrumentHubSearch["source"] {
 	return undefined;
 }
 
+function parsePeriod(raw: unknown): InstrumentHubSearch["period"] {
+	if (raw === "weekly" || raw === "daily" || raw === "60m" || raw === "15m" || raw === "5m") return raw;
+	return undefined;
+}
+
+function parseCompare(raw: unknown): InstrumentHubSearch["compare"] {
+	if (raw === "none" || raw === "hs300" || raw === "zz500" || raw === "zz1000") return raw;
+	return undefined;
+}
+
+function parseLayout(raw: unknown): InstrumentHubSearch["layout"] {
+	if (raw === "single" || raw === "1+2") return raw;
+	return undefined;
+}
+
 export function parseInstrumentSearch(search: Record<string, unknown>): InstrumentHubSearch {
 	const tab = search["tab"];
 	const direction = optionalString(search["drillDirection"]);
@@ -34,6 +49,9 @@ export function parseInstrumentSearch(search: Record<string, unknown>): Instrume
 				: undefined,
 		observeDate,
 		source: parseSource(search["source"]),
+		period: parsePeriod(search["period"]),
+		compare: parseCompare(search["compare"]),
+		layout: parseLayout(search["layout"]),
 	};
 }
 
@@ -50,6 +68,9 @@ export function serializeInstrumentSearch(
 		tab: nextTab,
 		...(prev.observeDate ? { observeDate: prev.observeDate } : {}),
 		...(prev.source ? { source: prev.source } : {}),
+		...(prev.period ? { period: prev.period } : {}),
+		...(prev.compare ? { compare: prev.compare } : {}),
+		...(prev.layout ? { layout: prev.layout } : {}),
 		...(prev.drill
 			? {
 					focusDate: prev.drill.date,

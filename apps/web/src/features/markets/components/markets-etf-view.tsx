@@ -2,6 +2,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data/ditto-table";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
+import { describeApiError } from "@/lib/api-error-text";
 import { ErrorState } from "@/lib/error-boundary";
 import { formatCnyCompact, formatSignedCnyFlow, formatSignedPct, pctDirectionClass } from "@/lib/format-market";
 import { ETF_BUCKET_LABELS, type ETFBucketKey, type ETFRotationItemResponse } from "../api/markets";
@@ -206,7 +207,7 @@ export function MarketsETFView({ onToggleQuickChart, onActiveInstrumentChange }:
 		return (
 			<ErrorState
 				title="ETF 轮动矩阵加载失败"
-				description={query.error instanceof Error ? query.error.message : "未知错误"}
+				description={describeApiError(query.error)}
 				onRetry={() => void query.refetch()}
 			/>
 		);

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { MacroMiniChart } from "@/components/data/macro-mini-chart";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Panel, PanelBody, PanelHeader, useQueryClockStore } from "@/features/shell";
+import { describeApiError } from "@/lib/api-error-text";
 import { ErrorState } from "@/lib/error-boundary";
 import { formatPct, formatSignedPct } from "@/lib/format-market";
 import { useMacroQuadrants } from "../hooks/use-markets";
@@ -48,7 +49,7 @@ export function MarketsMacroView() {
 		return (
 			<ErrorState
 				title="宏观四象限数据加载失败"
-				description={query.error instanceof Error ? query.error.message : "未知错误"}
+				description={describeApiError(query.error)}
 				onRetry={() => void query.refetch()}
 			/>
 		);

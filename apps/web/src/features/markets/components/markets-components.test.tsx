@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
@@ -92,12 +92,14 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 		await user.click(screen.getByRole("button", { name: "检索" }));
 		const candidate = await screen.findByRole("button", { name: /加入自选 贵州茅台/ });
 		await user.click(candidate);
-		await expect(screen.findByText("贵州茅台")).resolves.toBeInTheDocument();
+		const catalog1 = screen.getByTestId("watchlist-catalog");
+		await expect(within(catalog1).findByText("贵州茅台")).resolves.toBeInTheDocument();
 
 		unmount();
 		render(<WatchlistPage />, { wrapper: wrapper() });
-		await expect(screen.findByText("贵州茅台")).resolves.toBeInTheDocument();
-		expect(screen.getByText(/600519 · SSE/)).toBeInTheDocument();
+		const catalog2 = screen.getByTestId("watchlist-catalog");
+		await expect(within(catalog2).findByText("贵州茅台")).resolves.toBeInTheDocument();
+		expect(within(catalog2).getByText(/600519 · SSE/)).toBeInTheDocument();
 	});
 
 	it("未知对象与已退出对象均保留明确标注", async () => {
@@ -219,36 +221,38 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 		render(<WatchlistPage />, { wrapper: wrapper() });
 
 		// 1. Default "各看最新" mode: shows independent latest dates and "周三待更新" (NOT blocked!)
-		await expect(screen.findByText("1750.20")).resolves.toBeInTheDocument();
-		expect(screen.getByText("+20.20 (+1.17%)")).toBeInTheDocument();
-		expect(screen.getByText("4.12")).toBeInTheDocument();
-		expect(screen.getByText("5.80")).toBeInTheDocument();
-		expect(screen.getByText("行情日 2026-10-14")).toBeInTheDocument();
-		expect(screen.getByText("行情日 2026-10-13")).toBeInTheDocument();
-		expect(screen.getByText("行情日 2026-10-12")).toBeInTheDocument();
-		expect(screen.getAllByText("周三待更新").length).toBeGreaterThan(0);
+		const catalog = screen.getByTestId("watchlist-catalog");
+		await expect(within(catalog).findByText("1750.20")).resolves.toBeInTheDocument();
+		expect(within(catalog).getByText("+20.20 (+1.17%)")).toBeInTheDocument();
+		expect(within(catalog).getByText("4.12")).toBeInTheDocument();
+		expect(within(catalog).getByText("5.80")).toBeInTheDocument();
+		expect(within(catalog).getByText("行情日 2026-10-14")).toBeInTheDocument();
+		expect(within(catalog).getByText("行情日 2026-10-13")).toBeInTheDocument();
+		expect(within(catalog).getByText("行情日 2026-10-12")).toBeInTheDocument();
+		expect(within(catalog).getAllByText("周三待更新").length).toBeGreaterThan(0);
 		expect(screen.getByTestId("watchlist-anchor")).toHaveTextContent("A股 2026-10-14 · ETF 2026-10-13");
 
 		// 2. Switch to "最近共同交易日": header pins Tue 2026-10-13, item 3 shows explicit "缺周二报价" (never 0 or Mon's 5.80!)
 		await user.click(screen.getByTestId("watchlist-mode-common"));
 		expect(await screen.findByTestId("watchlist-common-date-header")).toHaveTextContent("共同交易日 · 周二 2026-10-13");
-		expect(await screen.findByText("1730.00")).toBeInTheDocument();
-		expect(screen.getByText(/缺周二报价 \(2026-10-13\)/)).toBeInTheDocument();
-		expect(screen.queryByText("5.80")).not.toBeInTheDocument();
-		expect(screen.queryByText("0.00")).not.toBeInTheDocument();
+		expect(await within(catalog).findByText("1730.00")).toBeInTheDocument();
+		expect(within(catalog).getByText(/缺周二报价 \(2026-10-13\)/)).toBeInTheDocument();
+		expect(within(catalog).queryByText("5.80")).not.toBeInTheDocument();
+		expect(within(catalog).queryByText("0.00")).not.toBeInTheDocument();
 
 		// 3. Switch back to "各看最新": restores Monday's 5.80 & 2026-10-12
 		await user.click(screen.getByTestId("watchlist-mode-latest"));
-		expect(await screen.findByText("5.80")).toBeInTheDocument();
-		expect(screen.getByText("行情日 2026-10-12")).toBeInTheDocument();
+		expect(await within(catalog).findByText("5.80")).toBeInTheDocument();
+		expect(within(catalog).getByText("行情日 2026-10-12")).toBeInTheDocument();
 	});
 
 	it("supports J/K cursor selection, Space quick-chart split toggle, and Esc close restoring focus", async () => {
 		localStorage.setItem("ditto.market-watchlist.v1", "[1000001, 1000004]");
 		render(<WatchlistPage />, { wrapper: wrapper() });
 
-		await expect(screen.findByText("贵州茅台")).resolves.toBeInTheDocument();
-		await expect(screen.findByText("沪深300ETF")).resolves.toBeInTheDocument();
+		const catalog = screen.getByTestId("watchlist-catalog");
+		await expect(within(catalog).findByText("贵州茅台")).resolves.toBeInTheDocument();
+		await expect(within(catalog).findByText("沪深300ETF")).resolves.toBeInTheDocument();
 
 		// Press 'j' to move selection to second row (1000004)
 		fireEvent.keyDown(window, { key: "j" });
@@ -275,19 +279,21 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 		localStorage.setItem("ditto.market-watchlist.v1", "[1000001]");
 		const user = userEvent.setup();
 		render(<WatchlistPage />, { wrapper: wrapper() });
-		await expect(screen.findByText("贵州茅台")).resolves.toBeInTheDocument();
-		await expect(screen.findByText(/行情读取失败/)).resolves.toBeInTheDocument();
+		const catalog = screen.getByTestId("watchlist-catalog");
+		await expect(within(catalog).findByText("贵州茅台")).resolves.toBeInTheDocument();
+		await expect(within(catalog).findByText(/行情读取失败/)).resolves.toBeInTheDocument();
 
 		server.resetHandlers();
 		await user.click(screen.getByRole("button", { name: "重试行情 贵州茅台" }));
-		await expect(screen.findByText("1750.20")).resolves.toBeInTheDocument();
+		await expect(within(catalog).findByText("1750.20")).resolves.toBeInTheDocument();
 	});
 
 	it("移除与批量删除 overlay 正常工作", async () => {
 		localStorage.setItem("ditto.market-watchlist.v1", "[1000001]");
 		const user = userEvent.setup();
 		render(<WatchlistPage />, { wrapper: wrapper() });
-		await expect(screen.findByText("贵州茅台")).resolves.toBeInTheDocument();
+		const catalog = screen.getByTestId("watchlist-catalog");
+		await expect(within(catalog).findByText("贵州茅台")).resolves.toBeInTheDocument();
 
 		await user.click(screen.getByRole("button", { name: "批量删除" }));
 		expect(screen.getByRole("dialog", { name: "批量删除自选" })).toHaveTextContent("SQLite");
@@ -337,7 +343,8 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 		localStorage.setItem("ditto.market-watchlist.v1", "[1000001]");
 		render(<WatchlistPage />, { wrapper: wrapper() });
 
-		await expect(screen.findByText("1600.00")).resolves.toBeInTheDocument();
+		const catalog = screen.getByTestId("watchlist-catalog");
+		await expect(within(catalog).findByText("1600.00")).resolves.toBeInTheDocument();
 		expect(screen.getByTestId("watchlist-anchor")).toHaveTextContent("A股 2026-06-01");
 		expect(document.body.textContent).not.toContain("2026-12-11");
 	});

@@ -1,0 +1,520 @@
+import type { BarPeriod } from "@/components/chart/cockpit/chart-data";
+import { Button } from "@/components/ui/button";
+import { DittoCheckbox } from "@/components/ui/ditto-checkbox";
+import { DittoDateInput } from "@/components/ui/ditto-date-input";
+import { DittoIcon } from "@/components/ui/ditto-icon";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { StaleIndicator } from "@/lib/stale-indicator";
+import type { BarAdjustment } from "../api/instrument-workspace";
+import { BAR_PERIOD_OPTIONS } from "../lib/chart-mapping";
+import type { IndicatorToggles } from "../lib/indicator-overlays";
+
+export type ChartBenchmarkKey = "none" | "hs300" | "zz500" | "zz1000";
+export type ChartLayoutMode = "single" | "1+2";
+
+export const BENCHMARK_OPTIONS: ReadonlyArray<{
+	readonly value: ChartBenchmarkKey;
+	readonly label: string;
+	readonly instrumentId?: string;
+}> = [
+	{ value: "none", label: "无基准对比" },
+	{ value: "hs300", label: "沪深300", instrumentId: "1000004" },
+	{ value: "zz500", label: "中证500", instrumentId: "1000002" },
+	{ value: "zz1000", label: "中证1000", instrumentId: "1000003" },
+];
+
+const ADJUSTMENT_OPTIONS: ReadonlyArray<{ readonly value: BarAdjustment; readonly label: string }> = [
+	{ value: "none", label: "原始" },
+	{ value: "qfq", label: "前复权" },
+	{ value: "hfq", label: "后复权" },
+];
+
+function formatSigned(value: number, digits = 2): string {
+	const sign = value > 0 ? "+" : value < 0 ? "−" : "";
+	return `${sign}${Math.abs(value).toFixed(digits)}`;
+}
+
+export interface InstrumentChartToolbarProps {
+	readonly id: string;
+	readonly isHalted: boolean;
+	readonly isEtf: boolean;
+	readonly period: BarPeriod;
+	readonly onPeriodChange: (period: BarPeriod) => void;
+	readonly adjustment: BarAdjustment;
+	readonly onAdjustmentChange: (adj: BarAdjustment) => void;
+	readonly includeExperimental: boolean;
+	readonly onIncludeExperimentalChange: (next: boolean) => void;
+	readonly startDate: string;
+	readonly onStartDateChange: (value: string) => void;
+	readonly endDate: string;
+	readonly onEndDateChange: (value: string) => void;
+	readonly weeklyCutoff: string;
+	readonly onWeeklyCutoffChange: (value: string) => void;
+	readonly chartAsOf: string | null;
+	readonly benchmark: ChartBenchmarkKey;
+	readonly onBenchmarkChange: (next: ChartBenchmarkKey) => void;
+	readonly layoutMode: ChartLayoutMode;
+	readonly onLayoutModeChange: (next: ChartLayoutMode) => void;
+	readonly focusMode: boolean;
+	readonly onToggleFocusMode: () => void;
+	readonly showPlanLines: boolean;
+	readonly onTogglePlanLines: () => void;
+	readonly hasDualContext: boolean;
+	readonly hasBothObjects: boolean;
+	readonly activeObjectMode: "tomorrow_candidate" | "today_plan";
+	readonly onSwitchObjectMode: () => void;
+	readonly intradaySelected: boolean;
+	readonly intradayToggles: {
+		readonly vwap: boolean;
+		readonly referenceLines: boolean;
+		readonly vpoc: boolean;
+		readonly structure: boolean;
+	};
+	readonly onIntradayToggleChange: (key: "vwap" | "referenceLines" | "vpoc" | "structure", value: boolean) => void;
+	readonly toggles: IndicatorToggles;
+	readonly onIndicatorToggleChange: (key: keyof IndicatorToggles, value: boolean) => void;
+	readonly replaySupported: boolean;
+	readonly replayActive: boolean;
+	readonly replayCutoffIndex: number;
+	readonly replayTotalBars: number;
+	readonly replayCanStepBack: boolean;
+	readonly replayCanStepForward: boolean;
+	readonly onToggleReplay: () => void;
+	readonly onStepReplay: (delta: -1 | 1) => void;
+	readonly effectiveAnswer: {
+		readonly close: number;
+		readonly change: number | null;
+		readonly changePercent: number | null;
+		readonly direction: "up" | "down" | "flat";
+		readonly tradeDate: string;
+		readonly windowLow: number;
+		readonly windowHigh: number;
+	} | null;
+	readonly stale: boolean;
+	readonly latestPriceDate: string | null;
+	readonly staleReason: string | null;
+	readonly sourcesSummary: string;
+	readonly sourceIdentities: string;
+	readonly knowledgeCutoff?: string | undefined;
+	readonly publicationCutoff?: string | undefined;
+	readonly degradedSource?: string | null | undefined;
+}
+
+/**
+ * V15 2-Row Compact Chart Control Bar (total height <= 80px, replacing legacy 5-layer 190px stack).
+ * Row 1 (36px): Primary answer readout + halt indicator + dual-object toggle + benchmark comparison + 1+2 layout + Focus (F).
+ * Row 2 (36px): 5 timeframes + Plan/VWAP/VPOC + Indicators Popover + Range & Adjustment Popover + Bar Replay.
+ */
+export function InstrumentChartToolbar(props: InstrumentChartToolbarProps) {
+	const {
+		isHalted,
+		isEtf,
+		period,
+		onPeriodChange,
+		adjustment,
+		onAdjustmentChange,
+		includeExperimental,
+		onIncludeExperimentalChange,
+		startDate,
+		onStartDateChange,
+		endDate,
+		onEndDateChange,
+		weeklyCutoff,
+		onWeeklyCutoffChange,
+		chartAsOf,
+		benchmark,
+		onBenchmarkChange,
+		layoutMode,
+		onLayoutModeChange,
+		focusMode,
+		onToggleFocusMode,
+		showPlanLines,
+		onTogglePlanLines,
+		hasDualContext,
+		hasBothObjects,
+		activeObjectMode,
+		onSwitchObjectMode,
+		intradaySelected,
+		intradayToggles,
+		onIntradayToggleChange,
+		toggles,
+		onIndicatorToggleChange,
+		replaySupported,
+		replayActive,
+		replayCutoffIndex,
+		replayTotalBars,
+		replayCanStepBack,
+		replayCanStepForward,
+		onToggleReplay,
+		onStepReplay,
+		effectiveAnswer,
+		stale,
+		latestPriceDate,
+		staleReason,
+		sourcesSummary,
+		sourceIdentities,
+		knowledgeCutoff,
+		publicationCutoff,
+		degradedSource,
+	} = props;
+
+	const activeIndicatorCount = intradaySelected
+		? Object.values(intradayToggles).filter(Boolean).length
+		: Object.values(toggles).filter(Boolean).length;
+
+	return (
+		<div
+			data-testid="instrument-chart-two-row-toolbar"
+			data-info-unit="instrument-chart-toolbar"
+			className="hairline-band flex flex-col divide-y divide-(--border-subtle) bg-(--surface-panel-base) text-xs"
+		>
+			{/* Row 1 (<= 40px): Live/Close Primary Answer, Dual-Object, Benchmark Compare, 1+2 Layout, Focus */}
+			<div
+				data-testid="instrument-chart-toolbar-row1"
+				className="flex min-h-9 flex-wrap items-center justify-between gap-2 bg-(--surface-strip) px-3 py-1"
+			>
+				<div className="flex flex-wrap items-center gap-2.5">
+					{isHalted && (
+						<span
+							data-testid="chart-persistent-halt-indicator"
+							className="rounded-(--radius-2) border border-(--status-warn-fg)/50 bg-(--status-warn-bg) px-1.5 py-0.5 font-semibold text-(--status-warn-fg)"
+						>
+							停牌 · 当前暂停交易
+						</span>
+					)}
+
+					{effectiveAnswer && (
+						<div data-primary-answer className="inline-flex flex-wrap items-baseline gap-2">
+							<span data-answer-metric className="font-tabular text-sm font-semibold text-(--text-primary)">
+								{effectiveAnswer.close.toFixed(2)}
+							</span>
+							<span
+								data-answer-metric
+								className={`font-tabular font-medium ${
+									effectiveAnswer.direction === "up"
+										? "text-(--color-market-up)"
+										: effectiveAnswer.direction === "down"
+											? "text-(--color-market-down)"
+											: "text-(--text-secondary)"
+								}`}
+							>
+								{effectiveAnswer.change !== null ? formatSigned(effectiveAnswer.change) : "—"}{" "}
+								{effectiveAnswer.changePercent !== null ? `(${formatSigned(effectiveAnswer.changePercent)}%)` : ""}
+							</span>
+							<span data-answer-scope className="font-data text-(--text-tertiary)">
+								{effectiveAnswer.tradeDate} 收盘 · 区间 {effectiveAnswer.windowLow.toFixed(2)}–
+								{effectiveAnswer.windowHigh.toFixed(2)}
+							</span>
+							{(stale || latestPriceDate) && (
+								<span className="inline-flex items-center gap-1 font-data text-(--text-tertiary)">
+									{stale && <StaleIndicator isStale />}
+									数据截至 {latestPriceDate ?? "—"}
+									{stale && ` · ${staleReason === "missing_expected_session" ? "交易日价格缺失" : "当前没有可见价格"}`}
+								</span>
+							)}
+						</div>
+					)}
+
+					{hasDualContext && (
+						<span className="text-(--text-secondary)">
+							视角：
+							<strong className="text-(--text-primary)">
+								{activeObjectMode === "today_plan" ? "今日已有计划" : "明日候选"}
+							</strong>
+						</span>
+					)}
+					{hasBothObjects && (
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							data-testid="chart-dual-object-switch-btn"
+							onClick={onSwitchObjectMode}
+						>
+							{activeObjectMode === "tomorrow_candidate" ? "查看今日已有计划" : "切回明日候选"}
+						</Button>
+					)}
+				</div>
+
+				<div className="flex flex-wrap items-center gap-1.5">
+					<select
+						aria-label="叠加对比基准"
+						data-testid="chart-benchmark-select"
+						value={benchmark}
+						onChange={(e) => onBenchmarkChange(e.currentTarget.value as ChartBenchmarkKey)}
+						className="h-7 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2 text-xs text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+					>
+						{BENCHMARK_OPTIONS.map((opt) => (
+							<option key={opt.value} value={opt.value}>
+								{opt.label}
+							</option>
+						))}
+					</select>
+
+					<SegmentedControl
+						testId="chart-layout-mode"
+						ariaLabel="图表布局模式"
+						size="xs"
+						value={layoutMode}
+						onValueChange={onLayoutModeChange}
+						options={[
+							{ value: "single", label: "单图" },
+							{ value: "1+2", label: "1+2 主从" },
+						]}
+					/>
+
+					<Button
+						type="button"
+						size="xs"
+						variant={focusMode ? "default" : "outline"}
+						aria-pressed={focusMode}
+						data-testid="chart-focus-mode-btn"
+						onClick={onToggleFocusMode}
+					>
+						{focusMode ? "退出专注 (F)" : "专注 (F)"}
+					</Button>
+				</div>
+			</div>
+
+			{/* Row 2 (<= 40px): 5 Timeframes, Quick Layer Toggles, Indicators Popover, Range/Adjustment Popover */}
+			<div
+				data-testid="instrument-chart-toolbar-row2"
+				data-info-unit="instrument-chart-indicators"
+				className="flex min-h-9 flex-wrap items-center gap-2 px-3 py-1"
+			>
+				<div data-testid="chart-周期-control">
+					<SegmentedControl
+						ariaLabel="周期"
+						size="xs"
+						value={period}
+						onValueChange={onPeriodChange}
+						options={BAR_PERIOD_OPTIONS}
+					/>
+				</div>
+
+				<div className="inline-flex items-center gap-1">
+					<Button
+						type="button"
+						size="xs"
+						variant={showPlanLines ? "default" : "outline"}
+						aria-pressed={showPlanLines}
+						data-testid="chart-toggle-plan-lines"
+						onClick={onTogglePlanLines}
+					>
+						计划线
+					</Button>
+					<Button
+						type="button"
+						size="xs"
+						variant={intradayToggles.vwap ? "default" : "outline"}
+						aria-pressed={intradayToggles.vwap}
+						data-testid="intraday-toggle-vwap"
+						onClick={() => onIntradayToggleChange("vwap", !intradayToggles.vwap)}
+					>
+						VWAP
+					</Button>
+					<Button
+						type="button"
+						size="xs"
+						variant={intradayToggles.vpoc ? "default" : "outline"}
+						aria-pressed={intradayToggles.vpoc}
+						data-testid="intraday-toggle-vpoc"
+						onClick={() => onIntradayToggleChange("vpoc", !intradayToggles.vpoc)}
+					>
+						VPOC
+					</Button>
+				</div>
+
+				{/* Indicators Popover */}
+				<Popover>
+					<PopoverTrigger
+						data-testid="chart-indicators-popover-trigger"
+						className="inline-flex h-7 items-center gap-1 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2.5 text-xs font-medium text-(--text-secondary) hover:bg-(--interaction-hover-subtle-bg) hover:text-(--text-primary)"
+					>
+						<span>指标</span>
+						{activeIndicatorCount > 0 && (
+							<span className="font-tabular text-(--brand-accent)">({activeIndicatorCount})</span>
+						)}
+						<DittoIcon name="caret-down" size={11} className="text-(--text-tertiary)" />
+					</PopoverTrigger>
+					<PopoverContent align="start" className="w-72 space-y-2.5">
+						<div className="font-semibold text-(--text-primary)">
+							{intradaySelected ? "日内微结构图层" : "日线技术与结构指标"}
+						</div>
+						{intradaySelected ? (
+							<div className="grid grid-cols-2 gap-2">
+								{(
+									[
+										["vwap", "VWAP ±1σ/2σ"],
+										["referenceLines", "PDH/PDL/ORB"],
+										["vpoc", "VPOC 分布"],
+										["structure", "FVG/Sweep/威科夫"],
+									] as const
+								).map(([key, label]) => (
+									<DittoCheckbox
+										key={key}
+										checked={intradayToggles[key]}
+										onCheckedChange={(checked) => onIntradayToggleChange(key, checked)}
+										label={label}
+										testId={`intraday-popover-toggle-${key}`}
+									/>
+								))}
+							</div>
+						) : (
+							<div className="grid grid-cols-2 gap-2">
+								{(
+									[
+										["ma", "MA(5/20/60)"],
+										["donchian", "DON(20)"],
+										["macd", "MACD"],
+										["rsi", "RSI"],
+										["atr", "ATR"],
+										["swing", "Swing H/L"],
+										["fvg", "ICT FVG"],
+										["rvol", "相对量 RVOL"],
+										["smartMoney", isEtf ? "主力/份额流" : "主力净流"],
+									] as const
+								).map(([key, label]) => (
+									<DittoCheckbox
+										key={key}
+										checked={toggles[key]}
+										disabled={period !== "daily"}
+										onCheckedChange={(checked) => onIndicatorToggleChange(key, checked)}
+										label={label}
+										testId={`indicator-toggle-${key}`}
+									/>
+								))}
+								{isEtf && !chartAsOf && (
+									<DittoCheckbox
+										checked={toggles.nav}
+										onCheckedChange={(checked) => onIndicatorToggleChange("nav", checked)}
+										label="ETF 净值"
+										testId="indicator-toggle-nav"
+									/>
+								)}
+							</div>
+						)}
+						{!intradaySelected && period !== "daily" && (
+							<p className="text-(--text-tertiary)">技术指标叠加仅在日线周期下生效。</p>
+						)}
+					</PopoverContent>
+				</Popover>
+
+				{/* Range & Adjustment Popover */}
+				<Popover>
+					<PopoverTrigger
+						data-testid="chart-range-adj-popover-trigger"
+						className="inline-flex h-7 items-center gap-1 rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2.5 text-xs font-medium text-(--text-secondary) hover:bg-(--interaction-hover-subtle-bg) hover:text-(--text-primary)"
+					>
+						<span>区间与复权（{adjustment === "none" ? "原始" : adjustment === "qfq" ? "前复权" : "后复权"}）</span>
+						<DittoIcon name="caret-down" size={11} className="text-(--text-tertiary)" />
+					</PopoverTrigger>
+					<PopoverContent align="start" className="w-80 space-y-3">
+						<div className="space-y-1">
+							<span className="text-(--text-secondary)">复权口径</span>
+							<div data-testid="chart-复权-control">
+								<SegmentedControl
+									ariaLabel="复权"
+									size="xs"
+									value={adjustment}
+									onValueChange={onAdjustmentChange}
+									options={ADJUSTMENT_OPTIONS}
+								/>
+							</div>
+						</div>
+
+						<div className="grid grid-cols-2 gap-2">
+							<div className="space-y-1">
+								<span className="text-(--text-secondary)">开始日期</span>
+								<DittoDateInput ariaLabel="开始日期" value={startDate} onChange={onStartDateChange} />
+							</div>
+							<div className="space-y-1">
+								<span className="text-(--text-secondary)">截至日期</span>
+								<DittoDateInput ariaLabel="截至日期" value={endDate} onChange={onEndDateChange} />
+							</div>
+						</div>
+
+						{period === "weekly" && (
+							<label className="grid gap-1 text-(--text-secondary)">
+								<span>信息截止（北京时间，选填）</span>
+								<input
+									type="datetime-local"
+									value={weeklyCutoff}
+									onChange={(event) => onWeeklyCutoffChange(event.currentTarget.value)}
+									className="rounded-(--radius-3) border border-(--border-default) bg-(--surface-panel-base) px-2 py-1 font-data text-xs text-(--text-primary)"
+								/>
+							</label>
+						)}
+
+						<DittoCheckbox
+							checked={includeExperimental}
+							onCheckedChange={onIncludeExperimentalChange}
+							label="包含实验性研究数据"
+							testId="chart-experimental-toggle"
+						/>
+
+						<div className="border-t border-(--border-subtle) pt-2 text-(--text-tertiary)">
+							<p className="font-data">{sourcesSummary}</p>
+							{sourceIdentities && <p className="mt-0.5 break-all font-data">{sourceIdentities}</p>}
+						</div>
+					</PopoverContent>
+				</Popover>
+
+				{/* Hidden accessible metadata reflecting exact PIT contract for tests & screen readers */}
+				<span className="sr-only">
+					复权：{adjustment} · 实验性研究数据：{includeExperimental ? "开" : "关"}
+					{knowledgeCutoff ? ` · 可得截止 ${knowledgeCutoff}` : ""}
+					{publicationCutoff ? ` · 发布截止 ${publicationCutoff}` : ""}
+					{sourceIdentities ? ` · ${sourceIdentities}` : ""}
+				</span>
+
+				{degradedSource && (
+					<span
+						data-testid="intraday-degraded-source-badge"
+						className="rounded-(--radius-2) bg-(--status-warn-bg) px-1.5 py-0.5 font-data text-(--status-warn-fg)"
+					>
+						降级源：{degradedSource}
+					</span>
+				)}
+
+				{replaySupported && (
+					<div className="ml-auto flex items-center gap-1">
+						<Button
+							type="button"
+							size="xs"
+							variant={replayActive ? "default" : "outline"}
+							aria-pressed={replayActive}
+							data-testid="instrument-bar-replay-toggle"
+							onClick={onToggleReplay}
+						>
+							{replayActive ? `逐根推演 (${replayCutoffIndex + 1}/${replayTotalBars}) · 退出` : "逐根推演 [ / ]"}
+						</Button>
+						{replayActive && (
+							<>
+								<Button
+									type="button"
+									size="xs"
+									variant="outline"
+									disabled={!replayCanStepBack}
+									onClick={() => onStepReplay(-1)}
+								>
+									[
+								</Button>
+								<Button
+									type="button"
+									size="xs"
+									variant="outline"
+									disabled={!replayCanStepForward}
+									onClick={() => onStepReplay(1)}
+								>
+									]
+								</Button>
+							</>
+						)}
+					</div>
+				)}
+			</div>
+		</div>
+	);
+}

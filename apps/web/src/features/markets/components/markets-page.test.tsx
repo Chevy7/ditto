@@ -53,11 +53,15 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 		window.sessionStorage.clear();
 		useQueryClockStore.getState().reset();
 	});
-	it("switches between Macro Quadrants, Industry Heatmap, and ETF Rotation on the same page", async () => {
+	it("renders V15 overview by default and switches between Macro Quadrants, Industry Heatmap, and ETF Rotation on the same page", async () => {
 		const user = userEvent.setup();
 		render(<MarketsPage />, { wrapper: wrapper() });
-		await expect(screen.findByTestId("macro-quadrant-erp")).resolves.toBeInTheDocument();
+		await expect(screen.findByTestId("markets-overview-view")).resolves.toBeInTheDocument();
+		await expect(screen.findByTestId("markets-verdict-headline")).resolves.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "固定视角" })).not.toBeInTheDocument();
+
+		await user.click(screen.getByTestId("markets-view-tab-macro"));
+		await expect(screen.findByTestId("macro-quadrant-erp")).resolves.toBeInTheDocument();
 
 		await user.click(screen.getByTestId("markets-view-tab-industry"));
 		await expect(screen.findByTestId("industry-area-amount")).resolves.toBeInTheDocument();
