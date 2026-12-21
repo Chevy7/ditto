@@ -944,17 +944,15 @@ class TushareClient:
         ``query_one`` once per item, in order, on short-lived lane clients.
 
         A single item runs inline. A lane never shares ``self``: the in-flight
-        gate is process wide and binds every lane, and each item runs under a
-        copy of the caller's context. A failure propagates once the running
-        items finish; the queued ones are cancelled and nothing partial is
-        returned.
-
-        shortcut: lanes do not share the caller's rate limiter or daily budget,
-        so a backfill sends up to twice a single client's requests; upgrade to a
-        shared limiter when Ditto runs on an ``official_*`` tier with a daily
-        quota.
+        gate is process wide and binds every lane, all lanes share ``self._limiter``,
+        and each item runs under a copy of the caller's context. A failure
+        propagates once the running items finish; the queued ones are cancelled
+        and nothing partial is returned.
         """
-        lanes = min(_FETCH_LANES, len(items))
+        configured_lanes = max(
+            1, min(_MAX_INFLIGHT_REQUESTS, self._settings.fetch_lanes)
+        )
+        lanes = min(configured_lanes, len(items))
         if lanes <= 1:
             return [query_one(self, item) for item in items]
         caller_context = copy_context()

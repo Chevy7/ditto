@@ -36,11 +36,38 @@ app = typer.Typer(
 )
 
 
+_MAX_FETCH_LANES = 8
+
+
+def _resolve_fetch_lanes(explicit: int | None) -> int | None:
+    if explicit is not None:
+        return explicit
+    raw = os.getenv("TUSHARE_FETCH_LANES", "").strip()
+    if not raw:
+        return None
+    try:
+        parsed = int(raw)
+    except ValueError as exc:
+        msg = (
+            f"Invalid TUSHARE_FETCH_LANES={raw!r}; "
+            f"expected integer in 1..{_MAX_FETCH_LANES}"
+        )
+        raise typer.BadParameter(msg) from exc
+    if parsed < 1 or parsed > _MAX_FETCH_LANES:
+        msg = (
+            f"Invalid TUSHARE_FETCH_LANES={parsed}; "
+            f"expected integer in 1..{_MAX_FETCH_LANES}"
+        )
+        raise typer.BadParameter(msg)
+    return parsed
+
+
 def _resolve_cli_credentials(
     *,
     data_root: Path | None = None,
     state_root: Path | None = None,
     rate_limit_profile: str | None = None,
+    fetch_lanes: int | None = None,
 ) -> LakeCliCredentials:
     effective_profile = (
         rate_limit_profile
@@ -59,6 +86,7 @@ def _resolve_cli_credentials(
         http_base_url=os.getenv("TUSHARE_HTTP_BASE_URL") or None,
         fuyao_api_key=resolve_runtime_secret("FUYAO_API_KEY", "fuyao", "api_key"),
         rate_limit_profile=effective_profile,
+        fetch_lanes=_resolve_fetch_lanes(fetch_lanes),
     )
 
 
@@ -229,6 +257,13 @@ def wave_cmd(
             "overrides TUSHARE_RATE_LIMIT_PROFILE)"
         ),
     ),
+    fetch_lanes: int | None = typer.Option(
+        None,
+        "--fetch-lanes",
+        min=1,
+        max=8,
+        help="Concurrent Tushare fetch lanes (1-8; overrides TUSHARE_FETCH_LANES)",
+    ),
 ) -> None:
     """Run one decoupled Data Layer v2 ingestion wave."""
     valid_waves = ("wave4", "wave1", "wave2", "wave3", "weekly", "monthly")
@@ -244,6 +279,7 @@ def wave_cmd(
             data_root=d_root,
             state_root=s_root,
             rate_limit_profile=rate_limit_profile,
+            fetch_lanes=fetch_lanes,
         ),
         workstation_sqlite_path=storage_env.workstation_sqlite_path,
         enabled_dbs=storage_env.enabled_dbs,
@@ -303,6 +339,13 @@ def bootstrap_cmd(
             "overrides TUSHARE_RATE_LIMIT_PROFILE)"
         ),
     ),
+    fetch_lanes: int | None = typer.Option(
+        None,
+        "--fetch-lanes",
+        min=1,
+        max=8,
+        help="Concurrent Tushare fetch lanes (1-8; overrides TUSHARE_FETCH_LANES)",
+    ),
 ) -> None:
     """Initialize explicit Data Layer v2 roots and run resumable bootstrap + doctor."""
     if end_year < start_year:
@@ -354,6 +397,7 @@ def bootstrap_cmd(
                 data_root=d_root,
                 state_root=s_root,
                 rate_limit_profile=rate_limit_profile,
+                fetch_lanes=fetch_lanes,
             ),
             workstation_sqlite_path=storage_env.workstation_sqlite_path,
         )

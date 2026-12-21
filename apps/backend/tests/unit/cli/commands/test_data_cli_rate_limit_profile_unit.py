@@ -65,11 +65,61 @@ def test_build_source_settings_defaults_free_and_respects_profile() -> None:
             tushare_token="tok",
             http_base_url="https://t.xiaodefa.top/",
             rate_limit_profile="paid",
+            fetch_lanes=5,
         )
     )
     assert paid_settings is not None
     assert paid_settings.rate_limit_profile == "paid"
+    assert paid_settings.fetch_lanes == 5
     assert paid_settings.http_base_url == "https://t.xiaodefa.top/"
+    assert default_settings.fetch_lanes == 2
+
+
+def test_bootstrap_cli_fetch_lanes_precedence_and_validation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _stub_secrets(monkeypatch)
+    captured: list[LakeCliCredentials | None] = []
+
+    def _fake_bootstrap(**kwargs: Any) -> tuple[Path, _FakeBootstrapReport]:
+        captured.append(kwargs["credentials"])
+        return tmp_path / "reference.sqlite", _FakeBootstrapReport()
+
+    monkeypatch.setattr(data_cli, "run_cli_bootstrap", _fake_bootstrap)
+    runner = CliRunner()
+    base_args = [
+        "bootstrap",
+        "--start-year",
+        "2024",
+        "--end-year",
+        "2024",
+        "--data-root",
+        str(tmp_path),
+        "--state-root",
+        str(tmp_path),
+    ]
+
+    monkeypatch.delenv("TUSHARE_FETCH_LANES", raising=False)
+    res_default = runner.invoke(data_cli.app, base_args)
+    assert res_default.exit_code == 0, res_default.output
+    assert captured[-1] is not None
+    assert captured[-1].fetch_lanes is None
+
+    monkeypatch.setenv("TUSHARE_FETCH_LANES", "5")
+    res_env = runner.invoke(data_cli.app, base_args)
+    assert res_env.exit_code == 0, res_env.output
+    assert captured[-1] is not None
+    assert captured[-1].fetch_lanes == 5
+
+    res_flag = runner.invoke(data_cli.app, [*base_args, "--fetch-lanes", "6"])
+    assert res_flag.exit_code == 0, res_flag.output
+    assert captured[-1] is not None
+    assert captured[-1].fetch_lanes == 6
+
+    monkeypatch.setenv("TUSHARE_FETCH_LANES", "99")
+    res_invalid = runner.invoke(data_cli.app, base_args)
+    assert res_invalid.exit_code != 0
 
 
 def test_bootstrap_cli_rate_limit_profile_precedence(

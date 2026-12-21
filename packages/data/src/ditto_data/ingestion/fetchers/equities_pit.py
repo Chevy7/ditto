@@ -18,6 +18,7 @@ from ditto_data.errors.integrity import CompanionCoverageError
 from ditto_data.ingestion.fetchers._common import (
     _LOGGER,
     _collect_daily_parts,
+    _collect_sparse_daily_range,
     _DailyCollectOptions,
     _date_expr,
     _opt_float,
@@ -183,11 +184,12 @@ def _fetch_stock_st_keys(
             "_is_st_listed": pl.Boolean,
         }
     )
-    raw = _collect_daily_parts(
+    raw = _collect_sparse_daily_range(
         client,
         "stock_st",
         "ts_code,trade_date,name",
         trade_dates,
+        max_window_days=7,
         options=_DailyCollectOptions(
             auxiliary_permission_degradable=True,
             catalog_store=catalog_store,
