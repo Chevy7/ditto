@@ -29,14 +29,15 @@ from ditto_data.catalog.lake_catalog_store import (
 )
 from ditto_data.errors.network import (
     DataSourceError,
+    NetworkError,
     PaginationCorruptionError,
     SourceAuthenticationError,
+    SourceFetchError,
     SourceRateLimitError,
 )
 from ditto_data.ingestion.guards import (
     DEFAULT_PROVIDER_PAGE_CAPS,
     EmptySuspectError,
-    fetch_with_bisection_guard,
 )
 from ditto_data.sources.tushare.adapters.guards import assert_single_trade_date
 from ditto_data.sources.tushare.client import TushareClient
@@ -408,6 +409,196 @@ def _endpoint_echoes_offset(
     return echoed
 
 
+def _is_offset_validation_error(exc: Exception) -> bool:
+    """Return True when Tushare rejects deep ``offset`` via parameter validation."""
+    if not isinstance(exc, SourceFetchError) or is_permission_denied_error(exc):
+        return False
+    msg = str(exc)
+    msg_lower = msg.casefold()
+    if "offset" not in msg_lower:
+        return False
+    details = getattr(exc, "details", None)
+    if (
+        isinstance(details, Mapping)
+        and details.get("failure_code") == "SOURCE_PARAMETER_ERROR"
+    ):
+        return True
+    return (
+        "参数校验失败" in msg
+        or "invalid" in msg_lower
+        or "limit" in msg_lower
+        or "range" in msg_lower
+    )
+
+
+def _is_timeout_range_error(exc: Exception) -> bool:
+    """Return True when a range query failed due to an upstream timeout."""
+    if isinstance(exc, TimeoutError):
+        return True
+    if isinstance(exc, NetworkError):
+        return bool(exc.timeout)
+    if not isinstance(exc, SourceFetchError) or is_permission_denied_error(exc):
+        return False
+    details = getattr(exc, "details", None)
+    if isinstance(details, Mapping) and details.get("failure_code") == "SOURCE_TIMEOUT":
+        return True
+    msg = str(exc)
+    return "超时" in msg or "timeout" in msg.casefold()
+
+
+def _iter_exception_chain(exc: BaseException) -> list[BaseException]:
+    """Return ``exc`` followed by its ``__cause__`` chain without cycles."""
+    chain: list[BaseException] = []
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        chain.append(cur)
+        cur = cur.__cause__
+    return chain
+
+
+def _is_bisectable_range_error(exc: Exception) -> bool:
+    """Return True for range-query failures recoverable by splitting the window."""
+    chain = _iter_exception_chain(exc)
+    for item in chain:
+        if isinstance(item, (SourceAuthenticationError, SourceRateLimitError)):
+            return False
+        if isinstance(item, Exception) and is_permission_denied_error(item):
+            return False
+    return any(
+        isinstance(item, Exception)
+        and (
+            isinstance(item, PaginationCorruptionError)
+            or _is_offset_validation_error(item)
+            or _is_timeout_range_error(item)
+        )
+        for item in chain
+    )
+
+
+def _split_date_windows(
+    start_date: date,
+    end_date: date,
+    max_window_days: int,
+) -> list[tuple[date, date]]:
+    """Split ``[start_date, end_date]`` into contiguous bounded date windows."""
+    step = max(1, int(max_window_days))
+    windows: list[tuple[date, date]] = []
+    cur = start_date
+    while cur <= end_date:
+        w_end = min(end_date, cur + timedelta(days=step - 1))
+        windows.append((cur, w_end))
+        cur = w_end + timedelta(days=1)
+    return windows
+
+
+def _concat_non_empty_parts(parts: Sequence[pl.DataFrame]) -> pl.DataFrame:
+    non_empty = [part for part in parts if not part.is_empty()]
+    if not non_empty:
+        return parts[-1] if parts else pl.DataFrame()
+    if len(non_empty) == 1:
+        return non_empty[0]
+    return pl.concat(non_empty, how="diagonal_relaxed").unique(maintain_order=True)
+
+
+def _bisect_date_range(
+    fetch_range: Callable[[date, date], pl.DataFrame],
+    start_date: date,
+    end_date: date,
+) -> pl.DataFrame:
+    mid = start_date + timedelta(days=(end_date - start_date).days // 2)
+    left = fetch_range(start_date, mid)
+    right = fetch_range(mid + timedelta(days=1), end_date)
+    return _concat_non_empty_parts((left, right))
+
+
+def _try_direct_tushare_range(
+    client: TushareClient,
+    api_name: str,
+    fields: str,
+    *,
+    start_date: date,
+    end_date: date,
+    extra: dict[str, str],
+) -> pl.DataFrame | None:
+    """
+    Attempt direct offset-paginated ``TushareClient.query`` on one window.
+
+    Returns ``None`` only when ``api_name`` is already cached as echoing
+    ``offset=1`` (handing off to page-cap bisection). On multi-day
+    ``PaginationCorruptionError``, ``offset`` validation errors, or timeouts,
+    bisects immediately without re-running the failing full window.
+    """
+    with _OFFSET_ECHO_LOCK:
+        known_echo = _OFFSET_ECHO_CACHE.get(client, {}).get(api_name, False)
+    if known_echo:
+        return None
+    try:
+        return client.query(
+            api_name=api_name,
+            fields=fields,
+            start_date=start_date.strftime("%Y%m%d"),
+            end_date=end_date.strftime("%Y%m%d"),
+            **extra,
+        )
+    except PaginationCorruptionError as exc:
+        if start_date >= end_date:
+            raise
+        echoed = _endpoint_echoes_offset(
+            client,
+            api_name,
+            fields,
+            start_date=start_date,
+            end_date=end_date,
+            extra=extra,
+        )
+        _LOGGER.warning(
+            "Tushare %s pagination corruption on %s..%s (offset_echo=%s); "
+            "bisecting window: %s",
+            api_name,
+            start_date,
+            end_date,
+            echoed,
+            exc,
+        )
+        return _bisect_date_range(
+            lambda s, e: _query_range_with_bisection(
+                client,
+                api_name,
+                fields,
+                start_date=s,
+                end_date=e,
+                extra_params=extra,
+            ),
+            start_date,
+            end_date,
+        )
+    except (SourceFetchError, NetworkError, TimeoutError) as exc:
+        if start_date >= end_date or not _is_bisectable_range_error(exc):
+            raise
+        _LOGGER.warning(
+            "Tushare %s range %s..%s hit %s (%s); bisecting window",
+            api_name,
+            start_date,
+            end_date,
+            type(exc).__name__,
+            exc,
+        )
+        return _bisect_date_range(
+            lambda s, e: _query_range_with_bisection(
+                client,
+                api_name,
+                fields,
+                start_date=s,
+                end_date=e,
+                extra_params=extra,
+            ),
+            start_date,
+            end_date,
+        )
+
+
 def _query_range_with_bisection(
     client: TushareClient,
     api_name: str,
@@ -416,83 +607,91 @@ def _query_range_with_bisection(
     start_date: date,
     end_date: date,
     extra_params: dict[str, str] | None = None,
-    propagate_permission: bool = True,
+    max_window_days: int | None = None,
 ) -> pl.DataFrame:
     """
-    Fetch a date-range Tushare endpoint without nesting bisection over auto-pagination.
+    Fetch a date-range Tushare endpoint with proactive window slicing and bisection.
 
-    Per ``local-215`` D3.2: real ``TushareClient`` instances already perform full
-    offset pagination with truncation probing (``pagination.py``). Wrapping them
-    in outer ``fetch_with_bisection_guard`` caused 5-8x duplicate requests on
-    ``index_weight`` / ``forecast_vip`` / ``repurchase``. Direct ``client.query``
-    is therefore used for offset-paginated endpoints on ``TushareClient``, while
-    no-offset endpoints (e.g. ``share_float``), endpoints flagged by the
-    ``offset=1, limit=1`` echo probe, and non-paginating stubs still keep the
-    outer bisection safety net.
+    Per ``local-215`` D3.2 and ``local-220``:
+    - When ``max_window_days`` is provided and the span exceeds it, proactively
+      splits into contiguous sub-windows so most requests fit in a single page
+      (avoiding Tushare's undocumented ``offset <= 100,000`` cap, slow scans,
+      and unstable-sort cross-page retries).
+    - Direct ``client.query`` is used for offset-paginated endpoints on
+      ``TushareClient``; if a window still hits ``offset`` parameter validation,
+      timeouts, or ``PaginationCorruptionError``, it recursively bisects down
+      to a single day before failing closed.
     """
-    _ = propagate_permission
-    extra = extra_params or {}
-    if isinstance(client, TushareClient) and supports_offset_pagination(api_name):
-        with _OFFSET_ECHO_LOCK:
-            known_echo = _OFFSET_ECHO_CACHE.get(client, {}).get(api_name, False)
-        if not known_echo:
-            try:
-                return client.query(
-                    api_name=api_name,
-                    fields=fields,
-                    start_date=start_date.strftime("%Y%m%d"),
-                    end_date=end_date.strftime("%Y%m%d"),
-                    **extra,
-                )
-            except PaginationCorruptionError:
-                if start_date >= end_date or not _endpoint_echoes_offset(
+    if (
+        max_window_days is not None
+        and start_date < end_date
+        and (end_date - start_date).days + 1 > max_window_days
+    ):
+        return _concat_non_empty_parts(
+            [
+                _query_range_with_bisection(
                     client,
                     api_name,
                     fields,
-                    start_date=start_date,
-                    end_date=end_date,
-                    extra=extra,
-                ):
-                    raise
-                _LOGGER.warning(
-                    "Tushare %s echoed row 0 on offset=1 probe; falling back to "
-                    "date-range bisection for %s..%s",
-                    api_name,
-                    start_date,
-                    end_date,
+                    start_date=win_start,
+                    end_date=win_end,
+                    extra_params=extra_params,
                 )
+                for win_start, win_end in _split_date_windows(
+                    start_date, end_date, max_window_days
+                )
+            ]
+        )
+
+    extra = extra_params or {}
+    if isinstance(client, TushareClient) and supports_offset_pagination(api_name):
+        direct = _try_direct_tushare_range(
+            client,
+            api_name,
+            fields,
+            start_date=start_date,
+            end_date=end_date,
+            extra=extra,
+        )
+        if direct is not None:
+            return direct
 
     cap = DEFAULT_PROVIDER_PAGE_CAPS.get(
         api_name, DEFAULT_PROVIDER_PAGE_CAPS["default"]
     )
 
-    def _fetch_window(win_start: date, win_end: date) -> pl.DataFrame:
-        return client.query(
-            api_name=api_name,
-            fields=fields,
-            start_date=win_start.strftime("%Y%m%d"),
-            end_date=win_end.strftime("%Y%m%d"),
-            **extra,
-        )
-
-    def _fetch_bisecting_on_echo(win_start: date, win_end: date) -> pl.DataFrame:
+    def _fetch_guarded(win_start: date, win_end: date) -> pl.DataFrame:
         try:
-            return fetch_with_bisection_guard(
-                _fetch_window,
-                start_date=win_start,
-                end_date=win_end,
-                page_cap=cap,
+            frame = client.query(
+                api_name=api_name,
+                fields=fields,
+                start_date=win_start.strftime("%Y%m%d"),
+                end_date=win_end.strftime("%Y%m%d"),
+                **extra,
             )
-        except PaginationCorruptionError:
-            if win_start >= win_end:
+        except (
+            PaginationCorruptionError,
+            SourceFetchError,
+            NetworkError,
+            TimeoutError,
+        ) as exc:
+            if win_start >= win_end or not _is_bisectable_range_error(exc):
                 raise
-            mid = win_start + timedelta(days=(win_end - win_start).days // 2)
-            left = _fetch_bisecting_on_echo(win_start, mid)
-            right = _fetch_bisecting_on_echo(mid + timedelta(days=1), win_end)
-            parts = [p for p in (left, right) if not p.is_empty()]
-            return pl.concat(parts, how="diagonal_relaxed") if parts else left
+            return _bisect_date_range(_fetch_guarded, win_start, win_end)
+        if frame.height < cap:
+            return frame
+        if win_start >= win_end:
+            _LOGGER.warning(
+                "Single-day fetch for %s on %s reached page_cap=%d (%d rows)",
+                api_name,
+                win_start.isoformat(),
+                cap,
+                frame.height,
+            )
+            return frame
+        return _bisect_date_range(_fetch_guarded, win_start, win_end)
 
-    return _fetch_bisecting_on_echo(start_date, end_date)
+    return _fetch_guarded(start_date, end_date)
 
 
 def _query_each[T](

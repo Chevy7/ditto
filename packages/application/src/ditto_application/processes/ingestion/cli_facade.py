@@ -60,6 +60,7 @@ class LakeCliCredentials:
     fred_api_key: str | None = None
     http_base_url: str | None = None
     fuyao_api_key: str | None = None
+    rate_limit_profile: str | None = None
 
 
 def _adapt_wave_handler(
@@ -93,18 +94,16 @@ def _build_source_settings(
     token = credentials.tushare_token or ""
     fred_key = credentials.fred_api_key or ""
     fuyao_key = credentials.fuyao_api_key or ""
+    kwargs: dict[str, str] = {
+        "tushare_token": token,
+        "fred_api_key": fred_key,
+        "fuyao_api_key": fuyao_key,
+    }
     if credentials.http_base_url:
-        return DataSourceSettings(
-            http_base_url=credentials.http_base_url,
-            tushare_token=token,
-            fred_api_key=fred_key,
-            fuyao_api_key=fuyao_key,
-        )
-    return DataSourceSettings(
-        tushare_token=token,
-        fred_api_key=fred_key,
-        fuyao_api_key=fuyao_key,
-    )
+        kwargs["http_base_url"] = credentials.http_base_url
+    if credentials.rate_limit_profile:
+        kwargs["rate_limit_profile"] = credentials.rate_limit_profile
+    return DataSourceSettings(**kwargs)
 
 
 def _build_cli_workstation_backup(

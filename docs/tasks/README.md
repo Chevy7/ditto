@@ -2,18 +2,19 @@
 
 仓内轻量任务规格与执行队列唯一入口（规则见 [任务记录约定](../agents/issue-tracker.md)，状态标签见 [triage-labels.md](../agents/triage-labels.md)，横向设计标准见 [全栈命名、Schema、API 与深模块规范](../architecture/naming-schema-and-api-standards.md)）。
 
-- **当前队列收敛状态**：全仓共 **4 张活跃 `ready-for-agent` 票据**（`local-212..215` 数据湖三批加固与 Phase G1–G3 `local-217` / `local-218` / `local-219` 全部前置底座均已完成实现、合入 `main`、完成本机实盘升级签收并核销退出工作树；当前最高优先级双轨无阻塞 Frontier 票为前端主线 [local-202](tickets/local-202.md) 与后端多资产主线 [local-204](tickets/local-204.md)，`--start-year 2010` 16 年全史回补亦已解锁；`0` 张 `backlog`、`0` 张 `needs-triage`）。
-- **编号水位**：历史与现行编号已使用至 `local-219`；新建票面从 **`local-220`** 起递增，禁止复用已退役编号。
+- **当前队列收敛状态**：全仓共 **5 张活跃 `ready-for-agent` 票据**（`local-212..215` 数据湖三批加固与 Phase G1–G3 `local-217` / `local-218` / `local-219` 全部前置底座均已完成实现、合入 `main`、完成本机实盘升级签收并核销退出工作树；当前并行无阻塞的最高优先级票为 16 年全史回补单页优先加固票 [local-220](tickets/local-220.md)、前端主线 Frontier [local-202](tickets/local-202.md) 与后端多资产主线 Frontier [local-204](tickets/local-204.md)；`0` 张 `backlog`、`0` 张 `needs-triage`）。
+- **编号水位**：历史与现行编号已使用至 `local-220`；新建票面从 **`local-221`** 起递增，禁止复用已退役编号。
 - **历史票据回溯基线**：2026-12-19 全仓大清洗与架构/契约治理定稿（完成并关闭 `local-210`）已将全部已合入主干、已被 ADR 0021–0024 取代、已并入主线规格或按 `wontfix` 关闭的 208 份历史票据（原 `docs/evidence/734-local-handoff/`）退出当前工作树，历史原文可通过 `git show 782f3a22c:docs/evidence/734-local-handoff/local-tickets/local-<NNN>.md` 精确查阅。
 
 ---
 
-## 一、当前活跃主线（Phase G4 · Stage S2–S5）：V15 空间建筑重构、29 表多资产 SOTA 与个人实盘信任闭环（4 票）
+## 一、当前活跃主线（Phase G4 · Stage S2–S5 + 16 年全史回补加固）：V15 空间建筑重构、29 表多资产 SOTA 与个人实盘信任闭环（5 票）
 
-总纲见 [V15 视觉工艺重构与量化 SOTA 终局收口蓝图](../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)（Stage S1 `local-201` 已于 PR #69 收官；Phase G1–G3 前置底座 `local-217` / `local-218` / `local-219` 已全部合入并完成本机 `61014ba2c` 实盘升级签收核销）。现 **`Stage S2 → S3`（前端主线）** 与 **`Stage S4`（后端多资产主线）** 双轨均已解锁，可并行或依序推进，最终汇合于 `Stage S5` 收官并打 `v0.1.0` Tag：
+总纲见 [V15 视觉工艺重构与量化 SOTA 终局收口蓝图](../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)（Stage S1 `local-201` 已于 PR #69 收官；Phase G1–G3 前置底座 `local-217` / `local-218` / `local-219` 已全部合入并完成本机 `61014ba2c` 实盘升级签收核销）。现 **16 年全史回补单页优先加固（[local-220](tickets/local-220.md)）**、**`Stage S2 → S3`（前端主线）** 与 **`Stage S4`（后端多资产主线）** 均已解锁，可并行或依序推进，最终汇合于 `Stage S5` 收官并打 `v0.1.0` Tag：
 
 | 票号 | 标题 | 标签 / 当前状态 | 依赖与排期说明 |
 | --- | --- | --- | --- |
+| [local-220](tickets/local-220.md) | **数据湖 16 年全史回补加固**：长区间「单页优先」切片（`forecast_vip`/`express_vip`/`fina_audit_vip`/`stk_holdernumber` 15 股批量/`stk_holdertrade`/`repurchase`/`share_float` 单页二分）、`offset`/超时自动二分、`namechange` 缓存与 CLI `rate_limit_profile` 透传 | `ready-for-agent` · **实机回补阻塞修复（无阻塞）** | 直接解锁 `2010–2026` 剩余 18 张表标准 CLI `paid` 档断点续跑 |
 | [local-202](tickets/local-202.md) | **Stage S2**：V15 空间建筑与排印大重构 — 前端四大底座、FSD `src/entities/`、`queryOptions+select` ViewModel、去 `v2`/`v3` 化与 6 大高频核心工作台（`S2A → S2B → S2C`，含 `local-206` B8/B10/B11） | `ready-for-agent` · **前端 Frontier（已解锁）** | 前置 `local-219` 已合入签收核销；前端重构零契约返工 |
 | [local-203](tickets/local-203.md) | **Stage S3**：V15 其余 11 页全覆盖收口、`ChartCockpit` 5.3+ 升级、冲刺测试正名与全 17 路由视觉像素门禁（`S3A → S3B → S3C`，含 `local-206` B7/B9） | `ready-for-agent` · 待排期启动 | Blocked by [local-202](tickets/local-202.md) |
 | [local-204](tickets/local-204.md) | **Stage S4**：真多资产（`cb_bars_daily` + `rate_exchange_repo_daily` 29 表）、LEAN 五段式 `StrategyDecisionCore`、Beancount/PP 式 `PositionLot` 批次账与交割单行指纹去重及批量冷启动（`S4A → S4B → S4C`，含 `local-150`/`155`） | `ready-for-agent` · **后端 Frontier（已解锁）** | 前置 `local-218`、`local-219` 均已合入签收核销 |

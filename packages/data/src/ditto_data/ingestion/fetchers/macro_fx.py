@@ -66,7 +66,6 @@ def fetch_macro_fx_commodity_range(
             start_date=fetch_start,
             end_date=end_date,
             extra_params={"ts_code": raw_code},
-            propagate_permission=True,
         )
         if raw.is_empty() or "trade_date" not in raw.columns:
             continue

@@ -2239,7 +2239,7 @@ def _fetch_share_float_bootstrap(
         catalog_store=catalog_store,
         start_date=full_start,
         end_date=full_end,
-        options=ShareFloatFetchOptions(max_ann_date=full_end),
+        options=ShareFloatFetchOptions(chunk_days=30, max_ann_date=full_end),
     )
     future_start = full_end + timedelta(days=1)
     future_end = full_end + timedelta(days=365)

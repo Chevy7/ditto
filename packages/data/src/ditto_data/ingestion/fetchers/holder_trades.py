@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import (
     date,
     timedelta,
@@ -16,18 +17,25 @@ from ditto_data.catalog.lake_catalog_store import (
     LakeCatalogStore,
 )
 from ditto_data.config import DataSourceSettings
+from ditto_data.errors.network import (
+    NetworkError,
+    PaginationCorruptionError,
+    SourceFetchError,
+)
 from ditto_data.ingestion.fetchers._common import (
     _LOGGER,
+    _bisect_date_range,
+    _concat_non_empty_parts,
     _instrument_lookup_df,
+    _is_bisectable_range_error,
     _normalize_ts_codes_with_aliases,
     _opt_date,
     _opt_float,
     _opt_str,
+    _query_each,
+    _split_date_windows,
 )
-from ditto_data.ingestion.guards import (
-    DEFAULT_PROVIDER_PAGE_CAPS,
-    fetch_with_bisection_guard,
-)
+from ditto_data.ingestion.guards import DEFAULT_PROVIDER_PAGE_CAPS
 from ditto_data.lake.schemas import empty_lake_frame
 from ditto_data.sources.tushare.adapters.smart_money import (
     SmartMoneyTushareAdapter,
@@ -40,6 +48,12 @@ __all__ = [
 
 
 _HOLDER_NUMBER_MAX_SILENT_NULL_RATIO: Final[float] = 0.02
+_HOLDER_NUMBER_BATCH_LOOKBACK_DAYS: Final[int] = 30
+_HOLDER_NUMBER_CODES_PER_BATCH: Final[int] = 15
+_HOLDER_NUMBER_SINGLE_PAGE_LIMIT: Final[int] = 3000
+_HOLDER_NUMBER_BATCH_BISECT_THRESHOLD: Final[int] = 2800
+_HOLDER_NUMBER_SINGLE_CODE_MAX_WINDOW_DAYS: Final[int] = 365
+_HOLDER_TRADE_MAX_WINDOW_DAYS: Final[int] = 30
 
 
 def _filter_required_columns(
@@ -187,6 +201,158 @@ def _clean_smart_holder_frame(
     return joined
 
 
+def _fetch_holder_range_resilient(
+    fetch_slice: Callable[[date, date], pl.DataFrame],
+    *,
+    start_date: date,
+    end_date: date,
+    page_cap: int,
+    max_window_days: int | None = None,
+) -> pl.DataFrame:
+    """Fetch a holder date range with proactive slicing and single-frame bisection."""
+    if (
+        max_window_days is not None
+        and start_date < end_date
+        and (end_date - start_date).days + 1 > max_window_days
+    ):
+        return _concat_non_empty_parts(
+            [
+                _fetch_holder_range_resilient(
+                    fetch_slice,
+                    start_date=win_start,
+                    end_date=win_end,
+                    page_cap=page_cap,
+                )
+                for win_start, win_end in _split_date_windows(
+                    start_date, end_date, max_window_days
+                )
+            ]
+        )
+
+    def _fetch_guarded(win_start: date, win_end: date) -> pl.DataFrame:
+        try:
+            frame = fetch_slice(win_start, win_end)
+        except (
+            PaginationCorruptionError,
+            SourceFetchError,
+            NetworkError,
+            TimeoutError,
+        ) as exc:
+            if win_start >= win_end or not _is_bisectable_range_error(exc):
+                raise
+            return _bisect_date_range(_fetch_guarded, win_start, win_end)
+        if frame.height < page_cap:
+            return frame
+        if win_start >= win_end:
+            _LOGGER.warning(
+                "Single-day holder fetch on %s reached page_cap=%d (%d rows)",
+                win_start.isoformat(),
+                page_cap,
+                frame.height,
+            )
+            return frame
+        return _bisect_date_range(_fetch_guarded, win_start, win_end)
+
+    return _fetch_guarded(start_date, end_date)
+
+
+def _collect_holder_number_target_codes(
+    reference_store: ReferenceReaderPort,
+    inst_df: pl.DataFrame,
+) -> list[str]:
+    """Return canonical stock ts_codes plus valid historical aliases (e.g. BSE)."""
+    master_codes = {
+        str(code).strip().upper()
+        for code in inst_df.get_column("ts_code").drop_nulls().to_list()
+        if str(code).strip()
+    }
+    alias_map = reference_store.list_alias_map(source="tushare")
+    alias_codes = {
+        old.strip().upper()
+        for old, new in alias_map.items()
+        if old.strip() and new.strip().upper() in master_codes
+    }
+    return sorted(master_codes | alias_codes)
+
+
+def _fetch_holder_number_batched(
+    *,
+    settings: DataSourceSettings,
+    client: TushareClient,
+    target_codes: list[str],
+    start_date: date,
+    end_date: date,
+    page_cap: int,
+) -> pl.DataFrame:
+    """
+    Fetch multi-month/multi-year ``stk_holdernumber`` in 15-code single-page batches.
+
+    Per ``local-220``: querying 15 stocks at once with ``limit=3000`` keeps
+    responses on a single page (``offset=0``), eliminating deep-offset failures
+    and unstable-sort cross-page skips. Dense batches (>= 2800 rows) bisect
+    the code list recursively; a single dense code falls back to date slicing.
+    """
+    c_start = start_date.strftime("%Y%m%d")
+    c_end = end_date.strftime("%Y%m%d")
+    batches = [
+        target_codes[idx : idx + _HOLDER_NUMBER_CODES_PER_BATCH]
+        for idx in range(0, len(target_codes), _HOLDER_NUMBER_CODES_PER_BATCH)
+    ]
+
+    def _fetch_code_batch(
+        worker: TushareClient,
+        batch_codes: list[str],
+    ) -> pl.DataFrame:
+        adapter = SmartMoneyTushareAdapter(settings=settings, _client=worker)
+        try:
+            frame = adapter.fetch_holder_number(
+                ts_code=",".join(batch_codes),
+                start_date=c_start,
+                end_date=c_end,
+                limit=_HOLDER_NUMBER_SINGLE_PAGE_LIMIT,
+            )
+            needs_split = frame.height >= _HOLDER_NUMBER_BATCH_BISECT_THRESHOLD
+        except (
+            PaginationCorruptionError,
+            SourceFetchError,
+            NetworkError,
+            TimeoutError,
+        ) as exc:
+            if not _is_bisectable_range_error(exc):
+                raise
+            frame = pl.DataFrame()
+            needs_split = True
+
+        if not needs_split:
+            return frame
+
+        if len(batch_codes) > 1:
+            mid = len(batch_codes) // 2
+            left = _fetch_code_batch(worker, batch_codes[:mid])
+            right = _fetch_code_batch(worker, batch_codes[mid:])
+            return _concat_non_empty_parts((left, right))
+
+        single_code = batch_codes[0]
+        return _fetch_holder_range_resilient(
+            lambda s, e: adapter.fetch_holder_number(
+                ts_code=single_code,
+                start_date=s.strftime("%Y%m%d"),
+                end_date=e.strftime("%Y%m%d"),
+            ),
+            start_date=start_date,
+            end_date=end_date,
+            page_cap=page_cap,
+            max_window_days=_HOLDER_NUMBER_SINGLE_CODE_MAX_WINDOW_DAYS,
+        )
+
+    parts = [
+        part
+        for part in _query_each(client, batches, _fetch_code_batch)
+        if not part.is_empty()
+    ]
+    return pl.concat(parts, how="diagonal_relaxed") if parts else pl.DataFrame()
+
+
 def fetch_smart_holder_window(
     *,
     settings: DataSourceSettings,
@@ -197,38 +363,54 @@ def fetch_smart_holder_window(
     kind: str,
     lookback_days: int = 7,
 ) -> pl.DataFrame:
-    """Fetch holder number or holder trade disclosures over a short lookback window."""
+    """Fetch holder number or holder trade disclosures over a short or full window."""
     dataset_key = (
         "corp_holder_count_events" if kind == "number" else "corp_insider_trade_events"
     )
-    adapter = SmartMoneyTushareAdapter(settings=settings, _client=client)
+    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
+        "ts_code", "instrument_id"
+    )
+    if inst_df.is_empty():
+        return empty_lake_frame(dataset_key)
+
     win_start = target_date - timedelta(days=lookback_days)
     api_name = "stk_holdernumber" if kind == "number" else "stk_holdertrade"
     cap = DEFAULT_PROVIDER_PAGE_CAPS.get(
         api_name, DEFAULT_PROVIDER_PAGE_CAPS["default"]
     )
 
-    def _fetch_slice(s: date, e: date) -> pl.DataFrame:
-        c_start = s.strftime("%Y%m%d")
-        c_end = e.strftime("%Y%m%d")
-        return (
-            adapter.fetch_holder_number(start_date=c_start, end_date=c_end)
-            if kind == "number"
-            else adapter.fetch_holder_trade(start_date=c_start, end_date=c_end)
+    if kind == "number" and lookback_days > _HOLDER_NUMBER_BATCH_LOOKBACK_DAYS:
+        target_codes = _collect_holder_number_target_codes(reference_store, inst_df)
+        raw = _fetch_holder_number_batched(
+            settings=settings,
+            client=client,
+            target_codes=target_codes,
+            start_date=win_start,
+            end_date=target_date,
+            page_cap=cap,
         )
+    else:
+        adapter = SmartMoneyTushareAdapter(settings=settings, _client=client)
 
-    raw = fetch_with_bisection_guard(
-        _fetch_slice,
-        start_date=win_start,
-        end_date=target_date,
-        page_cap=cap,
-    )
+        def _fetch_slice(s: date, e: date) -> pl.DataFrame:
+            c_start = s.strftime("%Y%m%d")
+            c_end = e.strftime("%Y%m%d")
+            return (
+                adapter.fetch_holder_number(start_date=c_start, end_date=c_end)
+                if kind == "number"
+                else adapter.fetch_holder_trade(start_date=c_start, end_date=c_end)
+            )
+
+        raw = _fetch_holder_range_resilient(
+            _fetch_slice,
+            start_date=win_start,
+            end_date=target_date,
+            page_cap=cap,
+            max_window_days=(
+                _HOLDER_TRADE_MAX_WINDOW_DAYS if kind != "number" else None
+            ),
+        )
     if raw.is_empty() or "ts_code" not in raw.columns:
-        return empty_lake_frame(dataset_key)
-    inst_df = _instrument_lookup_df(reference_store, asset_class="stock").select(
-        "ts_code", "instrument_id"
-    )
-    if inst_df.is_empty():
         return empty_lake_frame(dataset_key)
     normalized, _ = _normalize_ts_codes_with_aliases(
         raw,

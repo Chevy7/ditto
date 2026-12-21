@@ -17,6 +17,7 @@ from ditto_kernel.reference import ReferenceReaderPort
 
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.ingestion.fetchers._common import (
+    _LOGGER,
     _date_expr,
     _instrument_lookup_df,
     _opt_bool,
@@ -34,6 +35,7 @@ from ditto_data.lake.financial_ttm import (
 )
 from ditto_data.lake.schemas import empty_lake_frame
 from ditto_data.sources.tushare.client import TushareClient
+from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
 
 __all__ = [
     "fetch_equity_earnings_events_range",
@@ -419,19 +421,36 @@ def _fetch_disclosure_date_events(
     return None if disc_shaped.is_empty() else disc_shaped
 
 
+_FORECAST_MAX_WINDOW_DAYS: Final[int] = 180
+_EXPRESS_MAX_WINDOW_DAYS: Final[int] = 365
+_AUDIT_MAX_WINDOW_DAYS: Final[int] = 365
+
+
 def _fetch_audit_opinion_events(
     client: TushareClient,
     *,
     start_date: date,
     end_date: date,
 ) -> pl.DataFrame | None:
-    audit = _safe_query(
-        client,
-        "fina_audit_vip",
-        "ts_code,ann_date,end_date,audit_result,audit_fees,audit_agency",
-        start_date=start_date.strftime("%Y%m%d"),
-        end_date=end_date.strftime("%Y%m%d"),
-    )
+    try:
+        audit = _query_range_with_bisection(
+            client,
+            "fina_audit_vip",
+            "ts_code,ann_date,end_date,audit_result,audit_fees,audit_agency",
+            start_date=start_date,
+            end_date=end_date,
+            max_window_days=_AUDIT_MAX_WINDOW_DAYS,
+        )
+    except Exception as exc:
+        if is_permission_denied_error(exc):
+            _LOGGER.warning(
+                "fina_audit_vip permission denied for %s..%s; degrading to empty: %s",
+                start_date,
+                end_date,
+                exc,
+            )
+            return None
+        raise
     if audit.is_empty() or not {"ts_code", "end_date", "ann_date"}.issubset(
         audit.columns
     ):
@@ -484,7 +503,7 @@ def fetch_equity_earnings_events_range(
         + "net_profit_min,net_profit_max,last_parent_net,summary,update_flag",
         start_date=start_date,
         end_date=end_date,
-        propagate_permission=True,
+        max_window_days=_FORECAST_MAX_WINDOW_DAYS,
     )
     if not fc.is_empty():
         parts.append(
@@ -521,7 +540,7 @@ def fetch_equity_earnings_events_range(
         "ts_code,ann_date,end_date,revenue,n_income,n_income_attr_p,is_audit,perf_summary",
         start_date=start_date,
         end_date=end_date,
-        propagate_permission=True,
+        max_window_days=_EXPRESS_MAX_WINDOW_DAYS,
     )
     if not ex.is_empty():
         n_inc_expr = pl.coalesce(

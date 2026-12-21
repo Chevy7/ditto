@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import weakref
 from collections.abc import Sequence
 from datetime import date
 from typing import Final
@@ -36,6 +38,25 @@ _CHINEXT_20PCT_START: Final[date] = date(2020, 8, 24)
 _STOCK_ST_AVAILABLE_FROM: Final[date] = date(2016, 1, 1)
 
 _COMPANION_MIN_COVERAGE: Final[float] = 0.99
+
+_NAMECHANGE_CACHE_LOCK: Final[threading.Lock] = threading.Lock()
+_NAMECHANGE_CACHE: weakref.WeakKeyDictionary[TushareClient, pl.DataFrame] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _fetch_namechange_cached(client: TushareClient) -> pl.DataFrame:
+    """Fetch ``namechange`` once per ``TushareClient`` instance (caching non-empty)."""
+    if isinstance(client, TushareClient):
+        with _NAMECHANGE_CACHE_LOCK:
+            cached = _NAMECHANGE_CACHE.get(client)
+        if cached is not None:
+            return cached
+    nc_raw = _safe_query(client, "namechange", "ts_code,name,start_date,end_date")
+    if isinstance(client, TushareClient) and not nc_raw.is_empty():
+        with _NAMECHANGE_CACHE_LOCK:
+            _NAMECHANGE_CACHE[client] = nc_raw
+    return nc_raw
 
 
 def _price_limit_rule_expr(is_st_expr: pl.Expr) -> pl.Expr:
@@ -390,9 +411,7 @@ def _attach_stock_st_flags(
     if not uncovered_part.is_empty():
         # Tier 3: pre-2016 or bak_basic-uncovered dates -> namechange half-open PIT
         nc_raw = (
-            _safe_query(client, "namechange", "ts_code,name,start_date,end_date")
-            if client is not None
-            else pl.DataFrame()
+            _fetch_namechange_cached(client) if client is not None else pl.DataFrame()
         )
         if nc_raw.is_empty() and catalog_store is not None and still_uncovered:
             catalog_store.record_dq_anomaly(

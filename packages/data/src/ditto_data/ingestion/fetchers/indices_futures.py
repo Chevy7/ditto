@@ -721,7 +721,6 @@ def fetch_index_weights_range(
             start_date=start_date,
             end_date=end_date,
             extra_params={"index_code": code},
-            propagate_permission=True,
         )
         if raw.is_empty():
             continue
