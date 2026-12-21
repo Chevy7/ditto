@@ -100,6 +100,7 @@ export {
 	UnifiedAccountsPage,
 	type UnifiedAccountTab,
 } from "./components/unified-accounts-page";
+export type { ReviewTabId } from "./model/review-view-model";
 export type { RiskScenarioMode } from "./model/risk-view-model";
 export type { SignalsViewMode } from "./model/signals-view-model";
 export type { IncomingManualPlanDraft } from "./stores/manual-drafts-store";

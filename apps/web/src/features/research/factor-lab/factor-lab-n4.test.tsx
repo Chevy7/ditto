@@ -200,7 +200,8 @@ describe("Stage N4 Factor Lab: CNE6-Lite neutralization, Fama-MacBeth, Annual IC
 
 		renderWithQuery(<FactorLabPage />);
 
-		// Select CNE6-Lite neutralization mode
+		// Open V15 collapsed mask & preprocess drawer, then select CNE6-Lite neutralization mode
+		fireEvent.click(screen.getByTestId("factor-mask-preprocess-trigger"));
 		const cne6Btn = screen.getByTestId("factor-neutralization-cne6_lite");
 		expect(cne6Btn).toHaveTextContent("CNE6-Lite 6 风格+行业");
 		fireEvent.click(cne6Btn);

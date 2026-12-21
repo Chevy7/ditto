@@ -118,6 +118,7 @@ describe("ScreenerPage", () => {
 		);
 
 		// One-click lossless conversion to 5-block Strategy Draft.
+		mathRandomSpy.mockClear();
 		fireEvent.click(screen.getByTestId("screener-to-strategy-draft"));
 		await waitFor(() => expect(onNavigateToStrategyDraft).toHaveBeenCalledWith("strat-screener-momentum-clean"));
 		expect(mathRandomSpy).not.toHaveBeenCalled();
@@ -233,7 +234,8 @@ describe("ScreenerPage", () => {
 		fireEvent.change(screen.getByLabelText("选股观察日"), { target: { value: "2026-12-11" } });
 		await waitFor(() => expect(screen.getByTestId("screener-change-status")).toHaveTextContent("无新增无退出"));
 
-		// Load saved watched screener preset & edit Block 1 + Block 2 inputs
+		// Open V15 collapsed Block 1+2 rules drawer, load saved watched screener preset & edit rules
+		fireEvent.click(screen.getByTestId("screener-rules-drawer-trigger"));
 		fireEvent.change(screen.getByLabelText("载入已关注筛选器"), { target: { value: "scr-saved-1" } });
 		fireEvent.change(screen.getByLabelText("筛选器名称"), { target: { value: "动量排雷 Pro" } });
 		fireEvent.change(screen.getByLabelText("资产类别"), { target: { value: "etf" } });
@@ -414,8 +416,8 @@ describe("ScreenerPage", () => {
 		fireEvent.click(screen.getByRole("button", { name: "关闭联动图" }));
 
 		// Switch back to changes tab and back to run tab
-		fireEvent.click(screen.getByRole("button", { name: /每日新增 \/ 退出变化清单/ }));
-		fireEvent.click(screen.getByRole("button", { name: /即时运行候选/ }));
+		fireEvent.click(screen.getByTestId("screener-filter-all"));
+		fireEvent.click(screen.getByRole("button", { name: /即时运行 \(/ }));
 		expect(screen.getByText("300750.SZ")).toBeInTheDocument();
 		// All 4 task preset buttons exist on Screener DittoTable while core columns stay visible
 		expect(screen.getByRole("button", { name: "基础行情" })).toBeInTheDocument();

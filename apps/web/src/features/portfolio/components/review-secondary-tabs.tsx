@@ -1,0 +1,273 @@
+import { lazy, Suspense, useMemo } from "react";
+import { DittoTable, type DittoTableColumn, MaeMfeScatterPlot, type MaeMfeScatterPoint } from "@/components/data";
+import { WorkspaceSplitLayout } from "@/components/layout";
+import { Button } from "@/components/ui/button";
+import { DittoIcon } from "@/components/ui/ditto-icon";
+import type { IntradayTcaResponse, TagExpectancyRowResponse, TradeReplayMetricsResponse } from "../api/review-cockpit";
+import { fmtReviewSignedMoney } from "../model/review-view-model";
+
+const LazyIntradayTcaSection = lazy(() =>
+	import("./review-intraday-tca-section").then((module) => ({ default: module.ReviewIntradayTcaSection })),
+);
+
+export interface ReviewTcaTabProps {
+	readonly tca: IntradayTcaResponse | undefined;
+	readonly allTrades: readonly TradeReplayMetricsResponse[];
+	readonly activeDisciplineTag: string | null;
+	readonly lastReadTcaTradeId: string | null;
+	readonly tradeTagsById: Readonly<Record<string, readonly string[]>>;
+	readonly onClearTagFilter: () => void;
+	readonly onReturnToTag: (tag: string, tradeId?: string | null) => void;
+	readonly onSelectTrade5m: (tradeId: string) => void;
+}
+
+/**
+ * Tab 2 (`日内成本 TCA`): V15 58/42 `WorkspaceSplitLayout`.
+ * Left 58%: 5-Session Intraday Execution Cost Breakdown (T+1 Dual-Caliber TCA).
+ * Right 42%: `MaeMfeScatterPlot` (`d3-scale` T+0 5m MAE/MFE) + Extreme Slippage Cases.
+ */
+export function ReviewTcaTab({
+	tca,
+	allTrades,
+	activeDisciplineTag,
+	lastReadTcaTradeId,
+	tradeTagsById,
+	onClearTagFilter,
+	onReturnToTag,
+	onSelectTrade5m,
+}: ReviewTcaTabProps) {
+	const scatterPoints = useMemo<readonly MaeMfeScatterPoint[]>(() => {
+		const tcaRows = tca?.trades ?? [];
+		if (tcaRows.length > 0) {
+			return tcaRows.map((row) => ({
+				id: row.trade_id,
+				label: `${row.ticker} ${row.name}`,
+				maePct: (row.t0_lockin_mae_rate ?? 0) * 100,
+				mfePct: (row.t0_lockin_mfe_rate ?? 0) * 100,
+				rMultiple: row.t0_lockin_mfe_r ?? (row.timing_vs_vwap_bps ?? 0) / 100,
+				tradeDate: row.trade_date,
+			}));
+		}
+		return allTrades.map((t) => ({
+			id: t.trade_id,
+			label: `${t.ticker} ${t.name}`,
+			maePct: t.mae_rate * 100,
+			mfePct: t.mfe_rate * 100,
+			rMultiple: t.realized_r ?? t.return_rate * 10,
+			tradeDate: t.entry_date,
+		}));
+	}, [allTrades, tca?.trades]);
+
+	const leftPane = (
+		<div className="min-h-full bg-(--surface-panel-base) p-4">
+			{tca ? (
+				<Suspense
+					fallback={<div className="p-4 text-xs text-(--text-tertiary)">正在加载日内微观执行归因（T+1 实盘 TCA）…</div>}
+				>
+					<LazyIntradayTcaSection
+						tca={tca}
+						activeTagFilter={activeDisciplineTag}
+						highlightedTradeId={lastReadTcaTradeId}
+						tradeTagsById={tradeTagsById}
+						onClearTagFilter={onClearTagFilter}
+						onReturnToTag={onReturnToTag}
+						onSelectTrade={onSelectTrade5m}
+					/>
+				</Suspense>
+			) : (
+				<p className="py-6 text-xs text-(--text-tertiary)">当前复盘区间暂无带时刻标签的日内微观 TCA 成交样本。</p>
+			)}
+		</div>
+	);
+
+	const rightPane = (
+		<div className="flex min-h-full flex-col divide-y divide-(--border-subtle) bg-(--surface-canvas)">
+			<section aria-label="T+0 5m MAE/MFE 偏移散点" className="space-y-2 p-4 text-xs">
+				<h2 className="ditto-sec-title text-(--text-primary)">T+0 5m MAE / MFE 偏移散点</h2>
+				<MaeMfeScatterPlot
+					points={scatterPoints}
+					selectedId={lastReadTcaTradeId}
+					onSelectPoint={(pt) => onSelectTrade5m(pt.id)}
+				/>
+			</section>
+
+			<section aria-label="极端滑点与追高个案" className="space-y-2 p-4 text-xs">
+				<h2 className="ditto-sec-title text-(--text-primary)">极端滑点个案（按偏离 VWAP 排序）</h2>
+				{(tca?.trades ?? []).length === 0 ? (
+					<p className="text-(--text-tertiary)">暂无可排序的极端滑点记录。</p>
+				) : (
+					<ul className="divide-y divide-(--border-subtle) border-y border-(--border-subtle)">
+						{[...(tca?.trades ?? [])]
+							.sort((a, b) => Math.abs(b.timing_vs_vwap_bps ?? 0) - Math.abs(a.timing_vs_vwap_bps ?? 0))
+							.slice(0, 6)
+							.map((tr) => (
+								<li key={tr.trade_id}>
+									<button
+										type="button"
+										onClick={() => onSelectTrade5m(tr.trade_id)}
+										className="flex w-full items-center justify-between gap-2 py-2 text-left hover:bg-(--interaction-hover-subtle-bg)"
+									>
+										<span className="truncate font-data text-(--text-primary)">
+											{tr.ticker} {tr.name} · {tr.executed_at ?? tr.trade_date}
+										</span>
+										<span className="shrink-0 font-tabular text-(--text-secondary)">
+											{tr.timing_vs_vwap_bps != null ? `${tr.timing_vs_vwap_bps.toFixed(1)} bps` : "—"}
+										</span>
+									</button>
+								</li>
+							))}
+					</ul>
+				)}
+			</section>
+		</div>
+	);
+
+	return (
+		<WorkspaceSplitLayout
+			splitColumns="minmax(0, 58fr) minmax(0, 42fr)"
+			left={leftPane}
+			right={rightPane}
+			leftHint="点击单笔成交进入 5m 日内回放 · 可返回关联纪律标签"
+			rightHint="←/→ 遍历 MAE/MFE 散点 · 点击查看 5m 滑点"
+		/>
+	);
+}
+
+export interface ReviewTagsTabProps {
+	readonly tagRows: readonly TagExpectancyRowResponse[];
+	readonly tagColumns: readonly DittoTableColumn<TagExpectancyRowResponse>[];
+	readonly tradeCount: number;
+	readonly rSampleCount: number;
+	readonly lastReadTag: string | null;
+	readonly lastReadTcaTradeId: string | null;
+	readonly activeDisciplineTag: string | null;
+	readonly allTrades: readonly TradeReplayMetricsResponse[];
+	readonly onOpenTradeReplay: (tradeId: string, triggerEl: HTMLElement | null) => void;
+}
+
+/**
+ * Tab 3 (`纪律标签`): V15 58/42 `WorkspaceSplitLayout`.
+ * Left 58%: PA / ICT / Wyckoff Tag Expectancy Matrix (`review-tag-expectancy`).
+ * Right 42%: Filtered Trade Replay List matching the active or last-read tag.
+ */
+export function ReviewTagsTab({
+	tagRows,
+	tagColumns,
+	tradeCount,
+	rSampleCount,
+	lastReadTag,
+	lastReadTcaTradeId,
+	activeDisciplineTag,
+	allTrades,
+	onOpenTradeReplay,
+}: ReviewTagsTabProps) {
+	const focusTag = activeDisciplineTag ?? lastReadTag;
+	const matchedTrades = useMemo(
+		() => (focusTag ? allTrades.filter((t) => t.tags.includes(focusTag)) : allTrades),
+		[allTrades, focusTag],
+	);
+
+	const leftPane = (
+		<section
+			aria-label="PA/ICT/威科夫标签 1R 期望矩阵"
+			className="min-h-full space-y-2.5 bg-(--surface-panel-base) p-4"
+		>
+			<div className="flex flex-wrap items-baseline justify-between gap-2">
+				<div className="flex flex-wrap items-center gap-2">
+					<h2 className="ditto-sec-title text-(--text-primary)">PA / ICT / 威科夫与纪律标签胜率期望矩阵</h2>
+					{lastReadTag && (
+						<span
+							data-testid="review-last-read-tag-badge"
+							className="rounded-(--radius-2) border border-(--brand-accent) bg-(--brand-accent-subtle) px-2 py-0.5 text-xs text-(--brand-accent)"
+						>
+							最近阅读标签：{lastReadTag}
+							{lastReadTcaTradeId ? ` · 关联 TCA 成交 ${lastReadTcaTradeId}` : ""}
+						</span>
+					)}
+				</div>
+				<span className="font-tabular text-xs text-(--text-tertiary)">
+					总成交 {tradeCount} 笔 · 有效 1R 样本 {rSampleCount} 笔
+				</span>
+			</div>
+			<DittoTable
+				tableId="review-tag-expectancy"
+				caption="标签胜率与 1R 期望矩阵"
+				tableAriaLabel="标签胜率与 1R 期望矩阵"
+				rows={tagRows}
+				columns={tagColumns}
+				getRowKey={(r) => r.tag}
+				showPresetBar={false}
+				emptyMessage="当前周期尚无已打标签成交；可在 Manual 录单或次日信号中勾选 PA/ICT/威科夫标签。"
+			/>
+		</section>
+	);
+
+	const rightPane = (
+		<section aria-label="关联标签成交回放列表" className="min-h-full space-y-2 bg-(--surface-canvas) p-4 text-xs">
+			<h2 className="ditto-sec-title text-(--text-primary)">
+				{focusTag
+					? `标签「${focusTag}」关联成交（${matchedTrades.length} 笔）`
+					: `周期全部成交（${matchedTrades.length} 笔）`}
+			</h2>
+			{matchedTrades.length === 0 ? (
+				<p className="text-(--text-tertiary)">暂无关联该标签的闭环成交记录。</p>
+			) : (
+				<ul className="divide-y divide-(--border-subtle) border-y border-(--border-subtle)">
+					{matchedTrades.map((tr) => (
+						<li key={tr.trade_id}>
+							<button
+								type="button"
+								onClick={(e) => onOpenTradeReplay(tr.trade_id, e.currentTarget)}
+								className="flex w-full items-center justify-between gap-2 py-2 text-left hover:bg-(--interaction-hover-subtle-bg)"
+							>
+								<span className="truncate font-data text-(--text-primary)">
+									{tr.ticker} {tr.name} · {tr.entry_date}
+								</span>
+								<span className="inline-flex shrink-0 items-center gap-1.5 font-tabular text-(--text-secondary)">
+									<span>{fmtReviewSignedMoney(tr.net_pnl)}</span>
+									<DittoIcon name="arrow-right" size={11} />
+								</span>
+							</button>
+						</li>
+					))}
+				</ul>
+			)}
+		</section>
+	);
+
+	return (
+		<WorkspaceSplitLayout
+			splitColumns="minmax(0, 58fr) minmax(0, 42fr)"
+			left={leftPane}
+			right={rightPane}
+			leftHint="点击「联动 TCA」切入该标签日内滑点分析"
+			rightHint="点击成交直接打开 K 线复盘抽屉"
+		/>
+	);
+}
+
+export interface ReviewBlindTabProps {
+	readonly tradeCount: number;
+	readonly onOpenBlindReplay: () => void;
+}
+
+/**
+ * Tab 4 (`独立盲测`): Focused entry card explaining anti-peeking full-canvas protocol.
+ */
+export function ReviewBlindTab({ tradeCount, onOpenBlindReplay }: ReviewBlindTabProps) {
+	return (
+		<div className="mx-auto flex max-w-2xl flex-col items-center gap-4 px-6 py-12 text-center">
+			<div className="flex size-11 items-center justify-center rounded-full border border-(--border-subtle) bg-(--surface-canvas) text-(--text-primary)">
+				<DittoIcon name="clock" size={20} />
+			</div>
+			<h2 className="text-base font-semibold text-(--text-primary)">全画布反偷看独立盲测训练营</h2>
+			<p className="text-xs leading-relaxed text-(--text-secondary)">
+				进入盲测后，界面将自动隐藏全局时钟、未来日历、资金摘要与侧边栏，严格逐根步进（`[` /
+				`]`），仅在锁定决策后揭示后续走势与 1R 盈亏结果。当前周期可抽样成交 {tradeCount} 笔。
+			</p>
+			<Button size="sm" variant="default" onClick={onOpenBlindReplay}>
+				启动全画布反偷看盲测
+			</Button>
+		</div>
+	);
+}

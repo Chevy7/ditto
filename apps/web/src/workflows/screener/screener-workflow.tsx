@@ -2,10 +2,20 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { recordNextDayPlan } from "@/features/markets";
 import { fetchManualAccounts } from "@/features/portfolio";
-import { ScreenerPage } from "@/features/screener";
+import { type ScreenerChangeFilter, ScreenerPage, type ScreenerViewTab } from "@/features/screener";
 import { LinkedQuickChartWorkflow } from "@/workflows/quick-chart";
 
-export function ScreenerWorkflow() {
+export function ScreenerWorkflow({
+	initialFilter = "all",
+	onFilterChange,
+	initialTab = "changes",
+	onTabChange,
+}: {
+	readonly initialFilter?: ScreenerChangeFilter;
+	readonly onFilterChange?: (filter: ScreenerChangeFilter) => void;
+	readonly initialTab?: ScreenerViewTab;
+	readonly onTabChange?: (tab: ScreenerViewTab) => void;
+} = {}) {
 	const navigate = useNavigate();
 	const accountsQuery = useQuery({
 		queryKey: ["screener-manual-accounts"],
@@ -15,6 +25,10 @@ export function ScreenerWorkflow() {
 
 	return (
 		<ScreenerPage
+			initialFilter={initialFilter}
+			{...(onFilterChange ? { onFilterChange } : {})}
+			initialTab={initialTab}
+			{...(onTabChange ? { onTabChange } : {})}
 			manualAccounts={(accountsQuery.data ?? []).map((acc) => ({
 				accountId: acc.account_id,
 				accountName: acc.account_name,

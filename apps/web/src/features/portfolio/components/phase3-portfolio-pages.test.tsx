@@ -496,9 +496,11 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 		fireEvent.click(screen.getByRole("button", { name: "关闭回放" }));
 		expect(screen.queryByTestId("review-trade-replay-drawer")).not.toBeInTheDocument();
 
-		// Exports trigger download with PIT stamps
-		fireEvent.click(screen.getByTestId("review-export-md"));
-		fireEvent.click(screen.getByTestId("review-export-csv"));
+		// Exports trigger download with PIT stamps via V15 consolidated 导出 menu
+		fireEvent.click(screen.getByTestId("review-export-menu-trigger"));
+		fireEvent.click(await screen.findByTestId("review-export-md"));
+		fireEvent.click(screen.getByTestId("review-export-menu-trigger"));
+		fireEvent.click(await screen.findByTestId("review-export-csv"));
 		expect(createUrlSpy).toHaveBeenCalledTimes(2);
 		expect(revokeUrlSpy).toHaveBeenCalledTimes(2);
 
@@ -695,7 +697,8 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 		expect(cashCard).toHaveTextContent("净变化为 0 元");
 		expect(screen.getByTestId("review-cash-discrepancy")).toHaveTextContent("120");
 
-		fireEvent.click(screen.getByTestId("review-export-png"));
+		fireEvent.click(screen.getByTestId("review-export-menu-trigger"));
+		fireEvent.click(await screen.findByTestId("review-export-png"));
 		expect(createUrlSpy).toHaveBeenCalledTimes(1);
 		expect(revokeUrlSpy).toHaveBeenCalledTimes(1);
 

@@ -66,7 +66,7 @@ export function FactorDslEditor({
 	onOpenCatalogDrawer,
 }: FactorDslEditorProps) {
 	const editorRef = useRef<DittoDslEditorHandle | null>(null);
-	const [sidebarOpen, setSidebarOpen] = useState(true);
+	const [sidebarOpen, setSidebarOpen] = useState(false);
 	const [activeGroup, setActiveGroup] = useState<(typeof NAMESPACE_GROUPS)[number]["id"]>(
 		assetClass === "etf" ? "etf" : "eq",
 	);
@@ -134,10 +134,10 @@ export function FactorDslEditor({
 		<section
 			aria-label="Factor Lab DSL 编辑器"
 			data-testid="factor-dsl-editor"
-			className="rounded-(--radius-md) border border-(--color-border) bg-(--color-surface-1)"
+			className="border-b border-(--border-subtle) bg-(--surface-panel-base)"
 		>
-			{/* Single compact toolbar row with geometry-locked CTA slot (0px shift across short/long formulas) */}
-			<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--color-border-subtle) px-3 py-2 lg:flex-nowrap">
+			{/* Single compact hairline toolbar row with geometry-locked CTA slot (0px shift across short/long formulas) */}
+			<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) px-4 py-1.5 lg:flex-nowrap">
 				<div className="flex min-w-0 flex-wrap items-center gap-2">
 					<Button
 						type="button"
@@ -294,8 +294,8 @@ export function FactorDslEditor({
 				</div>
 			)}
 
-			{/* Collapsible Schema Dictionary + DSL Textarea */}
-			<div className="grid grid-cols-1 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
+			{/* Collapsible Schema Dictionary + Compact Hairline DSL Editor */}
+			<div className={sidebarOpen ? "grid grid-cols-1 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]" : "block"}>
 				{sidebarOpen && (
 					<aside
 						aria-label="字段字典与算子速查"
@@ -378,10 +378,10 @@ export function FactorDslEditor({
 					</aside>
 				)}
 
-				<div className="relative flex flex-col p-3 lg:col-span-1">
-					<div className="mb-1 flex items-center justify-between text-xs text-(--color-foreground-secondary)">
-						<span>Polars 跨表 DSL 表达式（支持局部绑定 `ret = ...;`，幂运算 `^`，以及 eq.*/fin.*/etf.*/macro.*）</span>
-						<span className="font-data tabular-nums">{expression.length} / 2000 字符</span>
+				<div className="relative flex flex-col px-4 py-2 lg:col-span-1">
+					<div className="mb-1 flex items-center justify-between text-xs text-(--text-tertiary)">
+						<span>Polars 跨表 DSL 表达式（支持局部绑定与 eq.*/fin.*/etf.*/macro.*/ext.*）</span>
+						<span className="font-tabular">{expression.length} / 2000 字符</span>
 					</div>
 					<DittoDslEditor
 						ref={editorRef}
@@ -398,7 +398,7 @@ export function FactorDslEditor({
 						}
 						ariaLabel="Polars 跨表 DSL 表达式"
 						placeholderText="示例：ret = eq.close / ts_delay(eq.close, 20) - 1; cs_rank(ret)"
-						minHeightPx={112}
+						minHeightPx={56}
 					/>
 
 					{/* Inline line:column syntax error diagnostic */}

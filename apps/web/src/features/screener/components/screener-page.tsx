@@ -5,7 +5,9 @@ import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DittoTable, type DittoTableColumn, RankCrossingLegend, RankCrossingPlot } from "@/components/data";
 import { MiniSparkline } from "@/components/data-viz";
+import { FilterDrawerTrigger, WorkspaceSplitLayout } from "@/components/layout";
 import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { formatPlanProgressShort, useSignalPlansProgress } from "@/entities/account";
 import { PrivateResearchNotesPanel } from "@/entities/query-clock";
 import { useNavigationTrailStore } from "@/features/navigation";
@@ -25,6 +27,8 @@ import {
 	screenerKeys,
 	upsertWatchedScreener,
 } from "../api/screener";
+import { ScreenerInspectorPane } from "./screener-inspector-pane";
+import { ScreenerRulesDrawer } from "./screener-rules-drawer";
 
 export interface ScreenerQuickChartSlotProps {
 	readonly children: ReactNode;
@@ -61,8 +65,15 @@ export interface ScreenerNextDayPlanPayload {
 	readonly structuredCondition: string | null;
 }
 
+export type ScreenerChangeFilter = "all" | "added" | "exited";
+export type ScreenerViewTab = "changes" | "run";
+
 export interface ScreenerPageProps {
 	readonly manualAccounts?: readonly ScreenerManualAccountOption[] | undefined;
+	readonly initialFilter?: ScreenerChangeFilter | undefined;
+	readonly onFilterChange?: ((filter: ScreenerChangeFilter) => void) | undefined;
+	readonly initialTab?: ScreenerViewTab | undefined;
+	readonly onTabChange?: ((tab: ScreenerViewTab) => void) | undefined;
 	readonly onRecordNextDayPlan?:
 		| ((payload: ScreenerNextDayPlanPayload) => Promise<{ readonly planId: string }>)
 		| undefined;
@@ -133,10 +144,14 @@ interface PlanDraftModalState {
 
 export function ScreenerPage({
 	manualAccounts = [],
+	initialFilter = "all",
+	onFilterChange,
+	initialTab = "changes",
+	onTabChange,
 	onRecordNextDayPlan,
 	onNavigateToStrategyDraft,
 	renderQuickChartSplit,
-}: ScreenerPageProps) {
+}: ScreenerPageProps = {}) {
 	const queryClient = useQueryClient();
 	const router = useRouter({ warn: false });
 	const signalPlans = useSignalPlansProgress();
@@ -151,8 +166,25 @@ export function ScreenerPage({
 	const initialObsDate =
 		clockMode === "historical" && clockAsOfDate ? clockAsOfDate : (clockLiveDate ?? shanghaiTodayIso());
 	const [observationDate, setObservationDate] = useState(initialObsDate);
-	const [activeTab, setActiveTab] = useState<"changes" | "run">("changes");
-	const [changeFilter, setChangeFilter] = useState<"all" | "added" | "exited">("all");
+	const [activeTab, setActiveTabState] = useState<ScreenerViewTab>(initialTab);
+	const [changeFilter, setChangeFilterState] = useState<ScreenerChangeFilter>(initialFilter);
+	const [rulesDrawerOpen, setRulesDrawerOpen] = useState(false);
+
+	useEffect(() => {
+		setActiveTabState(initialTab);
+	}, [initialTab]);
+	useEffect(() => {
+		setChangeFilterState(initialFilter);
+	}, [initialFilter]);
+
+	const setActiveTab = (next: ScreenerViewTab) => {
+		setActiveTabState(next);
+		onTabChange?.(next);
+	};
+	const setChangeFilter = (next: ScreenerChangeFilter) => {
+		setChangeFilterState(next);
+		onFilterChange?.(next);
+	};
 
 	// Block 1 (Universe & Mask) + Block 2 (Alpha / Ranking) state — identical to StrategySpecV3 Block 1+2.
 	const [screenerId, setScreenerId] = useState("screener-momentum-clean");
@@ -756,439 +788,91 @@ export function ScreenerPage({
 	);
 
 	const statusInfo = changesQuery.data ? CHANGE_STATUS_COPY[changesQuery.data.status] : null;
+	const activeRulesCount =
+		Number(excludeSt) +
+		Number(excludeSuspended) +
+		Number(excludeOneWordLimit) +
+		Number(excludeUnlock30d) +
+		Number(excludeReduce30d) +
+		(ruleThreshold.trim() ? 1 : 0);
 
-	const content = (
-		<div
-			ref={containerRef}
-			data-testid="screener-v2-page"
-			className="grid gap-(--density-gutter) p-(--density-panel-padding)"
-		>
-			<header className="flex flex-wrap items-center justify-between gap-3 border-b border-(--color-border-subtle) pb-3">
-				<div>
-					<div className="flex flex-wrap items-center gap-2">
-						<h1 className="text-lg font-semibold text-(--color-foreground)">
-							选股器 v2 · 每日变化清单与 Block 1+2 复用
-						</h1>
-						{isHistoricalReadOnly && (
-							<span
-								data-testid="screener-historical-readonly-badge"
-								className="rounded-(--radius-sm) border border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) px-2 py-0.5 text-xs font-medium text-(--risk-medium-fg)"
-							>
-								历史快照只读（≤ {clockAsOfDate}）· 写操作已禁用
-							</span>
-						)}
-					</div>
-					<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
-						复用 5 积木策略 Block 1（宇宙与排雷）+ Block 2（打分排序）；支持 J/K 扫行、Space
-						分屏快查与一键无损转策略草稿。
-					</p>
-				</div>
+	const focusedChange = useMemo(
+		() =>
+			filteredChangeItems.find((item) => item.instrument_id === selectedInstrumentId) ?? filteredChangeItems[0] ?? null,
+		[filteredChangeItems, selectedInstrumentId],
+	);
+	const focusedCandidate = useMemo(
+		() => runCandidates.find((item) => item.instrument_id === selectedInstrumentId) ?? runCandidates[0] ?? null,
+		[runCandidates, selectedInstrumentId],
+	);
+	const focusedInstrumentId =
+		activeTab === "changes" ? (focusedChange?.instrument_id ?? null) : (focusedCandidate?.instrument_id ?? null);
+
+	const leftPane = (
+		<div className="flex min-h-full flex-col bg-(--surface-panel-base)">
+			{/* Compact 28px Dual-Temporal & Rank Crossing Legend Strip (keeps table thead <= 145px) */}
+			<div
+				data-testid="screener-dual-temporal-banner"
+				className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) bg-(--surface-canvas) px-4 py-1 text-xs"
+			>
 				<div className="flex flex-wrap items-center gap-2">
-					<label className="flex items-center gap-1.5 text-xs text-(--color-foreground-secondary)">
-						观察日
-						<input
-							aria-label="选股观察日"
-							type="date"
-							max={isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : undefined}
-							value={observationDate}
-							onChange={(e) => {
-								const raw = e.currentTarget.value;
-								const clamped = isHistoricalReadOnly && clockAsOfDate && raw > clockAsOfDate ? clockAsOfDate : raw;
-								setObservationDate(clamped);
-								setLatestRun(null);
-							}}
-							className={INPUT_CLASS}
-						/>
-					</label>
-					<Button
-						variant="secondary"
-						size="sm"
-						disabled={isHistoricalReadOnly || watchMutation.isPending}
-						title={isHistoricalReadOnly ? "历史快照只读模式下不可保存跟踪" : undefined}
-						onClick={() => watchMutation.mutate()}
-					>
-						加入每日跟踪
-					</Button>
-					<Button
-						variant="secondary"
-						size="sm"
-						disabled={isHistoricalReadOnly || draftMutation.isPending}
-						title={isHistoricalReadOnly ? "历史快照只读模式下不可创建策略草稿" : undefined}
-						onClick={() => draftMutation.mutate()}
-						data-testid="screener-to-strategy-draft"
-					>
-						{draftMutation.isPending ? "转换中…" : "转为策略草稿"}
-					</Button>
-					<Button
-						variant="default"
-						size="sm"
-						disabled={runMutation.isPending}
-						onClick={() => runMutation.mutate()}
-						data-testid="screener-run-button"
-					>
-						{runMutation.isPending ? "筛选运行中…" : isHistoricalReadOnly ? "运行筛选（只读预览）" : "运行筛选"}
-					</Button>
+					<span className="font-medium text-(--brand-accent-stamp-fg)">观察中 · 待今日收盘确认 · 最早明日开盘</span>
+					<span className="font-tabular text-(--text-tertiary)">
+						观察日 {temporalContext?.observation_date ?? observationDate}
+						{temporalContext?.earliest_executable_date
+							? ` · 最早可执行 ${temporalContext.earliest_executable_date}`
+							: ""}
+					</span>
+					<span aria-hidden="true" className="text-(--border-default)">
+						|
+					</span>
+					<span className="text-(--text-secondary)">今日计划 · 依据昨日收盘（活跃 {activeTodayPlansCount} 笔）</span>
 				</div>
-			</header>
+				<div className="flex items-center gap-3">
+					{statusInfo && activeTab === "changes" && (
+						<span data-testid="screener-change-status" className="font-medium text-(--text-primary)">
+							{statusInfo.label}
+						</span>
+					)}
+					{activeTab === "changes" && (
+						<RankCrossingLegend k1={fixedCrossingThresholds.k1} k2={fixedCrossingThresholds.k2} />
+					)}
+				</div>
+			</div>
 
 			{feedback && (
 				<div
 					role={feedback.kind === "error" ? "alert" : "status"}
 					data-testid="screener-feedback"
-					className={`rounded-(--radius-sm) border px-3 py-2 text-xs ${
+					className={`border-b px-4 py-1.5 text-xs ${
 						feedback.kind === "error"
-							? "border-(--risk-critical-fg) bg-(--risk-critical-bg) text-(--risk-critical-fg)"
-							: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground)"
+							? "border-(--risk-critical-fg)/40 bg-(--risk-critical-bg) text-(--risk-critical-fg)"
+							: "border-(--border-subtle) bg-(--surface-canvas) text-(--text-primary)"
 					}`}
 				>
 					{feedback.text}
 				</div>
 			)}
 
-			{/* Block 1 + Block 2 compact configuration bar */}
-			<section
-				aria-label="Block 1+2 筛选定义"
-				className="grid gap-3 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3 lg:grid-cols-2"
-			>
-				<div className="space-y-2">
-					<div className="flex items-center justify-between">
-						<h2 className="text-xs font-semibold text-(--color-foreground)">Block 1 · 资产池与排雷掩码</h2>
-						{watchedQuery.data && watchedQuery.data.length > 0 && (
-							<div className="flex flex-wrap items-center gap-1.5">
-								<select
-									aria-label="载入已关注筛选器"
-									value=""
-									onChange={(e) => {
-										const picked = watchedQuery.data?.find((item) => item.screener_id === e.currentTarget.value);
-										if (!picked) return;
-										setScreenerId(picked.screener_id);
-										setScreenerName(picked.name);
-										setAssetClass(picked.universe.asset_class);
-										setExcludeSt(picked.universe.exclude_st);
-										setExcludeSuspended(picked.universe.exclude_suspended);
-										setExcludeOneWordLimit(picked.universe.exclude_one_word_limit);
-										setExcludeUnlock30d(picked.universe.exclude_recent_unlock_30d);
-										setExcludeReduce30d(picked.universe.exclude_recent_holder_reduce_30d);
-										setMinListingDays(picked.universe.min_listing_days);
-										setMinAdv20d(picked.universe.min_adv_20d);
-										setTopK(picked.alpha.top_k);
-										const f0 = picked.alpha.factors[0];
-										if (f0) {
-											setFactorName(f0.name);
-											setFactorExpression(f0.expression);
-											setFactorDirection(f0.direction);
-										}
-										const r0 = picked.alpha.filter_rules?.[0];
-										if (r0) {
-											setRuleOperator(r0.operator === "lte" || r0.operator === "lt" ? "lte" : "gte");
-											setRuleThreshold(String(r0.threshold));
-										} else {
-											setRuleOperator("gte");
-											setRuleThreshold("");
-										}
-									}}
-									className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2 py-1 text-xs text-(--color-foreground)"
-								>
-									<option value="">载入已跟踪筛选（{watchedQuery.data.length}）</option>
-									{watchedQuery.data.map((spec) => (
-										<option key={spec.screener_id} value={spec.screener_id}>
-											{spec.name}
-										</option>
-									))}
-								</select>
-								{watchedQuery.data.some((s) => s.screener_id === screenerId) && (
-									<Button
-										type="button"
-										size="xs"
-										variant="destructive"
-										data-testid="screener-delete-watched-btn"
-										onClick={() => {
-											void deleteWatchedScreener(screenerId)
-												.then(() => {
-													setFeedback({ kind: "ok", text: `已删除跟踪筛选「${screenerName || screenerId}」。` });
-													void queryClient.invalidateQueries({ queryKey: screenerKeys.all });
-												})
-												.catch((err: unknown) => {
-													setFeedback({
-														kind: "error",
-														text: `删除跟踪筛选失败：${err instanceof Error ? err.message : String(err)}`,
-													});
-												});
-										}}
-									>
-										删除此跟踪筛选
-									</Button>
-								)}
-							</div>
-						)}
-					</div>
-					<div className="grid gap-2 sm:grid-cols-3">
-						<label className="grid gap-1 text-xs text-(--color-foreground-secondary)">
-							筛选器名称
-							<input
-								aria-label="筛选器名称"
-								value={screenerName}
-								onChange={(e) => setScreenerName(e.currentTarget.value)}
-								className={INPUT_CLASS}
-							/>
-						</label>
-						<label className="grid gap-1 text-xs text-(--color-foreground-secondary)">
-							资产类别
-							<select
-								aria-label="资产类别"
-								value={assetClass}
-								onChange={(e) => setAssetClass(e.currentTarget.value as "stock" | "etf")}
-								className={INPUT_CLASS}
-							>
-								<option value="stock">A 股</option>
-								<option value="etf">ETF</option>
-							</select>
-						</label>
-						<label className="grid gap-1 text-xs text-(--color-foreground-secondary)">
-							最小上市天数
-							<input
-								aria-label="最小上市天数"
-								type="number"
-								min={0}
-								value={minListingDays}
-								onChange={(e) => setMinListingDays(Number(e.currentTarget.value) || 0)}
-								className={INPUT_CLASS}
-							/>
-						</label>
-					</div>
-					<div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-(--color-foreground-secondary)">
-						<label className="inline-flex items-center gap-1.5">
-							<input type="checkbox" checked={excludeSt} onChange={(e) => setExcludeSt(e.currentTarget.checked)} />
-							排除 ST/*ST
-						</label>
-						<label className="inline-flex items-center gap-1.5">
-							<input
-								type="checkbox"
-								checked={excludeSuspended}
-								onChange={(e) => setExcludeSuspended(e.currentTarget.checked)}
-							/>
-							排除停牌
-						</label>
-						<label className="inline-flex items-center gap-1.5">
-							<input
-								type="checkbox"
-								checked={excludeOneWordLimit}
-								onChange={(e) => setExcludeOneWordLimit(e.currentTarget.checked)}
-							/>
-							排除一字板
-						</label>
-						<label className="inline-flex items-center gap-1.5">
-							<input
-								type="checkbox"
-								checked={excludeUnlock30d}
-								onChange={(e) => setExcludeUnlock30d(e.currentTarget.checked)}
-							/>
-							近30日解禁排雷
-						</label>
-						<label className="inline-flex items-center gap-1.5">
-							<input
-								type="checkbox"
-								checked={excludeReduce30d}
-								onChange={(e) => setExcludeReduce30d(e.currentTarget.checked)}
-							/>
-							近30日减持排雷
-						</label>
-					</div>
-				</div>
-
-				<div className="space-y-2">
-					<h2 className="text-xs font-semibold text-(--color-foreground)">Block 2 · 打分因子与阈值规则</h2>
-					<div className="grid gap-2 sm:grid-cols-3">
-						<label className="grid gap-1 text-xs text-(--color-foreground-secondary) sm:col-span-2">
-							因子打分表达式（DSL）
-							<input
-								aria-label="因子打分表达式"
-								value={factorExpression}
-								onChange={(e) => setFactorExpression(e.currentTarget.value)}
-								className={INPUT_CLASS}
-							/>
-						</label>
-						<label className="grid gap-1 text-xs text-(--color-foreground-secondary)">
-							Top-K 数量
-							<input
-								aria-label="Top-K 数量"
-								type="number"
-								min={1}
-								max={500}
-								value={topK}
-								onChange={(e) => setTopK(Math.max(1, Number(e.currentTarget.value) || 20))}
-								className={INPUT_CLASS}
-							/>
-						</label>
-					</div>
-					<div className="grid gap-2 sm:grid-cols-3">
-						<label className="grid gap-1 text-xs text-(--color-foreground-secondary)">
-							排序方向
-							<select
-								aria-label="排序方向"
-								value={factorDirection}
-								onChange={(e) => setFactorDirection(e.currentTarget.value as "desc" | "asc")}
-								className={INPUT_CLASS}
-							>
-								<option value="desc">由高到低（降序）</option>
-								<option value="asc">由低到高（升序）</option>
-							</select>
-						</label>
-						<label className="grid gap-1 text-xs text-(--color-foreground-secondary)">
-							阈值比较
-							<select
-								aria-label="阈值比较"
-								value={ruleOperator}
-								onChange={(e) => setRuleOperator(e.currentTarget.value as "gte" | "lte")}
-								className={INPUT_CLASS}
-							>
-								<option value="gte">得分 ≥ 阈值</option>
-								<option value="lte">得分 ≤ 阈值</option>
-							</select>
-						</label>
-						<label className="grid gap-1 text-xs text-(--color-foreground-secondary)">
-							过滤阈值（可选）
-							<input
-								aria-label="过滤阈值"
-								type="number"
-								step="0.1"
-								placeholder="留空不限"
-								value={ruleThreshold}
-								onChange={(e) => setRuleThreshold(e.currentTarget.value)}
-								className={INPUT_CLASS}
-							/>
-						</label>
-					</div>
-				</div>
-			</section>
-
-			{/* Explicit Dual-Temporal Separation Banner (US 11–12): Tomorrow Candidates vs Today Plans */}
-			<section
-				aria-label="双时态语义隔离"
-				data-testid="screener-dual-temporal-banner"
-				className="grid gap-2 rounded-(--radius-md) border border-(--border-subtle) bg-(--surface-strip) p-2.5 text-xs md:grid-cols-2"
-			>
-				<div className="flex flex-wrap items-center gap-2">
-					<span className="rounded-(--radius-2) border border-(--brand-accent)/40 bg-(--brand-accent-subtle) px-2 py-0.5 font-medium text-(--brand-accent-stamp-fg)">
-						观察中 · 待今日收盘确认 · 最早明日开盘
-					</span>
-					<span className="font-data text-(--text-secondary)">
-						观察日 {temporalContext?.observation_date ?? observationDate}
-						{temporalContext?.earliest_executable_date
-							? ` · 最早可执行 ${temporalContext.earliest_executable_date}`
-							: ""}
-					</span>
-				</div>
-				<div className="flex flex-wrap items-center justify-between gap-2 md:justify-end">
-					<span className="rounded-(--radius-2) border border-(--border-subtle) bg-(--surface-panel-base) px-2 py-0.5 font-medium text-(--text-primary)">
-						今日计划 · 依据昨日收盘
-					</span>
-					<span className="font-data text-(--text-secondary)">
-						活跃计划 {activeTodayPlansCount} 笔（不与明日候选混淆）
-					</span>
-				</div>
-			</section>
-
-			{/* Tabs: Daily Added/Exited Change List vs Live Run Result */}
-			<div className="flex flex-wrap items-center justify-between gap-2">
-				<div className="inline-flex overflow-hidden rounded-(--radius-sm) border border-(--color-border-subtle)">
-					<button
-						type="button"
-						aria-pressed={activeTab === "changes"}
-						onClick={() => setActiveTab("changes")}
-						className={`px-3 py-1.5 text-xs font-medium ${
-							activeTab === "changes"
-								? "bg-(--color-interaction-active-bg) text-(--color-foreground)"
-								: "bg-(--color-surface-1) text-(--color-foreground-secondary)"
-						}`}
-					>
-						每日新增 / 退出变化清单（{changeItems.length}）
-					</button>
-					<button
-						type="button"
-						aria-pressed={activeTab === "run"}
-						onClick={() => setActiveTab("run")}
-						className={`border-l border-(--color-border-subtle) px-3 py-1.5 text-xs font-medium ${
-							activeTab === "run"
-								? "bg-(--color-interaction-active-bg) text-(--color-foreground)"
-								: "bg-(--color-surface-1) text-(--color-foreground-secondary)"
-						}`}
-					>
-						即时运行候选（{runCandidates.length}）
-					</button>
-				</div>
-
-				{statusInfo && activeTab === "changes" && (
-					<div data-testid="screener-change-status" className="flex items-center gap-2 text-xs">
-						<span className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2 py-0.5 font-medium text-(--color-foreground)">
-							{statusInfo.label}
-						</span>
-						<span className="text-(--color-foreground-secondary)">{statusInfo.hint}</span>
-					</div>
-				)}
-			</div>
-
 			{activeTab === "changes" ? (
-				<section aria-label="每日新增退出变化清单" className="space-y-2">
-					<div className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-3 py-1.5 text-xs">
-						<fieldset
-							aria-label="穿越方向筛选"
-							data-testid="screener-change-filter-group"
-							className="m-0 inline-flex overflow-hidden rounded-(--radius-2) border border-(--border-subtle) p-0"
-						>
-							{(
-								[
-									{ id: "all", label: `全部 (${changeItems.length})` },
-									{
-										id: "added",
-										label: `新增进入 (${changeItems.filter((i) => i.sources.some((s) => s.change_kind === "added")).length})`,
-									},
-									{
-										id: "exited",
-										label: `退出跌出 (${changeItems.filter((i) => i.sources.some((s) => s.change_kind === "exited")).length})`,
-									},
-								] as const
-							).map((opt) => (
-								<button
-									key={opt.id}
-									type="button"
-									aria-pressed={changeFilter === opt.id}
-									data-testid={`screener-filter-${opt.id}`}
-									onClick={() => setChangeFilter(opt.id)}
-									className={`px-2 py-1 font-data text-xs transition-colors ${
-										changeFilter === opt.id
-											? "bg-(--interaction-selected-bg) font-medium text-(--text-primary)"
-											: "bg-(--surface-panel-base) text-(--text-secondary) hover:bg-(--surface-hover)"
-									}`}
-								>
-									{opt.label}
-								</button>
-							))}
-						</fieldset>
-						<RankCrossingLegend k1={fixedCrossingThresholds.k1} k2={fixedCrossingThresholds.k2} />
-					</div>
+				<section aria-label="每日新增退出变化清单" className="min-h-0 flex-1">
 					{changesQuery.isLoading ? (
-						<div className="rounded-(--radius-md) border border-(--color-border-subtle) p-6 text-center text-xs text-(--color-foreground-secondary)">
-							正在比对每日固定筛选变化…
-						</div>
+						<div className="p-6 text-center text-xs text-(--text-secondary)">正在比对每日固定筛选变化…</div>
 					) : changesQuery.isError ? (
-						<div
-							role="alert"
-							className="rounded-(--radius-md) border border-(--risk-critical-fg) p-4 text-xs text-(--risk-critical-fg)"
-						>
+						<div role="alert" className="p-4 text-xs text-(--risk-critical-fg)">
 							读取变化清单失败：{String(changesQuery.error)}
 						</div>
 					) : (
 						<DittoTable
-							tableId="screener-v2-changes"
+							tableId="screener-changes"
 							caption="选股器每日新增与退出变化清单"
 							tableAriaLabel="选股器每日新增与退出变化清单"
 							rows={filteredChangeItems}
 							columns={changeColumns}
 							getRowKey={(row) => String(row.instrument_id)}
-							showPresetBar
+							showPresetBar={false}
 							enableGlobalKeys
-							activeRowKey={selectedInstrumentId !== null ? String(selectedInstrumentId) : null}
+							activeRowKey={focusedChange ? String(focusedChange.instrument_id) : null}
 							onActiveRowChange={(row) => setSelectedInstrumentId(row.instrument_id)}
 							onToggleQuickChart={(row, rowElement) => {
 								setReturnFocusEl(rowElement);
@@ -1199,10 +883,10 @@ export function ScreenerPage({
 							renderExpandedRow={(row) => (
 								<div
 									data-testid={`screener-expanded-${row.instrument_id}`}
-									className="space-y-2 bg-(--color-surface-strip) p-3 text-xs"
+									className="space-y-2 bg-(--surface-canvas) p-3 text-xs"
 								>
 									<div className="flex flex-wrap items-center justify-between gap-2">
-										<span className="font-semibold text-(--color-foreground)">
+										<span className="font-semibold text-(--text-primary)">
 											{row.ticker} {row.name} · 多筛选器命中明细
 										</span>
 										<button
@@ -1212,31 +896,31 @@ export function ScreenerPage({
 												setSelectedInstrumentId(row.instrument_id);
 												setQuickChartOpen(true);
 											}}
-											className="text-(--color-accent) underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+											className="text-(--text-link) underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-(--border-focus)"
 										>
 											打开右侧联动 K 线（Space）
 										</button>
 									</div>
-									<div className="divide-y divide-(--color-border-subtle) rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1)">
+									<div className="divide-y divide-(--border-subtle) border-y border-(--border-subtle) bg-(--surface-panel-base)">
 										{row.sources.map((src) => (
 											<div
 												key={`${src.screener_id}:${src.change_kind}`}
 												className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
 											>
 												<div className="flex flex-wrap items-center gap-2">
-													<span className="font-medium text-(--color-foreground)">{src.screener_name}</span>
-													<span className="font-data text-(--color-foreground-secondary)">
+													<span className="font-medium text-(--text-primary)">{src.screener_name}</span>
+													<span className="font-tabular text-(--text-secondary)">
 														{src.change_kind === "added" ? "新增" : "退出"} · {src.current_date} 较{" "}
 														{src.comparison_date}
 													</span>
-													<span className="font-data text-(--color-foreground-secondary)">
+													<span className="font-tabular text-(--text-secondary)">
 														{src.metric_label || "score"}:{" "}
 														{src.hit_value !== null ? src.hit_value.toFixed(3) : (src.score?.toFixed(3) ?? "—")}
 														{src.threshold !== null ? `（阈值 ${src.threshold.toFixed(2)}）` : ""}
 													</span>
 												</div>
 												<Button
-													size="sm"
+													size="xs"
 													variant="secondary"
 													disabled={isHistoricalReadOnly}
 													title={isHistoricalReadOnly ? "历史快照只读模式下不可记入次日计划" : undefined}
@@ -1254,9 +938,9 @@ export function ScreenerPage({
 					)}
 				</section>
 			) : (
-				<section aria-label="即时运行候选列表">
+				<section aria-label="即时运行候选列表" className="min-h-0 flex-1">
 					<DittoTable
-						tableId="screener-v2-candidates"
+						tableId="screener-candidates"
 						caption="选股器即时筛选结果"
 						tableAriaLabel="选股器即时筛选结果"
 						rows={runCandidates}
@@ -1264,7 +948,7 @@ export function ScreenerPage({
 						getRowKey={(row) => String(row.instrument_id)}
 						showPresetBar
 						enableGlobalKeys
-						activeRowKey={selectedInstrumentId !== null ? String(selectedInstrumentId) : null}
+						activeRowKey={focusedCandidate ? String(focusedCandidate.instrument_id) : null}
 						onActiveRowChange={(row) => setSelectedInstrumentId(row.instrument_id)}
 						onToggleQuickChart={(row, rowElement) => {
 							setReturnFocusEl(rowElement);
@@ -1277,14 +961,267 @@ export function ScreenerPage({
 			)}
 
 			{isHistoricalReadOnly && (
-				<PrivateResearchNotesPanel
-					snapshotAsOfDate={clockAsOfDate ?? observationDate}
-					subjectType="screener"
-					subjectId={screenerId.trim() || "all"}
-					isHistoricalMode={isHistoricalReadOnly}
-					title="选股私人研究手记（绑定快照日）"
-				/>
+				<div className="border-t border-(--border-subtle) p-3">
+					<PrivateResearchNotesPanel
+						snapshotAsOfDate={clockAsOfDate ?? observationDate}
+						subjectType="screener"
+						subjectId={screenerId.trim() || "all"}
+						isHistoricalMode={isHistoricalReadOnly}
+						title="选股私人研究手记（绑定快照日）"
+					/>
+				</div>
 			)}
+		</div>
+	);
+
+	const rightPane = !quickChartOpen ? (
+		<ScreenerInspectorPane
+			mode={activeTab}
+			focusedChange={focusedChange}
+			focusedCandidate={focusedCandidate}
+			syncedPlan={focusedInstrumentId !== null ? (signalPlans.byInstrumentId.get(focusedInstrumentId) ?? null) : null}
+			k1={fixedCrossingThresholds.k1}
+			k2={fixedCrossingThresholds.k2}
+			maxRank={fixedCrossingThresholds.maxRank}
+			observationDate={observationDate}
+			isHistoricalReadOnly={isHistoricalReadOnly}
+			onOpenPlanModal={openPlanModalForSource}
+			onOpenQuickChart={() => setQuickChartOpen(true)}
+		/>
+	) : undefined;
+
+	const content = (
+		<div
+			ref={containerRef}
+			data-testid="screener-v2-page"
+			className="flex h-full min-h-0 flex-col bg-(--surface-panel-base)"
+		>
+			{/* V15 Single 48px Hairline Top Control Bar */}
+			<header className="flex min-h-[48px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) px-4 py-1.5">
+				<div className="flex flex-wrap items-center gap-2.5">
+					<h1 className="text-xl font-semibold tracking-tight text-(--text-primary)">选股器</h1>
+					<SegmentedControl<ScreenerChangeFilter>
+						ariaLabel="穿越方向筛选"
+						size="xs"
+						value={changeFilter}
+						onValueChange={(next) => {
+							setActiveTab("changes");
+							setChangeFilter(next);
+						}}
+						options={[
+							{ value: "all", label: `全部 (${changeItems.length})`, testId: "screener-filter-all" },
+							{
+								value: "added",
+								label: `新增 (${changeItems.filter((i) => i.sources.some((s) => s.change_kind === "added")).length})`,
+								testId: "screener-filter-added",
+							},
+							{
+								value: "exited",
+								label: `退出 (${changeItems.filter((i) => i.sources.some((s) => s.change_kind === "exited")).length})`,
+								testId: "screener-filter-exited",
+							},
+						]}
+					/>
+					<button
+						type="button"
+						aria-pressed={activeTab === "run"}
+						onClick={() => setActiveTab(activeTab === "run" ? "changes" : "run")}
+						className={`h-7 rounded-(--radius-3) border px-2 text-xs font-medium ${
+							activeTab === "run"
+								? "border-(--brand-accent) bg-(--interaction-selected-bg) text-(--text-primary)"
+								: "border-(--border-subtle) bg-(--surface-panel-base) text-(--text-secondary)"
+						}`}
+					>
+						即时运行 ({runCandidates.length})
+					</button>
+					<FilterDrawerTrigger
+						label={`编辑筛选条件 (${activeRulesCount})`}
+						active={rulesDrawerOpen}
+						onClick={() => setRulesDrawerOpen((v) => !v)}
+						testId="screener-rules-drawer-trigger"
+					/>
+					{(watchedQuery.data?.length ?? 0) > 0 && (
+						<>
+							<select
+								aria-label="载入已关注筛选器"
+								value=""
+								onChange={(e) => {
+									const picked = watchedQuery.data?.find((item) => item.screener_id === e.currentTarget.value);
+									if (!picked) return;
+									setScreenerId(picked.screener_id);
+									setScreenerName(picked.name);
+									setAssetClass(picked.universe.asset_class);
+									setExcludeSt(picked.universe.exclude_st);
+									setExcludeSuspended(picked.universe.exclude_suspended);
+									setExcludeOneWordLimit(picked.universe.exclude_one_word_limit);
+									setExcludeUnlock30d(picked.universe.exclude_recent_unlock_30d);
+									setExcludeReduce30d(picked.universe.exclude_recent_holder_reduce_30d);
+									setMinListingDays(picked.universe.min_listing_days);
+									setMinAdv20d(picked.universe.min_adv_20d);
+									setTopK(picked.alpha.top_k);
+									const f0 = picked.alpha.factors[0];
+									if (f0) {
+										setFactorName(f0.name);
+										setFactorExpression(f0.expression);
+										setFactorDirection(f0.direction);
+									}
+									const r0 = picked.alpha.filter_rules?.[0];
+									if (r0) {
+										setRuleOperator(r0.operator === "lte" || r0.operator === "lt" ? "lte" : "gte");
+										setRuleThreshold(String(r0.threshold));
+									} else {
+										setRuleOperator("gte");
+										setRuleThreshold("");
+									}
+								}}
+								className="h-7 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 text-xs text-(--text-primary)"
+							>
+								<option value="">已跟踪预设 ({watchedQuery.data?.length ?? 0})</option>
+								{(watchedQuery.data ?? []).map((spec) => (
+									<option key={spec.screener_id} value={spec.screener_id}>
+										{spec.name}
+									</option>
+								))}
+							</select>
+							{(watchedQuery.data ?? []).some((s) => s.screener_id === screenerId) && (
+								<Button
+									type="button"
+									size="xs"
+									variant="destructive"
+									data-testid="screener-delete-watched-btn"
+									onClick={() => {
+										void deleteWatchedScreener(screenerId)
+											.then(() => {
+												setFeedback({ kind: "ok", text: `已删除跟踪筛选「${screenerName || screenerId}」。` });
+												void queryClient.invalidateQueries({ queryKey: screenerKeys.all });
+											})
+											.catch((err: unknown) => {
+												setFeedback({
+													kind: "error",
+													text: `删除跟踪筛选失败：${err instanceof Error ? err.message : String(err)}`,
+												});
+											});
+									}}
+								>
+									删除此跟踪筛选
+								</Button>
+							)}
+						</>
+					)}
+					{isHistoricalReadOnly && (
+						<span
+							data-testid="screener-historical-readonly-badge"
+							className="rounded-(--radius-2) border border-(--risk-medium-fg)/40 bg-(--risk-medium-bg) px-1.5 py-0.5 text-xs font-medium text-(--risk-medium-fg)"
+						>
+							历史快照只读（≤ {clockAsOfDate}）
+						</span>
+					)}
+				</div>
+
+				<div className="flex flex-wrap items-center gap-1.5 text-xs">
+					<label className="inline-flex items-center gap-1 text-(--text-tertiary)">
+						<span>观察日</span>
+						<input
+							aria-label="选股观察日"
+							type="date"
+							max={isHistoricalReadOnly && clockAsOfDate ? clockAsOfDate : undefined}
+							value={observationDate}
+							onChange={(e) => {
+								const raw = e.currentTarget.value;
+								const clamped = isHistoricalReadOnly && clockAsOfDate && raw > clockAsOfDate ? clockAsOfDate : raw;
+								setObservationDate(clamped);
+								setLatestRun(null);
+							}}
+							className="h-7 rounded-(--radius-3) border border-(--border-subtle) bg-(--surface-panel-base) px-2 font-data text-xs text-(--text-primary)"
+						/>
+					</label>
+					<Button
+						variant="outline"
+						size="xs"
+						disabled={isHistoricalReadOnly || watchMutation.isPending}
+						title={isHistoricalReadOnly ? "历史快照只读模式下不可保存跟踪" : undefined}
+						onClick={() => watchMutation.mutate()}
+					>
+						加入每日跟踪
+					</Button>
+					<Button
+						variant="outline"
+						size="xs"
+						disabled={isHistoricalReadOnly || draftMutation.isPending}
+						title={isHistoricalReadOnly ? "历史快照只读模式下不可创建策略草稿" : undefined}
+						onClick={() => draftMutation.mutate()}
+						data-testid="screener-to-strategy-draft"
+					>
+						{draftMutation.isPending ? "转换中…" : "转为策略草稿"}
+					</Button>
+					<Button
+						variant="default"
+						size="xs"
+						disabled={runMutation.isPending}
+						onClick={() => runMutation.mutate()}
+						data-testid="screener-run-button"
+					>
+						{runMutation.isPending ? "运行中…" : isHistoricalReadOnly ? "运行筛选（只读）" : "运行筛选"}
+					</Button>
+				</div>
+			</header>
+
+			{/* Collapsible Block 1 + Block 2 Drawer (collapsed by default -> table thead y <= 145px) */}
+			<ScreenerRulesDrawer
+				open={rulesDrawerOpen}
+				onClose={() => setRulesDrawerOpen(false)}
+				watchedScreeners={watchedQuery.data ?? []}
+				screenerId={screenerId}
+				screenerName={screenerName}
+				onScreenerNameChange={setScreenerName}
+				assetClass={assetClass}
+				onAssetClassChange={setAssetClass}
+				minListingDays={minListingDays}
+				onMinListingDaysChange={setMinListingDays}
+				excludeSt={excludeSt}
+				onExcludeStChange={setExcludeSt}
+				excludeSuspended={excludeSuspended}
+				onExcludeSuspendedChange={setExcludeSuspended}
+				excludeOneWordLimit={excludeOneWordLimit}
+				onExcludeOneWordLimitChange={setExcludeOneWordLimit}
+				excludeUnlock30d={excludeUnlock30d}
+				onExcludeUnlock30dChange={setExcludeUnlock30d}
+				excludeReduce30d={excludeReduce30d}
+				onExcludeReduce30dChange={setExcludeReduce30d}
+				factorExpression={factorExpression}
+				onFactorExpressionChange={setFactorExpression}
+				topK={topK}
+				onTopKChange={setTopK}
+				factorDirection={factorDirection}
+				onFactorDirectionChange={setFactorDirection}
+				ruleOperator={ruleOperator}
+				onRuleOperatorChange={setRuleOperator}
+				ruleThreshold={ruleThreshold}
+				onRuleThresholdChange={setRuleThreshold}
+				onDeleteWatched={() => {
+					void deleteWatchedScreener(screenerId)
+						.then(() => {
+							setFeedback({ kind: "ok", text: `已删除跟踪筛选「${screenerName || screenerId}」。` });
+							void queryClient.invalidateQueries({ queryKey: screenerKeys.all });
+						})
+						.catch((err: unknown) => {
+							setFeedback({
+								kind: "error",
+								text: `删除跟踪筛选失败：${err instanceof Error ? err.message : String(err)}`,
+							});
+						});
+				}}
+			/>
+
+			<div className="min-h-0 flex-1">
+				<WorkspaceSplitLayout
+					rightWidth="340px"
+					left={leftPane}
+					right={rightPane}
+					leftHint="J/K 扫行 · Enter 展开多源明细 · Space 快查 K 线"
+					rightHint="右侧检视排名穿越与决定性条件 · 一键保存观察"
+				/>
+			</div>
 
 			{/* §1.4 Next-Day Plan Modal with Base UI Dialog focus trap & return-focus + scrollTop preservation */}
 			<BaseDialog.Root
