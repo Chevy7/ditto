@@ -36,6 +36,7 @@ from ditto_data.reference.store import ReferenceStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_platform.foundation import (
     SQLiteClient,
+    SQLiteMigrationError,
     SQLitePool,
     read_sqlite_user_version,
     run_sqlite_migrations,
@@ -1037,8 +1038,6 @@ def test_v7_migration_prunes_empty_retired_pre_v6_tables_and_fails_if_non_empty(
     tmp_path: Path,
 ) -> None:
     """Empty retired pre-v6 tables are pruned to 51 STRICT; non-empty fails closed."""
-    from ditto_platform.foundation import SQLiteMigrationError
-
     ws_empty = tmp_path / "empty_retired" / "workstation.sqlite"
     _seed_v6_workstation(ws_empty)
     pool = SQLitePool(str(ws_empty))

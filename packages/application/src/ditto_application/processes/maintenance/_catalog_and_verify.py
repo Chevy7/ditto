@@ -1,4 +1,4 @@
-"""Stages 5-7: Catalog v2, Workstation v7, checkpoint/lock cleanup & inline Doctor."""
+"""Stage 5 (SQLite v2/v7 + checkpoint), Stage 6 lock scan, and Stage 7 verify."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Final
 
 import orjson
+import polars as pl
 from ditto_data.catalog.lake_catalog_store import (
     CATALOG_TABLE_NAMES,
     LakeCatalogStore,
@@ -22,17 +23,25 @@ from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.reference.store import REFERENCE_TABLE_NAMES, ReferenceStore
 from ditto_platform.foundation.db.sqlite_migrator import run_sqlite_migrations
 
-from ditto_application.processes.maintenance._g5_contracts import (
+from ditto_application.processes.maintenance._migration_contracts import (
+    ALL_LEGACY_PRIMARY_MAP,
     LEGACY_27_TO_CANONICAL_34,
     RETIRED_PRE_G1_KEYS,
+    YEAR_PARTITION_LEN,
     DataArchitectureMigrationError,
     FaultInjector,
     StagedPartition,
     WorkstationMigrationHooks,
+    is_orphan_partition_key,
+    read_sqlite_user_version_opt,
+    verify_sqlite_integrity_and_checkpoint,
 )
 
 __all__ = [
     "EXPECTED_WORKSTATION_V7_TABLE_COUNT",
+    "TARGET_CATALOG_VERSION",
+    "TARGET_REFERENCE_VERSION",
+    "TARGET_WORKSTATION_VERSION",
     "collect_stale_lock_files",
     "has_non_canonical_checkpoint_tokens",
     "stage_bootstrap_checkpoint",
@@ -41,12 +50,12 @@ __all__ = [
     "verify_migrated_architecture",
 ]
 
-EXPECTED_WORKSTATION_V7_TABLE_COUNT: Final[int] = 51
 TARGET_REFERENCE_VERSION: Final[int] = 3
 TARGET_CATALOG_VERSION: Final[int] = 2
 TARGET_WORKSTATION_VERSION: Final[int] = 7
-_YEAR_PARTITION_LEN: Final[int] = 4
-_LOCK_FILE_RE: Final[re.Pattern[str]] = re.compile(
+EXPECTED_WORKSTATION_V7_TABLE_COUNT: Final[int] = 51
+
+_LAKE_WRITE_LOCK_RE: Final[re.Pattern[str]] = re.compile(
     r"^lake_write_(.+)_(all|\d{4})\.lock$"
 )
 _STRICT_DDL_RE: Final[re.Pattern[str]] = re.compile(
@@ -58,22 +67,6 @@ _HISTORY_TABLES: Final[tuple[str, ...]] = (
     "dq_anomaly",
     "historical_drift_log",
 )
-
-_ALL_LEGACY_PRIMARY_MAP: Final[dict[str, str]] = {
-    **RETIRED_PRE_G1_KEYS,
-    **{
-        old: targets[0]
-        for old, targets in LEGACY_27_TO_CANONICAL_34.items()
-        if old != targets[0]
-    },
-}
-
-
-def _read_user_version(db_path: Path) -> int:
-    with closing(sqlite3.connect(str(db_path), timeout=30.0)) as conn:
-        conn.execute("PRAGMA query_only = ON")
-        row = conn.execute("PRAGMA user_version").fetchone()
-        return int(row[0]) if row is not None else 0
 
 
 def _table_ddls(conn: sqlite3.Connection) -> dict[str, str]:
@@ -97,15 +90,13 @@ def _rewrite_catalog_history_and_generations(
     counts: dict[str, int],
 ) -> dict[str, int]:
     for table in _HISTORY_TABLES:
-        for old_key, new_key in _ALL_LEGACY_PRIMARY_MAP.items():
+        for old_key, new_key in ALL_LEGACY_PRIMARY_MAP.items():
             cur = conn.execute(
                 f"UPDATE {table} SET dataset_key = ? WHERE dataset_key = ?",  # noqa: S608
                 (new_key, old_key),
             )
             counts[table] += max(0, cur.rowcount)
 
-    # Clear all legacy/orphan generation rows and replace migrated dataset generations
-    # with authoritative staged checksums and exact row counts.
     canonical_keys = set(LAKE_DATASET_SPECS)
     existing_gen_keys = {
         str(r[0])
@@ -121,7 +112,6 @@ def _rewrite_catalog_history_and_generations(
         )
         counts["lake_generation"] += max(0, cur.rowcount)
 
-    # Also prune any remaining orphan partition keys on canonical untouched datasets.
     for ds_key, spec in LAKE_DATASET_SPECS.items():
         if spec.partitioned_by_year:
             cur = conn.execute(
@@ -171,7 +161,6 @@ def _rebuild_catalog_watermarks(
     existing_rows = conn.execute("SELECT * FROM dataset_watermark").fetchall()
     old_wm_by_key = {str(r["dataset_key"]): dict(r) for r in existing_rows}
 
-    # Remove every non-canonical legacy dataset watermark.
     canonical_keys = set(LAKE_DATASET_SPECS)
     for key in sorted(set(old_wm_by_key) - canonical_keys):
         conn.execute("DELETE FROM dataset_watermark WHERE dataset_key = ?", (key,))
@@ -187,14 +176,12 @@ def _rebuild_catalog_watermarks(
 
         row_count = sum(p.row_count for p in parts)
         biz_dates = [
-            p.max_business_date for p in parts if p.max_business_date is not None
+            p.latest_business_date for p in parts if p.latest_business_date is not None
         ]
         fallback_biz = old_wm["latest_business_date"] if old_wm is not None else None
         latest_biz = max(biz_dates).isoformat() if biz_dates else fallback_biz
         gen_id = latest_gen_by_ds.get(ds_key, 0)
 
-        # Freshly migrated & validated partitions are authoritative 'ready' unless
-        # an explicit 1-to-1 source watermark carried a non-fatal 'degraded' badge.
         is_split_or_new = len(LEGACY_27_TO_CANONICAL_34.get(src_key, ())) > 1
         old_status = str(old_wm["status"]) if old_wm is not None else "ready"
         status = (
@@ -298,15 +285,14 @@ def stage_catalog_v2(
             with contextlib.suppress(sqlite3.Error):
                 conn.execute("ROLLBACK")
             raise
-        integrity = [
-            str(r[0]) for r in conn.execute("PRAGMA integrity_check").fetchall()
-        ]
-        if integrity != ["ok"]:
-            msg = f"Staged lake_catalog.sqlite v2 integrity_check failed: {integrity}"
-            raise DataArchitectureMigrationError(msg)
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     finally:
         conn.close()
+
+    verify_sqlite_integrity_and_checkpoint(
+        staged_catalog_db,
+        label="Staged lake_catalog.sqlite v2",
+        check_foreign_keys=False,
+    )
     return counts
 
 
@@ -319,7 +305,7 @@ def stage_workstation_v7(
     """Upgrade a staging copy of ``workstation.sqlite`` to v7 via injected hook."""
     if not source_ws_db.is_file():
         return False, None, None
-    version_before = _read_user_version(source_ws_db)
+    version_before = read_sqlite_user_version_opt(source_ws_db)
     if hooks is None:
         if version_before == TARGET_WORKSTATION_VERSION:
             return True, version_before, version_before
@@ -344,21 +330,9 @@ def stage_workstation_v7(
         )
         raise DataArchitectureMigrationError(msg)
 
-    with closing(sqlite3.connect(str(staged_ws_db), timeout=30.0)) as conn:
-        integrity = [
-            str(r[0]) for r in conn.execute("PRAGMA integrity_check").fetchall()
-        ]
-        if integrity != ["ok"]:
-            msg = f"Staged workstation.sqlite v7 integrity_check failed: {integrity}"
-            raise DataArchitectureMigrationError(msg)
-        fk_errors = conn.execute("PRAGMA foreign_key_check").fetchall()
-        if fk_errors:
-            msg = (
-                f"Staged workstation.sqlite v7 foreign_key_check failed: "
-                f"{len(fk_errors)} violation(s)"
-            )
-            raise DataArchitectureMigrationError(msg)
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    verify_sqlite_integrity_and_checkpoint(
+        staged_ws_db, label="Staged workstation.sqlite v7"
+    )
     return True, version_before, version_after
 
 
@@ -400,7 +374,6 @@ def _translate_checkpoint_token(
     ds = parts[0]
     rest = parts[1] if len(parts) > 1 else ""
     if ds in RETIRED_PRE_G1_KEYS:
-        # Explicitly drop retired pre-G1 tokens (equity_*, smart_*, etc.).
         return []
     mapped = LEGACY_27_TO_CANONICAL_34.get(ds)
     if mapped is None:
@@ -415,19 +388,41 @@ def _translate_checkpoint_token(
             emitted.extend(f"{new_ds}:{yr}" for yr in sorted(ds_parts))
         elif spec.partitioned_by_year:
             if (
-                len(first_part) == _YEAR_PARTITION_LEN
+                len(first_part) == YEAR_PARTITION_LEN
                 and first_part.isdigit()
                 and first_part in ds_parts
             ):
+                emitted.append(f"{new_ds}:{first_part}")
+            elif rest:
                 emitted.append(f"{new_ds}:{rest}")
-            elif not first_part and ds_parts:
+            elif ds_parts:
                 emitted.extend(f"{new_ds}:{yr}" for yr in sorted(ds_parts))
-        elif "all" in ds_parts or not ds_parts:
-            if rest and first_part == "all":
-                emitted.append(f"{new_ds}:{rest}")
-            else:
-                emitted.append(f"{new_ds}:all")
+        elif rest:
+            emitted.append(f"{new_ds}:{rest}")
+        else:
+            emitted.append(f"{new_ds}:all")
     return emitted
+
+
+def _rewrite_checkpoint_tokens(
+    existing_tokens: list[str],
+    staged_parts_by_ds: dict[str, set[str]],
+) -> list[str]:
+    rewritten: list[str] = []
+    seen: set[str] = set()
+    for tok in existing_tokens:
+        for new_tok in _translate_checkpoint_token(tok, staged_parts_by_ds):
+            if new_tok not in seen:
+                seen.add(new_tok)
+                rewritten.append(new_tok)
+
+    for ds_key in sorted(staged_parts_by_ds):
+        for part_key in sorted(staged_parts_by_ds[ds_key]):
+            tok = f"{ds_key}:{part_key}"
+            if tok not in seen:
+                seen.add(tok)
+                rewritten.append(tok)
+    return sorted(rewritten)
 
 
 def stage_bootstrap_checkpoint(
@@ -436,56 +431,40 @@ def stage_bootstrap_checkpoint(
     staged_checkpoint: Path,
     staged_partitions: list[StagedPartition],
 ) -> bool:
-    """Rewrite ``bootstrap_v2_checkpoint.json`` into canonical 34-table tokens."""
+    """Normalize ``bootstrap_v2_checkpoint.json`` to canonical 34-table tokens."""
     if not source_checkpoint.is_file():
         return False
-    raw_obj = orjson.loads(source_checkpoint.read_bytes())
-    if not isinstance(raw_obj, dict):
+    try:
+        payload = orjson.loads(source_checkpoint.read_bytes())
+    except orjson.JSONDecodeError:
+        return False
+    if not isinstance(payload, dict):
         return False
 
     staged_parts_by_ds: dict[str, set[str]] = {}
     for sp in staged_partitions:
         staged_parts_by_ds.setdefault(sp.dataset_key, set()).add(sp.partition_key)
 
-    original_tokens = _extract_checkpoint_tokens(raw_obj)
-    translated: list[str] = []
-    for token in original_tokens:
-        translated.extend(_translate_checkpoint_token(token, staged_parts_by_ds))
-
-    # Ensure newly synthesized datasets (e.g. ref_security_status_intervals,
-    # ref_margin_eligibility_intervals) with staged partitions are recorded.
-    covered_pairs = {
-        (tok.split(":", 2)[0], tok.split(":", 2)[1] if ":" in tok else "")
-        for tok in translated
+    out_payload = {
+        "completed": _rewrite_checkpoint_tokens(
+            _extract_checkpoint_tokens(payload), staged_parts_by_ds
+        )
     }
-    for sp in staged_partitions:
-        if (sp.dataset_key, sp.partition_key) not in covered_pairs:
-            translated.append(f"{sp.dataset_key}:{sp.partition_key}")
-            covered_pairs.add((sp.dataset_key, sp.partition_key))
-
-    normalized = sorted(dict.fromkeys(translated))
-    changed = (
-        normalized != sorted(dict.fromkeys(original_tokens))
-        or "completed_partitions" in raw_obj
-        or "completed" not in raw_obj
-    )
-    if not changed:
-        return False
-
     staged_checkpoint.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"completed": normalized}
-    staged_checkpoint.write_bytes(orjson.dumps(payload, option=orjson.OPT_INDENT_2))
-    return True
+    staged_checkpoint.write_bytes(orjson.dumps(out_payload, option=orjson.OPT_INDENT_2))
+    return (
+        has_non_canonical_checkpoint_tokens(source_checkpoint) or payload != out_payload
+    )
 
 
 def collect_stale_lock_files(locks_dir: Path) -> list[Path]:
-    """Return ``runtime/locks/lake_write_*.lock`` files for retired non-34 tables."""
+    """Return retired non-34-table ``lake_write_*.lock`` files under ``locks_dir``."""
     if not locks_dir.is_dir():
         return []
     canonical = set(LAKE_DATASET_SPECS)
     stale: list[Path] = []
     for path in sorted(locks_dir.glob("lake_write_*.lock")):
-        match = _LOCK_FILE_RE.match(path.name)
+        match = _LAKE_WRITE_LOCK_RE.match(path.name)
         if match is None:
             continue
         ds_key = match.group(1)
@@ -549,9 +528,14 @@ def _verify_sqlite_db(
         return len(actual_tables), errors
 
 
-def _verify_catalog_contents(catalog_db: Path) -> list[str]:
+def _verify_catalog_contents(
+    catalog_db: Path,
+    *,
+    expected_datasets: set[str],
+) -> list[str]:
     errors: list[str] = []
     canonical = set(LAKE_DATASET_SPECS)
+    legacy_keys = set(ALL_LEGACY_PRIMARY_MAP)
     with closing(sqlite3.connect(str(catalog_db), timeout=30.0)) as conn:
         conn.execute("PRAGMA query_only = ON")
         wm_keys = {
@@ -563,28 +547,70 @@ def _verify_catalog_contents(catalog_db: Path) -> list[str]:
         unknown_wm = sorted(wm_keys - canonical)
         if unknown_wm:
             errors.append(f"lake_catalog: unknown dataset_watermark keys: {unknown_wm}")
+        missing_wm = sorted(expected_datasets - wm_keys)
+        if missing_wm:
+            errors.append(
+                f"lake_catalog: missing dataset_watermark keys for materialized "
+                f"datasets: {missing_wm}"
+            )
+
         gen_pairs = conn.execute(
             "SELECT DISTINCT dataset_key, partition_key FROM lake_generation"
         ).fetchall()
-        orphan_gens: list[str] = []
-        for ds_raw, part_raw in gen_pairs:
-            ds = str(ds_raw)
-            part = str(part_raw)
-            if ds not in canonical:
-                orphan_gens.append(f"{ds}:{part}")
-                continue
-            spec = LAKE_DATASET_SPECS[ds]
-            is_orphan = (spec.partitioned_by_year and part == "all") or (
-                not spec.partitioned_by_year
-                and len(part) == _YEAR_PARTITION_LEN
-                and part.isdigit()
-            )
-            if is_orphan:
-                orphan_gens.append(f"{ds}:{part}")
+        orphan_gens = [
+            f"{ds}:{part}"
+            for ds_raw, part_raw in gen_pairs
+            if is_orphan_partition_key((ds := str(ds_raw)), (part := str(part_raw)))
+        ]
         if orphan_gens:
             errors.append(
                 f"lake_catalog: orphan lake_generation partitions: {orphan_gens[:10]}"
             )
+
+        for table in _HISTORY_TABLES:
+            rows = conn.execute(
+                f"SELECT DISTINCT dataset_key FROM {table}"  # noqa: S608
+            ).fetchall()
+            leftover = sorted(str(r[0]) for r in rows if str(r[0]) in legacy_keys)
+            if leftover:
+                errors.append(
+                    f"lake_catalog: legacy dataset keys remain in {table}: {leftover}"
+                )
+    return errors
+
+
+def _verify_lake_materialization_and_pks(
+    lake_reader: LakePartitionReader,
+    *,
+    expected_datasets: set[str],
+) -> list[str]:
+    """Verify every expected dataset is present and every partition has unique PKs."""
+    errors: list[str] = []
+    present_datasets: set[str] = set()
+    for dataset_key, spec in LAKE_DATASET_SPECS.items():
+        parts = lake_reader.list_partitions(dataset_key)
+        if not parts:
+            continue
+        present_datasets.add(dataset_key)
+        pk_cols = list(spec.primary_key_columns)
+        for part_key in parts:
+            try:
+                frame = lake_reader.read_partition(dataset_key, part_key)
+            except (OSError, ValueError, pl.exceptions.PolarsError) as exc:
+                errors.append(f"pk_check:{dataset_key}/{part_key}:read_error({exc})")
+                continue
+            if frame.height > 0:
+                unique_cnt = frame.select(pk_cols).unique().height
+                if unique_cnt != frame.height:
+                    errors.append(
+                        f"pk_check:{dataset_key}/{part_key}: "
+                        f"{frame.height - unique_cnt} duplicate PK row(s)"
+                    )
+    missing_ds = sorted(expected_datasets - present_datasets)
+    if missing_ds:
+        errors.append(
+            f"lake_materialization: missing expected dataset(s): {missing_ds}"
+        )
     return errors
 
 
@@ -593,10 +619,12 @@ def verify_migrated_architecture(
     state_root: Path,
     lake_root: Path,
     workstation_present: bool,
+    expected_datasets: set[str] | None = None,
 ) -> tuple[DoctorReport, dict[str, int], tuple[str, ...]]:
-    """Run inline ``DataLakeDoctor`` (8 checks) + 3-SQLite strict verification."""
+    """Run inline ``DataLakeDoctor`` (8 checks), PK audit, & 3-SQLite STRICT audit."""
+    lake_reader = LakePartitionReader(lake_root)
     doctor_report = DataLakeDoctor(
-        lake_reader=LakePartitionReader(lake_root),
+        lake_reader=lake_reader,
         catalog_store=LakeCatalogStore(state_root),
         reference_store=ReferenceStore(state_root),
     ).run()
@@ -607,11 +635,25 @@ def verify_migrated_architecture(
             if item.status == "fail":
                 errors.append(f"doctor.{item.name}: {item.detail}")
 
+    materialized_datasets = {
+        ds_key for ds_key in LAKE_DATASET_SPECS if lake_reader.list_partitions(ds_key)
+    }
+    required_datasets = (
+        materialized_datasets | expected_datasets
+        if expected_datasets is not None
+        else materialized_datasets
+    )
+    errors.extend(
+        _verify_lake_materialization_and_pks(
+            lake_reader, expected_datasets=required_datasets
+        )
+    )
+
     table_counts: dict[str, int] = {}
     ref_cnt, ref_errs = _verify_sqlite_db(
         state_root / "reference" / "reference.sqlite",
         db_name="reference.sqlite",
-        expected_version=3,
+        expected_version=TARGET_REFERENCE_VERSION,
         expected_tables=frozenset(REFERENCE_TABLE_NAMES),
         expected_table_count=len(REFERENCE_TABLE_NAMES),
     )
@@ -622,20 +664,22 @@ def verify_migrated_architecture(
     cat_cnt, cat_errs = _verify_sqlite_db(
         cat_db,
         db_name="lake_catalog.sqlite",
-        expected_version=2,
+        expected_version=TARGET_CATALOG_VERSION,
         expected_tables=frozenset(CATALOG_TABLE_NAMES),
         expected_table_count=len(CATALOG_TABLE_NAMES),
     )
     table_counts["lake_catalog"] = cat_cnt
     errors.extend(cat_errs)
     if not cat_errs:
-        errors.extend(_verify_catalog_contents(cat_db))
+        errors.extend(
+            _verify_catalog_contents(cat_db, expected_datasets=required_datasets)
+        )
 
     if workstation_present:
         ws_cnt, ws_errs = _verify_sqlite_db(
             state_root / "workstation" / "workstation.sqlite",
             db_name="workstation.sqlite",
-            expected_version=7,
+            expected_version=TARGET_WORKSTATION_VERSION,
             expected_tables=None,
             expected_table_count=EXPECTED_WORKSTATION_V7_TABLE_COUNT,
         )

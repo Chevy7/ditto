@@ -1,16 +1,25 @@
-"""Contracts, mappings, and report types for Phase G5D offline migration."""
+"""Contracts, mappings, shared helpers, and report types for offline migration."""
 
 from __future__ import annotations
 
+import hashlib
+import os
+import shutil
+import sqlite3
+import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from contextlib import closing
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Any, Final, Literal
 
+from ditto_data.lake.layout import LAKE_DATASET_SPECS
+
 from ditto_application.exceptions import AppProcessError
 
 __all__ = [
+    "ALL_LEGACY_PRIMARY_MAP",
     "DEFAULT_MIN_FREE_BYTES",
     "G5_MAINTENANCE_MARKER_KEY",
     "LEGACY_27_DATASETS",
@@ -21,16 +30,29 @@ __all__ = [
     "DataArchitectureMigrationLockError",
     "DataArchitectureMigrationReport",
     "DataArchitectureMigrationSpaceError",
+    "DiscoveredPartition",
+    "DomainPaths",
     "FaultInjector",
     "Legacy27DatasetDef",
     "MigrationStatus",
     "SQLiteUpgradeSummary",
+    "SqliteBackupReceipt",
     "StagedPartition",
+    "SwapState",
     "WorkstationMigrationHooks",
+    "atomic_copy_file",
+    "cleanup_sqlite_sidecars",
+    "fsync_file",
+    "is_orphan_partition_key",
+    "read_sqlite_user_version_opt",
+    "sha256_file",
+    "verify_sqlite_integrity_and_checkpoint",
 ]
 
 DEFAULT_MIN_FREE_BYTES: Final[int] = 2 * 1024 * 1024 * 1024  # 2 GiB
 G5_MAINTENANCE_MARKER_KEY: Final[str] = "g5_data_architecture_v1"
+YEAR_PARTITION_LEN: Final[int] = 4
+_HASH_CHUNK_BYTES: Final[int] = 1024 * 1024
 
 type MigrationStatus = Literal["DRY_RUN", "NOOP_ALREADY_MIGRATED", "MIGRATED"]
 type FaultInjector = Callable[[str], None]
@@ -78,6 +100,57 @@ class Legacy27DatasetDef:
     partitioned_by_year: bool
     target_keys: tuple[str, ...]
     same_path_as_target: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class DiscoveredPartition:
+    """One discovered pre-G5 Parquet partition on disk."""
+
+    entry: Legacy27DatasetDef
+    partition_key: str
+    path: Path
+
+
+@dataclass(frozen=True, slots=True)
+class SqliteBackupReceipt:
+    """Verified SQLite Online Backup receipt created in Stage 2."""
+
+    db_name: str
+    path: Path
+    sha256: str
+
+
+@dataclass(frozen=True, slots=True)
+class DomainPaths:
+    """Explicit resolved filesystem paths for all 5 workstation domains."""
+
+    state_root: Path
+    lake_root: Path
+    reference_db: Path
+    catalog_dir: Path
+    catalog_db: Path
+    checkpoint_path: Path
+    workstation_db: Path
+    runtime_dir: Path
+    locks_dir: Path
+    backups_dir: Path
+    journal_path: Path
+    staging_lake_dir: Path
+    backup_lake_dir: Path
+    staging_db_dir: Path
+    state_backup_dir: Path
+
+
+@dataclass(slots=True)
+class SwapState:
+    """Mutable rollback tracker populated as Stage 6 performs atomic swaps."""
+
+    moved_old_lake_entries: list[str] = field(default_factory=list)
+    moved_new_lake_entries: list[str] = field(default_factory=list)
+    replaced_sqlite_dbs: list[str] = field(default_factory=list)
+    checkpoint_replaced: bool = False
+    checkpoint_existed: bool = False
+    archived_lock_names: list[str] = field(default_factory=list)
 
 
 LEGACY_27_DATASETS: Final[tuple[Legacy27DatasetDef, ...]] = (
@@ -259,7 +332,7 @@ LEGACY_27_DATASETS: Final[tuple[Legacy27DatasetDef, ...]] = (
         ("corp_equity_pledge_weekly",),
         same_path_as_target=True,
     ),
-    # --- Reference SCD2 (1 -> 1) ---
+    # --- Reference Intervals (1 -> 1) ---
     Legacy27DatasetDef(
         "ref_industry_membership_intervals",
         "ref/industry_membership_intervals.parquet",
@@ -272,48 +345,48 @@ LEGACY_27_TO_CANONICAL_34: Final[dict[str, tuple[str, ...]]] = {
     entry.old_key: entry.target_keys for entry in LEGACY_27_DATASETS
 }
 
-# Pre-G1 26-table tokens that may still linger in historical checkpoints or catalog
-# logs; these are stripped from checkpoints and normalized in catalog history tables.
 RETIRED_PRE_G1_KEYS: Final[dict[str, str]] = {
     "equity_daily": "eq_bar_daily",
-    "equity_daily_basic": "eq_valuation_daily",
+    "equity_valuation": "eq_valuation_daily",
     "equity_moneyflow": "eq_moneyflow_daily",
-    "equity_cyq_perf": "eq_chip_distribution_daily",
-    "equity_financial_raw": "fin_statement_vintages",
-    "equity_financial_ttm": "fin_metric_vintages",
-    "equity_earnings_events": "fin_earnings_events",
-    "smart_limit_list": "eq_limit_hit_daily",
-    "smart_top_list_inst": "eq_dragon_tiger_seat_daily",
-    "smart_industry_flow": "idx_sector_moneyflow_daily",
-    "smart_pledge_margin": "eq_margin_daily",
-    "smart_share_float": "corp_share_unlock_events",
-    "smart_repurchase": "corp_repurchase_events",
-    "smart_holder_number": "corp_holder_count_events",
-    "smart_holder_trade": "corp_insider_trade_events",
+    "equity_cyq": "eq_chip_distribution_daily",
     "etf_daily": "etf_bar_daily",
-    "etf_dividend": "etf_dividend_events",
+    "etf_dividends": "etf_dividend_events",
     "index_daily": "idx_bar_daily",
-    "index_weights": "idx_constituent_weight_monthly",
     "index_valuation": "idx_valuation_daily",
+    "index_weights": "idx_constituent_weight_monthly",
     "index_futures_basis": "fut_index_basis_daily",
-    "macro_us_fred": "macro_us_indicator_vintages",
-    "macro_cn_macro": "macro_cn_indicator_vintages",
-    "macro_fx_commodity": "fx_bar_daily",
-    "ref_dividend": "corp_dividend_events",
-    "ref_industry_member": "ref_industry_intervals",
+    "macro_cn": "macro_cn_indicator_vintages",
+    "macro_us": "macro_us_indicator_vintages",
+    "fx_commodity_daily": "fx_bar_daily",
+    "financial_pit": "fin_statement_vintages",
+    "financial_ttm": "fin_metric_vintages",
+    "earnings_events": "fin_earnings_events",
+    "corporate_dividends": "corp_dividend_events",
+    "corporate_repurchases": "corp_repurchase_events",
+    "corporate_unlocks": "corp_share_unlock_events",
+    "corporate_holder_trades": "corp_insider_trade_events",
+    "corporate_holder_counts": "corp_holder_count_events",
+    "industry_membership": "ref_industry_intervals",
+    "smart_limit_hits": "eq_limit_hit_daily",
+    "smart_dragon_tiger": "eq_dragon_tiger_seat_daily",
+    "smart_ths_moneyflow": "idx_sector_moneyflow_daily",
+    "smart_pledge_margin": "eq_margin_daily",
+}
+
+ALL_LEGACY_PRIMARY_MAP: Final[dict[str, str]] = {
+    **RETIRED_PRE_G1_KEYS,
+    **{
+        old: targets[0]
+        for old, targets in LEGACY_27_TO_CANONICAL_34.items()
+        if old != targets[0]
+    },
 }
 
 
 @dataclass(frozen=True, slots=True)
 class WorkstationMigrationHooks:
-    """
-    Composition-root callbacks for migrating ``workstation.sqlite`` to v7.
-
-    ``ditto_application`` does not import ``ditto_apps`` (enforced by ``tach.toml``).
-    The CLI / composition root injects these hooks so the 8-stage state machine
-    can upgrade ``workstation.sqlite`` on a staging copy and record the completion
-    maintenance marker after inline verification succeeds.
-    """
+    """Injected composition-root hooks for ``workstation.sqlite`` v7 upgrade."""
 
     migrate_to_v7: Callable[[Path], int]
     record_marker: Callable[[Path, str], None]
@@ -321,21 +394,21 @@ class WorkstationMigrationHooks:
 
 @dataclass(frozen=True, slots=True)
 class StagedPartition:
-    """Metadata for one staged 34-table Parquet partition."""
+    """One canonical Parquet partition written into staging during Stage 4."""
 
     dataset_key: str
     source_dataset_key: str
     partition_key: str
     staged_path: Path
-    relative_path: str
+    final_path: Path
     row_count: int
     checksum_sha256: str
-    max_business_date: date | None
+    latest_business_date: date | None
 
 
 @dataclass(frozen=True, slots=True)
 class DataArchitectureDatasetSummary:
-    """Per-target-dataset accounting in the migration report."""
+    """Per-dataset conversion summary in ``DataArchitectureMigrationReport``."""
 
     dataset_key: str
     source_dataset_key: str
@@ -343,45 +416,23 @@ class DataArchitectureDatasetSummary:
     rows_written: int
     checksums: dict[str, str]
 
-    def to_dict(self) -> dict[str, Any]:
-        """Serialize dataset summary into a JSON-compatible dictionary."""
-        return {
-            "dataset_key": self.dataset_key,
-            "source_dataset_key": self.source_dataset_key,
-            "partitions_migrated": list(self.partitions_migrated),
-            "rows_written": self.rows_written,
-            "checksums": dict(self.checksums),
-        }
-
 
 @dataclass(frozen=True, slots=True)
 class SQLiteUpgradeSummary:
-    """Before/after version & table count summary for one SQLite database."""
+    """Version and backup receipt for one of the three SQLite databases."""
 
-    db_name: str
+    db_name: Literal["reference", "lake_catalog", "workstation"]
     present: bool
     version_before: int | None
     version_after: int | None
-    table_count_after: int | None
+    table_count_after: int | None = None
     backup_path: str | None = None
     backup_sha256: str | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        """Serialize SQLite upgrade summary to a JSON-compatible dict."""
-        return {
-            "db_name": self.db_name,
-            "present": self.present,
-            "version_before": self.version_before,
-            "version_after": self.version_after,
-            "table_count_after": self.table_count_after,
-            "backup_path": self.backup_path,
-            "backup_sha256": self.backup_sha256,
-        }
 
 
 @dataclass(frozen=True, slots=True)
 class DataArchitectureMigrationReport:
-    """Structured receipt emitted by ``ditto ops migrate-data-architecture``."""
+    """Structured JSON-serializable report for dry-run and live execution."""
 
     status: MigrationStatus
     state_root: str
@@ -404,7 +455,7 @@ class DataArchitectureMigrationReport:
     duration_ms: float
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize migration report into a JSON-compatible dictionary."""
+        """Serialize report into a plain JSON-compatible dictionary."""
         return {
             "status": self.status,
             "state_root": self.state_root,
@@ -415,8 +466,28 @@ class DataArchitectureMigrationReport:
             "target_files_written": self.target_files_written,
             "total_rows_source": self.total_rows_source,
             "total_rows_target": self.total_rows_target,
-            "datasets": [entry.to_dict() for entry in self.datasets],
-            "sqlite_upgrades": [entry.to_dict() for entry in self.sqlite_upgrades],
+            "datasets": [
+                {
+                    "dataset_key": ds.dataset_key,
+                    "source_dataset_key": ds.source_dataset_key,
+                    "partitions_migrated": list(ds.partitions_migrated),
+                    "rows_written": ds.rows_written,
+                    "checksums": dict(ds.checksums),
+                }
+                for ds in self.datasets
+            ],
+            "sqlite_upgrades": [
+                {
+                    "db_name": db.db_name,
+                    "present": db.present,
+                    "version_before": db.version_before,
+                    "version_after": db.version_after,
+                    "table_count_after": db.table_count_after,
+                    "backup_path": db.backup_path,
+                    "backup_sha256": db.backup_sha256,
+                }
+                for db in self.sqlite_upgrades
+            ],
             "reference_enrichment": dict(self.reference_enrichment),
             "catalog_rows_updated": dict(self.catalog_rows_updated),
             "checkpoint_updated": self.checkpoint_updated,
@@ -426,3 +497,82 @@ class DataArchitectureMigrationReport:
             "backup_dir": self.backup_dir,
             "duration_ms": self.duration_ms,
         }
+
+
+def sha256_file(path: Path) -> str:
+    """Stream-compute SHA-256 hex digest of ``path``."""
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        while chunk := fh.read(_HASH_CHUNK_BYTES):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def fsync_file(path: Path) -> None:
+    """Flush OS page cache for ``path``."""
+    with path.open("rb") as fh:
+        os.fsync(fh.fileno())
+
+
+def atomic_copy_file(src: Path, dst: Path) -> None:
+    """Copy ``src`` to a sibling temp file, fsync, and atomically replace ``dst``."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = dst.parent / f".{dst.name}.mig.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        shutil.copyfile(src, tmp_path)
+        fsync_file(tmp_path)
+        tmp_path.replace(dst)
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+def cleanup_sqlite_sidecars(db_path: Path) -> None:
+    """Remove ``-wal`` and ``-shm`` sidecar files next to ``db_path``."""
+    for suffix in ("-wal", "-shm"):
+        Path(f"{db_path}{suffix}").unlink(missing_ok=True)
+
+
+def read_sqlite_user_version_opt(db_path: Path) -> int | None:
+    """Read ``PRAGMA user_version`` without creating or leaking WAL sidecars."""
+    if not db_path.is_file():
+        return None
+    with closing(sqlite3.connect(str(db_path), timeout=30.0)) as conn:
+        conn.execute("PRAGMA query_only = ON")
+        row = conn.execute("PRAGMA user_version").fetchone()
+        return int(row[0]) if row is not None else 0
+
+
+def verify_sqlite_integrity_and_checkpoint(
+    db_path: Path,
+    *,
+    label: str,
+    check_foreign_keys: bool = True,
+) -> None:
+    """Run ``integrity_check``, optional ``foreign_key_check``, and WAL truncate."""
+    with closing(sqlite3.connect(str(db_path), timeout=30.0)) as conn:
+        integrity = [
+            str(r[0]) for r in conn.execute("PRAGMA integrity_check").fetchall()
+        ]
+        if integrity != ["ok"]:
+            msg = f"{label} integrity_check failed: {integrity}"
+            raise DataArchitectureMigrationError(msg)
+        if check_foreign_keys:
+            fk_errors = conn.execute("PRAGMA foreign_key_check").fetchall()
+            if fk_errors:
+                msg = f"{label} foreign_key_check failed: {len(fk_errors)} violation(s)"
+                raise DataArchitectureMigrationError(msg)
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+
+def is_orphan_partition_key(dataset_key: str, partition_key: str) -> bool:
+    """Return True when ``partition_key`` violates ``dataset_key``'s layout spec."""
+    spec = LAKE_DATASET_SPECS.get(dataset_key)
+    if spec is None:
+        return True
+    if spec.partitioned_by_year and partition_key == "all":
+        return True
+    return (
+        not spec.partitioned_by_year
+        and len(partition_key) == YEAR_PARTITION_LEN
+        and partition_key.isdigit()
+    )

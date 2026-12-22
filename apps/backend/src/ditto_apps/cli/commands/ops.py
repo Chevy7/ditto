@@ -22,7 +22,7 @@ from ditto_application.processes.ingestion.wave_facade import (
     dry_run_lake_schema_migration_app,
     execute_lake_schema_migration_app,
 )
-from ditto_application.processes.maintenance import (
+from ditto_application.processes.maintenance.data_architecture_migration import (
     DataArchitectureMigrationError,
     WorkstationMigrationHooks,
     dry_run_data_architecture_migration,

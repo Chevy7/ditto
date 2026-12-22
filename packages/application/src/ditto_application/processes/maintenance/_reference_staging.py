@@ -12,6 +12,7 @@ from ditto_data.ingestion.fetchers.cn_macro import (
     CN_BOND_CODE_TO_RATE_VENDOR_CODE,
     US_BOND_CODE_TO_RATE_VENDOR_CODE,
 )
+from ditto_data.lake.intervals import SW_2021_CUTOVER_DATE
 from ditto_data.reference.store import (
     InstrumentRegistrationSpec,
     ReferenceStore,
@@ -25,9 +26,9 @@ from ditto_kernel.reference import (
 )
 from ditto_platform.foundation.db.sqlite_migrator import run_sqlite_migrations
 
-from ditto_application.processes.maintenance._g5_contracts import (
-    DataArchitectureMigrationError,
-    Legacy27DatasetDef,
+from ditto_application.processes.maintenance._migration_contracts import (
+    DiscoveredPartition,
+    verify_sqlite_integrity_and_checkpoint,
 )
 
 __all__ = [
@@ -45,6 +46,7 @@ _US_GLOBAL_INDEX_CODES: Final[frozenset[str]] = frozenset(
     {"SPX", "DJI", "IXIC", "RUT", "NDX", "SOX", "VIX"}
 )
 _HK_GLOBAL_INDEX_CODES: Final[frozenset[str]] = frozenset({"HSI", "HKTECH"})
+_REFERENCE_V3_VERSION: Final[int] = 3
 
 
 def _infer_cn_index_exchange(code: str) -> str:
@@ -70,12 +72,49 @@ def _infer_global_index_region_currency(code: str) -> tuple[MarketRegion, str]:
 
 
 def _scan_files_by_old_key(
-    discovered: list[tuple[Legacy27DatasetDef, str, Path]],
+    discovered: list[DiscoveredPartition],
 ) -> dict[str, list[Path]]:
     by_key: dict[str, list[Path]] = {}
-    for entry, _part_key, path in discovered:
-        by_key.setdefault(entry.old_key, []).append(path)
+    for item in discovered:
+        by_key.setdefault(item.entry.old_key, []).append(item.path)
     return by_key
+
+
+def _snapshot_v2_null_etf_profile_ids(conn: sqlite3.Connection) -> set[int]:
+    """Capture v2 ETF ``instrument_id``s missing profile attributes before v3 SQL."""
+    uv_row = conn.execute("PRAGMA user_version").fetchone()
+    if uv_row is None or int(uv_row[0]) >= _REFERENCE_V3_VERSION:
+        return set()
+    tables = {
+        str(r[0])
+        for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
+    }
+    if "instrument_master" not in tables:
+        return set()
+    cols = {
+        str(r[1])
+        for r in conn.execute("PRAGMA table_info(instrument_master)").fetchall()
+    }
+    null_checks = [
+        f"{col} IS NULL"
+        for col in (
+            "etf_category",
+            "settlement_cycle",
+            "price_limit_rate",
+            "nav_lag_days",
+        )
+        if col in cols
+    ]
+    if not null_checks:
+        return set()
+    where_null = " OR ".join(null_checks)
+    rows = conn.execute(
+        f"SELECT instrument_id FROM instrument_master "  # noqa: S608
+        f"WHERE asset_class = 'etf' AND ({where_null})"
+    ).fetchall()
+    return {int(r[0]) for r in rows}
 
 
 def _collect_etf_profile_latest(etf_files: list[Path]) -> pl.DataFrame:
@@ -106,8 +145,10 @@ def _collect_etf_profile_latest(etf_files: list[Path]) -> pl.DataFrame:
 def _enrich_etf_profiles(
     ref_store: ReferenceStore,
     etf_files: list[Path],
+    *,
+    fallback_etf_ids: set[int],
 ) -> int:
-    """Backfill any missing ``etf_profile`` rows from local ``etf_bars_nav_daily``."""
+    """Backfill missing or SQL-defaulted ``etf_profile`` rows from local ETF Parquet."""
     if not etf_files:
         return 0
     latest = _collect_etf_profile_latest(etf_files)
@@ -123,24 +164,39 @@ def _enrich_etf_profiles(
         if raw_iid is None:
             continue
         iid = int(raw_iid)
-        if iid not in known_instruments or iid in existing_profiles:
+        if iid not in known_instruments:
             continue
-        cat = str(row.get("etf_category") or "other").strip() or "other"
+        existing = existing_profiles.get(iid)
+        if existing is not None and iid not in fallback_etf_ids:
+            continue
+        raw_cat = row.get("etf_category")
+        cat_str = str(raw_cat).strip() if raw_cat is not None else ""
+        cat = cat_str or (existing.etf_category if existing is not None else "other")
         raw_settle = row.get("settlement_cycle")
-        settle = int(raw_settle) if raw_settle is not None else 1
-        raw_limit = row.get("price_limit_rate")
-        limit_rate = float(raw_limit) if raw_limit is not None else 0.10
-        nav_lag = 1 if cat.lower() in {"qdii", "cross_border", "overseas"} else 0
-        to_upsert.append(
-            ETFProfileRow(
-                instrument_id=iid,
-                etf_category=cat,
-                settlement_days=settle,
-                price_limit_rate=limit_rate,
-                nav_lag_days=nav_lag,
-                underlying_index_id=None,
-            )
+        settle = (
+            int(raw_settle)
+            if raw_settle is not None
+            else (existing.settlement_days if existing is not None else 1)
         )
+        raw_limit = row.get("price_limit_rate")
+        limit_rate = (
+            float(raw_limit)
+            if raw_limit is not None
+            else (existing.price_limit_rate if existing is not None else 0.10)
+        )
+        nav_lag = 1 if cat.lower() in {"qdii", "cross_border", "overseas"} else 0
+        candidate = ETFProfileRow(
+            instrument_id=iid,
+            etf_category=cat,
+            settlement_days=settle,
+            price_limit_rate=limit_rate,
+            nav_lag_days=nav_lag,
+            underlying_index_id=(
+                existing.underlying_index_id if existing is not None else None
+            ),
+        )
+        if existing is None or candidate != existing:
+            to_upsert.append(candidate)
     return ref_store.upsert_etf_profiles(to_upsert) if to_upsert else 0
 
 
@@ -407,57 +463,106 @@ def _enrich_fx_and_commodity_instruments(
     return len(ref_store.register_instruments(specs))
 
 
-def _collect_sw_taxonomy_rows(
-    paths: list[Path],
-    seen: set[tuple[str, str]],
-) -> list[TaxonomySectorRow]:
-    rows: list[TaxonomySectorRow] = []
+def _extract_sw_sector_entries(
+    df: pl.DataFrame,
+    taxonomy: str,
+) -> dict[str, TaxonomySectorRow]:
+    """Extract deterministic level 1-3 sector dictionary entries for one SW taxonomy."""
     level_specs = (
         (1, "l1_code", "l1_name", None),
         (2, "l2_code", "l2_name", "l1_code"),
         (3, "l3_code", "l3_name", "l2_code"),
     )
-    for path in paths:
-        df = pl.read_parquet(path)
-        if df.is_empty():
+    by_code: dict[str, TaxonomySectorRow] = {}
+    if df.is_empty():
+        return by_code
+    for level, code_col, name_col, parent_col in level_specs:
+        if code_col not in df.columns or name_col not in df.columns:
             continue
-        for level, code_col, name_col, parent_col in level_specs:
-            if code_col not in df.columns or name_col not in df.columns:
+        cols = [code_col, name_col] + (
+            [parent_col] if parent_col and parent_col in df.columns else []
+        )
+        sub = (
+            df.select(cols).drop_nulls(subset=[code_col, name_col]).unique().sort(cols)
+        )
+        for item in sub.iter_rows(named=True):
+            code = str(item[code_col]).strip()
+            name = str(item[name_col]).strip()
+            if not code or not name or code in by_code:
                 continue
-            cols = [code_col, name_col] + (
-                [parent_col] if parent_col and parent_col in df.columns else []
+            parent = (
+                str(item[parent_col]).strip()
+                if parent_col and item.get(parent_col) is not None
+                else None
             )
-            sub = df.select(cols).drop_nulls(subset=[code_col, name_col]).unique()
-            for item in sub.iter_rows(named=True):
-                code = str(item[code_col]).strip()
-                name = str(item[name_col]).strip()
-                if not code or not name:
-                    continue
-                parent = (
-                    str(item[parent_col]).strip()
-                    if parent_col and item.get(parent_col) is not None
-                    else None
-                )
-                for taxonomy in ("sw_2014", "sw_2021", "sw_pit"):
-                    if (taxonomy, code) in seen:
-                        continue
-                    seen.add((taxonomy, code))
-                    rows.append(
-                        TaxonomySectorRow(
-                            taxonomy=taxonomy,
-                            sector_code=code,
-                            sector_name=name,
-                            level=level,
-                            parent_code=parent or None,
-                        )
-                    )
-    return rows
+            by_code[code] = TaxonomySectorRow(
+                taxonomy=taxonomy,
+                sector_code=code,
+                sector_name=name,
+                level=level,
+                parent_code=parent or None,
+            )
+    return by_code
+
+
+def _collect_sw_taxonomy_rows(
+    paths: list[Path],
+) -> list[TaxonomySectorRow]:
+    """Collect taxonomy-scoped SW sector rows without cross-taxonomy pollution."""
+    if not paths:
+        return []
+    frames = [pl.read_parquet(p) for p in paths]
+    combined = pl.concat(
+        [f for f in frames if not f.is_empty()], how="diagonal_relaxed"
+    )
+    if combined.is_empty():
+        return []
+
+    if "taxonomy" in combined.columns:
+        sw2014_df = combined.filter(pl.col("taxonomy") == "sw_2014")
+        sw2021_df = combined.filter(pl.col("taxonomy") == "sw_2021")
+        if sw2014_df.is_empty() and sw2021_df.is_empty():
+            sw2021_df = combined
+    elif "effective_from" in combined.columns:
+        eff = pl.col("effective_from").cast(pl.Date)
+        sw2014_df = combined.filter(eff < SW_2021_CUTOVER_DATE)
+        sw2021_df = combined
+    else:
+        sw2014_df = combined.head(0)
+        sw2021_df = combined
+
+    by_2014 = _extract_sw_sector_entries(sw2014_df, "sw_2014")
+    by_2021 = _extract_sw_sector_entries(sw2021_df, "sw_2021")
+    # Build sw_pit: sw_2021 overrides shared codes; sw_2014 fills retired codes.
+    by_pit: dict[str, TaxonomySectorRow] = {}
+    for code, row in sorted(by_2014.items()):
+        by_pit[code] = TaxonomySectorRow(
+            taxonomy="sw_pit",
+            sector_code=row.sector_code,
+            sector_name=row.sector_name,
+            level=row.level,
+            parent_code=row.parent_code,
+        )
+    for code, row in sorted(by_2021.items()):
+        by_pit[code] = TaxonomySectorRow(
+            taxonomy="sw_pit",
+            sector_code=row.sector_code,
+            sector_name=row.sector_name,
+            level=row.level,
+            parent_code=row.parent_code,
+        )
+
+    return [
+        *by_2014.values(),
+        *by_2021.values(),
+        *by_pit.values(),
+    ]
 
 
 def _collect_ths_taxonomy_rows(
     paths: list[Path],
-    seen: set[tuple[str, str]],
 ) -> list[TaxonomySectorRow]:
+    seen: set[str] = set()
     rows: list[TaxonomySectorRow] = []
     for path in paths:
         sch = pl.read_parquet_schema(path)
@@ -468,14 +573,15 @@ def _collect_ths_taxonomy_rows(
             .select("sector_code", "sector_name")
             .drop_nulls()
             .unique()
+            .sort(["sector_code", "sector_name"])
             .collect()
         )
         for code_raw, name_raw in sub.iter_rows():
             code = str(code_raw).strip()
             name = str(name_raw).strip()
-            if not code or not name or ("ths", code) in seen:
+            if not code or not name or code in seen:
                 continue
-            seen.add(("ths", code))
+            seen.add(code)
             rows.append(
                 TaxonomySectorRow(
                     taxonomy="ths",
@@ -493,14 +599,11 @@ def _enrich_taxonomy_sectors(
     by_key: dict[str, list[Path]],
 ) -> int:
     """Populate ``taxonomy_sector`` from Shenwan membership and THS sector flow."""
-    seen: set[tuple[str, str]] = set()
     rows = _collect_sw_taxonomy_rows(
-        by_key.get("ref_industry_membership_intervals", []), seen
+        by_key.get("ref_industry_membership_intervals", [])
     )
     rows.extend(
-        _collect_ths_taxonomy_rows(
-            by_key.get("idx_ths_sector_moneyflow_daily", []), seen
-        )
+        _collect_ths_taxonomy_rows(by_key.get("idx_ths_sector_moneyflow_daily", []))
     )
     return ref_store.upsert_taxonomy_sectors(rows) if rows else 0
 
@@ -510,23 +613,25 @@ def stage_reference_v3(
     state_root: Path,
     source_ref_db: Path,
     staged_ref_db: Path,
-    discovered: list[tuple[Legacy27DatasetDef, str, Path]],
+    discovered: list[DiscoveredPartition],
 ) -> tuple[ReferenceStore, dict[str, int]]:
     """
     Upgrade a staging copy of ``reference.sqlite`` to v3 and enrich offline.
 
-    Zero network calls. Preserves 100% of existing ``instrument_id`` mappings
-    and deterministically registers newly managed asset classes (index, futures,
-    rate, fx, commodity) plus ``etf_profile``, ``futures_product``, and
-    ``taxonomy_sector``.
+    Zero network calls. Preserves 100% of existing ``instrument_id`` mappings,
+    backfills NULL v2 ETF attributes from local Parquet, and deterministically
+    registers newly managed asset classes (index, futures, rate, fx, commodity)
+    plus ``futures_product`` and ``taxonomy_sector``.
     """
     staged_ref_db.parent.mkdir(parents=True, exist_ok=True)
+    fallback_etf_ids: set[int] = set()
     if source_ref_db.is_file():
         with (
             closing(sqlite3.connect(str(source_ref_db), timeout=30.0)) as src_conn,
             closing(sqlite3.connect(str(staged_ref_db), timeout=30.0)) as dst_conn,
         ):
             src_conn.backup(dst_conn)
+            fallback_etf_ids = _snapshot_v2_null_etf_profile_ids(dst_conn)
             dst_conn.execute("PRAGMA journal_mode = WAL")
             dst_conn.execute("PRAGMA synchronous = NORMAL")
             run_sqlite_migrations(dst_conn, reference_store_migrations())
@@ -539,7 +644,11 @@ def stage_reference_v3(
     ref_store = ReferenceStore(state_root, db_path=staged_ref_db)
     by_key = _scan_files_by_old_key(discovered)
 
-    etf_profiles = _enrich_etf_profiles(ref_store, by_key.get("etf_bars_nav_daily", []))
+    etf_profiles = _enrich_etf_profiles(
+        ref_store,
+        by_key.get("etf_bars_nav_daily", []),
+        fallback_etf_ids=fallback_etf_ids,
+    )
     idx_registered = _enrich_index_instruments(ref_store, by_key)
     fut_registered, fut_products = _enrich_futures_products(
         ref_store, by_key.get("fut_index_basis_daily", [])
@@ -550,21 +659,9 @@ def stage_reference_v3(
     )
     taxonomy_sectors = _enrich_taxonomy_sectors(ref_store, by_key)
 
-    with closing(sqlite3.connect(str(staged_ref_db), timeout=30.0)) as conn:
-        integrity = [
-            str(r[0]) for r in conn.execute("PRAGMA integrity_check").fetchall()
-        ]
-        if integrity != ["ok"]:
-            msg = f"Staged reference.sqlite v3 integrity_check failed: {integrity}"
-            raise DataArchitectureMigrationError(msg)
-        fk_errors = conn.execute("PRAGMA foreign_key_check").fetchall()
-        if fk_errors:
-            msg = (
-                f"Staged reference.sqlite v3 foreign_key_check failed: "
-                f"{len(fk_errors)} violation(s)"
-            )
-            raise DataArchitectureMigrationError(msg)
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    verify_sqlite_integrity_and_checkpoint(
+        staged_ref_db, label="Staged reference.sqlite v3"
+    )
 
     enrichment = {
         "etf_profiles_backfilled": etf_profiles,

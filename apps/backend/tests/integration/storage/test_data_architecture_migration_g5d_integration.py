@@ -1033,14 +1033,7 @@ def test_g5d_dry_run_is_zero_mutation_and_reports_full_plan(tmp_path: Path) -> N
     _seed_full_legacy_sandbox(state_root)
     assert len(LEGACY_27_DATASETS) == 27
 
-    ignore_locks = (
-        "runtime/.server.lock",
-        "runtime/.backup.lock",
-        "lake/.writer.lock",
-        "backups/workstation_backup.lock",
-        "backups/workstation_restore.lock",
-    )
-    before = _snapshot_tree(state_root, ignore_prefixes=ignore_locks)
+    before = _snapshot_tree(state_root)
 
     report = dry_run_data_architecture_migration(state_root, min_free_bytes=1)
     assert report.status == "DRY_RUN"
@@ -1057,7 +1050,7 @@ def test_g5d_dry_run_is_zero_mutation_and_reports_full_plan(tmp_path: Path) -> N
         "workstation": (6, 7),
     }
 
-    after = _snapshot_tree(state_root, ignore_prefixes=ignore_locks)
+    after = _snapshot_tree(state_root)
     assert after == before
 
 
