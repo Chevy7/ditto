@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import random
+import time
 from collections.abc import Callable, Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
@@ -14,12 +14,6 @@ from threading import BoundedSemaphore
 import httpx
 import polars as pl
 from ditto_platform.foundation import logger
-from tenacity import (
-    RetryCallState,
-    retry,
-    retry_if_exception,
-    wait_exponential,
-)
 
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors.network import DataSourceError
@@ -31,6 +25,17 @@ from ditto_data.sources.base import (
     SourceRateLimitError,
 )
 from ditto_data.sources.http_evidence import observe_provider_request
+from ditto_data.sources.tushare.utils.aimd_limiter import (
+    AIMDCongestionController,
+    CircuitBreaker,
+    CriticalityTier,
+    compute_retry_wait,
+    current_tushare_criticality_tier,
+    current_tushare_lane_cap,
+    get_shared_aimd_controller,
+    get_shared_circuit_breaker,
+    max_retry_attempts,
+)
 from ditto_data.sources.tushare.utils.http_utils import (
     invalid_response,
     map_http_error,
@@ -104,16 +109,12 @@ _field_omission_observer: ContextVar[Callable[[str, tuple[str, ...]], None] | No
     ContextVar("tushare_field_omission_observer", default=None)
 )
 
-# local-214 D2.3: Transient rate-limit retry schedule (seconds, plus small jitter).
-_RATE_LIMIT_BACKOFF_SECONDS: tuple[float, ...] = (5.0, 15.0, 30.0)
-_FETCH_ERROR_MAX_ATTEMPTS = 3
-_RATE_LIMIT_MAX_ATTEMPTS = 1 + len(_RATE_LIMIT_BACKOFF_SECONDS)
 _NON_RETRYABLE_RATE_LIMIT_MARKERS: tuple[str, ...] = (
+    "daily quota",
     "daily quota exhausted",
     "每天最多访问",
     "ip超限",
 )
-_NETWORK_BACKOFF_WAIT = wait_exponential(multiplier=1, min=1, max=10)
 
 
 def _is_transient_rate_limit_error(error: BaseException) -> bool:
@@ -130,29 +131,6 @@ def _should_retry_tushare_error(error: BaseException) -> bool:
     if isinstance(error, SourceFetchError):
         return error.details.get("retryable") is not False
     return _is_transient_rate_limit_error(error)
-
-
-def _stop_after_tushare_attempt(retry_state: RetryCallState) -> bool:
-    exc = retry_state.outcome.exception() if retry_state.outcome is not None else None
-    max_attempts = (
-        _RATE_LIMIT_MAX_ATTEMPTS
-        if exc is not None and _is_transient_rate_limit_error(exc)
-        else _FETCH_ERROR_MAX_ATTEMPTS
-    )
-    return retry_state.attempt_number >= max_attempts
-
-
-def _wait_tushare_retry(retry_state: RetryCallState) -> float:
-    exc = retry_state.outcome.exception() if retry_state.outcome is not None else None
-    if exc is not None and _is_transient_rate_limit_error(exc):
-        idx = min(
-            max(0, retry_state.attempt_number - 1),
-            len(_RATE_LIMIT_BACKOFF_SECONDS) - 1,
-        )
-        base = _RATE_LIMIT_BACKOFF_SECONDS[idx]
-        # Positive jitter up to 10% to decorrelate concurrent workers.
-        return base + random.uniform(0.0, base * 0.1)  # noqa: S311
-    return float(_NETWORK_BACKOFF_WAIT(retry_state))
 
 
 @contextmanager
@@ -294,6 +272,15 @@ def _rate_limit_config(settings: DataSourceSettings) -> TushareRateLimitConfig:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class TushareResilienceControls:
+    """Optional shared AIMD, circuit breaker, and tier override for TushareClient."""
+
+    aimd_controller: AIMDCongestionController | None = None
+    circuit_breaker: CircuitBreaker | None = None
+    criticality_tier: CriticalityTier | None = None
+
+
 class TushareClient:
     """
     Tushare Pro API client.
@@ -320,6 +307,7 @@ class TushareClient:
         limiter: TushareRateLimiter | None = None,
         *,
         share_limiter: bool = False,
+        resilience: TushareResilienceControls | None = None,
     ) -> None:
         """
         Initialize Tushare client.
@@ -330,6 +318,7 @@ class TushareClient:
             rate_config: 限流配置(默认免费账户).
             limiter: 可选显式共享限流器（``query_each`` 通道默认共享调用方实例）.
             share_limiter: 为 True 时复用同 ``rate_config`` 的进程级共享限流器.
+            resilience: 可选共享 AIMD / 熔断器 / 重要度控制对象.
 
         Raises:
             SourceConfigurationError: If token not found.
@@ -351,6 +340,26 @@ class TushareClient:
         else:
             self._limiter = TushareRateLimiter(self._rate_config)
 
+        controls = resilience or TushareResilienceControls()
+        configured_lanes = max(
+            1, min(_MAX_INFLIGHT_REQUESTS, self._settings.fetch_lanes)
+        )
+        if controls.aimd_controller is not None:
+            self._aimd = controls.aimd_controller
+        elif share_limiter:
+            self._aimd = get_shared_aimd_controller(max_limit=configured_lanes)
+        else:
+            self._aimd = AIMDCongestionController(max_limit=configured_lanes)
+
+        if controls.circuit_breaker is not None:
+            self._circuit_breaker = controls.circuit_breaker
+        elif share_limiter:
+            self._circuit_breaker = get_shared_circuit_breaker()
+        else:
+            self._circuit_breaker = CircuitBreaker()
+
+        self._criticality_tier = controls.criticality_tier
+
         # Initialize HTTP client with settings
         self._client = httpx.Client(
             base_url=self._settings.http_base_url,
@@ -365,6 +374,16 @@ class TushareClient:
             timeout=self._settings.http_timeout,
             rate_config=self._rate_config,
         )
+
+    @property
+    def aimd_controller(self) -> AIMDCongestionController:
+        """Expose active AIMD adaptive concurrency controller."""
+        return self._aimd
+
+    @property
+    def circuit_breaker(self) -> CircuitBreaker:
+        """Expose active 3-state circuit breaker."""
+        return self._circuit_breaker
 
     def _get_api_group(self, api_name: str) -> TushareAPIGroup:
         """
@@ -386,12 +405,6 @@ class TushareClient:
         else:
             return TushareAPIGroup.SPECIAL
 
-    @retry(
-        stop=_stop_after_tushare_attempt,
-        reraise=True,
-        wait=_wait_tushare_retry,
-        retry=retry_if_exception(_should_retry_tushare_error),
-    )
     def _query(
         self,
         api_name: str,
@@ -399,7 +412,7 @@ class TushareClient:
         **params: str | int,
     ) -> dict[str, object]:
         """
-        执行 HTTP 查询并返回原始 JSON。
+        执行 HTTP 查询并返回原始 JSON（按 C0..C3 分级退避，硬错 0 重试）。
 
         Args:
             api_name: API 名称
@@ -412,19 +425,38 @@ class TushareClient:
         Raises:
             SourceAuthenticationError: 认证失败
             SourceRateLimitError: 限流
-            SourceFetchError: 其他错误
+            SourceFetchError: 其他错误（含熔断器 OPEN）
 
         """
-        try:
-            return self._request(api_name, fields, **params)
-        except DataSourceError as error:
-            scope = {
-                key: str(params[key]).replace(self._token, "<redacted>")[:120]
-                for key in _SCOPE_PARAMETERS
-                if key in params
-            }
-            error.details.update(api_name=api_name, request_scope=scope)
-            raise
+        tier = self._criticality_tier or current_tushare_criticality_tier()
+        attempts = max_retry_attempts(tier)
+        for attempt in range(1, attempts + 1):
+            try:
+                return self._request(api_name, fields, **params)
+            except DataSourceError as error:
+                scope = {
+                    key: str(params[key]).replace(self._token, "<redacted>")[:120]
+                    for key in _SCOPE_PARAMETERS
+                    if key in params
+                }
+                error.details.update(api_name=api_name, request_scope=scope)
+                if attempt >= attempts or not _should_retry_tushare_error(error):
+                    raise
+                self._circuit_breaker.record_retry()
+                wait_seconds = compute_retry_wait(attempt, tier)
+                logger.warning(
+                    "Tushare transient error; backing off before retry",
+                    event="tushare_transient_retry",
+                    api_name=api_name,
+                    tier=tier,
+                    attempt=attempt,
+                    max_attempts=attempts,
+                    wait_seconds=round(wait_seconds, 2),
+                    effective_lanes=self._aimd.effective_limit,
+                    error=str(error)[:200],
+                )
+                time.sleep(wait_seconds)
+        raise RuntimeError("unreachable retry termination")  # pragma: no cover
 
     @staticmethod
     def _check_omitted_fields(
@@ -461,62 +493,82 @@ class TushareClient:
     def _request(
         self, api_name: str, fields: str, **params: str | int
     ) -> dict[str, object]:
+        is_probe = self._circuit_breaker.before_request()
         try:
-            self._limiter.wait_if_needed(self._get_api_group(api_name))
-            logger.debug(
-                "Tushare HTTP request",
-                event="tushare_http_request",
-                api_name=api_name,
-            )
-
-            # 构建请求体
-            request_body = {
-                "api_name": api_name,
-                "token": self._token,
-                "params": params,
-                "fields": fields,
-            }
-
-            # 发送 HTTP POST 请求（进程级并发上限：见 _inflight_requests 注释）
-            with _inflight_requests:
-                response = observe_provider_request(
-                    "tushare",
-                    api_name,
-                    lambda: self._client.post("/", json=request_body),
+            try:
+                self._limiter.wait_if_needed(self._get_api_group(api_name))
+                logger.debug(
+                    "Tushare HTTP request",
+                    event="tushare_http_request",
+                    api_name=api_name,
                 )
 
-            # 检查 HTTP 状态码 (会针对 4xx/5xx 抛出 HTTPStatusError)
-            response.raise_for_status()
+                # 构建请求体
+                request_body = {
+                    "api_name": api_name,
+                    "token": self._token,
+                    "params": params,
+                    "fields": fields,
+                }
 
-            # 解析 JSON
-            try:
-                response_json: object = response.json()
-            except ValueError:
-                raise invalid_response("响应无法解析为 JSON") from None
-            data = validate_tushare_response(response_json, token=self._token)
-            self._check_omitted_fields(
-                api_name=api_name, requested_fields=fields, data=data
-            )
+                # 发送 HTTP POST 请求（AIMD 自适应并发 + 进程级 8 并发硬天花板）
+                started = time.monotonic()
+                with (
+                    self._aimd.slot(cap=current_tushare_lane_cap()),
+                    _inflight_requests,
+                ):
+                    response = observe_provider_request(
+                        "tushare",
+                        api_name,
+                        lambda: self._client.post("/", json=request_body),
+                    )
+                latency_seconds = time.monotonic() - started
 
-            logger.debug(
-                "Tushare HTTP request success",
-                event="tushare_http_success",
-                api_name=api_name,
-            )
+                # 检查 HTTP 状态码 (会针对 4xx/5xx 抛出 HTTPStatusError)
+                response.raise_for_status()
 
-            return data
+                # 解析 JSON
+                try:
+                    response_json: object = response.json()
+                except ValueError:
+                    raise invalid_response("响应无法解析为 JSON") from None
+                data = validate_tushare_response(response_json, token=self._token)
+                self._check_omitted_fields(
+                    api_name=api_name, requested_fields=fields, data=data
+                )
 
-        except httpx.HTTPStatusError as e:
-            # HTTP 状态码错误,映射到相应异常
-            map_http_error(e, api_name)
+                self._aimd.on_success(latency_seconds)
+                self._circuit_breaker.record_success(is_probe=is_probe)
+                logger.debug(
+                    "Tushare HTTP request success",
+                    event="tushare_http_success",
+                    api_name=api_name,
+                )
 
-        except (
-            httpx.NetworkError,
-            httpx.TimeoutException,
-            httpx.RemoteProtocolError,
-        ) as e:
-            # 网络错误和超时,映射到 SourceFetchError
-            map_http_error(e, api_name)
+                return data
+
+            except httpx.HTTPStatusError as e:
+                map_http_error(e, api_name)
+
+            except (
+                httpx.NetworkError,
+                httpx.TimeoutException,
+                httpx.RemoteProtocolError,
+            ) as e:
+                map_http_error(e, api_name)
+
+        except DataSourceError as exc:
+            if _should_retry_tushare_error(exc):
+                self._aimd.on_congestion(reason=str(exc))
+                self._circuit_breaker.record_transient_failure(
+                    is_probe=is_probe, reason=str(exc)
+                )
+            else:
+                self._circuit_breaker.record_non_transient_outcome(is_probe=is_probe)
+            raise
+        except BaseException:
+            self._circuit_breaker.record_non_transient_outcome(is_probe=is_probe)
+            raise
 
     def query(
         self,
@@ -1054,6 +1106,11 @@ class TushareClient:
             token=self._token,
             rate_config=self._rate_config,
             limiter=self._limiter,
+            resilience=TushareResilienceControls(
+                aimd_controller=self._aimd,
+                circuit_breaker=self._circuit_breaker,
+                criticality_tier=self._criticality_tier,
+            ),
         ) as lane:
             yield lane
 

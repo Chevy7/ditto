@@ -4,12 +4,22 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
+from ditto_data.ingestion.bootstrap import (
+    BootstrapProgressEvent,
+    DataLakeBootstrap,
+)
+from ditto_data.ingestion.bootstrap_lock import (
+    BootstrapLockBusyError,
+    acquire_bootstrap_lock,
+)
 from ditto_data.ingestion.doctor import (
     DataLakeDoctor,
     DoctorReport,
@@ -35,6 +45,7 @@ from ditto_application.exceptions import AppProcessError
 __all__ = [
     "REGISTERED_LAKE_DATASETS",
     "BootstrapDatasetProgress",
+    "BootstrapExecutionConfig",
     "BootstrapJobSnapshot",
     "FallbackToggleReceipt",
     "SystemOperatorActions",
@@ -103,6 +114,96 @@ def _idle_bootstrap_snapshot() -> BootstrapJobSnapshot:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class BootstrapExecutionConfig:
+    """Unified ``DataLakeBootstrap`` wiring injected into ``SystemOperatorActions``."""
+
+    bootstrap_factory: Callable[[date, date, tuple[str, ...]], DataLakeBootstrap]
+    state_root: Path | None = None
+    bootstrap_context_factory: Callable[[], AbstractContextManager[object]] | None = (
+        None
+    )
+    fetch_lanes: int = 2
+
+
+def _map_bootstrap_progress(
+    prev: BootstrapDatasetProgress,
+    event: BootstrapProgressEvent,
+) -> BootstrapDatasetProgress:
+    detail = event.detail
+    mapped: Literal["pending", "running", "succeeded", "skipped", "failed"]
+    if event.status == "running":
+        mapped = "running"
+        if event.year is not None:
+            detail = f"year={event.year}"
+    elif event.status == "degraded":
+        mapped = "succeeded"
+        detail = event.detail or "degraded"
+    elif event.status == "skipped":
+        mapped = "skipped"
+    elif event.status == "failed":
+        mapped = "failed"
+    else:
+        mapped = "succeeded"
+    healed = event.phase == "heal_pass" and event.status in {"succeeded", "degraded"}
+    rows = (
+        prev.rows_written + event.rows_written
+        if healed
+        else max(prev.rows_written, event.rows_written)
+    )
+    return BootstrapDatasetProgress(
+        dataset_key=prev.dataset_key,
+        status=mapped,
+        rows_written=rows,
+        detail=detail,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _BootstrapJobMeta:
+    job_id: str
+    start_date: date
+    end_date: date
+    started_at: str
+
+
+def _make_bootstrap_snapshot(
+    meta: _BootstrapJobMeta,
+    *,
+    status: BootstrapJobState,
+    progress: Sequence[BootstrapDatasetProgress],
+    current_dataset: str | None = None,
+    finished_at: str | None = None,
+    error: str | None = None,
+    force_pct: float | None = None,
+) -> BootstrapJobSnapshot:
+    completed_cnt = sum(
+        1 for item in progress if item.status in {"succeeded", "skipped"}
+    )
+    failed_cnt = sum(1 for item in progress if item.status == "failed")
+    total = max(1, len(progress))
+    pct = (
+        force_pct
+        if force_pct is not None
+        else round((completed_cnt + failed_cnt) / total * 100.0, 1)
+    )
+    return BootstrapJobSnapshot(
+        job_id=meta.job_id,
+        status=status,
+        start_date=meta.start_date.isoformat(),
+        end_date=meta.end_date.isoformat(),
+        total_datasets=len(progress),
+        completed_datasets=completed_cnt,
+        failed_datasets=failed_cnt,
+        progress_pct=pct,
+        current_dataset=current_dataset,
+        started_at=meta.started_at,
+        finished_at=finished_at,
+        error=error,
+        datasets=tuple(progress),
+    )
+
+
 class SystemOperatorActions:
     """Application facade executing real Data Layer v2 operational actions."""
 
@@ -113,14 +214,17 @@ class SystemOperatorActions:
         doctor: DataLakeDoctor,
         backup_service: WorkstationBackupService,
         fallback_guard: FuyaoEmergencyFallbackGuard,
+        bootstrap_config: BootstrapExecutionConfig | None = None,
     ) -> None:
         self._scheduler = wave_scheduler
         self._doctor = doctor
         self._backup = backup_service
         self._fallback = fallback_guard
+        self._bootstrap_config = bootstrap_config
         self._bootstrap_lock = threading.Lock()
         self._bootstrap_snapshot: BootstrapJobSnapshot = _idle_bootstrap_snapshot()
         self._bootstrap_thread: threading.Thread | None = None
+        self._bootstrap_cancel_event: threading.Event | None = None
 
     def refetch_dataset(
         self,
@@ -182,9 +286,20 @@ class SystemOperatorActions:
         )
 
     def get_bootstrap_status(self) -> BootstrapJobSnapshot:
-        """Return live progress snapshot for the 26-table historical bootstrap."""
+        """Return live progress snapshot for the 34-table historical bootstrap."""
         with self._bootstrap_lock:
             return self._bootstrap_snapshot
+
+    def cancel_bootstrap(self) -> bool:
+        """Request cooperative cancellation of an active background bootstrap."""
+        with self._bootstrap_lock:
+            if (
+                self._bootstrap_snapshot.status == "running"
+                and self._bootstrap_cancel_event is not None
+            ):
+                self._bootstrap_cancel_event.set()
+                return True
+            return False
 
     def start_bootstrap(
         self,
@@ -194,7 +309,7 @@ class SystemOperatorActions:
         datasets: Sequence[str] | None = None,
         run_async: bool = True,
     ) -> BootstrapJobSnapshot:
-        """Launch or synchronously execute a 26-table historical lake backfill."""
+        """Launch or synchronously execute a unified 34-table historical bootstrap."""
         if end_date < start_date:
             raise AppProcessError(
                 f"end_date ({end_date.isoformat()}) must be >= "
@@ -212,6 +327,8 @@ class SystemOperatorActions:
                 return self._bootstrap_snapshot
             job_id = f"bootstrap-{uuid4().hex[:12]}"
             started_at = datetime.now(UTC).isoformat()
+            cancel_event = threading.Event()
+            self._bootstrap_cancel_event = cancel_event
             initial_items = tuple(
                 BootstrapDatasetProgress(dataset_key=ds, status="pending")
                 for ds in target_datasets
@@ -239,6 +356,7 @@ class SystemOperatorActions:
                 end_date=end_date,
                 target_datasets=target_datasets,
                 started_at=started_at,
+                cancel_event=cancel_event,
             )
             return self.get_bootstrap_status()
 
@@ -250,6 +368,7 @@ class SystemOperatorActions:
                 "end_date": end_date,
                 "target_datasets": target_datasets,
                 "started_at": started_at,
+                "cancel_event": cancel_event,
             },
             name=f"ditto-{job_id}",
             daemon=True,
@@ -260,6 +379,163 @@ class SystemOperatorActions:
         return self.get_bootstrap_status()
 
     def _execute_bootstrap(
+        self,
+        *,
+        job_id: str,
+        start_date: date,
+        end_date: date,
+        target_datasets: tuple[str, ...],
+        started_at: str,
+        cancel_event: threading.Event | None = None,
+    ) -> None:
+        if self._bootstrap_config is not None:
+            self._execute_unified_bootstrap(
+                config=self._bootstrap_config,
+                job_id=job_id,
+                start_date=start_date,
+                end_date=end_date,
+                target_datasets=target_datasets,
+                started_at=started_at,
+                cancel_event=cancel_event,
+            )
+            return
+        self._execute_legacy_date_range_bootstrap(
+            job_id=job_id,
+            start_date=start_date,
+            end_date=end_date,
+            target_datasets=target_datasets,
+            started_at=started_at,
+        )
+
+    def _execute_unified_bootstrap(
+        self,
+        *,
+        config: BootstrapExecutionConfig,
+        job_id: str,
+        start_date: date,
+        end_date: date,
+        target_datasets: tuple[str, ...],
+        started_at: str,
+        cancel_event: threading.Event | None,
+    ) -> None:
+        meta = _BootstrapJobMeta(
+            job_id=job_id,
+            start_date=start_date,
+            end_date=end_date,
+            started_at=started_at,
+        )
+        index_by_ds = {ds: idx for idx, ds in enumerate(target_datasets)}
+        progress: list[BootstrapDatasetProgress] = [
+            BootstrapDatasetProgress(dataset_key=ds, status="pending")
+            for ds in target_datasets
+        ]
+
+        def _on_progress(event: BootstrapProgressEvent) -> None:
+            ds = event.dataset_key
+            if ds is None or ds not in index_by_ds:
+                return
+            idx = index_by_ds[ds]
+            progress[idx] = _map_bootstrap_progress(progress[idx], event)
+            self._publish_bootstrap(
+                _make_bootstrap_snapshot(
+                    meta,
+                    status="running",
+                    progress=progress,
+                    current_dataset=(ds if progress[idx].status == "running" else None),
+                )
+            )
+
+        lock_ctx: AbstractContextManager[object] = (
+            acquire_bootstrap_lock(
+                config.state_root.expanduser(),
+                kind="web_bootstrap",
+                fetch_lanes=max(1, int(config.fetch_lanes)),
+                holder_id=job_id,
+            )
+            if config.state_root is not None
+            else nullcontext()
+        )
+        client_ctx: AbstractContextManager[object] = (
+            config.bootstrap_context_factory()
+            if config.bootstrap_context_factory is not None
+            else nullcontext()
+        )
+        fatal_error: str | None = None
+        try:
+            with lock_ctx, client_ctx:
+                engine = config.bootstrap_factory(start_date, end_date, target_datasets)
+                report = engine.run(
+                    start_year=start_date.year,
+                    end_year=end_date.year,
+                    continue_on_error=True,
+                    raise_on_unresolved=False,
+                    on_progress=_on_progress,
+                    cancel_event=cancel_event,
+                )
+            self._apply_failed_partitions(
+                progress, index_by_ds, report.failed_partitions
+            )
+        except (BootstrapLockBusyError, Exception) as exc:
+            fatal_error = str(exc)
+
+        self._publish_final_bootstrap(meta, progress=progress, fatal_error=fatal_error)
+
+    @staticmethod
+    def _apply_failed_partitions(
+        progress: list[BootstrapDatasetProgress],
+        index_by_ds: dict[str, int],
+        failed_partitions: Sequence[object],
+    ) -> None:
+        failed_by_ds: dict[str, list[str]] = {}
+        for fp in failed_partitions:
+            ds_key = str(getattr(fp, "dataset_key", ""))
+            year = getattr(fp, "year", None)
+            err = str(getattr(fp, "error", ""))
+            failed_by_ds.setdefault(ds_key, []).append(f"{year or 'all'}: {err}")
+        for ds, errs in failed_by_ds.items():
+            if ds in index_by_ds:
+                idx = index_by_ds[ds]
+                progress[idx] = BootstrapDatasetProgress(
+                    dataset_key=ds,
+                    status="failed",
+                    rows_written=progress[idx].rows_written,
+                    detail="; ".join(errs),
+                )
+
+    def _publish_final_bootstrap(
+        self,
+        meta: _BootstrapJobMeta,
+        *,
+        progress: Sequence[BootstrapDatasetProgress],
+        fatal_error: str | None,
+    ) -> None:
+        completed_cnt = sum(
+            1 for item in progress if item.status in {"succeeded", "skipped"}
+        )
+        failed_cnt = sum(1 for item in progress if item.status == "failed")
+        total_cnt = len(progress)
+        fail_summary = (
+            f"{failed_cnt}/{total_cnt} datasets failed during bootstrap"
+            if failed_cnt > 0
+            else None
+        )
+        final_status: BootstrapJobState = (
+            "failed"
+            if fatal_error is not None or (failed_cnt > 0 and completed_cnt == 0)
+            else "completed"
+        )
+        self._publish_bootstrap(
+            _make_bootstrap_snapshot(
+                meta,
+                status=final_status,
+                progress=progress,
+                finished_at=datetime.now(UTC).isoformat(),
+                error=fatal_error or fail_summary,
+                force_pct=100.0 if fatal_error is None else None,
+            )
+        )
+
+    def _execute_legacy_date_range_bootstrap(
         self,
         *,
         job_id: str,

@@ -39,6 +39,7 @@ from ditto_application.processes.ingestion.wave_facade import (
     get_prior_day_lookback_days,
     get_wave_label,
     get_weekly_schedule_hour,
+    is_bootstrap_lock_active_for_state_root,
     is_wave1_failure_blocking_wave2,
 )
 from ditto_application.processes.ingestion.wave_facade import (
@@ -159,6 +160,8 @@ class SchedulerRuntimeSnapshot:
     last_wakeup_jump_seconds: float | None
     next_run_by_wave: dict[str, str | None]
     last_alert: dict[str, object] | None
+    bootstrap_lock_active: bool = False
+    waves_deferred_by_bootstrap: tuple[str, ...] = ()
 
 
 def execute_wave_in_subprocess(
@@ -385,6 +388,8 @@ class EmbeddedWaveScheduler:
         self._last_catchup_at: str | None = None
         self._last_catchup_waves: tuple[str, ...] = ()
         self._last_alert: dict[str, object] | None = None
+        self._waves_deferred_by_bootstrap: list[str] = []
+        self._bootstrap_deferred_pending: bool = False
 
     def _now(self) -> datetime:
         current = self._clock()
@@ -635,6 +640,10 @@ class EmbeddedWaveScheduler:
             last_wakeup_jump_seconds=self._last_wakeup_jump_seconds,
             next_run_by_wave=next_run_by_wave,
             last_alert=dict(self._last_alert) if self._last_alert else None,
+            bootstrap_lock_active=is_bootstrap_lock_active_for_state_root(
+                self._state_root
+            ),
+            waves_deferred_by_bootstrap=tuple(self._waves_deferred_by_bootstrap),
         )
 
     async def patrol_tick(self) -> tuple[WaveExecutionOutcome, ...]:
@@ -664,12 +673,35 @@ class EmbeddedWaveScheduler:
         await self._check_and_alert_severe_dq(today=now.date(), wave=None)
         if self._run_lock.locked():
             return ()
-        return await self.reconcile_due_waves(reason="patrol")
+        reason = (
+            "bootstrap_release_catchup"
+            if self._bootstrap_deferred_pending
+            else "patrol"
+        )
+        return await self.reconcile_due_waves(reason=reason)
+
+    def _record_bootstrap_deferral(self, wave: str) -> None:
+        self._bootstrap_deferred_pending = True
+        if wave not in self._waves_deferred_by_bootstrap:
+            self._waves_deferred_by_bootstrap.append(wave)
 
     async def _run_scheduled_wave(self, wave: WaveName) -> WaveExecutionOutcome | None:
         now = self._now()
         self._touch_heartbeat(now)
         today = now.date()
+
+        if await asyncio.to_thread(
+            is_bootstrap_lock_active_for_state_root, self._state_root
+        ):
+            self._record_bootstrap_deferral(wave)
+            logger.info(
+                "Deferring scheduled wave while .bootstrap.lock is active",
+                event="scheduler_wave_deferred_by_bootstrap",
+                wave=wave,
+                target_date=today.isoformat(),
+                status="deferred_by_bootstrap",
+            )
+            return None
 
         if wave in {"wave4", "wave1", "wave2", "wave3"}:
             is_trading = await asyncio.to_thread(self._probe.is_trading_day, today)
@@ -708,6 +740,18 @@ class EmbeddedWaveScheduler:
         today = now.date()
 
         async with self._run_lock:
+            if await asyncio.to_thread(
+                is_bootstrap_lock_active_for_state_root, self._state_root
+            ):
+                self._bootstrap_deferred_pending = True
+                logger.info(
+                    "Deferring catch-up patrol while .bootstrap.lock is active",
+                    event="scheduler_catchup_deferred_by_bootstrap",
+                    target_date=today.isoformat(),
+                    reason=reason,
+                    status="deferred_by_bootstrap",
+                )
+                return ()
             persisted = self._load_state()
             completed_keys = _parse_state_keys(persisted["completed_waves"])
             failed_keys = _parse_state_keys(persisted["failed_waves"])
@@ -744,47 +788,62 @@ class EmbeddedWaveScheduler:
                         target_date=today.isoformat(),
                         reason=reason,
                     )
+                self._bootstrap_deferred_pending = False
+                self._waves_deferred_by_bootstrap.clear()
                 return ()
 
-            outcomes: list[WaveExecutionOutcome] = []
-            caught_up: list[str] = []
-            blocked_wave2_dates = _collect_blocked_wave2_dates(
-                persisted, failed_keys | cooling_down_keys
+            outcomes, caught_up = await self._execute_catchup_work_items(
+                work_items=work_items,
+                blocked_wave2_dates=_collect_blocked_wave2_dates(
+                    persisted, failed_keys | cooling_down_keys
+                ),
+                reason=reason,
             )
-            for wave, item_date in work_items:
-                item_iso = item_date.isoformat()
-                if wave == "wave2" and item_iso in blocked_wave2_dates:
-                    logger.warning(
-                        "Deferring dependent catch-up wave because upstream wave1 "
-                        "failed on core datasets for target date",
-                        event="scheduler_catchup_dependent_wave_deferred",
-                        wave=wave,
-                        target_date=item_iso,
-                        reason=reason,
-                    )
-                    continue
-                outcome = await self._run_one_wave_under_lock(
-                    wave=wave,
-                    target_date=item_date,
-                    force=False,
-                    reason=reason,
-                )
-                if outcome is not None:
-                    outcomes.append(outcome)
-                    caught_up.append(wave)
-                    if wave == "wave1":
-                        if (
-                            outcome.status == "failed"
-                            and is_wave1_failure_blocking_wave2(outcome.failed_datasets)
-                        ):
-                            blocked_wave2_dates.add(item_iso)
-                        else:
-                            blocked_wave2_dates.discard(item_iso)
-
             if caught_up:
                 self._last_catchup_at = self._now().isoformat()
                 self._last_catchup_waves = tuple(caught_up)
+            self._bootstrap_deferred_pending = False
+            self._waves_deferred_by_bootstrap.clear()
             return tuple(outcomes)
+
+    async def _execute_catchup_work_items(
+        self,
+        *,
+        work_items: tuple[tuple[WaveName, date], ...],
+        blocked_wave2_dates: set[str],
+        reason: str,
+    ) -> tuple[list[WaveExecutionOutcome], list[str]]:
+        outcomes: list[WaveExecutionOutcome] = []
+        caught_up: list[str] = []
+        for wave, item_date in work_items:
+            item_iso = item_date.isoformat()
+            if wave == "wave2" and item_iso in blocked_wave2_dates:
+                logger.warning(
+                    "Deferring dependent catch-up wave because upstream wave1 "
+                    "failed on core datasets for target date",
+                    event="scheduler_catchup_dependent_wave_deferred",
+                    wave=wave,
+                    target_date=item_iso,
+                    reason=reason,
+                )
+                continue
+            outcome = await self._run_one_wave_under_lock(
+                wave=wave,
+                target_date=item_date,
+                force=False,
+                reason=reason,
+            )
+            if outcome is not None:
+                outcomes.append(outcome)
+                caught_up.append(wave)
+                if wave == "wave1":
+                    if outcome.status == "failed" and is_wave1_failure_blocking_wave2(
+                        outcome.failed_datasets
+                    ):
+                        blocked_wave2_dates.add(item_iso)
+                    else:
+                        blocked_wave2_dates.discard(item_iso)
+        return outcomes, caught_up
 
     async def trigger_wave(
         self,

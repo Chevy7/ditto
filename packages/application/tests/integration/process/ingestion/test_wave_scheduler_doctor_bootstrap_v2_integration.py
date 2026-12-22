@@ -657,7 +657,15 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
             signal_store=cast(Any, object()),
         ),
     )
-    _ = app_provider.system_v2_operator_actions(sched, doc, backup, fallback)
+    _ = app_provider.system_v2_operator_actions(
+        sched,
+        doc,
+        backup,
+        fallback,
+        app_provider.bootstrap_execution_config(
+            doc, ref_store, cat_store, writer, reader, wave_sources, settings
+        ),
+    )
     _ = app_provider.system_data_health_query(
         ref_store, cat_store, fallback, DataSourceSettings(), reader
     )

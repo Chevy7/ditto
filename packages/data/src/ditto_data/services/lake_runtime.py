@@ -132,6 +132,7 @@ from ditto_data.sources.tushare.proxy_probe import (
     TushareProxyProbe,
     is_permission_denied_error,
 )
+from ditto_data.sources.tushare.utils.aimd_limiter import tushare_criticality_tier
 
 _SHANGHAI_TZ: Final = ZoneInfo("Asia/Shanghai")
 _WEEKDAY_SATURDAY: Final[int] = 5
@@ -374,8 +375,15 @@ def _run_tushare_wave_batch(
     catalog_store: LakeCatalogStore | None = None,
     trade_date: date | None = None,
 ) -> WaveFetchBatch:
+    spec = LAKE_DATASET_SPECS.get(dataset_key)
+    tier_ctx = (
+        tushare_criticality_tier(spec.criticality_tier)
+        if spec is not None
+        else nullcontext()
+    )
     try:
         with (
+            tier_ctx,
             _field_omission_context(
                 catalog_store, dataset_key=dataset_key, trade_date=trade_date
             ),
@@ -1756,6 +1764,7 @@ class LakeBootstrapFetchers:
     yearly_dataset_fetcher: Callable[[str, int], pl.DataFrame]
     dataset_keys: tuple[str, ...]
     alias_syncer: Callable[[], int] | None = None
+    quarterly_dataset_fetcher: Callable[[str, int, int], pl.DataFrame] | None = None
 
 
 _COMPACT_DATE_LEN = 8
@@ -2702,7 +2711,14 @@ def _build_bootstrap_dispatch(
         *,
         dataset_key: str = "bootstrap",
     ) -> pl.DataFrame:
+        spec = LAKE_DATASET_SPECS.get(dataset_key)
+        tier_ctx = (
+            tushare_criticality_tier(spec.criticality_tier)
+            if spec is not None
+            else nullcontext()
+        )
         with (
+            tier_ctx,
             _field_omission_context(catalog_store, dataset_key=dataset_key),
             _borrow_tushare_client(source_settings) as client,
         ):
@@ -3023,6 +3039,59 @@ def _build_bootstrap_dispatch(
     }
 
 
+def _make_quarterly_bootstrap_fetcher(
+    *,
+    reference_store: ReferenceStore,
+    catalog_store: LakeCatalogStore,
+    source_settings: DataSourceSettings,
+    lake_reader: LakePartitionReader | None,
+    fallback_yearly: Callable[[str, int], pl.DataFrame],
+) -> Callable[[str, int, int], pl.DataFrame]:
+    def _fetch_quarter(dataset_key: str, year: int, quarter: int) -> pl.DataFrame:
+        start_month = (quarter - 1) * 3 + 1
+        end_month = quarter * 3
+        q_days = [
+            d
+            for d in _open_days_for_bootstrap_year(
+                reference_store, year, dataset_key=dataset_key
+            )
+            if start_month <= d.month <= end_month
+        ]
+        if not q_days:
+            return empty_lake_frame(dataset_key)
+        spec = LAKE_DATASET_SPECS.get(dataset_key)
+        tier_ctx = (
+            tushare_criticality_tier(spec.criticality_tier)
+            if spec is not None
+            else nullcontext()
+        )
+        resolved_reader = _resolve_bootstrap_lake_reader(catalog_store, lake_reader)
+        with (
+            tier_ctx,
+            _field_omission_context(catalog_store, dataset_key=dataset_key),
+            _borrow_tushare_client(source_settings) as client,
+        ):
+            if dataset_key == "eq_bar_daily":
+                return fetch_equity_daily_dates(
+                    client=client,
+                    reference_store=reference_store,
+                    catalog_store=catalog_store,
+                    trade_dates=q_days,
+                    lake_reader=resolved_reader,
+                )
+            if dataset_key == "etf_bar_daily":
+                return fetch_etf_bar_daily_dates(
+                    client=client,
+                    reference_store=reference_store,
+                    catalog_store=catalog_store,
+                    trade_dates=q_days,
+                    lake_reader=resolved_reader,
+                )
+        return fallback_yearly(dataset_key, year)
+
+    return _fetch_quarter
+
+
 def build_lake_bootstrap_fetchers(
     *,
     reference_store: ReferenceStore,
@@ -3080,6 +3149,14 @@ def build_lake_bootstrap_fetchers(
         fetcher = dispatch.get(dataset_key)
         return fetcher(year) if fetcher is not None else pl.DataFrame()
 
+    quarterly_fetcher = _make_quarterly_bootstrap_fetcher(
+        reference_store=reference_store,
+        catalog_store=catalog_store,
+        source_settings=source_settings,
+        lake_reader=lake_reader,
+        fallback_yearly=_fetch_dataset,
+    )
+
     def _sync_aliases() -> int:
         with TushareClient(
             settings=source_settings, token=source_settings.tushare_token
@@ -3094,6 +3171,7 @@ def build_lake_bootstrap_fetchers(
         yearly_dataset_fetcher=_fetch_dataset,
         dataset_keys=tuple(selected_keys),
         alias_syncer=_sync_aliases,
+        quarterly_dataset_fetcher=quarterly_fetcher,
     )
 
 
