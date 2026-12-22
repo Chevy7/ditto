@@ -1,6 +1,6 @@
 # Ditto 数据平台权威手册：Tushare 15000 积分接口规范、Data Lake v2 表契约与 PIT 铁律
 
-- **版本**：v3.3（对齐 [ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../../docs/adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../../docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · [全栈命名与 Schema 规范](../../../docs/architecture/naming-schema-and-api-standards.md)、Phase G5 [`local-221`](../../../docs/tasks/tickets/local-221.md) [`G5A` PR #97 / `G5B-1` PR #98 / `G5B-2` PR #99] 及已核销批次 `local-212..215` / `local-217`）
+- **版本**：v3.4（对齐 [ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../../docs/adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../../docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · [全栈命名与 Schema 规范](../../../docs/architecture/naming-schema-and-api-standards.md) 及已核销批次 `local-212..215` / `local-217..221`［含 Phase G5 `G5A`–`G5D` PR #97/#98/#99/#101/#103 与本机 34 表实盘切库］）
 - **最后更新**：2026-12-22
 - **适用对象**：`packages/data`、`packages/application`、因子/策略/回测开发者及全体 Coding Agents
 
@@ -129,7 +129,7 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
 
 ### 4.1 表命名规范（`<domain>_<singular_entity>_<topology>` 三段式单数标准）
 
-为彻底消除早期 `smart_*` 营销词滥用、拼音缩写泄漏、跨时钟/跨品类混装以及 `_pit`/`_ttm` 后缀语义错位，数据湖按 [全栈命名、Schema、API 与深模块规范](../../../docs/architecture/naming-schema-and-api-standards.md) 与 [local-221](../../../docs/tasks/tickets/local-221.md)（Phase G5）确立最终三段式单数命名与 4 类时间拓扑（其中 `G5A` PR #97 已落地 `reference v3` 与 `lake_catalog v2` 全部单数 `STRICT` 关系表，`G5B-1` PR #98 已落地 `AlignedLakeReader` / `RawLakeReader` 双协议、四类时间拓扑对齐代数与 `64 KiB` Parquet Page Index + `statistics="full"` 写入加固，`G5B-2` PR #99 已完成代码侧 27→34 张分品类正交表、8 项 `DataLakeDoctor` 门禁与全栈消费者切换，本机 16 年存量离线原子切库在 `G5D` 完成）：
+为彻底消除早期 `smart_*` 营销词滥用、拼音缩写泄漏、跨时钟/跨品类混装以及 `_pit`/`_ttm` 后缀语义错位，数据湖按 [全栈命名、Schema、API 与深模块规范](../../../docs/architecture/naming-schema-and-api-standards.md) 与 Phase G5（`local-221`，PR #97/#98/#99/#101/#103）确立最终三段式单数命名与 4 类时间拓扑（已完整落地 `reference v3`、`lake_catalog v2`、`workstation v7` 共 64 张单数 `STRICT` 关系表、`AlignedLakeReader` / `RawLakeReader` 双协议、四类时间拓扑对齐代数、`64 KiB` Parquet Page Index + `statistics="full"`、34 张分品类正交表、8 项 `DataLakeDoctor` 门禁及本机 16 年存量零网络离线原子切库）：
 
 - **`<domain>`（客观资产/业务域，禁止 `cross`/`mkt` 杂烩域）**：`eq`（A 股个股）、`etf`（场内基金）、`idx`（境内与全球指数及板块）、`fut`（境内与全球期货）、`cb`（可转债）、`rate`（中债/美债收益率与交易所逆回购）、`fx`（外汇与美元指数）、`commodity`（现货贵金属与大宗）、`crypto`（加密资产，`local-224`）、`fin`（财务报表与业绩）、`corp`（公司行为与股东事件）、`ref`（SCD2 状态与分类区间）、`macro`（主权宏观经济指标）。
 - **`<singular_entity>`（ISO/IEC 11179-5 单数英文业务名词，严禁 `smart`/`alpha`/`hot`、供应商前缀 `ths`/`alfred` 或将单一证券代码写死在表名中）**。

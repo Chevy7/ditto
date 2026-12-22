@@ -4,10 +4,10 @@
 - 状态：`ready-for-agent`
 - 标签：`ready-for-agent`
 - 负责人：未认领
-- 父票：无（与 [local-221](local-221.md) 构成 Pre-`v0.1.0` 数据层双璧：`local-221` 解决静态存储模型与 PIT 时间拓扑代数，本票解决动态数据摄取稳定性、CLI/Web 冷启动统一、DAG 依赖一致性、分级降级与自愈监控闭环，作为 [local-204](local-204.md) 推进的前置保障）
+- 父票：无（与 `local-221` 构成 Pre-`v0.1.0` 数据层双璧：`local-221` 解决静态存储模型与 PIT 时间拓扑代数，本票解决动态数据摄取稳定性、CLI/Web 冷启动统一、DAG 依赖一致性、分级降级与自愈监控闭环，作为 [local-204](local-204.md) 推进的前置保障）
 - 权威规范：[数据平台权威手册](../../../packages/data/docs/data-manual.md) · [全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [PIT 安全契约](../../../.agents/skills/ditto-pit-safety/references/pit-contract.md)
-- 关联：[local-221](local-221.md) · [local-220](local-220.md) · [local-223](local-223.md) · [local-224](local-224.md)（复用本票熔断/空洞自愈与 `C0–C3` 治理框架接入跨市场多品类 37 表） · [local-204](local-204.md)（已吸收原 `S4B` Web `/system` 批量冷启动引擎统一） · [local-216](local-216.md)（为 `Stage S5` `D1`/`D5` 提供同源 `authority_tier`、`data_provenance` 与 AST 单策略依赖解析器） · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
-- Blocked by：[local-221](local-221.md)（基于 `local-221` 定稿并完成切库的 34 表分品类正交 Schema、`LakeDatasetSpec` 元数据与单数化 `reference v3` / `lake_catalog v2` 落地）
+- 关联：`local-221` · `local-220` · [local-223](local-223.md) · [local-224](local-224.md)（复用本票熔断/空洞自愈与 `C0–C3` 治理框架接入跨市场多品类 37 表） · [local-204](local-204.md)（已吸收原 `S4B` Web `/system` 批量冷启动引擎统一） · [local-216](local-216.md)（为 `Stage S5` `D1`/`D5` 提供同源 `authority_tier`、`data_provenance` 与 AST 单策略依赖解析器） · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
+- Blocked by：无（前置 `local-221` 与 `local-220` 已全部合入并完成本机 16 年 34 表实盘切库核销，本票现为当前唯一研发 Frontier）
 - 创建：2026-12-21 · 更新：2026-12-22
 - GitHub 同步：无
 
@@ -72,7 +72,7 @@
 
 ### 1. 全湖 34 表四级重要度（`C0–C3`）与显式依赖拓扑（DAG）权威矩阵
 
-在 `LakeDatasetSpec`（衔接 [local-221](local-221.md) `G5B-2` 预埋槽位与 [local-216](local-216.md) `D1` 权威源分级）中正式固化以下五项声明式治理契约字段：
+在 `LakeDatasetSpec`（衔接 `local-221` `G5B-2` 预埋槽位与 [local-216](local-216.md) `D1` 权威源分级）中正式固化以下五项声明式治理契约字段：
 - `criticality_tier: Literal["C0", "C1", "C2", "C3"]`（决定采集顺位、重试预算、空洞容忍度与故障降级）
 - `authority_tier: Literal["statutory_exchange", "official_macro", "vendor_modeled"]`（决定决策面数据溯源胶囊的权威等级：`eq_moneyflow_daily`、`eq_chip_distribution_daily`、`idx_sector_moneyflow_daily`、`fx_bar_daily` 为 `"vendor_modeled"`；`rate_cn_yield_daily`、`rate_us_yield_daily`、`macro_*_vintages` 为 `"official_macro"`；其余交易所/中登/上市公司法定披露表为 `"statutory_exchange"`）
 - `hard_dependencies: tuple[str, ...] = ()`（上游未就绪则下游严禁运行、严禁推进水位）
@@ -218,12 +218,12 @@ flowchart LR
 
 - 不引入任何外部重型编排或监控服务（不部署 Airflow、Dagster Daemon、Kafka、Redis、Prometheus、Grafana），所有调度、AIMD、熔断、空洞扫描与可观测视图 100% 内聚在单进程工作站与 `lake_catalog.sqlite` 中。
 - 不存储无休止膨胀的原始 HTTP JSON 抓包（Tier 0 Bronze 全量报文归档对个人 Mac 磁盘负担过重，维持 ADR 0021 精简双层黄金 Parquet + `eltdx` 双源核验 + SQLite 热备路线）。
-- 不在本票改动 Parquet 34 表的业务列名或 SQLite 单数表名（统一由前置票 [local-221](local-221.md) 一次性定稿）。
+- 不在本票改动 Parquet 34 表的业务列名或 SQLite 单数表名（统一由前置票 `local-221` 一次性定稿）。
 
 ---
 
 ## Further Notes
 
 - **与主线其他票据的协同关系**：
-  - **[local-221](local-221.md) → `local-222` → [local-223](local-223.md) → [local-224](local-224.md) → [local-204](local-204.md) → [local-216](local-216.md)**（严格串行零冲突主线）：`local-221` 先行把 34 表分品类物理结构、`reference v3`（含 10 类 `asset_class` 与 `cb_profile` 槽位）、`workstation v7` 单数表、双时态 `AlignedLakeReader` 及 `LakeDatasetSpec` 中的 `criticality_tier` / `authority_tier` / `max_staleness` 元数据落好；本票紧随其后激活 AIMD 传输、Web/CLI 冷启动统一（吸收原 `local-204 S4B` 冷启动）、DAG 硬阻断、多日空洞自愈与 AST 单策略信号门；
+  - **`local-221` → `local-222` → [local-223](local-223.md) → [local-224](local-224.md) → [local-204](local-204.md) → [local-216](local-216.md)**（严格串行零冲突主线）：`local-221` 先行把 34 表分品类物理结构、`reference v3`（含 10 类 `asset_class` 与 `cb_profile` 槽位）、`workstation v7` 单数表、双时态 `AlignedLakeReader` 及 `LakeDatasetSpec` 中的 `criticality_tier` / `authority_tier` / `max_staleness` 元数据落好；本票紧随其后激活 AIMD 传输、Web/CLI 冷启动统一（吸收原 `local-204 S4B` 冷启动）、DAG 硬阻断、多日空洞自愈与 AST 单策略信号门；
   - **向下游赋能 `local-224`、`local-204` 与 `local-216`**：本票收官并经 `local-223` 纯化日志/限流栈后，`local-224` 直接复用本票自愈/监控框架扩充跨市场 37 表与实时看板，`local-204` 再扩充 `cb_bar_daily` + `rate_exchange_repo_daily` 至 39 表；`G6C` 产出的 `extract_strategy_ast_datasets`、`authority_tier`、五维 SLO 与策略级降级血统（`data_provenance` / `degraded_datasets`）直接作为 `local-216` `D1`（分层数据可信度胶囊）与 `D5`（代际重算 Diff 归因）的同源引擎。

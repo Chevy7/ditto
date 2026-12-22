@@ -1,6 +1,6 @@
 # Ditto 全栈命名、存储 Schema、HTTP 接口契约与深模块架构规范
 
-> **状态**：Accepted（2026-12-19 立宪定案；2026-12-21 随 Phase G5 [`local-221`](../tasks/tickets/local-221.md) 升级全栈 ISO/IEC 11179-5 单数表名、三层正交解耦、4 类时间拓扑与 `AlignedLakeReader` 双协议）
+> **状态**：Accepted（2026-12-19 立宪定案；2026-12-22 随 Phase G5 `local-221` 完成全栈 ISO/IEC 11179-5 单数表名、三层正交解耦、4 类时间拓扑与 `AlignedLakeReader` 双协议落地及实盘切库核销）
 > **定位**：与 [`boundaries-and-abstraction-standards.md`](boundaries-and-abstraction-standards.md)（包级职责分层）互补的全栈**横向设计宪章**，统一约束 Parquet 数据湖、三套纯净 SQLite、FastAPI/OpenAPI 3.1 契约、Python 12 能力包与 React/TypeScript 前端工作台的表/字段命名、量纲后缀、接口语义与深模块（Deep Modules）结构。
 > **对标基线**：OpenBB ODP v4（TET 数据标准化）、Man Group ArcticDB & Polars Lazy（列式下推）、QuantConnect LEAN（复权双模态与五段式决策链）、NautilusTrader（标的微观结构值对象）、Beancount & Portfolio Performance（批次会计、双收益指标与资金守恒）、Google AIP-121/136/140/141/155 + IETF RFC 9457（REST 资源、量纲后缀、错误明细与写幂等）、Feature-Sliced Design (FSD) + TanStack Query v5 `queryOptions`（前端分层与缓存转换）。
 
@@ -69,7 +69,7 @@
    - `catalog/lake_catalog.sqlite`（可重建，`v2` 共 6 表）：仅存放 `lake_generation`、`dataset_watermark`、`ingestion_run`、`dq_anomaly`、`historical_drift_log` 与 `alert_dispatch_log`；
    - `workstation/workstation.sqlite`（RPO=0，`v7` 共 51 表）：**仅存放不可再生的用户资产与活跃策略/回测/风控运行记录**，严禁混入可重建编译缓存或已退役旧架构表。
 2. **表与列强约束规范（ISO/IEC 11179-5 全栈单数化 + `STRICT` + 紧凑表 `WITHOUT ROWID`）**：
-   - 三套 SQLite 共 **64 张关系表**统一使用 **ISO/IEC 11179-5 单数英文名词 `snake_case`**（如 `instrument`、`strategy_spec`、`eod_signal_package`、`ledger_account`、`ledger_event`、`universe`、`next_day_plan`，与主键 `<entity>_id` 及 Python 领域实体类 1:1 同构，零 `_v2`/`_v3` 后缀；由 Phase G5 [`local-221`](../tasks/tickets/local-221.md) 一次性完成 `v6 → v7` / `v2 → v3` / `v1 → v2` 单数化封板）；
+   - 三套 SQLite 共 **64 张关系表**统一使用 **ISO/IEC 11179-5 单数英文名词 `snake_case`**（如 `instrument`、`strategy_spec`、`eod_signal_package`、`ledger_account`、`ledger_event`、`universe`、`next_day_plan`，与主键 `<entity>_id` 及 Python 领域实体类 1:1 同构，零 `_v2`/`_v3` 后缀；已由 Phase G5 `local-221` 一次性完成 `v6 → v7` / `v2 → v3` / `v1 → v2` 单数化封板）；
    - 所有含证券标的的 RPO=0 `workstation` 用户表必须同时持久化 **`(instrument_id INTEGER NOT NULL, ticker TEXT NOT NULL)`** 双锚点；
    - 时间戳统一使用 `TEXT` UTC ISO-8601 固定格式（`YYYY-MM-DDTHH:MM:SS.ffffffZ`），业务日期统一 `TEXT`（`YYYY-MM-DD`）；缺失值一律使用 `NULL`，**严禁使用 `TIMESTAMP`/`DATE` 非标亲和类型或 `DEFAULT ''` 空字符串哨兵**；
    - JSON 载荷列统一以 **`*_json`** 结尾并附带 **`CHECK (json_valid(<col>))`**；凡用于 `WHERE` / `ORDER BY` / `JOIN` 的高频属性必须提升为关系列或 `GENERATED ALWAYS AS (json_extract(...)) STORED/VIRTUAL` 索引列；

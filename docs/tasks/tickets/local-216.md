@@ -6,7 +6,7 @@
 - 负责人：未认领
 - 父票：无（Pre-`v0.1.0` 全量收口总纲 **Stage S5** 终局收官票，见 [总纲蓝图](../../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）
 - 权威规范：[全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [数据平台权威手册](../../../packages/data/docs/data-manual.md) · [PIT 安全契约](../../../.agents/skills/ditto-pit-safety/references/pit-contract.md)
-- 关联：`local-202`（已核销） · `local-203`（已核销） · `local-206`（并入 `B2`） · `local-217`（已核销） · `local-218`（已核销） · `local-219`（已核销） · [local-221](local-221.md)（Phase G5 34 表分品类三层正交解耦、`AlignedLakeReader` 双时钟与 64 单数 `STRICT` SQLite 表） · [local-222](local-222.md)（Phase G6 `C0–C3` 分级、`authority_tier`、`data_provenance` 与 `extract_strategy_ast_datasets` 单策略依赖解析） · [local-223](local-223.md)（Phase G7 可观测性纯化与受控开放 `scipy` 科学计算底座） · [local-224](local-224.md)（Phase G8 跨市场多品类 37 表与实时六组看板） · [local-204](local-204.md)（Stage S4 39 表多资产、`StrategyDecisionCore` 与 `PositionLot` 批次账） · [ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
+- 关联：`local-202`（已核销） · `local-203`（已核销） · `local-206`（并入 `B2`） · `local-217`（已核销） · `local-218`（已核销） · `local-219`（已核销） · `local-221`（Phase G5 34 表分品类三层正交解耦、`AlignedLakeReader` 双时钟与 64 单数 `STRICT` SQLite 表） · [local-222](local-222.md)（Phase G6 `C0–C3` 分级、`authority_tier`、`data_provenance` 与 `extract_strategy_ast_datasets` 单策略依赖解析） · [local-223](local-223.md)（Phase G7 可观测性纯化与受控开放 `scipy` 科学计算底座） · [local-224](local-224.md)（Phase G8 跨市场多品类 37 表与实时六组看板） · [local-204](local-204.md)（Stage S4 39 表多资产、`StrategyDecisionCore` 与 `PositionLot` 批次账） · [ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
 - Blocked by：[local-204](local-204.md)（前端 V15 17 路由底座 `local-202`/`203` 已全部核销就绪；待 `local-221 → local-222 → local-223 → local-224 → local-204` 依序收口后推进本票并签发 `v0.1.0` Tag）
 - 创建：2026-12-19 · 更新：2026-12-22
 - GitHub 同步：无
@@ -15,7 +15,7 @@
 
 ## Problem Statement
 
-Ditto 严守“不连接券商自动下单”的本地优先个人全栈量化工作站定位。在 [local-221](local-221.md)–[local-224](local-224.md)（34→37 表分品类正交存储、`AlignedLakeReader` 时间拓扑、摄取自愈、`C0–C3` 分级、AST 信号门与跨市场六组实时看板）和 [local-204](local-204.md)（39 表多资产、`StrategyDecisionCore` 与 `PositionLot` 批次账）夯实底层平台后，围绕个人投资者**每晚 `20:30` 审阅次日信号、早盘 `09:20` 券商挂单前最后一公里复核、以及日常分红扣税与手工交割对账**的真实实盘工作流，还剩 5 项决定“敢不敢拿真金白银跟单”的信任闭环缺口：
+Ditto 严守“不连接券商自动下单”的本地优先个人全栈量化工作站定位。在 `local-221`–[local-224](local-224.md)（34→37 表分品类正交存储、`AlignedLakeReader` 时间拓扑、摄取自愈、`C0–C3` 分级、AST 信号门与跨市场六组实时看板）和 [local-204](local-204.md)（39 表多资产、`StrategyDecisionCore` 与 `PositionLot` 批次账）夯实底层平台后，围绕个人投资者**每晚 `20:30` 审阅次日信号、早盘 `09:20` 券商挂单前最后一公里复核、以及日常分红扣税与手工交割对账**的真实实盘工作流，还剩 5 项决定“敢不敢拿真金白银跟单”的信任闭环缺口：
 
 1. **决策面缺乏按策略真实依赖裁剪的溯源可信度呈现**：[local-222](local-222.md) `G6C` 在运维面（`/system`）建立了 39 表五维 SLO、应急源血统 `data_provenance` 与 `authority_tier`，但每日交易高频页（`/` 今日驾驶舱与 `/portfolio/signals` 次日信号）顶栏仍停留于笼统的全湖计数，未向决策者直观呈现“**当前这套策略实际引用的 $M$ 张表**是否全部来自交易所法定披露、是否混入供应商估算模型列、宏观指标顺延了几天、或当日是否启用了 `eltdx`/`fuyao` 应急行情源”。
 2. **`Manual` / `Paper` 账本缺少 A 股“派息全额入账 + 卖出日 FIFO 差别化红利税补扣”、TWR+XIRR 双收益对照及 `Paper` 原始价精确回撤重放（`local-206` B2）**：
@@ -30,7 +30,7 @@ Ditto 严守“不连接券商自动下单”的本地优先个人全栈量化�
 
 ## Solution
 
-零新增第三方生产依赖、零 SQLite `user_version` 重建迁移，深度复用 [local-221](local-221.md) 双时钟 `AlignedLakeReader`、[local-222](local-222.md) `extract_strategy_ast_datasets` / `authority_tier` / `data_provenance` 以及 [local-204](local-204.md) `PositionLot` / `StrategyDecisionCore`，按 **3 个正交原子 PR 批次（`S5A → S5B → S5C`）** 完成个人实盘信任终局收口并签发 `v0.1.0`：
+零新增第三方生产依赖、零 SQLite `user_version` 重建迁移，深度复用 `local-221` 双时钟 `AlignedLakeReader`、[local-222](local-222.md) `extract_strategy_ast_datasets` / `authority_tier` / `data_provenance` 以及 [local-204](local-204.md) `PositionLot` / `StrategyDecisionCore`，按 **3 个正交原子 PR 批次（`S5A → S5B → S5C`）** 完成个人实盘信任终局收口并签发 `v0.1.0`：
 
 1. **批次 `S5A`（`D1` + `D5`：AST 同源分层数据可信度胶囊与 Active 策略代际重算 Diff）**：打通策略级数据血统摘要 DTO 与 `/`、`/portfolio/signals` 顶栏可信度胶囊，并落地严格限定在策略 AST 依赖域内的无副作用代际重算 Diff 抽屉。
 2. **批次 `S5B`（`D2`：双阶段派息、`财税〔2015〕101号` FIFO 红利税、TWR+XIRR 双收益/7 项资金守恒与 `Paper` 原始价回撤重放 [`local-206` B2]）**：基于 `PositionLot` 与 `wave1` 分红事件表闭合股票/ETF/转债转股税务与派息记账、双收益指标、7 项净值守恒断言及 `wave2_signal_automation.py` 未复权收盘价 + 完整账本重放精确回撤。
@@ -43,7 +43,7 @@ Ditto 严守“不连接券商自动下单”的本地优先个人全栈量化�
 ### D1 · 基于 `G6C` AST 同源依赖集的决策面“分层数据可信度与溯源胶囊”（`S5A`）
 
 1. **单一权威元数据复用（零重复枚举）**：
-   - 直接读取 [local-221](local-221.md) / [local-222](local-222.md) 在 `LakeDatasetSpec` 上固化的 `authority_tier: Literal["statutory_exchange", "official_macro", "vendor_modeled"]`、`criticality_tier`（`C0..C3`）及 `lake_catalog` 水位中的 `source`（`data_provenance`：`"tushare" | "eltdx_emergency" | "fuyao_fallback"`）；
+   - 直接读取 `local-221` / [local-222](local-222.md) 在 `LakeDatasetSpec` 上固化的 `authority_tier: Literal["statutory_exchange", "official_macro", "vendor_modeled"]`、`criticality_tier`（`C0..C3`）及 `lake_catalog` 水位中的 `source`（`data_provenance`：`"tushare" | "eltdx_emergency" | "fuyao_fallback"`）；
    - 调用 `local-222 G6C` 的 **`extract_strategy_ast_datasets(spec)`** 获取当前策略真实引用的物理数据集集合 $\text{Req}(S_k)$（而非扫描全湖无关表）。
 2. **契约与前端展示（走 `ditto-contract-pipeline`）**：
    - 在 `EodSignalPackage`（对应 `workstation v7` 单数表 `eod_signal_package`）与次日计划响应 DTO 增加向后兼容结构 `data_lineage_summary`：
@@ -57,7 +57,7 @@ Ditto 严守“不连接券商自动下单”的本地优先个人全栈量化�
 ### D2 · `Manual` / `Paper` 双阶段派息、`财税〔2015〕101号` FIFO 红利税、TWR+XIRR 与 7 项资金守恒及 `Paper` 原始价回撤重放（`S5B`）
 
 1. **法规与多资产税务精确口径（`财税〔2012〕85号`、`财税〔2015〕101号`）**：
-   - 通过 [local-221](local-221.md) `AlignedLakeReader.query_active_events` 读取 `wave1` 的 `corp_dividend_events` 与 `etf_dividend_events`（严格过滤 `~is_cancelled` 且最新有效版本 `stage == '实施'`），经 `ReferenceStore` 内存缓存拼装 `(instrument_id, ticker)` 双锚点；
+   - 通过 `local-221` `AlignedLakeReader.query_active_events` 读取 `wave1` 的 `corp_dividend_events` 与 `etf_dividend_events`（严格过滤 `~is_cancelled` 且最新有效版本 `stage == '实施'`），经 `ReferenceStore` 内存缓存拼装 `(instrument_id, ticker)` 双锚点；
    - **阶段一（除权/派息日）**：A 股派息（`cash_div_per_share_pretax`）、送红股（`bonus_share_ratio`）、资本公积转增（`transfer_share_ratio`）及场内公募 ETF 分红（`cash_div_per_unit`）当日 **100% 税前全额入账**（暂不扣缴个税）；送转新增股份并入母 `PositionLot`（严格继承母批次原始 `acquired_date`，按比例摊薄每股成本与每股累计应税股息 `cum_taxable_div_per_share`）；
    - **阶段二（A 股股票卖出转让交割日，中登 FIFO 核算补税）**：
      - 持股期限 $T_{\text{hold}}$（按自然月/年对日口径自批次 `acquired_date` 至卖出交割日）：$T_{\text{hold}} \le 1\text{ 个月}$ 税率 **`0.20`**；$1\text{ 个月} < T_{\text{hold}} \le 1\text{ 年}$ 税率 **`0.10`**；$T_{\text{hold}} > 1\text{ 年}$ **免税（`0.0`）**；
@@ -72,7 +72,7 @@ Ditto 严守“不连接券商自动下单”的本地优先个人全栈量化�
 
 ### D3 · `09:20–09:25` 盘前集合竞价与 Wave 4 隔夜增量排雷复核（`S5C`）
 
-- 构建无状态按需查询服务 `PreOpenPlanCheckService`（遵循 [local-221](local-221.md) 双时钟代数并复用 `ditto_analysis.intraday.precheck` 微观评估原语）：
+- 构建无状态按需查询服务 `PreOpenPlanCheckService`（遵循 `local-221` 双时钟代数并复用 `ditto_analysis.intraday.precheck` 微观评估原语）：
   1. **隔夜 Wave 4 精确信息差（`PRE_OPEN(D)` vs 昨晚信号快照 `POST_CLOSE(D-1)`）**：对比昨晚 `eod_signal_package` 生成时绑定的 `lake_generation_id` 与今晨 `08:45` Wave 4 完结后的 `QueryClock(D, PRE_OPEN)` 可见数据——精准捕获昨晚 `20:15` 后披露、今晨 `available_date == D` 首次可见的 `fin_earnings_events`（业绩下修/预亏/非标审计）、`corp_insider_trade_events`（新增重要股东减持预披露）、`corp_share_unlock_events`、`etf_nav_daily.unit_nav`（昨日真实基金净值）及分品类跨市场表（`idx_global_bar_daily`、`fut_global_bar_daily`、`fx_bar_daily`、`commodity_spot_bar_daily`、`rate_us_yield_daily` 隔夜外盘/汇率/美债跳变）；
   2. **`09:20` 不可撤单竞价快照融合（`eltdx` 主源 + `LiveQuoteFallbackAdapter` 腾讯兜底）**：
      - **拟买单预警**：`09:20` 竞价匹配价距 `up_limit` `<= 0.005`（`0.5%`，排板难成交或炸板风险）、ETF 实时竞价相对 `etf_nav_daily` 最新 `unit_nav` 折溢价率越界、或命中隔夜新增排雷公告；
@@ -121,4 +121,4 @@ Ditto 严守“不连接券商自动下单”的本地优先个人全栈量化�
 
 - 不连接券商自动报单，也不代扣真实券商柜台税款（所有派息与红利税均服务于本地 `Paper` 写实仿真与 `Manual` 交割对账核验）。
 - 不涉及个人综合所得年度汇算清缴或其他非证券类税种，严格限定在沪深北场内股票、公募 ETF 与可转债转股的法定股息红利差别化个人所得税口径。
-- 不触发任何 SQLite 或 Parquet 破坏性 Schema 迁移（完全运行在 [local-221](local-221.md) + [local-224](local-224.md) + [local-204](local-204.md) 定稿的 39 表分品类数据湖与 64 单数 `STRICT` SQLite 表之上）。
+- 不触发任何 SQLite 或 Parquet 破坏性 Schema 迁移（完全运行在 `local-221` + [local-224](local-224.md) + [local-204](local-204.md) 定稿的 39 表分品类数据湖与 64 单数 `STRICT` SQLite 表之上）。

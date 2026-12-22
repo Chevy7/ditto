@@ -4,10 +4,10 @@
 - 状态：`ready-for-agent`
 - 标签：`ready-for-agent`
 - 负责人：未认领
-- 父票：无（衔接 [local-221](local-221.md) 分品类纯 `instrument_id` 正交存储底座、[local-222](local-222.md) 摄取自愈与 [local-223](local-223.md) `pyrate-limiter` 限流底座的跨市场多品类历史与实时行情收口票，完成后直接赋能 [local-204](local-204.md) 多资产宏观状态机与期货/汇率联动研究）
+- 父票：无（衔接 `local-221` 分品类纯 `instrument_id` 正交存储底座、[local-222](local-222.md) 摄取自愈与 [local-223](local-223.md) `pyrate-limiter` 限流底座的跨市场多品类历史与实时行情收口票，完成后直接赋能 [local-204](local-204.md) 多资产宏观状态机与期货/汇率联动研究）
 - 权威规范：[全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [数据平台权威手册](../../../packages/data/docs/data-manual.md) · [PIT 安全契约](../../../.agents/skills/ditto-pit-safety/references/pit-contract.md) · [契约指南](../../../contracts/AGENTS.md)
-- 关联：[local-221](local-221.md)（Phase G5 彻底废除 `mkt_cross_asset_bar_daily`，离线拆出 `fx_bar_daily` / `commodity_spot_bar_daily` / `idx_global_bar_daily` / `rate_cn_yield_daily` / `rate_us_yield_daily` 等 34 张分品类纯 `instrument_id` 表与 `reference v3` 10 类 `asset_class`） · [local-222](local-222.md)（Phase G6 `C0–C3` 分级、DAG、空洞自愈与五维 SLO） · [local-223](local-223.md)（Phase G7 `pyrate-limiter` 出站限流统一与 Ruff `ASYNC`） · [local-204](local-204.md)（Stage S4 扩充 `cb_bar_daily` + `rate_exchange_repo_daily` 至 39 表及 `MacroRegimeEvaluator`） · [local-216](local-216.md)（Stage S5 盘前复核与信任闭环） · [ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)
-- Blocked by：[local-221](local-221.md)、[local-222](local-222.md)、[local-223](local-223.md)（直接复用 `local-221` 定稿的 `reference v3` 10 类 `asset_class` 与 `AlignedLakeReader` 跨日历对齐代数、`local-222` 的熔断/空洞自愈框架以及 `local-223` 的 `pyrate-limiter` 零依赖限流器，零二次 SQLite DDL 重建）
+- 关联：`local-221`（Phase G5 彻底废除 `mkt_cross_asset_bar_daily`，离线拆出 `fx_bar_daily` / `commodity_spot_bar_daily` / `idx_global_bar_daily` / `rate_cn_yield_daily` / `rate_us_yield_daily` 等 34 张分品类纯 `instrument_id` 表与 `reference v3` 10 类 `asset_class`） · [local-222](local-222.md)（Phase G6 `C0–C3` 分级、DAG、空洞自愈与五维 SLO） · [local-223](local-223.md)（Phase G7 `pyrate-limiter` 出站限流统一与 Ruff `ASYNC`） · [local-204](local-204.md)（Stage S4 扩充 `cb_bar_daily` + `rate_exchange_repo_daily` 至 39 表及 `MacroRegimeEvaluator`） · [local-216](local-216.md)（Stage S5 盘前复核与信任闭环） · [ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)
+- Blocked by：[local-222](local-222.md)、[local-223](local-223.md)（前置 `local-221` 已核销；直接复用 `local-221` 定稿的 `reference v3` 10 类 `asset_class` 与 `AlignedLakeReader` 跨日历对齐代数、`local-222` 的熔断/空洞自愈框架以及 `local-223` 的 `pyrate-limiter` 零依赖限流器，零二次 SQLite DDL 重建）
 - 创建：2026-12-22 · 更新：2026-12-22
 - GitHub 同步：无
 
@@ -34,7 +34,7 @@
 
 恪守 `AGENTS.md` **「简洁与必要性、零不必要付费源与零新增第三方生产依赖」** 铁律，**不引入 Databento、不引入 Twelve Data WebSocket、不引入脆弱网页爬虫**，将跨市场数据源极致收敛为 **「2 个已接入存量底座（`Tushare` + `FRED`）+ 3 个轻量 `httpx` HTTP JSON 适配器（`Binance Vision` + `Yahoo Finance v8` + 可选降级的 `Twelve Data Free REST`）+ 1 个实时看板批量网关（`CNBC Batch JSON` 配 `.venv` 内置 `eltdx` 零延迟增强热备）」**，按 **3 个正交原子 PR 批次（`G8A → G8B → G8C`）** 一次闭环：
 
-1. **彻底去 `cross` 化与分品类纯 `instrument_id: Int64` 一等公民建模（衔接 [local-221](local-221.md) 34 表 → 扩充至 37 表）**：
+1. **彻底去 `cross` 化与分品类纯 `instrument_id: Int64` 一等公民建模（衔接 `local-221` 34 表 → 扩充至 37 表）**：
    - 全生命周期零 `mkt_cross_asset_bar_daily` 表；所有跨市场与多资产标的统一注册入 `reference.instrument`（10 类正交 `asset_class`：`'stock' | 'etf' | 'index' | 'futures' | 'cb' | 'repo' | 'fx' | 'commodity' | 'crypto' | 'rate'`）分配全局唯一 `instrument_id: Int64`，多源原始代码（如 `.DXY`、`DX-Y.NYB`、`USD/CNH`、`USDCNH.FXCM`、`GC=F`、`@GC.1`、`GC00W`、`BTCUSDT`）全部归一化登记在 `reference.instrument_alias`，期货与对应现货基准通过 `reference.futures_product.spot_instrument_id` 强类型绑定，彻底清退 `source_codes.py` 硬编码整数区间字典。
 2. **Tier 1 黄金数据湖 3 张新品类表落地 + 3 张存量跨市场表 16 年标准 OHLC 补齐（`34 → 37` 表，严格 PIT 跨日历 `available_date` 门控）**：
    - 新增 **`crypto_bar_daily`**（严格限定 `BTCUSDT / ETHUSDT / SOLUSDT`，走 `Binance Vision` 免 Key 官方网关）、**`fut_global_bar_daily`**（`ES / NQ / YM / GC / SI / HG / CL / BZ`，走 `Yahoo Finance v8` 16 年连续主力）与 **`fut_cn_bar_daily`**（`IF / IH / IC / IM` + `AU / AG / CU / SC / RB / I`，走 `Tushare fut_daily + fut_mapping`）；
@@ -121,7 +121,7 @@ flowchart TB
 
 ### 2. Layer 1 主数据注册与 `source_codes.py` 硬编码退役规格（`G8A`）
 
-直接写入 [local-221](local-221.md) `G5A` 已一次性建好的 `reference.sqlite v3`（`instrument` 支持 10 类 `asset_class`，`futures_product.spot_instrument_id` 允许可空外键，`instrument_alias` 支持多源别名），**零 SQLite `user_version` 变更**：
+直接写入 `local-221` `G5A` 已一次性建好的 `reference.sqlite v3`（`instrument` 支持 10 类 `asset_class`，`futures_product.spot_instrument_id` 允许可空外键，`instrument_alias` 支持多源别名），**零 SQLite `user_version` 变更**：
 
 1. **清退 `source_codes.py` 硬编码整数 ID 映射**：
    - 删除 `COMMODITY_CODE_TO_INSTRUMENT_ID`（`5_000_001..`）、`VIX_CODE_TO_INSTRUMENT_ID`（`5_100_001`）、`FX_CODE_TO_INSTRUMENT_ID`（`4_000_001..`）等脱离 `reference.sqlite` 的魔法常量，以及旧 `#451` “全球参考展示-only” 阻断谓词；
@@ -247,6 +247,6 @@ flowchart TB
 ## Further Notes
 
 - **与上下游主线票据的精确衔接**：
-  1. **[local-221](local-221.md)（Phase G5）**：已在 `G5A` 的 `reference.sqlite v3` 一次性纳入 `'crypto'` 与 `'rate'` 等全部 10 类 `asset_class` 及可空 `futures_product.spot_instrument_id`，并在 `G5B-2 / G5D` 彻底取消 `mkt_cross_asset_bar_daily`，直接从现有本地 27 表零网络离线拆出 `fx_bar_daily`、`commodity_spot_bar_daily`、`idx_global_bar_daily`、`rate_cn_yield_daily`、`rate_us_yield_daily`（共 **34 表**），确保 `G8` 绝无二次拆表返工；
+  1. **`local-221`（Phase G5）**：已在 `G5A` 的 `reference.sqlite v3` 一次性纳入 `'crypto'` 与 `'rate'` 等全部 10 类 `asset_class` 及可空 `futures_product.spot_instrument_id`，并在 `G5B-2 / G5D` 彻底取消 `mkt_cross_asset_bar_daily`，直接从现有本地 27 表零网络离线拆出 `fx_bar_daily`、`commodity_spot_bar_daily`、`idx_global_bar_daily`、`rate_cn_yield_daily`、`rate_us_yield_daily`（共 **34 表**），确保 `G8` 绝无二次拆表返工；
   2. **本票 `local-224`（Phase G8）**：在 [local-222](local-222.md)（G6 摄取自愈）与 [local-223](local-223.md)（G7 `pyrate-limiter` + 单栈日志）之后落地，将 Tier 1 黄金湖扩充并补齐至 **37 张分品类纯 `instrument_id` 表**，同时交付 Tier 2 六组实时看板；
   3. **[local-204](local-204.md)（Stage S4）& [local-216](local-216.md)（Stage S5）**：`S4A` 的 `MacroRegimeEvaluator` 直接通过 `AlignedLakeReader` 消费 `rate_cn_yield_daily`、`rate_us_yield_daily`、`fx_bar_daily`（`DXY/USDCNH`）与 `idx_global_bar_daily`（`VIX`），`S4C` 再新增 `cb_bar_daily` 与 `rate_exchange_repo_daily` 收官 **39 张正交黄金 Parquet 表** 直达 `v0.1.0`。
