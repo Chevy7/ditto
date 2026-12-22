@@ -6,7 +6,7 @@
 - 负责人：未认领
 - 父票：无（Pre-`v0.1.0` 全量收口总纲 **Stage S5** 终局收官票，见 [总纲蓝图](../../plans/2026-12-17-ditto-v15-craft-and-sota-final-closure-roadmap.md)）
 - 权威规范：[全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [数据平台权威手册](../../../packages/data/docs/data-manual.md) · [PIT 安全契约](../../../.agents/skills/ditto-pit-safety/references/pit-contract.md)
-- 关联：`local-202`（已核销） · `local-203`（已核销） · `local-206`（并入 `B2`） · `local-217`（已核销） · `local-218`（已核销） · `local-219`（已核销） · `local-221`（Phase G5 34 表分品类三层正交解耦、`AlignedLakeReader` 双时钟与 64 单数 `STRICT` SQLite 表） · `local-222`（Phase G6 `C0–C3` 分级、`authority_tier`、`data_provenance` 与 `extract_strategy_ast_datasets` 单策略依赖解析） · [local-223](local-223.md)（Phase G7 可观测性纯化与受控开放 `scipy` 科学计算底座） · [local-224](local-224.md)（Phase G8 跨市场多品类 37 表与实时六组看板） · [local-204](local-204.md)（Stage S4 39 表多资产、`StrategyDecisionCore` 与 `PositionLot` 批次账） · [ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
+- 关联：`local-202`（已核销） · `local-203`（已核销） · `local-206`（并入 `B2`） · `local-217`（已核销） · `local-218`（已核销） · `local-219`（已核销） · `local-221`（Phase G5 34 表分品类三层正交解耦、`AlignedLakeReader` 双时钟与 64 单数 `STRICT` SQLite 表） · `local-222`（Phase G6 `C0–C3` 分级、`authority_tier`、`data_provenance` 与 `extract_strategy_ast_datasets` 单策略依赖解析） · `local-223`（已核销，Phase G7 可观测性纯化与受控开放 `scipy` 科学计算底座） · [local-224](local-224.md)（Phase G8 跨市场多品类 37 表与实时六组看板） · [local-204](local-204.md)（Stage S4 39 表多资产、`StrategyDecisionCore` 与 `PositionLot` 批次账） · [ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
 - Blocked by：[local-204](local-204.md)（前端 V15 17 路由底座 `local-202`/`203` 已全部核销就绪；待 `local-221 → local-222 → local-223 → local-224 → local-204` 依序收口后推进本票并签发 `v0.1.0` Tag）
 - 创建：2026-12-19 · 更新：2026-12-22
 - GitHub 同步：无
@@ -64,7 +64,7 @@ Ditto 严守“不连接券商自动下单”的本地优先个人全栈量化�
      - **应税基数铁律**：仅含该 FIFO 卖出批次持有期内获派的 **现金股利** + **送红股（`bonus_share_ratio`，按每股 `1.00` 元法定面值计入税基）**；股份发行溢价形成的 **资本公积转增（`transfer_share_ratio`）** 与 **场内公募 ETF 分红** 税基恒为 **`0`**；由 [local-204](local-204.md) `S4C` **可转债转股（`TRANSFER_IN`）** 生成的正股 `PositionLot` 按中登规定自**转股交割日**起算 `acquired_date`，且转股时初始 `cum_taxable_div_per_share = 0`（转股前债券付息不混入正股红利税基）；
    - **三账户交互差异**：`Paper` 自动跟跑在除权日自动落库 `CASH_DIVIDEND` / `STOCK_DISTRIBUTION`（含份额拆合 `SPLIT`/`MERGE`）并在卖出命中 `< 1 年` 应税批次时自动追加 `DIVIDEND_TAX_WITHHOLDING` 扣现；`Manual` 在 `/` 与 `/portfolio/accounts` 生成待确认入账/补税卡片供用户一键核对入账。
 2. **Portfolio Performance 式双收益指标（AIP-140 `0..1` 小数）与 7 项资金守恒硬断言**：
-   - 在 `/portfolio/accounts` 顶栏与 `/portfolio/review` 资金核对条并列输出 **`twr_rate`**（时间加权收益率，剔除外部出入金择时评价策略交易水平）与 **`mwr_xirr_rate`**（资金加权内部收益率，直接采用 [local-223](local-223.md) 显式授权给 `ditto_portfolio` 的 `scipy.optimize.brentq` 区间保底求根，避免手写牛顿法在多次大额申赎或极端负收益区间发散）；
+   - 在 `/portfolio/accounts` 顶栏与 `/portfolio/review` 资金核对条并列输出 **`twr_rate`**（时间加权收益率，剔除外部出入金择时评价策略交易水平）与 **`mwr_xirr_rate`**（资金加权内部收益率，直接采用 `local-223` 显式授权给 `ditto_portfolio` 的 `scipy.optimize.brentq` 区间保底求根，避免手写牛顿法在多次大额申赎或极端负收益区间发散）；
    - 全程以定点 `Decimal` 校验并闭合 **7 项净值守恒恒等式**（残差 `== Decimal("0.00")`）：
      $$\text{期末净值} = \text{期初净值} + \text{外部净入金} + \text{已实现价差损益} + \Delta\text{未实现浮盈亏} + \text{税前现金分红} - \text{红利税与预扣税} - \text{交易佣金与规费}$$
 3. **根治 `Paper` 策略回撤估值缩放偏差（闭合 `local-206` B2）**：

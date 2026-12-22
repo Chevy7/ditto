@@ -18,11 +18,10 @@ Ditto 运行于 `127.0.0.1` 单进程 ASGI（`Granian --workers 1`）+ 本地受
 | **Metric**<br>指标 | **SQLite 持久运行台账 + 内存有界状态快照 + 离线 P95 基准** | 跨重启留存波次水位/DQ/空洞/漂移，向 `/readyz`、`/api/v1/system/data-health`（`/system` 面板）与分级告警提供实时决策输入 | ❌ 无 Reader / 无消费端的 OpenTelemetry `MeterProvider` 内存计数器与热路径直方图采样 |
 | **Trace**<br>追踪 | **跨边界单层因果关联 ID**<br>（`request_id` / `run_id` / `provider_request_id`） | 串联 `Web UI ↔ FastAPI ↔ APScheduler/CLI ↔ Spawn 子进程 ↔ 上游数据源` 的跨边界日志与错误回执 | ❌ 在业务/存储函数上铺设无人消费的 `@traced` / `span()` 分布式 Span 树；<br>❌ 同一请求生成两个无关随机 UUID |
 
-### 1.1 存量 OpenTelemetry SDK 遗产处置路线
+### 1.1 存量 OpenTelemetry SDK 遗产处置状态（已于 `local-223` 彻底清退）
 
-1. **增量立即冻结**：新增或修改任何包代码时，**不再引入** `@traced`、`span()`、`Metrics.<name>` 调用，也不在各包 `observability/metrics.py` 中新增 `METRIC_DEFINITIONS`。
-2. **存量有序清退**：存量 `opentelemetry-api` / `opentelemetry-sdk` 依赖、无 Reader 的 `MeterProvider` 热路径埋点（如 `ORJSONResponse.render`、`DataCache`）、各包悬空 `METRIC_DEFINITIONS` 以及零业务调用的 `workstation_trace.py` / `workstation_metrics.py` 纳入专门清理票一次性退役；`ditto_kernel.tracing` 在清退完下游导入后同步收敛。
-3. **跨栈契约兼容**：清退内部 OTel SDK 期间及之后，HTTP 协议层声明的 `X-Request-ID`、`X-Trace-ID` 响应头与 `ErrorResponse` 中的 `request_id`、`trace_id` 字段**保持 100% 向后兼容**。
+1. **彻底清退与静态封口（已完成）**：`local-223`（`G7A` PR #109 `fe72a26e0` / `G7B` PR #110 `57f14e290`）已从 `pyproject.toml` 与 `uv.lock` 彻底卸载 `opentelemetry-api`、`opentelemetry-sdk`（及 `opentelemetry-semantic-conventions`），删除 `ditto_kernel.tracing`、`ditto_platform` OTel `tracing.py`/`testing.py`/`metrics/*`、7 个能力包 `observability/metrics.py`、`workstation_trace.py` / `workstation_metrics.py`、`backtest_metrics.py` 以及全仓热路径 `@traced`/`span()`/`Metrics.*` 调用；Ruff `TID251` 与 `tooling/quality/package_hygiene.py` AST 门禁永久阻止回潮。
+2. **跨栈契约兼容**：清退内部 OTel SDK 后，HTTP 协议层声明的 `X-Request-ID`、`X-Trace-ID` 响应头与 `ErrorResponse` 中的 `request_id`、`trace_id` 字段**保持 100% 向后兼容**（`trace_id = request_id`）；`ObservabilityConfig` 与 `ObservabilitySettings` 保留 `ConfigDict(extra="ignore")`，平滑忽略存量本地 `.env` 旧 `TRACING_*`/`METRICS_*` 键。
 
 ---
 
@@ -35,7 +34,7 @@ Ditto 运行于 `127.0.0.1` 单进程 ASGI（`Granian --workers 1`）+ 本地受
    ```python
    from ditto_platform.foundation import logger
    ```
-   禁止在业务模块新建 `logging.getLogger(__name__)`，也不跨过 `ditto_platform.foundation` 直接散写 `from loguru import logger`。
+   禁止在业务模块新建 `logging.getLogger(__name__)`，也不跨过 `ditto_platform.foundation` 直接散写 `from loguru import logger`（`tooling/quality/package_hygiene.py` AST 门禁强制执行；仅豁免 `ditto_platform.foundation.observability.logging` 桥接器、`ditto_platform.foundation._loguru_facade`、`ditto_data.sources.fred.client` 的 `httpx` URL 脱敏过滤器、`ditto_apps.scripts.bounded_output` 离线脚本包装器，以及受 Bridge #2 禁止依赖 `ditto_platform` 约束的 `ditto_backtest`）。
 3. **标准库 `logging` 强制桥接（`InterceptHandler`）**：`configure_logging()` 初始化时必须在标准库 `logging.root` 安装向 Loguru 转发的 `InterceptHandler`（保持调用栈深度 `depth` 穿透还原真实模块与行号），将 `apscheduler`、`granian`、`httpx` 等第三方库日志统一收口至同一结构化管道与轮转策略。
 
 ### 2.2 Loguru 调用语法与字段量纲契约
@@ -97,7 +96,7 @@ Ditto 运行于 `127.0.0.1` 单进程 ASGI（`Granian --workers 1`）+ 本地受
    - JSONL 模式统一落盘 `<log_dir>/ditto.jsonl` 与仅收 `ERROR+` 的 `<log_dir>/ditto_error.jsonl`（纯文本模式对应 `.log`）；默认启用单文件 `20 MiB` 轮转、保留最近 `5` 份并 `gz` 压缩，严格控制本机磁盘占用。
 4. **`BoundedSubprocessExecutor`（`spawn`）子进程日志闭环**：
    - `spawn` 子进程不继承父进程内存中的 Loguru Sink。所有在子进程池执行的作业入口（如 `execute_wave_in_subprocess`、工作台子进程回测）启动时必须显式初始化子进程日志配置，绑定父进程传入的关联上下文（`run_id`、触发源 `request_id`、`entrypoint="subprocess"`、`worker_pid`）。
-   - **单文件单写者纪律**：子进程不得与主进程无锁直写并轮转同一个 `ditto.jsonl`；子进程应写入按角色/进程隔离的轮转文件（如 `ditto_worker.jsonl` 配合 `enqueue=True` 或按 worker 隔离文件），或在作业完成回执中将结构化摘要返回主进程统一记账。
+   - **单文件单写者纪律**：子进程不得与主进程无锁直写并轮转同一个 `ditto.jsonl`；子进程通过 `configure_worker_logging`（`enqueue=True`、`watch=True`、`20 MiB × 5` `.gz`）写入隔离轮转文件（单 worker 波次写 `ditto_worker.jsonl`，多 worker 工作台回测按 PID 写 `ditto_worker_backtest_<pid>.jsonl`），并在作业完成回执中将结构化摘要返回主进程统一记账。
 
 ### 2.5 敏感信息与凭证脱敏硬红线
 

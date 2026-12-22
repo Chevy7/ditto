@@ -11,10 +11,10 @@
   - **已完成核销阶段**：Stage S1 `local-201`（PR #69）· 数据湖三批加固 `local-212..215` · Phase G1–G3 `local-217` / `local-218` / `local-219`（PR #83/#85/#86）· 前端 Stage S2 `local-202`（PR #90）· 前端 Stage S3 `local-203`（PR #91）
   - **后台全史基线（已完结核销）**：`local-220`（本机 `2010–2026` 16 年 27/27 全史回补已于 `2026-12-22` 圆满收官并随 `G5D` 离线切库核销）
   - **Phase G5（已完结核销）**：`local-221`（`G5A → G5B-1 → G5B-2 → G5C → G5D`，PR #97/#98/#99/#101/#103 全部合入并完成本机 16 年 27→34 表 + 三库 `v3`/`v2`/`v7` 零网络离线切库核销）
-  - **Phase G6（已完结核销）**：`local-222`（`G6A` PR #105 / `G6B` PR #106 / `G6C` PR #107 全部合入并完成本机 16 年 34 表 `calendar_hole_audit` 验真核销；当前唯一研发 Frontier 已移交 [local-223](../tasks/tickets/local-223.md)）
-  - **Phase G7**：[local-223](../tasks/tickets/local-223.md)（`G7A → G7B`，Loguru 单栈宽事件、`spawn` 子进程日志闭环、Webhook 脱敏加固、无出口 OpenTelemetry 骨架清退、卸载 `opentelemetry-*`/`xxhash`、`limits → pyrate-limiter`、`openpyxl+xlrd → python-calamine`、受控激活 `scipy`、可选 `duckdb` 研究组与 Ruff `ASYNC` 门禁 · **当前唯一研发 Frontier，无阻塞**）
-  - **Phase G8**：[local-224](../tasks/tickets/local-224.md)（`G8A → G8B → G8C`，34→37 表跨市场分品类历史扩充［`crypto_bar_daily` `BTC/ETH/SOL`、`fut_global_bar_daily`、`fut_cn_bar_daily` 及 `DXY/USDCNY`/金银现货/全球核心指数 16y OHLC 补齐］+ Tier 2 纯内存六组实时全球宏观/加密看板［`Binance + CNBC Batch + eltdx` 热备］· Blocked by `local-221`, `local-222`, `local-223`）
-  - **Stage S4**：[local-204](../tasks/tickets/local-204.md)（`S4A → S4B → S4C`，LEAN 五段式 `StrategyDecisionCore`、真联合资金池 Track 2 轧差回测、`cb_bar_daily` + `rate_exchange_repo_daily` 39 表、`PositionLot` 批次账与交割单 `idempotency_key` 指纹去重、`ditto_application.research` 门面，含 `local-150`/`155` · Blocked by `local-221`–`local-224`）
+  - **Phase G6（已完结核销）**：`local-222`（`G6A` PR #105 / `G6B` PR #106 / `G6C` PR #107 全部合入并完成本机 16 年 34 表 `calendar_hole_audit` 验真核销）
+  - **Phase G7（已完结核销）**：`local-223`（`G7A` PR #109 `fe72a26e0` / `G7B` PR #110 `57f14e290` 全部合入核销：Loguru 单栈宽事件、`spawn` 子进程日志闭环、Webhook 脱敏加固、OpenTelemetry 骨架彻底退役、卸载 `opentelemetry-*`/`xxhash`、`limits → pyrate-limiter`、`openpyxl+xlrd → python-calamine`、受控激活 `scipy`、可选 `duckdb` 研究组与 Ruff `ASYNC`/`TID251` + AST 门禁；当前唯一研发 Frontier 已移交 [local-224](../tasks/tickets/local-224.md)）
+  - **Phase G8**：[local-224](../tasks/tickets/local-224.md)（`G8A → G8B → G8C`，34→37 表跨市场分品类历史扩充［`crypto_bar_daily` `BTC/ETH/SOL`、`fut_global_bar_daily`、`fut_cn_bar_daily` 及 `DXY/USDCNY`/金银现货/全球核心指数 16y OHLC 补齐］+ Tier 2 纯内存六组实时全球宏观/加密看板［`Binance + CNBC Batch + eltdx` 热备］· **当前唯一研发 Frontier，无阻塞**）
+  - **Stage S4**：[local-204](../tasks/tickets/local-204.md)（`S4A → S4B → S4C`，LEAN 五段式 `StrategyDecisionCore`、真联合资金池 Track 2 轧差回测、`cb_bar_daily` + `rate_exchange_repo_daily` 39 表、`PositionLot` 批次账与交割单 `idempotency_key` 指纹去重、`ditto_application.research` 门面，含 `local-150`/`155` · Blocked by `local-224`）
   - **Stage S5**：[local-216](../tasks/tickets/local-216.md)（`S5A → S5B → S5C`，AST 同源分层数据可信度胶囊、`财税〔2015〕101号` FIFO 红利税、TWR+XIRR 双收益与 7 项资金守恒、`09:20` 竞价与隔夜增量复核、整手诊断与代际重算 Diff，含 `local-206` `B2` · Blocked by `local-204`）
 
 ---
