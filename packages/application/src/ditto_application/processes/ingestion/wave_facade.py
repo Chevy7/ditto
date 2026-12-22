@@ -7,6 +7,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from ditto_data.ingestion.bootstrap_lock import is_bootstrap_lock_active
 from ditto_data.ingestion.schema_migration import (
     LakeSchemaMigrationError,
     LakeSchemaMigrationLockError,
@@ -45,6 +46,7 @@ __all__ = [
     "get_prior_day_lookback_days",
     "get_wave_label",
     "get_weekly_schedule_hour",
+    "is_bootstrap_lock_active_for_state_root",
     "is_wave1_failure_blocking_wave2",
 ]
 
@@ -188,6 +190,11 @@ def is_wave1_failure_blocking_wave2(
 ) -> bool:
     """Return whether wave1 failures block wave2 execution."""
     return wave1_failure_blocks_wave2(failed_datasets or ())
+
+
+def is_bootstrap_lock_active_for_state_root(state_root: Path) -> bool:
+    """Return True if an active ``.bootstrap.lock`` is held under ``state_root``."""
+    return is_bootstrap_lock_active(state_root)
 
 
 _PROBE_CONFORMANCE_CHECK: type[WaveCatchupProbePort] = WaveCatchupProbe

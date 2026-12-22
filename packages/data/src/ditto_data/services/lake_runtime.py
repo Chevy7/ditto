@@ -132,6 +132,12 @@ from ditto_data.sources.tushare.proxy_probe import (
     TushareProxyProbe,
     is_permission_denied_error,
 )
+from ditto_data.sources.tushare.utils.aimd_limiter import (
+    TushareTransportTelemetrySnapshot,
+    get_tushare_transport_telemetry,
+    register_circuit_open_listener,
+    tushare_criticality_tier,
+)
 
 _SHANGHAI_TZ: Final = ZoneInfo("Asia/Shanghai")
 _WEEKDAY_SATURDAY: Final[int] = 5
@@ -144,8 +150,10 @@ def _today() -> date:
 
 __all__ = [
     "AUXILIARY_PERMISSION_DATASETS",
+    "CANONICAL_BOOTSTRAP_DATASETS",
     "LakeBootstrapFetchers",
     "LakeRuntimeBundle",
+    "TushareTransportTelemetrySnapshot",
     "WaveFetchBatch",
     "build_equity_adj_refetcher_for_settings",
     "build_etf_adj_refetcher_for_settings",
@@ -158,8 +166,10 @@ __all__ = [
     "build_lake_weekly_handlers",
     "build_weekly_dividend_reconciler",
     "build_weekly_dual_source_auditor",
+    "get_upstream_transport_telemetry",
     "refresh_instrument_master_and_aliases",
     "refresh_trading_calendar",
+    "register_upstream_circuit_open_listener",
     "run_readonly_proxy_probe",
     "shared_tushare_wave_client",
     "sync_bse_code_aliases",
@@ -293,6 +303,18 @@ _wave_shared_tushare_client: ContextVar[TushareClient | None] = ContextVar(
 )
 
 
+def register_upstream_circuit_open_listener(
+    listener: Callable[[str], None],
+) -> None:
+    """Register callback notified when the shared upstream circuit breaker opens."""
+    register_circuit_open_listener(listener)
+
+
+def get_upstream_transport_telemetry() -> TushareTransportTelemetrySnapshot:
+    """Return live process-wide AIMD concurrency and circuit breaker telemetry."""
+    return get_tushare_transport_telemetry()
+
+
 def _make_tushare_client(ts_settings: DataSourceSettings) -> TushareClient:
     """Create a TushareClient sharing the process-wide rate limiter when supported."""
     params = inspect.signature(TushareClient).parameters
@@ -364,6 +386,13 @@ def _field_omission_context(
     return observe_tushare_field_omissions(_on_omitted)
 
 
+def _dataset_tier_context(dataset_key: str) -> AbstractContextManager[None]:
+    spec = LAKE_DATASET_SPECS.get(dataset_key)
+    if spec is None:
+        return nullcontext()
+    return tushare_criticality_tier(spec.criticality_tier)
+
+
 def _run_tushare_wave_batch(
     *,
     ts_settings: DataSourceSettings,
@@ -376,6 +405,7 @@ def _run_tushare_wave_batch(
 ) -> WaveFetchBatch:
     try:
         with (
+            _dataset_tier_context(dataset_key),
             _field_omission_context(
                 catalog_store, dataset_key=dataset_key, trade_date=trade_date
             ),
@@ -1756,6 +1786,7 @@ class LakeBootstrapFetchers:
     yearly_dataset_fetcher: Callable[[str, int], pl.DataFrame]
     dataset_keys: tuple[str, ...]
     alias_syncer: Callable[[], int] | None = None
+    quarterly_dataset_fetcher: Callable[[str, int, int], pl.DataFrame] | None = None
 
 
 _COMPACT_DATE_LEN = 8
@@ -2357,6 +2388,12 @@ _DEFAULT_BOOTSTRAP_DATASETS: tuple[str, ...] = (
     "commodity_spot_bar_daily",
 )
 
+CANONICAL_BOOTSTRAP_DATASETS: tuple[str, ...] = (
+    *_DEFAULT_BOOTSTRAP_DATASETS,
+    "macro_us_indicator_vintages",
+    "rate_us_yield_daily",
+)
+
 
 def _fetch_fred_bootstrap_range(
     source_settings: DataSourceSettings,
@@ -2579,9 +2616,10 @@ def _fetch_ttm_bootstrap(
                 continue
         unfetched_years.append(year)
     if reloaded_years or unfetched_years:
-        with TushareClient(
-            settings=source_settings, token=source_settings.tushare_token
-        ) as client:
+        with (
+            _dataset_tier_context("fin_metric_vintages"),
+            _borrow_tushare_client(source_settings) as client,
+        ):
             for year in reloaded_years:
                 fina_y = fetch_equity_fina_indicator_year(
                     client=client,
@@ -2703,6 +2741,7 @@ def _build_bootstrap_dispatch(
         dataset_key: str = "bootstrap",
     ) -> pl.DataFrame:
         with (
+            _dataset_tier_context(dataset_key),
             _field_omission_context(catalog_store, dataset_key=dataset_key),
             _borrow_tushare_client(source_settings) as client,
         ):
@@ -3023,6 +3062,53 @@ def _build_bootstrap_dispatch(
     }
 
 
+def _make_quarterly_bootstrap_fetcher(
+    *,
+    reference_store: ReferenceStore,
+    catalog_store: LakeCatalogStore,
+    source_settings: DataSourceSettings,
+    lake_reader: LakePartitionReader | None,
+    fallback_yearly: Callable[[str, int], pl.DataFrame],
+) -> Callable[[str, int, int], pl.DataFrame]:
+    def _fetch_quarter(dataset_key: str, year: int, quarter: int) -> pl.DataFrame:
+        start_month = (quarter - 1) * 3 + 1
+        end_month = quarter * 3
+        q_days = [
+            d
+            for d in _open_days_for_bootstrap_year(
+                reference_store, year, dataset_key=dataset_key
+            )
+            if start_month <= d.month <= end_month
+        ]
+        if not q_days:
+            return empty_lake_frame(dataset_key)
+        resolved_reader = _resolve_bootstrap_lake_reader(catalog_store, lake_reader)
+        with (
+            _dataset_tier_context(dataset_key),
+            _field_omission_context(catalog_store, dataset_key=dataset_key),
+            _borrow_tushare_client(source_settings) as client,
+        ):
+            if dataset_key == "eq_bar_daily":
+                return fetch_equity_daily_dates(
+                    client=client,
+                    reference_store=reference_store,
+                    catalog_store=catalog_store,
+                    trade_dates=q_days,
+                    lake_reader=resolved_reader,
+                )
+            if dataset_key == "etf_bar_daily":
+                return fetch_etf_bar_daily_dates(
+                    client=client,
+                    reference_store=reference_store,
+                    catalog_store=catalog_store,
+                    trade_dates=q_days,
+                    lake_reader=resolved_reader,
+                )
+        return fallback_yearly(dataset_key, year)
+
+    return _fetch_quarter
+
+
 def build_lake_bootstrap_fetchers(
     *,
     reference_store: ReferenceStore,
@@ -3040,9 +3126,10 @@ def build_lake_bootstrap_fetchers(
         raise ValueError(msg)
 
     def _fetch_calendar() -> list[tuple[date, bool]]:
-        with TushareClient(
-            settings=source_settings, token=source_settings.tushare_token
-        ) as client:
+        with (
+            tushare_criticality_tier("C0"),
+            _borrow_tushare_client(source_settings) as client,
+        ):
             df = client.query(
                 "trade_cal",
                 "cal_date,is_open",
@@ -3078,12 +3165,24 @@ def build_lake_bootstrap_fetchers(
 
     def _fetch_dataset(dataset_key: str, year: int) -> pl.DataFrame:
         fetcher = dispatch.get(dataset_key)
-        return fetcher(year) if fetcher is not None else pl.DataFrame()
+        if fetcher is None:
+            return pl.DataFrame()
+        with _dataset_tier_context(dataset_key):
+            return fetcher(year)
+
+    quarterly_fetcher = _make_quarterly_bootstrap_fetcher(
+        reference_store=reference_store,
+        catalog_store=catalog_store,
+        source_settings=source_settings,
+        lake_reader=lake_reader,
+        fallback_yearly=_fetch_dataset,
+    )
 
     def _sync_aliases() -> int:
-        with TushareClient(
-            settings=source_settings, token=source_settings.tushare_token
-        ) as client:
+        with (
+            tushare_criticality_tier("C0"),
+            _borrow_tushare_client(source_settings) as client,
+        ):
             return sync_bse_code_aliases(reference_store=reference_store, client=client)
 
     return LakeBootstrapFetchers(
@@ -3094,6 +3193,7 @@ def build_lake_bootstrap_fetchers(
         yearly_dataset_fetcher=_fetch_dataset,
         dataset_keys=tuple(selected_keys),
         alias_syncer=_sync_aliases,
+        quarterly_dataset_fetcher=quarterly_fetcher,
     )
 
 

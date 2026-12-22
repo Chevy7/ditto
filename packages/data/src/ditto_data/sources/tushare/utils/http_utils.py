@@ -17,6 +17,7 @@ from ditto_data.sources.base import (
 _RATE_LIMIT_MSG_MARKERS = (
     "每分钟最多访问",
     "每天最多访问",
+    "daily quota",
     "请求速度过快",
     "请不要超过10个线程",
     "ip超限",

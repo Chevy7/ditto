@@ -13,6 +13,10 @@ from ditto_data.ingestion.bootstrap import (
     BootstrapSources,
     DataLakeBootstrap,
 )
+from ditto_data.ingestion.bootstrap_lock import (
+    BootstrapLockBusyError,
+    acquire_bootstrap_lock,
+)
 from ditto_data.ingestion.doctor import DataLakeDoctor
 from ditto_data.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
@@ -277,7 +281,7 @@ def run_cli_bootstrap(
     end_year: int,
     credentials: LakeCliCredentials | None = None,
     workstation_sqlite_path: Path | None = None,
-    trading_sqlite_path: Path | None = None,
+    continue_on_error: bool = True,
 ) -> tuple[Path, BootstrapReport]:
     """Execute real resumable Data Layer v2 bootstrap via Application layer."""
     if end_year < start_year:
@@ -299,7 +303,7 @@ def run_cli_bootstrap(
         lake_root=bundle.lake_root,
         reference_db_path=bundle.reference_store.db_path,
         catalog_db_path=bundle.catalog_store.db_path,
-        workstation_sqlite_path=workstation_sqlite_path or trading_sqlite_path,
+        workstation_sqlite_path=workstation_sqlite_path,
     )
     doctor = DataLakeDoctor(
         lake_reader=bundle.partition_reader,
@@ -330,10 +334,25 @@ def run_cli_bootstrap(
             yearly_dataset_fetcher=fetchers.yearly_dataset_fetcher,
             dataset_keys=fetchers.dataset_keys,
             alias_syncer=fetchers.alias_syncer,
+            quarterly_dataset_fetcher=fetchers.quarterly_dataset_fetcher,
         ),
     )
-    with shared_tushare_wave_client(source_settings):
-        report = bootstrap.run(start_year=start_year, end_year=end_year)
+    try:
+        with (
+            acquire_bootstrap_lock(
+                bundle.state_root,
+                kind="cli_bootstrap",
+                fetch_lanes=source_settings.fetch_lanes,
+            ),
+            shared_tushare_wave_client(source_settings),
+        ):
+            report = bootstrap.run(
+                start_year=start_year,
+                end_year=end_year,
+                continue_on_error=continue_on_error,
+            )
+    except BootstrapLockBusyError as exc:
+        raise AppProcessError(str(exc)) from exc
     return bundle.reference_store.db_path, report
 
 

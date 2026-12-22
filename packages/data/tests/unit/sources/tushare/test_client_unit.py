@@ -109,7 +109,7 @@ def test_disconnected_page_exhaustion_rejects_partial_result(respx_mock, fake_ti
             "fina_indicator", "ts_code", ts_code="600519.SH"
         )
     assert failure.value.details["failure_code"] == "NETWORK_ERROR"
-    assert offsets == [0, 100, 100, 100]
+    assert offsets == [0, 100, 100, 100, 100, 100]
 
 
 @pytest.mark.parametrize(
@@ -117,13 +117,13 @@ def test_disconnected_page_exhaustion_rejects_partial_result(respx_mock, fake_ti
     ["您请求速度过快", "请不要超过10个线程"],
 )
 def test_transient_rate_limit_retries_with_backoff(respx_mock, fake_time, message):
-    """local-214 D2.3: transient minute/thread rate limits retry (5s, 15s, 30s)."""
+    """local-222 G6A: default C1 tier retries transient rate limits 5 attempts."""
     route = respx_mock.post("http://api.tushare.pro").respond(
         200, json={"code": 50101, "msg": message, "data": None}
     )
     with pytest.raises(SourceRateLimitError, match=message):
         TushareClient(settings=_settings()).query("fund_nav", "ts_code")
-    assert route.call_count == 4
+    assert route.call_count == 5
 
 
 @pytest.mark.parametrize(

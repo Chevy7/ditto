@@ -99,6 +99,13 @@ DEFAULT_ALERT_PREFERENCES: Final[dict[str, AlertPreferenceInput]] = {
         email_enabled=True,
         cooldown_minutes=60,
     ),
+    "ops_upstream_circuit_open": AlertPreferenceInput(
+        rule_key="ops_upstream_circuit_open",
+        enabled=True,
+        macos_enabled=True,
+        email_enabled=True,
+        cooldown_minutes=30,
+    ),
     "decision_wave2_signals_ready": AlertPreferenceInput(
         rule_key="decision_wave2_signals_ready",
         enabled=True,

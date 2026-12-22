@@ -19,6 +19,7 @@ type AlertRuleKey = Literal[
     "ops_backup_failure",
     "ops_disk_low_circuit_breaker",
     "ops_intraday_quotes_unavailable",
+    "ops_upstream_circuit_open",
     "decision_wave2_signals_ready",
     "decision_preopen_auction_anomaly",
     "decision_intraday_1r_stop_breach",
@@ -114,6 +115,17 @@ ALERT_RULE_SPECS: Final[tuple[AlertRuleSpec, ...]] = (
         description=(
             "eltdx 与腾讯兜底都取不到实时报价, 盘中止损/自选突破/盘前竞价检查失明时"
             "双通道告警。"
+        ),
+    ),
+    _spec(
+        "ops_upstream_circuit_open",
+        tier="P0",
+        dedup_mode="cooldown",
+        level=NotificationLevel.ERROR,
+        label="上游数据源熔断器开启",
+        description=(
+            "Tushare 上游在 60 秒滑窗内瞬态失败率 >= 60% 触发三态熔断 OPEN 或 "
+            "HALF_OPEN 探测失败重开时触发双通道告警。"
         ),
     ),
     # P1 Decision/Risk (default macOS only, optional email, once-per-day dedup)

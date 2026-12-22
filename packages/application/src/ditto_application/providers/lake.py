@@ -10,6 +10,7 @@ from dishka import Provider, Scope, provide
 from ditto_analysis.workspace import ResearchWorkspaceStorePort
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings, DataStoreSettings
+from ditto_data.ingestion.bootstrap import BootstrapSources, DataLakeBootstrap
 from ditto_data.ingestion.doctor import DataLakeDoctor
 from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
 from ditto_data.ingestion.signal_gate import (
@@ -26,12 +27,14 @@ from ditto_data.lake.contracts import get_lake_field_contract
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.quality.lake_dq_gate import LakeDQGateService
 from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.lake_market import LakeMarketReader
 from ditto_data.services.lake_runtime import (
     WaveFetchBatch,
     build_equity_adj_refetcher_for_settings,
     build_etf_adj_refetcher_for_settings,
+    build_lake_bootstrap_fetchers,
     build_lake_monthly_handlers,
     build_lake_wave3_handlers,
     build_lake_wave4_handlers,
@@ -41,6 +44,7 @@ from ditto_data.services.lake_runtime import (
     build_weekly_dual_source_auditor,
     refresh_instrument_master_and_aliases,
     refresh_trading_calendar,
+    register_upstream_circuit_open_listener,
     shared_tushare_wave_client,
 )
 from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
@@ -115,6 +119,7 @@ from ditto_application.processes.execution.wave2_signal_automation import (
     default_wave2_kill_switch_policy,
 )
 from ditto_application.processes.ingestion.system_actions import (
+    BootstrapExecutionConfig,
     SystemOperatorActions,
 )
 from ditto_application.processes.ingestion.wave_facade import WaveSchedulerFacade
@@ -337,11 +342,17 @@ class AppLakeProvider(Provider):
         alert_transport: AlertChannelTransport,
     ) -> TieredAlertService:
         """Provide the Q11 macOS + email dual-channel tiered alert engine."""
-        return TieredAlertService(
+        service = TieredAlertService(
             catalog_store=catalog_store,
             preferences_store=alert_preferences_store,
             transport=alert_transport,
         )
+
+        def _on_circuit_open(reason: str) -> None:
+            service.notify_upstream_circuit_open(provider="tushare", reason=reason)
+
+        register_upstream_circuit_open_listener(_on_circuit_open)
+        return service
 
     @provide
     def optional_tiered_alert_service(
@@ -657,19 +668,78 @@ class AppLakeProvider(Provider):
         return WaveSchedulerFacade(scheduler)
 
     @provide
+    def bootstrap_execution_config(
+        self,
+        doctor: DataLakeDoctor,
+        reference_store: ReferenceStore,
+        catalog_store: LakeCatalogStore,
+        writer: LakePartitionWriter,
+        lake_reader: LakePartitionReader,
+        wave_sources: WaveSchedulerSources,
+        data_store_settings: DataStoreSettings,
+    ) -> BootstrapExecutionConfig:
+        """Provide unified ``DataLakeBootstrap`` execution config for Web `/system`."""
+
+        def _make_bootstrap(
+            start_date: date,
+            end_date: date,
+            target_datasets: tuple[str, ...],
+        ) -> DataLakeBootstrap:
+            fetchers = build_lake_bootstrap_fetchers(
+                reference_store=reference_store,
+                catalog_store=catalog_store,
+                cn_bond_provider=wave_sources.cn_bond_provider,
+                source_settings=wave_sources.source_settings,
+                year_range=(start_date.year, end_date.year),
+                dataset_keys=target_datasets,
+                lake_reader=lake_reader,
+            )
+            return DataLakeBootstrap(
+                reference_store=reference_store,
+                catalog_store=catalog_store,
+                lake_writer=writer,
+                doctor=doctor,
+                dq_gate=LakeDQGateService(
+                    catalog_store=catalog_store,
+                    refetch_instrument=build_equity_adj_refetcher_for_settings(
+                        wave_sources.source_settings
+                    ),
+                ),
+                sources=BootstrapSources(
+                    calendar_fetcher=fetchers.calendar_fetcher,
+                    instrument_fetcher=fetchers.instrument_fetcher,
+                    yearly_dataset_fetcher=fetchers.yearly_dataset_fetcher,
+                    dataset_keys=fetchers.dataset_keys,
+                    alias_syncer=fetchers.alias_syncer,
+                    quarterly_dataset_fetcher=fetchers.quarterly_dataset_fetcher,
+                ),
+            )
+
+        return BootstrapExecutionConfig(
+            bootstrap_factory=_make_bootstrap,
+            state_root=data_store_settings.resolved_state_root,
+            bootstrap_context_factory=lambda: shared_tushare_wave_client(
+                wave_sources.source_settings
+            ),
+            fetch_lanes=wave_sources.source_settings.fetch_lanes,
+        )
+
+    @provide
     def system_v2_operator_actions(
         self,
         scheduler: DataLakeWaveScheduler,
         doctor: DataLakeDoctor,
         backup: WorkstationBackupService,
         fallback_guard: FuyaoEmergencyFallbackGuard,
+        bootstrap_config: BootstrapExecutionConfig,
     ) -> SystemOperatorActions:
-        """Provide operator action facade for System v2 HTTP endpoints."""
+        """Provide operator action facade wired to unified ``DataLakeBootstrap``."""
         return SystemOperatorActions(
             wave_scheduler=scheduler,
             doctor=doctor,
             backup_service=backup,
             fallback_guard=fallback_guard,
+            bootstrap_config=bootstrap_config,
         )
 
     @provide
