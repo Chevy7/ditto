@@ -645,7 +645,6 @@ def _seed_legacy_lake(state_root: Path) -> tuple[dict[str, str], dict[str, int]]
             dataset_key="equity_daily",
             trade_date=d1,
             instrument_id=1,
-            ts_code="600519.SH",
             severity="L3_DEGRADE_WITH_BADGE",
             rule_code="TEST_RULE",
             reason="legacy test anomaly",
@@ -781,15 +780,15 @@ def test_full_26_to_27_migration_conserves_data_and_passes_doctor(
         wm_keys = {
             row[0]
             for row in conn.execute(
-                "SELECT dataset_key FROM dataset_watermarks"
+                "SELECT dataset_key FROM dataset_watermark"
             ).fetchall()
         }
         assert wm_keys == set(LAKE_DATASET_SPECS)
         for tbl in (
-            "lake_generations",
-            "dataset_watermarks",
-            "ingestion_runs",
-            "dq_anomalies",
+            "lake_generation",
+            "dataset_watermark",
+            "ingestion_run",
+            "dq_anomaly",
             "historical_drift_log",
         ):
             keys = {
@@ -864,7 +863,7 @@ def test_stage3_io_failure_rolls_back_100_percent(
         wm_keys = {
             row[0]
             for row in conn.execute(
-                "SELECT dataset_key FROM dataset_watermarks"
+                "SELECT dataset_key FROM dataset_watermark"
             ).fetchall()
         }
         assert "equity_daily" in wm_keys
@@ -954,7 +953,7 @@ def test_single_side_pledge_margin_does_not_fabricate_empty_target_watermark(
         wm_keys = {
             row[0]
             for row in conn.execute(
-                "SELECT dataset_key FROM dataset_watermarks"
+                "SELECT dataset_key FROM dataset_watermark"
             ).fetchall()
         }
         assert "eq_margin_daily" in wm_keys
@@ -979,7 +978,7 @@ def test_wal_rollback_preserves_uncheckpointed_writes_with_open_reader(
     try:
         reader_conn.execute("PRAGMA journal_mode=WAL")
         reader_conn.execute("BEGIN")
-        reader_conn.execute("SELECT COUNT(*) FROM dataset_watermarks").fetchall()
+        reader_conn.execute("SELECT COUNT(*) FROM dataset_watermark").fetchall()
 
         LakeCatalogStore(tmp_path).record_ingestion_run(
             IngestionRunInput(
@@ -1009,7 +1008,7 @@ def test_wal_rollback_preserves_uncheckpointed_writes_with_open_reader(
     verify = sqlite3.connect(catalog_db)
     try:
         probe = verify.execute(
-            "SELECT COUNT(*) FROM ingestion_runs WHERE source = 'wal_probe'"
+            "SELECT COUNT(*) FROM ingestion_run WHERE source = 'wal_probe'"
         ).fetchone()
         assert probe is not None
         assert probe[0] == 1

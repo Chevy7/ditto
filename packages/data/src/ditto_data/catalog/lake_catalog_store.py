@@ -49,10 +49,10 @@ __all__ = [
 ]
 
 CATALOG_TABLE_NAMES: Final[tuple[str, ...]] = (
-    "lake_generations",
-    "dataset_watermarks",
-    "ingestion_runs",
-    "dq_anomalies",
+    "lake_generation",
+    "dataset_watermark",
+    "ingestion_run",
+    "dq_anomaly",
     "historical_drift_log",
     "alert_dispatch_log",
 )
@@ -78,7 +78,7 @@ _DELIVERED_ALERT_STATUSES: Final[tuple[str, ...]] = (
 
 @dataclass(frozen=True, slots=True)
 class LakeGenerationRow:
-    """Committed generation entry in ``lake_generations``."""
+    """Committed generation entry in ``lake_generation``."""
 
     lake_generation_id: int
     dataset_key: str
@@ -91,7 +91,7 @@ class LakeGenerationRow:
 
 @dataclass(frozen=True, slots=True)
 class DatasetWatermarkRow:
-    """Authoritative dataset freshness watermark in ``dataset_watermarks``."""
+    """Authoritative dataset freshness watermark in ``dataset_watermark``."""
 
     dataset_key: str
     wave: str
@@ -107,7 +107,7 @@ class DatasetWatermarkRow:
 
 @dataclass(frozen=True, slots=True)
 class IngestionRunRow:
-    """Single wave/dataset execution log entry in ``ingestion_runs``."""
+    """Single wave/dataset execution log entry in ``ingestion_run``."""
 
     run_id: str
     wave: str
@@ -125,13 +125,12 @@ class IngestionRunRow:
 
 @dataclass(frozen=True, slots=True)
 class DQAnomalyRow:
-    """Quarantined or degraded data-quality finding in ``dq_anomalies``."""
+    """Quarantined or degraded data-quality finding in ``dq_anomaly``."""
 
     anomaly_id: int
     dataset_key: str
     trade_date: date | None
     instrument_id: int | None
-    ts_code: str | None
     severity: DQSeverity
     rule_code: str
     reason: str
@@ -207,7 +206,6 @@ class DQAnomalyInput:
     reason: str
     trade_date: date | None = None
     instrument_id: int | None = None
-    ts_code: str | None = None
     disposition: DQDisposition = "quarantined"
 
 
@@ -264,6 +262,11 @@ def lake_catalog_migrations() -> tuple[SQLiteMigration, ...]:
             name="initial_lake_catalog_v1",
             sql=_load_catalog_sql("catalog_schema.sql"),
         ),
+        SQLiteMigration(
+            version=2,
+            name="singular_strict_lake_catalog_v2",
+            sql=_load_catalog_sql("catalog_v2_schema.sql"),
+        ),
     )
 
 
@@ -286,8 +289,8 @@ class LakeCatalogStore:
     """
     Focused rebuildable store for ``<state_root>/catalog/lake_catalog.sqlite``.
 
-    Owns ``lake_generations``, ``dataset_watermarks``, ``ingestion_runs``,
-    ``dq_anomalies``, ``historical_drift_log``, ``alert_dispatch_log``, and
+    Owns ``lake_generation``, ``dataset_watermark``, ``ingestion_run``,
+    ``dq_anomaly``, ``historical_drift_log``, ``alert_dispatch_log``, and
     the resumable ``bootstrap_v2_checkpoint.json`` marker.
     """
 
@@ -382,7 +385,7 @@ class LakeCatalogStore:
         with self._connect() as conn, conn:
             cursor = conn.execute(
                 """
-                INSERT INTO lake_generations (
+                INSERT INTO lake_generation (
                     dataset_key, partition_key, row_count,
                     checksum_sha256, source, committed_at
                 ) VALUES (?, ?, ?, ?, ?, ?)
@@ -400,7 +403,7 @@ class LakeCatalogStore:
             existing_wm = conn.execute(
                 """
                 SELECT latest_business_date
-                FROM dataset_watermarks
+                FROM dataset_watermark
                 WHERE dataset_key = ?
                 """,
                 (record.dataset_key,),
@@ -434,10 +437,10 @@ class LakeCatalogStore:
             total_rows_row = conn.execute(
                 """
                 SELECT COALESCE(SUM(g.row_count), 0) AS total_rows
-                FROM lake_generations AS g
+                FROM lake_generation AS g
                 INNER JOIN (
                     SELECT partition_key, MAX(lake_generation_id) AS max_gen
-                    FROM lake_generations
+                    FROM lake_generation
                     WHERE dataset_key = ?
                     GROUP BY partition_key
                 ) AS latest
@@ -455,7 +458,7 @@ class LakeCatalogStore:
 
             conn.execute(
                 """
-                INSERT INTO dataset_watermarks (
+                INSERT INTO dataset_watermark (
                     dataset_key, wave, latest_business_date, row_count,
                     lake_generation_id, status, source, degraded_reason,
                     optional_skip, updated_at
@@ -513,7 +516,7 @@ class LakeCatalogStore:
                 )
                 conn.execute(
                     """
-                    INSERT INTO ingestion_runs (
+                    INSERT INTO ingestion_run (
                         run_id, wave, dataset_key, target_date, status, source,
                         rows_fetched, rows_written, duration_ms, error_message,
                         started_at, finished_at
@@ -558,7 +561,7 @@ class LakeCatalogStore:
         with self._connect() as conn, conn:
             conn.execute(
                 """
-                INSERT INTO ingestion_runs (
+                INSERT INTO ingestion_run (
                     run_id, wave, dataset_key, target_date, status, source,
                     rows_fetched, rows_written, duration_ms, error_message,
                     started_at, finished_at
@@ -591,7 +594,7 @@ class LakeCatalogStore:
                     """
                     SELECT latest_business_date, row_count,
                            lake_generation_id, optional_skip
-                    FROM dataset_watermarks
+                    FROM dataset_watermark
                     WHERE dataset_key = ?
                     """,
                     (record.dataset_key,),
@@ -606,7 +609,7 @@ class LakeCatalogStore:
                 )
                 conn.execute(
                     """
-                    INSERT INTO dataset_watermarks (
+                    INSERT INTO dataset_watermark (
                         dataset_key, wave, latest_business_date, row_count,
                         lake_generation_id, status, source, degraded_reason,
                         optional_skip, updated_at
@@ -645,7 +648,7 @@ class LakeCatalogStore:
             row = conn.execute(
                 """
                 SELECT COALESCE(MAX(lake_generation_id), 0) AS max_gen
-                FROM lake_generations
+                FROM lake_generation
                 WHERE (? IS NULL OR dataset_key = ?)
                   AND (? IS NULL OR partition_key = ?)
                 """,
@@ -664,7 +667,7 @@ class LakeCatalogStore:
                 """
                 SELECT lake_generation_id, dataset_key, partition_key,
                        row_count, checksum_sha256, source, committed_at
-                FROM lake_generations
+                FROM lake_generation
                 WHERE dataset_key = ? AND partition_key = ?
                 ORDER BY lake_generation_id DESC
                 LIMIT 1
@@ -689,7 +692,7 @@ class LakeCatalogStore:
             rows = conn.execute(
                 """
                 SELECT partition_key, MAX(lake_generation_id) AS max_gen
-                FROM lake_generations
+                FROM lake_generation
                 WHERE dataset_key = ?
                 GROUP BY partition_key
                 """,
@@ -703,10 +706,10 @@ class LakeCatalogStore:
             rows = conn.execute(
                 """
                 SELECT g.partition_key, g.checksum_sha256
-                FROM lake_generations AS g
+                FROM lake_generation AS g
                 INNER JOIN (
                     SELECT partition_key, MAX(lake_generation_id) AS max_gen
-                    FROM lake_generations
+                    FROM lake_generation
                     WHERE dataset_key = ?
                     GROUP BY partition_key
                 ) AS latest
@@ -758,7 +761,7 @@ class LakeCatalogStore:
         """Read one dataset watermark row."""
         with self._connect(readonly=True) as conn:
             row = conn.execute(
-                "SELECT * FROM dataset_watermarks WHERE dataset_key = ?",
+                "SELECT * FROM dataset_watermark WHERE dataset_key = ?",
                 (dataset_key,),
             ).fetchone()
         if row is None:
@@ -769,7 +772,7 @@ class LakeCatalogStore:
         """Return all dataset watermarks ordered by wave and dataset key."""
         with self._connect(readonly=True) as conn:
             rows = conn.execute(
-                "SELECT * FROM dataset_watermarks ORDER BY wave ASC, dataset_key ASC"
+                "SELECT * FROM dataset_watermark ORDER BY wave ASC, dataset_key ASC"
             ).fetchall()
         return [self._row_to_watermark(row) for row in rows]
 
@@ -813,7 +816,7 @@ class LakeCatalogStore:
         with self._connect(readonly=True) as conn:
             rows = conn.execute(
                 """
-                SELECT * FROM ingestion_runs
+                SELECT * FROM ingestion_run
                 WHERE (? IS NULL OR wave = ?)
                   AND (? IS NULL OR dataset_key = ?)
                 ORDER BY started_at DESC
@@ -844,21 +847,20 @@ class LakeCatalogStore:
     # ------------------------------------------------------------------
 
     def record_dq_anomaly(self, record: DQAnomalyInput) -> int:
-        """Insert a structured DQ anomaly into ``dq_anomalies``."""
+        """Insert a structured DQ anomaly into ``dq_anomaly``."""
         now = _now_iso()
         with self._connect() as conn, conn:
             cursor = conn.execute(
                 """
-                INSERT INTO dq_anomalies (
-                    dataset_key, trade_date, instrument_id, ts_code, severity,
+                INSERT INTO dq_anomaly (
+                    dataset_key, trade_date, instrument_id, severity,
                     rule_code, reason, disposition, detected_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record.dataset_key,
                     record.trade_date.isoformat() if record.trade_date else None,
                     record.instrument_id,
-                    record.ts_code,
                     record.severity,
                     record.rule_code,
                     record.reason,
@@ -879,7 +881,7 @@ class LakeCatalogStore:
         with self._connect(readonly=True) as conn:
             rows = conn.execute(
                 """
-                SELECT * FROM dq_anomalies
+                SELECT * FROM dq_anomaly
                 WHERE (? IS NULL OR dataset_key = ?)
                   AND (? IS NULL OR disposition = ?)
                 ORDER BY anomaly_id DESC
@@ -897,7 +899,6 @@ class LakeCatalogStore:
                     if row["instrument_id"] is not None
                     else None
                 ),
-                ts_code=row["ts_code"],
                 severity=row["severity"],
                 rule_code=str(row["rule_code"]),
                 reason=str(row["reason"]),
@@ -925,10 +926,10 @@ class LakeCatalogStore:
         with self._connect(readonly=True) as conn:
             rows = conn.execute(
                 """
-                SELECT anomaly_id, dataset_key, trade_date, instrument_id, ts_code,
+                SELECT anomaly_id, dataset_key, trade_date, instrument_id,
                        severity, rule_code, reason, disposition, detected_at,
                        resolved_at
-                FROM dq_anomalies
+                FROM dq_anomaly
                 WHERE instrument_id = ?
                   AND (? IS NULL OR disposition = ?)
                 ORDER BY detected_at DESC, anomaly_id DESC

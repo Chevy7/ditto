@@ -1,0 +1,276 @@
+"""In-memory O(1) master & profile snapshot loader for ``ReferenceStore``."""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+from datetime import date
+
+from ditto_kernel.reference import (
+    CbProfileRow,
+    EtfProfileRow,
+    FuturesProductRow,
+    InstrumentMasterRow,
+    InstrumentSummary,
+    MarketRegion,
+    ReferenceAssetClass,
+    TaxonomySectorRow,
+)
+
+__all__ = [
+    "ReferenceMasterSnapshot",
+    "coerce_asset_class",
+    "coerce_market_region",
+    "load_master_snapshot",
+    "parse_optional_date",
+    "row_to_instrument",
+]
+
+
+def parse_optional_date(raw: object) -> date | None:
+    """Parse an optional ISO date column value."""
+    if raw is None or raw == "":
+        return None
+    return date.fromisoformat(str(raw))
+
+
+_ASSET_CLASS_MAP: dict[str, ReferenceAssetClass] = {
+    "stock": "stock",
+    "etf": "etf",
+    "index": "index",
+    "futures": "futures",
+    "cb": "cb",
+    "repo": "repo",
+    "fx": "fx",
+    "commodity": "commodity",
+    "crypto": "crypto",
+    "rate": "rate",
+}
+
+_MARKET_REGION_MAP: dict[str, MarketRegion] = {
+    "CN": "CN",
+    "HK": "HK",
+    "US": "US",
+    "GLOBAL": "GLOBAL",
+}
+
+
+def coerce_asset_class(raw: object) -> ReferenceAssetClass:
+    """Validate and narrow a SQLite ``asset_class`` string."""
+    value = str(raw)
+    mapped = _ASSET_CLASS_MAP.get(value)
+    if mapped is not None:
+        return mapped
+    msg = f"Unexpected asset_class in reference.instrument: {value!r}"
+    raise ValueError(msg)
+
+
+def coerce_market_region(raw: object) -> MarketRegion:
+    """Validate and narrow a SQLite ``market_region`` string."""
+    value = str(raw) if raw is not None else "CN"
+    mapped = _MARKET_REGION_MAP.get(value)
+    if mapped is not None:
+        return mapped
+    msg = f"Unexpected market_region in reference.instrument: {value!r}"
+    raise ValueError(msg)
+
+
+def row_to_instrument(
+    row: sqlite3.Row,
+    etf_profile: EtfProfileRow | None = None,
+) -> InstrumentMasterRow:
+    """Build ``InstrumentMasterRow`` from ``instrument`` (+ optional ETF) row."""
+    if etf_profile is not None:
+        etf_category: str | None = etf_profile.etf_category
+        settlement_cycle: int | None = etf_profile.settlement_days
+        price_limit_rate: float | None = etf_profile.price_limit_rate
+        nav_lag_days: int | None = etf_profile.nav_lag_days
+    else:
+        keys = set(row.keys())
+        etf_category = (
+            str(row["etf_category"])
+            if "etf_category" in keys and row["etf_category"] is not None
+            else None
+        )
+        settlement_cycle = (
+            int(row["settlement_days"])
+            if "settlement_days" in keys and row["settlement_days"] is not None
+            else None
+        )
+        price_limit_rate = (
+            float(row["price_limit_rate"])
+            if "price_limit_rate" in keys and row["price_limit_rate"] is not None
+            else None
+        )
+        nav_lag_days = (
+            int(row["nav_lag_days"])
+            if "nav_lag_days" in keys and row["nav_lag_days"] is not None
+            else None
+        )
+    return InstrumentMasterRow(
+        instrument_id=int(row["instrument_id"]),
+        ts_code=str(row["vendor_code"]),
+        ticker=str(row["ticker"]),
+        name=str(row["name"]),
+        asset_class=coerce_asset_class(row["asset_class"]),
+        exchange=str(row["exchange"]),
+        board=str(row["board"]) if row["board"] is not None else None,
+        list_date=parse_optional_date(row["list_date"]),
+        delist_date=parse_optional_date(row["delist_date"]),
+        is_active=bool(row["is_active"]),
+        etf_category=etf_category,
+        settlement_cycle=settlement_cycle,
+        price_limit_rate=price_limit_rate,
+        nav_lag_days=nav_lag_days,
+        market_region=coerce_market_region(row["market_region"]),
+        currency=str(row["currency"]),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceMasterSnapshot:
+    """Immutable O(1) in-memory snapshot of all reference master & profile tables."""
+
+    instruments: dict[int, InstrumentMasterRow]
+    summaries: dict[int, InstrumentSummary]
+    etf_profiles: dict[int, EtfProfileRow]
+    cb_profiles: dict[int, CbProfileRow]
+    futures_products: dict[str, FuturesProductRow]
+    taxonomy_sectors: dict[tuple[str, str], TaxonomySectorRow]
+    taxonomy_sectors_by_taxonomy: dict[str, tuple[TaxonomySectorRow, ...]]
+    all_taxonomy_sectors: tuple[TaxonomySectorRow, ...]
+
+
+def load_master_snapshot(conn: sqlite3.Connection) -> ReferenceMasterSnapshot:
+    """Load all 5 master/profile tables in one read-only SQLite snapshot."""
+    etf_profiles: dict[int, EtfProfileRow] = {}
+    for r in conn.execute(
+        """
+        SELECT instrument_id, etf_category, settlement_days,
+               price_limit_rate, nav_lag_days, underlying_index_id
+        FROM etf_profile
+        """
+    ).fetchall():
+        iid = int(r["instrument_id"])
+        etf_profiles[iid] = EtfProfileRow(
+            instrument_id=iid,
+            etf_category=str(r["etf_category"]),
+            settlement_days=int(r["settlement_days"]),
+            price_limit_rate=float(r["price_limit_rate"]),
+            nav_lag_days=int(r["nav_lag_days"]),
+            underlying_index_id=(
+                int(r["underlying_index_id"])
+                if r["underlying_index_id"] is not None
+                else None
+            ),
+        )
+
+    instruments: dict[int, InstrumentMasterRow] = {}
+    summaries: dict[int, InstrumentSummary] = {}
+    for r in conn.execute(
+        """
+        SELECT instrument_id, vendor_code, ticker, name, asset_class, exchange,
+               board, market_region, currency, list_date, delist_date, is_active
+        FROM instrument
+        ORDER BY instrument_id ASC
+        """
+    ).fetchall():
+        iid = int(r["instrument_id"])
+        inst = row_to_instrument(r, etf_profiles.get(iid))
+        instruments[iid] = inst
+        summaries[iid] = InstrumentSummary(
+            instrument_id=inst.instrument_id,
+            vendor_code=inst.ts_code,
+            ticker=inst.ticker,
+            name=inst.name,
+            asset_class=inst.asset_class,
+            exchange=inst.exchange,
+            board=inst.board,
+            market_region=inst.market_region,
+            currency=inst.currency,
+        )
+
+    cb_profiles: dict[int, CbProfileRow] = {}
+    for r in conn.execute(
+        """
+        SELECT instrument_id, underlying_instrument_id, par_value, issue_size_cny,
+               maturity_date, convert_start_date, convert_end_date,
+               initial_convert_price, redeem_trigger_ratio, put_trigger_ratio
+        FROM cb_profile
+        """
+    ).fetchall():
+        iid = int(r["instrument_id"])
+        cb_profiles[iid] = CbProfileRow(
+            instrument_id=iid,
+            underlying_instrument_id=int(r["underlying_instrument_id"]),
+            par_value=float(r["par_value"]),
+            issue_size_cny=(
+                float(r["issue_size_cny"]) if r["issue_size_cny"] is not None else None
+            ),
+            maturity_date=parse_optional_date(r["maturity_date"]),
+            convert_start_date=parse_optional_date(r["convert_start_date"]),
+            convert_end_date=parse_optional_date(r["convert_end_date"]),
+            initial_convert_price=(
+                float(r["initial_convert_price"])
+                if r["initial_convert_price"] is not None
+                else None
+            ),
+            redeem_trigger_ratio=float(r["redeem_trigger_ratio"]),
+            put_trigger_ratio=float(r["put_trigger_ratio"]),
+        )
+
+    futures_products: dict[str, FuturesProductRow] = {}
+    for r in conn.execute(
+        """
+        SELECT product_code, instrument_id, spot_instrument_id,
+               exchange, contract_multiplier, default_margin_ratio
+        FROM futures_product
+        ORDER BY product_code ASC
+        """
+    ).fetchall():
+        code = str(r["product_code"])
+        futures_products[code] = FuturesProductRow(
+            product_code=code,
+            instrument_id=int(r["instrument_id"]),
+            spot_instrument_id=(
+                int(r["spot_instrument_id"])
+                if r["spot_instrument_id"] is not None
+                else None
+            ),
+            exchange=str(r["exchange"]),
+            contract_multiplier=float(r["contract_multiplier"]),
+            default_margin_ratio=float(r["default_margin_ratio"]),
+        )
+
+    taxonomy_sectors: dict[tuple[str, str], TaxonomySectorRow] = {}
+    by_tax_lists: dict[str, list[TaxonomySectorRow]] = {}
+    all_sectors: list[TaxonomySectorRow] = []
+    for r in conn.execute(
+        """
+        SELECT taxonomy, sector_code, sector_name, level, parent_code, is_active
+        FROM taxonomy_sector
+        ORDER BY taxonomy ASC, sector_code ASC
+        """
+    ).fetchall():
+        sec = TaxonomySectorRow(
+            taxonomy=str(r["taxonomy"]),
+            sector_code=str(r["sector_code"]),
+            sector_name=str(r["sector_name"]),
+            level=int(r["level"]),
+            parent_code=str(r["parent_code"]) if r["parent_code"] is not None else None,
+            is_active=bool(r["is_active"]),
+        )
+        taxonomy_sectors[(sec.taxonomy, sec.sector_code)] = sec
+        by_tax_lists.setdefault(sec.taxonomy, []).append(sec)
+        all_sectors.append(sec)
+
+    return ReferenceMasterSnapshot(
+        instruments=instruments,
+        summaries=summaries,
+        etf_profiles=etf_profiles,
+        cb_profiles=cb_profiles,
+        futures_products=futures_products,
+        taxonomy_sectors=taxonomy_sectors,
+        taxonomy_sectors_by_taxonomy={k: tuple(v) for k, v in by_tax_lists.items()},
+        all_taxonomy_sectors=tuple(all_sectors),
+    )

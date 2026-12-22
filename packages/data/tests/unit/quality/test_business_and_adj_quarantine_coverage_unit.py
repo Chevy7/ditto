@@ -405,4 +405,4 @@ class TestAdjQuarantineEdgeCases:
         )
         recorded = store.list_dq_anomalies(dataset_key="eq_bars_daily")
         assert len(recorded) == 1
-        assert recorded[0].ts_code == "920627.BJ"
+        assert recorded[0].instrument_id == 2

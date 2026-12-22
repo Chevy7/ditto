@@ -251,8 +251,8 @@ def _assert_restored_state_matches(state_root: Path) -> None:
             assert row is not None
             assert row[0] == "ledger-truth-v1"
         assert reopened_ref.is_trading_day(date(2026, 6, 12)) is True
-        assert reopened_ref.db.user_version() == 2
-        assert reopened_cat.db.user_version() == 1
+        assert reopened_ref.db.user_version() == 3
+        assert reopened_cat.db.user_version() == 2
         slip = (
             state_root / "workstation" / "attachments" / "acc1" / "slip.txt"
         ).read_text(encoding="utf-8")
@@ -418,8 +418,8 @@ def test_seam2_part2_sqlite_sequential_migrations_upgrade_and_atomic_rollback(
     cat_store = LakeCatalogStore(tmp_path)
     try:
         assert ws_pool.user_version() == 6
-        assert ref_store.db.user_version() == 2
-        assert cat_store.db.user_version() == 1
+        assert ref_store.db.user_version() == 3
+        assert cat_store.db.user_version() == 2
     finally:
         ws_pool.close_all()
 
@@ -829,8 +829,8 @@ async def _assert_live_lifespan_readyz_v1() -> None:
             checks = body["checks"]
             expected_details = {
                 "workstation_db": "ok (v6)",
-                "reference_db": "ok (v2)",
-                "lake_catalog_db": "ok (v1)",
+                "reference_db": "ok (v3)",
+                "lake_catalog_db": "ok (v2)",
             }
             for key, expected_detail in expected_details.items():
                 assert checks[key]["ok"] is True

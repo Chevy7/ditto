@@ -302,11 +302,11 @@ def _record_reconcile_anomalies(
             DQAnomalyInput(
                 dataset_key="corp_dividend_events",
                 trade_date=diff.ex_date,
-                ts_code=diff.ts_code,
                 severity="L3_DEGRADE_WITH_BADGE",
                 rule_code="DIVIDEND_ELTDX_RECONCILE_DIFF",
                 reason=(
-                    f"{diff.kind}: Tushare={diff.tushare_sum_per_10:.4f}/10sh "
+                    f"{diff.ts_code} {diff.kind}: "
+                    f"Tushare={diff.tushare_sum_per_10:.4f}/10sh "
                     f"vs eltdx={diff.eltdx_cash_per_10:.4f}/10sh"
                 ),
                 disposition="open",
@@ -328,10 +328,12 @@ def _record_unresolved_conflict_anomalies(
             DQAnomalyInput(
                 dataset_key="corp_dividend_events",
                 trade_date=conflict.ex_date,
-                ts_code=conflict.ts_code,
+                instrument_id=conflict.instrument_id,
                 severity="L3_DEGRADE_WITH_BADGE",
                 rule_code="DIVIDEND_UNRESOLVED_CONFLICT",
-                reason=f"{conflict.reason} (rows={conflict.row_count})",
+                reason=(
+                    f"{conflict.ts_code}: {conflict.reason} (rows={conflict.row_count})"
+                ),
                 disposition="open",
             )
         )

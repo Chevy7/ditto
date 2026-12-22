@@ -219,9 +219,6 @@ def list_visible_instrument_dq_anomalies(
                 dataset_key=str(raw.get("dataset_key") or ""),
                 trade_date=td,
                 instrument_id=raw_iid,
-                ts_code=(
-                    str(raw["ts_code"]) if raw.get("ts_code") is not None else None
-                ),
                 severity=_coerce_dq_severity(raw.get("severity")),
                 rule_code=str(raw.get("rule_code") or ""),
                 reason=str(raw.get("reason") or ""),

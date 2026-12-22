@@ -70,10 +70,10 @@ def test_reference_and_catalog_stores_wal_tables_and_calendar_precomputation(
     assert catalog.journal_mode().lower() == "wal"
     assert reference.table_names() == frozenset(REFERENCE_TABLE_NAMES)
     assert catalog.table_names() == frozenset(CATALOG_TABLE_NAMES)
-    assert len(REFERENCE_TABLE_NAMES) == 3
+    assert len(REFERENCE_TABLE_NAMES) == 7
     assert len(CATALOG_TABLE_NAMES) == 6
-    assert reference.user_version() == 2
-    assert catalog.user_version() == 1
+    assert reference.user_version() == 3
+    assert catalog.user_version() == 2
     assert reference.integrity_check() == "ok"
     assert catalog.integrity_check() == "ok"
     assert reference.check_size_budget().within_budget is True
@@ -204,7 +204,6 @@ def test_reference_and_catalog_instruments_aliases_watermarks_and_generations(
             dataset_key="equity_daily",
             trade_date=date(2026, 6, 8),
             instrument_id=1001,
-            ts_code="000001.SZ",
             severity="L2_QUARANTINE_ROW",
             rule_code="ADJ_JUMP",
             reason="unexplained adj_factor jump > 0.5%",
@@ -491,7 +490,7 @@ def test_reference_and_catalog_migrations_idempotent_preserving_prior_rows(
     with closing(sqlite3.connect(ref_path)) as conn:
         conn.execute("PRAGMA journal_mode = WAL")
         run_sqlite_migrations(conn, reference_store_migrations())
-        assert read_sqlite_user_version(conn) == 2
+        assert read_sqlite_user_version(conn) == 3
         conn.execute(
             """
             INSERT INTO trading_calendar (
@@ -505,13 +504,13 @@ def test_reference_and_catalog_migrations_idempotent_preserving_prior_rows(
     with closing(sqlite3.connect(cat_path)) as conn:
         conn.execute("PRAGMA journal_mode = WAL")
         run_sqlite_migrations(conn, lake_catalog_migrations())
-        assert read_sqlite_user_version(conn) == 1
+        assert read_sqlite_user_version(conn) == 2
 
     # Re-opening ReferenceStore & LakeCatalogStore is idempotent and preserves data.
     reference = ReferenceStore(tmp_path)
     catalog = LakeCatalogStore(tmp_path)
-    assert reference.user_version() == 2
-    assert catalog.user_version() == 1
+    assert reference.user_version() == 3
+    assert catalog.user_version() == 2
     assert reference.integrity_check() == "ok"
     assert catalog.integrity_check() == "ok"
     assert reference.table_names() == frozenset(REFERENCE_TABLE_NAMES)
@@ -573,7 +572,7 @@ def test_reference_v1_to_v2_strict_migration_and_cb_repo_support(
         conn.commit()
 
     store = ReferenceStore(tmp_path)
-    assert store.user_version() == 2
+    assert store.user_version() == 3
     assert store.integrity_check() == "ok"
 
     row = store.get_instrument(1)
@@ -621,7 +620,7 @@ def test_reference_v1_to_v2_strict_migration_and_cb_repo_support(
             assert "STRICT" in ddl.upper(), f"{tbl} missing STRICT: {ddl}"
 
         updated = conn.execute(
-            "SELECT updated_at FROM instrument_master WHERE instrument_id = 1"
+            "SELECT updated_at FROM instrument WHERE instrument_id = 1"
         ).fetchone()
         assert updated is not None
         assert str(updated[0]).endswith("Z")
@@ -629,12 +628,12 @@ def test_reference_v1_to_v2_strict_migration_and_cb_repo_support(
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute(
                 """
-                INSERT INTO instrument_master (
-                    instrument_id, ts_code, ticker, name, asset_class, exchange,
-                    is_active, price_limit_rate, updated_at
+                INSERT INTO instrument (
+                    instrument_id, vendor_code, ticker, name, asset_class, exchange,
+                    is_active, updated_at
                 ) VALUES (
                     99, '999999.SH', '999999', 'Bad', 'stock', 'SSE',
-                    1, 'not-a-float', '2026-06-12T08:00:00Z'
+                    'not-an-int', '2026-06-12T08:00:00Z'
                 )
                 """
             )
@@ -767,5 +766,5 @@ def test_catalog_alert_dispatch_dedup_cooldown_and_backup_roundtrip(
     )
     restored_svc.restore(receipt.archive_path)
     restored_catalog = LakeCatalogStore(restored_root)
-    assert restored_catalog.user_version() == 1
+    assert restored_catalog.user_version() == 2
     assert len(restored_catalog.list_alert_dispatch_log(limit=10)) == 3

@@ -639,7 +639,6 @@ def quarantine_adj_factor_jumps(
                     dataset_key=dataset_key,
                     trade_date=anomaly.trade_date,
                     instrument_id=anomaly.instrument_id,
-                    ts_code=anomaly.ts_code,
                     severity="L2_QUARANTINE_ROW",
                     rule_code="ADJ_SUSPECT_JUMP",
                     reason=anomaly.reason,

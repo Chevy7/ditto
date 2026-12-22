@@ -37,7 +37,7 @@
      - **Layer 1 主数据（`reference.sqlite`）**：全域统一分配 `instrument_id: Int64`（`instrument` 主表 + `etf_profile`、`cb_profile`、`futures_product`、`taxonomy_sector` 正交扩展聚簇表）；
      - **Layer 2 慢变化维度（SCD Type 2 `_intervals`）**：`ref_industry_intervals`（`'sw_2014' | 'sw_2021' | 'sw_pit'`）、`ref_security_status_intervals`（历史 ST 与曾用名区间）、`ref_margin_eligibility_intervals`（两融标的资格区间），已知生效轴链式封口并以非空哨兵 `9999-12-31` 收尾；
      - **Layer 3 纯 `instrument_id: Int64` 事实与事件表**：证券/指数/期货/转债/逆回购/跨市场事实表一律以 8 字节 `instrument_id: Int64` 为实体键，**物理剥离变长字符串 `ticker`、常量 `source`、静态属性列、跨表重复度量列与纯派生布尔列**（展示层通过 `ReferenceStore` 内存 `O(1)` 缓存拼装 `ticker`/`name`）。
-   - **`<domain>`**：`eq`（A 股个股）、`etf`（场内基金）、`idx`（境内指数与板块）、`fut`（股指期货）、`cb`（可转债）、`rate`（收益率曲线与交易所逆回购）、`fin`（财务报表与业绩）、`corp`（公司行为与股东事件）、`ref`（SCD2 区间参考）、`macro`（主权宏观经济指标）、`mkt`（跨市场汇率、大宗与海外指数）。
+   - **`<domain>`**：`eq`（A 股个股）、`etf`（场内基金）、`idx`（境内与全球指数及行业板块）、`fut`（境内与全球期货）、`cb`（可转债）、`rate`（中债/美债收益率曲线与交易所逆回购）、`fx`（外汇与美元指数）、`commodity`（现货贵金属与大宗）、`crypto`（加密资产，由 `local-224` 启用）、`fin`（财务报表与业绩）、`corp`（公司行为与股东事件）、`ref`（SCD2 区间参考）、`macro`（主权宏观经济指标）；**全面禁止 `cross`/`mkt` 跨品类杂烩域**。
    - **`<singular_entity>`**：遵循 **ISO/IEC 11179-5 单数英文业务名词**（如 `eq_bar_daily`、`etf_bar_daily`、`etf_nav_daily`、`cb_bar_daily`、`fin_statement_vintages`、`fin_metric_vintages`），严禁主观词（`smart_*`）、供应商前缀（`ths`、`alfred`）或将单一证券代码写死在多品种表名中（使用 `rate_exchange_repo_daily` 而非 `rate_repo_gc001_daily`）。
    - **`<topology>`（4 类正交物理时间拓扑，全面淘汰表名后缀 `_pit` 与 `_ttm`）**：
      1. **`_daily` / `_weekly` / `_monthly`**：单一发布时钟固定频率网格表（双发布时钟如 ETF 行情 vs 净值、日频中债收益率 vs 月度宏观统计必须物理拆表）；
@@ -65,7 +65,7 @@
 ### 2.2 三套纯净 SQLite 表设计规范（`reference` · `lake_catalog` · `workstation`）
 
 1. **严格按 RPO 归属分库，禁止跨界寄居**：
-   - `reference/reference.sqlite`（RPO=0，`v3` 共 7 表）：存放全域证券/指数/期货/转债/逆回购/跨市场主数据 `instrument`、正交静态扩展表（`etf_profile`、`cb_profile`、`futures_product`、`taxonomy_sector`）、`instrument_alias` 与 `trading_calendar`；
+   - `reference/reference.sqlite`（RPO=0，`v3` 共 7 张单数 `STRICT` 表，其中 5 张 `WITHOUT ROWID`）：存放全域 10 类正交 `asset_class`（`'stock' | 'etf' | 'index' | 'futures' | 'cb' | 'repo' | 'fx' | 'commodity' | 'crypto' | 'rate'`）主数据 `instrument`、正交静态扩展表（`etf_profile`、`cb_profile`、`futures_product` [可空 `spot_instrument_id`]、`taxonomy_sector`）、`instrument_alias`（含外键前导索引）与 `trading_calendar`；
    - `catalog/lake_catalog.sqlite`（可重建，`v2` 共 6 表）：仅存放 `lake_generation`、`dataset_watermark`、`ingestion_run`、`dq_anomaly`、`historical_drift_log` 与 `alert_dispatch_log`；
    - `workstation/workstation.sqlite`（RPO=0，`v7` 共 51 表）：**仅存放不可再生的用户资产与活跃策略/回测/风控运行记录**，严禁混入可重建编译缓存或已退役旧架构表。
 2. **表与列强约束规范（ISO/IEC 11179-5 全栈单数化 + `STRICT` + 紧凑表 `WITHOUT ROWID`）**：

@@ -41,7 +41,7 @@ def _sample_report(
                 checksums={"2026": "abc123"},
             ),
         ),
-        catalog_rows_updated={"dataset_watermarks": 1},
+        catalog_rows_updated={"dataset_watermark": 1},
         checkpoint_updated=True,
         doctor_ok=True if status == "MIGRATED" else None,
         doctor_errors=(),

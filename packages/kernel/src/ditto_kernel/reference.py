@@ -1,4 +1,4 @@
-"""Read-only security master and trading calendar reference contracts."""
+"""Read-only security master, profile dictionaries, and trading calendar contracts."""
 
 from __future__ import annotations
 
@@ -8,20 +8,42 @@ from datetime import date
 from typing import Literal, Protocol, runtime_checkable
 
 __all__ = [
+    "CbProfileRow",
+    "EtfProfileRow",
+    "FuturesProductRow",
     "InstrumentMasterRow",
+    "InstrumentSummary",
+    "MarketRegion",
+    "ReferenceAssetClass",
     "ReferenceReaderPort",
+    "TaxonomySectorRow",
 ]
+
+type ReferenceAssetClass = Literal[
+    "stock",
+    "etf",
+    "index",
+    "futures",
+    "cb",
+    "repo",
+    "fx",
+    "commodity",
+    "crypto",
+    "rate",
+]
+
+type MarketRegion = Literal["CN", "HK", "US", "GLOBAL"]
 
 
 @dataclass(frozen=True, slots=True)
 class InstrumentMasterRow:
-    """Stable instrument identity row in ``reference.sqlite``."""
+    """Stable instrument identity row in ``reference.sqlite`` (``instrument``)."""
 
     instrument_id: int
     ts_code: str
     ticker: str
     name: str
-    asset_class: Literal["stock", "etf", "cb", "index", "futures", "repo"]
+    asset_class: ReferenceAssetClass
     exchange: str
     board: str | None = None
     list_date: date | None = None
@@ -31,14 +53,97 @@ class InstrumentMasterRow:
     settlement_cycle: int | None = None
     price_limit_rate: float | None = None
     nav_lag_days: int | None = None
+    market_region: MarketRegion = "CN"
+    currency: str = "CNY"
+
+    @property
+    def vendor_code(self) -> str:
+        """Canonical vendor code stored in ``reference.instrument.vendor_code``."""
+        return self.ts_code
+
+
+@dataclass(frozen=True, slots=True)
+class InstrumentSummary:
+    """Compact O(1) display & identity projection for an instrument."""
+
+    instrument_id: int
+    vendor_code: str
+    ticker: str
+    name: str
+    asset_class: ReferenceAssetClass
+    exchange: str
+    board: str | None = None
+    market_region: MarketRegion = "CN"
+    currency: str = "CNY"
+
+
+@dataclass(frozen=True, slots=True)
+class EtfProfileRow:
+    """Orthogonal ETF static profile row in ``reference.etf_profile``."""
+
+    instrument_id: int
+    etf_category: str
+    settlement_days: int
+    price_limit_rate: float
+    nav_lag_days: int = 0
+    underlying_index_id: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CbProfileRow:
+    """Convertible bond static terms row in ``reference.cb_profile``."""
+
+    instrument_id: int
+    underlying_instrument_id: int
+    par_value: float = 100.0
+    issue_size_cny: float | None = None
+    maturity_date: date | None = None
+    convert_start_date: date | None = None
+    convert_end_date: date | None = None
+    initial_convert_price: float | None = None
+    redeem_trigger_ratio: float = 1.30
+    put_trigger_ratio: float = 0.70
+
+
+@dataclass(frozen=True, slots=True)
+class FuturesProductRow:
+    """Futures product specification row in ``reference.futures_product``."""
+
+    product_code: str
+    instrument_id: int
+    spot_instrument_id: int | None
+    exchange: str
+    contract_multiplier: float
+    default_margin_ratio: float
+
+
+@dataclass(frozen=True, slots=True)
+class TaxonomySectorRow:
+    """Multi-taxonomy sector dictionary row in ``reference.taxonomy_sector``."""
+
+    taxonomy: str
+    sector_code: str
+    sector_name: str
+    level: int
+    parent_code: str | None = None
+    is_active: bool = True
 
 
 @runtime_checkable
 class ReferenceReaderPort(Protocol):
-    """Narrow read-only port for security master, alias resolution, and calendar."""
+    """Narrow read-only port for security master, profile dicts, aliases & calendar."""
 
     def is_trading_day(self, day: date, *, exchange: str = "SSE") -> bool:
         """Return whether ``day`` is open (fail-closed if unrecorded)."""
+        ...
+
+    def first_trading_day_strictly_after(
+        self,
+        day: date,
+        *,
+        exchange: str = "SSE",
+    ) -> date:
+        """Return the first open trading day strictly after ``day`` (fail-closed)."""
         ...
 
     def next_trading_day(self, day: date, *, exchange: str = "SSE") -> date:
@@ -90,7 +195,7 @@ class ReferenceReaderPort(Protocol):
         ...
 
     def list_alias_map(self, *, source: str = "tushare") -> dict[str, str]:
-        """Return ``{alias_code: canonical_ts_code}`` for ``source``."""
+        """Return ``{alias_code: canonical_vendor_code}`` for ``source``."""
         ...
 
     def resolve_instrument_id(
@@ -100,7 +205,7 @@ class ReferenceReaderPort(Protocol):
         as_of_date: date | None = None,
         source: str = "tushare",
     ) -> int | None:
-        """Resolve canonical ``ts_code`` or PIT alias to stable ``instrument_id``."""
+        """Resolve canonical ``vendor_code`` or PIT alias to ``instrument_id``."""
         ...
 
     def exchange_counts(
@@ -117,6 +222,16 @@ class ReferenceReaderPort(Protocol):
         """Read one instrument master row by ``instrument_id``."""
         ...
 
+    def get_instrument_summary(self, instrument_id: int) -> InstrumentSummary | None:
+        """Return O(1) cached compact summary for one ``instrument_id``."""
+        ...
+
+    def get_instrument_summaries(
+        self, instrument_ids: Iterable[int]
+    ) -> dict[int, InstrumentSummary]:
+        """Return O(1) cached compact summaries for a batch of instruments."""
+        ...
+
     def list_instruments(
         self,
         *,
@@ -128,9 +243,49 @@ class ReferenceReaderPort(Protocol):
         limit: int | None = None,
         offset: int = 0,
     ) -> list[InstrumentMasterRow]:
-        """Query ``instrument_master`` with optional filters and pagination."""
+        """Query ``instrument`` with optional filters and pagination."""
         ...
 
     def get_ts_codes_by_ids(self, instrument_ids: Iterable[int]) -> dict[int, str]:
-        """Map ``instrument_id -> ts_code`` for a batch of instruments."""
+        """Map ``instrument_id -> vendor_code`` for a batch of instruments."""
+        ...
+
+    def get_etf_profile(self, instrument_id: int) -> EtfProfileRow | None:
+        """Return O(1) cached ETF static profile by ``instrument_id``."""
+        ...
+
+    def list_etf_profiles(self) -> dict[int, EtfProfileRow]:
+        """Return O(1) cached mapping of all ``etf_profile`` rows."""
+        ...
+
+    def get_cb_profile(self, instrument_id: int) -> CbProfileRow | None:
+        """Return O(1) cached convertible bond profile by ``instrument_id``."""
+        ...
+
+    def list_cb_profiles(self) -> dict[int, CbProfileRow]:
+        """Return O(1) cached mapping of all ``cb_profile`` rows."""
+        ...
+
+    def get_futures_product(self, product_code: str) -> FuturesProductRow | None:
+        """Return O(1) cached futures product specification by ``product_code``."""
+        ...
+
+    def list_futures_products(self) -> dict[str, FuturesProductRow]:
+        """Return O(1) cached mapping of all ``futures_product`` rows."""
+        ...
+
+    def get_taxonomy_sector(
+        self,
+        taxonomy: str,
+        sector_code: str,
+    ) -> TaxonomySectorRow | None:
+        """Return O(1) cached taxonomy sector dictionary row."""
+        ...
+
+    def list_taxonomy_sectors(
+        self,
+        *,
+        taxonomy: str | None = None,
+    ) -> list[TaxonomySectorRow]:
+        """Return O(1) cached taxonomy sector rows optionally filtered by taxonomy."""
         ...

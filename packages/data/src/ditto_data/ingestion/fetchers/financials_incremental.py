@@ -81,13 +81,11 @@ def _record_backfilled_null_erasures(
         ]
         iid = row.get("instrument_id")
         td = row.get("first_ann_date")
-        ticker = row.get("ticker")
         catalog_store.record_dq_anomaly(
             DQAnomalyInput(
                 dataset_key="fin_statements_pit",
                 trade_date=td if isinstance(td, date) else None,
                 instrument_id=int(iid) if isinstance(iid, int) else None,
-                ts_code=str(ticker) if ticker is not None else None,
                 severity="L3_DEGRADE_WITH_BADGE",
                 rule_code="FINANCIAL_NULL_ERASE_BACKFILLED",
                 reason=(

@@ -39,9 +39,9 @@ _SEVERITY_MAP: dict[QualitySeverity, DQSeverity] = {
 
 def _extract_sample_fields(
     issue: DQIssue,
-) -> tuple[date | None, int | None, str | None]:
+) -> tuple[date | None, int | None]:
     if not issue.sample_data:
-        return None, None, None
+        return None, None
     first = issue.sample_data[0]
     raw_date = first.get("trade_date")
     parsed_date: date | None = None
@@ -54,9 +54,7 @@ def _extract_sample_fields(
     instrument_id = (
         raw_iid if isinstance(raw_iid, int) and not isinstance(raw_iid, bool) else None
     )
-    raw_code = first.get("ts_code") or first.get("source_ticker")
-    ts_code = str(raw_code) if isinstance(raw_code, str) and raw_code else None
-    return parsed_date, instrument_id, ts_code
+    return parsed_date, instrument_id
 
 
 class CheckDataQualityHandler:
@@ -158,7 +156,7 @@ class CheckDataQualityHandler:
         """保存单个 issue 到 ``dq_anomalies``."""
         if self._catalog_store is None:
             raise AppCommandError("catalog_store 未初始化")
-        trade_date, instrument_id, ts_code = _extract_sample_fields(issue)
+        trade_date, instrument_id = _extract_sample_fields(issue)
         severity = _SEVERITY_MAP.get(issue.severity, "L2_QUARANTINE_ROW")
         disposition: DQDisposition = (
             "open" if severity == "L3_DEGRADE_WITH_BADGE" else "quarantined"
@@ -172,7 +170,6 @@ class CheckDataQualityHandler:
                     reason=issue.message,
                     trade_date=trade_date,
                     instrument_id=instrument_id,
-                    ts_code=ts_code,
                     disposition=disposition,
                 )
             )

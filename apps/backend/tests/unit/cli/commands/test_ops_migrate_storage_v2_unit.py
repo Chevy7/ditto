@@ -405,9 +405,9 @@ def test_migrate_storage_v2_executes_losslessly_and_skips_v1_zombies(
     ref_db = tmp_path / "reference" / "reference.sqlite"
     assert ref_db.is_file()
     with closing(sqlite3.connect(str(ref_db))) as conn:
-        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 2
+        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 3
         row = conn.execute(
-            "SELECT instrument_id, ts_code FROM instrument_master"
+            "SELECT instrument_id, vendor_code FROM instrument"
         ).fetchone()
         assert row == (10042, "000001.SZ")
         assert conn.execute("SELECT COUNT(*) FROM trading_calendar").fetchone()[0] == 1
@@ -416,9 +416,9 @@ def test_migrate_storage_v2_executes_losslessly_and_skips_v1_zombies(
     cat_db = tmp_path / "catalog" / "lake_catalog.sqlite"
     assert cat_db.is_file()
     with closing(sqlite3.connect(str(cat_db))) as conn:
-        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 1
+        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 2
         wm = conn.execute(
-            "SELECT dataset_key, latest_business_date FROM dataset_watermarks"
+            "SELECT dataset_key, latest_business_date FROM dataset_watermark"
         ).fetchone()
         assert wm == ("equity_daily", "2026-12-18")
 

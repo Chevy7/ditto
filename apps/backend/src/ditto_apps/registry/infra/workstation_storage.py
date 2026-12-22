@@ -334,13 +334,18 @@ def _load_reference_ticker_map(ref_db_path: Path | None) -> dict[int, str]:
                 "SELECT name FROM sqlite_master WHERE type='table'"
             ).fetchall()
         }
-        if "instrument_master" not in tables:
-            return {}
-        for iid, ts_code in ref_conn.execute(
-            "SELECT instrument_id, ts_code FROM instrument_master"
-        ).fetchall():
-            if iid is not None and ts_code:
-                mapping[int(iid)] = str(ts_code).strip()
+        if "instrument" in tables:
+            for iid, vendor_code in ref_conn.execute(
+                "SELECT instrument_id, vendor_code FROM instrument"
+            ).fetchall():
+                if iid is not None and vendor_code:
+                    mapping[int(iid)] = str(vendor_code).strip()
+        elif "instrument_master" in tables:
+            for iid, ts_code in ref_conn.execute(
+                "SELECT instrument_id, ts_code FROM instrument_master"
+            ).fetchall():
+                if iid is not None and ts_code:
+                    mapping[int(iid)] = str(ts_code).strip()
     return mapping
 
 

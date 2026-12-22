@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Final, Literal
 from zoneinfo import ZoneInfo
@@ -256,6 +257,7 @@ class SystemDataHealthView:
     use_readiness: tuple[UseReadinessEntry, ...] = ()
     stale_fred_series: tuple[StaleFredSeriesEntry, ...] = ()
     silent_historical_drifts: tuple[HistoricalDriftRow, ...] = ()
+    anomaly_tickers: Mapping[int, str] = field(default_factory=dict)
 
 
 def _is_populated_watermark(wm: DatasetWatermarkRow | None) -> bool:
@@ -661,6 +663,14 @@ class SystemDataHealthQueryService:
 
         wave_summaries = self._build_wave_summaries(watermarks_by_key)
         anomalies = tuple(self._catalog_store.list_dq_anomalies(limit=100))
+        anomaly_iids = [
+            a.instrument_id for a in anomalies if a.instrument_id is not None
+        ]
+        anomaly_tickers = (
+            self._reference_store.get_ts_codes_by_ids(anomaly_iids)
+            if anomaly_iids
+            else {}
+        )
         drift_logs = tuple(self._catalog_store.list_drift_logs(limit=50))
         stale_fred_series = self._detect_stale_fred_series(today=now_shanghai.date())
         silent_historical_drifts = self._detect_silent_historical_drifts(
@@ -751,4 +761,5 @@ class SystemDataHealthQueryService:
             use_readiness=use_readiness,
             stale_fred_series=stale_fred_series,
             silent_historical_drifts=silent_historical_drifts,
+            anomaly_tickers=anomaly_tickers,
         )

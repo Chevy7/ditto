@@ -351,7 +351,6 @@ def _seed_app(tmp_path: Path) -> FastAPI:
             dataset_key="eq_bars_daily",
             trade_date=d2,
             instrument_id=100003,
-            ts_code="920627.BJ",
             severity="L2_QUARANTINE_ROW",
             rule_code="ADJ_SUSPECT_JUMP",
             reason="Unexplained adj jump",

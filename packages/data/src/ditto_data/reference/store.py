@@ -1,4 +1,4 @@
-"""RPO=0 Security Master & Trading Calendar SQLite store (``reference.sqlite``)."""
+"""RPO=0 Security Master, Profile Dictionaries & Trading Calendar SQLite store."""
 
 from __future__ import annotations
 
@@ -8,12 +8,19 @@ import threading
 from bisect import bisect_left, bisect_right
 from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager
-from datetime import UTC, date, datetime
+from datetime import date
 from importlib.resources import files
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final
 
-from ditto_kernel.reference import InstrumentMasterRow
+from ditto_kernel.reference import (
+    CbProfileRow,
+    EtfProfileRow,
+    FuturesProductRow,
+    InstrumentMasterRow,
+    InstrumentSummary,
+    TaxonomySectorRow,
+)
 from ditto_platform.foundation.db.sqlite_handle import (
     DEFAULT_STATE_SQLITE_BUDGET_BYTES,
     SQLiteDbHandle,
@@ -28,6 +35,20 @@ from ditto_platform.foundation.db.sqlite_migrator import (
 from ditto_platform.foundation.db.workstation import format_utc_iso, utc_iso_now
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
+from ditto_data.reference._snapshot import (
+    ReferenceMasterSnapshot,
+    load_master_snapshot,
+    row_to_instrument,
+)
+from ditto_data.reference._writers import (
+    register_instruments_in_conn,
+    upsert_cb_profiles_in_conn,
+    upsert_etf_profiles_in_conn,
+    upsert_futures_products_in_conn,
+    upsert_instruments_in_conn,
+    upsert_taxonomy_sectors_in_conn,
+)
+
 __all__ = [
     "REFERENCE_TABLE_NAMES",
     "ReferenceStore",
@@ -35,22 +56,18 @@ __all__ = [
 ]
 
 REFERENCE_TABLE_NAMES: Final[tuple[str, ...]] = (
-    "instrument_master",
+    "instrument",
+    "etf_profile",
+    "cb_profile",
+    "futures_product",
+    "taxonomy_sector",
     "instrument_alias",
     "trading_calendar",
 )
 
 _CN_SHARED_CALENDAR_EXCHANGES: Final[frozenset[str]] = frozenset({"SZSE", "BSE"})
 
-
-def _now_iso() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
-
-
-def _parse_optional_date(raw: object) -> date | None:
-    if raw is None or raw == "":
-        return None
-    return date.fromisoformat(str(raw))
+type _FileSig = tuple[tuple[int, int] | None, tuple[int, int] | None]
 
 
 def _load_reference_sql(filename: str) -> str:
@@ -89,15 +106,22 @@ def reference_store_migrations() -> tuple[SQLiteMigration, ...]:
             apply=_apply_reference_v2_migration,
             disable_foreign_keys=True,
         ),
+        SQLiteMigration(
+            version=3,
+            name="singular_ten_asset_reference_and_profiles_v3",
+            sql=_load_reference_sql("reference_v3_schema.sql"),
+            disable_foreign_keys=True,
+        ),
     )
 
 
 class ReferenceStore:
     """
-    Focused RPO=0 store for ``<state_root>/reference/reference.sqlite``.
+    Focused RPO=0 store for ``<state_root>/reference/reference.sqlite`` (v3).
 
-    Owns ``instrument_master``, ``instrument_alias``, and ``trading_calendar``,
-    and implements ``ditto_kernel.reference.ReferenceReaderPort``.
+    Owns all 7 singular STRICT reference tables (``instrument``, ``etf_profile``,
+    ``cb_profile``, ``futures_product``, ``taxonomy_sector``, ``instrument_alias``,
+    ``trading_calendar``) and implements ``ditto_kernel.reference.ReferenceReaderPort``.
     """
 
     def __init__(
@@ -121,11 +145,13 @@ class ReferenceStore:
         self._db = SQLiteDbHandle(self._db_path)
         self._calendar_lock = threading.Lock()
         self._calendar_local_writes = 0
-        self._calendar_cache_sig: (
-            tuple[tuple[tuple[int, int] | None, tuple[int, int] | None], int] | None
-        ) = None
+        self._calendar_cache_sig: tuple[_FileSig, int] | None = None
         self._calendar_all_by_exchange: dict[str, dict[date, bool]] = {}
         self._calendar_open_by_exchange: dict[str, tuple[date, ...]] = {}
+        self._master_lock = threading.Lock()
+        self._master_local_writes = 0
+        self._master_cache_sig: tuple[_FileSig, int] | None = None
+        self._master_snapshot: ReferenceMasterSnapshot | None = None
         self._ensure_initialized()
 
     @property
@@ -181,6 +207,45 @@ class ReferenceStore:
     ) -> SQLiteSizeBudgetStatus:
         """Verify ``reference.sqlite`` + WAL/SHM stay under ``budget_bytes``."""
         return self._db.check_size_budget(budget_bytes=budget_bytes)
+
+    def _db_file_signature(self) -> _FileSig:
+        """Return lightweight ``(mtime_ns, size)`` signature for DB + WAL files."""
+        try:
+            db_st = self._db_path.stat()
+            db_sig: tuple[int, int] | None = (db_st.st_mtime_ns, db_st.st_size)
+        except OSError:
+            db_sig = None
+        wal_path = Path(f"{self._db_path}-wal")
+        try:
+            wal_st = wal_path.stat()
+            wal_sig: tuple[int, int] | None = (
+                (wal_st.st_mtime_ns, wal_st.st_size) if wal_st.st_size > 0 else None
+            )
+        except OSError:
+            wal_sig = None
+        return (db_sig, wal_sig)
+
+    def _invalidate_master_cache(self) -> None:
+        with self._master_lock:
+            self._master_local_writes += 1
+            self._master_cache_sig = None
+            self._master_snapshot = None
+
+    def _get_master_snapshot(self) -> ReferenceMasterSnapshot:
+        """Return an mtime/write-counter-validated O(1) in-memory master snapshot."""
+        with self._master_lock:
+            sig_before = (self._db_file_signature(), self._master_local_writes)
+            if (
+                self._master_snapshot is not None
+                and self._master_cache_sig == sig_before
+            ):
+                return self._master_snapshot
+            with self._connect(readonly=True) as conn:
+                snap = load_master_snapshot(conn)
+            sig_after = (self._db_file_signature(), self._master_local_writes)
+            self._master_snapshot = snap
+            self._master_cache_sig = sig_before if sig_after == sig_before else None
+            return snap
 
     # ------------------------------------------------------------------
     # Trading Calendar (with precomputed session_ordinal / prev / next)
@@ -252,31 +317,12 @@ class ReferenceStore:
             self._calendar_cache_sig = None
         return len(incoming)
 
-    def _calendar_file_signature(
-        self,
-    ) -> tuple[tuple[int, int] | None, tuple[int, int] | None]:
-        """Return lightweight ``(mtime_ns, size)`` signature for DB + WAL files."""
-        try:
-            db_st = self._db_path.stat()
-            db_sig: tuple[int, int] | None = (db_st.st_mtime_ns, db_st.st_size)
-        except OSError:
-            db_sig = None
-        wal_path = Path(f"{self._db_path}-wal")
-        try:
-            wal_st = wal_path.stat()
-            wal_sig: tuple[int, int] | None = (
-                (wal_st.st_mtime_ns, wal_st.st_size) if wal_st.st_size > 0 else None
-            )
-        except OSError:
-            wal_sig = None
-        return (db_sig, wal_sig)
-
     def _get_calendar_snapshot(
         self,
     ) -> tuple[dict[str, dict[date, bool]], dict[str, tuple[date, ...]]]:
         """Return an mtime-validated in-memory snapshot of ``trading_calendar``."""
         with self._calendar_lock:
-            sig_before = (self._calendar_file_signature(), self._calendar_local_writes)
+            sig_before = (self._db_file_signature(), self._calendar_local_writes)
             if self._calendar_cache_sig == sig_before:
                 return (
                     self._calendar_all_by_exchange,
@@ -300,7 +346,7 @@ class ReferenceStore:
                 if is_open:
                     open_lists.setdefault(ex, []).append(d)
             open_by_ex = {ex: tuple(days) for ex, days in open_lists.items()}
-            sig_after = (self._calendar_file_signature(), self._calendar_local_writes)
+            sig_after = (self._db_file_signature(), self._calendar_local_writes)
             self._calendar_all_by_exchange = all_by_ex
             self._calendar_open_by_exchange = open_by_ex
             self._calendar_cache_sig = sig_before if sig_after == sig_before else None
@@ -326,11 +372,6 @@ class ReferenceStore:
         ).fetchone()
         return exchange if row is not None else "SSE"
 
-    def _load_open_days(self, exchange: str = "SSE") -> list[date]:
-        all_by_ex, open_by_ex = self._get_calendar_snapshot()
-        effective_exchange = self._resolve_cached_exchange(all_by_ex, exchange)
-        return list(open_by_ex.get(effective_exchange, ()))
-
     def is_trading_day(self, day: date, *, exchange: str = "SSE") -> bool:
         """Return whether ``day`` is open (fail-closed if unrecorded)."""
         all_by_ex, _ = self._get_calendar_snapshot()
@@ -344,8 +385,13 @@ class ReferenceStore:
             raise LookupError(msg)
         return exchange_days[day]
 
-    def next_trading_day(self, day: date, *, exchange: str = "SSE") -> date:
-        """Return the first open trading day strictly after ``day``."""
+    def first_trading_day_strictly_after(
+        self,
+        day: date,
+        *,
+        exchange: str = "SSE",
+    ) -> date:
+        """Return the first open trading day strictly after ``day`` (fail-closed)."""
         all_by_ex, open_by_ex = self._get_calendar_snapshot()
         effective_exchange = self._resolve_cached_exchange(all_by_ex, exchange)
         open_days = open_by_ex.get(effective_exchange, ())
@@ -357,6 +403,10 @@ class ReferenceStore:
             )
             raise LookupError(msg)
         return open_days[idx]
+
+    def next_trading_day(self, day: date, *, exchange: str = "SSE") -> date:
+        """Return the first open trading day strictly after ``day``."""
+        return self.first_trading_day_strictly_after(day, exchange=exchange)
 
     def on_or_next_trading_day(self, day: date, *, exchange: str = "SSE") -> date:
         """Return ``day`` if open, else the first open trading day after ``day``."""
@@ -492,61 +542,59 @@ class ReferenceStore:
         ]
 
     # ------------------------------------------------------------------
-    # Instruments & Aliases
+    # Instruments, Deterministic Registration & Orthogonal Profiles
     # ------------------------------------------------------------------
 
     def upsert_instruments(self, rows: Iterable[InstrumentMasterRow]) -> int:
-        """Upsert instrument master rows."""
-        now = _now_iso()
-        items = [
-            (
-                row.instrument_id,
-                row.ts_code,
-                row.ticker,
-                row.name,
-                row.asset_class,
-                row.exchange,
-                row.board,
-                row.list_date.isoformat() if row.list_date else None,
-                row.delist_date.isoformat() if row.delist_date else None,
-                1 if row.is_active else 0,
-                row.etf_category,
-                row.settlement_cycle,
-                row.price_limit_rate,
-                row.nav_lag_days,
-                now,
-            )
-            for row in rows
-        ]
-        if not items:
-            return 0
-        with self._connect() as conn, conn:
-            conn.executemany(
-                """
-                INSERT INTO instrument_master (
-                    instrument_id, ts_code, ticker, name, asset_class, exchange, board,
-                    list_date, delist_date, is_active, etf_category, settlement_cycle,
-                    price_limit_rate, nav_lag_days, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(instrument_id) DO UPDATE SET
-                    ts_code = excluded.ts_code,
-                    ticker = excluded.ticker,
-                    name = excluded.name,
-                    asset_class = excluded.asset_class,
-                    exchange = excluded.exchange,
-                    board = excluded.board,
-                    list_date = excluded.list_date,
-                    delist_date = excluded.delist_date,
-                    is_active = excluded.is_active,
-                    etf_category = excluded.etf_category,
-                    settlement_cycle = excluded.settlement_cycle,
-                    price_limit_rate = excluded.price_limit_rate,
-                    nav_lag_days = excluded.nav_lag_days,
-                    updated_at = excluded.updated_at
-                """,
-                items,
-            )
-        return len(items)
+        """Upsert ``instrument`` rows and sync ETF fields to ``etf_profile``."""
+        with self._connect() as conn:
+            written = upsert_instruments_in_conn(conn, rows)
+        if written:
+            self._invalidate_master_cache()
+        return written
+
+    def register_instruments(
+        self,
+        specs: Iterable[Mapping[str, object]],
+    ) -> dict[str, int]:
+        """Deterministically allocate & persist ``instrument_id``."""
+        with self._connect() as conn:
+            assigned = register_instruments_in_conn(conn, specs)
+        if assigned:
+            self._invalidate_master_cache()
+        return assigned
+
+    def upsert_etf_profiles(self, rows: Iterable[EtfProfileRow]) -> int:
+        """Upsert orthogonal ETF static profiles into ``etf_profile``."""
+        with self._connect() as conn:
+            written = upsert_etf_profiles_in_conn(conn, rows)
+        if written:
+            self._invalidate_master_cache()
+        return written
+
+    def upsert_cb_profiles(self, rows: Iterable[CbProfileRow]) -> int:
+        """Upsert convertible bond static terms into ``cb_profile``."""
+        with self._connect() as conn:
+            written = upsert_cb_profiles_in_conn(conn, rows)
+        if written:
+            self._invalidate_master_cache()
+        return written
+
+    def upsert_futures_products(self, rows: Iterable[FuturesProductRow]) -> int:
+        """Upsert futures product specifications into ``futures_product``."""
+        with self._connect() as conn:
+            written = upsert_futures_products_in_conn(conn, rows)
+        if written:
+            self._invalidate_master_cache()
+        return written
+
+    def upsert_taxonomy_sectors(self, rows: Iterable[TaxonomySectorRow]) -> int:
+        """Upsert sector taxonomy dictionary rows into ``taxonomy_sector``."""
+        with self._connect() as conn:
+            written = upsert_taxonomy_sectors_in_conn(conn, rows)
+        if written:
+            self._invalidate_master_cache()
+        return written
 
     def upsert_alias(
         self,
@@ -578,20 +626,20 @@ class ReferenceStore:
             )
 
     def list_alias_map(self, *, source: str = "tushare") -> dict[str, str]:
-        """Return ``{alias_code: canonical_ts_code}`` for ``source``."""
+        """Return ``{alias_code: canonical_vendor_code}`` for ``source``."""
         with self._connect(readonly=True) as conn:
             rows = conn.execute(
                 """
-                SELECT a.alias_code, m.ts_code
+                SELECT a.alias_code, m.vendor_code
                 FROM instrument_alias AS a
-                INNER JOIN instrument_master AS m
+                INNER JOIN instrument AS m
                     ON m.instrument_id = a.instrument_id
                 WHERE a.source = ?
                 ORDER BY a.effective_from ASC
                 """,
                 (source,),
             ).fetchall()
-        return {str(row["alias_code"]): str(row["ts_code"]) for row in rows}
+        return {str(row["alias_code"]): str(row["vendor_code"]) for row in rows}
 
     def resolve_instrument_id(
         self,
@@ -600,7 +648,7 @@ class ReferenceStore:
         as_of_date: date | None = None,
         source: str = "tushare",
     ) -> int | None:
-        """Resolve canonical ``ts_code`` or PIT alias to stable ``instrument_id``."""
+        """Resolve canonical ``vendor_code`` or PIT alias to ``instrument_id``."""
         with self._connect(readonly=True) as conn:
             if as_of_date is not None:
                 day_str = as_of_date.isoformat()
@@ -617,7 +665,7 @@ class ReferenceStore:
                 if alias_row is not None:
                     return int(alias_row["instrument_id"])
             direct = conn.execute(
-                "SELECT instrument_id FROM instrument_master WHERE ts_code = ?",
+                "SELECT instrument_id FROM instrument WHERE vendor_code = ?",
                 (code,),
             ).fetchone()
             if direct is not None:
@@ -649,14 +697,14 @@ class ReferenceStore:
             rows = conn.execute(
                 """
                 SELECT exchange, COUNT(*) AS cnt
-                FROM instrument_master
+                FROM instrument
                 WHERE (? IS NULL OR asset_class = ?)
                   AND (? IS NULL OR is_active = ?)
                   AND (
                       ? IS NULL
                       OR ticker LIKE ?
                       OR name LIKE ?
-                      OR ts_code LIKE ?
+                      OR vendor_code LIKE ?
                   )
                 GROUP BY exchange
                 ORDER BY exchange ASC
@@ -675,18 +723,39 @@ class ReferenceStore:
         return {str(row["exchange"]): int(row["cnt"]) for row in rows}
 
     def get_instrument(self, instrument_id: int) -> InstrumentMasterRow | None:
-        """Read one instrument master row by ``instrument_id``."""
+        """Read one instrument master row by ``instrument_id`` (O(1) cached)."""
         if isinstance(instrument_id, bool):
             return None
         iid = int(instrument_id)
         if not is_sqlite_int64(iid):
             return None
-        with self._connect(readonly=True) as conn:
-            row = conn.execute(
-                "SELECT * FROM instrument_master WHERE instrument_id = ?",
-                (iid,),
-            ).fetchone()
-        return self._row_to_instrument(row) if row is not None else None
+        return self._get_master_snapshot().instruments.get(iid)
+
+    def get_instrument_summary(self, instrument_id: int) -> InstrumentSummary | None:
+        """Return O(1) cached compact summary for one ``instrument_id``."""
+        if isinstance(instrument_id, bool):
+            return None
+        iid = int(instrument_id)
+        if not is_sqlite_int64(iid):
+            return None
+        return self._get_master_snapshot().summaries.get(iid)
+
+    def get_instrument_summaries(
+        self, instrument_ids: Iterable[int]
+    ) -> dict[int, InstrumentSummary]:
+        """Return O(1) cached compact summaries for a batch of instruments."""
+        summaries = self._get_master_snapshot().summaries
+        out: dict[int, InstrumentSummary] = {}
+        for raw_id in instrument_ids:
+            if isinstance(raw_id, bool):
+                continue
+            iid = int(raw_id)
+            if not is_sqlite_int64(iid):
+                continue
+            item = summaries.get(iid)
+            if item is not None:
+                out[iid] = item
+        return out
 
     def list_instruments(
         self,
@@ -699,7 +768,7 @@ class ReferenceStore:
         limit: int | None = None,
         offset: int = 0,
     ) -> list[InstrumentMasterRow]:
-        """Query ``instrument_master`` with optional filters and pagination."""
+        """Query ``instrument`` (joined with ``etf_profile``) with optional filters."""
         if limit is None:
             limit_val = -1
             offset_val = 0
@@ -723,21 +792,27 @@ class ReferenceStore:
         active_flag = None if is_active is None else (1 if is_active else 0)
         like_val = f"%{search}%" if search else None
         sql = """
-            SELECT * FROM instrument_master
-            WHERE (? IS NULL OR asset_class = ?)
-              AND (? IS NULL OR exchange = ?)
-              AND (? IS NULL OR is_active = ?)
+            SELECT i.instrument_id, i.vendor_code, i.ticker, i.name, i.asset_class,
+                   i.exchange, i.board, i.market_region, i.currency, i.list_date,
+                   i.delist_date, i.is_active,
+                   e.etf_category, e.settlement_days, e.price_limit_rate, e.nav_lag_days
+            FROM instrument AS i
+            LEFT JOIN etf_profile AS e
+                ON e.instrument_id = i.instrument_id
+            WHERE (? IS NULL OR i.asset_class = ?)
+              AND (? IS NULL OR i.exchange = ?)
+              AND (? IS NULL OR i.is_active = ?)
               AND (
                   ? IS NULL
-                  OR ticker LIKE ?
-                  OR name LIKE ?
-                  OR ts_code LIKE ?
+                  OR i.ticker LIKE ?
+                  OR i.name LIKE ?
+                  OR i.vendor_code LIKE ?
               )
               AND (
                   ? IS NULL
-                  OR instrument_id IN (SELECT value FROM json_each(?))
+                  OR i.instrument_id IN (SELECT value FROM json_each(?))
               )
-            ORDER BY instrument_id ASC
+            ORDER BY i.instrument_id ASC
             LIMIT ? OFFSET ?
         """
         params: tuple[object, ...] = (
@@ -758,72 +833,66 @@ class ReferenceStore:
         )
         with self._connect(readonly=True) as conn:
             rows = conn.execute(sql, params).fetchall()
-        return [self._row_to_instrument(row) for row in rows]
+        return [row_to_instrument(row) for row in rows]
 
     def get_ts_codes_by_ids(self, instrument_ids: Iterable[int]) -> dict[int, str]:
-        """Map ``instrument_id -> ts_code`` for a batch of instruments."""
-        id_list = [
-            int(i)
-            for i in instrument_ids
-            if not isinstance(i, bool) and is_sqlite_int64(int(i))
-        ]
-        if not id_list:
-            return {}
-        ids_json = json.dumps(id_list)
-        with self._connect(readonly=True) as conn:
-            rows = conn.execute(
-                """
-                SELECT instrument_id, ts_code
-                FROM instrument_master
-                WHERE instrument_id IN (SELECT value FROM json_each(?))
-                """,
-                (ids_json,),
-            ).fetchall()
-        return {int(row["instrument_id"]): str(row["ts_code"]) for row in rows}
+        """Map ``instrument_id -> vendor_code`` for a batch (O(1) cached)."""
+        summaries = self._get_master_snapshot().summaries
+        out: dict[int, str] = {}
+        for raw_id in instrument_ids:
+            if isinstance(raw_id, bool):
+                continue
+            iid = int(raw_id)
+            if not is_sqlite_int64(iid):
+                continue
+            item = summaries.get(iid)
+            if item is not None:
+                out[iid] = item.vendor_code
+        return out
 
-    @staticmethod
-    def _coerce_asset_class(
-        raw: object,
-    ) -> Literal["stock", "etf", "cb", "index", "futures", "repo"]:
-        value = str(raw)
-        if value == "stock":
-            return "stock"
-        if value == "etf":
-            return "etf"
-        if value == "cb":
-            return "cb"
-        if value == "index":
-            return "index"
-        if value == "futures":
-            return "futures"
-        if value == "repo":
-            return "repo"
-        msg = f"Unexpected asset_class in instrument_master: {value!r}"
-        raise ValueError(msg)
+    def get_etf_profile(self, instrument_id: int) -> EtfProfileRow | None:
+        """Return O(1) cached ETF static profile by ``instrument_id``."""
+        if isinstance(instrument_id, bool):
+            return None
+        return self._get_master_snapshot().etf_profiles.get(int(instrument_id))
 
-    @staticmethod
-    def _row_to_instrument(row: sqlite3.Row) -> InstrumentMasterRow:
-        return InstrumentMasterRow(
-            instrument_id=int(row["instrument_id"]),
-            ts_code=str(row["ts_code"]),
-            ticker=str(row["ticker"]),
-            name=str(row["name"]),
-            asset_class=ReferenceStore._coerce_asset_class(row["asset_class"]),
-            exchange=str(row["exchange"]),
-            board=str(row["board"]) if row["board"] is not None else None,
-            list_date=_parse_optional_date(row["list_date"]),
-            delist_date=_parse_optional_date(row["delist_date"]),
-            is_active=bool(row["is_active"]),
-            etf_category=str(row["etf_category"])
-            if row["etf_category"] is not None
-            else None,
-            settlement_cycle=int(row["settlement_cycle"])
-            if row["settlement_cycle"] is not None
-            else None,
-            price_limit_rate=float(row["price_limit_rate"])
-            if row["price_limit_rate"] is not None
-            else None,
-            nav_lag_days=int(row["nav_lag_days"])
-            if row["nav_lag_days"] is not None
-            else None,
-        )
+    def list_etf_profiles(self) -> dict[int, EtfProfileRow]:
+        """Return O(1) cached mapping of all ``etf_profile`` rows."""
+        return dict(self._get_master_snapshot().etf_profiles)
+
+    def get_cb_profile(self, instrument_id: int) -> CbProfileRow | None:
+        """Return O(1) cached convertible bond profile by ``instrument_id``."""
+        if isinstance(instrument_id, bool):
+            return None
+        return self._get_master_snapshot().cb_profiles.get(int(instrument_id))
+
+    def list_cb_profiles(self) -> dict[int, CbProfileRow]:
+        """Return O(1) cached mapping of all ``cb_profile`` rows."""
+        return dict(self._get_master_snapshot().cb_profiles)
+
+    def get_futures_product(self, product_code: str) -> FuturesProductRow | None:
+        """Return O(1) cached futures product specification by ``product_code``."""
+        return self._get_master_snapshot().futures_products.get(product_code)
+
+    def list_futures_products(self) -> dict[str, FuturesProductRow]:
+        """Return O(1) cached mapping of all ``futures_product`` rows."""
+        return dict(self._get_master_snapshot().futures_products)
+
+    def get_taxonomy_sector(
+        self,
+        taxonomy: str,
+        sector_code: str,
+    ) -> TaxonomySectorRow | None:
+        """Return O(1) cached taxonomy sector dictionary row."""
+        return self._get_master_snapshot().taxonomy_sectors.get((taxonomy, sector_code))
+
+    def list_taxonomy_sectors(
+        self,
+        *,
+        taxonomy: str | None = None,
+    ) -> list[TaxonomySectorRow]:
+        """Return O(1) cached taxonomy sector rows optionally filtered by taxonomy."""
+        snap = self._get_master_snapshot()
+        if taxonomy is None:
+            return list(snap.all_taxonomy_sectors)
+        return list(snap.taxonomy_sectors_by_taxonomy.get(taxonomy, ()))

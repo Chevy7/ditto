@@ -8,6 +8,8 @@ Every PIT read requires an explicit `QueryClock(as_of_date: date, phase: Literal
 
 Wall-clock `date.today()` is never substituted for business time; missing or malformed clocks fail closed.
 
+All asynchronous disclosure and cross-phase tables derive their non-null `available_date` via `ReferenceReaderPort.first_trading_day_strictly_after(day)` (strict `> day` via `bisect_right` on open sessions, fail-closed `LookupError` when calendar coverage is missing — never `ceil_to_trading_day + 1`, which drifts Friday vs Saturday announcements). Under Phase G5 (`local-221`), feature panels and backtest engines read exclusively through the narrow `AlignedLakeReader` protocol with explicit `EvaluationSpine(frame, decision_phase)` checked against `QueryClock` (`ClockBoundError` on any violation), reserving `RawLakeReader.query` for Doctor, ops audit, and raw disclosure views.
+
 See [packages/data/docs/data-manual.md](../../../../packages/data/docs/data-manual.md) for the complete Data Lake v2 table catalog, Tushare 15,000-credit endpoint rules, and two-phase PIT matrix.
 
 All Tier 1 Parquet lake families enforce their visibility boundary inside `LakeQueryService` (aligned to live `20:15` Wave 2 availability so backtest visibility never precedes live availability):
@@ -43,7 +45,7 @@ visible = frame.filter(
 )
 ```
 
-If `effective_to == 2026-01-15`, the version is not visible on that date. Boundary tests must cover the last included and first excluded instants.
+If `effective_to == 2026-01-15`, the version is not visible on that date. Boundary tests must cover the last included and first excluded instants. Under Phase G5 (`local-221`), `_intervals` lake tables project to the known effective axis `effective_from = max(raw_effective_from, available_date)` and seal open-ended segments with the non-null sentinel `date(9999, 12, 31)` so Parquet Min/Max Zone Maps apply without `COALESCE`, while stripping `effective_to` from aligned outputs to prevent right-boundary leakage.
 
 ## Historical windows
 

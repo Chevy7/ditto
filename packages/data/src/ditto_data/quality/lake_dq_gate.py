@@ -698,7 +698,6 @@ class LakeDQGateService:
                     DQAnomalyInput(
                         dataset_key="idx_constituent_weights_monthly",
                         trade_date=obs_d if isinstance(obs_d, date) else target_date,
-                        ts_code=idx_code,
                         severity="L3_DEGRADE_WITH_BADGE",
                         rule_code="INDEX_WEIGHT_SUM_OUT_OF_RANGE",
                         reason=(

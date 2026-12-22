@@ -137,7 +137,7 @@ def _seed_calendar(store: ReferenceStore) -> None:
 def _seed_watermark(store: LakeCatalogStore, *, latest: date) -> None:
     with sqlite3.connect(store.db_path) as con:
         con.execute(
-            "INSERT OR REPLACE INTO dataset_watermarks (dataset_key, wave, "
+            "INSERT OR REPLACE INTO dataset_watermark (dataset_key, wave, "
             "latest_business_date, status, updated_at) "
             "VALUES ('corp_dividend_events', 'wave2', ?, 'ready', ?)",
             (latest.isoformat(), "2026-12-14T00:00:00+00:00"),

@@ -1,7 +1,7 @@
 # Ditto 数据平台权威手册：Tushare 15000 积分接口规范、Data Lake v2 表契约与 PIT 铁律
 
-- **版本**：v3.1（对齐 [ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../../docs/adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../../docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · [全栈命名与 Schema 规范](../../../docs/architecture/naming-schema-and-api-standards.md) 及已核销批次 `local-212..215` / `local-217`）
-- **最后更新**：2026-12-19
+- **版本**：v3.2（对齐 [ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../../docs/adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../../docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · [全栈命名与 Schema 规范](../../../docs/architecture/naming-schema-and-api-standards.md)、Phase G5 [`local-221`](../../../docs/tasks/tickets/local-221.md) 及已核销批次 `local-212..215` / `local-217`）
+- **最后更新**：2026-12-22
 - **适用对象**：`packages/data`、`packages/application`、因子/策略/回测开发者及全体 Coding Agents
 
 ---
@@ -26,10 +26,10 @@ Ditto 运行于单机本地优先五域架构（旧 `metadata.sqlite` 与 `data/
 
 | 存储域 | 默认相对路径（`DITTO_STATE_ROOT` 下） | 职责与灾备等级 |
 | --- | --- | --- |
-| **`lake`** | `lake/` | Tier 1 Golden Parquet 数据湖（Zstd level 3，`row_group_size = 131_072`，统计信息开启）；可由上游重拉重建 |
-| **`reference`** | `reference/reference.sqlite` | 证券主档（`instrument_master`）、代码历史别名（`instrument_alias`，含北交所 `43/83/87 → 920`）与交易日历（`trading_calendar`）；**RPO=0，纳入每日 Wave 3 `--profile core` 强制热备**，确保 `instrument_id` 跨湖重建永不漂移 |
+| **`lake`** | `lake/` | Tier 1 Golden Parquet 数据湖（Zstd level 3，`row_group_size = 131_072`，Phase G5 目标 `statistics="full"` + `data_page_size = 65_536`）；可由上游重拉重建 |
+| **`reference`** | `reference/reference.sqlite` | `v3` `STRICT` 7 张单数主数据表（`instrument` [10 类正交 `asset_class`]、`etf_profile`、`cb_profile`、`futures_product`、`taxonomy_sector`、`instrument_alias` [含外键前导索引]、`trading_calendar`，其中 5 张紧凑表启用 `WITHOUT ROWID`）；**RPO=0，纳入每日 Wave 3 `--profile core` 强制热备**，确保 `instrument_id` 跨湖重建永不漂移 |
 | **`workstation`** | `workstation/workstation.sqlite` + `attachments/` | 单事件溯源三账户账本（`Model`/`Paper`/`Manual`）、策略/信号/组合/复盘/告警偏好；**RPO=0，纳入每日 `--profile core` 强制热备** |
-| **`catalog`** | `catalog/lake_catalog.sqlite` + `bootstrap_v2_checkpoint.json` | 数据湖分区代际（`lake_generations`）、水位（`dataset_watermarks`）、摄取记录（`ingestion_runs`）、DQ 隔离台账（`dq_anomalies`）与历史回写漂移日志（`historical_drift_log`）；可重建 |
+| **`catalog`** | `catalog/lake_catalog.sqlite` + `bootstrap_v2_checkpoint.json` | `v2` `STRICT` 6 张单数运维表：数据湖分区代际（`lake_generation`）、水位（`dataset_watermark` `WITHOUT ROWID`）、摄取记录（`ingestion_run`）、DQ 隔离台账（`dq_anomaly`，仅保留 `instrument_id` 并带 `WHERE disposition = 'open'` 部分索引）、历史回写漂移日志（`historical_drift_log` 含 `json_valid`）与告警去重日志（`alert_dispatch_log`）；可重建 |
 | **`runtime`** | `runtime/` | 进程/波次文件锁（`.server.lock`、`wave_*.lock`）、调度器运行态（`scheduler_state.json`）与应急源开关（`fallback_source_state.json`）；瞬态不备份 |
 
 ### 1.2 全局物理量纲不变量（入湖前必须在 Fetcher/Adapter 完成换算）
@@ -41,7 +41,7 @@ Ditto 运行于单机本地优先五域架构（旧 `metadata.sqlite` 与 `data/
 | **货币金额 / 市值 / 资金流** | **人民币元（RMB Yuan，`Float64`）** | `daily.amount` / `fund_daily.amount` / `index_daily.amount`（千元 → `× 1_000`）；`daily_basic.total_mv/circ_mv`、`moneyflow.*`、`forecast.net_profit_*`、`pledge_stat`（万元 → `× 10_000`）；`income_vip`/`balancesheet_vip`/`cashflow_vip`/`express_vip`（已为元 → `× 1.0`） |
 | **成交量 / 股本 / 基金份额** | **股（Shares）或 份（Units，`Float64` / `Int64`，统一复数 `*_shares`）** | `daily.vol` / `fund_daily.vol` / `cb_daily.vol`（手 → `× 100`）；`daily_basic.total_share/float_share/free_share`、`share_float.float_share`、**`dividend.base_share`**、`fund_share.fd_share`（万股/万份 → **`× 10_000`**）；`stk_holdertrade.change_vol`（股 → `× 1.0`） |
 | **比率 / 收益率 / 换手率 / 涨跌幅 / 质押率 / 利率** | **小数（Decimal Fraction，`Float64`，如 `5.2%` 存 `0.052`；强制使用 `*_rate` / `*_ratio` / `*_yield` / `*_weight` / `*_margin` 后缀，严禁把 `0..1` 小数列命名为 `*_pct` 或把价格列命名为 `cost_*pct`）** | Tushare 与 FRED 绝大多数百分比字段（`pct_chg`、`turnover_rate*`、`dv_ratio`、`winner_rate`、`pledge_ratio`、`p_change_min/max`、`roe`、`grossprofit_margin`、`cn_cpi`/`cn_m`、**FRED 全部 `unit == "%"` 序列如 `DGS10`/`UNRATE`/`SOFR`**、`cb_over_rate`/`bond_over_rate`、`repo_daily.weight_r`）均为百分点（`5.2`），入湖必须 **`× 0.01`**；仅在最终 UI 展示层按需格式化为 `%` |
-| **证券身份与上游字段溯源** | **`instrument_id: Int64` + `ticker: String`（过渡期兼容 `ts_code`）+ Arrow Field Metadata** | 所有股票摄取路径必须先经 `instrument_alias` 归一化老代码（含北交所 `43/83/87 → 920`），再内连接 `instrument_master`；湖内列名 100% 采用标准金融英文（零中文拼音、零上游错译），由声明式 `LakeFieldContract` 自动在 Parquet Arrow Field Metadata 写入 `{vendor_endpoint, vendor_field, vendor_scale, dimension}` 保留 100% Tushare/FRED 血缘 |
+| **证券身份与上游字段溯源** | **`instrument_id: Int64` + Arrow Field Metadata（`reference.instrument` 唯一主档）** | 所有摄取路径必须先经 `instrument_alias` 归一化老代码（含北交所 `43/83/87 → 920`）并解析 `reference.instrument` 分配的全局唯一 `instrument_id: Int64`；展示用 `ticker` / `name` 由应用与 DTO 边界经 `ReferenceStore` 内存 `O(1)` 快照拼装；湖内列名 100% 采用标准金融英文（零中文拼音、零上游错译），由声明式 `LakeFieldContract` 自动在 Parquet Arrow Field Metadata 写入 `{vendor_endpoint, vendor_field, vendor_scale, dimension}` 保留 100% 血缘 |
 | **板块枚举（`board`）** | **`"main" \| "chinext" \| "star" \| "bse"`** | Tushare `stock_basic.market` 返回中文（`主板`/`中小板`/`创业板`/`科创板`/`CDR`/`北交所`），入湖必须转换为规范英文枚举（含 `300/301/302 → chinext`、`688/689 → star`、`.BJ → bse`） |
 
 ---
@@ -117,7 +117,7 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
 4. **停更心跳与合规边界**：`system_data_health` 按频率监控 FRED 序列停更（日 >7d、周 >16d、月 >48d、季 >115d）；本地 Parquet 仅作个人单机研究缓存，严禁向第三方镜像或再分发。
 
 ### 3.2 双源核验（Dual-Source Verification）架构边界
-- **核心原则**：**历史回测湖坚持单一权威源入湖**（避免多源微小复权基期差异在回测中制造伪信号）；第二数据源仅作**旁路异步稽核探针（Out-of-Band Reconciler）**，差异写入 `dq_anomalies`。
+- **核心原则**：**历史回测湖坚持单一权威源入湖**（避免多源微小复权基期差异在回测中制造伪信号）；第二数据源仅作**旁路异步稽核探针（Out-of-Band Reconciler）**，差异写入 `dq_anomaly`。
 - **三层核验分工**：
   1. **`eltdx` 直连通信达 TCP 旁路双源核验（零 Token 成本）**：① 周度对比 `eq_bars_daily.adj_factor`/`etf_bars_nav_daily.adj_factor` 隐含除权跳变与 `corp_dividend_events`/`etf_dividend_events` 残差，利用 `eltdx` `xdxr` 全权息类别（1～14）精准捕获 Tushare 分红表不含的**股票配股、缩股与 ETF 份额拆分/合并折算**；② 周度抽样核对持仓/异动标的日线 `close`/`pre_close`/`volume` 与在市证券总只数。
   2. **内部数学/会计双轨核验（全量逐行、零外部爬虫依赖）**：① `stk_limit`/`etf_limit` 接口涨跌停价 vs 本地制度规则公式全量逐行互验；② 财报资产负债恒等式与单季累加勾稽核验。
@@ -127,13 +127,13 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
 
 ## 4. 全数据集目录、`<domain>_<entity>_<grain>` 命名标准与主键/非空率契约
 
-### 4.1 表命名规范（`<domain>_<entity>_<grain>` 三段式标准）
+### 4.1 表命名规范（`<domain>_<singular_entity>_<topology>` 三段式单数标准）
 
-为彻底消除早期 `smart_*` 营销词滥用（如把涨跌停统计叫 `smart_limit_list`、限售解禁叫 `smart_share_float`）、`macro_cn_macro` 同义重复、拼音缩写 `cyq` 泄漏以及 `smart_pledge_margin` 单表混装日频两融与周频质押的反模式，数据湖已于 `local-217`（PR #83）正式切换为三段式命名标准（并提供离线原子迁移工具 `ditto ops migrate-lake-schema`，后续新增表一律直接采用新规范名）：
+为彻底消除早期 `smart_*` 营销词滥用、拼音缩写泄漏、跨时钟/跨品类混装以及 `_pit`/`_ttm` 后缀语义错位，数据湖按 [全栈命名、Schema、API 与深模块规范](../../../docs/architecture/naming-schema-and-api-standards.md) 与 [local-221](../../../docs/tasks/tickets/local-221.md)（Phase G5）确立最终三段式单数命名与 4 类时间拓扑（其中 `G5A` 先行落地 `reference v3` 与 `lake_catalog v2` 全部单数 `STRICT` 关系表，Parquet 27→34 分品类切表在 `G5B-2` / `G5D` 完成）：
 
-- **`<domain>`（客观资产/业务域）**：`eq`（A 股个股行情与微观统计）、`fin`（财务报表与业绩）、`corp`（公司行为、股东与股本变动）、`etf`（场内基金）、`idx`（宽基/行业/全球指数）、`fut`（股指期货）、`cb`（可转债）、`rate`（利率与交易所逆回购）、`mkt`（跨市场汇率与大宗现货）、`macro`（主权宏观经济指标）、`ref`（分类与映射参考）。
-- **`<entity>`（客观业务实体，严禁使用 `smart`/`alpha`/`hot` 等主观词、中文拼音、上游产品名 `alfred` 或在多品种表名中写死单一证券代码）**。
-- **`<grain>`（时间或事件粒度）**：`_daily`、`_weekly`、`_monthly`、`_pit`、`_ttm`、`_events`、`_intervals`。
+- **`<domain>`（客观资产/业务域，禁止 `cross`/`mkt` 杂烩域）**：`eq`（A 股个股）、`etf`（场内基金）、`idx`（境内与全球指数及板块）、`fut`（境内与全球期货）、`cb`（可转债）、`rate`（中债/美债收益率与交易所逆回购）、`fx`（外汇与美元指数）、`commodity`（现货贵金属与大宗）、`crypto`（加密资产，`local-224`）、`fin`（财务报表与业绩）、`corp`（公司行为与股东事件）、`ref`（SCD2 状态与分类区间）、`macro`（主权宏观经济指标）。
+- **`<singular_entity>`（ISO/IEC 11179-5 单数英文业务名词，严禁 `smart`/`alpha`/`hot`、供应商前缀 `ths`/`alfred` 或将单一证券代码写死在表名中）**。
+- **`<topology>`（4 类正交物理时间拓扑，全面淘汰 `_pit` 与 `_ttm` 表后缀）**：`_daily` / `_weekly` / `_monthly`（单一发布时钟固定频率网格）、`_vintages`（多版本重述序列）、`_events`（离散公告事件）、`_intervals`（已知生效轴链式零重叠半开区间，未完结段以 `9999-12-31` 非空哨兵封口）。
 
 ### 4.2 全数据集清单（26 现行表 → 27 拆分规范表 + S4 2 张扩展表）
 
@@ -178,9 +178,10 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
 ### 5.1 六条不可违背的 PIT 铁律
 
 1. **业务时间唯一门控（[ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md)）**：历史可见性**只由记录自身的业务时间（交易日、实际公告日、官方发布日、生效区间）与显式传入的 `QueryClock(as_of_date, phase)` 决定**；全序关系严格为 `PRE_OPEN(D) < POST_CLOSE(D) < PRE_OPEN(D+1)`。严禁使用 `date.today()` / `datetime.now()` 或本机抓取落盘时间戳门控回测可见性。
-2. **“回测可见 = 实盘 `20:15` Wave 2 可得”对齐铁律**：
+2. **“回测可见 = 实盘 `20:15` Wave 2 可得”对齐铁律与严格下一交易日原语**：
    - 实盘每晚 `20:15`（`Wave 2`）以 `QueryClock.post_close(D)` 生成供次日 `D+1` 开盘执行的信号包。
-   - 任何在交易日 `D` 当晚 `20:15` **尚未完整稳定发布**的数据——包括**全部上市公司公告（无时分秒时间戳，晚间持续上传至午夜）、境内 ETF 当日 `unit_nav`（官方 `20:30` 后更新）、Tushare 盘后晚间自算 `index_dailybasic`、交易所两融明细与 ETF 份额（次晨 `08:30` 发布）**——其最早可见槽位一律定义为 **`PRE_OPEN(next_cn_trading_day(D))`**，绝不允许在 `POST_CLOSE(D)` 提前暴露给回测！
+   - 任何在交易日 `D` 当晚 `20:15` **尚未完整稳定发布**的数据——包括**全部上市公司公告（无时分秒时间戳，晚间持续上传至午夜）、境内 ETF 当日 `unit_nav`（官方 `20:30` 后更新）、Tushare 盘后晚间自算 `index_dailybasic`、交易所两融明细与 ETF 份额（次晨 `08:30` 发布）**——其非空获知日统一通过 `ReferenceReaderPort.first_trading_day_strictly_after(day)`（底层 `bisect_right(open_days, day)`，严格满足返回日 `> day`，消除周五/周六落款漂移且日历缺覆盖时 fail-closed 抛 `LookupError`）折算，最早可见槽位一律定义为 **`PRE_OPEN(first_trading_day_strictly_after(B))`**，绝不允许在 `POST_CLOSE(B)` 提前暴露给回测！
+   - 下游特征面板、回测引擎与宏观状态机在 Phase G5（`G5B-1`）统一收敛至只读窄协议 **`AlignedLakeReader`**（`EvaluationSpine(frame, decision_phase)` + `QueryClock` 双时钟边界硬校验），`RawLakeReader.query` 仅限 Doctor、审计与原始公告详情服务使用。
 3. **“未知 ≠ 否（Unknown ≠ False）”三态铁律**：
    - 状态与排雷数据缺失（如某日 `stock_st` 空返回、或 `corp_insider_trade_events` 尚未初始化为 0 行）代表 **`Unknown`（必须回退历史 `namechange` PIT 或 fail-closed 报错/降级标注）**，严禁静默填充为 `False`（误判为“非 ST”或“无股东减持风险”）。
 4. **半开区间语义 `[effective_from, effective_to)`**：
