@@ -6,8 +6,8 @@
 - 负责人：未认领
 - 父票：无（衔接 [可观测性规范](../../architecture/observability-standards.md) 与 [ADR 0022](../../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) 工程封板的 Pre-`v0.1.0` 运行时卫生与 Python 依赖纯化收口票）
 - 权威规范：[可观测性规范（Log · Metric · Trace）](../../architecture/observability-standards.md) · [全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md) · [分层与抽象标准](../../architecture/boundaries-and-abstraction-standards.md)
-- 关联：`local-221`（Phase G5 数据层 34 表分品类三层正交与 64 单数 `STRICT` 表） · [local-222](local-222.md)（Phase G6 摄取 AIMD/熔断、DAG 与 `/system` 五维 SLO 遥测） · [local-224](local-224.md)（Phase G8 直接复用本票落地的 `pyrate-limiter` 驱动跨市场精简客户端与实时看板） · [local-204](local-204.md)（Stage S4 多资产与 `StrategyDecisionCore`） · [local-216](local-216.md)（Stage S5 个人实盘信任闭环） · [ADR 0022](../../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
-- Blocked by：[local-222](local-222.md)（前置 `local-221` 已核销；排在 `local-222` 完成 `TushareClient` AIMD 与 `EmbeddedWaveScheduler` 升级后紧接执行，避免在 `client.py` / `scheduler.py` 产生并发合并冲突，并为后续 `local-224` / `local-204` / `local-216` 提供零死遥测、`pyrate-limiter` 统一限流与干净单栈日志的轻量底座）
+- 关联：`local-221`（已核销，Phase G5 数据层 34 表分品类三层正交与 64 单数 `STRICT` 表） · `local-222`（已核销，Phase G6 摄取 AIMD/熔断、DAG 与 `/system` 五维 SLO 遥测） · [local-224](local-224.md)（Phase G8 直接复用本票落地的 `pyrate-limiter` 驱动跨市场精简客户端与实时看板） · [local-204](local-204.md)（Stage S4 多资产与 `StrategyDecisionCore`） · [local-216](local-216.md)（Stage S5 个人实盘信任闭环） · [ADR 0022](../../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)
+- Blocked by：无（前置 `local-221` 与 `local-222` 均已核销；当前唯一无阻塞研发 Frontier，直接衔接 `local-222` 的 `TushareClient` AIMD 与 `EmbeddedWaveScheduler` 升级，为后续 `local-224` / `local-204` / `local-216` 提供零死遥测、`pyrate-limiter` 统一限流与干净单栈日志的轻量底座）
 - 创建：2026-12-21 · 更新：2026-12-22
 - GitHub 同步：无
 
@@ -161,4 +161,4 @@
 - 不更换 `loguru` 为 `structlog`（`loguru + orjson` 零传递依赖且已内置 `.gz` 压缩轮转与 `contextvars`，迁移 `structlog` 无净收益），不引入 `msgspec`、`stamina`、`numba` 或 `ta-lib`。
 - 不卸载 `tenacity`、`cachebox`、`jinja2`、`dishka`、`apscheduler` 等经审计确认具备明确业务价值与极低传递依赖的成熟组件；`duckdb` 仅放入独立按需 `[dependency-groups].research`，不进入生产容器镜像与生产主查询链路（生产主链路坚持纯 `Polars Lazy` 单引擎）。
 - 不修改 HTTP `/api/v1` 任何公开路由 URL、DTO 字段或 `X-Request-ID` / `X-Trace-ID` 响应头契约（确保前端生成的 `schema.d.ts` 与 `transport.ts` 零改动兼容）。
-- 不在本票实现 `/api/v1/system/data-health` 的五维数据湖 SLO 与 AIMD 遥测字段扩展（该业务功能归属前置票 [local-222](local-222.md) `G6C`）。
+- 不在本票实现 `/api/v1/system/data-health` 的五维数据湖 SLO 与 AIMD 遥测字段扩展（该业务功能已由前置票 `local-222` `G6C` 落地）。

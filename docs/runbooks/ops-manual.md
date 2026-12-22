@@ -1,6 +1,6 @@
 # Ditto 项目运维手册
 
-**最后更新：2026-12-19**
+**最后更新：2026-12-22**
 
 > 本文档覆盖单进程本地优先架构与五域存储布局（[ADR 0022](../adr/0022-engineering-sealoff-single-package-pnpm-and-embedded-scheduler.md) / [ADR 0023](../adr/0023-delivery-reliability-closure-and-merge-freeze-retirement.md) / [ADR 0024](../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md)）：`uv` + `pnpm 10` + `Node 24` 工具链、Granian `--workers 1` 单进程服务（`ditto serve`）、嵌入式 APScheduler 3.11 调度器、五域三纯净 SQLite `PRAGMA user_version` 顺序迁移器，以及分级核心热备与 `/system` 原生可观测性闭环。
 
@@ -77,7 +77,7 @@ curl --fail http://127.0.0.1:8100/
 │  ├── reference/reference.sqlite      (RPO=0 标的主档/别名/交易日历)   │
 │  ├── catalog/lake_catalog.sqlite     (可重建 数据湖代际/水位/DQ/漂移) │
 │  ├── lake/                           (可重拉 Zstd Parquet 黄金湖表)   │
-│  ├── runtime/                        (瞬态 .server.lock / 调度状态)   │
+│  ├── runtime/                        (瞬态 .server.lock/.bootstrap.lock/调度) │
 │  └── backups/workstation/            (Gzip 分级热备归档 + 回执)       │
 └──────────────────────────────────────────────────────────────────────┘
 ```
@@ -109,23 +109,25 @@ curl --fail http://127.0.0.1:8100/
 |---|---|
 | `GET /healthz` | 进程存活与运行特性（`scheduler`、`backup`） |
 | `GET /readyz` | 真实就绪探针：配置/状态/缓存目录 + 3 套 SQLite 连通性（`workstation_db`、`reference_db`、`lake_catalog_db`）+ APScheduler 存活心跳（任一失败返回 HTTP `503`） |
-| `GET /api/v1/status` | 系统状态、发布提交身份、`scheduler` / `backup` 摘要与版本号 |
-| `GET /api/v1/system/data-health` | 工作台 `/system` 完整健康视图（调度心跳、四波次水位、三库状态、热备回执、数据湖表覆盖、DQ 异常与漂移） |
+| `GET /api/v1/system/status` | 系统状态、发布提交身份、`scheduler` / `backup` 摘要与版本号 |
+| `GET /api/v1/system/data-health` | 工作台 `/system` 完整健康视图（调度心跳、四波次水位、三库状态、热备回执、34 表五维 SLO、AIMD/熔断/冷启动锁 `ingestion_telemetry`、单策略信号门 `strategy_gate_decisions`、DQ 异常与漂移） |
 
-日志由 Loguru 以 JSONL 输出至 `DITTO_LOG_DIR`（默认 `<state_root>/logs/ditto.jsonl`）。波次失败（`wave_failure`）、新增 L1/L2 严重 DQ 异常（`dq_severe_anomaly`）或热备失败/空间熔断（`backup_failure`）自动触发分级通知。
+日志由 Loguru 以 JSONL 输出至 `DITTO_LOG_DIR`（默认 `<state_root>/logs/ditto.jsonl`）。Q11 分级告警目录共 14 条规则（含波次失败 `wave_failure`、严重 DQ 异常 `dq_severe_anomaly`、热备失败 `backup_failure`、上游熔断 `ops_upstream_circuit_open`、日历空洞 `ops_calendar_hole_detected`、历史防篡改熔断 `ops_historical_tamper_blocked` 及单策略局部挂起 `decision_strategy_partial_hold`），自动通过 macOS 通知/邮件渠道去重分发（全部 `C3` 表静默不推送）。
 
-### 3.5 嵌入式调度器与休眠唤醒补跑
+### 3.5 嵌入式调度器、多日休眠补跑与空洞自愈
 
-- 4 个交易日波次：`wave4`（08:45）、`wave1`（17:30）、`wave2`（20:15，经跨波次 Tier 1/Tier 2 信号门触发 EOD 信号与 Paper 自动跟跑）、`wave3`（22:15，Tier 1 恢复幂等补发信号并触发每日 `core` 热备）；另含周末 `weekly` 与月初 `monthly` 重扫；
-- 按 `reference.sqlite` 中的 `trading_calendar` 自动跳过周末和法定节假日；
-- 启动时与每 60 秒巡检检测休眠唤醒时钟跃迁，按序幂等补跑当日遗漏波次；状态持久化在 `runtime/scheduler_state.json`。
+- 4 个交易日波次：`wave4`（08:45）、`wave1`（17:30）、`wave2`（20:15，按 `extract_strategy_ast_datasets` AST 依赖执行单策略零连坐信号门，满足条件的策略立即发包并驱动 `Paper` 自动跟跑）、`wave3`（22:15，对挂起策略幂等补发信号、校验 `C0/C1` 日历空洞并触发每日 `core` 热备）；另含周末 `weekly` 与月初 `monthly` 重扫；
+- 按 `reference.sqlite` 中的 `trading_calendar` 自动跳过周末和法定节假日；若检测到活跃 `runtime/.bootstrap.lock`，自动礼让推迟波次并记录 `waves_deferred_by_bootstrap`，冷启动结束后立即补跑；
+- 启动时与每 60 秒巡检检测休眠唤醒时钟跃迁，支持跨 30–90 天按序幂等补跑遗漏交易日与波次；状态持久化在 `runtime/scheduler_state.json`；
+- 运维可随时运行 `ditto data doctor`（含亚秒级 `calendar_hole_audit`）或 `ditto data heal-holes [--dry-run | --yes]` 精准自愈缺失交易日空洞；历史数据合法大批量重刷须显式传 `--allow-historical-rewrite` 以放行 `L1_HISTORICAL_TAMPER_SUSPECT` 熔断器。
 
 ### 3.6 故障排查速查
 
 | 现象 | 排查步骤 |
 |---|---|
 | `/readyz` 返回 `503` | 查看返回体 `checks` 项定位是 `workstation_db`、`reference_db`、`lake_catalog_db` 还是 `scheduler` 心跳失败，结合 `ditto.jsonl` 排查 |
-| 休眠唤醒后波次未跑 | 在 `/system` 检查 `reference.sqlite` 的 `trading_calendar` 是否已播种及 `runtime/scheduler_state.json` 状态，必要时手动触发波次 |
+| 休眠唤醒后波次未跑 | 在 `/system` 检查 `reference.sqlite` 的 `trading_calendar` 是否已播种、`runtime/.bootstrap.lock` 是否存在活跃冷启动，以及 `runtime/scheduler_state.json` 状态，必要时手动触发波次或运行 `ditto data heal-holes` |
+| 写入报 `L1_HISTORICAL_TAMPER_SUSPECT` | 触发历史封账防篡改熔断（修改/删除 `>7` 天前历史超过阈值）；核对是否为上游异常截断，确认合法重刷时显式加 `--allow-historical-rewrite` |
 | 热备报 `WORKSTATION_BACKUP_LOW_DISK_SPACE` | 目标卷剩余空间 `< 2 GiB` 或 `< 2 × 预估包体`，清理空间或用 `--dest` 导出至外置盘 |
 | 恢复报 `WORKSTATION_RESTORE_ACTIVE_LOCK` | `runtime/.server.lock` 或目标 SQLite 存在活跃写锁；先停止 `ditto` 服务后再运行 `ditto ops restore-workstation` |
 
