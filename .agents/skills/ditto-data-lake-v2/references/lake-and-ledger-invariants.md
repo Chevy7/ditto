@@ -33,6 +33,7 @@ See [CONTEXT.md](../../../../CONTEXT.md) for domain definitions of `QueryClock`,
   3. Hard directory budget: default `500 MiB` cap, evicting oldest while keeping at least 2 valid archives.
   4. Free-space pre-flight circuit breaker: fail-closed with alert notification if free volume space `< 2 GiB` or `< 2x estimated archive size`.
 - **Restore safety**: `ditto ops restore-workstation` validates archive integrity + SHA-256, acquires exclusive runtime/SQLite lock checks across target DBs before restoring (failing closed with full multi-DB rollback on any active lock), and reports `untouched_dbs` in the receipt.
+- **Offline architecture migration**: `ditto ops migrate-data-architecture [--state-root ...] [--lake-root ...] [--dry-run | --yes]` performs a zero-network, lock- and space-guarded (`>= max(2 GiB, 1.25x lake)`), idempotent (`NOOP_ALREADY_MIGRATED`), journaled 8-stage atomic cutover from legacy 27-table Parquet + `reference v2` / `lake_catalog v1` / `workstation v6` to canonical 34-table Parquet + `reference v3` / `lake_catalog v2` / `workstation v7` (64 singular `STRICT` tables), with inline 8-check `DataLakeDoctor` + PK/watermark audit and automatic byte-for-byte rollback (preserving uncheckpointed SQLite WAL sidecars and volume-local swap boundaries).
 
 ## Event-sourced ledger invariants
 
