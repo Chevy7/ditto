@@ -179,6 +179,15 @@ class PaginationCorruptionError(SourceFetchError):
     """
 
 
+class OffsetLimitExceededError(SourceFetchError):
+    """
+    上游分页 ``offset`` 超出网关硬上限（如 Tushare ``offset <= 100_000``）。
+
+    表示单次查询结果集已超过顺序 ``offset`` 翻页的物理边界，继续翻页或
+    重试必然失败；调用方应按更窄时间窗口或标的列表分片降级。
+    """
+
+
 class SourceConfigurationError(DataSourceError):
     """数据源配置错误（缺少环境变量、无效配置）。"""
 

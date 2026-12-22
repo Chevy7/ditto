@@ -30,6 +30,7 @@ from ditto_data.catalog.lake_catalog_store import (
 from ditto_data.errors.network import (
     DataSourceError,
     NetworkError,
+    OffsetLimitExceededError,
     PaginationCorruptionError,
     SourceAuthenticationError,
     SourceFetchError,
@@ -428,6 +429,8 @@ def _endpoint_echoes_offset(
 
 def _is_offset_validation_error(exc: Exception) -> bool:
     """Return True when Tushare rejects deep ``offset`` via parameter validation."""
+    if isinstance(exc, OffsetLimitExceededError):
+        return True
     if not isinstance(exc, SourceFetchError) or is_permission_denied_error(exc):
         return False
     msg = str(exc)

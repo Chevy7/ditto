@@ -12,6 +12,7 @@ from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors.network import (
     NetworkError,
+    OffsetLimitExceededError,
     PaginationCorruptionError,
     SourceAuthenticationError,
     SourceFetchError,
@@ -828,3 +829,113 @@ def test_single_day_leaf_failure_does_not_refetch_healthy_sibling(
         )
     assert calls.count(("20250404", "20250404")) == 1
     assert calls.count(("20250401", "20250402")) == 1
+
+
+def test_share_float_single_day_offset_cap_falls_back_to_code_batches_with_bisection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mega unlock day exceeding offset cap falls back to ts_code batches & bisects."""
+    ref_store, cat_store = _seed_reference_and_catalog(
+        tmp_path,
+        stock_count=4,
+        bse_aliases={"830001.BJ": "920001.BJ"},
+    )
+    calls: list[dict[str, Any]] = []
+
+    def _handler(api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+        _ = fields
+        assert api_name == "share_float"
+        calls.append(dict(params))
+        if "ts_code" not in params:
+            raise OffsetLimitExceededError(
+                message=(
+                    "Tushare share_float pagination offset=110000 "
+                    "exceeds gateway limit 100000"
+                ),
+                source="tushare",
+                details={"failure_code": "SOURCE_OFFSET_LIMIT", "retryable": False},
+            )
+        batch_codes = str(params["ts_code"]).split(",")
+        if len(batch_codes) > 2:
+            raise OffsetLimitExceededError(
+                message="dense batch exceeded offset cap",
+                source="tushare",
+                details={"failure_code": "SOURCE_OFFSET_LIMIT", "retryable": False},
+            )
+        rows = [
+            {
+                "ts_code": code,
+                "ann_date": "20240207",
+                "float_date": "20240219",
+                "float_share": 10.0,
+                "float_ratio": 1.0,
+                "holder_name": f"Holder-{code}",
+                "share_type": "首发战略配售股份",
+            }
+            for code in batch_codes
+            if code in {"000001.SZ", "000004.SZ", "830001.BJ"}
+        ]
+        return pl.DataFrame(rows) if rows else pl.DataFrame()
+
+    client = _make_patched_client(monkeypatch, _handler)
+    df = fetch_smart_share_float_range(
+        client=client,
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        start_date=date(2024, 2, 19),
+        end_date=date(2024, 2, 19),
+        options=ShareFloatFetchOptions(chunk_days=1),
+    )
+    assert any("ts_code" not in c for c in calls)
+    code_calls = [c for c in calls if "ts_code" in c]
+    assert code_calls
+    assert all(c.get("float_date") == "20240219" for c in code_calls)
+    # 000001.SZ, 000004.SZ, and 830001.BJ (alias normalized to 920001.BJ) all recovered.
+    assert set(df["ticker"].to_list()) == {"000001.SZ", "000004.SZ", "920001.BJ"}
+    assert df.height == 3
+
+
+def test_share_float_by_ann_date_offset_cap_falls_back_to_code_batches(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """by_ann_date=True falls back to ts_code batches on offset cap."""
+    ref_store, cat_store = _seed_reference_and_catalog(tmp_path, stock_count=2)
+    calls: list[dict[str, Any]] = []
+
+    def _handler(api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+        _ = (api_name, fields)
+        calls.append(dict(params))
+        if "ts_code" not in params:
+            raise OffsetLimitExceededError(
+                message="offset exceeded",
+                source="tushare",
+                details={"failure_code": "SOURCE_OFFSET_LIMIT", "retryable": False},
+            )
+        return pl.DataFrame(
+            {
+                "ts_code": ["000001.SZ"],
+                "ann_date": ["20240207"],
+                "float_date": ["20240219"],
+                "float_share": [5.0],
+                "float_ratio": [0.5],
+                "holder_name": ["机构甲"],
+                "share_type": ["首发"],
+            }
+        )
+
+    client = _make_patched_client(monkeypatch, _handler)
+    df = fetch_smart_share_float_range(
+        client=client,
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        start_date=date(2024, 2, 7),
+        end_date=date(2024, 2, 7),
+        options=ShareFloatFetchOptions(by_ann_date=True),
+    )
+    code_calls = [c for c in calls if "ts_code" in c]
+    assert len(code_calls) == 1
+    assert code_calls[0]["ann_date"] == "20240207"
+    assert df.height == 1
+    assert df["ticker"].to_list() == ["000001.SZ"]

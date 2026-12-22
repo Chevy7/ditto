@@ -12,19 +12,24 @@ import pytest
 import pytest_mock
 from ditto_data.config import DataSourceSettings
 from ditto_data.sources.base import (
+    OffsetLimitExceededError,
     PaginationCorruptionError,
     SourceAuthenticationError,
     SourceConfigurationError,
     SourceFetchError,
     SourceRateLimitError,
 )
+from ditto_data.sources.tushare import client as tushare_client_mod
 from ditto_data.sources.tushare.client import (
     _FETCH_LANES,
     _MAX_INFLIGHT_REQUESTS,
     TushareClient,
 )
 from ditto_data.sources.tushare.utils import pagination
-from ditto_data.sources.tushare.utils.pagination import resolve_page_size
+from ditto_data.sources.tushare.utils.pagination import (
+    TUSHARE_MAX_OFFSET,
+    resolve_page_size,
+)
 from ditto_data.sources.tushare.utils.rate_limiter import (
     TushareRateLimitConfig,
     TushareRateLimiter,
@@ -986,6 +991,10 @@ class TestTushareClientQuery:
         # 官方专页核实（#625）：margin_detail 6000 / fund_share 2000
         assert resolve_page_size("margin_detail") == 6000
         assert resolve_page_size("fund_share") == 2000
+        # 2026-12-22 实测核实：share_float 10000 / fx_daily 1000
+        assert resolve_page_size("share_float") == 10000
+        assert resolve_page_size("fx_daily") == 1000
+        assert TUSHARE_MAX_OFFSET == 100_000
         assert resolve_page_size("unknown_endpoint") == 2000
 
     def test_in_page_duplicate_rows_pass_through_with_warning(
@@ -1394,3 +1403,145 @@ class TestPaginationDedupMerge:
         # dedup-merge 与 summary 事件(loguru 不入 caplog,数据行为为准)
         assert result.height == 500
         assert result["cal_date"].to_list() == [str(i) for i in range(500)]
+
+    def test_pagination_short_page_beyond_max_offset_completes_when_has_more_false(
+        self,
+        respx_mock,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """末页短页跨 TUSHARE_MAX_OFFSET 且 has_more=False 直接收尾，不发越界尾探."""
+        monkeypatch.setattr(tushare_client_mod, "TUSHARE_MAX_OFFSET", 10)
+        monkeypatch.setitem(pagination._DOCUMENTED_PAGE_SIZES, "share_float", 5)
+        rows = [[f"row_{i}"] for i in range(12)]
+        seen_offsets: list[int] = []
+
+        def side_effect(request: httpx.Request) -> httpx.Response:
+            params = orjson.loads(request.content)["params"]
+            limit, offset = params["limit"], params["offset"]
+            seen_offsets.append(offset)
+            assert offset <= 10, f"unexpected out-of-range offset={offset}"
+            page = rows[offset : offset + limit]
+            has_more = offset + len(page) < len(rows)
+            return httpx.Response(
+                200,
+                json={
+                    "code": 0,
+                    "msg": None,
+                    "data": {
+                        "fields": ["ts_code"],
+                        "items": page,
+                        "has_more": has_more,
+                    },
+                },
+            )
+
+        respx_mock.post("http://api.tushare.pro").mock(side_effect=side_effect)
+        client = TushareClient(token="test_token", settings=_settings())
+        result = client.query("share_float", "ts_code")
+        assert result.height == 12
+        assert seen_offsets == [0, 5, 10]
+
+    @pytest.mark.parametrize("has_more_val", [True, None])
+    def test_pagination_short_page_beyond_max_offset_fails_closed_unless_has_more_false(
+        self,
+        respx_mock,
+        monkeypatch: pytest.MonkeyPatch,
+        has_more_val: bool | None,
+    ) -> None:
+        """末页短页跨 TUSHARE_MAX_OFFSET 且 has_more 非 False 时 fail-closed 抛异常."""
+        monkeypatch.setattr(tushare_client_mod, "TUSHARE_MAX_OFFSET", 10)
+        monkeypatch.setitem(pagination._DOCUMENTED_PAGE_SIZES, "share_float", 5)
+        seen_offsets: list[int] = []
+
+        def side_effect(request: httpx.Request) -> httpx.Response:
+            params = orjson.loads(request.content)["params"]
+            limit, offset = params["limit"], params["offset"]
+            seen_offsets.append(offset)
+            assert offset <= 10
+            if offset < 10:
+                page = [[f"r_{offset + i}"] for i in range(limit)]
+                data: dict[str, object] = {
+                    "fields": ["ts_code"],
+                    "items": page,
+                    "has_more": True,
+                }
+            else:
+                page = [[f"r_{offset + i}"] for i in range(2)]
+                data = {"fields": ["ts_code"], "items": page}
+                if has_more_val is not None:
+                    data["has_more"] = has_more_val
+            return httpx.Response(200, json={"code": 0, "msg": None, "data": data})
+
+        respx_mock.post("http://api.tushare.pro").mock(side_effect=side_effect)
+        client = TushareClient(token="test_token", settings=_settings())
+        with pytest.raises(OffsetLimitExceededError):
+            client.query("share_float", "ts_code")
+        assert seen_offsets == [0, 5, 10]
+
+    def test_pagination_full_page_beyond_max_offset_raises_without_doomed_request(
+        self,
+        respx_mock,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """满页推进后下一页超 TUSHARE_MAX_OFFSET 直接抛 OffsetLimitExceededError."""
+        monkeypatch.setattr(tushare_client_mod, "TUSHARE_MAX_OFFSET", 10)
+        monkeypatch.setitem(pagination._DOCUMENTED_PAGE_SIZES, "share_float", 5)
+        seen_offsets: list[int] = []
+
+        def side_effect(request: httpx.Request) -> httpx.Response:
+            params = orjson.loads(request.content)["params"]
+            limit, offset = params["limit"], params["offset"]
+            seen_offsets.append(offset)
+            assert offset <= 10
+            page = [[f"r_{offset + i}"] for i in range(limit)]
+            return httpx.Response(
+                200,
+                json={
+                    "code": 0,
+                    "msg": None,
+                    "data": {"fields": ["ts_code"], "items": page, "has_more": True},
+                },
+            )
+
+        respx_mock.post("http://api.tushare.pro").mock(side_effect=side_effect)
+        client = TushareClient(token="test_token", settings=_settings())
+        with pytest.raises(OffsetLimitExceededError):
+            client.query("share_float", "ts_code")
+        assert seen_offsets == [0, 5, 10]
+
+    def test_pagination_server_offset_param_error_maps_to_offset_limit_exceeded(
+        self,
+        respx_mock,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """服务端 50101 offset 校验失败映射为不可重试的 OffsetLimitExceededError."""
+        monkeypatch.setitem(pagination._DOCUMENTED_PAGE_SIZES, "share_float", 5)
+        calls = {"n": 0}
+
+        def side_effect(request: httpx.Request) -> httpx.Response:
+            calls["n"] += 1
+            params = orjson.loads(request.content)["params"]
+            offset = params["offset"]
+            if offset == 0:
+                return httpx.Response(
+                    200,
+                    json={
+                        "code": 0,
+                        "msg": None,
+                        "data": {
+                            "fields": ["ts_code"],
+                            "items": [[f"r_{i}"] for i in range(5)],
+                            "has_more": True,
+                        },
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={"code": 50101, "msg": "参数校验失败, offset"},
+            )
+
+        respx_mock.post("http://api.tushare.pro").mock(side_effect=side_effect)
+        client = TushareClient(token="test_token", settings=_settings())
+        with pytest.raises(OffsetLimitExceededError, match="offset"):
+            client.query("share_float", "ts_code")
+        assert calls["n"] == 2

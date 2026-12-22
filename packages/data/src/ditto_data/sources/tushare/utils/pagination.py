@@ -22,10 +22,11 @@ fut_basic=10000），不存在统一页宽。只有请求页宽不超过服务�
 offset 的端点，须在本模块注明并让调用方按官方窗口参数分片，不得走自动
 翻页。client 的重复行守卫会在运行时拦截服务端忽略 offset 的情况。
 
-``share_float``（doc_id=160，单次最大 10000）走默认页宽 2000：专页写的是
-ts_code 与 ann_date 必填一项，实测只给 start_date/end_date 也返回。整年区间曾在
-代理上触发重复行守卫（local-207），所以调用方按自然日分窗，多页只留给个别
-大日（2026-12-09 一天两万余行，逐页取回正常）。
+``share_float``（doc_id=160，单次最大 10000，2026-12-22 实测 ``limit=10000``
+正常返回且 ``offset`` 硬顶 100,000）：专页写的是 ts_code 与 ann_date 必填一项，
+实测只给 start_date/end_date 也返回。整年区间曾在代理上触发重复行守卫
+（local-207），所以多日区间按自然日分窗，单日大日走 10000 页宽（单日覆盖至
+110,000 行），超上限由调用方按 ``ts_code`` 批次降级。
 """
 
 from __future__ import annotations
@@ -34,9 +35,15 @@ from typing import Final
 
 __all__ = [
     "NO_OFFSET_ENDPOINTS",
+    "TUSHARE_MAX_OFFSET",
     "resolve_page_size",
     "supports_offset_pagination",
 ]
+
+# Tushare gateway global offset validation cap (2026-12-22 live-verified across
+# share_float/repurchase/stk_holdertrade/stk_holdernumber/dividend/fx_daily/cn_cpi:
+# offset=100_000 succeeds; offset=100_001 fails with 50101 "参数校验失败, offset").
+TUSHARE_MAX_OFFSET: Final[int] = 100_000
 
 # Endpoints known to ignore or corrupt ``offset`` under large windows (callers
 # must shard by narrow date windows with bisection instead of offset loops).
@@ -112,6 +119,8 @@ _DOCUMENTED_PAGE_SIZES: dict[str, int] = {
     "stk_holdernumber": 3000,  # doc_id=166，股东人数单次最大 3000 行
     "stk_holdertrade": 3000,  # doc_id=175，股东增减持单次最大 3000 行
     "repurchase": 2000,  # doc_id=124，股票回购单次最大 2000 行
+    "share_float": 10000,  # doc_id=160，2026-12-22 实测单次最大 10000 行
+    "fx_daily": 1000,  # doc_id=179，2026-12-22 实测单次最大 1000 行
 }
 
 _DEFAULT_PAGE_SIZE = 2000

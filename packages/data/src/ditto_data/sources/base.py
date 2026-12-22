@@ -7,6 +7,7 @@ DataSource ABC 已被 5 个域级 Fetcher Protocol 替代（ISP 合规）。
 
 from ditto_data.errors import (
     DataSourceError,
+    OffsetLimitExceededError,
     PaginationCorruptionError,
     SourceAuthenticationError,
     SourceConfigurationError,
@@ -17,6 +18,7 @@ from ditto_data.errors import (
 
 __all__ = [
     "DataSourceError",
+    "OffsetLimitExceededError",
     "PaginationCorruptionError",
     "SourceAuthenticationError",
     "SourceConfigurationError",

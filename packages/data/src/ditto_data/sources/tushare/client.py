@@ -24,6 +24,7 @@ from tenacity import (
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors.network import DataSourceError
 from ditto_data.sources.base import (
+    OffsetLimitExceededError,
     PaginationCorruptionError,
     SourceConfigurationError,
     SourceFetchError,
@@ -36,7 +37,10 @@ from ditto_data.sources.tushare.utils.http_utils import (
     response_to_dataframe,
     validate_tushare_response,
 )
-from ditto_data.sources.tushare.utils.pagination import resolve_page_size
+from ditto_data.sources.tushare.utils.pagination import (
+    TUSHARE_MAX_OFFSET,
+    resolve_page_size,
+)
 from ditto_data.sources.tushare.utils.rate_limiter import (
     TushareAPIGroup,
     TushareRateLimitConfig,
@@ -82,6 +86,17 @@ class _PageDuplicateContext:
     offset: int
     in_page_duplicates: int
     cross_page_duplicates: int
+
+
+@dataclass(frozen=True, slots=True)
+class _ShortPageContext:
+    """短页续探的几何与状态载体（控制参数个数并透传 ``has_more`` 语义）。"""
+
+    received: range
+    active_page_size: int
+    seen_rows: set[int]
+    first_row_hash: int | None
+    has_more: bool | None = None
 
 
 _retain_row_identity = ContextVar("tushare_retain_row_identity", default=False)
@@ -587,9 +602,45 @@ class TushareClient:
         offset: int,
         **params: str | int,
     ) -> dict[str, object]:
-        """Fetch one offset-paginated page from Tushare."""
+        """Fetch one offset-paginated page from Tushare within gateway offset cap."""
         _ = pages
-        return self._query(api_name, fields, limit=limit, offset=offset, **params)
+        if offset > TUSHARE_MAX_OFFSET:
+            raise OffsetLimitExceededError(
+                message=(
+                    f"Tushare {api_name} pagination offset={offset} exceeds "
+                    f"gateway limit {TUSHARE_MAX_OFFSET}"
+                ),
+                source="tushare",
+                details={
+                    "api_name": api_name,
+                    "offset": offset,
+                    "max_offset": TUSHARE_MAX_OFFSET,
+                    "failure_code": "SOURCE_OFFSET_LIMIT",
+                    "retryable": False,
+                },
+            )
+        try:
+            return self._query(api_name, fields, limit=limit, offset=offset, **params)
+        except SourceFetchError as exc:
+            if (
+                offset > 0
+                and exc.details.get("failure_code") == "SOURCE_PARAMETER_ERROR"
+                and "offset" in str(exc).casefold()
+            ):
+                raise OffsetLimitExceededError(
+                    message=str(exc),
+                    source="tushare",
+                    cause=exc,
+                    details={
+                        **exc.details,
+                        "api_name": api_name,
+                        "offset": offset,
+                        "max_offset": TUSHARE_MAX_OFFSET,
+                        "failure_code": "SOURCE_OFFSET_LIMIT",
+                        "retryable": False,
+                    },
+                ) from exc
+            raise
 
     def _query_with_offset_pagination(
         self,
@@ -675,14 +726,19 @@ class TushareClient:
                 # 短页在「页宽 ≤ 服务端单次上限」时证明取尽；页宽超上限时
                 # 是静默截断。续探区分两者并收窄回显语义（#658 批次1），
                 # 细节见 _short_page_next_geometry。
+                raw_has_more = data.get("has_more")
+                has_more = raw_has_more if isinstance(raw_has_more, bool) else None
                 geometry = self._short_page_next_geometry(
                     api_name,
                     fields,
                     pages=pages,
-                    received=range(offset, offset + raw_page.height),
-                    active_page_size=active_page_size,
-                    seen_rows=seen_rows,
-                    first_row_hash=first_row_hash,
+                    ctx=_ShortPageContext(
+                        received=range(offset, offset + raw_page.height),
+                        active_page_size=active_page_size,
+                        seen_rows=seen_rows,
+                        first_row_hash=first_row_hash,
+                        has_more=has_more,
+                    ),
                     **params,
                 )
                 if geometry is None:
@@ -775,10 +831,7 @@ class TushareClient:
         fields: str,
         *,
         pages: list[pl.DataFrame],
-        received: range,
-        active_page_size: int,
-        seen_rows: set[int],
-        first_row_hash: int | None,
+        ctx: _ShortPageContext,
         **params: str | int,
     ) -> tuple[int, int] | None:
         """
@@ -791,15 +844,38 @@ class TushareClient:
         越界回显形态（#431 实测），按取尽处理；已见非首行回显 = offset
         失效证据不足，不以模糊探针判取尽（#658 批次1）。续拉整页仍经
         现有跨页重复拒绝/换档去重及连续回显守卫（#708）。
+
+        当 ``ctx.received.stop > TUSHARE_MAX_OFFSET`` 时，网关会拒绝任何越界
+        探针：若服务端已显式声明 ``has_more=False`` 则直接确认取尽；否则
+        fail-closed 抛出 :class:`OffsetLimitExceededError`，由调用方降级分片。
         """
+        if ctx.received.stop > TUSHARE_MAX_OFFSET:
+            if ctx.has_more is False:
+                return None
+            raise OffsetLimitExceededError(
+                message=(
+                    f"Tushare {api_name} pagination tail probe "
+                    f"offset={ctx.received.stop} exceeds gateway limit "
+                    f"{TUSHARE_MAX_OFFSET} (has_more={ctx.has_more!r})"
+                ),
+                source="tushare",
+                details={
+                    "api_name": api_name,
+                    "offset": ctx.received.stop,
+                    "max_offset": TUSHARE_MAX_OFFSET,
+                    "has_more": ctx.has_more,
+                    "failure_code": "SOURCE_OFFSET_LIMIT",
+                    "retryable": False,
+                },
+            )
         try:
             more = self._probe_unseen_row_beyond(
                 api_name,
                 fields,
                 pages=pages,
-                offset=received.stop,
-                seen_rows=seen_rows,
-                first_row_hash=first_row_hash,
+                offset=ctx.received.stop,
+                seen_rows=ctx.seen_rows,
+                first_row_hash=ctx.first_row_hash,
                 **params,
             )
         except PaginationCorruptionError:
@@ -810,16 +886,16 @@ class TushareClient:
                 "ambiguous tail probe; continuing with guarded full page",
                 event="tushare_pagination_probe_continuation",
                 api_name=api_name,
-                offset=received.stop,
+                offset=ctx.received.stop,
             )
-            return active_page_size, received.stop
+            return ctx.active_page_size, ctx.received.stop
         if not more:
             return None
-        if len(received) < _PAGINATION_MIN_PAGE_SIZE:
+        if len(ctx.received) < _PAGINATION_MIN_PAGE_SIZE:
             raise SourceFetchError(
                 message=(
                     f"Tushare {api_name} pagination truncated below "
-                    f"floor: page={len(received)} at offset={received.start} "
+                    f"floor: page={len(ctx.received)} at offset={ctx.received.start} "
                     f"but more rows exist (server cap < "
                     f"{_PAGINATION_MIN_PAGE_SIZE})"
                 ),
@@ -829,11 +905,11 @@ class TushareClient:
             "pagination truncated by server cap; shrinking page size",
             event="tushare_pagination_truncation_detected",
             api_name=api_name,
-            requested_page_size=active_page_size,
-            server_cap=len(received),
-            offset=received.start,
+            requested_page_size=ctx.active_page_size,
+            server_cap=len(ctx.received),
+            offset=ctx.received.start,
         )
-        return len(received), received.stop
+        return len(ctx.received), ctx.received.stop
 
     def _probe_unseen_row_beyond(
         self,

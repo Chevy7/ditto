@@ -19,12 +19,14 @@ from ditto_data.catalog.lake_catalog_store import (
     DQAnomalyInput,
     LakeCatalogStore,
 )
+from ditto_data.errors.network import OffsetLimitExceededError
 from ditto_data.ingestion.fetchers._common import (
     _LOGGER,
     _collect_daily_parts,
     _DailyCollectOptions,
     _date_expr,
     _instrument_lookup_df,
+    _is_offset_validation_error,
     _normalize_ts_codes_with_aliases,
     _opt_float,
     _opt_int,
@@ -138,6 +140,7 @@ _SHARE_FLOAT_SINGLE_PAGE_LIMIT: Final[int] = 6000
 _SHARE_FLOAT_BISECT_THRESHOLD: Final[int] = 5500
 
 _SHARE_FLOAT_SINGLE_DAY_ALERT_ROWS: Final[int] = 8800
+_SHARE_FLOAT_CODE_BATCH_SIZE: Final[int] = 50
 
 _REPURCHASE_MAX_WINDOW_DAYS: Final[int] = 90
 
@@ -146,30 +149,143 @@ _SHARE_FLOAT_FIELDS: Final[str] = (
 )
 
 
+def _collect_share_float_target_codes(
+    reference_store: ReferenceReaderPort,
+    inst_df: pl.DataFrame,
+) -> list[str]:
+    """Return canonical stock ts_codes plus valid historical aliases."""
+    master_codes = {
+        str(code).strip().upper()
+        for code in inst_df.get_column("ts_code").drop_nulls().to_list()
+        if str(code).strip()
+    }
+    alias_map = reference_store.list_alias_map(source="tushare")
+    alias_codes = {
+        old.strip().upper()
+        for old, new in alias_map.items()
+        if old.strip() and new.strip().upper() in master_codes
+    }
+    return sorted(master_codes | alias_codes)
+
+
+def _fetch_share_float_code_slice(
+    worker: TushareClient,
+    *,
+    date_param: str,
+    day_compact: str,
+    codes: Sequence[str],
+) -> pl.DataFrame:
+    """Query ``share_float`` for one code batch, bisecting if offset cap is hit."""
+    try:
+        return worker.query(
+            api_name="share_float",
+            fields=_SHARE_FLOAT_FIELDS,
+            ts_code=",".join(codes),
+            **{date_param: day_compact},
+        )
+    except Exception as exc:
+        if len(codes) <= 1 or not (
+            isinstance(exc, OffsetLimitExceededError)
+            or _is_offset_validation_error(exc)
+        ):
+            raise
+        mid = len(codes) // 2
+        left = _fetch_share_float_code_slice(
+            worker,
+            date_param=date_param,
+            day_compact=day_compact,
+            codes=codes[:mid],
+        )
+        right = _fetch_share_float_code_slice(
+            worker,
+            date_param=date_param,
+            day_compact=day_compact,
+            codes=codes[mid:],
+        )
+        non_empty = [df for df in (left, right) if not df.is_empty()]
+        return (
+            pl.concat(non_empty, how="diagonal_relaxed")
+            if non_empty
+            else pl.DataFrame()
+        )
+
+
+def _fetch_share_float_by_code_batches(
+    worker: TushareClient,
+    *,
+    date_param: str,
+    day: date,
+    target_codes: Sequence[str],
+) -> pl.DataFrame:
+    """Fallback single-day ``share_float`` fetch sharded by ``ts_code`` batches."""
+    day_compact = day.strftime("%Y%m%d")
+    _LOGGER.warning(
+        "share_float single-day %s=%s exceeded offset cap; "
+        "falling back to %d-code batches across %d symbols",
+        date_param,
+        day.isoformat(),
+        _SHARE_FLOAT_CODE_BATCH_SIZE,
+        len(target_codes),
+    )
+    parts: list[pl.DataFrame] = []
+    for idx in range(0, len(target_codes), _SHARE_FLOAT_CODE_BATCH_SIZE):
+        batch = target_codes[idx : idx + _SHARE_FLOAT_CODE_BATCH_SIZE]
+        part = _fetch_share_float_code_slice(
+            worker,
+            date_param=date_param,
+            day_compact=day_compact,
+            codes=batch,
+        )
+        if not part.is_empty():
+            parts.append(part)
+    return pl.concat(parts, how="diagonal_relaxed") if parts else pl.DataFrame()
+
+
 def _fetch_share_float_window_bisect(
     worker: TushareClient,
     *,
     win_start: date,
     win_end: date,
     catalog_store: LakeCatalogStore | None = None,
+    target_codes: Sequence[str] | None = None,
 ) -> pl.DataFrame:
     """
     Fetch ``share_float`` range with recursive bisection on >= 5500-row cap.
 
     Multi-day windows pass explicit single-page ``limit=6000`` to bypass
     Tushare's broken multi-day offset pagination (``local-220``); single-day
-    windows keep full pagination so mega unlock days (>6000 rows) never truncate.
+    windows keep full pagination so mega unlock days (>6000 rows) never truncate,
+    and fall back to ``ts_code`` batches if a single mega day still exceeds
+    Tushare's gateway ``offset <= 100_000`` limit.
     """
     extra_query: dict[str, int] = (
         {"limit": _SHARE_FLOAT_SINGLE_PAGE_LIMIT} if win_start < win_end else {}
     )
-    part = worker.query(
-        api_name="share_float",
-        fields=_SHARE_FLOAT_FIELDS,
-        start_date=win_start.strftime("%Y%m%d"),
-        end_date=win_end.strftime("%Y%m%d"),
-        **extra_query,
-    )
+    try:
+        part = worker.query(
+            api_name="share_float",
+            fields=_SHARE_FLOAT_FIELDS,
+            start_date=win_start.strftime("%Y%m%d"),
+            end_date=win_end.strftime("%Y%m%d"),
+            **extra_query,
+        )
+    except Exception as exc:
+        if (
+            win_start == win_end
+            and target_codes
+            and (
+                isinstance(exc, OffsetLimitExceededError)
+                or _is_offset_validation_error(exc)
+            )
+        ):
+            part = _fetch_share_float_by_code_batches(
+                worker,
+                date_param="float_date",
+                day=win_start,
+                target_codes=target_codes,
+            )
+        else:
+            raise
     if win_start < win_end and part.height >= _SHARE_FLOAT_BISECT_THRESHOLD:
         mid = win_start + timedelta(days=(win_end - win_start).days // 2)
         left = _fetch_share_float_window_bisect(
@@ -177,12 +293,14 @@ def _fetch_share_float_window_bisect(
             win_start=win_start,
             win_end=mid,
             catalog_store=catalog_store,
+            target_codes=target_codes,
         )
         right = _fetch_share_float_window_bisect(
             worker,
             win_start=mid + timedelta(days=1),
             win_end=win_end,
             catalog_store=catalog_store,
+            target_codes=target_codes,
         )
         non_empty = [df for df in (left, right) if not df.is_empty()]
         return (
@@ -223,6 +341,7 @@ def _collect_share_float_raw(
     end_date: date,
     by_ann_date: bool,
     chunk_days: int,
+    target_codes: Sequence[str] | None = None,
 ) -> pl.DataFrame:
     """Query raw ``share_float`` parts either by announcement day or float window."""
     if by_ann_date:
@@ -232,11 +351,25 @@ def _collect_share_float_raw(
         ]
 
         def _query_one_ann_day(worker: TushareClient, day: date) -> pl.DataFrame:
-            part = worker.query(
-                api_name="share_float",
-                fields=_SHARE_FLOAT_FIELDS,
-                ann_date=day.strftime("%Y%m%d"),
-            )
+            try:
+                part = worker.query(
+                    api_name="share_float",
+                    fields=_SHARE_FLOAT_FIELDS,
+                    ann_date=day.strftime("%Y%m%d"),
+                )
+            except Exception as exc:
+                if target_codes and (
+                    isinstance(exc, OffsetLimitExceededError)
+                    or _is_offset_validation_error(exc)
+                ):
+                    part = _fetch_share_float_by_code_batches(
+                        worker,
+                        date_param="ann_date",
+                        day=day,
+                        target_codes=target_codes,
+                    )
+                else:
+                    raise
             if part.is_empty() or "ann_date" not in part.columns:
                 return part
             return part.filter(_date_expr("ann_date") == day)
@@ -259,6 +392,7 @@ def _collect_share_float_raw(
                 win_start=win[0],
                 win_end=win[1],
                 catalog_store=catalog_store,
+                target_codes=target_codes,
             )
             if part.is_empty() or "float_date" not in part.columns:
                 return part
@@ -309,6 +443,7 @@ def fetch_smart_share_float_range(
     )
     if inst_df.is_empty() or end_date < start_date:
         return empty_lake_frame("corp_share_unlock_events")
+    target_codes = _collect_share_float_target_codes(reference_store, inst_df)
     raw = _collect_share_float_raw(
         client=client,
         catalog_store=catalog_store,
@@ -316,6 +451,7 @@ def fetch_smart_share_float_range(
         end_date=end_date,
         by_ann_date=opts.by_ann_date,
         chunk_days=opts.chunk_days,
+        target_codes=target_codes,
     )
     if raw.is_empty():
         return empty_lake_frame("corp_share_unlock_events")
