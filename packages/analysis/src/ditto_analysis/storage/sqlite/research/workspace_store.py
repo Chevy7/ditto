@@ -185,7 +185,7 @@ class SqliteResearchWorkspaceStore:
                        regime_highlight, validation_scope, ablated_months_json,
                        observation_months_json, active_month, trial_max_weight,
                        checked_at, origin_snapshot_json, updated_at
-                FROM research_study_drafts
+                FROM research_study_draft
                 WHERE preset_key = ?
                 ORDER BY updated_at DESC, study_id ASC
                 """,
@@ -199,7 +199,7 @@ class SqliteResearchWorkspaceStore:
                        regime_highlight, validation_scope, ablated_months_json,
                        observation_months_json, active_month, trial_max_weight,
                        checked_at, origin_snapshot_json, updated_at
-                FROM research_study_drafts
+                FROM research_study_draft
                 ORDER BY updated_at DESC, study_id ASC
                 """
             )
@@ -214,7 +214,7 @@ class SqliteResearchWorkspaceStore:
                    regime_highlight, validation_scope, ablated_months_json,
                    observation_months_json, active_month, trial_max_weight,
                    checked_at, origin_snapshot_json, updated_at
-            FROM research_study_drafts
+            FROM research_study_draft
             WHERE study_id = ?
             """,
             (study_id,),
@@ -228,7 +228,7 @@ class SqliteResearchWorkspaceStore:
         try:
             self._client.execute(
                 """
-                INSERT INTO research_study_drafts (
+                INSERT INTO research_study_draft (
                     study_id, preset_key, formula, universe_scope,
                     date_start, date_end, cost_bps, question_type,
                     regime_highlight, validation_scope, ablated_months_json,
@@ -284,7 +284,7 @@ class SqliteResearchWorkspaceStore:
     def delete_study_draft(self, study_id: str) -> bool:
         """Delete one study draft; return True if removed."""
         cur = self._client.execute(
-            "DELETE FROM research_study_drafts WHERE study_id = ?",
+            "DELETE FROM research_study_draft WHERE study_id = ?",
             (study_id,),
         )
         self._client.commit()
@@ -296,7 +296,7 @@ class SqliteResearchWorkspaceStore:
             """
             SELECT hypothesis_id, formula, universe_scope,
                    evidence_summary, archived_date, created_at
-            FROM falsified_hypotheses
+            FROM falsified_hypothesis
             ORDER BY archived_date DESC, created_at DESC, hypothesis_id ASC
             """
         )
@@ -310,7 +310,7 @@ class SqliteResearchWorkspaceStore:
             """
             SELECT hypothesis_id, formula, universe_scope,
                    evidence_summary, archived_date, created_at
-            FROM falsified_hypotheses
+            FROM falsified_hypothesis
             WHERE hypothesis_id = ?
             """,
             (hypothesis_id,),
@@ -324,7 +324,7 @@ class SqliteResearchWorkspaceStore:
         try:
             self._client.execute(
                 """
-                INSERT INTO falsified_hypotheses (
+                INSERT INTO falsified_hypothesis (
                     hypothesis_id, formula, universe_scope,
                     evidence_summary, archived_date, created_at
                 ) VALUES (?, ?, ?, ?, ?, ?)
@@ -354,7 +354,7 @@ class SqliteResearchWorkspaceStore:
     def delete_falsified_hypothesis(self, hypothesis_id: str) -> bool:
         """Delete one falsified hypothesis; return True if removed."""
         cur = self._client.execute(
-            "DELETE FROM falsified_hypotheses WHERE hypothesis_id = ?",
+            "DELETE FROM falsified_hypothesis WHERE hypothesis_id = ?",
             (hypothesis_id,),
         )
         self._client.commit()
@@ -464,7 +464,7 @@ class SqliteResearchWorkspaceStore:
             """
             SELECT note_id, snapshot_as_of_date, subject_type, subject_id,
                    content, updated_at
-            FROM private_research_notes
+            FROM private_research_note
             WHERE (? IS NULL OR snapshot_as_of_date = ?)
               AND (? IS NULL OR subject_type = ?)
               AND (? IS NULL OR subject_id = ?)
@@ -487,7 +487,7 @@ class SqliteResearchWorkspaceStore:
             """
             SELECT note_id, snapshot_as_of_date, subject_type, subject_id,
                    content, updated_at
-            FROM private_research_notes
+            FROM private_research_note
             WHERE note_id = ?
             """,
             (note_id,),
@@ -501,7 +501,7 @@ class SqliteResearchWorkspaceStore:
         try:
             self._client.execute(
                 """
-                INSERT INTO private_research_notes (
+                INSERT INTO private_research_note (
                     note_id, snapshot_as_of_date, subject_type, subject_id,
                     content, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?)
@@ -532,7 +532,7 @@ class SqliteResearchWorkspaceStore:
     def delete_private_note(self, note_id: str) -> bool:
         """Delete one private research note; return True if removed."""
         cur = self._client.execute(
-            "DELETE FROM private_research_notes WHERE note_id = ?",
+            "DELETE FROM private_research_note WHERE note_id = ?",
             (note_id,),
         )
         self._client.commit()
@@ -553,7 +553,7 @@ class SqliteResearchWorkspaceStore:
                    entry_bar_index, replay_seen_watermark, step_drafts_json,
                    locked_decision_json, judgment_caliber, revealed_outcome_json,
                    bars_snapshot_json, attempt_number, created_at, updated_at
-            FROM blind_replay_sessions
+            FROM blind_replay_session
             WHERE (? IS NULL OR account_id = ?)
               AND (? IS NULL OR instrument_id = ?)
             ORDER BY updated_at DESC, session_id ASC
@@ -572,7 +572,7 @@ class SqliteResearchWorkspaceStore:
                    entry_bar_index, replay_seen_watermark, step_drafts_json,
                    locked_decision_json, judgment_caliber, revealed_outcome_json,
                    bars_snapshot_json, attempt_number, created_at, updated_at
-            FROM blind_replay_sessions
+            FROM blind_replay_session
             WHERE session_id = ?
             """,
             (session_id,),
@@ -593,7 +593,7 @@ class SqliteResearchWorkspaceStore:
                 conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 """
-                INSERT INTO blind_replay_sessions (
+                INSERT INTO blind_replay_session (
                     session_id, account_id, trade_ref, instrument_id, ticker,
                     entry_bar_index, replay_seen_watermark, step_drafts_json,
                     locked_decision_json, judgment_caliber, revealed_outcome_json,
@@ -602,7 +602,7 @@ class SqliteResearchWorkspaceStore:
                 ON CONFLICT(session_id) DO UPDATE SET
                     ticker = excluded.ticker,
                     replay_seen_watermark = MAX(
-                        blind_replay_sessions.replay_seen_watermark,
+                        blind_replay_session.replay_seen_watermark,
                         excluded.replay_seen_watermark
                     ),
                     step_drafts_json = excluded.step_drafts_json,
@@ -611,7 +611,7 @@ class SqliteResearchWorkspaceStore:
                     revealed_outcome_json = excluded.revealed_outcome_json,
                     bars_snapshot_json = excluded.bars_snapshot_json,
                     attempt_number = MAX(
-                        blind_replay_sessions.attempt_number,
+                        blind_replay_session.attempt_number,
                         excluded.attempt_number
                     ),
                     updated_at = excluded.updated_at

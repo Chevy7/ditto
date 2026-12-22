@@ -34,7 +34,7 @@ from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.reference.store import ReferenceStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
-from ditto_execution.storage.sqlite.schema import EXECUTION_V6_DDL
+from ditto_execution.storage.sqlite.schema import EXECUTION_DDL
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
 from ditto_kernel.identity import InstrumentId
 from ditto_platform.foundation import SQLiteClient, SQLitePool
@@ -61,7 +61,7 @@ def _seed_trading_runtime(
 ]:
     pool = SQLitePool(str(db_path))
     client = SQLiteClient(pool)
-    client.executescript(EXECUTION_V6_DDL)
+    client.executescript(EXECUTION_DDL)
     client.commit()
     journal = SqliteAccountEventJournal(client, ensure_schema=False)
     plan_store = SqliteSignalExecutionPlanStore(client, ensure_schema=False)

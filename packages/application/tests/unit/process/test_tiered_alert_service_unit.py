@@ -35,7 +35,7 @@ from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
-from ditto_execution.storage.sqlite.schema import EXECUTION_V6_DDL
+from ditto_execution.storage.sqlite.schema import EXECUTION_DDL
 from ditto_kernel import InstrumentId
 from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
@@ -594,7 +594,7 @@ def test_upcoming_corporate_events_3d_evaluator_respects_trading_days_and_pit(
 
     trading_pool = SQLitePool(str(tmp_path / "trading" / "trading.sqlite"))
     trading_client = SQLiteClient(trading_pool)
-    trading_client.executescript(EXECUTION_V6_DDL)
+    trading_client.executescript(EXECUTION_DDL)
     trading_client.commit()
     journal = SqliteAccountEventJournal(trading_client)
     acct = journal.create_account(

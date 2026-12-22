@@ -52,7 +52,7 @@ from ditto_data.reference.store import ReferenceStore
 from ditto_data.services.lake_market import LakeMarketReader
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
-from ditto_execution.storage.sqlite.schema import EXECUTION_V6_DDL
+from ditto_execution.storage.sqlite.schema import EXECUTION_DDL
 from ditto_features.panel.panel_builder import FactorPanelBuilder
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.reference import InstrumentMasterRow, TaxonomySectorRow
@@ -443,7 +443,7 @@ def _seed_cross_asset_lake(
     signal_store = SQLiteEodSignalStore(strat_pool)
     signal_store.init_schema()
     trading_client = SQLiteClient(trading_pool)
-    trading_client.executescript(EXECUTION_V6_DDL)
+    trading_client.executescript(EXECUTION_DDL)
     trading_client.commit()
     account_journal = SqliteAccountEventJournal(trading_client)
     paper_store = SqlitePaperSessionStore(trading_client)

@@ -246,7 +246,7 @@ def test_control_event_zero_cash_roundtrips_with_identical_hash(tmp_path: Path) 
 
 def _stored_payload(client: SQLiteClient, event_id: str) -> dict[str, object]:
     row = client.conn.execute(
-        "SELECT payload_json FROM ledger_events WHERE event_id = ?",
+        "SELECT payload_json FROM ledger_event WHERE event_id = ?",
         (event_id,),
     ).fetchone()
     assert row is not None
@@ -259,7 +259,7 @@ def _replace_stored_payload(
     payload: dict[str, object],
 ) -> None:
     client.conn.execute(
-        "UPDATE ledger_events SET payload_json = ? WHERE event_id = ?",
+        "UPDATE ledger_event SET payload_json = ? WHERE event_id = ?",
         (orjson.dumps(payload).decode(), event_id),
     )
     client.conn.commit()
@@ -291,7 +291,7 @@ def test_recovery_requires_event_account_identity(sqlite_client: SQLiteClient) -
 
     sqlite_client.conn.execute("PRAGMA foreign_keys = OFF")
     sqlite_client.conn.execute(
-        "DELETE FROM ledger_accounts WHERE account_id = ?",
+        "DELETE FROM ledger_account WHERE account_id = ?",
         (account.account_id,),
     )
     sqlite_client.conn.commit()
@@ -346,7 +346,7 @@ def test_strict_schema_rejects_bad_generated_column_types_and_non_text_account_c
     # STRICT rejects BLOB in TEXT account_name column at write time.
     with pytest.raises(sqlite3.IntegrityError):
         sqlite_client.conn.execute(
-            "UPDATE ledger_accounts SET account_name = ? WHERE account_id = ?",
+            "UPDATE ledger_account SET account_name = ? WHERE account_id = ?",
             (sqlite3.Binary(b"invalid"), account.account_id),
         )
 

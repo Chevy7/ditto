@@ -156,7 +156,7 @@ def _reconciliation(*, checksum: str = "checksum-1") -> PaperReconciliation:
 
 def _execution_payload(client: SQLiteClient) -> dict[str, object]:
     row = client.conn.execute(
-        "SELECT payload_json FROM paper_executions WHERE execution_id = ?",
+        "SELECT payload_json FROM paper_execution WHERE execution_id = ?",
         ("execution-1",),
     ).fetchone()
     assert row is not None
@@ -168,7 +168,7 @@ def _store_execution_payload(
     payload: dict[str, object] | list[object],
 ) -> None:
     client.conn.execute(
-        "UPDATE paper_executions SET payload_json = ? WHERE execution_id = ?",
+        "UPDATE paper_execution SET payload_json = ? WHERE execution_id = ?",
         (orjson.dumps(payload).decode(), "execution-1"),
     )
     client.conn.commit()

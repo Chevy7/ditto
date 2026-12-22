@@ -16,16 +16,14 @@ from ditto_apps.registry.infra.workstation_storage import (
     initialize_workstation_storage,
 )
 
-_R4_RISK_TABLES = frozenset(
-    {"risk_events", "risk_state_snapshots", "daily_risk_reports"}
-)
+_R4_RISK_TABLES = frozenset({"risk_event", "risk_state_snapshot", "daily_risk_report"})
 
 
 class WorkstationDbInitProvider:
     """
     工作站主库 Schema 初始化（ADR 0024，替代已退役的 metadata.sqlite）.
 
-    职责：创建 ``workstation/workstation.sqlite``（或覆盖路径）并执行 v1..v5 迁移。
+    职责：创建 ``workstation/workstation.sqlite``（或覆盖路径）并执行顺序迁移。
     注意：如果数据库已存在则由启动阶段迁移逻辑接管，此处跳过重复建库。
     """
 
@@ -53,7 +51,7 @@ class WorkstationDbInitProvider:
         return not db_path.exists()
 
     def initialize(self, data_root: Path) -> InitResult:
-        """初始化 ``workstation/workstation.sqlite`` 完整 schema (v1..v5)."""
+        """初始化 ``workstation/workstation.sqlite`` 完整 schema。"""
         try:
             db_path = self._resolve_db_path(data_root)
             db_path.parent.mkdir(parents=True, exist_ok=True)

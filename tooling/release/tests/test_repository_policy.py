@@ -749,6 +749,7 @@ def test_single_package_manifest_and_offline_wheel_contents(tmp_path: Path) -> N
         "ditto_data/catalog/catalog_v2_schema.sql",
         "ditto_apps/registry/infra/workstation_v5_schema.sql",
         "ditto_apps/registry/infra/workstation_v6_schema.sql",
+        "ditto_apps/registry/infra/workstation_v7_schema.sql",
     } <= names
     tdir = ROOT / "apps/backend/src/ditto_apps/registry/infra/notification_templates"
     j2 = {

@@ -51,7 +51,7 @@ def _opt_version_int(value: str | int | None) -> int | None:
 
 
 _INSERT_IF_ABSENT_SQL = """
-INSERT INTO backtest_runs (
+INSERT INTO backtest_run (
     run_id, strategy_id, strategy_version, mode,
     status, started_at, completed_at, error_message, parent_run_id,
     progress_pct, current_step, completed_days, total_days, config_json
@@ -63,7 +63,7 @@ _GET_SQL = """
 SELECT run_id, strategy_id, strategy_version, mode,
        status, started_at, completed_at, error_message, parent_run_id,
        progress_pct, current_step, completed_days, total_days, config_json
-FROM backtest_runs
+FROM backtest_run
 WHERE run_id = ?
 """
 
@@ -71,20 +71,20 @@ _LIST_BY_STRATEGY_SQL = """
 SELECT run_id, strategy_id, strategy_version, mode,
        status, started_at, completed_at, error_message, parent_run_id,
        progress_pct, current_step, completed_days, total_days, config_json
-FROM backtest_runs
+FROM backtest_run
 WHERE strategy_id = ?
 ORDER BY started_at DESC, run_id DESC
 """
 
 _UPDATE_RUNNING_SQL = """
-UPDATE backtest_runs
+UPDATE backtest_run
 SET status = ?
 WHERE run_id = ? AND status = 'pending'
 """
 
 _LATEST_BACKTEST_ATTEMPT_SQL = """
 SELECT metadata
-FROM backtest_artifacts
+FROM backtest_artifact
 WHERE run_id = ? AND artifact_type = 'diagnostics'
   AND json_extract(metadata, '$.kind') = 'backtest_job_attempt'
 ORDER BY json_extract(metadata, '$.sequence') DESC
@@ -92,7 +92,7 @@ LIMIT 1
 """
 
 _CLAIM_BACKTEST_ATTEMPT_SQL = """
-UPDATE backtest_runs
+UPDATE backtest_run
 SET status = 'running', completed_at = NULL, error_message = NULL,
     progress_pct = 0.0, current_step = NULL, completed_days = 0, total_days = 0
 WHERE run_id = ? AND mode = 'backtest' AND status = ?
@@ -101,7 +101,7 @@ WHERE run_id = ? AND mode = 'backtest' AND status = ?
 """
 
 _RETRY_FAILED_SQL = """
-UPDATE backtest_runs
+UPDATE backtest_run
 SET status = 'pending', started_at = ?, completed_at = NULL, error_message = NULL,
     progress_pct = 0.0, current_step = NULL, completed_days = 0,
     total_days = 0, config_json = ?
@@ -109,19 +109,19 @@ WHERE run_id = ? AND status = 'failed'
 """
 
 _UPDATE_TERMINAL_SQL = """
-UPDATE backtest_runs
+UPDATE backtest_run
 SET status = ?, completed_at = ?, error_message = ?
 WHERE run_id = ? AND status NOT IN ('cancelled', 'completed', 'failed')
 """
 
 _UPDATE_PENDING_FAILED_SQL = """
-UPDATE backtest_runs
+UPDATE backtest_run
 SET status = 'failed', completed_at = ?, error_message = ?
 WHERE run_id = ? AND status = 'pending'
 """
 
 _REFRESH_BLOCKED_EVIDENCE_SQL = """
-UPDATE backtest_runs
+UPDATE backtest_run
 SET completed_at = ?, config_json = ?
 WHERE run_id = ?
   AND status = 'failed'
@@ -129,7 +129,7 @@ WHERE run_id = ?
 """
 
 _UPDATE_CANCELLED_SQL = """
-UPDATE backtest_runs
+UPDATE backtest_run
 SET status = 'cancelled', completed_at = ?
 WHERE run_id = ? AND status IN ('pending', 'running')
 """
@@ -138,26 +138,26 @@ _LIST_RUNS_BASE_SQL = """
 SELECT run_id, strategy_id, strategy_version, mode,
        status, started_at, completed_at, error_message, parent_run_id,
        progress_pct, current_step, completed_days, total_days, config_json
-FROM backtest_runs
+FROM backtest_run
 """
 
 _LIST_BY_PARENT_SQL = """
 SELECT run_id, strategy_id, strategy_version, mode,
        status, started_at, completed_at, error_message, parent_run_id,
        progress_pct, current_step, completed_days, total_days, config_json
-FROM backtest_runs
+FROM backtest_run
 WHERE parent_run_id = ?
 ORDER BY started_at ASC, run_id ASC
 """
 
 _UPDATE_PROGRESS_SQL = """
-UPDATE backtest_runs
+UPDATE backtest_run
 SET progress_pct = ?, current_step = ?, completed_days = ?, total_days = ?
 WHERE run_id = ?
 """
 
 _UPSERT_CHECKPOINT_SQL = """
-INSERT OR REPLACE INTO backtest_run_checkpoints (
+INSERT OR REPLACE INTO backtest_run_checkpoint (
     run_id, strategy_id, strategy_version, mode,
     completed_trade_date, resume_from, completed_days, total_days,
     nav, order_count, fill_count, account_state_json, account_state_hash,
@@ -172,7 +172,7 @@ SELECT run_id, strategy_id, strategy_version, mode,
        nav, order_count, fill_count, account_state_json, account_state_hash,
        settlement_state_json, settlement_state_hash, runtime_state_json,
        runtime_state_hash, updated_at
-FROM backtest_run_checkpoints
+FROM backtest_run_checkpoint
 WHERE run_id = ?
 """
 
@@ -182,19 +182,19 @@ SELECT run_id, strategy_id, strategy_version, mode,
        nav, order_count, fill_count, account_state_json, account_state_hash,
        settlement_state_json, settlement_state_hash, runtime_state_json,
        runtime_state_hash, updated_at
-FROM backtest_run_checkpoints
+FROM backtest_run_checkpoint
 WHERE strategy_id = ?
 ORDER BY updated_at DESC, run_id DESC
 """
 
 
 def _init_schema(pool: SQLitePool) -> None:
-    """Create canonical v6 backtest_runs & backtest_run_checkpoints tables."""
+    """Create canonical v7 backtest_run & backtest_run_checkpoint tables."""
     conn = pool.get_connection()
     conn.executescript(BACKTEST_RUNS_DDL)
     pool.commit()
     logger.debug(
-        "backtest_runs schema initialized",
+        "backtest_run schema initialized",
         event="strategy_run_schema_init",
     )
 
@@ -297,7 +297,7 @@ class SQLiteStrategyRunWriter:
     ) -> tuple[str, ...]:
         """Find recoverable workbench runs with a pinned executable."""
         rows = self._pool.get_connection().execute(
-            """SELECT run_id FROM backtest_runs
+            """SELECT run_id FROM backtest_run
                WHERE mode = 'backtest'
                  AND (
                      status IN ('pending', 'running')
@@ -362,12 +362,12 @@ class SQLiteStrategyRunWriter:
                 }
             ).decode()
             conn.execute(
-                """INSERT INTO backtest_artifacts (
+                """INSERT INTO backtest_artifact (
                        artifact_id, strategy_id, run_id, artifact_type,
                        metadata, created_at
                    )
                    SELECT ?, strategy_id, run_id, 'diagnostics', ?, ?
-                   FROM backtest_runs WHERE run_id = ?""",
+                   FROM backtest_run WHERE run_id = ?""",
                 (
                     f"{run_id}:job-attempt:{attempt.running_state_id}",
                     metadata,
@@ -468,7 +468,7 @@ class SQLiteStrategyRunWriter:
         """Delete a failed or cancelled run record without touching active/completed."""
         conn = self._pool.get_connection()
         cursor = conn.execute(
-            "DELETE FROM backtest_runs "
+            "DELETE FROM backtest_run "
             "WHERE run_id = ? AND status IN ('failed', 'cancelled')",
             (run_id,),
         )
@@ -554,7 +554,7 @@ class SQLiteStrategyRunCheckpointWriter:
 
     @traced("store.strategy_run_checkpoint_writer.init_schema")
     def init_schema(self) -> None:
-        """Create backtest_run_checkpoints tables and indexes."""
+        """Create backtest_run_checkpoint tables and indexes."""
         _init_schema(self._pool)
 
     @traced("store.strategy_run_checkpoint_writer.save")
@@ -686,13 +686,13 @@ class SQLiteStrategyRunReader:
         where, params = _filtered_runs(strategy_id, status, start_date, end_date)
         sql = (
             "SELECT total.match_count, page.* FROM ("  # noqa: S608 - fixed filter clauses, bound values.
-            + "SELECT COUNT(*) AS match_count FROM backtest_runs"
+            + "SELECT COUNT(*) AS match_count FROM backtest_run"
             + where
             + ") AS total LEFT JOIN ("
-            + "SELECT run_id, started_at FROM backtest_runs"
+            + "SELECT run_id, started_at FROM backtest_run"
             + where
             + " ORDER BY started_at DESC, run_id DESC LIMIT ? OFFSET ?) AS keys ON TRUE"
-            + " LEFT JOIN backtest_runs AS page ON page.run_id = keys.run_id"
+            + " LEFT JOIN backtest_run AS page ON page.run_id = keys.run_id"
             + " ORDER BY keys.started_at DESC, keys.run_id DESC"
         )
         # SQLite binds signed 64-bit integers; an XL offset is still an empty page.

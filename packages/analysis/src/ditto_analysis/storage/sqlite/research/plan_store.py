@@ -21,23 +21,23 @@ from ditto_analysis.storage.sqlite.research.schema import NEXT_DAY_PLANS_DDL
 __all__ = ["SQLiteNextDayPlanStore"]
 
 _INSERT = """
-INSERT INTO next_day_plans (plan_id, observation_date, created_at, payload_json)
+INSERT INTO next_day_plan (plan_id, observation_date, created_at, payload_json)
 VALUES (?, ?, ?, ?)
 ON CONFLICT(plan_id) DO NOTHING
 """
 
-_GET_PAYLOAD = "SELECT payload_json FROM next_day_plans WHERE plan_id = ?"
+_GET_PAYLOAD = "SELECT payload_json FROM next_day_plan WHERE plan_id = ?"
 
 _LIST_RECENT = """
 SELECT plan_id, payload_json
-FROM next_day_plans
+FROM next_day_plan
 ORDER BY created_at DESC, plan_id DESC
 LIMIT ?
 """
 
 _LIST_BY_OBSERVATION = """
 SELECT plan_id, payload_json
-FROM next_day_plans
+FROM next_day_plan
 WHERE observation_date = ?
 ORDER BY created_at DESC, plan_id DESC
 LIMIT ?
@@ -153,7 +153,7 @@ class SQLiteNextDayPlanStore:
         self._sqlite_client = sqlite_client
 
     def init_schema(self) -> None:
-        """Create the immutable next_day_plans table and query indexes."""
+        """Create the immutable next_day_plan table and query indexes."""
         self._sqlite_client.executescript(NEXT_DAY_PLANS_DDL)
         self._sqlite_client.commit()
 

@@ -203,7 +203,7 @@ class SQLiteStrategyPortfolioStore:
         with self._tx():
             self._client.execute(
                 """
-                INSERT INTO strategy_portfolios (
+                INSERT INTO strategy_portfolio (
                     portfolio_id, name, weighting_mode, rebalance_sync_mode,
                     status, created_at, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -232,7 +232,7 @@ class SQLiteStrategyPortfolioStore:
             """
             SELECT portfolio_id, name, weighting_mode, rebalance_sync_mode,
                    status, created_at, updated_at
-            FROM strategy_portfolios
+            FROM strategy_portfolio
             WHERE portfolio_id = ?
             """,
             (portfolio_id,),
@@ -251,7 +251,7 @@ class SQLiteStrategyPortfolioStore:
                 """
                 SELECT portfolio_id, name, weighting_mode, rebalance_sync_mode,
                        status, created_at, updated_at
-                FROM strategy_portfolios
+                FROM strategy_portfolio
                 WHERE status = ?
                 ORDER BY updated_at DESC, portfolio_id ASC
                 """,
@@ -262,7 +262,7 @@ class SQLiteStrategyPortfolioStore:
                 """
                 SELECT portfolio_id, name, weighting_mode, rebalance_sync_mode,
                        status, created_at, updated_at
-                FROM strategy_portfolios
+                FROM strategy_portfolio
                 ORDER BY updated_at DESC, portfolio_id ASC
                 """
             )
@@ -280,7 +280,7 @@ class SQLiteStrategyPortfolioStore:
         with self._tx():
             self._client.execute(
                 """
-                UPDATE strategy_portfolios
+                UPDATE strategy_portfolio
                 SET name = ?, weighting_mode = ?, rebalance_sync_mode = ?,
                     status = ?, updated_at = ?
                 WHERE portfolio_id = ?
@@ -295,7 +295,7 @@ class SQLiteStrategyPortfolioStore:
                 ),
             )
             self._client.execute(
-                "DELETE FROM strategy_portfolio_members WHERE portfolio_id = ?",
+                "DELETE FROM strategy_portfolio_member WHERE portfolio_id = ?",
                 (portfolio.portfolio_id,),
             )
             self._insert_members(portfolio.portfolio_id, portfolio.members)
@@ -312,7 +312,7 @@ class SQLiteStrategyPortfolioStore:
             return False
         with self._tx():
             self._client.execute(
-                "DELETE FROM strategy_portfolios WHERE portfolio_id = ?",
+                "DELETE FROM strategy_portfolio WHERE portfolio_id = ?",
                 (portfolio_id,),
             )
         return True
@@ -325,7 +325,7 @@ class SQLiteStrategyPortfolioStore:
         for member in sorted(members, key=lambda m: m.strategy_id):
             self._client.execute(
                 """
-                INSERT INTO strategy_portfolio_members (
+                INSERT INTO strategy_portfolio_member (
                     portfolio_id, strategy_id, fixed_weight, enabled
                 ) VALUES (?, ?, ?, ?)
                 """,
@@ -341,7 +341,7 @@ class SQLiteStrategyPortfolioStore:
         rows = self._client.fetchall(
             """
             SELECT strategy_id, fixed_weight, enabled
-            FROM strategy_portfolio_members
+            FROM strategy_portfolio_member
             WHERE portfolio_id = ?
             ORDER BY strategy_id ASC
             """,

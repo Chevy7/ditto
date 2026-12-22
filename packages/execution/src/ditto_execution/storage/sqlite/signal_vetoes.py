@@ -1,4 +1,4 @@
-"""SQLite store for ``signal_vetoes`` in ``workstation.sqlite``."""
+"""SQLite store for ``signal_veto`` in ``workstation.sqlite``."""
 
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ def _row_to_signal_veto(row: sqlite3.Row) -> SignalVetoRow:
 
 
 class SQLiteSignalVetoStore:
-    """RPO=0 SQLite store for ``signal_vetoes`` in ``workstation.sqlite``."""
+    """RPO=0 SQLite store for ``signal_veto`` in ``workstation.sqlite``."""
 
     def __init__(self, target: SQLitePool | Path) -> None:
         if isinstance(target, Path):
@@ -66,7 +66,7 @@ class SQLiteSignalVetoStore:
             self._db_path = None
 
     def init_schema(self) -> None:
-        """Ensure ``signal_vetoes`` table exists."""
+        """Ensure ``signal_veto`` table exists."""
         if self._pool is not None:
             client = SQLiteClient(self._pool)
             client.executescript(SIGNAL_VETOES_DDL)
@@ -136,7 +136,7 @@ class SQLiteSignalVetoStore:
         with self._write_transaction() as conn:
             conn.execute(
                 """
-                INSERT INTO signal_vetoes (
+                INSERT INTO signal_veto (
                     veto_id, signal_id, strategy_id, signal_date, instrument_id,
                     ticker, direction, signal_weight, reference_price,
                     veto_reason_code, veto_tags_json, note, account_id, created_at
@@ -175,7 +175,7 @@ class SQLiteSignalVetoStore:
                 SELECT veto_id, signal_id, strategy_id, signal_date, instrument_id,
                        ticker, direction, signal_weight, reference_price,
                        veto_reason_code, veto_tags_json, note, account_id, created_at
-                FROM signal_vetoes
+                FROM signal_veto
                 WHERE signal_id = ? AND instrument_id = ?
                 """,
                 (signal_id, int(veto.instrument_id)),
@@ -204,7 +204,7 @@ class SQLiteSignalVetoStore:
                 SELECT veto_id, signal_id, strategy_id, signal_date, instrument_id,
                        ticker, direction, signal_weight, reference_price,
                        veto_reason_code, veto_tags_json, note, account_id, created_at
-                FROM signal_vetoes
+                FROM signal_veto
                 WHERE (? IS NULL OR signal_date >= ?)
                   AND (? IS NULL OR signal_date <= ?)
                   AND (? IS NULL OR strategy_id = ?)
@@ -244,7 +244,7 @@ class SQLiteSignalVetoStore:
             if account_id is not None:
                 cur = conn.execute(
                     """
-                    DELETE FROM signal_vetoes
+                    DELETE FROM signal_veto
                     WHERE signal_date = ?
                       AND instrument_id = ?
                       AND (account_id = ? OR account_id IS NULL)
@@ -254,7 +254,7 @@ class SQLiteSignalVetoStore:
             else:
                 cur = conn.execute(
                     """
-                    DELETE FROM signal_vetoes
+                    DELETE FROM signal_veto
                     WHERE signal_date = ? AND instrument_id = ?
                     """,
                     (day_s, int(instrument_id)),

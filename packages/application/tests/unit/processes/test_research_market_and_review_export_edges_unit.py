@@ -56,7 +56,7 @@ from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_execution.storage.sqlite.market_workspace import SqliteMarketWorkspaceStore
-from ditto_execution.storage.sqlite.schema import EXECUTION_V6_DDL
+from ditto_execution.storage.sqlite.schema import EXECUTION_DDL
 from ditto_execution.storage.sqlite.signal_plans import SqliteSignalExecutionPlanStore
 from ditto_features.evaluation.practical_diagnostics import (
     PracticalFactorDiagnostics,
@@ -458,7 +458,7 @@ def test_market_and_calendar_workspace_service_edge_and_lake_event_branches(
 
     trading_pool = SQLitePool(str(tmp_path / "trading.sqlite"))
     t_client = SQLiteClient(trading_pool)
-    t_client.executescript(EXECUTION_V6_DDL)
+    t_client.executescript(EXECUTION_DDL)
     t_client.commit()
     journal = SqliteAccountEventJournal(t_client, ensure_schema=False)
     plan_store = SqliteSignalExecutionPlanStore(t_client, ensure_schema=False)

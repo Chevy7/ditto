@@ -1,10 +1,10 @@
-"""Re-export of execution v6 STRICT DDL fragments for storage.sqlite consumers."""
+"""Re-export of execution v7 STRICT DDL fragments for storage.sqlite consumers."""
 
 from __future__ import annotations
 
 from ditto_execution._schema import (
     EXECUTION_AUDIT_DDL,
-    EXECUTION_V6_DDL,
+    EXECUTION_DDL,
     LEDGER_DDL,
     MARKET_WORKSPACE_DDL,
     PAPER_SESSION_DDL,
@@ -15,7 +15,7 @@ from ditto_execution._schema import (
 
 __all__ = [
     "EXECUTION_AUDIT_DDL",
-    "EXECUTION_V6_DDL",
+    "EXECUTION_DDL",
     "LEDGER_DDL",
     "MARKET_WORKSPACE_DDL",
     "PAPER_SESSION_DDL",

@@ -57,58 +57,58 @@ class AccountJournalIntegrityError(ExecutionError):
 ACCOUNT_JOURNAL_DDL = LEDGER_DDL
 
 _INSERT_ACCOUNT = """
-INSERT INTO ledger_accounts
+INSERT INTO ledger_account
     (account_id, account_kind, account_name, opened_at, currency)
 VALUES (?, ?, ?, ?, ?)
 """
 
 _SELECT_ACCOUNT = """
 SELECT account_id, account_kind, account_name, opened_at, currency
-FROM ledger_accounts
+FROM ledger_account
 WHERE account_id = ?
 """
 
 _LIST_ACCOUNTS = """
 SELECT account_id, account_kind, account_name, opened_at, currency
-FROM ledger_accounts
+FROM ledger_account
 ORDER BY account_id ASC
 """
 
 _INSERT_EVENT = """
-INSERT INTO ledger_events
+INSERT INTO ledger_event
     (event_id, account_id, idempotency_key, event_hash, payload_json)
 VALUES (?, ?, ?, ?, ?)
 """
 
 _SELECT_EVENT = """
 SELECT payload_json
-FROM ledger_events
+FROM ledger_event
 WHERE account_id = ? AND event_id = ?
 """
 
 _SELECT_IDEMPOTENCY = """
 SELECT payload_json
-FROM ledger_events
+FROM ledger_event
 WHERE account_id = ? AND idempotency_key = ?
 """
 
 _LIST_EVENTS = """
 SELECT payload_json
-FROM ledger_events
+FROM ledger_event
 WHERE account_id = ?
 ORDER BY event_seq ASC
 """
 
 _LIST_EVENT_HASHES = """
 SELECT event_hash
-FROM ledger_events
+FROM ledger_event
 WHERE account_id = ?
 ORDER BY event_seq ASC
 """
 
 _HAS_LATER_TRADE_DATE = """
 SELECT 1
-FROM ledger_events
+FROM ledger_event
 WHERE account_id = ? AND trade_date > ?
 LIMIT 1
 """
@@ -199,7 +199,7 @@ class SqliteAccountEventJournal(AbstractContextManager["SqliteAccountEventJourna
         if existing is None:
             raise AccountJournalConflictError(f"account not found: {account_id}")
         self._db.execute(
-            "UPDATE ledger_accounts SET account_name = ? WHERE account_id = ?",
+            "UPDATE ledger_account SET account_name = ? WHERE account_id = ?",
             (cleaned, account_id),
         )
         self._db.commit()

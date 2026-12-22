@@ -14,16 +14,16 @@ from ditto_analysis.storage.sqlite.research.schema import ACCOUNT_PERIOD_REVIEWS
 __all__ = ["SQLiteAccountPeriodReviewStore"]
 
 _INSERT = """
-INSERT INTO account_period_reviews (review_id, created_at, payload_json)
+INSERT INTO account_period_review (review_id, created_at, payload_json)
 VALUES (?, ?, ?)
 ON CONFLICT(review_id) DO NOTHING
 """
 
-_GET_PAYLOAD = "SELECT payload_json FROM account_period_reviews WHERE review_id = ?"
+_GET_PAYLOAD = "SELECT payload_json FROM account_period_review WHERE review_id = ?"
 
 _LIST_RECENT = """
 SELECT review_id, payload_json
-FROM account_period_reviews
+FROM account_period_review
 ORDER BY created_at DESC, review_id DESC
 LIMIT ?
 """
@@ -79,7 +79,7 @@ class SQLiteAccountPeriodReviewStore:
         self._sqlite_client = sqlite_client
 
     def init_schema(self) -> None:
-        """Create the immutable account_period_reviews table and query index."""
+        """Create the immutable account_period_review table and query index."""
         self._sqlite_client.executescript(ACCOUNT_PERIOD_REVIEWS_DDL)
         self._sqlite_client.commit()
 

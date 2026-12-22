@@ -1,4 +1,4 @@
-"""Centralized canonical v6 STRICT DDL fragments for execution workstation tables."""
+"""Centralized canonical v7 STRICT DDL fragments for execution workstation tables."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from typing import Final
 
 __all__ = [
     "EXECUTION_AUDIT_DDL",
-    "EXECUTION_V6_DDL",
+    "EXECUTION_DDL",
     "LEDGER_DDL",
     "MARKET_WORKSPACE_DDL",
     "PAPER_SESSION_DDL",
@@ -45,7 +45,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_run_fill ON execution_audit(run_id, fill_id
 """
 
 REPAIR_WORKFLOW_DDL: Final[str] = """
-CREATE TABLE IF NOT EXISTS reconciliation_repair_actions (
+CREATE TABLE IF NOT EXISTS reconciliation_repair_action (
     action_id TEXT PRIMARY KEY,
     report_id TEXT NOT NULL,
     account_id TEXT NOT NULL,
@@ -72,18 +72,21 @@ CREATE TABLE IF NOT EXISTS reconciliation_repair_actions (
     UNIQUE (report_id, action_index)
 ) STRICT;
 
-CREATE INDEX IF NOT EXISTS idx_reconciliation_repair_actions_report
-    ON reconciliation_repair_actions(report_id, action_index);
-CREATE INDEX IF NOT EXISTS idx_reconciliation_repair_actions_status
-    ON reconciliation_repair_actions(status, trade_date);
-CREATE INDEX IF NOT EXISTS idx_reconciliation_repair_actions_fill_mutation_claim
-    ON reconciliation_repair_actions(
+CREATE INDEX IF NOT EXISTS idx_reconciliation_repair_action_report
+    ON reconciliation_repair_action(report_id, action_index);
+CREATE INDEX IF NOT EXISTS idx_reconciliation_repair_action_status
+    ON reconciliation_repair_action(status, trade_date);
+CREATE INDEX IF NOT EXISTS idx_reconciliation_repair_action_fill_mutation_claim
+    ON reconciliation_repair_action(
         action_type, status, account_id, trade_date, fill_id
     );
+CREATE INDEX IF NOT EXISTS idx_reconciliation_repair_pending
+    ON reconciliation_repair_action(account_id, trade_date)
+    WHERE status = 'pending_review';
 """
 
 LEDGER_DDL: Final[str] = """
-CREATE TABLE IF NOT EXISTS ledger_accounts (
+CREATE TABLE IF NOT EXISTS ledger_account (
     account_id TEXT PRIMARY KEY,
     account_kind TEXT NOT NULL,
     account_name TEXT NOT NULL,
@@ -91,7 +94,7 @@ CREATE TABLE IF NOT EXISTS ledger_accounts (
     currency TEXT NOT NULL
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS ledger_events (
+CREATE TABLE IF NOT EXISTS ledger_event (
     event_seq INTEGER PRIMARY KEY AUTOINCREMENT,
     event_id TEXT NOT NULL UNIQUE,
     account_id TEXT NOT NULL,
@@ -110,22 +113,22 @@ CREATE TABLE IF NOT EXISTS ledger_events (
     ticker TEXT GENERATED ALWAYS AS (
         json_extract(payload_json, '$.ts_code')
     ) STORED,
-    FOREIGN KEY (account_id) REFERENCES ledger_accounts(account_id),
+    FOREIGN KEY (account_id) REFERENCES ledger_account(account_id),
     UNIQUE (account_id, idempotency_key)
 ) STRICT;
 
-CREATE INDEX IF NOT EXISTS idx_ledger_events_account_seq
-    ON ledger_events(account_id, event_seq);
-CREATE INDEX IF NOT EXISTS idx_ledger_events_account_trade_date
-    ON ledger_events(account_id, trade_date, event_seq);
-CREATE INDEX IF NOT EXISTS idx_ledger_events_account_instrument
-    ON ledger_events(account_id, instrument_id, trade_date);
-CREATE INDEX IF NOT EXISTS idx_ledger_events_account_type
-    ON ledger_events(account_id, event_type, trade_date);
+CREATE INDEX IF NOT EXISTS idx_ledger_event_account_seq
+    ON ledger_event(account_id, event_seq);
+CREATE INDEX IF NOT EXISTS idx_ledger_event_account_trade_date
+    ON ledger_event(account_id, trade_date, event_seq);
+CREATE INDEX IF NOT EXISTS idx_ledger_event_account_instrument
+    ON ledger_event(account_id, instrument_id, trade_date);
+CREATE INDEX IF NOT EXISTS idx_ledger_event_account_type
+    ON ledger_event(account_id, event_type, trade_date);
 """
 
 PAPER_SESSION_DDL: Final[str] = """
-CREATE TABLE IF NOT EXISTS paper_sessions (
+CREATE TABLE IF NOT EXISTS paper_session (
     session_id TEXT PRIMARY KEY,
     revision INTEGER NOT NULL,
     payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
@@ -143,17 +146,17 @@ CREATE TABLE IF NOT EXISTS paper_sessions (
     ) STORED
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS paper_session_mutations (
+CREATE TABLE IF NOT EXISTS paper_session_mutation (
     session_id TEXT NOT NULL,
     idempotency_key TEXT NOT NULL,
     action TEXT NOT NULL,
     request_hash TEXT NOT NULL,
     payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
     PRIMARY KEY (session_id, idempotency_key),
-    FOREIGN KEY (session_id) REFERENCES paper_sessions(session_id)
+    FOREIGN KEY (session_id) REFERENCES paper_session(session_id)
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS paper_executions (
+CREATE TABLE IF NOT EXISTS paper_execution (
     execution_seq INTEGER PRIMARY KEY AUTOINCREMENT,
     execution_id TEXT NOT NULL UNIQUE,
     session_id TEXT NOT NULL,
@@ -162,18 +165,18 @@ CREATE TABLE IF NOT EXISTS paper_executions (
     ledger_event_id TEXT,
     payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
     UNIQUE (session_id, idempotency_key),
-    FOREIGN KEY (session_id) REFERENCES paper_sessions(session_id)
+    FOREIGN KEY (session_id) REFERENCES paper_session(session_id)
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS paper_reconciliations (
+CREATE TABLE IF NOT EXISTS paper_reconciliation (
     reconciliation_seq INTEGER PRIMARY KEY AUTOINCREMENT,
     reconciliation_id TEXT NOT NULL UNIQUE,
     session_id TEXT NOT NULL,
     payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
-    FOREIGN KEY (session_id) REFERENCES paper_sessions(session_id)
+    FOREIGN KEY (session_id) REFERENCES paper_session(session_id)
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS paper_auto_follow_bindings (
+CREATE TABLE IF NOT EXISTS paper_auto_follow_binding (
     account_id TEXT PRIMARY KEY,
     strategy_id TEXT NOT NULL,
     auto_follow INTEGER NOT NULL DEFAULT 0 CHECK (auto_follow IN (0, 1)),
@@ -181,20 +184,22 @@ CREATE TABLE IF NOT EXISTS paper_auto_follow_bindings (
         CHECK (price_mode IN ('next_open', 'next_vwap')),
     slippage_bps REAL NOT NULL DEFAULT 2.0,
     updated_at TEXT NOT NULL
-) STRICT;
+) STRICT, WITHOUT ROWID;
 
-CREATE INDEX IF NOT EXISTS idx_paper_sessions_account_date
-    ON paper_sessions(account_id, trade_date, session_id);
-CREATE INDEX IF NOT EXISTS idx_paper_sessions_strategy_status
-    ON paper_sessions(strategy_id, status, trade_date);
-CREATE INDEX IF NOT EXISTS idx_paper_executions_session_seq
-    ON paper_executions(session_id, execution_seq);
+CREATE INDEX IF NOT EXISTS idx_paper_session_account_date
+    ON paper_session(account_id, trade_date, session_id);
+CREATE INDEX IF NOT EXISTS idx_paper_session_strategy_status
+    ON paper_session(strategy_id, status, trade_date);
+CREATE INDEX IF NOT EXISTS idx_paper_execution_session_seq
+    ON paper_execution(session_id, execution_seq);
+CREATE INDEX IF NOT EXISTS idx_paper_reconciliation_session_seq
+    ON paper_reconciliation(session_id, reconciliation_seq);
 CREATE INDEX IF NOT EXISTS idx_paper_auto_follow_strategy
-    ON paper_auto_follow_bindings(strategy_id, auto_follow);
+    ON paper_auto_follow_binding(strategy_id, auto_follow);
 """
 
 SIGNAL_EXECUTION_PLANS_DDL: Final[str] = """
-CREATE TABLE IF NOT EXISTS signal_execution_plans (
+CREATE TABLE IF NOT EXISTS signal_execution_plan (
     plan_id TEXT PRIMARY KEY,
     account_id TEXT NOT NULL,
     signal_date TEXT NOT NULL,
@@ -218,7 +223,7 @@ CREATE TABLE IF NOT EXISTS signal_execution_plans (
     updated_at TEXT NOT NULL
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS signal_plan_fill_legs (
+CREATE TABLE IF NOT EXISTS signal_plan_fill_leg (
     leg_id TEXT PRIMARY KEY,
     plan_id TEXT NOT NULL,
     leg_seq INTEGER NOT NULL CHECK (leg_seq >= 1),
@@ -229,11 +234,11 @@ CREATE TABLE IF NOT EXISTS signal_plan_fill_legs (
     status TEXT NOT NULL CHECK (status IN ('active', 'reversed')),
     reversal_entry_id TEXT,
     created_at TEXT NOT NULL,
-    FOREIGN KEY (plan_id) REFERENCES signal_execution_plans(plan_id),
+    FOREIGN KEY (plan_id) REFERENCES signal_execution_plan(plan_id),
     UNIQUE (plan_id, leg_seq)
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS order_draft_batches (
+CREATE TABLE IF NOT EXISTS order_draft_batch (
     batch_id TEXT PRIMARY KEY,
     account_id TEXT NOT NULL,
     signal_date TEXT NOT NULL,
@@ -243,18 +248,18 @@ CREATE TABLE IF NOT EXISTS order_draft_batches (
     updated_at TEXT NOT NULL
 ) STRICT;
 
-CREATE INDEX IF NOT EXISTS idx_signal_execution_plans_account_date
-    ON signal_execution_plans(account_id, signal_date);
-CREATE INDEX IF NOT EXISTS idx_signal_execution_plans_instrument_date
-    ON signal_execution_plans(instrument_id, signal_date);
-CREATE INDEX IF NOT EXISTS idx_signal_plan_fill_legs_plan_seq
-    ON signal_plan_fill_legs(plan_id, leg_seq);
-CREATE INDEX IF NOT EXISTS idx_order_draft_batches_account_date
-    ON order_draft_batches(account_id, signal_date, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_signal_execution_plan_account_date
+    ON signal_execution_plan(account_id, signal_date);
+CREATE INDEX IF NOT EXISTS idx_signal_execution_plan_instrument_date
+    ON signal_execution_plan(instrument_id, signal_date);
+CREATE INDEX IF NOT EXISTS idx_signal_plan_fill_leg_plan_seq
+    ON signal_plan_fill_leg(plan_id, leg_seq);
+CREATE INDEX IF NOT EXISTS idx_order_draft_batch_account_date
+    ON order_draft_batch(account_id, signal_date, updated_at DESC);
 """
 
 MARKET_WORKSPACE_DDL: Final[str] = """
-CREATE TABLE IF NOT EXISTS watchlist_items (
+CREATE TABLE IF NOT EXISTS watchlist_item (
     instrument_id INTEGER PRIMARY KEY CHECK (instrument_id > 0),
     ticker TEXT NOT NULL,
     sort_order INTEGER NOT NULL DEFAULT 0,
@@ -267,7 +272,7 @@ CREATE TABLE IF NOT EXISTS watchlist_items (
     updated_at TEXT NOT NULL
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS instrument_observations (
+CREATE TABLE IF NOT EXISTS instrument_observation (
     observation_id TEXT PRIMARY KEY,
     instrument_id INTEGER NOT NULL CHECK (instrument_id > 0),
     ticker TEXT NOT NULL,
@@ -279,7 +284,7 @@ CREATE TABLE IF NOT EXISTS instrument_observations (
     invalidation_condition TEXT
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS calendar_custom_events (
+CREATE TABLE IF NOT EXISTS calendar_custom_event (
     event_id TEXT PRIMARY KEY,
     event_date TEXT NOT NULL,
     title TEXT NOT NULL,
@@ -291,16 +296,16 @@ CREATE TABLE IF NOT EXISTS calendar_custom_events (
     updated_at TEXT NOT NULL
 ) STRICT;
 
-CREATE INDEX IF NOT EXISTS idx_watchlist_items_sort
-    ON watchlist_items(sort_order ASC, instrument_id ASC);
-CREATE INDEX IF NOT EXISTS idx_instrument_observations_inst_ts
-    ON instrument_observations(instrument_id, observation_ts DESC);
-CREATE INDEX IF NOT EXISTS idx_calendar_custom_events_date
-    ON calendar_custom_events(event_date ASC, event_id ASC);
+CREATE INDEX IF NOT EXISTS idx_watchlist_item_sort
+    ON watchlist_item(sort_order ASC, instrument_id ASC);
+CREATE INDEX IF NOT EXISTS idx_instrument_observation_inst_ts
+    ON instrument_observation(instrument_id, observation_ts DESC);
+CREATE INDEX IF NOT EXISTS idx_calendar_custom_event_date
+    ON calendar_custom_event(event_date ASC, event_id ASC);
 """
 
 SIGNAL_VETOES_DDL: Final[str] = """
-CREATE TABLE IF NOT EXISTS signal_vetoes (
+CREATE TABLE IF NOT EXISTS signal_veto (
     veto_id TEXT PRIMARY KEY,
     signal_id TEXT NOT NULL,
     strategy_id TEXT NOT NULL,
@@ -318,11 +323,11 @@ CREATE TABLE IF NOT EXISTS signal_vetoes (
     UNIQUE (signal_id, instrument_id)
 ) STRICT;
 
-CREATE INDEX IF NOT EXISTS idx_signal_vetoes_date
-    ON signal_vetoes(signal_date DESC, strategy_id);
+CREATE INDEX IF NOT EXISTS idx_signal_veto_date
+    ON signal_veto(signal_date DESC, strategy_id);
 """
 
-EXECUTION_V6_DDL: Final[str] = (
+EXECUTION_DDL: Final[str] = (
     EXECUTION_AUDIT_DDL
     + REPAIR_WORKFLOW_DDL
     + LEDGER_DDL

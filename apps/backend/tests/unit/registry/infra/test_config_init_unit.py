@@ -46,9 +46,9 @@ def test_config_provider_init_coordinator_creates_feature_artifact_dirs(
             )
         }
     assert {
-        "risk_events",
-        "risk_state_snapshots",
-        "daily_risk_reports",
+        "risk_event",
+        "risk_state_snapshot",
+        "daily_risk_report",
     } <= tables
     assert not (data_root / "metadata" / "metadata.sqlite").exists()
 
@@ -126,9 +126,9 @@ def test_workstation_db_init_provider_backfills_legacy_v0_columns_and_index(
     assert result.success is True, result.message
 
     with closing(sqlite3.connect(db_path)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
         run_cols = {
-            str(row[1]) for row in conn.execute("PRAGMA table_info(backtest_runs)")
+            str(row[1]) for row in conn.execute("PRAGMA table_info(backtest_run)")
         }
         assert {
             "parent_run_id",
@@ -140,7 +140,7 @@ def test_workstation_db_init_provider_backfills_legacy_v0_columns_and_index(
         } <= run_cols
         cp_cols = {
             str(row[1])
-            for row in conn.execute("PRAGMA table_info(backtest_run_checkpoints)")
+            for row in conn.execute("PRAGMA table_info(backtest_run_checkpoint)")
         }
         assert {
             "account_state_json",
@@ -156,7 +156,7 @@ def test_workstation_db_init_provider_backfills_legacy_v0_columns_and_index(
                 "SELECT name FROM sqlite_master WHERE type = 'index'"
             )
         }
-        assert "idx_backtest_runs_parent_run_id" in indexes
+        assert "idx_backtest_run_parent_run_id" in indexes
 
 
 def test_init_coordinator_respects_workstation_and_sqlite_path_overrides(
@@ -193,11 +193,11 @@ def test_init_coordinator_respects_workstation_and_sqlite_path_overrides(
         assert custom_db.is_file()
         assert not (state_root / "workstation" / "workstation.sqlite").exists()
         with closing(sqlite3.connect(custom_db)) as conn:
-            assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 6
+            assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 7
             tables = {
                 str(r[0])
                 for r in conn.execute(
                     "SELECT name FROM sqlite_master WHERE type = 'table'"
                 )
             }
-            assert {"risk_events", "ledger_events"} <= tables
+            assert {"risk_event", "ledger_event"} <= tables
