@@ -28,6 +28,14 @@ from ditto_data.catalog.lake_catalog_store import (
     IngestionRunInput,
     LakeCatalogStore,
 )
+from ditto_data.ingestion._bar_context import (
+    incoming_instrument_ids,
+    latest_prior_in_partition,
+    load_companion_anchor_frame,
+    load_dividend_ex_dates,
+    load_prior_bar_frame,
+    min_incoming_trade_date,
+)
 from ditto_data.ingestion.guards import (
     EmptySuspectError,
     EmptySuspectRetryConfig,
@@ -37,7 +45,6 @@ from ditto_data.ingestion.signal_gate import (
     evaluate_cross_wave_signal_gate,
 )
 from ditto_data.ingestion.waves import WAVE_DEFINITIONS, WaveName
-from ditto_data.lake.corporate_events import filter_implemented_etf_dividends
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import LAKE_SCHEMAS
@@ -50,6 +57,7 @@ from ditto_data.quality.lake_dq_gate import (
     LakeDQEvaluationOptions,
     LakeDQGateError,
     LakeDQGateService,
+    evaluate_companion_join_coverage,
 )
 
 __all__ = [
@@ -102,16 +110,9 @@ _DEFAULT_EMPTY_SUSPECT_MAX_ATTEMPTS: Final[int] = 3
 _DEFAULT_EMPTY_SUSPECT_BACKOFF_SECONDS: Final[float] = 1.0
 _BASELINE_RUN_SCAN_LIMIT: Final[int] = 20
 _DEFAULT_MAX_WAVE_WORKERS: Final[int] = 3
-
-# Explicit intra-wave topological edges (dataset -> upstream datasets in same wave).
-_INTRA_WAVE_DEPENDENCIES: Final[dict[str, tuple[str, ...]]] = {
-    "eq_bar_daily": ("corp_dividend_events",),
-    "eq_valuation_daily": ("eq_bar_daily",),
-    "etf_bar_daily": ("etf_dividend_events",),
-    "fin_metric_vintages": ("fin_statement_vintages",),
-    "fut_index_basis_daily": ("idx_bar_daily",),
-    "idx_valuation_daily": ("idx_bar_daily",),
-}
+_UPSTREAM_RUN_SCAN_LIMIT: Final[int] = 200
+_SUCCEEDED_OUTCOME_STATUSES: Final[frozenset[str]] = frozenset({"success", "degraded"})
+_UPSTREAM_BLOCK_PREFIX: Final[str] = "BLOCKED_BY_UPSTREAM:"
 
 # local-206 B20: daily-published datasets that must never record 0 rows as
 # ``success`` on an open trading day.
@@ -134,6 +135,23 @@ _DAILY_NON_EMPTY_DATASETS: Final[frozenset[str]] = frozenset(
 )
 
 
+@dataclass(slots=True)
+class _WaveDagRunState:
+    """Mutable execution state for one wave's topological DAG run."""
+
+    wave: WaveName
+    target_date: date
+    target_set: set[str]
+    ordering_deps_by_ds: dict[str, set[str]]
+    downstream_counts: dict[str, int]
+    pending: list[str]
+    terminated: set[str]
+    succeeded_or_degraded: set[str]
+    outcomes_by_ds: dict[str, WaveTaskOutcome]
+    in_flight: dict[Future[WaveTaskOutcome], str]
+    allow_historical_rewrite: bool = False
+
+
 class _OptionalSkipSignal(DataError):
     """Internal control-flow signal when a retry attempt degrades to optional_skip."""
 
@@ -154,6 +172,7 @@ class WaveTaskPayload:
     replace_window: tuple[str, date, date] | None = None
     merge_existing: bool = True
     coalesce_columns: tuple[str, ...] | None = None
+    allow_historical_rewrite: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -425,6 +444,7 @@ class DataLakeWaveScheduler:
         handler: Callable[[date], WaveTaskPayload],
         target_date: date,
         effective_wave: str,
+        preserve_watermark_on_failure: bool = False,
     ) -> WaveTaskPayload:
         spec = LAKE_DATASET_SPECS[dataset_key]
         if effective_wave == "wave4" and dataset_key == "etf_nav_daily":
@@ -439,7 +459,15 @@ class DataLakeWaveScheduler:
                     degraded_reason=None,
                     optional_skip=True,
                 )
-            return first
+            return self._enforce_companion_coverage_with_retries(
+                dataset_key,
+                initial_payload=first,
+                handler=handler,
+                fetch_date=target_date,
+                target_date=target_date,
+                effective_wave=effective_wave,
+                preserve_watermark_on_failure=preserve_watermark_on_failure,
+            )
         fetch_date, is_pre_open_refresh = self._resolve_fetch_date(
             dataset_key, target_date=target_date, effective_wave=effective_wave
         )
@@ -486,18 +514,133 @@ class DataLakeWaveScheduler:
                     dataset_key=dataset_key,
                     wave=effective_wave,
                     target_date=target_date,
-                    baseline_row_count=self._single_day_baseline_rows(dataset_key),
+                    baseline_row_count=(
+                        None
+                        if preserve_watermark_on_failure
+                        else self._single_day_baseline_rows(dataset_key)
+                    ),
                     is_open_trading_day=self._is_open_trading_day(target_date),
                     source=first.source,
                     high_cardinality_daily=True,
                     max_attempts=self._empty_suspect_max_attempts,
                     backoff_seconds=self._empty_suspect_backoff_seconds,
+                    preserve_watermark_on_failure=preserve_watermark_on_failure,
                 ),
                 catalog_store=self._catalog_store,
             )
         except _OptionalSkipSignal as skip_sig:
             return skip_sig.payload
-        return last_payload[0]
+
+        payload = last_payload[0]
+        if spec.companion_coverage_anchor is not None and not payload.optional_skip:
+            payload = self._enforce_companion_coverage_with_retries(
+                dataset_key,
+                initial_payload=payload,
+                handler=handler,
+                fetch_date=fetch_date,
+                target_date=target_date,
+                effective_wave=effective_wave,
+                preserve_watermark_on_failure=preserve_watermark_on_failure,
+            )
+        return payload
+
+    def _enforce_companion_coverage_with_retries(
+        self,
+        dataset_key: str,
+        *,
+        initial_payload: WaveTaskPayload,
+        handler: Callable[[date], WaveTaskPayload],
+        fetch_date: date,
+        target_date: date,
+        effective_wave: str,
+        preserve_watermark_on_failure: bool = False,
+    ) -> WaveTaskPayload:
+        """Retry companion fetch on coverage deficit; fail closed as empty_suspect."""
+        reader = self._resolve_lake_reader()
+        current = initial_payload
+        attempts = max(1, self._empty_suspect_max_attempts)
+        started = time.monotonic()
+        last_reason = "COMPANION_COVERAGE_DEFICIT"
+        last_trade_date = target_date
+        last_anchor_count: int | None = None
+        seen_anchor = False
+
+        for attempt in range(1, attempts + 1):
+            anchor_frame = load_companion_anchor_frame(
+                reader, dataset_key, current.frame
+            )
+            if anchor_frame is not None:
+                seen_anchor = True
+            breaches = evaluate_companion_join_coverage(
+                dataset_key,
+                current.frame,
+                anchor_frame,
+                target_date=target_date,
+            )
+            empty_retry = seen_anchor and (
+                current.frame.is_empty() or anchor_frame is None
+            )
+            if not breaches and not empty_retry:
+                return current
+            if breaches:
+                breach = breaches[0]
+                last_trade_date = breach.trade_date
+                last_anchor_count = breach.anchor_count
+                last_reason = (
+                    f"COMPANION_COVERAGE_DEFICIT vs {breach.anchor_dataset_key} on "
+                    f"{breach.trade_date.isoformat()}: "
+                    f"{breach.matched_count}/{breach.anchor_count} "
+                    f"({breach.observed_ratio:.2%} < {breach.min_ratio:.1%})"
+                )
+            else:
+                last_reason = (
+                    f"COMPANION_COVERAGE_DEFICIT on {target_date.isoformat()}: "
+                    "retry returned empty or date-mismatched companion batch"
+                )
+            if attempt < attempts:
+                if self._empty_suspect_backoff_seconds > 0:
+                    time.sleep(self._empty_suspect_backoff_seconds * attempt)
+                current = handler(fetch_date)
+                if current.optional_skip:
+                    return current
+                continue
+
+        elapsed_ms = (time.monotonic() - started) * 1000.0
+        self._catalog_store.record_ingestion_run(
+            IngestionRunInput(
+                wave=effective_wave,
+                dataset_key=dataset_key,
+                target_date=target_date,
+                status="empty_suspect",
+                source=current.source,
+                rows_fetched=current.frame.height,
+                rows_written=0,
+                duration_ms=elapsed_ms,
+                error_message=last_reason,
+                update_watermark_status=(
+                    None if preserve_watermark_on_failure else "empty_suspect"
+                ),
+            )
+        )
+        self._catalog_store.record_dq_anomaly(
+            DQAnomalyInput(
+                dataset_key=dataset_key,
+                trade_date=last_trade_date,
+                severity="L1_REJECT_WRITE",
+                rule_code="COMPANION_COVERAGE_DEFICIT",
+                reason=last_reason,
+                disposition="open",
+            )
+        )
+        raise EmptySuspectError(
+            dataset_key=dataset_key,
+            target_date=target_date,
+            row_count=current.frame.height,
+            baseline_row_count=last_anchor_count,
+            reason=last_reason,
+            source=current.source,
+            recorded_in_store=True,
+        )
 
     def _record_optional_skip(
         self,
@@ -552,24 +695,7 @@ class DataLakeWaveScheduler:
         )
 
     def _load_dividend_ex_dates_for_gate(self, dataset_key: str) -> pl.DataFrame | None:
-        div_key = (
-            "corp_dividend_events"
-            if dataset_key == "eq_bar_daily"
-            else ("etf_dividend_events" if dataset_key == "etf_bar_daily" else None)
-        )
-        if div_key is None:
-            return None
-        reader = self._resolve_lake_reader()
-        if reader is None or "all" not in reader.list_partitions(div_key):
-            return None
-        part = reader.read_partition(div_key, "all")
-        if part.is_empty() or not {"instrument_id", "ex_date"}.issubset(part.columns):
-            return None
-        if div_key == "etf_dividend_events" and (
-            "stage" in part.columns or "div_proc" in part.columns
-        ):
-            part = filter_implemented_etf_dividends(part)
-        return part.select("instrument_id", "ex_date").drop_nulls()
+        return load_dividend_ex_dates(self._resolve_lake_reader(), dataset_key)
 
     def _commit_frame(
         self,
@@ -597,106 +723,119 @@ class DataLakeWaveScheduler:
             return LakePartitionReader(raw_root)
         return None
 
-    @staticmethod
-    def _min_incoming_trade_date(incoming: pl.DataFrame) -> date | None:
-        if incoming.is_empty() or "trade_date" not in incoming.columns:
-            return None
-        dates_series = incoming.get_column("trade_date")
-        if dates_series.dtype == pl.String:
-            dates_series = dates_series.str.to_date(strict=False)
-        non_null = dates_series.drop_nulls()
-        if non_null.len() == 0:
-            return None
-        min_raw = non_null.min()
-        return min_raw if isinstance(min_raw, date) else None
-
-    @staticmethod
-    def _incoming_instrument_ids(incoming: pl.DataFrame) -> set[int] | None:
-        if "instrument_id" not in incoming.columns:
-            return None
-        return {
-            int(iid)
-            for iid in incoming.get_column("instrument_id")
-            .drop_nulls()
-            .unique()
-            .to_list()
-        }
-
-    @staticmethod
-    def _latest_prior_in_partition(
-        part_df: pl.DataFrame,
-        *,
-        cutoff_date: date,
-        target_ids: set[int] | None,
-    ) -> pl.DataFrame | None:
-        if part_df.is_empty() or "trade_date" not in part_df.columns:
-            return None
-        filtered = part_df.filter(pl.col("trade_date") < cutoff_date)
-        if target_ids is not None and "instrument_id" in filtered.columns:
-            filtered = filtered.filter(pl.col("instrument_id").is_in(list(target_ids)))
-        if "close" in filtered.columns:
-            filtered = filtered.filter(
-                pl.col("close").is_not_null() & (pl.col("close") > 0.0)
-            )
-        adj_col = "adj_factor" if "adj_factor" in filtered.columns else None
-        if adj_col is not None:
-            filtered = filtered.filter(
-                pl.col(adj_col).is_not_null() & (pl.col(adj_col) > 0.0)
-            )
-        if filtered.is_empty():
-            return None
-        return (
-            filtered.sort(["instrument_id", "trade_date"])
-            .group_by("instrument_id", maintain_order=True)
-            .tail(1)
-        )
+    _min_incoming_trade_date = staticmethod(min_incoming_trade_date)
+    _incoming_instrument_ids = staticmethod(incoming_instrument_ids)
+    _latest_prior_in_partition = staticmethod(latest_prior_in_partition)
 
     def _load_prior_bar_frame(
         self,
         dataset_key: str,
         incoming: pl.DataFrame,
     ) -> pl.DataFrame | None:
-        if dataset_key not in {"eq_bar_daily", "etf_bar_daily"}:
-            return None
-        min_date = self._min_incoming_trade_date(incoming)
-        reader = self._resolve_lake_reader()
-        if min_date is None or reader is None:
-            return None
+        return load_prior_bar_frame(self._resolve_lake_reader(), dataset_key, incoming)
 
-        candidate_parts = [
-            part
-            for part in reversed(reader.list_partitions(dataset_key))
-            if part.isdigit() and int(part) <= min_date.year
-        ]
-        remaining_ids = self._incoming_instrument_ids(incoming)
-        prior_frames: list[pl.DataFrame] = []
-        for part_key in candidate_parts[:2]:
-            latest_part = self._latest_prior_in_partition(
-                reader.read_partition(dataset_key, part_key),
-                cutoff_date=min_date,
-                target_ids=remaining_ids,
-            )
-            if latest_part is None:
-                continue
-            prior_frames.append(latest_part)
-            if remaining_ids is None:
-                break
-            remaining_ids -= {
-                int(iid) for iid in latest_part.get_column("instrument_id").to_list()
-            }
-            if not remaining_ids:
-                break
-
-        if not prior_frames:
-            return None
-        combined = (
-            prior_frames[0] if len(prior_frames) == 1 else pl.concat(prior_frames)
-        )
+    @staticmethod
+    def _is_upstream_blocked_status(status: str | None, error_msg: str | None) -> bool:
         return (
-            combined.sort(["instrument_id", "trade_date"])
-            .group_by("instrument_id", maintain_order=True)
-            .tail(1)
+            status == "skipped"
+            and isinstance(error_msg, str)
+            and error_msg.startswith(_UPSTREAM_BLOCK_PREFIX)
         )
+
+    def _append_retry_datasets(
+        self,
+        target_datasets: list[str],
+        *,
+        wave: WaveName,
+        target_date: date | None,
+        watermarks: Mapping[str, object],
+    ) -> None:
+        for ds_key, wm in watermarks.items():
+            wm_status = getattr(wm, "status", None)
+            wm_date = getattr(wm, "latest_business_date", None)
+            if (
+                wm_status in {"failed", "empty_suspect"}
+                and ds_key in self._handlers
+                and ds_key not in target_datasets
+                and (target_date is None or wm_date is None or wm_date < target_date)
+            ):
+                target_datasets.append(ds_key)
+        if target_date is not None:
+            self._append_upstream_blocked_retry_datasets(
+                target_datasets, wave=wave, target_date=target_date
+            )
+
+    def _append_upstream_blocked_retry_datasets(
+        self,
+        target_datasets: list[str],
+        *,
+        wave: WaveName,
+        target_date: date,
+    ) -> None:
+        retry_check_dates = {target_date}
+        if wave == "wave4":
+            try:
+                prev_day = self._reference_store.prev_trading_day(target_date)
+            except LookupError:
+                prev_day = None
+            if prev_day is not None:
+                retry_check_dates.add(prev_day)
+        latest_any_by_ds: dict[str, tuple[str, str | None]] = {}
+        for run in self._catalog_store.list_ingestion_runs(
+            limit=_UPSTREAM_RUN_SCAN_LIMIT
+        ):
+            if run.target_date in retry_check_dates:
+                latest_any_by_ds.setdefault(
+                    run.dataset_key, (run.status, run.error_message)
+                )
+        for ds_key, (st, err_msg) in latest_any_by_ds.items():
+            if (
+                self._is_upstream_blocked_status(st, err_msg)
+                and ds_key in self._handlers
+                and ds_key not in target_datasets
+            ):
+                target_datasets.append(ds_key)
+
+    def _filter_settled_on_retry(
+        self,
+        target_datasets: list[str],
+        *,
+        wave: WaveName,
+        target_date: date,
+        watermarks: Mapping[str, object],
+    ) -> list[str]:
+        runs = self._catalog_store.list_ingestion_runs(wave=wave, limit=200)
+        latest_by_ds: dict[str, tuple[str, str | None]] = {}
+        for run in runs:
+            if run.target_date == target_date:
+                latest_by_ds.setdefault(
+                    run.dataset_key, (run.status, run.error_message)
+                )
+        has_prior_failure = any(
+            st in {"failed", "empty_suspect"}
+            or self._is_upstream_blocked_status(st, err_msg)
+            for st, err_msg in latest_by_ds.values()
+        )
+        if not has_prior_failure:
+            return target_datasets
+        filtered: list[str] = []
+        for ds in target_datasets:
+            prev_st, prev_err = latest_by_ds.get(ds, (None, None))
+            wm = watermarks.get(ds)
+            wm_status = getattr(wm, "status", None) if wm is not None else None
+            wm_date = (
+                getattr(wm, "latest_business_date", None) if wm is not None else None
+            )
+            already_settled = (
+                not self._is_upstream_blocked_status(prev_st, prev_err)
+                and prev_st in {"success", "degraded", "skipped"}
+                and wm_status in {"ready", "degraded", "optional_skip"}
+                and wm_date is not None
+                and wm_date >= target_date
+            )
+            if not already_settled:
+                filtered.append(ds)
+        return filtered
 
     def _resolve_wave_datasets(
         self,
@@ -714,45 +853,21 @@ class DataLakeWaveScheduler:
             wm.dataset_key: wm for wm in self._catalog_store.list_watermarks()
         }
         if spec.retries_failed_daily and only_datasets is None:
-            for wm in watermarks.values():
-                if (
-                    wm.status in {"failed", "empty_suspect"}
-                    and wm.dataset_key in self._handlers
-                    and wm.dataset_key not in target_datasets
-                    and (
-                        target_date is None
-                        or wm.latest_business_date is None
-                        or wm.latest_business_date < target_date
-                    )
-                ):
-                    target_datasets.append(wm.dataset_key)
+            self._append_retry_datasets(
+                target_datasets,
+                wave=wave,
+                target_date=target_date,
+                watermarks=watermarks,
+            )
         # local-214 D2.5: On retry of a partially failed wave for target_date,
         # skip datasets already succeeded on target_date with watermark >= target_date.
         if only_datasets is None and target_date is not None and not force:
-            runs = self._catalog_store.list_ingestion_runs(wave=wave, limit=200)
-            latest_by_ds: dict[str, str] = {}
-            for run in runs:
-                if run.target_date != target_date:
-                    continue
-                latest_by_ds.setdefault(run.dataset_key, run.status)
-            has_prior_failure = any(
-                st in {"failed", "empty_suspect"} for st in latest_by_ds.values()
+            target_datasets = self._filter_settled_on_retry(
+                target_datasets,
+                wave=wave,
+                target_date=target_date,
+                watermarks=watermarks,
             )
-            if has_prior_failure:
-                filtered: list[str] = []
-                for ds in target_datasets:
-                    prev_st = latest_by_ds.get(ds)
-                    wm = watermarks.get(ds)
-                    already_settled = (
-                        prev_st in {"success", "degraded", "skipped"}
-                        and wm is not None
-                        and wm.status in {"ready", "degraded", "optional_skip"}
-                        and wm.latest_business_date is not None
-                        and wm.latest_business_date >= target_date
-                    )
-                    if not already_settled:
-                        filtered.append(ds)
-                target_datasets = filtered
         return target_datasets
 
     def _has_eod_signal_been_emitted(self, target_date: date) -> bool:
@@ -988,60 +1103,342 @@ class DataLakeWaveScheduler:
                 error=f"{type(exc).__name__}: {exc}",
             )
 
+    def _has_physical_date_for_dataset(
+        self,
+        dep: str,
+        target_date: date,
+    ) -> bool:
+        dep_spec = LAKE_DATASET_SPECS.get(dep)
+        reader = self._resolve_lake_reader()
+        if dep_spec is None or dep_spec.topology != "grid" or reader is None:
+            return True
+        part_key = str(target_date.year) if dep_spec.partitioned_by_year else "all"
+        if part_key not in reader.list_partitions(dep):
+            return False
+        try:
+            lf = reader.scan_dataset(
+                dep,
+                partition_keys=[part_key],
+                columns=[dep_spec.date_column],
+            )
+            found = (
+                lf.filter(pl.col(dep_spec.date_column) == target_date)
+                .limit(1)
+                .collect()
+            )
+            return found.height > 0
+        except (OSError, ValueError, pl.exceptions.PolarsError):
+            return False
+
+    def _is_cross_wave_hard_dep_ready(
+        self,
+        dep: str,
+        *,
+        target_date: date,
+    ) -> bool:
+        """Check cross-wave hard dependency readiness without failing unseeded mocks."""
+        dep_spec = LAKE_DATASET_SPECS.get(dep)
+        wm = self._catalog_store.get_watermark(dep)
+        recent_runs = self._catalog_store.list_ingestion_runs(
+            dataset_key=dep, limit=_UPSTREAM_RUN_SCAN_LIMIT
+        )
+        # If upstream is neither registered in this scheduler nor tracked in
+        # catalog_store at all, treat as isolated single-dataset unit fixture.
+        if dep not in self._handlers and wm is None and not recent_runs:
+            return True
+
+        is_post_close_dep = dep_spec is not None and dep_spec.wave != "wave4"
+        for run in recent_runs:
+            if run.target_date != target_date:
+                continue
+            if is_post_close_dep and run.wave == "wave4":
+                continue
+            return run.status in _SUCCEEDED_OUTCOME_STATUSES
+
+        if (
+            wm is None
+            or wm.status not in {"ready", "degraded"}
+            or wm.optional_skip
+            or wm.latest_business_date is None
+            or wm.latest_business_date < target_date
+        ):
+            return False
+
+        if wm.latest_business_date > target_date:
+            return self._has_physical_date_for_dataset(dep, target_date)
+        return True
+
+    def _find_blocking_hard_dependency(
+        self,
+        ds: str,
+        *,
+        target_set: set[str],
+        succeeded_or_degraded: set[str],
+        target_date: date,
+    ) -> str | None:
+        spec = LAKE_DATASET_SPECS.get(ds)
+        if spec is None or not spec.hard_dependencies:
+            return None
+        for dep in spec.hard_dependencies:
+            if dep == ds:
+                continue
+            if dep in target_set:
+                if dep not in succeeded_or_degraded:
+                    return dep
+            elif not self._is_cross_wave_hard_dep_ready(dep, target_date=target_date):
+                return dep
+        return None
+
+    def _collect_degraded_soft_dependencies(
+        self,
+        ds: str,
+        *,
+        target_set: set[str],
+        outcomes_by_ds: Mapping[str, WaveTaskOutcome],
+    ) -> tuple[str, ...]:
+        spec = LAKE_DATASET_SPECS.get(ds)
+        if spec is None or not spec.soft_ordering_dependencies:
+            return ()
+        degraded: list[str] = []
+        for dep in spec.soft_ordering_dependencies:
+            if dep == ds or dep not in target_set:
+                continue
+            dep_outcome = outcomes_by_ds.get(dep)
+            if dep_outcome is not None and dep_outcome.status in {
+                "failed",
+                "empty_suspect",
+            }:
+                degraded.append(dep)
+        return tuple(degraded)
+
+    def _record_upstream_blocked_skip(
+        self,
+        dataset_key: str,
+        *,
+        blocking_dep: str,
+        target_date: date,
+        wave: WaveName,
+    ) -> WaveTaskOutcome:
+        reason = f"BLOCKED_BY_UPSTREAM:{blocking_dep}"
+        self._catalog_store.record_ingestion_run(
+            IngestionRunInput(
+                wave=wave,
+                dataset_key=dataset_key,
+                target_date=target_date,
+                status="skipped",
+                rows_fetched=0,
+                rows_written=0,
+                duration_ms=0.0,
+                error_message=reason,
+                update_watermark_status=None,
+            )
+        )
+        logger.warning(
+            "Short-circuiting downstream dataset because hard upstream failed",
+            event="wave_dataset_blocked_by_upstream",
+            wave=wave,
+            dataset_key=dataset_key,
+            blocking_dependency=blocking_dep,
+            target_date=target_date.isoformat(),
+        )
+        return WaveTaskOutcome(
+            dataset_key=dataset_key,
+            status="skipped",
+            rows_fetched=0,
+            rows_written=0,
+            duration_ms=0.0,
+            error_message=reason,
+        )
+
+    @staticmethod
+    def _build_wave_dag_topology(
+        target_datasets: Sequence[str],
+    ) -> tuple[dict[str, set[str]], dict[str, int]]:
+        target_set = set(target_datasets)
+        ordering_deps_by_ds: dict[str, set[str]] = {}
+        downstream_counts: dict[str, int] = dict.fromkeys(target_datasets, 0)
+        for ds in target_datasets:
+            spec = LAKE_DATASET_SPECS.get(ds)
+            all_declared = (
+                (*spec.hard_dependencies, *spec.soft_ordering_dependencies)
+                if spec is not None
+                else ()
+            )
+            intra_deps = {
+                dep for dep in all_declared if dep in target_set and dep != ds
+            }
+            ordering_deps_by_ds[ds] = intra_deps
+            for dep in intra_deps:
+                downstream_counts[dep] = downstream_counts.get(dep, 0) + 1
+        return ordering_deps_by_ds, downstream_counts
+
+    @staticmethod
+    def _dag_priority_key(
+        ds: str, downstream_counts: Mapping[str, int]
+    ) -> tuple[int, int, str]:
+        spec = LAKE_DATASET_SPECS.get(ds)
+        tier_rank = spec.criticality_tier_rank if spec is not None else 99
+        return (tier_rank, -downstream_counts.get(ds, 0), ds)
+
+    def _submit_or_block_dag_node(
+        self,
+        ds: str,
+        *,
+        state: _WaveDagRunState,
+        pool: ThreadPoolExecutor | None,
+    ) -> bool:
+        """Execute/submit one ready node or short-circuit if hard upstream failed."""
+        dep_target_date, _ = self._resolve_fetch_date(
+            ds, target_date=state.target_date, effective_wave=state.wave
+        )
+        blocking_dep = self._find_blocking_hard_dependency(
+            ds,
+            target_set=state.target_set,
+            succeeded_or_degraded=state.succeeded_or_degraded,
+            target_date=dep_target_date,
+        )
+        if blocking_dep is not None:
+            state.outcomes_by_ds[ds] = self._record_upstream_blocked_skip(
+                ds,
+                blocking_dep=blocking_dep,
+                target_date=state.target_date,
+                wave=state.wave,
+            )
+            state.terminated.add(ds)
+            return True
+
+        degraded_soft = self._collect_degraded_soft_dependencies(
+            ds,
+            target_set=state.target_set,
+            outcomes_by_ds=state.outcomes_by_ds,
+        )
+        if pool is not None:
+            ctx = contextvars.copy_context()
+            fut = pool.submit(
+                ctx.run,
+                self.run_single_dataset,
+                ds,
+                target_date=state.target_date,
+                wave=state.wave,
+                degraded_soft_dependencies=degraded_soft,
+                allow_historical_rewrite=state.allow_historical_rewrite,
+            )
+            state.in_flight[fut] = ds
+            return False
+
+        outcome = self.run_single_dataset(
+            ds,
+            target_date=state.target_date,
+            wave=state.wave,
+            degraded_soft_dependencies=degraded_soft,
+            allow_historical_rewrite=state.allow_historical_rewrite,
+        )
+        state.outcomes_by_ds[ds] = outcome
+        state.terminated.add(ds)
+        if outcome.status in _SUCCEEDED_OUTCOME_STATUSES:
+            state.succeeded_or_degraded.add(ds)
+        return True
+
+    def _dispatch_ready_dag_nodes(
+        self,
+        state: _WaveDagRunState,
+        pool: ThreadPoolExecutor | None,
+        *,
+        max_workers: int = 1,
+    ) -> None:
+        while True:
+            ready = sorted(
+                (
+                    ds
+                    for ds in state.pending
+                    if state.ordering_deps_by_ds[ds].issubset(state.terminated)
+                ),
+                key=lambda ds: self._dag_priority_key(ds, state.downstream_counts),
+            )
+            if not ready and not state.in_flight and state.pending:
+                ready = [
+                    min(
+                        state.pending,
+                        key=lambda ds: self._dag_priority_key(
+                            ds, state.downstream_counts
+                        ),
+                    )
+                ]
+            if not ready:
+                return
+            progressed_sync = False
+            for ds in ready:
+                if pool is not None and len(state.in_flight) >= max_workers:
+                    # Only synchronously drain blocked nodes while workers are full
+                    # so newly unblocked C0/C1 nodes stay ahead of queued C2/C3 nodes.
+                    dep_target_date, _ = self._resolve_fetch_date(
+                        ds, target_date=state.target_date, effective_wave=state.wave
+                    )
+                    if (
+                        self._find_blocking_hard_dependency(
+                            ds,
+                            target_set=state.target_set,
+                            succeeded_or_degraded=state.succeeded_or_degraded,
+                            target_date=dep_target_date,
+                        )
+                        is None
+                    ):
+                        continue
+                state.pending.remove(ds)
+                if self._submit_or_block_dag_node(ds, state=state, pool=pool):
+                    progressed_sync = True
+            if not progressed_sync:
+                return
+
     def _execute_wave_datasets_dag(
         self,
         target_datasets: Sequence[str],
         *,
         target_date: date,
         wave: WaveName,
+        allow_historical_rewrite: bool = False,
     ) -> list[WaveTaskOutcome]:
-        """Execute wave datasets with bounded 3-worker topological concurrency."""
-        if len(target_datasets) <= 1 or self._max_workers <= 1:
-            return [
-                self.run_single_dataset(ds, target_date=target_date, wave=wave)
-                for ds in target_datasets
-            ]
+        """Execute wave datasets via explicit hard/soft DAG in C0->C3 priority order."""
+        if not target_datasets:
+            return []
 
-        target_set = set(target_datasets)
-        deps_by_ds: dict[str, set[str]] = {
-            ds: {
-                dep
-                for dep in _INTRA_WAVE_DEPENDENCIES.get(ds, ())
-                if dep in target_set and dep != ds
-            }
-            for ds in target_datasets
-        }
-        pending = list(target_datasets)
-        completed: set[str] = set()
-        outcomes_by_ds: dict[str, WaveTaskOutcome] = {}
-        in_flight: dict[Future[WaveTaskOutcome], str] = {}
+        ordering_deps_by_ds, downstream_counts = self._build_wave_dag_topology(
+            target_datasets
+        )
+        state = _WaveDagRunState(
+            wave=wave,
+            target_date=target_date,
+            target_set=set(target_datasets),
+            ordering_deps_by_ds=ordering_deps_by_ds,
+            downstream_counts=downstream_counts,
+            pending=list(target_datasets),
+            terminated=set(),
+            succeeded_or_degraded=set(),
+            outcomes_by_ds={},
+            in_flight={},
+            allow_historical_rewrite=allow_historical_rewrite,
+        )
+        use_pool = self._max_workers > 1 and len(target_datasets) > 1
+        if not use_pool:
+            self._dispatch_ready_dag_nodes(state, None)
+            return [state.outcomes_by_ds[ds] for ds in target_datasets]
+
         max_workers = min(self._max_workers, len(target_datasets))
-
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            while pending or in_flight:
-                ready = [ds for ds in pending if deps_by_ds[ds].issubset(completed)]
-                if not ready and not in_flight:
-                    # Fallback cycle breaker (defensive): dispatch next remaining item.
-                    ready = [pending[0]]
-                for ds in ready:
-                    pending.remove(ds)
-                    ctx = contextvars.copy_context()
-                    fut = pool.submit(
-                        ctx.run,
-                        self.run_single_dataset,
-                        ds,
-                        target_date=target_date,
-                        wave=wave,
-                    )
-                    in_flight[fut] = ds
-                if in_flight:
-                    done, _ = wait(in_flight.keys(), return_when="FIRST_COMPLETED")
-                    for fut in done:
-                        ds_done = in_flight.pop(fut)
-                        outcomes_by_ds[ds_done] = fut.result()
-                        completed.add(ds_done)
+            while state.pending or state.in_flight:
+                self._dispatch_ready_dag_nodes(state, pool, max_workers=max_workers)
+                if not state.in_flight:
+                    continue
+                done, _ = wait(state.in_flight.keys(), return_when="FIRST_COMPLETED")
+                for fut in done:
+                    ds_done = state.in_flight.pop(fut)
+                    outcome = fut.result()
+                    state.outcomes_by_ds[ds_done] = outcome
+                    state.terminated.add(ds_done)
+                    if outcome.status in _SUCCEEDED_OUTCOME_STATUSES:
+                        state.succeeded_or_degraded.add(ds_done)
 
-        return [outcomes_by_ds[ds] for ds in target_datasets]
+        return [state.outcomes_by_ds[ds] for ds in target_datasets]
 
     def run_wave(
         self,
@@ -1050,6 +1447,7 @@ class DataLakeWaveScheduler:
         target_date: date,
         only_datasets: tuple[str, ...] | None = None,
         force: bool = False,
+        allow_historical_rewrite: bool = False,
     ) -> WaveRunReport:
         """Run one wave; individual dataset failures never block sibling tables."""
         spec = WAVE_DEFINITIONS[wave]
@@ -1090,6 +1488,7 @@ class DataLakeWaveScheduler:
                 target_datasets,
                 target_date=target_date,
                 wave=wave,
+                allow_historical_rewrite=allow_historical_rewrite,
             )
             failed = [
                 o.dataset_key
@@ -1138,6 +1537,9 @@ class DataLakeWaveScheduler:
         *,
         target_date: date,
         wave: str | None = None,
+        degraded_soft_dependencies: tuple[str, ...] = (),
+        allow_historical_rewrite: bool = False,
+        preserve_watermark_on_failure: bool = False,
     ) -> WaveTaskOutcome:
         """Execute a single dataset fetch + atomic Parquet write with isolation."""
         if dataset_key not in LAKE_DATASET_SPECS:
@@ -1165,6 +1567,15 @@ class DataLakeWaveScheduler:
             )
 
         started = time.monotonic()
+        keep_wm = False
+        if preserve_watermark_on_failure:
+            existing_wm = self._catalog_store.get_watermark(dataset_key)
+            keep_wm = (
+                existing_wm is not None
+                and existing_wm.status in {"ready", "degraded"}
+                and existing_wm.latest_business_date is not None
+                and existing_wm.latest_business_date > target_date
+            )
         outcome: WaveTaskOutcome
         try:
             payload = self._invoke_handler_guarded(
@@ -1172,6 +1583,7 @@ class DataLakeWaveScheduler:
                 handler=handler,
                 target_date=target_date,
                 effective_wave=effective_wave,
+                preserve_watermark_on_failure=keep_wm,
             )
             elapsed_ms = (time.monotonic() - started) * 1000.0
             if payload.optional_skip:
@@ -1185,6 +1597,35 @@ class DataLakeWaveScheduler:
             else:
                 prior_frame = self._load_prior_bar_frame(dataset_key, payload.frame)
                 div_ex_dates = self._load_dividend_ex_dates_for_gate(dataset_key)
+                companion_anchor = load_companion_anchor_frame(
+                    self._resolve_lake_reader(), dataset_key, payload.frame
+                )
+                soft_reason = (
+                    f"soft_upstream_degraded:{','.join(degraded_soft_dependencies)}"
+                    if degraded_soft_dependencies
+                    else None
+                )
+                effective_source_degraded = (
+                    "; ".join(
+                        part for part in (payload.degraded_reason, soft_reason) if part
+                    )
+                    or None
+                )
+                if degraded_soft_dependencies:
+                    self._catalog_store.record_dq_anomaly(
+                        DQAnomalyInput(
+                            dataset_key=dataset_key,
+                            trade_date=target_date,
+                            severity="L3_DEGRADE_WITH_BADGE",
+                            rule_code="SOFT_UPSTREAM_DEGRADED",
+                            reason=(
+                                "Proceeded using local snapshot after soft "
+                                "upstream failure: "
+                                + ", ".join(degraded_soft_dependencies)
+                            ),
+                            disposition="open",
+                        )
+                    )
                 gate_outcome = self._dq_gate.evaluate(
                     dataset_key,
                     payload.frame,
@@ -1193,8 +1634,9 @@ class DataLakeWaveScheduler:
                     target_date=target_date,
                     options=LakeDQEvaluationOptions(
                         source=payload.source,
-                        source_degraded_reason=payload.degraded_reason,
+                        source_degraded_reason=effective_source_degraded,
                         incremental_merge=payload.merge_existing,
+                        companion_anchor_frame=companion_anchor,
                     ),
                 )
                 wm_status: Literal["ready", "degraded"] = (
@@ -1215,6 +1657,9 @@ class DataLakeWaveScheduler:
                         wave=effective_wave,
                         replace_window=payload.replace_window,
                         coalesce_columns=payload.coalesce_columns,
+                        allow_historical_rewrite=(
+                            allow_historical_rewrite or payload.allow_historical_rewrite
+                        ),
                     ),
                 )
                 outcome = WaveTaskOutcome(
@@ -1239,7 +1684,7 @@ class DataLakeWaveScheduler:
                     rows_written=0,
                     duration_ms=elapsed_ms,
                     error_message=detail,
-                    update_watermark_status="failed",
+                    update_watermark_status=None if keep_wm else "failed",
                 )
             )
             outcome = WaveTaskOutcome(
@@ -1264,7 +1709,7 @@ class DataLakeWaveScheduler:
                         rows_written=0,
                         duration_ms=elapsed_ms,
                         error_message=str(exc),
-                        update_watermark_status="empty_suspect",
+                        update_watermark_status=None if keep_wm else "empty_suspect",
                     )
                 )
                 self._catalog_store.record_dq_anomaly(
@@ -1298,7 +1743,7 @@ class DataLakeWaveScheduler:
                     rows_written=0,
                     duration_ms=elapsed_ms,
                     error_message=detail,
-                    update_watermark_status="failed",
+                    update_watermark_status=None if keep_wm else "failed",
                 )
             )
             logger.warning(

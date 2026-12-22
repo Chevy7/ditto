@@ -20,11 +20,16 @@ from ditto_kernel.reference import InstrumentMasterRow
 from ditto_platform.foundation import logger
 
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.ingestion._bar_context import (
+    load_dividend_ex_dates,
+    load_prior_bar_frame,
+)
 from ditto_data.ingestion.doctor import (
     DataLakeDoctor,
     DoctorReport,
 )
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
+from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import (
     LakePartitionWriter,
     LakeWriteOptions,
@@ -387,7 +392,15 @@ class DataLakeBootstrap:
             else None
         )
         if self._dq_gate is not None:
-            gate_outcome = self._dq_gate.evaluate(dataset_key, frame)
+            reader = LakePartitionReader(self._writer.lake_root)
+            prior_frame = load_prior_bar_frame(reader, dataset_key, frame)
+            div_ex_dates = load_dividend_ex_dates(reader, dataset_key)
+            gate_outcome = self._dq_gate.evaluate(
+                dataset_key,
+                frame,
+                prior_frame=prior_frame,
+                dividend_ex_dates=div_ex_dates,
+            )
             target_frame = gate_outcome.frame
             degraded = gate_outcome.status == "degraded"
             wm_status: Literal["ready", "degraded"] = (

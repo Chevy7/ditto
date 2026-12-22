@@ -1382,18 +1382,25 @@ async def test_prior_day_wave1_catchup_not_masked_by_today_watermark(
 async def test_prior_day_catchup_bounded_by_state_retention_prevents_retry_storm(
     tmp_path: Path,
 ) -> None:
-    """A prev_trading_day older than 14-day retention must not retry infinitely."""
+    """A prev_trading_day older than lookback retention must not retry infinitely."""
     from datetime import timedelta
+
+    from ditto_data.ingestion.wave_catchup import DEFAULT_PRIOR_DAY_LOOKBACK_DAYS
 
     ref_store = ReferenceStore(tmp_path / "state")
     cat_store = LakeCatalogStore(tmp_path / "state")
+    span = DEFAULT_PRIOR_DAY_LOOKBACK_DAYS + 5
     days: list[tuple[date, bool]] = [(date(2026, 1, 1), True)]
-    for offset in range(1, 20):
+    for offset in range(1, span + 1):
         days.append((date(2026, 1, 1) + timedelta(days=offset), False))
     ref_store.upsert_trading_calendar("SSE", days)
     probe = WaveCatchupProbe(ref_store, cat_store)
 
-    now = datetime(2026, 1, 20, 10, 0, tzinfo=SHANGHAI_TZ)
+    now = datetime.combine(
+        date(2026, 1, 1) + timedelta(days=span),
+        datetime.min.time(),
+        tzinfo=SHANGHAI_TZ,
+    ).replace(hour=10)
     plan = probe.plan_catchup(now)
     assert plan.catchup_items == ()
 

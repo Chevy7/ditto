@@ -2,27 +2,36 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Final
 from zoneinfo import ZoneInfo
 
+import polars as pl
 from ditto_kernel.reference import ReferenceReaderPort
 from ditto_platform.foundation.storage.workstation_backup import (
     latest_workstation_backup_receipt,
 )
 
-from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.catalog.lake_catalog_store import (
+    DatasetWatermarkRow,
+    IngestionRunRow,
+    LakeCatalogStore,
+)
 from ditto_data.ingestion.waves import (
     WAVE_DEFINITIONS,
     WEEKLY_SCHEDULE_HOUR_SHANGHAI,
     WaveName,
 )
+from ditto_data.lake.layout import LAKE_DATASET_SPECS
+from ditto_data.lake.reader import LakePartitionReader
 
 __all__ = [
     "DAILY_WAVE_SCHEDULE",
     "DEFAULT_PRIOR_DAY_LOOKBACK_DAYS",
+    "MAX_PRIOR_DAY_LOOKBACK_DAYS",
     "POST_CLOSE_WAVES",
     "SHANGHAI_TZ",
     "SevereDqScanResult",
@@ -31,7 +40,9 @@ __all__ = [
 ]
 
 SHANGHAI_TZ: Final[ZoneInfo] = ZoneInfo("Asia/Shanghai")
-DEFAULT_PRIOR_DAY_LOOKBACK_DAYS: Final[int] = 14
+DEFAULT_PRIOR_DAY_LOOKBACK_DAYS: Final[int] = 30
+MAX_PRIOR_DAY_LOOKBACK_DAYS: Final[int] = 90
+_RUN_HISTORY_SCAN_LIMIT: Final[int] = 1_000
 
 # Chronological daily trading-day wave order (Shanghai local time).
 DAILY_WAVE_SCHEDULE: Final[tuple[tuple[WaveName, int, int], ...]] = (
@@ -87,11 +98,13 @@ class WaveCatchupProbe:
         *,
         state_root: Path | None = None,
         backup_dir: Path | None = None,
+        lake_reader: LakePartitionReader | None = None,
     ) -> None:
         self._reference_store = reference_store
         self._catalog_store = catalog_store
         self._state_root = state_root
         self._backup_dir = backup_dir
+        self._lake_reader = lake_reader
 
     def is_trading_day(self, day: date, *, exchange: str = "SSE") -> bool | None:
         """Return trading-day status, or ``None`` if calendar is unseeded."""
@@ -174,7 +187,9 @@ class WaveCatchupProbe:
         ):
             return True
 
-        runs = self._catalog_store.list_ingestion_runs(wave=wave, limit=200)
+        runs = self._catalog_store.list_ingestion_runs(
+            wave=wave, limit=_RUN_HISTORY_SCAN_LIMIT
+        )
         latest_by_dataset: dict[str, str] = {}
         for run in runs:
             if run.target_date != target_date:
@@ -190,7 +205,9 @@ class WaveCatchupProbe:
 
     def has_failed_attempt(self, wave: WaveName, target_date: date) -> bool:
         """Return whether ``wave`` already recorded a failure for ``target_date``."""
-        runs = self._catalog_store.list_ingestion_runs(wave=wave, limit=200)
+        runs = self._catalog_store.list_ingestion_runs(
+            wave=wave, limit=_RUN_HISTORY_SCAN_LIMIT
+        )
         latest_by_dataset: dict[str, str] = {}
         for run in runs:
             if run.target_date != target_date:
@@ -232,6 +249,219 @@ class WaveCatchupProbe:
             return False
         return key in retryable_waves or not self.has_failed_attempt(wave, target_day)
 
+    def _list_prior_open_trading_days(
+        self,
+        today: date,
+        *,
+        max_lookback_days: int,
+        exchange: str = "SSE",
+    ) -> list[date]:
+        """Return ascending open trading days in ``[today - lookback, prev_day]``."""
+        clamped_days = max(1, min(max_lookback_days, MAX_PRIOR_DAY_LOOKBACK_DAYS))
+        prev_day = self._prev_closed_trading_day(today, exchange=exchange)
+        if prev_day is None or (today - prev_day).days > clamped_days:
+            return []
+        window_start = today - timedelta(days=clamped_days)
+        try:
+            open_days = sorted(
+                d
+                for d in self._reference_store.list_trading_days(
+                    window_start, prev_day, exchange=exchange
+                )
+                if window_start <= d <= prev_day
+            )
+        except LookupError:
+            open_days = []
+        if not open_days:
+            return [prev_day]
+        return open_days
+
+    def _load_physical_dates_for_datasets(
+        self,
+        datasets: tuple[str, ...],
+        *,
+        start_date: date,
+        end_date: date,
+    ) -> dict[str, frozenset[date]]:
+        """Read distinct physical partition dates in ``[start_date, end_date]``."""
+        if self._lake_reader is None:
+            return {}
+        years = {str(y) for y in range(start_date.year, end_date.year + 1)}
+        present_by_ds: dict[str, frozenset[date]] = {}
+        for ds in datasets:
+            spec = LAKE_DATASET_SPECS.get(ds)
+            if spec is None or spec.topology != "grid":
+                continue
+            parts = self._lake_reader.list_partitions(ds)
+            if not parts:
+                continue
+            target_parts = (
+                [p for p in parts if p in years]
+                if spec.partitioned_by_year
+                else ["all"]
+            )
+            if not target_parts:
+                present_by_ds[ds] = frozenset()
+                continue
+            try:
+                lf = self._lake_reader.scan_dataset(
+                    ds, partition_keys=target_parts, columns=[spec.date_column]
+                )
+                dates = (
+                    lf.filter(pl.col(spec.date_column).is_between(start_date, end_date))
+                    .select(pl.col(spec.date_column).unique())
+                    .collect()
+                    .get_column(spec.date_column)
+                    .drop_nulls()
+                    .to_list()
+                )
+                present_by_ds[ds] = frozenset(d for d in dates if isinstance(d, date))
+            except (OSError, ValueError, pl.exceptions.PolarsError):
+                continue
+        return present_by_ds
+
+    def _has_physical_gap_for_wave_day(
+        self,
+        wave: WaveName,
+        prior_day: date,
+        *,
+        physical_dates: Mapping[str, frozenset[date]],
+        latest_run_status: Mapping[tuple[str, date], str],
+    ) -> bool:
+        """Return True if a materialized C0/C1 SSE daily table lacks ``prior_day``."""
+        if not physical_dates:
+            return False
+        for ds in WAVE_DEFINITIONS[wave].datasets:
+            spec = LAKE_DATASET_SPECS.get(ds)
+            if (
+                spec is None
+                or spec.criticality_tier not in {"C0", "C1"}
+                or spec.alignment_mode != "same_calendar_equi"
+                or ds not in physical_dates
+            ):
+                continue
+            if spec.available_from is not None and prior_day < spec.available_from:
+                continue
+            # Avoid infinite 60s re-catchup loops if a C1 table legitimately recorded
+            # an optional_skip on an interbank-closed / holiday-mismatch session.
+            if (
+                spec.criticality_tier == "C1"
+                and latest_run_status.get((ds, prior_day)) == "skipped"
+            ):
+                continue
+            if prior_day not in physical_dates[ds]:
+                return True
+        return False
+
+    def _is_physically_present_without_run(
+        self,
+        wave: WaveName,
+        prior_day: date,
+        *,
+        most_recent_prior_day: date,
+        physical_dates: Mapping[str, frozenset[date]],
+        watermarks: Mapping[str, DatasetWatermarkRow],
+    ) -> bool:
+        """Return True when bootstrap wrote physical data covering ``prior_day``."""
+        if not physical_dates:
+            return False
+        # For wave3 (SQLite backup wave), still allow catchup on the most recent
+        # prior day if backup hasn't run, but never replay 20+ historical days
+        # of backup waves after a fresh bootstrap.
+        if WAVE_DEFINITIONS[wave].runs_sqlite_backup and (
+            prior_day == most_recent_prior_day
+        ):
+            return False
+        checked = 0
+        for ds in WAVE_DEFINITIONS[wave].datasets:
+            spec = LAKE_DATASET_SPECS.get(ds)
+            if (
+                spec is None
+                or spec.topology != "grid"
+                or (
+                    spec.alignment_mode != "same_calendar_equi"
+                    and ds != "etf_nav_daily"
+                )
+                or ds not in physical_dates
+            ):
+                continue
+            if spec.available_from is not None and prior_day < spec.available_from:
+                continue
+            wm = watermarks.get(ds)
+            if (
+                wm is None
+                or wm.status not in _READY_WATERMARK_STATUSES
+                or wm.latest_business_date is None
+                or wm.latest_business_date < prior_day
+                or prior_day not in physical_dates[ds]
+            ):
+                return False
+            checked += 1
+        return checked > 0
+
+    @staticmethod
+    def _index_runs_by_wave(
+        runs_by_wave: Mapping[WaveName, list[IngestionRunRow]],
+    ) -> dict[WaveName, dict[date, dict[str, str]]]:
+        indexed: dict[WaveName, dict[date, dict[str, str]]] = {}
+        for wave, runs in runs_by_wave.items():
+            by_date: dict[date, dict[str, str]] = {}
+            for run in runs:
+                if run.target_date is None:
+                    continue
+                by_date.setdefault(run.target_date, {}).setdefault(
+                    run.dataset_key, run.status
+                )
+            indexed[wave] = by_date
+        return indexed
+
+    def _is_prior_wave_complete_cached(
+        self,
+        wave: WaveName,
+        prior_day: date,
+        *,
+        persisted_completed: bool,
+        watermarks: Mapping[str, DatasetWatermarkRow],
+        day_runs: Mapping[str, str],
+    ) -> bool:
+        spec = WAVE_DEFINITIONS[wave]
+        datasets = spec.datasets
+        if persisted_completed and not any(
+            (wm := watermarks.get(ds)) is not None
+            and wm.status in {"failed", "empty_suspect"}
+            for ds in datasets
+        ):
+            return True
+        if (
+            not spec.runs_sqlite_backup
+            and datasets
+            and all(
+                (wm := watermarks.get(ds)) is not None
+                and wm.latest_business_date == prior_day
+                and wm.status in _READY_WATERMARK_STATUSES
+                for ds in datasets
+            )
+        ):
+            return True
+        if not datasets or not set(datasets).issubset(day_runs):
+            return False
+        if not all(day_runs[ds] in _DONE_RUN_STATUSES for ds in datasets):
+            return False
+        if spec.runs_sqlite_backup:
+            return self._backup_receipt_ok_for_date(prior_day)
+        return True
+
+    @staticmethod
+    def _flatten_latest_run_status(
+        runs_by_wave: Mapping[WaveName, Mapping[date, Mapping[str, str]]],
+    ) -> dict[tuple[str, date], str]:
+        flat: dict[tuple[str, date], str] = {}
+        for by_date in runs_by_wave.values():
+            for run_date, ds_map in by_date.items():
+                for ds_key, st in ds_map.items():
+                    flat.setdefault((ds_key, run_date), st)
+        return flat
+
     def _prior_post_close_catchup(
         self,
         today: date,
@@ -241,21 +471,77 @@ class WaveCatchupProbe:
         retryable_waves: frozenset[tuple[str, str]],
         max_lookback_days: int = DEFAULT_PRIOR_DAY_LOOKBACK_DAYS,
     ) -> list[tuple[WaveName, date]]:
-        prev_day = self._prev_closed_trading_day(today)
-        if prev_day is None or (today - prev_day).days > max_lookback_days:
+        open_days = self._list_prior_open_trading_days(
+            today, max_lookback_days=max_lookback_days
+        )
+        if not open_days:
             return []
-        return [
-            (wave, prev_day)
-            for wave in POST_CLOSE_WAVES
-            if self._wave_needs_catchup(
-                wave,
-                prev_day,
-                persisted_completed_waves=persisted_completed_waves,
-                skip_failed_waves=skip_failed_waves,
-                retryable_waves=retryable_waves,
-                require_exact_watermark=True,
+
+        all_post_close_ds = tuple(
+            dict.fromkeys(
+                ds
+                for wave in POST_CLOSE_WAVES
+                for ds in WAVE_DEFINITIONS[wave].datasets
             )
-        ]
+        )
+        physical_dates = self._load_physical_dates_for_datasets(
+            all_post_close_ds,
+            start_date=open_days[0],
+            end_date=open_days[-1],
+        )
+        watermarks = {
+            wm.dataset_key: wm for wm in self._catalog_store.list_watermarks()
+        }
+        scan_limit = max(_RUN_HISTORY_SCAN_LIMIT, len(open_days) * 20)
+        runs_by_wave = self._index_runs_by_wave(
+            {
+                wave: self._catalog_store.list_ingestion_runs(
+                    wave=wave, limit=scan_limit
+                )
+                for wave in POST_CLOSE_WAVES
+            }
+        )
+        latest_run_status = self._flatten_latest_run_status(runs_by_wave)
+        most_recent_prior_day = open_days[-1]
+        items: list[tuple[WaveName, date]] = []
+        for prior_day in open_days:
+            for wave in POST_CLOSE_WAVES:
+                key = (wave, prior_day.isoformat())
+                if key in skip_failed_waves:
+                    continue
+                day_runs = runs_by_wave[wave].get(prior_day, {})
+                failed_attempt = any(
+                    st in {"failed", "empty_suspect"} for st in day_runs.values()
+                )
+                has_hole = self._has_physical_gap_for_wave_day(
+                    wave,
+                    prior_day,
+                    physical_dates=physical_dates,
+                    latest_run_status=latest_run_status,
+                )
+                if not has_hole and (
+                    self._is_prior_wave_complete_cached(
+                        wave,
+                        prior_day,
+                        persisted_completed=key in persisted_completed_waves,
+                        watermarks=watermarks,
+                        day_runs=day_runs,
+                    )
+                    or (
+                        not failed_attempt
+                        and self._is_physically_present_without_run(
+                            wave,
+                            prior_day,
+                            most_recent_prior_day=most_recent_prior_day,
+                            physical_dates=physical_dates,
+                            watermarks=watermarks,
+                        )
+                    )
+                ):
+                    continue
+                if key in retryable_waves or not failed_attempt:
+                    items.append((wave, prior_day))
+        return items
 
     @staticmethod
     def _most_recent_saturday(day: date) -> date:
@@ -302,6 +588,7 @@ class WaveCatchupProbe:
         cause spurious catch-up storms.
         """
         today = shanghai_now.date()
+        clamped_days = max(1, min(max_lookback_days, MAX_PRIOR_DAY_LOOKBACK_DAYS))
         items: list[tuple[WaveName, date]] = []
 
         # Weekly anchor: most recent Saturday 07:00 BJT <= shanghai_now.
@@ -317,12 +604,12 @@ class WaveCatchupProbe:
             ("weekly", weekly_anchor),
             ("monthly", monthly_anchor),
         ):
-            if (today - anchor).days > max_lookback_days:
+            if (today - anchor).days > clamped_days:
                 continue
             if self.is_trading_day(anchor) is None:
                 continue
             prev_open = self._prev_closed_trading_day(anchor)
-            if prev_open is None or (today - prev_open).days > max_lookback_days:
+            if prev_open is None or (today - prev_open).days > clamped_days:
                 continue
             if self._wave_needs_catchup(
                 wave,

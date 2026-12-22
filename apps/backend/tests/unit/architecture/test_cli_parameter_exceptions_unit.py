@@ -8,6 +8,10 @@ _APPROVED_PLR0913_NOQA_LINES: tuple[tuple[str, str], ...] = (
         f"def bootstrap_cmd(  # noqa: PLR0913 — {_TYPER_INJECTION_REASON}",
     ),
     (
+        "apps/backend/src/ditto_apps/cli/commands/data.py",
+        f"def heal_holes_cmd(  # noqa: PLR0913 — {_TYPER_INJECTION_REASON}",
+    ),
+    (
         "apps/backend/src/ditto_apps/cli/commands/ops.py",
         f"def backup_workstation(  # noqa: PLR0913 — {_TYPER_INJECTION_REASON}",
     ),

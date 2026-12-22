@@ -29,6 +29,11 @@ from ditto_data.ingestion.guards import (
     FallbackSourceState,
     FuyaoEmergencyFallbackGuard,
 )
+from ditto_data.ingestion.hole_healer import (
+    DEFAULT_MAX_HEAL_HOLES,
+    DataLakeHoleHealer,
+    HoleHealReport,
+)
 from ditto_data.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
     WaveRunReport,
@@ -265,6 +270,69 @@ class SystemOperatorActions:
     def run_doctor(self) -> DoctorReport:
         """Execute fast (<30s) Parquet + SQLite + backup health inspection."""
         return self._doctor.run()
+
+    def heal_holes(
+        self,
+        *,
+        datasets: Sequence[str] | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        max_holes: int = DEFAULT_MAX_HEAL_HOLES,
+        dry_run: bool = False,
+    ) -> HoleHealReport:
+        """Audit and idempotently heal internal calendar holes under .bootstrap.lock."""
+        healer = DataLakeHoleHealer(doctor=self._doctor, scheduler=self._scheduler)
+        if dry_run:
+            return healer.heal(
+                datasets=datasets,
+                start_date=start_date,
+                end_date=end_date,
+                max_holes=max_holes,
+                dry_run=True,
+            )
+        state_root = (
+            self._bootstrap_config.state_root
+            if self._bootstrap_config is not None
+            else None
+        )
+        if state_root is None:
+            catalog_store = getattr(self._scheduler, "_catalog_store", None)
+            candidate_root = getattr(catalog_store, "state_root", None)
+            if isinstance(candidate_root, Path):
+                state_root = candidate_root
+        fetch_lanes = (
+            self._bootstrap_config.fetch_lanes
+            if self._bootstrap_config is not None
+            else 2
+        )
+        lock_ctx = (
+            acquire_bootstrap_lock(
+                state_root,
+                kind="heal_holes",
+                fetch_lanes=fetch_lanes,
+            )
+            if state_root is not None
+            else nullcontext()
+        )
+        client_ctx = (
+            self._bootstrap_config.bootstrap_context_factory()
+            if (
+                self._bootstrap_config is not None
+                and self._bootstrap_config.bootstrap_context_factory is not None
+            )
+            else nullcontext()
+        )
+        try:
+            with lock_ctx, client_ctx:
+                return healer.heal(
+                    datasets=datasets,
+                    start_date=start_date,
+                    end_date=end_date,
+                    max_holes=max_holes,
+                    dry_run=False,
+                )
+        except BootstrapLockBusyError as exc:
+            raise AppProcessError(str(exc)) from exc
 
     def backup_sqlite(self) -> WorkstationBackupReceipt:
         """Execute verified tiered core hot backup via ``WorkstationBackupService``."""

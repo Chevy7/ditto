@@ -268,6 +268,7 @@ class EmptySuspectRetryConfig:
     max_drop_ratio: float = DEFAULT_EMPTY_SUSPECT_DROP_RATIO
     max_attempts: int = 3
     backoff_seconds: float = 1.0
+    preserve_watermark_on_failure: bool = False
 
 
 def run_with_empty_suspect_retries(
@@ -329,7 +330,9 @@ def run_with_empty_suspect_retries(
             rows_written=0,
             duration_ms=duration_ms,
             error_message=error_detail,
-            update_watermark_status="empty_suspect",
+            update_watermark_status=(
+                None if config.preserve_watermark_on_failure else "empty_suspect"
+            ),
         )
     )
     catalog_store.record_dq_anomaly(
