@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 from dishka import Provider, Scope, provide
+from ditto_kernel.reference import ReferenceReaderPort
 
 from ditto_data.config import DataSourceSettings
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
@@ -45,11 +46,13 @@ class SourcesProvider(Provider):
     def tushare_source(
         self,
         data_source_settings: DataSourceSettings,
+        reference_store: ReferenceReaderPort,
     ) -> Iterator[TushareSource]:
         """Tushare 主数据源."""
         source = TushareSource(
             settings=data_source_settings,
             token=data_source_settings.tushare_token,
+            reference_store=reference_store,
         )
         yield source
         source.close()
@@ -58,12 +61,13 @@ class SourcesProvider(Provider):
     def fred_source(
         self,
         data_source_settings: DataSourceSettings,
+        reference_store: ReferenceReaderPort,
     ) -> FredSource | None:
         """FRED / ALFRED 美国宏观数据源."""
         api_key = data_source_settings.fred_api_key
         if not api_key:
             return None
-        return FredSource(api_key=api_key)
+        return FredSource(api_key=api_key, reference_store=reference_store)
 
     @provide
     def fuyao_source(

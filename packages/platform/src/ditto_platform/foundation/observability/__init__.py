@@ -9,6 +9,7 @@ from .logging import (
     configure_worker_logging,
     current_request_id,
     failure_detail,
+    install_httpx_redaction_filter,
     logger,
 )
 
@@ -20,6 +21,7 @@ __all__ = [
     "current_request_id",
     "failure_detail",
     "init",
+    "install_httpx_redaction_filter",
     "logger",
     "reset_for_testing",
     "shutdown",

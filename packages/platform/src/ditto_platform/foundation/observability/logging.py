@@ -55,6 +55,53 @@ _WEBHOOK_PATH_SECRET = re.compile(
     r"/(services|hooks|hook|webhook/v2|robot/send)/[^\s'\"<>?]+"
 )
 _LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
+_SENSITIVE_HTTPX_QUERY_PARAM = re.compile(
+    r"(?i)([?&](?:api_key|apikey|token|access_token|key)=)[^&\s\"']+"
+)
+
+
+class _HttpxQueryRedactionFilter(logging.Filter):
+    """Redact API-key query parameters emitted by httpx's stdlib logger."""
+
+    @staticmethod
+    def _scrub_value(value: object) -> object:
+        rendered = str(value)
+        if not _SENSITIVE_HTTPX_QUERY_PARAM.search(rendered):
+            return value
+        return _SENSITIVE_HTTPX_QUERY_PARAM.sub(r"\1<redacted>", rendered)
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if (
+            isinstance(record.msg, str)
+            and isinstance(record.args, tuple)
+            and record.args
+        ):
+            try:
+                formatted = record.msg % record.args
+            except (TypeError, ValueError):
+                formatted = record.msg
+            if _SENSITIVE_HTTPX_QUERY_PARAM.search(formatted):
+                record.msg = _SENSITIVE_HTTPX_QUERY_PARAM.sub(
+                    r"\1<redacted>", formatted
+                )
+                record.args = ()
+                return True
+        if isinstance(record.msg, str) and _SENSITIVE_HTTPX_QUERY_PARAM.search(
+            record.msg
+        ):
+            record.msg = _SENSITIVE_HTTPX_QUERY_PARAM.sub(r"\1<redacted>", record.msg)
+        if isinstance(record.args, tuple):
+            record.args = tuple(self._scrub_value(v) for v in record.args)
+        elif isinstance(record.args, dict):
+            record.args = {k: self._scrub_value(v) for k, v in record.args.items()}
+        return True
+
+
+def install_httpx_redaction_filter() -> None:
+    """Attach idempotent credential redaction filter to the ``httpx`` logger."""
+    httpx_logger = logging.getLogger("httpx")
+    if not any(isinstance(f, _HttpxQueryRedactionFilter) for f in httpx_logger.filters):
+        httpx_logger.addFilter(_HttpxQueryRedactionFilter())
 
 
 def _redact_sensitive_text(text: str) -> str:
@@ -415,5 +462,6 @@ __all__ = [
     "configure_worker_logging",
     "current_request_id",
     "failure_detail",
+    "install_httpx_redaction_filter",
     "logger",
 ]

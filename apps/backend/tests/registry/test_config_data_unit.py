@@ -480,3 +480,41 @@ def test_settings_log_to_console_env_override(
         provider.settings(loader, Environment.PRODUCTION).observability.log_to_console
         is True
     )
+
+
+def test_data_source_settings_resolves_optional_twelvedata_api_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """DITTO_DATA_TWELVEDATA_API_KEY overrides TWELVEDATA_API_KEY and config file."""
+    for env_var in (
+        "TUSHARE_TOKEN",
+        "FRED_API_KEY",
+        "FUYAO_API_KEY",
+        "DITTO_DATA_TWELVEDATA_API_KEY",
+        "TWELVEDATA_API_KEY",
+    ):
+        monkeypatch.delenv(env_var, raising=False)
+    monkeypatch.setattr(config_module, "_load_keyring_secret", lambda _s, _k: None)
+    monkeypatch.setattr(
+        config_module,
+        "load_env_file",
+        lambda _loader, _name: {"twelvedata_api_key": "file-td-key"},
+    )
+    provider = ConfigProvider()
+
+    assert (
+        provider.data_source_settings(cast(ConfigLoader, object())).twelvedata_api_key
+        == "file-td-key"
+    )
+
+    monkeypatch.setenv("TWELVEDATA_API_KEY", "env-td-key")
+    assert (
+        provider.data_source_settings(cast(ConfigLoader, object())).twelvedata_api_key
+        == "env-td-key"
+    )
+
+    monkeypatch.setenv("DITTO_DATA_TWELVEDATA_API_KEY", "prefixed-td-key")
+    assert (
+        provider.data_source_settings(cast(ConfigLoader, object())).twelvedata_api_key
+        == "prefixed-td-key"
+    )

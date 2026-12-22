@@ -12,11 +12,13 @@ from ditto_data.sources.base import (
     SourceFetchError,
     SourceRateLimitError,
 )
+from ditto_data.sources.circuit_breaker import (
+    CircuitBreaker,
+    CircuitOpenError,
+)
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.utils.aimd_limiter import (
     AIMDCongestionController,
-    CircuitBreaker,
-    CircuitOpenError,
     CriticalityTier,
     get_tushare_transport_telemetry,
     reset_shared_tushare_telemetry,

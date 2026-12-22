@@ -135,6 +135,10 @@ class ReferenceMasterSnapshot:
 
     instruments: dict[int, InstrumentMasterRow]
     summaries: dict[int, InstrumentSummary]
+    vendor_code_to_id: dict[str, int]
+    aliases_by_source_code: dict[
+        tuple[str, str], tuple[tuple[date, date | None, int], ...]
+    ]
     etf_profiles: dict[int, ETFProfileRow]
     cb_profiles: dict[int, CBProfileRow]
     futures_products: dict[str, FuturesProductRow]
@@ -168,6 +172,7 @@ def _load_tables_in_tx(conn: sqlite3.Connection) -> ReferenceMasterSnapshot:
 
     instruments: dict[int, InstrumentMasterRow] = {}
     summaries: dict[int, InstrumentSummary] = {}
+    vendor_code_to_id: dict[str, int] = {}
     for r in conn.execute(
         """
         SELECT instrument_id, vendor_code, ticker, name, asset_class, exchange,
@@ -179,6 +184,7 @@ def _load_tables_in_tx(conn: sqlite3.Connection) -> ReferenceMasterSnapshot:
         iid = int(r["instrument_id"])
         inst = row_to_instrument(r, etf_profiles.get(iid))
         instruments[iid] = inst
+        vendor_code_to_id[inst.ts_code] = iid
         summaries[iid] = InstrumentSummary(
             instrument_id=inst.instrument_id,
             vendor_code=inst.ts_code,
@@ -190,6 +196,24 @@ def _load_tables_in_tx(conn: sqlite3.Connection) -> ReferenceMasterSnapshot:
             market_region=inst.market_region,
             currency=inst.currency,
         )
+
+    alias_lists: dict[tuple[str, str], list[tuple[date, date | None, int]]] = {}
+    for r in conn.execute(
+        """
+        SELECT source, alias_code, effective_from, effective_to, instrument_id
+        FROM instrument_alias
+        ORDER BY effective_from DESC
+        """
+    ).fetchall():
+        eff_from = parse_optional_date(r["effective_from"])
+        if eff_from is None:
+            continue
+        eff_to = parse_optional_date(r["effective_to"])
+        key = (str(r["source"]), str(r["alias_code"]))
+        alias_lists.setdefault(key, []).append(
+            (eff_from, eff_to, int(r["instrument_id"]))
+        )
+    aliases_by_source_code = {k: tuple(v) for k, v in alias_lists.items()}
 
     cb_profiles: dict[int, CBProfileRow] = {}
     for r in conn.execute(
@@ -268,6 +292,8 @@ def _load_tables_in_tx(conn: sqlite3.Connection) -> ReferenceMasterSnapshot:
     return ReferenceMasterSnapshot(
         instruments=instruments,
         summaries=summaries,
+        vendor_code_to_id=vendor_code_to_id,
+        aliases_by_source_code=aliases_by_source_code,
         etf_profiles=etf_profiles,
         cb_profiles=cb_profiles,
         futures_products=futures_products,
@@ -278,7 +304,7 @@ def _load_tables_in_tx(conn: sqlite3.Connection) -> ReferenceMasterSnapshot:
 
 
 def load_master_snapshot(conn: sqlite3.Connection) -> ReferenceMasterSnapshot:
-    """Load all 5 master/profile tables inside one consistent read transaction."""
+    """Load all 6 master/profile/alias tables inside one consistent read transaction."""
     if conn.in_transaction:
         return _load_tables_in_tx(conn)
     prior_iso = conn.isolation_level

@@ -37,6 +37,7 @@ class DataSourceSettings(BaseModel):
     tushare_token: str = Field(default="")
     fred_api_key: str = Field(default="")
     fuyao_api_key: str = Field(default="")
+    twelvedata_api_key: str = Field(default="")
     fuyao_base_url: str = Field(default="https://fuyao.aicubes.cn")
 
     # 日内微观数据源配置（eltdx 7709 免费行情 + 腾讯 ifzq 应急降级，均具安全默认值）

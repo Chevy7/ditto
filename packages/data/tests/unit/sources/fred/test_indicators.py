@@ -129,11 +129,15 @@ class TestFredSeriesExpansion437:
             ind = FRED_INDICATORS[code]
             assert ind.series_id == series_id
             assert ind.category == "exchange_rate"
-        # 与 Tushare fx_daily（FXCM 口径）分属不同身份：H10 码不在
-        # FX_CODE_TO_INSTRUMENT_ID 中，存于宏观长表不并入 fx_daily。
-        from ditto_data.models import FX_CODE_TO_INSTRUMENT_ID
+        # 与 FX 现货主档分属不同身份：H10 宏观序列存于宏观长表，不与 FX 主档混码。
+        from ditto_data.reference.cross_market_seed import CROSS_MARKET_INSTRUMENT_SEEDS
 
-        assert not (set(codes) & set(FX_CODE_TO_INSTRUMENT_ID))
+        fx_codes = {
+            s.vendor_code
+            for s in CROSS_MARKET_INSTRUMENT_SEEDS
+            if s.asset_class == "fx"
+        }
+        assert not (set(codes) & fx_codes)
 
     def test_corrected_series_ids_verified(self) -> None:
         assert FRED_INDICATORS["COMMOD_ALLFNF_IMF"].series_id == "PALLFNFINDEXM"

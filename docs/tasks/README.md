@@ -32,8 +32,8 @@
 | 8 | `local-222` | **`G6C`** | `extract_strategy_ast_datasets` AST 单策略信号门（零连坐）+ `C0` 应急源 `data_provenance` + `/api/v1/system/data-health` 五维 SLO & Q11 告警 | **已完成（PR #107，`421e8b2c7`）** |
 | 9 | `local-223` | **`G7A`** | Loguru 单栈收口 + `spawn` 子进程日志闭环 + Webhook 脱敏 + **卸载 `xxhash`、`limits → pyrate-limiter`、`openpyxl+xlrd → python-calamine`、受控开放 `scipy` & `duckdb` 研究组** | **已完成（PR #109，`fe72a26e0`）** |
 | 10 | `local-223` | **`G7B`** | **卸载 `opentelemetry-api` & `opentelemetry-sdk`**（直接生产依赖收敛至 26 项）+ 清退全仓死 `@traced`/`span`/`METRIC_DEFINITIONS` 热路径开销 + Ruff `TID251`/`ASYNC` & `package_hygiene.py` 防回潮门禁 | **已完成（PR #110，`57f14e290`）** |
-| 11 | `local-224` | **`G8A`** | `BinanceVision` / `YahooChart` / `TwelveData(REST)` / `CnbcBatchQuote` 窄客户端 + 6 大跨市场品类主档种子注册 + `source_codes.py` 硬编码整数 ID 清退 | **已解锁（当前 Frontier）** |
-| 12 | `local-224` | **`G8B`** | 34→37 表（`crypto_bar_daily`、`fut_global_bar_daily`、`fut_cn_bar_daily`）+ 补齐 `fx_bar_daily`（`DXY/USDCNY`）/ `commodity_spot_bar_daily` / `idx_global_bar_daily` 16y OHLC + 本机回补 37/37 Doctor 签收 | `G8A` 合入 `main` |
+| 11 | `local-224` | **`G8A`** | `BinanceVision` / `YahooChart` / `TwelveData(REST)` / `CnbcBatchQuote` 窄客户端 + 6 大跨市场品类主档种子注册 + `source_codes.py` 硬编码整数 ID 清退 | **已完成（随本 PR 合入 `main`）** |
+| 12 | `local-224` | **`G8B`** | 34→37 表（`crypto_bar_daily`、`fut_global_bar_daily`、`fut_cn_bar_daily`）+ 补齐 `fx_bar_daily`（`DXY/USDCNY`）/ `commodity_spot_bar_daily` / `idx_global_bar_daily` 16y OHLC + 本机回补 37/37 Doctor 签收 | **已解锁（当前 Frontier，待 `G8A` 合入即启）** |
 | 13 | `local-224` | **`G8C`** | Tier 2 纯内存按需激活 `LiveMarketOverviewService`（`CNBC + Binance + eltdx` 陈旧度熔断热备）+ `/api/v1/markets/live-overview` + Web `/markets` V15 六组实时看板 | `G8B` 合入 `main` |
 | 14 | `local-204` | **`S4A`** | LEAN 五段式 `StrategyDecisionCore`（四端同源）+ `target_diff` `150/155` + `PositionLot` 配股 + 基于 `AlignedLakeReader`（`rate_cn_yield_daily` / `rate_us_yield_daily`）的 `MacroRegimeEvaluator` | `G8C` 合入核销 `local-224` |
 | 15 | `local-204` | **`S4B`** | 真多策略联合资金池 Track 2 轧差回测（实时 PIT 权重、真 60d `risk_parity`、未复权整手撮合、`futures_product` 保证金冻结与展期基差） | `S4A` 合入 `main` |

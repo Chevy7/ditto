@@ -101,7 +101,7 @@ Ditto 运行于 `127.0.0.1` 单进程 ASGI（`Granian --workers 1`）+ 本地受
 ### 2.5 敏感信息与凭证脱敏硬红线
 
 1. **绝对禁入日志的敏感数据清单**：
-   - 数据源与外部服务密钥：`TUSHARE_TOKEN`、`FRED_API_KEY`、`FUYAO_API_KEY`、`DITTO_TELEGRAM_BOT_TOKEN`、`DITTO_WEBHOOK_URL`（含企微 `?key=`、钉钉 `?access_token=`、飞书/Slack 路径嵌入式 Hook Secret）、SMTP 密码、HTTP/SOCKS 代理 `userinfo` 账密；
+   - 数据源与外部服务密钥：`TUSHARE_TOKEN`、`FRED_API_KEY`、`FUYAO_API_KEY`、`DITTO_DATA_TWELVEDATA_API_KEY`（兼容 `TWELVEDATA_API_KEY`）、`DITTO_TELEGRAM_BOT_TOKEN`、`DITTO_WEBHOOK_URL`（含企微 `?key=`、钉钉 `?access_token=`、飞书/Slack 路径嵌入式 Hook Secret）、SMTP 密码、HTTP/SOCKS 代理 `userinfo` 账密；
    - 浏览器/会话敏感头：`Authorization`、`Cookie`、`Set-Cookie`、`X-Api-Key`；
    - 大体积原始隐私载荷：手工导入的完整原始券商交割单文件内容（仅允许记录脱敏后的统计行数、哈希指纹与证券代码级错误定位）。
 2. **第三方网络异常强制经 `failure_detail()` 脱敏**：

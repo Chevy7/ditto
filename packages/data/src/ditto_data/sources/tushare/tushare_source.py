@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 
 import polars as pl
+from ditto_kernel.reference import ReferenceReaderPort
 
 from ditto_data.config import DataSourceSettings
 from ditto_data.sources.tushare._announcement_range import (
@@ -304,6 +305,8 @@ class TushareSource:
         self,
         settings: DataSourceSettings,
         token: str | None = None,
+        *,
+        reference_store: ReferenceReaderPort | None = None,
     ) -> None:
         """
         Initialize Tushare source.
@@ -311,6 +314,7 @@ class TushareSource:
         Args:
             settings: 数据源配置（包含 URL/timeout 等参数）.
             token: API token（可选，优先于 settings 中的 token）。
+            reference_store: 可选主档只读端口（用于 FX/Metal 别名解析）。
 
         """
         self._client = TushareClient(token=token, settings=settings)
@@ -326,8 +330,12 @@ class TushareSource:
             _client=self._client, settings=settings
         )
         self._macro = MacroTushareAdapter(_client=self._client)
-        self._fx = FxTushareAdapter(_client=self._client)
-        self._metal = MetalTushareAdapter(_client=self._client)
+        self._fx = FxTushareAdapter(
+            _client=self._client, reference_store=reference_store
+        )
+        self._metal = MetalTushareAdapter(
+            _client=self._client, reference_store=reference_store
+        )
 
         # 初始化 facade
         self._stock_facade = _StockFacade(self._calendar, self._stock)
