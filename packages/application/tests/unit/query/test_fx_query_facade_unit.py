@@ -118,3 +118,12 @@ class TestFXQueryFacadeListBars:
 
         assert result.is_empty()
         service.get_fx_commodity_bars.assert_not_called()
+
+    def test_missing_reference_store_fails_closed(self) -> None:
+        facade = FXQueryFacade(
+            market_service=MagicMock(spec=["get_fx_commodity_bars"]),
+            reference_store=None,
+        )
+
+        with pytest.raises(AppQueryError, match="reference_store is required"):
+            facade.get_valid_pairs()

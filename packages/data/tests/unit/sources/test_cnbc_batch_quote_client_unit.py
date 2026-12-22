@@ -230,3 +230,78 @@ class TestCnbcBatchQuoteClient:
             await client.afetch_batch_quotes([".DXY"])
             elapsed = time.monotonic() - t0
         assert elapsed >= 0.045
+
+    @pytest.mark.asyncio
+    async def test_error_and_edge_parsing_branches(self, respx_mock) -> None:
+        with CnbcBatchQuoteClient(min_request_interval=0.0) as client:
+            assert await client.afetch_batch_quotes([]) == []
+
+            # Sync HTTP 500, async HTTP 502, async network timeout.
+            respx_mock.get(CNBC_QUOTE_BASE_URL).mock(
+                side_effect=[
+                    httpx.Response(500),
+                    httpx.Response(502),
+                    httpx.ReadTimeout("async timeout"),
+                ]
+            )
+            with pytest.raises(SourceFetchError, match="HTTP 500"):
+                client.fetch_batch_quotes([".DXY"])
+            with pytest.raises(SourceFetchError, match="HTTP 502"):
+                await client.afetch_batch_quotes([".DXY"])
+            with pytest.raises(SourceFetchError, match="async network error"):
+                await client.afetch_batch_quotes([".DXY"])
+
+            # Non-JSON, non-dict root, missing result wrapper, null FormattedQuote.
+            respx_mock.get(CNBC_QUOTE_BASE_URL).mock(
+                side_effect=[
+                    httpx.Response(200, text="not-json"),
+                    httpx.Response(200, json=["not-dict"]),
+                    httpx.Response(200, json={"other": {}}),
+                    httpx.Response(
+                        200, json={"FormattedQuoteResult": {"FormattedQuote": None}}
+                    ),
+                    httpx.Response(
+                        200,
+                        json={
+                            "FormattedQuoteResult": {
+                                "FormattedQuote": [
+                                    {"symbol": ""},
+                                    {
+                                        "symbol": ".DXY",
+                                        "last": "abc",
+                                        "change": True,
+                                        "change_pct": "bad%",
+                                        "last_time_msec": "not-ms",
+                                        "last_time": "2026-12-22T20:00:00Z",
+                                        "realTime": True,
+                                    },
+                                    {
+                                        "symbol": "US10Y",
+                                        "last": "4.20%",
+                                        "change_pct": None,
+                                        "last_time": "not-a-date",
+                                        "realTime": 1,
+                                    },
+                                ]
+                            }
+                        },
+                    ),
+                ]
+            )
+            with pytest.raises(SourceFetchError, match="non-JSON"):
+                client.fetch_batch_quotes([".DXY"])
+            with pytest.raises(SourceFetchError, match="invalid JSON root"):
+                client.fetch_batch_quotes([".DXY"])
+            with pytest.raises(SourceFetchError, match="FormattedQuoteResult"):
+                client.fetch_batch_quotes([".DXY"])
+            assert client.fetch_batch_quotes([".DXY"]) == []
+
+            parsed = client.fetch_batch_quotes([".DXY", "US10Y"])
+            assert len(parsed) == 2
+            assert parsed[0].last is None
+            assert parsed[0].change is None
+            assert parsed[0].change_rate is None
+            assert parsed[0].last_time == datetime(2026, 12, 22, 20, 0, 0, tzinfo=UTC)
+            assert parsed[0].is_realtime is True
+            assert parsed[1].last_time is None
+            assert parsed[1].is_realtime is False

@@ -281,3 +281,145 @@ class TestBinanceVisionClient:
                 end_date=date(2026, 1, 5),
                 page_limit=1,
             )
+
+    def test_retries_on_429_5xx_and_network_errors(
+        self, respx_mock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "ditto_data.sources.binance.client.time.sleep", lambda _: None
+        )
+        route = respx_mock.get(f"{BINANCE_VISION_BASE_URL}/api/v3/ticker/24hr").mock(
+            side_effect=[
+                httpx.Response(429, headers={"Retry-After": "1"}),
+                httpx.Response(503),
+                httpx.ConnectError("transient reset"),
+            ]
+        )
+        with (
+            BinanceVisionClient(min_request_interval=0.0, max_attempts=3) as client,
+            pytest.raises(SourceFetchError, match="network error"),
+        ):
+            client.fetch_24hr_tickers(["BTCUSDT"])
+        assert route.call_count == 3
+
+        # Retry recovers on 502 -> 200; non-retryable 400 fails immediately.
+        route2 = respx_mock.get(f"{BINANCE_VISION_BASE_URL}/api/v3/ticker/24hr").mock(
+            side_effect=[
+                httpx.Response(502),
+                httpx.Response(
+                    200,
+                    json=[{"symbol": "BTCUSDT", "lastPrice": "91000.0"}],
+                ),
+                httpx.Response(400),
+            ]
+        )
+        with BinanceVisionClient(min_request_interval=0.0, max_attempts=2) as client:
+            recovered = client.fetch_24hr_tickers(["BTCUSDT"])
+            assert len(recovered) == 1
+            assert recovered[0].last_price == pytest.approx(91000.0)
+            with pytest.raises(SourceFetchError, match="HTTP 400"):
+                client.fetch_24hr_tickers(["BTCUSDT"])
+        assert route2.call_count == 6
+
+    @pytest.mark.asyncio
+    async def test_afetch_24hr_tickers_empty_and_network_error(
+        self, respx_mock
+    ) -> None:
+        respx_mock.get(f"{BINANCE_VISION_BASE_URL}/api/v3/ticker/24hr").mock(
+            side_effect=httpx.ConnectError("async down")
+        )
+        with BinanceVisionClient(min_request_interval=0.0) as client:
+            assert client.fetch_24hr_tickers([]) == []
+            assert await client.afetch_24hr_tickers([]) == []
+            with pytest.raises(SourceFetchError, match="async network error"):
+                await client.afetch_24hr_tickers(["BTCUSDT"])
+
+    def test_malformed_payloads_and_edge_inputs(self, respx_mock) -> None:
+        with BinanceVisionClient(min_request_interval=0.0, max_attempts=1) as client:
+            # end_date < start_date returns empty schema with 0 HTTP calls.
+            empty_df = client.fetch_daily_klines(
+                "BTCUSDT", start_date=date(2026, 1, 5), end_date=date(2026, 1, 1)
+            )
+            assert empty_df.is_empty()
+
+            # Non-list JSON body.
+            respx_mock.get(f"{BINANCE_VISION_BASE_URL}/api/v3/ticker/24hr").mock(
+                return_value=httpx.Response(200, json={"error": "bad"})
+            )
+            with pytest.raises(SourceFetchError, match="unexpected JSON shape"):
+                client.fetch_24hr_tickers(["BTCUSDT"])
+
+            # Non-dict ticker item & missing lastPrice.
+            respx_mock.get(f"{BINANCE_VISION_BASE_URL}/api/v3/ticker/24hr").mock(
+                side_effect=[
+                    httpx.Response(200, json=["not-a-dict"]),
+                    httpx.Response(
+                        200,
+                        json=[{"symbol": "BTCUSDT", "lastPrice": "NaN"}],
+                    ),
+                ]
+            )
+            with pytest.raises(SourceFetchError, match="not a JSON object"):
+                client.fetch_24hr_tickers(["BTCUSDT"])
+            with pytest.raises(SourceFetchError, match="missing lastPrice"):
+                client.fetch_24hr_tickers(["BTCUSDT"])
+
+            # Malformed kline rows skipped; bad trade_count defaults to 0.
+            bad_rows: list[object] = [
+                "not-a-list",
+                [1, "2"],
+                ["bad-ms", "1", "2", "1", "2", "1", 0, "1", 1],
+                [0, "1", "2", "1", "2", "1", 0, "1", 1],
+                [
+                    1_767_225_600_000,
+                    "bad",
+                    "2",
+                    "1",
+                    "2",
+                    "1",
+                    0,
+                    "1",
+                    1,
+                ],
+                [
+                    1_767_225_600_000,
+                    "90000",
+                    "92000",
+                    "89000",
+                    "91000",
+                    "10",
+                    0,
+                    "910000",
+                    "not-int",
+                ],
+            ]
+            respx_mock.get(f"{BINANCE_VISION_BASE_URL}/api/v3/klines").mock(
+                return_value=httpx.Response(200, json=bad_rows)
+            )
+            df = client.fetch_daily_klines(
+                "BTCUSDT", start_date=date(2026, 1, 1), end_date=date(2026, 1, 2)
+            )
+            assert df.height == 1
+            assert df["trade_count"][0] == 0
+
+            # Malformed tail row and non-int openTime fail closed on pagination.
+            respx_mock.get(f"{BINANCE_VISION_BASE_URL}/api/v3/klines").mock(
+                side_effect=[
+                    httpx.Response(200, json=["bad-tail"]),
+                    httpx.Response(200, json=[["bad-ts", "1", "2", "1", "2"]]),
+                ]
+            )
+            with pytest.raises(SourceFetchError, match="malformed tail"):
+                client.fetch_daily_klines(
+                    "BTCUSDT",
+                    start_date=date(2026, 1, 1),
+                    end_date=date(2026, 1, 5),
+                    page_limit=1,
+                )
+            with pytest.raises(SourceFetchError, match="invalid openTime"):
+                client.fetch_daily_klines(
+                    "BTCUSDT",
+                    start_date=date(2026, 1, 1),
+                    end_date=date(2026, 1, 5),
+                    page_limit=1,
+                )

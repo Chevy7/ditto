@@ -289,3 +289,41 @@ def test_market_context_source_clamps_extreme_early_cutoff_without_future_leakag
     assert facts.regime_input.advancing_count is None
     assert facts.regime_input.benchmark_return_20d is None
     assert facts.regime_input.publication_cutoff == early_cutoff
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_market_context_global_return_falls_back_to_close_over_pre_close(
+    tmp_path: Path,
+) -> None:
+    fx = build_lake_fixture(tmp_path)
+    seed_weekday_calendar(fx.reference_store, date(2026, 8, 25), date(2026, 9, 5))
+    seed_instruments(
+        fx.reference_store,
+        [310001],
+        asset_class="index",
+        ts_codes={310001: "SPX"},
+    )
+    fx.writer.write_partition(
+        "idx_global_bar_daily",
+        pl.DataFrame(
+            {
+                "instrument_id": [310001],
+                "trade_date": [date(2026, 8, 28)],
+                "available_date": [date(2026, 8, 31)],
+                "open": [5000.0],
+                "high": [5100.0],
+                "low": [4990.0],
+                "close": [5100.0],
+                "pre_close": [5000.0],
+                "change_rate": pl.Series([None], dtype=pl.Float64),
+            }
+        ),
+        partition_key="2026",
+    )
+
+    facts = PublishedMarketContextSource(fx.lake_market).load(
+        _pit_context(datetime(2026, 8, 31, 8, 0, tzinfo=UTC))
+    )
+
+    assert facts.regime_input.global_return_1d == pytest.approx(0.02)

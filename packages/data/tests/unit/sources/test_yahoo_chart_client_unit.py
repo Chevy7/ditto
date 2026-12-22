@@ -368,3 +368,106 @@ class TestYahooChartClient:
         assert df.height == 1
         assert df["high"][0] == pytest.approx(105.0)
         assert df["low"][0] == pytest.approx(99.0)
+
+    def test_sync_retries_network_errors_and_malformed_chart_payloads(
+        self, respx_mock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "ditto_data.sources.yahoo.client.time.sleep", lambda _: None
+        )
+        route = respx_mock.get(f"{YAHOO_CHART_BASE_URL}/v8/finance/chart/ES=F").mock(
+            side_effect=[
+                httpx.Response(429, headers={"Retry-After": "1"}),
+                httpx.Response(502),
+                httpx.ConnectError("reset by peer"),
+            ]
+        )
+        with YahooChartClient(min_request_interval=0.0, max_attempts=3) as client:
+            assert client.circuit_breaker is not None
+            with pytest.raises(SourceFetchError, match="network error"):
+                client.fetch_quote("ES=F")
+        assert route.call_count == 3
+
+        with YahooChartClient(min_request_interval=0.0, max_attempts=1) as client:
+            # end_date < start_date short-circuits cleanly.
+            empty = client.fetch_daily_bars(
+                "ES=F", start_date=date(2026, 1, 10), end_date=date(2026, 1, 2)
+            )
+            assert empty.is_empty()
+
+            # Non-JSON, non-dict root, missing chart object.
+            respx_mock.get(f"{YAHOO_CHART_BASE_URL}/v8/finance/chart/ES=F").mock(
+                side_effect=[
+                    httpx.Response(200, text="<html>blocked</html>"),
+                    httpx.Response(200, json=["not-a-dict"]),
+                    httpx.Response(200, json={"other": {}}),
+                    httpx.Response(200, json={"chart": {"result": [], "error": None}}),
+                    httpx.Response(
+                        200,
+                        json={
+                            "chart": {
+                                "result": [
+                                    {
+                                        "meta": {"exchangeTimezoneName": "Bad/Zone"},
+                                        "timestamp": None,
+                                        "indicators": {},
+                                    }
+                                ],
+                                "error": None,
+                            }
+                        },
+                    ),
+                    httpx.Response(
+                        200,
+                        json={
+                            "chart": {
+                                "result": [
+                                    {
+                                        "meta": {},
+                                        "timestamp": ["bad-ts", 1_767_312_000],
+                                        "indicators": {
+                                            "quote": [{"close": [100.0, 200.0]}]
+                                        },
+                                    }
+                                ],
+                                "error": None,
+                            }
+                        },
+                    ),
+                ]
+            )
+            with pytest.raises(SourceFetchError, match="non-JSON"):
+                client.fetch_quote("ES=F")
+            with pytest.raises(SourceFetchError, match="invalid JSON root"):
+                client.fetch_quote("ES=F")
+            with pytest.raises(SourceFetchError, match="missing 'chart'"):
+                client.fetch_quote("ES=F")
+            assert client.fetch_quote("ES=F") is None
+            assert client.fetch_daily_bars(
+                "ES=F", start_date=date(2026, 1, 1), end_date=date(2026, 1, 5)
+            ).is_empty()
+            parsed = client.fetch_daily_bars(
+                "ES=F", start_date=date(2026, 1, 1), end_date=date(2026, 1, 5)
+            )
+            assert parsed.height == 1
+            assert parsed["close"][0] == pytest.approx(200.0)
+
+    @pytest.mark.asyncio
+    async def test_afetch_quote_error_paths(self, respx_mock) -> None:
+        respx_mock.get(f"{YAHOO_CHART_BASE_URL}/v8/finance/chart/GC=F").mock(
+            side_effect=[
+                httpx.ConnectError("async reset"),
+                httpx.Response(429),
+                httpx.Response(503),
+                httpx.Response(404),
+            ]
+        )
+        with YahooChartClient(min_request_interval=0.0) as client:
+            with pytest.raises(SourceFetchError, match="async network error"):
+                await client.afetch_quote("GC=F")
+            with pytest.raises(SourceRateLimitError):
+                await client.afetch_quote("GC=F")
+            with pytest.raises(SourceFetchError, match="transient HTTP 503"):
+                await client.afetch_quote("GC=F")
+            with pytest.raises(SourceFetchError, match="HTTP 404"):
+                await client.afetch_quote("GC=F")
