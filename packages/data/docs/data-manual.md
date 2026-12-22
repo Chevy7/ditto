@@ -1,6 +1,6 @@
 # Ditto 数据平台权威手册：Tushare 15000 积分接口规范、Data Lake v2 表契约与 PIT 铁律
 
-- **版本**：v3.4（对齐 [ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../../docs/adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../../docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · [全栈命名与 Schema 规范](../../../docs/architecture/naming-schema-and-api-standards.md) 及已核销批次 `local-212..215` / `local-217..221`［含 Phase G5 `G5A`–`G5D` PR #97/#98/#99/#101/#103 与本机 34 表实盘切库］）
+- **版本**：v3.5（对齐 [ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../../docs/adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../../docs/adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · [全栈命名与 Schema 规范](../../../docs/architecture/naming-schema-and-api-standards.md) 及已核销批次 `local-212..215` / `local-217..222`［含 Phase G5 PR #97/#98/#99/#101/#103 与 Phase G6 `G6A`–`G6C` PR #105/#106/#107］）
 - **最后更新**：2026-12-22
 - **适用对象**：`packages/data`、`packages/application`、因子/策略/回测开发者及全体 Coding Agents
 
@@ -30,7 +30,7 @@ Ditto 运行于单机本地优先五域架构（旧 `metadata.sqlite` 与 `data/
 | **`reference`** | `reference/reference.sqlite` | `v3` `STRICT` 7 张单数主数据表（`instrument` [10 类正交 `asset_class`]、`etf_profile`、`cb_profile`、`futures_product`、`taxonomy_sector`、`instrument_alias` [含外键前导索引]、`trading_calendar`，其中 5 张紧凑表启用 `WITHOUT ROWID`）；**RPO=0，纳入每日 Wave 3 `--profile core` 强制热备**，确保 `instrument_id` 跨湖重建永不漂移 |
 | **`workstation`** | `workstation/workstation.sqlite` + `attachments/` | 单事件溯源三账户账本（`Model`/`Paper`/`Manual`）、策略/信号/组合/复盘/告警偏好；**RPO=0，纳入每日 `--profile core` 强制热备** |
 | **`catalog`** | `catalog/lake_catalog.sqlite` + `bootstrap_v2_checkpoint.json` | `v2` `STRICT` 6 张单数运维表：数据湖分区代际（`lake_generation`）、水位（`dataset_watermark` `WITHOUT ROWID`）、摄取记录（`ingestion_run`）、DQ 隔离台账（`dq_anomaly`，仅保留 `instrument_id` 并带 `WHERE disposition = 'open'` 部分索引）、历史回写漂移日志（`historical_drift_log` 含 `json_valid`）与告警去重日志（`alert_dispatch_log`）；可重建 |
-| **`runtime`** | `runtime/` | 进程/波次文件锁（`.server.lock`、`wave_*.lock`）、调度器运行态（`scheduler_state.json`）与应急源开关（`fallback_source_state.json`）；瞬态不备份 |
+| **`runtime`** | `runtime/` | 进程/波次/冷启动文件锁（`.server.lock`、`wave_*.lock`、`.bootstrap.lock`）、调度器运行态（`scheduler_state.json`）与应急源开关（`fallback_source_state.json`）；瞬态不备份 |
 
 ### 1.2 全局物理量纲不变量（入湖前必须在 Fetcher/Adapter 完成换算）
 
@@ -99,8 +99,14 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
    - 盘后 `16:30–18:30` 上游常先出沪市（~2,300 行）后出深市（~2,900 行）。`eq_bar_daily`、`eq_valuation_daily`、`etf_bar_daily` 必须按 **`SSE` / `SZSE` / `BSE` 分交易所**核对在市主档覆盖率（各交易所均 $\ge 85\%$），任一交易所缺失即抛 `EmptySuspectError` 延后重试。
 3. **防“代理静默吞列（Silent Column Omission）”**：
    - 第三方代理偶发不报错直接少返回请求列（如实测吞掉 `stk_holdertrade.cur_stage`）。`TushareClient` 解析响应时须比对 `requested_fields` 与返回 `data.fields`，缺失列立即记录 `UPSTREAM_FIELD_OMITTED` L3 质量异常，且下游分类器须具备确定性回退规则。
-4. **防“上游静默改历史”与并发限流**：
-   - 进程级信号量严格限制并发请求 $\le 8$（低于代理 10 线程拒接红线），单波次内共享同一 `TushareClient` 连接池与 `TushareRateLimiter`，瞬时限流走有界指数退避；`historical_drift_log` 重点监控 `date < target_date - 3d` 且 `rows_modified > 0` 或 `rows_removed > 0` 的上游无公告静默回写。
+4. **防“上游静默改历史”与传输层 AIMD / 三态熔断（Phase G6 `local-222`）**：
+   - `TushareClient` 内置 **AIMD 自适应并发控制器**（初始/上限 `<= 8`，遇 429/503/超时/断连或近 20 样本 P95 > 4.0s 立即乘性减半至最低 1 路，连续 30 次健康请求且不含队列等待的 P95 < 1.5s 线性 +1 恢复）与 **三态熔断器（`CLOSED → OPEN → HALF_OPEN`）**（60s 窗 `>=10` 样本瞬态失败率 `>=60%` 熔断 30s，单次触发 P0 告警 `ops_upstream_circuit_open`，401/403/权限不足/400 参数错不计入熔断且零重试）。
+   - **分级指数退避（按 `criticality_tier`）**：`C0` 最多 5 次重试（`2/4/8/16/32s`）、`C1` 4 次、`C2` 3 次、`C3` 2 次；全链共享同一 `TushareClient` 连接池与实时遥测。
+   - **显式 DAG 硬/软依赖拓扑 + `C0→C3` 优先级调度**：`DataLakeWaveScheduler` 先执行硬依赖（如 `corp_dividend_events → eq_bar_daily → eq_valuation_daily`）再解锁下游；上游当日失败时自动短路下游并记录 `blocked_by_upstream`，杜绝血缘倒挂。
+   - **主从 99%/98% 伴随重合率门 + 跨年 `adj_factor` 连续性 + 历史封账防篡改熔断**：伴随表（`eq_valuation_daily` ≥99%、`eq_moneyflow_daily` ≥98%）与主表交易行重合率不达标即拒写；跨年分区写入检验末日/首日复权因子断崖；写入 `trade_date < max_existing_date - 7d` 且修改或删除 `>10` 行或 `>1%` 时触发 **`L1_HISTORICAL_TAMPER_SUSPECT`** 熔断拒写并触发 P0 告警 `ops_historical_tamper_blocked`（合法历史重刷须显式传 `--allow-historical-rewrite`）。
+   - **冷启动礼让锁 `.bootstrap.lock` + 季度暂存 + 二轮自愈 + Web `/system` 统一**：CLI 与 Web `/system` 一键冷启动共享同一 `DataLakeBootstrap` 管线与 `runtime/.bootstrap.lock`（存在活跃非僵死冷启动时，嵌入式调度器自动推迟日波次并累加 `waves_deferred_by_bootstrap`，冷启动结束后立即补跑）；宽表按季度落暂存 Parquet 再原子合并，尾部自动对漏网年份执行二轮自愈补拉。
+   - **多日休眠补跑（30–90 天）与亚秒级日历空洞巡检 / 自愈**：`WaveCatchupProbe` 支持跨 30–90 天休眠自动按交易日有序补跑；`DataLakeDoctor.calendar_hole_audit()`（16 年 34 表实机实测 `227.9ms`）按 `trading_calendar` 与 `available_from` 识别每表缺失交易日，配合 `ditto data heal-holes [--dry-run | --yes]` 及 `SystemOperatorActions.heal_holes` 精准补洞；Wave 3 尾声若发现 `C0/C1` 新空洞自动触发 P0 告警 `ops_calendar_hole_detected`。
+   - **AST 单策略零连坐信号门与五维 SLO**：彻底删除正则前缀表，由唯一权威 `extract_strategy_ast_datasets(spec)`（`tokenize → ExpressionParser → analyze_expression + schema_dictionary`）解析每条 Active 策略真实引用的物理数据集；`evaluate_per_strategy_signal_gate` 按策略独立裁决（`emit` / `emit_degraded` / `held_pending_recovery` / `blocked_c0`），互不连坐、Wave 3 幂等补发且局部发包时隔离 `Paper` 跟跑并推迟未齐成员的联合组合轧差；全部 `C3` 表静默不推送；`/api/v1/system/data-health` 暴露单表 10 项五维 SLO 字段、`ingestion_telemetry` 与 `strategy_gate_decisions`。
 
 ---
 
@@ -119,7 +125,7 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
 ### 3.2 双源核验（Dual-Source Verification）架构边界
 - **核心原则**：**历史回测湖坚持单一权威源入湖**（避免多源微小复权基期差异在回测中制造伪信号）；第二数据源仅作**旁路异步稽核探针（Out-of-Band Reconciler）**，差异写入 `dq_anomaly`。
 - **三层核验分工**：
-  1. **`eltdx` 直连通信达 TCP 旁路双源核验（零 Token 成本）**：① 周度对比 `eq_bar_daily.adj_factor`/`etf_bar_daily.adj_factor` 隐含除权跳变与 `corp_dividend_events`/`etf_dividend_events` 残差，利用 `eltdx` `xdxr` 全权息类别（1～14）精准捕获 Tushare 分红表不含的**股票配股、缩股与 ETF 份额拆分/合并折算**；② 周度抽样核对持仓/异动标的日线 `close`/`pre_close`/`volume` 与在市证券总只数。
+  1. **`eltdx` 直连通信达 TCP 旁路双源核验与 `C0` 应急行情回退（零 Token 成本）**：① 周度对比 `eq_bar_daily.adj_factor`/`etf_bar_daily.adj_factor` 隐含除权跳变与 `corp_dividend_events`/`etf_dividend_events` 残差，利用 `eltdx` `xdxr` 全权息类别（1～14）精准捕获 Tushare 分红表不含的**股票配股、缩股与 ETF 份额拆分/合并折算**；② 周度抽样核对持仓/异动标的日线 `close`/`pre_close`/`volume` 与在市证券总只数；③ 当 Tushare 不可用且应急开关开启时，`fetch_c0_bars_eltdx_emergency`（及 `fuyao_fallback`）为 `C0` 三表（`eq_bar_daily`/`etf_bar_daily`/`idx_bar_daily`）提供自动降级接管，保留本地最新 `adj_factor` 并在水位与 `EodSignalPackage.data_provenance` 永久标注 `"eltdx_emergency"` / `"fuyao_fallback"` 血统。
   2. **内部数学/会计双轨核验（全量逐行、零外部爬虫依赖）**：① `stk_limit`/`etf_limit` 接口涨跌停价 vs 本地制度规则公式全量逐行互验；② 财报资产负债恒等式与单季累加勾稽核验。
   3. **不做双源核验的估算表**：`moneyflow` 分档资金流与 `cyq_perf` 筹码胜率属供应商私有模型估算，不做跨供应商比对，仅在 UI 数据可信度胶囊中如实标注“供应商估算层”。
 
@@ -255,5 +261,5 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
 2. **接口与分页**：优先选用 15000 积分批量/`*_vip` 接口，核实并显式写入全部非默认隐藏列，在 `pagination.py` 登记实测精确页宽（严禁二分嵌套自动翻页）。
 3. **主键与可空性**：定义真实业务自然主键（复合主键中合法可空列须在 `schemas.validate_and_align_frame` 显式豁免并用 `nulls_equal=True` 做增量 anti-join），严禁用无序 `.unique()` 静默删合法业务明细。
 4. **PIT 槽位与三态防呆**：在 `LakeQueryService` 绑定满足“回测可见 = 实盘可得”的 `QueryClock` 规则，遵守“未知 ≠ 否”，附带 `@pytest.mark.pit` 未来哨兵测试（`task pit` 全绿）。
-5. **质量门与非空率 SLA**：配置 L1（主键/类型拒写）、L2（复权跳变等行级隔离）、L3（分交易所覆盖率、核心列最低非空率、请求列吞列告警）规则，并在 `signal_gate.py` 登记策略 DSL 字段依赖映射。
-6. **波次与冷启动闭环**：注册进 `WAVE_DEFINITIONS`、`build_lake_v2_wave_handlers` 与 `_DEFAULT_BOOTSTRAP_DATASETS`（设置准确的 `available_from`），通过 `ditto data doctor` 校验。
+5. **质量门、重要度与 AST 依赖映射**：在 `LakeDatasetSpec` 声明 `criticality_tier`（`C0–C3`）、`authority_tier`、`hard_dependencies` / `soft_ordering_dependencies` 与 `max_staleness`；配置 L1（主键/类型/伴随重合率/历史防篡改拒写）、L2（复权跳变等行级隔离）、L3（分交易所覆盖率、核心列最低非空率、请求列吞列告警）规则，并在 `schema_dictionary.py` / `strategy_dependencies.py` 登记规范 DSL 字段映射。
+6. **波次、冷启动与空洞自愈闭环**：注册进 `WAVE_DEFINITIONS`、`build_lake_wave_handlers` 与 `_DEFAULT_BOOTSTRAP_DATASETS`（设置准确的 `available_from`），通过 `ditto data doctor`（含 `calendar_hole_audit`）校验。
