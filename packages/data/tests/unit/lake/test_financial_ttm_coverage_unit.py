@@ -290,9 +290,10 @@ class TestDeduplicateAndBuildFinancialTtmEdgeCases:
         assert result.erased_field_count == 1
         assert result.erased_fields_by_column == {"profit_dedt": 1}
 
+        # Announcement on Mon 2025-01-20 becomes available on Tue 2025-01-21 (strict >).
         q4_2024 = result.frame.filter(
             (pl.col("period_end_date") == date(2024, 12, 31))
-            & (pl.col("available_date") == date(2025, 1, 20))
+            & (pl.col("available_date") == date(2025, 1, 21))
         )
         assert q4_2024.height == 1
         assert q4_2024["roe_stability_8q"][0] is not None
@@ -300,8 +301,8 @@ class TestDeduplicateAndBuildFinancialTtmEdgeCases:
         assert q4_2024["growth_stability_8q"][0] is not None
         assert q4_2024["deducted_net_profit_ttm"][0] == pytest.approx(120.0)
 
-        # Restatement on 2025-02-10 refreshed 2024-12-31 (and affected 2024 quarters)
-        re_emitted = result.frame.filter(pl.col("available_date") == date(2025, 2, 10))
+        # Restatement on Mon 2025-02-10 unlocks Tue 2025-02-11 and refreshes 2024-12-31.
+        re_emitted = result.frame.filter(pl.col("available_date") == date(2025, 2, 11))
         assert date(2023, 12, 31) in re_emitted["period_end_date"].to_list()
         assert date(2024, 12, 31) in re_emitted["period_end_date"].to_list()
 

@@ -16,10 +16,11 @@ Key invariants:
    ``TTM(q) = YTD(q) + FY_prev - YTD_prev_same_q`` referencing ONLY disclosures
    of the same ``instrument_id`` with ``effective_ann_date <= A``.
 3. Single business-time anchor ``available_date`` mapped via the trading
-   calendar: trading day ``A`` -> ``A`` (effective at ``POST_CLOSE(A)``),
-   non-trading day ``A`` -> ``next_trading_day(A)`` (effective at
-   ``PRE_OPEN(next_trading_day(A))``). Output sorted by
-   ``(instrument_id, available_date, end_date)``.
+   calendar using ``first_trading_day_strictly_after(effective_ann_date)``
+   (strictly ``> effective_ann_date``, effective at ``PRE_OPEN(available_date)``
+   so evening trading-day disclosures never leak into same-day ``POST_CLOSE``
+   features and Friday/Saturday announcements collapse cleanly to Monday).
+   Output sorted by ``(instrument_id, available_date, period_end_date)``.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Final
 
@@ -452,16 +453,24 @@ def deduplicate_financial_disclosures(
     )
 
 
+_SATURDAY_WEEKDAY = 5
+
+
 def _resolve_available_date(
     effective_ann_date: date,
     reference_store: ReferenceReaderPort | None,
     *,
     exchange: str,
 ) -> date:
-    """Map any announcement date A to ``next_trading_day(A)`` (PRE_OPEN)."""
+    """Map announcement date A to ``first_trading_day_strictly_after(A)`` (PRE_OPEN)."""
     if reference_store is None:
-        return effective_ann_date
-    return reference_store.next_trading_day(effective_ann_date, exchange=exchange)
+        candidate = effective_ann_date + timedelta(days=1)
+        while candidate.weekday() >= _SATURDAY_WEEKDAY:
+            candidate += timedelta(days=1)
+        return candidate
+    return reference_store.first_trading_day_strictly_after(
+        effective_ann_date, exchange=exchange
+    )
 
 
 def _prev_quarter_end(end_date: date) -> date | None:

@@ -14,28 +14,45 @@ from datetime import date
 from typing import Final
 
 import polars as pl
+from ditto_kernel.lake_alignment import (
+    EvaluationSpine,
+    EventWindowSpec,
+    LakeAlignmentContractError,
+    VintageAlignSpec,
+)
 from ditto_kernel.query_clock import POST_CLOSE, QueryClock
 from ditto_kernel.reference import ReferenceReaderPort
 from ditto_platform.foundation.storage.sqlite_client import is_sqlite_int64
 
+from ditto_data.lake._align import (
+    CN_INDEX_MARKETS,
+    AlignmentContext,
+    AlignmentLoadRequest,
+    align_events_to_spine,
+    align_grid_to_spine,
+    align_intervals_to_spine,
+    align_macro_vintages_to_spine,
+    align_vintages_to_spine,
+    financial_effective_ann_expr,
+    load_raw_for_alignment,
+    prepare_active_events,
+    resolve_alignment_load_bounds,
+    resolve_cold_projection,
+    validate_spine_and_clock,
+)
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.holder_trade import classify_holder_trade_stage
 from ditto_data.lake.layout import LakeDatasetSpec, get_lake_dataset_spec
+from ditto_data.lake.protocols import BarSpineDatasetKey
 from ditto_data.lake.schemas import empty_lake_frame, get_lake_schema
 
 __all__ = ["LakeQueryService"]
 
-_CN_INDEX_MARKETS: Final[tuple[str, ...]] = (
-    "CN",
-    "SSE",
-    "SZSE",
-    "BSE",
-    "CSI",
-    "SW",
-    "SW_L1",
-    "SW_L2",
-    "SW_L3",
+_BAR_SPINE_DATASETS: Final[frozenset[str]] = frozenset(
+    {"eq_bars_daily", "etf_bars_nav_daily"}
 )
+
+_CN_INDEX_MARKETS: Final[tuple[str, ...]] = tuple(sorted(CN_INDEX_MARKETS))
 
 # Shares (and the flow they imply) arrive a day after the bar. ``est_net_flow_cny``
 # multiplies the share change by a NAV that was already known on the bar's day
@@ -463,6 +480,162 @@ class LakeQueryService:
 
         return _select_requested_columns(frame, dataset_key, columns)
 
+    def query_bar_spine(
+        self,
+        dataset_key: BarSpineDatasetKey,
+        *,
+        clock: QueryClock,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        instrument_ids: Sequence[int] | None = None,
+        include_quarantined: bool = False,
+        columns: Sequence[str] | None = None,
+    ) -> pl.DataFrame:
+        """Read canonical equity/ETF bar grid to construct an ``EvaluationSpine``."""
+        if dataset_key not in _BAR_SPINE_DATASETS:
+            msg = (
+                f"query_bar_spine only allows canonical equity/ETF bar datasets "
+                f"{sorted(_BAR_SPINE_DATASETS)}, got {dataset_key!r}"
+            )
+            raise LakeAlignmentContractError(msg)
+        return self.query(
+            dataset_key,
+            clock=clock,
+            start_date=start_date,
+            end_date=end_date,
+            instrument_ids=instrument_ids,
+            include_quarantined=include_quarantined,
+            columns=columns,
+        )
+
+    def query_active_events(
+        self,
+        dataset_key: str,
+        *,
+        clock: QueryClock,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        instrument_ids: Sequence[int] | None = None,
+        columns: Sequence[str] | None = None,
+    ) -> pl.DataFrame:
+        """Read PIT-visible event rows with ``superseded_date`` clamped at ``clock``."""
+        validated_clock = _require_clock(clock)
+        spec = get_lake_dataset_spec(dataset_key)
+        if spec.topology != "events":
+            msg = (
+                f"query_active_events only supports '_events' topology datasets, "
+                f"got {dataset_key!r} ({spec.topology!r})"
+            )
+            raise LakeAlignmentContractError(msg)
+
+        years, target_partitions = self._resolve_target_partitions(
+            spec,
+            clock=validated_clock,
+            start_date=None,
+            end_date=None,
+        )
+        projection = resolve_cold_projection(
+            spec,
+            columns=columns,
+            partition_filter=None,
+            vintage_spec=None,
+            event_window=None,
+        )
+        raw = load_raw_for_alignment(
+            self._cache,
+            spec,
+            AlignmentLoadRequest(
+                years=years,
+                target_partitions=target_partitions,
+                instrument_ids=instrument_ids,
+                projection=projection,
+            ),
+        )
+        active = prepare_active_events(
+            spec,
+            raw,
+            clock=validated_clock,
+            reference_store=self._reference_store,
+            exchange=self._exchange,
+        )
+        if not active.is_empty():
+            if start_date is not None:
+                active = active.filter(pl.col("available_date") >= start_date)
+            if end_date is not None:
+                active = active.filter(pl.col("available_date") <= end_date)
+        if columns is None:
+            return active
+        ordered = [c for c in dict.fromkeys(columns) if c in active.columns]
+        return active.select(ordered)
+
+    def query_aligned(
+        self,
+        dataset_key: str,
+        *,
+        spine: EvaluationSpine[pl.DataFrame],
+        clock: QueryClock,
+        columns: Sequence[str] | None = None,
+        partition_filter: Mapping[str, str] | None = None,
+        vintage_spec: VintageAlignSpec | None = None,
+        event_window: EventWindowSpec[pl.Expr] | None = None,
+    ) -> pl.DataFrame:
+        """Align ``dataset_key`` onto ``spine`` under ``clock`` with 1:1 row parity."""
+        validated_clock = _require_clock(clock)
+        spec = get_lake_dataset_spec(dataset_key)
+        spine_indexed, key_cols = validate_spine_and_clock(spine, validated_clock)
+
+        if spine_indexed.is_empty():
+            raw = empty_lake_frame(spec.dataset_key)
+        else:
+            spine_ids, grid_start, grid_end = resolve_alignment_load_bounds(
+                spec, spine_indexed, key_cols, validated_clock.as_of_date
+            )
+            years, target_partitions = self._resolve_target_partitions(
+                spec,
+                clock=validated_clock,
+                start_date=grid_start,
+                end_date=grid_end,
+            )
+            projection = resolve_cold_projection(
+                spec,
+                columns=columns,
+                partition_filter=partition_filter,
+                vintage_spec=vintage_spec,
+                event_window=event_window,
+            )
+            raw = load_raw_for_alignment(
+                self._cache,
+                spec,
+                AlignmentLoadRequest(
+                    years=years,
+                    target_partitions=target_partitions,
+                    start_date=grid_start,
+                    end_date=grid_end,
+                    instrument_ids=spine_ids,
+                    projection=projection,
+                ),
+            )
+
+        ctx = AlignmentContext(
+            spine_indexed=spine_indexed,
+            key_cols=key_cols,
+            decision_phase=spine.decision_phase,
+            clock=validated_clock,
+            reference_store=self._reference_store,
+            exchange=self._exchange,
+            columns=columns,
+            partition_filter=partition_filter,
+        )
+        if spec.alignment_mode in {"same_calendar_equi", "bounded_asof"}:
+            return align_grid_to_spine(spec, raw, ctx)
+        if spec.alignment_mode == "vintages":
+            return align_vintages_to_spine(spec, raw, ctx, vintage_spec=vintage_spec)
+        if spec.alignment_mode == "vintages_macro":
+            return align_macro_vintages_to_spine(spec, raw, ctx)
+        if spec.alignment_mode == "intervals":
+            return align_intervals_to_spine(spec, raw, ctx)
+        return align_events_to_spine(spec, raw, ctx, event_window=event_window)
+
     @staticmethod
     def _apply_post_close_filter(
         frame: pl.DataFrame,
@@ -545,16 +718,7 @@ class LakeQueryService:
 
     @staticmethod
     def _financial_effective_ann_expr(frame: pl.DataFrame) -> pl.Expr:
-        base = pl.coalesce(["first_ann_date", "ann_date"])
-        if "update_flag" not in frame.columns:
-            return base
-        is_restated = (
-            (pl.col("update_flag").cast(pl.Int64, strict=False) == 1)
-            & pl.col("first_ann_date").is_not_null()
-            & pl.col("ann_date").is_not_null()
-            & (pl.col("ann_date") > pl.col("first_ann_date"))
-        )
-        return pl.when(is_restated).then(pl.col("ann_date")).otherwise(base)
+        return financial_effective_ann_expr(frame)
 
     def _apply_financial_visibility(
         self,

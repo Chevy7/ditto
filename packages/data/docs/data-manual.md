@@ -129,7 +129,7 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
 
 ### 4.1 表命名规范（`<domain>_<singular_entity>_<topology>` 三段式单数标准）
 
-为彻底消除早期 `smart_*` 营销词滥用、拼音缩写泄漏、跨时钟/跨品类混装以及 `_pit`/`_ttm` 后缀语义错位，数据湖按 [全栈命名、Schema、API 与深模块规范](../../../docs/architecture/naming-schema-and-api-standards.md) 与 [local-221](../../../docs/tasks/tickets/local-221.md)（Phase G5）确立最终三段式单数命名与 4 类时间拓扑（其中 `G5A` 先行落地 `reference v3` 与 `lake_catalog v2` 全部单数 `STRICT` 关系表，Parquet 27→34 分品类切表在 `G5B-2` / `G5D` 完成）：
+为彻底消除早期 `smart_*` 营销词滥用、拼音缩写泄漏、跨时钟/跨品类混装以及 `_pit`/`_ttm` 后缀语义错位，数据湖按 [全栈命名、Schema、API 与深模块规范](../../../docs/architecture/naming-schema-and-api-standards.md) 与 [local-221](../../../docs/tasks/tickets/local-221.md)（Phase G5）确立最终三段式单数命名与 4 类时间拓扑（其中 `G5A` 已落地 `reference v3` 与 `lake_catalog v2` 全部单数 `STRICT` 关系表，`G5B-1` 已落地 `AlignedLakeReader` / `RawLakeReader` 双协议、四类时间拓扑对齐代数与 `64 KiB` Parquet Page Index + `statistics="full"` 写入加固，Parquet 27→34 分品类切表在 `G5B-2` / `G5D` 完成）：
 
 - **`<domain>`（客观资产/业务域，禁止 `cross`/`mkt` 杂烩域）**：`eq`（A 股个股）、`etf`（场内基金）、`idx`（境内与全球指数及板块）、`fut`（境内与全球期货）、`cb`（可转债）、`rate`（中债/美债收益率与交易所逆回购）、`fx`（外汇与美元指数）、`commodity`（现货贵金属与大宗）、`crypto`（加密资产，`local-224`）、`fin`（财务报表与业绩）、`corp`（公司行为与股东事件）、`ref`（SCD2 状态与分类区间）、`macro`（主权宏观经济指标）。
 - **`<singular_entity>`（ISO/IEC 11179-5 单数英文业务名词，严禁 `smart`/`alpha`/`hot`、供应商前缀 `ths`/`alfred` 或将单一证券代码写死在表名中）**。
@@ -181,7 +181,7 @@ Tushare 多个核心接口在 `fields=""` 时**不会返回**关键主键或业�
 2. **“回测可见 = 实盘 `20:15` Wave 2 可得”对齐铁律与严格下一交易日原语**：
    - 实盘每晚 `20:15`（`Wave 2`）以 `QueryClock.post_close(D)` 生成供次日 `D+1` 开盘执行的信号包。
    - 任何在交易日 `D` 当晚 `20:15` **尚未完整稳定发布**的数据——包括**全部上市公司公告（无时分秒时间戳，晚间持续上传至午夜）、境内 ETF 当日 `unit_nav`（官方 `20:30` 后更新）、Tushare 盘后晚间自算 `index_dailybasic`、交易所两融明细与 ETF 份额（次晨 `08:30` 发布）**——其非空获知日统一通过 `ReferenceReaderPort.first_trading_day_strictly_after(day)`（底层 `bisect_right(open_days, day)`，严格满足返回日 `> day`，消除周五/周六落款漂移且日历缺覆盖时 fail-closed 抛 `LookupError`）折算，最早可见槽位一律定义为 **`PRE_OPEN(first_trading_day_strictly_after(B))`**，绝不允许在 `POST_CLOSE(B)` 提前暴露给回测！
-   - 下游特征面板、回测引擎与宏观状态机在 Phase G5（`G5B-1`）统一收敛至只读窄协议 **`AlignedLakeReader`**（`EvaluationSpine(frame, decision_phase)` + `QueryClock` 双时钟边界硬校验），`RawLakeReader.query` 仅限 Doctor、审计与原始公告详情服务使用。
+   - 下游特征面板、回测引擎与宏观状态机已于 Phase G5（`G5B-1`）统一收敛至只读窄协议 **`AlignedLakeReader`**（`EvaluationSpine(frame, decision_phase)` + `QueryClock` 双时钟边界硬校验，由 `ty` 与 `test_aligned_lake_reader_boundary_unit.py` AST 架构测试双重守护），`RawLakeReader.query` 仅限 Doctor、审计与原始公告详情服务使用。
 3. **“未知 ≠ 否（Unknown ≠ False）”三态铁律**：
    - 状态与排雷数据缺失（如某日 `stock_st` 空返回、或 `corp_insider_trade_events` 尚未初始化为 0 行）代表 **`Unknown`（必须回退历史 `namechange` PIT 或 fail-closed 报错/降级标注）**，严禁静默填充为 `False`（误判为“非 ST”或“无股东减持风险”）。
 4. **半开区间语义 `[effective_from, effective_to)`**：

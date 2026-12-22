@@ -40,7 +40,9 @@ from ditto_data.lake.contracts import (
 from ditto_data.lake.layout import (
     LAKE_PARQUET_COMPRESSION,
     LAKE_PARQUET_COMPRESSION_LEVEL,
+    LAKE_PARQUET_DATA_PAGE_SIZE,
     LAKE_PARQUET_ROW_GROUP_SIZE,
+    LAKE_PARQUET_STATISTICS,
     LakeDatasetSpec,
     get_lake_dataset_spec,
     validate_lake_root,
@@ -388,7 +390,8 @@ class LakePartitionWriter:
                 compression=LAKE_PARQUET_COMPRESSION,
                 compression_level=LAKE_PARQUET_COMPRESSION_LEVEL,
                 row_group_size=LAKE_PARQUET_ROW_GROUP_SIZE,
-                statistics=True,
+                data_page_size=LAKE_PARQUET_DATA_PAGE_SIZE,
+                statistics=LAKE_PARQUET_STATISTICS,
                 metadata=lineage_metadata,
             )
             with tmp_path.open("rb") as fh:
