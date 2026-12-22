@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, TypeGuard, TypeVar
+from typing import Literal, TypeGuard
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from ditto_platform.foundation.config.environment import Environment
 
-T = TypeVar("T", str, bool)
 
-
-def _is_not_none(value: T | None) -> TypeGuard[T]:  # noqa: UP047
+def _is_not_none[T: (str, bool)](value: T | None) -> TypeGuard[T]:
     """类型守卫：检查值是否不是 None。"""
     return value is not None
 
@@ -81,7 +79,7 @@ class ObservabilityConfig(BaseModel):
 
         preset = presets[self.environment]
 
-        def _resolve(value: T | None, preset_value: T) -> T:
+        def _resolve[T: (str, bool)](value: T | None, preset_value: T) -> T:
             if _is_not_none(value):
                 return value
             return preset_value

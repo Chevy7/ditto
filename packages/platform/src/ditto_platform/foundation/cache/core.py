@@ -73,7 +73,7 @@ class DataCache[T]:
         ----
             ttl_seconds: 默认 TTL（秒），默认 5 分钟
             max_size: 最大缓存条目数，默认 10000
-            enable_metrics: 是否启用指标记录
+            enable_metrics: 保留兼容参数（OTel 已于 local-223 退役，仅更新本地计数器）
             time_source: 可选的自定义时间源函数，返回当前时间戳（秒）。
                          用于测试场景，提供确定性时间控制。
                          注意：使用自定义时间源时，TTL 由 Python 层管理，
@@ -92,7 +92,7 @@ class DataCache[T]:
         # 因为 cachebox 使用 C 级别的系统时间，无法被 Python mock
         self._ttl_entries: dict[str, _TTLEntry] | None = {} if time_source else None
 
-        # 统计计数器（用于非指标模式）
+        # 本地统计计数器
         self._hit_count = 0
         self._miss_count = 0
         self._invalidation_count = 0
@@ -100,7 +100,7 @@ class DataCache[T]:
 
     def get(self, key: str, default: T | None = None) -> T | None:
         """
-        获取缓存值（记录指标）.
+        获取缓存值.
 
         Args:
         ----

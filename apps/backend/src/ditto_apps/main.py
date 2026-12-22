@@ -191,7 +191,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         )
 
         # 生命周期型 provider 不会被 Dishka 隐式实例化；HTTP 服务必须显式
-        # 启动它，确保首个请求前 tracing/metrics/kernel bridge 已就绪。
+        # 启动它，确保首个请求前结构化日志管道已就绪。
         await typed_container.get(ObservabilityLifecycle)
 
         # 初始化配置（fail-fast 模式）
@@ -286,9 +286,8 @@ app = FastAPI(
     generate_unique_id_function=_generate_stable_operation_id,
     responses=standard_error_responses(),
     default_response_class=ORJSONResponse,  # 使用 orjson 提升性能
-    # Ditto's HTTPObservabilityMiddleware owns bounded HTTP spans/metrics/logs;
-    # disable FastAPI 0.168+ native OTel middleware to avoid duplicate spans
-    # and unsampled parent-span leakage.
+    # Ditto's HTTPObservabilityMiddleware owns HTTP correlation headers and
+    # single-terminal wide-event logging; disable FastAPI native telemetry.
     telemetry={
         "tracing": False,
         "metrics": False,
@@ -310,8 +309,8 @@ register_application_routes(app, include_debug=not _env.is_production)
 _web_dist_dir = resolve_web_dist_dir()
 configure_static_web(app, web_dist_dir=_web_dist_dir)
 
-# The guard is innermost so denied browser requests still receive correlation,
-# bounded metrics, a root span, and one terminal log from the HTTP boundary.
+# The guard is innermost so denied browser requests still receive correlation
+# headers and one terminal wide-event log from the HTTP boundary.
 configure_origin_guard(
     app,
     allow_same_origin_loopback=_web_dist_dir is not None,

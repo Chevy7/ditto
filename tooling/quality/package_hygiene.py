@@ -187,7 +187,13 @@ def _collect_imported_modules(tree: ast.Module) -> set[str]:
     return mods
 
 
-def _is_forbidden_loguru_stmt(node: ast.stmt, *, in_type_checking: bool) -> bool:
+def _is_type_checking_guard(test: ast.expr) -> bool:
+    return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
+        isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+    )
+
+
+def _is_forbidden_loguru_stmt(node: ast.AST, *, in_type_checking: bool) -> bool:
     if isinstance(node, ast.Import):
         return any(a.name.split(".")[0] == "loguru" for a in node.names)
     if (
@@ -196,34 +202,32 @@ def _is_forbidden_loguru_stmt(node: ast.stmt, *, in_type_checking: bool) -> bool
         and node.module
         and node.module.split(".")[0] == "loguru"
     ):
-        return not in_type_checking or any(a.name == "logger" for a in node.names)
+        return not in_type_checking or any(
+            a.name in {"logger", "*"} for a in node.names
+        )
     return False
 
 
 def _has_runtime_loguru_import(tree: ast.Module) -> bool:
     """Return True if module imports loguru outside TYPE_CHECKING-only type stubs."""
 
-    def _visit(stmts: list[ast.stmt], *, in_type_checking: bool) -> bool:
-        for node in stmts:
-            if _is_forbidden_loguru_stmt(node, in_type_checking=in_type_checking):
-                return True
-            if isinstance(node, ast.If):
-                is_tc = in_type_checking or (
-                    isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING"
+    def _visit(node: ast.AST, *, in_type_checking: bool) -> bool:
+        if _is_forbidden_loguru_stmt(node, in_type_checking=in_type_checking):
+            return True
+        if isinstance(node, ast.If):
+            is_tc = in_type_checking or _is_type_checking_guard(node.test)
+            return any(_visit(stmt, in_type_checking=is_tc) for stmt in node.body) or (
+                any(
+                    _visit(stmt, in_type_checking=in_type_checking)
+                    for stmt in node.orelse
                 )
-                if _visit(node.body, in_type_checking=is_tc) or _visit(
-                    node.orelse, in_type_checking=in_type_checking
-                ):
-                    return True
-                continue
-            child_stmts = [
-                c for c in ast.iter_child_nodes(node) if isinstance(c, ast.stmt)
-            ]
-            if child_stmts and _visit(child_stmts, in_type_checking=in_type_checking):
-                return True
-        return False
+            )
+        return any(
+            _visit(child, in_type_checking=in_type_checking)
+            for child in ast.iter_child_nodes(node)
+        )
 
-    return _visit(tree.body, in_type_checking=False)
+    return _visit(tree, in_type_checking=False)
 
 
 def _check_module_imports(rel: str, own: str, mods: set[str]) -> list[str]:
