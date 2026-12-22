@@ -10,8 +10,12 @@ from typing import Any, cast
 import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.config import DataSourceSettings
 from ditto_data.ingestion.doctor import DataLakeDoctor
-from ditto_data.ingestion.fetchers.cn_macro import split_us_macro_and_rate_yields
+from ditto_data.ingestion.fetchers.cn_macro import (
+    shape_cn_bond_yield_to_rate_daily,
+    split_us_macro_and_rate_yields,
+)
 from ditto_data.ingestion.fetchers.equities import (
     build_equity_adj_refetcher,
     fetch_ref_security_status_intervals,
@@ -28,6 +32,7 @@ from ditto_data.lake.corporate_events import enrich_event_lifecycle_columns
 from ditto_data.lake.intervals import (
     OPEN_ENDED_SENTINEL,
     build_margin_eligibility_intervals,
+    build_security_status_intervals,
     build_sw_pit_industry_intervals,
     project_and_seal_intervals,
     validate_intervals_invariants,
@@ -41,8 +46,15 @@ from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import LAKE_SCHEMAS
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.quality.adj_quarantine import _fetch_single_refetch, _run_batch_refetch
 from ditto_data.reference.store import ReferenceStore
-from ditto_data.services.lake_runtime import _build_fred_wave_handlers
+from ditto_data.services import lake_runtime as lake_runtime_mod
+from ditto_data.services.lake_runtime import (
+    _build_fred_wave_handlers,
+    _load_open_interval_ids,
+    _load_prior_dominant_contracts,
+    _SettingsBoundRefetcher,
+)
 from ditto_data.sources.fred.adapters import macro as fred_macro_mod
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_kernel.lake_alignment import EvaluationSpine
@@ -1038,3 +1050,308 @@ def test_event_stage_is_non_null_on_earnings_and_insider_events() -> None:
         ),
     )
     assert insider["event_stage"][0] == "actual"
+
+
+@pytest.mark.unit
+def test_security_status_stock_st_exit_and_empty_fallback(tmp_path: Path) -> None:
+    """stock_st snapshots emit ST removal transitions; empty APIs fall back."""
+    ref_store = ReferenceStore(tmp_path / "state")
+    ref_store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                list_date=date(2015, 1, 1),
+            ),
+            InstrumentMasterRow(
+                instrument_id=2,
+                ts_code="000002.SZ",
+                ticker="000002",
+                name="*ST示例",
+                asset_class="stock",
+                exchange="SZSE",
+                list_date=date(2015, 1, 1),
+            ),
+        ]
+    )
+
+    class _StockStClient:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            _ = fields
+            if api_name == "stock_st":
+                td = str(params.get("trade_date", ""))
+                if td == "20260511":
+                    return pl.DataFrame(
+                        {"ts_code": ["000001.SZ", "000002.SZ"], "trade_date": [td, td]}
+                    )
+                if td == "20260512":
+                    return pl.DataFrame({"ts_code": ["000002.SZ"], "trade_date": [td]})
+            return pl.DataFrame()
+
+    st_out = fetch_ref_security_status_intervals(
+        client=cast(TushareClient, _StockStClient()),
+        reference_store=ref_store,
+        trade_dates=(date(2026, 5, 11), date(2026, 5, 12)),
+        existing_st_ids={1},
+    )
+    inst1 = st_out.filter(pl.col("instrument_id") == 1).sort("effective_from")
+    assert inst1["is_st"].to_list() == [True, False]
+    assert inst1["status_reason"].to_list() == ["stock_st", "st_removed"]
+
+    class _EmptyClient:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            _ = (api_name, fields, params)
+            return pl.DataFrame()
+
+    fb = fetch_ref_security_status_intervals(
+        client=cast(TushareClient, _EmptyClient()),
+        reference_store=ref_store,
+        trade_dates=(date(2026, 5, 11),),
+    ).sort("instrument_id")
+    assert fb["historical_name"].to_list() == ["平安银行", "*ST示例"]
+    assert fb["is_st"].to_list() == [False, True]
+
+
+@pytest.mark.unit
+def test_batch_refetch_helpers_and_runtime_interval_loaders(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise batch adj refetchers, error fallbacks, and open interval loaders."""
+    sample_df = pl.DataFrame({"trade_date": [date(2026, 5, 11)], "adj_factor": [1.0]})
+
+    class _BatchOk:
+        def __call__(self, ts_code: str) -> pl.DataFrame:
+            _ = ts_code
+            return sample_df
+
+        def refetch_batch(self, codes: list[str]) -> dict[str, pl.DataFrame]:
+            return dict.fromkeys(codes, sample_df)
+
+    class _BatchBoom:
+        def __call__(self, ts_code: str) -> pl.DataFrame:
+            raise RuntimeError(f"http://user:pw@host/?token=secret {ts_code}")
+
+        def refetch_batch(self, codes: list[str]) -> dict[str, pl.DataFrame]:
+            _ = codes
+            raise RuntimeError("http://user:pw@host/?token=secret")
+
+    class _BatchNonMapping:
+        def __call__(self, ts_code: str) -> pl.DataFrame:
+            _ = ts_code
+            return sample_df
+
+        def refetch_batch(self, codes: list[str]) -> list[str]:
+            return list(codes)
+
+    ok_map = _run_batch_refetch(_BatchOk(), ["000001.SZ", "000002.SZ"])
+    assert set(ok_map) == {"000001.SZ", "000002.SZ"}
+    assert _fetch_single_refetch(_BatchOk(), "000001.SZ", ok_map) is sample_df
+    assert _run_batch_refetch(_BatchBoom(), ["000001.SZ", "000002.SZ"]) == {}
+    assert _fetch_single_refetch(_BatchBoom(), "000001.SZ", {}) is None
+    assert _run_batch_refetch(_BatchNonMapping(), ["000001.SZ", "000002.SZ"]) == {}
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def _fake_borrow(_settings: DataSourceSettings) -> Any:
+        yield object()
+
+    monkeypatch.setattr(lake_runtime_mod, "_borrow_tushare_client", _fake_borrow)
+    bound_batch = _SettingsBoundRefetcher(DataSourceSettings(), lambda _c: _BatchOk())
+    assert set(bound_batch.refetch_batch(["000001.SZ", "000002.SZ"])) == {
+        "000001.SZ",
+        "000002.SZ",
+    }
+    bound_single = _SettingsBoundRefetcher(
+        DataSourceSettings(), lambda _c: lambda _code: sample_df
+    )
+    assert set(bound_single.refetch_batch(["000001.SZ"])) == {"000001.SZ"}
+
+    # Open interval IDs & prior dominant contracts
+    state_root = tmp_path / "state"
+    lake_root = tmp_path / "lake"
+    ref_store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
+    ref_store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=10,
+                ts_code="IF",
+                ticker="IF",
+                name="IF Futures",
+                asset_class="futures",
+                exchange="CFFEX",
+            )
+        ]
+    )
+    writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
+    reader = LakePartitionReader(lake_root)
+    assert (
+        _load_open_interval_ids(
+            reader, "ref_security_status_intervals", flag_col="is_st"
+        )
+        == set()
+    )
+    writer.write_partition(
+        "ref_security_status_intervals",
+        pl.DataFrame(
+            {
+                "instrument_id": [1, 2],
+                "historical_name": ["*ST甲", "乙"],
+                "is_st": [True, False],
+                "status_reason": ["ST", None],
+                "raw_effective_from": [date(2026, 5, 1), date(2026, 5, 1)],
+                "effective_from": [date(2026, 5, 1), date(2026, 5, 1)],
+                "effective_to": [OPEN_ENDED_SENTINEL, OPEN_ENDED_SENTINEL],
+                "available_date": [date(2026, 5, 1), date(2026, 5, 1)],
+            }
+        ),
+        partition_key="all",
+    )
+    assert _load_open_interval_ids(
+        reader, "ref_security_status_intervals", flag_col="is_st"
+    ) == {1}
+
+    writer.write_partition(
+        "fut_index_basis_daily",
+        pl.DataFrame(
+            {
+                "instrument_id": [10],
+                "trade_date": [date(2026, 5, 10)],
+                "dominant_contract": ["IF2606.CFX"],
+                "futures_close": [4000.0],
+                "futures_settle": [4000.0],
+                "pre_settle": [3990.0],
+                "spot_close": [4010.0],
+                "basis": [-10.0],
+                "basis_rate": [-0.0025],
+                "annualized_basis_rate": [-0.03],
+                "days_to_expiry": [30],
+                "is_roll_day": [False],
+                "volume": [1000.0],
+                "open_interest": [5000.0],
+            }
+        ),
+        partition_key="all",
+    )
+    assert _load_prior_dominant_contracts(
+        reader, before_date=date(2026, 5, 11), reference_store=ref_store
+    ) == {"IF": "IF2606.CFX"}
+    assert (
+        _load_prior_dominant_contracts(
+            reader, before_date=date(2026, 5, 11), reference_store=None
+        )
+        == {}
+    )
+
+
+@pytest.mark.unit
+def test_intervals_empty_and_validation_error_branches() -> None:
+    """Exercise empty, null-column, missing-column, and degenerate interval branches."""
+    empty_status = build_security_status_intervals(pl.DataFrame())
+    assert empty_status.is_empty()
+    assert "historical_name" in empty_status.columns
+
+    empty_margin = build_margin_eligibility_intervals(pl.DataFrame())
+    assert empty_margin.is_empty()
+
+    empty_sw = build_sw_pit_industry_intervals(pl.DataFrame(), pl.DataFrame())
+    assert empty_sw.is_empty()
+
+    assert (
+        validate_intervals_invariants(
+            "ref_security_status_intervals",
+            empty_status,
+            group_columns=("instrument_id",),
+        )
+        == []
+    )
+    missing_err = validate_intervals_invariants(
+        "ref_security_status_intervals",
+        pl.DataFrame({"instrument_id": [1]}),
+        group_columns=("instrument_id",),
+    )
+    assert any("missing required interval column" in e for e in missing_err)
+
+    degen_err = validate_intervals_invariants(
+        "ref_security_status_intervals",
+        pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "effective_from": [date(2026, 5, 10)],
+                "effective_to": [date(2026, 5, 10)],
+                "available_date": [date(2026, 5, 10)],
+            }
+        ),
+        group_columns=("instrument_id",),
+    )
+    assert any("degenerate interval" in e for e in degen_err)
+
+    # Coalescing adjacent identical payload segments
+    adj = project_and_seal_intervals(
+        pl.DataFrame(
+            {
+                "instrument_id": [1, 1],
+                "is_st": [True, True],
+                "raw_effective_from": [date(2026, 5, 1), date(2026, 5, 10)],
+                "effective_to": [OPEN_ENDED_SENTINEL, OPEN_ENDED_SENTINEL],
+                "available_date": [date(2026, 5, 1), date(2026, 5, 10)],
+            }
+        ),
+        group_columns=("instrument_id",),
+        payload_columns=("is_st",),
+    )
+    assert adj.height == 1
+    assert adj["effective_from"][0] == date(2026, 5, 1)
+    assert adj["effective_to"][0] == OPEN_ENDED_SENTINEL
+
+
+@pytest.mark.unit
+def test_cn_bond_rate_shaping_and_doctor_corrupt_parquet_detection(
+    tmp_path: Path,
+) -> None:
+    """Exercise CN bond yield shaping edge cases and Doctor read/FK errors."""
+    state_root = tmp_path / "state"
+    lake_root = tmp_path / "lake"
+    ref_store = ReferenceStore(state_root)
+    cat_store = LakeCatalogStore(state_root)
+    assert shape_cn_bond_yield_to_rate_daily(
+        pl.DataFrame(), reference_store=ref_store
+    ).is_empty()
+    assert shape_cn_bond_yield_to_rate_daily(
+        pl.DataFrame({"foo": [1]}), reference_store=ref_store
+    ).is_empty()
+    assert shape_cn_bond_yield_to_rate_daily(
+        pl.DataFrame({"indicator_code": ["CN_BOND_YIELD_10Y"], "value": [0.02]}),
+        reference_store=ref_store,
+    ).is_empty()
+    shaped = shape_cn_bond_yield_to_rate_daily(
+        pl.DataFrame(
+            {
+                "indicator_code": ["CN_BOND_YIELD_10Y", "CN_BOND_YIELD_10Y"],
+                "obs_date": [date(2026, 5, 11), date(2026, 5, 12)],
+                "value": ["0.0215", "."],
+            }
+        ),
+        reference_store=ref_store,
+    )
+    assert shaped.height == 1
+    assert shaped["yield_rate"][0] == pytest.approx(0.0215)
+
+    # Corrupt parquet file on an _intervals dataset triggers read_error in Doctor
+    bad_path = lake_root / "ref" / "security_status_intervals.parquet"
+    bad_path.parent.mkdir(parents=True, exist_ok=True)
+    bad_path.write_bytes(b"not-a-parquet-file")
+    doctor = DataLakeDoctor(
+        lake_reader=LakePartitionReader(lake_root),
+        catalog_store=cat_store,
+        reference_store=ref_store,
+    )
+    checks = {c.name: c for c in doctor.run().checks}
+    assert checks["intervals_invariants"].status == "fail"
+    assert checks["reference_instrument_fk"].status == "fail"
