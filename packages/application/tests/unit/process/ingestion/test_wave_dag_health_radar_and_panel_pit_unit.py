@@ -19,9 +19,6 @@ from ditto_application.providers.lake import (
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
 from ditto_data.catalog.lake_catalog_store import LakeCommitRecord
 from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
-from ditto_data.ingestion.signal_gate import (
-    _infer_datasets_from_text,
-)
 from ditto_data.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
     WaveSchedulerHooks,
@@ -33,6 +30,9 @@ from ditto_data.services.lake_runtime import build_lake_runtime
 from ditto_features.panel.panel_builder import (
     FactorPanelBuilder,
     PanelBuildRequest,
+)
+from ditto_features.panel.strategy_dependencies import (
+    extract_expression_ast_datasets,
 )
 from ditto_features.panel.tradable_mask import (
     TradableMaskConfig,
@@ -726,8 +726,8 @@ def test_delayed_disclosure_causality_signed_direction_and_signal_gate(
     assert flags[(3, apr6)] is True
     assert flags[(3, apr15)] is True
 
-    # Signal gate maps delayed_disclosure_flag & has_non_standard_audit cleanly.
-    inferred = _infer_datasets_from_text(
+    # AST resolver maps delayed_disclosure_flag cleanly via schema_dictionary.
+    inferred = extract_expression_ast_datasets(
         "not eq.delayed_disclosure_flag and not has_non_standard_audit"
     )
     assert "fin_earnings_events" in inferred

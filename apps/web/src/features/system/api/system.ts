@@ -12,6 +12,8 @@ export type UpstreamSourceStatus = components["schemas"]["UpstreamSourceStatusRe
 export type SchedulerHealth = components["schemas"]["SchedulerHealthResponse"];
 export type DatabaseHealthSummary = components["schemas"]["DatabaseHealthSummaryResponse"];
 export type WorkstationBackupSummary = components["schemas"]["WorkstationBackupSummaryResponse"];
+export type IngestionTelemetry = components["schemas"]["IngestionTelemetryResponse"];
+export type StrategyGateDecision = components["schemas"]["StrategyGateDecisionResponse"];
 
 export type RefetchActionRequest = components["schemas"]["RefetchActionRequest"];
 export type RefetchActionReceipt = components["schemas"]["RefetchActionReceiptResponse"];

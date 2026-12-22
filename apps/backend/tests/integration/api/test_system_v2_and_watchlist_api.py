@@ -495,6 +495,19 @@ def _assert_system_v2_routes(client: TestClient) -> None:
         "next_day_signals",
         "review",
     }
+    eq_ds = {d["dataset_key"]: d for d in health_body["datasets"]}["eq_bar_daily"]
+    assert eq_ds["criticality_tier"] == "C0"
+    assert eq_ds["authority_tier"] == "statutory_exchange"
+    assert eq_ds["data_provenance"] == "tushare"
+    assert eq_ds["max_staleness_days"] is not None
+    assert eq_ds["missing_session_count"] == 0
+    assert health_body["ingestion_telemetry"] is not None
+    assert health_body["ingestion_telemetry"]["circuit_breaker_state"] in {
+        "closed",
+        "open",
+        "half_open",
+    }
+    assert isinstance(health_body["strategy_gate_decisions"], list)
 
     r_bak = client.post("/api/v1/system/actions/backup-sqlite")
     assert r_bak.status_code == 200

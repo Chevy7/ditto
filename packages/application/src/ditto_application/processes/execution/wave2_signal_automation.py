@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -551,16 +551,48 @@ class Wave2EodSignalAutomation:
             regime_note=merged_note,
         )
 
+    @staticmethod
+    def _apply_signal_metadata(
+        pkg: EodSignalPackage,
+        *,
+        normalized_degraded: tuple[str, ...],
+        normalized_provenance: tuple[tuple[str, str], ...],
+    ) -> EodSignalPackage:
+        """Merge runtime degraded datasets and non-primary provenance onto a package."""
+        updated = pkg
+        merged_degraded = tuple(
+            sorted(set(updated.degraded_datasets) | set(normalized_degraded))
+        )
+        if merged_degraded != updated.degraded_datasets:
+            updated = replace(updated, degraded_datasets=merged_degraded)
+        if normalized_provenance and updated.data_provenance != normalized_provenance:
+            updated = replace(updated, data_provenance=normalized_provenance)
+        return updated
+
     def on_eod_signal_ready(
         self,
         target_date: date,
         *,
         degraded_datasets: Sequence[str] = (),
+        only_strategy_ids: Sequence[str] | None = None,
+        data_provenance: Mapping[str, str] | None = None,
     ) -> Wave2SignalRunReceipt:
         """Wave 2/3 post-close hook: settle Paper orders and emit tomorrow's signals."""
         normalized_degraded = tuple(sorted({str(ds) for ds in degraded_datasets if ds}))
+        normalized_provenance = tuple(
+            sorted(
+                (str(k), str(v)) for k, v in (data_provenance or {}).items() if k and v
+            )
+        )
+        allowed_ids = (
+            frozenset(str(sid) for sid in only_strategy_ids)
+            if only_strategy_ids is not None
+            else None
+        )
         paper_receipts: list[PaperAutoFollowRunReceipt] = []
         for binding in self._paper_store.list_auto_follow_bindings(enabled_only=True):
+            if allowed_ids is not None and binding.strategy_id not in allowed_ids:
+                continue
             paper_receipts.append(
                 self.run_paper_auto_follow(
                     account_id=binding.account_id,
@@ -572,10 +604,16 @@ class Wave2EodSignalAutomation:
         precheck_results: list[SignalPrecheckResult] = []
         pkg_by_strategy: dict[str, EodSignalPackage] = {}
         for spec in self._strategy_store.list_active():
+            if allowed_ids is not None and spec.strategy_id not in allowed_ids:
+                continue
             pkg = self.generate_signal_package(spec, signal_date=target_date)
-            if normalized_degraded and pkg.degraded_datasets != normalized_degraded:
-                pkg = replace(pkg, degraded_datasets=normalized_degraded)
-                pkg = self._signal_store.save_package(pkg)
+            updated_pkg = self._apply_signal_metadata(
+                pkg,
+                normalized_degraded=normalized_degraded,
+                normalized_provenance=normalized_provenance,
+            )
+            if updated_pkg is not pkg:
+                pkg = self._signal_store.save_package(updated_pkg)
             current_dd = self._compute_strategy_drawdown(
                 spec.strategy_id,
                 as_of_date=target_date,
@@ -597,9 +635,11 @@ class Wave2EodSignalAutomation:
                     precheck.blocked_buy_count,
                     precheck.kill_switch_decision.reason,
                 )
-                pkg = self._apply_kill_switch_to_package(pkg, precheck)
-                if normalized_degraded and pkg.degraded_datasets != normalized_degraded:
-                    pkg = replace(pkg, degraded_datasets=normalized_degraded)
+                pkg = self._apply_signal_metadata(
+                    self._apply_kill_switch_to_package(pkg, precheck),
+                    normalized_degraded=normalized_degraded,
+                    normalized_provenance=normalized_provenance,
+                )
                 pkg = self._signal_store.save_package(pkg)
             packages.append(pkg)
             pkg_by_strategy[spec.strategy_id] = pkg
@@ -608,6 +648,8 @@ class Wave2EodSignalAutomation:
             target_date=target_date,
             pkg_by_strategy=pkg_by_strategy,
             degraded_datasets=normalized_degraded,
+            data_provenance=normalized_provenance,
+            is_partial_emission=allowed_ids is not None,
         )
         return Wave2SignalRunReceipt(
             signal_date=target_date,
@@ -623,9 +665,15 @@ class Wave2EodSignalAutomation:
         target_date: date,
         pkg_by_strategy: dict[str, EodSignalPackage],
         degraded_datasets: tuple[str, ...] = (),
+        data_provenance: tuple[tuple[str, str], ...] = (),
+        is_partial_emission: bool = False,
     ) -> tuple[EodSignalPackage, ...]:
         if self._portfolio_store is None:
             return ()
+        hydrated_pkgs = dict(pkg_by_strategy)
+        if is_partial_emission:
+            for existing_pkg in self._signal_store.list_by_date(target_date):
+                hydrated_pkgs.setdefault(existing_pkg.strategy_id, existing_pkg)
         intended_date = self._next_session_date(target_date)
         now = self._clock_fn()
         inst_meta = {
@@ -635,13 +683,22 @@ class Wave2EodSignalAutomation:
         netted_packages: list[EodSignalPackage] = []
         for portfolio in self._portfolio_store.list_all(status="active"):
             enabled_sids = tuple(m.strategy_id for m in portfolio.enabled_members)
+            if is_partial_emission and not all(
+                sid in hydrated_pkgs for sid in enabled_sids
+            ):
+                _LOGGER.info(
+                    "Deferring netted portfolio %s on %s until all members emit",
+                    portfolio.portfolio_id,
+                    target_date.isoformat(),
+                )
+                continue
             member_pkgs, prior_pkgs = self._collect_portfolio_member_packages(
                 portfolio=portfolio,
                 enabled_sids=enabled_sids,
                 target_date=target_date,
                 intended_date=intended_date,
                 now=now,
-                pkg_by_strategy=pkg_by_strategy,
+                pkg_by_strategy=hydrated_pkgs,
             )
             if not member_pkgs:
                 continue
@@ -682,6 +739,8 @@ class Wave2EodSignalAutomation:
             )
             if degraded_datasets and netted_pkg.degraded_datasets != degraded_datasets:
                 netted_pkg = replace(netted_pkg, degraded_datasets=degraded_datasets)
+            if data_provenance and netted_pkg.data_provenance != data_provenance:
+                netted_pkg = replace(netted_pkg, data_provenance=data_provenance)
             netted_packages.append(self._signal_store.save_package(netted_pkg))
         return tuple(netted_packages)
 

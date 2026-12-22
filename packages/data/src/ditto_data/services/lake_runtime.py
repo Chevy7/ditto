@@ -10,7 +10,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Final
+from typing import Final, Literal
 from zoneinfo import ZoneInfo
 
 import polars as pl
@@ -94,7 +94,7 @@ from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.price_limits import normalize_cn_equity_board
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.lake.schemas import empty_lake_frame
+from ditto_data.lake.schemas import LAKE_SCHEMAS, empty_lake_frame
 from ditto_data.lake.writer import (
     DEFAULT_WAVE_LOCK_TIMEOUT,
     LakePartitionWriter,
@@ -166,6 +166,7 @@ __all__ = [
     "build_lake_weekly_handlers",
     "build_weekly_dividend_reconciler",
     "build_weekly_dual_source_auditor",
+    "fetch_c0_bars_eltdx_emergency",
     "get_upstream_transport_telemetry",
     "refresh_instrument_master_and_aliases",
     "refresh_trading_calendar",
@@ -265,6 +266,353 @@ def build_lake_runtime(
         fallback_guard=fallback,
         cn_bond_provider=bond,
     )
+
+
+def _latest_local_adj_factors(
+    lake_reader: LakePartitionReader | None,
+    dataset_key: str,
+    target_date: date,
+) -> dict[int, float]:
+    if lake_reader is None or dataset_key not in {"eq_bar_daily", "etf_bar_daily"}:
+        return {}
+    parts = [
+        p
+        for p in (str(target_date.year), str(target_date.year - 1))
+        if p in lake_reader.list_partitions(dataset_key)
+    ]
+    if not parts:
+        return {}
+    try:
+        df = (
+            lake_reader.scan_dataset(
+                dataset_key,
+                partition_keys=parts,
+                columns=["instrument_id", "trade_date", "adj_factor"],
+            )
+            .filter(pl.col("trade_date") <= target_date)
+            .sort(["instrument_id", "trade_date"])
+            .group_by("instrument_id")
+            .agg(pl.col("adj_factor").drop_nulls().last().alias("adj_factor"))
+            .collect()
+        )
+    except (OSError, ValueError, pl.exceptions.PolarsError):
+        return {}
+    out: dict[int, float] = {}
+    for row in df.iter_rows(named=True):
+        val = row.get("adj_factor")
+        if isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0:
+            out[int(row["instrument_id"])] = float(val)
+    return out
+
+
+def _normalize_eltdx_bar_date(raw: object) -> date | None:
+    if isinstance(raw, datetime):
+        return raw.date()
+    if isinstance(raw, date):
+        return raw
+    return None
+
+
+def _extract_eltdx_bar_for_date(
+    bars: Iterable[object],
+    target_date: date,
+) -> tuple[object | None, float | None]:
+    dated_bars: list[tuple[date, object]] = []
+    for bar in bars:
+        b_date = _normalize_eltdx_bar_date(getattr(bar, "trade_date", None))
+        if b_date is not None:
+            dated_bars.append((b_date, bar))
+    dated_bars.sort(key=lambda item: item[0])
+    matched = None
+    prior_close: float | None = None
+    for b_date, bar in dated_bars:
+        if b_date < target_date:
+            prior_close = float(getattr(bar, "close", 0.0) or 0.0) or prior_close
+        elif b_date == target_date:
+            matched = bar
+            break
+    return matched, prior_close
+
+
+def _shape_eltdx_emergency_row(
+    *,
+    dataset_key: Literal["eq_bar_daily", "etf_bar_daily", "idx_bar_daily"],
+    instrument_id: int,
+    target_date: date,
+    matched: object,
+    prior_close: float | None,
+    adj_factor: float,
+) -> dict[str, object]:
+    close_px = float(getattr(matched, "close", 0.0) or 0.0)
+    open_px = float(getattr(matched, "open", close_px) or close_px)
+    high_px = float(getattr(matched, "high", max(open_px, close_px)) or close_px)
+    low_px = float(getattr(matched, "low", min(open_px, close_px)) or close_px)
+    raw_vol = getattr(matched, "volume_shares", None)
+    if raw_vol is None:
+        raw_vol = getattr(matched, "volume", 0.0)
+    raw_amt = getattr(matched, "amount_cny", None)
+    if raw_amt is None:
+        raw_amt = getattr(matched, "amount", 0.0)
+    volume = float(raw_vol or 0.0)
+    amount = float(raw_amt or 0.0)
+    pre_close = prior_close if prior_close is not None else open_px
+    row: dict[str, object] = {
+        "instrument_id": instrument_id,
+        "trade_date": target_date,
+        "open": open_px,
+        "high": high_px,
+        "low": low_px,
+        "close": close_px,
+        "pre_close": pre_close,
+        "volume": volume,
+        "amount": amount,
+    }
+    if dataset_key == "eq_bar_daily":
+        row.update(
+            {
+                "adj_factor": adj_factor,
+                "up_limit": None,
+                "down_limit": None,
+                "limit_rule": "emergency_eltdx",
+                "limit_source": "eltdx_emergency",
+                "is_suspended": volume <= 0.0,
+                "adj_status": "OK",
+            }
+        )
+    elif dataset_key == "etf_bar_daily":
+        row.update(
+            {
+                "adj_factor": adj_factor,
+                "up_limit": None,
+                "down_limit": None,
+                "is_suspended": volume <= 0.0,
+                "adj_status": "OK",
+            }
+        )
+    elif dataset_key == "idx_bar_daily":
+        row["change_rate"] = (
+            (close_px - pre_close) / pre_close if pre_close > 0.0 else None
+        )
+    return row
+
+
+def fetch_c0_bars_eltdx_emergency(
+    *,
+    dataset_key: Literal["eq_bar_daily", "etf_bar_daily", "idx_bar_daily"],
+    eltdx_adapter: object,
+    reference_store: ReferenceReaderPort,
+    target_date: date,
+    fallback_guard: FuyaoEmergencyFallbackGuard | None = None,
+    lake_reader: LakePartitionReader | None = None,
+) -> WaveFetchBatch:
+    """Emergency C0 OHLCV fetch via local eltdx direct quote servers + cached adj."""
+    fetch_fn = getattr(eltdx_adapter, "fetch_daily_bars", None)
+    if not callable(fetch_fn):
+        raise DataSourceError(
+            "eltdx emergency adapter does not support fetch_daily_bars for "
+            f"{dataset_key}",
+            source="eltdx_emergency",
+        )
+    target_asset = {
+        "eq_bar_daily": "stock",
+        "etf_bar_daily": "etf",
+        "idx_bar_daily": "index",
+    }[dataset_key]
+    instruments = [
+        inst
+        for inst in reference_store.list_instruments()
+        if inst.asset_class == target_asset
+        and (inst.delist_date is None or inst.delist_date >= target_date)
+    ]
+    adj_map = _latest_local_adj_factors(lake_reader, dataset_key, target_date)
+    lookback_count = min(200, max(10, (_today() - target_date).days + 5))
+    rows: list[dict[str, object]] = []
+    for inst in instruments:
+        try:
+            bars = fetch_fn(inst.ts_code, count=lookback_count)
+        except Exception as exc:
+            _LOGGER.debug(
+                "eltdx emergency daily bar fetch failed for %s: %s", inst.ts_code, exc
+            )
+            continue
+        matched, prior_close = _extract_eltdx_bar_for_date(bars, target_date)
+        if matched is None:
+            continue
+        rows.append(
+            _shape_eltdx_emergency_row(
+                dataset_key=dataset_key,
+                instrument_id=inst.instrument_id,
+                target_date=target_date,
+                matched=matched,
+                prior_close=prior_close,
+                adj_factor=adj_map.get(inst.instrument_id, 1.0),
+            )
+        )
+
+    frame = (
+        pl.DataFrame(rows, schema=LAKE_SCHEMAS[dataset_key])
+        if rows
+        else empty_lake_frame(dataset_key)
+    )
+    fb_reason = (
+        fallback_guard.get_state().reason
+        if fallback_guard is not None
+        else "operator_emergency"
+    )
+    return WaveFetchBatch(
+        frame=frame,
+        partition_key=str(target_date.year),
+        source="eltdx_emergency",
+        degraded_reason=(
+            f"eltdx_emergency_fallback: {fb_reason or 'primary_unavailable'}"
+        ),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _C0EmergencyContext:
+    ts_settings: DataSourceSettings
+    fallback_guard: FuyaoEmergencyFallbackGuard | None
+    reference_store: ReferenceReaderPort
+    catalog_store: LakeCatalogStore
+    lake_reader: LakePartitionReader | None
+    eltdx_emergency_adapter: object | None
+
+
+def _fetch_c0_fallback_batch(
+    ctx: _C0EmergencyContext,
+    *,
+    dataset_key: Literal["eq_bar_daily", "idx_bar_daily"],
+    target_date: date,
+    fuyao_fetch_fn: Callable[[FuyaoSource], pl.DataFrame],
+) -> WaveFetchBatch:
+    guard = ctx.fallback_guard
+    if guard is None:
+        raise DataSourceError(
+            f"Emergency fallback guard not configured for {dataset_key}",
+            source="fuyao_fallback",
+        )
+    if ctx.ts_settings.fuyao_api_key:
+        try:
+            batch = _fetch_fuyao_batch(
+                dataset_key=dataset_key,
+                source_settings=ctx.ts_settings,
+                fallback_guard=guard,
+                target_date=target_date,
+                fetch_fn=fuyao_fetch_fn,
+                tag_fallback=False,
+            )
+            if not batch.frame.is_empty() or ctx.eltdx_emergency_adapter is None:
+                return batch
+        except Exception:
+            if ctx.eltdx_emergency_adapter is None:
+                raise
+    if ctx.eltdx_emergency_adapter is not None:
+        return fetch_c0_bars_eltdx_emergency(
+            dataset_key=dataset_key,
+            eltdx_adapter=ctx.eltdx_emergency_adapter,
+            reference_store=ctx.reference_store,
+            target_date=target_date,
+            fallback_guard=guard,
+            lake_reader=ctx.lake_reader,
+        )
+    return _fetch_fuyao_batch(
+        dataset_key=dataset_key,
+        source_settings=ctx.ts_settings,
+        fallback_guard=guard,
+        target_date=target_date,
+        fetch_fn=fuyao_fetch_fn,
+        tag_fallback=False,
+    )
+
+
+def _build_c0_daily_handlers(
+    ctx: _C0EmergencyContext,
+    run_batch: Callable[..., WaveFetchBatch],
+) -> tuple[
+    Callable[[date], WaveFetchBatch],
+    Callable[[date], WaveFetchBatch],
+    Callable[[date], WaveFetchBatch],
+]:
+    def _equity_daily_batch(target_date: date) -> WaveFetchBatch:
+        if ctx.fallback_guard is not None and ctx.fallback_guard.is_enabled():
+            return _fetch_c0_fallback_batch(
+                ctx,
+                dataset_key="eq_bar_daily",
+                target_date=target_date,
+                fuyao_fetch_fn=lambda src: fetch_equity_daily_fuyao(
+                    fuyao_source=src,
+                    reference_store=ctx.reference_store,
+                    catalog_store=ctx.catalog_store,
+                    target_date=target_date,
+                ),
+            )
+        return run_batch(
+            "eq_bar_daily",
+            lambda c: fetch_equity_daily_dates(
+                client=c,
+                reference_store=ctx.reference_store,
+                catalog_store=ctx.catalog_store,
+                trade_dates=(target_date,),
+                lake_reader=ctx.lake_reader,
+            ),
+            partition_key=str(target_date.year),
+        )
+
+    def _etf_daily_batch(target_date: date) -> WaveFetchBatch:
+        if (
+            ctx.fallback_guard is not None
+            and ctx.fallback_guard.is_enabled()
+            and ctx.eltdx_emergency_adapter is not None
+        ):
+            return fetch_c0_bars_eltdx_emergency(
+                dataset_key="etf_bar_daily",
+                eltdx_adapter=ctx.eltdx_emergency_adapter,
+                reference_store=ctx.reference_store,
+                target_date=target_date,
+                fallback_guard=ctx.fallback_guard,
+                lake_reader=ctx.lake_reader,
+            )
+        return run_batch(
+            "etf_bar_daily",
+            lambda c: fetch_etf_bar_daily_dates(
+                client=c,
+                reference_store=ctx.reference_store,
+                catalog_store=ctx.catalog_store,
+                trade_dates=(target_date,),
+                lake_reader=ctx.lake_reader,
+            ),
+            partition_key=str(target_date.year),
+        )
+
+    def _index_daily_batch(target_date: date) -> WaveFetchBatch:
+        if ctx.fallback_guard is not None and ctx.fallback_guard.is_enabled():
+            return _fetch_c0_fallback_batch(
+                ctx,
+                dataset_key="idx_bar_daily",
+                target_date=target_date,
+                fuyao_fetch_fn=lambda src: fetch_index_daily_fuyao(
+                    fuyao_source=src,
+                    target_date=target_date,
+                    reference_store=ctx.reference_store,
+                ),
+            )
+        is_open = _is_cn_open_day(ctx.reference_store, target_date)
+        win_start = target_date if is_open else target_date - timedelta(days=7)
+        batch = run_batch(
+            "idx_bar_daily",
+            lambda c: fetch_index_daily_range(
+                client=c,
+                start_date=win_start,
+                end_date=target_date,
+                include_sw_daily=True,
+                reference_store=ctx.reference_store,
+            ),
+            partition_key=str(target_date.year),
+        )
+        return batch if is_open else _finalize_non_trading_index_batch(batch)
+
+    return _equity_daily_batch, _etf_daily_batch, _index_daily_batch
 
 
 def _fetch_fuyao_batch(
@@ -671,6 +1019,7 @@ def _build_tushare_wave_handlers(
     ts_settings: DataSourceSettings,
     lake_reader: LakePartitionReader | None = None,
     fallback_guard: FuyaoEmergencyFallbackGuard | None = None,
+    eltdx_emergency_adapter: object | None = None,
 ) -> dict[str, Callable[[date], WaveFetchBatch]]:
     def _run_batch(
         dataset_key: str,
@@ -688,60 +1037,19 @@ def _build_tushare_wave_handlers(
             catalog_store=catalog_store,
         )
 
-    def _equity_daily_batch(target_date: date) -> WaveFetchBatch:
-        if fallback_guard is not None and fallback_guard.is_enabled():
-            return _fetch_fuyao_batch(
-                dataset_key="eq_bar_daily",
-                source_settings=ts_settings,
+    _equity_daily_batch, _etf_daily_batch, _index_daily_batch = (
+        _build_c0_daily_handlers(
+            _C0EmergencyContext(
+                ts_settings=ts_settings,
                 fallback_guard=fallback_guard,
-                target_date=target_date,
-                fetch_fn=lambda src: fetch_equity_daily_fuyao(
-                    fuyao_source=src,
-                    reference_store=reference_store,
-                    catalog_store=catalog_store,
-                    target_date=target_date,
-                ),
-                tag_fallback=False,
-            )
-        return _run_batch(
-            "eq_bar_daily",
-            lambda c: fetch_equity_daily_dates(
-                client=c,
                 reference_store=reference_store,
                 catalog_store=catalog_store,
-                trade_dates=(target_date,),
                 lake_reader=lake_reader,
+                eltdx_emergency_adapter=eltdx_emergency_adapter,
             ),
-            partition_key=str(target_date.year),
+            _run_batch,
         )
-
-    def _index_daily_batch(target_date: date) -> WaveFetchBatch:
-        if fallback_guard is not None and fallback_guard.is_enabled():
-            return _fetch_fuyao_batch(
-                dataset_key="idx_bar_daily",
-                source_settings=ts_settings,
-                fallback_guard=fallback_guard,
-                target_date=target_date,
-                fetch_fn=lambda src: fetch_index_daily_fuyao(
-                    fuyao_source=src,
-                    target_date=target_date,
-                    reference_store=reference_store,
-                ),
-            )
-        is_open = _is_cn_open_day(reference_store, target_date)
-        win_start = target_date if is_open else target_date - timedelta(days=7)
-        batch = _run_batch(
-            "idx_bar_daily",
-            lambda c: fetch_index_daily_range(
-                client=c,
-                start_date=win_start,
-                end_date=target_date,
-                include_sw_daily=True,
-                reference_store=reference_store,
-            ),
-            partition_key=str(target_date.year),
-        )
-        return batch if is_open else _finalize_non_trading_index_batch(batch)
+    )
 
     def _basis_batch(target_date: date) -> WaveFetchBatch:
         prior_dom = _load_prior_dominant_contracts(
@@ -853,17 +1161,7 @@ def _build_tushare_wave_handlers(
             ),
             partition_key="all",
         ),
-        "etf_bar_daily": lambda d: _run_batch(
-            "etf_bar_daily",
-            lambda c: fetch_etf_bar_daily_dates(
-                client=c,
-                reference_store=reference_store,
-                catalog_store=catalog_store,
-                trade_dates=(d,),
-                lake_reader=lake_reader,
-            ),
-            partition_key=str(d.year),
-        ),
+        "etf_bar_daily": _etf_daily_batch,
         "etf_nav_daily": lambda d: replace(
             _run_batch(
                 "etf_nav_daily",
@@ -1446,6 +1744,7 @@ def build_lake_wave_handlers(
     source_settings: DataSourceSettings | None = None,
     lake_reader: LakePartitionReader | None = None,
     fallback_guard: FuyaoEmergencyFallbackGuard | None = None,
+    eltdx_emergency_adapter: object | None = None,
 ) -> dict[str, Callable[[date], WaveFetchBatch]]:
     """Build Data Layer v2 dataset fetch handlers from configured upstream sources."""
     handlers: dict[str, Callable[[date], WaveFetchBatch]] = {
@@ -1495,33 +1794,50 @@ def build_lake_wave_handlers(
                     ts_settings=source_settings,
                     lake_reader=lake_reader,
                     fallback_guard=fallback_guard,
+                    eltdx_emergency_adapter=eltdx_emergency_adapter,
                 )
             )
-        elif source_settings.fuyao_api_key and fallback_guard is not None:
-            handlers["eq_bar_daily"] = lambda d: _fetch_fuyao_batch(
-                dataset_key="eq_bar_daily",
-                source_settings=source_settings,
+        elif fallback_guard is not None and (
+            source_settings.fuyao_api_key or eltdx_emergency_adapter is not None
+        ):
+            emg_ctx = _C0EmergencyContext(
+                ts_settings=source_settings,
                 fallback_guard=fallback_guard,
+                reference_store=reference_store,
+                catalog_store=catalog_store,
+                lake_reader=lake_reader,
+                eltdx_emergency_adapter=eltdx_emergency_adapter,
+            )
+            handlers["eq_bar_daily"] = lambda d: _fetch_c0_fallback_batch(
+                emg_ctx,
+                dataset_key="eq_bar_daily",
                 target_date=d,
-                fetch_fn=lambda src: fetch_equity_daily_fuyao(
+                fuyao_fetch_fn=lambda src: fetch_equity_daily_fuyao(
                     fuyao_source=src,
                     reference_store=reference_store,
                     catalog_store=catalog_store,
                     target_date=d,
                 ),
-                tag_fallback=False,
             )
-            handlers["idx_bar_daily"] = lambda d: _fetch_fuyao_batch(
+            handlers["idx_bar_daily"] = lambda d: _fetch_c0_fallback_batch(
+                emg_ctx,
                 dataset_key="idx_bar_daily",
-                source_settings=source_settings,
-                fallback_guard=fallback_guard,
                 target_date=d,
-                fetch_fn=lambda src: fetch_index_daily_fuyao(
+                fuyao_fetch_fn=lambda src: fetch_index_daily_fuyao(
                     fuyao_source=src,
                     target_date=d,
                     reference_store=reference_store,
                 ),
             )
+            if eltdx_emergency_adapter is not None:
+                handlers["etf_bar_daily"] = lambda d: fetch_c0_bars_eltdx_emergency(
+                    dataset_key="etf_bar_daily",
+                    eltdx_adapter=eltdx_emergency_adapter,
+                    reference_store=reference_store,
+                    target_date=d,
+                    fallback_guard=fallback_guard,
+                    lake_reader=lake_reader,
+                )
 
     return handlers
 

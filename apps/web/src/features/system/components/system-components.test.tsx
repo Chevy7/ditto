@@ -43,9 +43,19 @@ describe("SystemPage v2", () => {
 		expect(screen.getByTestId("system-scheduler-card")).toHaveTextContent("Asia/Shanghai");
 		expect(screen.getByTestId("system-backup-card")).toHaveTextContent("workstation, reference");
 		expect(screen.getByTestId("system-databases-card")).toHaveTextContent("workstation.sqlite (v5)");
+		expect(screen.getByTestId("system-ingestion-telemetry")).toHaveTextContent("并发通道 4/4");
+		expect(screen.getByTestId("system-ingestion-telemetry")).toHaveTextContent("通道正常");
+		expect(screen.getByTestId("system-strategy-gate-decisions")).toHaveTextContent("价量动量策略 A");
+		expect(screen.getByTestId("system-strategy-gate-decisions")).toHaveTextContent("已放行");
+		expect(screen.getByTestId("system-strategy-gate-decisions")).toHaveTextContent("待 Wave3 补发");
 
 		fireEvent.click(screen.getByTestId("system-tab-watermarks"));
-		expect(await screen.findByTestId("system-watermarks-table")).toHaveTextContent("eq_bar_daily");
+		const wmTable = await screen.findByTestId("system-watermarks-table");
+		expect(wmTable).toHaveTextContent("eq_bar_daily");
+		expect(wmTable).toHaveTextContent("C0");
+		expect(wmTable).toHaveTextContent("C3");
+		expect(wmTable).toHaveTextContent("缺 1 日");
+		expect(wmTable).toHaveTextContent("滞后 0d / ≤3d");
 
 		fireEvent.click(screen.getByTestId("system-tab-dq"));
 		expect(await screen.findByTestId("system-anomalies-table")).toHaveTextContent("ADJ_SUSPECT_JUMP");

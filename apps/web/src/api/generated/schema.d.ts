@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 5385ef4a857410ff28a3c26f95f0be7c31279a917056afee3262936f3b1c72db
+ * Schema SHA-256: 48760b368da378fc9bb6774bf2033184cfdc3b8d404eb45dbb701ae500750555
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -10187,9 +10187,30 @@ export interface components {
         };
         /**
          * DatasetHealthEntryResponse
-         * @description Watermark and storage status for one physical Tier 1 lake dataset.
+         * @description Watermark, storage, and 5D SLO status for one physical Tier 1 lake dataset.
          */
         DatasetHealthEntryResponse: {
+            /**
+             * Authority Tier
+             * @default statutory_exchange
+             * @enum {string}
+             */
+            authority_tier: "statutory_exchange" | "official_macro" | "vendor_modeled";
+            /** Blocked By Upstream */
+            blocked_by_upstream?: string[];
+            /** Calendar Coverage Ratio */
+            calendar_coverage_ratio?: number | null;
+            /**
+             * Criticality Tier
+             * @default C2
+             * @enum {string}
+             */
+            criticality_tier: "C0" | "C1" | "C2" | "C3";
+            /**
+             * Data Provenance
+             * @default tushare
+             */
+            data_provenance: string;
             /** Dataset Key */
             dataset_key: string;
             /** Degraded Reason */
@@ -10200,15 +10221,28 @@ export interface components {
             lake_generation_id: number;
             /** Latest Business Date */
             latest_business_date?: string | null;
+            /** Max Staleness Days */
+            max_staleness_days?: number | null;
+            /**
+             * Missing Session Count
+             * @default 0
+             */
+            missing_session_count: number;
+            /** Missing Session Sample */
+            missing_session_sample?: string[];
             /**
              * Optional Skip
              * @default false
              */
             optional_skip: boolean;
+            /** Promoted By Strategies */
+            promoted_by_strategies?: string[];
             /** Row Count */
             row_count: number;
             /** Source */
             source: string;
+            /** Staleness Days */
+            staleness_days?: number | null;
             /** Status */
             status: string;
             /** Updated At */
@@ -13122,6 +13156,33 @@ export interface components {
             total_position_value: number;
             /** Weighted Avg Days */
             weighted_avg_days: number | null;
+        };
+        /**
+         * IngestionTelemetryResponse
+         * @description Global AIMD concurrency, circuit breaker, and bootstrap lock telemetry.
+         */
+        IngestionTelemetryResponse: {
+            /**
+             * Bootstrap Lock Active
+             * @default false
+             */
+            bootstrap_lock_active: boolean;
+            /**
+             * Circuit Breaker State
+             * @enum {string}
+             */
+            circuit_breaker_state: "closed" | "open" | "half_open";
+            /** Configured Fetch Lanes */
+            configured_fetch_lanes: number;
+            /** Effective Fetch Lanes */
+            effective_fetch_lanes: number;
+            /**
+             * Last 24H Transient Retries
+             * @default 0
+             */
+            last_24h_transient_retries: number;
+            /** Waves Deferred By Bootstrap */
+            waves_deferred_by_bootstrap?: string[];
         };
         /**
          * Instrument
@@ -19639,6 +19700,29 @@ export interface components {
             walk_forward: components["schemas"]["WalkForwardResponse"] | null;
         };
         /**
+         * StrategyGateDecisionResponse
+         * @description Per-strategy EOD signal readiness decision (zero collateral).
+         */
+        StrategyGateDecisionResponse: {
+            /** Asset Class */
+            asset_class: string;
+            /** Blocked By Datasets */
+            blocked_by_datasets?: string[];
+            /** Degraded Datasets */
+            degraded_datasets?: string[];
+            /** Required Datasets */
+            required_datasets?: string[];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "emitted" | "held_pending_recovery" | "blocked_c0";
+            /** Strategy Id */
+            strategy_id: string;
+            /** Strategy Name */
+            strategy_name: string;
+        };
+        /**
          * StrategyPaperBindingReceiptResponse
          * @description Readback & activation receipt for 1:1 StrategyV3 -> Paper account binding.
          */
@@ -20004,6 +20088,8 @@ export interface components {
             disk_free_bytes?: number | null;
             /** Drift Logs */
             drift_logs: components["schemas"]["HistoricalDriftResponse"][];
+            /** @description Global AIMD concurrency, circuit breaker, and bootstrap lock telemetry */
+            ingestion_telemetry?: components["schemas"]["IngestionTelemetryResponse"] | null;
             intraday?: components["schemas"]["IntradaySystemHealthResponse"] | null;
             /**
              * Lake Initialized
@@ -20032,6 +20118,11 @@ export interface components {
             sqlite_size_bytes: number;
             /** Sqlite Within Budget */
             sqlite_within_budget: boolean;
+            /**
+             * Strategy Gate Decisions
+             * @description Independent per-strategy EOD signal gate verdicts
+             */
+            strategy_gate_decisions?: components["schemas"]["StrategyGateDecisionResponse"][];
             /** Upstream Sources */
             upstream_sources: components["schemas"]["UpstreamSourceStatusResponse"][];
             /** Use Readiness */

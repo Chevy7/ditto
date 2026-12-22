@@ -61,7 +61,24 @@ export function SystemWatermarksTab({
 								alwaysVisible: true,
 								sortable: true,
 								sortKey: "dataset_key",
-								render: (d) => <span className="font-data font-medium text-(--text-primary)">{d.dataset_key}</span>,
+								render: (d) => (
+									<div className="flex items-center gap-1.5">
+										<StatusBadge
+											label={d.criticality_tier ?? "C2"}
+											variant={
+												d.criticality_tier === "C0"
+													? "critical"
+													: d.criticality_tier === "C1"
+														? "warning"
+														: d.criticality_tier === "C3"
+															? "idle"
+															: "default"
+											}
+											size="sm"
+										/>
+										<span className="font-data font-medium text-(--text-primary)">{d.dataset_key}</span>
+									</div>
+								),
 							},
 							{
 								id: "family",
@@ -79,12 +96,49 @@ export function SystemWatermarksTab({
 							},
 							{
 								id: "latest_business_date",
-								header: "最新业务日",
+								header: "最新业务日 / 新鲜度",
 								sortable: true,
 								sortKey: "latest_business_date",
-								render: (d) => (
-									<span className="font-data tabular-nums text-(--text-primary)">{d.latest_business_date ?? "—"}</span>
-								),
+								render: (d) => {
+									const stale = d.staleness_days;
+									const maxStale = d.max_staleness_days;
+									const isOverStale = stale != null && maxStale != null && stale > maxStale;
+									return (
+										<div className="flex flex-col font-data tabular-nums">
+											<span className="text-(--text-primary)">{d.latest_business_date ?? "—"}</span>
+											{stale != null && maxStale != null && (
+												<span className={isOverStale ? "text-(--status-danger-fg)" : "text-(--text-tertiary)"}>
+													滞后 {stale}d / ≤{maxStale}d
+												</span>
+											)}
+										</div>
+									);
+								},
+							},
+							{
+								id: "completeness",
+								header: "日历完备度",
+								render: (d) => {
+									const holes = d.missing_session_count ?? 0;
+									const ratio = d.calendar_coverage_ratio;
+									if (holes > 0) {
+										return (
+											<div className="flex flex-col font-data tabular-nums">
+												<StatusBadge
+													label={`缺 ${holes} 日`}
+													variant={d.criticality_tier === "C0" || d.criticality_tier === "C1" ? "critical" : "warning"}
+													size="sm"
+												/>
+												{ratio != null && <span className="text-(--text-tertiary)">{(ratio * 100).toFixed(2)}%</span>}
+											</div>
+										);
+									}
+									return (
+										<span className="font-data tabular-nums text-(--text-secondary)">
+											{ratio != null ? `${(ratio * 100).toFixed(1)}%` : "—"}
+										</span>
+									);
+								},
 							},
 							{
 								id: "row_count",
@@ -104,18 +158,34 @@ export function SystemWatermarksTab({
 							},
 							{
 								id: "source",
-								header: "来源",
+								header: "血统来源",
 								sortKey: "source",
-								render: (d) => <span className="font-data text-(--text-secondary)">{d.source}</span>,
+								render: (d) => {
+									const prov = d.data_provenance ?? d.source;
+									const isEmergency = prov === "eltdx_emergency" || prov === "fuyao_fallback";
+									return isEmergency ? (
+										<StatusBadge label={prov} variant="warning" size="sm" />
+									) : (
+										<span className="font-data text-(--text-secondary)">{prov}</span>
+									);
+								},
 							},
 							{
 								id: "status",
-								header: "状态",
+								header: "状态 / 依赖",
 								sortable: true,
 								sortKey: "status",
 								render: (d) => (
 									<div className="flex flex-wrap items-center gap-1.5">
 										<StatusBadge label={statusLabelZh(d.status)} variant={statusBadgeVariant(d.status)} size="sm" />
+										{d.blocked_by_upstream && d.blocked_by_upstream.length > 0 && (
+											<StatusBadge label={`上游阻断:${d.blocked_by_upstream.join(",")}`} variant="critical" size="sm" />
+										)}
+										{d.promoted_by_strategies && d.promoted_by_strategies.length > 0 && (
+											<span className="font-data text-(--text-tertiary)">
+												策略提升:{d.promoted_by_strategies.length}
+											</span>
+										)}
 										{d.degraded_reason && <span className="text-(--text-secondary)">{d.degraded_reason}</span>}
 									</div>
 								),

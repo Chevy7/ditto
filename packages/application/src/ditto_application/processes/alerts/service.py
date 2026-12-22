@@ -974,6 +974,83 @@ class TieredAlertService:
             )
         return tuple(outcomes)
 
+    def notify_calendar_hole_detected(
+        self,
+        *,
+        target_date: str,
+        hole_summary: str,
+        hole_count: int,
+        now: datetime | None = None,
+    ) -> AlertDispatchOutcome:
+        """Dispatch P0 alert when C0/C1 grid tables report internal calendar holes."""
+        return self.dispatch(
+            AlertEvent(
+                rule_key="ops_calendar_hole_detected",
+                subject_key=f"calendar_holes:{hole_count}",
+                trade_date=target_date,
+                title=f"Ditto 核心表检出交易日空洞 ({hole_count} 个缺口)",
+                subtitle=f"交易日 {target_date} · 建议执行 ditto data heal-holes",
+                body=(
+                    f"C0/C1 核心数据表检测到 {hole_count} 个内部交易日空洞: "
+                    f"{hole_summary}。请执行 ditto data heal-holes 自愈补洞。"
+                ),
+                now=now,
+            )
+        )
+
+    def notify_historical_tamper_blocked(
+        self,
+        *,
+        dataset_key: str,
+        target_date: str,
+        detail: str,
+        now: datetime | None = None,
+    ) -> AlertDispatchOutcome:
+        """Dispatch P0 alert when L1 historical tamper breaker blocks a mass rewrite."""
+        return self.dispatch(
+            AlertEvent(
+                rule_key="ops_historical_tamper_blocked",
+                subject_key=f"historical_tamper:{dataset_key}",
+                trade_date=target_date,
+                title=f"Ditto 已拦截历史数据大批删改: {dataset_key}",
+                subtitle=f"L1_HISTORICAL_TAMPER_SUSPECT · {target_date}",
+                body=(
+                    f"写入防篡改熔断拦截了 {dataset_key} 对已封账历史分区的异常删改, "
+                    f"原分区已完整保留: {detail}"
+                ),
+                now=now,
+            )
+        )
+
+    def notify_strategy_partial_hold(
+        self,
+        *,
+        target_date: str,
+        emitted_strategies: Sequence[str],
+        held_details: Sequence[str],
+        now: datetime | None = None,
+    ) -> AlertDispatchOutcome:
+        """Dispatch P1 alert when some strategies emit while others wait for Wave 3."""
+        emitted_str = ", ".join(emitted_strategies) if emitted_strategies else "无"
+        held_str = "; ".join(held_details) if held_details else "无"
+        return self.dispatch(
+            AlertEvent(
+                rule_key="decision_strategy_partial_hold",
+                subject_key=f"partial_hold:{target_date}",
+                trade_date=target_date,
+                title=(
+                    f"Ditto 部分策略已出单 ({len(emitted_strategies)}) / "
+                    f"部分挂起待补发 ({len(held_details)})"
+                ),
+                subtitle=f"交易日 {target_date} · 等待 Wave 3 (22:15) 补跑",
+                body=(
+                    f"已正常出单策略: {emitted_str}; "
+                    f"挂起待 Wave 3 补发策略: {held_str}。"
+                ),
+                now=now,
+            )
+        )
+
 
 __all__ = [
     "AlertChannelReadiness",

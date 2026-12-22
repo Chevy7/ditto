@@ -20,7 +20,10 @@ type AlertRuleKey = Literal[
     "ops_disk_low_circuit_breaker",
     "ops_intraday_quotes_unavailable",
     "ops_upstream_circuit_open",
+    "ops_calendar_hole_detected",
+    "ops_historical_tamper_blocked",
     "decision_wave2_signals_ready",
+    "decision_strategy_partial_hold",
     "decision_preopen_auction_anomaly",
     "decision_intraday_1r_stop_breach",
     "decision_watchlist_entry_breakout",
@@ -128,6 +131,29 @@ ALERT_RULE_SPECS: Final[tuple[AlertRuleSpec, ...]] = (
             "HALF_OPEN 探测失败重开时触发双通道告警。"
         ),
     ),
+    _spec(
+        "ops_calendar_hole_detected",
+        tier="P0",
+        dedup_mode="cooldown",
+        level=NotificationLevel.ERROR,
+        label="核心表交易日历内部空洞检出",
+        description=(
+            "C0/C1 关键行情或估值表检测到历史交易日内部缺口 "
+            "(missing_session_count > 0) 时触发双通道告警, "
+            "提示执行 ditto data heal-holes。"
+        ),
+    ),
+    _spec(
+        "ops_historical_tamper_blocked",
+        tier="P0",
+        dedup_mode="cooldown",
+        level=NotificationLevel.CRITICAL,
+        label="已封账历史大批删改熔断拦截",
+        description=(
+            "写入门检测到对 >3 交易日前已封账网格历史行的大批删改 "
+            "(L1_HISTORICAL_TAMPER_SUSPECT) 并已拒写拦截时触发双通道告警。"
+        ),
+    ),
     # P1 Decision/Risk (default macOS only, optional email, once-per-day dedup)
     _spec(
         "decision_wave2_signals_ready",
@@ -136,6 +162,17 @@ ALERT_RULE_SPECS: Final[tuple[AlertRuleSpec, ...]] = (
         level=NotificationLevel.INFO,
         label="20:20 Wave 2 信号就绪摘要",
         description="Wave 2 收盘流水完结并生成次日待执行信号后发送买/卖/排雷笔数摘要。",
+    ),
+    _spec(
+        "decision_strategy_partial_hold",
+        tier="P1",
+        dedup_mode="once_per_day",
+        level=NotificationLevel.WARNING,
+        label="单策略部分出单/部分挂起待补发",
+        description=(
+            "晚间 Wave 2 仅部分活跃策略就绪出单、其余策略因专属 C1/C2 依赖缺数挂起 "
+            "(held_pending_recovery) 等待 Wave 3 补发时推送明晰清单。"
+        ),
     ),
     _spec(
         "decision_preopen_auction_anomaly",

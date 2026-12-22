@@ -43,10 +43,12 @@ from ditto_apps.models.system_ops import (
     FallbackSourceActionRequest,
     FallbackSourceReceiptResponse,
     HistoricalDriftResponse,
+    IngestionTelemetryResponse,
     QueryClockBoundaryResponse,
     RefetchActionReceiptResponse,
     RefetchActionRequest,
     SchedulerHealthResponse,
+    StrategyGateDecisionResponse,
     SystemDataHealthResponse,
     TriggerWaveActionReceiptResponse,
     TriggerWaveActionRequest,
@@ -68,10 +70,10 @@ _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 
 def _build_scheduler_health(
     request: Request,
-) -> tuple[SchedulerHealthResponse | None, dict[str, str | None]]:
+) -> tuple[SchedulerHealthResponse | None, dict[str, str | None], list[str]]:
     scheduler = getattr(request.app.state, "wave_scheduler", None)
     if not isinstance(scheduler, EmbeddedWaveScheduler):
-        return None, {}
+        return None, {}, []
     snap = scheduler.snapshot()
     last_alert = snap.last_alert
     return (
@@ -97,6 +99,7 @@ def _build_scheduler_health(
             ),
         ),
         dict(snap.next_run_by_wave),
+        list(snap.waves_deferred_by_bootstrap),
     )
 
 
@@ -213,7 +216,9 @@ async def get_system_data_health(
 ) -> APIResponse[SystemDataHealthResponse]:
     """Read Data Layer v2 health: scheduler, 3 DBs, backup receipt, waves & DQ."""
     view = await asyncio.to_thread(service.get_data_health)
-    scheduler_health, next_run_by_wave = _build_scheduler_health(request)
+    scheduler_health, next_run_by_wave, deferred_waves = _build_scheduler_health(
+        request
+    )
     latest_backup = _build_latest_backup_summary(request)
     databases = await _build_database_summaries(request)
     intraday_health = await _build_intraday_health(intraday_ops)
@@ -288,6 +293,18 @@ async def get_system_data_health(
                     degraded_reason=d.degraded_reason,
                     optional_skip=d.optional_skip,
                     updated_at=d.updated_at,
+                    criticality_tier=d.criticality_tier,
+                    authority_tier=d.authority_tier,
+                    data_provenance=d.data_provenance,
+                    calendar_coverage_ratio=d.calendar_coverage_ratio,
+                    missing_session_count=d.missing_session_count,
+                    missing_session_sample=[
+                        day.isoformat() for day in d.missing_session_sample
+                    ],
+                    staleness_days=d.staleness_days,
+                    max_staleness_days=d.max_staleness_days,
+                    promoted_by_strategies=list(d.promoted_by_strategies),
+                    blocked_by_upstream=list(d.blocked_by_upstream),
                 )
                 for d in view.datasets
             ],
@@ -354,6 +371,33 @@ async def get_system_data_health(
             core_backup_estimated_bytes=estimated,
             core_backup_required_free_bytes=required_free,
             disk_free_bytes=disk_free,
+            ingestion_telemetry=(
+                IngestionTelemetryResponse(
+                    effective_fetch_lanes=view.ingestion_telemetry.effective_fetch_lanes,
+                    configured_fetch_lanes=view.ingestion_telemetry.configured_fetch_lanes,
+                    circuit_breaker_state=view.ingestion_telemetry.circuit_breaker_state,
+                    bootstrap_lock_active=view.ingestion_telemetry.bootstrap_lock_active,
+                    waves_deferred_by_bootstrap=deferred_waves
+                    or list(view.ingestion_telemetry.waves_deferred_by_bootstrap),
+                    last_24h_transient_retries=(
+                        view.ingestion_telemetry.last_24h_transient_retries
+                    ),
+                )
+                if view.ingestion_telemetry is not None
+                else None
+            ),
+            strategy_gate_decisions=[
+                StrategyGateDecisionResponse(
+                    strategy_id=dec.strategy_id,
+                    strategy_name=dec.strategy_name,
+                    asset_class=dec.asset_class,
+                    status=dec.status,
+                    required_datasets=list(dec.required_datasets),
+                    blocked_by_datasets=list(dec.blocked_by_datasets),
+                    degraded_datasets=list(dec.degraded_datasets),
+                )
+                for dec in view.strategy_gate_decisions
+            ],
         ),
     )
 

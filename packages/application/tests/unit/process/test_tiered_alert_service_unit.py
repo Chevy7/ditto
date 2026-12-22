@@ -114,7 +114,7 @@ def test_p0_ops_rules_default_to_dual_channel_with_cooldown_anti_storm(
     clock = [datetime(2026, 6, 12, 9, 0, tzinfo=UTC)]
     service, _store, macos_calls, _ = _make_service(tmp_path, clock_box=clock)
 
-    assert len(ALERT_RULE_CATALOG) == 11
+    assert len(ALERT_RULE_CATALOG) == 14
 
     with patch.object(email_module.smtplib, "SMTP") as smtp:
         server = smtp.return_value.__enter__.return_value

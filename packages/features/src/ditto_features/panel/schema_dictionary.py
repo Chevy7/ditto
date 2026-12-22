@@ -121,6 +121,7 @@ __all__ = [
     "OperatorDoc",
     "SchemaFieldDoc",
     "build_factor_lab_presets",
+    "build_field_to_dataset_map",
     "build_operator_dictionary",
     "build_schema_dictionary",
 ]
@@ -789,6 +790,11 @@ _PRESETS: tuple[FactorLabPreset, ...] = (
         n_quantiles=5,
     ),
 )
+
+
+def build_field_to_dataset_map() -> dict[str, str]:
+    """Return canonical ``namespace.column -> dataset_key`` authority mapping."""
+    return {doc.name: doc.dataset for doc in _SCHEMA_FIELDS}
 
 
 def build_schema_dictionary(
