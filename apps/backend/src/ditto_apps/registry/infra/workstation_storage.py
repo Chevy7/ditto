@@ -485,54 +485,78 @@ _V5_SOURCE_TABLE_NAMES_REUSED_IN_V7: frozenset[str] = frozenset(
 )
 
 
+def _copy_common_columns(
+    conn: sqlite3.Connection,
+    *,
+    from_table: str,
+    to_table: str,
+    exclude_cols: frozenset[str] = frozenset(),
+    order_by: str | None = None,
+) -> None:
+    """Copy shared non-generated columns between two tables via ``INSERT OR IGNORE``."""
+    target_cols = {
+        str(r[1])
+        for r in conn.execute(f"PRAGMA table_xinfo({to_table})").fetchall()
+        if int(r[6]) == 0 and str(r[1]) not in exclude_cols
+    }
+    src_info = conn.execute(f"PRAGMA table_xinfo({from_table})").fetchall()
+    src_all_cols = {str(r[1]) for r in src_info}
+    shared_cols = [
+        str(r[1]) for r in src_info if int(r[6]) == 0 and str(r[1]) in target_cols
+    ]
+    if not shared_cols:
+        return
+    cols_sql = ", ".join(shared_cols)
+    order_sql = (
+        f" ORDER BY {order_by} ASC" if order_by and order_by in src_all_cols else ""
+    )
+    conn.execute(
+        f"INSERT OR IGNORE INTO {to_table} ({cols_sql}) "  # noqa: S608
+        f"SELECT {cols_sql} FROM {from_table}{order_sql}"
+    )
+
+
 def _merge_preexisting_renamed_tables(
     conn: sqlite3.Connection,
     renamed_tables: tuple[tuple[str, str], ...],
 ) -> None:
     """Fold any pre-seeded target tables into source tables before table rename."""
-    existing_tables = {
-        str(r[0])
+    table_ddls = {
+        str(r[0]): str(r[1] or "")
         for r in conn.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table'"
+            "SELECT name, sql FROM sqlite_master WHERE type = 'table'"
         ).fetchall()
     }
     for src_name, dst_name in renamed_tables:
-        if dst_name not in existing_tables:
+        if dst_name not in table_ddls:
             continue
-        if src_name in existing_tables:
+        if src_name in table_ddls:
             src_info = conn.execute(f"PRAGMA table_xinfo({src_name})").fetchall()
             pk_rows = [r for r in src_info if int(r[5]) > 0]
+            has_autoincrement = "AUTOINCREMENT" in table_ddls[src_name].upper()
             surrogate_pk = (
                 str(pk_rows[0][1])
-                if len(pk_rows) == 1 and str(pk_rows[0][2]).upper() == "INTEGER"
+                if has_autoincrement
+                and len(pk_rows) == 1
+                and str(pk_rows[0][2]).upper() == "INTEGER"
                 else None
             )
             src_has_rows = (
                 conn.execute(f"SELECT 1 FROM {src_name} LIMIT 1").fetchone()  # noqa: S608
                 is not None
             )
-            skip_surrogate = surrogate_pk if src_has_rows else None
-            src_cols = {
-                str(r[1])
-                for r in src_info
-                if int(r[6]) == 0 and str(r[1]) != skip_surrogate
-            }
-            dst_info = conn.execute(f"PRAGMA table_xinfo({dst_name})").fetchall()
-            dst_all_cols = {str(r[1]) for r in dst_info}
-            dst_cols = [
-                str(r[1]) for r in dst_info if int(r[6]) == 0 and str(r[1]) in src_cols
-            ]
-            if dst_cols:
-                cols_sql = ", ".join(dst_cols)
-                order_sql = (
-                    f" ORDER BY {surrogate_pk} ASC"
-                    if surrogate_pk and surrogate_pk in dst_all_cols
-                    else ""
-                )
-                conn.execute(
-                    f"INSERT OR IGNORE INTO {src_name} ({cols_sql}) "  # noqa: S608
-                    f"SELECT {cols_sql} FROM {dst_name}{order_sql}"
-                )
+            exclude = (
+                frozenset({surrogate_pk})
+                if surrogate_pk and src_has_rows
+                else frozenset()
+            )
+            _copy_common_columns(
+                conn,
+                from_table=dst_name,
+                to_table=src_name,
+                exclude_cols=exclude,
+                order_by=surrogate_pk,
+            )
         conn.execute(f"DROP TABLE {dst_name}")
 
 
@@ -560,19 +584,11 @@ def _preserve_preexisting_v7_tables_before_v6(conn: sqlite3.Connection) -> None:
             if int(r[6]) == 0
         }
         if "payload_json" in spec_cols:
-            v3_cols = [
-                str(r[1])
-                for r in conn.execute(
-                    "PRAGMA table_xinfo(strategy_specs_v3)"
-                ).fetchall()
-                if int(r[6]) == 0 and str(r[1]) in spec_cols
-            ]
-            if v3_cols:
-                cols_sql = ", ".join(v3_cols)
-                conn.execute(
-                    f"INSERT OR IGNORE INTO strategy_specs_v3 ({cols_sql}) "  # noqa: S608
-                    f"SELECT {cols_sql} FROM strategy_spec"
-                )
+            _copy_common_columns(
+                conn,
+                from_table="strategy_spec",
+                to_table="strategy_specs_v3",
+            )
 
     v7_only_targets = {
         dst
@@ -586,6 +602,55 @@ def _preserve_preexisting_v7_tables_before_v6(conn: sqlite3.Connection) -> None:
             (tbl_name,),
         ).fetchall():
             conn.execute(f'DROP INDEX IF EXISTS "{idx_name}"')
+
+
+def _snapshot_sqlite_sequences(conn: sqlite3.Connection) -> dict[str, int]:
+    """Read current ``sqlite_sequence`` high-water marks if the table exists."""
+    has_seq = (
+        conn.execute(
+            "SELECT 1 FROM sqlite_master "
+            "WHERE type = 'table' AND name = 'sqlite_sequence'"
+        ).fetchone()
+        is not None
+    )
+    if not has_seq:
+        return {}
+    return {
+        str(name): int(seq)
+        for name, seq in conn.execute(
+            "SELECT name, seq FROM sqlite_sequence"
+        ).fetchall()
+        if seq is not None
+    }
+
+
+def _restore_renamed_sqlite_sequences(
+    conn: sqlite3.Connection,
+    prior_sequences: dict[str, int],
+    renamed_tables: tuple[tuple[str, str], ...],
+) -> None:
+    """Restore ``AUTOINCREMENT`` high-water marks for renamed tables after rebuild."""
+    if not prior_sequences:
+        return
+    current_sequences = _snapshot_sqlite_sequences(conn)
+    for src_name, dst_name in renamed_tables:
+        target_seq = max(
+            prior_sequences.get(src_name, 0),
+            prior_sequences.get(dst_name, 0),
+        )
+        if target_seq <= 0:
+            continue
+        cur_seq = current_sequences.get(dst_name)
+        if cur_seq is None:
+            conn.execute(
+                "INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)",
+                (dst_name, target_seq),
+            )
+        elif cur_seq < target_seq:
+            conn.execute(
+                "UPDATE sqlite_sequence SET seq = ? WHERE name = ?",
+                (target_seq, dst_name),
+            )
 
 
 def _apply_workstation_v6_migration(conn: sqlite3.Connection) -> None:
@@ -630,12 +695,14 @@ def _apply_workstation_v6_migration(conn: sqlite3.Connection) -> None:
 
 def _apply_workstation_v7_migration(conn: sqlite3.Connection) -> None:
     """Apply local-221 G5C v7 singular STRICT, WITHOUT ROWID & index migration."""
+    prior_sequences = _snapshot_sqlite_sequences(conn)
     _merge_preexisting_renamed_tables(conn, _V6_TO_V7_RENAMED_TABLES)
     schema_sql = (
         files("ditto_apps.registry.infra") / "workstation_v7_schema.sql"
     ).read_text(encoding="utf-8")
     for statement in split_sql_statements(schema_sql):
         conn.execute(statement)
+    _restore_renamed_sqlite_sequences(conn, prior_sequences, _V6_TO_V7_RENAMED_TABLES)
 
 
 def _sha256_file(path: Path) -> str:

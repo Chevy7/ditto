@@ -56,6 +56,8 @@ CREATE INDEX IF NOT EXISTS idx_backtest_run_strategy_id ON backtest_run(strategy
 CREATE INDEX IF NOT EXISTS idx_backtest_run_status ON backtest_run(status);
 CREATE INDEX IF NOT EXISTS idx_backtest_run_parent_run_id
     ON backtest_run(parent_run_id);
+-- Aligned with backtest_run schema/lifecycle (started_at + 'pending'/'running';
+-- backtest_run has no created_at column and never persists 'queued').
 CREATE INDEX IF NOT EXISTS idx_backtest_run_inflight
     ON backtest_run(started_at ASC)
     WHERE status IN ('pending', 'running');

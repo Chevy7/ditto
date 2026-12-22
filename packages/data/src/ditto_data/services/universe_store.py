@@ -1,7 +1,7 @@
 """
 Business control-plane SQLite store for user-defined universes and rebalance schedules.
 
-Lives in ``data/metadata/metadata.sqlite`` (business tables: ``universe``,
+Lives in ``workstation/workstation.sqlite`` (business tables: ``universe``,
 ``universe_constituent``, ``universe_membership_observation``,
 ``universe_constituent_prior_metadata``, ``universe_rebalance``).
 Replaces the legacy 4-file ``ditto_data.storage.metadata.universe`` package.

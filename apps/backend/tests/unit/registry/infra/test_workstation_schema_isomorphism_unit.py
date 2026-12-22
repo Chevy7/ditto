@@ -41,7 +41,7 @@ from ditto_features.storage.sqlite.schema import (
     CUSTOM_FACTORS_DDL,
     EXTERNAL_ALPHA_SIGNALS_DDL,
 )
-from ditto_platform.foundation import SQLiteClient, SQLitePool, WorkstationDatabase
+from ditto_platform.foundation import SQLitePool, WorkstationDatabase
 from ditto_strategy.specs._schema import (
     EOD_SIGNAL_PACKAGES_DDL,
     SCREENER_SAVED_RUNS_DDL,
@@ -267,6 +267,9 @@ def test_production_di_skips_runtime_ddl_across_all_workstation_stores(
         SQLiteResearchJudgmentStore,
     )
     from ditto_analysis.workspace.contracts import ResearchWorkspaceStorePort
+    from ditto_application.processes.risk.projection_types import (
+        DailyDecisionProjectionReader,
+    )
     from ditto_execution.audit import ExecutionAuditService
     from ditto_execution.contracts import (
         MarketWorkspaceStorePort,
@@ -280,6 +283,10 @@ def test_production_di_skips_runtime_ddl_across_all_workstation_stores(
         ExternalAlphaSignalStorePort,
     )
     from ditto_portfolio.account_ledger import AccountEventJournalPort
+    from ditto_strategy.services.strategy_run_service import (
+        StrategyRunCheckpointWriterProtocol,
+        StrategyRunWriterProtocol,
+    )
     from ditto_strategy.specs.portfolio_store import StrategyPortfolioStorePort
     from ditto_strategy.specs.store import (
         EodSignalStorePort,
@@ -288,6 +295,7 @@ def test_production_di_skips_runtime_ddl_across_all_workstation_stores(
     )
     from ditto_strategy.storage.sqlite.strategy_artifact_store import (
         SQLiteStrategyArtifactReader,
+        SQLiteStrategyArtifactWriter,
     )
     from ditto_strategy.storage.sqlite.strategy_run_store import (
         SQLiteStrategyRunCheckpointReader,
@@ -307,40 +315,46 @@ def test_production_di_skips_runtime_ddl_across_all_workstation_stores(
         assert ws_db.pool.user_version() == 7
 
         ddl_calls: list[str] = []
-        orig_executescript = SQLiteClient.executescript
+        ddl_re = re.compile(r"^\s*(?:CREATE|ALTER|DROP)\b", re.IGNORECASE)
+        conn = ws_db.pool.get_connection()
 
-        def _spy_executescript(self: SQLiteClient, sql: str) -> None:
-            if "CREATE TABLE" in sql.upper() or "CREATE INDEX" in sql.upper():
+        def _trace_sql(sql: str) -> None:
+            if ddl_re.match(sql):
                 ddl_calls.append(sql[:120])
-            orig_executescript(self, sql)
 
-        monkeypatch.setattr(SQLiteClient, "executescript", _spy_executescript)
-
-        for dep in (
-            ExecutionAuditService,
-            SQLiteRepairWorkflowStore,
-            AccountEventJournalPort,
-            PaperSessionStorePort,
-            SignalExecutionPlanStorePort,
-            MarketWorkspaceStorePort,
-            SQLiteSignalVetoStore,
-            StrategySpecStorePort,
-            ScreenerStorePort,
-            EodSignalStorePort,
-            StrategyPortfolioStorePort,
-            StrategyTrialCounterStorePort,
-            SQLiteStrategyRunReader,
-            SQLiteStrategyRunCheckpointReader,
-            SQLiteStrategyArtifactReader,
-            CustomFactorStorePort,
-            ExternalAlphaSignalStorePort,
-            AlertPreferencesStorePort,
-            SQLiteNextDayPlanStore,
-            SQLiteResearchJudgmentStore,
-            SQLiteAccountPeriodReviewStore,
-            ResearchWorkspaceStorePort,
-        ):
-            assert container.get(dep) is not None
+        conn.set_trace_callback(_trace_sql)
+        try:
+            for dep in (
+                ExecutionAuditService,
+                SQLiteRepairWorkflowStore,
+                AccountEventJournalPort,
+                PaperSessionStorePort,
+                SignalExecutionPlanStorePort,
+                MarketWorkspaceStorePort,
+                SQLiteSignalVetoStore,
+                StrategySpecStorePort,
+                ScreenerStorePort,
+                EodSignalStorePort,
+                StrategyPortfolioStorePort,
+                StrategyTrialCounterStorePort,
+                SQLiteStrategyRunReader,
+                StrategyRunWriterProtocol,
+                SQLiteStrategyRunCheckpointReader,
+                StrategyRunCheckpointWriterProtocol,
+                SQLiteStrategyArtifactReader,
+                SQLiteStrategyArtifactWriter,
+                CustomFactorStorePort,
+                ExternalAlphaSignalStorePort,
+                AlertPreferencesStorePort,
+                DailyDecisionProjectionReader,
+                SQLiteNextDayPlanStore,
+                SQLiteResearchJudgmentStore,
+                SQLiteAccountPeriodReviewStore,
+                ResearchWorkspaceStorePort,
+            ):
+                assert container.get(dep) is not None
+        finally:
+            conn.set_trace_callback(None)
 
         assert ddl_calls == [], f"Unexpected runtime DDL under DI: {ddl_calls}"
     finally:

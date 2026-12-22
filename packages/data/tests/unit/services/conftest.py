@@ -9,7 +9,7 @@ import pytest
 from ditto_platform.foundation.db.sqlite_pool import SQLitePool
 from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
 
-_V7_UNIVERSE_DDL = """
+_UNIVERSE_DDL = """
 DROP TABLE IF EXISTS universe_membership_observation;
 DROP TABLE IF EXISTS universe_constituent_prior_metadata;
 DROP TABLE IF EXISTS universe_constituent;
@@ -99,7 +99,7 @@ def sqlite_memory_pool(sqlite_schema_path: Path) -> Generator[SQLitePool]:
     try:
         pool.init_schema()
         with pool.get_connection() as conn:
-            conn.executescript(_V7_UNIVERSE_DDL)
+            conn.executescript(_UNIVERSE_DDL)
         yield pool
     finally:
         pool.close()

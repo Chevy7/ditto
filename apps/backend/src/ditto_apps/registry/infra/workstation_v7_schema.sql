@@ -1021,9 +1021,11 @@ CREATE INDEX idx_reconciliation_repair_action_status
     ON reconciliation_repair_action(status, trade_date);
 CREATE INDEX idx_reconciliation_repair_action_fill_mutation_claim
     ON reconciliation_repair_action(action_type, status, account_id, trade_date, fill_id);
+-- Aligned with RepairActionStatus.PENDING_REVIEW ('pending_review';
+-- local-221 draft wrote 'pending', which is not a valid RepairActionStatus).
 CREATE INDEX idx_reconciliation_repair_pending
     ON reconciliation_repair_action(account_id, trade_date)
-    WHERE status = 'pending';
+    WHERE status = 'pending_review';
 
 CREATE INDEX idx_ledger_event_account_seq
     ON ledger_event(account_id, event_seq);
@@ -1089,6 +1091,8 @@ CREATE INDEX idx_backtest_run_status
     ON backtest_run(status);
 CREATE INDEX idx_backtest_run_parent_run_id
     ON backtest_run(parent_run_id);
+-- Aligned with backtest_run schema/lifecycle (started_at + 'pending'/'running';
+-- backtest_run has no created_at column and never persists 'queued').
 CREATE INDEX idx_backtest_run_inflight
     ON backtest_run(started_at ASC)
     WHERE status IN ('pending', 'running');

@@ -246,7 +246,7 @@ def _seed_v6_workstation(ws_path: Path) -> str:
                 requires_manual_review, reason, created_at
             ) VALUES (
                 'act-1', 'rep-1', 'manual-1', '2026-06-01', 0,
-                'import_broker_fill', 'missing_local_fill', 'pending',
+                'import_broker_fill', 'missing_fill', 'pending_review',
                 'ord-1', 'high', 1, 'check', ?
             )
             """,
@@ -512,7 +512,7 @@ def _assert_v7_query_plans(conn: sqlite3.Connection) -> None:
     assert "TEMP B-TREE" not in inflight_order_plan
     assert "idx_reconciliation_repair_pending" in _plan_text(
         "SELECT action_id FROM reconciliation_repair_action "
-        "WHERE status = 'pending' AND account_id = ? AND trade_date = ?",
+        "WHERE status = 'pending_review' AND account_id = ? AND trade_date = ?",
         ("manual-1", "2026-06-01"),
     )
     assert "PRIMARY KEY" in _plan_text(
@@ -704,6 +704,17 @@ def test_workstation_v6_to_v7_migration_end_to_end(tmp_path: Path) -> None:
         ).fetchone()[0]
         assert int(next_seq) == 2
 
+        # 6b. Repair workflow store deserializes migrated pending_review row cleanly
+        from ditto_execution.reconciliation.types import RepairActionStatus
+        from ditto_execution.storage.sqlite.reconciliation import (
+            SQLiteRepairWorkflowStore,
+        )
+
+        repair_store = SQLiteRepairWorkflowStore(SQLiteClient(pool))
+        migrated_action = repair_store.get_action("act-1")
+        assert migrated_action is not None
+        assert migrated_action.status == RepairActionStatus.PENDING_REVIEW
+
         # 7. Idempotent re-run creates no extra pre-migration backup
         initialize_workstation_storage(pool)
         assert len(list(backup_dir.glob("workstation_v6_to_v7_*.sqlite"))) == 1
@@ -878,5 +889,145 @@ def test_user_version_0_preseeded_v7_stores_upgrade_losslessly_to_v7(
         ] == [("rep-1",)]
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        pool.close_all()
+
+
+def test_v7_merge_preexisting_watchlist_item_preserves_natural_instrument_id(
+    tmp_path: Path,
+) -> None:
+    """Natural INTEGER PK (watchlist_item.instrument_id) must never be rewritten."""
+    ws_path = tmp_path / "workstation" / "workstation.sqlite"
+    ws_path.parent.mkdir(parents=True, exist_ok=True)
+    v1_to_v6 = tuple(m for m in WORKSTATION_SQLITE_MIGRATIONS if m.version <= 6)
+    pool = SQLitePool(str(ws_path))
+    try:
+        conn = pool.get_connection()
+        run_sqlite_migrations(conn, v1_to_v6)
+        now_z = "2026-06-01T00:00:00Z"
+        conn.execute(
+            """
+            INSERT INTO watchlist_items (
+                instrument_id, ticker, sort_order, created_at, updated_at
+            ) VALUES (600519, '600519.SH', 0, ?, ?)
+            """,
+            (now_z, now_z),
+        )
+        conn.execute(
+            """
+            CREATE TABLE watchlist_item (
+                instrument_id INTEGER PRIMARY KEY CHECK (instrument_id > 0),
+                ticker TEXT NOT NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                thesis TEXT,
+                invalidation_rule TEXT,
+                target_entry_price TEXT,
+                alert_price_low TEXT,
+                alert_price_high TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            ) STRICT
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO watchlist_item (
+                instrument_id, ticker, sort_order, created_at, updated_at
+            ) VALUES
+                (1, '000001.SZ', 1, ?, ?),
+                (600519, '600519.SH', 2, ?, ?)
+            """,
+            (now_z, now_z, now_z, now_z),
+        )
+        conn.commit()
+
+        run_sqlite_migrations(conn, WORKSTATION_SQLITE_MIGRATIONS)
+
+        rows = [
+            tuple(r)
+            for r in conn.execute(
+                "SELECT instrument_id, ticker, sort_order "
+                "FROM watchlist_item ORDER BY instrument_id ASC"
+            ).fetchall()
+        ]
+        assert rows == [(1, "000001.SZ", 1), (600519, "600519.SH", 0)]
+    finally:
+        pool.close_all()
+
+
+def test_v7_migration_preserves_sqlite_sequence_watermarks_after_deletes(
+    tmp_path: Path,
+) -> None:
+    """AUTOINCREMENT high-water marks survive v6 -> v7 even after tail deletes."""
+    ws_path = tmp_path / "workstation" / "workstation.sqlite"
+    ws_path.parent.mkdir(parents=True, exist_ok=True)
+    v1_to_v6 = tuple(m for m in WORKSTATION_SQLITE_MIGRATIONS if m.version <= 6)
+    pool = SQLitePool(str(ws_path))
+    try:
+        conn = pool.get_connection()
+        run_sqlite_migrations(conn, v1_to_v6)
+        conn.execute(
+            """
+            INSERT INTO paper_sessions (session_id, revision, payload_json)
+            VALUES (
+                'sess-seq', 1,
+                '{"account_id":"p1","strategy_id":"s1","trade_date":"2026-06-01","status":"active"}'
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO paper_executions (
+                execution_id, session_id, idempotency_key, request_hash, payload_json
+            ) VALUES
+                ('ex-1', 'sess-seq', 'k1', 'h1', '{}'),
+                ('ex-2', 'sess-seq', 'k2', 'h2', '{}')
+            """
+        )
+        # Simulate SqlitePaperSessionStore.discard_execution() deleting tail row.
+        conn.execute("DELETE FROM paper_executions WHERE execution_id = 'ex-2'")
+        # Simulate an emptied AUTOINCREMENT table with watermark seq = 1.
+        conn.execute(
+            """
+            INSERT INTO risk_state_snapshots (
+                account_id, sleeve_id, event_sequence, snapshot_json
+            ) VALUES ('p1', 'core', 1, '{}')
+            """
+        )
+        conn.execute("DELETE FROM risk_state_snapshots")
+        conn.commit()
+
+        run_sqlite_migrations(conn, WORKSTATION_SQLITE_MIGRATIONS)
+
+        seqs = {
+            str(r[0]): int(r[1])
+            for r in conn.execute("SELECT name, seq FROM sqlite_sequence").fetchall()
+        }
+        assert seqs["paper_execution"] == 2
+        assert seqs["risk_state_snapshot"] == 1
+
+        # Next inserts must strictly advance past prior watermarks (3 and 2).
+        conn.execute(
+            """
+            INSERT INTO paper_execution (
+                execution_id, session_id, idempotency_key, request_hash, payload_json
+            ) VALUES ('ex-3', 'sess-seq', 'k3', 'h3', '{}')
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO risk_state_snapshot (
+                account_id, sleeve_id, event_sequence, snapshot_json
+            ) VALUES ('p1', 'core', 2, '{}')
+            """
+        )
+        next_exec_seq = conn.execute(
+            "SELECT execution_seq FROM paper_execution WHERE execution_id = 'ex-3'"
+        ).fetchone()[0]
+        next_snap_ver = conn.execute(
+            "SELECT snapshot_version FROM risk_state_snapshot"
+        ).fetchone()[0]
+        assert int(next_exec_seq) == 3
+        assert int(next_snap_ver) == 2
     finally:
         pool.close_all()

@@ -82,7 +82,7 @@ CREATE INDEX IF NOT EXISTS idx_reconciliation_repair_action_fill_mutation_claim
     );
 CREATE INDEX IF NOT EXISTS idx_reconciliation_repair_pending
     ON reconciliation_repair_action(account_id, trade_date)
-    WHERE status = 'pending';
+    WHERE status = 'pending_review';
 """
 
 LEDGER_DDL: Final[str] = """
