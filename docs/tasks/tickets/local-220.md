@@ -6,9 +6,9 @@
 - 负责人：未认领
 - 父票：无（数据湖 2010–2026 16 年全史回补实机阻塞修复与吞吐治理，独立并行于主线 Stage S2/S4）
 - 权威规范：[数据平台权威手册 v3.1](../../../packages/data/docs/data-manual.md) · [全栈命名、Schema、API 与深模块规范](../../architecture/naming-schema-and-api-standards.md)
-- 关联：[ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · `local-215`（已核销） · `local-217`（已核销） · `local-218`（已核销）
-- Blocked by：无（无阻塞，直接解锁 2010–2026 剩余 18 张表断点续跑）
-- 创建：2026-12-21 · 更新：2026-12-21
+- 关联：[ADR 0020](../../adr/0020-point-in-time-by-business-time-only.md) · [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [ADR 0024](../../adr/0024-five-domain-storage-layout-three-sqlite-and-metadata-retirement.md) · `local-215`（已核销） · `local-217`（已核销） · `local-218`（已核销） · [local-221](local-221.md)（在 `G5D` 离线切库后一并核销退出工作树）
+- Blocked by：无（PR #88/#89/#92/#94/#95 已全部合入 `main`；本机 `2010–2026` 27/27 全史回补已于 `2026-12-22 10:43 CST` 以 `exit code: 0`、`231` 个 Parquet 文件、`2.3 GB`、`ditto data doctor ok: true` 圆满收官，待 `local-221 G5D` 离线切表后正式核销关闭）
+- 创建：2026-12-21 · 更新：2026-12-22
 - GitHub 同步：无
 
 ## Problem Statement
