@@ -1355,3 +1355,307 @@ def test_dividend_conflicts_null_anchors_weekend_vintages_and_macro_retraction(
     )
     assert empty_out.is_empty()
     assert empty_out.columns == ["instrument_id", "trade_date", "close"]
+
+
+@pytest.mark.pit
+def test_aligned_lake_reader_cold_scan_projection_and_contract_guards(
+    tmp_path: Path,
+) -> None:
+    """Exercise cold Parquet projection pushdown and all fail-closed contract guards."""
+    _ref, _cat, writer, qsvc = _make_env(
+        tmp_path, cal_start=date(2020, 1, 1), cal_end=date(2026, 12, 31)
+    )
+    d_cold = date(2020, 6, 8)
+    d_hot = date(2026, 6, 8)
+
+    def _bar_df(day: date, close: float) -> pl.DataFrame:
+        return pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "trade_date": [day],
+                "ticker": ["000001.SZ"],
+                "board": ["main"],
+                "open": [close],
+                "high": [close + 0.5],
+                "low": [close - 0.5],
+                "close": [close],
+                "pre_close": [close],
+                "volume": [1000.0],
+                "amount": [10_000.0],
+                "adj_factor": [1.0],
+                "up_limit": [close * 1.1],
+                "down_limit": [close * 0.9],
+                "limit_rule": ["main_10pct"],
+                "is_suspended": [False],
+                "is_st": [False],
+                "is_limit_up": [False],
+                "is_limit_down": [False],
+                "is_one_word_limit": [False],
+                "adj_status": ["OK"],
+                "source": ["tushare"],
+            }
+        )
+
+    writer.write_partition("eq_bars_daily", _bar_df(d_cold, 12.5), partition_key="2020")
+    writer.write_partition(
+        "eq_bars_daily", _bar_df(date(2024, 6, 7), 18.0), partition_key="2024"
+    )
+    writer.write_partition(
+        "eq_bars_daily", _bar_df(date(2025, 6, 6), 21.0), partition_key="2025"
+    )
+    writer.write_partition("eq_bars_daily", _bar_df(d_hot, 25.0), partition_key="2026")
+
+    # Cold scan (2020 outside 2yr hot tail) with column projection pushdown
+    cold_spine = EvaluationSpine(
+        frame=pl.DataFrame({"instrument_id": [1], "trade_date": [d_cold]}),
+        decision_phase=ClockPhase.POST_CLOSE,
+    )
+    cold_out = qsvc.query_aligned(
+        "eq_bars_daily",
+        spine=cold_spine,
+        clock=QueryClock.post_close(d_hot),
+        columns=("close",),
+    )
+    assert cold_out["close"].to_list() == pytest.approx([12.5])
+
+    # Spine validation fail-closed guards
+    clk = QueryClock.post_close(d_hot)
+    with pytest.raises(LakeAlignmentContractError):
+        qsvc.query_aligned("eq_bars_daily", spine=cast(Any, "bad"), clock=clk)
+    with pytest.raises(LakeAlignmentContractError):
+        qsvc.query_aligned(
+            "eq_bars_daily",
+            spine=EvaluationSpine(
+                frame=cast(Any, []), decision_phase=ClockPhase.POST_CLOSE
+            ),
+            clock=clk,
+        )
+    with pytest.raises(LakeAlignmentContractError):
+        qsvc.query_aligned(
+            "eq_bars_daily",
+            spine=EvaluationSpine(
+                frame=pl.DataFrame({"instrument_id": [1]}),
+                decision_phase=ClockPhase.POST_CLOSE,
+            ),
+            clock=clk,
+        )
+    with pytest.raises(LakeAlignmentContractError):
+        qsvc.query_aligned(
+            "eq_bars_daily",
+            spine=EvaluationSpine(
+                frame=pl.DataFrame(
+                    {"instrument_id": [1], "trade_date": [None]},
+                    schema={"instrument_id": pl.Int64, "trade_date": pl.Date},
+                ),
+                decision_phase=ClockPhase.POST_CLOSE,
+            ),
+            clock=clk,
+        )
+
+    # Partition filter guards (unknown column + ambiguous multi-entity date-only spine)
+    date_spine = EvaluationSpine(
+        frame=pl.DataFrame({"trade_date": [d_hot]}),
+        decision_phase=ClockPhase.POST_CLOSE,
+    )
+    with pytest.raises(LakeAlignmentContractError):
+        qsvc.query_aligned(
+            "eq_bars_daily",
+            spine=cold_spine,
+            clock=clk,
+            partition_filter={"nonexistent_col": "x"},
+        )
+    writer.write_partition(
+        "mkt_fx_commodity_bars_daily",
+        pl.DataFrame(
+            {
+                "symbol": ["USDCNH", "XAUUSD"],
+                "category": ["fx", "commodity"],
+                "trade_date": [date(2026, 6, 5), date(2026, 6, 5)],
+                "open": [7.2, 2300.0],
+                "high": [7.25, 2320.0],
+                "low": [7.15, 2290.0],
+                "close": [7.22, 2310.0],
+                "change_rate": [0.001, 0.004],
+                "volume": [10.0, 20.0],
+                "source": ["akshare", "akshare"],
+            }
+        ),
+        partition_key="2026",
+    )
+    with pytest.raises(LakeAlignmentContractError):
+        qsvc.query_aligned("mkt_fx_commodity_bars_daily", spine=date_spine, clock=clk)
+
+    # Missing instrument_id on vintages/intervals & bad event columns / non-event table
+    with pytest.raises(LakeAlignmentContractError):
+        qsvc.query_aligned("fin_metrics_ttm", spine=date_spine, clock=clk)
+    with pytest.raises(LakeAlignmentContractError):
+        qsvc.query_aligned(
+            "ref_industry_membership_intervals", spine=date_spine, clock=clk
+        )
+    with pytest.raises(LakeAlignmentContractError):
+        qsvc.query_active_events("eq_bars_daily", clock=clk)
+
+    # Empty active events returns properly typed empty frame
+    empty_ev = qsvc.query_active_events(
+        "corp_repurchase_events", clock=clk, instrument_ids=[999]
+    )
+    assert empty_ev.is_empty()
+    assert {"available_date", "event_key", "is_cancelled", "superseded_date"}.issubset(
+        set(empty_ev.columns)
+    )
+
+    # Unknown anchor_col and unknown sum source column in EventWindowSpec
+    writer.write_partition(
+        "corp_share_unlock_events",
+        pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "ticker": ["000001.SZ"],
+                "ann_date": [date(2026, 6, 1)],
+                "unlock_date": [date(2026, 6, 20)],
+                "unlock_shares": [1e6],
+                "unlock_share_ratio": [0.05],
+                "holder_name": ["A"],
+                "share_type": ["首发"],
+            }
+        ),
+        partition_key="all",
+    )
+    with pytest.raises(LakeAlignmentContractError):
+        qsvc.query_aligned(
+            "corp_share_unlock_events",
+            spine=EvaluationSpine(
+                frame=pl.DataFrame({"instrument_id": [1], "trade_date": [d_hot]}),
+                decision_phase=ClockPhase.POST_CLOSE,
+            ),
+            clock=clk,
+            event_window=EventWindowSpec(
+                anchor_col="missing_col",
+                offset_start=0,
+                offset_end=30,
+                aggs=(("*", "any", "flag"),),
+            ),
+        )
+    with pytest.raises(LakeAlignmentContractError):
+        qsvc.query_aligned(
+            "corp_share_unlock_events",
+            spine=EvaluationSpine(
+                frame=pl.DataFrame({"instrument_id": [1], "trade_date": [d_hot]}),
+                decision_phase=ClockPhase.POST_CLOSE,
+            ),
+            clock=clk,
+            event_window=EventWindowSpec(
+                anchor_col="unlock_date",
+                offset_start=0,
+                offset_end=30,
+                aggs=(("missing_val", "sum", "bad_sum"),),
+            ),
+        )
+
+
+@pytest.mark.pit
+def test_aligned_lake_reader_cn_macro_vintages_and_intervals_edge_cases(
+    tmp_path: Path,
+) -> None:
+    """Exercise CN macro PRE_OPEN/POST_CLOSE/holiday availability & interval guards."""
+    _ref, _cat, writer, qsvc = _make_env(tmp_path)
+    fri = date(2026, 6, 5)
+    sat = date(2026, 6, 6)
+    mon = date(2026, 6, 8)
+    tue = date(2026, 6, 9)
+
+    writer.write_partition(
+        "macro_cn_indicators_pit",
+        pl.DataFrame(
+            {
+                "indicator_code": [
+                    "CN_BOND_YIELD_10Y",
+                    "CN_BOND_YIELD_10Y",
+                    "CN_MARGIN_BALANCE",
+                ],
+                "obs_date": [fri, sat, fri],
+                "period_end": [fri, sat, fri],
+                "available_date": [fri, sat, fri],
+                "value": [0.022, 0.023, 1.5e12],
+                "unit": ["ratio", "ratio", "cny"],
+                "frequency": ["daily", "daily", "daily"],
+                "source": ["tushare", "tushare", "tushare:cn_schedule"],
+            }
+        ),
+        partition_key="all",
+    )
+
+    # Multi-series without partition_filter -> LakeAlignmentContractError
+    spine_both = EvaluationSpine(
+        frame=pl.DataFrame({"trade_date": [fri, mon, tue]}),
+        decision_phase=ClockPhase.POST_CLOSE,
+    )
+    with pytest.raises(LakeAlignmentContractError):
+        qsvc.query_aligned(
+            "macro_cn_indicators_pit",
+            spine=spine_both,
+            clock=QueryClock.post_close(tue),
+            columns=("value",),
+        )
+
+    # CN bond yield on POST_CLOSE: Fri visible on Fri (0.022), Sat rolls to Mon (0.023)
+    bond_post = qsvc.query_aligned(
+        "macro_cn_indicators_pit",
+        spine=spine_both,
+        clock=QueryClock.post_close(tue),
+        partition_filter={"indicator_code": "CN_BOND_YIELD_10Y"},
+        columns=("value",),
+    )
+    assert bond_post["value"].to_list() == pytest.approx([0.022, 0.023, 0.023])
+
+    # CN bond yield on PRE_OPEN spine: Fri close is NOT visible at PRE_OPEN(Fri)!
+    bond_pre = qsvc.query_aligned(
+        "macro_cn_indicators_pit",
+        spine=EvaluationSpine(
+            frame=pl.DataFrame({"trade_date": [fri, mon]}),
+            decision_phase=ClockPhase.PRE_OPEN,
+        ),
+        clock=QueryClock.post_close(tue),
+        partition_filter={"indicator_code": "CN_BOND_YIELD_10Y"},
+        columns=("value",),
+    )
+    assert bond_pre["value"].to_list() == [None, 0.023]
+
+    # CN_MARGIN_BALANCE (next_pre_open): Fri NOT visible on Fri, unlocks on Mon!
+    margin_out = qsvc.query_aligned(
+        "macro_cn_indicators_pit",
+        spine=spine_both,
+        clock=QueryClock.post_close(tue),
+        partition_filter={"indicator_code": "CN_MARGIN_BALANCE"},
+        columns=("value",),
+    )
+    assert margin_out["value"].to_list() == [None, 1.5e12, 1.5e12]
+
+    # Intervals: future-only interval returns None cleanly without crashing
+    writer.write_partition(
+        "ref_industry_membership_intervals",
+        pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "ticker": ["000001.SZ"],
+                "industry_code": ["801780.SI"],
+                "industry_name": ["银行"],
+                "l1_code": ["801780.SI"],
+                "l1_name": ["银行"],
+                "effective_from": [date(2026, 7, 1)],
+                "effective_to": [None],
+            },
+            schema_overrides={"effective_to": pl.Date},
+        ),
+        partition_key="all",
+    )
+    future_ind = qsvc.query_aligned(
+        "ref_industry_membership_intervals",
+        spine=EvaluationSpine(
+            frame=pl.DataFrame({"instrument_id": [1], "trade_date": [mon]}),
+            decision_phase=ClockPhase.POST_CLOSE,
+        ),
+        clock=QueryClock.post_close(mon),
+        columns=("l1_name",),
+    )
+    assert future_ind["l1_name"].to_list() == [None]
