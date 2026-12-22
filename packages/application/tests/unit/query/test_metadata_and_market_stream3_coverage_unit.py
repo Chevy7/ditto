@@ -13,7 +13,7 @@ from ditto_application.queries.market import MarketQueryFacade, _parse_optional_
 from ditto_application.queries.metadata import MetadataQueryFacade, _standard_to_ts_code
 from ditto_data.services.lake_market import LakeMarketReader
 from ditto_kernel.query_clock import QueryClock
-from ditto_kernel.reference import InstrumentMasterRow
+from ditto_kernel.reference import InstrumentMasterRow, TaxonomySectorRow
 from packages.application.tests.lake_v2_test_support import (
     build_lake_fixture,
     seed_instruments,
@@ -104,16 +104,33 @@ def test_metadata_list_industries_from_lake_variants(tmp_path: Path) -> None:
         clock=QueryClock.post_close(date(2026, 6, 2))
     ).is_empty()
 
+    fx.reference_store.upsert_taxonomy_sectors(
+        [
+            TaxonomySectorRow(
+                taxonomy="sw_pit",
+                sector_code="801780.SI",
+                sector_name="银行",
+                level=1,
+            ),
+            TaxonomySectorRow(
+                taxonomy="sw_pit",
+                sector_code="801010.SI",
+                sector_name="农林牧渔",
+                level=1,
+            ),
+        ]
+    )
     fx.writer.write_partition(
-        "ref_industry_membership_intervals",
+        "ref_industry_intervals",
         pl.DataFrame(
             {
+                "taxonomy": ["sw_pit", "sw_pit", "sw_pit"],
                 "instrument_id": [1_000_001, 1_000_002, 1_000_003],
-                "ticker": ["600001.SH", "600002.SH", "600003.SH"],
-                "industry_code": ["801780.SI", "801010.SI", "801780.SI"],
-                "industry_name": ["银行", "农林牧渔", "银行"],
+                "l1_code": ["801780.SI", "801010.SI", "801780.SI"],
+                "raw_effective_from": [date(2020, 1, 1)] * 3,
                 "effective_from": [date(2020, 1, 1)] * 3,
-                "effective_to": [None, None, None],
+                "effective_to": [date(9999, 12, 31)] * 3,
+                "available_date": [date(2020, 1, 1)] * 3,
             }
         ),
     )
@@ -126,9 +143,9 @@ def test_metadata_list_industries_from_lake_variants(tmp_path: Path) -> None:
 
     mock_lake = MagicMock(spec=LakeMarketReader)
     mock_lake.resolve_clock.return_value = QueryClock.post_close(date(2026, 6, 2))
-    mock_lake.query_dataset.return_value = pl.DataFrame(
-        {"industry_l1_code": ["801150.SI"], "industry_l1_name": ["医药生物"]}
-    )
+    mock_lake.reference_store = MagicMock()
+    mock_lake.reference_store.list_taxonomy_sectors.return_value = []
+    mock_lake.query_dataset.return_value = pl.DataFrame({"l1_code": ["801150.SI"]})
     l1_facade = MetadataQueryFacade(metadata_service=service, lake_market=mock_lake)
     l1_df = l1_facade.list_industries()
     assert l1_df["industry_id"].to_list() == ["801150.SI"]
@@ -572,13 +589,13 @@ def test_market_preflight_constituents_weights_overlays_and_etf_nav(
         ]
     )
     fx.writer.write_partition(
-        "idx_constituent_weights_monthly",
+        "idx_constituent_weight_monthly",
         pl.DataFrame(
             {
-                "index_code": ["000300.SH", "000300.SH"],
+                "index_instrument_id": [3_000_001, 3_000_001],
                 "obs_date": [date(2026, 6, 1), date(2026, 6, 1)],
+                "available_date": [date(2026, 6, 2), date(2026, 6, 2)],
                 "instrument_id": [1_000_001, 1_000_002],
-                "ticker": ["600001.SH", "600002.SH"],
                 "weight": [60.0, 40.0],
             }
         ),

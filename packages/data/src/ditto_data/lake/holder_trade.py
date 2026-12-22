@@ -107,7 +107,11 @@ def classify_holder_trade_stage(frame: pl.DataFrame) -> pl.DataFrame:
     begin_col = _col_or_nones(frame, cols, "begin_date", n)
     close_col = _col_or_nones(frame, cols, "close_date", n)
     after_col = _col_or_nones(frame, cols, "post_trade_shares", n)
-    stage_col = _col_or_nones(frame, cols, "disclosure_stage", n)
+    stage_col = (
+        _col_or_nones(frame, cols, "event_stage", n)
+        if "event_stage" in cols
+        else _col_or_nones(frame, cols, "disclosure_stage", n)
+    )
 
     stages: list[HolderTradeStage] = ["actual"] * n
     groups: dict[tuple[object, object, object, object], list[int]] = {}

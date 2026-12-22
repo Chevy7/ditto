@@ -14,7 +14,10 @@ from ditto_data.ingestion.fetchers.corporate_events import (
     fetch_ref_dividend_range,
 )
 from ditto_data.ingestion.fetchers.equities import fetch_equity_moneyflow_dates
-from ditto_data.ingestion.fetchers.etfs import fetch_etf_daily_dates
+from ditto_data.ingestion.fetchers.etfs import (
+    fetch_etf_bar_daily_dates,
+    fetch_etf_nav_daily_dates,
+)
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
@@ -215,19 +218,37 @@ def test_money_market_etf_100_yuan_quote_premium_normalized(tmp_path: Path) -> N
             ),
         }
     )
-    df = fetch_etf_daily_dates(
+    bars = fetch_etf_bar_daily_dates(
         client=cast("TushareClient", client),
         reference_store=ref_store,
         catalog_store=cat_store,
         trade_dates=[day],
     )
-    by_code = {r["ticker"]: r for r in df.to_dicts()}
-    p_990 = by_code["511990.SH"]["nav_premium_rate"]
-    p_880 = by_code["511880.SH"]["nav_premium_rate"]
-    assert p_990 is not None
+    navs = fetch_etf_nav_daily_dates(
+        client=cast("TushareClient", client),
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        trade_dates=[day],
+    )
+    assert "unit_nav" not in bars.columns
+    assert "fund_shares" not in bars.columns
+    bars_by_id = {r["instrument_id"]: r for r in bars.to_dicts()}
+    navs_by_id = {r["instrument_id"]: r for r in navs.to_dicts()}
+    # 511990.SH (id=10) & 511880.SH (id=11): 100-yuan quote in etf_bar_daily,
+    # raw 1-yuan unit_nav in etf_nav_daily with D+1 PRE_OPEN available_date.
+    assert bars_by_id[10]["close"] == pytest.approx(100.01)
+    assert navs_by_id[10]["unit_nav"] == pytest.approx(1.0000)
+    assert navs_by_id[10]["fund_shares"] == pytest.approx(1_000_000_000.0)
+    assert navs_by_id[10]["available_date"] == date(2026, 5, 12)
+    assert navs_by_id[10]["share_available_date"] == date(2026, 5, 12)
+
+    assert bars_by_id[11]["close"] == pytest.approx(100.55)
+    assert navs_by_id[11]["unit_nav"] == pytest.approx(1.0052)
+    assert navs_by_id[11]["fund_shares"] == pytest.approx(2_000_000_000.0)
+    p_990 = bars_by_id[10]["close"] / (navs_by_id[10]["unit_nav"] * 100.0) - 1.0
+    p_880 = bars_by_id[11]["close"] / (navs_by_id[11]["unit_nav"] * 100.0) - 1.0
     assert abs(p_990) < 0.02
     assert p_990 == pytest.approx(100.01 / 100.0 - 1.0)
-    assert p_880 is not None
     assert abs(p_880) < 0.02
     assert p_880 == pytest.approx(100.55 / 100.52 - 1.0)
 
@@ -273,12 +294,12 @@ def test_fundamental_store_accepts_both_balance_and_balancesheet(
     lake_root = tmp_path / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     writer.write_partition(
-        "fin_statements_pit",
+        "fin_statement_vintages",
         pl.DataFrame(
             {
                 "instrument_id": [1],
-                "ticker": ["600519.SH"],
                 "period_end_date": [date(2026, 3, 31)],
+                "available_date": [date(2026, 4, 29)],
                 "first_ann_date": [date(2026, 4, 28)],
                 "ann_date": [date(2026, 4, 28)],
                 "statement_type": ["balance"],

@@ -68,9 +68,9 @@ class FundamentalStore:
         end: date | str | None = None,
     ) -> pl.DataFrame:
         """Query precomputed PIT single-quarter & rolling TTM financials."""
-        resolved = self._resolve_clock("fin_metrics_ttm", clock, end)
+        resolved = self._resolve_clock("fin_metric_vintages", clock, end)
         return self._lake.query(
-            "fin_metrics_ttm",
+            "fin_metric_vintages",
             clock=resolved,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),
@@ -91,9 +91,9 @@ class FundamentalStore:
 
         Covers ``income``, ``balancesheet``, ``cashflow``, and ``fina_indicator``.
         """
-        resolved = self._resolve_clock("fin_statements_pit", clock, end)
+        resolved = self._resolve_clock("fin_statement_vintages", clock, end)
         df = self._lake.query(
-            "fin_statements_pit",
+            "fin_statement_vintages",
             clock=resolved,
             start_date=_parse_date_opt(start),
             end_date=_parse_date_opt(end),

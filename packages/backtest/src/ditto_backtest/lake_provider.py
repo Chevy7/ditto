@@ -170,7 +170,7 @@ class LakeBacktestMarketPort(Protocol):
         """Return rebuildable data-lake catalog watermark reader."""
         ...
 
-    def version_id(self, dataset_key: str = "eq_bars_daily") -> str:
+    def version_id(self, dataset_key: str = "eq_bar_daily") -> str:
         """Return deterministic lake generation version identifier."""
         ...
 
@@ -1514,6 +1514,52 @@ def _build_distribution_from_row(
         return None
 
 
+def _filter_implemented_dividend_frame(
+    lake_market: LakeBacktestMarketPort,
+    frame: pl.DataFrame,
+    *,
+    asset_class: Literal["stock", "etf"],
+    clock: QueryClock,
+    start: date,
+    end: date,
+    instrument_ids: Sequence[int],
+) -> pl.DataFrame:
+    if asset_class == "stock":
+        resolved = lake_market.resolve_implemented_dividends(
+            frame, clock=clock, instrument_ids=instrument_ids
+        )
+        if resolved.is_empty():
+            return resolved
+        return resolved.filter(
+            pl.col("ex_date").is_not_null()
+            & pl.col("record_date").is_not_null()
+            & pl.coalesce(["imp_ann_date", "ann_date"]).is_not_null()
+            & pl.col("ex_date").is_between(start, end)
+        ).sort(["instrument_id", "ex_date"])
+    if frame.is_empty():
+        return frame
+    etf_frame = (
+        lake_market.filter_implemented_etf_dividends(frame)
+        if "stage" in frame.columns
+        else frame
+    )
+    if etf_frame.is_empty():
+        return etf_frame
+    etf_frame = etf_frame.filter(
+        pl.col("ex_date").is_not_null()
+        & pl.col("record_date").is_not_null()
+        & pl.col("ann_date").is_not_null()
+        & pl.col("ex_date").is_between(start, end)
+    )
+    if etf_frame.is_empty():
+        return etf_frame
+    return (
+        etf_frame.sort(["instrument_id", "ex_date", "ann_date"])
+        .unique(subset=["instrument_id", "ex_date"], keep="last")
+        .sort(["instrument_id", "ex_date"])
+    )
+
+
 def load_lake_cash_dividends(
     lake_market: LakeBacktestMarketPort,
     *,
@@ -1527,50 +1573,28 @@ def load_lake_cash_dividends(
     dataset_key = (
         "etf_dividend_events" if asset_class == "etf" else "corp_dividend_events"
     )
-    frame = lake_market.query_active_events(
+    raw = lake_market.query_active_events(
         dataset_key,
         clock=clock,
         instrument_ids=instrument_ids,
     )
-    if asset_class == "stock":
-        frame = lake_market.resolve_implemented_dividends(
-            frame,
-            clock=clock,
-            instrument_ids=instrument_ids,
-        )
-        if frame.is_empty():
-            return ()
-        frame = frame.filter(
-            pl.col("ex_date").is_not_null()
-            & pl.col("record_date").is_not_null()
-            & pl.coalesce(["imp_ann_date", "ann_date"]).is_not_null()
-            & pl.col("ex_date").is_between(start, end)
-        ).sort(["instrument_id", "ex_date"])
-    else:
-        if frame.is_empty():
-            return ()
-        if "stage" in frame.columns:
-            frame = lake_market.filter_implemented_etf_dividends(frame)
-        if frame.is_empty():
-            return ()
-        frame = frame.filter(
-            pl.col("ex_date").is_not_null()
-            & pl.col("record_date").is_not_null()
-            & pl.col("ann_date").is_not_null()
-            & pl.col("ex_date").is_between(start, end)
-        )
-        if frame.is_empty():
-            return ()
-        frame = (
-            frame.sort(["instrument_id", "ex_date", "ann_date"])
-            .unique(subset=["instrument_id", "ex_date"], keep="last")
-            .sort(["instrument_id", "ex_date"])
-        )
+    frame = _filter_implemented_dividend_frame(
+        lake_market,
+        raw,
+        asset_class=asset_class,
+        clock=clock,
+        start=start,
+        end=end,
+        instrument_ids=instrument_ids,
+    )
     if frame.is_empty():
         return ()
+    ticker_by_id = lake_market.reference_store.get_ts_codes_by_ids(instrument_ids)
     version_id = lake_market.version_id(dataset_key)
     distributions: list[Distribution] = []
     for row in frame.to_dicts():
+        if not row.get("ticker") and isinstance(row.get("instrument_id"), int):
+            row["ticker"] = ticker_by_id.get(row["instrument_id"], "")
         dist = _build_distribution_from_row(
             row,
             asset_class=asset_class,
@@ -1729,19 +1753,26 @@ def _enrich_bar_frame(
             .over("instrument_id")
             .alias("volatility_20d")
         )
+    limit_tol = 5e-4 if asset_class == "etf" else 1e-4
+    at_up = (
+        (pl.col("limit_up").is_not_null())
+        & (pl.col("close").is_not_null())
+        & (pl.col("close") >= pl.col("limit_up") - limit_tol)
+        if "limit_up" in ecols and "close" in ecols
+        else pl.lit(False)
+    )
+    at_down = (
+        (pl.col("limit_down").is_not_null())
+        & (pl.col("close").is_not_null())
+        & (pl.col("close") <= pl.col("limit_down") + limit_tol)
+        if "limit_down" in ecols and "close" in ecols
+        else pl.lit(False)
+    )
+    if "is_limit_up" not in ecols and "close" in ecols:
+        micro.append(at_up.fill_null(False).alias("is_limit_up"))
+    if "is_limit_down" not in ecols and "close" in ecols:
+        micro.append(at_down.fill_null(False).alias("is_limit_down"))
     if "is_one_word_limit" not in ecols and {"high", "low", "close"}.issubset(ecols):
-        at_up = (
-            (pl.col("limit_up").is_not_null())
-            & (pl.col("close") >= pl.col("limit_up") - 1e-6)
-            if "limit_up" in ecols
-            else pl.lit(False)
-        )
-        at_down = (
-            (pl.col("limit_down").is_not_null())
-            & (pl.col("close") <= pl.col("limit_down") + 1e-6)
-            if "limit_down" in ecols
-            else pl.lit(False)
-        )
         micro.append(
             (
                 (pl.col("high") > 0)
@@ -1806,9 +1837,7 @@ class LakeBacktestDataProvider:
         self._etf_instrument_ids: frozenset[int] = frozenset()
         self._stock_status: pl.DataFrame | None = None
         self._roster_bounds: dict[int, tuple[date | None, date | None]] = {}
-        self._dataset_key = (
-            "etf_bars_nav_daily" if asset_class == "etf" else "eq_bars_daily"
-        )
+        self._dataset_key = "etf_bar_daily" if asset_class == "etf" else "eq_bar_daily"
 
     def bind_etf_instruments(self, etf_instrument_ids: Collection[int]) -> None:
         """Register ETF instrument ids queried alongside stocks in mixed rosters."""
@@ -1839,7 +1868,7 @@ class LakeBacktestDataProvider:
             else self._clock
         )
 
-        if query.dataset_id in {"index_daily", "idx_bars_daily"}:
+        if query.dataset_id in {"index_daily", "idx_bar_daily", "idx_bars_daily"}:
             return self._get_index_bars(
                 query, start=start, end=end, clock=effective_clock
             )
@@ -2150,6 +2179,116 @@ class LakeBacktestDataProvider:
             return False
         return not (delist_date is not None and trade_date >= delist_date)
 
+    def _attach_stock_reference_and_status(
+        self,
+        frame: pl.DataFrame,
+        *,
+        clock: QueryClock,
+        instrument_ids: list[int],
+    ) -> pl.DataFrame:
+        if frame.is_empty():
+            return frame
+        out = frame
+        if "ticker" not in out.columns or "board" not in out.columns:
+            summaries = self._lake_market.reference_store.get_instrument_summaries(
+                instrument_ids
+            )
+            if summaries:
+                ref_df = pl.DataFrame(
+                    [
+                        {
+                            "instrument_id": iid,
+                            "_ref_ticker": s.vendor_code,
+                            "_ref_board": s.board or "main",
+                        }
+                        for iid, s in summaries.items()
+                    ],
+                    schema={
+                        "instrument_id": pl.Int64,
+                        "_ref_ticker": pl.String,
+                        "_ref_board": pl.String,
+                    },
+                )
+                out = out.join(ref_df, on="instrument_id", how="left")
+                exprs: list[pl.Expr] = []
+                if "ticker" not in frame.columns:
+                    exprs.append(pl.col("_ref_ticker").fill_null("").alias("ticker"))
+                if "board" not in frame.columns:
+                    exprs.append(pl.col("_ref_board").fill_null("main").alias("board"))
+                out = out.with_columns(exprs).drop(["_ref_ticker", "_ref_board"])
+        if "is_st" not in out.columns:
+            spine = EvaluationSpine(
+                frame=out.select("instrument_id", "trade_date"),
+                decision_phase=ClockPhase.POST_CLOSE,
+            )
+            st_aligned = self._lake_market.query_aligned(
+                "ref_security_status_intervals",
+                spine=spine,
+                clock=clock,
+                columns=("is_st",),
+            )
+            if "is_st" in st_aligned.columns:
+                out = out.with_columns(
+                    st_aligned.get_column("is_st")
+                    .cast(pl.Boolean, strict=False)
+                    .fill_null(False)
+                    .alias("is_st")
+                )
+            else:
+                out = out.with_columns(pl.lit(False, dtype=pl.Boolean).alias("is_st"))
+        return out
+
+    def _attach_etf_reference(
+        self,
+        frame: pl.DataFrame,
+        *,
+        instrument_ids: list[int],
+    ) -> pl.DataFrame:
+        if frame.is_empty():
+            return frame
+        need_ticker = "ticker" not in frame.columns
+        need_limit = "price_limit_rate" not in frame.columns
+        if not need_ticker and not need_limit:
+            return frame
+        summaries = self._lake_market.reference_store.get_instrument_summaries(
+            instrument_ids
+        )
+        profiles = self._lake_market.reference_store.list_etf_profiles()
+        rows: list[dict[str, object]] = []
+        for iid in dict.fromkeys(instrument_ids):
+            summary = summaries.get(iid)
+            prof = profiles.get(iid)
+            rows.append(
+                {
+                    "instrument_id": iid,
+                    "_ref_ticker": summary.vendor_code if summary is not None else "",
+                    "_ref_limit_rate": float(prof.price_limit_rate)
+                    if prof is not None
+                    else DEFAULT_ETF_LIMIT_PCT,
+                }
+            )
+        if not rows:
+            return frame
+        ref_df = pl.DataFrame(
+            rows,
+            schema={
+                "instrument_id": pl.Int64,
+                "_ref_ticker": pl.String,
+                "_ref_limit_rate": pl.Float64,
+            },
+        )
+        out = frame.join(ref_df, on="instrument_id", how="left")
+        exprs: list[pl.Expr] = []
+        if need_ticker:
+            exprs.append(pl.col("_ref_ticker").fill_null("").alias("ticker"))
+        if need_limit:
+            exprs.append(
+                pl.col("_ref_limit_rate")
+                .fill_null(DEFAULT_ETF_LIMIT_PCT)
+                .alias("price_limit_rate")
+            )
+        return out.with_columns(exprs).drop(["_ref_ticker", "_ref_limit_rate"])
+
     def _load_stock_bars(
         self,
         *,
@@ -2166,6 +2305,9 @@ class LakeBacktestDataProvider:
             end=end,
             instrument_ids=instrument_ids,
             adj=adj,
+        )
+        frame = self._attach_stock_reference_and_status(
+            frame, clock=clock, instrument_ids=instrument_ids
         )
         return _scale_hfq_limits(frame, adj=adj)
 
@@ -2186,6 +2328,7 @@ class LakeBacktestDataProvider:
             instrument_ids=instrument_ids,
             adj=adj,
         )
+        frame = self._attach_etf_reference(frame, instrument_ids=instrument_ids)
         return _scale_hfq_limits(frame, adj=adj)
 
     def _load_asset_bars(
@@ -2239,11 +2382,21 @@ class LakeBacktestDataProvider:
         )
         parts: list[pl.DataFrame] = []
         for code in dict.fromkeys(query.instruments):
+            idx_iid = self._lake_market.reference_store.resolve_instrument_id(code)
+            if (
+                idx_iid is None
+                and self._benchmark_id is not None
+                and self._benchmark_ticker is not None
+                and code.upper() == self._benchmark_ticker.upper()
+            ):
+                idx_iid = int(self._benchmark_id)
+            if idx_iid is None:
+                continue
             aligned = self._lake_market.query_aligned(
-                "idx_bars_daily",
+                "idx_bar_daily",
                 spine=date_spine,
                 clock=clock,
-                partition_filter={"index_code": code},
+                partition_filter={"instrument_id": str(idx_iid)},
             )
             if "close" in aligned.columns:
                 part = aligned.filter(pl.col("close").is_not_null())
@@ -2253,7 +2406,7 @@ class LakeBacktestDataProvider:
             return pl.DataFrame()
         filtered = pl.concat(parts, how="vertical") if len(parts) > 1 else parts[0]
         bench_id = int(self._benchmark_id) if self._benchmark_id is not None else 0
-        version_id = self._lake_market.version_id("idx_bars_daily")
+        version_id = self._lake_market.version_id("idx_bar_daily")
         return filtered.with_columns(
             pl.lit(bench_id, dtype=pl.Int64).alias("instrument_id"),
             pl.col("trade_date").alias("knowledge_date"),
@@ -2299,7 +2452,7 @@ class LakeBacktestDataProvider:
                     _enrich_bar_frame(
                         e_frame,
                         asset_class="etf",
-                        version_id=self._lake_market.version_id("etf_bars_nav_daily"),
+                        version_id=self._lake_market.version_id("etf_bar_daily"),
                         already_adjusted=(adj != "none"),
                     )
                 )
@@ -2328,7 +2481,7 @@ class LakeBacktestDataProvider:
             _enrich_bar_frame(
                 s_frame,
                 asset_class="stock",
-                version_id=self._lake_market.version_id("eq_bars_daily"),
+                version_id=self._lake_market.version_id("eq_bar_daily"),
                 already_adjusted=(adj != "none"),
             )
             if not s_frame.is_empty()
@@ -2412,7 +2565,7 @@ class LakeBacktestDataProvider:
         instrument_ids: Sequence[InstrumentId],
         as_of_date: date,
     ) -> pl.DataFrame:
-        """Return PIT financial TTM snapshot from ``fin_metrics_ttm``."""
+        """Return PIT financial TTM snapshot from ``fin_metric_vintages``."""
         empty_schema = {
             "instrument_id": pl.Int64,
             "roe": pl.Float64,
@@ -2437,7 +2590,7 @@ class LakeBacktestDataProvider:
             decision_phase=clock.clock_phase,
         )
         aligned = self._lake_market.query_aligned(
-            "fin_metrics_ttm",
+            "fin_metric_vintages",
             spine=spine,
             clock=clock,
             columns=(
@@ -2469,7 +2622,7 @@ class LakeBacktestDataProvider:
         instrument_ids: Sequence[InstrumentId],
         as_of_date: date,
     ) -> pl.DataFrame:
-        """Return PIT industry snapshot from ``ref_industry_membership_intervals``."""
+        """Return PIT industry snapshot from ``ref_industry_intervals``."""
         empty_schema = {"instrument_id": pl.Int64, "sector_id": pl.String}
         ids = [int(iid) for iid in instrument_ids]
         if not ids:
@@ -2486,15 +2639,16 @@ class LakeBacktestDataProvider:
             decision_phase=clock.clock_phase,
         )
         frame = self._lake_market.query_aligned(
-            "ref_industry_membership_intervals",
+            "ref_industry_intervals",
             spine=spine,
             clock=clock,
-            columns=("industry_code",),
+            columns=("l1_code",),
+            partition_filter={"taxonomy": "sw_pit"},
         )
-        populated = frame.filter(pl.col("industry_code").is_not_null())
+        populated = frame.filter(pl.col("l1_code").is_not_null())
         if populated.is_empty():
             return pl.DataFrame(schema=empty_schema)
         return populated.select(
             pl.col("instrument_id").cast(pl.Int64),
-            pl.col("industry_code").cast(pl.String).alias("sector_id"),
+            pl.col("l1_code").cast(pl.String).alias("sector_id"),
         ).sort("instrument_id")

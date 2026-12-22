@@ -308,9 +308,9 @@ class InstrumentRiskProfileQueryService:
 
         meta = get_instrument_master(self._reference_store, instrument_id)
         clock_order = (
-            ("etf_bars_nav_daily", "eq_bars_daily")
+            ("etf_bar_daily", "eq_bar_daily")
             if meta is not None and meta.asset_class == "etf"
-            else ("eq_bars_daily", "etf_bars_nav_daily")
+            else ("eq_bar_daily", "etf_bar_daily")
         )
         resolved_clock = resolve_default_clock(
             self._catalog_store, clock_order, clock=clock
@@ -498,6 +498,30 @@ class InstrumentRiskProfileQueryService:
             open_dq_anomalies=(),
         )
 
+    def _lookup_is_st(
+        self,
+        *,
+        instrument_id: int,
+        target_date: date | None,
+        clock: QueryClock,
+    ) -> bool:
+        if target_date is None:
+            return False
+        st_df = self._lake.query(
+            "ref_security_status_intervals",
+            clock=clock,
+            instrument_ids=[instrument_id],
+        )
+        if st_df.is_empty():
+            return False
+        matched = st_df.filter(
+            (pl.col("effective_from") <= target_date)
+            & (pl.col("effective_to") > target_date)
+        )
+        if matched.is_empty():
+            return False
+        return bool(matched.sort("effective_from").get_column("is_st")[-1])
+
     def _read_bar_snapshot(
         self,
         *,
@@ -506,9 +530,9 @@ class InstrumentRiskProfileQueryService:
         clock: QueryClock,
     ) -> _BarRiskSnapshot:
         dataset_order = (
-            ("etf_bars_nav_daily", "eq_bars_daily")
+            ("etf_bar_daily", "eq_bar_daily")
             if meta is not None and meta.asset_class == "etf"
-            else ("eq_bars_daily", "etf_bars_nav_daily")
+            else ("eq_bar_daily", "etf_bar_daily")
         )
         for dataset_key in dataset_order:
             df = query_recent_with_fallback(
@@ -536,11 +560,15 @@ class InstrumentRiskProfileQueryService:
                 str(r.get("adj_status") or "") == _ADJ_QUARANTINED_STATUS for r in rows
             )
             is_st = (
-                bool(latest.get("is_st")) if dataset_key == "eq_bars_daily" else False
+                self._lookup_is_st(
+                    instrument_id=instrument_id, target_date=latest_td, clock=clock
+                )
+                if dataset_key == "eq_bar_daily"
+                else False
             )
             is_susp = (
                 bool(latest.get("is_suspended"))
-                if dataset_key == "eq_bars_daily"
+                if dataset_key == "eq_bar_daily"
                 else False
             )
 
@@ -550,27 +578,51 @@ class InstrumentRiskProfileQueryService:
             etf_cat: str | None = None
             settle_cyc: int | None = None
             lim_pct: float | None = None
-            if dataset_key == "etf_bars_nav_daily":
-                nav_prem = safe_float(latest.get("nav_premium_rate"))
-                lagged_prem = safe_float(latest.get("lagged_premium_rate"))
-                etf_cat = (
-                    str(latest["etf_category"])
-                    if latest.get("etf_category") is not None
-                    else None
+            if dataset_key == "etf_bar_daily":
+                etf_prof = self._reference_store.get_etf_profile(instrument_id)
+                if etf_prof is not None:
+                    etf_cat = etf_prof.etf_category
+                    settle_cyc = etf_prof.settlement_days
+                    lim_pct = etf_prof.price_limit_rate
+                    lag_days = etf_prof.nav_lag_days
+                else:
+                    lag_days = (
+                        meta.nav_lag_days
+                        if meta is not None and meta.nav_lag_days is not None
+                        else 0
+                    )
+                nav_df = query_recent_with_fallback(
+                    self._lake,
+                    "etf_nav_daily",
+                    clock=clock,
+                    lookback_days=_ETF_LOOKBACK_DAYS,
+                    instrument_ids=[instrument_id],
                 )
-                settle_cyc = (
-                    int(latest["settlement_cycle"])
-                    if latest.get("settlement_cycle") is not None
-                    else None
+                nav_rows = (
+                    nav_df.sort("trade_date").to_dicts()
+                    if not nav_df.is_empty()
+                    else []
                 )
-                lim_pct = safe_float(latest.get("price_limit_rate"))
                 nav_as_of, lagged_prem = resolve_lagged_etf_premium(
-                    rows,
+                    nav_rows,
                     latest_close=latest_close,
                     latest_trade_date=latest_td,
-                    existing_lagged_premium=lagged_prem,
+                    existing_lagged_premium=None,
                     clock=clock,
                 )
+                if lag_days == 0 and lagged_prem is not None:
+                    nav_prem = lagged_prem
+                    lagged_prem = None
+                elif (
+                    lag_days == 0
+                    and nav_as_of is not None
+                    and latest_td is not None
+                    and nav_as_of == latest_td
+                    and latest_close is not None
+                ):
+                    latest_nav = safe_float(nav_rows[-1].get("unit_nav"))
+                    if latest_nav is not None and latest_nav > 0.0:
+                        nav_prem = (latest_close - latest_nav) / latest_nav
 
             return _BarRiskSnapshot(
                 latest_trade_date=latest_td,
@@ -586,7 +638,7 @@ class InstrumentRiskProfileQueryService:
                 settlement_cycle=settle_cyc,
                 limit_pct=lim_pct,
                 ts_code_fallback=(
-                    str(latest["ticker"]) if latest.get("ticker") else None
+                    meta.ts_code if meta is not None else str(instrument_id)
                 ),
             )
         return _empty_bar_snapshot()

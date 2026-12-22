@@ -34,7 +34,6 @@ def open_fixture_lake_market(root: Path) -> LakeMarketReader:
 
 _CANONICAL_EQUITY_COLUMNS: tuple[str, ...] = (
     "instrument_id",
-    "ticker",
     "trade_date",
     "open",
     "high",
@@ -47,18 +46,11 @@ _CANONICAL_EQUITY_COLUMNS: tuple[str, ...] = (
     "up_limit",
     "down_limit",
     "limit_rule",
-    "board",
     "is_suspended",
-    "is_st",
-    "is_limit_up",
-    "is_limit_down",
-    "is_one_word_limit",
     "adj_status",
-    "source",
 )
 
 _EQUITY_DEFAULT_EXPRS: tuple[tuple[str, pl.Expr], ...] = (
-    ("board", pl.lit("main")),
     ("open", pl.col("close")),
     ("high", pl.col("close")),
     ("low", pl.col("close")),
@@ -70,12 +62,7 @@ _EQUITY_DEFAULT_EXPRS: tuple[tuple[str, pl.Expr], ...] = (
     ("down_limit", pl.col("close") * 0.9),
     ("limit_rule", pl.lit("main_10pct")),
     ("is_suspended", pl.lit(False)),
-    ("is_st", pl.lit(False)),
-    ("is_limit_up", pl.lit(False)),
-    ("is_limit_down", pl.lit(False)),
-    ("is_one_word_limit", pl.lit(False)),
     ("adj_status", pl.lit("OK")),
-    ("source", pl.lit("fixture")),
 )
 
 
@@ -104,7 +91,9 @@ def _normalize_fixture_bars(payload: pl.DataFrame) -> pl.DataFrame:
     )
     if defaults and frame.height > 0:
         frame = frame.with_columns(defaults)
-    keep_cols = [col for col in _CANONICAL_EQUITY_COLUMNS if col in frame.columns]
+    keep_cols = [
+        col for col in ("ticker", *_CANONICAL_EQUITY_COLUMNS) if col in frame.columns
+    ]
     return frame.select(keep_cols)
 
 
@@ -161,9 +150,12 @@ def publish_fixture_prices(
     if instruments:
         reference_store.upsert_instruments(instruments)
 
-    years = sorted({int(d.year) for d in clean["trade_date"].to_list()})
+    bars = clean.select(
+        [col for col in _CANONICAL_EQUITY_COLUMNS if col in clean.columns]
+    )
+    years = sorted({int(d.year) for d in bars["trade_date"].to_list()})
     for year in years:
-        part = clean.filter(pl.col("trade_date").dt.year() == year)
-        writer.write_partition("eq_bars_daily", part, partition_key=str(year))
+        part = bars.filter(pl.col("trade_date").dt.year() == year)
+        writer.write_partition("eq_bar_daily", part, partition_key=str(year))
 
-    return lake_version_id(catalog_store, "eq_bars_daily")
+    return lake_version_id(catalog_store, "eq_bar_daily")

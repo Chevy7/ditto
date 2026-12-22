@@ -32,8 +32,6 @@ def test_empty_suspect_refuses_to_advance_watermark_and_records_l1_anomaly(
         {
             "instrument_id": [1, 2, 3, 4],
             "trade_date": [date(2026, 6, 4)] * 4,
-            "ticker": ["000001.SZ", "000002.SZ", "600000.SH", "600519.SH"],
-            "board": ["main"] * 4,
             "open": [10.0] * 4,
             "high": [10.5] * 4,
             "low": [9.5] * 4,
@@ -46,16 +44,11 @@ def test_empty_suspect_refuses_to_advance_watermark_and_records_l1_anomaly(
             "down_limit": [9.0] * 4,
             "limit_rule": ["NORMAL"] * 4,
             "is_suspended": [False] * 4,
-            "is_st": [False] * 4,
-            "is_limit_up": [False] * 4,
-            "is_limit_down": [False] * 4,
-            "is_one_word_limit": [False] * 4,
             "adj_status": ["OK"] * 4,
-            "source": ["tushare"] * 4,
         }
     )
-    writer.write_partition("eq_bars_daily", good_day, partition_key="2026")
-    initial_gen = catalog_store.latest_generation_id("eq_bars_daily")
+    writer.write_partition("eq_bar_daily", good_day, partition_key="2026")
+    initial_gen = catalog_store.latest_generation_id("eq_bar_daily")
 
     attempts = 0
 
@@ -68,7 +61,7 @@ def test_empty_suspect_refuses_to_advance_watermark_and_records_l1_anomaly(
         run_with_empty_suspect_retries(
             _empty_fetcher,
             config=EmptySuspectRetryConfig(
-                dataset_key="eq_bars_daily",
+                dataset_key="eq_bar_daily",
                 wave="wave1",
                 target_date=date(2026, 6, 5),
                 baseline_row_count=4,
@@ -84,16 +77,16 @@ def test_empty_suspect_refuses_to_advance_watermark_and_records_l1_anomaly(
     assert exc_info.value.recorded_in_store is True
     assert exc_info.value.source == "fuyao_fallback"
 
-    wm = catalog_store.get_watermark("eq_bars_daily")
+    wm = catalog_store.get_watermark("eq_bar_daily")
     assert wm is not None
     assert wm.latest_business_date == date(2026, 6, 4)
     assert wm.lake_generation_id == initial_gen
     assert wm.status == "empty_suspect"
     assert wm.source == "fuyao_fallback"
 
-    runs = catalog_store.list_ingestion_runs(dataset_key="eq_bars_daily")
+    runs = catalog_store.list_ingestion_runs(dataset_key="eq_bar_daily")
     assert runs[0].status == "empty_suspect"
-    anomalies = catalog_store.list_dq_anomalies(dataset_key="eq_bars_daily")
+    anomalies = catalog_store.list_dq_anomalies(dataset_key="eq_bar_daily")
     assert len(anomalies) == 1
     assert anomalies[0].severity == "L1_REJECT_WRITE"
     assert anomalies[0].rule_code == "EMPTY_SUSPECT"

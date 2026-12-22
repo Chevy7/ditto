@@ -178,7 +178,7 @@ def _setup_etf_app(
     if bars_rows:
         write_etf_bars(fx.writer, pl.DataFrame(bars_rows))
 
-    version_id = fx.lake_market.version_id("etf_bars_nav_daily")
+    version_id = fx.lake_market.version_id("etf_bar_daily")
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
     client = SQLiteClient(pool)
     metadata = MetadataService(

@@ -349,8 +349,11 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, dict[str, Any]]:
         pl.DataFrame(
             {
                 "instrument_id": [603501],
-                "ticker": ["603501.SH"],
                 "ann_date": [date(2026, 12, 14)],
+                "available_date": [date(2026, 12, 15)],
+                "event_key": ["div-603501-20261214"],
+                "is_cancelled": [False],
+                "superseded_date": [date(9999, 12, 31)],
                 "imp_ann_date": [date(2026, 12, 14)],
                 "ex_date": [date(2026, 12, 18)],
                 "record_date": [date(2026, 12, 17)],

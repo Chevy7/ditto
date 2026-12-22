@@ -54,7 +54,9 @@ def _fetch_namechange_cached(client: TushareClient) -> pl.DataFrame:
             cached = _NAMECHANGE_CACHE.get(client)
         if cached is not None:
             return cached
-    nc_raw = _safe_query(client, "namechange", "ts_code,name,start_date,end_date")
+    nc_raw = _safe_query(
+        client, "namechange", "ts_code,name,start_date,end_date,change_reason"
+    )
     if isinstance(client, TushareClient) and not nc_raw.is_empty():
         with _NAMECHANGE_CACHE_LOCK:
             _NAMECHANGE_CACHE[client] = nc_raw
@@ -194,7 +196,7 @@ def _fetch_stock_st_keys(
         options=_DailyCollectOptions(
             auxiliary_permission_degradable=True,
             catalog_store=catalog_store,
-            dataset_key="eq_bars_daily",
+            dataset_key="eq_bar_daily",
         ),
     )
     if raw.is_empty() or not {"ts_code", "trade_date"}.issubset(raw.columns):
@@ -242,7 +244,7 @@ def _fetch_bak_basic_st_keys(
         options=_DailyCollectOptions(
             auxiliary_permission_degradable=True,
             catalog_store=catalog_store,
-            dataset_key="eq_bars_daily",
+            dataset_key="eq_bar_daily",
         ),
     )
     if raw.is_empty() or not {"ts_code", "trade_date", "name"}.issubset(raw.columns):
@@ -354,7 +356,7 @@ def _apply_bak_basic_st_tier(
     if catalog_store is not None:
         catalog_store.record_dq_anomaly(
             DQAnomalyInput(
-                dataset_key="eq_bars_daily",
+                dataset_key="eq_bar_daily",
                 trade_date=max(bak_covered),
                 severity="L3_DEGRADE_WITH_BADGE",
                 rule_code="STOCK_ST_FALLBACK_ACTIVATED",
@@ -419,7 +421,7 @@ def _attach_stock_st_flags(
         if nc_raw.is_empty() and catalog_store is not None and still_uncovered:
             catalog_store.record_dq_anomaly(
                 DQAnomalyInput(
-                    dataset_key="eq_bars_daily",
+                    dataset_key="eq_bar_daily",
                     trade_date=max(still_uncovered),
                     severity="L3_DEGRADE_WITH_BADGE",
                     rule_code="ST_SOURCE_UNCOVERED",
@@ -487,7 +489,7 @@ def _assert_equity_companion_coverage(normalized: pl.DataFrame) -> None:
         adj_cov = adj_non_null / total
         if adj_cov < _COMPANION_MIN_COVERAGE:
             msg = (
-                f"eq_bars_daily companion coverage fail-closed on "
+                f"eq_bar_daily companion coverage fail-closed on "
                 f"{t_date.isoformat()}: "
                 f"adj_factor coverage {adj_cov:.2%} ({adj_non_null}/{total}) < 99%"
             )
@@ -506,7 +508,7 @@ def _assert_equity_companion_coverage(normalized: pl.DataFrame) -> None:
             lim_cov = covered / r_total
             if lim_cov < _COMPANION_MIN_COVERAGE:
                 msg = (
-                    "eq_bars_daily companion coverage fail-closed on "
+                    "eq_bar_daily companion coverage fail-closed on "
                     f"{t_date.isoformat()}: "
                     f"up_limit coverage {lim_cov:.2%} ({covered}/{r_total}) < 99%"
                 )

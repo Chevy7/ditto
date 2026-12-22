@@ -154,9 +154,9 @@ class TestIngestionStatusCatalogOverlay:
         assert status.catalog_row_count is None
         assert status.catalog_freshness_sla_hours == 36
         assert status.catalog_freshness_status == "missing"
-        lake_market.catalog_store.get_watermark.assert_called_once_with("eq_bars_daily")
+        lake_market.catalog_store.get_watermark.assert_called_once_with("eq_bar_daily")
         lake_market.catalog_store.list_ingestion_runs.assert_called_once_with(
-            dataset_key="eq_bars_daily",
+            dataset_key="eq_bar_daily",
             limit=1,
         )
 

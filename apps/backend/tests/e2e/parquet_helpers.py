@@ -83,12 +83,6 @@ def seed_equity_instruments(
 
 
 _EQUITY_BAR_DEFAULT_EXPRS: tuple[tuple[str, pl.Expr], ...] = (
-    (
-        "ticker",
-        pl.col("instrument_id").map_elements(
-            lambda v: f"{int(v) % 1_000_000:06d}.SH", return_dtype=pl.String
-        ),
-    ),
     ("open", pl.col("close")),
     ("high", pl.col("close")),
     ("low", pl.col("close")),
@@ -99,19 +93,16 @@ _EQUITY_BAR_DEFAULT_EXPRS: tuple[tuple[str, pl.Expr], ...] = (
     ("adj_status", pl.lit("OK")),
     ("up_limit", pl.lit(None, dtype=pl.Float64)),
     ("down_limit", pl.lit(None, dtype=pl.Float64)),
-    ("is_st", pl.lit(False)),
     ("is_suspended", pl.lit(False)),
-    ("is_limit_up", pl.lit(False)),
-    ("is_limit_down", pl.lit(False)),
-    ("is_one_word_limit", pl.lit(False)),
-    ("board", pl.lit("main")),
-    ("limit_rule", pl.lit("10%")),
-    ("source", pl.lit("e2e_fixture")),
+    ("limit_rule", pl.lit("main_10pct")),
+    ("limit_source", pl.lit("exchange")),
 )
 
 
 def normalize_equity_bars(frame: pl.DataFrame) -> pl.DataFrame:
-    """Fill optional Lake v2 ``eq_bars_daily`` columns for synthetic E2E frames."""
+    """Fill optional Lake v2 ``eq_bar_daily`` columns for synthetic E2E frames."""
+    from ditto_data.lake.schemas import get_lake_schema
+
     df = frame.with_columns(
         pl.col("instrument_id").cast(pl.Int64),
         pl.col("trade_date").cast(pl.Date),
@@ -123,7 +114,10 @@ def normalize_equity_bars(frame: pl.DataFrame) -> pl.DataFrame:
         for name, expr in _EQUITY_BAR_DEFAULT_EXPRS
         if name not in existing
     ]
-    return df.with_columns(additions) if additions else df
+    if additions:
+        df = df.with_columns(additions)
+    cols = [c for c in get_lake_schema("eq_bar_daily") if c in df.columns]
+    return df.select(cols)
 
 
 def write_e2e_equity_bars(
@@ -133,9 +127,9 @@ def write_e2e_equity_bars(
     year: int,
     merge_existing: bool = False,
 ) -> LakeWriteReceipt:
-    """Normalize and atomically commit one year partition of ``eq_bars_daily``."""
+    """Normalize and atomically commit one year partition of ``eq_bar_daily``."""
     return writer.write_partition(
-        "eq_bars_daily",
+        "eq_bar_daily",
         normalize_equity_bars(frame),
         partition_key=str(year),
         options=LakeWriteOptions(source="e2e_fixture", merge_existing=merge_existing),

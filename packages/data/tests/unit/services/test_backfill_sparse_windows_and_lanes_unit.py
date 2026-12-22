@@ -22,7 +22,7 @@ from ditto_data.ingestion.fetchers.equities_smart import (
     fetch_smart_industry_flow_dates,
     fetch_smart_limit_list_dates,
 )
-from ditto_data.ingestion.fetchers.etfs import fetch_etf_daily_dates
+from ditto_data.ingestion.fetchers.etfs import fetch_etf_bar_daily_dates
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.utils.pagination import resolve_page_size
 from ditto_kernel.reference import ReferenceReaderPort
@@ -214,7 +214,7 @@ def test_collect_sparse_daily_range_thresholds_filter_and_permission_degrade() -
         options=_DailyCollectOptions(
             auxiliary_permission_degradable=True,
             catalog_store=cast(LakeCatalogStore, catalog),
-            dataset_key="eq_bars_daily",
+            dataset_key="eq_bar_daily",
         ),
     )
     assert degraded.is_empty()
@@ -363,12 +363,15 @@ def test_etf_daily_uses_adaptive_range_windows_pre_2020() -> None:
         return pl.DataFrame()
 
     client = _RecordingClient(_etf_handler)
-    df = fetch_etf_daily_dates(
+    df = fetch_etf_bar_daily_dates(
         client=cast(TushareClient, client),
         reference_store=cast(ReferenceReaderPort, ref),
         trade_dates=days,
     )
     assert df.height == len(days)
+    assert "unit_nav" not in df.columns
+    assert "fund_shares" not in df.columns
+    assert "ticker" not in df.columns
     fund_daily_calls = [c for c in client.calls if c[0] == "fund_daily"]
     fund_adj_calls = [c for c in client.calls if c[0] == "fund_adj"]
     assert len(fund_daily_calls) == 1

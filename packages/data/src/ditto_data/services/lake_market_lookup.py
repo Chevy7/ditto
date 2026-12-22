@@ -57,7 +57,7 @@ def load_close_prices_on(
     clock = QueryClock.post_close(as_of_date)
     start = _clamp_sub_days(as_of_date, lookback_days)
     prices: dict[InstrumentId, Decimal] = {}
-    for dataset in ("eq_bars_daily", "etf_bars_nav_daily"):
+    for dataset in ("eq_bar_daily", "etf_bar_daily"):
         df = lake_query.query(
             dataset,
             clock=clock,
@@ -84,25 +84,51 @@ def load_close_prices_on(
     return prices
 
 
+def _sector_name_map(lake_query: LakeQueryService) -> dict[str, str]:
+    ref = lake_query.reference_store
+    if ref is None:
+        return {}
+    out: dict[str, str] = {}
+    for tax in ("sw_2014", "sw_2021", "sw_pit"):
+        for row in ref.list_taxonomy_sectors(taxonomy=tax):
+            out[row.sector_code] = row.sector_name
+    return out
+
+
+def _resolve_industry_label_expr(
+    df: pl.DataFrame, sector_names: Mapping[str, str]
+) -> pl.Expr | None:
+    name_cols = [c for c in ("l1_name", "industry_name") if c in df.columns]
+    if name_cols:
+        return (
+            pl.coalesce(name_cols) if len(name_cols) > 1 else pl.col(name_cols[0])
+        ).alias("_industry_label")
+    if "l1_code" not in df.columns:
+        return None
+    code_col = pl.col("l1_code").cast(pl.String)
+    if sector_names:
+        return code_col.replace(dict(sector_names)).alias("_industry_label")
+    return code_col.alias("_industry_label")
+
+
 def load_industry_map(
     lake_query: LakeQueryService,
     as_of_date: date,
 ) -> dict[int, str]:
     """Read PIT-visible Shenwan L1 industry labels as of ``as_of_date``."""
     df = lake_query.query(
-        "ref_industry_membership_intervals",
+        "ref_industry_intervals",
         clock=QueryClock.post_close(as_of_date),
     )
     if df.is_empty() or "instrument_id" not in df.columns:
         return {}
-    name_cols = [c for c in ("l1_name", "industry_name") if c in df.columns]
-    if not name_cols:
+    if "taxonomy" in df.columns:
+        sw_pit = df.filter(pl.col("taxonomy") == "sw_pit")
+        df = sw_pit if not sw_pit.is_empty() else df
+    label_expr = _resolve_industry_label_expr(df, _sector_name_map(lake_query))
+    if label_expr is None:
         return {}
-    resolved = df.with_columns(
-        (pl.coalesce(name_cols) if len(name_cols) > 1 else pl.col(name_cols[0])).alias(
-            "_industry_label"
-        )
-    )
+    resolved = df.with_columns(label_expr)
     return {
         int(r["instrument_id"]): str(r["_industry_label"] or "Unclassified")
         for r in resolved.select("instrument_id", "_industry_label").iter_rows(
@@ -125,15 +151,11 @@ def load_industry_history_intervals(
     )
     if df.is_empty() or "instrument_id" not in df.columns:
         return {}
-    name_cols = [c for c in ("l1_name", "industry_name") if c in df.columns]
-    if not name_cols or "effective_from" not in df.columns:
+    label_expr = _resolve_industry_label_expr(df, _sector_name_map(lake_query))
+    if label_expr is None or "effective_from" not in df.columns:
         return {}
     has_eff_to = "effective_to" in df.columns
-    with_label = df.with_columns(
-        (pl.coalesce(name_cols) if len(name_cols) > 1 else pl.col(name_cols[0])).alias(
-            "_industry_label"
-        )
-    )
+    with_label = df.with_columns(label_expr)
     cols = ["instrument_id", "effective_from", "_industry_label"]
     if has_eff_to:
         cols.append("effective_to")
@@ -185,7 +207,7 @@ def load_index_weights_history(
     end_date: date,
 ) -> dict[date, dict[int, float]]:
     """
-    Read PIT-visible ``idx_constituent_weights_monthly`` baskets up to ``end_date``.
+    Read PIT-visible ``idx_constituent_weight_monthly`` baskets up to ``end_date``.
 
     Intentionally passes ``start_date=None`` so prior-month and prior-year baskets
     (e.g. Dec 31 carried into Jan) are never truncated by year-partition filtering.
@@ -194,20 +216,30 @@ def load_index_weights_history(
     if not normalized_code:
         return {}
     df = lake_query.query(
-        "idx_constituent_weights_monthly",
+        "idx_constituent_weight_monthly",
         clock=QueryClock.post_close(end_date),
         start_date=None,
         end_date=None,
     )
     if (
         df.is_empty()
-        or "index_code" not in df.columns
         or "obs_date" not in df.columns
         or "instrument_id" not in df.columns
         or "weight" not in df.columns
     ):
         return {}
-    filtered = df.filter(pl.col("index_code").str.to_uppercase() == normalized_code)
+    if "index_code" in df.columns:
+        filtered = df.filter(pl.col("index_code").str.to_uppercase() == normalized_code)
+    elif "index_instrument_id" in df.columns:
+        ref = lake_query.reference_store
+        idx_iid = (
+            ref.resolve_instrument_id(normalized_code) if ref is not None else None
+        )
+        if idx_iid is None:
+            return {}
+        filtered = df.filter(pl.col("index_instrument_id") == idx_iid)
+    else:
+        return {}
     if filtered.is_empty():
         return {}
     out: dict[date, dict[int, float]] = {}
@@ -274,7 +306,7 @@ def load_raw_close_series(
         return {}
     clock = QueryClock.post_close(end_date)
     out: dict[int, list[tuple[date, Decimal]]] = {}
-    for dataset in ("eq_bars_daily", "etf_bars_nav_daily"):
+    for dataset in ("eq_bar_daily", "etf_bar_daily"):
         df = lake_query.query(
             dataset,
             clock=clock,
@@ -360,7 +392,7 @@ def load_adjusted_close_series(
         return {}
     clock = QueryClock.post_close(end_date)
     out: dict[int, list[tuple[date, float]]] = {}
-    for dataset in ("eq_bars_daily", "etf_bars_nav_daily"):
+    for dataset in ("eq_bar_daily", "etf_bar_daily"):
         df = lake_query.query(
             dataset,
             clock=clock,
@@ -386,7 +418,7 @@ def load_adv_20_cny_map(
     clock = QueryClock.post_close(as_of_date)
     start = _clamp_sub_days(as_of_date, lookback_calendar_days)
     out: dict[int, float] = {}
-    for dataset in ("eq_bars_daily", "etf_bars_nav_daily"):
+    for dataset in ("eq_bar_daily", "etf_bar_daily"):
         df = lake_query.query(
             dataset,
             clock=clock,
@@ -436,6 +468,44 @@ def _fail_closed_adj_expr(
     return pl.when(adj_ok).then(raw_adj).otherwise(None)
 
 
+def _attach_pit_industry(
+    panel: pl.DataFrame, lake_query: LakeQueryService, clock: QueryClock
+) -> pl.DataFrame:
+    ind = lake_query.query_industry_history(clock=clock)
+    if not ind.is_empty() and "effective_from" in ind.columns:
+        label_expr = _resolve_industry_label_expr(ind, _sector_name_map(lake_query))
+        if label_expr is not None:
+            ind_sorted = (
+                ind.with_columns(label_expr)
+                .select(
+                    "instrument_id",
+                    "effective_from",
+                    "effective_to",
+                    pl.col("_industry_label").alias("_ind_name"),
+                )
+                .sort(["instrument_id", "effective_from"])
+            )
+            joined = panel.sort(["instrument_id", "trade_date"]).join_asof(
+                ind_sorted,
+                left_on="trade_date",
+                right_on="effective_from",
+                by="instrument_id",
+                strategy="backward",
+            )
+            active = pl.col("effective_from").is_not_null() & (
+                pl.col("effective_to").is_null()
+                | (pl.col("trade_date") < pl.col("effective_to"))
+            )
+            return joined.with_columns(
+                pl.when(active)
+                .then(pl.col("_ind_name"))
+                .otherwise(None)
+                .fill_null("Unclassified")
+                .alias("industry")
+            ).drop(["effective_from", "effective_to", "_ind_name"])
+    return panel.with_columns(pl.lit("Unclassified").alias("industry"))
+
+
 def load_cne6_lite_market_panel(
     lake_query: LakeQueryService,
     *,
@@ -451,7 +521,7 @@ def load_cne6_lite_market_panel(
     """
     clock = QueryClock.post_close(end_date)
     eq = lake_query.query(
-        "eq_bars_daily",
+        "eq_bar_daily",
         clock=clock,
         start_date=start_date,
         end_date=end_date,
@@ -495,50 +565,27 @@ def load_cne6_lite_market_panel(
             )
             panel = panel.join(b_clean, on=["instrument_id", "trade_date"], how="left")
 
-    ind = lake_query.query_industry_history(clock=clock)
-    if not ind.is_empty() and "effective_from" in ind.columns:
-        name_cols = [c for c in ("l1_name", "industry_name") if c in ind.columns]
-        if name_cols:
-            ind_sorted = ind.select(
-                "instrument_id",
-                "effective_from",
-                "effective_to",
-                (
-                    pl.coalesce(name_cols)
-                    if len(name_cols) > 1
-                    else pl.col(name_cols[0])
-                ).alias("_ind_name"),
-            ).sort(["instrument_id", "effective_from"])
-            joined = panel.sort(["instrument_id", "trade_date"]).join_asof(
-                ind_sorted,
-                left_on="trade_date",
-                right_on="effective_from",
-                by="instrument_id",
-                strategy="backward",
-            )
-            active = pl.col("effective_from").is_not_null() & (
-                pl.col("effective_to").is_null()
-                | (pl.col("trade_date") < pl.col("effective_to"))
-            )
-            panel = joined.with_columns(
-                pl.when(active)
-                .then(pl.col("_ind_name"))
-                .otherwise(None)
-                .fill_null("Unclassified")
-                .alias("industry")
-            ).drop(["effective_from", "effective_to", "_ind_name"])
-    if "industry" not in panel.columns:
-        panel = panel.with_columns(pl.lit("Unclassified").alias("industry"))
+    panel = _attach_pit_industry(panel, lake_query, clock)
 
+    ref = lake_query.reference_store
+    bench_iid = ref.resolve_instrument_id(benchmark_code) if ref is not None else None
     idx_df = lake_query.query(
-        "idx_bars_daily",
+        "idx_bar_daily",
         clock=clock,
         start_date=start_date,
         end_date=end_date,
+        instrument_ids=[bench_iid] if bench_iid is not None else None,
     )
     bench_df = empty_bench
-    if not idx_df.is_empty() and "index_code" in idx_df.columns:
-        sub = idx_df.filter(pl.col("index_code") == benchmark_code).sort("trade_date")
+    if not idx_df.is_empty():
+        if bench_iid is not None and "instrument_id" in idx_df.columns:
+            sub = idx_df.filter(pl.col("instrument_id") == bench_iid).sort("trade_date")
+        elif "index_code" in idx_df.columns:
+            sub = idx_df.filter(pl.col("index_code") == benchmark_code).sort(
+                "trade_date"
+            )
+        else:
+            sub = idx_df.head(0)
         if not sub.is_empty():
             c_col = pl.col("close").cast(pl.Float64, strict=False)
             p_col = c_col.shift(1)

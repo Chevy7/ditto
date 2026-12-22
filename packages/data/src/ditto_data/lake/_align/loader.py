@@ -50,11 +50,6 @@ _TTM_PROBE_COLS: Final[tuple[str, ...]] = (
     "growth_stability_8q",
 )
 
-_ETF_COMPOSITE_DATE_COLS: Final[tuple[str, ...]] = (
-    "nav_available_date",
-    "share_as_of_date",
-)
-
 _EVENT_META_COLS: Final[tuple[str, ...]] = (
     "instrument_id",
     "ann_date",
@@ -62,6 +57,7 @@ _EVENT_META_COLS: Final[tuple[str, ...]] = (
     "available_date",
     "superseded_date",
     "event_key",
+    "event_stage",
     "is_cancelled",
     "stage",
     "update_flag",
@@ -108,21 +104,20 @@ _TOPOLOGY_META_COLS: Final[dict[str, tuple[str, ...]]] = {
         "period_end_date",
         "first_ann_date",
         "ann_date",
+        "available_date",
         "update_flag",
         "report_type",
         "obs_date",
         "realtime_start",
         "value",
-        "source",
         "indicator_code",
     ),
-    "intervals": ("effective_from", "effective_to", "taxonomy"),
+    "intervals": ("effective_from", "effective_to", "available_date", "taxonomy"),
     "events": _EVENT_META_COLS,
 }
 
 _DATASET_EXTRA_COLS: Final[dict[str, tuple[str, ...]]] = {
-    "etf_bars_nav_daily": _ETF_COMPOSITE_DATE_COLS,
-    "idx_bars_daily": ("market",),
+    "etf_nav_daily": ("share_available_date",),
 }
 
 

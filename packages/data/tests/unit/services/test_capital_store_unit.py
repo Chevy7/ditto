@@ -48,7 +48,7 @@ def test_capital_store_margin_and_pledge_sorted_newest_first(tmp_path: Path) -> 
         {
             "instrument_id": [1] * len(margin_days),
             "trade_date": margin_days,
-            "ticker": ["000001.SZ"] * len(margin_days),
+            "available_date": [d + timedelta(days=1) for d in margin_days],
             "margin_buy_balance": [1e8 + float(i) for i in range(len(margin_days))],
             "short_sell_balance": [None] * len(margin_days),
             "margin_buy_amount": [None] * len(margin_days),
@@ -65,7 +65,7 @@ def test_capital_store_margin_and_pledge_sorted_newest_first(tmp_path: Path) -> 
         {
             "instrument_id": [1] * len(pledge_days),
             "trade_date": pledge_days,
-            "ticker": ["000001.SZ"] * len(pledge_days),
+            "available_date": [d + timedelta(days=1) for d in pledge_days],
             "pledge_ratio": [0.050, 0.065, 0.082],
             "total_shares": [1000.0] * len(pledge_days),
         },

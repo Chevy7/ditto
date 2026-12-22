@@ -1104,9 +1104,20 @@ def resolve_implemented_dividends(
     seen_keys: set[tuple[str, date]] = set()
 
     grouped = _group_implemented_rows(frame)
+    id_to_ticker: dict[int, str] = {}
+    if reference_store is not None and grouped:
+        missing_ids = [
+            iid
+            for (iid, _ex_d), rows in grouped.items()
+            if not str(rows[-1].get("ticker") or "").strip()
+        ]
+        if missing_ids:
+            id_to_ticker = reference_store.get_ts_codes_by_ids(sorted(set(missing_ids)))
     for iid, ex_d in sorted(grouped):
         rows = grouped[(iid, ex_d)]
-        ticker = str(rows[-1].get("ticker") or "").strip().upper()
+        ticker = (
+            str(rows[-1].get("ticker") or id_to_ticker.get(iid) or "").strip().upper()
+        )
         seen_keys.add((ticker, ex_d))
         ruling = active_rulings.get((ticker, ex_d))
         row_out, conflict = (

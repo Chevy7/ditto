@@ -39,7 +39,7 @@ from ditto_features.panel.tradable_mask import (
     apply_tradable_mask,
 )
 from ditto_kernel.query_clock import QueryClock
-from ditto_kernel.reference import InstrumentMasterRow
+from ditto_kernel.reference import InstrumentMasterRow, TaxonomySectorRow
 from ditto_portfolio.account_ledger import AccountEventType
 from ditto_strategy.specs.models import UniverseMaskBlock
 
@@ -99,16 +99,32 @@ def test_panel_audit_delay_raw_close_face_value_and_sw_l1_pit(
         ]
     )
 
+    ref_store.upsert_taxonomy_sectors(
+        [
+            TaxonomySectorRow(
+                taxonomy="sw_pit",
+                sector_code="801780.SI",
+                sector_name="银行",
+                level=1,
+            ),
+            TaxonomySectorRow(
+                taxonomy="sw_pit",
+                sector_code="801120.SI",
+                sector_name="食品饮料",
+                level=1,
+            ),
+        ]
+    )
+
     # Stock 1: raw_close=10.0, adj_factor=1.0 -> eq.close=10.0; non-standard audit
     # + delayed disclosure.
     # Stock 2: raw_close=1.50, adj_factor=20.0 -> eq.close=30.0 (high adjusted!)
     # but face-value delisting mask MUST inspect eq.raw_close (< 2.0)!
     writer.write_partition(
-        "eq_bars_daily",
+        "eq_bar_daily",
         pl.DataFrame(
             {
                 "instrument_id": [1, 2],
-                "ticker": ["000001.SZ", "600519.SH"],
                 "trade_date": [d1, d1],
                 "open": [10.0, 1.50],
                 "high": [10.5, 1.55],
@@ -121,14 +137,8 @@ def test_panel_audit_delay_raw_close_face_value_and_sw_l1_pit(
                 "adj_status": ["OK", "OK"],
                 "up_limit": [11.0, 1.65],
                 "down_limit": [9.0, 1.35],
-                "is_st": [False, False],
                 "is_suspended": [False, False],
-                "is_limit_up": [False, False],
-                "is_limit_down": [False, False],
-                "is_one_word_limit": [False, False],
-                "board": ["main", "main"],
                 "limit_rule": ["main_10pct", "main_10pct"],
-                "source": ["tushare", "tushare"],
             }
         ),
         partition_key="2026",
@@ -138,7 +148,6 @@ def test_panel_audit_delay_raw_close_face_value_and_sw_l1_pit(
         pl.DataFrame(
             {
                 "instrument_id": [1, 2],
-                "ticker": ["000001.SZ", "600519.SH"],
                 "trade_date": [d1, d1],
                 "free_float_turnover_rate": [0.015, 0.015],
                 "volume_ratio": [1.0, 1.0],
@@ -159,11 +168,10 @@ def test_panel_audit_delay_raw_close_face_value_and_sw_l1_pit(
         partition_key="2026",
     )
     writer.write_partition(
-        "eq_chip_dist_daily",
+        "eq_chip_distribution_daily",
         pl.DataFrame(
             {
                 "instrument_id": [1, 2],
-                "ticker": ["000001.SZ", "600519.SH"],
                 "trade_date": [d1, d1],
                 "hist_low_price": [8.0, 1.0],
                 "hist_high_price": [12.0, 2.5],
@@ -178,18 +186,20 @@ def test_panel_audit_delay_raw_close_face_value_and_sw_l1_pit(
         ),
         partition_key="2026",
     )
-    # Industry member has SW_L1 (l1_name="银行") and SW_L3 (industry_name="股份制银行").
+    # Industry member has SW_L1 (l1_code -> 银行 / 食品饮料) and SW_L3.
     writer.write_partition(
-        "ref_industry_membership_intervals",
+        "ref_industry_intervals",
         pl.DataFrame(
             {
+                "taxonomy": ["sw_pit", "sw_pit"],
                 "instrument_id": [1, 2],
-                "ticker": ["000001.SZ", "600519.SH"],
-                "industry_code": ["801781.SI", "801121.SI"],
-                "industry_name": ["股份制银行", "白酒III"],
-                "l1_name": ["银行", "食品饮料"],
+                "l1_code": ["801780.SI", "801120.SI"],
+                "l2_code": ["801781.SI", "801121.SI"],
+                "l3_code": ["801782.SI", "801122.SI"],
+                "raw_effective_from": [date(2020, 1, 1), date(2020, 1, 1)],
                 "effective_from": [date(2020, 1, 1), date(2020, 1, 1)],
-                "effective_to": [None, None],
+                "effective_to": [date(9999, 12, 31), date(9999, 12, 31)],
+                "available_date": [date(2020, 1, 1), date(2020, 1, 1)],
             }
         ),
         partition_key="all",
@@ -200,7 +210,6 @@ def test_panel_audit_delay_raw_close_face_value_and_sw_l1_pit(
         pl.DataFrame(
             {
                 "instrument_id": [1, 2, 1, 2],
-                "ticker": ["000001.SZ", "600519.SH", "000001.SZ", "600519.SH"],
                 "event_type": ["audit", "audit", "disclosure", "audit"],
                 "period_end_date": [
                     date(2025, 12, 31),
@@ -214,6 +223,16 @@ def test_panel_audit_delay_raw_close_face_value_and_sw_l1_pit(
                     date(2026, 4, 16),
                     d2,  # Future sentinel: must NOT leak at POST_CLOSE(d1)!
                 ],
+                "available_date": [
+                    date(2026, 4, 16),
+                    date(2026, 4, 16),
+                    date(2026, 4, 17),
+                    date(2026, 4, 22),
+                ],
+                "event_key": ["a1", "a2", "d1", "a3"],
+                "event_stage": ["audit", "audit", "disclosure", "audit"],
+                "is_cancelled": [False, False, False, False],
+                "superseded_date": [date(9999, 12, 31)] * 4,
                 "update_flag": [0, 0, 0, 0],
                 "net_profit_yoy_min": [None, None, None, None],
                 "net_profit_yoy_max": [None, None, None, None],
@@ -304,7 +323,7 @@ def test_system_data_health_fred_staleness_and_silent_drift_radar(
 
     today = date.today()
     writer.write_partition(
-        "macro_us_indicators_pit",
+        "macro_us_indicator_vintages",
         pl.DataFrame(
             {
                 "indicator_code": [
@@ -322,8 +341,8 @@ def test_system_data_health_fred_staleness_and_silent_drift_radar(
                     today - timedelta(days=60),  # monthly stale (>48d)
                     today - timedelta(days=130),  # quarterly stale (>115d)
                 ],
+                "available_date": [today] * 5,
                 "realtime_start": [today - timedelta(days=1)] * 5,
-                "realtime_end": [date(9999, 12, 31)] * 5,
                 "value": [4.2, 4.3, 7000.0, 315.0, 2.5],
                 "is_pit_revised": [False, False, False, True, True],
                 "frequency": ["daily", "daily", "weekly", "monthly", "quarterly"],
@@ -336,7 +355,7 @@ def test_system_data_health_fred_staleness_and_silent_drift_radar(
     # Record a silent historical drift (>3d old rows modified) + a normal recent append.
     cat_store.commit_lake_write(
         LakeCommitRecord(
-            dataset_key="eq_bars_daily",
+            dataset_key="eq_bar_daily",
             partition_key="2025",
             wave="wave1",
             latest_business_date=today,
@@ -349,7 +368,7 @@ def test_system_data_health_fred_staleness_and_silent_drift_radar(
     )
     cat_store.commit_lake_write(
         LakeCommitRecord(
-            dataset_key="idx_bars_daily",
+            dataset_key="idx_bar_daily",
             partition_key="2026",
             wave="wave1",
             latest_business_date=today,
@@ -373,7 +392,7 @@ def test_system_data_health_fred_staleness_and_silent_drift_radar(
     assert stale_codes == {"US_SOFR", "US_FED_WALCL", "US_CPI_INDEX", "US_GDP_QOQ"}
     assert "US_10Y_YIELD" not in stale_codes
     assert len(view.silent_historical_drifts) == 1
-    assert view.silent_historical_drifts[0].dataset_key == "eq_bars_daily"
+    assert view.silent_historical_drifts[0].dataset_key == "eq_bar_daily"
     assert "global_macro" in view.affected_uses
     assert "historical_drift_audit" in view.affected_uses
 
@@ -421,12 +440,12 @@ def test_wave_scheduler_bounded_3_worker_dag_shared_context_and_hooks(
         return _run
 
     datasets = (
-        "idx_bars_daily",
+        "idx_bar_daily",
         "idx_valuation_daily",
         "fut_index_basis_daily",
-        "fin_statements_pit",
-        "fin_metrics_ttm",
-        "macro_cn_indicators_pit",
+        "fin_statement_vintages",
+        "fin_metric_vintages",
+        "macro_cn_indicator_vintages",
     )
     handlers = {ds: _make_handler(ds) for ds in datasets}
 
@@ -464,14 +483,14 @@ def test_wave_scheduler_bounded_3_worker_dag_shared_context_and_hooks(
     # ContextVar propagated to every worker thread!
     assert all(tok == "shared-wave-client-v1" for tok in seen_tokens.values())
     # Topological dependencies strictly respected.
-    assert completion_order.index("idx_bars_daily") < completion_order.index(
+    assert completion_order.index("idx_bar_daily") < completion_order.index(
         "idx_valuation_daily"
     )
-    assert completion_order.index("idx_bars_daily") < completion_order.index(
+    assert completion_order.index("idx_bar_daily") < completion_order.index(
         "fut_index_basis_daily"
     )
-    assert completion_order.index("fin_statements_pit") < completion_order.index(
-        "fin_metrics_ttm"
+    assert completion_order.index("fin_statement_vintages") < completion_order.index(
+        "fin_metric_vintages"
     )
 
     # Monthly calendar refresh & weekly dual-source audit hooks fire on waves.
@@ -555,13 +574,11 @@ def test_delayed_disclosure_causality_signed_direction_and_signal_gate(
         for iid, code in ((1, "000001.SZ"), (2, "600519.SH"), (3, "000002.SZ"))
     ]
     writer.write_partition(
-        "eq_bars_daily",
+        "eq_bar_daily",
         pl.DataFrame(
             {
                 "instrument_id": [r[0] for r in bar_rows],
                 "trade_date": [r[2] for r in bar_rows],
-                "ticker": [r[1] for r in bar_rows],
-                "board": ["main"] * len(bar_rows),
                 "open": [10.0] * len(bar_rows),
                 "high": [10.2] * len(bar_rows),
                 "low": [9.8] * len(bar_rows),
@@ -575,11 +592,6 @@ def test_delayed_disclosure_causality_signed_direction_and_signal_gate(
                 "down_limit": [9.0] * len(bar_rows),
                 "limit_rule": ["main_10pct"] * len(bar_rows),
                 "is_suspended": [False] * len(bar_rows),
-                "is_st": [False] * len(bar_rows),
-                "is_limit_up": [False] * len(bar_rows),
-                "is_limit_down": [False] * len(bar_rows),
-                "is_one_word_limit": [False] * len(bar_rows),
-                "source": ["tushare"] * len(bar_rows),
             }
         ),
         partition_key="2026",
@@ -594,7 +606,6 @@ def test_delayed_disclosure_causality_signed_direction_and_signal_gate(
         pl.DataFrame(
             {
                 "instrument_id": [1, 2, 3, 3],
-                "ticker": ["000001.SZ", "600519.SH", "000002.SZ", "000002.SZ"],
                 "event_type": ["disclosure"] * 4,
                 "period_end_date": [date(2025, 12, 31)] * 4,
                 "ann_date": [
@@ -603,6 +614,16 @@ def test_delayed_disclosure_causality_signed_direction_and_signal_gate(
                     date(2026, 1, 15),
                     date(2026, 4, 3),
                 ],
+                "available_date": [
+                    date(2026, 1, 16),
+                    date(2026, 1, 16),
+                    date(2026, 1, 16),
+                    date(2026, 4, 4),
+                ],
+                "event_key": ["e1", "e2", "e3", "e4"],
+                "event_stage": ["disclosure"] * 4,
+                "is_cancelled": [False] * 4,
+                "superseded_date": [date(9999, 12, 31)] * 4,
                 "update_flag": [0, 0, 0, 1],
                 "net_profit_yoy_min": [None, None, None, None],
                 "net_profit_yoy_max": [None, None, None, None],
@@ -702,43 +723,24 @@ def test_system_health_ignores_recent_t1_merge_and_surfaces_fred_read_error(
         {
             "instrument_id": [10, 10],
             "trade_date": [d_old, d_t1],
-            "ticker": ["510300.SH", "510300.SH"],
-            "etf_category": ["broad_equity", "broad_equity"],
-            "open": [4.0, 4.1],
-            "high": [4.1, 4.2],
-            "low": [3.9, 4.0],
-            "close": [4.0, 4.1],
-            "pre_close": [4.0, 4.0],
-            "volume": [1e6, 1e6],
-            "amount": [4e6, 4.1e6],
-            "adj_factor": [1.0, 1.0],
-            "adj_status": ["OK", "OK"],
+            "available_date": [d_old, d_t],
             "unit_nav": [4.0, None],
             "accum_nav": [4.5, 4.6],
-            "nav_as_of_date": [d_old, d_t1],
-            "nav_available_date": [d_old, d_t1],
-            "nav_premium_rate": [0.0, None],
-            "lagged_premium_rate": [None, None],
             "fund_shares": [5e8, 5e8],
-            "share_as_of_date": [d_old, d_t1],
-            "share_change_1d": [0.0, 0.0],
-            "est_net_flow_cny": [0.0, 0.0],
-            "settlement_cycle": [1, 1],
-            "price_limit_rate": [0.10, 0.10],
-            "source": ["tushare", "tushare"],
+            "share_available_date": [d_old, d_t],
         }
     )
-    writer.write_partition("etf_bars_nav_daily", base_df, partition_key="2026")
+    writer.write_partition("etf_nav_daily", base_df, partition_key="2026")
     # Routine T+1 Wave 4 merge updates ONLY d_t1's unit_nav (1 day old).
     t1_update = base_df.filter(pl.col("trade_date") == d_t1).with_columns(
         pl.lit(4.11).alias("unit_nav")
     )
     writer.write_partition(
-        "etf_bars_nav_daily", t1_update, partition_key="2026", merge_existing=True
+        "etf_nav_daily", t1_update, partition_key="2026", merge_existing=True
     )
 
-    # Write a corrupt Parquet for macro_us_indicators_pit to surface errors.
-    fred_path = bundle.lake_root / "macro" / "us_indicators_pit.parquet"
+    # Write a corrupt Parquet for macro_us_indicator_vintages to surface errors.
+    fred_path = bundle.lake_root / "macro" / "us_indicator_vintages.parquet"
     fred_path.parent.mkdir(parents=True, exist_ok=True)
     fred_path.write_bytes(b"NOT_A_PARQUET_FILE")
 
@@ -753,7 +755,7 @@ def test_system_health_ignores_recent_t1_merge_and_surfaces_fred_read_error(
         lake_reader=reader,
     )
     # Routine drift row on d_t1 has business_date_min == d_t1 (NOT d_old).
-    drifts = cat_store.list_drift_logs(dataset_key="etf_bars_nav_daily", limit=10)
+    drifts = cat_store.list_drift_logs(dataset_key="etf_nav_daily", limit=10)
     mod_drift = next(r for r in drifts if r.rows_modified > 0)
     assert mod_drift.business_date_min == d_t1
     assert mod_drift.business_date_max == d_t1

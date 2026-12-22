@@ -112,7 +112,7 @@ class TestMarketDataPipeline:
         assert receipt.rows_added > 0, (
             f"存储阶段: 应成功写入数据, 实际写入 {receipt.rows_added}"
         )
-        stored_count = pipeline_lake.reader.read_dataset("eq_bars_daily").height
+        stored_count = pipeline_lake.reader.read_dataset("eq_bar_daily").height
         assert stored_count == receipt.row_count
 
         # === 阶段 3: Query (MarketService + QueryClock) ===

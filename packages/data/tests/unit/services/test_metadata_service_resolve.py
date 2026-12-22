@@ -173,18 +173,41 @@ def test_find_industries_reads_canonical_ref_industry_member_columns(
         cache=LakeHotCache(reader=reader, catalog_store=catalog_store),
         reference_store=ref_store,
     )
+    from ditto_kernel.reference import TaxonomySectorRow
+
+    ref_store.upsert_taxonomy_sectors(
+        [
+            TaxonomySectorRow(
+                taxonomy="sw_pit",
+                sector_code="801780.SI",
+                level=1,
+                sector_name="银行",
+                parent_code=None,
+            ),
+            TaxonomySectorRow(
+                taxonomy="sw_pit",
+                sector_code="801120.SI",
+                level=1,
+                sector_name="食品饮料",
+                parent_code=None,
+            ),
+        ]
+    )
     writer.write_partition(
-        "ref_industry_membership_intervals",
+        "ref_industry_intervals",
         pl.DataFrame(
             {
+                "taxonomy": ["sw_pit"] * 3,
                 "instrument_id": [1, 2, 3],
-                "ticker": ["000001.SZ", "600036.SH", "600519.SH"],
-                "industry_code": ["801780.SI", "801780.SI", "801120.SI"],
-                "industry_name": ["银行", "银行", "食品饮料"],
+                "l1_code": ["801780.SI", "801780.SI", "801120.SI"],
+                "l2_code": [None, None, None],
+                "l3_code": [None, None, None],
                 "effective_from": [date(2020, 1, 1)] * 3,
-                "effective_to": [None, None, None],
+                "effective_to": [date(9999, 12, 31)] * 3,
+                "raw_effective_from": [date(2020, 1, 1)] * 3,
+                "available_date": [date(2020, 1, 1)] * 3,
             },
-            schema_overrides={"effective_to": pl.Date},
+            schema_overrides={"l2_code": pl.String, "l3_code": pl.String},
         ),
         partition_key="all",
     )

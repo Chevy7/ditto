@@ -129,7 +129,7 @@ def test_portfolio_service_simulate_joint_cash_with_gc001_and_futures_hedge() ->
     lake_query = MagicMock()
     lake_query.query.side_effect = lambda dataset_key, **_: (
         eq_df
-        if dataset_key == "eq_bars_daily"
+        if dataset_key == "eq_bar_daily"
         else (fut_df if dataset_key == "fut_index_basis_daily" else pl.DataFrame())
     )
 
@@ -313,7 +313,7 @@ def test_joint_cash_service_uses_intended_trade_date_and_split_adjusted_prices()
     lake_query = MagicMock()
 
     def _query(dataset_key: str, **_kwargs: Any) -> pl.DataFrame:
-        if dataset_key == "eq_bars_daily":
+        if dataset_key == "eq_bar_daily":
             return pl.DataFrame(
                 {
                     "trade_date": [
@@ -363,7 +363,7 @@ def test_wave2_trailing_stop_fails_closed_on_missing_adj_factor() -> None:
     lake_query = MagicMock()
 
     def _query(dataset_key: str, **_kwargs: Any) -> pl.DataFrame:
-        if dataset_key == "eq_bars_daily":
+        if dataset_key == "eq_bar_daily":
             return pl.DataFrame(
                 {
                     "instrument_id": [101, 101, 102],
@@ -458,9 +458,8 @@ def test_wave_scheduler_run_date_range_skips_closed_weekends_cleanly(
         return WaveTaskPayload(
             frame=pl.DataFrame(
                 {
-                    "index_code": ["000300.SH"],
+                    "instrument_id": [300001],
                     "trade_date": [target_date],
-                    "market": ["CN"],
                     "open": [3500.0],
                     "high": [3520.0],
                     "low": [3490.0],
@@ -479,10 +478,10 @@ def test_wave_scheduler_run_date_range_skips_closed_weekends_cleanly(
         reference_store=ref_store,
         catalog_store=cat_store,
         lake_writer=writer,
-        task_handlers={"idx_bars_daily": _fetch_index_daily},
+        task_handlers={"idx_bar_daily": _fetch_index_daily},
     )
     outcome = scheduler.run_date_range(
-        "idx_bars_daily",
+        "idx_bar_daily",
         start_date=date(2026, 6, 5),
         end_date=date(2026, 6, 8),
     )

@@ -65,13 +65,14 @@ CORE_INDEX_DEFINITIONS: Final[tuple[tuple[str, str], ...]] = (
 )
 
 _DEFAULT_CLOCK_DATASETS: Final[tuple[str, ...]] = (
-    "eq_bars_daily",
-    "etf_bars_nav_daily",
-    "idx_bars_daily",
+    "eq_bar_daily",
+    "etf_bar_daily",
+    "idx_bar_daily",
 )
 _CSI300_CODE: Final[str] = "000300.SH"
 _LARGE_MOVE_THRESHOLD: Final[float] = 0.05
-_LIMIT_PRICE_EPS: Final[float] = 1e-6
+_LIMIT_PRICE_EPS: Final[float] = 1e-4
+_ETF_LIMIT_PRICE_EPS: Final[float] = 5e-4
 _WATCHLIST_MINEFIELD_DAYS: Final[int] = 30
 _PRICE_CARRY_FORWARD_LOOKBACK_DAYS: Final[int] = 90
 _ACTIVE_SIGNAL_MODES: Final[frozenset[str]] = frozenset(
@@ -273,31 +274,31 @@ def _empty_macro_pulse() -> MacroSentimentPulseView:
 def _count_equity_limits_fallback(day_df: pl.DataFrame) -> tuple[int, int]:
     up_cnt = 0
     down_cnt = 0
-    for row in day_df.select(
-        [
-            "close",
-            "up_limit",
-            "down_limit",
-            "is_suspended",
-            "is_limit_up",
-            "is_limit_down",
-        ]
-    ).iter_rows():
-        close_val = safe_float(row[0])
-        up_lim = safe_float(row[1])
-        down_lim = safe_float(row[2])
-        is_susp = bool(row[3]) if row[3] is not None else False
+    cols = [
+        c
+        for c in ("close", "up_limit", "down_limit", "is_suspended")
+        if c in day_df.columns
+    ]
+    if "close" not in cols:
+        return 0, 0
+    for row in day_df.select(cols).iter_rows(named=True):
+        close_val = safe_float(row.get("close"))
+        up_lim = safe_float(row.get("up_limit"))
+        down_lim = safe_float(row.get("down_limit"))
+        is_susp = (
+            bool(row.get("is_suspended"))
+            if row.get("is_suspended") is not None
+            else False
+        )
         if is_susp:
             continue
-        flag_up = bool(row[4]) if row[4] is not None else False
-        flag_down = bool(row[5]) if row[5] is not None else False
-        hit_up = flag_up or (
+        hit_up = (
             close_val is not None
             and up_lim is not None
             and up_lim > 0.0
             and close_val >= up_lim - _LIMIT_PRICE_EPS
         )
-        hit_down = flag_down or (
+        hit_down = (
             close_val is not None
             and down_lim is not None
             and down_lim > 0.0
@@ -422,7 +423,7 @@ class TodaySummaryQueryService:
         )
 
     def _build_market_breadth(self, clock: QueryClock) -> MarketBreadthView:
-        eq_df = query_recent_with_fallback(self._lake, "eq_bars_daily", clock=clock)
+        eq_df = query_recent_with_fallback(self._lake, "eq_bar_daily", clock=clock)
         latest_trade_date = latest_visible_date(eq_df, "trade_date")
 
         up_cnt = 0
@@ -485,25 +486,32 @@ class TodaySummaryQueryService:
         )
 
     def _build_core_indices(self, clock: QueryClock) -> tuple[CoreIndexQuoteView, ...]:
-        idx_df = query_recent_with_fallback(self._lake, "idx_bars_daily", clock=clock)
+        code_to_iid: dict[str, int] = {}
+        for code, _ in CORE_INDEX_DEFINITIONS:
+            iid = self._reference_store.resolve_instrument_id(code)
+            if iid is not None:
+                code_to_iid[code] = int(iid)
+        if not code_to_iid:
+            return ()
+        idx_df = query_recent_with_fallback(
+            self._lake,
+            "idx_bar_daily",
+            clock=clock,
+            instrument_ids=list(code_to_iid.values()),
+        )
         if idx_df.is_empty():
             return ()
-
-        target_codes = [code for code, _ in CORE_INDEX_DEFINITIONS]
-        filtered = idx_df.filter(pl.col("index_code").is_in(target_codes))
-        if filtered.is_empty():
-            return ()
-
-        latest_by_code = filtered.sort(["index_code", "trade_date"]).unique(
-            subset=["index_code"], keep="last"
+        latest_by_iid = idx_df.sort(["instrument_id", "trade_date"]).unique(
+            subset=["instrument_id"], keep="last"
         )
-        row_map: dict[str, dict[str, object]] = {
-            str(r["index_code"]): r for r in latest_by_code.to_dicts()
+        row_by_iid: dict[int, dict[str, object]] = {
+            int(r["instrument_id"]): r for r in latest_by_iid.to_dicts()
         }
 
         quotes: list[CoreIndexQuoteView] = []
         for code, label in CORE_INDEX_DEFINITIONS:
-            row = row_map.get(code)
+            iid = code_to_iid.get(code)
+            row = row_by_iid.get(iid) if iid is not None else None
             if row is None:
                 continue
             td_raw = row.get("trade_date")
@@ -618,7 +626,7 @@ class TodaySummaryQueryService:
         recent_start = shift_date_clamped(min_d, -_PRICE_CARRY_FORWARD_LOOKBACK_DAYS)
         closes_by_id: dict[int, dict[date, float]] = {}
 
-        for dataset_key in ("eq_bars_daily", "etf_bars_nav_daily"):
+        for dataset_key in ("eq_bar_daily", "etf_bar_daily"):
             self._ingest_close_frame(
                 self._lake.query(
                     dataset_key,
@@ -637,7 +645,7 @@ class TodaySummaryQueryService:
             if not any(td <= min_d for td in closes_by_id.get(iid, ()))
         ]
         if missing_for_min:
-            for dataset_key in ("eq_bars_daily", "etf_bars_nav_daily"):
+            for dataset_key in ("eq_bar_daily", "etf_bar_daily"):
                 self._ingest_close_frame(
                     self._lake.query(
                         dataset_key,
@@ -761,39 +769,76 @@ class TodaySummaryQueryService:
             contributions=contrib_views,
         )
 
+    def _latest_rate_point(
+        self,
+        dataset_key: str,
+        codes: Sequence[str],
+        *,
+        clock: QueryClock,
+    ) -> tuple[date | None, float | None]:
+        for code in codes:
+            iid = self._reference_store.resolve_instrument_id(code)
+            if iid is None:
+                continue
+            df = self._lake.query(dataset_key, clock=clock, instrument_ids=[iid])
+            if df.is_empty() or "yield_rate" not in df.columns:
+                continue
+            valid = df.filter(pl.col("yield_rate").is_not_null()).sort("trade_date")
+            if valid.is_empty():
+                continue
+            last_row = valid.row(-1, named=True)
+            val = safe_float(last_row.get("yield_rate"))
+            td = last_row.get("trade_date")
+            if val is not None:
+                return (
+                    td if isinstance(td, date) else None,
+                    normalize_yield_decimal(val),
+                )
+        return None, None
+
     def _build_macro_pulse(
         self,
         clock: QueryClock,
         *,
         breadth: MarketBreadthView,
     ) -> MacroSentimentPulseView:
-        cn_df = self._lake.query("macro_cn_indicators_pit", clock=clock)
-        cn_10y: float | None = None
-        cn_10y_date: date | None = None
-        if not cn_df.is_empty():
-            cn_rows = cn_df.filter(
-                (pl.col("indicator_code") == "CN_BOND_YIELD_10Y")
-                & pl.col("value").is_not_null()
-            ).sort("obs_date")
-            if not cn_rows.is_empty():
-                last_cn = cn_rows.row(-1, named=True)
-                raw_cn = safe_float(last_cn["value"])
-                if raw_cn is not None:
-                    cn_10y = normalize_yield_decimal(raw_cn)
-                obs_cn = last_cn["obs_date"]
-                cn_10y_date = obs_cn if isinstance(obs_cn, date) else None
+        cn_10y_date, cn_10y = self._latest_rate_point(
+            "rate_cn_yield_daily",
+            ("CN10Y", "CN_BOND_YIELD_10Y"),
+            clock=clock,
+        )
+        if cn_10y is None:
+            cn_df = self._lake.query("macro_cn_indicator_vintages", clock=clock)
+            if not cn_df.is_empty():
+                cn_rows = cn_df.filter(
+                    (pl.col("indicator_code") == "CN_BOND_YIELD_10Y")
+                    & pl.col("value").is_not_null()
+                ).sort("obs_date")
+                if not cn_rows.is_empty():
+                    last_cn = cn_rows.row(-1, named=True)
+                    raw_cn = safe_float(last_cn["value"])
+                    if raw_cn is not None:
+                        cn_10y = normalize_yield_decimal(raw_cn)
+                    obs_cn = last_cn["obs_date"]
+                    cn_10y_date = obs_cn if isinstance(obs_cn, date) else None
 
-        fred_df = self._lake.query("macro_us_indicators_pit", clock=clock)
-        us_10y_date, us_10y_raw, us_10y_unit = _latest_fred_point(
-            fred_df,
-            series_id="DGS10",
-            indicator_codes=("US_BOND_YIELD_10Y",),
+        us_10y_date, us_10y = self._latest_rate_point(
+            "rate_us_yield_daily",
+            ("US10Y", "DGS10", "US_BOND_YIELD_10Y"),
+            clock=clock,
         )
-        us_10y = (
-            normalize_yield_decimal(us_10y_raw, us_10y_unit)
-            if us_10y_raw is not None
-            else None
-        )
+        fred_df = self._lake.query("macro_us_indicator_vintages", clock=clock)
+        if us_10y is None:
+            us_10y_date, us_10y_raw, us_10y_unit = _latest_fred_point(
+                fred_df,
+                series_id="DGS10",
+                indicator_codes=("US_BOND_YIELD_10Y",),
+            )
+            us_10y = (
+                normalize_yield_decimal(us_10y_raw, us_10y_unit)
+                if us_10y_raw is not None
+                else None
+            )
         spread = (
             (cn_10y - us_10y) if (cn_10y is not None and us_10y is not None) else None
         )
@@ -823,14 +868,19 @@ class TodaySummaryQueryService:
             liq_dates = [d for d in (walcl_d, tga_d, rrp_d) if d is not None]
             fed_liq_date = max(liq_dates) if liq_dates else None
 
-        val_df = self._lake.query("idx_valuation_daily", clock=clock)
+        csi300_iid = self._reference_store.resolve_instrument_id(_CSI300_CODE)
+        val_df = (
+            self._lake.query(
+                "idx_valuation_daily", clock=clock, instrument_ids=[csi300_iid]
+            )
+            if csi300_iid is not None
+            else pl.DataFrame()
+        )
         csi300_pe: float | None = None
         csi300_val_date: date | None = None
         if not val_df.is_empty():
             v_rows = val_df.filter(
-                (pl.col("index_code") == _CSI300_CODE)
-                & pl.col("pe_ttm").is_not_null()
-                & (pl.col("pe_ttm") > 0.0)
+                pl.col("pe_ttm").is_not_null() & (pl.col("pe_ttm") > 0.0)
             ).sort("trade_date")
             if not v_rows.is_empty():
                 last_v = v_rows.row(-1, named=True)
@@ -1040,7 +1090,7 @@ class TodaySummaryQueryService:
             )
         }
         latest_bars: dict[int, dict[str, object]] = {}
-        for dataset_key in ("eq_bars_daily", "etf_bars_nav_daily"):
+        for dataset_key in ("eq_bar_daily", "etf_bar_daily"):
             df = query_recent_with_fallback(
                 self._lake,
                 dataset_key,
@@ -1133,8 +1183,23 @@ class TodaySummaryQueryService:
             str(bar["adj_status"]) if bar.get("adj_status") is not None else None
         )
         is_susp = bool(bar.get("is_suspended"))
-        is_lim_up = bool(bar.get("is_limit_up"))
-        is_lim_down = bool(bar.get("is_limit_down"))
+        up_lim = safe_float(bar.get("up_limit"))
+        down_lim = safe_float(bar.get("down_limit"))
+        lim_eps = _ETF_LIMIT_PRICE_EPS if asset_class == "etf" else _LIMIT_PRICE_EPS
+        is_lim_up = bool(
+            not is_susp
+            and close_v is not None
+            and up_lim is not None
+            and up_lim > 0.0
+            and close_v >= up_lim - lim_eps
+        )
+        is_lim_down = bool(
+            not is_susp
+            and close_v is not None
+            and down_lim is not None
+            and down_lim > 0.0
+            and close_v <= down_lim + lim_eps
+        )
 
         pct_v: float | None = None
         if not is_susp and close_v is not None and pre_v is not None and pre_v > 0.0:

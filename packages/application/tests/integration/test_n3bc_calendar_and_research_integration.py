@@ -153,12 +153,19 @@ def _seed_workspace(tmp_path: Path):
         pl.DataFrame(
             {
                 "instrument_id": [603501, 688981, 688981],
-                "ticker": ["603501.SH", "688981.SH", "688981.SH"],
                 "ann_date": [
                     date(2026, 12, 14),
                     date(2026, 12, 14),
                     date(2026, 12, 18),
                 ],
+                "available_date": [
+                    date(2026, 12, 15),
+                    date(2026, 12, 15),
+                    date(2026, 12, 21),
+                ],
+                "event_key": ["cd-1", "cd-2", "cd-3"],
+                "is_cancelled": [False, False, False],
+                "superseded_date": [date(9999, 12, 31)] * 3,
                 "imp_ann_date": [
                     date(2026, 12, 14),
                     date(2026, 12, 14),
@@ -179,7 +186,7 @@ def _seed_workspace(tmp_path: Path):
                     0.50,
                     1.25,
                     99.99,
-                ],  # 3rd row is future sentinel (ann=12-18)!
+                ],  # 3rd row is future sentinel (ann=12-18, avail=12-21)!
                 "stock_div_per_share": [0.0, 0.0, 0.0],
                 "stage": ["实施", "实施", "实施"],
             }
@@ -192,8 +199,11 @@ def _seed_workspace(tmp_path: Path):
         pl.DataFrame(
             {
                 "instrument_id": [688981],
-                "ticker": ["688981.SH"],
                 "ann_date": [date(2026, 12, 14)],
+                "available_date": [date(2026, 12, 15)],
+                "event_key": ["cu-1"],
+                "is_cancelled": [False],
+                "superseded_date": [date(9999, 12, 31)],
                 "unlock_date": [date(2026, 12, 21)],
                 "unlock_shares": [10_000_000.0],
                 "unlock_share_ratio": [0.045],
@@ -1206,9 +1216,7 @@ def test_blind_replay_supports_etf_daily_and_prefers_5m_intraday_bars(
         etf_df = pl.DataFrame(
             {
                 "instrument_id": [510300] * n_etf,
-                "ticker": ["510300.SH"] * n_etf,
                 "trade_date": etf_days,
-                "etf_category": ["broad_index"] * n_etf,
                 "open": [4.0 + i * 0.05 for i in range(n_etf)],
                 "high": [4.1 + i * 0.05 for i in range(n_etf)],
                 "low": [3.95 + i * 0.05 for i in range(n_etf)],
@@ -1218,23 +1226,17 @@ def test_blind_replay_supports_etf_daily_and_prefers_5m_intraday_bars(
                 "amount": [405_000.0] * n_etf,
                 "adj_factor": [1.0] * n_etf,
                 "adj_status": ["OK"] * n_etf,
-                "unit_nav": [4.05 + i * 0.05 for i in range(n_etf)],
-                "accum_nav": [4.05 + i * 0.05 for i in range(n_etf)],
-                "nav_as_of_date": etf_days,
-                "nav_available_date": etf_days,
-                "nav_premium_rate": [0.0] * n_etf,
-                "lagged_premium_rate": [0.0] * n_etf,
-                "fund_shares": [1_000_000.0] * n_etf,
-                "share_as_of_date": etf_days,
-                "share_change_1d": [0.0] * n_etf,
-                "est_net_flow_cny": [0.0] * n_etf,
-                "settlement_cycle": [1] * n_etf,
-                "price_limit_rate": [0.10] * n_etf,
-                "source": ["test"] * n_etf,
+                "up_limit": [
+                    round((4.0 + max(i - 1, 0) * 0.05) * 1.1, 3) for i in range(n_etf)
+                ],
+                "down_limit": [
+                    round((4.0 + max(i - 1, 0) * 0.05) * 0.9, 3) for i in range(n_etf)
+                ],
+                "limit_rule": ["etf_10pct"] * n_etf,
             }
         )
         writer.write_partition(
-            "etf_bars_nav_daily",
+            "etf_bar_daily",
             etf_df,
             partition_key="2026",
             source="test",

@@ -341,7 +341,7 @@ def deduplicate_financial_disclosures(
     raw_df: pl.DataFrame,
     *,
     catalog_store: LakeCatalogStore | None = None,
-    dataset_key: str = "fin_statements_pit",
+    dataset_key: str = "fin_statement_vintages",
     include_statement_type: bool = True,
     include_report_type: bool = False,
     numeric_columns: tuple[str, ...] | None = None,
@@ -626,7 +626,7 @@ def _build_fina_lookup(
     dedup = deduplicate_financial_disclosures(
         normalized_fina,
         catalog_store=catalog_store,
-        dataset_key="fin_metrics_ttm",
+        dataset_key="fin_metric_vintages",
         include_statement_type=False,
         numeric_columns=FINA_INDICATOR_CORE_COLUMNS,
     )
@@ -864,14 +864,13 @@ def _build_single_ttm_row(
     avail_d: date,
     as_of_state: dict[date, dict[str, float | None]],
 ) -> dict[str, object]:
-    end_d, ticker, f_ann, ann, _vals = item
+    end_d, _ticker, f_ann, ann, _vals = item
     cur = as_of_state.get(end_d, {})
     flows = _extract_quarter_and_ttm_flows(end_d, as_of_state)
     yoy = _extract_yoy_metrics(end_d, flows, cur, as_of_state)
 
     total_assets = cur.get("total_assets")
     total_liabilities = cur.get("total_liabilities")
-    parent_equity = cur.get("parent_equity")
     rev_ttm = flows["revenue_ttm"]
     np_ttm = flows["net_profit_ttm"]
 
@@ -912,16 +911,12 @@ def _build_single_ttm_row(
 
     return {
         "instrument_id": iid,
-        "ticker": ticker,
         "period_end_date": end_d,
         "first_ann_date": f_ann or eff_ann,
         "ann_date": ann or eff_ann,
         "available_date": avail_d,
         **flows,
         **yoy,
-        "total_assets": total_assets,
-        "total_liabilities": total_liabilities,
-        "parent_equity": parent_equity,
         "roe_ttm": roe_ttm_val,
         "roa_ttm": roa_ttm_val,
         "gross_margin": cur.get("grossprofit_margin"),
@@ -1087,7 +1082,7 @@ def build_financial_ttm(
     """
     if raw_statements.is_empty():
         return FinancialTTMBuildResult(
-            frame=empty_lake_frame("fin_metrics_ttm"),
+            frame=empty_lake_frame("fin_metric_vintages"),
             erased_field_count=0,
             erased_fields_by_column={},
             dropped_null_date_rows=0,
@@ -1097,7 +1092,7 @@ def build_financial_ttm(
     per_stmt = deduplicate_financial_disclosures(
         raw_statements,
         catalog_store=catalog_store,
-        dataset_key="fin_statements_pit",
+        dataset_key="fin_statement_vintages",
         include_statement_type=True,
     )
     # Merge income/balance/cashflow rows sharing (iid, period_end_date, eff_ann_date)
@@ -1152,14 +1147,24 @@ def build_financial_ttm(
 
     if not all_rows:
         return FinancialTTMBuildResult(
-            frame=empty_lake_frame("fin_metrics_ttm"),
+            frame=empty_lake_frame("fin_metric_vintages"),
             erased_field_count=total_erased,
             erased_fields_by_column=erased_cols,
             dropped_null_date_rows=total_dropped,
         )
 
-    raw_out = pl.DataFrame(all_rows)
-    aligned = validate_and_align_frame("fin_metrics_ttm", raw_out)
+    # Collapse multiple non-trading-day disclosures (e.g. Friday + Saturday)
+    # mapping onto the same Monday available_date, keeping the latest row.
+    deduped_by_pk: dict[tuple[object, object, object], dict[str, object]] = {}
+    for row_rec in all_rows:
+        pk_key = (
+            row_rec["instrument_id"],
+            row_rec["period_end_date"],
+            row_rec["available_date"],
+        )
+        deduped_by_pk[pk_key] = row_rec
+    raw_out = pl.DataFrame(list(deduped_by_pk.values()))
+    aligned = validate_and_align_frame("fin_metric_vintages", raw_out)
     return FinancialTTMBuildResult(
         frame=aligned,
         erased_field_count=total_erased,

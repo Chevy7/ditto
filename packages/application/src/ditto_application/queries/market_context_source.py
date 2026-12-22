@@ -131,19 +131,7 @@ def _global_index_display_metrics(
         frame.columns
     ):
         return ()
-    global_rows = (
-        frame.filter(
-            ~pl.col("market")
-            .cast(pl.String)
-            .str.to_uppercase()
-            .is_in(list(_CN_INDEX_MARKETS))
-        )
-        if "market" in frame.columns
-        else frame.head(0)
-    )
-    if global_rows.is_empty():
-        return ()
-    latest = global_rows.sort("trade_date").group_by("index_code").last()
+    latest = frame.sort("trade_date").group_by("index_code").last()
     metrics: list[MarketContextMetric] = []
     for row in latest.iter_rows(named=True):
         close = row.get("close")
@@ -208,6 +196,19 @@ class PublishedMarketContextSource:
     def __init__(self, lake_market: LakeMarketReader) -> None:
         self._lake_market = lake_market
 
+    def _attach_index_code(self, frame: pl.DataFrame) -> pl.DataFrame:
+        if frame.is_empty() or "index_code" in frame.columns:
+            return frame
+        if "instrument_id" not in frame.columns:
+            return frame
+        iids = frame.get_column("instrument_id").drop_nulls().unique().to_list()
+        code_map = self._lake_market.reference_store.get_ts_codes_by_ids(iids)
+        return frame.with_columns(
+            pl.col("instrument_id")
+            .replace_strict(code_map, default=None, return_dtype=pl.String)
+            .alias("index_code")
+        )
+
     def load(self, context: PITQueryContext) -> MarketContextFacts:
         """Load PIT-visible market & macro facts bounded by ``QueryClock``."""
         try:
@@ -220,19 +221,29 @@ class PublishedMarketContextSource:
                 end=day,
                 adj=AdjType.NONE,
             )
-            index_df = self._lake_market.query_dataset(
-                "idx_bars_daily",
-                clock=clock,
-                start=shift_date_clamped(day, -60),
-                end=day,
+            index_df = self._attach_index_code(
+                self._lake_market.query_dataset(
+                    "idx_bar_daily",
+                    clock=clock,
+                    start=shift_date_clamped(day, -60),
+                    end=day,
+                )
+            )
+            global_index_df = self._attach_index_code(
+                self._lake_market.query_dataset(
+                    "idx_global_bar_daily",
+                    clock=clock,
+                    start=shift_date_clamped(day, -60),
+                    end=day,
+                )
             )
             cn_macro_df = self._lake_market.query_dataset(
-                "macro_cn_indicators_pit",
+                "macro_cn_indicator_vintages",
                 clock=clock,
                 end=day,
             )
             fred_df = self._lake_market.query_dataset(
-                "macro_us_indicators_pit",
+                "macro_us_indicator_vintages",
                 clock=clock,
                 end=day,
             )
@@ -241,9 +252,10 @@ class PublishedMarketContextSource:
                 f"market context lake query failed closed: {exc}"
             ) from exc
 
-        equity_ref = self._lake_market.version_id("eq_bars_daily")
-        index_ref = self._lake_market.version_id("idx_bars_daily")
-        fred_ref = self._lake_market.version_id("macro_us_indicators_pit")
+        equity_ref = self._lake_market.version_id("eq_bar_daily")
+        index_ref = self._lake_market.version_id("idx_bar_daily")
+        global_index_ref = self._lake_market.version_id("idx_global_bar_daily")
+        fred_ref = self._lake_market.version_id("macro_us_indicator_vintages")
 
         breadth = _breadth(equity_df)
         advancing: int | None = None
@@ -312,7 +324,7 @@ class PublishedMarketContextSource:
 
         macro_trend = _cn_macro_trend(cn_macro_df)
         macro_surprise: float | None = None
-        metrics.extend(_global_index_display_metrics(index_df, index_ref))
+        metrics.extend(_global_index_display_metrics(global_index_df, global_index_ref))
         metrics.extend(_fred_display_metrics(fred_df, fred_ref))
 
         values: dict[str, object] = {

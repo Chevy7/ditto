@@ -156,7 +156,7 @@ def test_close_members_and_load_input_validation_errors(tmp_path: Path) -> None:
         catalog_service=catalog,
         artifact_root=tmp_path / "artifacts",
     )
-    eq_ver = fx.lake_market.version_id("eq_bars_daily")
+    eq_ver = fx.lake_market.version_id("eq_bar_daily")
 
     # Closed day (Saturday 2026-05-09) raises AppProcessError in close_members.
     with pytest.raises(AppProcessError, match="not an open session"):
@@ -205,9 +205,9 @@ def test_close_members_and_load_input_validation_errors(tmp_path: Path) -> None:
         provider._assert_version_usable("not-a-version")
 
     with pytest.raises(AppProcessError, match="watermark not found"):
-        provider._assert_version_usable("lake-v2:etf_bars_nav_daily:gen-1")
+        provider._assert_version_usable("lake-v2:etf_bar_daily:gen-1")
 
-    fail_lake_dataset(fx, "eq_bars_daily")
+    fail_lake_dataset(fx, "eq_bar_daily")
     with pytest.raises(AppProcessError, match="failed status"):
         provider._assert_version_usable(eq_ver)
 
@@ -246,9 +246,20 @@ def test_prefix_start_and_contract_loaders_etf_status_valuation_and_generic(
             {
                 "instrument_id": [100001],
                 "trade_date": [date(2026, 5, 4)],
-                "ticker": ["600001.SH"],
                 "close": [10.0],
+            }
+        ),
+    )
+    fx.writer.write_partition(
+        "ref_security_status_intervals",
+        pl.DataFrame(
+            {
+                "instrument_id": [100001],
                 "is_st": [True],
+                "raw_effective_from": [date(2026, 1, 1)],
+                "effective_from": [date(2026, 1, 1)],
+                "effective_to": [date(9999, 12, 31)],
+                "available_date": [date(2026, 1, 1)],
             }
         ),
     )
@@ -269,7 +280,7 @@ def test_prefix_start_and_contract_loaders_etf_status_valuation_and_generic(
     )
     assert (
         provider._resolve_prefix_start(
-            dataset_key="eq_bars_daily",
+            dataset_key="eq_bar_daily",
             clock=clock,
             scan_start=date(2026, 5, 6),
             end=date(2026, 5, 8),
@@ -284,7 +295,7 @@ def test_prefix_start_and_contract_loaders_etf_status_valuation_and_generic(
     )
     assert (
         provider._resolve_prefix_start(
-            dataset_key="eq_bars_daily",
+            dataset_key="eq_bar_daily",
             clock=clock,
             scan_start=date(2026, 5, 4),
             end=date(2026, 5, 8),
@@ -305,7 +316,7 @@ def test_prefix_start_and_contract_loaders_etf_status_valuation_and_generic(
         instrument_ids=[200001],
         adj=AdjType.QFQ,
     )
-    assert etf_ver == fx.lake_market.version_id("etf_bars_nav_daily")
+    assert etf_ver == fx.lake_market.version_id("etf_bar_daily")
     assert "pct_change" in etf_adj.columns
     assert "availability_time" in etf_adj.columns
 
@@ -385,7 +396,7 @@ def test_prefix_start_and_contract_loaders_etf_status_valuation_and_generic(
 
     # _load_lake_contract: generic fallback dataset (lines 400-408).
     generic_df, generic_ver = provider._load_lake_contract(
-        catalog_dataset_id="eq_bars_daily",
+        catalog_dataset_id="eq_bar_daily",
         clock=clock,
         start=date(2026, 5, 4),
         end=date(2026, 5, 5),
@@ -393,7 +404,7 @@ def test_prefix_start_and_contract_loaders_etf_status_valuation_and_generic(
         adj=AdjType.NONE,
     )
     assert generic_df.height == 1
-    assert generic_ver == fx.lake_market.version_id("eq_bars_daily")
+    assert generic_ver == fx.lake_market.version_id("eq_bar_daily")
 
 
 def test_load_derived_skips_mismatched_and_disjoint_runs_and_fails_on_missing_years(
@@ -411,7 +422,7 @@ def test_load_derived_skips_mismatched_and_disjoint_runs_and_fails_on_missing_ye
         provider._artifact_reader, "resolve_offline_version", lambda _: 1
     )
 
-    target_ver = "lake-v2:eq_bars_daily:gen-1"
+    target_ver = "lake-v2:eq_bar_daily:gen-1"
 
     def _run(run_id: str, start: str, end: str) -> DerivedRunRecord:
         return DerivedRunRecord(
@@ -441,7 +452,7 @@ def test_load_derived_skips_mismatched_and_disjoint_runs_and_fails_on_missing_ye
 
     manifests = {
         "r-wrong": {
-            "data_version_id": "lake-v2:eq_bars_daily:gen-99",
+            "data_version_id": "lake-v2:eq_bar_daily:gen-99",
             "manifest_hash": "h0",
         },
         "r-2024": {
@@ -586,7 +597,7 @@ def test_load_input_end_to_end_with_derived_membership_lookback_and_adj_factor(
         catalog_service=catalog,
         artifact_root=tmp_path / "artifacts",
     )
-    eq_ver = fx.lake_market.version_id("eq_bars_daily")
+    eq_ver = fx.lake_market.version_id("eq_bar_daily")
     up_run = DerivedRunRecord(
         run_id="r-up",
         derived_id="up_fac",

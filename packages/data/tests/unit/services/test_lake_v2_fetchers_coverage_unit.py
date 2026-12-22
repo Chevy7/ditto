@@ -31,7 +31,10 @@ from ditto_data.ingestion.fetchers.equities_smart import (
     fetch_eq_margin_daily_dates,
     fetch_smart_limit_list_dates,
 )
-from ditto_data.ingestion.fetchers.etfs import fetch_etf_daily_dates
+from ditto_data.ingestion.fetchers.etfs import (
+    fetch_etf_bar_daily_dates,
+    fetch_etf_nav_daily_dates,
+)
 from ditto_data.ingestion.fetchers.financials import (
     _normalize_fina_indicator_parts,
     fetch_equity_earnings_events_range,
@@ -294,15 +297,16 @@ class TestDailyAndEtfFetchers:
         d1 = date(2025, 5, 6)
         empty_client = _as_client(_DispatchTushareClient(lambda _a, _p: pl.DataFrame()))
 
-        assert fetch_etf_daily_dates(
-            client=empty_client, reference_store=store, trade_dates=()
-        ).is_empty()
-        assert fetch_etf_daily_dates(
-            client=empty_client, reference_store=empty_store, trade_dates=(d1,)
-        ).is_empty()
-        assert fetch_etf_daily_dates(
-            client=empty_client, reference_store=store, trade_dates=(d1,)
-        ).is_empty()
+        for fn in (fetch_etf_bar_daily_dates, fetch_etf_nav_daily_dates):
+            assert fn(
+                client=empty_client, reference_store=store, trade_dates=()
+            ).is_empty()
+            assert fn(
+                client=empty_client, reference_store=empty_store, trade_dates=(d1,)
+            ).is_empty()
+            assert fn(
+                client=empty_client, reference_store=store, trade_dates=(d1,)
+            ).is_empty()
 
         unknown_etf_client = _as_client(
             _DispatchTushareClient(
@@ -321,11 +325,25 @@ class TestDailyAndEtfFetchers:
                         }
                     )
                     if api == "fund_daily"
-                    else pl.DataFrame()
+                    else (
+                        pl.DataFrame(
+                            {
+                                "ts_code": ["599999.SH"],
+                                "nav_date": ["20250506"],
+                                "ann_date": ["20250506"],
+                                "unit_nav": [1.05],
+                            }
+                        )
+                        if api == "fund_nav"
+                        else pl.DataFrame()
+                    )
                 )
             )
         )
-        assert fetch_etf_daily_dates(
+        assert fetch_etf_bar_daily_dates(
+            client=unknown_etf_client, reference_store=store, trade_dates=(d1,)
+        ).is_empty()
+        assert fetch_etf_nav_daily_dates(
             client=unknown_etf_client, reference_store=store, trade_dates=(d1,)
         ).is_empty()
 
@@ -333,7 +351,10 @@ class TestDailyAndEtfFetchers:
 class TestIndexAndFuturesBasisFetchers:
     """Tests for index_daily, index_valuation, and index_futures_basis fetchers."""
 
-    def test_index_daily_and_valuation_empty_and_partial_hits(self) -> None:
+    def test_index_daily_and_valuation_empty_and_partial_hits(
+        self, tmp_path: Path
+    ) -> None:
+        store = _seed_store(tmp_path / "idx", with_instruments=False)
         d1 = date(2025, 5, 6)
         empty_client = _as_client(_DispatchTushareClient(lambda _a, _p: pl.DataFrame()))
 
@@ -342,12 +363,14 @@ class TestIndexAndFuturesBasisFetchers:
             start_date=d1,
             end_date=d1,
             index_codes=("000300.SH", "000905.SH"),
+            reference_store=store,
         ).is_empty()
         assert fetch_index_valuation_range(
             client=empty_client,
             start_date=d1,
             end_date=d1,
             index_codes=("000300.SH", "000905.SH"),
+            reference_store=store,
         ).is_empty()
 
         # Partial hit: 000300.SH returns data, 000905.SH returns empty
@@ -390,6 +413,7 @@ class TestIndexAndFuturesBasisFetchers:
             start_date=d1,
             end_date=d1,
             index_codes=("000300.SH", "000905.SH"),
+            reference_store=store,
         )
         assert idx_df.height == 1
         assert idx_df["change_rate"][0] == pytest.approx(0.0079)
@@ -399,11 +423,13 @@ class TestIndexAndFuturesBasisFetchers:
             start_date=d1,
             end_date=d1,
             index_codes=("000300.SH", "000905.SH"),
+            reference_store=store,
         )
         assert val_df.height == 1
         assert val_df["turnover_rate"][0] == pytest.approx(0.008)
 
-    def test_index_futures_basis_empty_and_valid(self) -> None:
+    def test_index_futures_basis_empty_and_valid(self, tmp_path: Path) -> None:
+        store = _seed_store(tmp_path / "fut", with_instruments=False)
         d1 = date(2025, 5, 6)
         settings = DataSourceSettings(tushare_token="test-token")
         spot = pl.DataFrame(
@@ -421,6 +447,7 @@ class TestIndexAndFuturesBasisFetchers:
             start_date=d1,
             end_date=d1,
             spot_index_daily=spot,
+            reference_store=store,
         ).is_empty()
 
         def _fut_handler(api: str, params: dict[str, Any]) -> pl.DataFrame:
@@ -443,9 +470,10 @@ class TestIndexAndFuturesBasisFetchers:
             start_date=d1,
             end_date=d1,
             spot_index_daily=spot,
+            reference_store=store,
         )
         assert basis_df.height == 1
-        assert basis_df["product"][0] == "IF"
+        assert basis_df["instrument_id"][0] == store.resolve_instrument_id("IF")
         assert basis_df["basis"][0] == pytest.approx(-10.0)
 
 
@@ -633,7 +661,8 @@ class TestSmartMoneyAndReferenceFetchers:
             client=limit_with_cols, reference_store=store, trade_dates=(d1,)
         )
         assert out_lim.height == 1
-        assert out_lim["change_rate"][0] == pytest.approx(0.10)
+        assert out_lim["limit_type"][0] == "U"
+        assert out_lim["limit_turnover_amount"][0] == pytest.approx(1e8)
         assert out_lim["limit_times"][0] == 2
 
         limit_no_optional = _as_client(
@@ -848,8 +877,9 @@ class TestSmartMoneyAndReferenceFetchers:
             )
         )
         out_ind = fetch_ref_industry_member(client=valid_ind, reference_store=store)
-        assert out_ind.height == 1
-        assert out_ind["industry_code"][0] == "801780"
+        assert out_ind.height == 2
+        assert set(out_ind["taxonomy"].to_list()) == {"sw_2021", "sw_pit"}
+        assert out_ind["l1_code"].unique().to_list() == ["801780"]
 
         # fetch_smart_holder_window: empty stock master AND unknown ts_code
         unk_holder = _as_client(

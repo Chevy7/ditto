@@ -81,8 +81,6 @@ def _build_track2_equity_rows(
             eq_rows.append(
                 {
                     "instrument_id": i,
-                    "ticker": f"60000{i}.SH",
-                    "board": "main",
                     "trade_date": d,
                     "open": open_p,
                     "high": high,
@@ -97,18 +95,12 @@ def _build_track2_equity_rows(
                     "up_limit": up_limit,
                     "down_limit": down_limit,
                     "is_suspended": is_susp,
-                    "is_st": False,
-                    "is_limit_up": close >= up_limit - 1e-6,
-                    "is_limit_down": close <= down_limit + 1e-6,
-                    "is_one_word_limit": is_ow,
-                    "source": "test",
                 }
             )
             basic_rows.append(
                 {
                     "instrument_id": i,
                     "trade_date": d,
-                    "ticker": f"60000{i}.SH",
                     "pe": 10.0 + i * 3.0,
                     "pe_ttm": 10.0 + i * 3.0,
                     "pb": 2.0,
@@ -126,12 +118,13 @@ def _build_track2_equity_rows(
             px = close
         ind_rows.append(
             {
+                "taxonomy": "sw_2021",
                 "instrument_id": i,
-                "ticker": f"60000{i}.SH",
-                "industry_code": "SW_TECH" if i <= 3 else "SW_FIN",
-                "industry_name": "电子" if i <= 3 else "银行",
+                "l1_code": "SW_TECH" if i <= 3 else "SW_FIN",
+                "raw_effective_from": date(2020, 1, 1),
                 "effective_from": date(2020, 1, 1),
-                "effective_to": None,
+                "effective_to": date(9999, 12, 31),
+                "available_date": date(2020, 1, 1),
             }
         )
     return eq_rows, basic_rows, ind_rows
@@ -178,20 +171,23 @@ def _seed_track2_lake(
     eq_rows, basic_rows, ind_rows = _build_track2_equity_rows(
         days, mutate_after_idx=mutate_after_idx
     )
-    writer.write_partition("eq_bars_daily", pl.DataFrame(eq_rows), partition_key="2025")
+    writer.write_partition("eq_bar_daily", pl.DataFrame(eq_rows), partition_key="2025")
     writer.write_partition(
         "eq_valuation_daily", pl.DataFrame(basic_rows), partition_key="2025"
     )
     writer.write_partition(
-        "ref_industry_membership_intervals", pl.DataFrame(ind_rows), partition_key="all"
+        "ref_industry_intervals", pl.DataFrame(ind_rows), partition_key="all"
     )
     # Cash dividend on Stock 4 (top-3 eligible, held through days[17])
     div_df = pl.DataFrame(
         [
             {
                 "instrument_id": 4,
-                "ticker": "600004.SH",
                 "ann_date": days[8],
+                "available_date": days[9],
+                "event_key": "div-4-2025",
+                "is_cancelled": False,
+                "superseded_date": date(9999, 12, 31),
                 "imp_ann_date": days[8],
                 "record_date": days[15],
                 "ex_date": days[16],

@@ -230,7 +230,7 @@ def test_facade_auto_resolves_watermarked_lake_datasets() -> None:
     lake_market = MagicMock(spec=LakeMarketReader)
     lake_market.catalog_store = MagicMock()
     lake_market.catalog_store.get_watermark.side_effect = lambda key: (
-        object() if key in {"eq_bars_daily", "idx_bars_daily"} else None
+        object() if key in {"eq_bar_daily", "idx_bar_daily"} else None
     )
     lake_market.version_id.side_effect = lambda key: f"lake-v2:{key}:gen-1"
     query = MagicMock()
@@ -248,8 +248,8 @@ def test_facade_auto_resolves_watermarked_lake_datasets() -> None:
     assert result == "market-context-view"
     context = query.get_context.call_args.args[0]
     assert context.source_snapshot_ids == (
-        "lake-v2:eq_bars_daily:gen-1",
-        "lake-v2:idx_bars_daily:gen-1",
+        "lake-v2:eq_bar_daily:gen-1",
+        "lake-v2:idx_bar_daily:gen-1",
     )
 
 
@@ -301,7 +301,7 @@ def test_facade_fails_closed_when_watermarks_do_not_overlap_context_window() -> 
             lake_generation_id=1,
             latest_business_date=date(2026, 11, 10),
         )
-        if key == "eq_bars_daily"
+        if key == "eq_bar_daily"
         else None
     )
     facade = MarketContextFacade(lake_market=lake_market, query=MagicMock())
@@ -329,7 +329,7 @@ def test_facade_handles_extreme_early_and_timezone_overflow_cutoffs() -> None:
             lake_generation_id=1,
             latest_business_date=date(2026, 3, 20),
         )
-        if key in {"eq_bars_daily", "idx_bars_daily"}
+        if key in {"eq_bar_daily", "idx_bar_daily"}
         else None
     )
     lake_market.version_id.side_effect = lambda key: f"lake-v2:{key}:gen-1"

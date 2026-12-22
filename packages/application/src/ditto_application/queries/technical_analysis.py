@@ -227,9 +227,9 @@ class TechnicalAnalysisFacade:
             int(request.instrument_id)
         )
         dataset_key = (
-            "etf_bars_nav_daily"
+            "etf_bar_daily"
             if master is not None and master.asset_class == "etf"
-            else "eq_bars_daily"
+            else "eq_bar_daily"
         )
         if request.source_snapshot_ids:
             if len(set(request.source_snapshot_ids)) != len(

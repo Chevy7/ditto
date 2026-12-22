@@ -63,6 +63,64 @@ def _seed_mini_lake(
             )
             for i in inst_ids
         ]
+        + [
+            InstrumentMasterRow(
+                instrument_id=5000 + i,
+                ts_code=f"51000{i}.SH",
+                ticker=f"51000{i}",
+                name=f"ETF{i}",
+                asset_class="etf",
+                exchange="SSE",
+                list_date=date(2020, 1, 1),
+                etf_category="宽基",
+                settlement_cycle=1,
+                price_limit_rate=0.10,
+                nav_lag_days=0,
+            )
+            for i in range(1, 7)
+        ]
+        + [
+            InstrumentMasterRow(
+                instrument_id=9901,
+                ts_code="513100.SH",
+                ticker="513100",
+                name="纳指ETF",
+                asset_class="etf",
+                exchange="SSE",
+                list_date=date(2020, 1, 1),
+                etf_category="QDII",
+                settlement_cycle=0,
+                price_limit_rate=0.10,
+                nav_lag_days=2,
+            ),
+            InstrumentMasterRow(
+                instrument_id=300001,
+                ts_code="000300.SH",
+                ticker="000300",
+                name="沪深300",
+                asset_class="index",
+                exchange="SSE",
+                list_date=date(2005, 1, 1),
+            ),
+            InstrumentMasterRow(
+                instrument_id=400001,
+                ts_code="CN_BOND_YIELD_10Y",
+                ticker="CN_BOND_YIELD_10Y",
+                name="中国10Y国债",
+                asset_class="rate",
+                exchange="CGB",
+                list_date=date(2005, 1, 1),
+            ),
+            InstrumentMasterRow(
+                instrument_id=400002,
+                ts_code="DGS10",
+                ticker="DGS10",
+                name="美国10Y国债",
+                asset_class="rate",
+                exchange="FRED",
+                list_date=date(2005, 1, 1),
+            ),
+        ]
     )
 
     eq_rows = []
@@ -76,33 +134,25 @@ def _seed_mini_lake(
                 {
                     "instrument_id": i,
                     "trade_date": d,
-                    "ticker": f"0000{i:02d}.SZ",
-                    "board": "main" if i <= 8 else "star",
-                    "open": close * 0.99,
-                    "high": close * 1.02 if i != 10 else close,
-                    "low": close * 0.98 if i != 10 else close,
+                    "open": close if i == 10 else close * 0.99,
+                    "high": close if i == 10 else close * 1.02,
+                    "low": close if i == 10 else close * 0.98,
                     "close": close,
                     "pre_close": close * 0.995,
                     "volume": 1_000_000.0 if i != 8 else 0.0,
                     "amount": close * 1_000_000.0 if i != 8 else 0.0,
                     "adj_factor": 1.0,
-                    "up_limit": close * 1.1,
+                    "up_limit": close if i == 10 else close * 1.1,
                     "down_limit": close * 0.9,
                     "limit_rule": "10pct",
                     "is_suspended": i == 8,
-                    "is_st": i == 7,
-                    "is_limit_up": i == 10,
-                    "is_limit_down": False,
-                    "is_one_word_limit": i == 10,
                     "adj_status": "OK",
-                    "source": "test",
                 }
             )
             basic_rows.append(
                 {
                     "instrument_id": i,
                     "trade_date": d,
-                    "ticker": f"0000{i:02d}.SZ",
                     "pe": 15.0 + i,
                     "pe_ttm": 15.0 + i,
                     "pb": 2.0 + 0.1 * i,
@@ -117,30 +167,43 @@ def _seed_mini_lake(
                     "volume_ratio": 1.0,
                 }
             )
-    writer.write_partition("eq_bars_daily", pl.DataFrame(eq_rows), partition_key="2025")
+    writer.write_partition("eq_bar_daily", pl.DataFrame(eq_rows), partition_key="2025")
     writer.write_partition(
         "eq_valuation_daily", pl.DataFrame(basic_rows), partition_key="2025"
+    )
+    writer.write_partition(
+        "ref_security_status_intervals",
+        pl.DataFrame(
+            {
+                "instrument_id": [7],
+                "is_st": [True],
+                "raw_effective_from": [date(2020, 1, 1)],
+                "effective_from": [date(2020, 1, 1)],
+                "effective_to": [date(9999, 12, 31)],
+                "available_date": [date(2020, 1, 1)],
+            }
+        ),
     )
 
     # Industry membership (half-open [effective_from, effective_to))
     ind_rows = [
         {
+            "taxonomy": "sw_pit",
             "instrument_id": i,
-            "ticker": f"0000{i:02d}.SZ",
-            "industry_code": f"SW{i % 3}",
-            "industry_name": ["银行", "电子", "医药"][i % 3],
+            "l1_code": f"SW{i % 3}",
+            "raw_effective_from": date(2020, 1, 1),
             "effective_from": date(2020, 1, 1),
-            "effective_to": None,
+            "effective_to": date(9999, 12, 31),
+            "available_date": date(2020, 1, 1),
         }
         for i in inst_ids
     ]
-    writer.write_partition("ref_industry_membership_intervals", pl.DataFrame(ind_rows))
+    writer.write_partition("ref_industry_intervals", pl.DataFrame(ind_rows))
 
     # PIT financial TTM: safe row on 2025-01-05; future sentinel on 2025-01-25
     fin_rows = [
         {
             "instrument_id": i,
-            "ticker": f"0000{i:02d}.SZ",
             "period_end_date": date(2024, 9, 30),
             "first_ann_date": date(2025, 1, 5),
             "ann_date": date(2025, 1, 5),
@@ -161,7 +224,6 @@ def _seed_mini_lake(
             fin_rows.append(
                 {
                     "instrument_id": i,
-                    "ticker": f"0000{i:02d}.SZ",
                     "period_end_date": date(2024, 12, 31),
                     "first_ann_date": date(2025, 1, 25),
                     "ann_date": date(2025, 1, 25),
@@ -176,75 +238,57 @@ def _seed_mini_lake(
                     "roe_ttm": 999.0,
                 }
             )
-    writer.write_partition("fin_metrics_ttm", pl.DataFrame(fin_rows))
+    writer.write_partition("fin_metric_vintages", pl.DataFrame(fin_rows))
 
-    # Macro CN 10Y + US FRED 10Y with future sentinel on 2025-01-20/25
+    # Macro CN 10Y + US 10Y yields with future sentinel on 2025-01-20/22
     cn_rows = [
         {
-            "indicator_code": "cn_10y",
-            "obs_date": date(2025, 1, 2),
-            "period_end": date(2025, 1, 2),
-            "available_date": date(2025, 1, 2),
-            "value": 0.02,
-            "frequency": "daily",
-            "source": "test",
+            "instrument_id": 400001,
+            "trade_date": d,
+            "yield_rate": 99.0
+            if (inject_future_sentinel and d > date(2025, 1, 20))
+            else 0.02,
         }
+        for d in days
     ]
-    if inject_future_sentinel:
-        cn_rows.append(
-            {
-                "indicator_code": "cn_10y",
-                "obs_date": date(2025, 1, 22),
-                "period_end": date(2025, 1, 22),
-                "available_date": date(2025, 1, 22),
-                "value": 99.0,
-                "frequency": "daily",
-                "source": "test",
-            }
-        )
-    writer.write_partition("macro_cn_indicators_pit", pl.DataFrame(cn_rows))
+    writer.write_partition("rate_cn_yield_daily", pl.DataFrame(cn_rows))
 
-    fred_rows = [
+    us_rows = [
         {
-            "indicator_code": "us_10y",
-            "series_id": "DGS10",
-            "obs_date": date(2025, 1, 2),
-            "realtime_start": date(2025, 1, 2),
-            "realtime_end": None,
-            "value": 0.045,
-            "is_pit_revised": False,
-            "frequency": "daily",
-            "unit": "pct",
+            "instrument_id": 400002,
+            "trade_date": date(2025, 1, 2),
+            "available_date": date(2025, 1, 3),
+            "yield_rate": 0.045,
+        },
+        {
+            "instrument_id": 400002,
+            "trade_date": date(2025, 1, 15),
+            "available_date": date(2025, 1, 16),
+            "yield_rate": 0.045,
         },
         # Same-day US obs on 2025-01-20 MUST NOT leak onto CN trade_date 2025-01-20!
         {
-            "indicator_code": "us_10y",
-            "series_id": "DGS10",
-            "obs_date": date(2025, 1, 20),
-            "realtime_start": date(2025, 1, 20),
-            "realtime_end": None,
-            "value": 888.0 if inject_future_sentinel else 0.046,
-            "is_pit_revised": False,
-            "frequency": "daily",
-            "unit": "pct",
+            "instrument_id": 400002,
+            "trade_date": date(2025, 1, 20),
+            "available_date": date(2025, 1, 21),
+            "yield_rate": 888.0 if inject_future_sentinel else 0.046,
         },
     ]
-    writer.write_partition("macro_us_indicators_pit", pl.DataFrame(fred_rows))
+    writer.write_partition("rate_us_yield_daily", pl.DataFrame(us_rows))
 
     # ETF daily
-    etf_rows = []
+    etf_bar_rows = []
+    etf_nav_rows = []
     for t, d in enumerate(days):
         for i in range(1, 7):
             shock = (
                 5000.0 if (inject_future_sentinel and d > date(2025, 1, 20)) else 0.0
             )
             close = 1.0 + 0.02 * i + 0.005 * t * i + shock
-            etf_rows.append(
+            etf_bar_rows.append(
                 {
                     "instrument_id": 5000 + i,
                     "trade_date": d,
-                    "ticker": f"51000{i}.SH",
-                    "etf_category": "宽基",
                     "open": close,
                     "high": close * 1.01,
                     "low": close * 0.99,
@@ -254,23 +298,24 @@ def _seed_mini_lake(
                     "amount": close * 500_000.0,
                     "adj_factor": 1.0,
                     "adj_status": "OK",
-                    "unit_nav": close,
-                    "accum_nav": close,
-                    "nav_as_of_date": d,
-                    "nav_available_date": d,
-                    "nav_premium_rate": 0.001 * i,
-                    "lagged_premium_rate": 0.001 * i,
+                }
+            )
+            etf_nav_rows.append(
+                {
+                    "instrument_id": 5000 + i,
+                    "trade_date": d,
+                    "available_date": d + timedelta(days=1),
+                    "unit_nav": close / (1.0 + 0.001 * i),
+                    "accum_nav": close / (1.0 + 0.001 * i),
                     "fund_shares": 1e8 + t * 1e5 * i,
-                    "share_as_of_date": d,
-                    "share_change_1d": 1e5 * i,
-                    "est_net_flow_cny": 1e5 * i * close,
-                    "settlement_cycle": 1,
-                    "price_limit_rate": 0.10,
-                    "source": "test",
+                    "share_available_date": d + timedelta(days=1),
                 }
             )
     writer.write_partition(
-        "etf_bars_nav_daily", pl.DataFrame(etf_rows), partition_key="2025"
+        "etf_bar_daily", pl.DataFrame(etf_bar_rows), partition_key="2025"
+    )
+    writer.write_partition(
+        "etf_nav_daily", pl.DataFrame(etf_nav_rows), partition_key="2025"
     )
 
     reader = LakePartitionReader(lake_root=lake_root)
@@ -454,12 +499,10 @@ def test_qdii_etf_nav_lookahead_and_etf_one_word_limit_mask(tmp_path: Path) -> N
     d0 = date(2025, 1, 2)
     d1 = date(2025, 1, 3)
     d2 = date(2025, 1, 6)
-    etf_df = pl.DataFrame(
+    etf_bar_df = pl.DataFrame(
         {
             "instrument_id": [9901, 9901, 9901],
             "trade_date": [d0, d1, d2],
-            "ticker": ["513100.SH", "513100.SH", "513100.SH"],
-            "etf_category": ["QDII", "QDII", "QDII"],
             # On d1: trading (volume=50_000) one-word limit-up at 1.10
             "open": [1.0, 1.10, 1.10],
             "high": [1.0, 1.10, 1.12],
@@ -470,26 +513,25 @@ def test_qdii_etf_nav_lookahead_and_etf_one_word_limit_mask(tmp_path: Path) -> N
             "amount": [10_000.0, 55_000.0, 55_000.0],
             "adj_factor": [1.0, 1.0, 1.0],
             "adj_status": ["OK", "OK", "OK"],
+        }
+    )
+    etf_nav_df = pl.DataFrame(
+        {
+            "instrument_id": [9901, 9901, 9901],
+            "trade_date": [d0, d1, d2],
+            # QDII 2-day lag: d0's NAV only available on d2 (> d0)
+            "available_date": [d2, date(2025, 1, 7), date(2025, 1, 8)],
             "unit_nav": [1.05, 1.15, 1.16],
             "accum_nav": [1.05, 1.15, 1.16],
-            "nav_as_of_date": [d0, d1, d2],
-            # QDII 2-day lag: d0's NAV only available on d2 (> d0)
-            "nav_available_date": [d2, date(2025, 1, 7), date(2025, 1, 8)],
-            "nav_premium_rate": [9.99, 8.88, 7.77],
-            "lagged_premium_rate": [0.01, 0.02, 0.03],
             "fund_shares": [1e6, 1e6, 1e6],
-            "share_as_of_date": [d0, d0, d1],
-            "share_change_1d": [0.0, 0.0, 0.0],
-            "est_net_flow_cny": [0.0, 0.0, 0.0],
-            "settlement_cycle": [0, 0, 0],
-            "price_limit_rate": [0.10, 0.10, 0.10],
-            "source": ["tushare", "tushare", "tushare"],
+            "share_available_date": [d1, d2, date(2025, 1, 7)],
         }
     )
     writer = LakePartitionWriter(
         lake_root=tmp_path / "qdii" / "lake", catalog_store=cat_store
     )
-    writer.write_partition("etf_bars_nav_daily", etf_df, partition_key="2025")
+    writer.write_partition("etf_bar_daily", etf_bar_df, partition_key="2025")
+    writer.write_partition("etf_nav_daily", etf_nav_df, partition_key="2025")
     lake._cache.invalidate()
 
     builder = FactorPanelBuilder(
@@ -507,10 +549,14 @@ def test_qdii_etf_nav_lookahead_and_etf_one_word_limit_mask(tmp_path: Path) -> N
     row_d0 = panel.filter(pl.col("trade_date") == d0).row(0, named=True)
     row_d1 = panel.filter(pl.col("trade_date") == d1).row(0, named=True)
     row_d2 = panel.filter(pl.col("trade_date") == d2).row(0, named=True)
-    # Historical QDII NAV with nav_available_date > trade_date must be masked null
+    # Historical QDII NAV with available_date > trade_date must be masked null
     assert row_d0["etf.nav_premium_rate"] is None
     assert row_d0["etf.unit_nav"] is None
-    assert row_d0["etf.lagged_premium_rate"] == pytest.approx(0.01)
+    assert row_d0["etf.lagged_premium_rate"] is None
+    # On d2, d0's NAV (1.05) becomes causally visible as lagged_premium_rate
+    assert row_d2["etf.nav_premium_rate"] is None
+    assert row_d2["etf.unit_nav"] == pytest.approx(1.05)
+    assert row_d2["etf.lagged_premium_rate"] == pytest.approx((1.11 - 1.05) / 1.05)
     # Trading one-word limit-up ETF (volume > 0) must be flagged True
     assert row_d1["is_one_word_limit"] is True
     # d1 opens at its 1.10 limit price; d2 opens at 1.10 against a 1.21 limit.
@@ -526,29 +572,35 @@ def test_historical_industry_switch_preserved_and_future_switch_excluded(
     lake, ref_store, cat_store = _seed_mini_lake(tmp_path / "ind_hist")
     ind_df = pl.DataFrame(
         {
+            "taxonomy": ["sw_pit", "sw_pit", "sw_pit"],
             "instrument_id": [1, 1, 1],
-            "ticker": ["000001.SZ", "000001.SZ", "000001.SZ"],
-            "industry_code": ["801780.SI", "801790.SI", "801150.SI"],
-            "industry_name": ["银行", "非银金融", "医药生物"],
             "l1_code": ["801780.SI", "801790.SI", "801150.SI"],
-            "l1_name": ["银行", "非银金融", "医药生物"],
-            "effective_from": [
+            "raw_effective_from": [
                 date(2024, 1, 1),
                 date(2025, 1, 13),
                 date(2025, 1, 22),  # future relative to clock=2025-01-20
             ],
+            "effective_from": [
+                date(2024, 1, 1),
+                date(2025, 1, 13),
+                date(2025, 1, 22),
+            ],
             "effective_to": [
                 date(2025, 1, 13),
                 date(2025, 1, 22),
-                None,
+                date(9999, 12, 31),
             ],
-            "is_new": [False, True, True],
+            "available_date": [
+                date(2024, 1, 1),
+                date(2025, 1, 13),
+                date(2025, 1, 22),
+            ],
         }
     )
     writer = LakePartitionWriter(
         lake_root=tmp_path / "ind_hist" / "lake", catalog_store=cat_store
     )
-    writer.write_partition("ref_industry_membership_intervals", ind_df)
+    writer.write_partition("ref_industry_intervals", ind_df)
     lake._cache.invalidate()
 
     builder = FactorPanelBuilder(
@@ -570,9 +622,9 @@ def test_historical_industry_switch_preserved_and_future_switch_excluded(
         "industry"
     ].to_list()
     assert pre_switch
-    assert all(v == "银行" for v in pre_switch)
+    assert all(v == "801780.SI" for v in pre_switch)
     assert post_switch
-    assert all(v == "非银金融" for v in post_switch)
+    assert all(v == "801790.SI" for v in post_switch)
 
 
 def test_combiner_let_binding_presets_compile_and_reject_invalid_names(
@@ -713,7 +765,7 @@ def test_empty_optional_datasets_and_empty_allowed_boards_and_mask_before_eval(
     assert out_win.mask_summary.total_rows == 60
 
     # Regression #23: missing macro.cn_10y leaves macro.csi300_erp as None
-    cn_path = tmp_path / "edges" / "lake" / "macro" / "cn_indicators_pit.parquet"
+    cn_path = tmp_path / "edges" / "lake" / "rate" / "cn_yield_daily.parquet"
     if cn_path.exists():
         cn_path.unlink()
     lake._cache.invalidate()
@@ -920,7 +972,7 @@ def test_panel_builder_load_benchmark_returns_and_empty_panel(
     )
     idx_df = pl.DataFrame(
         {
-            "index_code": ["000300.SH"] * 5,
+            "instrument_id": [300001] * 5,
             "trade_date": [
                 date(2025, 1, 2),
                 date(2025, 1, 3),
@@ -928,7 +980,6 @@ def test_panel_builder_load_benchmark_returns_and_empty_panel(
                 date(2025, 1, 7),
                 date(2025, 1, 8),
             ],
-            "market": ["CN"] * 5,
             "open": [3800.0, 3810.0, 3820.0, 3830.0, 3840.0],
             "high": [3805.0, 3815.0, 3825.0, 3835.0, 3845.0],
             "low": [3795.0, 3805.0, 3815.0, 3825.0, 3835.0],
@@ -939,7 +990,7 @@ def test_panel_builder_load_benchmark_returns_and_empty_panel(
             "change_rate": [0.0026] * 5,
         }
     )
-    writer.write_partition("idx_bars_daily", idx_df, partition_key="2025")
+    writer.write_partition("idx_bar_daily", idx_df, partition_key="2025")
     lake._cache.invalidate()
     idx_bench = builder.load_benchmark_returns(
         clock=clock,
@@ -963,12 +1014,11 @@ def _write_gapping_index(tmp_path: Path, catalog_store: LakeCatalogStore) -> Non
         lake_root=tmp_path / "lake", catalog_store=catalog_store
     )
     writer.write_partition(
-        "idx_bars_daily",
+        "idx_bar_daily",
         pl.DataFrame(
             {
-                "index_code": ["000300.SH"] * 30,
+                "instrument_id": [300001] * 30,
                 "trade_date": days,
-                "market": ["CN"] * 30,
                 "open": [closes[t - 1] * 1.01 if t else closes[0] for t in range(30)],
                 "high": [c * 1.01 for c in closes],
                 "low": [c * 0.99 for c in closes],

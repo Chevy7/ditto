@@ -495,7 +495,7 @@ def test_assert_version_roster_and_benchmark_resolution(tmp_path: Path) -> None:
     with pytest.raises(BacktestError, match="invalid Lake v2 data_version_id"):
         assert_lake_version_usable(fx.lake_market, "not-a-lake-version")
     with pytest.raises(BacktestError, match="watermark missing"):
-        assert_lake_version_usable(fx.lake_market, "lake-v2:eq_bars_daily:gen-1")
+        assert_lake_version_usable(fx.lake_market, "lake-v2:eq_bar_daily:gen-1")
 
     write_equity_bars(
         fx.writer,
@@ -503,9 +503,9 @@ def test_assert_version_roster_and_benchmark_resolution(tmp_path: Path) -> None:
             {"instrument_id": [1], "trade_date": [date(2026, 1, 5)], "close": [10.0]}
         ),
     )
-    fail_lake_dataset(fx, "eq_bars_daily")
+    fail_lake_dataset(fx, "eq_bar_daily")
     with pytest.raises(BacktestError, match="watermark is failed"):
-        assert_lake_version_usable(fx.lake_market, "lake-v2:eq_bars_daily:gen-1")
+        assert_lake_version_usable(fx.lake_market, "lake-v2:eq_bar_daily:gen-1")
 
     # Empty roster raises BacktestError.
     with pytest.raises(BacktestError, match="no stock instruments available"):
@@ -897,8 +897,15 @@ def test_dividends_transfer_only_etf_zero_and_invalid_rows(tmp_path: Path) -> No
         pl.DataFrame(
             {
                 "instrument_id": [100001, 100001, 100001],
-                "ticker": ["601899.SH"] * 3,
                 "ann_date": [date(2026, 5, 1), date(2026, 5, 2), date(2026, 5, 20)],
+                "available_date": [
+                    date(2026, 5, 1),
+                    date(2026, 5, 2),
+                    date(2026, 5, 20),
+                ],
+                "event_key": ["div-1", "div-2", "div-3"],
+                "is_cancelled": [False, False, False],
+                "superseded_date": [date(9999, 12, 31)] * 3,
                 "imp_ann_date": [date(2026, 5, 1), date(2026, 5, 2), date(2026, 5, 20)],
                 "record_date": [date(2026, 5, 5), date(2026, 5, 10), date(2026, 5, 19)],
                 "ex_date": [date(2026, 5, 6), date(2026, 5, 11), date(2026, 5, 21)],
@@ -941,8 +948,11 @@ def test_dividends_transfer_only_etf_zero_and_invalid_rows(tmp_path: Path) -> No
         pl.DataFrame(
             {
                 "instrument_id": [200001],
-                "ticker": ["510300.SH"],
                 "ann_date": [date(2026, 5, 1)],
+                "available_date": [date(2026, 5, 1)],
+                "event_key": ["etf-div-1"],
+                "is_cancelled": [False],
+                "superseded_date": [date(9999, 12, 31)],
                 "record_date": [date(2026, 5, 5)],
                 "ex_date": [date(2026, 5, 6)],
                 "pay_date": [date(2026, 5, 8)],
@@ -1058,7 +1068,7 @@ def test_provider_empty_carry_index_instruments_factor_and_snapshots(
         fx.writer,
         pl.DataFrame(
             {
-                "index_code": ["000300.SH"],
+                "instrument_id": [300001],
                 "trade_date": [date(2026, 5, 5)],
                 "close": [3500.0],
             }
@@ -1092,15 +1102,16 @@ def test_provider_empty_carry_index_instruments_factor_and_snapshots(
     ).is_empty()
 
     fx.writer.write_partition(
-        "ref_industry_membership_intervals",
+        "ref_industry_intervals",
         pl.DataFrame(
             {
+                "taxonomy": ["sw_pit", "sw_pit"],
                 "instrument_id": [100001, 100001],
-                "ticker": ["600001.SH", "600001.SH"],
-                "industry_code": ["IND_OLD", "IND_NEW"],
-                "industry_name": ["Old Sector", "New Sector"],
+                "l1_code": ["IND_OLD", "IND_NEW"],
+                "raw_effective_from": [date(2025, 1, 1), date(2026, 5, 1)],
                 "effective_from": [date(2025, 1, 1), date(2026, 5, 1)],
-                "effective_to": [date(2026, 5, 1), None],
+                "effective_to": [date(2026, 5, 1), date(9999, 12, 31)],
+                "available_date": [date(2025, 1, 1), date(2026, 5, 1)],
             }
         ),
     )

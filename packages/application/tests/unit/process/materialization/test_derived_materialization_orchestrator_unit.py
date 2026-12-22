@@ -562,7 +562,7 @@ class TestDerivedMaterializationOrchestrator:
                 }
             ),
         )
-        data_version_id = fx.lake_market.version_id("eq_bars_daily")
+        data_version_id = fx.lake_market.version_id("eq_bar_daily")
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
@@ -668,7 +668,7 @@ class TestDerivedMaterializationOrchestrator:
                 }
             ),
         )
-        data_version_id = fx.lake_market.version_id("eq_bars_daily")
+        data_version_id = fx.lake_market.version_id("eq_bar_daily")
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
@@ -749,7 +749,7 @@ class TestDerivedMaterializationOrchestrator:
             list_dates={1: date(2020, 1, 1), 2: date(2020, 1, 1)},
         )
         write_equity_bars(fx.writer, _input_frame())
-        data_version_id = fx.lake_market.version_id("eq_bars_daily")
+        data_version_id = fx.lake_market.version_id("eq_bar_daily")
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
@@ -1828,7 +1828,7 @@ def test_incremental_preserves_history_and_checks_every_input_identity(
     assert reader.read_frame(derived_id=spec.id, version=1).equals(frozen)
 
 
-def _fail_lake_dataset(fx: LakeV2Fixture, dataset_key: str = "eq_bars_daily") -> None:
+def _fail_lake_dataset(fx: LakeV2Fixture, dataset_key: str = "eq_bar_daily") -> None:
     wm = fx.catalog_store.get_watermark(dataset_key)
     assert wm is not None
     fx.catalog_store.record_ingestion_run(
@@ -1843,9 +1843,7 @@ def _fail_lake_dataset(fx: LakeV2Fixture, dataset_key: str = "eq_bars_daily") ->
     )
 
 
-def _restore_lake_dataset(
-    fx: LakeV2Fixture, dataset_key: str = "eq_bars_daily"
-) -> None:
+def _restore_lake_dataset(fx: LakeV2Fixture, dataset_key: str = "eq_bar_daily") -> None:
     wm = fx.catalog_store.get_watermark(dataset_key)
     assert wm is not None
     fx.catalog_store.record_ingestion_run(
@@ -1913,7 +1911,7 @@ def _lake_materializer(
     if adjustment is not None:
         bars = bars.with_columns(pl.Series("adj_factor", adjustment))
     write_equity_bars(fx.writer, bars)
-    version_id = fx.lake_market.version_id("eq_bars_daily")
+    version_id = fx.lake_market.version_id("eq_bar_daily")
     reader = DerivedArtifactReader(
         catalog_service=catalog,
         artifact_root=tmp_path,
@@ -2053,7 +2051,7 @@ def test_lake_revision_recomputes_retained_history_instead_of_relabelling(
         .alias("close")
     )
     write_equity_bars(fx.writer, changed)
-    revised_version = fx.lake_market.version_id("eq_bars_daily")
+    revised_version = fx.lake_market.version_id("eq_bar_daily")
     assert revised_version != request.source_snapshot_id
     corrected = service.materialize(
         replace(
@@ -2158,7 +2156,7 @@ def test_failed_dataset_during_write_never_certifies_success(
 
     def fail_after_write(params):
         result = write(params)
-        _fail_lake_dataset(fx, "eq_bars_daily")
+        _fail_lake_dataset(fx, "eq_bar_daily")
         return result
 
     monkeypatch.setattr(writer, "write_artifact_metadata", fail_after_write)
@@ -2214,7 +2212,7 @@ def test_qualified_factor_lazy_collection_rechecks_dataset_health(
     service.materialize(request)
     query = DerivedQueryService(catalog_service=catalog, artifact_reader=reader)
     deferred = query.query_as_lazy(derived_ids=(request.derived_id,))
-    _fail_lake_dataset(fx, "eq_bars_daily")
+    _fail_lake_dataset(fx, "eq_bar_daily")
     with pytest.raises(AppQueryError, match="失败状态"):
         deferred.collect()
 
@@ -2241,7 +2239,7 @@ def test_composite_factor_read_rechecks_earlier_input_after_last_io(
     write_equity_bars(
         fx.writer, frame.with_columns((pl.col("close") + 1).alias("close"))
     )
-    corrected = fx.lake_market.version_id("eq_bars_daily")
+    corrected = fx.lake_market.version_id("eq_bar_daily")
     service.materialize(
         replace(request, derived_id=other.id, source_snapshot_id=corrected)
     )
@@ -2251,7 +2249,7 @@ def test_composite_factor_read_rechecks_earlier_input_after_last_io(
         nonlocal failed
         if identity == corrected and not failed:
             failed = True
-            _fail_lake_dataset(fx, "eq_bars_daily")
+            _fail_lake_dataset(fx, "eq_bar_daily")
         return verify_lake_input_version(fx.lake_market, identity)
 
     reader = DerivedArtifactReader(
@@ -2271,7 +2269,7 @@ def test_shorter_publication_cannot_erase_retained_coverage(sqlite_client, tmp_p
     original = service.materialize(request)
     before = catalog.get_state(request.derived_id)
     write_equity_bars(fx.writer, frame.tail(2))
-    shorter = fx.lake_market.version_id("eq_bars_daily")
+    shorter = fx.lake_market.version_id("eq_bar_daily")
     with pytest.raises(AppProcessError, match="coverage"):
         service.materialize(
             replace(
@@ -2323,7 +2321,7 @@ def test_failed_dataset_during_completion_rolls_back_success_state(
 
     def fail_after_state(record):
         execute(record)
-        _fail_lake_dataset(fx, "eq_bars_daily")
+        _fail_lake_dataset(fx, "eq_bar_daily")
 
     monkeypatch.setattr(catalog._catalog_writer, "execute_state", fail_after_state)
     with pytest.raises(AppProcessError, match="failed"):
@@ -2384,12 +2382,12 @@ def test_failed_completion_preserves_last_successful_publication(
     write_equity_bars(
         fx.writer, frame.with_columns((pl.col("close") + 100).alias("close"))
     )
-    corrected = fx.lake_market.version_id("eq_bars_daily")
+    corrected = fx.lake_market.version_id("eq_bar_daily")
     execute = catalog._catalog_writer.execute_state
 
     def fail_after_state(record):
         execute(record)
-        _fail_lake_dataset(fx, "eq_bars_daily")
+        _fail_lake_dataset(fx, "eq_bar_daily")
 
     monkeypatch.setattr(catalog._catalog_writer, "execute_state", fail_after_state)
     with pytest.raises(AppProcessError, match="failed"):
@@ -2399,7 +2397,7 @@ def test_failed_completion_preserves_last_successful_publication(
         run.run_id for run in catalog.list_successful_runs(request.derived_id, 1)
     ] == [first.run_id]
     # Restore healthy watermark so retained publication remains readable.
-    _restore_lake_dataset(fx, "eq_bars_daily")
+    _restore_lake_dataset(fx, "eq_bar_daily")
     published = reader.read_publication(request.derived_id, 1)
     assert published.run_id == first.run_id
     assert published.frame["value"].to_list() == [10.0, 12.0, 15.0, 20.0]
@@ -2416,7 +2414,7 @@ def test_valid_manifest_from_another_run_cannot_hide_revoked_source(
     write_equity_bars(
         fx.writer, frame.with_columns((pl.col("close") + 100).alias("close"))
     )
-    corrected = fx.lake_market.version_id("eq_bars_daily")
+    corrected = fx.lake_market.version_id("eq_bar_daily")
     second = service.materialize(replace(request, source_snapshot_id=corrected))
     first_path = (
         tmp_path
@@ -2524,7 +2522,7 @@ def test_aggregate_source_proves_its_lake_identity(sqlite_client, tmp_path, tamp
     write_equity_bars(
         fx.writer, frame.with_columns((pl.col("close") + 100).alias("close"))
     )
-    corrected = fx.lake_market.version_id("eq_bars_daily")
+    corrected = fx.lake_market.version_id("eq_bar_daily")
     service.materialize(replace(request, source_snapshot_id=corrected))
     spec = DerivedSpec(
         id="factor.child",
@@ -2638,13 +2636,13 @@ def test_close_counts_exact_day_and_reuses_fixed_success(
     records = MagicMock(wraps=catalog)
     run = MagicMock()
     run.run_id = "retained-run"
-    run.source_snapshot_id = "lake-v2:eq_bars_daily:gen-1"
+    run.source_snapshot_id = "lake-v2:eq_bar_daily:gen-1"
     run.request_start = "2026-03-10"
     run.request_end = "2026-03-11"
     records.list_successful_runs.return_value = (run,)
     reader = MagicMock(spec=DerivedArtifactReader)
     reader.read_run_manifest.return_value = {
-        "data_version_id": "lake-v2:eq_bars_daily:gen-1"
+        "data_version_id": "lake-v2:eq_bar_daily:gen-1"
     }
     reader.read_run_frame.return_value = pl.DataFrame(
         {
@@ -2683,7 +2681,7 @@ def test_close_counts_exact_day_and_reuses_fixed_success(
     )
     arguments = {
         "trade_date": "2026-03-11",
-        "data_version_id": "lake-v2:eq_bars_daily:gen-1",
+        "data_version_id": "lake-v2:eq_bar_daily:gen-1",
         "scope_key": "csi_a_share",
     }
     (output,) = materializer.materialize_close_session(**arguments)

@@ -277,7 +277,7 @@ class WatchlistQuotesQueryService:
         frames: list[pl.DataFrame] = []
         for ac, ac_ids in ids_by_asset_class.items():
             if ac in {"stock", "etf"}:
-                dataset_key = "etf_bars_nav_daily" if ac == "etf" else "eq_bars_daily"
+                dataset_key = "etf_bar_daily" if ac == "etf" else "eq_bar_daily"
                 resolved_clock = self._lake_market.resolve_clock(
                     dataset_key,
                     clock=clock,
@@ -297,32 +297,25 @@ class WatchlistQuotesQueryService:
                 )
                 if not df.is_empty():
                     frames.append(df.select(["instrument_id", "trade_date", "close"]))
-            elif ac == "index" and index_code_to_id:
-                resolved_clock = self._lake_market.resolve_clock(
-                    "idx_bars_daily",
-                    clock=clock,
-                    as_of_date=end_date,
-                )
-                if resolved_clock is None:
-                    continue
-                idx_df = self._lake_market.query_dataset(
-                    "idx_bars_daily",
-                    clock=resolved_clock,
-                    end=end_date,
-                )
-                if idx_df.is_empty():
-                    continue
-                filtered = idx_df.filter(
-                    pl.col("index_code").is_in(list(index_code_to_id))
-                )
-                if not filtered.is_empty():
-                    frames.append(
-                        filtered.with_columns(
-                            pl.col("index_code")
-                            .replace_strict(index_code_to_id, return_dtype=pl.Int64)
-                            .alias("instrument_id")
-                        ).select(["instrument_id", "trade_date", "close"])
+            elif ac == "index" and ac_ids:
+                for idx_ds in ("idx_bar_daily", "idx_global_bar_daily"):
+                    resolved_clock = self._lake_market.resolve_clock(
+                        idx_ds,
+                        clock=clock,
+                        as_of_date=end_date,
                     )
+                    if resolved_clock is None:
+                        continue
+                    idx_df = self._lake_market.query_dataset(
+                        idx_ds,
+                        clock=resolved_clock,
+                        end=end_date,
+                        instrument_ids=ac_ids,
+                    )
+                    if not idx_df.is_empty():
+                        frames.append(
+                            idx_df.select(["instrument_id", "trade_date", "close"])
+                        )
         if not frames:
             return pl.DataFrame(schema=_EMPTY_BARS_SCHEMA)
         return pl.concat(frames, how="vertical_relaxed")

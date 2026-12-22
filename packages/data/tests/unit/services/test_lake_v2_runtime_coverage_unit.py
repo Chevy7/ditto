@@ -76,6 +76,24 @@ def _seed_stores(state_root: Path) -> tuple[ReferenceStore, LakeCatalogStore]:
                 board="main",
                 is_active=True,
             ),
+            InstrumentMasterRow(
+                instrument_id=3_000_001,
+                ts_code="000300.SH",
+                ticker="000300",
+                name="沪深300",
+                asset_class="index",
+                exchange="SSE",
+                is_active=True,
+            ),
+            InstrumentMasterRow(
+                instrument_id=5_000_001,
+                ts_code="IF.CFX",
+                ticker="IF",
+                name="沪深300股指期货",
+                asset_class="futures",
+                exchange="CFFEX",
+                is_active=True,
+            ),
         ]
     )
     return ref_store, catalog_store
@@ -142,7 +160,10 @@ class TestLakeV2RuntimeCoverage:
             cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
             source_settings=None,
         )
-        assert set(minimal_handlers.keys()) == {"macro_cn_indicators_pit"}
+        assert set(minimal_handlers.keys()) == {
+            "rate_cn_yield_daily",
+            "macro_cn_indicator_vintages",
+        }
 
         handlers = build_lake_wave_handlers(
             reference_store=ref_store,
@@ -153,7 +174,9 @@ class TestLakeV2RuntimeCoverage:
         batch = handlers["fut_index_basis_daily"](date(2025, 5, 6))
         assert batch.partition_key == "all"
         assert batch.frame.height == 1
-        assert batch.frame["product"][0] == "IF"
+        assert int(batch.frame["instrument_id"][0]) == ref_store.resolve_instrument_id(
+            "IF"
+        )
 
     def test_bootstrap_instruments_handles_stock_basic_exception_gracefully(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -226,19 +249,18 @@ class TestLakeV2RuntimeCoverage:
     def test_load_bootstrap_index_spot_uncovered_empty_and_future_years(
         self, tmp_path: Path
     ) -> None:
-        _, catalog_store = _seed_stores(tmp_path / "state")
+        ref_store, catalog_store = _seed_stores(tmp_path / "state")
         lake_root = tmp_path / "lake"
         writer = LakePartitionWriter(lake_root=lake_root, catalog_store=catalog_store)
         reader = LakePartitionReader(lake_root=lake_root)
 
         # Write empty 2023 partition so `if not part.is_empty()` takes False branch
         writer.write_partition(
-            "idx_bars_daily",
+            "idx_bar_daily",
             pl.DataFrame(
                 schema={
-                    "index_code": pl.String,
+                    "instrument_id": pl.Int64,
                     "trade_date": pl.Date,
-                    "market": pl.String,
                     "open": pl.Float64,
                     "high": pl.Float64,
                     "low": pl.Float64,
@@ -284,6 +306,7 @@ class TestLakeV2RuntimeCoverage:
             fetched_index_years=set(),
             expected_years=(2023, 2024, 2099),
             lake_reader=reader,
+            reference_store=ref_store,
         )
         assert spot.height == 1
         assert spot["trade_date"][0] == date(2024, 5, 6)
@@ -295,6 +318,7 @@ class TestLakeV2RuntimeCoverage:
             fetched_index_years=set(),
             expected_years=(2023, 2099),
             lake_reader=None,
+            reference_store=ref_store,
         )
         assert empty_spot.is_empty()
 
@@ -347,10 +371,10 @@ class TestLakeV2RuntimeCoverage:
         empty_raw = pl.DataFrame(
             schema={
                 "instrument_id": pl.Int64,
-                "ticker": pl.String,
                 "period_end_date": pl.Date,
                 "first_ann_date": pl.Date,
                 "ann_date": pl.Date,
+                "available_date": pl.Date,
                 "statement_type": pl.String,
                 "report_type": pl.Int64,
                 "update_flag": pl.Int64,
@@ -364,14 +388,16 @@ class TestLakeV2RuntimeCoverage:
                 "operating_cash_flow": pl.Float64,
             }
         )
-        writer.write_partition("fin_statements_pit", empty_raw, partition_key="2024")
+        writer.write_partition(
+            "fin_statement_vintages", empty_raw, partition_key="2024"
+        )
         non_empty_raw = pl.DataFrame(
             {
                 "instrument_id": [1_000_001],
-                "ticker": ["000001.SZ"],
                 "period_end_date": [date(2025, 3, 31)],
                 "first_ann_date": [date(2025, 4, 21)],
                 "ann_date": [date(2025, 4, 21)],
+                "available_date": [date(2025, 4, 22)],
                 "statement_type": ["income"],
                 "report_type": [1],
                 "update_flag": [0],
@@ -386,7 +412,7 @@ class TestLakeV2RuntimeCoverage:
             }
         )
         writer.write_partition(
-            "fin_statements_pit", non_empty_raw, partition_key="2025"
+            "fin_statement_vintages", non_empty_raw, partition_key="2025"
         )
 
         # Empty fina_indicator_vip exercises `if not fina_y.is_empty()` False branch
@@ -487,27 +513,31 @@ class TestLakeV2RuntimeCoverage:
             cn_bond_provider=cast(CnBondYieldProvider, _StubCnBondProvider()),
             source_settings=settings,
             year_range=(2024, 2025),
-            dataset_keys=("idx_bars_daily", "fin_statements_pit", "eq_bars_daily"),
+            dataset_keys=("idx_bar_daily", "fin_statement_vintages", "eq_bar_daily"),
         )
         assert fetchers.dataset_keys == (
-            "idx_bars_daily",
-            "fin_statements_pit",
-            "eq_bars_daily",
+            "idx_bar_daily",
+            "fin_statement_vintages",
+            "eq_bar_daily",
         )
 
-        # Non-empty & empty idx_bars_daily years
-        assert fetchers.yearly_dataset_fetcher("idx_bars_daily", 2025).height == 1
-        assert fetchers.yearly_dataset_fetcher("idx_bars_daily", 2024).is_empty()
+        # Non-empty & empty idx_bar_daily years
+        assert fetchers.yearly_dataset_fetcher("idx_bar_daily", 2025).height == 1
+        assert fetchers.yearly_dataset_fetcher("idx_bar_daily", 2024).is_empty()
 
-        # Non-empty & empty fin_statements_pit years populate both accumulators
-        assert fetchers.yearly_dataset_fetcher("fin_statements_pit", 2025).height == 1
-        assert fetchers.yearly_dataset_fetcher("fin_statements_pit", 2024).is_empty()
+        # Non-empty & empty fin_statement_vintages years populate both accumulators
+        assert (
+            fetchers.yearly_dataset_fetcher("fin_statement_vintages", 2025).height == 1
+        )
+        assert fetchers.yearly_dataset_fetcher(
+            "fin_statement_vintages", 2024
+        ).is_empty()
 
         # Exercises _open_days + _ts lambdas across daily/range datasets
-        assert fetchers.yearly_dataset_fetcher("eq_bars_daily", 2025).is_empty()
-        assert fetchers.yearly_dataset_fetcher("eq_bars_daily", 2099).is_empty()
+        assert fetchers.yearly_dataset_fetcher("eq_bar_daily", 2025).is_empty()
+        assert fetchers.yearly_dataset_fetcher("eq_bar_daily", 2099).is_empty()
         assert fetchers.yearly_dataset_fetcher("idx_valuation_daily", 2025).is_empty()
         assert fetchers.yearly_dataset_fetcher(
-            "macro_us_indicators_pit", 2025
+            "macro_us_indicator_vintages", 2025
         ).is_empty()
         assert fetchers.yearly_dataset_fetcher("nonexistent_key", 2025).is_empty()

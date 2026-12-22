@@ -76,7 +76,9 @@ def test_dedup_coalesces_late_nulls_and_records_dq_anomaly(tmp_path: Path) -> No
         "basic_eps": 1,
     }
 
-    anomalies = cat_store.list_dq_anomalies(dataset_key="fin_statements_pit", limit=20)
+    anomalies = cat_store.list_dq_anomalies(
+        dataset_key="fin_statement_vintages", limit=20
+    )
     assert len(anomalies) == 1
     assert anomalies[0].rule_code == "FINANCIAL_NULL_ERASE_BACKFILLED"
     assert "3" in anomalies[0].reason
@@ -296,22 +298,22 @@ def test_financial_ttm_causal_decomposition_and_future_restatement_sentinel(
     reader = LakePartitionReader(lake_root=lake_root)
     cache = LakeHotCache(reader=reader, catalog_store=cat_store)
     qsvc = LakeQueryService(cache=cache, reference_store=store)
-    writer.write_partition("fin_metrics_ttm", with_sentinel, partition_key="all")
+    writer.write_partition("fin_metric_vintages", with_sentinel, partition_key="all")
 
     # Trading day 2025-04-28 (Mon): hidden at PRE_OPEN & POST_CLOSE (T1.8),
     # visible at PRE_OPEN(Tue 2025-04-29).
     pre_q1 = qsvc.query(
-        "fin_metrics_ttm", clock=QueryClock.post_close(date(2025, 4, 28))
+        "fin_metric_vintages", clock=QueryClock.post_close(date(2025, 4, 28))
     )
     assert date(2025, 3, 31) not in pre_q1["period_end_date"].to_list()
     next_q1 = qsvc.query(
-        "fin_metrics_ttm", clock=QueryClock.pre_open(date(2025, 4, 29))
+        "fin_metric_vintages", clock=QueryClock.pre_open(date(2025, 4, 29))
     )
     assert date(2025, 3, 31) in next_q1["period_end_date"].to_list()
 
     # Weekend 2025-08-23 (Sat): hidden at Fri POST_CLOSE, visible at Mon PRE_OPEN.
     fri_post = qsvc.query(
-        "fin_metrics_ttm", clock=QueryClock.post_close(date(2025, 8, 22))
+        "fin_metric_vintages", clock=QueryClock.post_close(date(2025, 8, 22))
     )
     assert (
         date(2025, 6, 30)
@@ -320,7 +322,7 @@ def test_financial_ttm_causal_decomposition_and_future_restatement_sentinel(
         ].to_list()
     )
     mon_pre = qsvc.query(
-        "fin_metrics_ttm", clock=QueryClock.pre_open(date(2025, 8, 25))
+        "fin_metric_vintages", clock=QueryClock.pre_open(date(2025, 8, 25))
     )
     assert date(2025, 6, 30) in mon_pre["period_end_date"].to_list()
     # And 2025-10-20 sentinel restatement MUST NOT be visible at 2025-08-25!
@@ -399,11 +401,11 @@ def test_prior_period_restatement_refreshes_latest_active_ttm_without_reverting(
         cache=LakeHotCache(reader=reader, catalog_store=cat_store),
         reference_store=store,
     )
-    writer.write_partition("fin_metrics_ttm", ttm, partition_key="all")
+    writer.write_partition("fin_metric_vintages", ttm, partition_key="all")
 
     # Future sentinel: at 2024-05-15 POST_CLOSE (T1.8), Q1 2024 TTM stays 420.0
     before = qsvc.query(
-        "fin_metrics_ttm", clock=QueryClock.post_close(date(2024, 5, 15))
+        "fin_metric_vintages", clock=QueryClock.post_close(date(2024, 5, 15))
     ).sort(["available_date", "period_end_date"])
     last_before = before.tail(1).to_dicts()[0]
     assert last_before["period_end_date"] == date(2024, 3, 31)
@@ -413,7 +415,7 @@ def test_prior_period_restatement_refreshes_latest_active_ttm_without_reverting(
     # At 2024-05-16 PRE_OPEN: sorting by (available_date, period_end_date) must not
     # revert backward to FY2023; latest row must be refreshed Q1 2024 (470)!
     after = qsvc.query(
-        "fin_metrics_ttm", clock=QueryClock.pre_open(date(2024, 5, 16))
+        "fin_metric_vintages", clock=QueryClock.pre_open(date(2024, 5, 16))
     ).sort(["available_date", "period_end_date"])
     last_after = after.tail(1).to_dicts()[0]
     assert last_after["available_date"] == date(2024, 5, 16)
@@ -477,11 +479,11 @@ def test_standalone_late_fina_indicator_is_drained_and_emitted_causally(
         cache=LakeHotCache(reader=reader, catalog_store=cat_store),
         reference_store=store,
     )
-    writer.write_partition("fin_metrics_ttm", ttm, partition_key="all")
+    writer.write_partition("fin_metric_vintages", ttm, partition_key="all")
 
     # At 2024-05-06 POST_CLOSE (T1.8): late fina_indicator MUST NOT leak!
     pre = qsvc.query(
-        "fin_metrics_ttm", clock=QueryClock.post_close(date(2024, 5, 6))
+        "fin_metric_vintages", clock=QueryClock.post_close(date(2024, 5, 6))
     ).sort(["available_date", "period_end_date"])
     assert pre.height == 1
     assert pre.to_dicts()[0]["deducted_net_profit_q"] is None
@@ -489,7 +491,7 @@ def test_standalone_late_fina_indicator_is_drained_and_emitted_causally(
 
     # At 2024-05-07 PRE_OPEN: drained fina_indicator row merges with raw fields
     post = qsvc.query(
-        "fin_metrics_ttm", clock=QueryClock.pre_open(date(2024, 5, 7))
+        "fin_metric_vintages", clock=QueryClock.pre_open(date(2024, 5, 7))
     ).sort(["available_date", "period_end_date"])
     assert post.height == 2
     latest = post.tail(1).to_dicts()[0]

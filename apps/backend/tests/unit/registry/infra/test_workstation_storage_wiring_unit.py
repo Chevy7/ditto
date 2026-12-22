@@ -566,7 +566,6 @@ def test_dual_directory_separation_isolates_parquet_lake_from_sqlite_and_locks(
             bars = pl.DataFrame(
                 {
                     "instrument_id": [100001],
-                    "ticker": ["000001.SZ"],
                     "trade_date": [date(2026, 6, 1)],
                     "open": [10.0],
                     "high": [10.5],
@@ -579,26 +578,20 @@ def test_dual_directory_separation_isolates_parquet_lake_from_sqlite_and_locks(
                     "up_limit": [11.0],
                     "down_limit": [9.0],
                     "limit_rule": ["main_10pct"],
-                    "board": ["main"],
                     "is_suspended": [False],
-                    "is_st": [False],
-                    "is_limit_up": [False],
-                    "is_limit_down": [False],
-                    "is_one_word_limit": [False],
                     "adj_status": ["OK"],
-                    "source": ["test"],
                 }
             )
-            writer.write_partition("eq_bars_daily", bars, partition_key="2026")
+            writer.write_partition("eq_bar_daily", bars, partition_key="2026")
 
             queried = container.get(LakeQueryService).query(
-                "eq_bars_daily",
+                "eq_bar_daily",
                 clock=QueryClock.post_close(date(2026, 6, 1)),
                 instrument_ids=[100001],
             )
             assert queried.height == 1
             assert float(queried["close"][0]) == pytest.approx(10.2)
-            assert cat_store.get_watermark("eq_bars_daily") is not None
+            assert cat_store.get_watermark("eq_bar_daily") is not None
 
             # Acquire a FileLockManager lock
             with container.get(FileLockManager).acquire("dual_root_probe"):

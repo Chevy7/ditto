@@ -64,6 +64,28 @@ def _seed_macro_lake(
             )
             for i in range(1, n_stocks + 1)
         ]
+        + [
+            InstrumentMasterRow(
+                instrument_id=300001,
+                ts_code="000300.SH",
+                ticker="000300",
+                name="沪深300",
+                asset_class="index",
+                exchange="SSE",
+                list_date=date(2005, 1, 1),
+                is_active=True,
+            ),
+            InstrumentMasterRow(
+                instrument_id=400001,
+                ts_code="CN_BOND_YIELD_10Y",
+                ticker="CN_BOND_YIELD_10Y",
+                name="中国10年期国债收益率",
+                asset_class="rate",
+                exchange="CGB",
+                list_date=date(2005, 1, 1),
+                is_active=True,
+            ),
+        ]
     )
 
     rng = np.random.default_rng(1234)
@@ -79,8 +101,6 @@ def _seed_macro_lake(
             eq_rows.append(
                 {
                     "instrument_id": i,
-                    "ticker": f"6000{i:02d}.SH",
-                    "board": "main",
                     "trade_date": d,
                     "open": pre,
                     "high": max(pre, px) * 1.01,
@@ -94,15 +114,10 @@ def _seed_macro_lake(
                     "down_limit": round(pre * 0.9, 2),
                     "limit_rule": "10pct",
                     "is_suspended": False,
-                    "is_st": False,
-                    "is_limit_up": False,
-                    "is_limit_down": False,
-                    "is_one_word_limit": False,
                     "adj_status": "OK",
-                    "source": "test",
                 }
             )
-    writer.write_partition("eq_bars_daily", pl.DataFrame(eq_rows), partition_key="2024")
+    writer.write_partition("eq_bar_daily", pl.DataFrame(eq_rows), partition_key="2024")
 
     if include_macro:
         # Index daily: low vol first half (~8% ann), high vol second half (~39% ann)
@@ -117,9 +132,8 @@ def _seed_macro_lake(
             idx_px = max(500.0, idx_px * (1.0 + step))
             idx_rows.append(
                 {
-                    "index_code": "000300.SH",
+                    "instrument_id": 300001,
                     "trade_date": d,
-                    "market": "CSI",
                     "open": prev_px,
                     "high": max(prev_px, idx_px) * 1.005,
                     "low": min(prev_px, idx_px) * 0.995,
@@ -131,14 +145,17 @@ def _seed_macro_lake(
                 }
             )
         writer.write_partition(
-            "idx_bars_daily", pl.DataFrame(idx_rows), partition_key="2024"
+            "idx_bar_daily", pl.DataFrame(idx_rows), partition_key="2024"
         )
 
         # Index valuation + CN 10Y yield -> high ERP early (~6.8%), low later (~2.2%)
         val_rows = [
             {
-                "index_code": "000300.SH",
+                "instrument_id": 300001,
                 "trade_date": d,
+                "available_date": (
+                    days[t_idx + 1] if t_idx + 1 < len(days) else d + timedelta(days=1)
+                ),
                 "total_market_cap": 5e13,
                 "float_market_cap": 3e13,
                 "pe": 11.0 if t_idx < 40 else 22.0,
@@ -152,17 +169,13 @@ def _seed_macro_lake(
 
         cn_rows = [
             {
-                "indicator_code": "CN_BOND_YIELD_10Y",
-                "obs_date": d,
-                "period_end": d,
-                "available_date": d,
-                "value": 2.3,  # percent -> normalized to 0.023
-                "frequency": "D",
-                "source": "test",
+                "instrument_id": 400001,
+                "trade_date": d,
+                "yield_rate": 2.3,  # percent -> normalized to 0.023
             }
             for d in days
         ]
-        writer.write_partition("macro_cn_indicators_pit", pl.DataFrame(cn_rows))
+        writer.write_partition("rate_cn_yield_daily", pl.DataFrame(cn_rows))
 
         # FRED WALCL expanding first half, contracting second half
         fred_rows: list[dict[str, object]] = []
@@ -182,15 +195,15 @@ def _seed_macro_lake(
                         "indicator_code": code,
                         "series_id": sid,
                         "obs_date": d,
+                        "available_date": d + timedelta(days=1),
                         "realtime_start": d,
-                        "realtime_end": date(9999, 12, 31),
                         "value": val,
                         "is_pit_revised": False,
                         "frequency": "D",
                         "unit": unit,
                     }
                 )
-        writer.write_partition("macro_us_indicators_pit", pl.DataFrame(fred_rows))
+        writer.write_partition("macro_us_indicator_vintages", pl.DataFrame(fred_rows))
 
     return lake_query, ref_store, cat_store, days
 

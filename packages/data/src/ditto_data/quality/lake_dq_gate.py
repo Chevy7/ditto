@@ -30,6 +30,7 @@ from ditto_data.quality.adj_quarantine import (
     quarantine_adj_factor_jumps,
 )
 from ditto_data.quality.checkers.business import BusinessChecker
+from ditto_data.quality.protocols import ReferenceCodeLookupProtocol
 from ditto_data.quality.quality_types import DQIssue
 
 __all__ = [
@@ -163,7 +164,7 @@ def _col_eq(col: str, value: str) -> Callable[[pl.DataFrame], pl.DataFrame]:
 
 
 EXPECTED_NON_NULL_SLAS: Final[dict[str, tuple[ColumnNonNullSla, ...]]] = {
-    "eq_bars_daily": (
+    "eq_bar_daily": (
         ColumnNonNullSla("close", 0.999, _active_equity_rows, "active bars close"),
         ColumnNonNullSla(
             "adj_factor", 0.99, _active_equity_rows, "active bars adj_factor"
@@ -180,7 +181,6 @@ EXPECTED_NON_NULL_SLAS: Final[dict[str, tuple[ColumnNonNullSla, ...]]] = {
             _restricted_active_equity_rows,
             "restricted active bars down_limit",
         ),
-        ColumnNonNullSla("board", 1.0, None, "canonical board enum"),
     ),
     "eq_valuation_daily": (
         ColumnNonNullSla("total_market_cap", 0.99),
@@ -191,19 +191,21 @@ EXPECTED_NON_NULL_SLAS: Final[dict[str, tuple[ColumnNonNullSla, ...]]] = {
         ColumnNonNullSla("net_amount", 0.99),
         ColumnNonNullSla("net_amount_rate", 0.99),
     ),
-    "eq_chip_dist_daily": (
+    "eq_chip_distribution_daily": (
         ColumnNonNullSla("winner_rate", 0.99),
         ColumnNonNullSla("chip_cost_p50", 0.99),
         ColumnNonNullSla("weighted_avg_cost", 0.99),
     ),
-    "fin_statements_pit": (
+    "fin_statement_vintages": (
+        ColumnNonNullSla("available_date", 1.0),
         ColumnNonNullSla("total_revenue", 0.98, _eq_stmt("income")),
         ColumnNonNullSla("net_profit_parent", 0.98, _eq_stmt("income")),
         ColumnNonNullSla("total_assets", 0.98, _eq_stmt("balance")),
         ColumnNonNullSla("parent_equity", 0.98, _eq_stmt("balance")),
         ColumnNonNullSla("operating_cash_flow", 0.95, _eq_stmt("cashflow")),
     ),
-    "fin_metrics_ttm": (
+    "fin_metric_vintages": (
+        ColumnNonNullSla("available_date", 1.0),
         ColumnNonNullSla(
             "revenue_ttm", 0.85, _post_warmup_ttm_rows, "post-warmup revenue_ttm"
         ),
@@ -212,6 +214,8 @@ EXPECTED_NON_NULL_SLAS: Final[dict[str, tuple[ColumnNonNullSla, ...]]] = {
         ),
     ),
     "fin_earnings_events": (
+        ColumnNonNullSla("available_date", 1.0),
+        ColumnNonNullSla("event_key", 1.0),
         ColumnNonNullSla("net_profit_yoy_min", 0.90, _col_eq("event_type", "forecast")),
         ColumnNonNullSla("net_profit_yoy_max", 0.90, _col_eq("event_type", "forecast")),
     ),
@@ -228,51 +232,69 @@ EXPECTED_NON_NULL_SLAS: Final[dict[str, tuple[ColumnNonNullSla, ...]]] = {
             "limit-up seal_order_amount",
         ),
     ),
-    "eq_dragon_tiger_inst_daily": (
+    "eq_dragon_tiger_seat_daily": (
         ColumnNonNullSla("side", 1.0),
         ColumnNonNullSla("seat_name", 1.0),
         ColumnNonNullSla("net_buy_amount", 0.99),
     ),
-    "idx_ths_sector_moneyflow_daily": (
-        ColumnNonNullSla("sector_name", 0.99),
+    "idx_sector_moneyflow_daily": (
+        ColumnNonNullSla("taxonomy", 1.0),
         ColumnNonNullSla("net_amount", 0.99),
         ColumnNonNullSla("change_rate", 0.99),
     ),
     "eq_margin_daily": (
+        ColumnNonNullSla("available_date", 1.0),
         ColumnNonNullSla("margin_buy_balance", 0.99, _margin_detail_rows),
         ColumnNonNullSla("margin_buy_amount", 0.99, _margin_detail_rows),
     ),
-    "corp_equity_pledge_weekly": (ColumnNonNullSla("pledge_ratio", 0.99),),
+    "corp_equity_pledge_weekly": (
+        ColumnNonNullSla("available_date", 1.0),
+        ColumnNonNullSla("pledge_ratio", 0.99),
+    ),
     "corp_share_unlock_events": (
         ColumnNonNullSla("ann_date", 0.99),
+        ColumnNonNullSla("available_date", 1.0),
         ColumnNonNullSla("unlock_date", 0.99),
         ColumnNonNullSla("unlock_shares", 0.99),
     ),
     "corp_repurchase_events": (
         ColumnNonNullSla("ann_date", 1.0),
+        ColumnNonNullSla("available_date", 1.0),
+        ColumnNonNullSla("event_key", 1.0),
         ColumnNonNullSla("stage", 1.0),
     ),
     "corp_holder_count_events": (
         ColumnNonNullSla("ann_date", 1.0),
+        ColumnNonNullSla("available_date", 1.0),
         ColumnNonNullSla("record_date", 1.0),
         ColumnNonNullSla("holder_count", 1.0),
     ),
     "corp_insider_trade_events": (
         ColumnNonNullSla("ann_date", 1.0),
+        ColumnNonNullSla("available_date", 1.0),
         ColumnNonNullSla("holder_name", 1.0),
         ColumnNonNullSla("trade_direction", 1.0),
         ColumnNonNullSla("close_date", 1.0),
         ColumnNonNullSla("change_shares", 0.95),
     ),
-    "etf_bars_nav_daily": (
+    "corp_dividend_events": (
+        ColumnNonNullSla("ann_date", 1.0),
+        ColumnNonNullSla("available_date", 1.0),
+    ),
+    "etf_bar_daily": (
         ColumnNonNullSla("close", 0.995, _active_etf_rows),
         ColumnNonNullSla("adj_factor", 0.995, _active_etf_rows),
         ColumnNonNullSla("up_limit", 0.995, _active_etf_rows),
         ColumnNonNullSla("down_limit", 0.995, _active_etf_rows),
         ColumnNonNullSla("limit_source", 0.995, _active_etf_rows),
     ),
+    "etf_nav_daily": (
+        ColumnNonNullSla("available_date", 1.0),
+        ColumnNonNullSla("unit_nav", 0.90),
+    ),
     "etf_dividend_events": (
         ColumnNonNullSla("ann_date", 0.95),
+        ColumnNonNullSla("available_date", 1.0),
         ColumnNonNullSla(
             "ex_date",
             0.95,
@@ -281,23 +303,60 @@ EXPECTED_NON_NULL_SLAS: Final[dict[str, tuple[ColumnNonNullSla, ...]]] = {
         ),
         ColumnNonNullSla("cash_div_per_unit", 0.95),
     ),
-    "idx_bars_daily": (ColumnNonNullSla("close", 0.999),),
-    "idx_constituent_weights_monthly": (ColumnNonNullSla("weight", 1.0),),
-    "idx_valuation_daily": (ColumnNonNullSla("pb", 0.98),),
-    "macro_us_indicators_pit": (
+    "idx_bar_daily": (ColumnNonNullSla("close", 0.999),),
+    "idx_global_bar_daily": (
+        ColumnNonNullSla("available_date", 1.0),
+        ColumnNonNullSla("close", 0.999),
+    ),
+    "idx_constituent_weight_monthly": (
+        ColumnNonNullSla("available_date", 1.0),
+        ColumnNonNullSla("weight", 1.0),
+    ),
+    "idx_valuation_daily": (
+        ColumnNonNullSla("available_date", 1.0),
+        ColumnNonNullSla("pb", 0.98),
+    ),
+    "rate_cn_yield_daily": (ColumnNonNullSla("yield_rate", 1.0),),
+    "rate_us_yield_daily": (
+        ColumnNonNullSla("available_date", 1.0),
+        ColumnNonNullSla("yield_rate", 1.0),
+    ),
+    "fx_bar_daily": (
+        ColumnNonNullSla("available_date", 1.0),
+        ColumnNonNullSla("close", 1.0),
+    ),
+    "commodity_spot_bar_daily": (
+        ColumnNonNullSla("available_date", 1.0),
+        ColumnNonNullSla("close", 1.0),
+    ),
+    "macro_us_indicator_vintages": (
         ColumnNonNullSla("obs_date", 1.0),
+        ColumnNonNullSla("available_date", 1.0),
         ColumnNonNullSla("realtime_start", 1.0),
     ),
-    "macro_cn_indicators_pit": (
+    "macro_cn_indicator_vintages": (
         ColumnNonNullSla("obs_date", 1.0),
         ColumnNonNullSla("available_date", 1.0),
         ColumnNonNullSla("value", 1.0),
     ),
-    "mkt_fx_commodity_bars_daily": (ColumnNonNullSla("close", 1.0),),
-    "ref_industry_membership_intervals": (
-        ColumnNonNullSla("industry_code", 1.0),
-        ColumnNonNullSla("industry_name", 1.0),
+    "ref_industry_intervals": (
+        ColumnNonNullSla("taxonomy", 1.0),
+        ColumnNonNullSla("l1_code", 1.0),
         ColumnNonNullSla("effective_from", 1.0),
+        ColumnNonNullSla("effective_to", 1.0),
+        ColumnNonNullSla("available_date", 1.0),
+    ),
+    "ref_security_status_intervals": (
+        ColumnNonNullSla("is_st", 1.0),
+        ColumnNonNullSla("effective_from", 1.0),
+        ColumnNonNullSla("effective_to", 1.0),
+        ColumnNonNullSla("available_date", 1.0),
+    ),
+    "ref_margin_eligibility_intervals": (
+        ColumnNonNullSla("is_margin_buy_eligible", 1.0),
+        ColumnNonNullSla("effective_from", 1.0),
+        ColumnNonNullSla("effective_to", 1.0),
+        ColumnNonNullSla("available_date", 1.0),
     ),
 }
 
@@ -358,18 +417,22 @@ def evaluate_non_null_slas(
 
 
 LAKE_DQ_RULE_FILES: Final[dict[str, str]] = {
-    "eq_bars_daily": "stock_daily.yml",
+    "eq_bar_daily": "stock_daily.yml",
     "eq_valuation_daily": "valuation_metrics.yml",
     "eq_moneyflow_daily": "moneyflow.yml",
-    "eq_chip_dist_daily": "cyq_perf.yml",
-    "etf_bars_nav_daily": "etf_daily.yml",
-    "idx_bars_daily": "index_daily.yml",
+    "eq_chip_distribution_daily": "cyq_perf.yml",
+    "etf_bar_daily": "etf_daily.yml",
+    "etf_nav_daily": "etf_nav.yml",
+    "idx_bar_daily": "index_daily.yml",
+    "idx_global_bar_daily": "index_daily.yml",
     "idx_valuation_daily": "index_valuation.yml",
-    "idx_constituent_weights_monthly": "index_weight.yml",
-    "macro_us_indicators_pit": "macro_indicators.yml",
-    "macro_cn_indicators_pit": "macro_indicators.yml",
+    "idx_constituent_weight_monthly": "index_weight.yml",
+    "fx_bar_daily": "fx_daily.yml",
+    "commodity_spot_bar_daily": "commodity_daily.yml",
+    "macro_us_indicator_vintages": "macro_indicators.yml",
+    "macro_cn_indicator_vintages": "macro_indicators.yml",
     "eq_limit_hit_daily": "limit_list.yml",
-    "eq_dragon_tiger_inst_daily": "top_inst.yml",
+    "eq_dragon_tiger_seat_daily": "top_inst.yml",
     "corp_equity_pledge_weekly": "pledge_ratio.yml",
     "corp_dividend_events": "dividend.yml",
 }
@@ -410,6 +473,7 @@ class LakeDQGateOutcome:
 class LakeDQEvaluationOptions:
     """Optional wave-level evaluation context for :meth:`LakeDQGateService.evaluate`."""
 
+    source: str = "tushare"
     source_degraded_reason: str | None = None
     incremental_merge: bool = False
 
@@ -421,12 +485,14 @@ class LakeDQGateService:
         self,
         *,
         catalog_store: LakeCatalogStore | None = None,
+        reference_store: ReferenceCodeLookupProtocol | None = None,
         business_checker: BusinessChecker | None = None,
         rules_dir: Path | None = None,
         refetch_instrument: Callable[[str], pl.DataFrame] | None = None,
         etf_refetch_instrument: Callable[[str], pl.DataFrame] | None = None,
     ) -> None:
         self._store = catalog_store
+        self._reference_store = reference_store
         self._business = business_checker or BusinessChecker()
         self._rules_dir = rules_dir
         self._refetch_instrument = refetch_instrument
@@ -464,7 +530,7 @@ class LakeDQGateService:
         dataset_key: str,
         aligned: pl.DataFrame,
     ) -> pl.DataFrame:
-        if dataset_key == "eq_bars_daily" and "is_suspended" in aligned.columns:
+        if dataset_key == "eq_bar_daily" and "is_suspended" in aligned.columns:
             return aligned.filter(~pl.col("is_suspended").fill_null(False))
         return aligned
 
@@ -532,24 +598,33 @@ class LakeDQGateService:
                 )
             raise LakeDQGateError(dataset_key, str(exc)) from exc
 
+        eval_opts = options or LakeDQEvaluationOptions()
         # L2: Row-level quarantine for unexplained adj_factor / fund_adj jumps.
         # Emergency fallback raw OHLCV bars (``fuyao_fallback``) intentionally
         # carry ``adj_factor=None`` / ``adj_status="MISSING"`` as L3 degraded
         # market bars and must NOT be hidden as ``SUSPECT_JUMP``.
         quarantined: tuple[AdjJumpAnomaly, ...] = ()
         is_fuyao_equity = (
-            dataset_key == "eq_bars_daily"
+            dataset_key == "eq_bar_daily"
             and not aligned.is_empty()
-            and "source" in aligned.columns
-            and bool((aligned["source"] == "fuyao_fallback").all())
+            and (
+                eval_opts.source == "fuyao_fallback"
+                or (
+                    "source" in frame.columns
+                    and bool((frame["source"] == "fuyao_fallback").all())
+                )
+                or (
+                    "adj_status" in aligned.columns
+                    and bool((aligned["adj_status"] == "MISSING").all())
+                    and eval_opts.source_degraded_reason is not None
+                    and "fuyao" in eval_opts.source_degraded_reason.lower()
+                )
+            )
         )
-        if (
-            dataset_key in {"eq_bars_daily", "etf_bars_nav_daily"}
-            and not is_fuyao_equity
-        ):
+        if dataset_key in {"eq_bar_daily", "etf_bar_daily"} and not is_fuyao_equity:
             effective_refetch = (
                 self._refetch_instrument
-                if dataset_key == "eq_bars_daily"
+                if dataset_key == "eq_bar_daily"
                 else self._etf_refetch_instrument
             )
             q_result = quarantine_adj_factor_jumps(
@@ -557,9 +632,9 @@ class LakeDQGateService:
                 dataset_key=dataset_key,
                 prior_frame=prior_frame,
                 dividend_ex_dates=dividend_ex_dates,
-                adj_col="adj_factor",
                 refetch_instrument=effective_refetch,
                 catalog_store=self._store,
+                reference_store=self._reference_store,
             )
             aligned = q_result.frame
             quarantined = q_result.anomalies
@@ -581,7 +656,7 @@ class LakeDQGateService:
             dataset_key=dataset_key,
             aligned=aligned,
             business_issues=business_issues,
-            eval_opts=options or LakeDQEvaluationOptions(),
+            eval_opts=eval_opts,
             is_fuyao_equity=is_fuyao_equity,
             target_date=target_date,
         )
@@ -626,7 +701,7 @@ class LakeDQGateService:
                     for issue in business_issues
                 )
             )
-        if dataset_key == "idx_constituent_weights_monthly" and not aligned.is_empty():
+        if dataset_key == "idx_constituent_weight_monthly" and not aligned.is_empty():
             weight_sum_breaches = self._check_index_weight_sums(
                 aligned, target_date=target_date
             )
@@ -677,9 +752,14 @@ class LakeDQGateService:
         target_date: date | None,
     ) -> list[tuple[str, date, float]]:
         """Flag index-date groups whose weight sum falls outside [0.95, 1.05]."""
-        if not {"index_code", "obs_date", "weight"}.issubset(aligned.columns):
+        key_col = (
+            "index_instrument_id"
+            if "index_instrument_id" in aligned.columns
+            else "index_code"
+        )
+        if not {key_col, "obs_date", "weight"}.issubset(aligned.columns):
             return []
-        grouped = aligned.group_by(["index_code", "obs_date"]).agg(
+        grouped = aligned.group_by([key_col, "obs_date"]).agg(
             pl.col("weight").sum().alias("_weight_sum")
         )
         bad = grouped.filter(
@@ -689,14 +769,14 @@ class LakeDQGateService:
         )
         breaches: list[tuple[str, date, float]] = []
         for row in bad.iter_rows(named=True):
-            idx_code = str(row["index_code"])
+            idx_code = str(row[key_col])
             obs_d = row["obs_date"]
             w_sum = float(row["_weight_sum"] or 0.0)
             breaches.append((idx_code, obs_d, w_sum))
             if self._store is not None:
                 self._store.record_dq_anomaly(
                     DQAnomalyInput(
-                        dataset_key="idx_constituent_weights_monthly",
+                        dataset_key="idx_constituent_weight_monthly",
                         trade_date=obs_d if isinstance(obs_d, date) else target_date,
                         severity="L3_DEGRADE_WITH_BADGE",
                         rule_code="INDEX_WEIGHT_SUM_OUT_OF_RANGE",

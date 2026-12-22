@@ -584,15 +584,19 @@ class InstrumentFacade:
         *,
         clock: QueryClock | None = None,
     ) -> dict[int, bool]:
-        """Return PIT ST status from ``equity_daily`` at ``clock`` or name fallback."""
+        """Return PIT ST status from ``ref_security_status_intervals`` or fallback."""
         if self._lake_query is not None and clock is not None:
-            bars = self._lake_query.query(
-                "eq_bars_daily",
+            intervals = self._lake_query.query(
+                "ref_security_status_intervals",
                 clock=clock,
                 instrument_ids=list(instrument_ids),
             )
-            if not bars.is_empty() and "is_st" in bars.columns:
-                latest = bars.sort("trade_date").group_by("instrument_id").tail(1)
+            if not intervals.is_empty() and "is_st" in intervals.columns:
+                latest = (
+                    intervals.sort("effective_from").group_by("instrument_id").tail(1)
+                    if "effective_from" in intervals.columns
+                    else intervals
+                )
                 return {
                     int(r["instrument_id"]): bool(r["is_st"])
                     for r in latest.iter_rows(named=True)
@@ -607,7 +611,7 @@ class InstrumentFacade:
         source: str = "sw",
         level: str | None = None,
     ) -> pl.DataFrame:
-        """Return SW industry taxonomy from Tier 1 ``ref_industry_member``."""
+        """Return SW taxonomy from ``ref_industry_intervals`` + ``taxonomy_sector``."""
         _ = source
         if self._lake_query is None:
             return pl.DataFrame()
@@ -615,30 +619,40 @@ class InstrumentFacade:
         if effective_clock is None:
             if self._catalog_store is None:
                 return pl.DataFrame()
-            wm = self._catalog_store.get_watermark("ref_industry_membership_intervals")
+            wm = self._catalog_store.get_watermark("ref_industry_intervals")
             if wm is None or wm.latest_business_date is None:
                 return pl.DataFrame()
             effective_clock = QueryClock.post_close(wm.latest_business_date)
-        df = self._lake_query.query(
-            "ref_industry_membership_intervals", clock=effective_clock
-        )
+        df = self._lake_query.query("ref_industry_intervals", clock=effective_clock)
         if df.is_empty():
             return df
-        code_col, name_col = "industry_code", "industry_name"
-        if level == "L2" and "industry_l2_code" in df.columns:
-            code_col, name_col = "industry_l2_code", "industry_l2_name"
-        elif level == "L3" and "industry_l3_code" in df.columns:
-            code_col, name_col = "industry_l3_code", "industry_l3_name"
-        elif "industry_code" not in df.columns and "industry_l1_code" in df.columns:
-            code_col, name_col = "industry_l1_code", "industry_l1_name"
-        return (
-            df.select(
-                pl.col(code_col).alias("industry_id"),
-                pl.col(name_col).alias("industry_name"),
-            )
+        if "taxonomy" in df.columns:
+            sw_pit = df.filter(pl.col("taxonomy") == "sw_pit")
+            df = sw_pit if not sw_pit.is_empty() else df
+        code_col = "l1_code"
+        if level == "L2" and "l2_code" in df.columns:
+            code_col = "l2_code"
+        elif level == "L3" and "l3_code" in df.columns:
+            code_col = "l3_code"
+        if code_col not in df.columns:
+            return pl.DataFrame()
+        sector_names = {
+            row.sector_code: row.sector_name
+            for tax in ("sw_2014", "sw_2021", "sw_pit")
+            for row in self._store.list_taxonomy_sectors(taxonomy=tax)
+        }
+        codes_df = (
+            df.select(pl.col(code_col).cast(pl.String).alias("industry_id"))
             .drop_nulls()
             .unique()
             .sort("industry_id")
+        )
+        return codes_df.with_columns(
+            (
+                pl.col("industry_id").replace(sector_names)
+                if sector_names
+                else pl.col("industry_id")
+            ).alias("industry_name")
         )
 
     def find_etf_reference(
@@ -659,7 +673,7 @@ class InstrumentFacade:
     def list_etf_reference_snapshots(self) -> list[dict[str, Any]]:
         """Expose current Lake ETF rules generation as snapshot summary."""
         wm = (
-            self._catalog_store.get_watermark("etf_bars_nav_daily")
+            self._catalog_store.get_watermark("etf_bar_daily")
             if self._catalog_store is not None
             else None
         )
@@ -669,8 +683,7 @@ class InstrumentFacade:
         return [
             {
                 "snapshot_id": (
-                    "lake-v2:etf_bars_nav_daily:"
-                    f"gen-{wm.lake_generation_id if wm else 0}"
+                    f"lake-v2:etf_bar_daily:gen-{wm.lake_generation_id if wm else 0}"
                 ),
                 "as_of_date": (
                     wm.latest_business_date.isoformat()

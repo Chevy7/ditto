@@ -7,6 +7,7 @@ import threading
 import weakref
 from collections.abc import (
     Callable,
+    Iterable,
     Mapping,
     Sequence,
 )
@@ -15,12 +16,14 @@ from datetime import (
     date,
     timedelta,
 )
-from typing import Final
+from typing import Final, Protocol, runtime_checkable
 
 import polars as pl
 from ditto_kernel.reference import (
+    FuturesProductRow,
     InstrumentMasterRow,
     ReferenceReaderPort,
+    TaxonomySectorRow,
 )
 
 from ditto_data.catalog.lake_catalog_store import (
@@ -41,6 +44,7 @@ from ditto_data.ingestion.guards import (
     EmptySuspectError,
 )
 from ditto_data.lake.price_limits import BSE_LAUNCH_DATE
+from ditto_data.reference.store import InstrumentRegistrationSpec
 from ditto_data.sources.tushare.adapters.guards import assert_single_trade_date
 from ditto_data.sources.tushare.client import TushareClient
 from ditto_data.sources.tushare.proxy_probe import is_permission_denied_error
@@ -298,11 +302,17 @@ def assert_exchange_coverage(
         if "ticker" in frame.columns
         else ("ts_code" if "ts_code" in frame.columns else None)
     )
-    if frame.is_empty() or "trade_date" not in frame.columns or code_col is None:
+    has_iid = "instrument_id" in frame.columns
+    if (
+        frame.is_empty()
+        or "trade_date" not in frame.columns
+        or (code_col is None and not has_iid)
+    ):
         return
     master_rows = reference_store.list_instruments(asset_class=asset_class)
     if not master_rows:
         return
+    id_to_code = {r.instrument_id: r.ts_code.strip().upper() for r in master_rows}
     by_exchange: dict[str, list[InstrumentMasterRow]] = {
         ex: [] for ex in _CANONICAL_EXCHANGES
     }
@@ -322,10 +332,19 @@ def assert_exchange_coverage(
     )
     for day in trade_days:
         day_frame = frame.filter(pl.col("trade_date") == day)
-        returned_codes = {
-            str(code).strip().upper()
-            for code in day_frame.get_column(code_col).drop_nulls().to_list()
-        }
+        if code_col is not None:
+            returned_codes = {
+                str(code).strip().upper()
+                for code in day_frame.get_column(code_col).drop_nulls().to_list()
+            }
+        else:
+            returned_codes = {
+                mapped
+                for raw_id in day_frame.get_column("instrument_id")
+                .drop_nulls()
+                .to_list()
+                if (mapped := id_to_code.get(int(raw_id))) is not None
+            }
         excluded = (
             excluded_codes_by_date.get(day, set())
             if excluded_codes_by_date is not None
@@ -1016,3 +1035,109 @@ def _null_preserving_sum(col_name: str, alias: str) -> pl.Expr:
         .otherwise(pl.lit(None, dtype=pl.Float64))
         .alias(alias)
     )
+
+
+@runtime_checkable
+class _InstrumentRegistrarPort(Protocol):
+    def register_instruments(
+        self, specs: Iterable[InstrumentRegistrationSpec]
+    ) -> Mapping[str, int]: ...
+
+
+@runtime_checkable
+class _TaxonomySectorWriterPort(Protocol):
+    def upsert_taxonomy_sectors(self, rows: Sequence[TaxonomySectorRow]) -> int: ...
+
+
+@runtime_checkable
+class _FuturesProductWriterPort(Protocol):
+    def upsert_futures_products(self, rows: Sequence[FuturesProductRow]) -> int: ...
+
+
+def _resolve_or_register_instruments(
+    reference_store: ReferenceReaderPort | None,
+    specs: Sequence[InstrumentRegistrationSpec],
+) -> dict[str, int]:
+    """Resolve ``vendor_code -> instrument_id``, auto-registering missing ones."""
+    if reference_store is None or not specs:
+        return {}
+    resolved: dict[str, int] = {}
+    missing: list[InstrumentRegistrationSpec] = []
+    seen: set[str] = set()
+    for spec in specs:
+        code = spec.vendor_code.strip()
+        if not code or code in seen:
+            continue
+        seen.add(code)
+        existing = reference_store.resolve_instrument_id(code)
+        if existing is not None:
+            resolved[code] = existing
+        else:
+            missing.append(spec)
+    if missing and isinstance(reference_store, _InstrumentRegistrarPort):
+        assigned = reference_store.register_instruments(missing)
+        for code, iid in assigned.items():
+            resolved[str(code)] = int(iid)
+    return resolved
+
+
+def _attach_available_date_next_open(
+    frame: pl.DataFrame,
+    *,
+    date_col: str,
+    reference_store: ReferenceReaderPort | None,
+    alias: str = "available_date",
+) -> pl.DataFrame:
+    """Attach non-null ``available_date`` via ``first_trading_day_strictly_after``."""
+    if frame.is_empty():
+        return frame.with_columns(pl.lit(None, dtype=pl.Date).alias(alias))
+    unique_days = [
+        d
+        for d in frame.get_column(date_col).drop_nulls().unique().to_list()
+        if isinstance(d, date)
+    ]
+    if not unique_days:
+        return frame.with_columns(pl.lit(None, dtype=pl.Date).alias(alias))
+    lookup = pl.DataFrame(
+        {
+            date_col: unique_days,
+            alias: [
+                _next_trading_day_or_weekday(reference_store, d) for d in unique_days
+            ],
+        },
+        schema={date_col: pl.Date, alias: pl.Date},
+    )
+    base = frame.drop(alias) if alias in frame.columns else frame
+    return base.join(lookup, on=date_col, how="left")
+
+
+def _attach_available_date_offset(
+    frame: pl.DataFrame,
+    *,
+    date_col: str,
+    offset_days: int,
+    reference_store: ReferenceReaderPort | None,
+    alias: str = "available_date",
+) -> pl.DataFrame:
+    """Attach non-null ``available_date = offset_trading_days(date_col, offset)``."""
+    if frame.is_empty():
+        return frame.with_columns(pl.lit(None, dtype=pl.Date).alias(alias))
+    unique_days = [
+        d
+        for d in frame.get_column(date_col).drop_nulls().unique().to_list()
+        if isinstance(d, date)
+    ]
+    if not unique_days:
+        return frame.with_columns(pl.lit(None, dtype=pl.Date).alias(alias))
+    lookup = pl.DataFrame(
+        {
+            date_col: unique_days,
+            alias: [
+                _offset_trading_days_or_weekdays(reference_store, d, offset_days)
+                for d in unique_days
+            ],
+        },
+        schema={date_col: pl.Date, alias: pl.Date},
+    )
+    base = frame.drop(alias) if alias in frame.columns else frame
+    return base.join(lookup, on=date_col, how="left")

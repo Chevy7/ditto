@@ -1,4 +1,4 @@
-"""Authoritative 4-wave (+ weekly/monthly) Data Layer v2 schedule definitions."""
+"""Authoritative 4-wave (+ weekly/monthly) Lake v2 schedule definitions (34 tables)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ type WaveName = Literal["wave4", "wave1", "wave2", "wave3", "weekly", "monthly"]
 
 WEEKLY_SCHEDULE_HOUR_SHANGHAI: Final[int] = 7
 WAVE1_CORE_DATASETS: Final[frozenset[str]] = frozenset(
-    {"eq_bars_daily", "eq_valuation_daily"}
+    {"eq_bar_daily", "eq_valuation_daily"}
 )
 
 
@@ -26,10 +26,10 @@ def wave1_failure_blocks_wave2(failed_datasets: object) -> bool:
     """
     Return whether a failed ``wave1`` blocks downstream ``wave2`` catch-up.
 
-    Per ``local-214`` D2.5: non-core single-table failures in ``wave1`` (e.g.
-    ``index_futures_basis`` or ``macro_cn_macro``) do NOT block ``wave2`` after
-    sleep wakeup; core price/valuation failures (``equity_daily`` /
-    ``equity_daily_basic``) or unknown/crashed runs still defer ``wave2``.
+    Non-core single-table failures in ``wave1`` (e.g. ``fut_index_basis_daily`` or
+    ``rate_cn_yield_daily``) do NOT block ``wave2`` after sleep wakeup; core
+    price/valuation failures (``eq_bar_daily`` / ``eq_valuation_daily``) or
+    unknown/crashed runs still defer ``wave2``.
     """
     if not isinstance(failed_datasets, (list, tuple, set, frozenset)):
         return True
@@ -62,10 +62,13 @@ WAVE_DEFINITIONS: Final[dict[WaveName, WaveSpec]] = {
         cron="45 8 * * 1-5",
         datasets=(
             "eq_margin_daily",
-            "etf_bars_nav_daily",
-            "idx_bars_daily",
-            "macro_us_indicators_pit",
-            "mkt_fx_commodity_bars_daily",
+            "ref_margin_eligibility_intervals",
+            "etf_nav_daily",
+            "idx_global_bar_daily",
+            "rate_us_yield_daily",
+            "macro_us_indicator_vintages",
+            "fx_bar_daily",
+            "commodity_spot_bar_daily",
         ),
         retries_failed_daily=True,
     ),
@@ -75,12 +78,15 @@ WAVE_DEFINITIONS: Final[dict[WaveName, WaveSpec]] = {
         schedule_time_shanghai="17:30",
         cron="30 17 * * 1-5",
         datasets=(
-            "eq_bars_daily",
+            "corp_dividend_events",
+            "etf_dividend_events",
+            "ref_security_status_intervals",
+            "eq_bar_daily",
             "eq_valuation_daily",
-            "etf_bars_nav_daily",
-            "idx_bars_daily",
+            "etf_bar_daily",
+            "idx_bar_daily",
             "idx_valuation_daily",
-            "macro_cn_indicators_pit",
+            "rate_cn_yield_daily",
             "fut_index_basis_daily",
         ),
     ),
@@ -91,18 +97,16 @@ WAVE_DEFINITIONS: Final[dict[WaveName, WaveSpec]] = {
         cron="15 20 * * 1-5",
         datasets=(
             "eq_moneyflow_daily",
-            "eq_chip_dist_daily",
+            "eq_chip_distribution_daily",
             "eq_limit_hit_daily",
-            "eq_dragon_tiger_inst_daily",
-            "idx_ths_sector_moneyflow_daily",
-            "fin_statements_pit",
-            "fin_metrics_ttm",
+            "eq_dragon_tiger_seat_daily",
+            "idx_sector_moneyflow_daily",
+            "fin_statement_vintages",
+            "fin_metric_vintages",
             "fin_earnings_events",
             "corp_share_unlock_events",
             "corp_repurchase_events",
             "corp_insider_trade_events",
-            "etf_dividend_events",
-            "corp_dividend_events",
         ),
         triggers_eod_signal=True,
         retries_failed_daily=True,
@@ -112,7 +116,7 @@ WAVE_DEFINITIONS: Final[dict[WaveName, WaveSpec]] = {
         label="夜间稽核、补拉与 SQLite 热备波",
         schedule_time_shanghai="22:15",
         cron="15 22 * * 1-5",
-        datasets=("etf_bars_nav_daily", "macro_cn_indicators_pit"),
+        datasets=("etf_nav_daily", "macro_cn_indicator_vintages"),
         can_recover_eod_signal=True,
         runs_sqlite_backup=True,
         retries_failed_daily=True,
@@ -125,10 +129,12 @@ WAVE_DEFINITIONS: Final[dict[WaveName, WaveSpec]] = {
         datasets=(
             "corp_holder_count_events",
             "corp_equity_pledge_weekly",
-            "macro_cn_indicators_pit",
-            "macro_us_indicators_pit",
-            "mkt_fx_commodity_bars_daily",
-            "idx_bars_daily",
+            "macro_cn_indicator_vintages",
+            "macro_us_indicator_vintages",
+            "rate_us_yield_daily",
+            "fx_bar_daily",
+            "commodity_spot_bar_daily",
+            "idx_global_bar_daily",
         ),
     ),
     "monthly": WaveSpec(
@@ -137,10 +143,10 @@ WAVE_DEFINITIONS: Final[dict[WaveName, WaveSpec]] = {
         schedule_time_shanghai="First Sat 04:00",
         cron="0 4 1-7 * 6",
         datasets=(
-            "idx_constituent_weights_monthly",
-            "ref_industry_membership_intervals",
-            "fin_statements_pit",
-            "fin_metrics_ttm",
+            "idx_constituent_weight_monthly",
+            "ref_industry_intervals",
+            "fin_statement_vintages",
+            "fin_metric_vintages",
         ),
     ),
 }

@@ -81,7 +81,7 @@ def test_history_uses_lake_identity_and_refuses_failed_dataset(
     tmp_path: Path, asset_kind: str
 ) -> None:
     fx = _seed_universe_lake(tmp_path, asset_kind=asset_kind, ids=(1,))
-    dataset_key = "etf_bars_nav_daily" if asset_kind == "etf" else "eq_bars_daily"
+    dataset_key = "etf_bar_daily" if asset_kind == "etf" else "eq_bar_daily"
     version_id = fx.lake_market.version_id(dataset_key)
     sources = HistoricalUniverseSources(
         universe_id="universe.cn.all",

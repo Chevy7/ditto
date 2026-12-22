@@ -37,6 +37,8 @@ from ditto_data.lake.contracts import (
     build_parquet_lineage_metadata,
     validate_parquet_lineage_metadata,
 )
+from ditto_data.lake.corporate_events import enrich_event_lifecycle_columns
+from ditto_data.lake.intervals import project_and_seal_intervals
 from ditto_data.lake.layout import (
     LAKE_PARQUET_COMPRESSION,
     LAKE_PARQUET_COMPRESSION_LEVEL,
@@ -496,6 +498,34 @@ class LakePartitionWriter:
                     coalesce_columns=opts.coalesce_columns,
                 )
                 combined = pl.concat([kept_existing, effective_incoming])
+                if spec.visibility_rule == "intervals_half_open":
+                    group_cols = tuple(
+                        dict.fromkeys(
+                            c
+                            for c in (
+                                *spec.required_partition_columns,
+                                *spec.entity_columns,
+                            )
+                            if c in combined.columns
+                        )
+                    )
+                    interval_meta = {
+                        *group_cols,
+                        "raw_effective_from",
+                        "effective_from",
+                        "effective_to",
+                        "available_date",
+                    }
+                    payload_cols = tuple(
+                        c for c in combined.columns if c not in interval_meta
+                    )
+                    combined = project_and_seal_intervals(
+                        combined,
+                        group_columns=group_cols,
+                        payload_columns=payload_cols,
+                    )
+                elif spec.visibility_rule == "event_available_date":
+                    combined = enrich_event_lifecycle_columns(dataset_key, combined)
                 final_frame = validate_and_align_frame(dataset_key, combined)
             else:
                 final_frame = validated_incoming
@@ -601,11 +631,7 @@ class LakePartitionWriter:
         validated = validate_and_align_frame(dataset_key, frame)
         if validated.height == 0:
             return []
-        year_expr = (
-            pl.coalesce(["first_ann_date", "ann_date"]).dt.year()
-            if spec.date_column == "first_ann_date" and "ann_date" in validated.columns
-            else pl.col(spec.date_column).dt.year()
-        )
+        year_expr = pl.col(spec.date_column).dt.year()
         with_year = validated.with_columns(year_expr.alias("_partition_year"))
         years = sorted(
             int(y)

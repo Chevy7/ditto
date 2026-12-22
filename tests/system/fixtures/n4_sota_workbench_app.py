@@ -27,6 +27,7 @@ from ditto_apps.registry.infra.workstation_storage import (
     initialize_workstation_storage,
 )
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore, LakeCommitRecord
+from ditto_data.lake.intervals import OPEN_ENDED_SENTINEL
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.reference.store import ReferenceStore
 from ditto_execution.paper.session import (
@@ -38,7 +39,7 @@ from ditto_execution.paper.session import (
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
-from ditto_kernel.reference import InstrumentMasterRow
+from ditto_kernel.reference import InstrumentMasterRow, TaxonomySectorRow
 from ditto_platform.foundation import SQLitePool
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
@@ -111,14 +112,14 @@ def _seed_macro_and_defensive_etf(
     eq_row_count: int,
 ) -> None:
     writer.write_partition(
-        "idx_constituent_weights_monthly",
+        "idx_constituent_weight_monthly",
         pl.DataFrame(
             [
                 {
-                    "index_code": "000300.SH",
+                    "index_instrument_id": 3000001,
                     "instrument_id": i,
-                    "ticker": f"6001{i:02d}.SH",
                     "obs_date": days[0],
+                    "available_date": days[0],
                     "weight": 1.0 / float(N_STOCKS),
                 }
                 for i in range(1, N_STOCKS + 1)
@@ -131,8 +132,9 @@ def _seed_macro_and_defensive_etf(
         pl.DataFrame(
             [
                 {
-                    "index_code": "000300.SH",
+                    "instrument_id": 3000001,
                     "trade_date": d,
+                    "available_date": d,
                     "total_market_cap": 5e13,
                     "float_market_cap": 3e13,
                     "pe": 11.5 if idx < len(days) // 2 else 21.0,
@@ -145,28 +147,22 @@ def _seed_macro_and_defensive_etf(
         ),
     )
     writer.write_partition(
-        "macro_cn_indicators_pit",
+        "rate_cn_yield_daily",
         pl.DataFrame(
             [
                 {
-                    "indicator_code": "CN_BOND_YIELD_10Y",
-                    "obs_date": d,
-                    "period_end": d,
-                    "available_date": d,
-                    "value": 2.2,
-                    "frequency": "D",
-                    "source": "tushare",
+                    "instrument_id": 8000001,
+                    "trade_date": d,
+                    "yield_rate": 0.022,
                 }
                 for d in days
             ]
         ),
     )
-    etf_rows = [
+    etf_bar_rows = [
         {
             "instrument_id": DEFENSIVE_ETF_ID,
-            "ticker": "511010.SH",
             "trade_date": d,
-            "etf_category": "bond",
             "open": round(100.0 + t_idx * 0.02, 4),
             "high": round(100.05 + t_idx * 0.02, 4),
             "low": round(99.98 + t_idx * 0.02, 4),
@@ -176,27 +172,27 @@ def _seed_macro_and_defensive_etf(
             "amount": 500_000_000.0,
             "adj_factor": 1.0,
             "adj_status": "OK",
-            "unit_nav": round(100.01 + t_idx * 0.02, 4),
-            "accum_nav": round(100.01 + t_idx * 0.02, 4),
-            "nav_as_of_date": d,
-            "nav_available_date": d,
-            "nav_premium_rate": 0.0001,
-            "lagged_premium_rate": 0.0001,
-            "fund_shares": 8.0e8,
-            "share_as_of_date": d,
-            "share_change_1d": 0.0,
-            "est_net_flow_cny": 0.0,
-            "settlement_cycle": 0,
-            "price_limit_rate": 0.10,
-            "source": "tushare",
         }
         for t_idx, d in enumerate(days)
     ]
-    _write_yearly(writer, "etf_bars_nav_daily", etf_rows)
+    etf_nav_rows = [
+        {
+            "instrument_id": DEFENSIVE_ETF_ID,
+            "trade_date": d,
+            "available_date": d,
+            "unit_nav": round(100.01 + t_idx * 0.02, 4),
+            "accum_nav": round(100.01 + t_idx * 0.02, 4),
+            "fund_shares": 8.0e8,
+            "share_available_date": d,
+        }
+        for t_idx, d in enumerate(days)
+    ]
+    _write_yearly(writer, "etf_bar_daily", etf_bar_rows)
+    _write_yearly(writer, "etf_nav_daily", etf_nav_rows)
     # Record upstream historical_drift_log commit for Live-vs-Backtest Drift.
     catalog_store.commit_lake_write(
         LakeCommitRecord(
-            dataset_key="eq_bars_daily",
+            dataset_key="eq_bar_daily",
             partition_key="2025",
             wave="wave1",
             latest_business_date=days[-1],
@@ -245,20 +241,55 @@ def _seed_lake(
         )
         for i in range(1, N_STOCKS + 1)
     ]
-    masters.append(
-        InstrumentMasterRow(
-            instrument_id=DEFENSIVE_ETF_ID,
-            ts_code="511010.SH",
-            ticker="511010",
-            name="国债ETF",
-            asset_class="etf",
-            exchange="SSE",
-            board="etf",
-            list_date=date(2015, 1, 1),
-            is_active=True,
-        )
+    masters.extend(
+        [
+            InstrumentMasterRow(
+                instrument_id=DEFENSIVE_ETF_ID,
+                ts_code="511010.SH",
+                ticker="511010",
+                name="国债ETF",
+                asset_class="etf",
+                exchange="SSE",
+                board="etf",
+                list_date=date(2015, 1, 1),
+                is_active=True,
+                etf_category="bond",
+                settlement_cycle=0,
+                price_limit_rate=0.10,
+            ),
+            InstrumentMasterRow(
+                instrument_id=3000001,
+                ts_code="000300.SH",
+                ticker="000300",
+                name="沪深300",
+                asset_class="index",
+                exchange="SSE",
+                list_date=date(2005, 4, 8),
+                is_active=True,
+            ),
+            InstrumentMasterRow(
+                instrument_id=8000001,
+                ts_code="CN10Y",
+                ticker="CN10Y",
+                name="China Sovereign Bond Yield 10Y",
+                asset_class="rate",
+                exchange="CHINABOND",
+                is_active=True,
+            ),
+        ]
     )
     store.upsert_instruments(masters)
+    store.upsert_taxonomy_sectors(
+        [
+            TaxonomySectorRow(
+                taxonomy="sw_pit",
+                sector_code=code,
+                sector_name=name,
+                level=1,
+            )
+            for name, code in _IND_CODES.items()
+        ]
+    )
 
     rng = np.random.default_rng(202504)
     mkt_rets = rng.normal(0.0005, 0.012, size=len(days))
@@ -269,9 +300,8 @@ def _seed_lake(
         idx_px = max(1000.0, idx_px * (1.0 + float(mkt_rets[t_idx])))
         idx_rows.append(
             {
-                "index_code": "000300.SH",
+                "instrument_id": 3000001,
                 "trade_date": d,
-                "market": "CSI",
                 "open": prev_idx,
                 "high": max(prev_idx, idx_px) * 1.005,
                 "low": min(prev_idx, idx_px) * 0.995,
@@ -352,12 +382,13 @@ def _seed_lake(
             )
         ind_rows.append(
             {
+                "taxonomy": "sw_pit",
                 "instrument_id": i,
-                "ticker": f"6001{i:02d}.SH",
-                "industry_code": _IND_CODES[ind_name],
-                "industry_name": ind_name,
+                "l1_code": _IND_CODES[ind_name],
+                "raw_effective_from": date(2020, 1, 1),
                 "effective_from": date(2020, 1, 1),
-                "effective_to": None,
+                "effective_to": OPEN_ENDED_SENTINEL,
+                "available_date": date(2020, 1, 1),
             }
         )
         fin_rows.append(
@@ -383,11 +414,11 @@ def _seed_lake(
             }
         )
 
-    _write_yearly(writer, "eq_bars_daily", eq_rows)
+    _write_yearly(writer, "eq_bar_daily", eq_rows)
     _write_yearly(writer, "eq_valuation_daily", basic_rows)
-    _write_yearly(writer, "idx_bars_daily", idx_rows)
-    writer.write_partition("ref_industry_membership_intervals", pl.DataFrame(ind_rows))
-    writer.write_partition("fin_metrics_ttm", pl.DataFrame(fin_rows))
+    _write_yearly(writer, "idx_bar_daily", idx_rows)
+    writer.write_partition("ref_industry_intervals", pl.DataFrame(ind_rows))
+    writer.write_partition("fin_metric_vintages", pl.DataFrame(fin_rows))
     _seed_macro_and_defensive_etf(catalog_store, writer, days, len(eq_rows))
     return days
 

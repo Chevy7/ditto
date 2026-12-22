@@ -14,6 +14,7 @@ from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
 from ditto_data.services.lake_market import LakeMarketReader
 from packages.application.tests.lake_v2_test_support import (
     build_lake_fixture,
+    seed_instruments,
     seed_weekday_calendar,
     write_equity_bars,
     write_index_bars,
@@ -27,9 +28,9 @@ def _pit_context(cutoff: datetime) -> PITQueryContext:
         publication_cutoff=cutoff,
         source_snapshots=(
             DatasetSnapshot(
-                dataset_id="eq_bars_daily",
+                dataset_id="eq_bar_daily",
                 dataset_version="lake-v2",
-                source_snapshot_ids=("lake-v2:eq_bars_daily:gen-1",),
+                source_snapshot_ids=("lake-v2:eq_bar_daily:gen-1",),
                 created_at=cutoff,
             ),
         ),
@@ -43,6 +44,12 @@ def test_market_context_source_excludes_future_rows_and_computes_core_facts(
 ) -> None:
     fx = build_lake_fixture(tmp_path)
     seed_weekday_calendar(fx.reference_store, date(2026, 7, 1), date(2026, 9, 5))
+    seed_instruments(
+        fx.reference_store,
+        [300001, 300002],
+        asset_class="index",
+        ts_codes={300001: "000300.SH", 300002: "000852.SH"},
+    )
     # 21 consecutive calendar days ending 2026-08-31 + 1 future sentinel on 2026-09-01
     index_days = [date(2026, 8, 11) + timedelta(days=i) for i in range(21)]
     future_day = date(2026, 9, 1)
@@ -50,9 +57,8 @@ def test_market_context_source_excludes_future_rows_and_computes_core_facts(
         fx.writer,
         pl.DataFrame(
             {
-                "index_code": ["000300.SH"] * 22 + ["000852.SH"] * 22,
+                "instrument_id": [300001] * 22 + [300002] * 22,
                 "trade_date": [*index_days, future_day, *index_days, future_day],
-                "market": ["CN"] * 44,
                 "close": (
                     [100.0 + i for i in range(21)]
                     + [999_999.0]
@@ -79,12 +85,16 @@ def test_market_context_source_excludes_future_rows_and_computes_core_facts(
         ),
     )
     fx.writer.write_partition(
-        "macro_cn_indicators_pit",
+        "macro_cn_indicator_vintages",
         pl.DataFrame(
             {
                 "indicator_code": ["PMI", "PMI", "PMI"],
                 "obs_date": [date(2026, 7, 31), date(2026, 8, 31), date(2026, 9, 1)],
-                "period_end": [date(2026, 7, 31), date(2026, 8, 31), date(2026, 9, 1)],
+                "period_end_date": [
+                    date(2026, 7, 31),
+                    date(2026, 8, 31),
+                    date(2026, 9, 1),
+                ],
                 "available_date": [
                     date(2026, 7, 31),
                     date(2026, 8, 31),
@@ -92,7 +102,6 @@ def test_market_context_source_excludes_future_rows_and_computes_core_facts(
                 ],
                 "value": [50.0, 52.0, 999.0],
                 "frequency": ["monthly", "monthly", "monthly"],
-                "source": ["tushare", "tushare", "tushare"],
             }
         ),
         partition_key="all",
@@ -122,31 +131,46 @@ def test_market_context_global_index_and_fred_are_display_only(
 ) -> None:
     fx = build_lake_fixture(tmp_path)
     seed_weekday_calendar(fx.reference_store, date(2026, 8, 25), date(2026, 9, 5))
-    write_index_bars(
-        fx.writer,
+    seed_instruments(
+        fx.reference_store,
+        [310001, 310002],
+        asset_class="index",
+        ts_codes={310001: "SPX", 310002: "IXIC"},
+    )
+    fx.writer.write_partition(
+        "idx_global_bar_daily",
         pl.DataFrame(
             {
-                "index_code": ["SPX", "SPX", "IXIC"],
+                "instrument_id": [310001, 310001, 310002],
                 "trade_date": [
                     date(2026, 8, 28),
                     date(2026, 8, 31),
                     date(2026, 8, 28),
                 ],
-                "market": ["US", "US", "US"],
+                "available_date": [
+                    date(2026, 8, 31),
+                    date(2026, 9, 1),
+                    date(2026, 8, 31),
+                ],
+                "open": [5450.0, 9900.0, 17600.0],
+                "high": [5520.0, 9999.0, 17650.0],
+                "low": [5440.0, 9800.0, 17450.0],
                 "close": [5500.0, 9999.0, 17500.0],
-                "change_rate": [1.2, 80.0, -0.5],
+                "pre_close": [5435.0, 5500.0, 17588.0],
+                "change_rate": [0.012, 0.80, -0.005],
             }
         ),
+        partition_key="2026",
     )
     fx.writer.write_partition(
-        "macro_us_indicators_pit",
+        "macro_us_indicator_vintages",
         pl.DataFrame(
             {
                 "indicator_code": ["US_10Y", "US_10Y"],
                 "series_id": ["DGS10", "DGS10"],
                 "obs_date": [date(2026, 8, 28), date(2026, 8, 31)],
+                "available_date": [date(2026, 8, 31), date(2026, 9, 1)],
                 "realtime_start": [date(2026, 8, 28), date(2026, 8, 31)],
-                "realtime_end": [date(9999, 12, 31), date(9999, 12, 31)],
                 "value": [4.15, 99.0],
                 "is_pit_revised": [True, True],
                 "frequency": ["daily", "daily"],
@@ -227,12 +251,17 @@ def test_market_context_source_clamps_extreme_early_cutoff_without_future_leakag
             }
         ),
     )
+    seed_instruments(
+        fx.reference_store,
+        [300001],
+        asset_class="index",
+        ts_codes={300001: "000300.SH"},
+    )
     write_index_bars(
         fx.writer,
         pl.DataFrame(
             {
-                "index_code": ["000300.SH"],
-                "market": ["CN"],
+                "instrument_id": [300001],
                 "trade_date": [date(2026, 8, 31)],
                 "close": [4000.0],
             }
@@ -246,9 +275,9 @@ def test_market_context_source_clamps_extreme_early_cutoff_without_future_leakag
         publication_cutoff=early_cutoff,
         source_snapshots=(
             DatasetSnapshot(
-                dataset_id="eq_bars_daily",
+                dataset_id="eq_bar_daily",
                 dataset_version="lake-v2",
-                source_snapshot_ids=("lake-v2:eq_bars_daily:gen-1",),
+                source_snapshot_ids=("lake-v2:eq_bar_daily:gen-1",),
                 created_at=early_cutoff,
             ),
         ),

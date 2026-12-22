@@ -1102,17 +1102,21 @@ class PortfolioRiskOverviewQueryService:
         as_of_date: date,
         lookback_cal_days: int,
     ) -> dict[date, float]:
+        mkt_rets: dict[date, float] = {}
+        csi_iid = self._lake_query.reference_store.resolve_instrument_id("000300.SH")
+        if csi_iid is None:
+            return mkt_rets
         clock = QueryClock.post_close(as_of_date)
         idx_df = self._lake_query.query(
-            "idx_bars_daily",
+            "idx_bar_daily",
             clock=clock,
             start_date=shift_date_clamped(as_of_date, -lookback_cal_days),
             end_date=as_of_date,
+            instrument_ids=[csi_iid],
         )
-        mkt_rets: dict[date, float] = {}
-        if idx_df.is_empty() or "index_code" not in idx_df.columns:
+        if idx_df.is_empty() or "close" not in idx_df.columns:
             return mkt_rets
-        csi = idx_df.filter(pl.col("index_code") == "000300.SH").sort("trade_date")
+        csi = idx_df.sort("trade_date")
         prev_c: float | None = None
         for row in csi.select("trade_date", "close").iter_rows(named=True):
             td = row["trade_date"]

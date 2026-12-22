@@ -104,7 +104,7 @@ from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJou
 from ditto_execution.storage.sqlite.signal_vetoes import SQLiteSignalVetoStore
 from ditto_features.panel.pipeline import FactorEvaluationRequest
 from ditto_kernel.identity import InstrumentId
-from ditto_kernel.reference import InstrumentMasterRow
+from ditto_kernel.reference import InstrumentMasterRow, TaxonomySectorRow
 from ditto_platform.foundation import SQLitePool
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
@@ -675,6 +675,12 @@ def _seed_lake(tmp_path: Path) -> tuple[ReferenceStore, LakeQueryService]:
             ),
         ]
     )
+    control.upsert_taxonomy_sectors(
+        [
+            TaxonomySectorRow("sw_pit", "SW_BANK", "银行", 1),
+            TaxonomySectorRow("sw_pit", "SW_ELEC", "电子", 1),
+        ]
+    )
     writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
     eq_rows: list[dict[str, object]] = []
     basic_rows: list[dict[str, object]] = []
@@ -687,8 +693,6 @@ def _seed_lake(tmp_path: Path) -> tuple[ReferenceStore, LakeQueryService]:
             {
                 "instrument_id": 1,
                 "trade_date": d,
-                "ticker": "000001.SZ",
-                "board": "main",
                 "open": px1,
                 "high": px1 + 1.0,
                 "low": low1,
@@ -701,20 +705,13 @@ def _seed_lake(tmp_path: Path) -> tuple[ReferenceStore, LakeQueryService]:
                 "down_limit": round(pre1 * 0.9, 2),
                 "limit_rule": "10pct",
                 "is_suspended": False,
-                "is_st": False,
-                "is_limit_up": False,
-                "is_limit_down": False,
-                "is_one_word_limit": False,
                 "adj_status": "OK",
-                "source": "test",
             }
         )
         eq_rows.append(
             {
                 "instrument_id": 2,
                 "trade_date": d,
-                "ticker": "600519.SH",
-                "board": "main",
                 "open": 10.0,
                 "high": 10.5,
                 "low": 9.5,
@@ -727,19 +724,13 @@ def _seed_lake(tmp_path: Path) -> tuple[ReferenceStore, LakeQueryService]:
                 "down_limit": 9.0,
                 "limit_rule": "10pct",
                 "is_suspended": False,
-                "is_st": False,
-                "is_limit_up": False,
-                "is_limit_down": False,
-                "is_one_word_limit": False,
                 "adj_status": "OK",
-                "source": "test",
             }
         )
         basic_rows.append(
             {
                 "instrument_id": 1,
                 "trade_date": d,
-                "ticker": "000001.SZ",
                 "pe": 10.0,
                 "pe_ttm": 10.0,
                 "pb": 1.2,
@@ -758,7 +749,6 @@ def _seed_lake(tmp_path: Path) -> tuple[ReferenceStore, LakeQueryService]:
             {
                 "instrument_id": 2,
                 "trade_date": d,
-                "ticker": "600519.SH",
                 "pe": 20.0,
                 "pe_ttm": 20.0,
                 "pb": 3.0,
@@ -773,29 +763,31 @@ def _seed_lake(tmp_path: Path) -> tuple[ReferenceStore, LakeQueryService]:
                 "volume_ratio": 1.0,
             }
         )
-    writer.write_partition("eq_bars_daily", pl.DataFrame(eq_rows), partition_key="2026")
+    writer.write_partition("eq_bar_daily", pl.DataFrame(eq_rows), partition_key="2026")
     writer.write_partition(
         "eq_valuation_daily", pl.DataFrame(basic_rows), partition_key="2026"
     )
     writer.write_partition(
-        "ref_industry_membership_intervals",
+        "ref_industry_intervals",
         pl.DataFrame(
             [
                 {
+                    "taxonomy": "sw_pit",
                     "instrument_id": 1,
-                    "ticker": "000001.SZ",
-                    "industry_code": "SW_BANK",
-                    "industry_name": "银行",
+                    "l1_code": "SW_BANK",
+                    "raw_effective_from": date(2015, 1, 1),
                     "effective_from": date(2015, 1, 1),
-                    "effective_to": None,
+                    "effective_to": date(9999, 12, 31),
+                    "available_date": date(2015, 1, 1),
                 },
                 {
+                    "taxonomy": "sw_pit",
                     "instrument_id": 2,
-                    "ticker": "600519.SH",
-                    "industry_code": "SW_ELEC",
-                    "industry_name": "电子",
+                    "l1_code": "SW_ELEC",
+                    "raw_effective_from": date(2015, 1, 1),
                     "effective_from": date(2015, 1, 1),
-                    "effective_to": None,
+                    "effective_to": date(9999, 12, 31),
+                    "available_date": date(2015, 1, 1),
                 },
             ]
         ),

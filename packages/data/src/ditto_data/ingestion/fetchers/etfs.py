@@ -1,4 +1,4 @@
-"""ETF daily bars, NAV/shares zone collection, overlap coalescing & dividends."""
+"""ETF daily bar, NAV/shares zone collection & dividend event fetchers."""
 
 from __future__ import annotations
 
@@ -26,15 +26,18 @@ from ditto_data.ingestion.fetchers._common import (
     _left_join_ts_date,
     _opt_float,
     _opt_str,
+    _query_each,
     _query_range_with_bisection,
     assert_exchange_coverage,
 )
 from ditto_data.ingestion.fetchers.equities_pit import _record_price_limit_divergences
 from ditto_data.ingestion.fetchers.etfs_normalize import (
     _ETF_KEYS,
-    _load_existing_etf_overlap,
-    _normalize_etf_daily,
+    _load_existing_etf_nav_overlap,
+    _normalize_etf_bar_daily,
+    _normalize_etf_nav_daily,
 )
+from ditto_data.lake.corporate_events import enrich_event_lifecycle_columns
 from ditto_data.lake.price_limits import ETF_LIMIT_AVAILABLE_FROM
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import empty_lake_frame
@@ -42,18 +45,20 @@ from ditto_data.sources.tushare.client import TushareClient
 
 __all__ = [
     "build_etf_adj_refetcher",
-    "fetch_etf_daily_dates",
+    "fetch_etf_bar_daily_dates",
     "fetch_etf_dividend_range",
+    "fetch_etf_nav_daily_dates",
 ]
 
 
-def build_etf_adj_refetcher(
-    client: TushareClient,
-) -> Callable[[str], pl.DataFrame]:
-    """Build single-ETF ``fund_adj`` refetcher for L2 adj-jump quarantine recovery."""
+class _EtfAdjRefetcher:
+    """Single-ETF and multi-lane ``_query_each`` ``fund_adj`` refetcher."""
 
-    def _refetch(ts_code: str) -> pl.DataFrame:
-        raw = client.query(
+    def __init__(self, client: TushareClient) -> None:
+        self._client = client
+
+    def _query_one(self, worker: TushareClient, ts_code: str) -> pl.DataFrame:
+        raw = worker.query(
             api_name="fund_adj",
             fields="ts_code,trade_date,adj_factor",
             ts_code=ts_code,
@@ -72,7 +77,22 @@ def build_etf_adj_refetcher(
             .sort("trade_date")
         )
 
-    return _refetch
+    def __call__(self, ts_code: str) -> pl.DataFrame:
+        return self._query_one(self._client, ts_code)
+
+    def refetch_batch(self, ts_codes: Sequence[str]) -> dict[str, pl.DataFrame]:
+        unique_codes = list(dict.fromkeys(ts_codes))
+        if not unique_codes:
+            return {}
+        frames = _query_each(self._client, unique_codes, self._query_one)
+        return dict(zip(unique_codes, frames, strict=True))
+
+
+def build_etf_adj_refetcher(
+    client: TushareClient,
+) -> Callable[[str], pl.DataFrame]:
+    """Build multi-lane ``fund_adj`` refetcher for L2 adj-jump quarantine recovery."""
+    return _EtfAdjRefetcher(client)
 
 
 _ETF_FALLBACK_CODES_PER_CALL: Final[int] = 100
@@ -89,7 +109,6 @@ def _empty_nav_rows() -> pl.DataFrame:
         schema={
             "ts_code": pl.String,
             "trade_date": pl.Date,
-            "nav_as_of_date": pl.Date,
             "nav_ann_date": pl.Date,
             "unit_nav": pl.Float64,
             "accum_nav": pl.Float64,
@@ -103,7 +122,6 @@ def _empty_share_rows() -> pl.DataFrame:
             "ts_code": pl.String,
             "trade_date": pl.Date,
             "fund_shares": pl.Float64,
-            "share_as_of_date": pl.Date,
         }
     )
 
@@ -145,7 +163,6 @@ def _shape_fund_nav_rows(raw: pl.DataFrame) -> pl.DataFrame:
         .select(
             "ts_code",
             "trade_date",
-            pl.col("trade_date").alias("nav_as_of_date"),
             "nav_ann_date",
             "unit_nav",
             "accum_nav",
@@ -160,31 +177,19 @@ def _shape_fund_share_rows(raw: pl.DataFrame) -> pl.DataFrame:
     return (
         raw.select(
             pl.col("ts_code").cast(pl.String),
-            _date_expr("trade_date").alias("_day"),
+            _date_expr("trade_date").alias("trade_date"),
             (pl.col("fd_share").cast(pl.Float64, strict=False) * 10_000.0).alias(
                 "fund_shares"
             ),
         )
-        .drop_nulls(subset=["ts_code", "_day", "fund_shares"])
-        .unique(subset=["ts_code", "_day"], keep="last", maintain_order=True)
-        .select(
-            "ts_code",
-            pl.col("_day").alias("trade_date"),
-            "fund_shares",
-            pl.col("_day").alias("share_as_of_date"),
-        )
+        .drop_nulls(subset=["ts_code", "trade_date", "fund_shares"])
+        .unique(subset=["ts_code", "trade_date"], keep="last", maintain_order=True)
+        .select("ts_code", "trade_date", "fund_shares")
     )
 
 
 def _shape_etf_zone_rows(zone: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """
-    Split ``etf_share_size`` rows into the fund NAV and share shapes.
-
-    The zone table is keyed by trading day and its ``nav`` is that day's fund NAV
-    (2026-06-12: equal to ``fund_nav.unit_nav`` for all 1,518 shared instruments),
-    so the trading day is the NAV's as-of date. Rows without a value are dropped:
-    the fund fallback only fills the pairs the zone left without one.
-    """
+    """Split ``etf_share_size`` rows into the fund NAV and share shapes."""
     if zone.is_empty():
         return _empty_nav_rows(), _empty_share_rows()
     dated = (
@@ -221,13 +226,17 @@ def _published_days(zone: pl.DataFrame) -> list[date]:
 
 
 def _etf_zone_gap_codes(
-    bars: pl.DataFrame,
+    expected_pairs: pl.DataFrame,
     zone_nav: pl.DataFrame,
     zone_share: pl.DataFrame,
     published: Sequence[date],
 ) -> list[str]:
-    """Codes with a bar on a zone-published day but no zone NAV or no zone share."""
-    pairs = bars.select(_ETF_KEYS).filter(pl.col("trade_date").is_in(list(published)))
+    """Codes with an expected session on a zone-published day lacking NAV or share."""
+    if expected_pairs.is_empty() or not published:
+        return []
+    pairs = expected_pairs.select(_ETF_KEYS).filter(
+        pl.col("trade_date").is_in(list(published))
+    )
     lacking = pl.concat(
         [
             pairs.join(zone_nav, on=_ETF_KEYS, how="anti"),
@@ -246,39 +255,39 @@ def _fetch_fund_rows_by_code(
     start: date,
     end: date,
 ) -> pl.DataFrame:
-    parts = [
-        _query_range_with_bisection(
-            client,
-            api_name,
-            fields,
-            start_date=start,
-            end_date=end,
-            extra_params={
-                "ts_code": ",".join(codes[index : index + _ETF_FALLBACK_CODES_PER_CALL])
-            },
-        )
+    """Fan out gap-fill code batches over ``_query_each`` multi-lane concurrency."""
+    batches = [
+        ",".join(codes[index : index + _ETF_FALLBACK_CODES_PER_CALL])
         for index in range(0, len(codes), _ETF_FALLBACK_CODES_PER_CALL)
     ]
-    return pl.concat(parts, how="diagonal_relaxed")
+    if not batches:
+        return pl.DataFrame()
+    parts = [
+        part
+        for part in _query_each(
+            client,
+            batches,
+            lambda worker, code_batch: _query_range_with_bisection(
+                worker,
+                api_name,
+                fields,
+                start_date=start,
+                end_date=end,
+                extra_params={"ts_code": code_batch},
+            ),
+        )
+        if not part.is_empty()
+    ]
+    return pl.concat(parts, how="diagonal_relaxed") if parts else pl.DataFrame()
 
 
 def _collect_etf_nav_and_shares(
     client: TushareClient,
     *,
-    bars: pl.DataFrame,
+    expected_pairs: pl.DataFrame,
     trade_dates: Sequence[date],
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """
-    NAV and shares from the ETF zone; the generic fund interfaces fill the gaps.
-
-    Exchanges publish a session's ``etf_share_size`` rows the next morning, so a
-    session with no rows yet (the evening wave fetching today) keeps the by-date
-    ``fund_nav``/``fund_share`` path. On published sessions, instruments the zone
-    left without a NAV (cross-border ETFs) or without shares (REITs, LOF feeders)
-    are filled per code over the batch's date range. The fallback only fills the
-    pairs the zone left without a value, so the zone wins wherever it has one and
-    the frames carry no duplicates.
-    """
+    """Collect NAV/shares via ``etf_share_size`` with ``fund_nav``/``fund_share``."""
     zone = _collect_daily_parts(
         client,
         "etf_share_size",
@@ -292,7 +301,7 @@ def _collect_etf_nav_and_shares(
 
     nav_parts = [zone_nav]
     share_parts = [zone_share]
-    gap_codes = _etf_zone_gap_codes(bars, zone_nav, zone_share, published)
+    gap_codes = _etf_zone_gap_codes(expected_pairs, zone_nav, zone_share, published)
     if gap_codes:
         start = min(trade_dates)
         end = max(trade_dates)
@@ -372,28 +381,24 @@ def _collect_etf_nav_and_shares(
 _ETF_SPARSE_HISTORY_CUTOFF_YEAR: Final[int] = 2019
 
 
-def fetch_etf_daily_dates(
+def fetch_etf_bar_daily_dates(
     *,
     client: TushareClient,
     reference_store: ReferenceReaderPort,
     catalog_store: LakeCatalogStore | None = None,
     trade_dates: Sequence[date],
     lake_reader: LakePartitionReader | None = None,
-    coalesce_existing: bool = True,
 ) -> pl.DataFrame:
-    """Fetch ETF daily bars, adj (fail-closed), NAV, and shares with coalesce merge."""
+    """Fetch Wave 1 ``etf_bar_daily`` OHLCV, adj_factor (fail-closed) and limits."""
     if not trade_dates:
-        return empty_lake_frame("etf_bars_nav_daily")
+        return empty_lake_frame("etf_bar_daily")
     inst_df = _instrument_lookup_df(reference_store, asset_class="etf").select(
         "ts_code",
         "instrument_id",
-        "etf_category",
-        "settlement_cycle",
         "price_limit_rate",
-        "nav_lag_days",
     )
     if inst_df.is_empty():
-        return empty_lake_frame("etf_bars_nav_daily")
+        return empty_lake_frame("etf_bar_daily")
 
     max_year = max(trade_dates).year
     fund_daily_window = 14 if max_year <= _ETF_SPARSE_HISTORY_CUTOFF_YEAR else 3
@@ -405,7 +410,7 @@ def fetch_etf_daily_dates(
         max_window_days=fund_daily_window,
     )
     if bars_raw.is_empty():
-        return empty_lake_frame("etf_bars_nav_daily")
+        return empty_lake_frame("etf_bar_daily")
 
     bars_all = (
         bars_raw.with_columns(
@@ -457,43 +462,106 @@ def fetch_etf_daily_dates(
             pl.lit(None, dtype=pl.Float64).alias("down_limit"),
         ),
     )
-    nav_rows, share_rows = _collect_etf_nav_and_shares(
-        client,
-        bars=bars_all.join(inst_df.select("ts_code"), on="ts_code", how="semi"),
-        trade_dates=trade_dates,
-    )
-    bars_all = bars_all.join(nav_rows, on=_ETF_KEYS, how="left").join(
-        share_rows, on=_ETF_KEYS, how="left"
-    )
-
     joined = bars_all.join(inst_df, on="ts_code", how="inner")
     if joined.is_empty():
-        return empty_lake_frame("etf_bars_nav_daily")
+        return empty_lake_frame("etf_bar_daily")
 
-    old_overlap = (
-        _load_existing_etf_overlap(lake_reader, trade_dates)
-        if coalesce_existing
-        else pl.DataFrame()
-    )
-    normalized, etf_divergences = _normalize_etf_daily(
+    normalized, etf_divergences = _normalize_etf_bar_daily(
         joined,
         lake_reader=lake_reader,
-        min_trade_date=min(trade_dates),
-        reference_store=reference_store,
-        existing_overlap=old_overlap if not old_overlap.is_empty() else None,
-        inst_df=inst_df,
     )
     assert_exchange_coverage(
         normalized,
-        dataset_key="etf_bars_nav_daily",
+        dataset_key="etf_bar_daily",
         reference_store=reference_store,
         asset_class="etf",
         min_coverage=_ETF_EXCHANGE_COVERAGE_MIN_RATIO,
     )
-    _record_price_limit_divergences(
-        catalog_store, "etf_bars_nav_daily", etf_divergences
-    )
+    _record_price_limit_divergences(catalog_store, "etf_bar_daily", etf_divergences)
     return normalized
+
+
+def _load_expected_etf_bar_pairs(
+    lake_reader: LakePartitionReader | None,
+    inst_df: pl.DataFrame,
+    trade_dates: Sequence[date],
+) -> pl.DataFrame:
+    """Resolve ``(ts_code, trade_date)`` pairs from persisted ``etf_bar_daily``."""
+    target_days = sorted(set(trade_dates))
+    if lake_reader is not None and target_days:
+        years = sorted({str(d.year) for d in target_days})
+        available = set(lake_reader.list_partitions("etf_bar_daily"))
+        parts: list[pl.DataFrame] = []
+        for yr in years:
+            if yr not in available:
+                continue
+            part = lake_reader.read_partition("etf_bar_daily", yr)
+            if part.is_empty() or not {"instrument_id", "trade_date"}.issubset(
+                part.columns
+            ):
+                continue
+            matched = part.filter(pl.col("trade_date").is_in(target_days)).select(
+                "instrument_id", "trade_date"
+            )
+            if not matched.is_empty():
+                parts.append(matched)
+        if parts:
+            bar_keys = pl.concat(parts, how="vertical").unique()
+            return bar_keys.join(
+                inst_df.select("instrument_id", "ts_code"),
+                on="instrument_id",
+                how="inner",
+            ).select("ts_code", "trade_date")
+    # Fallback when etf_bar_daily is not yet materialized: cross join active ETF codes.
+    codes_df = inst_df.select("ts_code").unique()
+    days_df = pl.DataFrame({"trade_date": target_days}, schema={"trade_date": pl.Date})
+    return codes_df.join(days_df, how="cross")
+
+
+def fetch_etf_nav_daily_dates(
+    *,
+    client: TushareClient,
+    reference_store: ReferenceReaderPort,
+    catalog_store: LakeCatalogStore | None = None,
+    trade_dates: Sequence[date],
+    lake_reader: LakePartitionReader | None = None,
+    coalesce_existing: bool = True,
+) -> pl.DataFrame:
+    """Fetch Wave 3/4 ``etf_nav_daily`` NAV and fund shares with overlap coalescing."""
+    _ = catalog_store
+    if not trade_dates:
+        return empty_lake_frame("etf_nav_daily")
+    inst_df = _instrument_lookup_df(reference_store, asset_class="etf").select(
+        "ts_code",
+        "instrument_id",
+        "nav_lag_days",
+    )
+    if inst_df.is_empty():
+        return empty_lake_frame("etf_nav_daily")
+
+    expected_pairs = _load_expected_etf_bar_pairs(lake_reader, inst_df, trade_dates)
+    nav_rows, share_rows = _collect_etf_nav_and_shares(
+        client,
+        expected_pairs=expected_pairs,
+        trade_dates=trade_dates,
+    )
+    if nav_rows.is_empty() and share_rows.is_empty():
+        return empty_lake_frame("etf_nav_daily")
+    merged = nav_rows.join(share_rows, on=_ETF_KEYS, how="full", coalesce=True)
+    joined = merged.join(inst_df, on="ts_code", how="inner")
+    if joined.is_empty():
+        return empty_lake_frame("etf_nav_daily")
+
+    old_overlap = (
+        _load_existing_etf_nav_overlap(lake_reader, trade_dates)
+        if coalesce_existing
+        else pl.DataFrame()
+    )
+    return _normalize_etf_nav_daily(
+        joined,
+        reference_store=reference_store,
+        existing_overlap=old_overlap if not old_overlap.is_empty() else None,
+    )
 
 
 _FUND_DIV_OFFICIAL_FIELDS: Final[str] = (
@@ -511,15 +579,8 @@ def fetch_etf_dividend_range(
     start_date: date,
     end_date: date,
 ) -> pl.DataFrame:
-    """
-    Fetch ``fund_div`` announcements aligned to Tushare's 16 official fields.
-
-    Per ``local-214`` D3:
-    - Explicitly requests official fields (no phantom ``ex_base``/``baseline_year``).
-    - Preserves proposal rows where ``ex_date`` may be null; consumers filter
-      strictly on ``stage == '实施'`` for ex-date/backtest payout logic.
-    - Deduplicates on ``(instrument_id, ann_date, ex_date, stage)``.
-    """
+    """Fetch ``fund_div`` announcements into canonical ``etf_dividend_events``."""
+    _ = catalog_store
     inst_df = _instrument_lookup_df(reference_store, asset_class="etf").select(
         "ts_code", "instrument_id"
     )
@@ -588,9 +649,8 @@ def fetch_etf_dividend_range(
         keep="first",
         maintain_order=True,
     )
-    return prioritized.select(
+    shaped = prioritized.select(
         pl.col("instrument_id").cast(pl.Int64),
-        pl.col("ts_code").cast(pl.String).alias("ticker"),
         pl.col("ann_date").cast(pl.Date),
         pl.col("imp_ann_date").cast(pl.Date),
         pl.col("base_date").cast(pl.Date),
@@ -606,4 +666,7 @@ def fetch_etf_dividend_range(
         _opt_float(prioritized, "ear_amount").alias("distributed_amount"),
         pl.col("account_date").cast(pl.Date),
         _opt_str(prioritized, "base_year").alias("base_year"),
+    )
+    return enrich_event_lifecycle_columns(
+        "etf_dividend_events", shaped, reference_store=reference_store
     )

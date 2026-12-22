@@ -73,95 +73,115 @@ BUSINESS_USE_REQUIREMENTS: Final[tuple[BusinessUseSpec, ...]] = (
         use_key="market_watch",
         label="看盘",
         required_datasets=(
-            "eq_bars_daily",
-            "etf_bars_nav_daily",
-            "idx_bars_daily",
-            "macro_cn_indicators_pit",
+            "eq_bar_daily",
+            "etf_bar_daily",
+            "idx_bar_daily",
+            "macro_cn_indicator_vintages",
         ),
     ),
     BusinessUseSpec(
         use_key="selection",
         label="选股",
         required_datasets=(
-            "eq_bars_daily",
+            "eq_bar_daily",
             "eq_valuation_daily",
-            "fin_metrics_ttm",
-            "etf_bars_nav_daily",
+            "fin_metric_vintages",
+            "etf_bar_daily",
         ),
     ),
     BusinessUseSpec(
         use_key="factor_research",
         label="因子研究",
         required_datasets=(
-            "eq_bars_daily",
+            "eq_bar_daily",
             "eq_valuation_daily",
-            "fin_statements_pit",
-            "fin_metrics_ttm",
-            "idx_bars_daily",
+            "fin_statement_vintages",
+            "fin_metric_vintages",
+            "idx_bar_daily",
         ),
     ),
     BusinessUseSpec(
         use_key="next_day_signals",
         label="次日信号",
         required_datasets=(
-            "eq_bars_daily",
+            "eq_bar_daily",
             "eq_valuation_daily",
-            "etf_bars_nav_daily",
-            "idx_bars_daily",
-            "fin_metrics_ttm",
+            "etf_bar_daily",
+            "idx_bar_daily",
+            "fin_metric_vintages",
         ),
     ),
     BusinessUseSpec(
         use_key="review",
         label="复盘",
         required_datasets=(
-            "eq_bars_daily",
-            "etf_bars_nav_daily",
-            "idx_bars_daily",
+            "eq_bar_daily",
+            "etf_bar_daily",
+            "idx_bar_daily",
             "idx_valuation_daily",
-            "macro_cn_indicators_pit",
+            "macro_cn_indicator_vintages",
         ),
     ),
 )
 
 DATASET_AFFECTED_USES: Final[dict[str, tuple[str, ...]]] = {
-    "eq_bars_daily": ("market_chart", "watchlist", "backtest", "paper_trading"),
+    "eq_bar_daily": ("market_chart", "watchlist", "backtest", "paper_trading"),
     "eq_valuation_daily": ("factor_screening", "backtest", "selection"),
     "eq_moneyflow_daily": ("smart_money_radar", "factor_screening"),
-    "eq_chip_dist_daily": ("chip_distribution", "factor_screening"),
-    "fin_statements_pit": ("fundamental_factors", "backtest"),
-    "fin_metrics_ttm": ("fundamental_factors", "backtest", "selection"),
+    "eq_chip_distribution_daily": ("chip_distribution", "factor_screening"),
+    "fin_statement_vintages": ("fundamental_factors", "backtest"),
+    "fin_metric_vintages": ("fundamental_factors", "backtest", "selection"),
     "fin_earnings_events": ("earnings_monitor", "instrument_risk_flags"),
     "eq_limit_hit_daily": ("market_breadth", "sentiment_radar"),
-    "eq_dragon_tiger_inst_daily": ("smart_money_radar",),
-    "idx_ths_sector_moneyflow_daily": ("sector_rotation", "markets_heatmap"),
+    "eq_dragon_tiger_seat_daily": ("smart_money_radar",),
+    "idx_sector_moneyflow_daily": ("sector_rotation", "markets_heatmap"),
     "eq_margin_daily": ("instrument_risk_flags", "leverage_monitor"),
     "corp_equity_pledge_weekly": ("instrument_risk_flags", "leverage_monitor"),
     "corp_share_unlock_events": ("instrument_risk_flags", "unlock_calendar"),
     "corp_repurchase_events": ("corporate_actions", "instrument_risk_flags"),
     "corp_holder_count_events": ("ownership_concentration", "factor_screening"),
     "corp_insider_trade_events": ("insider_activity", "instrument_risk_flags"),
-    "etf_bars_nav_daily": (
+    "etf_bar_daily": (
         "market_chart",
         "watchlist",
         "etf_screening",
-        "etf_premium_discount",
-        "etf_flow_monitor",
         "backtest",
     ),
+    "etf_nav_daily": (
+        "etf_screening",
+        "etf_premium_discount",
+        "etf_flow_monitor",
+    ),
     "etf_dividend_events": ("etf_total_return", "backtest"),
-    "idx_bars_daily": ("market_context", "benchmark", "backtest"),
-    "idx_constituent_weights_monthly": ("benchmark_attribution", "sector_rotation"),
+    "idx_bar_daily": ("market_context", "benchmark", "backtest"),
+    "idx_global_bar_daily": ("market_context", "global_macro"),
+    "idx_constituent_weight_monthly": ("benchmark_attribution", "sector_rotation"),
     "idx_valuation_daily": ("market_context", "valuation_radar"),
     "fut_index_basis_daily": ("market_context", "hedging_cost"),
-    "macro_us_indicators_pit": ("market_context", "global_macro"),
-    "macro_cn_indicators_pit": ("market_context", "china_macro", "equity_bond_spread"),
-    "mkt_fx_commodity_bars_daily": ("market_context", "global_macro"),
+    "rate_cn_yield_daily": ("market_context", "china_macro", "equity_bond_spread"),
+    "rate_us_yield_daily": ("market_context", "global_macro"),
+    "fx_bar_daily": ("market_context", "global_macro"),
+    "commodity_spot_bar_daily": ("market_context", "global_macro"),
+    "macro_us_indicator_vintages": ("market_context", "global_macro"),
+    "macro_cn_indicator_vintages": (
+        "market_context",
+        "china_macro",
+        "equity_bond_spread",
+    ),
     "corp_dividend_events": ("total_return_adjustment", "backtest"),
-    "ref_industry_membership_intervals": (
+    "ref_industry_intervals": (
         "sector_rotation",
         "markets_heatmap",
         "factor_neutralize",
+    ),
+    "ref_security_status_intervals": (
+        "tradable_mask",
+        "instrument_risk_flags",
+        "backtest",
+    ),
+    "ref_margin_eligibility_intervals": (
+        "instrument_risk_flags",
+        "leverage_monitor",
     ),
 }
 
@@ -184,7 +204,7 @@ class WaveHealthSummary:
 
 @dataclass(frozen=True, slots=True)
 class DatasetHealthEntry:
-    """Watermark and storage status for one of the 26 physical lake datasets."""
+    """Watermark and storage status for one of the 34 physical lake datasets."""
 
     dataset_key: str
     family: str
@@ -396,17 +416,19 @@ class SystemDataHealthQueryService:
         """Flag FRED indicators exceeding frequency-aware staleness thresholds."""
         if self._lake_reader is None or not self._fred_configured:
             return ()
-        if "all" not in self._lake_reader.list_partitions("macro_us_indicators_pit"):
+        if "all" not in self._lake_reader.list_partitions(
+            "macro_us_indicator_vintages"
+        ):
             return ()
         try:
             fred_df = self._lake_reader.read_partition(
-                "macro_us_indicators_pit",
+                "macro_us_indicator_vintages",
                 "all",
                 columns=["indicator_code", "obs_date", "frequency"],
             )
         except (OSError, pl.exceptions.PolarsError, RuntimeError, ValueError) as exc:
             _LOGGER.warning(
-                "Failed to read macro_us_indicators_pit for staleness check: %s",
+                "Failed to read macro_us_indicator_vintages for staleness check: %s",
                 exc,
             )
             return (

@@ -33,6 +33,7 @@ from ditto_data.ingestion.fetchers.financials import (
     _FINANCIAL_REPORT_TYPES,
     _INCOME_VALUE_MAP,
     _INCOME_VIP_FIELDS,
+    _attach_statement_available_date,
     _normalize_fina_indicator_parts,
     _statement_frame,
 )
@@ -83,7 +84,7 @@ def _record_backfilled_null_erasures(
         td = row.get("first_ann_date")
         catalog_store.record_dq_anomaly(
             DQAnomalyInput(
-                dataset_key="fin_statements_pit",
+                dataset_key="fin_statement_vintages",
                 trade_date=td if isinstance(td, date) else None,
                 instrument_id=int(iid) if isinstance(iid, int) else None,
                 severity="L3_DEGRADE_WITH_BADGE",
@@ -118,9 +119,12 @@ def _coalesce_incoming_financial_raw_with_lake(
     """
     if lake_reader is None or incoming.is_empty():
         return incoming
+    date_anchor_col = (
+        "available_date" if "available_date" in incoming.columns else "first_ann_date"
+    )
     incoming_years = {
         int(y)
-        for y in incoming.get_column("first_ann_date")
+        for y in incoming.get_column(date_anchor_col)
         .dt.year()
         .drop_nulls()
         .unique()
@@ -131,7 +135,7 @@ def _coalesce_incoming_financial_raw_with_lake(
     max_year = max(incoming_years)
     available_years = [
         part
-        for part in lake_reader.list_partitions("fin_statements_pit")
+        for part in lake_reader.list_partitions("fin_statement_vintages")
         if part.isdigit() and int(part) <= max_year
     ]
     if not available_years:
@@ -141,7 +145,7 @@ def _coalesce_incoming_financial_raw_with_lake(
     incoming_groups = incoming.select(group_cols).unique()
     parts: list[pl.DataFrame] = []
     for year_key in sorted(available_years):
-        part = lake_reader.read_partition("fin_statements_pit", year_key)
+        part = lake_reader.read_partition("fin_statement_vintages", year_key)
         if part.is_empty():
             continue
         if "report_type" not in part.columns:
@@ -215,7 +219,7 @@ def _align_and_dedup_financial_raw(
     lake_reader: LakePartitionReader | None,
 ) -> pl.DataFrame:
     if not raw_parts:
-        return empty_lake_frame("fin_statements_pit")
+        return empty_lake_frame("fin_statement_vintages")
 
     raw_joined = pl.concat(raw_parts, how="diagonal_relaxed").with_columns(
         pl.coalesce("first_ann_date", "ann_date").alias("first_ann_date"),
@@ -241,22 +245,23 @@ def _align_and_dedup_financial_raw(
         reference_store=reference_store,
         catalog_store=catalog_store,
         inst_df=inst_df,
-        dataset_key="fin_statements_pit",
+        dataset_key="fin_statement_vintages",
     )
     if joined.is_empty():
-        return empty_lake_frame("fin_statements_pit")
-    joined = joined.rename({"ts_code": "ticker"})
+        return empty_lake_frame("fin_statement_vintages")
+    joined = joined.drop("ts_code")
 
     incoming_dedup = deduplicate_financial_disclosures(
         joined,
         catalog_store=catalog_store,
-        dataset_key="fin_statements_pit",
+        dataset_key="fin_statement_vintages",
         include_statement_type=True,
         include_report_type=True,
     ).frame
-    return _coalesce_incoming_financial_raw_with_lake(
+    coalesced = _coalesce_incoming_financial_raw_with_lake(
         lake_reader, incoming_dedup, catalog_store=catalog_store
     )
+    return _attach_statement_available_date(coalesced, reference_store=reference_store)
 
 
 def fetch_equity_financial_raw_window(
@@ -274,7 +279,7 @@ def fetch_equity_financial_raw_window(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("fin_statements_pit")
+        return empty_lake_frame("fin_statement_vintages")
 
     raw_parts: list[pl.DataFrame] = []
     for report_type in report_types:
@@ -358,7 +363,7 @@ def fetch_equity_financial_raw_recent_periods(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("fin_statements_pit")
+        return empty_lake_frame("fin_statement_vintages")
 
     periods = recent_quarter_ends(target_date.isoformat(), count=max(1, period_count))
     raw_parts: list[pl.DataFrame] = []
@@ -426,8 +431,8 @@ def _load_all_financial_raw_from_lake(
     if lake_reader is None:
         return pl.DataFrame()
     parts = [
-        lake_reader.read_partition("fin_statements_pit", part_key)
-        for part_key in lake_reader.list_partitions("fin_statements_pit")
+        lake_reader.read_partition("fin_statement_vintages", part_key)
+        for part_key in lake_reader.list_partitions("fin_statement_vintages")
     ]
     non_empty = [df for df in parts if not df.is_empty()]
     if not non_empty:
@@ -442,9 +447,9 @@ def _load_existing_ttm_prior_ids(
 ) -> set[int]:
     if lake_reader is None:
         return set()
-    if "all" not in lake_reader.list_partitions("fin_metrics_ttm"):
+    if "all" not in lake_reader.list_partitions("fin_metric_vintages"):
         return set()
-    existing = lake_reader.read_partition("fin_metrics_ttm", "all")
+    existing = lake_reader.read_partition("fin_metric_vintages", "all")
     if existing.is_empty() or "instrument_id" not in existing.columns:
         return set()
     eff_ann = pl.coalesce("first_ann_date", "ann_date")
@@ -552,7 +557,7 @@ def fetch_equity_financial_ttm_incremental(
         "ts_code", "instrument_id"
     )
     if inst_df.is_empty():
-        return empty_lake_frame("fin_metrics_ttm")
+        return empty_lake_frame("fin_metric_vintages")
 
     window_start = target_date - timedelta(days=opts.lookback_days)
     fina_df = _fetch_trailing_fina_indicator(
@@ -575,7 +580,7 @@ def fetch_equity_financial_ttm_incremental(
             lake_reader=lake_reader,
         )
     if lake_raw.is_empty():
-        return empty_lake_frame("fin_metrics_ttm")
+        return empty_lake_frame("fin_metric_vintages")
 
     if opts.rebuild_all:
         eff_ann = (
@@ -603,7 +608,7 @@ def fetch_equity_financial_ttm_incremental(
             target_date=target_date,
         )
     if raw_subset.is_empty():
-        return empty_lake_frame("fin_metrics_ttm")
+        return empty_lake_frame("fin_metric_vintages")
 
     fina_subset = (
         fina_df.filter(pl.col("instrument_id").is_in(list(affected_ids)))
@@ -616,7 +621,7 @@ def fetch_equity_financial_ttm_incremental(
         reference_store=reference_store,
     ).frame
     if rebuilt.is_empty():
-        return empty_lake_frame("fin_metrics_ttm")
+        return empty_lake_frame("fin_metric_vintages")
 
     if opts.rebuild_all:
         return rebuilt

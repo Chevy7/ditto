@@ -19,17 +19,17 @@ from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import LAKE_SCHEMAS, empty_lake_frame
 from ditto_data.lake.writer import LakePartitionWriter
 
-EXPECTED_27_DATASETS: frozenset[str] = frozenset(
+EXPECTED_34_DATASETS: frozenset[str] = frozenset(
     {
-        "eq_bars_daily",
+        "eq_bar_daily",
         "eq_valuation_daily",
         "eq_moneyflow_daily",
-        "eq_chip_dist_daily",
+        "eq_chip_distribution_daily",
         "eq_limit_hit_daily",
-        "eq_dragon_tiger_inst_daily",
+        "eq_dragon_tiger_seat_daily",
         "eq_margin_daily",
-        "fin_statements_pit",
-        "fin_metrics_ttm",
+        "fin_statement_vintages",
+        "fin_metric_vintages",
         "fin_earnings_events",
         "corp_dividend_events",
         "corp_repurchase_events",
@@ -37,17 +37,24 @@ EXPECTED_27_DATASETS: frozenset[str] = frozenset(
         "corp_insider_trade_events",
         "corp_holder_count_events",
         "corp_equity_pledge_weekly",
-        "etf_bars_nav_daily",
+        "etf_bar_daily",
+        "etf_nav_daily",
         "etf_dividend_events",
-        "idx_bars_daily",
+        "idx_bar_daily",
+        "idx_global_bar_daily",
         "idx_valuation_daily",
-        "idx_constituent_weights_monthly",
-        "idx_ths_sector_moneyflow_daily",
+        "idx_constituent_weight_monthly",
+        "idx_sector_moneyflow_daily",
         "fut_index_basis_daily",
-        "ref_industry_membership_intervals",
-        "macro_us_indicators_pit",
-        "macro_cn_indicators_pit",
-        "mkt_fx_commodity_bars_daily",
+        "fx_bar_daily",
+        "commodity_spot_bar_daily",
+        "rate_cn_yield_daily",
+        "rate_us_yield_daily",
+        "ref_industry_intervals",
+        "ref_security_status_intervals",
+        "ref_margin_eligibility_intervals",
+        "macro_us_indicator_vintages",
+        "macro_cn_indicator_vintages",
     }
 )
 
@@ -140,17 +147,33 @@ FORBIDDEN_LEGACY_COLUMNS: frozenset[str] = frozenset(
 )
 
 
-def test_all_27_canonical_datasets_registered_with_complete_field_contracts() -> None:
-    assert set(LAKE_DATASET_SPECS) == EXPECTED_27_DATASETS
-    assert set(LAKE_FIELD_CONTRACTS) == EXPECTED_27_DATASETS
-    assert set(LAKE_SCHEMAS) == EXPECTED_27_DATASETS
-    assert len(LAKE_DATASET_SPECS) == 27
+def test_all_34_canonical_datasets_registered_with_complete_field_contracts() -> None:
+    assert set(LAKE_DATASET_SPECS) == EXPECTED_34_DATASETS
+    assert set(LAKE_FIELD_CONTRACTS) == EXPECTED_34_DATASETS
+    assert set(LAKE_SCHEMAS) == EXPECTED_34_DATASETS
+    assert len(LAKE_DATASET_SPECS) == 34
 
     for dataset_key, spec in LAKE_DATASET_SPECS.items():
-        assert spec.visibility_rule != "pledge_margin_composite"
+        assert not dataset_key.endswith(("_pit", "_ttm"))
+        assert "cross" not in dataset_key
+        assert spec.visibility_rule not in {
+            "pledge_margin_composite",
+            "etf_daily_composite",
+            "index_daily_market",
+        }
+        assert spec.criticality_tier in {"C0", "C1", "C2", "C3"}
+        assert spec.authority_tier in {
+            "statutory_exchange",
+            "audited_filing",
+            "official_macro",
+            "vendor_modeled",
+            "derived_internal",
+        }
         contracts = get_lake_field_contracts(dataset_key)
         assert len(contracts) == len(LAKE_SCHEMAS[dataset_key])
         contract_names = [c.canonical_name for c in contracts]
+        assert "ticker" not in contract_names, f"{dataset_key} must not carry ticker"
+        assert "source" not in contract_names, f"{dataset_key} must not carry source"
         assert len(contract_names) == len(set(contract_names))
         assert contract_names == list(LAKE_SCHEMAS[dataset_key].keys())
         for pk in spec.primary_key_columns:
@@ -174,12 +197,11 @@ def test_zero_aip140_or_legacy_naming_violations_across_27_tables() -> None:
 
 
 def test_eq_and_etf_bars_share_isomorphic_core_columns() -> None:
-    eq_cols = set(LAKE_SCHEMAS["eq_bars_daily"])
-    etf_cols = set(LAKE_SCHEMAS["etf_bars_nav_daily"])
+    eq_cols = set(LAKE_SCHEMAS["eq_bar_daily"])
+    etf_cols = set(LAKE_SCHEMAS["etf_bar_daily"])
     shared_required = {
         "instrument_id",
         "trade_date",
-        "ticker",
         "open",
         "high",
         "low",
@@ -193,15 +215,12 @@ def test_eq_and_etf_bars_share_isomorphic_core_columns() -> None:
         "down_limit",
         "limit_rule",
         "limit_source",
-        "is_limit_up",
-        "is_limit_down",
-        "source",
     }
     assert shared_required <= eq_cols
     assert shared_required <= etf_cols
 
 
-def test_parquet_writer_stamps_lineage_metadata_for_all_27_tables(
+def test_parquet_writer_stamps_lineage_metadata_for_all_34_tables(
     tmp_path: Path,
 ) -> None:
     lake_root = tmp_path / "lake"
@@ -230,20 +249,20 @@ def test_parquet_writer_stamps_lineage_metadata_for_all_27_tables(
         dk: store.latest_partition_checksums(dk) for dk in LAKE_DATASET_SPECS
     }
     insp = reader.inspect_lake_files(expected_hashes)
-    assert insp.checked_files == 27
+    assert insp.checked_files == 34
     assert insp.schema_errors == ()
     assert insp.checksum_errors == ()
 
 
 def test_validate_parquet_lineage_metadata_detects_missing_or_mismatched() -> None:
-    assert validate_parquet_lineage_metadata("eq_bars_daily", None)
-    assert validate_parquet_lineage_metadata("eq_bars_daily", {})
-    wrong_meta = build_parquet_lineage_metadata("etf_bars_nav_daily")
-    errs = validate_parquet_lineage_metadata("eq_bars_daily", wrong_meta)
+    assert validate_parquet_lineage_metadata("eq_bar_daily", None)
+    assert validate_parquet_lineage_metadata("eq_bar_daily", {})
+    wrong_meta = build_parquet_lineage_metadata("etf_bar_daily")
+    errs = validate_parquet_lineage_metadata("eq_bar_daily", wrong_meta)
     assert any("dataset_key" in err for err in errs)
-    bad_ver = dict(build_parquet_lineage_metadata("eq_bars_daily"))
+    bad_ver = dict(build_parquet_lineage_metadata("eq_bar_daily"))
     bad_ver["ditto.schema_version"] = "legacy-0"
-    ver_errs = validate_parquet_lineage_metadata("eq_bars_daily", bad_ver)
+    ver_errs = validate_parquet_lineage_metadata("eq_bar_daily", bad_ver)
     assert any("schema_version" in err for err in ver_errs)
 
 

@@ -31,6 +31,7 @@ from typing import Any, Final, Literal
 import orjson
 import polars as pl
 from ditto_kernel.exceptions import DataError
+from ditto_kernel.reference import MarketRegion, ReferenceAssetClass
 from ditto_platform.foundation.db.sqlite_migrator import run_sqlite_migrations
 
 from ditto_data.catalog.lake_catalog_store import (
@@ -38,9 +39,20 @@ from ditto_data.catalog.lake_catalog_store import (
     lake_catalog_migrations,
 )
 from ditto_data.ingestion.doctor import DataLakeDoctor
+from ditto_data.ingestion.fetchers.cn_macro import (
+    CN_BOND_CODE_TO_RATE_VENDOR_CODE,
+    shape_cn_bond_yield_to_rate_daily,
+    split_us_macro_and_rate_yields,
+)
 from ditto_data.lake.contracts import (
     build_parquet_lineage_metadata,
     validate_parquet_lineage_metadata,
+)
+from ditto_data.lake.corporate_events import enrich_event_lifecycle_columns
+from ditto_data.lake.intervals import (
+    build_margin_eligibility_intervals,
+    build_security_status_intervals,
+    project_and_seal_intervals,
 )
 from ditto_data.lake.layout import (
     LAKE_DATASET_SPECS,
@@ -50,8 +62,12 @@ from ditto_data.lake.layout import (
     get_lake_dataset_spec,
 )
 from ditto_data.lake.reader import LakePartitionReader
-from ditto_data.lake.schemas import get_lake_schema, validate_and_align_frame
-from ditto_data.reference.store import ReferenceStore
+from ditto_data.lake.schemas import (
+    empty_lake_frame,
+    get_lake_schema,
+    validate_and_align_frame,
+)
+from ditto_data.reference.store import InstrumentRegistrationSpec, ReferenceStore
 
 __all__ = [
     "DEFAULT_MIN_FREE_BYTES",
@@ -98,7 +114,10 @@ class _LegacyDatasetDef:
 
 _LEGACY_DATASETS: Final[tuple[_LegacyDatasetDef, ...]] = (
     _LegacyDatasetDef(
-        "equity_daily", "equity/daily/{year}.parquet", True, ("eq_bars_daily",)
+        "equity_daily",
+        "equity/daily/{year}.parquet",
+        True,
+        ("eq_bar_daily", "ref_security_status_intervals"),
     ),
     _LegacyDatasetDef(
         "equity_daily_basic",
@@ -116,19 +135,19 @@ _LEGACY_DATASETS: Final[tuple[_LegacyDatasetDef, ...]] = (
         "equity_cyq_perf",
         "equity/cyq_perf/{year}.parquet",
         True,
-        ("eq_chip_dist_daily",),
+        ("eq_chip_distribution_daily",),
     ),
     _LegacyDatasetDef(
         "equity_financial_raw",
         "equity/financial_raw/{year}.parquet",
         True,
-        ("fin_statements_pit",),
+        ("fin_statement_vintages",),
     ),
     _LegacyDatasetDef(
         "equity_financial_ttm",
         "equity/financial_ttm.parquet",
         False,
-        ("fin_metrics_ttm",),
+        ("fin_metric_vintages",),
     ),
     _LegacyDatasetDef(
         "equity_earnings_events",
@@ -146,19 +165,23 @@ _LEGACY_DATASETS: Final[tuple[_LegacyDatasetDef, ...]] = (
         "smart_top_list_inst",
         "smart_money_events/top_list_inst/{year}.parquet",
         True,
-        ("eq_dragon_tiger_inst_daily",),
+        ("eq_dragon_tiger_seat_daily",),
     ),
     _LegacyDatasetDef(
         "smart_industry_flow",
         "smart_money_events/industry_flow/{year}.parquet",
         True,
-        ("idx_ths_sector_moneyflow_daily",),
+        ("idx_sector_moneyflow_daily",),
     ),
     _LegacyDatasetDef(
         "smart_pledge_margin",
         "smart_money_events/pledge_margin/{year}.parquet",
         True,
-        ("eq_margin_daily", "corp_equity_pledge_weekly"),
+        (
+            "eq_margin_daily",
+            "ref_margin_eligibility_intervals",
+            "corp_equity_pledge_weekly",
+        ),
     ),
     _LegacyDatasetDef(
         "smart_share_float",
@@ -185,19 +208,25 @@ _LEGACY_DATASETS: Final[tuple[_LegacyDatasetDef, ...]] = (
         ("corp_insider_trade_events",),
     ),
     _LegacyDatasetDef(
-        "etf_daily", "etf/daily/{year}.parquet", True, ("etf_bars_nav_daily",)
+        "etf_daily",
+        "etf/daily/{year}.parquet",
+        True,
+        ("etf_bar_daily", "etf_nav_daily"),
     ),
     _LegacyDatasetDef(
         "etf_dividend", "etf/dividend.parquet", False, ("etf_dividend_events",)
     ),
     _LegacyDatasetDef(
-        "index_daily", "index/daily/{year}.parquet", True, ("idx_bars_daily",)
+        "index_daily",
+        "index/daily/{year}.parquet",
+        True,
+        ("idx_bar_daily", "idx_global_bar_daily"),
     ),
     _LegacyDatasetDef(
         "index_weights",
         "index/weights/{year}.parquet",
         True,
-        ("idx_constituent_weights_monthly",),
+        ("idx_constituent_weight_monthly",),
     ),
     _LegacyDatasetDef(
         "index_valuation",
@@ -212,16 +241,22 @@ _LEGACY_DATASETS: Final[tuple[_LegacyDatasetDef, ...]] = (
         ("fut_index_basis_daily",),
     ),
     _LegacyDatasetDef(
-        "macro_us_fred", "macro/us_fred.parquet", False, ("macro_us_indicators_pit",)
+        "macro_us_fred",
+        "macro/us_fred.parquet",
+        False,
+        ("macro_us_indicator_vintages", "rate_us_yield_daily"),
     ),
     _LegacyDatasetDef(
-        "macro_cn_macro", "macro/cn_macro.parquet", False, ("macro_cn_indicators_pit",)
+        "macro_cn_macro",
+        "macro/cn_macro.parquet",
+        False,
+        ("macro_cn_indicator_vintages", "rate_cn_yield_daily"),
     ),
     _LegacyDatasetDef(
         "macro_fx_commodity",
         "macro/fx_commodity.parquet",
         False,
-        ("mkt_fx_commodity_bars_daily",),
+        ("fx_bar_daily", "commodity_spot_bar_daily"),
     ),
     _LegacyDatasetDef(
         "ref_dividend", "reference/dividend.parquet", False, ("corp_dividend_events",)
@@ -230,7 +265,7 @@ _LEGACY_DATASETS: Final[tuple[_LegacyDatasetDef, ...]] = (
         "ref_industry_member",
         "reference/industry_member.parquet",
         False,
-        ("ref_industry_membership_intervals",),
+        ("ref_industry_intervals",),
     ),
 )
 
@@ -245,10 +280,21 @@ _LEGACY_PARENT_DIRS_TO_PRUNE: Final[tuple[str, ...]] = (
     "reference",
 )
 
+_EVENT_TARGET_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "fin_earnings_events",
+        "etf_dividend_events",
+        "corp_dividend_events",
+        "corp_repurchase_events",
+        "corp_share_unlock_events",
+        "corp_insider_trade_events",
+        "corp_holder_count_events",
+    }
+)
+
 _COLUMN_RENAMES: Final[dict[str, dict[str, str]]] = {
-    "eq_bars_daily": {"ts_code": "ticker"},
+    "eq_bar_daily": {},
     "eq_valuation_daily": {
-        "ts_code": "ticker",
         "dv_ratio": "dividend_yield",
         "dv_ttm": "dividend_yield_ttm",
         "total_mv": "total_market_cap",
@@ -256,9 +302,8 @@ _COLUMN_RENAMES: Final[dict[str, dict[str, str]]] = {
         "free_share": "free_float_shares",
         "turnover_rate_f": "free_float_turnover_rate",
     },
-    "eq_moneyflow_daily": {"ts_code": "ticker"},
-    "eq_chip_dist_daily": {
-        "ts_code": "ticker",
+    "eq_moneyflow_daily": {},
+    "eq_chip_distribution_daily": {
         "his_low": "hist_low_price",
         "his_high": "hist_high_price",
         "cost_5pct": "chip_cost_p05",
@@ -268,8 +313,7 @@ _COLUMN_RENAMES: Final[dict[str, dict[str, str]]] = {
         "cost_95pct": "chip_cost_p95",
         "weight_avg": "weighted_avg_cost",
     },
-    "fin_statements_pit": {
-        "ts_code": "ticker",
+    "fin_statement_vintages": {
         "end_date": "period_end_date",
         "f_ann_date": "first_ann_date",
         "comp_type": "company_type",
@@ -282,8 +326,7 @@ _COLUMN_RENAMES: Final[dict[str, dict[str, str]]] = {
         "total_hldr_eqy_exc_min_int": "parent_equity",
         "n_cashflow_act": "operating_cash_flow",
     },
-    "fin_metrics_ttm": {
-        "ts_code": "ticker",
+    "fin_metric_vintages": {
         "end_date": "period_end_date",
         "f_ann_date": "first_ann_date",
         "profit_dedt_ttm": "deducted_net_profit_ttm",
@@ -294,7 +337,6 @@ _COLUMN_RENAMES: Final[dict[str, dict[str, str]]] = {
         "ocfps": "ocf_per_share",
     },
     "fin_earnings_events": {
-        "ts_code": "ticker",
         "end_date": "period_end_date",
         "p_change_min": "net_profit_yoy_min",
         "p_change_max": "net_profit_yoy_max",
@@ -303,7 +345,6 @@ _COLUMN_RENAMES: Final[dict[str, dict[str, str]]] = {
         "n_income": "net_profit_parent",
     },
     "eq_limit_hit_daily": {
-        "ts_code": "ticker",
         "pct_change": "change_rate",
         "limit_amount": "limit_turnover_amount",
         "fd_amount": "seal_order_amount",
@@ -311,24 +352,20 @@ _COLUMN_RENAMES: Final[dict[str, dict[str, str]]] = {
         "last_time": "last_seal_time",
         "up_stat": "limit_streak_stat",
     },
-    "eq_dragon_tiger_inst_daily": {
-        "ts_code": "ticker",
+    "eq_dragon_tiger_seat_daily": {
         "exalter": "seat_name",
     },
-    "idx_ths_sector_moneyflow_daily": {
+    "idx_sector_moneyflow_daily": {
         "ts_code": "sector_code",
-        "industry": "sector_name",
         "pct_change": "change_rate",
         "company_num": "constituent_count",
     },
     "corp_share_unlock_events": {
-        "ts_code": "ticker",
         "float_date": "unlock_date",
         "float_share": "unlock_shares",
         "float_ratio": "unlock_share_ratio",
     },
     "corp_repurchase_events": {
-        "ts_code": "ticker",
         "end_date": "cutoff_date",
         "exp_date": "expiration_date",
         "proc": "stage",
@@ -337,12 +374,10 @@ _COLUMN_RENAMES: Final[dict[str, dict[str, str]]] = {
         "low_limit": "min_price_limit",
     },
     "corp_holder_count_events": {
-        "ts_code": "ticker",
         "end_date": "record_date",
         "holder_num": "holder_count",
     },
     "corp_insider_trade_events": {
-        "ts_code": "ticker",
         "in_de": "trade_direction",
         "change_vol": "change_shares",
         "after_share": "post_trade_shares",
@@ -350,33 +385,34 @@ _COLUMN_RENAMES: Final[dict[str, dict[str, str]]] = {
         "total_share": "total_shares",
         "cur_stage": "disclosure_stage",
     },
-    "etf_bars_nav_daily": {
-        "ts_code": "ticker",
+    "etf_bar_daily": {
         "fund_adj": "adj_factor",
+    },
+    "etf_nav_daily": {
         "fund_share": "fund_shares",
-        "limit_pct": "price_limit_rate",
+        "nav_available_date": "available_date",
     },
     "etf_dividend_events": {
-        "ts_code": "ticker",
         "div_proc": "stage",
         "earpay_date": "earnings_pay_date",
         "div_cash": "cash_div_per_unit",
         "ear_distr": "distributable_earnings",
         "ear_amount": "distributed_amount",
     },
-    "idx_bars_daily": {"pct_change": "change_rate"},
-    "idx_constituent_weights_monthly": {"ts_code": "ticker"},
+    "idx_bar_daily": {"pct_change": "change_rate"},
+    "idx_global_bar_daily": {"pct_change": "change_rate"},
+    "idx_constituent_weight_monthly": {},
     "idx_valuation_daily": {
         "total_mv": "total_market_cap",
         "float_mv": "float_market_cap",
         "turnover_rate_f": "free_float_turnover_rate",
     },
-    "fut_index_basis_daily": {"ts_code": "ticker"},
-    "macro_us_indicators_pit": {"need_pit": "is_pit_revised"},
-    "macro_cn_indicators_pit": {},
-    "mkt_fx_commodity_bars_daily": {"pct_change": "change_rate"},
+    "fut_index_basis_daily": {},
+    "macro_us_indicator_vintages": {"need_pit": "is_pit_revised"},
+    "macro_cn_indicator_vintages": {"period_end": "period_end_date"},
+    "fx_bar_daily": {"pct_change": "change_rate"},
+    "commodity_spot_bar_daily": {"pct_change": "change_rate"},
     "corp_dividend_events": {
-        "ts_code": "ticker",
         "end_date": "period_end_date",
         "cash_div_tax": "cash_div_per_share_pretax",
         "stk_div": "stock_div_per_share",
@@ -385,7 +421,7 @@ _COLUMN_RENAMES: Final[dict[str, dict[str, str]]] = {
         "base_share": "base_shares",
         "div_proc": "stage",
     },
-    "ref_industry_membership_intervals": {"ts_code": "ticker"},
+    "ref_industry_intervals": {},
 }
 
 _TRADE_DIRECTION_MAP: Final[dict[str, str]] = {
@@ -474,6 +510,7 @@ class _StateDomainPaths:
     lake_dir: Path
     catalog_dir: Path
     catalog_db: Path
+    reference_db: Path
     runtime_dir: Path
 
 
@@ -485,6 +522,7 @@ def _resolve_domain_paths(state_root: Path) -> _StateDomainPaths:
         lake_dir=root / "lake",
         catalog_dir=catalog_dir,
         catalog_db=catalog_dir / "lake_catalog.sqlite",
+        reference_db=root / "reference" / "reference.sqlite",
         runtime_dir=root / "runtime",
     )
 
@@ -727,20 +765,151 @@ def _cast_float_to_int64(col_name: str) -> pl.Expr:
     )
 
 
-def _transform_simple_frame(target_key: str, raw: pl.DataFrame) -> pl.DataFrame:
-    rename_map = {
-        old: new
-        for old, new in _COLUMN_RENAMES.get(target_key, {}).items()
-        if old in raw.columns and new not in raw.columns
-    }
-    frame = raw.rename(rename_map) if rename_map else raw
+_WEEKEND_WEEKDAY = 5
 
+
+def _next_open_day(day: date, ref_store: ReferenceStore) -> date:
+    try:
+        return ref_store.first_trading_day_strictly_after(day, exchange="SSE")
+    except LookupError:
+        cur = date.fromordinal(day.toordinal() + 1)
+        while cur.weekday() >= _WEEKEND_WEEKDAY:
+            cur = date.fromordinal(cur.toordinal() + 1)
+        return cur
+
+
+def _attach_available_date(
+    frame: pl.DataFrame,
+    date_col: str,
+    ref_store: ReferenceStore,
+    *,
+    target_col: str = "available_date",
+) -> pl.DataFrame:
+    if frame.is_empty():
+        return frame.with_columns(pl.lit(None, dtype=pl.Date).alias(target_col))
+    if target_col in frame.columns and frame.get_column(target_col).null_count() == 0:
+        return frame.with_columns(pl.col(target_col).cast(pl.Date))
+    anchor_series = frame.get_column(date_col).cast(pl.Date)
+    unique_days = [
+        d for d in anchor_series.drop_nulls().unique().to_list() if isinstance(d, date)
+    ]
+    day_map = {d: _next_open_day(d, ref_store) for d in unique_days}
+    derived = pl.Series(
+        "_derived_avail",
+        [
+            day_map.get(d) if isinstance(d, date) else None
+            for d in anchor_series.to_list()
+        ],
+        dtype=pl.Date,
+    )
+    if target_col in frame.columns:
+        return frame.with_columns(
+            pl.coalesce(pl.col(target_col).cast(pl.Date), derived).alias(target_col)
+        )
+    return frame.with_columns(derived.alias(target_col))
+
+
+def _resolve_or_register_codes(
+    ref_store: ReferenceStore,
+    codes: list[str],
+    *,
+    asset_class: ReferenceAssetClass,
+    exchange: str,
+    market_region: MarketRegion = "CN",
+    currency: str = "CNY",
+) -> dict[str, int]:
+    resolved: dict[str, int] = {}
+    missing: list[InstrumentRegistrationSpec] = []
+    for raw_code in dict.fromkeys(c.strip().upper() for c in codes if c and c.strip()):
+        existing = ref_store.resolve_instrument_id(raw_code)
+        if existing is not None:
+            resolved[raw_code] = existing
+        else:
+            missing.append(
+                InstrumentRegistrationSpec(
+                    asset_class=asset_class,
+                    vendor_code=raw_code,
+                    exchange=exchange,
+                    ticker=raw_code.split(".", 1)[0],
+                    name=raw_code,
+                    market_region=market_region,
+                    currency=currency,
+                )
+            )
+    if missing:
+        resolved.update(ref_store.register_instruments(missing))
+    return resolved
+
+
+def _map_code_to_id_column(
+    frame: pl.DataFrame,
+    code_col: str,
+    id_map: dict[str, int],
+    *,
+    target_col: str = "instrument_id",
+) -> pl.DataFrame:
+    if not id_map:
+        return frame.head(0).with_columns(
+            pl.lit(None, dtype=pl.Int64).alias(target_col)
+        )
+    return frame.with_columns(
+        pl.col(code_col)
+        .cast(pl.String)
+        .str.strip_chars()
+        .str.to_uppercase()
+        .replace_strict(id_map, default=None, return_dtype=pl.Int64)
+        .alias(target_col)
+    ).filter(pl.col(target_col).is_not_null())
+
+
+def _transform_index_linked_frame(
+    target_key: str,
+    frame: pl.DataFrame,
+    ref_store: ReferenceStore,
+) -> pl.DataFrame:
+    if target_key == "idx_constituent_weight_monthly":
+        if "index_instrument_id" not in frame.columns and "index_code" in frame.columns:
+            codes = [
+                str(c) for c in frame["index_code"].drop_nulls().unique().to_list()
+            ]
+            id_map = _resolve_or_register_codes(
+                ref_store, codes, asset_class="index", exchange="INDEX"
+            )
+            frame = _map_code_to_id_column(
+                frame, "index_code", id_map, target_col="index_instrument_id"
+            )
+        return _attach_available_date(frame, "obs_date", ref_store)
+    if target_key == "idx_valuation_daily":
+        if "instrument_id" not in frame.columns and "index_code" in frame.columns:
+            codes = [
+                str(c) for c in frame["index_code"].drop_nulls().unique().to_list()
+            ]
+            id_map = _resolve_or_register_codes(
+                ref_store, codes, asset_class="index", exchange="INDEX"
+            )
+            frame = _map_code_to_id_column(frame, "index_code", id_map)
+        return _attach_available_date(frame, "trade_date", ref_store)
+    if target_key == "fut_index_basis_daily":
+        if "instrument_id" not in frame.columns:
+            code_col = "product" if "product" in frame.columns else "ts_code"
+            codes = [str(c) for c in frame[code_col].drop_nulls().unique().to_list()]
+            id_map = _resolve_or_register_codes(
+                ref_store, codes, asset_class="futures", exchange="CFFEX"
+            )
+            frame = _map_code_to_id_column(frame, code_col, id_map)
+        return frame
+    return frame
+
+
+def _apply_simple_target_fixups(
+    target_key: str,
+    frame: pl.DataFrame,
+    ref_store: ReferenceStore,
+) -> pl.DataFrame:
     if target_key == "corp_holder_count_events" and "holder_count" in frame.columns:
-        frame = frame.with_columns(_cast_float_to_int64("holder_count"))
-    elif (
-        target_key == "corp_insider_trade_events" and "trade_direction" in frame.columns
-    ):
-        frame = frame.with_columns(
+        return frame.with_columns(_cast_float_to_int64("holder_count"))
+    if target_key == "corp_insider_trade_events" and "trade_direction" in frame.columns:
+        return frame.with_columns(
             pl.col("trade_direction")
             .cast(pl.String)
             .str.strip_chars()
@@ -748,29 +917,57 @@ def _transform_simple_frame(target_key: str, raw: pl.DataFrame) -> pl.DataFrame:
             .replace_strict(_TRADE_DIRECTION_MAP, default=None)
             .alias("trade_direction")
         )
-    elif (
-        target_key == "idx_ths_sector_moneyflow_daily"
-        and "constituent_count" in frame.columns
-    ):
-        frame = frame.with_columns(_cast_float_to_int64("constituent_count"))
+    if target_key == "idx_sector_moneyflow_daily":
+        if "constituent_count" in frame.columns:
+            frame = frame.with_columns(_cast_float_to_int64("constituent_count"))
+        if "taxonomy" not in frame.columns:
+            frame = frame.with_columns(pl.lit("ths", dtype=pl.String).alias("taxonomy"))
+        return frame
+    if target_key == "fin_statement_vintages":
+        anchor = "first_ann_date" if "first_ann_date" in frame.columns else "ann_date"
+        return _attach_available_date(frame, anchor, ref_store)
+    if target_key == "ref_industry_intervals":
+        if "taxonomy" not in frame.columns:
+            frame = frame.with_columns(
+                pl.lit("sw_pit", dtype=pl.String).alias("taxonomy")
+            )
+        return project_and_seal_intervals(
+            frame,
+            group_columns=("taxonomy", "instrument_id"),
+            payload_columns=("l1_code", "l2_code", "l3_code"),
+        )
+    return _transform_index_linked_frame(target_key, frame, ref_store)
 
+
+def _transform_simple_frame(
+    target_key: str,
+    raw: pl.DataFrame,
+    ref_store: ReferenceStore,
+) -> pl.DataFrame:
+    rename_map = {
+        old: new
+        for old, new in _COLUMN_RENAMES.get(target_key, {}).items()
+        if old in raw.columns and new not in raw.columns
+    }
+    frame = raw.rename(rename_map) if rename_map else raw
+    frame = _apply_simple_target_fixups(target_key, frame, ref_store)
+    if target_key in _EVENT_TARGET_KEYS:
+        frame = enrich_event_lifecycle_columns(
+            target_key, frame, reference_store=ref_store
+        )
     return validate_and_align_frame(target_key, frame)
 
 
 def _split_pledge_margin_frame(
     raw: pl.DataFrame,
-) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """Split ``smart_pledge_margin`` into margin daily & pledge weekly frames."""
+    ref_store: ReferenceStore,
+) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
+    """Split ``smart_pledge_margin`` into margin, eligibility, and pledge frames."""
     if raw.is_empty():
         return (
-            validate_and_align_frame(
-                "eq_margin_daily",
-                pl.DataFrame(schema=get_lake_schema("eq_margin_daily")),
-            ),
-            validate_and_align_frame(
-                "corp_equity_pledge_weekly",
-                pl.DataFrame(schema=get_lake_schema("corp_equity_pledge_weekly")),
-            ),
+            empty_lake_frame("eq_margin_daily"),
+            pl.DataFrame(),
+            empty_lake_frame("corp_equity_pledge_weekly"),
         )
     if "record_type" not in raw.columns:
         msg = "smart_pledge_margin missing required 'record_type' discriminator column"
@@ -786,77 +983,212 @@ def _split_pledge_margin_frame(
         msg = f"smart_pledge_margin contains unknown record_type values: {samples}"
         raise LakeSchemaMigrationError(msg)
 
-    base = (
-        raw.rename({"ts_code": "ticker"})
-        if "ts_code" in raw.columns and "ticker" not in raw.columns
-        else raw
-    )
-
-    pledge_raw = base.filter(rt == "pledge")
-    margin_raw = base.filter(rt == "margin")
-    eligible_raw = base.filter(rt == "margin_eligible")
-
+    pledge_raw = raw.filter(rt == "pledge")
+    margin_raw = raw.filter(rt == "margin")
+    eligible_raw = raw.filter(rt == "margin_eligible")
     if pledge_raw.height + margin_raw.height + eligible_raw.height != raw.height:
         msg = "smart_pledge_margin split row conservation check failed"
         raise LakeSchemaMigrationError(msg)
 
-    pledge_aligned = validate_and_align_frame(
-        "corp_equity_pledge_weekly",
-        pledge_raw.drop("record_type"),
+    pledge_aligned = (
+        validate_and_align_frame(
+            "corp_equity_pledge_weekly",
+            _attach_available_date(
+                pledge_raw.drop("record_type"), "trade_date", ref_store
+            ),
+        )
+        if not pledge_raw.is_empty()
+        else empty_lake_frame("corp_equity_pledge_weekly")
     )
+    margin_aligned = (
+        validate_and_align_frame(
+            "eq_margin_daily",
+            _attach_available_date(
+                margin_raw.drop("record_type"), "trade_date", ref_store
+            ),
+        )
+        if not margin_raw.is_empty()
+        else empty_lake_frame("eq_margin_daily")
+    )
+    elig_rows = (
+        eligible_raw.select(
+            pl.col("instrument_id").cast(pl.Int64),
+            pl.col("trade_date").cast(pl.Date),
+            pl.lit(True, dtype=pl.Boolean).alias("is_margin_buy_eligible"),
+            pl.lit(True, dtype=pl.Boolean).alias("is_short_sell_eligible"),
+        )
+        if not eligible_raw.is_empty()
+        else pl.DataFrame()
+    )
+    return margin_aligned, elig_rows, pledge_aligned
 
-    margin_cols = [
-        c
-        for c in (
-            "instrument_id",
-            "trade_date",
-            "ticker",
-            "margin_buy_balance",
-            "margin_buy_amount",
-            "margin_repay_amount",
-            "short_sell_balance",
-            "short_sell_volume",
-            "short_sell_balance_shares",
-            "total_margin_short_balance",
-        )
-        if c in margin_raw.columns
-    ]
-    if eligible_raw.is_empty():
-        margin_combined = margin_raw.select(margin_cols).with_columns(
-            pl.lit(None, dtype=pl.Boolean).alias("is_margin_eligible")
-        )
-    elif margin_raw.is_empty():
-        margin_combined = eligible_raw.select(
-            "instrument_id", "trade_date", "ticker"
-        ).with_columns(
-            pl.lit(True, dtype=pl.Boolean).alias("is_margin_eligible"),
-            pl.lit(None, dtype=pl.Float64).alias("margin_buy_balance"),
-            pl.lit(None, dtype=pl.Float64).alias("margin_buy_amount"),
-            pl.lit(None, dtype=pl.Float64).alias("margin_repay_amount"),
-            pl.lit(None, dtype=pl.Float64).alias("short_sell_balance"),
-            pl.lit(None, dtype=pl.Float64).alias("short_sell_volume"),
-            pl.lit(None, dtype=pl.Float64).alias("short_sell_balance_shares"),
-            pl.lit(None, dtype=pl.Float64).alias("total_margin_short_balance"),
-        )
-    else:
-        elig_keys = eligible_raw.select(
-            "instrument_id",
-            "trade_date",
-            pl.col("ticker").alias("_elig_ticker"),
-            pl.lit(True, dtype=pl.Boolean).alias("is_margin_eligible"),
-        ).unique(subset=["instrument_id", "trade_date"], keep="last")
-        joined = margin_raw.select(margin_cols).join(
-            elig_keys,
-            on=["instrument_id", "trade_date"],
-            how="full",
-            coalesce=True,
-        )
-        margin_combined = joined.with_columns(
-            pl.coalesce(["ticker", "_elig_ticker"]).alias("ticker"),
-        ).drop("_elig_ticker")
 
-    margin_aligned = validate_and_align_frame("eq_margin_daily", margin_combined)
-    return margin_aligned, pledge_aligned
+def _split_etf_daily_frame(
+    raw: pl.DataFrame,
+    ref_store: ReferenceStore,
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    bar_renamed = raw.rename(
+        {
+            old: new
+            for old, new in _COLUMN_RENAMES["etf_bar_daily"].items()
+            if old in raw.columns and new not in raw.columns
+        }
+    )
+    bar_df = validate_and_align_frame("etf_bar_daily", bar_renamed)
+    if not any(
+        c in raw.columns for c in ("unit_nav", "accum_nav", "fund_share", "fund_shares")
+    ):
+        return bar_df, empty_lake_frame("etf_nav_daily")
+    nav_renamed = raw.rename(
+        {
+            old: new
+            for old, new in _COLUMN_RENAMES["etf_nav_daily"].items()
+            if old in raw.columns and new not in raw.columns
+        }
+    )
+    nav_with_avail = _attach_available_date(nav_renamed, "trade_date", ref_store)
+    nav_with_avail = _attach_available_date(
+        nav_with_avail, "trade_date", ref_store, target_col="share_available_date"
+    )
+    nav_df = validate_and_align_frame("etf_nav_daily", nav_with_avail)
+    return bar_df, nav_df
+
+
+def _split_index_daily_frame(
+    raw: pl.DataFrame,
+    ref_store: ReferenceStore,
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    renamed = raw.rename(
+        {
+            old: new
+            for old, new in _COLUMN_RENAMES["idx_bar_daily"].items()
+            if old in raw.columns and new not in raw.columns
+        }
+    )
+    is_global = (
+        pl.col("market").cast(pl.String).str.to_uppercase() != "CN"
+        if "market" in renamed.columns
+        else pl.lit(False)
+    )
+    cn_raw = renamed.filter(~is_global)
+    gl_raw = renamed.filter(is_global)
+    cn_df = empty_lake_frame("idx_bar_daily")
+    if not cn_raw.is_empty():
+        if "instrument_id" not in cn_raw.columns and "index_code" in cn_raw.columns:
+            codes = [
+                str(c) for c in cn_raw["index_code"].drop_nulls().unique().to_list()
+            ]
+            id_map = _resolve_or_register_codes(
+                ref_store, codes, asset_class="index", exchange="INDEX"
+            )
+            cn_raw = _map_code_to_id_column(cn_raw, "index_code", id_map)
+        cn_df = validate_and_align_frame("idx_bar_daily", cn_raw)
+    gl_df = empty_lake_frame("idx_global_bar_daily")
+    if not gl_raw.is_empty():
+        if "instrument_id" not in gl_raw.columns and "index_code" in gl_raw.columns:
+            codes = [
+                str(c) for c in gl_raw["index_code"].drop_nulls().unique().to_list()
+            ]
+            id_map = _resolve_or_register_codes(
+                ref_store,
+                codes,
+                asset_class="index",
+                exchange="GLOBAL",
+                market_region="GLOBAL",
+                currency="USD",
+            )
+            gl_raw = _map_code_to_id_column(gl_raw, "index_code", id_map)
+        gl_df = validate_and_align_frame(
+            "idx_global_bar_daily",
+            _attach_available_date(gl_raw, "trade_date", ref_store),
+        )
+    return cn_df, gl_df
+
+
+def _split_cn_macro_frame(
+    raw: pl.DataFrame,
+    ref_store: ReferenceStore,
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    bond_codes = list(CN_BOND_CODE_TO_RATE_VENDOR_CODE)
+    is_bond = pl.col("indicator_code").cast(pl.String).is_in(bond_codes)
+    bond_raw = raw.filter(is_bond)
+    macro_raw = raw.filter(~is_bond)
+    rate_df = (
+        validate_and_align_frame(
+            "rate_cn_yield_daily",
+            shape_cn_bond_yield_to_rate_daily(bond_raw, reference_store=ref_store),
+        )
+        if not bond_raw.is_empty()
+        else empty_lake_frame("rate_cn_yield_daily")
+    )
+    macro_df = empty_lake_frame("macro_cn_indicator_vintages")
+    if not macro_raw.is_empty():
+        renamed = macro_raw.rename(
+            {
+                old: new
+                for old, new in _COLUMN_RENAMES["macro_cn_indicator_vintages"].items()
+                if old in macro_raw.columns and new not in macro_raw.columns
+            }
+        )
+        macro_df = validate_and_align_frame(
+            "macro_cn_indicator_vintages",
+            _attach_available_date(renamed, "obs_date", ref_store),
+        )
+    return macro_df, rate_df
+
+
+def _split_fx_commodity_frame(
+    raw: pl.DataFrame,
+    ref_store: ReferenceStore,
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    renamed = raw.rename(
+        {
+            old: new
+            for old, new in _COLUMN_RENAMES["fx_bar_daily"].items()
+            if old in raw.columns and new not in raw.columns
+        }
+    )
+    cat_expr = (
+        pl.col("category").cast(pl.String).str.to_lowercase()
+        if "category" in renamed.columns
+        else pl.lit("fx")
+    )
+    fx_raw = renamed.filter(cat_expr != "commodity")
+    cmd_raw = renamed.filter(cat_expr == "commodity")
+    fx_df = empty_lake_frame("fx_bar_daily")
+    if not fx_raw.is_empty():
+        if "instrument_id" not in fx_raw.columns and "symbol" in fx_raw.columns:
+            syms = [str(c) for c in fx_raw["symbol"].drop_nulls().unique().to_list()]
+            id_map = _resolve_or_register_codes(
+                ref_store,
+                syms,
+                asset_class="fx",
+                exchange="FXCM",
+                market_region="GLOBAL",
+                currency="USD",
+            )
+            fx_raw = _map_code_to_id_column(fx_raw, "symbol", id_map)
+        fx_df = validate_and_align_frame(
+            "fx_bar_daily", _attach_available_date(fx_raw, "trade_date", ref_store)
+        )
+    cmd_df = empty_lake_frame("commodity_spot_bar_daily")
+    if not cmd_raw.is_empty():
+        if "instrument_id" not in cmd_raw.columns and "symbol" in cmd_raw.columns:
+            syms = [str(c) for c in cmd_raw["symbol"].drop_nulls().unique().to_list()]
+            id_map = _resolve_or_register_codes(
+                ref_store,
+                syms,
+                asset_class="commodity",
+                exchange="FXCM",
+                market_region="GLOBAL",
+                currency="USD",
+            )
+            cmd_raw = _map_code_to_id_column(cmd_raw, "symbol", id_map)
+        cmd_df = validate_and_align_frame(
+            "commodity_spot_bar_daily",
+            _attach_available_date(cmd_raw, "trade_date", ref_store),
+        )
+    return fx_df, cmd_df
 
 
 def _write_staged_parquet(
@@ -895,78 +1227,262 @@ def _write_staged_parquet(
     )
 
 
+def _stage_yearly_split(
+    target_key: str,
+    source_key: str,
+    frame: pl.DataFrame,
+    *,
+    staging_root: Path,
+    lake_root: Path,
+) -> list[_StagedPartition]:
+    if frame.is_empty():
+        return []
+    with_year = frame.with_columns(pl.col("trade_date").dt.year().alias("_mig_year"))
+    years = sorted(
+        int(y) for y in with_year["_mig_year"].drop_nulls().unique().to_list()
+    )
+    out: list[_StagedPartition] = []
+    for year in years:
+        sub = with_year.filter(pl.col("_mig_year") == year).drop("_mig_year")
+        out.append(
+            _write_staged_parquet(
+                target_key,
+                source_key,
+                str(year),
+                sub,
+                staging_root=staging_root,
+                lake_root=lake_root,
+            )
+        )
+    return out
+
+
+@dataclass(frozen=True, slots=True)
+class _StageContext:
+    ref_store: ReferenceStore
+    staging_root: Path
+    lake_root: Path
+    acc_status_rows: list[pl.DataFrame]
+    acc_margin_elig_rows: list[pl.DataFrame]
+
+
+def _emit_staged(
+    out: list[_StagedPartition],
+    *,
+    ctx: _StageContext,
+    dataset_key: str,
+    source_key: str,
+    part_key: str,
+    frame: pl.DataFrame,
+) -> None:
+    if not frame.is_empty():
+        out.append(
+            _write_staged_parquet(
+                dataset_key,
+                source_key,
+                part_key,
+                frame,
+                staging_root=ctx.staging_root,
+                lake_root=ctx.lake_root,
+            )
+        )
+
+
+def _stage_macro_composite(
+    entry: _LegacyDatasetDef,
+    raw: pl.DataFrame,
+    ctx: _StageContext,
+) -> list[_StagedPartition]:
+    out: list[_StagedPartition] = []
+    if entry.old_key == "macro_us_fred":
+        macro_df, rate_df = split_us_macro_and_rate_yields(
+            raw, reference_store=ctx.ref_store
+        )
+        if not macro_df.is_empty():
+            _emit_staged(
+                out,
+                ctx=ctx,
+                dataset_key="macro_us_indicator_vintages",
+                source_key=entry.old_key,
+                part_key="all",
+                frame=validate_and_align_frame("macro_us_indicator_vintages", macro_df),
+            )
+        if not rate_df.is_empty():
+            _emit_staged(
+                out,
+                ctx=ctx,
+                dataset_key="rate_us_yield_daily",
+                source_key=entry.old_key,
+                part_key="all",
+                frame=validate_and_align_frame("rate_us_yield_daily", rate_df),
+            )
+    elif entry.old_key == "macro_cn_macro":
+        macro_df, rate_df = _split_cn_macro_frame(raw, ctx.ref_store)
+        _emit_staged(
+            out,
+            ctx=ctx,
+            dataset_key="macro_cn_indicator_vintages",
+            source_key=entry.old_key,
+            part_key="all",
+            frame=macro_df,
+        )
+        _emit_staged(
+            out,
+            ctx=ctx,
+            dataset_key="rate_cn_yield_daily",
+            source_key=entry.old_key,
+            part_key="all",
+            frame=rate_df,
+        )
+    elif entry.old_key == "macro_fx_commodity":
+        fx_df, cmd_df = _split_fx_commodity_frame(raw, ctx.ref_store)
+        out.extend(
+            _stage_yearly_split(
+                "fx_bar_daily",
+                entry.old_key,
+                fx_df,
+                staging_root=ctx.staging_root,
+                lake_root=ctx.lake_root,
+            )
+        )
+        out.extend(
+            _stage_yearly_split(
+                "commodity_spot_bar_daily",
+                entry.old_key,
+                cmd_df,
+                staging_root=ctx.staging_root,
+                lake_root=ctx.lake_root,
+            )
+        )
+    return out
+
+
+def _stage_composite_entry(
+    entry: _LegacyDatasetDef,
+    part_key: str,
+    raw: pl.DataFrame,
+    ctx: _StageContext,
+) -> list[_StagedPartition]:
+    if entry.old_key in {"macro_us_fred", "macro_cn_macro", "macro_fx_commodity"}:
+        return _stage_macro_composite(entry, raw, ctx)
+    out: list[_StagedPartition] = []
+    if entry.old_key == "equity_daily":
+        bar_df = _transform_simple_frame("eq_bar_daily", raw, ctx.ref_store)
+        _emit_staged(
+            out,
+            ctx=ctx,
+            dataset_key="eq_bar_daily",
+            source_key=entry.old_key,
+            part_key=part_key,
+            frame=bar_df,
+        )
+        if {"instrument_id", "trade_date", "is_st"}.issubset(raw.columns):
+            ctx.acc_status_rows.append(
+                raw.select("instrument_id", "trade_date", "is_st")
+            )
+    elif entry.old_key == "smart_pledge_margin":
+        margin_df, elig_rows, pledge_df = _split_pledge_margin_frame(raw, ctx.ref_store)
+        _emit_staged(
+            out,
+            ctx=ctx,
+            dataset_key="eq_margin_daily",
+            source_key=entry.old_key,
+            part_key=part_key,
+            frame=margin_df,
+        )
+        _emit_staged(
+            out,
+            ctx=ctx,
+            dataset_key="corp_equity_pledge_weekly",
+            source_key=entry.old_key,
+            part_key=part_key,
+            frame=pledge_df,
+        )
+        if not elig_rows.is_empty():
+            ctx.acc_margin_elig_rows.append(elig_rows)
+    elif entry.old_key == "etf_daily":
+        bar_df, nav_df = _split_etf_daily_frame(raw, ctx.ref_store)
+        _emit_staged(
+            out,
+            ctx=ctx,
+            dataset_key="etf_bar_daily",
+            source_key=entry.old_key,
+            part_key=part_key,
+            frame=bar_df,
+        )
+        _emit_staged(
+            out,
+            ctx=ctx,
+            dataset_key="etf_nav_daily",
+            source_key=entry.old_key,
+            part_key=part_key,
+            frame=nav_df,
+        )
+    elif entry.old_key == "index_daily":
+        cn_df, gl_df = _split_index_daily_frame(raw, ctx.ref_store)
+        _emit_staged(
+            out,
+            ctx=ctx,
+            dataset_key="idx_bar_daily",
+            source_key=entry.old_key,
+            part_key=part_key,
+            frame=cn_df,
+        )
+        _emit_staged(
+            out,
+            ctx=ctx,
+            dataset_key="idx_global_bar_daily",
+            source_key=entry.old_key,
+            part_key=part_key,
+            frame=gl_df,
+        )
+    return out
+
+
+_COMPOSITE_LEGACY_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "equity_daily",
+        "smart_pledge_margin",
+        "etf_daily",
+        "index_daily",
+        "macro_us_fred",
+        "macro_cn_macro",
+        "macro_fx_commodity",
+    }
+)
+
+
 def _stage_all_transforms(
     legacy_files: list[tuple[_LegacyDatasetDef, str, Path]],
     *,
+    ref_store: ReferenceStore,
     staging_root: Path,
     lake_root: Path,
 ) -> tuple[list[_StagedPartition], int, int]:
     staged: list[_StagedPartition] = []
     total_source_rows = 0
     total_target_rows = 0
+    acc_status_rows: list[pl.DataFrame] = []
+    acc_margin_elig_rows: list[pl.DataFrame] = []
+    stage_ctx = _StageContext(
+        ref_store=ref_store,
+        staging_root=staging_root,
+        lake_root=lake_root,
+        acc_status_rows=acc_status_rows,
+        acc_margin_elig_rows=acc_margin_elig_rows,
+    )
 
     for entry, part_key, src_path in legacy_files:
         raw = pl.read_parquet(src_path)
         total_source_rows += raw.height
 
-        if entry.old_key == "smart_pledge_margin":
-            margin_df, pledge_df = _split_pledge_margin_frame(raw)
-            if not margin_df.is_empty():
-                sp = _write_staged_parquet(
-                    "eq_margin_daily",
-                    entry.old_key,
-                    part_key,
-                    margin_df,
-                    staging_root=staging_root,
-                    lake_root=lake_root,
-                )
-                staged.append(sp)
-                total_target_rows += sp.row_count
-            if not pledge_df.is_empty():
-                sp = _write_staged_parquet(
-                    "corp_equity_pledge_weekly",
-                    entry.old_key,
-                    part_key,
-                    pledge_df,
-                    staging_root=staging_root,
-                    lake_root=lake_root,
-                )
-                staged.append(sp)
-                total_target_rows += sp.row_count
-        elif entry.old_key == "macro_fx_commodity":
-            target_key = "mkt_fx_commodity_bars_daily"
-            aligned = _transform_simple_frame(target_key, raw)
-            if aligned.is_empty():
-                continue
-            with_year = aligned.with_columns(
-                pl.col("trade_date").dt.year().alias("_mig_year")
-            )
-            years = sorted(
-                int(y) for y in with_year["_mig_year"].drop_nulls().unique().to_list()
-            )
-            split_sum = 0
-            for year in years:
-                sub = with_year.filter(pl.col("_mig_year") == year).drop("_mig_year")
-                sp = _write_staged_parquet(
-                    target_key,
-                    entry.old_key,
-                    str(year),
-                    sub,
-                    staging_root=staging_root,
-                    lake_root=lake_root,
-                )
-                staged.append(sp)
-                split_sum += sp.row_count
-                total_target_rows += sp.row_count
-            if split_sum != raw.height:
-                msg = (
-                    f"macro_fx_commodity yearly split row mismatch: "
-                    f"source={raw.height}, target={split_sum}"
-                )
-                raise LakeSchemaMigrationError(msg)
+        if entry.old_key in _COMPOSITE_LEGACY_KEYS:
+            emitted = _stage_composite_entry(entry, part_key, raw, stage_ctx)
+            staged.extend(emitted)
+            total_target_rows += sum(sp.row_count for sp in emitted)
         else:
             target_key = entry.target_keys[0]
-            aligned = _transform_simple_frame(target_key, raw)
+            aligned = _transform_simple_frame(target_key, raw, ref_store)
             if aligned.height != raw.height:
                 msg = (
                     f"{entry.old_key} -> {target_key} row count mismatch: "
@@ -978,6 +1494,45 @@ def _stage_all_transforms(
                 entry.old_key,
                 part_key,
                 aligned,
+                staging_root=staging_root,
+                lake_root=lake_root,
+            )
+            staged.append(sp)
+            total_target_rows += sp.row_count
+
+    if acc_status_rows:
+        status_intervals = validate_and_align_frame(
+            "ref_security_status_intervals",
+            build_security_status_intervals(
+                pl.concat(acc_status_rows, how="vertical"),
+            ),
+        )
+        if not status_intervals.is_empty():
+            sp = _write_staged_parquet(
+                "ref_security_status_intervals",
+                "equity_daily",
+                "all",
+                status_intervals,
+                staging_root=staging_root,
+                lake_root=lake_root,
+            )
+            staged.append(sp)
+            total_target_rows += sp.row_count
+
+    if acc_margin_elig_rows:
+        elig_intervals = validate_and_align_frame(
+            "ref_margin_eligibility_intervals",
+            build_margin_eligibility_intervals(
+                pl.concat(acc_margin_elig_rows, how="vertical"),
+                reference_store=ref_store,
+            ),
+        )
+        if not elig_intervals.is_empty():
+            sp = _write_staged_parquet(
+                "ref_margin_eligibility_intervals",
+                "smart_pledge_margin",
+                "all",
+                elig_intervals,
                 staging_root=staging_root,
                 lake_root=lake_root,
             )
@@ -1027,12 +1582,13 @@ def _update_catalog_history_and_generations(
     counts: dict[str, int],
 ) -> dict[str, int]:
     """Rewrite history tables and insert authoritative migrated generations."""
+    primary_map = {
+        old: targets[0] for old, targets in LEGACY_TO_CANONICAL_DATASET.items()
+    }
     for table, update_sql in _CATALOG_HISTORY_UPDATE_SQL.items():
-        for old_key, new_key in simple_map.items():
+        for old_key, new_key in primary_map.items():
             cur = conn.execute(update_sql, (new_key, old_key))
             counts[table] += max(0, cur.rowcount)
-        cur = conn.execute(update_sql, ("eq_margin_daily", "smart_pledge_margin"))
-        counts[table] += max(0, cur.rowcount)
 
     for old_key, new_key in simple_map.items():
         cur = conn.execute(
@@ -1040,17 +1596,20 @@ def _update_catalog_history_and_generations(
             (new_key, old_key),
         )
         counts["lake_generation"] += max(0, cur.rowcount)
-    # Remove composite smart_pledge_margin generation rows; fresh authoritative
-    # generation rows are inserted below for each actually staged split target.
-    cur = conn.execute(
-        "DELETE FROM lake_generation WHERE dataset_key = 'smart_pledge_margin'"
-    )
-    counts["lake_generation"] += max(0, cur.rowcount)
-    conn.execute(
-        "DELETE FROM lake_generation "
-        "WHERE dataset_key = 'mkt_fx_commodity_bars_daily' "
-        "AND partition_key = 'all'"
-    )
+    # Remove composite legacy generation rows; fresh authoritative generation
+    # rows are inserted below for each actually staged split target.
+    for comp_key in _COMPOSITE_LEGACY_KEYS:
+        cur = conn.execute(
+            "DELETE FROM lake_generation WHERE dataset_key = ?",
+            (comp_key,),
+        )
+        counts["lake_generation"] += max(0, cur.rowcount)
+    for yearly_ds in ("fx_bar_daily", "commodity_spot_bar_daily"):
+        conn.execute(
+            "DELETE FROM lake_generation "
+            "WHERE dataset_key = ? AND partition_key = 'all'",
+            (yearly_ds,),
+        )
 
     latest_gen_by_ds: dict[str, int] = {}
     for ds_key, parts in staged_by_ds.items():
@@ -1217,8 +1776,11 @@ def _translate_checkpoint_token(
     if mapped is None:
         return False, [token]
     if ds == "macro_fx_commodity":
-        years = sorted(staged_parts_by_ds.get("mkt_fx_commodity_bars_daily", set()))
-        return True, [f"mkt_fx_commodity_bars_daily:{yr}" for yr in years]
+        out_fx: list[str] = []
+        for new_ds in ("fx_bar_daily", "commodity_spot_bar_daily"):
+            years = sorted(staged_parts_by_ds.get(new_ds, set()))
+            out_fx.extend(f"{new_ds}:{yr}" for yr in years)
+        return True, out_fx
     if len(mapped) > 1:
         part_key = rest.split(":", 1)[0] if rest else ""
         out: list[str] = []
@@ -1226,6 +1788,11 @@ def _translate_checkpoint_token(
             ds_parts = staged_parts_by_ds.get(new_ds, set())
             if part_key and part_key in ds_parts:
                 out.append(f"{new_ds}:{rest}")
+            elif (
+                "all" in ds_parts
+                and not get_lake_dataset_spec(new_ds).partitioned_by_year
+            ):
+                out.append(f"{new_ds}:all")
             elif not part_key and ds_parts:
                 out.append(new_ds)
         return True, out
@@ -1277,8 +1844,23 @@ class _Stage3RollbackContext:
     backup_root: Path
     staging_root: Path
     catalog_db: Path
+    reference_db: Path
+    reference_db_existed: bool
     checkpoint_path: Path
     journal_path: Path
+
+
+def _restore_reference_db(
+    reference_db: Path, backup_dir: Path, *, existed_before: bool
+) -> None:
+    if existed_before:
+        _restore_sqlite_bundle(reference_db, backup_dir)
+        return
+    for suffix in ("", "-wal", "-shm"):
+        p = Path(f"{reference_db}{suffix}")
+        if p.exists():
+            with contextlib.suppress(OSError):
+                p.unlink()
 
 
 def _rollback_stage3(
@@ -1303,6 +1885,11 @@ def _rollback_stage3(
             src_bak.replace(orig_path)
 
     _restore_sqlite_bundle(ctx.catalog_db, ctx.backup_root / "catalog")
+    _restore_reference_db(
+        ctx.reference_db,
+        ctx.backup_root / "reference",
+        existed_before=ctx.reference_db_existed,
+    )
     ckpt_bak = ctx.backup_root / "catalog" / _BOOTSTRAP_CHECKPOINT_FILENAME
     if ckpt_bak.is_file():
         ctx.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1573,6 +2160,8 @@ def execute_lake_schema_migration(
         backup_root=lake_root / _BACKUP_DIRNAME,
         staging_root=lake_root / _STAGING_DIRNAME,
         catalog_db=paths.catalog_db,
+        reference_db=paths.reference_db,
+        reference_db_existed=paths.reference_db.is_file(),
         checkpoint_path=paths.catalog_dir / _BOOTSTRAP_CHECKPOINT_FILENAME,
         journal_path=paths.runtime_dir / _JOURNAL_FILENAME,
     )
@@ -1596,8 +2185,12 @@ def execute_lake_schema_migration(
         ctx.backup_root.mkdir(parents=True, exist_ok=True)
 
         try:
+            if ctx.reference_db_existed:
+                _copy_sqlite_bundle(ctx.reference_db, ctx.backup_root / "reference")
+            ref_store = ReferenceStore(resolved_root)
             staged, total_source_rows, total_target_rows = _stage_all_transforms(
                 legacy_files,
+                ref_store=ref_store,
                 staging_root=ctx.staging_root,
                 lake_root=lake_root,
             )
@@ -1613,6 +2206,11 @@ def execute_lake_schema_migration(
                 )
                 raise LakeSchemaMigrationError(msg)
         except Exception:
+            _restore_reference_db(
+                ctx.reference_db,
+                ctx.backup_root / "reference",
+                existed_before=ctx.reference_db_existed,
+            )
             shutil.rmtree(ctx.staging_root, ignore_errors=True)
             shutil.rmtree(ctx.backup_root, ignore_errors=True)
             raise

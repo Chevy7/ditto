@@ -9,6 +9,7 @@ import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.intervals import build_sw_pit_industry_intervals
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
@@ -19,7 +20,7 @@ from ditto_features.panel.panel_builder import (
 )
 from ditto_features.panel.tradable_mask import TradableMaskConfig
 from ditto_kernel.query_clock import QueryClock
-from ditto_kernel.reference import InstrumentMasterRow
+from ditto_kernel.reference import InstrumentMasterRow, TaxonomySectorRow
 
 
 def _seed_panel_env(
@@ -59,8 +60,6 @@ def _seed_panel_env(
         {
             "instrument_id": [1] * len(bar_dates),
             "trade_date": bar_dates,
-            "ticker": ["000001.SZ"] * len(bar_dates),
-            "board": ["main"] * len(bar_dates),
             "open": [10.0] * len(bar_dates),
             "high": [10.5] * len(bar_dates),
             "low": [9.8] * len(bar_dates),
@@ -74,15 +73,10 @@ def _seed_panel_env(
             "limit_rule": ["main_10pct"] * len(bar_dates),
             "limit_source": ["exchange"] * len(bar_dates),
             "is_suspended": [False] * len(bar_dates),
-            "is_st": [False] * len(bar_dates),
-            "is_limit_up": [False] * len(bar_dates),
-            "is_limit_down": [False] * len(bar_dates),
-            "is_one_word_limit": [False] * len(bar_dates),
             "adj_status": ["OK"] * len(bar_dates),
-            "source": ["tushare"] * len(bar_dates),
         }
     )
-    writer.write_yearly_frame("eq_bars_daily", bars)
+    writer.write_yearly_frame("eq_bar_daily", bars)
     reader = LakePartitionReader(lake_root=lake_root)
     cache = LakeHotCache(reader=reader, catalog_store=cat_store)
     qsvc = LakeQueryService(cache=cache, reference_store=ref_store)
@@ -109,12 +103,11 @@ def test_panel_builder_eliminates_defects_d_e_and_f(tmp_path: Path) -> None:
             {
                 "instrument_id": [1],
                 "trade_date": [d_jun01],
-                "ticker": ["000001.SZ"],
+                "available_date": [d_jun02],
                 "margin_buy_balance": [2.5e8],
                 "short_sell_balance": [1.0e7],
                 "margin_buy_amount": [3.0e7],
                 "short_sell_volume": [5_000.0],
-                "is_margin_eligible": [True],
             }
         ),
         partition_key="2026",
@@ -127,10 +120,14 @@ def test_panel_builder_eliminates_defects_d_e_and_f(tmp_path: Path) -> None:
         pl.DataFrame(
             {
                 "instrument_id": [1, 1],
-                "ticker": ["000001.SZ", "000001.SZ"],
                 "event_type": ["forecast", "forecast"],
                 "period_end_date": [date(2026, 6, 30), date(2026, 6, 30)],
                 "ann_date": [d_jun01, date(2026, 6, 12)],
+                "available_date": [d_jun02, d_jun15],
+                "event_key": ["earn-1", "earn-1"],
+                "event_stage": ["forecast", "forecast"],
+                "is_cancelled": [False, False],
+                "superseded_date": [d_jun15, date(9999, 12, 31)],
                 "update_flag": [0, 1],
                 "net_profit_min": [-4e7, 5e7],
                 "net_profit_max": [-2e7, 7e7],
@@ -151,8 +148,11 @@ def test_panel_builder_eliminates_defects_d_e_and_f(tmp_path: Path) -> None:
         pl.DataFrame(
             {
                 "instrument_id": [1],
-                "ticker": ["000001.SZ"],
                 "ann_date": [date(2024, 6, 3)],
+                "available_date": [date(2024, 6, 4)],
+                "event_key": ["unlock-1"],
+                "is_cancelled": [False],
+                "superseded_date": [date(9999, 12, 31)],
                 "unlock_date": [d_jun25],
                 "unlock_shares": [5e7],
                 "unlock_share_ratio": [0.12],
@@ -202,3 +202,72 @@ def test_panel_builder_eliminates_defects_d_e_and_f(tmp_path: Path) -> None:
     # Defect F: 2-year-old unlock is NOT dropped by ann_date lookback!
     assert by_date[d_jun15]["has_recent_unlock_30d"] is True
     assert by_date[d_jun25]["has_recent_unlock_30d"] is True
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_panel_builder_resolves_sw2014_sector_names_across_sw_pit_cutover(
+    tmp_path: Path,
+) -> None:
+    """sw_2014-only sector codes resolve to Chinese names pre-2021-12-13."""
+    d_pre = date(2021, 12, 10)
+    d_post = date(2021, 12, 13)
+    ref_store, cat_store, writer, query = _seed_panel_env(
+        tmp_path, bar_dates=[d_pre, d_post]
+    )
+    ref_store.upsert_taxonomy_sectors(
+        [
+            TaxonomySectorRow(
+                taxonomy="sw_2014",
+                sector_code="801020.SI",
+                sector_name="采掘",
+                level=1,
+            ),
+            TaxonomySectorRow(
+                taxonomy="sw_2021",
+                sector_code="801950.SI",
+                sector_name="煤炭",
+                level=1,
+            ),
+        ]
+    )
+    sw2014 = pl.DataFrame(
+        {
+            "instrument_id": [1],
+            "l1_code": ["801020.SI"],
+            "l2_code": [None],
+            "l3_code": ["801020.SI"],
+            "effective_from": [date(2018, 1, 1)],
+            "effective_to": [None],
+        },
+        schema_overrides={"l2_code": pl.String, "effective_to": pl.Date},
+    )
+    sw2021 = pl.DataFrame(
+        {
+            "instrument_id": [1],
+            "l1_code": ["801950.SI"],
+            "l2_code": [None],
+            "l3_code": ["801950.SI"],
+            "effective_from": [date(2021, 12, 13)],
+            "effective_to": [None],
+        },
+        schema_overrides={"l2_code": pl.String, "effective_to": pl.Date},
+    )
+    writer.write_partition(
+        "ref_industry_intervals",
+        build_sw_pit_industry_intervals(sw2014, sw2021),
+        partition_key="all",
+    )
+    builder = FactorPanelBuilder(
+        lake_query=query, reference_store=ref_store, catalog_store=cat_store
+    )
+    panel = builder.build_panel(
+        PanelBuildRequest(
+            clock=QueryClock.post_close(d_post),
+            start_date=d_pre,
+            end_date=d_post,
+            dependencies=("industry",),
+            instrument_ids=(1,),
+        )
+    ).sort("trade_date")
+    assert panel["industry"].to_list() == ["采掘", "煤炭"]

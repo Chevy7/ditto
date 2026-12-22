@@ -242,17 +242,21 @@ def latest_visible_etf_nav(
     *,
     clock: QueryClock | None = None,
 ) -> tuple[date | None, float | None]:
-    """Reverse-scan ascending ETF bars for latest visible ``(nav_as_of_date, nav)``."""
+    """Reverse-scan ETF NAV/bar rows for latest visible ``(nav_date, nav)``."""
     for row in reversed(history):
-        nav_d = row.get("nav_as_of_date")
-        nav_avail = row.get("nav_available_date")
+        nav_d = row.get("nav_as_of_date") or row.get("trade_date")
         unit_nav = safe_float(row.get("unit_nav"))
-        if (
-            clock is not None
-            and isinstance(nav_avail, date)
-            and nav_avail >= clock.as_of_date
-        ):
-            continue
+        if clock is not None:
+            avail_d = row.get("available_date")
+            nav_avail = row.get("nav_available_date")
+            if isinstance(avail_d, date) and avail_d > clock.as_of_date:
+                continue
+            if (
+                avail_d is None
+                and isinstance(nav_avail, date)
+                and nav_avail >= clock.as_of_date
+            ):
+                continue
         if isinstance(nav_d, date) and unit_nav is not None and unit_nav > 0.0:
             return nav_d, unit_nav
     return None, None

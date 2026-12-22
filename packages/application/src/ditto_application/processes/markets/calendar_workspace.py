@@ -414,7 +414,7 @@ class MarketsCalendarService:
             return {}
         try:
             df = self._lake.query(
-                "eq_bars_daily",
+                "eq_bar_daily",
                 clock=clock,
                 instrument_ids=list(dict.fromkeys(instrument_ids)),
             )

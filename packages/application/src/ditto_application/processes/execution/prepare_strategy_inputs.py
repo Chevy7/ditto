@@ -171,9 +171,7 @@ class PrepareStrategyInputs:
         asset_class: Literal["stock", "etf"] = (
             "etf" if runtime.spec.asset_class == "etf" else "stock"
         )
-        primary_dataset = (
-            "etf_bars_nav_daily" if asset_class == "etf" else "eq_bars_daily"
-        )
+        primary_dataset = "etf_bar_daily" if asset_class == "etf" else "eq_bar_daily"
         request_identity = self._request_identity(runtime, trade_date, source)
         resolved_version, existing = self._bind(
             strategy_id,
@@ -341,9 +339,7 @@ class PrepareStrategyInputs:
         """Select a Lake v2 version for EOD execution and bind it if admitted."""
         runtime = self._resolve_runtime(strategy_id, version)
         primary_dataset = (
-            "etf_bars_nav_daily"
-            if runtime.spec.asset_class == "etf"
-            else "eq_bars_daily"
+            "etf_bar_daily" if runtime.spec.asset_class == "etf" else "eq_bar_daily"
         )
         request_identity = self._request_identity(runtime, trade_date, source)
         resolved_version, existing = self._bind(

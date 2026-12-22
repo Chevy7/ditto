@@ -635,8 +635,8 @@ def test_namechange_cached_once_per_tushare_client_across_pre_2016_years(
         trade_dates=[day_2015],
     )
     assert namechange_calls["n"] == 1
-    assert df1["is_st"].to_list() == [True]
-    assert df2["is_st"].to_list() == [True]
+    assert df1["limit_rule"].to_list() == ["st_5pct"]
+    assert df2["limit_rule"].to_list() == ["st_5pct"]
 
 
 def test_holder_number_single_dense_code_falls_back_to_date_slicing(
@@ -891,8 +891,13 @@ def test_share_float_single_day_offset_cap_falls_back_to_code_batches_with_bisec
     code_calls = [c for c in calls if "ts_code" in c]
     assert code_calls
     assert all(c.get("float_date") == "20240219" for c in code_calls)
-    # 000001.SZ, 000004.SZ, and 830001.BJ (alias normalized to 920001.BJ) all recovered.
-    assert set(df["ticker"].to_list()) == {"000001.SZ", "000004.SZ", "920001.BJ"}
+    # 000001.SZ (1), 000004.SZ (4), and 830001.BJ -> 920001.BJ (all 3 mapped) recovered.
+    ts_by_id = ref_store.get_ts_codes_by_ids(df["instrument_id"].to_list())
+    assert {ts_by_id[int(i)] for i in df["instrument_id"].to_list()} == {
+        "000001.SZ",
+        "000004.SZ",
+        "920001.BJ",
+    }
     assert df.height == 3
 
 
@@ -938,4 +943,9 @@ def test_share_float_by_ann_date_offset_cap_falls_back_to_code_batches(
     assert len(code_calls) == 1
     assert code_calls[0]["ann_date"] == "20240207"
     assert df.height == 1
-    assert df["ticker"].to_list() == ["000001.SZ"]
+    assert (
+        ref_store.get_ts_codes_by_ids(df["instrument_id"].to_list())[
+            int(df["instrument_id"][0])
+        ]
+        == "000001.SZ"
+    )

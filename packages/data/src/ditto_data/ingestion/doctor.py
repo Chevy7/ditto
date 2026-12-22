@@ -17,8 +17,10 @@ from ditto_platform.foundation.storage.workstation_backup import (
 )
 
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore, LakeCommitRecord
+from ditto_data.lake.intervals import validate_intervals_invariants
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.reader import LakePartitionReader, PartitionPhysicalStats
+from ditto_data.lake.schemas import LAKE_SCHEMAS
 from ditto_data.lake.writer import (
     DEFAULT_WAVE_LOCK_TIMEOUT,
     acquire_partition_write_lock,
@@ -320,6 +322,130 @@ class DataLakeDoctor:
             duration_ms=(time.monotonic() - t0) * 1000.0,
         )
 
+    def _run_intervals_invariants_check(self) -> tuple[list[str], DoctorCheckItem]:
+        """Validate zero-overlap, 9999-12-31 sentinel & bounds on ``_intervals``."""
+        t0 = time.monotonic()
+        violations: list[str] = []
+        checked = 0
+        for dataset_key, spec in LAKE_DATASET_SPECS.items():
+            if spec.visibility_rule != "intervals_half_open":
+                continue
+            partitions = self._reader.list_partitions(dataset_key)
+            if not partitions:
+                continue
+            checked += 1
+            for part_key in partitions:
+                try:
+                    frame = self._reader.read_partition(dataset_key, part_key)
+                except (OSError, ValueError, pl.exceptions.PolarsError) as exc:
+                    violations.append(f"{dataset_key}/{part_key}:read_error({exc})")
+                    continue
+                group_cols = (
+                    tuple(
+                        dict.fromkeys(
+                            c
+                            for c in (
+                                *spec.required_partition_columns,
+                                *spec.entity_columns,
+                            )
+                            if c in frame.columns
+                        )
+                    )
+                    or spec.entity_columns
+                )
+                violations.extend(
+                    validate_intervals_invariants(
+                        dataset_key, frame, group_columns=group_cols
+                    )
+                )
+        return violations, DoctorCheckItem(
+            name="intervals_invariants",
+            status="fail" if violations else "pass",
+            detail=(
+                f"Intervals invariant violations ({len(violations)}): "
+                + "; ".join(violations[:10])
+                if violations
+                else (
+                    f"Checked {checked} _intervals dataset(s); "
+                    "zero overlap & valid sentinel"
+                )
+            ),
+            duration_ms=(time.monotonic() - t0) * 1000.0,
+        )
+
+    def _check_partition_fk(
+        self,
+        dataset_key: str,
+        part_key: str,
+        fk_cols: list[str],
+        known_ids: set[int],
+    ) -> list[str]:
+        try:
+            frame = self._reader.read_partition(dataset_key, part_key)
+        except (OSError, ValueError, pl.exceptions.PolarsError) as exc:
+            return [f"{dataset_key}/{part_key}:read_error({exc})"]
+        if frame.is_empty():
+            return []
+        found: list[str] = []
+        for fk_col in fk_cols:
+            if fk_col not in frame.columns:
+                continue
+            observed = {
+                int(iid)
+                for iid in frame.get_column(fk_col).drop_nulls().unique().to_list()
+            }
+            missing = sorted(observed - known_ids)
+            if missing:
+                sample = ", ".join(str(x) for x in missing[:5])
+                found.append(
+                    f"{dataset_key}/{part_key}.{fk_col} has {len(missing)} "
+                    f"unknown id(s) (sample: {sample})"
+                )
+        return found
+
+    def _run_reference_instrument_fk_check(self) -> tuple[list[str], DoctorCheckItem]:
+        """Verify materialized instrument IDs exist in ``reference.instrument``."""
+        t0 = time.monotonic()
+        if self._reference_store is None:
+            return [], DoctorCheckItem(
+                name="reference_instrument_fk",
+                status="pass",
+                detail="ReferenceStore not attached; skipped FK check",
+                duration_ms=(time.monotonic() - t0) * 1000.0,
+            )
+        known_ids = {
+            row.instrument_id for row in self._reference_store.list_instruments()
+        }
+        violations: list[str] = []
+        datasets_checked = 0
+        for dataset_key in LAKE_DATASET_SPECS:
+            schema = LAKE_SCHEMAS.get(dataset_key, {})
+            fk_cols = [
+                col for col in ("instrument_id", "index_instrument_id") if col in schema
+            ]
+            partitions = self._reader.list_partitions(dataset_key) if fk_cols else []
+            if not partitions:
+                continue
+            datasets_checked += 1
+            for part_key in partitions:
+                violations.extend(
+                    self._check_partition_fk(dataset_key, part_key, fk_cols, known_ids)
+                )
+        return violations, DoctorCheckItem(
+            name="reference_instrument_fk",
+            status="fail" if violations else "pass",
+            detail=(
+                f"Reference instrument FK violations ({len(violations)}): "
+                + "; ".join(violations[:10])
+                if violations
+                else (
+                    f"Checked {datasets_checked} dataset(s) against "
+                    f"{len(known_ids)} master instrument(s)"
+                )
+            ),
+            duration_ms=(time.monotonic() - t0) * 1000.0,
+        )
+
     def run(self, *, reconcile_catalog: bool = False) -> DoctorReport:
         """Execute all Tier 1 Parquet and Tier 2 SQLite integrity checks."""
         started = time.monotonic()
@@ -418,11 +544,21 @@ class DataLakeDoctor:
             )
         )
 
+        # 7. SCD2 _intervals zero-overlap + non-null 9999-12-31 sentinel invariants
+        interval_violations, interval_check = self._run_intervals_invariants_check()
+        checks.append(interval_check)
+
+        # 8. Lake-wide instrument_id FK existence against reference.instrument
+        fk_violations, fk_check = self._run_reference_instrument_fk_check()
+        checks.append(fk_check)
+
         overall_ok = (
             integrity == "ok"
             and budget.within_budget
             and not parquet_errors
             and not sla_breaches
+            and not interval_violations
+            and not fk_violations
             and latest_backup_valid is not False
         )
         return DoctorReport(

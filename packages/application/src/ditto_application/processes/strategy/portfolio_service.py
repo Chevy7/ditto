@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
+import polars as pl
 from ditto_backtest.joint_portfolio_netting import (
     JointCashBacktestConfig,
     JointCashBacktestResult,
@@ -687,6 +688,35 @@ class StrategyPortfolioService:
                 nxt += timedelta(days=1)
             return nxt
 
+    def _resolve_futures_product_lookup(
+        self, frame: pl.DataFrame
+    ) -> tuple[dict[int, str], dict[int, str]]:
+        if "instrument_id" not in frame.columns:
+            return {}, {}
+        iids = [
+            int(iid)
+            for iid in frame.get_column("instrument_id").drop_nulls().unique().to_list()
+        ]
+        if not iids:
+            return {}, {}
+        ref = self._reference_store
+        products = (
+            ref.list_futures_products() if hasattr(ref, "list_futures_products") else {}
+        )
+        iid_to_prod = {
+            p.instrument_id: p.product_code.upper() for p in products.values()
+        }
+        ticker_map = (
+            ref.get_ts_codes_by_ids(iids) if hasattr(ref, "get_ts_codes_by_ids") else {}
+        )
+        prod_by_iid: dict[int, str] = {}
+        for iid in iids:
+            if iid in iid_to_prod:
+                prod_by_iid[iid] = iid_to_prod[iid]
+            elif iid in ticker_map:
+                prod_by_iid[iid] = ticker_map[iid].upper().split(".", 1)[0]
+        return prod_by_iid, ticker_map
+
     def _load_futures_hedge_bars(
         self,
         *,
@@ -703,9 +733,20 @@ class StrategyPortfolioService:
         )
         if frame.is_empty():
             return {}
+        prod_by_iid, ticker_map = (
+            ({}, {})
+            if "product" in frame.columns
+            else self._resolve_futures_product_lookup(frame)
+        )
         out: dict[str, FuturesBarPoint] = {}
         for row in frame.iter_rows(named=True):
-            if str(row.get("product") or "").upper() != product:
+            iid_raw = row.get("instrument_id")
+            iid = int(iid_raw) if isinstance(iid_raw, int) else None
+            row_prod = str(
+                row.get("product")
+                or (prod_by_iid.get(iid, "") if iid is not None else "")
+            ).upper()
+            if row_prod != product:
                 continue
             td = row.get("trade_date")
             f_close = row.get("futures_close")
@@ -713,9 +754,15 @@ class StrategyPortfolioService:
             if td is None or f_close is None or s_close is None:
                 continue
             iso = td.isoformat() if isinstance(td, date) else str(td)[:10]
+            contract_code = str(
+                row.get("dominant_contract")
+                or row.get("ticker")
+                or (ticker_map.get(iid, "") if iid is not None else "")
+                or product
+            )
             out[iso] = FuturesBarPoint(
                 trade_date=iso,
-                contract_code=str(row.get("ticker") or product),
+                contract_code=contract_code,
                 futures_close=float(f_close),
                 spot_close=float(s_close),
                 annualized_basis_rate=float(row.get("annualized_basis_rate") or 0.0),
@@ -768,7 +815,7 @@ class StrategyPortfolioService:
         if not instrument_ids:
             return prices_by_date
         iid_list = sorted(instrument_ids)
-        for dataset_key in ("eq_bars_daily", "etf_bars_nav_daily"):
+        for dataset_key in ("eq_bar_daily", "etf_bar_daily"):
             px_df = self._lake_query.query(
                 dataset_key,
                 clock=clock,

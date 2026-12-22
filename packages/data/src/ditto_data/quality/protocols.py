@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any, Literal, Protocol
 
 import polars as pl
@@ -17,6 +18,7 @@ __all__ = [
     "InstrumentStoreProtocol",
     "QualityEngineProtocol",
     "QuarantineWriterProtocol",
+    "ReferenceCodeLookupProtocol",
     "SecondaryAdjustmentEventsSourceProtocol",
     "SecondaryBarsSourceProtocol",
     "SecondaryFinancialsSourceProtocol",
@@ -80,6 +82,14 @@ class InstrumentStoreProtocol(Protocol):
 
     def enrich_with_ticker(self, df: pl.DataFrame) -> pl.DataFrame:
         """从 instrument_id 添加 ticker 列."""
+        ...
+
+
+class ReferenceCodeLookupProtocol(Protocol):
+    """Narrow consumer-defined port mapping ``instrument_id -> vendor_code``."""
+
+    def get_ts_codes_by_ids(self, instrument_ids: Iterable[int]) -> dict[int, str]:
+        """Map ``instrument_id -> vendor_code`` for a batch of instruments."""
         ...
 
 

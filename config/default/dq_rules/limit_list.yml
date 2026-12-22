@@ -30,7 +30,3 @@ business:
     name: valid_limit_type
     expr: "limit_type IN ('U', 'D', 'Z')"
     message: "limit_type 必须为 U/D/Z 之一"
-
-  - rule: positive
-    columns: [close]
-    message: "收盘价必须为正数"

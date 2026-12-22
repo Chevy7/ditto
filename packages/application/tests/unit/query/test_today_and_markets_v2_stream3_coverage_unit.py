@@ -242,18 +242,24 @@ def test_today_breadth_fallback_limits_suspended_and_core_indices(
         ),
     )
     # 2 core indices: one with pct_change=None (computed), one explicit pct_change
+    seed_instruments(
+        fx.reference_store,
+        [300001, 300002],
+        asset_class="index",
+        ts_codes={300001: "000300.SH", 300002: "000905.SH"},
+    )
     write_index_bars(
         fx.writer,
         pl.DataFrame(
             {
-                "index_code": ["000300.SH", "000905.SH"],
+                "instrument_id": [300001, 300002],
                 "trade_date": [d2, d2],
                 "close": [3570.0, 5252.0],
                 "pre_close": [3500.0, 5200.0],
                 "change_rate": [None, 0.01],
             },
             schema={
-                "index_code": pl.String,
+                "instrument_id": pl.Int64,
                 "trade_date": pl.Date,
                 "close": pl.Float64,
                 "pre_close": pl.Float64,
@@ -272,10 +278,16 @@ def test_today_breadth_fallback_limits_suspended_and_core_indices(
     # Non-core index only + empty equity_daily -> empty core_indices & trade_date=None
     fx2 = build_lake_fixture(tmp_path, name="today_non_core")
     seed_weekday_calendar(fx2.reference_store, date(2026, 6, 1), date(2026, 6, 5))
+    seed_instruments(
+        fx2.reference_store,
+        [300016],
+        asset_class="index",
+        ts_codes={300016: "000016.SH"},
+    )
     write_index_bars(
         fx2.writer,
         pl.DataFrame(
-            {"index_code": ["000016.SH"], "trade_date": [d2], "close": [2500.0]}
+            {"instrument_id": [300016], "trade_date": [d2], "close": [2500.0]}
         ),
     )
     svc2 = TodaySummaryQueryService(
@@ -416,20 +428,27 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
     fx = build_lake_fixture(tmp_path, name="today_macro_wl")
     d1, d2 = date(2026, 6, 1), date(2026, 6, 2)
     seed_weekday_calendar(fx.reference_store, date(2026, 5, 25), date(2026, 6, 10))
-    seed_instruments(fx.reference_store, [1_000_001, 1_000_002, 1_000_003, 1_000_004])
+    seed_instruments(
+        fx.reference_store, [1_000_001, 1_000_002, 1_000_003, 1_000_004, 1_000_005]
+    )
+    seed_instruments(
+        fx.reference_store,
+        [300002],
+        asset_class="index",
+        ts_codes={300002: "000905.SH"},
+    )
 
     # Non-matching indicator & index codes first
     fx.writer.write_partition(
-        "macro_cn_indicators_pit",
+        "macro_cn_indicator_vintages",
         pl.DataFrame(
             {
                 "indicator_code": ["CN_CPI"],
                 "obs_date": [d2],
-                "period_end": [d2],
+                "period_end_date": [d2],
                 "available_date": [d2],
                 "value": [1.5],
                 "frequency": ["monthly"],
-                "source": ["eastmoney"],
             }
         ),
     )
@@ -437,8 +456,9 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
         "idx_valuation_daily",
         pl.DataFrame(
             {
-                "index_code": ["000905.SH"],
+                "instrument_id": [300002],
                 "trade_date": [d2],
+                "available_date": [date(2026, 6, 3)],
                 "total_market_cap": [1e13],
                 "float_market_cap": [5e12],
                 "pe": [20.0],
@@ -454,14 +474,14 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
         fx.writer,
         pl.DataFrame(
             {
-                "instrument_id": [1_000_001, 1_000_002, 1_000_004],
-                "trade_date": [d1, d2, d2],
-                "close": [10.0, 9.0, 11.0],
-                "pre_close": [10.0, 10.0, 10.0],
-                "is_suspended": [False, False, True],
-                "is_limit_up": [False, False, True],
-                "is_limit_down": [False, True, False],
-                "adj_status": ["OK", "OK", "SUSPECT_JUMP"],
+                "instrument_id": [1_000_001, 1_000_002, 1_000_004, 1_000_005],
+                "trade_date": [d1, d2, d2, d2],
+                "close": [10.0, 9.0, 10.0, 11.0],
+                "pre_close": [10.0, 10.0, 10.0, 10.0],
+                "up_limit": [11.0, 11.0, 11.0, 11.0],
+                "down_limit": [9.0, 9.0, 9.0, 9.0],
+                "is_suspended": [False, False, True, False],
+                "adj_status": ["OK", "OK", "SUSPECT_JUMP", "OK"],
             }
         ),
     )
@@ -481,8 +501,11 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
         pl.DataFrame(
             {
                 "instrument_id": [1_000_001],
-                "ticker": ["000001.SH"],
                 "ann_date": [d1],
+                "available_date": [d2],
+                "event_key": ["u-1"],
+                "is_cancelled": [False],
+                "superseded_date": [date(9999, 12, 31)],
                 "unlock_date": [date(2026, 6, 15)],
                 "unlock_shares": [1e6],
                 "unlock_share_ratio": [0.05],
@@ -496,8 +519,12 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
         pl.DataFrame(
             {
                 "instrument_id": [1_000_001, 1_000_003],
-                "ticker": ["000001.SH", "000003.SH"],
                 "ann_date": [d1, d1],
+                "available_date": [d2, d2],
+                "event_key": ["it-1", "it-2"],
+                "event_stage": ["actual", "actual"],
+                "is_cancelled": [False, False],
+                "superseded_date": [date(9999, 12, 31), date(9999, 12, 31)],
                 "holder_name": ["增持股东", "减持股东"],
                 "holder_type": ["P", "P"],
                 "trade_direction": ["increase", "decrease"],
@@ -506,7 +533,6 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
                 "post_trade_shares": [5000.0, 3000.0],
                 "post_trade_holding_ratio": [0.05, 0.03],
                 "avg_price": [10.0, 10.0],
-                "total_shares": [100_000.0, 100_000.0],
                 "begin_date": [d1, d1],
                 "close_date": [d1, d1],
             }
@@ -514,7 +540,7 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
     )
     fx.catalog_store.record_dq_anomaly(
         DQAnomalyInput(
-            dataset_key="eq_bars_daily",
+            dataset_key="eq_bar_daily",
             trade_date=d2,
             instrument_id=1_000_004,
             severity="L2_QUARANTINE_ROW",
@@ -531,7 +557,7 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
     )
     summary = svc.get_summary(
         clock=QueryClock.post_close(d2),
-        watchlist_ids=[1_000_001, 1_000_002, 1_000_003, 1_000_004],
+        watchlist_ids=[1_000_001, 1_000_002, 1_000_003, 1_000_004, 1_000_005],
     )
     assert summary.macro_pulse.cn_10y_yield is None
     assert summary.macro_pulse.csi300_pe_ttm is None
@@ -542,9 +568,10 @@ def test_today_macro_and_watchlist_minefields_and_alerts(tmp_path: Path) -> None
     assert "INSIDER_REDUCTION" not in alerts[1_000_001].alert_flags
     assert "LIMIT_DOWN" in alerts[1_000_002].alert_flags
     assert alerts[1_000_003].alert_flags == ("NO_QUOTE", "INSIDER_REDUCTION")
-    assert {"SUSPENDED", "LIMIT_UP", "ADJ_QUARANTINED", "DQ_ANOMALY"}.issubset(
+    assert {"SUSPENDED", "ADJ_QUARANTINED", "DQ_ANOMALY"}.issubset(
         alerts[1_000_004].alert_flags
     )
+    assert "LIMIT_UP" in alerts[1_000_005].alert_flags
 
 
 @pytest.mark.unit
@@ -553,6 +580,17 @@ def test_today_macro_pulse_full_and_nan_yield(tmp_path: Path) -> None:
     d1, d2 = date(2026, 6, 1), date(2026, 6, 2)
     seed_weekday_calendar(fx.reference_store, date(2026, 5, 25), date(2026, 6, 10))
     seed_instruments(fx.reference_store, [1_000_001])
+    fx.reference_store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                300001, "000300.SH", "000300", "沪深300", "index", "SSE"
+            ),
+            InstrumentMasterRow(
+                400001, "CN_BOND_YIELD_10Y", "CN_BOND_YIELD_10Y", "CN10Y", "rate", "CGB"
+            ),
+            InstrumentMasterRow(400002, "DGS10", "DGS10", "US10Y", "rate", "FRED"),
+        ]
+    )
     write_equity_bars(
         fx.writer,
         pl.DataFrame(
@@ -565,37 +603,43 @@ def test_today_macro_pulse_full_and_nan_yield(tmp_path: Path) -> None:
         ),
     )
     fx.writer.write_partition(
-        "macro_cn_indicators_pit",
+        "rate_cn_yield_daily",
         pl.DataFrame(
             {
-                "indicator_code": ["CN_BOND_YIELD_10Y"],
-                "obs_date": [d2],
-                "period_end": [d2],
-                "available_date": [d2],
-                "value": [0.02],
-                "frequency": ["daily"],
-                "source": ["eastmoney"],
+                "instrument_id": [400001],
+                "trade_date": [d2],
+                "yield_rate": [0.02],
             }
         ),
     )
     fx.writer.write_partition(
-        "macro_us_indicators_pit",
+        "rate_us_yield_daily",
+        pl.DataFrame(
+            {
+                "instrument_id": [400002],
+                "trade_date": [d1],
+                "available_date": [d2],
+                "yield_rate": [0.0425],
+            }
+        ),
+    )
+    fx.writer.write_partition(
+        "macro_us_indicator_vintages",
         pl.DataFrame(
             {
                 "indicator_code": [
-                    "US_BOND_YIELD_10Y",
                     "US_FED_BALANCE_SHEET",
                     "US_TREASURY_TGA",
                     "US_FED_ON_RRP",
                 ],
-                "series_id": ["DGS10", "WALCL", "WTREGEN", "RRPONTSYD"],
-                "obs_date": [d1] * 4,
-                "realtime_start": [d1] * 4,
-                "realtime_end": [date(9999, 12, 31)] * 4,
-                "value": [4.25, 7_200_000.0, 700_000.0, 300.0],
-                "is_pit_revised": [False] * 4,
-                "frequency": ["daily", "weekly", "weekly", "daily"],
-                "unit": ["%", "百万美元", "百万美元", "十亿美元"],
+                "series_id": ["WALCL", "WTREGEN", "RRPONTSYD"],
+                "obs_date": [d1] * 3,
+                "available_date": [d2] * 3,
+                "realtime_start": [d1] * 3,
+                "value": [7_200_000.0, 700_000.0, 300.0],
+                "is_pit_revised": [False] * 3,
+                "frequency": ["weekly", "weekly", "daily"],
+                "unit": ["百万美元", "百万美元", "十亿美元"],
             }
         ),
     )
@@ -603,8 +647,9 @@ def test_today_macro_pulse_full_and_nan_yield(tmp_path: Path) -> None:
         "idx_valuation_daily",
         pl.DataFrame(
             {
-                "index_code": ["000300.SH"],
+                "instrument_id": [300001],
                 "trade_date": [d1],
+                "available_date": [d2],
                 "total_market_cap": [5e13],
                 "float_market_cap": [3e13],
                 "pe": [12.0],
@@ -627,16 +672,12 @@ def test_today_macro_pulse_full_and_nan_yield(tmp_path: Path) -> None:
 
     # NaN CN yield exercises raw_cn is None branch
     fx.writer.write_partition(
-        "macro_cn_indicators_pit",
+        "rate_cn_yield_daily",
         pl.DataFrame(
             {
-                "indicator_code": ["CN_BOND_YIELD_10Y"],
-                "obs_date": [d2],
-                "period_end": [d2],
-                "available_date": [d2],
-                "value": [float("nan")],
-                "frequency": ["daily"],
-                "source": ["eastmoney"],
+                "instrument_id": [400001],
+                "trade_date": [d2],
+                "yield_rate": [float("nan")],
             }
         ),
     )
@@ -953,17 +994,27 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
     with pytest.raises(AppQueryError, match="lookback_years must be >= 1"):
         svc.get_macro_quadrants(clock=QueryClock.post_close(d2), lookback_years=0)
 
+    fx.reference_store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                300001, "000300.SH", "000300", "沪深300", "index", "SSE"
+            ),
+            InstrumentMasterRow(
+                300002, "000905.SH", "000905", "中证500", "index", "SSE"
+            ),
+            InstrumentMasterRow(310001, "IXIC", "IXIC", "纳斯达克", "index", "NASDAQ"),
+            InstrumentMasterRow(
+                400001, "CN_BOND_YIELD_10Y", "CN_BOND_YIELD_10Y", "CN10Y", "rate", "CGB"
+            ),
+        ]
+    )
     fx.writer.write_partition(
-        "macro_cn_indicators_pit",
+        "rate_cn_yield_daily",
         pl.DataFrame(
             {
-                "indicator_code": ["CN_BOND_YIELD_10Y"],
-                "obs_date": [d2],
-                "period_end": [d2],
-                "available_date": [d2],
-                "value": [0.02],
-                "frequency": ["daily"],
-                "source": ["eastmoney"],
+                "instrument_id": [400001],
+                "trade_date": [d2],
+                "yield_rate": [0.02],
             }
         ),
     )
@@ -971,8 +1022,9 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
         "idx_valuation_daily",
         pl.DataFrame(
             {
-                "index_code": ["000905.SH"],
+                "instrument_id": [300002],
                 "trade_date": [d2],
+                "available_date": [date(2026, 6, 3)],
                 "total_market_cap": [1e13],
                 "float_market_cap": [5e12],
                 "pe": [15.0],
@@ -984,14 +1036,14 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
         partition_key="2026",
     )
     fx.writer.write_partition(
-        "macro_us_indicators_pit",
+        "macro_us_indicator_vintages",
         pl.DataFrame(
             {
                 "indicator_code": ["FX_USDCNY_H10"],
                 "series_id": ["DEXCHUS"],
                 "obs_date": [d1],
+                "available_date": [d2],
                 "realtime_start": [d1],
-                "realtime_end": [date(9999, 12, 31)],
                 "value": [7.25],
                 "is_pit_revised": [False],
                 "frequency": ["daily"],
@@ -1000,15 +1052,18 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
         ),
     )
     fx.writer.write_partition(
-        "mkt_fx_commodity_bars_daily",
+        "idx_global_bar_daily",
         pl.DataFrame(
             {
-                "symbol": ["IXIC"],
+                "instrument_id": [310001],
                 "trade_date": [d1],
-                "category": ["index"],
+                "available_date": [d2],
+                "open": [17400.0],
+                "high": [17550.0],
+                "low": [17380.0],
                 "close": [17500.0],
+                "pre_close": [17325.0],
                 "change_rate": [0.01],
-                "source": ["tushare"],
             }
         ),
         partition_key="2026",
@@ -1023,8 +1078,9 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
         "idx_valuation_daily",
         pl.DataFrame(
             {
-                "index_code": ["000300.SH"],
+                "instrument_id": [300001],
                 "trade_date": [d1],
+                "available_date": [d2],
                 "total_market_cap": [1e13],
                 "float_market_cap": [5e12],
                 "pe": [12.0],
@@ -1047,8 +1103,9 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
         "idx_valuation_daily",
         pl.DataFrame(
             {
-                "index_code": ["000300.SH"],
+                "instrument_id": [300001],
                 "trade_date": [d2],
+                "available_date": [date(2026, 6, 3)],
                 "total_market_cap": [1e13],
                 "float_market_cap": [5e12],
                 "pe": [12.0],
@@ -1070,8 +1127,9 @@ def test_markets_v2_macro_q1_q2_q3_fallbacks_and_invalid_lookback(
         "idx_valuation_daily",
         pl.DataFrame(
             {
-                "index_code": ["000300.SH"],
+                "instrument_id": [300001],
                 "trade_date": [d2],
+                "available_date": [date(2026, 6, 3)],
                 "total_market_cap": [1e13],
                 "float_market_cap": [5e12],
                 "pe": [12.0],
@@ -1104,14 +1162,29 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
         lake_reader=fx.reader,
     )
 
+    fx.reference_store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                300001, "000300.SH", "000300", "沪深300", "index", "SSE"
+            ),
+            InstrumentMasterRow(
+                300003, "000852.SH", "000852", "中证1000", "index", "SSE"
+            ),
+            InstrumentMasterRow(
+                700000, "TF.CFX", "TF", "5年期国债期货", "futures", "CFFEX"
+            ),
+            InstrumentMasterRow(
+                700001, "IM.CFX", "IM", "中证1000期指", "futures", "CFFEX"
+            ),
+        ]
+    )
     fx.writer.write_partition(
         "fut_index_basis_daily",
         pl.DataFrame(
             {
+                "instrument_id": [700000],
                 "trade_date": [d2],
-                "product": ["TF"],
-                "ticker": ["TF2606.CFX"],
-                "spot_index_code": ["000001.SH"],
+                "dominant_contract": ["TF2606.CFX"],
                 "futures_close": [100.0],
                 "futures_settle": [100.0],
                 "spot_close": [100.0],
@@ -1128,7 +1201,7 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
         fx.writer,
         pl.DataFrame(
             {
-                "index_code": ["000300.SH", "000852.SH", "000300.SH", "000852.SH"],
+                "instrument_id": [300001, 300003, 300001, 300003],
                 "trade_date": [d1, d2, d2, d3],
                 "close": [3500.0, 5600.0, 3510.0, 5620.0],
                 "amount": [1e11, 2e11, 0.0, 3e11],
@@ -1152,11 +1225,7 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
             {
                 "instrument_id": [1_000_002],
                 "trade_date": [d2],
-                "ticker": ["000002.SH"],
                 "limit_type": ["U"],
-                "close": [11.0],
-                "change_rate": [0.10],
-                "amount": [1e8],
                 "limit_turnover_amount": [1e7],
                 "open_times": [0],
                 "limit_times": [1],
@@ -1174,10 +1243,9 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
         "fut_index_basis_daily",
         pl.DataFrame(
             {
+                "instrument_id": [700001],
                 "trade_date": [d2],
-                "product": ["IM"],
-                "ticker": ["IM2606.CFX"],
-                "spot_index_code": ["000852.SH"],
+                "dominant_contract": ["IM2606.CFX"],
                 "futures_close": [5580.0],
                 "futures_settle": [5580.0],
                 "spot_close": [5600.0],
@@ -1191,14 +1259,14 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
     )
     # ALFRED: realtime_start past calendar end -> LookupError -> empty visible_rt
     fx.writer.write_partition(
-        "macro_us_indicators_pit",
+        "macro_us_indicator_vintages",
         pl.DataFrame(
             {
                 "indicator_code": ["US_PAYEMS"],
                 "series_id": ["PAYEMS"],
                 "obs_date": [date(2026, 4, 1)],
+                "available_date": [date(2026, 7, 1)],
                 "realtime_start": [date(2026, 6, 30)],
-                "realtime_end": [date(9999, 12, 31)],
                 "value": [150_000.0],
                 "is_pit_revised": [True],
                 "frequency": ["monthly"],
@@ -1220,14 +1288,18 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
 
     # Single vintage + NaN latest vintage -> _pair_latest_alfred_revision returns None
     fx.writer.write_partition(
-        "macro_us_indicators_pit",
+        "macro_us_indicator_vintages",
         pl.DataFrame(
             {
                 "indicator_code": ["US_PAYEMS", "US_CPI", "US_CPI"],
                 "series_id": ["PAYEMS", "CPIAUCSL", "CPIAUCSL"],
                 "obs_date": [date(2026, 4, 1)] * 3,
+                "available_date": [
+                    open_days[0] + timedelta(days=1),
+                    open_days[0] + timedelta(days=1),
+                    open_days[1] + timedelta(days=1),
+                ],
                 "realtime_start": [open_days[0], open_days[0], open_days[1]],
-                "realtime_end": [date(9999, 12, 31)] * 3,
                 "value": [150_000.0, 310.0, float("nan")],
                 "is_pit_revised": [True, True, True],
                 "frequency": ["monthly"] * 3,
@@ -1253,15 +1325,15 @@ def test_markets_v2_q4_basis_turnover_limit_and_alfred_vintages(
                     "indicator_code": "US_PAYEMS",
                     "series_id": "PAYEMS",
                     "obs_date": obs_d,
+                    "available_date": rt_d + timedelta(days=1),
                     "realtime_start": rt_d,
-                    "realtime_end": date(9999, 12, 31),
                     "value": 100.0 + idx + shift,
                     "is_pit_revised": True,
                     "frequency": "monthly",
                     "unit": "k",
                 }
             )
-    fx.writer.write_partition("macro_us_indicators_pit", pl.DataFrame(rows_32))
+    fx.writer.write_partition("macro_us_indicator_vintages", pl.DataFrame(rows_32))
     vintages = svc.get_macro_quadrants(
         clock=QueryClock.post_close(date(2026, 6, 10)), lookback_years=2
     ).q4_futures_sentiment.alfred_vintages
@@ -1298,13 +1370,12 @@ def test_markets_v2_heatmap_and_etf_rotation_edge_cases(tmp_path: Path) -> None:
         ),
     )
     fx.writer.write_partition(
-        "idx_ths_sector_moneyflow_daily",
+        "idx_sector_moneyflow_daily",
         pl.DataFrame(
             {
+                "taxonomy": ["ths", "ths"],
                 "trade_date": [d2, d2],
                 "sector_code": ["801780.SI", "801010.SI"],
-                "sector_name": ["银行", "农业"],
-                "lead_stock": ["600001.SH", "600002.SH"],
                 "change_rate": [0.01, 0.02],
                 "constituent_count": [1, 1],
                 "net_buy_amount": [1e7, 2e7],
@@ -1312,10 +1383,9 @@ def test_markets_v2_heatmap_and_etf_rotation_edge_cases(tmp_path: Path) -> None:
                 "net_amount": [None, 1e7],
             },
             schema={
+                "taxonomy": pl.String,
                 "trade_date": pl.Date,
                 "sector_code": pl.String,
-                "sector_name": pl.String,
-                "lead_stock": pl.String,
                 "change_rate": pl.Float64,
                 "constituent_count": pl.Int64,
                 "net_buy_amount": pl.Float64,
@@ -1331,7 +1401,6 @@ def test_markets_v2_heatmap_and_etf_rotation_edge_cases(tmp_path: Path) -> None:
             {
                 "instrument_id": [1_000_002],
                 "trade_date": [d2],
-                "ticker": ["000002.SH"],
                 "pe": [10.0],
                 "pe_ttm": [10.0],
                 "pb": [1.0],
@@ -1354,9 +1423,10 @@ def test_markets_v2_heatmap_and_etf_rotation_edge_cases(tmp_path: Path) -> None:
     # Classified members: missing_quote (pre_close=0), active, flat_zero, suspended,
     # and missing_quote (no quote row for 1_000_005)
     fx.writer.write_partition(
-        "ref_industry_membership_intervals",
+        "ref_industry_intervals",
         pl.DataFrame(
             {
+                "taxonomy": ["sw_pit"] * 5,
                 "instrument_id": [
                     1_000_001,
                     1_000_002,
@@ -1364,11 +1434,11 @@ def test_markets_v2_heatmap_and_etf_rotation_edge_cases(tmp_path: Path) -> None:
                     1_000_004,
                     1_000_005,
                 ],
-                "ticker": [f"00000{i}.SH" for i in range(1, 6)],
-                "industry_code": ["801010.SI"] * 5,
-                "industry_name": ["农业"] * 5,
+                "l1_code": ["801010.SI"] * 5,
+                "raw_effective_from": [date(2020, 1, 1)] * 5,
                 "effective_from": [date(2020, 1, 1)] * 5,
-                "effective_to": [None] * 5,
+                "effective_to": [date(9999, 12, 31)] * 5,
+                "available_date": [date(2020, 1, 1)] * 5,
             }
         ),
     )

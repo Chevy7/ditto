@@ -196,7 +196,7 @@ def _attribute_asset_class(
         .drop_nulls()
         .iter_rows()
     }
-    dataset_key = "eq_bars_daily" if asset_class == "stock" else "etf_bars_nav_daily"
+    dataset_key = "eq_bar_daily" if asset_class == "stock" else "etf_bar_daily"
     bars = lake_market.query_dataset(
         dataset_key,
         clock=clock,

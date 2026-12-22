@@ -174,9 +174,9 @@ class LakeAdjFactorReader:
         """Read positive adjustment factors on ``[start_date, end_date]`` read-only."""
         meta = self._store.get_instrument(instrument_id)
         dataset = (
-            "etf_bars_nav_daily"
+            "etf_bar_daily"
             if meta is not None and meta.asset_class == "etf"
-            else "eq_bars_daily"
+            else "eq_bar_daily"
         )
         try:
             frame = self._lake.query(
@@ -209,8 +209,8 @@ class LakeAdjFactorReader:
 
 def _dataset_for_meta(meta: InstrumentMasterRow | None) -> str:
     if meta is not None and meta.asset_class == "etf":
-        return "etf_bars_nav_daily"
-    return "eq_bars_daily"
+        return "etf_bar_daily"
+    return "eq_bar_daily"
 
 
 def read_daily_reference_metrics(
@@ -222,7 +222,7 @@ def read_daily_reference_metrics(
     lookback_calendar_days: int = 50,
 ) -> DailyReferenceMetrics:
     """Read PIT-safe ``PRE_OPEN(as_of_date)`` prev OHLC, ATR_20, and ADV_20 (shares)."""
-    dataset = "etf_bars_nav_daily" if asset_class == "etf" else "eq_bars_daily"
+    dataset = "etf_bar_daily" if asset_class == "etf" else "eq_bar_daily"
     start = as_of_date - timedelta(days=lookback_calendar_days)
     try:
         frame = lake_query.query(
@@ -305,7 +305,7 @@ def read_day_ohlc_from_lake(
     trade_date: date,
 ) -> tuple[float | None, float | None, float | None, float | None, float | None]:
     """Return ``(pre_close, open, high, low, close)`` for ``trade_date`` from lake."""
-    dataset = "etf_bars_nav_daily" if asset_class == "etf" else "eq_bars_daily"
+    dataset = "etf_bar_daily" if asset_class == "etf" else "eq_bar_daily"
     try:
         frame = lake_query.query(
             dataset,

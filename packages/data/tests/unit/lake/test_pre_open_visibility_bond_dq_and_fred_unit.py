@@ -9,14 +9,18 @@ from typing import Any, cast
 import polars as pl
 import pytest
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
-from ditto_data.ingestion.fetchers.etfs import fetch_etf_daily_dates
+from ditto_data.ingestion.fetchers.cn_macro import split_us_macro_and_rate_yields
+from ditto_data.ingestion.fetchers.etfs import (
+    fetch_etf_bar_daily_dates,
+    fetch_etf_nav_daily_dates,
+)
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
 from ditto_data.quality.lake_dq_gate import LakeDQGateService
 from ditto_data.reference.store import ReferenceStore
-from ditto_data.services.lake_runtime import _build_cn_macro_wave_handler
+from ditto_data.services.lake_runtime import _build_cn_rate_wave_handler
 from ditto_data.sources.bond.cn_bond_yield import (
     CnBondYieldFetchResult,
     CnBondYieldProvider,
@@ -26,7 +30,8 @@ from ditto_data.sources.fred.adapters.macro import MacroFredAdapter
 from ditto_data.sources.fred.client import FredClient
 from ditto_data.sources.fred.indicators import FRED_INDICATORS
 from ditto_data.sources.tushare.client import TushareClient
-from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.lake_alignment import EvaluationSpine
+from ditto_kernel.query_clock import ClockPhase, QueryClock
 from ditto_kernel.reference import InstrumentMasterRow
 
 
@@ -86,12 +91,12 @@ def test_pre_open_next_trading_day_visibility_for_events_fin_etf_nav_and_index_v
     tue = date(2026, 5, 12)
 
     writer.write_partition(
-        "fin_statements_pit",
+        "fin_statement_vintages",
         pl.DataFrame(
             {
                 "instrument_id": [1],
-                "ticker": ["600519.SH"],
                 "period_end_date": [date(2026, 3, 31)],
+                "available_date": [tue],
                 "first_ann_date": [mon],
                 "ann_date": [mon],
                 "statement_type": ["income"],
@@ -114,8 +119,12 @@ def test_pre_open_next_trading_day_visibility_for_events_fin_etf_nav_and_index_v
         pl.DataFrame(
             {
                 "instrument_id": [1],
-                "ticker": ["600519.SH"],
                 "ann_date": [mon],
+                "available_date": [tue],
+                "event_key": ["1:股东甲:decrease:2026-05-01:2026-05-08"],
+                "event_stage": ["actual"],
+                "is_cancelled": [False],
+                "superseded_date": [date(9999, 12, 31)],
                 "holder_name": ["股东甲"],
                 "holder_type": ["C"],
                 "trade_direction": ["decrease"],
@@ -124,22 +133,18 @@ def test_pre_open_next_trading_day_visibility_for_events_fin_etf_nav_and_index_v
                 "post_trade_shares": [900_000.0],
                 "post_trade_holding_ratio": [0.045],
                 "avg_price": [1500.0],
-                "total_shares": [20e6],
                 "begin_date": [date(2026, 5, 1)],
                 "close_date": [date(2026, 5, 8)],
-                "disclosure_stage": ["进展"],
             }
         ),
         partition_key="all",
     )
     writer.write_partition(
-        "etf_bars_nav_daily",
+        "etf_bar_daily",
         pl.DataFrame(
             {
                 "instrument_id": [10],
                 "trade_date": [mon],
-                "ticker": ["510300.SH"],
-                "etf_category": ["broad_equity"],
                 "open": [4.0],
                 "high": [4.1],
                 "low": [3.95],
@@ -148,26 +153,26 @@ def test_pre_open_next_trading_day_visibility_for_events_fin_etf_nav_and_index_v
                 "volume": [100_000.0],
                 "amount": [405_000.0],
                 "adj_factor": [1.0],
-                "adj_status": ["OK"],
-                "unit_nav": [4.04],
-                "accum_nav": [4.50],
-                "nav_as_of_date": [mon],
-                "nav_available_date": [mon],
-                "nav_premium_rate": [0.002475],
-                "lagged_premium_rate": [None],
-                "fund_shares": [5e8],
-                "share_as_of_date": [mon],
-                "share_change_1d": [1e6],
-                "est_net_flow_cny": [4.04e6],
-                "settlement_cycle": [1],
-                "price_limit_rate": [0.10],
                 "up_limit": [4.400],
                 "down_limit": [3.600],
                 "limit_rule": ["etf_10pct"],
                 "limit_source": ["exchange"],
-                "is_limit_up": [False],
-                "is_limit_down": [False],
-                "source": ["tushare"],
+                "adj_status": ["OK"],
+            }
+        ),
+        partition_key="2026",
+    )
+    writer.write_partition(
+        "etf_nav_daily",
+        pl.DataFrame(
+            {
+                "instrument_id": [10],
+                "trade_date": [mon],
+                "available_date": [tue],
+                "unit_nav": [4.04],
+                "accum_nav": [4.50],
+                "fund_shares": [5e8],
+                "share_available_date": [tue],
             }
         ),
         partition_key="2026",
@@ -176,8 +181,9 @@ def test_pre_open_next_trading_day_visibility_for_events_fin_etf_nav_and_index_v
         "idx_valuation_daily",
         pl.DataFrame(
             {
-                "index_code": ["000300.SH"],
+                "instrument_id": [300],
                 "trade_date": [mon],
+                "available_date": [tue],
                 "total_market_cap": [5e13],
                 "float_market_cap": [4e13],
                 "pe": [12.0],
@@ -198,8 +204,8 @@ def test_pre_open_next_trading_day_visibility_for_events_fin_etf_nav_and_index_v
     pre_tue = QueryClock.pre_open(tue)
 
     # Announcements & idx_valuation_daily: hidden POST_CLOSE(mon), visible PRE_OPEN(tue)
-    assert query.query("fin_statements_pit", clock=post_mon).is_empty()
-    assert query.query("fin_statements_pit", clock=pre_tue).height == 1
+    assert query.query("fin_statement_vintages", clock=post_mon).is_empty()
+    assert query.query("fin_statement_vintages", clock=pre_tue).height == 1
 
     assert query.query("corp_insider_trade_events", clock=post_mon).is_empty()
     assert query.query("corp_insider_trade_events", clock=pre_tue).height == 1
@@ -207,25 +213,22 @@ def test_pre_open_next_trading_day_visibility_for_events_fin_etf_nav_and_index_v
     assert query.query("idx_valuation_daily", clock=post_mon).is_empty()
     assert query.query("idx_valuation_daily", clock=pre_tue).height == 1
 
-    # Domestic ETF: bar at POST_CLOSE(mon); NAV/share masked until PRE_OPEN(tue)
-    etf_post = query.query("etf_bars_nav_daily", clock=post_mon)
-    assert etf_post.height == 1
-    assert etf_post["close"].item() == pytest.approx(4.05)
-    assert etf_post["unit_nav"].item() is None
-    assert etf_post["nav_premium_rate"].item() is None
-    assert etf_post["fund_shares"].item() is None
+    # Domestic ETF: bar at POST_CLOSE(mon); etf_nav_daily hidden until PRE_OPEN(tue)
+    etf_bar_post = query.query("etf_bar_daily", clock=post_mon)
+    assert etf_bar_post.height == 1
+    assert etf_bar_post["close"].item() == pytest.approx(4.05)
+    assert query.query("etf_nav_daily", clock=post_mon).is_empty()
 
-    etf_pre = query.query("etf_bars_nav_daily", clock=pre_tue)
-    assert etf_pre.height == 1
-    assert etf_pre["unit_nav"].item() == pytest.approx(4.04)
-    assert etf_pre["nav_premium_rate"].item() == pytest.approx(0.002475)
-    assert etf_pre["fund_shares"].item() == pytest.approx(5e8)
+    etf_nav_pre = query.query("etf_nav_daily", clock=pre_tue)
+    assert etf_nav_pre.height == 1
+    assert etf_nav_pre["unit_nav"].item() == pytest.approx(4.04)
+    assert etf_nav_pre["fund_shares"].item() == pytest.approx(5e8)
 
 
 def test_cn_bond_saturday_clamps_to_friday_and_wave1_optional_skip(
     tmp_path: Path,
 ) -> None:
-    ref_store, cat_store = _seed_stores(tmp_path)
+    ref_store, _ = _seed_stores(tmp_path)
     seen_dates: list[date] = []
 
     class _StubBondProvider:
@@ -245,7 +248,7 @@ def test_cn_bond_saturday_clamps_to_friday_and_wave1_optional_skip(
             return CnBondYieldFetchResult(
                 frame=pl.DataFrame(
                     {
-                        "indicator_code": ["cn_bond_10y"],
+                        "indicator_code": ["CN_BOND_YIELD_10Y"],
                         "obs_date": [end_date],
                         "period_end": [end_date],
                         "available_date": [end_date],
@@ -259,26 +262,23 @@ def test_cn_bond_saturday_clamps_to_friday_and_wave1_optional_skip(
             )
 
     # Saturday 2026-05-16 clamps to Friday 2026-05-15
-    handler = _build_cn_macro_wave_handler(
+    handler = _build_cn_rate_wave_handler(
         cn_bond_provider=cast("CnBondYieldProvider", _StubBondProvider()),
-        source_settings=None,
         lake_reader=None,
         reference_store=ref_store,
-        catalog_store=cat_store,
     )
     batch = handler(date(2026, 5, 16))
     assert seen_dates == [date(2026, 5, 15)]
-    assert batch.frame["obs_date"].to_list() == [date(2026, 5, 15)]
+    assert batch.frame["trade_date"].to_list() == [date(2026, 5, 15)]
+    assert batch.frame["yield_rate"].to_list() == pytest.approx([0.021])
 
     # Wave 1 empty-lake bond curve unavailable -> optional_skip=True (does not raise)
-    handler_skip = _build_cn_macro_wave_handler(
+    handler_skip = _build_cn_rate_wave_handler(
         cn_bond_provider=cast(
             "CnBondYieldProvider", _StubBondProvider(fail_empty=True)
         ),
-        source_settings=None,
         lake_reader=None,
         reference_store=ref_store,
-        catalog_store=cat_store,
         allow_empty_lake_skip=True,
     )
     skip_batch = handler_skip(date(2026, 5, 15))
@@ -294,8 +294,6 @@ def test_dq_yaml_vwap_interval_and_board_limit_ratios(tmp_path: Path) -> None:
         {
             "instrument_id": [1, 1],
             "trade_date": [date(2026, 5, 11), date(2026, 5, 12)],
-            "ticker": ["300750.SZ", "300750.SZ"],
-            "board": ["chinext", "chinext"],
             "open": [10.0, 10.5],
             "high": [10.6, 12.6],
             "low": [9.9, 10.4],
@@ -309,15 +307,10 @@ def test_dq_yaml_vwap_interval_and_board_limit_ratios(tmp_path: Path) -> None:
             "limit_rule": ["chinext_20pct", "chinext_20pct"],
             "limit_source": ["exchange", "exchange"],
             "is_suspended": [False, False],
-            "is_st": [False, False],
-            "is_limit_up": [False, True],
-            "is_limit_down": [False, False],
-            "is_one_word_limit": [False, False],
             "adj_status": ["OK", "OK"],
-            "source": ["tushare", "tushare"],
         }
     )
-    outcome = gate.evaluate("eq_bars_daily", normal_stock)
+    outcome = gate.evaluate("eq_bar_daily", normal_stock)
     assert outcome.business_issues == ()
     assert outcome.status == "ready"
 
@@ -457,44 +450,59 @@ def test_fred_60_indicators_decimal_rate_vintagedates_and_h15_h41_h10_nfci_pit(
 
     # Persist into Lake and verify H.15 / H.4.1 / H.10 / NFCI read-side PIT & 0-dups
     ref_store, cat_store = _seed_stores(tmp_path)
+    macro_df, rate_df = split_us_macro_and_rate_yields(
+        synced, reference_store=ref_store
+    )
     lake_root = tmp_path / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
-    writer.write_partition("macro_us_indicators_pit", synced, partition_key="all")
+    writer.write_partition("macro_us_indicator_vintages", macro_df, partition_key="all")
+    writer.write_partition("rate_us_yield_daily", rate_df, partition_key="all")
     reader = LakePartitionReader(lake_root=lake_root)
     query = LakeQueryService(
         cache=LakeHotCache(reader=reader, catalog_store=cat_store),
         reference_store=ref_store,
     )
 
-    # H.15 DGS10: obs 5/11, rel 5/12 -> hidden POST_CLOSE(5/12), visible PRE_OPEN(5/13)
-    q_tue_post = query.query(
-        "macro_us_indicators_pit", clock=QueryClock.post_close(date(2026, 5, 12))
+    # H.15 DGS10 -> rate_us_yield_daily: obs 5/11, rel 5/12 -> hidden POST_CLOSE(5/12),
+    # visible PRE_OPEN(5/13)
+    assert query.query(
+        "rate_us_yield_daily", clock=QueryClock.post_close(date(2026, 5, 12))
+    ).is_empty()
+    q_wed_pre_rate = query.query(
+        "rate_us_yield_daily", clock=QueryClock.pre_open(date(2026, 5, 13))
     )
-    assert q_tue_post.filter(pl.col("indicator_code") == "US_BOND_YIELD_10Y").is_empty()
-    q_wed_pre = query.query(
-        "macro_us_indicators_pit", clock=QueryClock.pre_open(date(2026, 5, 13))
-    )
-    assert q_wed_pre.filter(pl.col("indicator_code") == "US_BOND_YIELD_10Y").height == 1
+    assert q_wed_pre_rate["yield_rate"].to_list() == pytest.approx([0.0425])
 
     # H.10 DEXCHUS: obs 5/8, rel 5/11 -> hidden POST_CLOSE(5/11), visible PRE_OPEN(5/12)
-    q_mon_post = query.query(
-        "macro_us_indicators_pit", clock=QueryClock.post_close(date(2026, 5, 11))
+    assert (
+        query.query(
+            "macro_us_indicator_vintages",
+            clock=QueryClock.post_close(date(2026, 5, 11)),
+        )
+        .filter(pl.col("indicator_code") == "FX_USDCNY_H10")
+        .is_empty()
     )
-    assert q_mon_post.filter(pl.col("indicator_code") == "FX_USDCNY_H10").is_empty()
-    q_tue_pre = query.query(
-        "macro_us_indicators_pit", clock=QueryClock.pre_open(date(2026, 5, 12))
+    assert (
+        query.query(
+            "macro_us_indicator_vintages",
+            clock=QueryClock.pre_open(date(2026, 5, 12)),
+        )
+        .filter(pl.col("indicator_code") == "FX_USDCNY_H10")
+        .height
+        == 1
     )
-    assert q_tue_pre.filter(pl.col("indicator_code") == "FX_USDCNY_H10").height == 1
 
     # H.4.1 WALCL: obs 5/13, rel 5/14 -> hidden POST_CLOSE(5/14), visible PRE_OPEN(5/15)
-    q_thu_post = query.query(
-        "macro_us_indicators_pit", clock=QueryClock.post_close(date(2026, 5, 14))
+    assert (
+        query.query(
+            "macro_us_indicator_vintages",
+            clock=QueryClock.post_close(date(2026, 5, 14)),
+        )
+        .filter(pl.col("indicator_code") == "US_FED_BALANCE_SHEET")
+        .is_empty()
     )
-    assert q_thu_post.filter(
-        pl.col("indicator_code") == "US_FED_BALANCE_SHEET"
-    ).is_empty()
     q_fri_pre = query.query(
-        "macro_us_indicators_pit", clock=QueryClock.pre_open(date(2026, 5, 15))
+        "macro_us_indicator_vintages", clock=QueryClock.pre_open(date(2026, 5, 15))
     )
     assert (
         q_fri_pre.filter(pl.col("indicator_code") == "US_FED_BALANCE_SHEET").height == 1
@@ -623,45 +631,78 @@ def test_etf_lagged_premium_excludes_same_day_nav_available_date_and_atomic_repl
             "fund_nav": nav,
         }
     )
-    normalized = fetch_etf_daily_dates(
+    bars = fetch_etf_bar_daily_dates(
         client=cast("TushareClient", etf_client),
         reference_store=ref_store,
         catalog_store=cat_store,
         trade_dates=[mon, tue, wed],
     )
-    by_day = {r["trade_date"]: r for r in normalized.to_dicts()}
-    assert by_day[mon]["lagged_premium_rate"] is None
-    assert by_day[tue]["lagged_premium_rate"] is None
-    assert by_day[wed]["lagged_premium_rate"] == pytest.approx((1.54 - 1.40) / 1.40)
+    navs = fetch_etf_nav_daily_dates(
+        client=cast("TushareClient", etf_client),
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        trade_dates=[mon, tue, wed],
+    )
+    # Monday 2026-05-11 QDII (nav_lag_days=1, ann_date=2026-05-12) NAV becomes visible
+    # strictly at PRE_OPEN(wed = 2026-05-13), never on mon or tue!
+    assert navs.height == 1
+    assert navs["available_date"].item() == wed
 
-    # Verify write_dataset_frame honors options.merge_existing=False (atomic replace)
     lake_root = tmp_path / "lake"
     writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
+    writer.write_partition("etf_bar_daily", bars, partition_key="2026")
+    writer.write_partition("etf_nav_daily", navs, partition_key="2026")
+    reader = LakePartitionReader(lake_root=lake_root)
+    query = LakeQueryService(
+        cache=LakeHotCache(reader=reader, catalog_store=cat_store),
+        reference_store=ref_store,
+    )
+    spine = EvaluationSpine(
+        frame=bars.select("instrument_id", "trade_date").sort("trade_date"),
+        decision_phase=ClockPhase.POST_CLOSE,
+    )
+    aligned = query.query_aligned(
+        "etf_nav_daily",
+        spine=spine,
+        clock=QueryClock.post_close(wed),
+    ).join(
+        bars.select("instrument_id", "trade_date", "close"),
+        on=["instrument_id", "trade_date"],
+    )
+    by_day = {r["trade_date"]: r for r in aligned.to_dicts()}
+    assert by_day[mon]["unit_nav"] is None
+    assert by_day[tue]["unit_nav"] is None
+    assert by_day[wed]["unit_nav"] == pytest.approx(1.40)
+    assert (by_day[wed]["close"] - by_day[wed]["unit_nav"]) / by_day[wed][
+        "unit_nav"
+    ] == pytest.approx((1.54 - 1.40) / 1.40)
+
+    # Verify write_dataset_frame honors options.merge_existing=False (atomic replace)
     stale = pl.DataFrame(
         {
             "indicator_code": ["US_UNRATE"],
             "series_id": ["UNRATE"],
             "obs_date": [date(2026, 4, 1)],
+            "available_date": [date(2026, 5, 4)],
             "realtime_start": [date(2026, 5, 1)],
-            "realtime_end": [date(9999, 12, 31)],
             "value": [0.049],
             "unit": ["decimal_rate"],
             "frequency": ["monthly"],
             "is_pit_revised": [True],
         }
     )
-    writer.write_dataset_frame("macro_us_indicators_pit", stale)
+    writer.write_dataset_frame("macro_us_indicator_vintages", stale)
     fresh = stale.with_columns(
+        pl.lit(date(2026, 5, 11)).alias("available_date"),
         pl.lit(date(2026, 5, 8)).alias("realtime_start"),
         pl.lit(0.041).alias("value"),
     )
     writer.write_dataset_frame(
-        "macro_us_indicators_pit",
+        "macro_us_indicator_vintages",
         fresh,
         options=LakeWriteOptions(merge_existing=False),
     )
-    reader = LakePartitionReader(lake_root=lake_root)
-    persisted = reader.read_dataset("macro_us_indicators_pit")
+    persisted = reader.read_dataset("macro_us_indicator_vintages")
     assert persisted.height == 1
     assert persisted["realtime_start"].item() == date(2026, 5, 8)
     assert persisted["value"].item() == pytest.approx(0.041)

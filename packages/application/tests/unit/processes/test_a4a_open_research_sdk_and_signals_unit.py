@@ -62,13 +62,10 @@ def _seed_minimal_lake(root: Path) -> list[date]:
     for idx, td in enumerate(days):
         for i in range(1, 7):
             base = 10.0 + i * 2.0 + idx * (0.05 * i)
-            ts_code = f"60000{i}.SH"
             eq_rows.append(
                 {
                     "instrument_id": 100 + i,
                     "trade_date": td,
-                    "ticker": ts_code,
-                    "board": "main",
                     "open": base,
                     "high": base * 1.01,
                     "low": base * 0.99,
@@ -81,19 +78,13 @@ def _seed_minimal_lake(root: Path) -> list[date]:
                     "down_limit": base * 0.9,
                     "limit_rule": "MAIN_10",
                     "is_suspended": False,
-                    "is_st": False,
-                    "is_limit_up": False,
-                    "is_limit_down": False,
-                    "is_one_word_limit": False,
                     "adj_status": "OK",
-                    "source": "tushare",
                 }
             )
             val_rows.append(
                 {
                     "instrument_id": 100 + i,
                     "trade_date": td,
-                    "ticker": ts_code,
                     "pe": 15.0 + i,
                     "pe_ttm": 15.0 + i,
                     "pb": 2.0,
@@ -110,7 +101,7 @@ def _seed_minimal_lake(root: Path) -> list[date]:
             )
 
     writer = LakePartitionWriter(lake_root=lake_root, catalog_store=cat_store)
-    writer.write_dataset_frame("eq_bars_daily", pl.DataFrame(eq_rows))
+    writer.write_dataset_frame("eq_bar_daily", pl.DataFrame(eq_rows))
     writer.write_dataset_frame("eq_valuation_daily", pl.DataFrame(val_rows))
     return days
 

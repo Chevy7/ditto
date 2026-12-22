@@ -134,6 +134,90 @@ class MacroQueryFacade:
             clock=clock,
         )
 
+    def _resolve_macro_clock(
+        self,
+        *,
+        end: date | None,
+        clock: QueryClock | None,
+    ) -> QueryClock | None:
+        if clock is not None:
+            return clock
+        if end is not None:
+            return QueryClock.post_close(end)
+        if self._lake_market is None:
+            return None
+        for dataset_key in (
+            "macro_cn_indicator_vintages",
+            "macro_us_indicator_vintages",
+            "rate_cn_yield_daily",
+            "rate_us_yield_daily",
+        ):
+            resolved = self._lake_market.resolve_clock(dataset_key)
+            if resolved is not None:
+                return resolved
+        return None
+
+    def _read_lake_macro_frames(
+        self,
+        *,
+        resolved_clock: QueryClock,
+        start: date | None,
+        end: date | None,
+    ) -> list[pl.DataFrame]:
+        lake_market = self._lake_market
+        if lake_market is None:
+            return []
+        frames: list[pl.DataFrame] = []
+        for macro_ds, region_tag in (
+            ("macro_cn_indicator_vintages", "cn"),
+            ("macro_us_indicator_vintages", "us"),
+        ):
+            df = lake_market.query_dataset(
+                macro_ds, clock=resolved_clock, start=start, end=end
+            )
+            if df.is_empty():
+                continue
+            code_col = (
+                "indicator_code" if "indicator_code" in df.columns else "series_id"
+            )
+            frames.append(
+                df.select(
+                    pl.col(code_col).cast(pl.String).alias("code"),
+                    pl.col("obs_date").cast(pl.Date).alias("date"),
+                    pl.col("value").cast(pl.Float64),
+                    pl.lit(region_tag).alias("region"),
+                )
+            )
+        for rate_ds, region_tag in (
+            ("rate_cn_yield_daily", "cn"),
+            ("rate_us_yield_daily", "us"),
+        ):
+            rate_df = lake_market.query_dataset(
+                rate_ds, clock=resolved_clock, start=start, end=end
+            )
+            if rate_df.is_empty() or "instrument_id" not in rate_df.columns:
+                continue
+            iids = rate_df.get_column("instrument_id").unique().to_list()
+            code_map = lake_market.reference_store.get_ts_codes_by_ids(iids)
+            if not code_map:
+                continue
+            val_col = "yield_rate" if "yield_rate" in rate_df.columns else "value"
+            frames.append(
+                rate_df.with_columns(
+                    pl.col("instrument_id")
+                    .replace_strict(code_map, default=None, return_dtype=pl.String)
+                    .alias("code")
+                )
+                .filter(pl.col("code").is_not_null())
+                .select(
+                    pl.col("code"),
+                    pl.col("trade_date").cast(pl.Date).alias("date"),
+                    pl.col(val_col).cast(pl.Float64).alias("value"),
+                    pl.lit(region_tag).alias("region"),
+                )
+            )
+        return frames
+
     def _read_series(
         self,
         *,
@@ -143,59 +227,12 @@ class MacroQueryFacade:
         clock: QueryClock | None,
     ) -> pl.DataFrame:
         if self._lake_market is not None:
-            resolved_clock = clock
-            if resolved_clock is None and end is not None:
-                resolved_clock = QueryClock.post_close(end)
-            if resolved_clock is None:
-                resolved_clock = self._lake_market.resolve_clock(
-                    "macro_cn_indicators_pit"
-                ) or self._lake_market.resolve_clock("macro_us_indicators_pit")
+            resolved_clock = self._resolve_macro_clock(end=end, clock=clock)
             if resolved_clock is None:
                 return pl.DataFrame(schema=_EMPTY_MACRO_SCHEMA)
-
-            frames: list[pl.DataFrame] = []
-            cn_df = self._lake_market.query_dataset(
-                "macro_cn_indicators_pit",
-                clock=resolved_clock,
-                start=start,
-                end=end,
+            frames = self._read_lake_macro_frames(
+                resolved_clock=resolved_clock, start=start, end=end
             )
-            if not cn_df.is_empty():
-                code_col = (
-                    "indicator_code"
-                    if "indicator_code" in cn_df.columns
-                    else "series_id"
-                )
-                frames.append(
-                    cn_df.select(
-                        pl.col(code_col).cast(pl.String).alias("code"),
-                        pl.col("obs_date").cast(pl.Date).alias("date"),
-                        pl.col("value").cast(pl.Float64),
-                        pl.lit("cn").alias("region"),
-                    )
-                )
-
-            us_df = self._lake_market.query_dataset(
-                "macro_us_indicators_pit",
-                clock=resolved_clock,
-                start=start,
-                end=end,
-            )
-            if not us_df.is_empty():
-                code_col = (
-                    "indicator_code"
-                    if "indicator_code" in us_df.columns
-                    else "series_id"
-                )
-                frames.append(
-                    us_df.select(
-                        pl.col(code_col).cast(pl.String).alias("code"),
-                        pl.col("obs_date").cast(pl.Date).alias("date"),
-                        pl.col("value").cast(pl.Float64),
-                        pl.lit("us").alias("region"),
-                    )
-                )
-
             if not frames:
                 return pl.DataFrame(schema=_EMPTY_MACRO_SCHEMA)
             combined = pl.concat(frames, how="vertical")

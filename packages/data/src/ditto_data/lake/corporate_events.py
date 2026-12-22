@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Final
 
 import polars as pl
+from ditto_kernel.reference import ReferenceReaderPort
+
+from ditto_data.lake.holder_trade import classify_holder_trade_stage
 
 __all__ = [
+    "OPEN_ENDED_EVENT_SENTINEL",
     "aggregate_share_float_by_unlock_date",
     "classify_and_dedup_repurchases",
+    "enrich_event_lifecycle_columns",
     "filter_implemented_etf_dividends",
     "sessionize_repurchase_events",
 ]
+
+OPEN_ENDED_EVENT_SENTINEL: Final[date] = date(9999, 12, 31)
 
 _REPURCHASE_PLAN_STAGES: Final[frozenset[str]] = frozenset(
     {"预案", "董事会预案", "股东大会通过"}
@@ -502,4 +509,232 @@ def sessionize_repurchase_events(frame: pl.DataFrame) -> pl.DataFrame:
         pl.Series(
             "is_cancelled", [cancelled_by_orig[i] for i in range(n)], dtype=pl.Boolean
         ),
+    )
+
+
+_WEEKEND_WEEKDAY = 5
+
+
+def _next_trading_day_strict(
+    day: date,
+    reference_store: ReferenceReaderPort | None,
+    *,
+    exchange: str,
+) -> date:
+    if reference_store is not None:
+        try:
+            return reference_store.first_trading_day_strictly_after(
+                day, exchange=exchange
+            )
+        except LookupError:
+            pass
+    cur = day + timedelta(days=1)
+    while cur.weekday() >= _WEEKEND_WEEKDAY:
+        cur += timedelta(days=1)
+    return cur
+
+
+def _default_event_key_expr(dataset_key: str, cols: set[str]) -> pl.Expr:
+    iid = pl.col("instrument_id").cast(pl.String)
+    if dataset_key == "fin_earnings_events":
+        return pl.concat_str(
+            [
+                iid,
+                pl.col("event_type").cast(pl.String).fill_null(""),
+                pl.col("period_end_date").cast(pl.String).fill_null(""),
+            ],
+            separator=":",
+        )
+    if dataset_key in {"corp_dividend_events", "etf_dividend_events"}:
+        period_cols = [
+            c for c in ("period_end_date", "base_date", "ex_date") if c in cols
+        ]
+        anchor = (
+            pl.coalesce(period_cols).cast(pl.String).fill_null("")
+            if period_cols
+            else pl.lit("")
+        )
+        return pl.concat_str([iid, anchor], separator=":")
+    if dataset_key == "corp_holder_count_events":
+        return pl.concat_str(
+            [iid, pl.col("record_date").cast(pl.String).fill_null("")],
+            separator=":",
+        )
+    if dataset_key == "corp_share_unlock_events":
+        return pl.concat_str(
+            [
+                iid,
+                pl.col("unlock_date").cast(pl.String).fill_null(""),
+                pl.col("holder_name").cast(pl.String).fill_null(""),
+            ],
+            separator=":",
+        )
+    if dataset_key == "corp_insider_trade_events":
+        return pl.concat_str(
+            [
+                iid,
+                pl.col("holder_name").cast(pl.String).fill_null(""),
+                pl.col("trade_direction").cast(pl.String).fill_null(""),
+                pl.col("begin_date").cast(pl.String).fill_null(""),
+                pl.col("close_date").cast(pl.String).fill_null(""),
+            ],
+            separator=":",
+        )
+    return iid
+
+
+def _ensure_event_stage_column(dataset_key: str, out: pl.DataFrame) -> pl.DataFrame:
+    if dataset_key == "fin_earnings_events":
+        stage_fallback = (
+            pl.col("event_type").cast(pl.String).str.strip_chars().replace("", None)
+            if "event_type" in out.columns
+            else pl.lit(None, dtype=pl.String)
+        )
+        candidates: list[pl.Expr] = []
+        if "event_stage" in out.columns:
+            candidates.append(
+                pl.col("event_stage")
+                .cast(pl.String)
+                .str.strip_chars()
+                .replace("", None)
+            )
+        candidates.extend([stage_fallback, pl.lit("unknown", dtype=pl.String)])
+        return out.with_columns(pl.coalesce(candidates).alias("event_stage"))
+    if dataset_key == "corp_insider_trade_events":
+        had_trade_stage = "trade_stage" in out.columns
+        classified = classify_holder_trade_stage(out)
+        candidates = []
+        if "event_stage" in out.columns:
+            candidates.append(
+                pl.col("event_stage")
+                .cast(pl.String)
+                .str.strip_chars()
+                .replace("", None)
+            )
+        candidates.extend(
+            [
+                pl.col("trade_stage").cast(pl.String),
+                pl.lit("actual", dtype=pl.String),
+            ]
+        )
+        enriched = classified.with_columns(pl.coalesce(candidates).alias("event_stage"))
+        return enriched if had_trade_stage else enriched.drop("trade_stage")
+    return out
+
+
+def enrich_event_lifecycle_columns(
+    dataset_key: str,
+    frame: pl.DataFrame,
+    *,
+    reference_store: ReferenceReaderPort | None = None,
+    exchange: str = "SSE",
+) -> pl.DataFrame:
+    """
+    Populate canonical ``_events`` lifecycle columns for Tier 1 Parquet storage.
+
+    Guarantees non-null ``available_date`` (``strict > know_date``), deterministic
+    ``event_key``, ``is_cancelled``, and ``superseded_date`` (open-ended
+    ``date(9999, 12, 31)``).
+    """
+    if frame.is_empty():
+        out = frame
+        defaults: list[tuple[str, pl.DataType | type[pl.DataType]]] = [
+            ("available_date", pl.Date),
+            ("event_key", pl.String),
+            ("is_cancelled", pl.Boolean),
+            ("superseded_date", pl.Date),
+        ]
+        if dataset_key in {"fin_earnings_events", "corp_insider_trade_events"}:
+            defaults.append(("event_stage", pl.String))
+        missing = [
+            pl.Series(name, [], dtype=dtype)
+            for name, dtype in defaults
+            if name not in out.columns
+        ]
+        return out.with_columns(missing) if missing else out
+
+    out = frame
+    if (
+        "available_date" not in out.columns
+        or out.get_column("available_date").null_count() > 0
+    ):
+        know_expr = (
+            pl.coalesce(["imp_ann_date", "ann_date"])
+            if dataset_key == "corp_dividend_events" and "imp_ann_date" in out.columns
+            else pl.col("ann_date")
+        )
+        know_series = out.select(know_expr.cast(pl.Date).alias("_k"))["_k"]
+        uniq = [
+            d
+            for d in know_series.drop_nulls().unique().to_list()
+            if isinstance(d, date)
+        ]
+        dmap = {
+            d: _next_trading_day_strict(d, reference_store, exchange=exchange)
+            for d in uniq
+        }
+        existing_avail = (
+            out.get_column("available_date").to_list()
+            if "available_date" in out.columns
+            else [None] * out.height
+        )
+        computed_avail = [
+            ex
+            if isinstance(ex, date)
+            else (dmap.get(k) if isinstance(k, date) else None)
+            for ex, k in zip(existing_avail, know_series.to_list(), strict=True)
+        ]
+        out = out.with_columns(
+            pl.Series("available_date", computed_avail, dtype=pl.Date)
+        )
+
+    if dataset_key == "corp_repurchase_events":
+        out = sessionize_repurchase_events(out)
+    else:
+        if (
+            "event_key" not in out.columns
+            or out.get_column("event_key").null_count() > 0
+        ):
+            key_expr = _default_event_key_expr(dataset_key, set(out.columns))
+            if "event_key" in out.columns:
+                key_expr = pl.coalesce([pl.col("event_key"), key_expr])
+            out = out.with_columns(key_expr.alias("event_key"))
+        if (
+            "is_cancelled" not in out.columns
+            or out.get_column("is_cancelled").null_count() > 0
+        ):
+            out = out.with_columns(
+                pl.col("is_cancelled")
+                .cast(pl.Boolean)
+                .fill_null(False)
+                .alias("is_cancelled")
+                if "is_cancelled" in out.columns
+                else pl.lit(False, dtype=pl.Boolean).alias("is_cancelled")
+            )
+
+    out = _ensure_event_stage_column(dataset_key, out)
+
+    unique_dates = (
+        out.select(["event_key", "available_date"])
+        .drop_nulls()
+        .unique()
+        .sort(["event_key", "available_date"])
+        .with_columns(
+            pl.col("available_date")
+            .shift(-1)
+            .over("event_key")
+            .fill_null(OPEN_ENDED_EVENT_SENTINEL)
+            .alias("_next_superseded")
+        )
+    )
+    out = out.drop("superseded_date") if "superseded_date" in out.columns else out
+    return (
+        out.join(unique_dates, on=["event_key", "available_date"], how="left")
+        .with_columns(
+            pl.col("_next_superseded")
+            .fill_null(OPEN_ENDED_EVENT_SENTINEL)
+            .cast(pl.Date)
+            .alias("superseded_date")
+        )
+        .drop("_next_superseded")
     )

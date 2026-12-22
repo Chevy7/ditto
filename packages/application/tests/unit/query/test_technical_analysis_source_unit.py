@@ -31,9 +31,9 @@ def _pit_context(cutoff: datetime) -> PITQueryContext:
         publication_cutoff=cutoff,
         source_snapshots=(
             DatasetSnapshot(
-                dataset_id="eq_bars_daily",
+                dataset_id="eq_bar_daily",
                 dataset_version="lake-v2",
-                source_snapshot_ids=("lake-v2:eq_bars_daily:gen-1",),
+                source_snapshot_ids=("lake-v2:eq_bar_daily:gen-1",),
                 created_at=cutoff,
             ),
         ),
@@ -81,7 +81,7 @@ def test_source_reads_only_exact_instrument_and_pit_visible_rows(
     assert bars[0].close == pytest.approx(10.2)
     assert bars[0].adjustment_factor == pytest.approx(1.5)
     assert bars[0].suspended is False
-    assert bars[0].source_snapshot_id.startswith("lake-v2:eq_bars_daily:gen-")
+    assert bars[0].source_snapshot_id.startswith("lake-v2:eq_bar_daily:gen-")
 
 
 @pytest.mark.pit

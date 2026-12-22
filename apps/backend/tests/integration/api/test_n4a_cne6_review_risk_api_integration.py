@@ -54,17 +54,17 @@ def _seed_n4a_reference_and_macro(
     n_stocks: int,
 ) -> None:
     writer.write_partition(
-        "ref_industry_membership_intervals", pl.DataFrame(ind_rows), partition_key="all"
+        "ref_industry_intervals", pl.DataFrame(ind_rows), partition_key="all"
     )
     writer.write_partition(
-        "idx_constituent_weights_monthly",
+        "idx_constituent_weight_monthly",
         pl.DataFrame(
             [
                 {
-                    "index_code": "000300.SH",
+                    "index_instrument_id": 300300,
                     "instrument_id": i,
-                    "ticker": f"6001{i:02d}.SH",
                     "obs_date": days[0],
+                    "available_date": days[0],
                     "weight": 1.0 / float(n_stocks),
                 }
                 for i in range(1, n_stocks + 1)
@@ -77,8 +77,9 @@ def _seed_n4a_reference_and_macro(
         pl.DataFrame(
             [
                 {
-                    "index_code": "000300.SH",
+                    "instrument_id": 300300,
                     "trade_date": d,
+                    "available_date": d,
                     "total_market_cap": 5e13,
                     "float_market_cap": 3e13,
                     "pe": 11.5 if idx < 42 else 21.0,
@@ -91,17 +92,13 @@ def _seed_n4a_reference_and_macro(
         ),
     )
     writer.write_partition(
-        "macro_cn_indicators_pit",
+        "rate_cn_yield_daily",
         pl.DataFrame(
             [
                 {
-                    "indicator_code": "CN_BOND_YIELD_10Y",
-                    "obs_date": d,
-                    "period_end": d,
-                    "available_date": d,
-                    "value": 2.2,
-                    "frequency": "D",
-                    "source": "test",
+                    "instrument_id": 400001,
+                    "trade_date": d,
+                    "yield_rate": 0.022,
                 }
                 for d in days
             ]
@@ -128,18 +125,38 @@ def _seed_n4a_lake(state_root: Path) -> list[date]:
     industries = ("银行", "电子", "医药生物")
     ref_store.upsert_instruments(
         [
+            *[
+                InstrumentMasterRow(
+                    instrument_id=i,
+                    ts_code=f"6001{i:02d}.SH",
+                    ticker=f"6001{i:02d}",
+                    name=f"N4Stock{i}",
+                    asset_class="stock",
+                    exchange="SSE",
+                    board="MAIN",
+                    list_date=date(2020, 1, 1),
+                    is_active=True,
+                )
+                for i in range(1, n_stocks + 1)
+            ],
             InstrumentMasterRow(
-                instrument_id=i,
-                ts_code=f"6001{i:02d}.SH",
-                ticker=f"6001{i:02d}",
-                name=f"N4Stock{i}",
-                asset_class="stock",
+                instrument_id=300300,
+                ts_code="000300.SH",
+                ticker="000300",
+                name="沪深300",
+                asset_class="index",
                 exchange="SSE",
-                board="MAIN",
-                list_date=date(2020, 1, 1),
                 is_active=True,
-            )
-            for i in range(1, n_stocks + 1)
+            ),
+            InstrumentMasterRow(
+                instrument_id=400001,
+                ts_code="CN_BOND_YIELD_10Y",
+                ticker="CN_BOND_YIELD_10Y",
+                name="中国10年期国债收益率",
+                asset_class="rate",
+                exchange="CGB",
+                is_active=True,
+            ),
         ]
     )
 
@@ -152,9 +169,8 @@ def _seed_n4a_lake(state_root: Path) -> list[date]:
         idx_px = max(1000.0, idx_px * (1.0 + float(mkt_rets[t_idx])))
         idx_rows.append(
             {
-                "index_code": "000300.SH",
+                "instrument_id": 300300,
                 "trade_date": d,
-                "market": "CSI",
                 "open": prev_idx,
                 "high": max(prev_idx, idx_px) * 1.005,
                 "low": min(prev_idx, idx_px) * 0.995,
@@ -170,7 +186,6 @@ def _seed_n4a_lake(state_root: Path) -> list[date]:
     basic_rows: list[dict[str, object]] = []
     ind_rows: list[dict[str, object]] = []
     for i in range(1, n_stocks + 1):
-        ind_name = industries[(i - 1) % len(industries)]
         beta_i = 0.6 + 0.1 * i
         # Make stock 1 and stock 2 move closely together for Top-1 correlated pair
         px = 12.0 + float(i)
@@ -190,8 +205,6 @@ def _seed_n4a_lake(state_root: Path) -> list[date]:
             eq_rows.append(
                 {
                     "instrument_id": i,
-                    "ticker": f"6001{i:02d}.SH",
-                    "board": "main",
                     "trade_date": d,
                     "open": round(pre, 4),
                     "high": round(max(pre, px) * 1.01, 4),
@@ -205,18 +218,12 @@ def _seed_n4a_lake(state_root: Path) -> list[date]:
                     "down_limit": round(pre * 0.9, 2),
                     "limit_rule": "10pct",
                     "is_suspended": False,
-                    "is_st": False,
-                    "is_limit_up": False,
-                    "is_limit_down": False,
-                    "is_one_word_limit": False,
                     "adj_status": "OK",
-                    "source": "test",
                 }
             )
             basic_rows.append(
                 {
                     "instrument_id": i,
-                    "ticker": f"6001{i:02d}.SH",
                     "trade_date": d,
                     "pe": 10.0 + 1.5 * i,
                     "pe_ttm": 10.0 + 1.5 * i,
@@ -234,18 +241,19 @@ def _seed_n4a_lake(state_root: Path) -> list[date]:
             )
         ind_rows.append(
             {
+                "taxonomy": "sw_2021",
                 "instrument_id": i,
-                "ticker": f"6001{i:02d}.SH",
-                "industry_code": f"SW_{(i - 1) % len(industries)}",
-                "industry_name": ind_name,
+                "l1_code": f"SW_{(i - 1) % len(industries)}",
+                "raw_effective_from": date(2020, 1, 1),
                 "effective_from": date(2020, 1, 1),
-                "effective_to": None,
+                "effective_to": date(9999, 12, 31),
+                "available_date": date(2020, 1, 1),
             }
         )
 
-    _write_yearly_partitions(writer, "eq_bars_daily", eq_rows)
+    _write_yearly_partitions(writer, "eq_bar_daily", eq_rows)
     _write_yearly_partitions(writer, "eq_valuation_daily", basic_rows)
-    _write_yearly_partitions(writer, "idx_bars_daily", idx_rows)
+    _write_yearly_partitions(writer, "idx_bar_daily", idx_rows)
     _seed_n4a_reference_and_macro(
         writer, days=days, ind_rows=ind_rows, n_stocks=n_stocks
     )

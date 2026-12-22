@@ -30,16 +30,16 @@ from ditto_apps.models.common import APIResponse
 router = APIRouter(prefix="/system", tags=["system"])
 _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 _CLOSE_CORE_LAKE_DATASETS: tuple[str, ...] = (
-    "eq_bars_daily",
+    "eq_bar_daily",
     "eq_valuation_daily",
-    "etf_bars_nav_daily",
-    "idx_bars_daily",
+    "etf_bar_daily",
+    "idx_bar_daily",
     "idx_valuation_daily",
     "eq_moneyflow_daily",
 )
 _WORKSTATION_BASELINE_SCOPES: tuple[tuple[str, str], ...] = (
-    ("csi_a_share", "eq_bars_daily"),
-    ("csi_etf_broad", "etf_bars_nav_daily"),
+    ("csi_a_share", "eq_bar_daily"),
+    ("csi_etf_broad", "etf_bar_daily"),
 )
 _READY_WATERMARK_STATUSES: frozenset[str] = frozenset({"ready", "degraded"})
 

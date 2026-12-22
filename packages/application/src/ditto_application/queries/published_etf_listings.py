@@ -39,7 +39,7 @@ def read_etf_listings(
     """
     as_of = clock.as_of_date
     rows = lake_market.reference_store.list_instruments(asset_class="etf")
-    version_id = lake_market.version_id("etf_bars_nav_daily")
+    version_id = lake_market.version_id("etf_bar_daily")
     records = [
         {
             "instrument_id": row.instrument_id,

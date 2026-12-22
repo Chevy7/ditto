@@ -349,7 +349,7 @@ class TestBacktestQueryFacadeEdges:
         assert empty_req["participation_summary"] is None
 
         # 4. Strict snapshot replay + valid lake watermark (matching gen-1)
-        valid_version = fx.lake_market.version_id("eq_bars_daily")
+        valid_version = fx.lake_market.version_id("eq_bar_daily")
         run_model.get_run.return_value = _run_record(
             "r-snap",
             config_json=orjson.dumps(
@@ -386,7 +386,7 @@ class TestBacktestQueryFacadeEdges:
             artifact_type=ArtifactKind.HISTORICAL_INPUTS,
             metadata={
                 "restricted_suspension_valuation": True,
-                "data_version_id": "lake-v2:eq_bars_daily:gen-999",
+                "data_version_id": "lake-v2:eq_bar_daily:gen-999",
             },
         )
         run_model.get_run.return_value = _run_record(
@@ -698,7 +698,7 @@ class TestIngestionStatusCoverage:
         # 1. ready watermark with NO ingestion runs (direct commit)
         fx.catalog_store.commit_lake_write(
             LakeCommitRecord(
-                dataset_key="eq_bars_daily",
+                dataset_key="eq_bar_daily",
                 partition_key="2026",
                 wave="daily",
                 latest_business_date=date(2026, 6, 1),
@@ -711,7 +711,7 @@ class TestIngestionStatusCoverage:
         fx.catalog_store.record_ingestion_run(
             IngestionRunInput(
                 wave="daily",
-                dataset_key="etf_bars_nav_daily",
+                dataset_key="etf_bar_daily",
                 status="failed",
                 target_date=date(2026, 6, 1),
                 error_message="partial fetch",
@@ -722,7 +722,7 @@ class TestIngestionStatusCoverage:
         fx.catalog_store.record_ingestion_run(
             IngestionRunInput(
                 wave="daily",
-                dataset_key="idx_bars_daily",
+                dataset_key="idx_bar_daily",
                 status="skipped",
                 target_date=date(2026, 6, 1),
                 update_watermark_status="optional_skip",
@@ -733,7 +733,7 @@ class TestIngestionStatusCoverage:
         fx.catalog_store.record_ingestion_run(
             IngestionRunInput(
                 wave="daily",
-                dataset_key="fin_statements_pit",
+                dataset_key="fin_statement_vintages",
                 status="failed",
                 target_date=date(2026, 6, 1),
                 error_message="boom",
@@ -761,7 +761,7 @@ class TestIngestionStatusCoverage:
 
         # Verify watermark-backed freshness across all dataset states.
         assert statuses["stock_daily"].catalog_freshness_status == "fresh"
-        assert statuses["stock_daily"].catalog_storage_uri == "lake-v2://eq_bars_daily"
+        assert statuses["stock_daily"].catalog_storage_uri == "lake-v2://eq_bar_daily"
         assert statuses["etf_daily"].latest_status == "failed"
         assert statuses["etf_daily"].catalog_freshness_status == "stale"
         assert statuses["index_daily"].catalog_freshness_status == "not_applicable"
@@ -774,7 +774,7 @@ class TestIngestionStatusCoverage:
         # Watermark with no runs + unparseable updated_at -> hits 225->226 & 263-264
         mock_market = MagicMock()
         mock_market.catalog_store.get_watermark.return_value = DatasetWatermarkRow(
-            dataset_key="eq_bars_daily",
+            dataset_key="eq_bar_daily",
             wave="daily",
             latest_business_date=date(2026, 6, 1),
             row_count=10,
@@ -841,7 +841,7 @@ class TestIngestionStatusCoverage:
         fx.catalog_store.record_ingestion_run(
             IngestionRunInput(
                 wave="daily",
-                dataset_key="eq_bars_daily",
+                dataset_key="eq_bar_daily",
                 status="success",
                 target_date=date(2026, 6, 1),
                 rows_written=100,
@@ -850,7 +850,7 @@ class TestIngestionStatusCoverage:
         fx.catalog_store.record_ingestion_run(
             IngestionRunInput(
                 wave="daily",
-                dataset_key="eq_bars_daily",
+                dataset_key="eq_bar_daily",
                 status="failed",
                 target_date=date(2026, 6, 3),
                 rows_written=0,
@@ -860,7 +860,7 @@ class TestIngestionStatusCoverage:
         fx.catalog_store.record_ingestion_run(
             IngestionRunInput(
                 wave="daily",
-                dataset_key="eq_bars_daily",
+                dataset_key="eq_bar_daily",
                 status="success",
                 target_date=None,
                 rows_written=50,
@@ -869,7 +869,7 @@ class TestIngestionStatusCoverage:
 
         facade = IngestionStatusQueryFacade(lake_market=fx.lake_market)
         limited = facade.get_history("stock_daily", limit=2)
-        all_items = facade.get_history("eq_bars_daily", limit=10)
+        all_items = facade.get_history("eq_bar_daily", limit=10)
 
         assert len(limited) == 2
         assert len(all_items) == 3

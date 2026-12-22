@@ -81,8 +81,6 @@ def _seed_lake(state_root: Path) -> list[date]:
             eq_rows.append(
                 {
                     "instrument_id": i,
-                    "ticker": f"60000{i}.SH" if i < 6 else "688981.SH",
-                    "board": "main" if i < 6 else "star",
                     "trade_date": d,
                     "open": open_p,
                     "high": high,
@@ -97,27 +95,23 @@ def _seed_lake(state_root: Path) -> list[date]:
                     "up_limit": round(pre_close * 1.10, 2),
                     "down_limit": round(pre_close * 0.90, 2),
                     "is_suspended": False,
-                    "is_st": False,
-                    "is_limit_up": False,
-                    "is_limit_down": False,
-                    "is_one_word_limit": False,
-                    "source": "test",
                 }
             )
             px = close
         ind_rows.append(
             {
+                "taxonomy": "sw_2021",
                 "instrument_id": i,
-                "ticker": f"60000{i}.SH" if i < 6 else "688981.SH",
-                "industry_code": "SW_TECH" if i <= 3 else "SW_FIN",
-                "industry_name": "电子" if i <= 3 else "银行",
+                "l1_code": "SW_TECH" if i <= 3 else "SW_FIN",
+                "raw_effective_from": date(2020, 1, 1),
                 "effective_from": date(2020, 1, 1),
-                "effective_to": None,
+                "effective_to": date(9999, 12, 31),
+                "available_date": date(2020, 1, 1),
             }
         )
-    writer.write_partition("eq_bars_daily", pl.DataFrame(eq_rows), partition_key="2025")
+    writer.write_partition("eq_bar_daily", pl.DataFrame(eq_rows), partition_key="2025")
     writer.write_partition(
-        "ref_industry_membership_intervals", pl.DataFrame(ind_rows), partition_key="all"
+        "ref_industry_intervals", pl.DataFrame(ind_rows), partition_key="all"
     )
     return days
 

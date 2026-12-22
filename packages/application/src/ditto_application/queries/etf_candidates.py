@@ -736,12 +736,12 @@ class ETFCandidateQuery:
         recorded_ids = [snap_id for _ts, snap_id in recorded]
 
         if self._lake_market is not None:
-            wm = self._lake_market.catalog_store.get_watermark("etf_bars_nav_daily")
+            wm = self._lake_market.catalog_store.get_watermark("etf_bar_daily")
             lake_ids: list[str] = []
             if wm is not None and wm.lake_generation_id > 0:
                 floor = max(0, wm.lake_generation_id - 20)
                 lake_ids = [
-                    f"lake-v2:etf_bars_nav_daily:gen-{gen}"
+                    f"lake-v2:etf_bar_daily:gen-{gen}"
                     for gen in range(wm.lake_generation_id, floor, -1)
                 ]
             return list(dict.fromkeys([*recorded_ids, *lake_ids]))
@@ -807,6 +807,7 @@ class ETFCandidateQuery:
         )
 
         bars_by_id = self._load_recent_etf_bars(decision_day, effective_clock)
+        navs_by_id = self._load_recent_etf_navs(decision_day, effective_clock)
         candidates: list[ETFCandidate] = []
         asof_iso = decision_day.isoformat()
         for row in ref_df.to_dicts():
@@ -823,6 +824,7 @@ class ETFCandidateQuery:
             fields = self._build_fields(
                 row=row,
                 bars=bars_by_id.get(iid, []),
+                navs=navs_by_id.get(iid, []),
                 asof_iso=asof_iso,
                 cutoff=cutoff,
                 source_snapshot_id=source_snapshot_id,
@@ -942,11 +944,32 @@ class ETFCandidateQuery:
             grouped.setdefault(int(row["instrument_id"]), []).append(row)
         return grouped
 
+    def _load_recent_etf_navs(
+        self,
+        decision_day: date,
+        clock: QueryClock,
+    ) -> dict[int, list[dict[str, object]]]:
+        if self._lake_market is None:
+            return {}
+        navs = self._lake_market.query_dataset(
+            "etf_nav_daily",
+            clock=clock,
+            start=shift_date_clamped(decision_day, -60),
+            end=decision_day,
+        )
+        if navs.is_empty():
+            return {}
+        grouped: dict[int, list[dict[str, object]]] = {}
+        for row in navs.sort(["instrument_id", "trade_date"]).iter_rows(named=True):
+            grouped.setdefault(int(row["instrument_id"]), []).append(row)
+        return grouped
+
     @staticmethod
     def _build_fields(
         *,
         row: dict[str, object],
         bars: list[dict[str, object]],
+        navs: list[dict[str, object]] | None = None,
         asof_iso: str,
         cutoff: str,
         source_snapshot_id: str,
@@ -996,13 +1019,14 @@ class ETFCandidateQuery:
                 fields["price_close"] = _display_field(
                     float(str(latest["close"])), unit="cny", meta=latest_meta
                 )
-            nav_rows = [b for b in bars if b.get("unit_nav") is not None]
+            nav_source = navs if navs else bars
+            nav_rows = [b for b in nav_source if b.get("unit_nav") is not None]
             if nav_rows:
                 nav_latest = nav_rows[-1]
                 nav_meta = _FieldMeta(
                     observed_on=str(nav_latest["trade_date"])[:10],
                     published_at=cutoff,
-                    source="etf_daily",
+                    source="etf_nav_daily" if navs else "etf_bar_daily",
                     source_snapshot_id=source_snapshot_id,
                 )
                 fields["nav"] = _display_field(
@@ -1010,7 +1034,7 @@ class ETFCandidateQuery:
                 )
             share_rows = [
                 b
-                for b in bars
+                for b in nav_source
                 if b.get("fund_shares") is not None and b.get("unit_nav") is not None
             ]
             if share_rows:
@@ -1021,7 +1045,7 @@ class ETFCandidateQuery:
                 aum_meta = _FieldMeta(
                     observed_on=str(aum_row["trade_date"])[:10],
                     published_at=cutoff,
-                    source="etf_daily",
+                    source="etf_nav_daily" if navs else "etf_bar_daily",
                     source_snapshot_id=source_snapshot_id,
                 )
                 fields["aum"] = _display_field(aum_val, unit="cny", meta=aum_meta)

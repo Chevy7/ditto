@@ -11,24 +11,53 @@ from datetime import (
 from typing import Final
 
 import polars as pl
+from ditto_kernel.reference import ReferenceReaderPort
 
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.ingestion.fetchers._common import (
     _COMPACT_DATE_LEN,
     _PCT_TO_DECIMAL,
+    _attach_available_date_next_open,
     _date_expr,
     _opt_float,
     _query_range_with_bisection,
+    _resolve_or_register_instruments,
     _safe_query,
 )
 from ditto_data.lake.schemas import empty_lake_frame
+from ditto_data.reference.store import InstrumentRegistrationSpec
 from ditto_data.sources.tushare.client import TushareClient
 
 __all__ = [
+    "CN_BOND_CODE_TO_RATE_VENDOR_CODE",
     "CN_MACRO_INDICATOR_METADATA",
+    "US_BOND_CODE_TO_RATE_VENDOR_CODE",
     "CnMacroIndicatorMeta",
     "fetch_cn_macro_series_range",
+    "shape_cn_bond_yield_to_rate_daily",
+    "split_us_macro_and_rate_yields",
 ]
+
+CN_BOND_CODE_TO_RATE_VENDOR_CODE: Final[dict[str, str]] = {
+    "CN_BOND_YIELD_1Y": "CN1Y",
+    "CN_BOND_YIELD_2Y": "CN2Y",
+    "CN_BOND_YIELD_5Y": "CN5Y",
+    "CN_BOND_YIELD_10Y": "CN10Y",
+    "CN_BOND_YIELD_30Y": "CN30Y",
+}
+
+US_BOND_CODE_TO_RATE_VENDOR_CODE: Final[dict[str, str]] = {
+    "US_BOND_YIELD_3M": "US3M",
+    "US_BOND_YIELD_2Y": "US2Y",
+    "US_BOND_YIELD_5Y": "US5Y",
+    "US_BOND_YIELD_10Y": "US10Y",
+    "US_BOND_YIELD_30Y": "US30Y",
+    "DGS3MO": "US3M",
+    "DGS2": "US2Y",
+    "DGS5": "US5Y",
+    "DGS10": "US10Y",
+    "DGS30": "US30Y",
+}
 
 
 _CN_MACRO_DAILY_LOOKBACK_DAYS: Final[int] = 45
@@ -237,17 +266,16 @@ def _apply_schedule_or_empirical_avail_dates(
     indicator_code: str,
     release_lag_days: int,
     schedule_map: dict[tuple[str, tuple[int, int]], date],
+    reference_store: ReferenceReaderPort | None = None,
 ) -> pl.DataFrame:
-    """Resolve ``available_date`` and ``source`` from ``cn_schedule`` or lag."""
-    avail_dates: list[date] = []
-    sources: list[str] = []
-    for row in parsed.select("obs_date", "period_end").iter_rows(named=True):
+    """Resolve ``ann_date`` and next-open ``available_date`` from schedule or lag."""
+    ann_dates: list[date] = []
+    for row in parsed.select("obs_date", "period_end_date").iter_rows(named=True):
         obs_d = row["obs_date"]
-        per_end = row["period_end"]
+        per_end = row["period_end_date"]
         scheduled = schedule_map.get((indicator_code, (per_end.year, per_end.month)))
         if scheduled is not None:
-            avail_dates.append(scheduled)
-            sources.append("tushare:cn_schedule")
+            ann_dates.append(scheduled)
         else:
             grace = (
                 _CN_MACRO_SPRING_FESTIVAL_GRACE_DAYS
@@ -257,11 +285,10 @@ def _apply_schedule_or_empirical_avail_dates(
                 )
                 else 0
             )
-            avail_dates.append(per_end + timedelta(days=release_lag_days + grace))
-            sources.append("tushare")
-    return parsed.with_columns(
-        pl.Series("available_date", avail_dates, dtype=pl.Date),
-        pl.Series("source", sources, dtype=pl.String),
+            ann_dates.append(per_end + timedelta(days=release_lag_days + grace))
+    with_ann = parsed.with_columns(pl.Series("ann_date", ann_dates, dtype=pl.Date))
+    return _attach_available_date_next_open(
+        with_ann, date_col="ann_date", reference_store=reference_store
     )
 
 
@@ -270,9 +297,10 @@ def _parse_cn_monthly_frame(
     spec: _CnMonthlySeriesSpec,
     *,
     schedule_map: dict[tuple[str, tuple[int, int]], date] | None = None,
+    reference_store: ReferenceReaderPort | None = None,
 ) -> pl.DataFrame:
     if raw.is_empty() or "month" not in raw.columns or spec.field not in raw.columns:
-        return empty_lake_frame("macro_cn_indicators_pit")
+        return empty_lake_frame("macro_cn_indicator_vintages")
     digits = (
         pl.col("month")
         .cast(pl.String)
@@ -291,15 +319,16 @@ def _parse_cn_monthly_frame(
         value_expr.alias("value"),
     ).drop_nulls(subset=["obs_date", "value"])
     if parsed.is_empty():
-        return empty_lake_frame("macro_cn_indicators_pit")
+        return empty_lake_frame("macro_cn_indicator_vintages")
     with_end = parsed.with_columns(
-        pl.col("obs_date").dt.month_end().alias("period_end")
+        pl.col("obs_date").dt.month_end().alias("period_end_date")
     )
     with_avail = _apply_schedule_or_empirical_avail_dates(
         with_end,
         indicator_code=spec.indicator_code,
         release_lag_days=spec.release_lag_days,
         schedule_map=schedule_map or {},
+        reference_store=reference_store,
     )
     return with_avail.with_columns(
         pl.lit("monthly", dtype=pl.String).alias("frequency"),
@@ -307,12 +336,12 @@ def _parse_cn_monthly_frame(
     ).select(
         "indicator_code",
         "obs_date",
-        "period_end",
+        "period_end_date",
+        "ann_date",
         "available_date",
         "value",
         "frequency",
         "unit",
-        "source",
     )
 
 
@@ -320,9 +349,10 @@ def _parse_cn_gdp_frame(
     raw: pl.DataFrame,
     *,
     schedule_map: dict[tuple[str, tuple[int, int]], date],
+    reference_store: ReferenceReaderPort | None = None,
 ) -> pl.DataFrame:
     if raw.is_empty() or "quarter" not in raw.columns or "gdp_yoy" not in raw.columns:
-        return empty_lake_frame("macro_cn_indicators_pit")
+        return empty_lake_frame("macro_cn_indicator_vintages")
     q_end_month_day = {1: (3, 31), 2: (6, 30), 3: (9, 30), 4: (12, 31)}
     rows: list[dict[str, object]] = []
     for row in raw.select("quarter", "gdp_yoy").iter_rows(named=True):
@@ -346,41 +376,63 @@ def _parse_cn_gdp_frame(
         per_end = date(yr, md[0], md[1])
         obs_d = date(yr, md[0], 1)
         scheduled = schedule_map.get(("CN_GDP_YOY", (yr, md[0])))
-        avail_d = scheduled if scheduled is not None else per_end + timedelta(days=20)
-        src_tag = "tushare:cn_schedule" if scheduled is not None else "tushare"
+        ann_d = scheduled if scheduled is not None else per_end + timedelta(days=20)
         rows.append(
             {
                 "indicator_code": "CN_GDP_YOY",
                 "obs_date": obs_d,
-                "period_end": per_end,
-                "available_date": avail_d,
+                "period_end_date": per_end,
+                "ann_date": ann_d,
                 "value": val,
                 "frequency": "quarterly",
                 "unit": "decimal_rate",
-                "source": src_tag,
             }
         )
     if not rows:
-        return empty_lake_frame("macro_cn_indicators_pit")
-    return pl.DataFrame(rows, schema=empty_lake_frame("macro_cn_indicators_pit").schema)
+        return empty_lake_frame("macro_cn_indicator_vintages")
+    df = pl.DataFrame(
+        rows,
+        schema={
+            "indicator_code": pl.String,
+            "obs_date": pl.Date,
+            "period_end_date": pl.Date,
+            "ann_date": pl.Date,
+            "value": pl.Float64,
+            "frequency": pl.String,
+            "unit": pl.String,
+        },
+    )
+    return _attach_available_date_next_open(
+        df, date_col="ann_date", reference_store=reference_store
+    ).select(
+        "indicator_code",
+        "obs_date",
+        "period_end_date",
+        "ann_date",
+        "available_date",
+        "value",
+        "frequency",
+        "unit",
+    )
 
 
 def _parse_cn_exchange_margin_frame(
     raw: pl.DataFrame,
     *,
     catalog_store: LakeCatalogStore | None = None,
+    reference_store: ReferenceReaderPort | None = None,
 ) -> pl.DataFrame:
     """Aggregate SSE/SZSE/BSE ``margin`` daily balance into ``CN_MARGIN_BALANCE``."""
     _ = catalog_store
     if raw.is_empty() or "trade_date" not in raw.columns:
-        return empty_lake_frame("macro_cn_indicators_pit")
+        return empty_lake_frame("macro_cn_indicator_vintages")
     bal_col = (
         "rzrqye"
         if "rzrqye" in raw.columns
         else ("rzye" if "rzye" in raw.columns else None)
     )
     if bal_col is None:
-        return empty_lake_frame("macro_cn_indicators_pit")
+        return empty_lake_frame("macro_cn_indicator_vintages")
     agg = (
         raw.select(
             _date_expr("trade_date").alias("obs_date"),
@@ -392,25 +444,25 @@ def _parse_cn_exchange_margin_frame(
         .sort("obs_date")
     )
     if agg.is_empty():
-        return empty_lake_frame("macro_cn_indicators_pit")
-    # Store obs_date as available_date; LakeQueryService._apply_cn_macro_visibility
-    # enforces PRE_OPEN(next_trading_day(available_date)) for CN_MARGIN_BALANCE.
-    return agg.with_columns(
+        return empty_lake_frame("macro_cn_indicator_vintages")
+    base = agg.with_columns(
         pl.lit("CN_MARGIN_BALANCE", dtype=pl.String).alias("indicator_code"),
-        pl.col("obs_date").alias("period_end"),
-        pl.col("obs_date").alias("available_date"),
+        pl.col("obs_date").alias("period_end_date"),
+        pl.col("obs_date").alias("ann_date"),
         pl.lit("daily", dtype=pl.String).alias("frequency"),
         pl.lit("currency_cny", dtype=pl.String).alias("unit"),
-        pl.lit("tushare", dtype=pl.String).alias("source"),
+    )
+    return _attach_available_date_next_open(
+        base, date_col="ann_date", reference_store=reference_store
     ).select(
         "indicator_code",
         "obs_date",
-        "period_end",
+        "period_end_date",
+        "ann_date",
         "available_date",
         "value",
         "frequency",
         "unit",
-        "source",
     )
 
 
@@ -421,35 +473,37 @@ def _parse_daily_rate_series(
     candidate_fields: Sequence[str],
     frequency: str,
     unit: str = "decimal_rate",
+    reference_store: ReferenceReaderPort | None = None,
 ) -> pl.DataFrame:
     if raw.is_empty() or "date" not in raw.columns:
-        return empty_lake_frame("macro_cn_indicators_pit")
+        return empty_lake_frame("macro_cn_indicator_vintages")
     field = next((col for col in candidate_fields if col in raw.columns), None)
     if field is None:
-        return empty_lake_frame("macro_cn_indicators_pit")
+        return empty_lake_frame("macro_cn_indicator_vintages")
     parsed = raw.select(
         pl.lit(indicator_code, dtype=pl.String).alias("indicator_code"),
         _date_expr("date").alias("obs_date"),
         (pl.col(field).cast(pl.Float64, strict=False) * _PCT_TO_DECIMAL).alias("value"),
     ).drop_nulls(subset=["obs_date", "value"])
     if parsed.is_empty():
-        return empty_lake_frame("macro_cn_indicators_pit")
-    return parsed.with_columns(
-        pl.col("obs_date").alias("period_end"),
-        # SHIBOR and LPR publish on the observation date (+0d lag).
-        pl.col("obs_date").alias("available_date"),
+        return empty_lake_frame("macro_cn_indicator_vintages")
+    base = parsed.with_columns(
+        pl.col("obs_date").alias("period_end_date"),
+        pl.col("obs_date").alias("ann_date"),
         pl.lit(frequency, dtype=pl.String).alias("frequency"),
         pl.lit(unit, dtype=pl.String).alias("unit"),
-        pl.lit("tushare", dtype=pl.String).alias("source"),
+    )
+    return _attach_available_date_next_open(
+        base, date_col="ann_date", reference_store=reference_store
     ).select(
         "indicator_code",
         "obs_date",
-        "period_end",
+        "period_end_date",
+        "ann_date",
         "available_date",
         "value",
         "frequency",
         "unit",
-        "source",
     )
 
 
@@ -460,7 +514,7 @@ def _derive_cn_tsf_yoy_from_stock(
 ) -> pl.DataFrame:
     """Causally derive ``CN_TSF_YOY`` from 12-month prior ``CN_TSF_STK``."""
     if stk_frame.is_empty():
-        return empty_lake_frame("macro_cn_indicators_pit")
+        return empty_lake_frame("macro_cn_indicator_vintages")
     by_ym: dict[tuple[int, int], float] = {}
     for row in stk_frame.select("obs_date", "value").iter_rows(named=True):
         obs = row["obs_date"]
@@ -480,28 +534,18 @@ def _derive_cn_tsf_yoy_from_stock(
             {
                 "indicator_code": "CN_TSF_YOY",
                 "obs_date": obs,
-                "period_end": row["period_end"],
+                "period_end_date": row["period_end_date"],
+                "ann_date": row["ann_date"],
                 "available_date": row["available_date"],
                 "value": float(val) / prev - 1.0,
                 "frequency": "monthly",
                 "unit": "decimal_rate",
-                "source": row["source"],
             }
         )
     if not rows:
-        return empty_lake_frame("macro_cn_indicators_pit")
+        return empty_lake_frame("macro_cn_indicator_vintages")
     return pl.DataFrame(
-        rows,
-        schema={
-            "indicator_code": pl.String,
-            "obs_date": pl.Date,
-            "period_end": pl.Date,
-            "available_date": pl.Date,
-            "value": pl.Float64,
-            "frequency": pl.String,
-            "unit": pl.String,
-            "source": pl.String,
-        },
+        rows, schema=empty_lake_frame("macro_cn_indicator_vintages").schema
     )
 
 
@@ -511,6 +555,7 @@ def _fetch_cn_tsf_frames(
     monthly_start: date,
     end_m: str,
     schedule_map: dict[tuple[str, tuple[int, int]], date],
+    reference_store: ReferenceReaderPort | None = None,
 ) -> list[pl.DataFrame]:
     """Fetch ``sf_month`` (INC/STK) and derive ``CN_TSF_YOY`` causally."""
     min_monthly_obs = date(monthly_start.year, monthly_start.month, 1)
@@ -529,6 +574,7 @@ def _fetch_cn_tsf_frames(
             "CN_TSF_INC", "sf_month", "inc_month", 15, _YUAN_PER_YI, "currency_cny"
         ),
         schedule_map=schedule_map,
+        reference_store=reference_store,
     )
     if not tsf_inc.is_empty():
         inc_win = tsf_inc.filter(pl.col("obs_date") >= min_monthly_obs)
@@ -540,6 +586,7 @@ def _fetch_cn_tsf_frames(
             "CN_TSF_STK", "sf_month", "stk_endval", 15, _YUAN_PER_WAN_YI, "currency_cny"
         ),
         schedule_map=schedule_map,
+        reference_store=reference_store,
     )
     if not tsf_stk_full.is_empty():
         stk_win = tsf_stk_full.filter(pl.col("obs_date") >= min_monthly_obs)
@@ -552,6 +599,7 @@ def _fetch_cn_tsf_frames(
                 "CN_TSF_YOY", "sf_month", "stk_yoy", 15, _PCT_TO_DECIMAL, "decimal_rate"
             ),
             schedule_map=schedule_map,
+            reference_store=reference_store,
         )
         if not tsf_yoy.is_empty():
             tsf_yoy = tsf_yoy.filter(pl.col("obs_date") >= min_monthly_obs)
@@ -570,6 +618,7 @@ def _fetch_cn_daily_rates_and_margin(
     daily_start: date,
     end_date: date,
     catalog_store: LakeCatalogStore | None,
+    reference_store: ReferenceReaderPort | None = None,
 ) -> list[pl.DataFrame]:
     frames: list[pl.DataFrame] = []
     shibor_raw = _query_range_with_bisection(
@@ -584,6 +633,7 @@ def _fetch_cn_daily_rates_and_margin(
         indicator_code="SHIBOR_ON",
         candidate_fields=("on",),
         frequency="daily",
+        reference_store=reference_store,
     )
     if not shibor_df.is_empty():
         frames.append(shibor_df)
@@ -604,6 +654,7 @@ def _fetch_cn_daily_rates_and_margin(
             indicator_code=code,
             candidate_fields=candidates,
             frequency="monthly",
+            reference_store=reference_store,
         )
         if not lpr_df.is_empty():
             frames.append(lpr_df)
@@ -615,7 +666,9 @@ def _fetch_cn_daily_rates_and_margin(
         start_date=daily_start.strftime("%Y%m%d"),
         end_date=end_date.strftime("%Y%m%d"),
     )
-    margin_df = _parse_cn_exchange_margin_frame(margin_raw, catalog_store=catalog_store)
+    margin_df = _parse_cn_exchange_margin_frame(
+        margin_raw, catalog_store=catalog_store, reference_store=reference_store
+    )
     if not margin_df.is_empty():
         frames.append(margin_df)
     return frames
@@ -627,13 +680,15 @@ def fetch_cn_macro_series_range(
     start_date: date,
     end_date: date,
     catalog_store: LakeCatalogStore | None = None,
+    reference_store: ReferenceReaderPort | None = None,
 ) -> pl.DataFrame:
     """
-    Fetch CN macro series with ``cn_schedule`` official release dates & explicit units.
+    Fetch CN macro series into canonical ``macro_cn_indicator_vintages``.
 
-    Covers CPI/PPI/PMI, single-call ``cn_m`` (both ``CN_M1`` with 2025-01 break
-    metadata and ``CN_M2``), ``sf_month`` (TSF), ``cn_gdp``, SHIBOR, LPR, and
-    3-exchange aggregate ``margin`` balance (``CN_MARGIN_BALANCE``).
+    Covers CPI/PPI/PMI, single-call ``cn_m`` (both ``CN_M1`` and ``CN_M2``),
+    ``sf_month`` (TSF), ``cn_gdp``, SHIBOR, LPR, and 3-exchange aggregate
+    ``margin`` balance (``CN_MARGIN_BALANCE``). China sovereign yields live
+    separately in ``rate_cn_yield_daily``.
     """
     monthly_start = min(
         start_date, end_date - timedelta(days=_CN_MACRO_MONTHLY_LOOKBACK_DAYS)
@@ -655,7 +710,9 @@ def fetch_cn_macro_series_range(
             start_m=start_m,
             end_m=end_m,
         )
-        parsed = _parse_cn_monthly_frame(raw, spec, schedule_map=schedule_map)
+        parsed = _parse_cn_monthly_frame(
+            raw, spec, schedule_map=schedule_map, reference_store=reference_store
+        )
         if not parsed.is_empty():
             frames.append(parsed)
 
@@ -674,7 +731,9 @@ def fetch_cn_macro_series_range(
             "CN_M2", "cn_m", "m2_yoy", 15, _PCT_TO_DECIMAL, "decimal_rate"
         ),
     ):
-        m_df = _parse_cn_monthly_frame(cn_m_raw, m_spec, schedule_map=schedule_map)
+        m_df = _parse_cn_monthly_frame(
+            cn_m_raw, m_spec, schedule_map=schedule_map, reference_store=reference_store
+        )
         if not m_df.is_empty():
             frames.append(m_df)
 
@@ -685,6 +744,7 @@ def fetch_cn_macro_series_range(
             monthly_start=monthly_start,
             end_m=end_m,
             schedule_map=schedule_map,
+            reference_store=reference_store,
         )
     )
 
@@ -698,7 +758,9 @@ def fetch_cn_macro_series_range(
         start_q=gdp_start_q,
         end_q=gdp_end_q,
     )
-    gdp_df = _parse_cn_gdp_frame(gdp_raw, schedule_map=schedule_map)
+    gdp_df = _parse_cn_gdp_frame(
+        gdp_raw, schedule_map=schedule_map, reference_store=reference_store
+    )
     if not gdp_df.is_empty():
         frames.append(gdp_df)
 
@@ -708,11 +770,251 @@ def fetch_cn_macro_series_range(
             daily_start=daily_start,
             end_date=end_date,
             catalog_store=catalog_store,
+            reference_store=reference_store,
         )
     )
 
     if not frames:
-        return empty_lake_frame("macro_cn_indicators_pit")
+        return empty_lake_frame("macro_cn_indicator_vintages")
     return pl.concat(frames, how="diagonal_relaxed").unique(
-        subset=["indicator_code", "obs_date"], keep="last"
+        subset=["indicator_code", "obs_date", "available_date"], keep="last"
     )
+
+
+_MISSING_NUMERIC_TOKENS: Final[tuple[str, ...]] = ("", ".", "NA", "N/A", "NaN", "null")
+
+
+def _strict_float_col(frame: pl.DataFrame, col_name: str) -> pl.Expr:
+    dtype = frame.schema.get(col_name)
+    if dtype == pl.String:
+        return (
+            pl.col(col_name)
+            .str.strip_chars()
+            .replace(list(_MISSING_NUMERIC_TOKENS), None)
+            .cast(pl.Float64, strict=True)
+        )
+    return pl.col(col_name).cast(pl.Float64, strict=True)
+
+
+def shape_cn_bond_yield_to_rate_daily(
+    bond_frame: pl.DataFrame,
+    *,
+    reference_store: ReferenceReaderPort | None,
+) -> pl.DataFrame:
+    """Project CN sovereign yield curve rows into canonical ``rate_cn_yield_daily``."""
+    if bond_frame.is_empty():
+        return empty_lake_frame("rate_cn_yield_daily")
+    if not {"indicator_code", "value"}.issubset(bond_frame.columns):
+        return empty_lake_frame("rate_cn_yield_daily")
+    date_col = "trade_date" if "trade_date" in bond_frame.columns else "obs_date"
+    if date_col not in bond_frame.columns:
+        return empty_lake_frame("rate_cn_yield_daily")
+    mapped = bond_frame.with_columns(
+        pl.col("indicator_code")
+        .cast(pl.String)
+        .replace(CN_BOND_CODE_TO_RATE_VENDOR_CODE)
+        .alias("_vendor_code"),
+        pl.col(date_col).cast(pl.Date).alias("trade_date"),
+        _strict_float_col(bond_frame, "value").alias("yield_rate"),
+    ).filter(
+        pl.col("_vendor_code").is_in(list(CN_BOND_CODE_TO_RATE_VENDOR_CODE.values()))
+        & pl.col("trade_date").is_not_null()
+        & pl.col("yield_rate").is_not_null()
+    )
+    if mapped.is_empty():
+        return empty_lake_frame("rate_cn_yield_daily")
+    codes = [str(c) for c in mapped.get_column("_vendor_code").unique().to_list() if c]
+    specs = [
+        InstrumentRegistrationSpec(
+            asset_class="rate",
+            vendor_code=code,
+            exchange="CHINABOND",
+            ticker=code,
+            name=f"China Sovereign Bond Yield {code.removeprefix('CN')}",
+            market_region="CN",
+            currency="CNY",
+        )
+        for code in codes
+    ]
+    id_map = _resolve_or_register_instruments(reference_store, specs)
+    if not id_map:
+        return empty_lake_frame("rate_cn_yield_daily")
+    map_df = pl.DataFrame(
+        {
+            "_vendor_code": list(id_map.keys()),
+            "instrument_id": list(id_map.values()),
+        },
+        schema={"_vendor_code": pl.String, "instrument_id": pl.Int64},
+    )
+    return (
+        mapped.join(map_df, on="_vendor_code", how="inner")
+        .select("instrument_id", "trade_date", "yield_rate")
+        .unique(subset=["instrument_id", "trade_date"], keep="last")
+        .sort(["instrument_id", "trade_date"])
+    )
+
+
+def split_us_macro_and_rate_yields(
+    us_frame: pl.DataFrame,
+    *,
+    reference_store: ReferenceReaderPort | None,
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Split US FRED/ALFRED rows into macro vintages and US yield daily frames."""
+    if us_frame.is_empty():
+        return (
+            empty_lake_frame("macro_us_indicator_vintages"),
+            empty_lake_frame("rate_us_yield_daily"),
+        )
+    yield_codes = set(US_BOND_CODE_TO_RATE_VENDOR_CODE.keys())
+    is_yield = pl.col("indicator_code").cast(pl.String).is_in(list(yield_codes))
+    if "series_id" in us_frame.columns:
+        is_yield = is_yield | pl.col("series_id").cast(pl.String).is_in(
+            list(yield_codes)
+        )
+
+    yield_part = us_frame.filter(is_yield)
+    macro_part = us_frame.filter(~is_yield)
+
+    rate_df = empty_lake_frame("rate_us_yield_daily")
+    if not yield_part.is_empty():
+        vc_expr = (
+            pl.col("indicator_code")
+            .cast(pl.String)
+            .replace(US_BOND_CODE_TO_RATE_VENDOR_CODE)
+        )
+        if "series_id" in yield_part.columns:
+            vc_expr = (
+                pl.when(vc_expr.is_in(list(US_BOND_CODE_TO_RATE_VENDOR_CODE.values())))
+                .then(vc_expr)
+                .otherwise(
+                    pl.col("series_id")
+                    .cast(pl.String)
+                    .replace(US_BOND_CODE_TO_RATE_VENDOR_CODE)
+                )
+            )
+        rt_y_expr = (
+            pl.col("realtime_start").cast(pl.Date)
+            if "realtime_start" in yield_part.columns
+            else pl.col("obs_date").cast(pl.Date)
+        )
+        shaped_y = yield_part.with_columns(
+            vc_expr.alias("_vendor_code"),
+            pl.col("obs_date").cast(pl.Date).alias("trade_date"),
+            rt_y_expr.alias("_realtime_start"),
+            _strict_float_col(yield_part, "value").alias("yield_rate"),
+        ).filter(
+            pl.col("_vendor_code").is_in(
+                list(US_BOND_CODE_TO_RATE_VENDOR_CODE.values())
+            )
+            & pl.col("trade_date").is_not_null()
+            & pl.col("yield_rate").is_not_null()
+        )
+        if not shaped_y.is_empty():
+            codes = [
+                str(c) for c in shaped_y.get_column("_vendor_code").unique().to_list()
+            ]
+            specs = [
+                InstrumentRegistrationSpec(
+                    asset_class="rate",
+                    vendor_code=code,
+                    exchange="FRED",
+                    ticker=code,
+                    name=f"US Treasury Yield {code.removeprefix('US')}",
+                    market_region="US",
+                    currency="USD",
+                )
+                for code in codes
+            ]
+            id_map = _resolve_or_register_instruments(reference_store, specs)
+            if id_map:
+                map_df = pl.DataFrame(
+                    {
+                        "_vendor_code": list(id_map.keys()),
+                        "instrument_id": list(id_map.values()),
+                    },
+                    schema={"_vendor_code": pl.String, "instrument_id": pl.Int64},
+                )
+                joined_y = (
+                    shaped_y.join(map_df, on="_vendor_code", how="inner")
+                    .with_columns(
+                        pl.max_horizontal(
+                            pl.col("trade_date"),
+                            pl.col("_realtime_start").fill_null(pl.col("trade_date")),
+                        ).alias("_avail_anchor")
+                    )
+                    .sort(["instrument_id", "trade_date", "_avail_anchor"])
+                    .unique(subset=["instrument_id", "trade_date"], keep="last")
+                    .select(
+                        "instrument_id", "trade_date", "_avail_anchor", "yield_rate"
+                    )
+                )
+                rate_df = _attach_available_date_next_open(
+                    joined_y, date_col="_avail_anchor", reference_store=reference_store
+                ).select("instrument_id", "trade_date", "available_date", "yield_rate")
+
+    macro_df = empty_lake_frame("macro_us_indicator_vintages")
+    if not macro_part.is_empty():
+        rt_col = (
+            pl.col("realtime_start").cast(pl.Date)
+            if "realtime_start" in macro_part.columns
+            else pl.col("obs_date").cast(pl.Date)
+        )
+        staged_m = macro_part.with_columns(
+            pl.col("indicator_code").cast(pl.String),
+            (
+                pl.col("series_id").cast(pl.String)
+                if "series_id" in macro_part.columns
+                else pl.col("indicator_code").cast(pl.String).alias("series_id")
+            ),
+            pl.col("obs_date").cast(pl.Date),
+            rt_col.alias("realtime_start"),
+            _strict_float_col(macro_part, "value").alias("value"),
+            (
+                pl.col("is_pit_revised").cast(pl.Boolean).fill_null(False)
+                if "is_pit_revised" in macro_part.columns
+                else pl.lit(False, dtype=pl.Boolean).alias("is_pit_revised")
+            ),
+            (
+                pl.col("frequency").cast(pl.String)
+                if "frequency" in macro_part.columns
+                else pl.lit(None, dtype=pl.String).alias("frequency")
+            ),
+            (
+                pl.col("unit").cast(pl.String)
+                if "unit" in macro_part.columns
+                else pl.lit(None, dtype=pl.String).alias("unit")
+            ),
+        ).drop_nulls(subset=["indicator_code", "obs_date", "realtime_start"])
+        if not staged_m.is_empty():
+            anchored_m = staged_m.with_columns(
+                pl.max_horizontal(pl.col("obs_date"), pl.col("realtime_start")).alias(
+                    "_avail_anchor"
+                )
+            )
+            macro_df = (
+                _attach_available_date_next_open(
+                    anchored_m,
+                    date_col="_avail_anchor",
+                    reference_store=reference_store,
+                )
+                .select(
+                    "indicator_code",
+                    "series_id",
+                    "obs_date",
+                    "available_date",
+                    "realtime_start",
+                    "value",
+                    "is_pit_revised",
+                    "frequency",
+                    "unit",
+                )
+                .sort(
+                    ["indicator_code", "obs_date", "available_date", "realtime_start"]
+                )
+                .unique(
+                    subset=["indicator_code", "obs_date", "available_date"],
+                    keep="last",
+                )
+            )
+
+    return macro_df, rate_df

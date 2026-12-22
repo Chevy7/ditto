@@ -10,6 +10,7 @@ from typing import Final, Literal
 import polars as pl
 from ditto_kernel.lake_alignment import EvaluationSpine
 from ditto_kernel.query_clock import ClockPhase, QueryClock
+from ditto_kernel.reference import ReferenceReaderPort
 
 from ditto_features.panel.ports import FactorLakePort
 
@@ -22,7 +23,8 @@ __all__ = [
 type MacroRegimeDimension = Literal["erp", "net_liquidity", "breadth", "volatility"]
 
 _CSI300_CODE: Final[str] = "000300.SH"
-_CN_10Y_CODES: Final[tuple[str, ...]] = (
+_CN_10Y_RATE_CODES: Final[tuple[str, ...]] = (
+    "CN10Y",
     "CN_BOND_YIELD_10Y",
     "cn_10y",
     "cn_bond_10y",
@@ -113,6 +115,29 @@ def _weekday_grid(start_date: date, end_date: date, clock: QueryClock) -> list[d
     return days
 
 
+def _resolve_ref_store(
+    lake_query: FactorLakePort,
+    reference_store: ReferenceReaderPort | None,
+) -> ReferenceReaderPort | None:
+    if reference_store is not None:
+        return reference_store
+    candidate = getattr(lake_query, "reference_store", None)
+    return candidate if isinstance(candidate, ReferenceReaderPort) else None
+
+
+def _resolve_instrument_id(
+    ref_store: ReferenceReaderPort | None,
+    codes: tuple[str, ...],
+) -> int | None:
+    if ref_store is None:
+        return None
+    for code in codes:
+        iid = ref_store.resolve_instrument_id(code)
+        if iid is not None:
+            return int(iid)
+    return None
+
+
 def _load_trading_date_grid(
     lake_query: FactorLakePort,
     *,
@@ -121,7 +146,7 @@ def _load_trading_date_grid(
     end_date: date,
 ) -> pl.DataFrame:
     df = lake_query.query_bar_spine(
-        "eq_bars_daily",
+        "eq_bar_daily",
         clock=clock,
         start_date=start_date,
         end_date=end_date,
@@ -153,20 +178,22 @@ def _align_cn_10y_on_spine(
     *,
     spine: EvaluationSpine[pl.DataFrame],
     clock: QueryClock,
+    ref_store: ReferenceReaderPort | None,
 ) -> pl.Series | None:
-    for code in _CN_10Y_CODES:
+    rate_iid = _resolve_instrument_id(ref_store, _CN_10Y_RATE_CODES)
+    if rate_iid is not None:
         aligned = lake_query.query_aligned(
-            "macro_cn_indicators_pit",
+            "rate_cn_yield_daily",
             spine=spine,
             clock=clock,
-            columns=("value",),
-            partition_filter={"indicator_code": code},
+            columns=("yield_rate",),
+            partition_filter={"instrument_id": str(rate_iid)},
         )
         if (
-            "value" in aligned.columns
-            and aligned.get_column("value").null_count() < aligned.height
+            "yield_rate" in aligned.columns
+            and aligned.get_column("yield_rate").null_count() < aligned.height
         ):
-            raw = pl.col("value").cast(pl.Float64, strict=False)
+            raw = pl.col("yield_rate").cast(pl.Float64, strict=False)
             norm = aligned.select(
                 pl.when(raw.abs() >= _PERCENT_FALLBACK_THRESHOLD)
                 .then(raw / 100.0)
@@ -183,6 +210,7 @@ def _build_erp_regimes(
     clock: QueryClock,
     start_date: date,
     end_date: date,
+    ref_store: ReferenceReaderPort | None,
 ) -> MacroRegimeSeriesResult:
     padded_start = _sub_days_clamped(start_date, _ERP_LOOKBACK_DAYS)
     grid = _load_trading_date_grid(
@@ -194,15 +222,24 @@ def _build_erp_regimes(
             frame=_empty_regime_frame(),
             fallback_reason="macro_erp_data_unavailable",
         )
+    csi_iid = _resolve_instrument_id(ref_store, (_CSI300_CODE,))
+    if csi_iid is None:
+        return MacroRegimeSeriesResult(
+            dimension="erp",
+            frame=_empty_regime_frame(),
+            fallback_reason="macro_erp_data_unavailable",
+        )
     spine = EvaluationSpine(frame=grid, decision_phase=ClockPhase.POST_CLOSE)
     val_aligned = lake_query.query_aligned(
         "idx_valuation_daily",
         spine=spine,
         clock=clock,
         columns=("pe_ttm",),
-        partition_filter={"index_code": _CSI300_CODE},
+        partition_filter={"instrument_id": str(csi_iid)},
     )
-    cn_10y = _align_cn_10y_on_spine(lake_query, spine=spine, clock=clock)
+    cn_10y = _align_cn_10y_on_spine(
+        lake_query, spine=spine, clock=clock, ref_store=ref_store
+    )
     if (
         cn_10y is None
         or "pe_ttm" not in val_aligned.columns
@@ -274,7 +311,7 @@ def _align_fred_billions_series(
     default_if_missing: float | None,
 ) -> pl.Series:
     aligned = lake_query.query_aligned(
-        "macro_us_indicators_pit",
+        "macro_us_indicator_vintages",
         spine=spine,
         clock=clock,
         columns=("value", "unit"),
@@ -421,7 +458,7 @@ def _build_breadth_regimes(
 ) -> MacroRegimeSeriesResult:
     padded_start = _sub_days_clamped(start_date, 30)
     eq_df = lake_query.query_bar_spine(
-        "eq_bars_daily",
+        "eq_bar_daily",
         clock=clock,
         start_date=padded_start,
         end_date=end_date,
@@ -486,6 +523,7 @@ def _build_volatility_regimes(
     clock: QueryClock,
     start_date: date,
     end_date: date,
+    ref_store: ReferenceReaderPort | None,
 ) -> MacroRegimeSeriesResult:
     padded_start = _sub_days_clamped(start_date, 90)
     grid = _load_trading_date_grid(
@@ -497,13 +535,20 @@ def _build_volatility_regimes(
             frame=_empty_regime_frame(),
             fallback_reason="macro_volatility_data_unavailable",
         )
+    csi_iid = _resolve_instrument_id(ref_store, (_CSI300_CODE,))
+    if csi_iid is None:
+        return MacroRegimeSeriesResult(
+            dimension="volatility",
+            frame=_empty_regime_frame(),
+            fallback_reason="macro_volatility_data_unavailable",
+        )
     spine = EvaluationSpine(frame=grid, decision_phase=ClockPhase.POST_CLOSE)
     idx_df = lake_query.query_aligned(
-        "idx_bars_daily",
+        "idx_bar_daily",
         spine=spine,
         clock=clock,
         columns=("close",),
-        partition_filter={"index_code": _CSI300_CODE},
+        partition_filter={"instrument_id": str(csi_iid)},
     )
     if idx_df.is_empty() or "close" not in idx_df.columns:
         return MacroRegimeSeriesResult(
@@ -567,6 +612,7 @@ def build_macro_regime_series(
     start_date: date,
     end_date: date,
     dimension: MacroRegimeDimension = "erp",
+    reference_store: ReferenceReaderPort | None = None,
 ) -> MacroRegimeSeriesResult:
     """Build strictly causal PIT daily 4-quadrant macro regime labels from Lake v2."""
     effective_end = min(end_date, clock.as_of_date)
@@ -576,6 +622,7 @@ def build_macro_regime_series(
             frame=_empty_regime_frame(),
             fallback_reason=f"macro_{dimension}_invalid_window",
         )
+    ref_store = _resolve_ref_store(lake_query, reference_store)
     scoped_clock = (
         clock
         if effective_end == clock.as_of_date
@@ -587,6 +634,7 @@ def build_macro_regime_series(
             clock=scoped_clock,
             start_date=start_date,
             end_date=effective_end,
+            ref_store=ref_store,
         )
     if dimension == "net_liquidity":
         return _build_net_liquidity_regimes(
@@ -603,5 +651,9 @@ def build_macro_regime_series(
             end_date=effective_end,
         )
     return _build_volatility_regimes(
-        lake_query, clock=scoped_clock, start_date=start_date, end_date=effective_end
+        lake_query,
+        clock=scoped_clock,
+        start_date=start_date,
+        end_date=effective_end,
+        ref_store=ref_store,
     )

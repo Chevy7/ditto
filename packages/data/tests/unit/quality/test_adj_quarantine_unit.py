@@ -111,7 +111,7 @@ def test_bse_adj_jump_refetch_heals_one_and_quarantines_persistent_without_block
 
     result = quarantine_adj_factor_jumps(
         frame,
-        dataset_key="eq_bars_daily",
+        dataset_key="eq_bar_daily",
         dividend_ex_dates=ex_divs,
         refetch_instrument=_refetch,
         catalog_store=cat_store,
@@ -133,7 +133,7 @@ def test_bse_adj_jump_refetch_heals_one_and_quarantines_persistent_without_block
 
     # Recorded in dq_anomalies as L2_QUARANTINE_ROW / ADJ_SUSPECT_JUMP
     anomalies = cat_store.list_dq_anomalies(
-        dataset_key="eq_bars_daily", disposition="quarantined"
+        dataset_key="eq_bar_daily", disposition="quarantined"
     )
     assert len(anomalies) == 2
     assert all(a.severity == "L2_QUARANTINE_ROW" for a in anomalies)
@@ -147,17 +147,17 @@ def test_bse_adj_jump_refetch_heals_one_and_quarantines_persistent_without_block
     reader = LakePartitionReader(lake_root=lake_root)
     cache = LakeHotCache(reader=reader, catalog_store=cat_store)
     qsvc = LakeQueryService(cache=cache, reference_store=ref_store)
-    writer.write_partition("eq_bars_daily", result.frame, partition_key="2026")
+    writer.write_partition("eq_bar_daily", result.frame, partition_key="2026")
 
-    default_view = qsvc.query("eq_bars_daily", clock=QueryClock.post_close(d3))
-    suspect_rows = default_view.filter(pl.col("ticker") == "920627.BJ")
+    default_view = qsvc.query("eq_bar_daily", clock=QueryClock.post_close(d3))
+    suspect_rows = default_view.filter(pl.col("instrument_id") == 3)
     assert suspect_rows["trade_date"].to_list() == [d1]
-    assert default_view.filter(pl.col("ticker") == "000001.SZ").height == 3
-    assert default_view.filter(pl.col("ticker") == "920145.BJ").height == 3
+    assert default_view.filter(pl.col("instrument_id") == 1).height == 3
+    assert default_view.filter(pl.col("instrument_id") == 2).height == 3
 
     # Disclosure mode (include_quarantined=True) surfaces quarantined rows for UI
     disclosure_view = qsvc.query(
-        "eq_bars_daily", clock=QueryClock.post_close(d3), include_quarantined=True
+        "eq_bar_daily", clock=QueryClock.post_close(d3), include_quarantined=True
     )
     assert (
         disclosure_view.filter(pl.col("adj_status") == ADJ_STATUS_SUSPECT_JUMP).height
@@ -173,14 +173,14 @@ def test_lake_dq_gate_enforces_three_levels_l1_l2_l3(tmp_path: Path) -> None:
 
     # L1 reject: missing required columns
     with pytest.raises(LakeDQGateError):
-        gate.evaluate("eq_bars_daily", pl.DataFrame({"instrument_id": [1]}))
-    l1_anoms = store.list_dq_anomalies(dataset_key="eq_bars_daily", disposition="open")
+        gate.evaluate("eq_bar_daily", pl.DataFrame({"instrument_id": [1]}))
+    l1_anoms = store.list_dq_anomalies(dataset_key="eq_bar_daily", disposition="open")
     assert any(a.severity == "L1_REJECT_WRITE" for a in l1_anoms)
 
     # L2 quarantine + L3 business warning degrade
     frame = _make_equity_daily_frame().filter(pl.col("ticker") == "920627.BJ")
     outcome = gate.evaluate(
-        "eq_bars_daily",
+        "eq_bar_daily",
         frame,
         business_rules=[
             {
@@ -266,7 +266,7 @@ def test_prior_frame_detects_single_day_jump_alternating_and_infers_ex_dividend(
 
     gate = LakeDQGateService(catalog_store=store)
     outcome = gate.evaluate(
-        "eq_bars_daily",
+        "eq_bar_daily",
         incoming,
         prior_frame=prior,
         target_date=d3,
@@ -274,18 +274,15 @@ def test_prior_frame_detects_single_day_jump_alternating_and_infers_ex_dividend(
     # Only incoming day rows are returned (never prior rows)
     assert outcome.frame.height == 3
     assert outcome.frame["trade_date"].to_list() == [d3, d3, d3]
-    status_by_code = {
-        row["ticker"]: row["adj_status"] for row in outcome.frame.to_dicts()
+    status_by_id = {
+        int(row["instrument_id"]): row["adj_status"] for row in outcome.frame.to_dicts()
     }
-    assert status_by_code == {
-        "600261.SH": ADJ_STATUS_OK,
-        "920145.BJ": ADJ_STATUS_SUSPECT_JUMP,
-        "920627.BJ": ADJ_STATUS_SUSPECT_JUMP,
+    assert status_by_id == {
+        1: ADJ_STATUS_OK,
+        2: ADJ_STATUS_SUSPECT_JUMP,
+        3: ADJ_STATUS_SUSPECT_JUMP,
     }
-    assert {a.ts_code for a in outcome.quarantined_anomalies} == {
-        "920145.BJ",
-        "920627.BJ",
-    }
+    assert {a.instrument_id for a in outcome.quarantined_anomalies} == {2, 3}
     # Valid OHLC/prices pass default stock_daily.yml business rules -> status ready
     assert outcome.business_issues == ()
     assert outcome.status == "ready"
@@ -307,7 +304,7 @@ def test_lake_dq_gate_loads_default_yaml_l2_business_rules_when_none(
         )
     )
     outcome = gate.evaluate(
-        "eq_bars_daily",
+        "eq_bar_daily",
         bad_ohlc,
         target_date=date(2026, 6, 1),
     )
@@ -315,5 +312,5 @@ def test_lake_dq_gate_loads_default_yaml_l2_business_rules_when_none(
     assert any(
         issue.rule_name == "ohlc_consistency" for issue in outcome.business_issues
     )
-    anoms = store.list_dq_anomalies(dataset_key="eq_bars_daily", disposition="open")
+    anoms = store.list_dq_anomalies(dataset_key="eq_bar_daily", disposition="open")
     assert any(a.rule_code == "L2_BUSINESS_OHLC_CONSISTENCY" for a in anoms)

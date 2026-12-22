@@ -196,7 +196,6 @@ def test_history_walks_ex_dates_and_keeps_only_dated_events(
         "20261231",
     ]
     assert "ts_code" not in client.calls[0]
-    assert out["ticker"].to_list() == ["000001.SZ"]
     assert out["instrument_id"].to_list() == [1]
     assert out["ex_date"].to_list() == [date(2026, 12, 25)]
     assert out["imp_ann_date"].to_list() == [date(2026, 12, 17)]
@@ -348,15 +347,18 @@ def test_window_after_partition_write_tracks_imp_ann_date_watermark(
         pl.DataFrame(
             {
                 "instrument_id": [1],
-                "ticker": ["000001.SZ"],
+                "event_key": ["1:2026-12-25"],
                 "ann_date": [date(2026, 11, 10)],
                 "imp_ann_date": [date(2026, 12, 14)],
+                "available_date": [date(2026, 12, 15)],
                 "ex_date": [date(2026, 12, 25)],
                 "record_date": [date(2026, 12, 24)],
                 "pay_date": [date(2026, 12, 26)],
                 "cash_div_per_share_pretax": [1.5],
                 "stock_div_per_share": [0.0],
                 "stage": ["实施"],
+                "is_cancelled": [False],
+                "superseded_date": [date(9999, 12, 31)],
             }
         ),
         partition_key="all",

@@ -10,7 +10,9 @@ from typing import Literal
 
 import polars as pl
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore, LakeCommitRecord
+from ditto_data.lake.corporate_events import enrich_event_lifecycle_columns
 from ditto_data.lake.financial_ttm import build_financial_ttm
+from ditto_data.lake.intervals import build_security_status_intervals
 from ditto_data.lake.layout import get_lake_dataset_spec
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import empty_lake_frame, get_lake_schema
@@ -40,17 +42,13 @@ _MARGIN_DATASETS = frozenset(
 _EQUITY_OVERLAY_COLS = (
     "adj_factor",
     "is_suspended",
-    "is_st",
     "up_limit",
     "down_limit",
 )
 _ETF_OVERLAY_COLS = (
     "adj_factor",
-    "unit_nav",
-    "accum_nav",
-    "nav_as_of_date",
-    "nav_available_date",
-    "price_limit_rate",
+    "up_limit",
+    "down_limit",
 )
 
 
@@ -389,21 +387,14 @@ def _apply_saved_overlays_to_incoming(
     """Re-apply any previously stored overlay metadata onto newly written bars."""
     if frame.is_empty() or "instrument_id" not in frame.columns:
         return frame
-    if dataset_key == "eq_bars_daily":
+    if dataset_key == "eq_bar_daily":
         sources: tuple[tuple[str, tuple[str, ...]], ...] = (
             ("adj_factor", ("adj_factor",)),
-            ("stock_status", ("is_suspended", "is_st")),
+            ("stock_status", ("is_suspended",)),
             ("stock_limit", ("up_limit", "down_limit")),
         )
-    elif dataset_key == "etf_bars_nav_daily":
-        sources = (
-            ("fund_adj", ("adj_factor",)),
-            (
-                "etf_nav",
-                ("unit_nav", "accum_nav", "nav_as_of_date", "nav_available_date"),
-            ),
-            ("etf_limit", ("price_limit_rate",)),
-        )
+    elif dataset_key == "etf_bar_daily":
+        sources = (("fund_adj", ("adj_factor",)),)
     else:
         return frame
 
@@ -579,13 +570,9 @@ def _overlay_yearly_columns(
 _EQUITY_STATIC_DEFAULTS: tuple[tuple[str, pl.Expr], ...] = (
     ("adj_factor", pl.lit(1.0)),
     ("limit_rule", pl.lit("main_10pct")),
+    ("limit_source", pl.lit("exchange")),
     ("is_suspended", pl.lit(False)),
-    ("is_st", pl.lit(False)),
-    ("is_limit_up", pl.lit(False)),
-    ("is_limit_down", pl.lit(False)),
-    ("is_one_word_limit", pl.lit(False)),
     ("adj_status", pl.lit("OK")),
-    ("source", pl.lit("tushare")),
 )
 
 
@@ -714,21 +701,21 @@ def _normalize_etf_daily(frame: pl.DataFrame, store: ReferenceStore) -> pl.DataF
     return df.with_columns(defaults) if defaults else df
 
 
-def _normalize_index_daily(frame: pl.DataFrame) -> pl.DataFrame:
-    df = _ensure_date_col(frame, "trade_date")
+def _normalize_index_daily(frame: pl.DataFrame, store: ReferenceStore) -> pl.DataFrame:
+    df = _ensure_date_col(_attach_identity(frame, store), "trade_date")
     if df.is_empty():
         return df
-    if "index_code" not in df.columns:
-        if "source_ticker" in df.columns:
-            df = df.with_columns(pl.col("source_ticker").alias("index_code"))
-        elif "ts_code" in df.columns:
-            df = df.with_columns(pl.col("ts_code").alias("index_code"))
-        elif "ticker" in df.columns:
-            df = df.with_columns(pl.col("ticker").alias("index_code"))
+    if "instrument_id" not in df.columns and "index_code" in df.columns:
+        instruments = store.list_instruments()
+        code_to_id = {row.ts_code: row.instrument_id for row in instruments}
+        df = df.with_columns(
+            pl.col("index_code")
+            .cast(pl.String)
+            .replace_strict(code_to_id, default=None, return_dtype=pl.Int64)
+            .alias("instrument_id")
+        ).filter(pl.col("instrument_id").is_not_null())
     if "change_rate" not in df.columns and "pct_change" in df.columns:
         df = df.with_columns(pl.col("pct_change").cast(pl.Float64).alias("change_rate"))
-    if "market" not in df.columns:
-        df = df.with_columns(pl.lit("CN").alias("market"))
     return df
 
 
@@ -804,7 +791,24 @@ def _normalize_financial_raw(
         source_col = next((s for s in sources if s in df.columns), None)
         if source_col is not None:
             extras.append(pl.col(source_col).cast(pl.Float64).alias(dst))
-    return df.with_columns(extras) if extras else df
+    out = df.with_columns(extras) if extras else df
+    if "available_date" not in out.columns:
+        eff_dates = (
+            out.select(pl.coalesce(["first_ann_date", "ann_date"]).alias("_d"))
+            .get_column("_d")
+            .to_list()
+        )
+        avail: list[date | None] = []
+        for d in eff_dates:
+            if not isinstance(d, date):
+                avail.append(None)
+                continue
+            try:
+                avail.append(store.first_trading_day_strictly_after(d))
+            except LookupError:
+                avail.append(d + timedelta(days=1))
+        out = out.with_columns(pl.Series("available_date", avail, dtype=pl.Date))
+    return out
 
 
 def _build_causal_fixture_fina_indicator(
@@ -928,7 +932,7 @@ def _rebuild_ttm(state_root: Path) -> None:
     cat_store = _cat_store(state_root)
     reader = _reader(state_root)
     writer = _writer(state_root, cat_store)
-    raw = reader.read_dataset("fin_statements_pit")
+    raw = reader.read_dataset("fin_statement_vintages")
     if raw is None or raw.is_empty():
         return
     bounds = _calendar_date_bounds(raw)
@@ -958,7 +962,7 @@ def _rebuild_ttm(state_root: Path) -> None:
             .drop("eps")
         )
     if not ttm.is_empty():
-        writer.write_partition("fin_metrics_ttm", ttm, partition_key="all")
+        writer.write_partition("fin_metric_vintages", ttm, partition_key="all")
 
 
 def reset_fixture_lake_dataset(state_root: Path, dataset_key: str) -> None:
@@ -1103,7 +1107,11 @@ def _normalize_dividend(
         "account_date",
     ):
         df = _ensure_date_col(df, col)
-    return df
+    return enrich_event_lifecycle_columns(
+        target,
+        df,
+        reference_store=store,
+    )
 
 
 def _write_dividend(
@@ -1148,7 +1156,7 @@ def _write_dividend(
 
 def _apply_etf_reference(state_root: Path, frame: pl.DataFrame) -> str:
     if frame.is_empty():
-        return lake_version_id(state_root, "etf_bars_nav_daily")
+        return lake_version_id(state_root, "etf_bar_daily")
     store = _ref_store(state_root)
     instruments = store.list_instruments()
     code_to_id = {row.ts_code: row.instrument_id for row in instruments}
@@ -1231,7 +1239,7 @@ def _apply_etf_reference(state_root: Path, frame: pl.DataFrame) -> str:
             )
     if updated:
         store.upsert_instruments(updated)
-    return lake_version_id(state_root, "etf_bars_nav_daily")
+    return lake_version_id(state_root, "etf_bar_daily")
 
 
 def _write_etf_share_conversions(state_root: Path, frame: pl.DataFrame) -> str:
@@ -1255,7 +1263,33 @@ def _write_etf_share_conversions(state_root: Path, frame: pl.DataFrame) -> str:
             key_cols=("instrument_id", "effective_date"),
             merge=True,
         )
-    return lake_version_id(state_root, "etf_bars_nav_daily")
+    return lake_version_id(state_root, "etf_bar_daily")
+
+
+def _attach_fixture_available_date(
+    df: pl.DataFrame, store: ReferenceStore, *, offset: int = 1
+) -> pl.DataFrame:
+    if (
+        df.is_empty()
+        or "available_date" in df.columns
+        or "trade_date" not in df.columns
+    ):
+        return df
+    days = df.get_column("trade_date").to_list()
+    avail: list[date | None] = []
+    for d in days:
+        if not isinstance(d, date):
+            avail.append(None)
+            continue
+        try:
+            avail.append(
+                store.first_trading_day_strictly_after(d)
+                if offset == 1
+                else store.offset_trading_days(d, offset)
+            )
+        except LookupError:
+            avail.append(d + timedelta(days=offset))
+    return df.with_columns(pl.Series("available_date", avail, dtype=pl.Date))
 
 
 def _write_margin(state_root: Path, dataset: str, frame: pl.DataFrame) -> str:
@@ -1266,8 +1300,12 @@ def _write_margin(state_root: Path, dataset: str, frame: pl.DataFrame) -> str:
     if df.is_empty():
         return lake_version_id(state_root, target)
     if dataset == "smart_pledge_margin" and "record_type" in df.columns:
-        margin_df = df.filter(pl.col("record_type") != "pledge")
-        pledge_df = df.filter(pl.col("record_type") == "pledge")
+        margin_df = _attach_fixture_available_date(
+            df.filter(pl.col("record_type") != "pledge"), store, offset=1
+        )
+        pledge_df = _attach_fixture_available_date(
+            df.filter(pl.col("record_type") == "pledge"), store, offset=2
+        )
         ver = lake_version_id(state_root, "eq_margin_daily")
         if not margin_df.is_empty():
             ver = _merge_and_write_yearly(
@@ -1284,6 +1322,7 @@ def _write_margin(state_root: Path, dataset: str, frame: pl.DataFrame) -> str:
                 key_cols=("instrument_id", "trade_date"),
             )
         return ver
+    df = _attach_fixture_available_date(df, store, offset=2 if is_pledge else 1)
     return _merge_and_write_yearly(
         state_root,
         target,
@@ -1341,16 +1380,16 @@ def _prepare_overlay_frame(
     df = _ensure_date_col(_attach_identity(frame, store), "trade_date")
     if dataset == "adj_factor":
         return (
-            "eq_bars_daily",
+            "eq_bar_daily",
             df,
             ("adj_factor",),
             ("instrument_id", "trade_date", "adj_factor"),
         )
     if dataset == "stock_status":
         return (
-            "eq_bars_daily",
+            "eq_bar_daily",
             df,
-            ("is_suspended", "is_st"),
+            ("is_suspended",),
             (
                 "instrument_id",
                 "ticker",
@@ -1367,7 +1406,7 @@ def _prepare_overlay_frame(
         if "limit_down" in df.columns and "down_limit" not in df.columns:
             df = df.with_columns(pl.col("limit_down").alias("down_limit"))
         return (
-            "eq_bars_daily",
+            "eq_bar_daily",
             df,
             ("up_limit", "down_limit"),
             ("instrument_id", "trade_date", "up_limit", "down_limit"),
@@ -1376,25 +1415,23 @@ def _prepare_overlay_frame(
         if "fund_adj" in df.columns and "adj_factor" not in df.columns:
             df = df.with_columns(pl.col("fund_adj").alias("adj_factor"))
         return (
-            "etf_bars_nav_daily",
+            "etf_bar_daily",
             df,
             ("adj_factor",),
             ("instrument_id", "trade_date", "adj_factor"),
         )
     if dataset == "etf_nav":
-        if "nav_as_of_date" not in df.columns and "trade_date" in df.columns:
-            df = df.with_columns(pl.col("trade_date").alias("nav_as_of_date"))
-        if "nav_available_date" not in df.columns and "trade_date" in df.columns:
-            df = _attach_nav_available_date(df, store)
-        cols = ("unit_nav", "accum_nav", "nav_as_of_date", "nav_available_date")
-        return ("etf_bars_nav_daily", df, cols, ("instrument_id", "trade_date", *cols))
+        if "available_date" not in df.columns and "trade_date" in df.columns:
+            df = _attach_fixture_available_date(df, store, offset=1)
+        cols = ("unit_nav", "accum_nav", "available_date")
+        return ("etf_nav_daily", df, cols, ("instrument_id", "trade_date", *cols))
     if dataset == "etf_limit":
         if "limit_pct" in df.columns and "price_limit_rate" not in df.columns:
             df = df.with_columns(pl.col("limit_pct").alias("price_limit_rate"))
         return (
-            "etf_bars_nav_daily",
+            "etf_bar_daily",
             df,
-            ("price_limit_rate",),
+            ("up_limit", "down_limit"),
             ("instrument_id", "trade_date", "price_limit_rate"),
         )
     raise ValueError(f"Unknown fixture overlay dataset: {dataset!r}")
@@ -1404,13 +1441,35 @@ def _write_overlay(state_root: Path, dataset: str, frame: pl.DataFrame) -> str:
     store = _ref_store(state_root)
     target, df, update_cols, meta_cols = _prepare_overlay_frame(dataset, frame, store)
     _save_overlay_meta(state_root, dataset, df, meta_cols)
+    if dataset == "etf_nav":
+        return _merge_and_write_yearly(
+            state_root,
+            "etf_nav_daily",
+            df,
+            key_cols=("instrument_id", "trade_date"),
+        )
+    if dataset == "stock_status" and "is_st" in df.columns and not df.is_empty():
+        status_rows = df.select(
+            "instrument_id",
+            "trade_date",
+            pl.col("is_st").fill_null(False).alias("is_st"),
+        )
+        if not status_rows.is_empty():
+            intervals = build_security_status_intervals(status_rows)
+            if not intervals.is_empty():
+                _merge_and_write_all(
+                    state_root,
+                    "ref_security_status_intervals",
+                    intervals,
+                    key_cols=("instrument_id", "effective_from"),
+                )
     return _overlay_yearly_columns(state_root, target, df, update_cols=update_cols)
 
 
 def _write_primary_bars(
     state_root: Path, dataset: str, frame: pl.DataFrame, *, merge: bool
 ) -> str | None:
-    if dataset in {"stock_daily", "equity_daily", "eq_bars_daily"}:
+    if dataset in {"stock_daily", "equity_daily", "eq_bars_daily", "eq_bar_daily"}:
         explicit_cols = set(frame.columns)
         if "limit_up" in explicit_cols:
             explicit_cols.add("up_limit")
@@ -1418,18 +1477,18 @@ def _write_primary_bars(
             explicit_cols.add("down_limit")
         df = _normalize_equity_daily(frame, _ref_store(state_root))
         df = _apply_saved_overlays_to_incoming(
-            state_root, "eq_bars_daily", df, explicit_cols=explicit_cols
+            state_root, "eq_bar_daily", df, explicit_cols=explicit_cols
         )
         preserve = tuple(c for c in _EQUITY_OVERLAY_COLS if c not in explicit_cols)
         return _merge_and_write_yearly(
             state_root,
-            "eq_bars_daily",
+            "eq_bar_daily",
             df,
             key_cols=("instrument_id", "trade_date"),
             merge=merge,
             preserve_overlay_cols=preserve,
         )
-    if dataset in {"etf_daily", "etf_bars_nav_daily"}:
+    if dataset in {"etf_daily", "etf_bars_nav_daily", "etf_bar_daily"}:
         explicit_cols = set(frame.columns)
         if "fund_adj" in explicit_cols:
             explicit_cols.add("adj_factor")
@@ -1437,24 +1496,24 @@ def _write_primary_bars(
             explicit_cols.add("price_limit_rate")
         df = _normalize_etf_daily(frame, _ref_store(state_root))
         df = _apply_saved_overlays_to_incoming(
-            state_root, "etf_bars_nav_daily", df, explicit_cols=explicit_cols
+            state_root, "etf_bar_daily", df, explicit_cols=explicit_cols
         )
         preserve = tuple(c for c in _ETF_OVERLAY_COLS if c not in explicit_cols)
         return _merge_and_write_yearly(
             state_root,
-            "etf_bars_nav_daily",
+            "etf_bar_daily",
             df,
             key_cols=("instrument_id", "trade_date"),
             merge=merge,
             preserve_overlay_cols=preserve,
         )
-    if dataset in {"index_daily", "idx_bars_daily"}:
-        df = _normalize_index_daily(frame)
+    if dataset in {"index_daily", "idx_bars_daily", "idx_bar_daily"}:
+        df = _normalize_index_daily(frame, _ref_store(state_root))
         return _merge_and_write_yearly(
             state_root,
-            "idx_bars_daily",
+            "idx_bar_daily",
             df,
-            key_cols=("index_code", "trade_date"),
+            key_cols=("instrument_id", "trade_date"),
             merge=merge,
         )
     if dataset in {
@@ -1488,7 +1547,7 @@ def _write_financial_dataset(
         )
     ver = _merge_and_write_yearly(
         state_root,
-        "fin_statements_pit",
+        "fin_statement_vintages",
         df,
         key_cols=(
             "instrument_id",
@@ -1544,18 +1603,18 @@ def _stage_primary_dataset(
     frame: pl.DataFrame,
     store: ReferenceStore,
 ) -> bool:
-    if dataset in {"stock_daily", "equity_daily", "eq_bars_daily"}:
+    if dataset in {"stock_daily", "equity_daily", "eq_bars_daily", "eq_bar_daily"}:
         df = _normalize_equity_daily(frame, store)
         key_cols: tuple[str, ...] = ("instrument_id", "trade_date")
-        meta_name = "staged_eq_bars_daily"
-    elif dataset in {"etf_daily", "etf_bars_nav_daily"}:
+        meta_name = "staged_eq_bar_daily"
+    elif dataset in {"etf_daily", "etf_bars_nav_daily", "etf_bar_daily"}:
         df = _normalize_etf_daily(frame, store)
         key_cols = ("instrument_id", "trade_date")
-        meta_name = "staged_etf_bars_nav_daily"
-    elif dataset in {"index_daily", "idx_bars_daily"}:
-        df = _normalize_index_daily(frame)
-        key_cols = ("index_code", "trade_date")
-        meta_name = "staged_idx_bars_daily"
+        meta_name = "staged_etf_bar_daily"
+    elif dataset in {"index_daily", "idx_bars_daily", "idx_bar_daily"}:
+        df = _normalize_index_daily(frame, store)
+        key_cols = ("instrument_id", "trade_date")
+        meta_name = "staged_idx_bar_daily"
     elif dataset in {
         "stock_daily_basic",
         "equity_daily_basic",
@@ -1607,13 +1666,14 @@ def _stage_secondary_dataset(
     if dataset in _FINANCIAL_STMTS or dataset in {
         "equity_financial_raw",
         "fin_statements_pit",
+        "fin_statement_vintages",
     }:
         stmt = _FINANCIAL_STMTS.get(dataset, "income")
         df = _normalize_financial_raw(frame, store, stmt)
         if not df.is_empty():
             _save_fixture_meta(
                 state_root,
-                "staged_fin_statements_pit",
+                "staged_fin_statement_vintages",
                 df,
                 key_cols=(
                     "instrument_id",
@@ -1670,6 +1730,26 @@ def stage_fixture_dataset(
     raise ValueError(f"Unknown fixture dataset: {dataset!r}")
 
 
+def _publish_staged_etf_nav(
+    state_root: Path, member_ids: list[int], open_days: list[date]
+) -> None:
+    staged_nav = read_fixture_meta(state_root, "etf_nav")
+    if staged_nav is None or staged_nav.is_empty():
+        return
+    nav_window = staged_nav.filter(
+        pl.col("instrument_id").is_in(member_ids)
+        & pl.col("trade_date").is_in(open_days)
+    )
+    if not nav_window.is_empty():
+        _merge_and_write_yearly(
+            state_root,
+            "etf_nav_daily",
+            nav_window,
+            key_cols=("instrument_id", "trade_date"),
+            merge=True,
+        )
+
+
 def publish_staged_history(
     state_root: Path,
     *,
@@ -1686,7 +1766,7 @@ def publish_staged_history(
         end_d + timedelta(days=60),
     )
     store = _ref_store(state_root)
-    dataset_key = "etf_bars_nav_daily" if asset_class == "etf" else "eq_bars_daily"
+    dataset_key = "etf_bar_daily" if asset_class == "etf" else "eq_bar_daily"
     staged_bars = read_fixture_meta(state_root, f"staged_{dataset_key}")
     if staged_bars is None or staged_bars.is_empty():
         raise ValueError(f"missing staged {dataset_key} bars for publish")
@@ -1698,7 +1778,7 @@ def publish_staged_history(
         bars = _refresh_etf_master_cols(bars, store)
     bars = apply_fixture_overlays(state_root, dataset_key, bars, explicit_cols=set())
 
-    staged_index = read_fixture_meta(state_root, "staged_idx_bars_daily")
+    staged_index = read_fixture_meta(state_root, "staged_idx_bar_daily")
     if staged_index is not None and not staged_index.is_empty():
         idx_window = staged_index.filter(
             pl.col("trade_date").is_between(start_d, end_d)
@@ -1706,9 +1786,9 @@ def publish_staged_history(
         if not idx_window.is_empty():
             _merge_and_write_yearly(
                 state_root,
-                "idx_bars_daily",
+                "idx_bar_daily",
                 idx_window,
-                key_cols=("index_code", "trade_date"),
+                key_cols=("instrument_id", "trade_date"),
                 merge=True,
             )
 
@@ -1727,8 +1807,11 @@ def publish_staged_history(
         save_meta=False,
     )
 
+    if asset_class == "etf":
+        _publish_staged_etf_nav(state_root, member_ids, open_days)
+
     if asset_class == "stock":
-        staged_fin = read_fixture_meta(state_root, "staged_fin_statements_pit")
+        staged_fin = read_fixture_meta(state_root, "staged_fin_statement_vintages")
         if staged_fin is not None and not staged_fin.is_empty():
             fin_cutoff = end_d + timedelta(days=90)
             scoped_fin = staged_fin.filter(
@@ -1738,7 +1821,7 @@ def publish_staged_history(
             if not scoped_fin.is_empty():
                 _write_financial_dataset(
                     state_root,
-                    "fin_statements_pit",
+                    "fin_statement_vintages",
                     scoped_fin,
                     merge=True,
                 )
@@ -1786,7 +1869,7 @@ def write_fixture_dataset(
     _record_retained_period(state_root, dataset, period)
     if dataset == "calendar":
         upsert_fixture_calendar(state_root, frame)
-        return lake_version_id(state_root, "eq_bars_daily")
+        return lake_version_id(state_root, "eq_bar_daily")
     primary = _write_primary_bars(state_root, dataset, frame, merge=merge)
     if primary is not None:
         return primary
@@ -1808,6 +1891,7 @@ def write_fixture_dataset(
     elif dataset in _FINANCIAL_STMTS or dataset in {
         "equity_financial_raw",
         "fin_statements_pit",
+        "fin_statement_vintages",
     }:
         result = _write_financial_dataset(state_root, dataset, frame, merge=merge)
     elif dataset in _MARGIN_DATASETS:
