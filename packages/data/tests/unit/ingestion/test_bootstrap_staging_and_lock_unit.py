@@ -272,11 +272,124 @@ def test_bootstrap_unresolved_pass2_raises_summary_and_supports_cancel(
         cancel_event=cancel,
         raise_on_unresolved=False,
     )
-    assert cancelled_report.cancelled is True
+    assert cancelled_report.is_cancelled is True
+    assert cancelled_report.ok is False
+
+
+def test_quarterly_staging_discards_partial_corrupt_and_resets_cleanly(
+    tmp_path: Path,
+) -> None:
+    """Partial mid-quarter or corrupt staging is discarded; reset clears staging."""
+    ref_store, cat_store, writer, doctor = _make_stores(tmp_path)
+    fetched: list[int] = []
+
+    def _q_fetch(_ds: str, year: int, quarter: int) -> pl.DataFrame:
+        fetched.append(quarter)
+        if quarter == 1:
+            return pl.concat(
+                [
+                    _equity_quarter_frame(year, 1),
+                    _equity_quarter_frame(year, 1).with_columns(
+                        pl.lit(date(year, 3, 20)).alias("trade_date")
+                    ),
+                ]
+            )
+        return _equity_quarter_frame(year, quarter)
+
+    bootstrap = DataLakeBootstrap(
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        lake_writer=writer,
+        doctor=doctor,
+        sources=BootstrapSources(
+            calendar_fetcher=lambda: [
+                (date(2025, 1, 10), True),
+                (date(2025, 3, 20), True),
+                (date(2025, 4, 10), True),
+                (date(2025, 7, 10), True),
+                (date(2025, 10, 10), True),
+            ],
+            instrument_fetcher=lambda: [
+                InstrumentMasterRow(
+                    instrument_id=1,
+                    ts_code="000001.SZ",
+                    ticker="000001",
+                    name="平安银行",
+                    asset_class="stock",
+                    exchange="SZSE",
+                    list_date=date(1991, 4, 3),
+                )
+            ],
+            yearly_dataset_fetcher=lambda _ds, _y: pl.DataFrame(),
+            quarterly_dataset_fetcher=_q_fetch,
+            dataset_keys=("eq_bar_daily",),
+        ),
+    )
+
+    staging_dir = tmp_path / "runtime" / "bootstrap_staging"
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    # Q1 partial (missing 2025-03-20), Q2 corrupt bytes, Q3 valid & complete
+    _equity_quarter_frame(2025, 1).write_parquet(
+        staging_dir / "eq_bar_daily_2025_Q1.parquet"
+    )
+    (staging_dir / "eq_bar_daily_2025_Q2.parquet").write_bytes(b"corrupt-bytes")
+    _equity_quarter_frame(2025, 3).write_parquet(
+        staging_dir / "eq_bar_daily_2025_Q3.parquet"
+    )
+
+    report = bootstrap.run(start_year=2025, end_year=2025)
+    assert report.completed_partitions == 1
+    # Q1 (partial), Q2 (corrupt), Q4 (absent) re-fetched; complete Q3 reused!
+    assert fetched == [1, 2, 4]
+
+    # reset_checkpoint=True clears pre-existing staging files
+    fetched.clear()
+    _equity_quarter_frame(2025, 3).write_parquet(
+        staging_dir / "eq_bar_daily_2025_Q3.parquet"
+    )
+    bootstrap.run(start_year=2025, end_year=2025, reset_checkpoint=True)
+    assert fetched == [1, 2, 3, 4]
+
+
+def test_pass2_cancel_mid_fetch_does_not_report_healed_or_ok(tmp_path: Path) -> None:
+    """Cancellation triggered inside Pass-2 fetch must return ok=False & healed=0."""
+    ref_store, cat_store, writer, doctor = _make_stores(tmp_path)
+    cancel = threading.Event()
+    calls = [0]
+
+    def _fetcher(_ds: str, year: int) -> pl.DataFrame:
+        calls[0] += 1
+        if calls[0] == 1:
+            raise SourceFetchError("pass1 blip", source="tushare")
+        cancel.set()
+        return _moneyflow_frame(year)
+
+    bootstrap = DataLakeBootstrap(
+        reference_store=ref_store,
+        catalog_store=cat_store,
+        lake_writer=writer,
+        doctor=doctor,
+        sources=BootstrapSources(
+            calendar_fetcher=lambda: [(date(2026, 6, 3), True)],
+            instrument_fetcher=lambda: [],
+            yearly_dataset_fetcher=_fetcher,
+            dataset_keys=("eq_moneyflow_daily",),
+        ),
+    )
+    report = bootstrap.run(
+        start_year=2026,
+        end_year=2026,
+        continue_on_error=True,
+        raise_on_unresolved=False,
+        cancel_event=cancel,
+    )
+    assert report.is_cancelled is True
+    assert report.ok is False
+    assert report.healed_partitions == 0
 
 
 def test_unified_bootstrap_lock_lifecycle_and_stale_cleanup(tmp_path: Path) -> None:
-    """Verify non-blocking acquire, contention reject, metadata, and stale cleanup."""
+    """Verify non-blocking acquire, contention reject, metadata, and stale lock."""
     assert is_bootstrap_lock_active(tmp_path) is False
     assert read_bootstrap_lock_info(tmp_path) is None
 
@@ -297,11 +410,10 @@ def test_unified_bootstrap_lock_lifecycle_and_stale_cleanup(tmp_path: Path) -> N
                 pass  # pragma: no cover
 
     assert is_bootstrap_lock_active(tmp_path) is False
-    assert not bootstrap_lock_path(tmp_path).exists()
+    # Lock file persists (never unlinked) to prevent POSIX flock-vs-unlink split-brain
+    assert bootstrap_lock_path(tmp_path).is_file()
 
-    # Simulate stale leftover file (no flock held) -> detected inactive and cleaned up
+    # Stale payload left by a crashed process (no flock held) -> detected inactive
     stale_path = bootstrap_lock_path(tmp_path)
-    stale_path.parent.mkdir(parents=True, exist_ok=True)
     stale_path.write_text('{"pid": 999999, "kind": "cli_bootstrap"}', encoding="utf-8")
     assert is_bootstrap_lock_active(tmp_path) is False
-    assert not stale_path.exists()

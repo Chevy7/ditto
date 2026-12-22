@@ -264,14 +264,6 @@ def wave_cmd(
         max=8,
         help="Concurrent Tushare fetch lanes (1-8; overrides TUSHARE_FETCH_LANES)",
     ),
-    continue_on_error: bool = typer.Option(
-        True,
-        "--continue-on-error/--fail-fast",
-        help=(
-            "Isolate C2/C3 transient partition failures during pass 1 and "
-            "run a lowered-concurrency pass-2 heal (C0/C1 always fail fast)"
-        ),
-    ),
 ) -> None:
     """Run one decoupled Data Layer v2 ingestion wave."""
     valid_waves = ("wave4", "wave1", "wave2", "wave3", "weekly", "monthly")
@@ -322,7 +314,7 @@ def wave_cmd(
 @app.command("bootstrap")
 def bootstrap_cmd(  # noqa: PLR0913 — CLI 命令回调，参数由 Typer 注入
     start_year: int = typer.Option(
-        2020, "--start-year", help="First year to bootstrap"
+        2010, "--start-year", help="First year to bootstrap"
     ),
     end_year: int = typer.Option(
         shanghai_today().year, "--end-year", help="Last year to bootstrap"

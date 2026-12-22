@@ -22,7 +22,6 @@ from ditto_data.sources.base import (
     PaginationCorruptionError,
     SourceConfigurationError,
     SourceFetchError,
-    SourceRateLimitError,
 )
 from ditto_data.sources.http_evidence import observe_provider_request
 from ditto_data.sources.tushare.utils.aimd_limiter import (
@@ -34,6 +33,7 @@ from ditto_data.sources.tushare.utils.aimd_limiter import (
     current_tushare_lane_cap,
     get_shared_aimd_controller,
     get_shared_circuit_breaker,
+    is_transient_rate_limit_error,
     max_retry_attempts,
 )
 from ditto_data.sources.tushare.utils.http_utils import (
@@ -109,28 +109,11 @@ _field_omission_observer: ContextVar[Callable[[str, tuple[str, ...]], None] | No
     ContextVar("tushare_field_omission_observer", default=None)
 )
 
-_NON_RETRYABLE_RATE_LIMIT_MARKERS: tuple[str, ...] = (
-    "daily quota",
-    "daily quota exhausted",
-    "每天最多访问",
-    "ip超限",
-)
-
-
-def _is_transient_rate_limit_error(error: BaseException) -> bool:
-    """Return True for minute-frequency/concurrency rate limits (not daily quota/IP)."""
-    if not isinstance(error, SourceRateLimitError):
-        return False
-    if error.details.get("retryable") is False:
-        return False
-    lowered = str(error).lower()
-    return not any(marker in lowered for marker in _NON_RETRYABLE_RATE_LIMIT_MARKERS)
-
 
 def _should_retry_tushare_error(error: BaseException) -> bool:
     if isinstance(error, SourceFetchError):
         return error.details.get("retryable") is not False
-    return _is_transient_rate_limit_error(error)
+    return is_transient_rate_limit_error(error)
 
 
 @contextmanager
@@ -512,17 +495,18 @@ class TushareClient:
                 }
 
                 # 发送 HTTP POST 请求（AIMD 自适应并发 + 进程级 8 并发硬天花板）
-                started = time.monotonic()
+                # 仅计入拿到许可后的上游 HTTP 延迟，排除本地信号量排队时间
                 with (
                     self._aimd.slot(cap=current_tushare_lane_cap()),
                     _inflight_requests,
                 ):
+                    started = time.monotonic()
                     response = observe_provider_request(
                         "tushare",
                         api_name,
                         lambda: self._client.post("/", json=request_body),
                     )
-                latency_seconds = time.monotonic() - started
+                    latency_seconds = time.monotonic() - started
 
                 # 检查 HTTP 状态码 (会针对 4xx/5xx 抛出 HTTPStatusError)
                 response.raise_for_status()

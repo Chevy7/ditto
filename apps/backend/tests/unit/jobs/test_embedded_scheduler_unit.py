@@ -1751,7 +1751,7 @@ async def test_scheduler_defers_during_bootstrap_lock_and_heals_on_patrol(
         assert cron_outcome is None
         assert patrol_outcomes == ()
         assert dispatched == []
-        assert snap_during.bootstrap_lock_active is True
+        assert snap_during.is_bootstrap_lock_active is True
         assert "wave1" in snap_during.waves_deferred_by_bootstrap
 
     # First heartbeat/patrol tick after release automatically catches up deferred waves
@@ -1760,5 +1760,60 @@ async def test_scheduler_defers_during_bootstrap_lock_and_heals_on_patrol(
 
     assert len(healed_outcomes) >= 1
     assert ("wave1", date(2026, 6, 16)) in dispatched
-    assert snap_after.bootstrap_lock_active is False
+    assert snap_after.is_bootstrap_lock_active is False
     assert snap_after.waves_deferred_by_bootstrap == ()
+
+
+@pytest.mark.asyncio
+async def test_scheduler_defers_remaining_catchup_waves_if_lock_acquired_mid_run(
+    tmp_path: Path,
+) -> None:
+    """If .bootstrap.lock becomes active during catch-up, remaining waves defer."""
+    from contextlib import ExitStack
+
+    from ditto_data.ingestion.bootstrap_lock import acquire_bootstrap_lock
+
+    ref_store = ReferenceStore(tmp_path / "state")
+    cat_store = LakeCatalogStore(tmp_path / "state")
+    _seed_calendar(ref_store)
+    probe = WaveCatchupProbe(ref_store, cat_store, state_root=tmp_path)
+
+    now = datetime(2026, 6, 16, 21, 0, tzinfo=SHANGHAI_TZ)
+    dispatched: list[tuple[WaveName, date]] = []
+    lock_stack = ExitStack()
+
+    def _runner(wave: WaveName, target_date: date) -> WaveExecutionOutcome:
+        dispatched.append((wave, target_date))
+        if wave == "wave1" and target_date == date(2026, 6, 16):
+            lock_stack.enter_context(
+                acquire_bootstrap_lock(tmp_path, kind="cli_bootstrap")
+            )
+        now_iso = now.isoformat()
+        return WaveExecutionOutcome(
+            wave=wave,
+            target_date=target_date.isoformat(),
+            status="success",
+            started_at=now_iso,
+            finished_at=now_iso,
+            duration_ms=5.0,
+        )
+
+    sched = EmbeddedWaveScheduler(
+        state_root=tmp_path,
+        catchup_probe=probe,
+        wave_runner=_runner,
+        clock=lambda: now,
+        options=SchedulerOptions(run_in_subprocess=False),
+    )
+
+    try:
+        await sched.reconcile_due_waves(reason="patrol")
+        assert ("wave1", date(2026, 6, 16)) in dispatched
+        assert ("wave2", date(2026, 6, 16)) not in dispatched
+        assert sched.snapshot().is_bootstrap_lock_active is True
+    finally:
+        lock_stack.close()
+
+    await sched.patrol_tick()
+    assert ("wave2", date(2026, 6, 16)) in dispatched
+    assert sched.snapshot().waves_deferred_by_bootstrap == ()

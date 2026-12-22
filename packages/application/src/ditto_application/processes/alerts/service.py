@@ -827,6 +827,31 @@ class TieredAlertService:
             )
         )
 
+    def notify_upstream_circuit_open(
+        self,
+        *,
+        provider: str,
+        reason: str,
+        target_date: str | None = None,
+        now: datetime | None = None,
+    ) -> AlertDispatchOutcome:
+        """Dispatch P0 alert when the upstream transport circuit breaker opens."""
+        resolved_now = now or datetime.now(_SHANGHAI_TZ)
+        day_iso = (
+            target_date or resolved_now.astimezone(_SHANGHAI_TZ).date().isoformat()
+        )
+        return self.dispatch(
+            AlertEvent(
+                rule_key="ops_upstream_circuit_open",
+                subject_key=provider,
+                trade_date=day_iso,
+                title=f"[Ditto P0] 上游数据源熔断器开启: {provider}",
+                subtitle="ops_upstream_circuit_open",
+                body=reason,
+                now=resolved_now,
+            )
+        )
+
     def notify_intraday_1r_stop_breach(
         self,
         trade_date: date,

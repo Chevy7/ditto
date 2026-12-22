@@ -4,6 +4,10 @@ _REPO_ROOT = Path(__file__).resolve().parents[5]
 _TYPER_INJECTION_REASON = "CLI 命令回调\uff0c参数由 Typer 注入"
 _APPROVED_PLR0913_NOQA_LINES: tuple[tuple[str, str], ...] = (
     (
+        "apps/backend/src/ditto_apps/cli/commands/data.py",
+        f"def bootstrap_cmd(  # noqa: PLR0913 — {_TYPER_INJECTION_REASON}",
+    ),
+    (
         "apps/backend/src/ditto_apps/cli/commands/ops.py",
         f"def backup_workstation(  # noqa: PLR0913 — {_TYPER_INJECTION_REASON}",
     ),

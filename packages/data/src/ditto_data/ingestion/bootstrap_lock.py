@@ -80,6 +80,14 @@ def bootstrap_lock_path(state_root: Path) -> Path:
     )
 
 
+def _narrow_lock_kind(raw: object) -> BootstrapLockKind:
+    if raw == "web_bootstrap":
+        return "web_bootstrap"
+    if raw == "heal_holes":
+        return "heal_holes"
+    return "cli_bootstrap"
+
+
 def _parse_lock_payload(raw_text: str) -> BootstrapLockInfo | None:
     if not raw_text.strip():
         return None
@@ -89,18 +97,12 @@ def _parse_lock_payload(raw_text: str) -> BootstrapLockInfo | None:
         return None
     if not isinstance(parsed, dict):
         return None
-    raw_kind = str(parsed.get("kind") or "cli_bootstrap")
-    kind: BootstrapLockKind = (
-        raw_kind  # type: ignore[assignment]
-        if raw_kind in {"cli_bootstrap", "web_bootstrap", "heal_holes"}
-        else "cli_bootstrap"
-    )
     pid_raw = parsed.get("pid")
     lanes_raw = parsed.get("fetch_lanes")
     return BootstrapLockInfo(
         pid=int(pid_raw) if isinstance(pid_raw, int) else 0,
         holder_id=str(parsed.get("holder_id") or "external"),
-        kind=kind,
+        kind=_narrow_lock_kind(parsed.get("kind")),
         started_at=str(parsed.get("started_at") or ""),
         fetch_lanes=int(lanes_raw) if isinstance(lanes_raw, int) else 1,
     )
@@ -126,9 +128,10 @@ def read_bootstrap_lock_info(state_root: Path) -> BootstrapLockInfo | None:
     """
     Non-blockingly inspect whether ``.bootstrap.lock`` is actively held.
 
-    Works identically for both in-process Web bootstrap threads and external CLI
-    processes; stale lock files left behind by crashed processes are detected via
-    non-blocking ``flock`` and cleaned up automatically.
+    Never unlinks the lock file (eliminating POSIX flock-vs-unlink inode
+    split-brain); relies strictly on the in-process lease table and
+    non-blocking ``flock``. Stale payloads from crashed processes are
+    detected immediately because the kernel releases ``flock`` on exit.
     """
     path = bootstrap_lock_path(state_root)
     with _IN_PROCESS_GUARD:
@@ -145,15 +148,12 @@ def read_bootstrap_lock_info(state_root: Path) -> BootstrapLockInfo | None:
         except BlockingIOError:
             return _read_lock_file_best_effort(path)
         else:
-            # Lock succeeded -> no live process holds it (stale leftover file).
+            # Lock succeeded -> no live process holds it (stale/idle lock file).
             try:
                 fcntl.flock(fd, fcntl.LOCK_UN)
             except OSError:
                 pass
-            path.unlink(missing_ok=True)
             return None
-    except FileNotFoundError:
-        return None
     except OSError:
         return None
     finally:
@@ -226,20 +226,22 @@ def acquire_bootstrap_lock(
     try:
         yield info
     finally:
+        # Clear payload, unlock, and close fd BEFORE removing in-process entry
+        # (never unlink the lock file so inode identity stays stable across flock).
         with _IN_PROCESS_GUARD:
+            try:
+                os.ftruncate(fd, 0)
+            except OSError:
+                pass
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                os.close(fd)
+            except OSError:
+                pass
             _IN_PROCESS_LOCKS.pop(path, None)
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        try:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-        except OSError:
-            pass
-        try:
-            os.close(fd)
-        except OSError:
-            pass
         logger.info(
             "Released unified .bootstrap.lock lease",
             event="bootstrap_lock_released",

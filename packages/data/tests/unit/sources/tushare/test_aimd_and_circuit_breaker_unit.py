@@ -124,6 +124,69 @@ def test_circuit_breaker_closed_open_half_open_closed_and_reopen() -> None:
     assert snap.window_failures == 0
 
 
+def test_circuit_breaker_ignores_stale_inflight_and_does_not_retrigger_open() -> None:
+    """Concurrent failures fire on_open once; stale flights cannot hijack HALF_OPEN."""
+    now = [100.0]
+    opened: list[str] = []
+    cb = CircuitBreaker(
+        window_seconds=60.0,
+        min_samples=10,
+        failure_rate_threshold=0.60,
+        cooldown_seconds=30.0,
+        clock=lambda: now[0],
+        on_open=opened.append,
+    )
+    for _ in range(10):
+        cb.record_transient_failure(reason="503")
+    assert cb.snapshot().state == "open"
+    assert len(opened) == 1
+
+    # Concurrent in-flight failures must NOT re-fire on_open or extend cooldown
+    now[0] += 10.0
+    for _ in range(5):
+        cb.record_transient_failure(is_probe=False, reason="late 503")
+    assert len(opened) == 1
+    assert cb.snapshot().cooldown_remaining_seconds == pytest.approx(20.0, abs=0.1)
+
+    # Enter HALF_OPEN with active probe; stale pre-OPEN responses must be ignored
+    now[0] += 20.5
+    assert cb.before_request() is True
+    cb.record_success(is_probe=False)
+    assert cb.snapshot().state == "half_open"
+    with pytest.raises(CircuitOpenError):
+        cb.before_request()
+    cb.record_transient_failure(is_probe=False, reason="stale")
+    assert cb.snapshot().state == "half_open"
+
+    # Only the real probe closes the breaker
+    cb.record_success(is_probe=True)
+    assert cb.snapshot().state == "closed"
+
+
+def test_aimd_recovers_under_multilane_load_excluding_queue_wait(respx_mock) -> None:
+    """Latency timer excludes semaphore queue wait so AIMD climbs back from 1."""
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        time.sleep(0.005)
+        return _ok_response("20260602")
+
+    respx_mock.post("http://api.tushare.pro").mock(side_effect=respond)
+    client = TushareClient(settings=_settings(fetch_lanes=6))
+    # Force AIMD to 1 via congestion
+    client.aimd_controller.on_congestion(reason="429")
+    client.aimd_controller.on_congestion(reason="429")
+    client.aimd_controller.on_congestion(reason="429")
+    assert client.aimd_controller.effective_limit == 1
+
+    items = [str(i) for i in range(36)]
+    results = client.query_each(
+        items,
+        lambda lane, _item: lane.query("trade_cal", "cal_date", limit=1, offset=0),
+    )
+    assert len(results) == 36
+    assert client.aimd_controller.effective_limit >= 2
+
+
 def test_tushare_client_crosses_20s_fault_window_and_halves_aimd_on_429_and_disconnect(
     respx_mock, fake_time
 ) -> None:

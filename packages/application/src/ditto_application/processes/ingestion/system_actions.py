@@ -13,6 +13,7 @@ from typing import Literal
 from uuid import uuid4
 
 from ditto_data.ingestion.bootstrap import (
+    BootstrapFailedPartition,
     BootstrapProgressEvent,
     DataLakeBootstrap,
 )
@@ -35,6 +36,7 @@ from ditto_data.ingestion.wave_scheduler import (
 )
 from ditto_data.ingestion.waves import WaveName
 from ditto_data.lake.schemas import LAKE_SCHEMAS
+from ditto_data.services.lake_runtime import CANONICAL_BOOTSTRAP_DATASETS
 from ditto_platform.foundation.storage.workstation_backup import (
     WorkstationBackupReceipt,
     WorkstationBackupService,
@@ -138,7 +140,7 @@ def _map_bootstrap_progress(
             detail = f"year={event.year}"
     elif event.status == "degraded":
         mapped = "succeeded"
-        detail = event.detail or "degraded"
+        detail = event.detail or prev.detail or "degraded"
     elif event.status == "skipped":
         mapped = "skipped"
     elif event.status == "failed":
@@ -304,20 +306,24 @@ class SystemOperatorActions:
     def start_bootstrap(
         self,
         *,
-        start_date: date,
+        start_date: date | None = None,
         end_date: date,
         datasets: Sequence[str] | None = None,
         run_async: bool = True,
     ) -> BootstrapJobSnapshot:
         """Launch or synchronously execute a unified 34-table historical bootstrap."""
-        if end_date < start_date:
+        resolved_start = start_date or date(2010, 1, 1)
+        if end_date < resolved_start:
             raise AppProcessError(
                 f"end_date ({end_date.isoformat()}) must be >= "
-                f"start_date ({start_date.isoformat()})"
+                f"start_date ({resolved_start.isoformat()})"
             )
-        target_datasets = (
-            tuple(dict.fromkeys(datasets)) if datasets else tuple(LAKE_SCHEMAS.keys())
-        )
+        if datasets is not None:
+            target_datasets = tuple(dict.fromkeys(datasets))
+            if not target_datasets:
+                raise AppProcessError("datasets must not be empty for bootstrap")
+        else:
+            target_datasets = CANONICAL_BOOTSTRAP_DATASETS
         unknown = [ds for ds in target_datasets if ds not in LAKE_SCHEMAS]
         if unknown:
             raise AppProcessError(f"unknown lake datasets for bootstrap: {unknown}")
@@ -336,7 +342,7 @@ class SystemOperatorActions:
             self._bootstrap_snapshot = BootstrapJobSnapshot(
                 job_id=job_id,
                 status="running",
-                start_date=start_date.isoformat(),
+                start_date=resolved_start.isoformat(),
                 end_date=end_date.isoformat(),
                 total_datasets=len(target_datasets),
                 completed_datasets=0,
@@ -352,7 +358,7 @@ class SystemOperatorActions:
         if not run_async:
             self._execute_bootstrap(
                 job_id=job_id,
-                start_date=start_date,
+                start_date=resolved_start,
                 end_date=end_date,
                 target_datasets=target_datasets,
                 started_at=started_at,
@@ -364,7 +370,7 @@ class SystemOperatorActions:
             target=self._execute_bootstrap,
             kwargs={
                 "job_id": job_id,
-                "start_date": start_date,
+                "start_date": resolved_start,
                 "end_date": end_date,
                 "target_datasets": target_datasets,
                 "started_at": started_at,
@@ -399,7 +405,7 @@ class SystemOperatorActions:
                 cancel_event=cancel_event,
             )
             return
-        self._execute_legacy_date_range_bootstrap(
+        self._execute_date_range_fallback(
             job_id=job_id,
             start_date=start_date,
             end_date=end_date,
@@ -475,6 +481,15 @@ class SystemOperatorActions:
             self._apply_failed_partitions(
                 progress, index_by_ds, report.failed_partitions
             )
+            if report.is_cancelled:
+                fatal_error = "Bootstrap cancelled by operator"
+            elif not report.doctor_report.ok and not report.failed_partitions:
+                failed_checks = [
+                    c.name for c in report.doctor_report.checks if c.status == "fail"
+                ]
+                fatal_error = "Post-bootstrap doctor check failed: " + (
+                    ", ".join(failed_checks) or "doctor_not_ok"
+                )
         except (BootstrapLockBusyError, Exception) as exc:
             fatal_error = str(exc)
 
@@ -484,14 +499,13 @@ class SystemOperatorActions:
     def _apply_failed_partitions(
         progress: list[BootstrapDatasetProgress],
         index_by_ds: dict[str, int],
-        failed_partitions: Sequence[object],
+        failed_partitions: Sequence[BootstrapFailedPartition],
     ) -> None:
         failed_by_ds: dict[str, list[str]] = {}
         for fp in failed_partitions:
-            ds_key = str(getattr(fp, "dataset_key", ""))
-            year = getattr(fp, "year", None)
-            err = str(getattr(fp, "error", ""))
-            failed_by_ds.setdefault(ds_key, []).append(f"{year or 'all'}: {err}")
+            failed_by_ds.setdefault(fp.dataset_key, []).append(
+                f"{fp.year or 'all'}: {fp.error}"
+            )
         for ds, errs in failed_by_ds.items():
             if ds in index_by_ds:
                 idx = index_by_ds[ds]
@@ -535,7 +549,7 @@ class SystemOperatorActions:
             )
         )
 
-    def _execute_legacy_date_range_bootstrap(
+    def _execute_date_range_fallback(
         self,
         *,
         job_id: str,

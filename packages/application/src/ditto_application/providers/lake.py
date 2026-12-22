@@ -44,6 +44,7 @@ from ditto_data.services.lake_runtime import (
     build_weekly_dual_source_auditor,
     refresh_instrument_master_and_aliases,
     refresh_trading_calendar,
+    register_upstream_circuit_open_listener,
     shared_tushare_wave_client,
 )
 from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
@@ -341,11 +342,17 @@ class AppLakeProvider(Provider):
         alert_transport: AlertChannelTransport,
     ) -> TieredAlertService:
         """Provide the Q11 macOS + email dual-channel tiered alert engine."""
-        return TieredAlertService(
+        service = TieredAlertService(
             catalog_store=catalog_store,
             preferences_store=alert_preferences_store,
             transport=alert_transport,
         )
+
+        def _on_circuit_open(reason: str) -> None:
+            service.notify_upstream_circuit_open(provider="tushare", reason=reason)
+
+        register_upstream_circuit_open_listener(_on_circuit_open)
+        return service
 
     @provide
     def optional_tiered_alert_service(

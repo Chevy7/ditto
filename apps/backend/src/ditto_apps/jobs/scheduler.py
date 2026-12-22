@@ -160,7 +160,7 @@ class SchedulerRuntimeSnapshot:
     last_wakeup_jump_seconds: float | None
     next_run_by_wave: dict[str, str | None]
     last_alert: dict[str, object] | None
-    bootstrap_lock_active: bool = False
+    is_bootstrap_lock_active: bool = False
     waves_deferred_by_bootstrap: tuple[str, ...] = ()
 
 
@@ -640,7 +640,7 @@ class EmbeddedWaveScheduler:
             last_wakeup_jump_seconds=self._last_wakeup_jump_seconds,
             next_run_by_wave=next_run_by_wave,
             last_alert=dict(self._last_alert) if self._last_alert else None,
-            bootstrap_lock_active=is_bootstrap_lock_active_for_state_root(
+            is_bootstrap_lock_active=is_bootstrap_lock_active_for_state_root(
                 self._state_root
             ),
             waves_deferred_by_bootstrap=tuple(self._waves_deferred_by_bootstrap),
@@ -792,7 +792,11 @@ class EmbeddedWaveScheduler:
                 self._waves_deferred_by_bootstrap.clear()
                 return ()
 
-            outcomes, caught_up = await self._execute_catchup_work_items(
+            (
+                outcomes,
+                caught_up,
+                deferred_mid_run,
+            ) = await self._execute_catchup_work_items(
                 work_items=work_items,
                 blocked_wave2_dates=_collect_blocked_wave2_dates(
                     persisted, failed_keys | cooling_down_keys
@@ -802,8 +806,9 @@ class EmbeddedWaveScheduler:
             if caught_up:
                 self._last_catchup_at = self._now().isoformat()
                 self._last_catchup_waves = tuple(caught_up)
-            self._bootstrap_deferred_pending = False
-            self._waves_deferred_by_bootstrap.clear()
+            if not deferred_mid_run:
+                self._bootstrap_deferred_pending = False
+                self._waves_deferred_by_bootstrap.clear()
             return tuple(outcomes)
 
     async def _execute_catchup_work_items(
@@ -812,10 +817,23 @@ class EmbeddedWaveScheduler:
         work_items: tuple[tuple[WaveName, date], ...],
         blocked_wave2_dates: set[str],
         reason: str,
-    ) -> tuple[list[WaveExecutionOutcome], list[str]]:
+    ) -> tuple[list[WaveExecutionOutcome], list[str], bool]:
         outcomes: list[WaveExecutionOutcome] = []
         caught_up: list[str] = []
         for wave, item_date in work_items:
+            if await asyncio.to_thread(
+                is_bootstrap_lock_active_for_state_root, self._state_root
+            ):
+                self._record_bootstrap_deferral(wave)
+                logger.info(
+                    "Deferring remaining catch-up waves: .bootstrap.lock became active",
+                    event="scheduler_catchup_deferred_by_bootstrap",
+                    wave=wave,
+                    target_date=item_date.isoformat(),
+                    reason=reason,
+                    status="deferred_by_bootstrap",
+                )
+                return outcomes, caught_up, True
             item_iso = item_date.isoformat()
             if wave == "wave2" and item_iso in blocked_wave2_dates:
                 logger.warning(
@@ -843,7 +861,7 @@ class EmbeddedWaveScheduler:
                         blocked_wave2_dates.add(item_iso)
                     else:
                         blocked_wave2_dates.discard(item_iso)
-        return outcomes, caught_up
+        return outcomes, caught_up, False
 
     async def trigger_wave(
         self,
@@ -893,6 +911,19 @@ class EmbeddedWaveScheduler:
         key = _wave_key(wave, target_iso)
 
         if not force:
+            if await asyncio.to_thread(
+                is_bootstrap_lock_active_for_state_root, self._state_root
+            ):
+                self._record_bootstrap_deferral(wave)
+                logger.info(
+                    "Deferring wave inside run lock while .bootstrap.lock is active",
+                    event="scheduler_wave_deferred_by_bootstrap",
+                    wave=wave,
+                    target_date=target_iso,
+                    reason=reason,
+                    status="deferred_by_bootstrap",
+                )
+                return None
             already_complete = await asyncio.to_thread(
                 self._probe.is_wave_complete,
                 wave,

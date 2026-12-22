@@ -41,6 +41,7 @@ __all__ = [
     "get_shared_circuit_breaker",
     "get_tushare_transport_telemetry",
     "is_fatal_source_error",
+    "is_transient_rate_limit_error",
     "max_retry_attempts",
     "register_circuit_open_listener",
     "reset_shared_tushare_telemetry",
@@ -475,11 +476,11 @@ class CircuitBreaker:
             return True
 
     def record_success(self, *, is_probe: bool = False) -> None:
-        """Record a successful request; closes breaker if it was HALF_OPEN."""
+        """Record a successful request; only an explicit probe closes HALF_OPEN."""
         now = self._clock()
         with self._lock:
             self._prune_locked(now)
-            if is_probe or self._state == "half_open":
+            if is_probe:
                 self._state = "closed"
                 self._opened_at = None
                 self._half_open_probe_inflight = False
@@ -488,7 +489,10 @@ class CircuitBreaker:
                     "Tushare circuit breaker CLOSED after successful probe",
                     event="tushare_circuit_closed",
                 )
-            self._events.append((now, False))
+                self._events.append((now, False))
+                return
+            if self._state == "closed":
+                self._events.append((now, False))
 
     def record_non_transient_outcome(self, *, is_probe: bool = False) -> None:
         """Release HALF_OPEN probe lock on non-transient errors (401/param)."""
@@ -509,7 +513,7 @@ class CircuitBreaker:
         open_reason = reason or "upstream transient failure threshold exceeded"
         with self._lock:
             self._prune_locked(now)
-            if is_probe or self._state == "half_open":
+            if is_probe:
                 self._state = "open"
                 self._opened_at = now
                 self._half_open_probe_inflight = False
@@ -520,7 +524,7 @@ class CircuitBreaker:
                     reason=open_reason[:200],
                     cooldown_seconds=self._cooldown_seconds,
                 )
-            else:
+            elif self._state == "closed":
                 self._events.append((now, True))
                 total = len(self._events)
                 if total >= self._min_samples:
@@ -636,15 +640,22 @@ _FATAL_FETCH_FAILURE_CODES: Final[frozenset[str]] = frozenset(
 )
 
 
+def is_transient_rate_limit_error(error: BaseException) -> bool:
+    """Return True for minute-frequency/concurrency limits (not daily quota/IP)."""
+    if not isinstance(error, SourceRateLimitError):
+        return False
+    if error.details.get("retryable") is False:
+        return False
+    lowered = str(error).lower()
+    return not any(marker in lowered for marker in _NON_RETRYABLE_QUOTA_MARKERS)
+
+
 def is_fatal_source_error(exc: BaseException) -> bool:
     """Return True for non-retryable source errors (401/403, quota, bad params)."""
     if isinstance(exc, SourceAuthenticationError):
         return True
     if isinstance(exc, SourceRateLimitError):
-        if exc.details.get("retryable") is False:
-            return True
-        lowered = str(exc).lower()
-        return any(marker in lowered for marker in _NON_RETRYABLE_QUOTA_MARKERS)
+        return not is_transient_rate_limit_error(exc)
     if isinstance(exc, SourceFetchError):
         return exc.details.get("failure_code") in _FATAL_FETCH_FAILURE_CODES
     return False
