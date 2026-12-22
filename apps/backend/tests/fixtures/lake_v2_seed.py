@@ -16,7 +16,7 @@ from ditto_data.lake.intervals import build_security_status_intervals
 from ditto_data.lake.layout import get_lake_dataset_spec
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.schemas import empty_lake_frame, get_lake_schema
-from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
 from ditto_data.models.metadata import InstrumentRegistration
 from ditto_data.reference.store import ReferenceStore
 from ditto_kernel.reference import InstrumentMasterRow
@@ -483,7 +483,12 @@ def _merge_and_write_yearly(
                     subset=list(key_cols), keep="last"
                 )
         part = part.sort(list(key_cols))
-        writer.write_partition(dataset_key, part, partition_key=str(year))
+        writer.write_partition(
+            dataset_key,
+            part,
+            partition_key=str(year),
+            options=LakeWriteOptions(allow_historical_rewrite=True),
+        )
     return lake_version_id(state_root, dataset_key)
 
 
@@ -510,7 +515,12 @@ def _merge_and_write_all(
             )
     if not aligned.is_empty():
         aligned = aligned.sort(list(key_cols))
-    writer.write_partition(dataset_key, aligned, partition_key=all_partition)
+    writer.write_partition(
+        dataset_key,
+        aligned,
+        partition_key=all_partition,
+        options=LakeWriteOptions(allow_historical_rewrite=True),
+    )
     return lake_version_id(state_root, dataset_key)
 
 
@@ -563,6 +573,7 @@ def _overlay_yearly_columns(
             dataset_key,
             _align_to_schema(dataset_key, updated),
             partition_key=str(year),
+            options=LakeWriteOptions(allow_historical_rewrite=True),
         )
     return lake_version_id(state_root, dataset_key)
 
