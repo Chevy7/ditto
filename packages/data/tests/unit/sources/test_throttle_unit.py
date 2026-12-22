@@ -78,6 +78,59 @@ class TestMinIntervalThrottle:
 
         assert sleeps == [pytest.approx(0.4)]
 
+    def test_runtime_raise_during_sleep_is_honored_on_wakeup(self) -> None:
+        """Concurrent fuyao 429 backoff raising min_interval during sleep is obeyed."""
+        from pyrate_limiter import AbstractClock
+
+        class _Clock(AbstractClock):
+            def __init__(self) -> None:
+                self.now_ms = 10_000
+
+            def now(self) -> int:
+                return self.now_ms
+
+        clock = _Clock()
+        sleeps: list[float] = []
+        throttle: MinIntervalThrottle
+
+        def _sleep(sec: float) -> None:
+            sleeps.append(sec)
+            clock.now_ms += round(sec * 1000)
+            if len(sleeps) == 1:
+                throttle.min_interval = 2.0
+
+        throttle = MinIntervalThrottle(0.5, clock=clock, sleep=_sleep)
+        throttle.wait()  # t=10.0s
+        clock.now_ms += 100  # t=10.1s
+        throttle.wait()  # sleeps 0.4s -> raised to 2.0s -> sleeps remaining 1.5s
+
+        assert sleeps == [pytest.approx(0.4), pytest.approx(1.5)]
+        assert clock.now_ms == 12_000
+
+    def test_runtime_disable_during_sleep_returns_immediately(self) -> None:
+        """Setting min_interval=0.0 during sleep exits immediately without 1ms sleep."""
+        from pyrate_limiter import AbstractClock
+
+        class _Clock(AbstractClock):
+            def __init__(self) -> None:
+                self.now_ms = 10_000
+
+            def now(self) -> int:
+                return self.now_ms
+
+        clock = _Clock()
+        sleeps: list[float] = []
+        throttle: MinIntervalThrottle
+
+        def _sleep(sec: float) -> None:
+            sleeps.append(sec)
+            throttle.min_interval = 0.0
+
+        throttle = MinIntervalThrottle(0.5, clock=clock, sleep=_sleep)
+        throttle.wait()
+        throttle.wait()
+        assert sleeps == [pytest.approx(0.5)]
+
 
 class TestThreadSafety:
     """#658 批次4a correctness F2：多线程共享实例时间隔契约保持."""

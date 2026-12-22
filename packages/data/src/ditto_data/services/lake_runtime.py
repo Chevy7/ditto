@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import polars as pl
 from ditto_kernel.reference import InstrumentMasterRow, ReferenceReaderPort
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import failure_detail, logger
 
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.config import DataSourceSettings
@@ -433,7 +433,7 @@ def fetch_c0_bars_eltdx_emergency(
                 "eltdx emergency daily bar fetch failed",
                 event="eltdx_emergency_bar_fetch_failed",
                 ts_code=inst.ts_code,
-                error=str(exc),
+                error=failure_detail(exc),
             )
             continue
         matched, prior_close = _extract_eltdx_bar_for_date(bars, target_date)
@@ -1533,7 +1533,7 @@ def _build_cn_rate_wave_handler(
                     event="cn_bond_curve_empty_lake_skip",
                     dataset_key="rate_cn_yield_daily",
                     target_date=str(effective_target),
-                    error=str(exc),
+                    error=failure_detail(exc),
                 )
                 return WaveFetchBatch(
                     frame=empty_lake_frame("rate_cn_yield_daily"),

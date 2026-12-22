@@ -19,7 +19,7 @@ from ditto_kernel.trading import (
     InstrumentDefinition,
     InstrumentRules,
 )
-from loguru import logger
+from ditto_platform.foundation import logger
 
 from ditto_backtest.config import EngineConfig, validate_spec_hash
 from ditto_backtest.manifest_types import (

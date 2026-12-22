@@ -14,7 +14,7 @@ from typing import Final
 
 import polars as pl
 from ditto_kernel.reference import ReferenceReaderPort
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import failure_detail, logger
 
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.ingestion.fetchers._common import (
@@ -501,7 +501,7 @@ def _fetch_audit_opinion_events(
                 event="fina_audit_permission_denied",
                 start_date=str(start_date),
                 end_date=str(end_date),
-                error=str(exc),
+                error=failure_detail(exc),
             )
             return None
         raise

@@ -19,12 +19,12 @@ from ditto_kernel.clock import Clock
 from ditto_kernel.events import EventBus
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.trading import FeeModel, InstrumentRuleProvider
+from ditto_platform.foundation import logger
 from ditto_portfolio.accounting import AccountView, FillEvent
 from ditto_risk.post_trade import PostTradeRiskGuard
 from ditto_risk.pre_trade import CompositePreTradeCheck
 from ditto_strategy.alpha.context import StrategyContext
 from ditto_strategy.alpha.pipeline import StrategyInputBundle, StrategyPipeline
-from loguru import logger
 
 from ditto_backtest.audit import ExecutionAuditCollector
 from ditto_backtest.audit.records import DecisionCoverageRecord

@@ -7,7 +7,11 @@ import logging
 import os
 import re
 import sys
+import threading
 import traceback
+from collections.abc import Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -32,10 +36,14 @@ _RESERVED_LOG_KEYS = frozenset(
 )
 _SERIALIZED_EXTRA_KEY = "_ditto_serialized_json"
 _CONSOLE_EXTRA_KEY = "_ditto_console_extra"
-_INTERNAL_EXTRA_KEYS = frozenset({_SERIALIZED_EXTRA_KEY, _CONSOLE_EXTRA_KEY})
+_CONSOLE_EXCEPTION_KEY = "_ditto_console_exception"
+_INTERNAL_EXTRA_KEYS = frozenset(
+    {_SERIALIZED_EXTRA_KEY, _CONSOLE_EXTRA_KEY, _CONSOLE_EXCEPTION_KEY}
+)
 _NOISY_THIRD_PARTY_LOGGERS = ("httpx", "httpcore")
 _WORKER_DEFAULT_ROTATION_BYTES = 20 * 1024 * 1024
 _WORKER_DEFAULT_RETENTION_FILES = 5
+_LOGGING_LOCK = threading.Lock()
 
 # 异常原文会进入可导出的留证。抹掉 URL 可能带出的敏感片段：
 # 查询串（FRED/企微/钉钉密钥）、代理用户信息、Telegram Bot 路径令牌与 Webhook 路径密钥。
@@ -196,26 +204,38 @@ _CONSOLE_VERBOSE_TEMPLATE = (
     "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | "
     "<level>{level: <8}</level> | "
     "<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> | "
-    f"<level>{{message}}</level>{{extra[{_CONSOLE_EXTRA_KEY}]}}\n{{exception}}"
+    f"<level>{{message}}</level>{{extra[{_CONSOLE_EXTRA_KEY}]}}\n"
+    f"{{extra[{_CONSOLE_EXCEPTION_KEY}]}}"
 )
 _CONSOLE_COMPACT_TEMPLATE = (
     "{time:YYYY-MM-DD HH:mm:ss} | "
     "{level: <8} | "
     "{name}:{function}:{line} | "
-    f"{{message}}{{extra[{_CONSOLE_EXTRA_KEY}]}}\n{{exception}}"
+    f"{{message}}{{extra[{_CONSOLE_EXTRA_KEY}]}}\n"
+    f"{{extra[{_CONSOLE_EXCEPTION_KEY}]}}"
 )
 
 
-def _loguru_console_verbose(record: dict[str, Any]) -> str:
-    """Format console log record (verbose) with compact extra key-value pairs."""
+def _format_console_record(record: dict[str, Any], template: str) -> str:
+    """Attach compact extra fields and redacted exception text to a console record."""
     record["extra"][_CONSOLE_EXTRA_KEY] = _format_console_extra(record["extra"])
-    return _CONSOLE_VERBOSE_TEMPLATE
+    exc = record.get("exception")
+    record["extra"][_CONSOLE_EXCEPTION_KEY] = (
+        _redact_sensitive_text(_format_exception_traceback(exc))
+        if exc is not None
+        else ""
+    )
+    return template
+
+
+def _loguru_console_verbose(record: dict[str, Any]) -> str:
+    """Format console log record (verbose) with compact extra & redacted traceback."""
+    return _format_console_record(record, _CONSOLE_VERBOSE_TEMPLATE)
 
 
 def _loguru_console_compact(record: dict[str, Any]) -> str:
-    """Format console log record (compact) with compact extra key-value pairs."""
-    record["extra"][_CONSOLE_EXTRA_KEY] = _format_console_extra(record["extra"])
-    return _CONSOLE_COMPACT_TEMPLATE
+    """Format console log record (compact) with compact extra & redacted traceback."""
+    return _format_console_record(record, _CONSOLE_COMPACT_TEMPLATE)
 
 
 _console_verbose_format: Any = _loguru_console_verbose
@@ -224,66 +244,69 @@ _console_compact_format: Any = _loguru_console_compact
 
 def configure_logging(config: ObservabilityConfig) -> None:
     """配置 Loguru 日志系统并桥接标准库 ``logging``。"""
+    global _WORKER_LOGGING_STATE  # noqa: PLW0603 - synchronized with worker init
     effective = config.get_effective_config()
 
-    _logger.remove()
+    with _LOGGING_LOCK:
+        _WORKER_LOGGING_STATE = None
+        _logger.remove()
 
-    if effective.pytest_running:
-        return
+        if effective.pytest_running:
+            return
 
-    log_dir = _resolve_log_dir(config)
-    console_format = (
-        _console_verbose_format
-        if effective.verbose_logging
-        else _console_compact_format
-    )
+        log_dir = _resolve_log_dir(config)
+        console_format = (
+            _console_verbose_format
+            if effective.verbose_logging
+            else _console_compact_format
+        )
 
-    if effective.log_to_console:
-        if effective.log_format == "json":
-            _logger.add(
-                sys.stderr,
-                format=_json_log_format,
-                level=effective.log_level,
-                colorize=False,
+        if effective.log_to_console:
+            if effective.log_format == "json":
+                _logger.add(
+                    sys.stderr,
+                    format=_json_log_format,
+                    level=effective.log_level,
+                    colorize=False,
+                )
+            else:
+                _logger.add(
+                    sys.stderr,
+                    format=console_format,
+                    level=effective.log_level,
+                    colorize=effective.verbose_logging,
+                )
+
+        if effective.log_to_file:
+            is_json_file = (
+                effective.log_format == "json" or config.environment.is_production
             )
-        else:
+            file_format = _json_log_format if is_json_file else console_format
+            log_file = log_dir / ("ditto.jsonl" if is_json_file else "ditto.log")
             _logger.add(
-                sys.stderr,
-                format=console_format,
+                log_file,
+                format=file_format,
                 level=effective.log_level,
-                colorize=effective.verbose_logging,
+                rotation=config.log_rotation_bytes,
+                retention=config.log_retention_files,
+                compression="gz",
+                serialize=False,
             )
 
-    if effective.log_to_file:
-        is_json_file = (
-            effective.log_format == "json" or config.environment.is_production
-        )
-        file_format = _json_log_format if is_json_file else console_format
-        log_file = log_dir / ("ditto.jsonl" if is_json_file else "ditto.log")
-        _logger.add(
-            log_file,
-            format=file_format,
-            level=effective.log_level,
-            rotation=config.log_rotation_bytes,
-            retention=config.log_retention_files,
-            compression="gz",
-            serialize=False,
-        )
+            error_log_file = log_dir / (
+                "ditto_error.jsonl" if is_json_file else "ditto_error.log"
+            )
+            _logger.add(
+                error_log_file,
+                level="ERROR",
+                format=file_format,
+                rotation=config.log_rotation_bytes,
+                retention=config.log_retention_files,
+                compression="gz",
+                serialize=False,
+            )
 
-        error_log_file = log_dir / (
-            "ditto_error.jsonl" if is_json_file else "ditto_error.log"
-        )
-        _logger.add(
-            error_log_file,
-            level="ERROR",
-            format=file_format,
-            rotation=config.log_rotation_bytes,
-            retention=config.log_retention_files,
-            compression="gz",
-            serialize=False,
-        )
-
-    _install_stdlib_intercept(log_level=effective.log_level)
+        _install_stdlib_intercept(log_level=effective.log_level)
 
     if config.environment.is_development:
         _logger.debug("Logging configured for development environment")
@@ -293,7 +316,7 @@ def configure_logging(config: ObservabilityConfig) -> None:
         _logger.info("Logging configured for testing environment")
 
 
-_WORKER_LOGGING_STATE: tuple[int, Path, str] | None = None
+_WORKER_LOGGING_STATE: tuple[int, Path, str, str] | None = None
 
 
 def configure_worker_logging(
@@ -301,14 +324,15 @@ def configure_worker_logging(
     *,
     environment: Environment,
     log_level: str | None = None,
+    log_filename: str = "ditto_worker.jsonl",
 ) -> Path:
     """
     Idempotently configure logging inside a ``spawn`` subprocess worker.
 
-    Writes structured JSONL to an isolated ``ditto_worker.jsonl`` file
-    (``enqueue=True`` with bounded ``20 MiB x 5`` ``.gz`` rotation) alongside
-    a ``sys.stderr`` diagnostic sink, avoiding multi-process contention on the
-    main server's ``ditto.jsonl``.
+    Writes structured JSONL to an isolated worker file (default
+    ``ditto_worker.jsonl``, ``enqueue=True``, ``watch=True``, bounded
+    ``20 MiB x 5`` ``.gz`` rotation) alongside a ``sys.stderr`` diagnostic
+    sink, avoiding multi-process contention on the main server's ``ditto.jsonl``.
     """
     global _WORKER_LOGGING_STATE  # noqa: PLW0603 - per-process idempotent init
     resolved_dir = log_dir.expanduser().resolve(strict=False)
@@ -317,36 +341,59 @@ def configure_worker_logging(
         log_level
         or ObservabilityConfig(environment=environment).get_effective_config().log_level
     )
-    worker_log_file = resolved_dir / "ditto_worker.jsonl"
-    state_key = (os.getpid(), resolved_dir, effective_level)
-    existing_handlers = getattr(getattr(_logger, "_core", None), "handlers", None)
-    if state_key == _WORKER_LOGGING_STATE and existing_handlers:
-        return worker_log_file
+    worker_log_file = resolved_dir / log_filename
+    state_key = (os.getpid(), resolved_dir, effective_level, log_filename)
 
-    _logger.remove()
-    _logger.add(
-        sys.stderr,
-        format=(
-            _console_verbose_format
-            if environment.is_development
-            else _console_compact_format
-        ),
-        level=effective_level,
-        colorize=False,
-    )
-    _logger.add(
-        worker_log_file,
-        format=_json_log_format,
-        level=effective_level,
-        rotation=_WORKER_DEFAULT_ROTATION_BYTES,
-        retention=_WORKER_DEFAULT_RETENTION_FILES,
-        compression="gz",
-        enqueue=True,
-        serialize=False,
-    )
-    _install_stdlib_intercept(log_level=effective_level)
-    _WORKER_LOGGING_STATE = state_key
+    with _LOGGING_LOCK:
+        existing_handlers = getattr(getattr(_logger, "_core", None), "handlers", None)
+        if state_key == _WORKER_LOGGING_STATE and existing_handlers:
+            return worker_log_file
+
+        _logger.remove()
+        _logger.add(
+            sys.stderr,
+            format=(
+                _console_verbose_format
+                if environment.is_development
+                else _console_compact_format
+            ),
+            level=effective_level,
+            colorize=False,
+        )
+        _logger.add(
+            worker_log_file,
+            format=_json_log_format,
+            level=effective_level,
+            rotation=_WORKER_DEFAULT_ROTATION_BYTES,
+            retention=_WORKER_DEFAULT_RETENTION_FILES,
+            compression="gz",
+            enqueue=True,
+            watch=True,
+            serialize=False,
+        )
+        _install_stdlib_intercept(log_level=effective_level)
+        _WORKER_LOGGING_STATE = state_key
     return worker_log_file
+
+
+_CURRENT_REQUEST_ID: ContextVar[str | None] = ContextVar(
+    "ditto_current_request_id", default=None
+)
+
+
+def current_request_id() -> str | None:
+    """Return the active inbound HTTP ``request_id`` bound in this async context."""
+    return _CURRENT_REQUEST_ID.get()
+
+
+@contextmanager
+def bind_request_id(request_id: str | None) -> Generator[None]:
+    """Bind ``request_id`` in the current contextvar scope and restore on exit."""
+    token = _CURRENT_REQUEST_ID.set(request_id)
+    try:
+        yield
+    finally:
+        _CURRENT_REQUEST_ID.reset(token)
 
 
 logger = _logger
@@ -363,8 +410,10 @@ def failure_detail(error: BaseException, *, limit: int = 300) -> str:
 
 __all__ = [
     "InterceptHandler",
+    "bind_request_id",
     "configure_logging",
     "configure_worker_logging",
+    "current_request_id",
     "failure_detail",
     "logger",
 ]

@@ -540,7 +540,7 @@ depends_on = []
 
 [[modules]]
 path = "ditto_backtest"
-depends_on = ["ditto_data.provider", "ditto_data.services.market_status", "ditto_execution", "ditto_kernel", "ditto_kernel.exceptions", "ditto_portfolio", "ditto_risk", "ditto_strategy.alpha", "ditto_strategy.errors", "ditto_backtest.simulation", "ditto_backtest.vectorized"]
+depends_on = ["ditto_data.provider", "ditto_data.services.market_status", "ditto_execution", "ditto_kernel", "ditto_kernel.exceptions", "ditto_platform", "ditto_portfolio", "ditto_risk", "ditto_strategy.alpha", "ditto_strategy.errors", "ditto_backtest.simulation", "ditto_backtest.vectorized"]
 
 [[modules]]
 path = "ditto_application.queries.intraday"
@@ -747,11 +747,11 @@ depends_on = ["ditto_portfolio", "ditto_execution", "ditto_backtest", "ditto_ker
 
 [[modules]]
 path = "ditto_backtest.engine"
-depends_on = ["ditto_backtest.steps", "ditto_execution", "ditto_portfolio", "ditto_backtest", "ditto_kernel", "ditto_risk", "ditto_backtest.engine_steps", "ditto_strategy.alpha", "ditto_backtest.engine_runtime", "ditto_backtest.engine_support"]
+depends_on = ["ditto_backtest.steps", "ditto_execution", "ditto_platform", "ditto_portfolio", "ditto_backtest", "ditto_kernel", "ditto_risk", "ditto_backtest.engine_steps", "ditto_strategy.alpha", "ditto_backtest.engine_runtime", "ditto_backtest.engine_support"]
 
 [[modules]]
 path = "ditto_backtest.engine_steps"
-depends_on = ["ditto_execution", "ditto_backtest", "ditto_backtest.steps", "ditto_portfolio", "ditto_risk", "ditto_kernel", "ditto_strategy.alpha"]
+depends_on = ["ditto_execution", "ditto_backtest", "ditto_backtest.steps", "ditto_platform", "ditto_portfolio", "ditto_risk", "ditto_kernel", "ditto_strategy.alpha"]
 
 [[modules]]
 path = "ditto_backtest.serialization"

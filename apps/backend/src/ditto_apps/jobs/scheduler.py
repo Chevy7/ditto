@@ -48,6 +48,7 @@ from ditto_application.processes.ingestion.wave_facade import (
 from ditto_platform.foundation import (
     FileLockManager,
     configure_worker_logging,
+    current_request_id,
     get_environment,
     logger,
 )
@@ -169,6 +170,10 @@ class SchedulerRuntimeSnapshot:
     waves_deferred_by_bootstrap: tuple[str, ...] = ()
 
 
+def _new_wave_run_id(wave: WaveName, target_date_iso: str) -> str:
+    return f"wave-{wave}-{target_date_iso}-{uuid.uuid4().hex[:8]}"
+
+
 def execute_wave_in_subprocess(
     wave: WaveName,
     target_date_iso: str,
@@ -176,23 +181,28 @@ def execute_wave_in_subprocess(
     *,
     run_id: str | None = None,
     request_id: str | None = None,
+    in_subprocess: bool = True,
 ) -> WaveExecutionOutcome:
     """Execute one Data Layer v2 wave inside an isolated ``spawn`` child process."""
     target_day = date.fromisoformat(target_date_iso)
     started_at = datetime.now(_SHANGHAI_TZ).isoformat()
     started_mono = time.monotonic()
-    resolved_run_id = run_id or f"wave-{wave}-{target_date_iso}-{uuid.uuid4().hex[:8]}"
+    resolved_run_id = run_id or _new_wave_run_id(wave, target_date_iso)
     state_path = Path(state_root)
-    configure_worker_logging(state_path / "logs", environment=get_environment())
+    if in_subprocess:
+        configure_worker_logging(state_path / "logs", environment=get_environment())
+
+    ctx_fields: dict[str, object] = {
+        "entrypoint": "subprocess" if in_subprocess else "in_process",
+        "run_id": resolved_run_id,
+        "worker_pid": os.getpid(),
+    }
+    if request_id is not None:
+        ctx_fields["request_id"] = request_id
 
     locks = FileLockManager(state_path / "runtime")
     try:
-        with logger.contextualize(
-            entrypoint="subprocess",
-            run_id=resolved_run_id,
-            request_id=request_id,
-            worker_pid=os.getpid(),
-        ):
+        with logger.contextualize(**ctx_fields):
             logger.info(
                 "Wave subprocess execution started",
                 event="wave_subprocess_started",
@@ -274,7 +284,8 @@ def execute_wave_in_subprocess(
                     error_message=f"{type(exc).__name__}: {exc}",
                 )
     finally:
-        logger.complete()
+        if in_subprocess:
+            logger.complete()
 
 
 class _SchedulerStateFile:
@@ -911,6 +922,7 @@ class EmbeddedWaveScheduler:
         wave: WaveName,
         *,
         target_date: date | None = None,
+        request_id: str | None = None,
     ) -> WaveExecutionOutcome:
         """Manually execute one wave on demand (bypasses trading-day/skip gates)."""
         resolved_date = target_date or self._now().date()
@@ -919,6 +931,7 @@ class EmbeddedWaveScheduler:
             target_date=resolved_date,
             force=True,
             reason="manual",
+            request_id=request_id,
         )
         if outcome is None:  # pragma: no cover - force=True never skips
             msg = f"Manual trigger unexpectedly returned no outcome for {wave}"
@@ -932,6 +945,7 @@ class EmbeddedWaveScheduler:
         target_date: date,
         force: bool,
         reason: str,
+        request_id: str | None = None,
     ) -> WaveExecutionOutcome | None:
         async with self._run_lock:
             return await self._run_one_wave_under_lock(
@@ -939,6 +953,7 @@ class EmbeddedWaveScheduler:
                 target_date=target_date,
                 force=force,
                 reason=reason,
+                request_id=request_id,
             )
 
     async def _run_one_wave_under_lock(
@@ -948,6 +963,7 @@ class EmbeddedWaveScheduler:
         target_date: date,
         force: bool,
         reason: str,
+        request_id: str | None = None,
     ) -> WaveExecutionOutcome | None:
         target_iso = target_date.isoformat()
         state = self._load_state()
@@ -988,7 +1004,9 @@ class EmbeddedWaveScheduler:
         started_at = self._now().isoformat()
         started_mono = time.monotonic()
         try:
-            outcome = await self._dispatch_wave_execution(wave, target_date)
+            outcome = await self._dispatch_wave_execution(
+                wave, target_date, request_id=request_id
+            )
         except Exception as exc:
             outcome = WaveExecutionOutcome(
                 wave=wave,
@@ -1136,6 +1154,8 @@ class EmbeddedWaveScheduler:
         self,
         wave: WaveName,
         target_date: date,
+        *,
+        request_id: str | None = None,
     ) -> WaveExecutionOutcome:
         target_iso = target_date.isoformat()
 
@@ -1151,7 +1171,8 @@ class EmbeddedWaveScheduler:
                     return await asyncio.to_thread(self._wave_runner, wave, target_date)
             return await asyncio.to_thread(self._wave_runner, wave, target_date)
 
-        wave_run_id = f"wave-{wave}-{target_iso}-{uuid.uuid4().hex[:8]}"
+        wave_run_id = _new_wave_run_id(wave, target_iso)
+        resolved_request_id = request_id or current_request_id()
         if not self._run_in_subprocess:
             return await asyncio.to_thread(
                 execute_wave_in_subprocess,
@@ -1159,6 +1180,8 @@ class EmbeddedWaveScheduler:
                 target_iso,
                 str(self._state_root),
                 run_id=wave_run_id,
+                request_id=resolved_request_id,
+                in_subprocess=False,
             )
 
         executor = self._executor or get_wave_subprocess_executor()
@@ -1168,6 +1191,8 @@ class EmbeddedWaveScheduler:
             target_iso,
             str(self._state_root),
             run_id=wave_run_id,
+            request_id=resolved_request_id,
+            in_subprocess=True,
         )
 
     async def _check_and_alert_severe_dq(

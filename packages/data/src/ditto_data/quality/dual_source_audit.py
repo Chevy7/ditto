@@ -25,7 +25,7 @@ from datetime import date, timedelta
 from typing import Final, Protocol, runtime_checkable
 
 import polars as pl
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import failure_detail, logger
 
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.lake.corporate_events import filter_implemented_etf_dividends
@@ -489,7 +489,7 @@ def audit_adj_factor_residuals_with_eltdx(
                     dataset=ds,
                     ts_code=ts_code,
                     trade_date=str(td),
-                    error=str(exc),
+                    error=failure_detail(exc),
                 )
                 did_refetch = False
                 refetch_note = f"refetch_error({type(exc).__name__})"

@@ -573,3 +573,115 @@ def test_spawn_subprocess_wave_writes_ditto_worker_jsonl_with_run_id(tmp_path) -
         and e.get("entrypoint") == "subprocess"
         for e in entries
     )
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_midstream_crash_after_200_logs_at_error_level() -> None:
+    """Mid-stream unhandled crash after HTTP 200 must log at ERROR, not INFO/DEBUG."""
+    from starlette.types import Receive, Scope, Send
+
+    async def _crashing_stream_app(scope: Scope, receive: Receive, send: Send) -> None:
+        del receive
+        if scope.get("path") == "/static-crash":
+            scope["ditto_static_web"] = True
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        raise RuntimeError("mid-stream boom")
+
+    middleware = HTTPObservabilityMiddleware(_crashing_stream_app)
+    events: list[tuple[str, dict[str, object]]] = []
+    sink_id = logger.add(
+        lambda msg: events.append(
+            (msg.record["level"].name, dict(msg.record["extra"]))
+        ),
+        level="DEBUG",
+    )
+    try:
+        for path in ("/stream-crash", "/static-crash"):
+            scope: Scope = {
+                "type": "http",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "method": "GET",
+                "scheme": "http",
+                "path": path,
+                "raw_path": path.encode(),
+                "query_string": b"",
+                "headers": [],
+                "server": ("testserver", 80),
+                "client": ("127.0.0.1", 12345),
+            }
+
+            async def _receive() -> dict[str, object]:
+                return {"type": "http.request", "body": b"", "more_body": False}
+
+            async def _send(_message: object) -> None:
+                return None
+
+            with pytest.raises(RuntimeError, match="mid-stream boom"):
+                await middleware(scope, _receive, _send)
+    finally:
+        logger.remove(sink_id)
+
+    completed = [
+        (lvl, extra)
+        for lvl, extra in events
+        if extra.get("event") == "http_request_completed"
+    ]
+    assert len(completed) == 2
+    assert all(
+        lvl == "ERROR" and extra["outcome"] == "error" for lvl, extra in completed
+    )
+
+
+@pytest.mark.unit
+def test_in_process_wave_preserves_main_sinks_and_inherited_request_id(
+    tmp_path,
+) -> None:
+    """in_subprocess=False must not wipe main ditto.jsonl or clobber request_id."""
+    import json
+
+    from ditto_apps.jobs.scheduler import execute_wave_in_subprocess
+    from ditto_platform.foundation.observability.logging import configure_logging
+
+    main_logs = tmp_path / "main_logs"
+    try:
+        configure_logging(
+            ObservabilityConfig(
+                environment=Environment.PRODUCTION,
+                log_dir=str(main_logs),
+                log_to_console=False,
+                log_to_file=True,
+                pytest_running=False,
+            )
+        )
+        with logger.contextualize(request_id="req-main-777"):
+            execute_wave_in_subprocess(
+                "wave1",
+                "2026-06-03",
+                str(tmp_path / "state"),
+                run_id="run-inproc-1",
+                in_subprocess=False,
+            )
+            logger.info("After in-process wave", event="after_inproc_wave")
+
+        assert not (tmp_path / "state" / "logs" / "ditto_worker.jsonl").exists()
+        records = [
+            json.loads(line)
+            for line in (main_logs / "ditto.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+            if line.strip()
+        ]
+        wave_rec = next(
+            r for r in records if r.get("event") == "wave_subprocess_started"
+        )
+        assert wave_rec["request_id"] == "req-main-777"
+        assert wave_rec["entrypoint"] == "in_process"
+        assert any(
+            r.get("event") == "after_inproc_wave"
+            and r.get("request_id") == "req-main-777"
+            for r in records
+        )
+    finally:
+        logger.remove()

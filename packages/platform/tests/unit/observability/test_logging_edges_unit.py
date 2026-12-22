@@ -265,3 +265,84 @@ def test_configure_worker_logging_writes_isolated_worker_jsonl(
         assert match["entrypoint"] == "subprocess"
     finally:
         logging_module.logger.remove()
+
+
+def test_console_formatters_redact_secrets_in_exception_tracebacks() -> None:
+    """Console verbose/compact sinks must redact URL secrets inside tracebacks."""
+    from ditto_platform.foundation.observability.logging import (
+        _console_compact_format,
+        _console_verbose_format,
+    )
+
+    for fmt in (_console_verbose_format, _console_compact_format):
+        captured: list[str] = []
+        sink_id = logging_module.logger.add(
+            captured.append, format=fmt, colorize=False, catch=False
+        )
+        try:
+            try:
+                raise RuntimeError(
+                    "POST https://hooks.slack.com/services/T1/B2/SLACK_TOPSECRET"
+                    "?key=QUERY_SECRET via http://u:PASS_SECRET@proxy.local "
+                    "and https://api.telegram.org/bot12345:BOT_SECRET/sendMessage"
+                )
+            except RuntimeError:
+                logging_module.logger.exception("Webhook blew up", event="boom")
+        finally:
+            logging_module.logger.remove(sink_id)
+
+        output = "".join(captured)
+        assert "SLACK_TOPSECRET" not in output
+        assert "QUERY_SECRET" not in output
+        assert "PASS_SECRET" not in output
+        assert "BOT_SECRET" not in output
+        assert "<redacted>" in output
+        assert "RuntimeError:" in output
+
+
+def test_worker_logging_reinit_after_configure_logging_and_thread_safety(
+    tmp_path: Path,
+) -> None:
+    """configure_logging resets worker state; concurrent worker init is safe."""
+    import json
+    from concurrent.futures import ThreadPoolExecutor
+
+    worker_dir = tmp_path / "wlogs"
+    main_dir = tmp_path / "mlogs"
+    try:
+        worker_file = logging_module.configure_worker_logging(
+            worker_dir, environment=Environment.PRODUCTION, log_level="INFO"
+        )
+        configure_logging(
+            ObservabilityConfig(
+                environment=Environment.PRODUCTION,
+                log_dir=str(main_dir),
+                log_to_console=False,
+                log_to_file=True,
+                pytest_running=False,
+            )
+        )
+        # Re-initializing worker logging after configure_logging must reinstall sink
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futs = [
+                pool.submit(
+                    logging_module.configure_worker_logging,
+                    worker_dir,
+                    environment=Environment.PRODUCTION,
+                    log_level="INFO",
+                )
+                for _ in range(8)
+            ]
+            for fut in futs:
+                assert fut.result() == worker_file
+
+        logging_module.logger.info("Restored worker log", event="worker_restored")
+        logging_module.logger.complete()
+        records = [
+            json.loads(line)
+            for line in worker_file.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        assert any(r.get("event") == "worker_restored" for r in records)
+    finally:
+        logging_module.logger.remove()

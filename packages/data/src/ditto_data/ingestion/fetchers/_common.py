@@ -55,7 +55,7 @@ __all__ = [
 ]
 
 
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import failure_detail, logger
 
 _COMPACT_DATE_LEN: Final[int] = 8
 
@@ -438,7 +438,7 @@ def _endpoint_echoes_offset(
             api_name=api_name,
             start_date=str(start_date),
             end_date=str(end_date),
-            error=str(exc),
+            error=failure_detail(exc),
         )
         return False
     with _OFFSET_ECHO_LOCK:
@@ -594,12 +594,12 @@ def _try_direct_tushare_range(
         )
         logger.warning(
             "Tushare pagination corruption detected; bisecting window",
-            event="tushare_pagination_corruption_bisect",
+            event="tushare_pagination_corruption_bisected",
             api_name=api_name,
             start_date=str(start_date),
             end_date=str(end_date),
             offset_echo=echoed,
-            error=str(exc),
+            error=failure_detail(exc),
         )
         return _bisect_date_range(
             lambda s, e: _query_range_with_bisection(
@@ -618,12 +618,12 @@ def _try_direct_tushare_range(
             raise
         logger.warning(
             "Tushare range query failed; bisecting window",
-            event="tushare_range_bisect",
+            event="tushare_range_bisected",
             api_name=api_name,
             start_date=str(start_date),
             end_date=str(end_date),
             error_type=type(exc).__name__,
-            error=str(exc),
+            error=failure_detail(exc),
         )
         return _bisect_date_range(
             lambda s, e: _query_range_with_bisection(
@@ -797,7 +797,7 @@ def _collect_daily_parts(
                         event="ingestion_auxiliary_permission_denied",
                         api_name=api_name,
                         trade_date=day.isoformat(),
-                        error=str(exc),
+                        error=failure_detail(exc),
                     )
                     if opts.catalog_store is not None:
                         opts.catalog_store.record_dq_anomaly(
@@ -898,7 +898,7 @@ def _collect_sparse_daily_range(
                 api_name=api_name,
                 start_date=min_day.isoformat(),
                 end_date=max_day.isoformat(),
-                error=str(exc),
+                error=failure_detail(exc),
             )
             if opts.catalog_store is not None:
                 opts.catalog_store.record_dq_anomaly(

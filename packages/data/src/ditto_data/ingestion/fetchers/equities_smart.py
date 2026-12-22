@@ -8,7 +8,7 @@ from typing import Final
 
 import polars as pl
 from ditto_kernel.reference import ReferenceReaderPort, TaxonomySectorRow
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import failure_detail, logger
 
 from ditto_data.catalog.lake_catalog_store import (
     DQAnomalyInput,
@@ -398,11 +398,11 @@ def _fetch_ths_industry_flow_window(
             raise
         logger.warning(
             "moneyflow_ind_ths range query failed; bisecting window",
-            event="ths_industry_flow_range_bisect",
+            event="ths_industry_flow_range_bisected",
             start_date=str(start_date),
             end_date=str(end_date),
             error_type=type(exc).__name__,
-            error=str(exc),
+            error=failure_detail(exc),
         )
         return _bisect_date_range(
             lambda s, e: _fetch_ths_industry_flow_window(

@@ -15,7 +15,7 @@ from datetime import date
 from typing import Final, Protocol, runtime_checkable
 
 import polars as pl
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import failure_detail, logger
 
 from ditto_data.catalog.lake_catalog_store import DQAnomalyInput, LakeCatalogStore
 from ditto_data.lake.reader import LakePartitionReader
@@ -279,7 +279,7 @@ def _check_active_stock_count(
             "eltdx fetch_market_stat failed during weekly audit",
             event="eltdx_weekly_audit_market_stat_failed",
             target_date=str(actual_latest),
-            error=str(exc),
+            error=failure_detail(exc),
         )
         return False, None, None, False
     if not isinstance(raw_total, int) or raw_total <= 0:

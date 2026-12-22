@@ -12,7 +12,7 @@ from http import HTTPStatus
 from typing import Any, Final, Protocol
 
 from ditto_kernel.exceptions import DataError, DittoError, IdentifierError
-from ditto_platform.foundation import Metrics, logger, span
+from ditto_platform.foundation import Metrics, bind_request_id, logger, span
 from ditto_platform.foundation.observability.tracing import SpanKind, StatusCode
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -249,7 +249,7 @@ def _record_http_completion(
         bool(scope.get("ditto_static_web"))
         and status_code < status.HTTP_400_BAD_REQUEST
     )
-    if status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
+    if status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR or outcome == "error":
         log_fn = logger.error
     elif status_code >= status.HTTP_400_BAD_REQUEST:
         log_fn = logger.warning
@@ -322,7 +322,10 @@ class HTTPObservabilityMiddleware:
                     )
                 await send(message)
 
-            with logger.contextualize(request_id=request_id, trace_id=trace_id):
+            with (
+                bind_request_id(request_id),
+                logger.contextualize(request_id=request_id, trace_id=trace_id),
+            ):
                 try:
                     await self._app(scope, receive, send_observed)
                     outcome = (

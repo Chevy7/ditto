@@ -238,11 +238,20 @@ class TushareRateLimiter:
             return False, wait_ms
 
         if consume_daily_quota:
-            self._consume_daily_quota_unlocked()
+            self._assert_daily_quota_available_unlocked()
 
-        self._global_bucket.put(RateItem("global", now_ms, weight=1))
+        global_item = RateItem("global", now_ms, weight=1)
+        if self._global_bucket.put(global_item) is not True:
+            retry_ms = self._global_bucket.waiting(global_item)
+            return False, max(1, int(retry_ms)) if isinstance(retry_ms, int) else 1
         if group_bucket is not None:
-            group_bucket.put(RateItem(group.value, now_ms, weight=1))
+            group_item = RateItem(group.value, now_ms, weight=1)
+            if group_bucket.put(group_item) is not True:
+                retry_ms = group_bucket.waiting(group_item)
+                return False, max(1, int(retry_ms)) if isinstance(retry_ms, int) else 1
+
+        if consume_daily_quota:
+            self._consume_daily_quota_unlocked()
         return True, 0
 
     def check_limit(self, group: TushareAPIGroup) -> bool:

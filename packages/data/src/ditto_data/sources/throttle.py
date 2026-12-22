@@ -119,13 +119,14 @@ class MinIntervalThrottle:
 
     def wait(self) -> None:
         """阻塞到距上次请求起点满 ``min_interval``；记录本次起点."""
-        if self.min_interval <= 0:
-            return
         sleep_fn = self._sleep_override or time.sleep
         with self._lock:
-            interval_ms = max(1, round(self.min_interval * 1000.0))
-            bucket = self._ensure_bucket_unlocked(interval_ms)
             while True:
+                current_interval = self.min_interval
+                if current_interval <= 0:
+                    return
+                interval_ms = max(1, round(current_interval * 1000.0))
+                bucket = self._ensure_bucket_unlocked(interval_ms)
                 raw_now = self._clock.now()
                 if not isinstance(raw_now, int):  # pragma: no cover - sync clocks only
                     msg = "MinIntervalThrottle requires a synchronous integer clock"

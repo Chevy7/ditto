@@ -213,7 +213,7 @@ def recover_workbench_backtests(
         if use_subprocess:
             get_subprocess_executor().submit(execute_workbench_backtest, run_id)
         else:
-            execute_workbench_backtest(run_id)
+            execute_workbench_backtest(run_id, in_subprocess=False)
     return dispatched
 
 
@@ -275,20 +275,27 @@ def execute_workbench_backtest(
     run_id: str,
     *,
     request_id: str | None = None,
+    in_subprocess: bool = True,
 ) -> None:
     """Read the original request and execute while holding its process lock."""
     state_root = configured_state_root()
     worker_logging_configured = False
-    if state_root is not None:
-        configure_worker_logging(state_root / "logs", environment=get_environment())
+    if in_subprocess and state_root is not None:
+        configure_worker_logging(
+            state_root / "logs",
+            environment=get_environment(),
+            log_filename=f"ditto_worker_backtest_{os.getpid()}.jsonl",
+        )
         worker_logging_configured = True
+    ctx_fields: dict[str, object] = {
+        "entrypoint": "subprocess" if in_subprocess else "in_process",
+        "run_id": run_id,
+        "worker_pid": os.getpid(),
+    }
+    if request_id is not None:
+        ctx_fields["request_id"] = request_id
     try:
-        with logger.contextualize(
-            entrypoint="subprocess",
-            run_id=run_id,
-            request_id=request_id,
-            worker_pid=os.getpid(),
-        ):
+        with logger.contextualize(**ctx_fields):
             try:
                 _run_workbench_backtest_body(run_id)
             except Exception:

@@ -263,3 +263,56 @@ class TestTushareRateLimiter:
                 )
             )
         assert sum(results) == 10
+
+    def test_put_rejection_on_shared_store_does_not_admit_or_burn_daily_quota(
+        self,
+    ) -> None:
+        """If shared StateStore rejects put() after read(), retry & keep quota."""
+        from pyrate_limiter import AbstractClock, Decision, InMemoryStateStore
+
+        class _ManualClock(AbstractClock):
+            def __init__(self) -> None:
+                self.now_ms = 10_000
+
+            def now(self) -> int:
+                return self.now_ms
+
+        class _RacyStore(InMemoryStateStore):
+            def __init__(self) -> None:
+                super().__init__()
+                self.reject_next = True
+
+            def check(self, algorithm, rates, now, weight):
+                if self.reject_next:
+                    self.reject_next = False
+                    return Decision(failing_rate=rates[0], retry_after_ms=250)
+                return super().check(algorithm, rates, now, weight)
+
+        clock = _ManualClock()
+        sleeps: list[float] = []
+
+        def _sleep(sec: float) -> None:
+            sleeps.append(sec)
+            clock.now_ms += round(sec * 1000)
+
+        stores: dict[str, _RacyStore] = {}
+
+        def _factory(scope: str) -> _RacyStore:
+            store = _RacyStore()
+            stores[scope] = store
+            return store
+
+        config = TushareRateLimitConfig(global_rate=5, global_window=60, daily_quota=10)
+        limiter = TushareRateLimiter(
+            config, clock=clock, sleep=_sleep, store_factory=_factory
+        )
+
+        # check_limit must return False when put() is rejected by concurrent store
+        assert limiter.check_limit(TushareAPIGroup.BASIC) is False
+        assert limiter.daily_quota_used == 0
+
+        # wait_if_needed must sleep exact retry_after_ms and burn only 1 daily quota
+        stores["global"].reject_next = True
+        limiter.wait_if_needed(TushareAPIGroup.BASIC)
+        assert sleeps == [0.25]
+        assert limiter.daily_quota_used == 1
