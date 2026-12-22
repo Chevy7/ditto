@@ -1,8 +1,8 @@
 -- Ditto Phase G5A / local-221 v2 Rebuildable Data Lake Catalog Migration
 -- Upgrades lake_catalog.sqlite from v1 (4 plural + 2 singular non-STRICT tables)
 -- to v2 (6 singular STRICT tables):
---   1. lake_generation (STRICT + descending latest index + orphan 'all' cleanup)
---   2. dataset_watermark (STRICT, WITHOUT ROWID)
+--   1. lake_generation (STRICT + descending latest index + yearly/non-yearly orphan cleanup)
+--   2. dataset_watermark (STRICT, WITHOUT ROWID + reconciled counts/gen_id after orphan prune)
 --   3. ingestion_run (STRICT)
 --   4. dq_anomaly (STRICT, drops vendor ts_code, adds open partial index)
 --   5. historical_drift_log (STRICT + CHECK (json_valid(sample_keys_json)))
@@ -38,11 +38,40 @@ SELECT
 FROM lake_generations
 WHERE NOT (
     partition_key = 'all'
-    AND EXISTS (
-        SELECT 1
-        FROM lake_generations AS g2
-        WHERE g2.dataset_key = lake_generations.dataset_key
-          AND g2.partition_key GLOB '[0-9][0-9][0-9][0-9]'
+    AND dataset_key IN (
+        'eq_bars_daily', 'eq_bar_daily', 'eq_valuation_daily', 'eq_moneyflow_daily',
+        'eq_chip_dist_daily', 'eq_chip_distribution_daily', 'eq_limit_hit_daily',
+        'eq_dragon_tiger_inst_daily', 'eq_dragon_tiger_seat_daily', 'eq_margin_daily',
+        'fin_statements_pit', 'fin_statement_vintages', 'corp_equity_pledge_weekly',
+        'etf_bars_nav_daily', 'etf_bar_daily', 'etf_nav_daily',
+        'idx_bars_daily', 'idx_bar_daily', 'idx_global_bar_daily',
+        'idx_valuation_daily', 'idx_constituent_weights_monthly',
+        'idx_constituent_weight_monthly', 'idx_ths_sector_moneyflow_daily',
+        'idx_sector_moneyflow_daily', 'mkt_fx_commodity_bars_daily',
+        'fx_bar_daily', 'commodity_spot_bar_daily',
+        'equity_daily', 'equity_daily_basic', 'equity_moneyflow', 'equity_cyq_perf',
+        'smart_limit_list', 'smart_top_list_inst', 'smart_pledge_margin',
+        'equity_financial_raw', 'etf_daily', 'index_daily', 'index_valuation',
+        'index_weights', 'smart_industry_flow'
+    )
+)
+AND NOT (
+    partition_key GLOB '[0-9][0-9][0-9][0-9]'
+    AND dataset_key IN (
+        'fin_metrics_ttm', 'fin_metric_vintages', 'fin_earnings_events',
+        'corp_dividend_events', 'corp_repurchase_events', 'corp_share_unlock_events',
+        'corp_insider_trade_events', 'corp_holder_count_events',
+        'etf_dividend_events', 'fut_index_basis_daily',
+        'ref_industry_membership_intervals', 'ref_industry_intervals',
+        'ref_security_status_intervals', 'ref_margin_eligibility_intervals',
+        'macro_us_indicators_pit', 'macro_us_indicator_vintages',
+        'macro_cn_indicators_pit', 'macro_cn_indicator_vintages',
+        'rate_cn_yield_daily', 'rate_us_yield_daily',
+        'equity_financial_ttm', 'equity_earnings_events', 'ref_dividend',
+        'smart_repurchase', 'smart_share_float', 'smart_holder_trade',
+        'smart_holder_number', 'etf_dividend', 'index_futures_basis',
+        'ref_industry_member', 'macro_us_fred', 'macro_cn_macro',
+        'macro_fx_commodity'
     )
 );
 
@@ -85,6 +114,44 @@ SELECT
     CAST(optional_skip AS INTEGER),
     CAST(updated_at AS TEXT)
 FROM dataset_watermarks;
+
+-- Reconcile dataset_watermark row_count & lake_generation_id for any dataset
+-- whose orphan generation rows were pruned above.
+UPDATE dataset_watermark
+SET
+    row_count = COALESCE(
+        (
+            SELECT SUM(g.row_count)
+            FROM lake_generation AS g
+            INNER JOIN (
+                SELECT partition_key, MAX(lake_generation_id) AS max_gen
+                FROM lake_generation
+                WHERE dataset_key = dataset_watermark.dataset_key
+                GROUP BY partition_key
+            ) AS latest
+                ON g.partition_key = latest.partition_key
+               AND g.lake_generation_id = latest.max_gen
+            WHERE g.dataset_key = dataset_watermark.dataset_key
+        ),
+        0
+    ),
+    lake_generation_id = COALESCE(
+        (
+            SELECT MAX(lake_generation_id)
+            FROM lake_generation
+            WHERE dataset_key = dataset_watermark.dataset_key
+        ),
+        0
+    )
+WHERE (
+    SELECT COUNT(*)
+    FROM lake_generations AS old_g
+    WHERE old_g.dataset_key = dataset_watermark.dataset_key
+) != (
+    SELECT COUNT(*)
+    FROM lake_generation AS new_g
+    WHERE new_g.dataset_key = dataset_watermark.dataset_key
+);
 
 CREATE TABLE ingestion_run (
     run_id TEXT PRIMARY KEY,
@@ -279,10 +346,6 @@ CREATE INDEX idx_dq_anomaly_dataset_date
 CREATE INDEX idx_dq_anomaly_open
     ON dq_anomaly (severity, detected_at DESC)
     WHERE disposition = 'open';
-
-CREATE INDEX idx_dq_anomaly_instrument
-    ON dq_anomaly (instrument_id, disposition, detected_at DESC)
-    WHERE instrument_id IS NOT NULL;
 
 CREATE INDEX idx_historical_drift_dataset
     ON historical_drift_log (dataset_key, recorded_at DESC);

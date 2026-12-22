@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Final
 
 from ditto_kernel.reference import (
-    CbProfileRow,
-    EtfProfileRow,
+    CBProfileRow,
+    ETFProfileRow,
     FuturesProductRow,
     InstrumentMasterRow,
     InstrumentSummary,
@@ -41,6 +41,7 @@ from ditto_data.reference._snapshot import (
     row_to_instrument,
 )
 from ditto_data.reference._writers import (
+    InstrumentRegistrationSpec,
     register_instruments_in_conn,
     upsert_cb_profiles_in_conn,
     upsert_etf_profiles_in_conn,
@@ -51,6 +52,7 @@ from ditto_data.reference._writers import (
 
 __all__ = [
     "REFERENCE_TABLE_NAMES",
+    "InstrumentRegistrationSpec",
     "ReferenceStore",
     "reference_store_migrations",
 ]
@@ -68,6 +70,13 @@ REFERENCE_TABLE_NAMES: Final[tuple[str, ...]] = (
 _CN_SHARED_CALENDAR_EXCHANGES: Final[frozenset[str]] = frozenset({"SZSE", "BSE"})
 
 type _FileSig = tuple[tuple[int, int] | None, tuple[int, int] | None]
+
+
+def _coerce_int64_id(raw_id: int) -> int | None:
+    if isinstance(raw_id, bool):
+        return None
+    iid = int(raw_id)
+    return iid if is_sqlite_int64(iid) else None
 
 
 def _load_reference_sql(filename: str) -> str:
@@ -240,9 +249,15 @@ class ReferenceStore:
                 and self._master_cache_sig == sig_before
             ):
                 return self._master_snapshot
+            sig_before = (self._db_file_signature(), self._master_local_writes)
             with self._connect(readonly=True) as conn:
                 snap = load_master_snapshot(conn)
             sig_after = (self._db_file_signature(), self._master_local_writes)
+            if sig_after != sig_before:
+                sig_before = (self._db_file_signature(), self._master_local_writes)
+                with self._connect(readonly=True) as conn:
+                    snap = load_master_snapshot(conn)
+                sig_after = (self._db_file_signature(), self._master_local_writes)
             self._master_snapshot = snap
             self._master_cache_sig = sig_before if sig_after == sig_before else None
             return snap
@@ -555,7 +570,7 @@ class ReferenceStore:
 
     def register_instruments(
         self,
-        specs: Iterable[Mapping[str, object]],
+        specs: Iterable[InstrumentRegistrationSpec | Mapping[str, object]],
     ) -> dict[str, int]:
         """Deterministically allocate & persist ``instrument_id``."""
         with self._connect() as conn:
@@ -564,7 +579,7 @@ class ReferenceStore:
             self._invalidate_master_cache()
         return assigned
 
-    def upsert_etf_profiles(self, rows: Iterable[EtfProfileRow]) -> int:
+    def upsert_etf_profiles(self, rows: Iterable[ETFProfileRow]) -> int:
         """Upsert orthogonal ETF static profiles into ``etf_profile``."""
         with self._connect() as conn:
             written = upsert_etf_profiles_in_conn(conn, rows)
@@ -572,7 +587,7 @@ class ReferenceStore:
             self._invalidate_master_cache()
         return written
 
-    def upsert_cb_profiles(self, rows: Iterable[CbProfileRow]) -> int:
+    def upsert_cb_profiles(self, rows: Iterable[CBProfileRow]) -> int:
         """Upsert convertible bond static terms into ``cb_profile``."""
         with self._connect() as conn:
             written = upsert_cb_profiles_in_conn(conn, rows)
@@ -724,21 +739,13 @@ class ReferenceStore:
 
     def get_instrument(self, instrument_id: int) -> InstrumentMasterRow | None:
         """Read one instrument master row by ``instrument_id`` (O(1) cached)."""
-        if isinstance(instrument_id, bool):
-            return None
-        iid = int(instrument_id)
-        if not is_sqlite_int64(iid):
-            return None
-        return self._get_master_snapshot().instruments.get(iid)
+        iid = _coerce_int64_id(instrument_id)
+        return None if iid is None else self._get_master_snapshot().instruments.get(iid)
 
     def get_instrument_summary(self, instrument_id: int) -> InstrumentSummary | None:
         """Return O(1) cached compact summary for one ``instrument_id``."""
-        if isinstance(instrument_id, bool):
-            return None
-        iid = int(instrument_id)
-        if not is_sqlite_int64(iid):
-            return None
-        return self._get_master_snapshot().summaries.get(iid)
+        iid = _coerce_int64_id(instrument_id)
+        return None if iid is None else self._get_master_snapshot().summaries.get(iid)
 
     def get_instrument_summaries(
         self, instrument_ids: Iterable[int]
@@ -747,13 +754,8 @@ class ReferenceStore:
         summaries = self._get_master_snapshot().summaries
         out: dict[int, InstrumentSummary] = {}
         for raw_id in instrument_ids:
-            if isinstance(raw_id, bool):
-                continue
-            iid = int(raw_id)
-            if not is_sqlite_int64(iid):
-                continue
-            item = summaries.get(iid)
-            if item is not None:
+            iid = _coerce_int64_id(raw_id)
+            if iid is not None and (item := summaries.get(iid)) is not None:
                 out[iid] = item
         return out
 
@@ -840,33 +842,28 @@ class ReferenceStore:
         summaries = self._get_master_snapshot().summaries
         out: dict[int, str] = {}
         for raw_id in instrument_ids:
-            if isinstance(raw_id, bool):
-                continue
-            iid = int(raw_id)
-            if not is_sqlite_int64(iid):
-                continue
-            item = summaries.get(iid)
-            if item is not None:
+            iid = _coerce_int64_id(raw_id)
+            if iid is not None and (item := summaries.get(iid)) is not None:
                 out[iid] = item.vendor_code
         return out
 
-    def get_etf_profile(self, instrument_id: int) -> EtfProfileRow | None:
+    def get_etf_profile(self, instrument_id: int) -> ETFProfileRow | None:
         """Return O(1) cached ETF static profile by ``instrument_id``."""
-        if isinstance(instrument_id, bool):
-            return None
-        return self._get_master_snapshot().etf_profiles.get(int(instrument_id))
+        iid = _coerce_int64_id(instrument_id)
+        return (
+            None if iid is None else self._get_master_snapshot().etf_profiles.get(iid)
+        )
 
-    def list_etf_profiles(self) -> dict[int, EtfProfileRow]:
+    def list_etf_profiles(self) -> dict[int, ETFProfileRow]:
         """Return O(1) cached mapping of all ``etf_profile`` rows."""
         return dict(self._get_master_snapshot().etf_profiles)
 
-    def get_cb_profile(self, instrument_id: int) -> CbProfileRow | None:
+    def get_cb_profile(self, instrument_id: int) -> CBProfileRow | None:
         """Return O(1) cached convertible bond profile by ``instrument_id``."""
-        if isinstance(instrument_id, bool):
-            return None
-        return self._get_master_snapshot().cb_profiles.get(int(instrument_id))
+        iid = _coerce_int64_id(instrument_id)
+        return None if iid is None else self._get_master_snapshot().cb_profiles.get(iid)
 
-    def list_cb_profiles(self) -> dict[int, CbProfileRow]:
+    def list_cb_profiles(self) -> dict[int, CBProfileRow]:
         """Return O(1) cached mapping of all ``cb_profile`` rows."""
         return dict(self._get_master_snapshot().cb_profiles)
 

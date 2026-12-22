@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from datetime import date
 
 from ditto_kernel.reference import (
-    CbProfileRow,
-    EtfProfileRow,
+    CBProfileRow,
+    ETFProfileRow,
     FuturesProductRow,
     InstrumentMasterRow,
     InstrumentSummary,
@@ -31,6 +31,8 @@ def parse_optional_date(raw: object) -> date | None:
     """Parse an optional ISO date column value."""
     if raw is None or raw == "":
         return None
+    if isinstance(raw, date):
+        return raw
     return date.fromisoformat(str(raw))
 
 
@@ -77,7 +79,7 @@ def coerce_market_region(raw: object) -> MarketRegion:
 
 def row_to_instrument(
     row: sqlite3.Row,
-    etf_profile: EtfProfileRow | None = None,
+    etf_profile: ETFProfileRow | None = None,
 ) -> InstrumentMasterRow:
     """Build ``InstrumentMasterRow`` from ``instrument`` (+ optional ETF) row."""
     if etf_profile is not None:
@@ -133,17 +135,16 @@ class ReferenceMasterSnapshot:
 
     instruments: dict[int, InstrumentMasterRow]
     summaries: dict[int, InstrumentSummary]
-    etf_profiles: dict[int, EtfProfileRow]
-    cb_profiles: dict[int, CbProfileRow]
+    etf_profiles: dict[int, ETFProfileRow]
+    cb_profiles: dict[int, CBProfileRow]
     futures_products: dict[str, FuturesProductRow]
     taxonomy_sectors: dict[tuple[str, str], TaxonomySectorRow]
     taxonomy_sectors_by_taxonomy: dict[str, tuple[TaxonomySectorRow, ...]]
     all_taxonomy_sectors: tuple[TaxonomySectorRow, ...]
 
 
-def load_master_snapshot(conn: sqlite3.Connection) -> ReferenceMasterSnapshot:
-    """Load all 5 master/profile tables in one read-only SQLite snapshot."""
-    etf_profiles: dict[int, EtfProfileRow] = {}
+def _load_tables_in_tx(conn: sqlite3.Connection) -> ReferenceMasterSnapshot:
+    etf_profiles: dict[int, ETFProfileRow] = {}
     for r in conn.execute(
         """
         SELECT instrument_id, etf_category, settlement_days,
@@ -152,7 +153,7 @@ def load_master_snapshot(conn: sqlite3.Connection) -> ReferenceMasterSnapshot:
         """
     ).fetchall():
         iid = int(r["instrument_id"])
-        etf_profiles[iid] = EtfProfileRow(
+        etf_profiles[iid] = ETFProfileRow(
             instrument_id=iid,
             etf_category=str(r["etf_category"]),
             settlement_days=int(r["settlement_days"]),
@@ -190,7 +191,7 @@ def load_master_snapshot(conn: sqlite3.Connection) -> ReferenceMasterSnapshot:
             currency=inst.currency,
         )
 
-    cb_profiles: dict[int, CbProfileRow] = {}
+    cb_profiles: dict[int, CBProfileRow] = {}
     for r in conn.execute(
         """
         SELECT instrument_id, underlying_instrument_id, par_value, issue_size_cny,
@@ -200,7 +201,7 @@ def load_master_snapshot(conn: sqlite3.Connection) -> ReferenceMasterSnapshot:
         """
     ).fetchall():
         iid = int(r["instrument_id"])
-        cb_profiles[iid] = CbProfileRow(
+        cb_profiles[iid] = CBProfileRow(
             instrument_id=iid,
             underlying_instrument_id=int(r["underlying_instrument_id"]),
             par_value=float(r["par_value"]),
@@ -274,3 +275,23 @@ def load_master_snapshot(conn: sqlite3.Connection) -> ReferenceMasterSnapshot:
         taxonomy_sectors_by_taxonomy={k: tuple(v) for k, v in by_tax_lists.items()},
         all_taxonomy_sectors=tuple(all_sectors),
     )
+
+
+def load_master_snapshot(conn: sqlite3.Connection) -> ReferenceMasterSnapshot:
+    """Load all 5 master/profile tables inside one consistent read transaction."""
+    if conn.in_transaction:
+        return _load_tables_in_tx(conn)
+    prior_iso = conn.isolation_level
+    conn.isolation_level = None
+    try:
+        conn.execute("BEGIN DEFERRED")
+        try:
+            snap = _load_tables_in_tx(conn)
+            conn.execute("COMMIT")
+            return snap
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+    finally:
+        conn.isolation_level = prior_iso

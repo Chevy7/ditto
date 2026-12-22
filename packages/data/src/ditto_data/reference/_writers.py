@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Iterable, Mapping
-from datetime import UTC, date, datetime
+from dataclasses import dataclass
+from datetime import date
 
 from ditto_kernel.reference import (
-    CbProfileRow,
-    EtfProfileRow,
+    CBProfileRow,
+    ETFProfileRow,
     FuturesProductRow,
     InstrumentMasterRow,
+    MarketRegion,
+    ReferenceAssetClass,
     TaxonomySectorRow,
 )
+from ditto_platform.foundation.db.workstation import utc_iso_now
 
 from ditto_data.reference._snapshot import (
     coerce_asset_class,
@@ -21,6 +26,7 @@ from ditto_data.reference._snapshot import (
 )
 
 __all__ = [
+    "InstrumentRegistrationSpec",
     "register_instruments_in_conn",
     "upsert_cb_profiles_in_conn",
     "upsert_etf_profiles_in_conn",
@@ -29,74 +35,171 @@ __all__ = [
     "upsert_taxonomy_sectors_in_conn",
 ]
 
-type _NormalizedRegSpec = tuple[
-    str,
-    str,
-    str,
-    str,
-    str,
-    str | None,
-    str,
-    str,
-    str | None,
-    str | None,
-    int,
-]
+
+@dataclass(frozen=True, slots=True)
+class InstrumentRegistrationSpec:
+    """Typed registration input for deterministic ``instrument_id`` allocation."""
+
+    asset_class: ReferenceAssetClass
+    vendor_code: str
+    exchange: str
+    ticker: str | None = None
+    name: str | None = None
+    board: str | None = None
+    market_region: MarketRegion = "CN"
+    currency: str = "CNY"
+    list_date: date | None = None
+    delist_date: date | None = None
+    is_active: bool = True
 
 
-def _now_iso() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+def _clean_required_str(raw: object, field_name: str) -> str:
+    if raw is None:
+        msg = f"{field_name} must be a non-empty string, got None"
+        raise ValueError(msg)
+    cleaned = str(raw).strip()
+    if not cleaned:
+        msg = f"{field_name} must be a non-empty string"
+        raise ValueError(msg)
+    return cleaned
+
+
+def _clean_optional_str(raw: object) -> str | None:
+    if raw is None:
+        return None
+    cleaned = str(raw).strip()
+    return cleaned or None
+
+
+def _coerce_registration_spec(
+    raw: InstrumentRegistrationSpec | Mapping[str, object],
+) -> InstrumentRegistrationSpec:
+    if isinstance(raw, InstrumentRegistrationSpec):
+        vendor_code = _clean_required_str(raw.vendor_code, "vendor_code")
+        exchange = _clean_required_str(raw.exchange, "exchange")
+        ticker = _clean_optional_str(raw.ticker) or vendor_code
+        name = _clean_optional_str(raw.name) or ticker
+        currency = _clean_optional_str(raw.currency) or "CNY"
+        return InstrumentRegistrationSpec(
+            asset_class=coerce_asset_class(raw.asset_class),
+            vendor_code=vendor_code,
+            exchange=exchange,
+            ticker=ticker,
+            name=name,
+            board=_clean_optional_str(raw.board),
+            market_region=coerce_market_region(raw.market_region),
+            currency=currency,
+            list_date=raw.list_date,
+            delist_date=raw.delist_date,
+            is_active=bool(raw.is_active),
+        )
+    vendor_code = _clean_required_str(raw.get("vendor_code"), "vendor_code")
+    exchange = _clean_required_str(raw.get("exchange"), "exchange")
+    ticker = _clean_optional_str(raw.get("ticker")) or vendor_code
+    name = _clean_optional_str(raw.get("name")) or ticker
+    raw_active = raw.get("is_active")
+    is_active = True if raw_active is None else bool(raw_active)
+    raw_region = raw.get("market_region")
+    market_region = coerce_market_region("CN" if raw_region is None else raw_region)
+    currency = _clean_optional_str(raw.get("currency")) or "CNY"
+    return InstrumentRegistrationSpec(
+        asset_class=coerce_asset_class(raw["asset_class"]),
+        vendor_code=vendor_code,
+        exchange=exchange,
+        ticker=ticker,
+        name=name,
+        board=_clean_optional_str(raw.get("board")),
+        market_region=market_region,
+        currency=currency,
+        list_date=parse_optional_date(raw.get("list_date")),
+        delist_date=parse_optional_date(raw.get("delist_date")),
+        is_active=is_active,
+    )
 
 
 def _normalize_registration_specs(
-    specs: Iterable[Mapping[str, object]],
-) -> list[_NormalizedRegSpec]:
-    normalized: list[_NormalizedRegSpec] = []
+    specs: Iterable[InstrumentRegistrationSpec | Mapping[str, object]],
+) -> list[InstrumentRegistrationSpec]:
+    normalized: list[InstrumentRegistrationSpec] = []
     seen_codes: set[str] = set()
-    for spec in specs:
-        asset_class = coerce_asset_class(spec["asset_class"])
-        vendor_code = str(spec["vendor_code"]).strip()
-        if not vendor_code or vendor_code in seen_codes:
+    for raw in specs:
+        item = _coerce_registration_spec(raw)
+        if item.vendor_code in seen_codes:
             continue
-        seen_codes.add(vendor_code)
-        ticker = str(spec.get("ticker") or vendor_code).strip()
-        name = str(spec.get("name") or ticker).strip()
-        exchange = str(spec["exchange"]).strip()
-        raw_board = spec.get("board")
-        board = str(raw_board).strip() if raw_board else None
-        market_region = coerce_market_region(spec.get("market_region", "CN"))
-        currency = str(spec.get("currency") or "CNY").strip()
-        list_d = parse_optional_date(spec.get("list_date"))
-        delist_d = parse_optional_date(spec.get("delist_date"))
-        is_active = 1 if bool(spec.get("is_active", True)) else 0
-        normalized.append(
+        seen_codes.add(item.vendor_code)
+        normalized.append(item)
+    normalized.sort(key=lambda item: (item.asset_class, item.vendor_code))
+    return normalized
+
+
+def _coalesce_etf_profile_items(
+    conn: sqlite3.Connection,
+    etf_rows: list[InstrumentMasterRow],
+) -> list[tuple[int, str, int, float, int]]:
+    if not etf_rows:
+        return []
+    ids_json = json.dumps([row.instrument_id for row in etf_rows])
+    existing: dict[int, tuple[str, int, float, int]] = {
+        int(r["instrument_id"]): (
+            str(r["etf_category"]),
+            int(r["settlement_days"]),
+            float(r["price_limit_rate"]),
+            int(r["nav_lag_days"]),
+        )
+        for r in conn.execute(
+            """
+            SELECT instrument_id, etf_category, settlement_days,
+                   price_limit_rate, nav_lag_days
+            FROM etf_profile
+            WHERE instrument_id IN (SELECT value FROM json_each(?))
+            """,
+            (ids_json,),
+        ).fetchall()
+    }
+    items: list[tuple[int, str, int, float, int]] = []
+    for row in etf_rows:
+        prev = existing.get(row.instrument_id)
+        etf_category = (
+            row.etf_category
+            if row.etf_category is not None
+            else (prev[0] if prev is not None else "other")
+        )
+        settlement_days = (
+            row.settlement_cycle
+            if row.settlement_cycle is not None
+            else (prev[1] if prev is not None else 1)
+        )
+        price_limit_rate = (
+            row.price_limit_rate
+            if row.price_limit_rate is not None
+            else (prev[2] if prev is not None else 0.10)
+        )
+        nav_lag_days = (
+            row.nav_lag_days
+            if row.nav_lag_days is not None
+            else (prev[3] if prev is not None else 0)
+        )
+        items.append(
             (
-                asset_class,
-                vendor_code,
-                ticker,
-                name,
-                exchange,
-                board,
-                market_region,
-                currency,
-                list_d.isoformat() if list_d else None,
-                delist_d.isoformat() if delist_d else None,
-                is_active,
+                row.instrument_id,
+                etf_category,
+                settlement_days,
+                price_limit_rate,
+                nav_lag_days,
             )
         )
-    normalized.sort(key=lambda item: (item[0], item[1]))
-    return normalized
+    return items
 
 
 def upsert_instruments_in_conn(
     conn: sqlite3.Connection,
     rows: Iterable[InstrumentMasterRow],
 ) -> int:
-    """Upsert ``instrument`` rows and sync attached ETF fields to ``etf_profile``."""
+    """Upsert ``instrument`` rows and coalesce ETF fields into ``etf_profile``."""
     row_list = list(rows)
     if not row_list:
         return 0
-    now = _now_iso()
+    now = utc_iso_now()
     inst_items = [
         (
             row.instrument_id,
@@ -115,14 +218,8 @@ def upsert_instruments_in_conn(
         )
         for row in row_list
     ]
-    etf_items = [
-        (
-            row.instrument_id,
-            row.etf_category or "other",
-            row.settlement_cycle if row.settlement_cycle is not None else 1,
-            row.price_limit_rate if row.price_limit_rate is not None else 0.10,
-            row.nav_lag_days if row.nav_lag_days is not None else 0,
-        )
+    etf_rows = [
+        row
         for row in row_list
         if row.asset_class == "etf"
         and (
@@ -156,6 +253,7 @@ def upsert_instruments_in_conn(
             """,
             inst_items,
         )
+        etf_items = _coalesce_etf_profile_items(conn, etf_rows)
         if etf_items:
             conn.executemany(
                 """
@@ -176,13 +274,13 @@ def upsert_instruments_in_conn(
 
 def register_instruments_in_conn(
     conn: sqlite3.Connection,
-    specs: Iterable[Mapping[str, object]],
+    specs: Iterable[InstrumentRegistrationSpec | Mapping[str, object]],
 ) -> dict[str, int]:
     """Deterministically allocate & persist ``instrument_id`` in one IMMEDIATE TX."""
     normalized = _normalize_registration_specs(specs)
     if not normalized:
         return {}
-    now = _now_iso()
+    now = utc_iso_now()
     assigned: dict[str, int] = {}
     prior_iso = conn.isolation_level
     conn.isolation_level = None
@@ -200,39 +298,27 @@ def register_instruments_in_conn(
             ).fetchone()
             next_id = int(max_row["max_id"]) + 1 if max_row is not None else 1
             to_insert: list[tuple[object, ...]] = []
-            for (
-                asset_class,
-                vendor_code,
-                ticker,
-                name,
-                exchange,
-                board,
-                market_region,
-                currency,
-                list_iso,
-                delist_iso,
-                is_active,
-            ) in normalized:
-                existing_id = existing_map.get(vendor_code)
+            for item in normalized:
+                existing_id = existing_map.get(item.vendor_code)
                 if existing_id is not None:
-                    assigned[vendor_code] = existing_id
+                    assigned[item.vendor_code] = existing_id
                     continue
-                assigned[vendor_code] = next_id
-                existing_map[vendor_code] = next_id
+                assigned[item.vendor_code] = next_id
+                existing_map[item.vendor_code] = next_id
                 to_insert.append(
                     (
                         next_id,
-                        vendor_code,
-                        ticker,
-                        name,
-                        asset_class,
-                        exchange,
-                        board,
-                        market_region,
-                        currency,
-                        list_iso,
-                        delist_iso,
-                        is_active,
+                        item.vendor_code,
+                        item.ticker or item.vendor_code,
+                        item.name or item.ticker or item.vendor_code,
+                        item.asset_class,
+                        item.exchange,
+                        item.board,
+                        item.market_region,
+                        item.currency,
+                        item.list_date.isoformat() if item.list_date else None,
+                        item.delist_date.isoformat() if item.delist_date else None,
+                        1 if item.is_active else 0,
                         now,
                     )
                 )
@@ -260,7 +346,7 @@ def register_instruments_in_conn(
 
 def upsert_etf_profiles_in_conn(
     conn: sqlite3.Connection,
-    rows: Iterable[EtfProfileRow],
+    rows: Iterable[ETFProfileRow],
 ) -> int:
     """Upsert orthogonal ETF static profiles into ``etf_profile``."""
     items = [
@@ -297,7 +383,7 @@ def upsert_etf_profiles_in_conn(
 
 def upsert_cb_profiles_in_conn(
     conn: sqlite3.Connection,
-    rows: Iterable[CbProfileRow],
+    rows: Iterable[CBProfileRow],
 ) -> int:
     """Upsert convertible bond static terms into ``cb_profile``."""
     items = [

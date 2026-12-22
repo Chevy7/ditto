@@ -31,8 +31,12 @@ from typing import Any, Final, Literal
 import orjson
 import polars as pl
 from ditto_kernel.exceptions import DataError
+from ditto_platform.foundation.db.sqlite_migrator import run_sqlite_migrations
 
-from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
+from ditto_data.catalog.lake_catalog_store import (
+    LakeCatalogStore,
+    lake_catalog_migrations,
+)
 from ditto_data.ingestion.doctor import DataLakeDoctor
 from ditto_data.lake.contracts import (
     build_parquet_lineage_metadata,
@@ -550,6 +554,11 @@ _CATALOG_SELECT_DISTINCT_SQL: dict[str, str] = {
     "ingestion_run": "SELECT DISTINCT dataset_key FROM ingestion_run",
     "dq_anomaly": "SELECT DISTINCT dataset_key FROM dq_anomaly",
     "historical_drift_log": "SELECT DISTINCT dataset_key FROM historical_drift_log",
+    # Pre-G5A v1 plural table names (read-only detection during --dry-run)
+    "lake_generations": "SELECT DISTINCT dataset_key FROM lake_generations",
+    "dataset_watermarks": "SELECT DISTINCT dataset_key FROM dataset_watermarks",
+    "ingestion_runs": "SELECT DISTINCT dataset_key FROM ingestion_runs",
+    "dq_anomalies": "SELECT DISTINCT dataset_key FROM dq_anomalies",
 }
 
 _CATALOG_HISTORY_UPDATE_SQL: dict[str, str] = {
@@ -1174,6 +1183,9 @@ def _rewrite_catalog_sqlite(
     conn = sqlite3.connect(catalog_db, timeout=30.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
     try:
+        # Ensure pre-G5A v1 lake_catalog.sqlite is migrated to v2 singular tables
+        # before rewriting dataset_key rows (backup already taken in Stage 2).
+        run_sqlite_migrations(conn, lake_catalog_migrations())
         conn.execute("BEGIN IMMEDIATE")
         try:
             latest_gen_by_ds = _update_catalog_history_and_generations(

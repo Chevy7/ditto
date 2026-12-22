@@ -8,8 +8,8 @@ from datetime import date
 from typing import Literal, Protocol, runtime_checkable
 
 __all__ = [
-    "CbProfileRow",
-    "EtfProfileRow",
+    "CBProfileRow",
+    "ETFProfileRow",
     "FuturesProductRow",
     "InstrumentMasterRow",
     "InstrumentSummary",
@@ -78,7 +78,7 @@ class InstrumentSummary:
 
 
 @dataclass(frozen=True, slots=True)
-class EtfProfileRow:
+class ETFProfileRow:
     """Orthogonal ETF static profile row in ``reference.etf_profile``."""
 
     instrument_id: int
@@ -90,7 +90,7 @@ class EtfProfileRow:
 
 
 @dataclass(frozen=True, slots=True)
-class CbProfileRow:
+class CBProfileRow:
     """Convertible bond static terms row in ``reference.cb_profile``."""
 
     instrument_id: int
@@ -250,19 +250,19 @@ class ReferenceReaderPort(Protocol):
         """Map ``instrument_id -> vendor_code`` for a batch of instruments."""
         ...
 
-    def get_etf_profile(self, instrument_id: int) -> EtfProfileRow | None:
+    def get_etf_profile(self, instrument_id: int) -> ETFProfileRow | None:
         """Return O(1) cached ETF static profile by ``instrument_id``."""
         ...
 
-    def list_etf_profiles(self) -> dict[int, EtfProfileRow]:
+    def list_etf_profiles(self) -> dict[int, ETFProfileRow]:
         """Return O(1) cached mapping of all ``etf_profile`` rows."""
         ...
 
-    def get_cb_profile(self, instrument_id: int) -> CbProfileRow | None:
+    def get_cb_profile(self, instrument_id: int) -> CBProfileRow | None:
         """Return O(1) cached convertible bond profile by ``instrument_id``."""
         ...
 
-    def list_cb_profiles(self) -> dict[int, CbProfileRow]:
+    def list_cb_profiles(self) -> dict[int, CBProfileRow]:
         """Return O(1) cached mapping of all ``cb_profile`` rows."""
         ...
 

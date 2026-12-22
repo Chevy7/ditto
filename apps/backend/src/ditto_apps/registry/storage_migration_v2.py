@@ -726,13 +726,22 @@ def _stage_split_ditto_db(
                         for tbl in sorted(source_tables):
                             target_tbl = table_renames.get(tbl, tbl)
                             if tbl in src_tables:
-                                expected_counts[target_tbl] = _count_rows(src_conn, tbl)
+                                src_count = _count_rows(src_conn, tbl)
+                                expected_counts[target_tbl] = src_count
                                 _copy_table_rows_strict(
                                     src_conn,
                                     conn,
                                     tbl,
                                     source_label="state/ditto.sqlite",
                                 )
+                                copied_count = _count_rows(conn, tbl)
+                                if copied_count != src_count:
+                                    msg = (
+                                        f"Copy row-count mismatch for "
+                                        f"{stage_db.name}.{tbl}: "
+                                        f"expected {src_count}, got {copied_count}"
+                                    )
+                                    raise StorageMigrationError(msg)
                             else:
                                 expected_counts[target_tbl] = 0
                 finally:
@@ -744,10 +753,14 @@ def _stage_split_ditto_db(
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         actual_counts = {tbl: _count_rows(conn, tbl) for tbl in sorted(expected_tables)}
         for tbl, expected in expected_counts.items():
-            if actual_counts[tbl] != expected:
+            actual = actual_counts[tbl]
+            # catalog v2 prunes orphan partition_key rows in lake_generation.
+            if tbl == "lake_generation" and actual <= expected:
+                continue
+            if actual != expected:
                 raise StorageMigrationError(
                     f"Row-count mismatch for {stage_db.name}.{tbl}: "
-                    f"expected {expected}, got {actual_counts[tbl]}"
+                    f"expected {expected}, got {actual}"
                 )
     finally:
         conn.close()

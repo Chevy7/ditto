@@ -1046,3 +1046,88 @@ def test_empty_initialized_catalog_is_idempotent_noop(tmp_path: Path) -> None:
 
     with pytest.raises(LakeSchemaMigrationSpaceError, match="Insufficient free disk"):
         dry_run_lake_schema_migration(tmp_path, min_free_bytes=10**18)
+
+
+def test_pre_g5a_v1_catalog_detected_and_migrated_cleanly(tmp_path: Path) -> None:
+    """Pre-G5A v1 lake_catalog.sqlite is detected in dry-run and upgraded on execute."""
+    from ditto_data.catalog.lake_catalog_store import lake_catalog_migrations
+    from ditto_platform.foundation.db.sqlite_migrator import run_sqlite_migrations
+
+    _seed_legacy_lake(tmp_path)
+    catalog_db = tmp_path / "catalog" / "lake_catalog.sqlite"
+    catalog_db.unlink()
+    for sidecar in ("-wal", "-shm"):
+        catalog_db.with_name(f"{catalog_db.name}{sidecar}").unlink(missing_ok=True)
+
+    # Rebuild catalog DB strictly at v1 (plural table names) with legacy keys.
+    conn = sqlite3.connect(catalog_db)
+    try:
+        run_sqlite_migrations(conn, lake_catalog_migrations()[:1])
+        conn.execute(
+            """
+            INSERT INTO lake_generations (
+                dataset_key, partition_key, row_count, checksum_sha256,
+                source, committed_at
+            ) VALUES (
+                'equity_daily', '2026', 2, 'legacy_sha',
+                'tushare', '2026-03-11T00:00:00Z'
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO dataset_watermarks (
+                dataset_key, wave, latest_business_date, row_count,
+                lake_generation_id, status, source, degraded_reason,
+                optional_skip, updated_at
+            ) VALUES (
+                'equity_daily', 'wave1', '2026-03-11', 2, 1,
+                'ready', 'tushare', NULL, 0, '2026-03-11T00:00:00Z'
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO ingestion_runs (
+                run_id, wave, dataset_key, target_date, status, source,
+                rows_fetched, rows_written, duration_ms, error_message,
+                started_at, finished_at
+            ) VALUES (
+                'run-v1', 'wave1', 'equity_daily', '2026-03-11', 'success',
+                'tushare', 2, 2, 10.0, NULL,
+                '2026-03-11T00:00:00Z', '2026-03-11T00:00:01Z'
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO dq_anomalies (
+                dataset_key, trade_date, instrument_id, ts_code,
+                severity, rule_code, reason, disposition, detected_at
+            ) VALUES (
+                'equity_daily', '2026-03-11', 1, '600519.SH',
+                'L3_DEGRADE_WITH_BADGE', 'V1_RULE', 'legacy', 'open',
+                '2026-03-11T00:00:00Z'
+            )
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Dry-run detects v1 catalog legacy keys even without rewriting the DB.
+    dry = dry_run_lake_schema_migration(tmp_path, min_free_bytes=1024)
+    assert dry.status == "DRY_RUN"
+
+    # Full execution upgrades v1 -> v2 catalog and rewrites all dataset keys cleanly.
+    res = execute_lake_schema_migration(tmp_path, min_free_bytes=1024)
+    assert res.status == "MIGRATED"
+    assert res.doctor_ok is True
+
+    store = LakeCatalogStore(tmp_path)
+    assert store.user_version() == 2
+    assert store.get_watermark("eq_bars_daily") is not None
+    assert store.get_watermark("equity_daily") is None
+    anomalies = store.list_dq_anomalies(dataset_key="eq_bars_daily")
+    assert len(anomalies) == 1
+    assert anomalies[0].rule_code == "V1_RULE"
