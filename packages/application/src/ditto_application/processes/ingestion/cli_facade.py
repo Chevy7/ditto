@@ -83,6 +83,7 @@ class LakeCliCredentials:
     fred_api_key: str | None = None
     http_base_url: str | None = None
     fuyao_api_key: str | None = None
+    twelvedata_api_key: str | None = None
     rate_limit_profile: str | None = None
     fetch_lanes: int | None = None
 
@@ -113,15 +114,18 @@ def _build_source_settings(
         not credentials.tushare_token
         and not credentials.fred_api_key
         and not credentials.fuyao_api_key
+        and not credentials.twelvedata_api_key
     ):
         return None
     token = credentials.tushare_token or ""
     fred_key = credentials.fred_api_key or ""
     fuyao_key = credentials.fuyao_api_key or ""
+    twelvedata_key = credentials.twelvedata_api_key or ""
     kwargs: dict[str, object] = {
         "tushare_token": token,
         "fred_api_key": fred_key,
         "fuyao_api_key": fuyao_key,
+        "twelvedata_api_key": twelvedata_key,
     }
     if credentials.http_base_url:
         kwargs["http_base_url"] = credentials.http_base_url

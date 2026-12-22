@@ -621,8 +621,29 @@ class ReferenceStore:
         effective_to: date | None = None,
     ) -> None:
         """Record a half-open ``[effective_from, effective_to)`` ticker alias."""
+        self.upsert_aliases(
+            [(instrument_id, source, alias_code, effective_from, effective_to)]
+        )
+
+    def upsert_aliases(
+        self,
+        rows: Iterable[tuple[int, str, str, date, date | None]],
+    ) -> int:
+        """Batch upsert ``[effective_from, effective_to)`` aliases in one TX."""
+        payload = [
+            (
+                int(instrument_id),
+                str(source),
+                str(alias_code),
+                effective_from.isoformat(),
+                effective_to.isoformat() if effective_to is not None else None,
+            )
+            for instrument_id, source, alias_code, effective_from, effective_to in rows
+        ]
+        if not payload:
+            return 0
         with self._connect() as conn, conn:
-            conn.execute(
+            conn.executemany(
                 """
                 INSERT INTO instrument_alias (
                     instrument_id, source, alias_code, effective_from, effective_to
@@ -631,14 +652,10 @@ class ReferenceStore:
                     instrument_id = excluded.instrument_id,
                     effective_to = excluded.effective_to
                 """,
-                (
-                    instrument_id,
-                    source,
-                    alias_code,
-                    effective_from.isoformat(),
-                    effective_to.isoformat() if effective_to else None,
-                ),
+                payload,
             )
+        self._invalidate_master_cache()
+        return len(payload)
 
     def list_alias_map(self, *, source: str = "tushare") -> dict[str, str]:
         """Return ``{alias_code: canonical_vendor_code}`` for ``source``."""
@@ -664,38 +681,22 @@ class ReferenceStore:
         source: str = "tushare",
     ) -> int | None:
         """Resolve canonical ``vendor_code`` or PIT alias to ``instrument_id``."""
-        with self._connect(readonly=True) as conn:
-            if as_of_date is not None:
-                day_str = as_of_date.isoformat()
-                alias_row = conn.execute(
-                    """
-                    SELECT instrument_id FROM instrument_alias
-                    WHERE source = ? AND alias_code = ?
-                      AND effective_from <= ?
-                      AND (effective_to IS NULL OR effective_to > ?)
-                    ORDER BY effective_from DESC LIMIT 1
-                    """,
-                    (source, code, day_str, day_str),
-                ).fetchone()
-                if alias_row is not None:
-                    return int(alias_row["instrument_id"])
-            direct = conn.execute(
-                "SELECT instrument_id FROM instrument WHERE vendor_code = ?",
-                (code,),
-            ).fetchone()
-            if direct is not None:
-                return int(direct["instrument_id"])
-            if as_of_date is None:
-                alias_row = conn.execute(
-                    """
-                    SELECT instrument_id FROM instrument_alias
-                    WHERE source = ? AND alias_code = ?
-                    ORDER BY effective_from DESC LIMIT 1
-                    """,
-                    (source, code),
-                ).fetchone()
-                if alias_row is not None:
-                    return int(alias_row["instrument_id"])
+        snap = self._get_master_snapshot()
+        if as_of_date is not None:
+            entries = snap.aliases_by_source_code.get((source, code))
+            if entries:
+                for eff_from, eff_to, iid in entries:
+                    if eff_from <= as_of_date and (
+                        eff_to is None or eff_to > as_of_date
+                    ):
+                        return iid
+        direct = snap.vendor_code_to_id.get(code)
+        if direct is not None:
+            return direct
+        if as_of_date is None:
+            entries = snap.aliases_by_source_code.get((source, code))
+            if entries:
+                return entries[0][2]
         return None
 
     def exchange_counts(

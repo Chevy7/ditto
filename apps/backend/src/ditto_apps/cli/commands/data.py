@@ -87,6 +87,10 @@ def _resolve_cli_credentials(
         fred_api_key=resolve_runtime_secret("FRED_API_KEY", "fred", "api_key"),
         http_base_url=os.getenv("TUSHARE_HTTP_BASE_URL") or None,
         fuyao_api_key=resolve_runtime_secret("FUYAO_API_KEY", "fuyao", "api_key"),
+        twelvedata_api_key=(
+            os.getenv("DITTO_DATA_TWELVEDATA_API_KEY")
+            or resolve_runtime_secret("TWELVEDATA_API_KEY", "twelvedata", "api_key")
+        ),
         rate_limit_profile=effective_profile,
         fetch_lanes=_resolve_fetch_lanes(fetch_lanes),
     )

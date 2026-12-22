@@ -1,67 +1,61 @@
-"""Tests for CommodityQueryFacade — Commodity/VIX 映射 + MarketService.list_bars."""
+"""Tests for CommodityQueryFacade backed by ``ReferenceStore`` aliases."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.commodity import CommodityQueryFacade
-from ditto_data.models.source_codes import (
-    COMMODITY_CODE_TO_INSTRUMENT_ID,
-    SINA_FOREIGN_FUTURES,
-    VIX_CODE_TO_INSTRUMENT_ID,
-)
+from ditto_data.reference.cross_market_seed import seed_cross_market_instruments
+from ditto_data.reference.store import ReferenceStore
+
+
+def _seeded_ref(tmp_path: Path) -> tuple[ReferenceStore, dict[str, int]]:
+    store = ReferenceStore(tmp_path)
+    seeded = seed_cross_market_instruments(store)
+    return store, seeded.instrument_ids
 
 
 class TestCommodityQueryFacadeMappings:
-    """CommodityQueryFacade — 代码映射方法."""
+    """CommodityQueryFacade — ReferenceStore 代码与别名映射方法."""
 
-    def test_get_valid_codes_includes_commodity_and_vix(self) -> None:
-        service = MagicMock()
-        facade = CommodityQueryFacade(market_service=service)
+    def test_get_valid_codes_and_ids(self, tmp_path: Path) -> None:
+        ref_store, ids = _seeded_ref(tmp_path)
+        facade = CommodityQueryFacade(
+            market_service=MagicMock(), reference_store=ref_store
+        )
 
         codes = facade.get_valid_codes()
+        all_ids = facade.get_all_instrument_ids()
 
-        assert "COMMOD_WTI" in codes
-        assert "VIX_30D" in codes
-        assert codes == set(COMMODITY_CODE_TO_INSTRUMENT_ID.keys()) | set(
-            VIX_CODE_TO_INSTRUMENT_ID.keys()
-        ) | set(SINA_FOREIGN_FUTURES)
+        assert {"XAUUSD", "XAGUSD", "AU9999", "AUTD", "AGTD"} <= codes
+        assert ids["XAUUSD"] in all_ids
+        assert ids["AU9999"] in all_ids
 
-    def test_get_all_instrument_ids(self) -> None:
-        service = MagicMock()
-        facade = CommodityQueryFacade(market_service=service)
-
-        ids = facade.get_all_instrument_ids()
-
-        expected = (
-            list(COMMODITY_CODE_TO_INSTRUMENT_ID.values())
-            + list(VIX_CODE_TO_INSTRUMENT_ID.values())
-            + [item[0] for item in SINA_FOREIGN_FUTURES.values()]
+    def test_code_to_instrument_id_resolves_spot_futures_and_vix_aliases(
+        self, tmp_path: Path
+    ) -> None:
+        ref_store, ids = _seeded_ref(tmp_path)
+        facade = CommodityQueryFacade(
+            market_service=MagicMock(), reference_store=ref_store
         )
-        assert ids == expected
 
-    def test_code_to_instrument_id_commodity(self) -> None:
-        service = MagicMock()
-        facade = CommodityQueryFacade(market_service=service)
+        assert facade.code_to_instrument_id("XAUUSD") == ids["XAUUSD"]
+        assert facade.code_to_instrument_id("XAU/USD") == ids["XAUUSD"]
+        assert facade.code_to_instrument_id("COMMOD_GOLD") == ids["XAUUSD"]
+        assert facade.code_to_instrument_id("COMMOD_WTI") == ids["CL"]
+        assert facade.code_to_instrument_id("VIX_30D") == ids["VIX"]
 
-        result = facade.code_to_instrument_id("COMMOD_WTI")
-
-        assert result == 5_000_001
-
-    def test_code_to_instrument_id_vix(self) -> None:
-        service = MagicMock()
-        facade = CommodityQueryFacade(market_service=service)
-
-        result = facade.code_to_instrument_id("VIX_30D")
-
-        assert result == 5_100_001
-
-    def test_code_to_instrument_id_raises_app_query_error_for_unknown(self) -> None:
-        service = MagicMock()
-        facade = CommodityQueryFacade(market_service=service)
+    def test_code_to_instrument_id_raises_app_query_error_for_unknown(
+        self, tmp_path: Path
+    ) -> None:
+        ref_store, _ = _seeded_ref(tmp_path)
+        facade = CommodityQueryFacade(
+            market_service=MagicMock(), reference_store=ref_store
+        )
 
         with pytest.raises(AppQueryError, match="UNKNOWN") as exc_info:
             facade.code_to_instrument_id("UNKNOWN")
@@ -71,68 +65,53 @@ class TestCommodityQueryFacadeMappings:
             "code": "UNKNOWN",
         }
 
-    def test_instrument_id_to_code_commodity(self) -> None:
-        service = MagicMock()
-        facade = CommodityQueryFacade(market_service=service)
+    def test_instrument_id_to_code(self, tmp_path: Path) -> None:
+        ref_store, ids = _seeded_ref(tmp_path)
+        facade = CommodityQueryFacade(
+            market_service=MagicMock(), reference_store=ref_store
+        )
 
-        result = facade.instrument_id_to_code(5_000_003)
-
-        assert result == "COMMOD_GOLD"
-
-    def test_instrument_id_to_code_vix(self) -> None:
-        service = MagicMock()
-        facade = CommodityQueryFacade(market_service=service)
-
-        result = facade.instrument_id_to_code(5_100_001)
-
-        assert result == "VIX_30D"
-
-    def test_instrument_id_to_code_returns_none_for_unknown(self) -> None:
-        service = MagicMock()
-        facade = CommodityQueryFacade(market_service=service)
-
-        result = facade.instrument_id_to_code(999_999)
-
-        assert result is None
+        assert facade.instrument_id_to_code(ids["XAUUSD"]) == "XAUUSD"
+        assert facade.instrument_id_to_code(ids["VIX"]) == "VIX"
+        assert facade.instrument_id_to_code(999_999) is None
 
 
 class TestCommodityQueryFacadeListBars:
     """CommodityQueryFacade.list_bars — 委托 MarketService.get_fx_commodity_bars."""
 
-    def test_delegates_with_commodity_asset_class(self) -> None:
+    def test_delegates_with_commodity_asset_class(self, tmp_path: Path) -> None:
+        ref_store, ids = _seeded_ref(tmp_path)
         service = MagicMock(spec=["get_fx_commodity_bars"])
         service.get_fx_commodity_bars.return_value = pl.DataFrame(
-            {"symbol": ["CL"], "trade_date": ["2024-01-02"], "close": [75.0]}
+            {"symbol": ["XAUUSD"], "trade_date": ["2024-01-02"], "close": [2650.0]}
         )
-        facade = CommodityQueryFacade(market_service=service)
-        code = facade.instrument_id_to_code(5_000_001)
-        assert code is not None
+        facade = CommodityQueryFacade(market_service=service, reference_store=ref_store)
 
         result = facade.list_bars(
-            instrument_ids=[5_000_001],
+            instrument_ids=[ids["XAUUSD"]],
             start="2024-01-01",
             end="2024-01-31",
             limit=200,
         )
 
         assert len(result) == 1
+        assert result["instrument_id"][0] == ids["XAUUSD"]
         service.get_fx_commodity_bars.assert_called_once_with(
-            symbols=[code],
+            symbols=["XAUUSD"],
             start="2024-01-01",
             end="2024-01-31",
         )
 
-    def test_delegates_with_none_optional_params(self) -> None:
+    def test_delegates_with_none_optional_params(self, tmp_path: Path) -> None:
+        ref_store, ids = _seeded_ref(tmp_path)
         service = MagicMock(spec=["get_fx_commodity_bars"])
         service.get_fx_commodity_bars.return_value = pl.DataFrame()
-        facade = CommodityQueryFacade(market_service=service)
-        code = facade.instrument_id_to_code(5_000_001)
-        assert code is not None
+        facade = CommodityQueryFacade(market_service=service, reference_store=ref_store)
 
-        facade.list_bars(instrument_ids=[5_000_001])
+        facade.list_bars(instrument_ids=[ids["XAUUSD"]])
 
         service.get_fx_commodity_bars.assert_called_once_with(
-            symbols=[code],
+            symbols=["XAUUSD"],
             start=None,
             end=None,
         )

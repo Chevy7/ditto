@@ -1,9 +1,15 @@
-"""Tushare metal adapter tests."""
+"""Tushare metal adapter tests backed by ``ReferenceStore`` alias resolution."""
 
+from __future__ import annotations
+
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
+from ditto_data.reference.cross_market_seed import seed_cross_market_instruments
+from ditto_data.reference.store import ReferenceStore
+from ditto_data.sources.base import SourceConfigurationError
 from ditto_data.sources.tushare.adapters.metal import MetalTushareAdapter
 
 
@@ -11,11 +17,21 @@ from ditto_data.sources.tushare.adapters.metal import MetalTushareAdapter
 class TestMetalTushareAdapter:
     """Tushare 贵金属适配器测试."""
 
-    def test_fetch_metal_daily_trade_date_utc_contract_dtype(self) -> None:
-        """金属腿 trade_date_utc 为 ms 无时区（COMMODITY_SOURCE_SCHEMA 合同）。
+    def test_requires_reference_store_fail_closed(self) -> None:
+        adapter = MetalTushareAdapter(_client=MagicMock())
+        with pytest.raises(SourceConfigurationError, match="reference_store"):
+            adapter.fetch_metal_daily(
+                codes=["XAUUSD"],
+                start_date="2024-01-15",
+                end_date="2024-01-15",
+            )
 
-        μs-UTC 会让三腿合流 concat 崩溃（#629 回补实测）。
-        """
+    def test_fetch_metal_daily_trade_date_utc_contract_dtype(
+        self, tmp_path: Path
+    ) -> None:
+        """金属腿 trade_date_utc 为 ms 无时区且 instrument_id 来自 ReferenceStore."""
+        ref_store = ReferenceStore(tmp_path)
+        seeded = seed_cross_market_instruments(ref_store)
         mock_client = MagicMock()
         mock_client.query.return_value = pl.DataFrame(
             {
@@ -28,7 +44,7 @@ class TestMetalTushareAdapter:
             }
         )
 
-        adapter = MetalTushareAdapter(_client=mock_client)
+        adapter = MetalTushareAdapter(_client=mock_client, reference_store=ref_store)
         df = adapter.fetch_metal_daily(
             codes=["XAUUSD"],
             start_date="2024-01-15",
@@ -36,4 +52,5 @@ class TestMetalTushareAdapter:
         )
 
         assert df.height == 1
+        assert df["instrument_id"][0] == seeded.instrument_ids["XAUUSD"]
         assert df.schema["trade_date_utc"] == pl.Datetime("ms")

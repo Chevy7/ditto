@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 
 import polars as pl
+from ditto_kernel.reference import ReferenceReaderPort
 
 from ditto_data.sources.fred.adapters.commodity import CommodityFredAdapter
 from ditto_data.sources.fred.adapters.macro import MacroFredAdapter
@@ -55,17 +56,25 @@ class FredSource:
 
     """
 
-    def __init__(self, api_key: str | None = None) -> None:
+    def __init__(
+        self,
+        api_key: str | None = None,
+        *,
+        reference_store: ReferenceReaderPort | None = None,
+    ) -> None:
         """
         Initialize FRED source.
 
         Args:
             api_key: FRED API key（可选，优先使用环境变量）。
+            reference_store: 可选主档只读端口（用于商品/VIX 别名解析）。
 
         """
         self._api_key = api_key
         self._macro = MacroFredAdapter(api_key=api_key)
-        self._commodity = CommodityFredAdapter(api_key=api_key)
+        self._commodity = CommodityFredAdapter(
+            api_key=api_key, reference_store=reference_store
+        )
 
     # Macro 相关方法 - 委托给 MacroFredAdapter
     def fetch_macro_indicators(

@@ -126,7 +126,7 @@ def test_market_context_source_excludes_future_rows_and_computes_core_facts(
 
 @pytest.mark.unit
 @pytest.mark.pit
-def test_market_context_global_index_and_fred_are_display_only(
+def test_market_context_global_index_feeds_pit_safe_return_without_future_leak(
     tmp_path: Path,
 ) -> None:
     fx = build_lake_fixture(tmp_path)
@@ -181,17 +181,17 @@ def test_market_context_global_index_and_fred_are_display_only(
     )
 
     # At POST_CLOSE(2026-08-31): US rows from 2026-08-28 are visible (next CN
-    # trading day is 2026-08-31), while US 2026-08-31 is NOT yet visible until
-    # PRE_OPEN(2026-09-01).
+    # trading day is 2026-08-31), while US 2026-08-31 (0.80 sentinel) is NOT
+    # yet visible until PRE_OPEN(2026-09-01).
     facts = PublishedMarketContextSource(fx.lake_market).load(
         _pit_context(datetime(2026, 8, 31, 8, 0, tzinfo=UTC))
     )
 
-    # Global indices and US FRED never enter MarketRegimeInput decision fields.
-    assert facts.regime_input.global_return_1d is None
+    # PIT-visible global benchmark return feeds global_return_1d with zero leak.
+    assert facts.regime_input.global_return_1d == pytest.approx(0.012)
+    assert "global_return_1d" not in facts.regime_input.declared_missing_inputs
     assert facts.regime_input.benchmark_return_20d is None
     assert facts.regime_input.macro_trend_score is None
-    assert "global_return_1d" in facts.regime_input.declared_missing_inputs
 
     by_name = {m.name: m for m in facts.metrics}
     assert by_name["global_index_spx_close"].value == pytest.approx(5500.0)

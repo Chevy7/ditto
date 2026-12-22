@@ -337,7 +337,13 @@ def open_seeded_contract_env(root: Path) -> Iterator[SeededContractEnv]:
     }
     for key, value in env_values.items():
         monkeypatch.setenv(key, value)
-    for secret_key in ("TUSHARE_TOKEN", "FRED_API_KEY", "FUYAO_API_KEY"):
+    for secret_key in (
+        "TUSHARE_TOKEN",
+        "FRED_API_KEY",
+        "FUYAO_API_KEY",
+        "DITTO_DATA_TWELVEDATA_API_KEY",
+        "TWELVEDATA_API_KEY",
+    ):
         monkeypatch.delenv(secret_key, raising=False)
 
     try:

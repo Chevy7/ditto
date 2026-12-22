@@ -436,7 +436,12 @@ class ConfigProvider(Provider):
         data_source_values = load_env_file(config_loader, "data_source")
         if endpoint := os.getenv("TUSHARE_HTTP_BASE_URL"):
             data_source_values["http_base_url"] = endpoint
-        for secret_key in ("tushare_token", "fred_api_key", "fuyao_api_key"):
+        for secret_key in (
+            "tushare_token",
+            "fred_api_key",
+            "fuyao_api_key",
+            "twelvedata_api_key",
+        ):
             if data_source_values.get(secret_key) is None:
                 data_source_values.pop(secret_key, None)
 
@@ -465,6 +470,15 @@ class ConfigProvider(Provider):
         )
         if fuyao_api_key:
             data_source_values["fuyao_api_key"] = fuyao_api_key
+
+        # Twelve Data Free REST API Key（可选；未配置时自动降级至 Tushare + Yahoo）
+        twelvedata_api_key: str | None = (
+            os.getenv("DITTO_DATA_TWELVEDATA_API_KEY")
+            or os.getenv("TWELVEDATA_API_KEY")
+            or _load_keyring_secret("twelvedata", "api_key")
+        )
+        if twelvedata_api_key:
+            data_source_values["twelvedata_api_key"] = twelvedata_api_key
 
         return DataSourceSettings.model_validate(data_source_values)
 

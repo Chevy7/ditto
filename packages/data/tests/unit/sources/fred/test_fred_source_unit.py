@@ -21,7 +21,9 @@ class TestFredSourceInit:
         ):
             FredSource(api_key="test_key")
             mock_macro.assert_called_once_with(api_key="test_key")
-            mock_commodity.assert_called_once_with(api_key="test_key")
+            mock_commodity.assert_called_once_with(
+                api_key="test_key", reference_store=None
+            )
 
 
 class TestFredSourceMacroMethods:

@@ -21,17 +21,13 @@ from ditto_data.sources.tushare.adapters.capital_market import (
     CapitalMarketTushareAdapter,
 )
 from ditto_data.sources.tushare.adapters.etf import ETFTushareAdapter
-from ditto_data.sources.tushare.adapters.fx import (
-    FX_CODE_TO_INSTRUMENT_ID,
-    FxTushareAdapter,
-)
+from ditto_data.sources.tushare.adapters.fx import FxTushareAdapter
 from ditto_data.sources.tushare.adapters.industry import IndustryTushareAdapter
 from ditto_data.sources.tushare.adapters.macro import MacroTushareAdapter
 from ditto_data.sources.tushare.adapters.stock import StockTushareAdapter
 
 __all__ = [
     "CN_BOND_YIELD_INDICATORS",
-    "FX_CODE_TO_INSTRUMENT_ID",
     "BaseTushareAdapter",
     "BondYieldTushareAdapter",
     "CalendarTushareAdapter",

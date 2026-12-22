@@ -25,6 +25,7 @@ from ditto_features.services import (
     DerivedQueryService,
 )
 from ditto_features.technical_analysis.service import TechnicalAnalysisService
+from ditto_kernel.reference import ReferenceReaderPort
 
 from ditto_application.contracts.dataset_inputs import verify_lake_input_version
 from ditto_application.contracts.research_workspace import ResearchMathPort
@@ -337,17 +338,23 @@ class AppMarketQueryProvider(Provider):
     def fx_query_facade(
         self,
         market_service: MarketService,
+        reference_store: ReferenceReaderPort,
     ) -> FXQueryFacade:
-        """外汇查询 facade — 隐藏 FX 代码映射和资产类别."""
-        return FXQueryFacade(market_service=market_service)
+        """外汇查询 facade — 经 ReferenceReaderPort 解析 FX 代码与别名."""
+        return FXQueryFacade(
+            market_service=market_service, reference_store=reference_store
+        )
 
     @provide
     def commodity_query_facade(
         self,
         market_service: MarketService,
+        reference_store: ReferenceReaderPort,
     ) -> CommodityQueryFacade:
-        """商品查询 facade — 隐藏 Commodity/VIX 映射和资产类别."""
-        return CommodityQueryFacade(market_service=market_service)
+        """商品查询 facade — 经 ReferenceReaderPort 解析商品/贵金属代码与别名."""
+        return CommodityQueryFacade(
+            market_service=market_service, reference_store=reference_store
+        )
 
     @provide
     def universe_query_facade(

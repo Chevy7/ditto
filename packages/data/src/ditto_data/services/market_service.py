@@ -14,6 +14,7 @@ from datetime import date
 
 import polars as pl
 from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.reference import ReferenceReaderPort
 
 from ditto_data.catalog.lake_catalog_store import LakeCatalogStore
 from ditto_data.lake.query_service import LakeQueryService
@@ -42,6 +43,11 @@ class MarketService:
     ) -> None:
         self._lake = lake_query
         self._store = catalog_store
+
+    @property
+    def reference_store(self) -> ReferenceReaderPort | None:
+        """Return underlying read-only reference master port."""
+        return self._lake.reference_store
 
     def _resolve_clock(
         self,

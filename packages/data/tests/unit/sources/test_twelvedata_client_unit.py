@@ -1,0 +1,231 @@
+"""Unit tests for TwelveDataClient (G8A)."""
+
+from __future__ import annotations
+
+import logging
+from datetime import date
+
+import httpx
+import polars as pl
+import pytest
+from ditto_data.sources.base import SourceAuthenticationError, SourceFetchError
+from ditto_data.sources.twelvedata import (
+    DEFAULT_DAILY_CREDIT_LIMIT,
+    DEFAULT_MIN_REQUEST_INTERVAL_SECONDS,
+    TWELVEDATA_BASE_URL,
+    TwelveDataClient,
+)
+
+
+@pytest.mark.unit
+class TestTwelveDataClient:
+    """TwelveDataClient quota guard, graceful degradation, and 100% key redaction."""
+
+    def test_defaults_protect_free_tier_limits(self) -> None:
+        assert pytest.approx(10.0) == DEFAULT_MIN_REQUEST_INTERVAL_SECONDS
+        assert DEFAULT_DAILY_CREDIT_LIMIT == 700
+
+    def test_unconfigured_key_skips_gracefully_with_zero_http_calls(
+        self, respx_mock
+    ) -> None:
+        route = respx_mock.get(f"{TWELVEDATA_BASE_URL}/time_series").mock(
+            return_value=httpx.Response(200, json={"values": []})
+        )
+        with TwelveDataClient(api_key="", min_request_interval=0.0) as client:
+            assert client.is_configured is False
+            result = client.fetch_daily_bars(
+                "USD/CNH",
+                start_date=date(2026, 1, 1),
+                end_date=date(2026, 1, 5),
+            )
+
+        assert route.call_count == 0
+        assert result.frame.is_empty()
+        assert result.degraded_reason == "twelvedata_api_key_unconfigured"
+        assert result.credits_consumed == 0
+
+    def test_fetch_daily_bars_parses_ascending_ohlc_and_uses_auth_header(
+        self, respx_mock
+    ) -> None:
+        secret = "td-live-secret-999"
+        route = respx_mock.get(f"{TWELVEDATA_BASE_URL}/time_series").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "meta": {"symbol": "USD/CNH", "interval": "1day"},
+                    "values": [
+                        {
+                            "datetime": "2026-01-05",
+                            "open": "7.2100",
+                            "high": "7.2300",
+                            "low": "7.2000",
+                            "close": "7.2250",
+                        },
+                        {
+                            "datetime": "2026-01-02",
+                            "open": "7.1900",
+                            "high": "7.2150",
+                            "low": "7.1850",
+                            "close": "7.2100",
+                        },
+                    ],
+                    "status": "ok",
+                },
+            )
+        )
+
+        with TwelveDataClient(api_key=secret, min_request_interval=0.0) as client:
+            assert client.is_configured is True
+            result = client.fetch_daily_bars(
+                "USD/CNH",
+                start_date=date(2026, 1, 1),
+                end_date=date(2026, 1, 5),
+            )
+            assert client.daily_credits_used == 1
+            assert client.daily_credits_remaining == DEFAULT_DAILY_CREDIT_LIMIT - 1
+
+        assert route.call_count == 1
+        req = route.calls[0].request
+        assert req.headers.get("authorization") == f"apikey {secret}"
+        assert "apikey" not in str(req.url)
+        assert result.degraded_reason is None
+        assert result.credits_consumed == 1
+        assert result.frame.height == 2
+        assert result.frame.schema["trade_date"] == pl.Date
+        assert result.frame["trade_date"].to_list() == [
+            date(2026, 1, 2),
+            date(2026, 1, 5),
+        ]
+        assert result.frame["close"].to_list() == [7.21, 7.225]
+
+    def test_daily_hard_quota_triggers_deterministic_degrade_and_resets_next_day(
+        self, respx_mock
+    ) -> None:
+        current_day = [date(2026, 1, 5)]
+        route = respx_mock.get(f"{TWELVEDATA_BASE_URL}/time_series").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "status": "ok",
+                    "values": [
+                        {
+                            "datetime": "2026-01-05",
+                            "open": "2650.0",
+                            "high": "2670.0",
+                            "low": "2640.0",
+                            "close": "2660.0",
+                        }
+                    ],
+                },
+            )
+        )
+
+        with TwelveDataClient(
+            api_key="td-quota-key",
+            min_request_interval=0.0,
+            daily_credit_limit=2,
+            today_fn=lambda: current_day[0],
+        ) as client:
+            r1 = client.fetch_daily_bars(
+                "XAU/USD", start_date=date(2026, 1, 1), end_date=date(2026, 1, 5)
+            )
+            r2 = client.fetch_daily_bars(
+                "XAG/USD", start_date=date(2026, 1, 1), end_date=date(2026, 1, 5)
+            )
+            r3 = client.fetch_daily_bars(
+                "USD/CNH", start_date=date(2026, 1, 1), end_date=date(2026, 1, 5)
+            )
+            assert r1.degraded_reason is None
+            assert r2.degraded_reason is None
+            assert r3.frame.is_empty()
+            assert r3.degraded_reason == "twelvedata_daily_quota_exhausted"
+            assert route.call_count == 2
+
+            # Next UTC calendar day resets local credit counter.
+            current_day[0] = date(2026, 1, 6)
+            r4 = client.fetch_daily_bars(
+                "USD/CNH", start_date=date(2026, 1, 1), end_date=date(2026, 1, 6)
+            )
+            assert r4.degraded_reason is None
+            assert route.call_count == 3
+
+    def test_http_429_and_json_429_degrade_gracefully_without_crashing(
+        self, respx_mock
+    ) -> None:
+        respx_mock.get(f"{TWELVEDATA_BASE_URL}/time_series").mock(
+            side_effect=[
+                httpx.Response(429),
+                httpx.Response(
+                    200,
+                    json={
+                        "code": 429,
+                        "message": "You have run out of API credits for the day.",
+                        "status": "error",
+                    },
+                ),
+            ]
+        )
+        with TwelveDataClient(api_key="td-key", min_request_interval=0.0) as client:
+            r1 = client.fetch_daily_bars(
+                "USD/CNH", start_date=date(2026, 1, 1), end_date=date(2026, 1, 5)
+            )
+            r2 = client.fetch_daily_bars(
+                "USD/CNY", start_date=date(2026, 1, 1), end_date=date(2026, 1, 5)
+            )
+        assert r1.frame.is_empty()
+        assert r1.degraded_reason == "twelvedata_rate_limited"
+        assert r2.frame.is_empty()
+        assert r2.degraded_reason == "twelvedata_daily_quota_exhausted"
+
+    def test_api_key_redacted_in_exceptions_and_httpx_logs(
+        self, respx_mock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        secret = "SUPER_SECRET_TD_KEY_XYZ123"
+        respx_mock.get(f"{TWELVEDATA_BASE_URL}/time_series").mock(
+            side_effect=[
+                httpx.ConnectError(
+                    f"failed calling https://api.twelvedata.com/time_series?apikey={secret}"
+                ),
+                httpx.Response(
+                    401,
+                    json={
+                        "code": 401,
+                        "message": f"Invalid apikey {secret} provided",
+                        "status": "error",
+                    },
+                ),
+            ]
+        )
+
+        with (
+            caplog.at_level(logging.DEBUG, logger="httpx"),
+            TwelveDataClient(api_key=secret, min_request_interval=0.0) as client,
+        ):
+            with pytest.raises(SourceFetchError) as fetch_exc:
+                client.fetch_daily_bars(
+                    "USD/CNH",
+                    start_date=date(2026, 1, 1),
+                    end_date=date(2026, 1, 2),
+                )
+            assert secret not in str(fetch_exc.value)
+            assert secret not in repr(fetch_exc.value.details)
+            assert "<redacted>" in str(fetch_exc.value.details.get("original_error"))
+
+            with pytest.raises(SourceAuthenticationError) as auth_exc:
+                client.fetch_daily_bars(
+                    "USD/CNH",
+                    start_date=date(2026, 1, 1),
+                    end_date=date(2026, 1, 2),
+                )
+            assert secret not in str(auth_exc.value)
+            assert secret not in repr(auth_exc.value.details)
+
+            # Also verify httpx logger filter scrubs raw apikey query param.
+            httpx_logger = logging.getLogger("httpx")
+            httpx_logger.info(
+                "HTTP Request: GET https://api.twelvedata.com/time_series?apikey=%s",
+                secret,
+            )
+
+        assert secret not in caplog.text
+        assert "<redacted>" in caplog.text or "%3Credacted%3E" in caplog.text

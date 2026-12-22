@@ -23,6 +23,7 @@ __all__ = ["PublishedMarketContextSource"]
 
 _CN_INDEX_MARKETS = frozenset({"CN", "SSE", "SZSE", "BSE", "CSI", "SW"})
 _BENCHMARK_PREFERENCE = ("000300.SH", "000001.SH", "000985.CSI")
+_GLOBAL_BENCHMARK_PREFERENCE = ("SPX", "NDX", "DJI", "IXIC", "HSI")
 _SMALL_CAP_PREFERENCE = ("000852.SH", "000905.SH", "399006.SZ")
 _LARGE_CAP_PREFERENCE = ("000300.SH", "000016.SH")
 _RETURN_WINDOW_OBSERVATIONS = 21
@@ -97,7 +98,7 @@ def _return_and_volatility(
 
 
 def _cn_macro_trend(frame: pl.DataFrame) -> float | None:
-    """Compute domestic CN macro trend score (strictly excluding FRED per #432/#451)."""
+    """Compute domestic CN macro trend score (filtering out US FRED indicator codes)."""
     if frame.is_empty() or not {"indicator_code", "obs_date", "value"}.issubset(
         frame.columns
     ):
@@ -122,11 +123,37 @@ def _cn_macro_trend(frame: pl.DataFrame) -> float | None:
     return sum(trend_values) / len(trend_values) if trend_values else None
 
 
+def _global_return_1d(frame: pl.DataFrame) -> float | None:
+    """Compute PIT-visible 1d global benchmark return from ``idx_global_bar_daily``."""
+    if frame.is_empty() or not {"index_code", "trade_date", "close"}.issubset(
+        frame.columns
+    ):
+        return None
+    available = set(frame["index_code"].drop_nulls().unique().to_list())
+    chosen = next(
+        (code for code in _GLOBAL_BENCHMARK_PREFERENCE if code in available), None
+    )
+    if chosen is None:
+        return None
+    latest = frame.filter(pl.col("index_code") == chosen).sort("trade_date").tail(1)
+    if latest.is_empty():
+        return None
+    row = latest.to_dicts()[0]
+    pct = row.get("change_rate")
+    if pct is not None:
+        return float(pct)
+    close = row.get("close")
+    pre_close = row.get("pre_close")
+    if close is not None and pre_close is not None and float(pre_close) > 0.0:
+        return float(close) / float(pre_close) - 1.0
+    return None
+
+
 def _global_index_display_metrics(
     frame: pl.DataFrame,
     evidence_ref: str,
 ) -> tuple[MarketContextMetric, ...]:
-    """Display-only global index observations (never fed into MarketRegimeInput)."""
+    """Summarize PIT-visible global index observations as context metrics."""
     if frame.is_empty() or not {"index_code", "trade_date", "close"}.issubset(
         frame.columns
     ):
@@ -165,7 +192,7 @@ def _fred_display_metrics(
     frame: pl.DataFrame,
     evidence_ref: str,
 ) -> tuple[MarketContextMetric, ...]:
-    """Display-only US FRED observations (never fed into MarketRegimeInput)."""
+    """Summarize PIT-visible US FRED observations as context metrics."""
     if frame.is_empty() or not {"series_id", "obs_date", "value"}.issubset(
         frame.columns
     ):
@@ -324,6 +351,7 @@ class PublishedMarketContextSource:
 
         macro_trend = _cn_macro_trend(cn_macro_df)
         macro_surprise: float | None = None
+        global_return_1d = _global_return_1d(global_index_df)
         metrics.extend(_global_index_display_metrics(global_index_df, global_index_ref))
         metrics.extend(_fred_display_metrics(fred_df, fred_ref))
 
@@ -335,7 +363,7 @@ class PublishedMarketContextSource:
             "small_cap_return_20d": small_cap,
             "large_cap_return_20d": large_cap,
             "realized_volatility_20d": volatility,
-            "global_return_1d": None,
+            "global_return_1d": global_return_1d,
             "macro_surprise_score": macro_surprise,
             "macro_trend_score": macro_trend,
         }
@@ -354,7 +382,7 @@ class PublishedMarketContextSource:
                 small_cap_return_20d=small_cap,
                 large_cap_return_20d=large_cap,
                 realized_volatility_20d=volatility,
-                global_return_1d=None,
+                global_return_1d=global_return_1d,
                 macro_surprise_score=macro_surprise,
                 macro_trend_score=macro_trend,
                 declared_missing_inputs=missing,

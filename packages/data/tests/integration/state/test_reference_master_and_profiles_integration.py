@@ -570,7 +570,7 @@ def test_register_instruments_fails_closed_on_null_or_blank_fields(
 def test_load_master_snapshot_reads_within_single_transaction(
     tmp_path: Path,
 ) -> None:
-    """load_master_snapshot executes all 5 table reads inside one read transaction."""
+    """load_master_snapshot executes all 6 table reads inside one read transaction."""
     store = ReferenceStore(tmp_path)
     store.upsert_instruments(
         [
@@ -602,7 +602,7 @@ def test_load_master_snapshot_reads_within_single_transaction(
         assert conn.in_transaction is False
         assert 200001 in snap.instruments
         assert 200001 in snap.etf_profiles
-    assert len(seen_tx_states) == 5
+    assert len(seen_tx_states) == 6
     assert all(seen_tx_states)
 
 

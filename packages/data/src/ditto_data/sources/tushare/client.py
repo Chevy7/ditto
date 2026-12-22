@@ -23,10 +23,10 @@ from ditto_data.sources.base import (
     SourceConfigurationError,
     SourceFetchError,
 )
+from ditto_data.sources.circuit_breaker import CircuitBreaker
 from ditto_data.sources.http_evidence import observe_provider_request
 from ditto_data.sources.tushare.utils.aimd_limiter import (
     AIMDCongestionController,
-    CircuitBreaker,
     CriticalityTier,
     compute_retry_wait,
     current_tushare_criticality_tier,
