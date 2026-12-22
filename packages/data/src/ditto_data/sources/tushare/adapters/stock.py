@@ -6,7 +6,7 @@ from datetime import date
 from typing import Literal
 
 import polars as pl
-from ditto_platform.foundation import Metrics, logger, traced
+from ditto_platform.foundation import logger
 
 from ditto_data.sources.base import SourceFetchError
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
@@ -50,7 +50,6 @@ class StockTushareAdapter(BaseTushareAdapter):
 
     """
 
-    @traced("source.tushare.fetch_stock_basic")
     def fetch_stock_basic(self, source_ticker: str | None = None) -> pl.DataFrame:
         """
         获取股票基本信息.
@@ -160,7 +159,6 @@ class StockTushareAdapter(BaseTushareAdapter):
             }
         )
 
-    @traced("source.tushare.fetch_stock_daily")
     def fetch_stock_daily(
         self,
         trade_date: str | None = None,
@@ -274,7 +272,6 @@ class StockTushareAdapter(BaseTushareAdapter):
                 "stock_daily",
             )
 
-    @traced("source.tushare.fetch_adj_factor")
     def fetch_adj_factor(self, trade_date: str) -> pl.DataFrame:
         """
         获取股票复权因子.
@@ -316,7 +313,6 @@ class StockTushareAdapter(BaseTushareAdapter):
                 response, "adj_factor", ADJ_FACTOR_MAPPING
             )
 
-    @traced("source.tushare.fetch_adj_factor_by_ticker")
     def fetch_adj_factor_by_ticker(
         self,
         ts_code: str,
@@ -372,7 +368,6 @@ class StockTushareAdapter(BaseTushareAdapter):
                 response, "adj_factor", ADJ_FACTOR_MAPPING
             )
 
-    @traced("source.tushare.fetch_stock_limit")
     def fetch_stock_limit(self, trade_date: str) -> pl.DataFrame:
         """
         获取股票涨跌停价格 (B.3).
@@ -414,7 +409,6 @@ class StockTushareAdapter(BaseTushareAdapter):
                 response, dataset, STOCK_LIMIT_MAPPING
             )
 
-    @traced("source.tushare.fetch_limit_list")
     def fetch_limit_list(
         self,
         ts_code: str | None = None,
@@ -481,13 +475,8 @@ class StockTushareAdapter(BaseTushareAdapter):
             result = TushareDataTransformer.transform(
                 response, "limit_list", LIMIT_LIST_MAPPING
             )
-            Metrics.data_records.add(
-                len(result),
-                {"source": "tushare", "dataset": "limit_list", "status": "success"},
-            )
             return result
 
-    @traced("source.tushare.fetch_stock_status")
     def fetch_stock_status(self, trade_date: str) -> pl.DataFrame:
         """
         获取股票状态信息 (B.3).
@@ -585,14 +574,9 @@ class StockTushareAdapter(BaseTushareAdapter):
                 event="tushare_stock_status_fetch_complete",
                 row_count=row_count,
             )
-            Metrics.data_records.add(
-                row_count,
-                {"source": "tushare", "dataset": "stock_status", "status": "success"},
-            )
 
             return result
 
-    @traced("source.tushare.fetch_st_history")
     def fetch_st_history(
         self,
         ts_code: str | None = None,
@@ -697,14 +681,9 @@ class StockTushareAdapter(BaseTushareAdapter):
                 event="tushare_st_history_fetch_complete",
                 row_count=row_count,
             )
-            Metrics.data_records.add(
-                row_count,
-                {"source": "tushare", "dataset": "st_history", "status": "success"},
-            )
 
             return result
 
-    @traced("source.tushare.fetch_name_history")
     def fetch_name_history(
         self,
         ts_code: str | None = None,
@@ -858,10 +837,6 @@ class StockTushareAdapter(BaseTushareAdapter):
             event="tushare_namechange_fetch_complete",
             row_count=row_count,
         )
-        Metrics.data_records.add(
-            row_count,
-            {"source": "tushare", "dataset": "namechange", "status": "success"},
-        )
 
         return result
 
@@ -1003,7 +978,6 @@ class StockTushareAdapter(BaseTushareAdapter):
             .with_columns(pl.lit("L").alias("list_status"))
         )
 
-    @traced("source.tushare.fetch_bse_code_mapping")
     def fetch_bse_code_mapping(self) -> pl.DataFrame:
         """
         获取北交所新旧代码对照表 (#592).

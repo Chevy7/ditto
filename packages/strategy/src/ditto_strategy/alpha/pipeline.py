@@ -40,7 +40,6 @@ from dataclasses import dataclass, field
 from typing import cast
 
 import polars as pl
-from ditto_kernel import traced
 from ditto_kernel.identity import InstrumentId as _InstrumentId
 
 from ditto_strategy.alpha.context import StrategyContext
@@ -179,7 +178,6 @@ class StrategyPipeline:
         """Return the immutable stage sequence executed by this pipeline."""
         return self._stages
 
-    @traced("engine.alpha.pipeline.process")
     def run(
         self,
         context: StrategyContext,

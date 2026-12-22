@@ -9,7 +9,6 @@ from hashlib import sha256
 import cachebox
 import orjson
 import polars as pl
-from ditto_kernel.tracing import traced
 
 from ditto_features.derived_types import DerivedSpec
 from ditto_features.errors import FactorValidationError
@@ -188,7 +187,6 @@ class ExpressionCompiler:
             force_recompile=force_recompile,
         )
 
-    @traced("analytics.expression.compile")
     def compile(
         self,
         spec: DerivedSpec,

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import polars as pl
-from ditto_platform.foundation import traced
 
 from ditto_data.config import DataSourceSettings
 
@@ -58,7 +57,6 @@ class FxTushareAdapter:
             settings = DataSourceSettings()
             self._client = TushareClient(settings=settings, token=token)
 
-    @traced("source.tushare.fetch_fx_daily")
     def fetch_fx_daily(
         self,
         ts_codes: list[str],

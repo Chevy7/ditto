@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import polars as pl
-from ditto_platform.foundation import Metrics, logger
+from ditto_platform.foundation import logger
 
 from ditto_data.sources.tushare.processors.column_mapping import ColumnMapping
 from ditto_data.sources.tushare.processors.mappings import DAILY_OHLCV_MAPPING
@@ -53,10 +53,6 @@ class TushareDataTransformer:
             f"Tushare {dataset_name} fetched",
             event=f"tushare_{dataset_name}_fetch_complete",
             row_count=len(result),
-        )
-        Metrics.data_records.add(
-            len(result),
-            {"source": "tushare", "dataset": dataset_name, "status": "success"},
         )
 
         return result
@@ -179,10 +175,6 @@ class TushareDataTransformer:
             f"Tushare {dataset_name} fetched",
             event=f"tushare_{dataset_name}_fetch_complete",
             row_count=len(result),
-        )
-        Metrics.data_records.add(
-            len(result),
-            {"source": "tushare", "dataset": dataset_name, "status": "success"},
         )
 
         return result

@@ -1,4 +1,4 @@
-"""HTTP request observability contract tests."""
+"""HTTP request observability contract tests (single-stack wide-event logging)."""
 
 from __future__ import annotations
 
@@ -15,19 +15,16 @@ from ditto_apps.middleware import (
 )
 from ditto_platform.foundation import (
     Environment,
-    Metrics,
     ObservabilityConfig,
-    get_recorded_spans,
     init,
     logger,
     reset_for_testing,
 )
 from fastapi import FastAPI
-from opentelemetry.trace.status import StatusCode
 
 
 def _make_test_app() -> FastAPI:
-    """Create a synthetic FastAPI app with native OTel disabled like main.py."""
+    """Create a synthetic FastAPI app with native telemetry disabled like main.py."""
     return FastAPI(
         telemetry={
             "tracing": False,
@@ -39,8 +36,8 @@ def _make_test_app() -> FastAPI:
 
 
 @pytest.fixture(autouse=True)
-def _recording_observability() -> Generator[None]:
-    """Give each middleware test isolated, recording OTel providers."""
+def _isolated_observability() -> Generator[None]:
+    """Give each middleware test isolated logging observability state."""
     reset_for_testing()
     init(
         ObservabilityConfig(
@@ -48,9 +45,6 @@ def _recording_observability() -> Generator[None]:
             pytest_running=True,
             assertions_enabled=True,
             verbose_logging=False,
-            tracing_enabled=True,
-            tracing_sample_rate=1.0,
-            metrics_enabled=True,
         ),
         force=True,
     )
@@ -60,65 +54,50 @@ def _recording_observability() -> Generator[None]:
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_real_app_correlates_request_span_metrics_and_response(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The composed app must expose one bounded observability record per request."""
-    counter_records: list[tuple[int | float, dict[str, object]]] = []
-    duration_records: list[tuple[int | float, dict[str, object]]] = []
-    monkeypatch.setattr(
-        Metrics.api_requests,
-        "add",
-        lambda amount, attributes=None: counter_records.append(
-            (amount, attributes or {})
+async def test_real_app_correlates_request_wide_event_and_response() -> None:
+    """The composed app emits one bounded wide-event log & matching correlation IDs."""
+    records: list[tuple[str, dict[str, object]]] = []
+    sink_id = logger.add(
+        lambda msg: records.append(
+            (msg.record["level"].name, dict(msg.record["extra"]))
         ),
-    )
-    monkeypatch.setattr(
-        Metrics.api_duration,
-        "record",
-        lambda amount, attributes=None: duration_records.append(
-            (amount, attributes or {})
-        ),
+        level="DEBUG",
     )
     inbound_request_id = "123e4567-e89b-42d3-a456-426614174000"
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
-        base_url="http://testserver",
-    ) as client:
-        response = await client.get(
-            "/healthz",
-            headers={"X-Request-ID": inbound_request_id},
-        )
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as client:
+            response = await client.get(
+                "/healthz",
+                headers={"X-Request-ID": inbound_request_id},
+            )
+    finally:
+        logger.remove(sink_id)
 
     assert response.status_code == 200
     assert response.headers["X-Request-ID"] == inbound_request_id
+    assert response.headers["X-Trace-ID"] == inbound_request_id
     UUID(response.headers["X-Trace-ID"])
-    assert counter_records == [
-        (
-            1,
-            {
-                "method": "GET",
-                "route": "/healthz",
-                "status_code": 200,
-            },
-        )
-    ]
-    assert len(duration_records) == 1
-    assert duration_records[0][0] >= 0
-    assert duration_records[0][1] == counter_records[0][1]
 
-    spans = get_recorded_spans()
-    assert [record.name for record in spans] == ["GET /healthz"]
-    assert spans[0].kind.name == "SERVER"
-    assert spans[0].status.status_code is StatusCode.UNSET
-    attributes = dict(spans[0].attributes)
-    assert attributes["http.request.method"] == "GET"
-    assert attributes["http.route"] == "/healthz"
-    assert attributes["http.response.status_code"] == 200
-    assert type(attributes["http.response.status_code"]) is int
-    assert attributes["ditto.http.outcome"] == "success"
-    assert attributes["ditto.request_id"] == inbound_request_id
+    completed = [
+        (lvl, extra)
+        for lvl, extra in records
+        if extra.get("event") == "http_request_completed"
+    ]
+    assert len(completed) == 1
+    lvl, extra = completed[0]
+    assert lvl == "DEBUG"
+    assert extra["method"] == "GET"
+    assert extra["route"] == "/healthz"
+    assert extra["status_code"] == 200
+    assert extra["outcome"] == "success"
+    assert extra["request_id"] == inbound_request_id
+    assert extra["trace_id"] == inbound_request_id
+    assert isinstance(extra["duration_ms"], float)
+    assert extra["duration_ms"] >= 0.0
 
 
 @pytest.mark.unit
@@ -147,19 +126,17 @@ async def test_untrusted_inbound_request_id_is_replaced(
     generated = response.headers["X-Request-ID"]
     assert generated != untrusted_request_id
     assert str(UUID(generated)) == generated
+    assert response.headers["X-Trace-ID"] == generated
 
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_dynamic_and_unmatched_paths_never_become_metric_dimensions(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Only router templates or one fixed fallback may label HTTP metrics."""
+async def test_dynamic_and_unmatched_paths_never_become_route_dimensions() -> None:
+    """Only router templates or one fixed fallback may label HTTP route logs."""
     records: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        Metrics.api_requests,
-        "add",
-        lambda _amount, attributes=None: records.append(attributes or {}),
+    sink_id = logger.add(
+        lambda msg: records.append(dict(msg.record["extra"])),
+        level="DEBUG",
     )
     test_app = _make_test_app()
     test_app.add_middleware(HTTPObservabilityMiddleware)
@@ -168,20 +145,24 @@ async def test_dynamic_and_unmatched_paths_never_become_metric_dimensions(
     async def _item(item_id: str) -> dict[str, str]:
         return {"item_id": item_id}
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=test_app),
-        base_url="http://testserver",
-    ) as client:
-        dynamic = await client.get("/items/attacker-controlled-value")
-        missing = await client.get("/missing/attacker-controlled-value")
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=test_app),
+            base_url="http://testserver",
+        ) as client:
+            dynamic = await client.get("/items/attacker-controlled-value")
+            missing = await client.get("/missing/attacker-controlled-value")
+    finally:
+        logger.remove(sink_id)
 
     assert dynamic.status_code == 200
     assert missing.status_code == 404
-    assert [record["route"] for record in records] == [
+    completed = [r for r in records if r.get("event") == "http_request_completed"]
+    assert [record["route"] for record in completed] == [
         "/items/{item_id}",
         "unmatched",
     ]
-    assert all("attacker-controlled-value" not in str(record) for record in records)
+    assert all("attacker-controlled-value" not in str(record) for record in completed)
 
 
 @pytest.mark.unit
@@ -226,15 +207,14 @@ async def test_request_context_is_bound_to_nested_logs_and_cleared_afterward() -
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_unhandled_failure_returns_correlated_500_and_closes_scope(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_unhandled_failure_returns_correlated_500_and_closes_scope() -> None:
     """The generic 500 response retains its request/trace correlation evidence."""
-    records: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        Metrics.api_requests,
-        "add",
-        lambda _amount, attributes=None: records.append(attributes or {}),
+    records: list[tuple[str, dict[str, object]]] = []
+    sink_id = logger.add(
+        lambda msg: records.append(
+            (msg.record["level"].name, dict(msg.record["extra"]))
+        ),
+        level="DEBUG",
     )
     test_app = _make_test_app()
     test_app.add_middleware(HTTPObservabilityMiddleware)
@@ -243,53 +223,44 @@ async def test_unhandled_failure_returns_correlated_500_and_closes_scope(
     async def _fail() -> None:
         raise RuntimeError("boom")
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=test_app),
-        base_url="http://testserver",
-    ) as client:
-        response = await client.get("/fail")
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=test_app),
+            base_url="http://testserver",
+        ) as client:
+            response = await client.get("/fail")
+    finally:
+        logger.remove(sink_id)
 
     assert response.status_code == 500
     assert response.json()["request_id"] == response.headers["X-Request-ID"]
+    assert response.headers["X-Trace-ID"] == response.headers["X-Request-ID"]
     UUID(response.headers["X-Trace-ID"])
-    assert records == [
-        {
-            "method": "GET",
-            "route": "/fail",
-            "status_code": 500,
-        }
+
+    completed = [
+        (lvl, extra)
+        for lvl, extra in records
+        if extra.get("event") == "http_request_completed"
     ]
-    spans = get_recorded_spans()
-    assert [record.name for record in spans] == ["GET /fail"]
-    assert spans[0].kind.name == "SERVER"
-    assert spans[0].status.status_code is StatusCode.ERROR
-    assert spans[0].attributes["http.response.status_code"] == 500
-    assert spans[0].attributes["ditto.http.outcome"] == "error"
-    assert any(event.name == "exception" for event in spans[0].events)
+    assert len(completed) == 1
+    lvl, extra = completed[0]
+    assert lvl == "ERROR"
+    assert extra["method"] == "GET"
+    assert extra["route"] == "/fail"
+    assert extra["status_code"] == 500
+    assert extra["outcome"] == "error"
 
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_requests_keep_a_trace_id_when_no_span_is_recorded() -> None:
-    """The production no-op tracer must not drop the per-request correlation id."""
-    # Outside pytest-in-memory recording ``configure_tracing`` stays on the no-op path.
-    init(
-        ObservabilityConfig(
-            environment=Environment.TESTING,
-            pytest_running=False,
-            assertions_enabled=False,
-            verbose_logging=False,
-            tracing_enabled=True,
-            metrics_enabled=False,
-        ),
-        force=True,
-    )
+async def test_requests_each_receive_unique_correlated_trace_id() -> None:
+    """Distinct requests without headers each get unique X-Trace-ID == X-Request-ID."""
     test_app = _make_test_app()
     test_app.add_middleware(HTTPObservabilityMiddleware)
 
     @test_app.get("/ok")
     async def _ok() -> dict[str, bool]:
-        logger.info("route log without a span", event="route_log_without_span")
+        logger.info("route log", event="route_log")
         return {"ok": True}
 
     records: list[dict[str, object]] = []
@@ -305,25 +276,22 @@ async def test_requests_keep_a_trace_id_when_no_span_is_recorded() -> None:
         logger.remove(sink_id)
 
     UUID(first.headers["X-Trace-ID"])
+    assert first.headers["X-Trace-ID"] == first.headers["X-Request-ID"]
     assert first.headers["X-Trace-ID"] != second.headers["X-Trace-ID"]
-    route_log = next(
-        record for record in records if record.get("event") == "route_log_without_span"
-    )
+    route_log = next(record for record in records if record.get("event") == "route_log")
     assert route_log["trace_id"] == first.headers["X-Trace-ID"]
-    assert get_recorded_spans() == []
 
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_cancellation_propagates_after_closing_observability_scope(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_cancellation_propagates_after_closing_observability_scope() -> None:
     """Cancellation remains cooperative while still producing bounded evidence."""
-    records: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        Metrics.api_requests,
-        "add",
-        lambda _amount, attributes=None: records.append(attributes or {}),
+    records: list[tuple[str, dict[str, object]]] = []
+    sink_id = logger.add(
+        lambda msg: records.append(
+            (msg.record["level"].name, dict(msg.record["extra"]))
+        ),
+        level="DEBUG",
     )
     test_app = _make_test_app()
     test_app.add_middleware(HTTPObservabilityMiddleware)
@@ -332,37 +300,38 @@ async def test_cancellation_propagates_after_closing_observability_scope(
     async def _cancel() -> None:
         raise asyncio.CancelledError
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=test_app),
-        base_url="http://testserver",
-    ) as client:
-        with pytest.raises(asyncio.CancelledError):
-            await client.get("/cancel")
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=test_app),
+            base_url="http://testserver",
+        ) as client:
+            with pytest.raises(asyncio.CancelledError):
+                await client.get("/cancel")
+    finally:
+        logger.remove(sink_id)
 
-    assert records == [{"method": "GET", "route": "/cancel", "status_code": 499}]
-    spans = get_recorded_spans()
-    assert [record.name for record in spans] == ["GET /cancel"]
-    assert spans[0].kind.name == "SERVER"
-    assert spans[0].status.status_code is StatusCode.ERROR
-    assert spans[0].attributes["http.response.status_code"] == 499
-    assert spans[0].attributes["ditto.http.outcome"] == "cancelled"
+    completed = [
+        (lvl, extra)
+        for lvl, extra in records
+        if extra.get("event") == "http_request_completed"
+    ]
+    assert len(completed) == 1
+    lvl, extra = completed[0]
+    assert lvl == "WARNING"
+    assert extra["method"] == "GET"
+    assert extra["route"] == "/cancel"
+    assert extra["status_code"] == 499
+    assert extra["outcome"] == "cancelled"
 
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_unknown_method_is_bounded_in_metrics_logs_and_spans(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Untrusted method tokens must not become aggregation dimensions."""
-    metric_records: list[dict[str, object]] = []
+async def test_unknown_method_is_bounded_in_logs() -> None:
+    """Untrusted method tokens must not become unbounded log dimensions."""
     log_records: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        Metrics.api_requests,
-        "add",
-        lambda _amount, attributes=None: metric_records.append(attributes or {}),
-    )
     sink_id = logger.add(
-        lambda message: log_records.append(dict(message.record["extra"]))
+        lambda message: log_records.append(dict(message.record["extra"])),
+        level="DEBUG",
     )
     test_app = _make_test_app()
     configure_exception_handlers(test_app)
@@ -383,28 +352,23 @@ async def test_unknown_method_is_bounded_in_metrics_logs_and_spans(
         logger.remove(sink_id)
 
     assert response.status_code == 405
-    assert metric_records == [
-        {"method": "_OTHER", "route": "/known", "status_code": 405}
-    ]
+    completed = [r for r in log_records if r.get("event") == "http_request_completed"]
+    assert len(completed) == 1
+    assert completed[0]["method"] == "_OTHER"
+    assert completed[0]["route"] == "/known"
+    assert completed[0]["status_code"] == 405
     request_logs = [record for record in log_records if "method" in record]
     assert request_logs
     assert all(record["method"] == "_OTHER" for record in request_logs)
-    spans = get_recorded_spans()
-    assert [record.name for record in spans] == ["_OTHER /known"]
-    assert spans[0].kind.name == "SERVER"
-    assert spans[0].attributes["http.request.method"] == "_OTHER"
-    assert untrusted_method not in str((metric_records, log_records, spans[0]))
+    assert untrusted_method not in str(log_records)
 
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_duration_covers_stream_completion(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_duration_covers_stream_completion() -> None:
     """The pure ASGI middleware times the response body, not only its headers."""
     stream_finished = False
     clock_calls = 0
-    durations: list[int | float] = []
 
     def _clock() -> float:
         nonlocal clock_calls
@@ -414,10 +378,10 @@ async def test_duration_covers_stream_completion(
         assert stream_finished is True
         return 10.5
 
-    monkeypatch.setattr(
-        Metrics.api_duration,
-        "record",
-        lambda amount, _attributes=None: durations.append(amount),
+    records: list[dict[str, object]] = []
+    sink_id = logger.add(
+        lambda msg: records.append(dict(msg.record["extra"])),
+        level="DEBUG",
     )
     test_app = _make_test_app()
     test_app.add_middleware(HTTPObservabilityMiddleware, monotonic=_clock)
@@ -434,40 +398,56 @@ async def test_duration_covers_stream_completion(
     async def _stream() -> StreamingResponse:
         return StreamingResponse(_body())
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=test_app),
-        base_url="http://testserver",
-    ) as client:
-        response = await client.get("/stream")
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=test_app),
+            base_url="http://testserver",
+        ) as client:
+            response = await client.get("/stream")
+    finally:
+        logger.remove(sink_id)
 
     assert response.content == b"firstsecond"
-    assert durations == [0.5]
+    completed = [r for r in records if r.get("event") == "http_request_completed"]
+    assert len(completed) == 1
+    assert completed[0]["duration_ms"] == 500.0
 
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_readiness_is_observed_even_when_it_fails_closed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A 503 readiness response is still correlated and measured by route."""
-    records: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        Metrics.api_requests,
-        "add",
-        lambda _amount, attributes=None: records.append(attributes or {}),
+async def test_readiness_is_observed_even_when_it_fails_closed() -> None:
+    """A 503 readiness response is still correlated and logged at ERROR level."""
+    records: list[tuple[str, dict[str, object]]] = []
+    sink_id = logger.add(
+        lambda msg: records.append(
+            (msg.record["level"].name, dict(msg.record["extra"]))
+        ),
+        level="DEBUG",
     )
     app.state.runtime_initialized = False
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
-        base_url="http://testserver",
-    ) as client:
-        response = await client.get("/readyz")
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as client:
+            response = await client.get("/readyz")
+    finally:
+        logger.remove(sink_id)
 
     assert response.status_code == 503
     assert UUID(response.headers["X-Request-ID"])
-    assert UUID(response.headers["X-Trace-ID"])
-    assert records == [{"method": "GET", "route": "/readyz", "status_code": 503}]
+    assert response.headers["X-Trace-ID"] == response.headers["X-Request-ID"]
+    completed = [
+        (lvl, extra)
+        for lvl, extra in records
+        if extra.get("event") == "http_request_completed"
+    ]
+    assert len(completed) == 1
+    assert completed[0][0] == "ERROR"
+    assert completed[0][1]["method"] == "GET"
+    assert completed[0][1]["route"] == "/readyz"
+    assert completed[0][1]["status_code"] == 503
 
 
 @pytest.mark.unit

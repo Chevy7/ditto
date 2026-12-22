@@ -27,7 +27,6 @@ from datetime import date, timedelta
 from typing import Final
 
 import polars as pl
-from ditto_platform.foundation import traced
 
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
 from ditto_data.sources.tushare.processors.error_handler import (
@@ -238,7 +237,6 @@ class FuturesBasisTushareAdapter(BaseTushareAdapter):
             .unique(subset=["trade_date"], keep="last")
         )
 
-    @traced("source.tushare.fetch_futures_basis")
     def fetch_basis(
         self,
         *,

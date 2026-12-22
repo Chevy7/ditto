@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 
 import polars as pl
-from ditto_platform.foundation import logger, traced
+from ditto_platform.foundation import logger
 
 from ditto_data.sources.schemas.macro_schemas import (
     MACRO_INDICATOR_SOURCE_SCHEMA,
@@ -141,7 +141,6 @@ def _make_indicator_row(
 class BondYieldTushareAdapter(BaseTushareAdapter):
     """Tushare 国债收益率曲线适配器"""
 
-    @traced("source.tushare.fetch_bond_yield")
     def fetch_bond_yield(
         self,
         codes: list[str],

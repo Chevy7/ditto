@@ -1,20 +1,9 @@
 """验证 ObservabilityProvider 使用注入的 runtime_flags。"""
 
+from __future__ import annotations
+
 import ast
 from pathlib import Path
-
-import pytest
-from ditto_apps.registry.infra.observability import register_app_metric_definitions
-from ditto_platform.foundation import (
-    Environment,
-    Metrics,
-    ObservabilityConfig,
-    SafeCounter,
-    SafeGauge,
-    SafeHistogram,
-    init,
-    reset_for_testing,
-)
 
 
 class TestObservabilityUsesInjectedFlags:
@@ -24,6 +13,7 @@ class TestObservabilityUsesInjectedFlags:
         """获取 observability.py 源文件路径。"""
         import ditto_apps.registry.infra.observability as mod
 
+        assert mod.__file__ is not None
         return Path(mod.__file__)
 
     def _get_method_params(self, source: str, method_name: str) -> list[str]:
@@ -41,11 +31,10 @@ class TestObservabilityUsesInjectedFlags:
     def test_observability_config_uses_runtime_flags(self) -> None:
         """observability_config 应使用注入的 runtime_flags。"""
         source_file = self._get_source_file()
-        source = source_file.read_text()
+        source = source_file.read_text(encoding="utf-8")
 
         params = self._get_method_params(source, "observability_config")
 
-        # 应该包含 runtime_flags 参数
         non_self_params = [p for p in params if p != "self"]
         assert "runtime_flags" in non_self_params, (
             f"observability_config should have 'runtime_flags' parameter, "
@@ -55,10 +44,8 @@ class TestObservabilityUsesInjectedFlags:
     def test_no_direct_pytest_detection(self) -> None:
         """observability_config 不应直接检测 PYTEST_CURRENT_TEST。"""
         source_file = self._get_source_file()
-        source = source_file.read_text()
+        source = source_file.read_text(encoding="utf-8")
 
-        # 检查源代码中不应该有 PYTEST_CURRENT_TEST 的直接引用
-        # （应该使用注入的 runtime_flags）
         tree = ast.parse(source)
 
         for node in ast.walk(tree):
@@ -69,7 +56,6 @@ class TestObservabilityUsesInjectedFlags:
                         and item.name == "observability_config"
                     )
                     if is_target:
-                        # 检查函数体中是否有 PYTEST_CURRENT_TEST 字符串
                         source_segment = ast.get_source_segment(source, item)
                         if source_segment:
                             assert "PYTEST_CURRENT_TEST" not in source_segment, (
@@ -77,51 +63,3 @@ class TestObservabilityUsesInjectedFlags:
                                 "check PYTEST_CURRENT_TEST; "
                                 "use injected runtime_flags instead"
                             )
-
-
-def test_register_app_metric_definitions_registers_capability_catalogs() -> None:
-    """组合根显式注册所有 capability-owned 指标目录。"""
-    reset_for_testing()
-    register_app_metric_definitions()
-    init(
-        ObservabilityConfig(
-            environment=Environment.TESTING,
-            pytest_running=True,
-            metrics_enabled=True,
-        ),
-        force=True,
-    )
-
-    assert isinstance(Metrics.data_records, SafeCounter)
-    assert isinstance(Metrics.dq_batch_checks, SafeCounter)
-    assert isinstance(Metrics.factor_calc_duration, SafeHistogram)
-    assert isinstance(Metrics.signal_total, SafeCounter)
-    assert isinstance(Metrics.portfolio_value, SafeGauge)
-    assert isinstance(Metrics.kill_switch_total, SafeCounter)
-    reset_for_testing()
-
-
-def test_reset_for_testing_clears_capability_metric_catalogs() -> None:
-    """测试 reset 后不会残留组合根注册的领域指标目录。"""
-    reset_for_testing()
-    register_app_metric_definitions()
-
-    assert isinstance(Metrics.data_records, SafeCounter)
-
-    reset_for_testing()
-    with pytest.raises(AttributeError):
-        _ = Metrics.data_records
-
-    init(
-        ObservabilityConfig(
-            environment=Environment.TESTING,
-            pytest_running=True,
-            metrics_enabled=True,
-        ),
-        force=True,
-    )
-
-    assert isinstance(Metrics.api_requests, SafeCounter)
-    with pytest.raises(AttributeError):
-        _ = Metrics.data_records
-    reset_for_testing()

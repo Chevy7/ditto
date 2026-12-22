@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 import polars as pl
-from ditto_platform.foundation import Metrics, logger, traced
+from ditto_platform.foundation import logger
 from ditto_platform.foundation.storage import CORRECTION_FLAG_COLUMN
 
 from ditto_data.catalog.dataset_spec import (
@@ -452,16 +452,11 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
                 event=f"tushare_{dataset}_fetch_complete",
                 row_count=row_count,
             )
-            Metrics.data_records.add(
-                row_count,
-                {"source": "tushare", "dataset": dataset, "status": "success"},
-            )
 
             return result
 
     # ── 非财报方法（结构差异大，不复用 _fetch_financial）─────────
 
-    @traced("source.tushare.fetch_earnings_forecast")
     def fetch_earnings_forecast(
         self,
         ann_date: str | None = None,
@@ -540,13 +535,8 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
             )
         )
 
-        Metrics.data_records.add(
-            result.height,
-            {"source": "tushare", "dataset": "earnings_forecast", "status": "success"},
-        )
         return result.select(*EARNINGS_FORECAST_SCHEMA)
 
-    @traced("source.tushare.fetch_earnings_express")
     def fetch_earnings_express(
         self,
         ann_date: str | None = None,
@@ -616,13 +606,8 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
             )
         )
 
-        Metrics.data_records.add(
-            result.height,
-            {"source": "tushare", "dataset": "earnings_express", "status": "success"},
-        )
         return result.select(*EARNINGS_EXPRESS_SCHEMA)
 
-    @traced("source.tushare.fetch_dividend")
     def fetch_dividend(
         self,
         ts_code: str | None = None,
@@ -686,14 +671,9 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
                 event="tushare_dividend_fetch_complete",
                 row_count=row_count,
             )
-            Metrics.data_records.add(
-                row_count,
-                {"source": "tushare", "dataset": "dividend", "status": "success"},
-            )
 
             return result
 
-    @traced("source.tushare.fetch_corporate_actions")
     def fetch_corporate_actions(
         self,
         ts_code: str | None = None,
@@ -713,7 +693,6 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
 
     # ── 标准财报方法 ────────────────────────────────────────────
 
-    @traced("source.tushare.fetch_balance_sheet")
     def fetch_balance_sheet(
         self,
         ts_code: str | None = None,
@@ -734,7 +713,6 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
             },
         )
 
-    @traced("source.tushare.fetch_income_statement")
     def fetch_income_statement(
         self,
         ts_code: str | None = None,
@@ -755,7 +733,6 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
             },
         )
 
-    @traced("source.tushare.fetch_cash_flow")
     def fetch_cash_flow(
         self,
         ts_code: str | None = None,
@@ -776,7 +753,6 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
             },
         )
 
-    @traced("source.tushare.fetch_fina_indicator")
     def fetch_fina_indicator(
         self,
         ts_code: str | None = None,
@@ -820,7 +796,6 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
         )
         return _dedupe_fina_disclosure_key(_normalize_fina_numeric_columns(result))
 
-    @traced("source.tushare.fetch_fina_indicator_vip")
     def fetch_fina_indicator_vip(
         self,
         period: str | None = None,
@@ -857,10 +832,6 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
                 "Tushare fina indicator (VIP) fetched",
                 event="tushare_fina_indicator_fetch_complete",
                 row_count=raw.height,
-            )
-            Metrics.data_records.add(
-                raw.height,
-                {"source": "tushare", "dataset": "fina_indicator", "status": "success"},
             )
         if (
             ts_code
@@ -904,7 +875,6 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
     # ========== VIP API 方法（需要 5000+ 积分）==========
     # VIP API 可以按 period 或 ann_date 批量获取全部股票数据，无需 ts_code
 
-    @traced("source.tushare.fetch_balance_sheet_vip")
     def fetch_balance_sheet_vip(
         self,
         period: str | None = None,
@@ -942,7 +912,6 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
             },
         )
 
-    @traced("source.tushare.fetch_income_statement_vip")
     def fetch_income_statement_vip(
         self,
         period: str | None = None,
@@ -980,7 +949,6 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
             },
         )
 
-    @traced("source.tushare.fetch_cash_flow_vip")
     def fetch_cash_flow_vip(
         self,
         period: str | None = None,

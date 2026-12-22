@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import polars as pl
-from ditto_platform.foundation import logger, traced
+from ditto_platform.foundation import logger
 
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
 from ditto_data.sources.tushare.processors.error_handler import (
@@ -24,7 +24,6 @@ class CalendarTushareAdapter(BaseTushareAdapter):
 
     """
 
-    @traced("source.tushare.fetch_calendar")
     def fetch_calendar(
         self,
         start_date: str,

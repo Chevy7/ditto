@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-from ditto_kernel import traced
-
 from ditto_backtest.audit import ExecutionAuditCollector
 from ditto_backtest.audit.records import OrderExecutionGap
 from ditto_backtest.result import EngineResult
@@ -23,7 +21,6 @@ from ditto_backtest.tearsheet_analytics import build_tearsheet_analytics
 __all__ = ["build_report"]
 
 
-@traced("backtest.statistics.report")
 def build_report(
     collector: ExecutionAuditCollector,
     run_id: str = "",

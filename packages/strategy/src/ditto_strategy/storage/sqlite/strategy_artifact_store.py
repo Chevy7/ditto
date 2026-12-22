@@ -12,7 +12,7 @@ import sqlite3
 from typing import Any
 
 import orjson
-from ditto_platform.foundation import SQLitePool, logger, traced
+from ditto_platform.foundation import SQLitePool, logger
 
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.storage.sqlite.schema import BACKTEST_ARTIFACTS_DDL
@@ -129,7 +129,6 @@ class SQLiteStrategyArtifactWriter:
     def __init__(self, pool: SQLitePool) -> None:
         self._pool = pool
 
-    @traced("store.artifact_writer.init_schema")
     def init_schema(self) -> None:
         """Create backtest_artifact table and indexes (idempotent)."""
         conn = self._pool.get_connection()
@@ -140,7 +139,6 @@ class SQLiteStrategyArtifactWriter:
             event="artifact_schema_init",
         )
 
-    @traced("store.artifact_writer.save")
     def save(self, record: StrategyArtifactRecord) -> bool:
         """Insert an artifact without ever replacing prior evidence."""
         conn = self._pool.get_connection()
@@ -167,7 +165,6 @@ class SQLiteStrategyArtifactWriter:
         )
         return cursor.rowcount > 0
 
-    @traced("store.artifact_writer.update_status")
     def update_status(
         self,
         artifact_id: str,
@@ -238,7 +235,6 @@ class SQLiteStrategyArtifactWriter:
             conn.rollback()
             raise
 
-    @traced("store.artifact_writer.claim_replacement")
     def claim_replacement(
         self,
         candidate_artifact_id: str,
@@ -272,7 +268,6 @@ class SQLiteStrategyArtifactWriter:
             conn.rollback()
             raise
 
-    @traced("store.artifact_writer.activate_candidate")
     def activate_candidate(
         self,
         candidate_artifact_id: str,
@@ -325,7 +320,6 @@ class SQLiteStrategyArtifactReader:
     def __init__(self, pool: SQLitePool) -> None:
         self._pool = pool
 
-    @traced("store.artifact_reader.get")
     def get(self, artifact_id: str) -> StrategyArtifactRecord | None:
         """Get a strategy artifact by artifact_id."""
         conn = self._pool.get_connection()
@@ -334,21 +328,18 @@ class SQLiteStrategyArtifactReader:
             return None
         return _row_to_record(row)
 
-    @traced("store.artifact_reader.list_all")
     def list_all(self) -> list[StrategyArtifactRecord]:
         """List all strategy artifacts ordered by created_at DESC."""
         conn = self._pool.get_connection()
         rows = conn.execute(_LIST_ALL_SQL).fetchall()
         return [_row_to_record(row) for row in rows]
 
-    @traced("store.artifact_reader.list_by_strategy")
     def list_by_strategy(self, strategy_id: str) -> list[StrategyArtifactRecord]:
         """List all artifacts for a given strategy_id, ordered by created_at DESC."""
         conn = self._pool.get_connection()
         rows = conn.execute(_LIST_BY_STRATEGY_SQL, (strategy_id,)).fetchall()
         return [_row_to_record(row) for row in rows]
 
-    @traced("store.artifact_reader.list_for_runs")
     def list_for_runs(
         self,
         run_ids: tuple[str, ...],

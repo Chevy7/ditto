@@ -1,6 +1,6 @@
 """Instrument ID 分配器，用于管理唯一的证券标识符。"""
 
-from ditto_platform.foundation import SQLitePool, logger, span
+from ditto_platform.foundation import SQLitePool, logger
 
 from ..models import InstrumentIdRange
 
@@ -14,8 +14,7 @@ class InstrumentIdAllocator:
 
     def allocate(self, asset_class: str) -> int:
         """Allocate new instrument_id (atomic operation)."""
-        with span("instrument_id_allocator.allocate", asset_class=asset_class):
-            return self._allocate_impl(asset_class)
+        return self._allocate_impl(asset_class)
 
     def _allocate_impl(self, asset_class: str) -> int:
         """Internal implementation of instrument_id allocation."""

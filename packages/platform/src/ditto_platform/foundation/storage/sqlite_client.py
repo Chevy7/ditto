@@ -5,7 +5,7 @@ import sqlite3
 from typing import Any, cast
 
 from ditto_platform.foundation.db import SQLitePool
-from ditto_platform.foundation.observability import logger, span
+from ditto_platform.foundation.observability import logger
 
 # SQLite signed 64-bit integer bounds (INTEGER storage class)
 SQLITE_INT64_MIN = -(1 << 63)
@@ -124,20 +124,13 @@ class SQLiteClient:
             Cursor object.
 
         """
-        with span("data.sql_execute"):
-            logger.debug(
-                "Executing SQL statement",
-                event="sql_execute_start",
-                sql=sql[:_MAX_SQL_LOG_LENGTH]
-                if len(sql) > _MAX_SQL_LOG_LENGTH
-                else sql,
-                has_params=params is not None,
-            )
-            if params:
-                result = self.conn.execute(sql, params)
-            else:
-                result = self.conn.execute(sql)
-            return result
+        logger.debug(
+            "Executing SQL statement",
+            event="sql_execute_start",
+            sql=sql[:_MAX_SQL_LOG_LENGTH] if len(sql) > _MAX_SQL_LOG_LENGTH else sql,
+            has_params=params is not None,
+        )
+        return self.conn.execute(sql, params) if params else self.conn.execute(sql)
 
     def executemany(
         self, sql: str, params_list: list[list[Any] | tuple[Any, ...]]

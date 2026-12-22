@@ -9,11 +9,10 @@ import uuid
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from http import HTTPStatus
-from typing import Any, Final, Protocol
+from typing import Final
 
 from ditto_kernel.exceptions import DataError, DittoError, IdentifierError
-from ditto_platform.foundation import Metrics, bind_request_id, logger, span
-from ditto_platform.foundation.observability.tracing import SpanKind, StatusCode
+from ditto_platform.foundation import bind_request_id, logger
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -148,26 +147,6 @@ def configure_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(Exception, general_exception_handler)
 
 
-class _MutableSpan(Protocol):
-    """Span operations needed after FastAPI resolves the route template."""
-
-    def update_name(self, name: str) -> None:
-        """Replace the provisional operation name."""
-        ...
-
-    def set_attribute(self, key: str, value: str | int) -> None:
-        """Attach one bounded attribute."""
-        ...
-
-    def set_status(self, status: StatusCode) -> None:
-        """Attach the OpenTelemetry terminal status."""
-        ...
-
-    def record_exception(self, error: BaseException) -> None:
-        """Record one handled exception."""
-        ...
-
-
 def _request_id(request: Request) -> str:
     """Accept only canonical UUID request IDs; replace every other value."""
     candidate = request.headers.get(REQUEST_ID_HEADER)
@@ -225,25 +204,11 @@ def _record_http_completion(
     status_code: int,
     outcome: str,
     started_at: float,
-    request_span: _MutableSpan,
     monotonic: Callable[[], float],
 ) -> None:
-    """Emit the one terminal log, counter, histogram, and span update."""
+    """Emit the single terminal wide-event log for an HTTP request."""
     route = _route_template(scope)
     duration = monotonic() - started_at
-    metric_attributes: dict[str, Any] = {
-        "method": method,
-        "route": route,
-        "status_code": status_code,
-    }
-    Metrics.api_requests.add(1, metric_attributes)
-    Metrics.api_duration.record(duration, metric_attributes)
-    request_span.update_name(f"{method} {route}")
-    request_span.set_attribute("http.route", route)
-    request_span.set_attribute("http.response.status_code", status_code)
-    request_span.set_attribute("ditto.http.outcome", outcome)
-    if outcome in {"error", "cancelled"}:
-        request_span.set_status(StatusCode.ERROR)
     is_quiet_probe = route in _PROBE_ROUTES and status_code == status.HTTP_200_OK
     is_quiet_static = (
         bool(scope.get("ditto_static_web"))
@@ -293,69 +258,58 @@ class HTTPObservabilityMiddleware:
         request = Request(scope)
         method = _bounded_http_method(request.method)
         request_id = _request_id(request)
+        trace_id = request_id
         request.state.request_id = request_id
+        request.state.trace_id = trace_id
         started_at = self._monotonic()
         status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
         response_started = False
         outcome = "error"
 
-        with span(
-            f"HTTP {method}",
-            kind=SpanKind.SERVER,
-            **{
-                "http.request.method": method,
-                "ditto.request_id": request_id,
-            },
-        ) as request_span:
-            trace_id = request_id
-            request.state.trace_id = trace_id
+        async def send_observed(message: Message) -> None:
+            nonlocal response_started, status_code
+            if message["type"] == "http.response.start":
+                response_started = True
+                status_code = message["status"]
+                _set_correlation_headers(
+                    message,
+                    request_id=request_id,
+                    trace_id=trace_id,
+                )
+            await send(message)
 
-            async def send_observed(message: Message) -> None:
-                nonlocal response_started, status_code
-                if message["type"] == "http.response.start":
-                    response_started = True
-                    status_code = message["status"]
-                    _set_correlation_headers(
-                        message,
-                        request_id=request_id,
-                        trace_id=trace_id,
-                    )
-                await send(message)
-
-            with (
-                bind_request_id(request_id),
-                logger.contextualize(request_id=request_id, trace_id=trace_id),
-            ):
-                try:
-                    await self._app(scope, receive, send_observed)
-                    outcome = (
-                        "success"
-                        if status_code < status.HTTP_500_INTERNAL_SERVER_ERROR
-                        else "error"
-                    )
-                except asyncio.CancelledError:
-                    status_code = _CLIENT_CLOSED_REQUEST_STATUS
-                    outcome = "cancelled"
+        with (
+            bind_request_id(request_id),
+            logger.contextualize(request_id=request_id, trace_id=trace_id),
+        ):
+            try:
+                await self._app(scope, receive, send_observed)
+                outcome = (
+                    "success"
+                    if status_code < status.HTTP_500_INTERNAL_SERVER_ERROR
+                    else "error"
+                )
+            except asyncio.CancelledError:
+                status_code = _CLIENT_CLOSED_REQUEST_STATUS
+                outcome = "cancelled"
+                raise
+            except Exception as error:
+                if not response_started:
+                    status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
+                outcome = "error"
+                if response_started:
                     raise
-                except Exception as error:
-                    if not response_started:
-                        status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
-                    outcome = "error"
-                    if response_started:
-                        raise
-                    request_span.record_exception(error)
-                    response = await general_exception_handler(request, error)
-                    await response(scope, receive, send_observed)
-                finally:
-                    _record_http_completion(
-                        scope=scope,
-                        method=method,
-                        status_code=status_code,
-                        outcome=outcome,
-                        started_at=started_at,
-                        request_span=request_span,
-                        monotonic=self._monotonic,
-                    )
+                response = await general_exception_handler(request, error)
+                await response(scope, receive, send_observed)
+            finally:
+                _record_http_completion(
+                    scope=scope,
+                    method=method,
+                    status_code=status_code,
+                    outcome=outcome,
+                    started_at=started_at,
+                    monotonic=self._monotonic,
+                )
 
 
 def create_error_response(

@@ -1,9 +1,6 @@
-"""观测系统生命周期管理（初始化 + 关闭）。"""
+"""观测系统生命周期管理（结构化日志初始化 + 关闭）。"""
 
 from __future__ import annotations
-
-from opentelemetry import metrics as otel_metrics
-from opentelemetry import trace as otel_trace
 
 from ._registry import (
     get_config as _get_config,
@@ -22,12 +19,10 @@ from ._registry import (
 )
 from .config import ObservabilityConfig
 from .logging import configure_logging, logger
-from .metrics import configure_metrics
-from .tracing import configure_tracing
 
 
 def init(config: ObservabilityConfig, *, force: bool = False) -> None:
-    """初始化观测系统（显式配置）。"""
+    """初始化结构化日志观测系统（显式配置）。"""
     if _is_initialized() and not force:
         stored = _get_config()
         if stored and stored != config:
@@ -38,8 +33,6 @@ def init(config: ObservabilityConfig, *, force: bool = False) -> None:
     _set_config(config)
 
     configure_logging(config)
-    configure_tracing(config)
-    configure_metrics(config)
 
     effective = config.get_effective_config()
     if effective.verbose_logging:
@@ -54,15 +47,11 @@ def init(config: ObservabilityConfig, *, force: bool = False) -> None:
 
 
 def shutdown() -> None:
-    """优雅关闭，刷新待处理数据。"""
+    """优雅关闭，刷新并重置观测注册表状态。"""
     try:
-        for provider in [
-            otel_trace.get_tracer_provider(),
-            otel_metrics.get_meter_provider(),
-        ]:
-            shutdown_fn = getattr(provider, "shutdown", None)
-            if callable(shutdown_fn):
-                shutdown_fn()
+        complete_fn = getattr(logger, "complete", None)
+        if callable(complete_fn):
+            complete_fn()
     except Exception as e:
         logger.debug(
             "Graceful shutdown completed with warnings",
@@ -70,3 +59,11 @@ def shutdown() -> None:
         )
 
     _reset()
+
+
+def reset_for_testing() -> None:
+    """重置观测注册表状态（测试用）。"""
+    try:
+        shutdown()
+    except Exception:
+        _reset()

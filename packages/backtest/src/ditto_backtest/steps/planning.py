@@ -11,7 +11,6 @@ PlanningStep -- 获取规则 + 调用 planner.plan().
 from __future__ import annotations
 
 from ditto_execution.planner import ExecutionPlanner, PlanContext
-from ditto_kernel import traced
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.trading import (
     InstrumentRuleProvider,
@@ -43,7 +42,6 @@ class PlanningStep:
         self._strategy_context = strategy_context
         self._sizing_price_field: SizingPriceField = sizing_price_field
 
-    @traced("backtest.step.planning")
     def execute(self, ctx: StepContext) -> StepResult:
         """生成执行计划。"""
         if not ctx.is_rebalance_day:

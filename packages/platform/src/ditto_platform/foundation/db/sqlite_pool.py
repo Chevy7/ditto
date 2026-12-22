@@ -18,7 +18,7 @@ from ditto_platform.foundation.db.sqlite_migrator import (
     read_sqlite_user_version,
     run_sqlite_migrations,
 )
-from ditto_platform.foundation.observability import logger, span, traced
+from ditto_platform.foundation.observability import logger
 
 # 标识符引号（"name"）与标点旁空格不是结构差异（DDL 书写差异）
 _QUOTED_IDENTIFIER = re.compile(r'"([^"]*)"')
@@ -188,7 +188,6 @@ class SQLitePool:
         # Cast to help pyright infer type from threading.local
         return cast(sqlite3.Connection, self._local.conn)
 
-    @traced("db.execute")
     def execute(self, sql: str, params: list[Any] | None = None) -> sqlite3.Cursor:
         """
         执行 SQL 查询.
@@ -224,7 +223,6 @@ class SQLitePool:
             event="transaction_commit",
         )
 
-    @traced("db.init_schema")
     def init_schema(self) -> None:
         """
         初始化数据库 Schema.
@@ -361,12 +359,11 @@ class SQLitePool:
             ValueError: 如果 schema_path 未设置或文件不存在
 
         """
-        with span("db.read_schema"):
-            if self._schema_path is None:
-                raise ValueError(
-                    "schema_path is not set. "
-                    + "Cannot initialize schema without a schema file."
-                )
+        if self._schema_path is None:
+            raise ValueError(
+                "schema_path is not set. "
+                + "Cannot initialize schema without a schema file."
+            )
 
         if not self._schema_path.exists():
             raise ValueError(f"Schema file does not exist: {self._schema_path}")

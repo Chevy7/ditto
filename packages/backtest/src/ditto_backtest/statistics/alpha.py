@@ -10,8 +10,6 @@ import math
 from dataclasses import dataclass
 from itertools import pairwise
 
-from ditto_kernel import traced
-
 from ditto_backtest.audit import ExecutionAuditCollector
 from ditto_backtest.statistics._types import AlphaStatistics
 from ditto_backtest.statistics.returns import (
@@ -46,7 +44,6 @@ class BenchmarkRelative:
     alpha: float | None
 
 
-@traced("backtest.statistics.alpha")
 def compute_alpha_statistics(
     collector: ExecutionAuditCollector,
     benchmark_navs: tuple[float, ...] | None = None,

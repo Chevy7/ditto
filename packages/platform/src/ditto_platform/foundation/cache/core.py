@@ -4,7 +4,6 @@
 本模块提供基于 cachebox.VTTLCache 的通用缓存封装，支持：
 - TTL 过期和 LRU 淘汰（由 cachebox 提供）
 - 单条目 TTL 和全局默认 TTL
-- OpenTelemetry 指标集成
 - 模式失效（fnmatch 风格）
 - 缓存统计信息
 - 可选的自定义时间源（用于确定性测试）
@@ -18,8 +17,6 @@ from dataclasses import dataclass
 from typing import Any
 
 import cachebox
-
-from ditto_platform.foundation.observability import Metrics
 
 
 @dataclass(frozen=True)
@@ -52,7 +49,6 @@ class DataCache[T]:
     特性：
     - TTL 过期和 LRU 淘汰（由 cachebox.VTTLCache 提供）
     - 支持单条目 TTL 和全局默认 TTL
-    - OpenTelemetry 指标记录
     - 模式失效（fnmatch 风格）
     - 线程安全（cachebox 内置锁）
     - 可选的自定义时间源（用于确定性测试）
@@ -77,7 +73,7 @@ class DataCache[T]:
         ----
             ttl_seconds: 默认 TTL（秒），默认 5 分钟
             max_size: 最大缓存条目数，默认 10000
-            enable_metrics: 是否启用指标记录
+            enable_metrics: 保留兼容参数（OTel 已于 local-223 退役，仅更新本地计数器）
             time_source: 可选的自定义时间源函数，返回当前时间戳（秒）。
                          用于测试场景，提供确定性时间控制。
                          注意：使用自定义时间源时，TTL 由 Python 层管理，
@@ -96,7 +92,7 @@ class DataCache[T]:
         # 因为 cachebox 使用 C 级别的系统时间，无法被 Python mock
         self._ttl_entries: dict[str, _TTLEntry] | None = {} if time_source else None
 
-        # 统计计数器（用于非指标模式）
+        # 本地统计计数器
         self._hit_count = 0
         self._miss_count = 0
         self._invalidation_count = 0
@@ -104,7 +100,7 @@ class DataCache[T]:
 
     def get(self, key: str, default: T | None = None) -> T | None:
         """
-        获取缓存值（记录指标）.
+        获取缓存值.
 
         Args:
         ----
@@ -123,14 +119,10 @@ class DataCache[T]:
         # 默认模式：依赖 cachebox 的内置 TTL
         try:
             value: T = self._cache[key]
-            if self._enable_metrics:
-                Metrics.cache_hit.add(1, {"type": "data_cache"})
-            self._hit_count += 1  # 同步维护本地计数器
+            self._hit_count += 1
             return value
         except KeyError:
-            if self._enable_metrics:
-                Metrics.cache_miss.add(1, {"type": "data_cache"})
-            self._miss_count += 1  # 同步维护本地计数器
+            self._miss_count += 1
             return default
 
     def _get_with_custom_time(self, key: str, default: T | None) -> T | None:
@@ -142,8 +134,6 @@ class DataCache[T]:
 
         entry = self._ttl_entries.get(key)
         if entry is None:
-            if self._enable_metrics:
-                Metrics.cache_miss.add(1, {"type": "data_cache"})
             self._miss_count += 1
             return default
 
@@ -156,14 +146,10 @@ class DataCache[T]:
                 del self._cache[key]
             except KeyError:
                 pass
-            if self._enable_metrics:
-                Metrics.cache_miss.add(1, {"type": "data_cache"})
             self._miss_count += 1
             return default
 
         # 未过期，返回值
-        if self._enable_metrics:
-            Metrics.cache_hit.add(1, {"type": "data_cache"})
         self._hit_count += 1
         return entry.value
 
@@ -238,9 +224,7 @@ class DataCache[T]:
 
         try:
             del self._cache[key]
-            if self._enable_metrics:
-                Metrics.cache_invalidations.add(1)
-            self._invalidation_count += 1  # 同步维护本地计数器
+            self._invalidation_count += 1
             return True
         except KeyError:
             return False
@@ -265,9 +249,7 @@ class DataCache[T]:
                 del self._ttl_entries[key]
 
             del self._cache[key]
-            if self._enable_metrics:
-                Metrics.cache_invalidations.add(1)
-            self._invalidation_count += 1  # 同步维护本地计数器
+            self._invalidation_count += 1
         return len(keys_to_delete)
 
     def clear(self) -> None:

@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 import polars as pl
-from ditto_platform.foundation import Metrics, logger, traced
+from ditto_platform.foundation import logger
 
 from ditto_data.catalog.dataset_spec import TOP_INST_DISCLOSURE_COLUMNS
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
@@ -200,13 +200,8 @@ class CapitalFlowsTushareAdapter(BaseTushareAdapter):
                 event=f"tushare_{dataset}_fetch_complete",
                 row_count=row_count,
             )
-            Metrics.data_records.add(
-                row_count,
-                {"source": "tushare", "dataset": dataset, "status": "success"},
-            )
             return result
 
-    @traced("source.tushare.fetch_moneyflow")
     def fetch_moneyflow(
         self,
         ts_code: str | None = None,
@@ -228,7 +223,6 @@ class CapitalFlowsTushareAdapter(BaseTushareAdapter):
             },
         )
 
-    @traced("source.tushare.fetch_cyq_perf")
     def fetch_cyq_perf(
         self,
         ts_code: str | None = None,
@@ -250,7 +244,6 @@ class CapitalFlowsTushareAdapter(BaseTushareAdapter):
             },
         )
 
-    @traced("source.tushare.fetch_top_list")
     def fetch_top_list(
         self,
         ts_code: str | None = None,
@@ -279,7 +272,6 @@ class CapitalFlowsTushareAdapter(BaseTushareAdapter):
             dedupe_subset=("source_ticker", "trade_date", "reason"),
         )
 
-    @traced("source.tushare.fetch_top_inst")
     def fetch_top_inst(
         self,
         ts_code: str | None = None,

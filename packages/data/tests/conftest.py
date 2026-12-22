@@ -16,7 +16,6 @@ def init_observability() -> Generator[None]:
     from leaking an initialized global registry into other owners' tests,
     matching what each owner sees in its own entry (#330 B1).
     """
-    from ditto_data.observability.metrics import register_metrics
     from ditto_platform.foundation.config.environment import Environment
     from ditto_platform.foundation.observability import (
         ObservabilityConfig,
@@ -26,14 +25,11 @@ def init_observability() -> Generator[None]:
 
     reset_for_testing()
     try:
-        register_metrics()
         config = ObservabilityConfig(
             environment=Environment.TESTING,
             pytest_running=True,
             assertions_enabled=False,
             verbose_logging=False,
-            tracing_enabled=False,
-            metrics_enabled=False,
         )
         init(config, force=True)
         yield

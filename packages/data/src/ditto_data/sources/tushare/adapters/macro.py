@@ -7,7 +7,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 
 import polars as pl
-from ditto_platform.foundation import logger, traced
+from ditto_platform.foundation import logger
 
 from ditto_data.sources.schemas.macro_schemas import empty_macro_dataframe
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
@@ -92,7 +92,6 @@ def compute_china_macro_knowledge_date(
 class MacroTushareAdapter(BaseTushareAdapter):
     """Tushare adapter for macro indicator datasets."""
 
-    @traced("source.tushare.fetch_macro_indicators")
     def fetch_macro_indicators(
         self,
         trade_date: str,
@@ -110,7 +109,6 @@ class MacroTushareAdapter(BaseTushareAdapter):
             observed_on=observed_on,
         )
 
-    @traced("source.tushare.fetch_macro_indicators_range")
     def fetch_macro_indicators_range(
         self,
         start_date: str,
@@ -190,7 +188,6 @@ class MacroTushareAdapter(BaseTushareAdapter):
             )
             return result
 
-    @traced("source.tushare.fetch_indicators")
     def fetch_indicators(
         self,
         codes: list[str],

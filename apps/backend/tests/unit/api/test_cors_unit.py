@@ -11,7 +11,7 @@ from ditto_apps.config.runtime import (
     resolve_cors_origins,
 )
 from ditto_apps.middleware import HTTPObservabilityMiddleware
-from ditto_platform.foundation import Metrics
+from ditto_platform.foundation import logger
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
@@ -150,17 +150,14 @@ def test_allowed_origin_receives_structured_unhandled_error() -> None:
     assert response.headers["access-control-allow-origin"] == ("http://127.0.0.1:45678")
 
 
-def test_runtime_cors_wraps_an_observable_origin_guard(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_runtime_cors_wraps_an_observable_origin_guard() -> None:
     """Denied browser requests remain correlated and bounded in HTTP evidence."""
     from ditto_apps.main import app
 
     records: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        Metrics.api_requests,
-        "add",
-        lambda _amount, attributes=None: records.append(attributes or {}),
+    sink_id = logger.add(
+        lambda msg: records.append(dict(msg.record["extra"])),
+        level="DEBUG",
     )
     middleware = [entry.cls for entry in app.user_middleware]
     assert middleware[0] is CORSMiddleware
@@ -168,18 +165,19 @@ def test_runtime_cors_wraps_an_observable_origin_guard(
         i for i, cls in enumerate(middleware) if cls is HTTPObservabilityMiddleware
     )
 
-    response = TestClient(app).post(
-        "/api/v1/backtests/runs/not-executed/cancel",
-        headers={"Origin": "https://evil.example"},
-    )
+    try:
+        response = TestClient(app).post(
+            "/api/v1/backtests/runs/not-executed/cancel",
+            headers={"Origin": "https://evil.example"},
+        )
+    finally:
+        logger.remove(sink_id)
 
     assert response.status_code == 403
     UUID(response.headers["X-Request-ID"])
     assert response.json()["request_id"] == response.headers["X-Request-ID"]
-    assert records == [
-        {
-            "method": "POST",
-            "route": "unmatched",
-            "status_code": 403,
-        }
-    ]
+    completed = [r for r in records if r.get("event") == "http_request_completed"]
+    assert len(completed) == 1
+    assert completed[0]["method"] == "POST"
+    assert completed[0]["route"] == "unmatched"
+    assert completed[0]["status_code"] == 403

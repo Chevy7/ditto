@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 import polars as pl
-from ditto_platform.foundation import Metrics, logger, traced
+from ditto_platform.foundation import logger
 
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
 from ditto_data.sources.tushare.processors.error_handler import (
@@ -98,31 +98,6 @@ def _sw_industry_tree(response: pl.DataFrame) -> pl.DataFrame:
     )
 
 
-def _record_metrics(row_count: int, dataset: str) -> None:
-    """
-    安全地记录数据指标。
-
-    如果 observability 未初始化，静默跳过。
-
-    Args:
-        row_count: 数据行数
-        dataset: 数据集名称
-
-    """
-    try:
-        Metrics.data_records.add(
-            row_count,
-            {"source": "tushare", "dataset": dataset, "status": "success"},
-        )
-    except (AttributeError, TypeError) as e:
-        # Observability 未初始化，低噪日志
-        logger.debug(
-            "metrics_emit_skipped",
-            event="observability_not_initialized",
-            reason=str(e),
-        )
-
-
 class IndustryTushareAdapter(BaseTushareAdapter):
     """
     行业分类 Tushare 适配器.
@@ -134,7 +109,6 @@ class IndustryTushareAdapter(BaseTushareAdapter):
 
     """
 
-    @traced("source.tushare.fetch_sw_industry")
     def fetch_sw_industry(self, level: int | None = 1) -> pl.DataFrame:
         """
         获取申万行业分类.
@@ -191,11 +165,9 @@ class IndustryTushareAdapter(BaseTushareAdapter):
                 row_count=row_count,
                 level=level,
             )
-            _record_metrics(row_count, "sw_industry")
 
             return result
 
-    @traced("source.tushare.fetch_sw_industry_concepts")
     def fetch_sw_industry_concepts(
         self,
         asof_date: str | None = None,
@@ -317,11 +289,9 @@ class IndustryTushareAdapter(BaseTushareAdapter):
                 event="tushare_sw_industry_concepts_fetch_complete",
                 row_count=row_count,
             )
-            _record_metrics(row_count, "sw_industry_concepts")
 
             return result
 
-    @traced("source.tushare.fetch_csrc_industry")
     def fetch_csrc_industry(self) -> pl.DataFrame:
         """
         获取证监会行业分类.
@@ -390,6 +360,5 @@ class IndustryTushareAdapter(BaseTushareAdapter):
                 event="tushare_csrc_industry_fetch_complete",
                 row_count=row_count,
             )
-            _record_metrics(row_count, "csrc_industry")
 
             return result

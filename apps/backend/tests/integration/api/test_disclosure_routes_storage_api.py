@@ -17,7 +17,6 @@ from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_apps.api.routes import capital as capital_routes
 from ditto_apps.api.routes import fundamental as fundamental_routes
 from ditto_apps.middleware import configure_exception_handlers
-from ditto_data.observability.metrics import register_metrics
 from ditto_data.services.capital_store import CapitalStore
 from ditto_data.services.fundamental_store import FundamentalStore
 from ditto_platform.foundation.config.environment import Environment
@@ -37,10 +36,9 @@ from packages.application.tests.lake_v2_test_support import (
 
 
 @pytest.fixture(autouse=True)
-def _ensure_data_metrics() -> None:
-    """Register data histogram metrics before configure_metrics() in isolated shards."""
+def _ensure_observability() -> None:
+    """Initialize testing logging observability in isolated shards."""
     reset_for_testing()
-    register_metrics()
     init(
         ObservabilityConfig(environment=Environment.TESTING, pytest_running=True),
         force=True,

@@ -65,6 +65,30 @@ _LEGACY_VERSIONED_MODULES: Final = frozenset(
     }
 )
 
+# Phase G7 (local-223) single-stack logging & OTel retirement guards:
+# Production business modules must use `from ditto_platform.foundation import logger`
+# rather than stdlib `logging`, bare `loguru`, or retired `opentelemetry`.
+_STDLIB_LOGGING_ALLOWED: Final = frozenset(
+    {
+        # Single stdlib -> Loguru InterceptHandler bridge.
+        "packages/platform/src/ditto_platform/foundation/observability/logging.py",
+        # Extra URL-token redaction filter attached to httpx's stdlib logger.
+        "packages/data/src/ditto_data/sources/fred/client.py",
+        # Standalone offline CLI subprocess output wrapper (RotatingFileHandler).
+        "apps/backend/src/ditto_apps/scripts/bounded_output.py",
+    }
+)
+_DIRECT_LOGURU_ALLOWED: Final = frozenset(
+    {
+        # Single zero-dep leaf exposing Loguru singleton to ditto_platform.
+        "packages/platform/src/ditto_platform/foundation/_loguru_facade.py",
+        # Bridge #2 forbids ditto_backtest from depending on ditto_platform.
+        "packages/backtest/src/ditto_backtest/engine.py",
+        "packages/backtest/src/ditto_backtest/engine_steps.py",
+        "packages/backtest/src/ditto_backtest/manifest_build.py",
+    }
+)
+
 
 class CrossPackageExport(NamedTuple):
     """Cross-package public re-export violation record."""
@@ -163,6 +187,49 @@ def _collect_imported_modules(tree: ast.Module) -> set[str]:
     return mods
 
 
+def _is_type_checking_guard(test: ast.expr) -> bool:
+    return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
+        isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+    )
+
+
+def _is_forbidden_loguru_stmt(node: ast.AST, *, in_type_checking: bool) -> bool:
+    if isinstance(node, ast.Import):
+        return any(a.name.split(".")[0] == "loguru" for a in node.names)
+    if (
+        isinstance(node, ast.ImportFrom)
+        and node.level == 0
+        and node.module
+        and node.module.split(".")[0] == "loguru"
+    ):
+        return not in_type_checking or any(
+            a.name in {"logger", "*"} for a in node.names
+        )
+    return False
+
+
+def _has_runtime_loguru_import(tree: ast.Module) -> bool:
+    """Return True if module imports loguru outside TYPE_CHECKING-only type stubs."""
+
+    def _visit(node: ast.AST, *, in_type_checking: bool) -> bool:
+        if _is_forbidden_loguru_stmt(node, in_type_checking=in_type_checking):
+            return True
+        if isinstance(node, ast.If):
+            is_tc = in_type_checking or _is_type_checking_guard(node.test)
+            return any(_visit(stmt, in_type_checking=is_tc) for stmt in node.body) or (
+                any(
+                    _visit(stmt, in_type_checking=in_type_checking)
+                    for stmt in node.orelse
+                )
+            )
+        return any(
+            _visit(child, in_type_checking=in_type_checking)
+            for child in ast.iter_child_nodes(node)
+        )
+
+    return _visit(tree, in_type_checking=False)
+
+
 def _check_module_imports(rel: str, own: str, mods: set[str]) -> list[str]:
     errs: list[str] = []
     for mod in sorted(mods):
@@ -178,17 +245,32 @@ def _check_module_imports(rel: str, own: str, mods: set[str]) -> list[str]:
                 f"{rel}: scipy only allowed in ditto_portfolio/ditto_analysis "
                 f"(in {own})"
             )
+        if mod == "opentelemetry":
+            errs.append(
+                f"{rel}: opentelemetry is retired (local-223); "
+                "use ditto_platform.foundation.logger instead"
+            )
+        if mod == "logging" and rel not in _STDLIB_LOGGING_ALLOWED:
+            errs.append(
+                f"{rel}: stdlib logging is forbidden in business modules "
+                "(use ditto_platform.foundation.logger)"
+            )
     return errs
 
 
 def check_dependency_isolation(root: Path = ROOT) -> list[str]:
-    """Enforce ditto_kernel zero-I/O allowlist and cvxpy/scipy isolation."""
+    """Enforce ditto_kernel zero-I/O allowlist and cvxpy/scipy/logging isolation."""
     errs: list[str] = []
     for rel, own, tree in _src_trees(root):
         if not isinstance(tree, ast.Module):
             errs.append(f"{rel}: unparseable Python source ({tree})")
             continue
         errs.extend(_check_module_imports(rel, own, _collect_imported_modules(tree)))
+        if rel not in _DIRECT_LOGURU_ALLOWED and _has_runtime_loguru_import(tree):
+            errs.append(
+                f"{rel}: direct loguru import is forbidden "
+                "(use ditto_platform.foundation.logger)"
+            )
         if own == "kernel":
             errs.extend(
                 f"{rel}: ditto_kernel must not call builtin {name!r}"

@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import polars as pl
-from ditto_platform.foundation import logger, traced
+from ditto_platform.foundation import logger
 
 from ditto_data.errors.network import SourceFetchError
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
@@ -119,7 +119,6 @@ class IndexTushareAdapter(BaseTushareAdapter):
     - 指数代码列表由编排层提供，不在 Adapter 层硬编码
     """
 
-    @traced("source.tushare.fetch_index_basic")
     def fetch_basic(self) -> pl.DataFrame:
         """
         获取指数基本信息.
@@ -151,7 +150,6 @@ class IndexTushareAdapter(BaseTushareAdapter):
                 response, "index_basic", INDEX_BASIC_MAPPING
             )
 
-    @traced("source.tushare.fetch_index_daily")
     def fetch_daily(
         self,
         trade_date: str | None = None,
@@ -209,7 +207,6 @@ class IndexTushareAdapter(BaseTushareAdapter):
 
         return self._fetch_daily_by_ticker(source_ticker, start_date, end_date)
 
-    @traced("source.tushare.fetch_global_index_daily")
     def fetch_global_daily(
         self,
         codes: list[str],

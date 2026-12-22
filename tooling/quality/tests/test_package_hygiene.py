@@ -50,6 +50,118 @@ def test_catches_scipy_escape_outside_portfolio_and_analysis(tmp_path: Path) -> 
     assert not any("packages/analysis/" in e for e in errors)
 
 
+def test_catches_opentelemetry_stdlib_logging_and_bare_loguru(tmp_path: Path) -> None:
+    bad_otel = tmp_path / "packages" / "data" / "src" / "ditto_data" / "bad_otel.py"
+    bad_otel.parent.mkdir(parents=True)
+    bad_otel.write_text("import opentelemetry\n", encoding="utf-8")
+
+    bad_logging = (
+        tmp_path / "packages" / "execution" / "src" / "ditto_execution" / "bad_log.py"
+    )
+    bad_logging.parent.mkdir(parents=True)
+    bad_logging.write_text("import logging\n", encoding="utf-8")
+
+    bad_loguru = (
+        tmp_path / "packages" / "strategy" / "src" / "ditto_strategy" / "bare_loguru.py"
+    )
+    bad_loguru.parent.mkdir(parents=True)
+    bad_loguru.write_text("from loguru import logger\n", encoding="utf-8")
+
+    ok_bridge = (
+        tmp_path
+        / "packages"
+        / "platform"
+        / "src"
+        / "ditto_platform"
+        / "foundation"
+        / "observability"
+        / "logging.py"
+    )
+    ok_bridge.parent.mkdir(parents=True)
+    ok_bridge.write_text("import logging\n", encoding="utf-8")
+
+    ok_facade = (
+        tmp_path
+        / "packages"
+        / "platform"
+        / "src"
+        / "ditto_platform"
+        / "foundation"
+        / "_loguru_facade.py"
+    )
+    ok_facade.write_text("from loguru import logger\n", encoding="utf-8")
+
+    # Nested AST containers (except, except*, match/case) and alias/wildcard forms
+    strat_dir = tmp_path / "packages" / "strategy" / "src" / "ditto_strategy"
+    (strat_dir / "except_loguru.py").write_text(
+        "try:\n    pass\nexcept ImportError:\n    from loguru import logger\n",
+        encoding="utf-8",
+    )
+    (strat_dir / "except_star_loguru.py").write_text(
+        "try:\n    pass\nexcept* ValueError:\n    import loguru as lg\n",
+        encoding="utf-8",
+    )
+    (strat_dir / "match_loguru.py").write_text(
+        "def f(x: int) -> None:\n    match x:\n        case _:\n"
+        "            from loguru import logger\n",
+        encoding="utf-8",
+    )
+    (strat_dir / "tc_bad_logger.py").write_text(
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n"
+        "    from loguru import logger\n",
+        encoding="utf-8",
+    )
+    (strat_dir / "tc_bad_star.py").write_text(
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n"
+        "    from loguru import *\n",
+        encoding="utf-8",
+    )
+    (strat_dir / "sub_logging.py").write_text(
+        "from logging.handlers import RotatingFileHandler\n",
+        encoding="utf-8",
+    )
+    (strat_dir / "sub_otel.py").write_text(
+        "from opentelemetry.trace import get_tracer\n",
+        encoding="utf-8",
+    )
+    # TYPE_CHECKING-only Record stub imports (bare and typing.TYPE_CHECKING) allowed
+    (strat_dir / "tc_ok_bare.py").write_text(
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n"
+        "    from loguru import Record\n",
+        encoding="utf-8",
+    )
+    (strat_dir / "tc_ok_attr.py").write_text(
+        "import typing\nif typing.TYPE_CHECKING:\n    from loguru import Record\n",
+        encoding="utf-8",
+    )
+
+    errors = check_dependency_isolation(tmp_path)
+    assert any("bad_otel.py" in e and "opentelemetry" in e for e in errors)
+    assert any("sub_otel.py" in e and "opentelemetry" in e for e in errors)
+    assert any("bad_log.py" in e and "stdlib logging" in e for e in errors)
+    assert any("sub_logging.py" in e and "stdlib logging" in e for e in errors)
+    for bad_name in (
+        "bare_loguru.py",
+        "except_loguru.py",
+        "except_star_loguru.py",
+        "match_loguru.py",
+        "tc_bad_logger.py",
+        "tc_bad_star.py",
+    ):
+        assert any(bad_name in e and "direct loguru" in e for e in errors), (
+            f"expected {bad_name} to be rejected, got {errors!r}"
+        )
+    for ok_name in (
+        "observability/logging.py",
+        "_loguru_facade.py",
+        "tc_ok_bare.py",
+        "tc_ok_attr.py",
+    ):
+        assert not any(ok_name in e for e in errors), (
+            f"expected {ok_name} to be allowed, got {errors!r}"
+        )
+
+
 def test_catches_cross_package_reexport_and_unparseable_file(tmp_path: Path) -> None:
     shim = tmp_path / "packages" / "data" / "src" / "ditto_data" / "shim.py"
     shim.parent.mkdir(parents=True)

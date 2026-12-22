@@ -14,13 +14,7 @@ from typing import Any
 
 import orjson
 import polars as pl
-from ditto_platform.foundation import (
-    DataCache,
-    SQLiteClient,
-    logger,
-    traced,
-    utc_iso_now,
-)
+from ditto_platform.foundation import DataCache, SQLiteClient, logger, utc_iso_now
 
 from ditto_data.helpers.pit.membership import membership_disclosure
 
@@ -204,7 +198,6 @@ class UniverseWriter:
         self._client = client
         self._cache = cache
 
-    @traced("data.universe_create")
     def create_universe(
         self,
         universe_id: str,
@@ -223,7 +216,6 @@ class UniverseWriter:
         self._client.commit()
         self._cache.invalidate_pattern("universe:*")
 
-    @traced("data.universe_update_metadata")
     def update_metadata(
         self,
         universe_id: str,
@@ -241,7 +233,6 @@ class UniverseWriter:
         self._cache.invalidate_pattern("universe:*")
         return cursor.rowcount > 0
 
-    @traced("data.universe_delete")
     def delete_universe(self, universe_id: str) -> None:
         """Delete a universe and all of its membership rows."""
         self._client.execute(
@@ -256,7 +247,6 @@ class UniverseWriter:
         self._cache.invalidate_pattern("universe:*")
         self._cache.invalidate_pattern("universe:constituents:*")
 
-    @traced("data.universe_rebuild")
     def rebuild_universe(
         self,
         universe_id: str,
@@ -299,7 +289,6 @@ class UniverseWriter:
         self._cache.invalidate_pattern("universe:*")
         self._cache.invalidate_pattern("universe:constituents:*")
 
-    @traced("data.universe_add_constituents")
     def add_constituents(
         self,
         universe_id: str,
@@ -327,7 +316,6 @@ class UniverseWriter:
         self._cache.invalidate_pattern("universe:constituents:*")
         return len(records)
 
-    @traced("data.universe_remove_constituent")
     def remove_constituent(
         self,
         universe_id: str,
@@ -356,7 +344,6 @@ class UniverseWriter:
             raise
         self._cache.invalidate_pattern("universe:constituents:*")
 
-    @traced("data.universe_replace_constituents")
     def replace_constituents(
         self,
         universe_id: str,
@@ -685,7 +672,6 @@ class RebalanceWriter:
         self._client = client
         self._cache = cache
 
-    @traced("data.universe.record_rebalance")
     def record_rebalance(
         self,
         universe_id: str,

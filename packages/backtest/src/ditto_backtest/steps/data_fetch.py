@@ -13,7 +13,6 @@ from __future__ import annotations
 
 from ditto_execution.brokerage import Brokerage
 from ditto_execution.trade_builder import TradeBuilder
-from ditto_kernel import traced
 from ditto_kernel.identity import InstrumentId
 from ditto_strategy.alpha.context import StrategyContext
 
@@ -48,7 +47,6 @@ class DataFetchStep:
         self._source_snapshot_ids = source_snapshot_ids
         self._trade_builder = trade_builder
 
-    @traced("backtest.step.data_fetch")
     def execute(self, ctx: StepContext) -> StepResult:
         """获取账户快照并累积数据指纹。"""
         trade_date = ctx.time_context.trade_date

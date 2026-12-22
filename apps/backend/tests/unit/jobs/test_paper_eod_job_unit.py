@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 from ditto_apps.jobs.paper_eod import PaperEodJob
-from ditto_platform.foundation import Metrics
+from ditto_platform.foundation import logger
 
 
 def test_eod_recovers_then_reconciles() -> None:
@@ -37,23 +37,25 @@ def test_eod_fails_closed_on_unbalanced_reconciliation() -> None:
         job.run(session_id="session-1", idempotency_key="eod-1")
 
 
-def test_eod_records_completed_and_unbalanced_operational_metrics(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    counter = Mock()
-    monkeypatch.setattr(Metrics, "workstation_paper_eod", counter, raising=False)
+def test_eod_logs_completed_and_unbalanced_operational_events() -> None:
+    events: list[dict[str, object]] = []
+    sink_id = logger.add(
+        lambda msg: events.append(dict(msg.record["extra"])),
+        level="DEBUG",
+    )
     operator = Mock()
     operator.recover.return_value = ()
     handler = Mock()
     job = PaperEodJob(operator=operator, command_handler=handler)
 
-    handler.reconcile.return_value = Mock(balanced=True, checksum="ok")
-    job.run(session_id="session-1", idempotency_key="eod-1")
-    handler.reconcile.return_value = Mock(balanced=False, checksum="bad")
-    with pytest.raises(RuntimeError, match="unbalanced"):
-        job.run(session_id="session-1", idempotency_key="eod-2")
+    try:
+        handler.reconcile.return_value = Mock(balanced=True, checksum="ok")
+        job.run(session_id="session-1", idempotency_key="eod-1")
+        handler.reconcile.return_value = Mock(balanced=False, checksum="bad")
+        with pytest.raises(RuntimeError, match="unbalanced"):
+            job.run(session_id="session-1", idempotency_key="eod-2")
+    finally:
+        logger.remove(sink_id)
 
-    assert counter.add.call_args_list == [
-        ((1,), {"attributes": {"status": "completed"}}),
-        ((1,), {"attributes": {"status": "unbalanced"}}),
-    ]
+    eod_events = [e for e in events if e.get("event") == "paper_eod_completed"]
+    assert [e["status"] for e in eod_events] == ["completed", "unbalanced"]

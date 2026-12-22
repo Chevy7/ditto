@@ -33,7 +33,6 @@ from ditto_execution.trade_builder import (
     TradeBuilder,
     TradeMatchingMethod,
 )
-from ditto_kernel import traced
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.synchronizer import TimeSlice
 from ditto_portfolio.accounting import AccountView, FillEvent
@@ -405,7 +404,6 @@ class EngineLoop:
         if self._on_stage is not None:
             self._on_stage(stage, progress_pct)
 
-    @traced("engine.backtest.run")
     def run(self) -> EngineResult:
         """
         执行完整回测.

@@ -58,7 +58,7 @@ def test_isolated_runtime_cohort_ports_and_commands(
     assert cfg.is_relative_to(tmp_path / "wt1")
     obs = (cfg / "config/development/observability.env").read_text("utf-8")
     ds = (cfg / "config/development/data_source.env").read_text("utf-8")
-    assert ("TRACING_ENABLED=true" in obs, "http://127.0.0.1:9/disabled" in ds) == (
+    assert ("LOG_FORMAT=console" in obs, "http://127.0.0.1:9/disabled" in ds) == (
         True,
         True,
     )

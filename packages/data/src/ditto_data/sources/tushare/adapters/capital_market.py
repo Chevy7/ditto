@@ -6,7 +6,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 import polars as pl
-from ditto_platform.foundation import Metrics, logger, traced
+from ditto_platform.foundation import logger
 
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
 from ditto_data.sources.tushare.adapters.guards import assert_single_trade_date
@@ -47,7 +47,6 @@ class CapitalMarketTushareAdapter(BaseTushareAdapter):
 
     """
 
-    @traced("source.tushare.fetch_valuation_metrics")
     def fetch_valuation_metrics(
         self,
         ts_code: str | None = None,
@@ -135,18 +134,9 @@ class CapitalMarketTushareAdapter(BaseTushareAdapter):
                 event="tushare_valuation_metrics_fetch_complete",
                 row_count=row_count,
             )
-            Metrics.data_records.add(
-                row_count,
-                {
-                    "source": "tushare",
-                    "dataset": "valuation_metrics",
-                    "status": "success",
-                },
-            )
 
             return result
 
-    @traced("source.tushare.fetch_dividend")
     def fetch_dividend(
         self,
         ts_code: str | None = None,
@@ -227,14 +217,9 @@ class CapitalMarketTushareAdapter(BaseTushareAdapter):
                 event="tushare_dividend_fetch_complete",
                 row_count=row_count,
             )
-            Metrics.data_records.add(
-                row_count,
-                {"source": "tushare", "dataset": "dividend", "status": "success"},
-            )
 
             return result
 
-    @traced("source.tushare.fetch_margin_trading")
     def fetch_margin_trading(
         self,
         ts_code: str | None = None,
@@ -313,18 +298,9 @@ class CapitalMarketTushareAdapter(BaseTushareAdapter):
                 event="tushare_margin_trading_fetch_complete",
                 row_count=row_count,
             )
-            Metrics.data_records.add(
-                row_count,
-                {
-                    "source": "tushare",
-                    "dataset": "margin_trading",
-                    "status": "success",
-                },
-            )
 
             return result
 
-    @traced("source.tushare.fetch_pledge_ratio")
     def fetch_pledge_ratio(
         self,
         ts_code: str | None = None,
@@ -408,14 +384,9 @@ class CapitalMarketTushareAdapter(BaseTushareAdapter):
                 event="tushare_pledge_ratio_fetch_complete",
                 row_count=row_count,
             )
-            Metrics.data_records.add(
-                row_count,
-                {"source": "tushare", "dataset": "pledge_ratio", "status": "success"},
-            )
 
             return result
 
-    @traced("source.tushare.fetch_index_valuation")
     def fetch_index_valuation(
         self,
         trade_date: str | None = None,
@@ -501,9 +472,5 @@ class CapitalMarketTushareAdapter(BaseTushareAdapter):
             "Tushare index valuation fetched",
             event="tushare_index_valuation_fetch_complete",
             row_count=row_count,
-        )
-        Metrics.data_records.add(
-            row_count,
-            {"source": "tushare", "dataset": "index_valuation", "status": "success"},
         )
         return result.select(*INDEX_VALUATION_SCHEMA)

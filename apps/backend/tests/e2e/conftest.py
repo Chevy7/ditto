@@ -30,19 +30,12 @@ if str(_tests_root) not in sys.path:
 
 
 @pytest.fixture(autouse=True)
-def register_e2e_metrics() -> Generator[None]:
-    """Restore data metrics before each E2E test and reset on teardown.
-
-    The full suite mixes package tests on each xdist worker.  Some observability
-    tests intentionally reset the process-global metric registry, so a
-    session-scoped registration can disappear before a later E2E source call.
-    """
-    from ditto_data.observability import register_metrics
-    from ditto_platform.foundation.observability.testing import reset_for_testing
+def reset_e2e_observability() -> Generator[None]:
+    """Reset process observability registry before and after each E2E test."""
+    from ditto_platform.foundation.observability import reset_for_testing
 
     reset_for_testing()
     try:
-        register_metrics()
         yield
     finally:
         reset_for_testing()

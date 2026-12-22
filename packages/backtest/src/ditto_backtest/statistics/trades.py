@@ -9,7 +9,6 @@ from __future__ import annotations
 import statistics as stats_module
 from dataclasses import dataclass
 
-from ditto_kernel import traced
 from ditto_portfolio.accounting import FillEvent
 
 from ditto_backtest.audit import ExecutionAuditCollector
@@ -34,7 +33,6 @@ class CostMetrics:
     total_slippage: float = 0.0
 
 
-@traced("backtest.statistics.trade")
 def compute_trade_statistics(
     collector: ExecutionAuditCollector,
 ) -> tuple[TradeStatistics, ...]:
