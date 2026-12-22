@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any, cast
 
 import httpx
@@ -41,6 +42,8 @@ _FRED_DEFAULT_MIN_REQUEST_INTERVAL = 0.5
 _TRANSIENT_SERVER_ERRORS = frozenset({500, 502, 503, 504})
 _RATE_LIMIT_BACKOFF_BASE_SECONDS = 10.0
 _RATE_LIMIT_RETRY_AFTER_CAP_SECONDS = 120.0
+_FRED_OBSERVATIONS_PAGE_LIMIT = 100_000
+_FRED_OBSERVATIONS_MAX_PAGES = 50
 _FRED_VINTAGE_DATES_PAGE_LIMIT = 10000
 _FRED_VINTAGE_DATES_MAX_PAGES = 20
 
@@ -127,10 +130,25 @@ def _is_retryable(exc: BaseException) -> bool:
 _TRANSIENT_WAIT = wait_exponential(multiplier=1, min=2, max=10)
 
 
-def _decode_observations(
-    response: httpx.Response, series_id: str
-) -> list[dict[str, Any]]:
-    """200 响应体 → observations 列表；非法体（非 JSON/非文档）确定性失败."""
+@dataclass(frozen=True, slots=True)
+class _ObservationQuery:
+    """Internal parameter bundle for paginated FRED observation queries."""
+
+    series_id: str
+    observation_start: str
+    observation_end: str
+    realtime_start: str | None = None
+    realtime_end: str | None = None
+    output_type: int | None = None
+
+
+def _decode_observations_page(
+    response: httpx.Response,
+    series_id: str,
+    *,
+    expected_offset: int,
+) -> tuple[list[dict[str, Any]], int | None]:
+    """Decode one `/series/observations` page and validate offset/count metadata."""
     body: object
     try:
         body = response.json()
@@ -168,22 +186,36 @@ def _decode_observations(
         )
     typed_observations = cast("list[dict[str, Any]]", observations)
     document = cast("dict[str, Any]", body)
-    if "count" in document and (
-        type(document["count"]) is not int
-        or document["count"] != len(typed_observations)
-        or document.get("offset", 0) != 0
-    ):
+    response_offset = document.get("offset", expected_offset)
+    if type(response_offset) is not int or response_offset != expected_offset:
         raise _PermanentFetchError(
-            message="FRED API observations are incomplete; narrow the requested window",
+            message=(
+                "FRED API observations are incomplete; unexpected response offset"
+            ),
             source="fred",
             details={
                 "dataset": series_id,
-                "count": document["count"],
+                "expected_offset": expected_offset,
+                "offset": response_offset,
                 "rows": len(typed_observations),
-                "offset": document.get("offset"),
             },
         )
-    return typed_observations
+    declared_count: int | None = None
+    if "count" in document:
+        raw_count = document["count"]
+        if type(raw_count) is not int or raw_count < 0:
+            raise _PermanentFetchError(
+                message="FRED API observations are incomplete; invalid count",
+                source="fred",
+                details={
+                    "dataset": series_id,
+                    "count": raw_count,
+                    "rows": len(typed_observations),
+                    "offset": response_offset,
+                },
+            )
+        declared_count = raw_count
+    return typed_observations, declared_count
 
 
 def _rate_limit_aware_wait(retry_state: RetryCallState) -> float:
@@ -329,27 +361,26 @@ class FredClient:
 
     def _build_observation_params(
         self,
-        series_id: str,
-        observation_start: str,
-        observation_end: str,
+        query: _ObservationQuery,
         *,
-        realtime_start: str | None,
-        realtime_end: str | None,
-        output_type: int | None,
+        offset: int = 0,
     ) -> dict[str, Any]:
         params: dict[str, Any] = {
-            "series_id": series_id,
+            "series_id": query.series_id,
             "api_key": self._api_key,
-            "observation_start": observation_start,
-            "observation_end": observation_end,
+            "observation_start": query.observation_start,
+            "observation_end": query.observation_end,
             "file_type": "json",
+            "limit": _FRED_OBSERVATIONS_PAGE_LIMIT,
         }
-        if realtime_start:
-            params["realtime_start"] = realtime_start
-        if realtime_end:
-            params["realtime_end"] = realtime_end
-        if output_type is not None:
-            params["output_type"] = str(output_type)
+        if offset > 0:
+            params["offset"] = offset
+        if query.realtime_start:
+            params["realtime_start"] = query.realtime_start
+        if query.realtime_end:
+            params["realtime_end"] = query.realtime_end
+        if query.output_type is not None:
+            params["output_type"] = str(query.output_type)
         return params
 
     @retry(
@@ -357,44 +388,14 @@ class FredClient:
         wait=_rate_limit_aware_wait,
         retry=retry_if_exception(_is_retryable),
     )
-    def get_series_observations(
+    def _fetch_observations_page(
         self,
-        series_id: str,
-        observation_start: str,
-        observation_end: str,
+        query: _ObservationQuery,
         *,
-        realtime_start: str | None = None,
-        realtime_end: str | None = None,
-        output_type: int | None = None,
-    ) -> pl.DataFrame:
-        """
-        Fetch series observations from FRED API.
-
-        Args:
-            series_id: FRED series ID (e.g., "UNRATE", "GDP").
-            observation_start: Start date (YYYY-MM-DD).
-            observation_end: End date (YYYY-MM-DD).
-            realtime_start: PIT parameter - only return data known by this date.
-            realtime_end: PIT parameter - only return data known by this date.
-            output_type: Optional FRED ``output_type`` (1=all vintages by real-time
-                period, 2=by vintage dates, 4=initial release only).
-
-        Returns:
-            DataFrame with columns: date, value, realtime_start, realtime_end
-
-        Raises:
-            SourceAuthenticationError: If API key is invalid.
-            SourceFetchError: If request fails after retries.
-
-        """
-        params = self._build_observation_params(
-            series_id,
-            observation_start,
-            observation_end,
-            realtime_start=realtime_start,
-            realtime_end=realtime_end,
-            output_type=output_type,
-        )
+        offset: int,
+    ) -> tuple[list[dict[str, Any]], int | None]:
+        params = self._build_observation_params(query, offset=offset)
+        series_id = query.series_id
 
         try:
             self._throttle.wait()
@@ -440,7 +441,101 @@ class FredClient:
                 details=_error_details(series_id, e),
             ) from e
 
-        observations = _decode_observations(response, series_id)
+        return _decode_observations_page(response, series_id, expected_offset=offset)
+
+    def get_series_observations(
+        self,
+        series_id: str,
+        observation_start: str,
+        observation_end: str,
+        *,
+        realtime_start: str | None = None,
+        realtime_end: str | None = None,
+        output_type: int | None = None,
+    ) -> pl.DataFrame:
+        """
+        Fetch series observations from FRED API (paginating past the 100k row cap).
+
+        Args:
+            series_id: FRED series ID (e.g., "UNRATE", "GDP").
+            observation_start: Start date (YYYY-MM-DD).
+            observation_end: End date (YYYY-MM-DD).
+            realtime_start: PIT parameter - only return data known by this date.
+            realtime_end: PIT parameter - only return data known by this date.
+            output_type: Optional FRED ``output_type`` (1=all vintages by real-time
+                period, 2=by vintage dates, 4=initial release only).
+
+        Returns:
+            DataFrame with columns: date, value, realtime_start, realtime_end
+
+        Raises:
+            SourceAuthenticationError: If API key is invalid.
+            SourceFetchError: If request fails after retries.
+
+        """
+        query = _ObservationQuery(
+            series_id=series_id,
+            observation_start=observation_start,
+            observation_end=observation_end,
+            realtime_start=realtime_start,
+            realtime_end=realtime_end,
+            output_type=output_type,
+        )
+        observations: list[dict[str, Any]] = []
+        offset = 0
+        declared_count: int | None = None
+        for _ in range(_FRED_OBSERVATIONS_MAX_PAGES):
+            page, page_count = self._fetch_observations_page(query, offset=offset)
+            if page_count is not None:
+                if declared_count is None:
+                    declared_count = page_count
+                elif page_count != declared_count:
+                    raise _PermanentFetchError(
+                        message=(
+                            "FRED API observations count changed during pagination; "
+                            "narrow the requested window"
+                        ),
+                        source="fred",
+                        details={
+                            "dataset": series_id,
+                            "expected_count": declared_count,
+                            "count": page_count,
+                            "offset": offset,
+                        },
+                    )
+            if not page:
+                break
+            observations.extend(page)
+            if declared_count is None or len(observations) >= declared_count:
+                break
+            offset += len(page)
+        else:
+            raise _PermanentFetchError(
+                message=(
+                    "FRED API observations exceeded maximum pagination pages; "
+                    "narrow the requested window"
+                ),
+                source="fred",
+                details={
+                    "dataset": series_id,
+                    "count": declared_count,
+                    "rows": len(observations),
+                },
+            )
+
+        if declared_count is not None and len(observations) != declared_count:
+            raise _PermanentFetchError(
+                message=(
+                    "FRED API observations are incomplete; narrow the requested window"
+                ),
+                source="fred",
+                details={
+                    "dataset": series_id,
+                    "count": declared_count,
+                    "rows": len(observations),
+                    "offset": offset,
+                },
+            )
 
         if not observations:
             return pl.DataFrame(

@@ -46,14 +46,34 @@ class TestFredClientGetSeriesObservations:
     def test_declared_truncation_is_rejected_without_retry(self, respx_mock) -> None:
         route = respx_mock.get(
             "https://api.stlouisfed.org/fred/series/observations"
-        ).respond(
-            200,
-            json={
-                "count": 2,
-                "offset": 0,
-                "limit": 1,
-                "observations": [{"date": "2024-01-01", "value": "1.0"}],
-            },
+        ).mock(
+            side_effect=[
+                httpx.Response(
+                    200,
+                    json={
+                        "count": 2,
+                        "offset": 0,
+                        "limit": 1,
+                        "observations": [
+                            {
+                                "realtime_start": "2024-02-01",
+                                "realtime_end": "2024-12-31",
+                                "date": "2024-01-01",
+                                "value": "1.0",
+                            }
+                        ],
+                    },
+                ),
+                httpx.Response(
+                    200,
+                    json={
+                        "count": 2,
+                        "offset": 1,
+                        "limit": 1,
+                        "observations": [],
+                    },
+                ),
+            ]
         )
         with pytest.raises(SourceFetchError, match="incomplete"):
             FredClient(api_key="test_key").get_series_observations(
@@ -61,7 +81,179 @@ class TestFredClientGetSeriesObservations:
                 observation_start="2024-01-01",
                 observation_end="2024-01-31",
             )
-        assert route.call_count == 1
+        assert route.call_count == 2
+
+    def test_get_series_observations_paginates_past_page_cap(self, respx_mock) -> None:
+        """Paginate /series/observations via offset when count exceeds one page."""
+        seen_offsets: list[str] = []
+        seen_limits: list[str | None] = []
+
+        def side_effect(request: httpx.Request) -> httpx.Response:
+            offset = request.url.params.get("offset", "0")
+            seen_offsets.append(offset)
+            seen_limits.append(request.url.params.get("limit"))
+            if offset == "0":
+                return httpx.Response(
+                    200,
+                    json={
+                        "count": 3,
+                        "offset": 0,
+                        "limit": 2,
+                        "observations": [
+                            {
+                                "realtime_start": "2024-02-01",
+                                "realtime_end": "2024-12-31",
+                                "date": "2024-01-01",
+                                "value": "3.7",
+                            },
+                            {
+                                "realtime_start": "2024-03-01",
+                                "realtime_end": "2024-12-31",
+                                "date": "2024-02-01",
+                                "value": "3.8",
+                            },
+                        ],
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "count": 3,
+                    "offset": 2,
+                    "limit": 2,
+                    "observations": [
+                        {
+                            "realtime_start": "2024-04-01",
+                            "realtime_end": "2024-12-31",
+                            "date": "2024-03-01",
+                            "value": "3.9",
+                        }
+                    ],
+                },
+            )
+
+        respx_mock.get("https://api.stlouisfed.org/fred/series/observations").mock(
+            side_effect=side_effect
+        )
+        with FredClient(api_key="test_key") as client:
+            result = client.get_series_observations(
+                series_id="UNRATE",
+                observation_start="2024-01-01",
+                observation_end="2024-03-31",
+            )
+
+        assert seen_offsets == ["0", "2"]
+        assert seen_limits == ["100000", "100000"]
+        assert result.height == 3
+        assert result["value"].to_list() == [3.7, 3.8, 3.9]
+
+    def test_unexpected_offset_is_rejected_without_retry(self, respx_mock) -> None:
+        """Server ignoring offset on page 2 fails closed immediately."""
+        route = respx_mock.get(
+            "https://api.stlouisfed.org/fred/series/observations"
+        ).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "count": 2,
+                    "offset": 0,
+                    "limit": 1,
+                    "observations": [
+                        {
+                            "realtime_start": "2024-02-01",
+                            "realtime_end": "2024-12-31",
+                            "date": "2024-01-01",
+                            "value": "1.0",
+                        }
+                    ],
+                },
+            )
+        )
+        with pytest.raises(SourceFetchError, match="unexpected response offset"):
+            FredClient(api_key="test_key").get_series_observations(
+                series_id="UNRATE",
+                observation_start="2024-01-01",
+                observation_end="2024-01-31",
+            )
+        assert route.call_count == 2
+
+    def test_count_drift_during_pagination_is_rejected(self, respx_mock) -> None:
+        """Mid-pagination count change fails closed without partial return."""
+        respx_mock.get("https://api.stlouisfed.org/fred/series/observations").mock(
+            side_effect=[
+                httpx.Response(
+                    200,
+                    json={
+                        "count": 2,
+                        "offset": 0,
+                        "observations": [
+                            {
+                                "realtime_start": "2024-02-01",
+                                "realtime_end": "2024-12-31",
+                                "date": "2024-01-01",
+                                "value": "1.0",
+                            }
+                        ],
+                    },
+                ),
+                httpx.Response(
+                    200,
+                    json={
+                        "count": 3,
+                        "offset": 1,
+                        "observations": [
+                            {
+                                "realtime_start": "2024-03-01",
+                                "realtime_end": "2024-12-31",
+                                "date": "2024-02-01",
+                                "value": "2.0",
+                            }
+                        ],
+                    },
+                ),
+            ]
+        )
+        with pytest.raises(SourceFetchError, match="count changed"):
+            FredClient(api_key="test_key").get_series_observations(
+                series_id="UNRATE",
+                observation_start="2024-01-01",
+                observation_end="2024-02-28",
+            )
+
+    def test_exceeding_max_observation_pages_is_rejected(
+        self, respx_mock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Guard against runaway pagination when total count exceeds max pages."""
+        monkeypatch.setattr(fred_client_module, "_FRED_OBSERVATIONS_MAX_PAGES", 2)
+
+        def side_effect(request: httpx.Request) -> httpx.Response:
+            offset = int(request.url.params.get("offset", "0"))
+            return httpx.Response(
+                200,
+                json={
+                    "count": 10,
+                    "offset": offset,
+                    "observations": [
+                        {
+                            "realtime_start": "2024-02-01",
+                            "realtime_end": "2024-12-31",
+                            "date": "2024-01-01",
+                            "value": "1.0",
+                        }
+                    ],
+                },
+            )
+
+        route = respx_mock.get(
+            "https://api.stlouisfed.org/fred/series/observations"
+        ).mock(side_effect=side_effect)
+        with pytest.raises(SourceFetchError, match="exceeded maximum pagination pages"):
+            FredClient(api_key="test_key").get_series_observations(
+                series_id="UNRATE",
+                observation_start="2024-01-01",
+                observation_end="2024-01-31",
+            )
+        assert route.call_count == 2
 
     def test_api_key_is_redacted_from_httpx_logs(
         self,
